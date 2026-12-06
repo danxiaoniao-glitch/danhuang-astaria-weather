@@ -201,9 +201,12 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
-    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned']) {
+    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned', 'codexHeroSeen']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
+    try {
+      if (st && st.getItem('aw_codex_hero_seen_v2_0_0') === '1') UI.codexHeroSeen = true;
+    } catch (e) { /* ignore */ }
     if (typeof o.covenantSignedVersion === 'string') {
       UI.covenantSignedVersion = o.covenantSignedVersion;
     } else if (o.covenantSigned === true) {
@@ -309,6 +312,7 @@ function saveUiPrefs(host, UI) {
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct,
       covenantSigned: Boolean(UI.covenantSigned),
       covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || SCRIPT_VERSION) : (UI.covenantSignedVersion || ''),
+      codexHeroSeen: Boolean(UI.codexHeroSeen),
       phenologyBrowseAll: UI.phenologyBrowseAll,
       plantManualUnlocked: UI.plantManualUnlocked || {},
       materialManualUnlocked: UI.materialManualUnlocked || {},

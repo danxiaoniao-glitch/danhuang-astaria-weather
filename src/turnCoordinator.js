@@ -283,7 +283,7 @@ function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, tu
   return {envView,blackboard,effects};
 }
 
-function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
+function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {
   const turnW3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
     creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
   function turnW3CollectCurrentImpacts(snapshot, outputs) {
@@ -318,7 +318,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     let preparedReplay = null;
     const ensurePressureReplay = () => {
       if (preparedReplay) return preparedReplay;
-      preparedReplay = preparePhenologyReplay({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId,
+      preparedReplay = preparePhenologyReplay({...snapshot,environment:currentEnvView},history,phenologyExtensions,{msgId:turnCtx.msgId,
         pickedEntries:domains.getCatalog('phenology')?.all || [], blackboard});
       return preparedReplay;
     };
@@ -538,7 +538,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   }, versionFetcher);
   const operations = createTurnOperations();
   const resync = () => syncLatest(false, { skipCodex: true });
-  const varsNow = () => h.getVariables?.({ type: 'chat' }) || {};
+  let runtimeReadCache = null;
+  function runtimeReads() {
+    const storageRevision = chatVars.getRevision?.() ?? 0;
+    const revision = `${chatRevision}:${storageRevision}`;
+    if (runtimeReadCache?.revision === revision) return runtimeReadCache;
+    const vars = h.getVariables?.({ type: 'chat' }) || {};
+    runtimeReadCache = { revision, vars, codex: loadCodex(h), history: readWeatherHistory(vars) };
+    return runtimeReadCache;
+  }
+  const varsNow = () => runtimeReads().vars;
   const occultEnabled = () => (varsNow().astaria_occult_system_enabled ?? prefsStore.get('occultSystemEnabled')) !== false;
   const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
     creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
@@ -879,16 +888,17 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const companion=state?.companion?.rows?.find(item=>item.ref===entry.codexId);
           const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
           const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
+          const runtime = runtimeReads();
           let revealed;
           if (monster) revealed = Boolean(state?.unlocked?.[entry.codexId]);
           else if (catalogDomain === 'material') {
-            const journal = pools.replay('material', pools.readJournal('material', varsNow(), journalFloor()));
+            const journal = pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()));
             revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
           } else if (domain === 'weather' || domain === 'phenology') {
-            revealed = Boolean(loadCodex(h).unlocked?.[entry.name]);
-            if (domain === 'phenology') revealed ||= readWeatherHistory(varsNow()).some(floor => floor.phenomenaPicked?.includes(entry.id));
+            revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
+            if (domain === 'phenology') revealed ||= runtime.history.some(floor => floor.phenomenaPicked?.includes(entry.id));
           } else {
-            const journal = pools.replay(domain, pools.readJournal(domain, varsNow(), journalFloor()));
+            const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
             revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
           }
           const occultAccess = occultEnabled() && revealed
@@ -1702,7 +1712,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal,
     operations,
     changeChat() {
-      chatRevision++;firstInvalidFloor=null;clearShareOnSync=false;
+      h.clearChatCache?.();
+      clearChatCache?.();
+      chatRevision++;runtimeReadCache=null;firstInvalidFloor=null;clearShareOnSync=false;
       scanWarnings = []; lastTurnDebugReport = null; lastPreSendAudit = null;
       geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
       const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();

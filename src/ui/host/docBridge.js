@@ -354,6 +354,13 @@ function resolveCodexOwnerDoc(host, UI) {
   return UI?.doc || topDoc || null;
 }
 
+function resolveTopLevelMountHost(doc) {
+  if (!doc) return null;
+  const fullscreen = doc.fullscreenElement || doc.webkitFullscreenElement || null;
+  if (fullscreen && fullscreen !== doc.documentElement && typeof fullscreen.appendChild === 'function') return fullscreen;
+  return doc.documentElement || doc.body || null;
+}
+
 function ensureCodexModalHost(host, UI, helpers) {
   const ensureStyles = helpers && helpers.ensureStyles;
   const refreshSnapshot = helpers && helpers.refreshSnapshot;
@@ -374,9 +381,23 @@ function ensureCodexModalHost(host, UI, helpers) {
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
       UI.codexModal = cm;
     }
-    if (UI.codexModal.parentElement !== topDoc.body) topDoc.body.appendChild(UI.codexModal);
+    const mountHost = resolveTopLevelMountHost(topDoc);
+    if (mountHost && UI.codexModal.parentElement !== mountHost) mountHost.appendChild(UI.codexModal);
     UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    if (!UI.codexModal._awThemeSyncBound) {
+      const topWin = topDoc.defaultView || (host && (host.top || host)) || null;
+      const resync = () => {
+        if (UI.codexModal) syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+      };
+      if (topWin && typeof topWin.addEventListener === 'function') {
+        topWin.addEventListener('storage', resync);
+        topWin.addEventListener('focus', resync);
+        topWin.addEventListener('message', resync);
+      }
+      UI.codexModal.addEventListener?.('pointerdown', resync, true);
+      UI.codexModal._awThemeSyncBound = true;
+    }
     return UI.codexModal;
   }
   if (UI.doc && UI.canvas?.parentElement) {
@@ -393,6 +414,7 @@ function ensureCodexModalHost(host, UI, helpers) {
     }
     if (UI.codexModal.parentElement !== anchor) anchor.appendChild(UI.codexModal);
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
+    syncThemeVariablesTo(UI.codexModal, UI.doc, host);
     return UI.codexModal;
   }
   return oldCm || null;
@@ -406,6 +428,11 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
     '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',
     '--theme-primary-text', '--theme-surface-muted', '--theme-window-bg'
   ];
+  const hostVars = [
+    '--aw-host-card-bg', '--aw-host-page-deep', '--aw-host-jacket-hi',
+    '--aw-host-jacket-lo', '--aw-host-brass', '--aw-host-brass-light',
+    '--aw-host-ink', '--aw-host-muted', '--aw-host-line', '--aw-host-primary-text'
+  ];
 
   const getStorageSafe = () => {
     try { if (host && host.localStorage) return host.localStorage; } catch (e) { /* ignore */ }
@@ -414,14 +441,42 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
     return null;
   };
 
+  const extractThemeFromEl = (win, el) => {
+    if (!win || !el || typeof win.getComputedStyle !== 'function') return null;
+    const cs = win.getComputedStyle(el);
+    if (!cs) return null;
+    const pri = cs.getPropertyValue('--theme-primary-bg').trim();
+    const bg = cs.getPropertyValue('--theme-card-bg').trim();
+    if (!pri && !bg) return null;
+    const captured = {};
+    for (const v of vars) {
+      const val = cs.getPropertyValue(v).trim();
+      if (val) captured[v] = val;
+    }
+    return Object.keys(captured).length ? { win, el, captured } : null;
+  };
+
   const tryDoc = d => {
     try {
       if (!d || !d.defaultView || typeof d.defaultView.getComputedStyle !== 'function') return null;
-      const m = d.querySelector && d.querySelector('[data-page="map"]');
-      if (m) return { win: d.defaultView, el: m };
-      const cand = d.body || d.documentElement;
-      if (cand && d.defaultView.getComputedStyle(cand).getPropertyValue('--theme-primary-bg').trim()) {
-        return { win: d.defaultView, el: cand };
+      const win = d.defaultView;
+      const candidates = [];
+      if (typeof d.querySelectorAll === 'function') {
+        const matched = d.querySelectorAll('[data-page="map"], [data-theme], [data-status-theme], [data-page], .status-bar, .astaria-status, #app');
+        for (let i = matched.length - 1; i >= 0; i--) candidates.push(matched[i]);
+      } else if (typeof d.querySelector === 'function') {
+        const m = d.querySelector('[data-page="map"]');
+        if (m) candidates.push(m);
+      }
+      if (d.body && d.body.firstElementChild) candidates.push(d.body.firstElementChild);
+      if (d.body) candidates.push(d.body);
+      if (d.documentElement) candidates.push(d.documentElement);
+      const seen = new Set();
+      for (const el of candidates) {
+        if (!el || seen.has(el)) continue;
+        seen.add(el);
+        const hit = extractThemeFromEl(win, el);
+        if (hit) return hit;
       }
     } catch (e) { /* ignore */ }
     return null;
@@ -442,6 +497,13 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
 
     const applyHostBookVars = mapObj => {
       if (!mapObj || typeof mapObj !== 'object') return;
+      for (const hv of hostVars) {
+        if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(hv);
+      }
+      for (const v of vars) {
+        if (mapObj[v]) targetEl.style.setProperty(v, String(mapObj[v]));
+        else if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(v);
+      }
       const cardBg = mapObj['--theme-card-bg'];
       const surfMuted = mapObj['--theme-surface-muted'];
       const borderCol = mapObj['--theme-card-border'];
@@ -452,7 +514,7 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
       const winBg = mapObj['--theme-window-bg'];
       if (cardBg) targetEl.style.setProperty('--aw-host-card-bg', cardBg);
       if (surfMuted || cardBg) {
-        targetEl.style.setProperty('--aw-host-page-deep', surfMuted ? `color-mix(in srgb, ${surfMuted} 72%, ${cardBg || '#f3ead7'})` : cardBg);
+        targetEl.style.setProperty('--aw-host-page-deep', surfMuted ? `color-mix(in srgb, ${surfMuted} 74%, ${cardBg || '#f3ead7'})` : `color-mix(in srgb, ${cardBg} 88%, #000)`);
       }
       if (winBg || cardBg) {
         targetEl.style.setProperty('--aw-host-jacket-hi', `color-mix(in srgb, ${winBg || cardBg} 74%, #1a1410)`);
@@ -464,57 +526,61 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
       }
       if (textPri) targetEl.style.setProperty('--aw-host-ink', textPri);
       if (textSec || textPri) targetEl.style.setProperty('--aw-host-muted', textSec || textPri);
-      if (borderCol) targetEl.style.setProperty('--aw-host-line', borderCol);
+      if (borderCol || priBg) targetEl.style.setProperty('--aw-host-line', borderCol || `color-mix(in srgb, ${priBg} 38%, transparent)`);
       if (priText) targetEl.style.setProperty('--aw-host-primary-text', priText);
     };
 
-    // 1. Apply cached theme immediately to avoid first-paint flash
     const st = getStorageSafe();
+
+    // 1. Scan live frames from NEWEST floor to oldest (reverse order, no 30-frame truncation)
+    let src = null;
+    if (host) {
+      try {
+        const topW = host.top || host;
+        if (topW && topW.frames && topW.frames.length) {
+          for (let i = topW.frames.length - 1; i >= 0; i--) {
+            let fWin = null;
+            try { fWin = topW.frames[i]; } catch (e) { fWin = null; }
+            if (!fWin) continue;
+            try {
+              if (fWin.frames && fWin.frames.length) {
+                for (let j = fWin.frames.length - 1; j >= 0; j--) {
+                  src = tryDoc(fWin.frames[j] && fWin.frames[j].document);
+                  if (src) break;
+                }
+              }
+            } catch (e) { /* ignore */ }
+            if (src) break;
+            try { src = tryDoc(fWin.document); } catch (e) { src = null; }
+            if (src) break;
+          }
+        }
+        if (!src) src = tryDoc(sourceDoc);
+        if (!src) src = tryDoc(topW && topW.document);
+      } catch (e) { /* ignore */ }
+    }
+    if (!src) src = tryDoc(sourceDoc);
+
+    if (src && src.captured) {
+      applyHostBookVars(src.captured);
+      if (st && Object.keys(src.captured).length) {
+        try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(src.captured)); } catch (e) { /* ignore */ }
+      }
+      return;
+    }
+
+    // 2. Fallback to cached theme when no live status-bar iframe is currently mounted
     if (st) {
       try {
         const rawC = st.getItem(AW_THEME_CACHE_KEY);
         if (rawC) {
           const cached = JSON.parse(rawC);
-          if (cached && typeof cached === 'object') {
-            for (const v of vars) {
-              if (cached[v]) targetEl.style.setProperty(v, String(cached[v]));
-            }
+          if (cached && typeof cached === 'object' && (cached['--theme-primary-bg'] || cached['--theme-card-bg'])) {
             applyHostBookVars(cached);
+            return;
           }
         }
       } catch (e) { /* ignore */ }
-    }
-
-    // 2. Read live theme variables from sourceDoc or host frames and refresh cache
-    let src = tryDoc(sourceDoc);
-    if (!src && host) {
-      try {
-        const topW = host.top || host;
-        src = tryDoc(topW && topW.document);
-        if (!src && topW && topW.frames) {
-          for (let i = 0; i < topW.frames.length && i < 30; i++) {
-            src = tryDoc(topW.frames[i] && topW.frames[i].document);
-            if (src) break;
-          }
-        }
-      } catch (e) { /* ignore */ }
-    }
-
-    if (src) {
-      const cs = src.win.getComputedStyle(src.el);
-      const captured = {};
-      for (const v of vars) {
-        const val = cs.getPropertyValue(v).trim();
-        if (val) {
-          targetEl.style.setProperty(v, val);
-          captured[v] = val;
-        }
-      }
-      applyHostBookVars(captured);
-      if (st && Object.keys(captured).length) {
-        try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(captured)); } catch (e) { /* ignore */ }
-      }
-      return;
     }
 
     // 3. Fallback to SillyTavern's native --SmartTheme* CSS variables
@@ -859,6 +925,7 @@ module.exports = {
   resolveTavernHostDoc,
   hasTavernShellMarkers,
   resolveCodexOwnerDoc,
+  resolveTopLevelMountHost,
   findTavernChatInput,
   writeTavernChatInput,
   isMapViewportVisible,

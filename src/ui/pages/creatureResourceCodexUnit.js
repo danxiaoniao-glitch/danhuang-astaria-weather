@@ -11,7 +11,7 @@ const {
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
-const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { mountWorkbenchSplitPanes, updateCodexReaderSelection } = require('../units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const {
   renderSegmentedPolicyHtml,
@@ -21,6 +21,10 @@ const {
 const {
   formatCodexEntryIdentity,
   resolveCodexEntryPresentation,
+  awLoreCachedDomainCodex,
+  awLoreCachedEvaluatedState,
+  awLoreCachedPoolPolicy,
+  awLoreWithCodexCache,
   formatCodexMonthsDisplay,
   formatCodexBiomesDisplay,
   formatResourceFragmentSections,
@@ -124,6 +128,7 @@ function creatureResourceRecordState(entry, cfg) {
 }
 
 function creatureResourcePeekState(UI, pageState, kind, entryId) {
+  creatureResourceEnsureBags(UI, pageState, kind);
   const spec = creatureResourceKindSpec(kind);
   const fields = UI && UI[spec.peekFieldsKey] instanceof Set
     ? UI[spec.peekFieldsKey]
@@ -250,7 +255,7 @@ function creatureResourceCollectPlants(c, state) {
   const api = c && c.opts && c.opts.api;
   const creatureCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('creature')) || {};
   const materialCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('material')) || {};
-  const materialState = (api && api.domains && api.domains.getEvaluatedState && api.domains.getEvaluatedState('material')) || {};
+  const materialState = awLoreCachedEvaluatedState(api, 'material', null) || {};
   const rawPlants = [
     ...(Array.isArray(creatureCat.all) ? creatureCat.all : []),
     ...(Array.isArray(creatureCat.plants) ? creatureCat.plants : []),
@@ -635,7 +640,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     const entries = ((cat && (cat.enabled || cat.all)) || []).filter(entry =>
       entry && entry.role !== 'occultMeta' && entry.role !== 'meta' && entry.subkind !== 'plant' && entry.domain !== 'plant'
     );
-    const codex = (api && api.codex && api.codex.getDomainCodex && api.codex.getDomainCodex('material')) || {};
+    const codex = awLoreCachedDomainCodex(api, 'material', null) || {};
     const naturalSeen = new Set([...(codex.seen || []), ...Object.keys(codex.unlocked || {})]);
     const isMaterialKnown = entry => creatureResourceRecordState(entry, {
       seen: naturalSeen,
@@ -643,7 +648,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       manualLights: UI.materialManualLights
     }).known;
 
-    const state = (api && api.domains && api.domains.getEvaluatedState && api.domains.getEvaluatedState('material')) || {};
+    const state = awLoreCachedEvaluatedState(api, 'material', null) || {};
     const resources = [...(state.materials || []), ...(state.rows || []).filter(row => row && (!row.domain || row.domain === 'material'))];
     const resourceMap = new Map(resources.map(row => [row.name || row.entry && row.entry.name || row.id, row]));
 
@@ -817,37 +822,42 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       });
     });
 
-    let readerHtml = '<div class="aw-note-muted">点击左侧材料查看详情。</div>';
-    let detail = null;
-    if (selected) {
+    const buildDetail = entry => {
+      if (!entry) return { entry: null, entryId: '', detail: null, html: '<div class="aw-note-muted">点击左侧材料查看详情。</div>' };
+      const entryId = creatureResourceEntryId(entry);
+      const record = creatureResourceRecordState(entry, {
+        seen: naturalSeen, manualUnlocked: UI.materialManualUnlocked, manualLights: UI.materialManualLights
+      });
+      const peek = creatureResourcePeekState(UI, stateBag, 'material', entryId);
+      if (!peek.target && peek.fields.size > 0) peek.fields.clear();
       const hasPoolApi = Boolean(api && api.pool && (api.pool.getItemPolicy || api.pool.setItemMode));
-      const policy = hasPoolApi && api.pool.getItemPolicy
-        ? api.pool.getItemPolicy('material', selectedId)
+      const policy = hasPoolApi
+        ? (awLoreCachedPoolPolicy(api, 'material', entryId, null) || { mode: 'normal', muted: false })
         : { mode: 'normal', muted: false };
-      detail = creatureResourceRenderDetail({
-        c,
-        UI,
-        opts,
-        api,
-        kind: 'material',
-        pageState: stateBag,
-        entry: selected,
-        entryId: selectedId,
-        editBtnHtml: typeof renderEditBtn === 'function' ? renderEditBtn(c, selectedId, selected) : undefined,
-        resource: resourceMap.get(selected.name),
-        known: selectedRecord.known,
-        natural: selectedRecord.natural,
-        manual: selectedRecord.manual,
-        browseAll: stateBag.browseAll,
-        peek: selectedPeek,
-        pureChassis,
-        occultEnabled,
-        policy,
+      const detail = creatureResourceRenderDetail({
+        c, UI, opts, api, kind: 'material', pageState: stateBag, entry, entryId,
+        editBtnHtml: typeof renderEditBtn === 'function' ? renderEditBtn(c, entryId, entry) : undefined,
+        resource: resourceMap.get(entry.name), known: record.known, natural: record.natural, manual: record.manual,
+        browseAll: stateBag.browseAll, peek, pureChassis, occultEnabled, policy,
         allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
         allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted)
       });
-      readerHtml = detail.html;
-    }
+      return { entry, entryId, detail, record, peek, html: detail.html };
+    };
+    const bindDetail = (readerEl, built) => {
+      if (!built.entry || !built.detail) return;
+      creatureResourceBindDetailActions(readerEl, {
+        c, UI, opts, api, kind: 'material', pageState: stateBag, entry: built.entry, entryId: built.entryId,
+        known: built.record.known, natural: built.record.natural, manual: built.record.manual,
+        browseAll: stateBag.browseAll, peek: built.peek, idInfo: built.detail.idInfo, cueActive: built.detail.cueActive,
+        allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
+        allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted), onRender: rerender,
+        onReset: () => {
+          revokeCodexManualEntries(UI, opts, 'material', built.entryId);
+          creatureResourceClearPeek(UI, stateBag, 'material');
+        }
+      });
+    };
 
     const eligibleMatCount = Number.isFinite(Number(state && state.eligibleCounts && state.eligibleCounts.material))
       ? Number(state.eligibleCounts.material)
@@ -855,46 +865,42 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     const guaranteedMatCount = Array.isArray(state && state.guaranteedRefs)
       ? state.guaranteedRefs.filter(r => String(r).startsWith('material:') && !String(r).startsWith('material:plant:')).length
       : resources.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
-    const { readerEl } = mountWorkbenchSplitPanes(shell, c, {
-      entryKey: selectedId,
-      readerHtml,
-      dirCfg: {
-        items,
-        headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${eligibleMatCount}（当前伴生必现：${guaranteedMatCount}）</div>`,
-        pickAttrName: 'data-aw-material-pick',
-        emptyText: entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
-        onSelect: id => {
-          if (id !== stateBag.selectedId) creatureResourceClearPeek(UI, stateBag, 'material');
-          stateBag.selectedId = id;
+    const dirConfig = {
+      items,
+      headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${eligibleMatCount}（当前伴生必现：${guaranteedMatCount}）</div>`,
+      pickAttrName: 'data-aw-material-pick',
+      emptyText: entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
+      onSelect: id => {
+        const next = list.find(entry => creatureResourceEntryId(entry) === id || entry.id === id || entry.name === id) || null;
+        if (!next) return;
+        const nextCanonicalId = creatureResourceEntryId(next);
+        const switched = nextCanonicalId !== stateBag.selectedId;
+        const hadMatPeek = Boolean(
+          stateBag.peekEntryId ||
+          stateBag.peekImageId ||
+          (stateBag.peekFields && stateBag.peekFields.size > 0) ||
+          UI.materialPeekEntryId ||
+          UI.materialPeekImageId ||
+          (UI.materialPeekFields && UI.materialPeekFields.size > 0)
+        );
+        if (switched) creatureResourceClearPeek(UI, stateBag, 'material');
+        stateBag.selectedId = nextCanonicalId;
+        if (switched && hadMatPeek) {
           rerender();
+          return;
         }
+        const renderSelected = () => {
+          const built = buildDetail(next);
+          const mounted = updateCodexReaderSelection(shell, dirConfig, built.entryId, built.html);
+          bindDetail(mounted.readerEl, built);
+        };
+        if (extraOpts && extraOpts.codexCache) awLoreWithCodexCache(extraOpts.codexCache, renderSelected);
+        else renderSelected();
       }
-    });
-    if (!selected || !detail) return;
-    creatureResourceBindDetailActions(readerEl, {
-      c,
-      UI,
-      opts,
-      api,
-      kind: 'material',
-      pageState: stateBag,
-      entry: selected,
-      entryId: selectedId,
-      known: selectedRecord.known,
-      natural: selectedRecord.natural,
-      manual: selectedRecord.manual,
-      browseAll: stateBag.browseAll,
-      peek: selectedPeek,
-      idInfo: detail.idInfo,
-      cueActive: detail.cueActive,
-      allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
-      allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted),
-      onRender: rerender,
-      onReset: () => {
-        revokeCodexManualEntries(UI, opts, 'material', selectedId);
-        creatureResourceClearPeek(UI, stateBag, 'material');
-      }
-    });
+    };
+    const initialDetail = buildDetail(selected);
+    const { readerEl } = mountWorkbenchSplitPanes(shell, c, { entryKey: initialDetail.entryId, readerHtml: initialDetail.html, dirCfg: dirConfig });
+    bindDetail(readerEl, initialDetail);
   }
 
   return {
@@ -909,6 +915,15 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
         state.selectedId = name;
         state.search = '';
       }
+    },
+    applySelection(derived, pageState, liveCtx, selectedId) {
+      const rows = derived && (derived.entries || derived.list || derived.resources) || [];
+      const id = String(selectedId || '');
+      const next = rows.find(entry => entry && [creatureResourceEntryId(entry), entry.id, entry.name].some(key => key != null && String(key) === id)) || null;
+      if (!next || !pageState) return;
+      const canonicalId = creatureResourceEntryId(next);
+      if (pageState.selectedId !== canonicalId) creatureResourceClearPeek((liveCtx && liveCtx.UI) || baseCtx.UI, pageState, 'material');
+      pageState.selectedId = canonicalId;
     },
     render
   };

@@ -19,44 +19,105 @@ function createChatVarVault(host) {
   if (vaultByHostFacade.has(host)) return vaultByHostFacade.get(host);
   const scope = { type: 'chat' };
   let active = null;
+  let chatReadCache = null;
+  let chatReadSource = null;
+  let chatReadSourceValues = null;
+  let chatReadRevision = 0;
 
-  function commit(previous, patch) {
+  function invalidateChatReadCache() {
+    chatReadCache = null;
+    chatReadSource = null;
+    chatReadSourceValues = null;
+    chatReadRevision++;
+  }
+  function rememberChatRead(raw) {
+    chatReadCache = vaultCacheSnapshot(raw);
+    chatReadSource = raw;
+    chatReadSourceValues = vaultCacheSourceValues(raw);
+  }
+  function syncChatReadSource() {
+    if (!chatReadCache || !chatReadSource || !chatReadSourceValues) return;
+    const present = new Set(Object.getOwnPropertyNames(chatReadSource));
+    for (const key of Object.keys(chatReadCache)) if (!present.has(key)) delete chatReadCache[key];
+    for (const key of present) {
+      let value;
+      try { value = chatReadSource[key]; } catch { continue; }
+      if (vaultCacheOwnedKey(key)) {
+        if (chatReadSourceValues[key] !== value) chatReadCache[key] = vaultCacheClone(value);
+      } else {
+        chatReadCache[key] = value;
+      }
+      chatReadSourceValues[key] = value;
+    }
+  }
+  function cachedChatVariables() {
+    if (chatReadCache) {
+      syncChatReadSource();
+      return vaultCloneChatView(chatReadCache);
+    }
+    const raw = host.getVariables?.(scope) || {};
+    rememberChatRead(raw);
+    return vaultCloneChatView(chatReadCache);
+  }
+  function commit(previous, patch, replaceAll = false) {
     const keys = Object.keys(patch);
     if (!keys.length) return;
+    const next = replaceAll ? { ...patch } : { ...previous, ...patch };
     const merge = host.insertOrAssignVariables;
     const replace = host.replaceVariables;
     if (typeof replace === 'function' && (typeof merge !== 'function' || keys.some(key => vaultDropsKeys(previous[key], patch[key])))) {
-      replace({ ...previous, ...patch }, scope);
+      replace(next, scope);
     } else if (typeof merge === 'function') {
       merge(patch, scope);
     } else {
       throw new Error('Chat variables are not writable');
     }
+    try {
+      const raw = host.getVariables?.(scope) || {};
+      rememberChatRead(raw);
+    } catch {
+      // The host write succeeded but a transient getter may still be unavailable.
+      chatReadCache = vaultCacheSnapshot(next);
+      chatReadSource = null;
+      chatReadSourceValues = null;
+    }
+    chatReadRevision++;
   }
 
   const chatHost = new Proxy({}, {
     get(_target, key) {
       if (key === 'afterAstariaChatCommit') return fn => active ? active.afterCommit.push(fn) : fn();
       // Route legacy writers through one arbitration point, including replace-only hosts.
-      if (key === 'replaceVariables') return undefined;
+      if (key === 'replaceVariables' && typeof host.replaceVariables === 'function') {
+        return (next, options) => {
+          if (options?.type !== 'chat') return host.replaceVariables(next, options);
+          if (active) {
+            active.patch = vaultCacheSnapshot(next || {});
+            active.replace = true;
+            active.view = null;
+          } else commit(cachedChatVariables(), next || {}, true);
+        };
+      }
       if (key === 'getVariables' && typeof host.getVariables === 'function') {
         return options => {
-          if (options?.type !== 'chat' || !active) return host.getVariables(options);
-          if (!active.view) active.view = { ...active.previous, ...active.patch };
+          if (options?.type !== 'chat') return host.getVariables(options);
+          if (!active) return cachedChatVariables();
+          if (!active.view) active.view = active.replace ? { ...active.patch } : { ...active.previous, ...active.patch };
           // Callers historically receive an isolated clone and may mutate nested
           // arrays (journals/landmarks) before staging a replacement.
-          return vaultClone(active.view);
+          return vaultCloneChatView(active.view);
         };
       }
       if (key === 'insertOrAssignVariables' && (typeof host.insertOrAssignVariables === 'function' || typeof host.replaceVariables === 'function')) {
         return (patch, options) => {
           if (options?.type !== 'chat') return host.insertOrAssignVariables?.(patch, options);
           if (active) {
-            Object.assign(active.patch, vaultClone(patch));
+            Object.assign(active.patch, vaultCacheSnapshot(patch));
             active.view = null;
-          } else commit(host.getVariables?.(scope) || {}, patch);
+          } else commit(cachedChatVariables(), patch);
         };
       }
+      if (key === 'clearChatCache') return invalidateChatReadCache;
       return host[key];
     },
     set(_target, key, value) { return Reflect.set(host, key, value); }
@@ -64,18 +125,17 @@ function createChatVarVault(host) {
 
   function run(work) {
     if (active) throw new Error('Chat transactions must not be nested');
-    const vars = host.getVariables?.(scope) || {};
-    const previous = vaultClone(Object.fromEntries(Object.getOwnPropertyNames(vars).map(key => [key, vars[key]])));
+    const previous = cachedChatVariables();
     const migration = migrateChatVarsOnce(previous);
     const migrationPatch = {};
     for (const key of migration.changedKeys) migrationPatch[key] = migration.vars[key];
-    const tx = { previous, patch: migrationPatch, view: null, afterCommit: [] };
+    const tx = { previous, patch: migrationPatch, replace: false, view: null, afterCommit: [] };
     let result;
     active = tx;
     try {
       result = work();
       if (typeof result?.then === 'function') throw new Error('Chat transactions must be synchronous');
-      commit(tx.previous, tx.patch);
+      commit(tx.previous, tx.patch, tx.replace);
     } finally {
       active = null;
     }
@@ -118,14 +178,48 @@ function createChatVarVault(host) {
     chatHost.insertOrAssignVariables(patch, scope);
   }
 
-  const vault = { host: chatHost, run, rollbackAfterFloor };
+  const vault = { host: chatHost, run, rollbackAfterFloor, getRevision: () => chatReadRevision };
   vaultByHostFacade.set(chatHost, vault);
   return vault;
 }
 
+function vaultCacheOwnedKey(key) {
+  return key.startsWith('astaria_') || key.startsWith('aw_') || key.startsWith('__astaria');
+}
+function vaultCacheClone(value) {
+  if (Array.isArray(value)) return value.map(vaultCacheClone);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const key of Object.keys(value)) out[key] = vaultCacheClone(value[key]);
+  return out;
+}
+function vaultCacheSnapshot(value) {
+  const out = {};
+  for (const key of Object.getOwnPropertyNames(value || {})) {
+    try {
+      // Host-owned MVU/stat_data stays by reference; only plugin-owned state is cloned.
+      out[key] = vaultCacheOwnedKey(key) ? vaultCacheClone(value[key]) : value[key];
+    } catch {
+      // A host getter can deliberately fail during an in-flight generation.
+      // Do not turn that read failure into a cache/write failure.
+    }
+  }
+  return out;
+}
+function vaultCacheSourceValues(value) {
+  const out = {};
+  for (const key of Object.getOwnPropertyNames(value || {})) {
+    try { out[key] = value[key]; } catch { /* transient getter failure */ }
+  }
+  return out;
+}
+function vaultCloneChatView(value) {
+  const out = { ...value };
+  for (const key of Object.keys(out)) if (vaultCacheOwnedKey(key)) out[key] = vaultCacheClone(out[key]);
+  return out;
+}
 function vaultClone(value) {
-  // Works in hosts where structuredClone is unavailable, including the bundled VM test host.
-  return JSON.parse(JSON.stringify(value));
+  return vaultCacheClone(value);
 }
 
 // Keep existing physical keys intact. UI reads local storage before top storage;

@@ -639,6 +639,9 @@ function getAwMapHudCss() {
         box-shadow: 0 2px 6px rgba(30, 20, 10, 0.36);
         color: #3d2a16;
       }
+      .aw-custom-pin-head svg {
+        width: 13px; height: 13px; display: block; flex-shrink: 0;
+      }
       .aw-custom-pin-tip {
         width: 0; height: 0;
         border-left: 4px solid transparent;

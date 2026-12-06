@@ -230,7 +230,7 @@ function debugAlternativeStructures(doc) {
 function formatCreatureImage(entry, concealed, surface, options = {}) {
   // Legacy cards retain the historical silhouette; reveal URLs never leave the DTO projection.
   if (concealed) {
-    if (!entry?.imageUrl) return ''; return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
+    if (!entry?.imageUrl) return ''; return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette aw-codex-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
   }
   const urls = publicTermImageUrls(entry);
   if (!urls.length) return '';
@@ -309,6 +309,17 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
   }
   return { rows, byName, domains: PUBLIC_DOMAINS, labels: PUBLIC_DOMAIN_LABELS };
 }
+function tfNormalizeMiniDomain(domain) {
+  const aliases = { creature: 'monster', phenomena: 'phenology', flora: 'plant' };
+  const value = String(domain || '').trim();
+  return aliases[value] || value || 'weather';
+}
+
+function tfMiniDomainLabel(index, domain) {
+  const id = tfNormalizeMiniDomain(domain);
+  return (index && index.labels && index.labels[id]) || ({ weather: '天象', monster: '生物', plant: '植物', material: '材料', phenology: '现象' }[id]) || '天象';
+}
+
 function findPublicTermRows(index, name, domain) {
   const rows = index?.byName?.get?.(name) || []; if (!domain) return rows[0] ? [rows[0]] : []; const aliases = domain === 'creature' ? ['monster', 'plant'] : domain === 'phenomena' ? ['phenology'] : [domain]; const exact = rows.find(row => aliases.includes(row.domain)); return exact ? [exact] : [];
 }
@@ -705,14 +716,14 @@ function createTextFloatController(host, options) {
     ensureStyle(); const shell = ensureMiniCodexShell(doc); const mc = TF.miniCodex; syncThemeVarsTo(mc); applySizeVars(mc, 'mini'); if (shell.bodyDiv.classList) {
       if (TF.prefs.miniWidth < 370) shell.bodyDiv.classList.add('aw-mini-body--stack'); else shell.bodyDiv.classList.remove('aw-mini-body--stack');
     }
-    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = TF.miniDomain; const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; shell.searchInp.setAttribute('placeholder', `搜${index.labels[domain]}…`); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const searchLow = String(TF.miniSearch || '').trim().toLowerCase(); const filtered = entries.filter(row => {
+    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = tfNormalizeMiniDomain(TF.miniDomain); TF.miniDomain = domain; const domainLabel = tfMiniDomainLabel(index, domain); const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; shell.searchInp.setAttribute('placeholder', `搜${domainLabel}…`); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const searchLow = String(TF.miniSearch || '').trim().toLowerCase(); const filtered = entries.filter(row => {
       if (domain === 'weather' && TF.miniFilterTier !== 'all' && row.entry.tier !== TF.miniFilterTier) return false; if (TF.miniFilterStatus === 'unlocked' && !row.unlocked) return false;
       // Browse-all reveals display text only; it never makes hidden DTO fields searchable.
       const hay = `${row.unlocked ? row.searchText : ''} ${index.labels[domain]} ${row.domain === 'weather' ? (TF_TIER_LABELS[row.entry.tier] || '') : ''}`.toLowerCase(); return !searchLow || hay.includes(searchLow);
     }).sort((a, b) => Number(b.unlocked) - Number(a.unlocked) || a.entry.name.localeCompare(b.entry.name, 'zh')); const selected = filtered.find(row => row.entry.name === TF.miniSelectedName && row.domain === domain)
       || entries.find(row => row.entry.name === TF.miniSelectedName) || filtered[0] || null; if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.entry.name; const domainTabs = index.domains.map(id => `<button type="button" class="aw-mini-chip ${domain === id ? 'aw-mini-chip--on' : ''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
     shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
-        <span>${index.labels[domain]}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
+        <span data-aw-mc-title="1">${domainLabel}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
         <span style="display:inline-flex;gap:3px;flex-wrap:wrap">${domainTabs}</span>
       </div>
       <div style="display:flex;align-items:center;gap:5px">
@@ -743,7 +754,7 @@ function createTextFloatController(host, options) {
     });
   }
   function openMiniCodex(termName, anchorEl, domain) {
-    if (!TF.doc) return false; TF.miniOpen = true; TF.miniDomain = domain || TF.activeDomain || 'weather'; TF.miniSelectedName = String(termName || ''); TF.miniFilterStatus = 'all'; TF.miniFilterTier = 'all'; renderMiniCodex(); positionMiniCodex(anchorEl || TF.activeTermEl); return true;
+    if (!TF.doc) return false; const anchorDomain = anchorEl && anchorEl.getAttribute ? anchorEl.getAttribute('data-aw-domain') : ''; TF.miniOpen = true; TF.miniDomain = tfNormalizeMiniDomain(domain || anchorDomain || TF.activeDomain || 'weather'); TF.miniSelectedName = String(termName || ''); TF.miniFilterStatus = 'all'; TF.miniFilterTier = 'all'; renderMiniCodex(); positionMiniCodex(anchorEl || TF.activeTermEl); return true;
   }
   function findCatalogEntry(name) {
     const cat = getWeatherCatalog(); return cat && cat.byName && cat.byName[name];

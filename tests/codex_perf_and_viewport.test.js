@@ -1,0 +1,230 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
+
+test('codex style modules keep balanced braces after concatenation', () => {
+  for (const rel of [
+    'src/ui/styles/baseAndCommonStyles.js',
+    'src/ui/styles/mapHudStyles.js',
+    'src/ui/styles/codexStyles.js',
+    'src/ui/styles/studioStyles.js'
+  ]) {
+    const raw = read(rel);
+    let source = '';
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === '/' && raw[i + 1] === '*') { i = raw.indexOf('*/', i + 2); continue; }
+      if (raw[i] === '\'' || raw[i] === '"') {
+        const quote = raw[i++];
+        while (i < raw.length && raw[i] !== quote) { if (raw[i] === '\\') i++; i++; }
+        continue;
+      }
+      source += raw[i];
+    }
+    let depth = 0;
+    for (const ch of source) {
+      if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+      assert.ok(depth >= 0, `${rel} contains an unmatched closing brace`);
+    }
+    assert.equal(depth, 0, `${rel} must end with balanced braces`);
+  }
+});
+
+test('codex render cache deduplicates domain, presentation, and policy reads', () => {
+  const {
+    awLoreCreateCodexCache,
+    awLoreWithCodexCache,
+    awLoreCachedDomainCodex,
+    awLoreCachedEvaluatedState,
+    awLoreCachedPoolPolicy,
+    resolveCodexEntryPresentation
+  } = require('../src/ui/units/loreArticleUnit');
+  const calls = { codex: 0, evaluated: 0, presentation: 0, policy: 0 };
+  const api = {
+    codex: {
+      getDomainCodex() { calls.codex++; return { unlocked: {} }; },
+      getEntryPresentation() { calls.presentation++; return { isRevealed: false }; }
+    },
+    domains: { getEvaluatedState() { calls.evaluated++; return { rows: [] }; } },
+    pool: { getItemPolicy() { calls.policy++; return { mode: 'normal', muted: false }; } }
+  };
+  const cache = awLoreCreateCodexCache('test');
+  awLoreWithCodexCache(cache, () => {
+    for (let i = 0; i < 3; i++) {
+      awLoreCachedDomainCodex(api, 'creature');
+      awLoreCachedEvaluatedState(api, 'creature');
+      awLoreCachedPoolPolicy(api, 'creature', 'entry-1');
+      resolveCodexEntryPresentation(api, 'creature', { codexId: 'entry-1' }, 'monster');
+    }
+  });
+  assert.deepEqual(calls, { codex: 1, evaluated: 1, presentation: 1, policy: 1 });
+});
+
+test('top-level codex host prefers html and clamp uses the real viewport rect', () => {
+  const { resolveTopLevelMountHost } = require('../src/ui/host/docBridge');
+  const { codexOffsetBounds } = require('../src/ui/units/splitShellUnit');
+  const html = { tagName: 'HTML' };
+  const body = { tagName: 'BODY' };
+  const doc = { documentElement: html, body, fullscreenElement: null };
+  assert.equal(resolveTopLevelMountHost(doc), html);
+  const fullscreen = { tagName: 'DIV', appendChild() {} };
+  doc.fullscreenElement = fullscreen;
+  assert.equal(resolveTopLevelMountHost(doc), fullscreen);
+  doc.fullscreenElement = null;
+  doc.defaultView = { visualViewport: { width: 1000, height: 600, offsetLeft: 0, offsetTop: 0 } };
+  const modal = { getBoundingClientRect: () => ({ left: 100, top: 50, width: 400, height: 300 }) };
+  const bounds = codexOffsetBounds(modal, { codexDx: 0, codexDy: 0 }, doc);
+  assert.deepEqual(
+    { minDx: bounds.minDx, maxDx: bounds.maxDx, minDy: bounds.minDy, maxDy: bounds.maxDy },
+    { minDx: -292, maxDx: 292, minDy: -142, maxDy: 142 }
+  );
+});
+
+test('codex cache buckets survive page switches and selection-only renders', () => {
+  const { awLoreCodexCacheSignature, awLoreGetCodexCache } = require('../src/ui/units/loreArticleUnit');
+  const UI = { msgId: 7, snapshot: { time: { slot: 1 }, location: 'a' }, _tickRevision: 1 };
+  const sig = awLoreCodexCacheSignature(UI);
+  const weather = awLoreGetCodexCache(UI, 'weather', sig);
+  const phenology = awLoreGetCodexCache(UI, 'phenology', sig);
+  assert.notEqual(weather, phenology);
+  assert.equal(awLoreGetCodexCache(UI, 'weather', sig), weather);
+  UI.snapshot.time.slot = 2;
+  UI.snapshot.location = 'b';
+  UI._tickRevision = 99;
+  assert.equal(awLoreCodexCacheSignature(UI), sig);
+  assert.equal(awLoreGetCodexCache(UI, 'weather', sig), weather);
+  UI.msgId = 8;
+  const nextSig = awLoreCodexCacheSignature(UI);
+  assert.notEqual(awLoreGetCodexCache(UI, 'weather', nextSig), weather);
+  assert.notEqual(awLoreGetCodexCache(UI, 'phenology', nextSig), phenology);
+});
+
+test('codex transform uses integer viewport coordinates without fractional centering', () => {
+  const { applyCodexModalTransform } = require('../src/ui/units/splitShellUnit');
+  const props = new Map();
+  const modal = {
+    ownerDocument: { defaultView: { visualViewport: { width: 1000, height: 600, offsetLeft: 0, offsetTop: 0 } } },
+    style: { setProperty: (key, value) => props.set(key, value), removeProperty: key => props.delete(key) },
+    getBoundingClientRect: () => ({ left: 90, top: 10, width: 821, height: 581 })
+  };
+  applyCodexModalTransform(modal, { codexDx: 0, codexDy: 0, codexW: 821, codexH: 581 });
+  assert.equal(props.get('--aw-codex-left'), '90px');
+  assert.equal(props.get('--aw-codex-top'), '10px');
+  assert.equal(props.get('--aw-codex-transform'), 'none');
+});
+
+test('creature selection never pins and local reader swap preserves directory nodes', () => {
+  const creature = read('src/ui/pages/creatureCodexPage.js');
+  assert.doesNotMatch(creature, /pinTop:\s*view\.selected/);
+  assert.match(creature, /pinTop:\s*false/);
+  const directory = read('src/ui/units/directoryTreeUnit.js');
+  assert.match(directory, /function updateCodexReaderSelection/);
+  assert.match(directory, /previousPick = String\(readerEl\._awLastEntryKey/);
+  assert.match(directory, /setActive\(findPick\(previousPick\), false\)/);
+  assert.match(directory, /setActive\(findPick\(nextPick\), true\)/);
+});
+
+test('step-5 takeover contracts: 34px centered vertical tabs, integer 12px font, unescaped landmark SVG glyph, non-destructive prewarm, dynamic mini-codex title, and unclipped celsius slider label', () => {
+  const codexCss = read('src/ui/styles/codexStyles.js');
+  const baseCss = read('src/ui/styles/baseAndCommonStyles.js');
+  const mapCss = read('src/ui/styles/mapHudStyles.js');
+  const studioCss = read('src/ui/styles/studioStyles.js');
+  const landmarksSrc = read('src/ui/map/mapCustomLandmarks.js');
+  const registrySrc = read('src/ui/registry/codexPageRegistry.js');
+  const textFloatSrc = read('src/textFloat.js');
+
+  assert.match(codexCss, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*28px/);
+  assert.match(codexCss, /font:\s*12px\/1\.55/);
+  assert.match(codexCss, /#__aw_codex_modal__\s+\.aw-codex-domain-tabs\s*\{[\s\S]*?overflow:\s*visible;/);
+  assert.match(codexCss, /#__aw_codex_modal__\s+\.aw-codex-domain-tabs\s+\.aw-chip\s*\{[\s\S]*?display:\s*flex;\s*align-items:\s*center;\s*justify-content:\s*center;/);
+  assert.match(codexCss, /\.aw-codex-foot\s*\{[\s\S]*?justify-content:\s*flex-end;/);
+  assert.match(codexCss, /\.aw-codex-resize-grip\s*\{[\s\S]*?width:\s*22px;\s*height:\s*22px;[\s\S]*?font-size:\s*12px;/);
+  assert.match(baseCss, /backdrop-filter:\s*none;/);
+  assert.match(mapCss, /\.aw-custom-pin-head\s+svg\s*\{\s*width:\s*13px;\s*height:\s*13px;/);
+  assert.match(studioCss, /\.aw-dev-range-row\s*\{[\s\S]*?minmax\(140px,\s*max-content\)/);
+  assert.doesNotMatch(landmarksSrc, /<span class="aw-custom-pin-head">\$\{esc\(glyph\)\}<\/span>/);
+  assert.match(landmarksSrc, /<span class="aw-custom-pin-head">\$\{glyph\}<\/span>/);
+  assert.doesNotMatch(registrySrc, /replaceChildren\(\.\.\.snapshot/);
+  assert.match(textFloatSrc, /<span data-aw-mc-title="1">\$\{domainLabel\}图鉴<\/span>/);
+});
+
+test('syncThemeVariablesTo scans frames in reverse past 30 floors, skips empty [data-page="map"], and updates --aw-host-* and --theme-*', () => {
+  const { syncThemeVariablesTo } = require('../src/ui/host/docBridge');
+  const makeFrame = (varsObj, hasMap = true) => {
+    const mapEl = { tagName: 'DIV' };
+    const doc = {
+      querySelectorAll: () => (hasMap ? [mapEl] : []),
+      querySelector: () => (hasMap ? mapEl : null),
+      body: { firstElementChild: mapEl },
+      documentElement: {}
+    };
+    const win = {
+      document: doc,
+      getComputedStyle: el => ({
+        fontFamily: 'serif',
+        getPropertyValue: k => (el === mapEl && varsObj && varsObj[k]) ? varsObj[k] : ''
+      })
+    };
+    doc.defaultView = win;
+    return win;
+  };
+
+  // 34 frames: frame 0 has old parchment theme, frame 32 has dark wine theme, frame 33 has empty [data-page="map"]
+  const frames = [];
+  frames.push(makeFrame({ '--theme-card-bg': '#faf5ea', '--theme-primary-bg': '#9a7438', '--theme-text-primary': '#2b2117' }));
+  for (let i = 1; i < 32; i++) frames.push(makeFrame(null));
+  frames.push(makeFrame({ '--theme-card-bg': '#241216', '--theme-primary-bg': '#b91c1c', '--theme-text-primary': '#fde8e8', '--theme-surface-muted': '#33181e' }));
+  frames.push(makeFrame({})); // newest frame 33 has [data-page="map"] but empty theme vars -> must be skipped!
+
+  const props = new Map();
+  const targetEl = {
+    ownerDocument: frames[0].document,
+    style: {
+      setProperty: (k, v) => props.set(k, v),
+      removeProperty: k => props.delete(k)
+    }
+  };
+  const host = { top: { frames, document: frames[0].document } };
+  syncThemeVariablesTo(targetEl, frames[0].document, host);
+
+  assert.equal(props.get('--theme-card-bg'), '#241216');
+  assert.equal(props.get('--aw-host-card-bg'), '#241216');
+  assert.equal(props.get('--theme-primary-bg'), '#b91c1c');
+  assert.equal(props.get('--aw-host-brass'), '#b91c1c');
+  assert.equal(props.get('--aw-host-ink'), '#fde8e8');
+});
+
+test('phenology peek reveals ONLY the single peeked entry in left directory and re-masks on switch', () => {
+  const { buildView } = require('../src/ui/pages/phenologyCodexAdapter');
+  const UI = {
+    phenologyPeekEntryId: 'p1',
+    phenologyPeekFields: new Set(['__all__', '__title__'])
+  };
+  const pageState = { peekFields: UI.phenologyPeekFields };
+  const ctx = {
+    UI,
+    opts: {
+      getPhenology: () => ({
+        entries: [
+          { id: 'p1', name: '霜叶初凝', body: '现象分类：良性\n现象归卷：自然\n景象：霜叶。' },
+          { id: 'p2', name: '地脉苦泉', body: '现象分类：恶性\n现象归卷：自然\n景象：苦泉。' }
+        ],
+        unlocked: {}
+      })
+    }
+  };
+  const view = buildView(ctx, pageState, {});
+  const row1 = view.filtered.find(r => r.id === 'p1');
+  const row2 = view.filtered.find(r => r.id === 'p2');
+  assert.equal(row1.peeked, true, 'target entry p1 is peeked');
+  assert.equal(row1.revealed, true, 'target entry p1 is revealed');
+  assert.equal(row2.peeked, false, 'non-target entry p2 must NOT be peeked');
+  assert.equal(row2.revealed, false, 'non-target entry p2 must stay masked as ???');
+});
+
+
+

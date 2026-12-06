@@ -98,7 +98,8 @@ function bindDirectoryTreeEvents(listEl, config) {
 
   if (cfg.savedScrollTop != null && Number.isFinite(Number(cfg.savedScrollTop))) {
     const nextScrollTop = Math.max(0, Number(cfg.savedScrollTop));
-    if (Number(listEl.scrollTop) !== nextScrollTop) listEl.scrollTop = nextScrollTop;
+    if (nextScrollTop > 0 && Number(listEl.scrollTop) !== nextScrollTop) listEl.scrollTop = nextScrollTop;
+    else if (nextScrollTop === 0 && listEl._awHadNonzeroScroll) { listEl.scrollTop = 0; listEl._awHadNonzeroScroll = false; }
   }
 
   listEl.onclick = ev => {
@@ -286,12 +287,14 @@ function mountOrUpdateDirectoryTree(containerEl, config) {
   const bound = canPatchSelectionOnly
     ? newListEl
     : bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: targetScroll }));
-  if (Number(newListEl.scrollTop) !== targetScroll) newListEl.scrollTop = targetScroll;
+  if (targetScroll > 0 && Number(newListEl.scrollTop) !== targetScroll) newListEl.scrollTop = targetScroll;
+  else if (targetScroll === 0 && newListEl._awHadNonzeroScroll) { newListEl.scrollTop = 0; newListEl._awHadNonzeroScroll = false; }
 
   if (typeof newListEl.addEventListener === 'function' && !newListEl._awScrollTracked) {
     newListEl._awScrollTracked = true;
     newListEl.addEventListener('scroll', () => {
       containerEl._awLastListScrollTop = newListEl.scrollTop;
+      newListEl._awHadNonzeroScroll = newListEl.scrollTop > 0;
     }, { passive: true });
   }
 
@@ -334,6 +337,39 @@ function createDirectoryTreeUnit(defaultConfig) {
   };
 }
 
+function updateCodexReaderSelection(shell, dirCfg, entryKey, readerHtml) {
+  const bodyDiv = shell && shell.bodyDiv;
+  if (!bodyDiv) return { listEl: null, readerEl: null };
+  const listEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
+  const readerEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
+  if (!readerEl) return { listEl, readerEl };
+  const previousPick = String(readerEl._awLastEntryKey || '');
+  const nextPick = String(entryKey || '');
+  const nextHtml = readerHtml || '';
+  if (readerEl._awLastReaderHtml !== nextHtml) readerEl.innerHTML = nextHtml;
+  readerEl._awLastReaderHtml = nextHtml;
+  readerEl._awLastEntryKey = nextPick;
+  readerEl.scrollTop = 0;
+  const pickAttr = dirCfg && dirCfg.pickAttrName || 'data-aw-dir-pick';
+  if (listEl && typeof listEl.querySelectorAll === 'function' && previousPick !== nextPick) {
+    const findPick = value => {
+      if (!value) return null;
+      const escaped = String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      return listEl.querySelector(`[${pickAttr}="${escaped}"]`);
+    };
+    const setActive = (btn, active) => {
+      if (!btn) return;
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('aw-codex-item--sel', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (active) btn.setAttribute('aria-current', 'true');
+      else if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-current');
+    };
+    setActive(findPick(previousPick), false);
+    setActive(findPick(nextPick), true);
+  }
+  return { listEl, readerEl };
+}
+
 function mountWorkbenchSplitPanes(shell, ctx, spec) {
   const bodyDiv = shell && shell.bodyDiv;
   if (!bodyDiv) return { listEl: null, readerEl: null };
@@ -347,8 +383,8 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
   const readerExtra = s.readerClass ? ` ${s.readerClass}` : '';
   const readerFullClass = `aw-codex-reader${readerExtra} aw-codex-reader--${theme}`;
   const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
-  const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector(listClassSelector) : null;
-  const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector(readerClassSelector) : null;
+  const existingListEl = bodyDiv.querySelector ? (bodyDiv.querySelector('.aw-codex-list') || bodyDiv.querySelector(listClassSelector)) : null;
+  const existingReaderEl = bodyDiv.querySelector ? (bodyDiv.querySelector('.aw-codex-reader') || bodyDiv.querySelector(readerClassSelector)) : null;
 
   const prevListScroll = existingListEl
     ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
@@ -368,6 +404,7 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
     existingListEl.parentElement === bodyDiv &&
     existingReaderEl.parentElement === bodyDiv
   ) {
+    existingListEl.setAttribute('class', dirCfg.listClass ? `aw-codex-list ${dirCfg.listClass}` : 'aw-codex-list');
     mountOrUpdateDirectoryTree(existingListEl, dirCfg);
     existingReaderEl.setAttribute('class', readerFullClass);
     const nextHtml = s.readerHtml || '';
@@ -409,6 +446,7 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
 
 module.exports = {
   renderDirectoryTreeHtml,
+  updateCodexReaderSelection,
   bindDirectoryTreeEvents,
   mountOrUpdateDirectoryTree,
   mountWorkbenchSplitPanes,

@@ -6,7 +6,7 @@ const {
   isCodexCueActive,
   renderCodexIllustrationHtml
 } = require('../host/overlayManager');
-const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { mountWorkbenchSplitPanes, updateCodexReaderSelection } = require('../units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, sortCodexDirectoryGroups, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
@@ -21,7 +21,12 @@ const {
   resolveCustomManifestLayout,
   renderCustomDomainArticleHtml,
   renderCodexDetailCard,
-  bindCodexDetailActions
+  bindCodexDetailActions,
+  awLoreCodexCacheSignature,
+  awLoreCachedDomainState,
+  awLoreGetCodexCache,
+  awLoreWithCodexCache,
+  awLoreCachedPoolPolicy
 } = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
@@ -365,16 +370,20 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
-  function renderDeclarativeUnitsPage(page, shell, pageState) {
-    const units = page.units || {};
-    const derived = typeof page.resolveContext === 'function'
-      ? (page.resolveContext(liveCtx, pageState) || {})
-      : {};
+  function renderDeclarativeUnitsPage(page, shell, pageState, extraOpts = {}) {
+    const selectionCache = extraOpts.selectionOnly ? shell._awCodexSelectionCache : null;
+    const units = selectionCache && selectionCache.pageId === page.id ? selectionCache.units : (page.units || {});
+    const selectedBeforeResolve = String(pageState.selectedId || '');
+    const derived = selectionCache && selectionCache.pageId === page.id
+      ? selectionCache.derived
+      : (typeof page.resolveContext === 'function' ? (page.resolveContext(liveCtx, pageState) || {}) : {});
     const resolveSpec = spec => (typeof spec === 'function' ? spec(derived, pageState, liveCtx) : spec);
     const theme = (liveCtx.UI && liveCtx.UI.codexTheme) || 'journal';
     const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
     const sortMode = resolveCodexDomainSortMode(liveCtx.UI, page.id, pageState);
 
+    let dirConfig = selectionCache && selectionCache.pageId === page.id ? selectionCache.dirConfig : null;
+    if (!extraOpts.selectionOnly || !dirConfig) {
     // 1. Header
     const hdr = resolveSpec(units.header) || {};
     const title = hdr.title || page.title || page.label || page.id;
@@ -517,7 +526,8 @@ function createCodexPageRegistry(ctx) {
         ? it
         : Object.assign({}, it, { active: String(it && it.id) === String(pageState.selectedId) })
     );
-    const dirConfig = Object.assign({}, dirSpec, {
+    dirConfig = Object.assign({}, dirSpec, {
+      selectedId: String(pageState.selectedId || ''),
       items: sortedRawItems.map(decorateItem),
       groups: sortedGroups
         ? sortedGroups.map(g => Object.assign({}, g, {
@@ -526,16 +536,37 @@ function createCodexPageRegistry(ctx) {
         }))
         : undefined,
       onSelect: (id, btn, ev) => {
+        const prevSelId = String(pageState.selectedId || '');
         const nextSelId = String(id || '');
-        if (nextSelId !== String(pageState.selectedId || '')) {
+        const UI = liveCtx.UI || {};
+        const hadActivePeek = Boolean(
+          pageState.peekEntryId ||
+          pageState.peekImageEntryId ||
+          (pageState.peekFields && pageState.peekFields.size > 0) ||
+          UI.weatherPeekEntryName ||
+          UI.weatherPeekImageName ||
+          (UI.weatherPeekFields && UI.weatherPeekFields.size > 0)
+        );
+        if (nextSelId !== prevSelId) {
           pageState.peekEntryId = '';
           pageState.peekImageEntryId = '';
+          if (pageState.peekFields && typeof pageState.peekFields.clear === 'function') pageState.peekFields.clear();
         }
         pageState.selectedId = nextSelId;
         if (typeof dirSpec.onSelect === 'function') {
-          dirSpec.onSelect(pageState.selectedId, pageState, liveCtx, btn, ev);
+          const canonicalId = dirSpec.onSelect(pageState.selectedId, pageState, liveCtx, btn, ev);
+          if (canonicalId != null && String(canonicalId) !== '') pageState.selectedId = String(canonicalId);
         }
-        requestRender(true);
+        const activeSelectionCache = shell._awCodexSelectionCache;
+        if (!extraOpts.selectionOnly && !hadActivePeek && activeSelectionCache && activeSelectionCache.pageId === page.id && typeof page.applySelection === 'function') {
+          page.applySelection(activeSelectionCache.derived, pageState, liveCtx, pageState.selectedId);
+          awLoreWithCodexCache(activeSelectionCache.codexCache, () => renderDeclarativeUnitsPage(page, shell, pageState, { selectionOnly: true }));
+        } else {
+          if (activeSelectionCache && activeSelectionCache.pageId === page.id && typeof page.applySelection === 'function') {
+            page.applySelection(activeSelectionCache.derived, pageState, liveCtx, pageState.selectedId);
+          }
+          requestRender(true);
+        }
       },
       onToggleGroup: (gid, btn, ev) => {
         const key = String(gid || '');
@@ -549,10 +580,13 @@ function createCodexPageRegistry(ctx) {
       }
     });
 
+    }
+
     // Re-evaluate reader units after auto-selecting default item
-    const postDerived = typeof page.resolveContext === 'function'
+    const postDerived = typeof page.resolveContext === 'function' && String(pageState.selectedId || '') !== selectedBeforeResolve
       ? (page.resolveContext(liveCtx, pageState) || {})
       : derived;
+    shell._awCodexSelectionCache = { pageId: page.id, derived: postDerived, units, dirConfig, codexCache: shell._awCodexRenderCache };
     const resolvePostSpec = spec => (typeof spec === 'function' ? spec(postDerived, pageState, liveCtx) : spec);
     const ndimSpec = units.ndimView ? resolvePostSpec(units.ndimView) : null;
     const policySpec = units.poolPolicy ? resolvePostSpec(units.poolPolicy) : null;
@@ -671,12 +705,16 @@ function createCodexPageRegistry(ctx) {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看详情。</div>';
     }
 
-    const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, liveCtx, {
-      keepListScroll: true,
-      listDataAttr: dirConfig.listDataAttr,
-      readerHtml,
-      dirCfg: dirConfig
-    });
+    const mounted = extraOpts.selectionOnly
+      ? updateCodexReaderSelection(shell, dirConfig, pageState.selectedId, readerHtml)
+      : mountWorkbenchSplitPanes(shell, liveCtx, {
+        entryKey: String(pageState.selectedId || ''),
+        keepListScroll: true,
+        listDataAttr: dirConfig.listDataAttr,
+        readerHtml,
+        dirCfg: dirConfig
+      });
+    const { readerEl: readerDiv } = mounted;
     if (editEntryId) {
       bindDetailEditEntryAction(readerDiv, liveCtx, {
         domain: page.id,
@@ -770,6 +808,30 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
+  function prewarmDomainPages(shell, ctx, domains, signature) {
+    const UI = ctx?.UI;
+    if (!UI || !shell || UI._codexPrewarmSignature === signature) return;
+    UI._codexPrewarmSignature = signature;
+    const originalDomain = UI.codexDomain;
+    const api = ctx.opts?.api;
+    for (const domain of domains || []) {
+      if (!domain || domain === originalDomain) continue;
+      const page = pages.get(String(domain));
+      if (!page || !isPageVisible(page, ctx)) continue;
+      const codexCache = awLoreGetCodexCache(UI, domain, signature);
+      awLoreWithCodexCache(codexCache, () => {
+        if (domain === 'creature' || domain === 'phenology') {
+          awLoreCachedDomainState(api, domain, domain === 'creature' ? ctx.opts?.getCreatureState?.() : ctx.opts?.getPhenology?.());
+        } else {
+          awLoreCachedDomainCodex(api, domain);
+          awLoreCachedEvaluatedState(api, domain);
+        }
+        if (typeof page.resolveContext === 'function') {
+          try { page.resolveContext(ctx, getPageState(domain)); } catch (e) { /* ignore prewarm error */ }
+        }
+      });
+    }
+  }
   function renderActivePage(shell, extraOpts) {
     if (!shell) return;
     lastShell = shell;
@@ -788,15 +850,23 @@ function createCodexPageRegistry(ctx) {
     }
 
     const pageState = getPageState(page.id);
+    const cacheSignature = awLoreCodexCacheSignature(liveCtx.UI);
+    const codexCache = awLoreGetCodexCache(liveCtx.UI, page.id, cacheSignature);
+    shell._awCodexRenderCache = codexCache;
+    const renderExtra = Object.assign({}, extraOpts || {}, { codexCache });
     try {
-      if (typeof page.render === 'function') {
-        page.render(liveCtx, shell, pageState, extraOpts || {});
-      } else if (page.units && typeof page.units === 'object') {
-        renderDeclarativeUnitsPage(page, shell, pageState);
-      } else if (shell.bodyDiv) {
-        shell.bodyDiv.innerHTML = '<div class="aw-note-muted" style="padding:16px">该图鉴页未配置渲染器或 units。</div>';
-      }
-      bindLoreLinkButtons(shell);
+      awLoreWithCodexCache(codexCache, () => {
+        if (typeof page.render === 'function') {
+          page.render(liveCtx, shell, pageState, renderExtra);
+        } else if (page.units && typeof page.units === 'object') {
+          renderDeclarativeUnitsPage(page, shell, pageState, renderExtra);
+        } else if (shell.bodyDiv) {
+          shell.bodyDiv.innerHTML = '<div class="aw-note-muted" style="padding:16px">该图鉴页未配置渲染器或 units。</div>';
+        }
+        bindLoreLinkButtons(shell);
+        if (shell.bodyDiv?.setAttribute) shell.bodyDiv.setAttribute('data-aw-rendered-domain', page.id);
+        shell.domain = page.id;
+      });
     } catch (err) {
       renderErrorBoundary(shell, page, err);
     }
@@ -968,7 +1038,7 @@ function createCodexPageRegistry(ctx) {
           st.selectedId = sel.id;
         }
         const pol = sel && opts.api?.pool?.getItemPolicy
-          ? opts.api.pool.getItemPolicy(domainId, sel.id)
+          ? (awLoreCachedPoolPolicy(opts.api, domainId, sel.id, null) || { mode: 'normal', muted: false })
           : { mode: 'normal', muted: false };
         return { meta, title, layout, all, list, picked, sel, pol, chipFieldSpec, chipOptions, activeChip };
       },
@@ -1104,7 +1174,11 @@ function createCodexPageRegistry(ctx) {
     };
   }
 
+  let manifestDomainSignature = null;
   function syncManifestPages() {
+    const revision = liveCtx.UI?._codexDataRevision || 0;
+    if (manifestDomainSignature === revision) return false;
+    manifestDomainSignature = revision;
     const opts = liveCtx.opts || {};
     const doms = opts.api?.domains?.list?.() || [];
     const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
@@ -1154,10 +1228,16 @@ function createCodexPageRegistry(ctx) {
     openCodexForTerm,
     getExtraTokenItems,
     renderActivePage,
+    prewarmDomainPages,
     renderUnitsPage(pageId, shell, pageState, extraOpts) {
       const page = pages.get(String(pageId || ''));
       if (!page || !page.units) return false;
-      renderDeclarativeUnitsPage(page, shell, pageState || getPageState(pageId), extraOpts || {});
+      const state = pageState || getPageState(pageId);
+      const cacheSignature = awLoreCodexCacheSignature(liveCtx.UI);
+      const codexCache = awLoreGetCodexCache(liveCtx.UI, page.id, cacheSignature);
+      shell._awCodexRenderCache = codexCache;
+      awLoreWithCodexCache(codexCache, () => renderDeclarativeUnitsPage(page, shell, state,
+        Object.assign({}, extraOpts || {}, { codexCache })));
       return true;
     },
     syncActiveShell,

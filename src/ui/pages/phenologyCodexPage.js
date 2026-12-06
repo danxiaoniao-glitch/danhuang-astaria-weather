@@ -4,10 +4,10 @@ const {
   openCodexConfirmDialog, toggleStoryShareForUnlockedEntry, askCodexInStory,
   renderEntryMaskDualActionsHtml, renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
-const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { mountWorkbenchSplitPanes, updateCodexReaderSelection } = require('../units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const { bindSegmentedPolicyEvents, updateWorkbenchFilterBar, renderSegmentedPolicyHtml } = require('../units/filterToolbarUnit');
-const { extractLoreFragmentList, bindCodexDetailActions, renderCodexDetailCard } = require('../units/loreArticleUnit');
+const { extractLoreFragmentList, bindCodexDetailActions, renderCodexDetailCard, awLoreWithCodexCache, awLoreCachedPoolPolicy } = require('../units/loreArticleUnit');
 const { updateWorkbenchShellHeader, renderStudioSubviewIfActive, renderEditEntryBtnHtml, bindDetailEditEntryAction } = require('../units/splitShellUnit');
 const {
   DEFAULT_PHENO_VOLUMES, buildView, clearPeek, ensureState, identity, article, cuePayload,
@@ -136,6 +136,8 @@ function createPhenologyCodexPage(ctx) {
       },
       onTitleMask: () => {
         if (view.UI.codexConfirmDialog) return;
+        view.UI.phenologyPeekEntryId = row.id;
+        pageState.peekEntryId = row.id;
         if (view.UI.phenologyPeekFields.has('__title__')) view.UI.phenologyPeekFields.delete('__title__');
         else view.UI.phenologyPeekFields.add('__title__');
       },
@@ -143,6 +145,8 @@ function createPhenologyCodexPage(ctx) {
         if (view.UI.codexConfirmDialog) return;
         const key = button.getAttribute('data-aw-codex-fragment');
         if (!key) return;
+        view.UI.phenologyPeekEntryId = row.id;
+        pageState.peekEntryId = row.id;
         if (view.UI.phenologyPeekFields.has(key)) view.UI.phenologyPeekFields.delete(key);
         else view.UI.phenologyPeekFields.add(key);
       },
@@ -151,15 +155,23 @@ function createPhenologyCodexPage(ctx) {
         pageState.peekImageEntryId = view.UI.phenologyPeekImageId;
       },
       bindActions: (reader, detailSpec, state, liveCtx, render) => {
-        const gaugesToggle = reader.querySelector('[data-aw-pheno-gauges-toggle="1"]');
-        if (gaugesToggle) gaugesToggle.onclick = event => {
-          event?.stopPropagation?.();
-          if (view.UI.codexConfirmDialog) return;
-          view.gaugesExpanded = !view.gaugesExpanded;
-          view.UI.phenologyGaugesExpanded = view.gaugesExpanded;
-          pageState.gaugesExpanded = view.gaugesExpanded;
-          render(true);
+        const bindGaugesToggle = () => {
+          const gaugesToggle = reader.querySelector('[data-aw-pheno-gauges-toggle="1"]');
+          if (!gaugesToggle) return;
+          gaugesToggle.onclick = event => {
+            event?.stopPropagation?.();
+            if (view.UI.codexConfirmDialog) return;
+            view.gaugesExpanded = !view.gaugesExpanded;
+            view.UI.phenologyGaugesExpanded = view.gaugesExpanded;
+            pageState.gaugesExpanded = view.gaugesExpanded;
+            const host = reader.querySelector('[data-aw-pheno-gauge-host="1"]');
+            if (host) {
+              host.innerHTML = gaugeHtml(view, row);
+              bindGaugesToggle();
+            } else render(true);
+          };
         };
+        bindGaugesToggle();
         const clueToggle = reader.querySelector('[data-aw-pheno-clue-toggle="1"]');
         if (clueToggle) clueToggle.onclick = event => {
           event?.stopPropagation?.();
@@ -234,12 +246,19 @@ function createPhenologyCodexPage(ctx) {
           return { items, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"', listDataAttr: 'data-aw-phenology-list',
             pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。',
             headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(view.UI))}</div>`,
-            onSelect: token => { const id = byToken.get(token) || token; pageState.selectedId = id; view.UI.phenologySelectedId = id; clearPeek(view.UI, pageState); } };
+            onSelect: token => {
+              const id = byToken.get(token) || token;
+              const previous = String(pageState.selectedId || '');
+              pageState.selectedId = id;
+              view.UI.phenologySelectedId = id;
+              if (String(id) !== previous) clearPeek(view.UI, pageState);
+              return id;
+            } };
         },
         ndimView: () => null,
         poolPolicy: ({ view, row }) => {
           if (!row || !view.opts.api?.pool?.getItemPolicy) return null;
-          const policy = view.opts.api.pool.getItemPolicy('phenology', row.id) || { mode: 'normal', muted: false };
+          const policy = awLoreCachedPoolPolicy(view.opts.api, 'phenology', row.id, null) || { mode: 'normal', muted: false };
           const canReset = Boolean(view.UI.phenologyUnlocked && (view.UI.phenologyUnlocked[row.id] || view.UI.phenologyUnlocked[row.entry.name]) || view.UI.phenologyPeekFields.size);
           return { mode: policy.mode, muted: policy.muted, modeAttr: 'data-aw-pheno-policy-mode', muteAttr: 'data-aw-pheno-policy-mute',
             ariaLabel: row.revealed ? `现象词条权重控制：${row.entry.name}` : '未知现象词条权重控制',
@@ -307,36 +326,81 @@ function createPhenologyCodexPage(ctx) {
     const rows = sortCodexDirectoryEntries(view.filtered, { mode: view.sortMode || 'prob_desc', extractMeta: (row, index) => row.sortMeta });
     const items = rows.map((row, index) => directoryRow(row, index, pageState.selectedId));
     const tokenMap = new Map(items.map(item => [item.id, item.entryId]));
-    const articleSpec = declaration.units.article({ view: derived.view, row: selected });
     const theme = esc(UI.codexTheme || 'journal');
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(UI))}</div>`;
-    const readerHtml = `${gaugeHtml(derived.view, selected)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
-    const policySpec = selected ? declaration.units.poolPolicy(derived) : null;
-    articleSpec.editBtnHtml = selected ? renderEditEntryBtnHtml(context, { domain: 'phenology', entryId: selected.id, entry: selected.entry }) : '';
-    articleSpec.policyBarHtml = policySpec ? renderSegmentedPolicyHtml(policySpec) : '';
-    articleSpec.maskActionsHtml = articleSpec.masked
-      ? renderEntryMaskDualActionsHtml({ pureChassis: readPureChassisGuard(opts), peekActive: Boolean(selected && selected.peeked) }) : '';
-    articleSpec.peekBannerHtml = selected && selected.peeked ? renderEntryPeekBannerHtml({ pureChassis: readPureChassisGuard(opts) }) : '';
-    const rendered = phenologyCodexRenderDirectArticle(articleSpec, view, selected, requestRender);
-    const { readerEl } = mountWorkbenchSplitPanes(shell, context, { entryKey: selected ? selected.id : '',
+    const buildArticle = row => {
+      const spec = declaration.units.article({ view: derived.view, row });
+      const policy = row ? declaration.units.poolPolicy(derived) : null;
+      spec.editBtnHtml = row ? renderEditEntryBtnHtml(context, { domain: 'phenology', entryId: row.id, entry: row.entry }) : '';
+      spec.policyBarHtml = policy ? renderSegmentedPolicyHtml(policy) : '';
+      spec.maskActionsHtml = spec.masked
+        ? renderEntryMaskDualActionsHtml({ pureChassis: readPureChassisGuard(opts), peekActive: Boolean(row && row.peeked) }) : '';
+      spec.peekBannerHtml = row && row.peeked ? renderEntryPeekBannerHtml({ pureChassis: readPureChassisGuard(opts) }) : '';
+      const emptyHtml = `${gaugeHtml(derived.view, row)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
+      return { spec, policy, html: phenologyCodexRenderDirectArticle(spec, view, row, requestRender) || emptyHtml };
+    };
+    const bindReader = (readerEl, row, built) => {
+      if (!row) return;
+      bindCodexDetailActions(readerEl, { UI, opts, domain: 'phenology', domainTitle: '现象图鉴', pageState,
+        entryId: row.id, entry: row.entry, name: row.entry.name, title: row.entry.name, maskedTitle: built.spec.maskedTitle,
+        cuePayload: built.spec.cuePayload, masked: built.spec.masked, content: built.spec.content, fragments: built.spec.fragments,
+        onRender: requestRender, ...phenologyCodexArticleActions(row, derived.view, pageState, requestRender),
+        crossLinks: false, illustrationSpec: built.spec.illustrationSpec,
+        extraBindings: reader => {
+          bindDetailEditEntryAction(reader, context, { domain: 'phenology', entryId: row.id, entry: row.entry, onRender: requestRender });
+          built.spec.bindActions(reader, built.spec, pageState, context, requestRender);
+          if (built.policy) bindSegmentedPolicyEvents(reader, { modeAttr: built.policy.modeAttr, muteAttr: built.policy.muteAttr,
+            isLocked: () => Boolean(UI.codexConfirmDialog),
+            onModeChange: mode => Promise.resolve(built.policy.onModeChange(mode)).then(() => requestRender(true)),
+            onMuteToggle: () => Promise.resolve(built.policy.onMuteToggle()).then(() => requestRender(true)) });
+        } });
+    };
+    const dirConfig = { items, headerSlotHtml: poolBanner, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"',
+      pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。', isLocked: () => Boolean(UI.codexConfirmDialog),
+      onSelect: token => {
+        const id = tokenMap.get(token) || token || '';
+        const next = view.filtered.find(row => row.id === id) || null;
+        if (!next) return;
+        const switched = id !== UI.phenologySelectedId;
+        const hadPhenoPeek = Boolean(
+          UI.phenologyPeekEntryId ||
+          UI.phenologyPeekImageId ||
+          (UI.phenologyPeekFields && UI.phenologyPeekFields.size > 0) ||
+          pageState.peekEntryId ||
+          pageState.peekImageEntryId ||
+          (pageState.peekFields && pageState.peekFields.size > 0) ||
+          view.filtered.some(r => r && (r.peeked || r.titlePeeked || r.imagePeeked))
+        );
+        if (switched) {
+          clearPeek(UI, pageState);
+          view.filtered.forEach(r => {
+            if (!r) return;
+            r.peeked = false;
+            r.titlePeeked = false;
+            r.imagePeeked = false;
+            r.revealed = Boolean(r.unlocked || view.browseAll);
+          });
+        }
+        UI.phenologySelectedId = id; pageState.selectedId = id; UI._phenologyLastSelectedId = id;
+        view.selected = next; derived.view.selected = next;
+        if (switched && hadPhenoPeek) {
+          requestRender(true);
+          return;
+        }
+        const renderSelected = () => {
+          const built = buildArticle(next);
+          const mounted = updateCodexReaderSelection(shell, dirConfig, token || next.id, built.html);
+          bindReader(mounted.readerEl, next, built);
+        };
+        if (extraOpts && extraOpts.codexCache) awLoreWithCodexCache(extraOpts.codexCache, renderSelected);
+        else renderSelected();
+      } };
+    const initialArticle = buildArticle(selected);
+    const initialToken = (selected && ((items.find(it => it.entryId === selected.id) || {}).id || selected.id)) || '';
+    const { readerEl } = mountWorkbenchSplitPanes(shell, context, { entryKey: initialToken,
       listSelector: '.aw-phenology-list', readerSelector: '.aw-phenology-reader', readerClass: 'aw-phenology-reader',
-      listDataAttr: 'data-aw-phenology-list', keepListScroll: true, readerHtml: rendered || readerHtml,
-      dirCfg: { items, headerSlotHtml: poolBanner, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"',
-        pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。', isLocked: () => Boolean(UI.codexConfirmDialog),
-        onSelect: token => { const id = tokenMap.get(token) || token || ''; if (id !== UI.phenologySelectedId) clearPeek(UI, pageState); UI.phenologySelectedId = id; pageState.selectedId = id; requestRender(true); } } });
-    if (selected) bindCodexDetailActions(readerEl, { UI, opts, domain: 'phenology', domainTitle: '现象图鉴', pageState,
-      entryId: selected.id, entry: selected.entry, name: selected.entry.name, title: selected.entry.name, maskedTitle: articleSpec.maskedTitle,
-      cuePayload: articleSpec.cuePayload, masked: articleSpec.masked, content: articleSpec.content, fragments: articleSpec.fragments,
-      onRender: requestRender, ...phenologyCodexArticleActions(selected, derived.view, pageState, requestRender),
-      crossLinks: false, illustrationSpec: articleSpec.illustrationSpec,
-      extraBindings: reader => {
-        if (selected) bindDetailEditEntryAction(reader, context, { domain: 'phenology', entryId: selected.id, entry: selected.entry, onRender: requestRender });
-        articleSpec.bindActions(reader, articleSpec, pageState, context, requestRender);
-        if (policySpec) bindSegmentedPolicyEvents(reader, { modeAttr: policySpec.modeAttr, muteAttr: policySpec.muteAttr,
-          isLocked: () => Boolean(UI.codexConfirmDialog),
-          onModeChange: mode => Promise.resolve(policySpec.onModeChange(mode)).then(() => requestRender(true)),
-          onMuteToggle: () => Promise.resolve(policySpec.onMuteToggle()).then(() => requestRender(true)) });
-      } });
+      listDataAttr: 'data-aw-phenology-list', keepListScroll: true, readerHtml: initialArticle.html, dirCfg: dirConfig });
+    bindReader(readerEl, selected, initialArticle);
   }
 
   const page = {
@@ -352,7 +416,19 @@ function createPhenologyCodexPage(ctx) {
       if (UI) UI.phenologySelectedId = name;
       if (pageState) pageState.selectedId = name;
     },
-    render: renderPhenologyCodexPage
+    render: renderPhenologyCodexPage,
+    applySelection(derived, pageState, liveCtx, selectedId) {
+      const view = derived && derived.view;
+      const id = String(selectedId || '');
+      const row = view && Array.isArray(view.filtered) ? view.filtered.find(item => String(item.id) === id) : null;
+      const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};
+      if (!row) return;
+      if (UI._phenologyLastSelectedId && UI._phenologyLastSelectedId !== id) clearPeek(UI, pageState);
+      view.selected = row;
+      UI.phenologySelectedId = id;
+      UI._phenologyLastSelectedId = id;
+      pageState.selectedId = id;
+    }
   };
   page.units = {};
   // The registry captures this object before resolving context; mutate it in place so every

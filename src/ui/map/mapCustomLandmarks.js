@@ -455,7 +455,7 @@ function createMapCustomLandmarks(ctx) {
         pinEl.style.pointerEvents = lassoActive ? 'none' : 'auto';
       }
       pinEl.title = `${lm.name}（${subLabel}）`;
-      const html = `<span class="aw-custom-pin-anchor"><span class="aw-custom-pin-head">${esc(glyph)}</span><span class="aw-custom-pin-tip"></span></span><span class="aw-custom-pin-label"><b>${esc(lm.name)}</b><small>${esc(subLabel)}</small></span>`;
+      const html = `<span class="aw-custom-pin-anchor"><span class="aw-custom-pin-head">${glyph}</span><span class="aw-custom-pin-tip"></span></span><span class="aw-custom-pin-label"><b>${esc(lm.name)}</b><small>${esc(subLabel)}</small></span>`;
       if (pinEl._awLastHtml !== html) {
         pinEl._awLastHtml = html;
         pinEl.innerHTML = html;
@@ -875,7 +875,7 @@ function createMapCustomLandmarks(ctx) {
           const permTag = lm.pinnedPermanent ? '<span class="aw-tag-pill">常驻</span>' : `<span class="aw-tag-pill">#${lm.createdAtMsgId}楼</span>`;
           return `<div class="aw-subreg-row" data-aw-lm-book-row="${esc(lm.id)}" style="cursor:pointer">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-              <span><b>[${esc(glyph)}] ${esc(lm.name)}</b> ${permTag}</span>
+              <span style="display:inline-flex;align-items:center;gap:4px">${glyph}<b>${esc(lm.name)}</b> ${permTag}</span>
               <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">编辑</button>
             </div>
             <div class="aw-note-muted" style="font-size:10px">${esc((sr && sr.name) || lm.subRegionId)} · (${Number(lm.nx).toFixed(3)}, ${Number(lm.ny).toFixed(3)})${lm.notes ? ` · ${esc(lm.notes)}` : ''}</div>

@@ -9,7 +9,7 @@ const CODEX_SHORTCUT_PORTAL_ID = '__aw_builtin_codex_tavern__';
 const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
 const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
 const { bindPointerDragSession, shieldOverlayEvents } = require('../host/gestureKit');
-const { collectAccessibleDocs, resolveTavernHostDoc, hasTavernShellMarkers } = require('../host/docBridge');
+const { collectAccessibleDocs, resolveTavernHostDoc, hasTavernShellMarkers, resolveTopLevelMountHost } = require('../host/docBridge');
 
 const CODEX_FBOOK_CSS = `
 #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:opacity 180ms ease}
@@ -280,7 +280,7 @@ function createHudAppletRegistry(initialOpts) {
       win?.removeEventListener?.('resize', onResize);
       UI._fbookDragging = false;
     };
-    (hostDoc.body || hostDoc.documentElement)?.appendChild?.(el);
+    resolveTopLevelMountHost(hostDoc)?.appendChild?.(el);
     applyBookPosition(el, UI, win);
     return el;
   }

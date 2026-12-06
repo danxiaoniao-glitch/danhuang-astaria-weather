@@ -2,7 +2,7 @@ const { esc } = require('../host/domUtils');
 const {
   cleanIllustrationUrl, renderCodexIllustrationHtml, bindCodexIllustrationEvents,
   unlockAndShareCodexEntry, toggleStoryShareForUnlockedEntry,
-  askCodexInStory, openCodexConfirmDialog, readPureChassisGuard
+  askCodexInStory, openCodexConfirmDialog, readPureChassisGuard, awOverlayWithCodexCache
 } = require('../host/overlayManager');
 const { readLoreDossier, normalizeMacroCategory } = require('../../loreScanner');
 const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
@@ -13,6 +13,117 @@ const LORE_RULE_SECTION_KEYS = /^(?:环境条件|触发条件|出现门限|生�
 const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|灾厄等级|环境推力|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|出现大区|出现子区|出现城市\/区域|出现地貌|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|天色前提|天气前提|出现条件|安全度|持续上限|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重|刷新模式)$/;
 const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
+
+let awLoreActiveCodexCache = null;
+const awLoreCodexCacheBuckets = new WeakMap();
+
+function awLoreCodexCacheSignature(UI) {
+  const manualWeather = Object.keys(UI?.weatherManualUnlocked || {}).sort().join(',') + '|' + Object.keys(UI?.weatherRevokedManual || {}).sort().join(',');
+  const manualPheno = Object.keys(UI?.phenologyManualLights || {}).sort().join(',') + '|' + Object.keys(UI?.phenologyUnlocked || {}).sort().join(',');
+  return JSON.stringify([
+    UI?.msgId ?? null, UI?.snapshot?.chatId ?? null, UI?.snapshot?.sessionKey ?? null,
+    UI?.snapshot?.msgId ?? null, UI?._codexDataRevision || 0, manualWeather, manualPheno
+  ]);
+}
+
+function awLoreGetCodexCache(UI, domain, signature) {
+  if (!UI || (typeof UI !== 'object' && typeof UI !== 'function')) return awLoreCreateCodexCache(signature);
+  let buckets = awLoreCodexCacheBuckets.get(UI);
+  if (!buckets) { buckets = new Map(); awLoreCodexCacheBuckets.set(UI, buckets); }
+  const key = String(domain || '');
+  let cache = buckets.get(key);
+  if (!cache || cache.signature !== signature) {
+    cache = awLoreCreateCodexCache(signature);
+    buckets.set(key, cache);
+  }
+  return cache;
+}
+
+function awLoreScheduleCodexCacheWarm(UI, api, signature, fallbacks = {}) {
+  if (!UI || !api || UI._codexWarmSignature === signature) return;
+  UI._codexWarmSignature = signature;
+  if (UI._codexWarmTimer) clearTimeout(UI._codexWarmTimer);
+  UI._codexWarmTimer = setTimeout(() => {
+    UI._codexWarmTimer = null;
+    if (!UI.codexOpen || UI.destroyed || awLoreCodexCacheSignature(UI) !== signature) { UI._codexWarmSignature = ''; return; }
+    for (const domain of ['phenology']) {
+      try {
+        const bucket = awLoreGetCodexCache(UI, domain, signature);
+        awLoreWithCodexCache(bucket, () => {
+          awLoreCachedDomainState(api, domain, fallbacks[domain] || null);
+          const catalog = api.domains?.getCatalog?.(domain);
+          for (const entry of catalog?.all || []) {
+            const subkind = domain === 'creature' ? (entry.subkind === 'plant' ? 'plant' : 'monster') : '';
+            resolveCodexEntryPresentation(api, domain, entry, subkind);
+          }
+        });
+      } catch (e) { /* warm caches are best-effort; the target page can retry on demand */ }
+    }
+  }, 0);
+}
+
+function awLoreCancelCodexCacheWarm(UI) {
+  if (!UI) return;
+  if (UI._codexWarmTimer) clearTimeout(UI._codexWarmTimer);
+  UI._codexWarmTimer = null;
+  UI._codexWarmSignature = '';
+}
+
+function awLoreCreateCodexCache(signature) {
+  return { signature, domainCodex: new Map(), evaluated: new Map(), presentations: new Map() };
+}
+
+function awLoreWithCodexCache(cache, fn) {
+  const previous = awLoreActiveCodexCache;
+  awLoreActiveCodexCache = cache || null;
+  try { return awOverlayWithCodexCache(cache, fn); } finally { awLoreActiveCodexCache = previous; }
+}
+
+function awLoreCachedDomainCodex(api, domain, fallback) {
+  const cache = awLoreActiveCodexCache;
+  const key = String(domain || '');
+  if (cache?.domainCodex?.has(key)) return cache.domainCodex.get(key);
+  const value = api?.codex?.getDomainCodex?.(key) || fallback || null;
+  cache?.domainCodex?.set(key, value);
+  return value;
+}
+
+function awLoreCachedEvaluatedState(api, domain, fallback) {
+  const cache = awLoreActiveCodexCache;
+  const key = String(domain || '');
+  if (cache?.evaluated?.has(key)) return cache.evaluated.get(key);
+  const value = api?.domains?.getEvaluatedState?.(key) || fallback || null;
+  cache?.evaluated?.set(key, value);
+  return value;
+}
+
+function awLoreCachedPoolPolicy(api, domain, entryId, fallback) {
+  const cache = awLoreActiveCodexCache;
+  const key = `${String(domain || '')}|${String(entryId || '')}`;
+  if (cache?.poolPolicies?.has(key)) return cache.poolPolicies.get(key);
+  const value = api?.pool?.getItemPolicy?.(domain, entryId) || fallback || null;
+  if (cache) {
+    if (!cache.poolPolicies) cache.poolPolicies = new Map();
+    cache.poolPolicies.set(key, value);
+  }
+  return value;
+}
+
+function awLoreCachedDomainState(api, domain, fallback) {
+  if (!api?.domains?.getEvaluatedState && !api?.codex?.getDomainCodex) return fallback || null;
+  const cache = awLoreActiveCodexCache;
+  const key = String(domain || '');
+  if (cache?.evaluated?.has(`__merged__${key}`)) return cache.evaluated.get(`__merged__${key}`);
+  const evaluated = awLoreCachedEvaluatedState(api, key, null);
+  const codex = awLoreCachedDomainCodex(api, key, null);
+  const value = evaluated || codex ? Object.assign({}, evaluated || {}, codex || {}) : (fallback || null);
+  if (value) {
+    value.unlocked = Object.assign({}, evaluated?.unlocked || {}, codex?.unlocked || {});
+    value.fragmentLights = Object.assign({}, evaluated?.fragmentLights || {}, codex?.fragmentLights || {});
+  }
+  cache?.evaluated?.set(`__merged__${key}`, value);
+  return value;
+}
 
 function loreIsKnownSystemKey(key) {
   if (!key) return true;
@@ -836,6 +947,8 @@ function resolveCodexEntryPresentation(api, domain, entry, subkind) {
     ?? entry.name
     ?? ''
   ).trim();
+  const cacheKey = `${dom}|${sk}|${entryId}`;
+  if (awLoreActiveCodexCache?.presentations?.has(cacheKey)) return awLoreActiveCodexCache.presentations.get(cacheKey);
   if (api?.codex && typeof api.codex.getEntryPresentation === 'function' && entryId) {
     try {
       const pres = api.codex.getEntryPresentation({
@@ -843,7 +956,10 @@ function resolveCodexEntryPresentation(api, domain, entry, subkind) {
         ...(dom === 'creature' && sk ? { subkind: sk } : {}),
         entryId
       });
-      if (pres && typeof pres === 'object') return pres;
+      if (pres && typeof pres === 'object') {
+        awLoreActiveCodexCache?.presentations?.set(cacheKey, pres);
+        return pres;
+      }
     } catch (e) { /* fallback to entry properties */ }
   }
   return {
@@ -1348,6 +1464,16 @@ module.exports = {
   extractShortGradeLabel,
   formatCodexEntryIdentity,
   resolveCodexEntryPresentation,
+  awLoreCodexCacheSignature,
+  awLoreGetCodexCache,
+  awLoreScheduleCodexCacheWarm,
+  awLoreCancelCodexCacheWarm,
+  awLoreCreateCodexCache,
+  awLoreWithCodexCache,
+  awLoreCachedDomainCodex,
+  awLoreCachedEvaluatedState,
+  awLoreCachedDomainState,
+  awLoreCachedPoolPolicy,
   formatCodexMonthsDisplay,
   formatCodexPeriodsDisplay,
   formatCodexBiomesDisplay,

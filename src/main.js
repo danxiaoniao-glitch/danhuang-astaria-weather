@@ -114,7 +114,7 @@ function bootAstariaWeather(host) {
   domains.registerDomain(createPhenologyDomain(phenologyExtensions));
   domains.registerDomain(floraMaterialCreateDomain());
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
-  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
     prefsStore, readers, reportWorldbooks, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
@@ -300,11 +300,16 @@ function bootAstariaWeather(host) {
   }
 
   function wireEvents() {
+    const invalidateChatReads = () => {
+      chatVars.clearChatCache?.();
+      readers.clearChatCache?.();
+    };
     if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
       const EV = h.tavern_events;
       if (EV.CHAT_CHANGED) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
+            invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
             if (hadInitialFrameEl) {
               try {
@@ -331,6 +336,7 @@ function bootAstariaWeather(host) {
         if (EV[k]) {
           try {
             h.eventOn(EV[k], () => {
+              invalidateChatReads();
               if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_DELETED') invalidateCreatureFloor(journalFloor() + 1);
               if (k === 'MESSAGE_RECEIVED') {
@@ -350,6 +356,7 @@ function bootAstariaWeather(host) {
         if (EV[k]) {
           try {
             h.eventOn(EV[k], id => {
+              invalidateChatReads();
               if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_SWIPED' || k === 'MESSAGE_EDITED') {
                 const floor = Number.isInteger(id) && id >= 0 ? id : journalFloor();
@@ -366,6 +373,7 @@ function bootAstariaWeather(host) {
       if (evSent) {
         try {
           h.eventOn(evSent, () => {
+            invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
             syncLatest(true, { skipCodex: true, auditPreSend: true });
           });

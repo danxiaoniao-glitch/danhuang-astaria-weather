@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.0.0-dev-1099be08';
+  const ASTARIA_BUILD_TOKEN = '2.0.0-dev-08c347b4';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -486,44 +486,105 @@ function createChatVarVault(host) {
   if (vaultByHostFacade.has(host)) return vaultByHostFacade.get(host);
   const scope = { type: 'chat' };
   let active = null;
+  let chatReadCache = null;
+  let chatReadSource = null;
+  let chatReadSourceValues = null;
+  let chatReadRevision = 0;
 
-  function commit(previous, patch) {
+  function invalidateChatReadCache() {
+    chatReadCache = null;
+    chatReadSource = null;
+    chatReadSourceValues = null;
+    chatReadRevision++;
+  }
+  function rememberChatRead(raw) {
+    chatReadCache = vaultCacheSnapshot(raw);
+    chatReadSource = raw;
+    chatReadSourceValues = vaultCacheSourceValues(raw);
+  }
+  function syncChatReadSource() {
+    if (!chatReadCache || !chatReadSource || !chatReadSourceValues) return;
+    const present = new Set(Object.getOwnPropertyNames(chatReadSource));
+    for (const key of Object.keys(chatReadCache)) if (!present.has(key)) delete chatReadCache[key];
+    for (const key of present) {
+      let value;
+      try { value = chatReadSource[key]; } catch { continue; }
+      if (vaultCacheOwnedKey(key)) {
+        if (chatReadSourceValues[key] !== value) chatReadCache[key] = vaultCacheClone(value);
+      } else {
+        chatReadCache[key] = value;
+      }
+      chatReadSourceValues[key] = value;
+    }
+  }
+  function cachedChatVariables() {
+    if (chatReadCache) {
+      syncChatReadSource();
+      return vaultCloneChatView(chatReadCache);
+    }
+    const raw = host.getVariables?.(scope) || {};
+    rememberChatRead(raw);
+    return vaultCloneChatView(chatReadCache);
+  }
+  function commit(previous, patch, replaceAll = false) {
     const keys = Object.keys(patch);
     if (!keys.length) return;
+    const next = replaceAll ? { ...patch } : { ...previous, ...patch };
     const merge = host.insertOrAssignVariables;
     const replace = host.replaceVariables;
     if (typeof replace === 'function' && (typeof merge !== 'function' || keys.some(key => vaultDropsKeys(previous[key], patch[key])))) {
-      replace({ ...previous, ...patch }, scope);
+      replace(next, scope);
     } else if (typeof merge === 'function') {
       merge(patch, scope);
     } else {
       throw new Error('Chat variables are not writable');
     }
+    try {
+      const raw = host.getVariables?.(scope) || {};
+      rememberChatRead(raw);
+    } catch {
+      // The host write succeeded but a transient getter may still be unavailable.
+      chatReadCache = vaultCacheSnapshot(next);
+      chatReadSource = null;
+      chatReadSourceValues = null;
+    }
+    chatReadRevision++;
   }
 
   const chatHost = new Proxy({}, {
     get(_target, key) {
       if (key === 'afterAstariaChatCommit') return fn => active ? active.afterCommit.push(fn) : fn();
       // Route legacy writers through one arbitration point, including replace-only hosts.
-      if (key === 'replaceVariables') return undefined;
+      if (key === 'replaceVariables' && typeof host.replaceVariables === 'function') {
+        return (next, options) => {
+          if (options?.type !== 'chat') return host.replaceVariables(next, options);
+          if (active) {
+            active.patch = vaultCacheSnapshot(next || {});
+            active.replace = true;
+            active.view = null;
+          } else commit(cachedChatVariables(), next || {}, true);
+        };
+      }
       if (key === 'getVariables' && typeof host.getVariables === 'function') {
         return options => {
-          if (options?.type !== 'chat' || !active) return host.getVariables(options);
-          if (!active.view) active.view = { ...active.previous, ...active.patch };
+          if (options?.type !== 'chat') return host.getVariables(options);
+          if (!active) return cachedChatVariables();
+          if (!active.view) active.view = active.replace ? { ...active.patch } : { ...active.previous, ...active.patch };
           // Callers historically receive an isolated clone and may mutate nested
           // arrays (journals/landmarks) before staging a replacement.
-          return vaultClone(active.view);
+          return vaultCloneChatView(active.view);
         };
       }
       if (key === 'insertOrAssignVariables' && (typeof host.insertOrAssignVariables === 'function' || typeof host.replaceVariables === 'function')) {
         return (patch, options) => {
           if (options?.type !== 'chat') return host.insertOrAssignVariables?.(patch, options);
           if (active) {
-            Object.assign(active.patch, vaultClone(patch));
+            Object.assign(active.patch, vaultCacheSnapshot(patch));
             active.view = null;
-          } else commit(host.getVariables?.(scope) || {}, patch);
+          } else commit(cachedChatVariables(), patch);
         };
       }
+      if (key === 'clearChatCache') return invalidateChatReadCache;
       return host[key];
     },
     set(_target, key, value) { return Reflect.set(host, key, value); }
@@ -531,18 +592,17 @@ function createChatVarVault(host) {
 
   function run(work) {
     if (active) throw new Error('Chat transactions must not be nested');
-    const vars = host.getVariables?.(scope) || {};
-    const previous = vaultClone(Object.fromEntries(Object.getOwnPropertyNames(vars).map(key => [key, vars[key]])));
+    const previous = cachedChatVariables();
     const migration = migrateChatVarsOnce(previous);
     const migrationPatch = {};
     for (const key of migration.changedKeys) migrationPatch[key] = migration.vars[key];
-    const tx = { previous, patch: migrationPatch, view: null, afterCommit: [] };
+    const tx = { previous, patch: migrationPatch, replace: false, view: null, afterCommit: [] };
     let result;
     active = tx;
     try {
       result = work();
       if (typeof result?.then === 'function') throw new Error('Chat transactions must be synchronous');
-      commit(tx.previous, tx.patch);
+      commit(tx.previous, tx.patch, tx.replace);
     } finally {
       active = null;
     }
@@ -585,14 +645,48 @@ function createChatVarVault(host) {
     chatHost.insertOrAssignVariables(patch, scope);
   }
 
-  const vault = { host: chatHost, run, rollbackAfterFloor };
+  const vault = { host: chatHost, run, rollbackAfterFloor, getRevision: () => chatReadRevision };
   vaultByHostFacade.set(chatHost, vault);
   return vault;
 }
 
+function vaultCacheOwnedKey(key) {
+  return key.startsWith('astaria_') || key.startsWith('aw_') || key.startsWith('__astaria');
+}
+function vaultCacheClone(value) {
+  if (Array.isArray(value)) return value.map(vaultCacheClone);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const key of Object.keys(value)) out[key] = vaultCacheClone(value[key]);
+  return out;
+}
+function vaultCacheSnapshot(value) {
+  const out = {};
+  for (const key of Object.getOwnPropertyNames(value || {})) {
+    try {
+      // Host-owned MVU/stat_data stays by reference; only plugin-owned state is cloned.
+      out[key] = vaultCacheOwnedKey(key) ? vaultCacheClone(value[key]) : value[key];
+    } catch {
+      // A host getter can deliberately fail during an in-flight generation.
+      // Do not turn that read failure into a cache/write failure.
+    }
+  }
+  return out;
+}
+function vaultCacheSourceValues(value) {
+  const out = {};
+  for (const key of Object.getOwnPropertyNames(value || {})) {
+    try { out[key] = value[key]; } catch { /* transient getter failure */ }
+  }
+  return out;
+}
+function vaultCloneChatView(value) {
+  const out = { ...value };
+  for (const key of Object.keys(out)) if (vaultCacheOwnedKey(key)) out[key] = vaultCacheClone(out[key]);
+  return out;
+}
 function vaultClone(value) {
-  // Works in hosts where structuredClone is unavailable, including the bundled VM test host.
-  return JSON.parse(JSON.stringify(value));
+  return vaultCacheClone(value);
 }
 
 // Keep existing physical keys intact. UI reads local storage before top storage;
@@ -14727,7 +14821,7 @@ function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, tu
   return {envView,blackboard,effects};
 }
 
-function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
+function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {
   const turnW3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
     creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
   function turnW3CollectCurrentImpacts(snapshot, outputs) {
@@ -14762,7 +14856,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     let preparedReplay = null;
     const ensurePressureReplay = () => {
       if (preparedReplay) return preparedReplay;
-      preparedReplay = preparePhenologyReplay({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId,
+      preparedReplay = preparePhenologyReplay({...snapshot,environment:currentEnvView},history,phenologyExtensions,{msgId:turnCtx.msgId,
         pickedEntries:domains.getCatalog('phenology')?.all || [], blackboard});
       return preparedReplay;
     };
@@ -14982,7 +15076,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   }, versionFetcher);
   const operations = createTurnOperations();
   const resync = () => syncLatest(false, { skipCodex: true });
-  const varsNow = () => h.getVariables?.({ type: 'chat' }) || {};
+  let runtimeReadCache = null;
+  function runtimeReads() {
+    const storageRevision = chatVars.getRevision?.() ?? 0;
+    const revision = `${chatRevision}:${storageRevision}`;
+    if (runtimeReadCache?.revision === revision) return runtimeReadCache;
+    const vars = h.getVariables?.({ type: 'chat' }) || {};
+    runtimeReadCache = { revision, vars, codex: loadCodex(h), history: readWeatherHistory(vars) };
+    return runtimeReadCache;
+  }
+  const varsNow = () => runtimeReads().vars;
   const occultEnabled = () => (varsNow().astaria_occult_system_enabled ?? prefsStore.get('occultSystemEnabled')) !== false;
   const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
     creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
@@ -15323,16 +15426,17 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const companion=state?.companion?.rows?.find(item=>item.ref===entry.codexId);
           const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
           const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
+          const runtime = runtimeReads();
           let revealed;
           if (monster) revealed = Boolean(state?.unlocked?.[entry.codexId]);
           else if (catalogDomain === 'material') {
-            const journal = pools.replay('material', pools.readJournal('material', varsNow(), journalFloor()));
+            const journal = pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()));
             revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
           } else if (domain === 'weather' || domain === 'phenology') {
-            revealed = Boolean(loadCodex(h).unlocked?.[entry.name]);
-            if (domain === 'phenology') revealed ||= readWeatherHistory(varsNow()).some(floor => floor.phenomenaPicked?.includes(entry.id));
+            revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
+            if (domain === 'phenology') revealed ||= runtime.history.some(floor => floor.phenomenaPicked?.includes(entry.id));
           } else {
-            const journal = pools.replay(domain, pools.readJournal(domain, varsNow(), journalFloor()));
+            const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
             revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
           }
           const occultAccess = occultEnabled() && revealed
@@ -16146,7 +16250,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal,
     operations,
     changeChat() {
-      chatRevision++;firstInvalidFloor=null;clearShareOnSync=false;
+      h.clearChatCache?.();
+      clearChatCache?.();
+      chatRevision++;runtimeReadCache=null;firstInvalidFloor=null;clearShareOnSync=false;
       scanWarnings = []; lastTurnDebugReport = null; lastPreSendAudit = null;
       geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
       const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
@@ -16360,9 +16466,12 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
-    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned']) {
+    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned', 'codexHeroSeen']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
+    try {
+      if (st && st.getItem('aw_codex_hero_seen_v2_0_0') === '1') UI.codexHeroSeen = true;
+    } catch (e) { /* ignore */ }
     if (typeof o.covenantSignedVersion === 'string') {
       UI.covenantSignedVersion = o.covenantSignedVersion;
     } else if (o.covenantSigned === true) {
@@ -16468,6 +16577,7 @@ function saveUiPrefs(host, UI) {
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct,
       covenantSigned: Boolean(UI.covenantSigned),
       covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || SCRIPT_VERSION) : (UI.covenantSignedVersion || ''),
+      codexHeroSeen: Boolean(UI.codexHeroSeen),
       phenologyBrowseAll: UI.phenologyBrowseAll,
       plantManualUnlocked: UI.plantManualUnlocked || {},
       materialManualUnlocked: UI.materialManualUnlocked || {},
@@ -16833,6 +16943,13 @@ function resolveCodexOwnerDoc(host, UI) {
   return UI?.doc || topDoc || null;
 }
 
+function resolveTopLevelMountHost(doc) {
+  if (!doc) return null;
+  const fullscreen = doc.fullscreenElement || doc.webkitFullscreenElement || null;
+  if (fullscreen && fullscreen !== doc.documentElement && typeof fullscreen.appendChild === 'function') return fullscreen;
+  return doc.documentElement || doc.body || null;
+}
+
 function ensureCodexModalHost(host, UI, helpers) {
   const ensureStyles = helpers && helpers.ensureStyles;
   const refreshSnapshot = helpers && helpers.refreshSnapshot;
@@ -16853,9 +16970,23 @@ function ensureCodexModalHost(host, UI, helpers) {
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
       UI.codexModal = cm;
     }
-    if (UI.codexModal.parentElement !== topDoc.body) topDoc.body.appendChild(UI.codexModal);
+    const mountHost = resolveTopLevelMountHost(topDoc);
+    if (mountHost && UI.codexModal.parentElement !== mountHost) mountHost.appendChild(UI.codexModal);
     UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    if (!UI.codexModal._awThemeSyncBound) {
+      const topWin = topDoc.defaultView || (host && (host.top || host)) || null;
+      const resync = () => {
+        if (UI.codexModal) syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+      };
+      if (topWin && typeof topWin.addEventListener === 'function') {
+        topWin.addEventListener('storage', resync);
+        topWin.addEventListener('focus', resync);
+        topWin.addEventListener('message', resync);
+      }
+      UI.codexModal.addEventListener?.('pointerdown', resync, true);
+      UI.codexModal._awThemeSyncBound = true;
+    }
     return UI.codexModal;
   }
   if (UI.doc && UI.canvas?.parentElement) {
@@ -16872,6 +17003,7 @@ function ensureCodexModalHost(host, UI, helpers) {
     }
     if (UI.codexModal.parentElement !== anchor) anchor.appendChild(UI.codexModal);
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
+    syncThemeVariablesTo(UI.codexModal, UI.doc, host);
     return UI.codexModal;
   }
   return oldCm || null;
@@ -16885,6 +17017,11 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
     '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',
     '--theme-primary-text', '--theme-surface-muted', '--theme-window-bg'
   ];
+  const hostVars = [
+    '--aw-host-card-bg', '--aw-host-page-deep', '--aw-host-jacket-hi',
+    '--aw-host-jacket-lo', '--aw-host-brass', '--aw-host-brass-light',
+    '--aw-host-ink', '--aw-host-muted', '--aw-host-line', '--aw-host-primary-text'
+  ];
 
   const getStorageSafe = () => {
     try { if (host && host.localStorage) return host.localStorage; } catch (e) { /* ignore */ }
@@ -16893,14 +17030,42 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
     return null;
   };
 
+  const extractThemeFromEl = (win, el) => {
+    if (!win || !el || typeof win.getComputedStyle !== 'function') return null;
+    const cs = win.getComputedStyle(el);
+    if (!cs) return null;
+    const pri = cs.getPropertyValue('--theme-primary-bg').trim();
+    const bg = cs.getPropertyValue('--theme-card-bg').trim();
+    if (!pri && !bg) return null;
+    const captured = {};
+    for (const v of vars) {
+      const val = cs.getPropertyValue(v).trim();
+      if (val) captured[v] = val;
+    }
+    return Object.keys(captured).length ? { win, el, captured } : null;
+  };
+
   const tryDoc = d => {
     try {
       if (!d || !d.defaultView || typeof d.defaultView.getComputedStyle !== 'function') return null;
-      const m = d.querySelector && d.querySelector('[data-page="map"]');
-      if (m) return { win: d.defaultView, el: m };
-      const cand = d.body || d.documentElement;
-      if (cand && d.defaultView.getComputedStyle(cand).getPropertyValue('--theme-primary-bg').trim()) {
-        return { win: d.defaultView, el: cand };
+      const win = d.defaultView;
+      const candidates = [];
+      if (typeof d.querySelectorAll === 'function') {
+        const matched = d.querySelectorAll('[data-page="map"], [data-theme], [data-status-theme], [data-page], .status-bar, .astaria-status, #app');
+        for (let i = matched.length - 1; i >= 0; i--) candidates.push(matched[i]);
+      } else if (typeof d.querySelector === 'function') {
+        const m = d.querySelector('[data-page="map"]');
+        if (m) candidates.push(m);
+      }
+      if (d.body && d.body.firstElementChild) candidates.push(d.body.firstElementChild);
+      if (d.body) candidates.push(d.body);
+      if (d.documentElement) candidates.push(d.documentElement);
+      const seen = new Set();
+      for (const el of candidates) {
+        if (!el || seen.has(el)) continue;
+        seen.add(el);
+        const hit = extractThemeFromEl(win, el);
+        if (hit) return hit;
       }
     } catch (e) { /* ignore */ }
     return null;
@@ -16921,6 +17086,13 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
 
     const applyHostBookVars = mapObj => {
       if (!mapObj || typeof mapObj !== 'object') return;
+      for (const hv of hostVars) {
+        if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(hv);
+      }
+      for (const v of vars) {
+        if (mapObj[v]) targetEl.style.setProperty(v, String(mapObj[v]));
+        else if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(v);
+      }
       const cardBg = mapObj['--theme-card-bg'];
       const surfMuted = mapObj['--theme-surface-muted'];
       const borderCol = mapObj['--theme-card-border'];
@@ -16931,7 +17103,7 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
       const winBg = mapObj['--theme-window-bg'];
       if (cardBg) targetEl.style.setProperty('--aw-host-card-bg', cardBg);
       if (surfMuted || cardBg) {
-        targetEl.style.setProperty('--aw-host-page-deep', surfMuted ? `color-mix(in srgb, ${surfMuted} 72%, ${cardBg || '#f3ead7'})` : cardBg);
+        targetEl.style.setProperty('--aw-host-page-deep', surfMuted ? `color-mix(in srgb, ${surfMuted} 74%, ${cardBg || '#f3ead7'})` : `color-mix(in srgb, ${cardBg} 88%, #000)`);
       }
       if (winBg || cardBg) {
         targetEl.style.setProperty('--aw-host-jacket-hi', `color-mix(in srgb, ${winBg || cardBg} 74%, #1a1410)`);
@@ -16943,57 +17115,61 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
       }
       if (textPri) targetEl.style.setProperty('--aw-host-ink', textPri);
       if (textSec || textPri) targetEl.style.setProperty('--aw-host-muted', textSec || textPri);
-      if (borderCol) targetEl.style.setProperty('--aw-host-line', borderCol);
+      if (borderCol || priBg) targetEl.style.setProperty('--aw-host-line', borderCol || `color-mix(in srgb, ${priBg} 38%, transparent)`);
       if (priText) targetEl.style.setProperty('--aw-host-primary-text', priText);
     };
 
-    // 1. Apply cached theme immediately to avoid first-paint flash
     const st = getStorageSafe();
+
+    // 1. Scan live frames from NEWEST floor to oldest (reverse order, no 30-frame truncation)
+    let src = null;
+    if (host) {
+      try {
+        const topW = host.top || host;
+        if (topW && topW.frames && topW.frames.length) {
+          for (let i = topW.frames.length - 1; i >= 0; i--) {
+            let fWin = null;
+            try { fWin = topW.frames[i]; } catch (e) { fWin = null; }
+            if (!fWin) continue;
+            try {
+              if (fWin.frames && fWin.frames.length) {
+                for (let j = fWin.frames.length - 1; j >= 0; j--) {
+                  src = tryDoc(fWin.frames[j] && fWin.frames[j].document);
+                  if (src) break;
+                }
+              }
+            } catch (e) { /* ignore */ }
+            if (src) break;
+            try { src = tryDoc(fWin.document); } catch (e) { src = null; }
+            if (src) break;
+          }
+        }
+        if (!src) src = tryDoc(sourceDoc);
+        if (!src) src = tryDoc(topW && topW.document);
+      } catch (e) { /* ignore */ }
+    }
+    if (!src) src = tryDoc(sourceDoc);
+
+    if (src && src.captured) {
+      applyHostBookVars(src.captured);
+      if (st && Object.keys(src.captured).length) {
+        try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(src.captured)); } catch (e) { /* ignore */ }
+      }
+      return;
+    }
+
+    // 2. Fallback to cached theme when no live status-bar iframe is currently mounted
     if (st) {
       try {
         const rawC = st.getItem(AW_THEME_CACHE_KEY);
         if (rawC) {
           const cached = JSON.parse(rawC);
-          if (cached && typeof cached === 'object') {
-            for (const v of vars) {
-              if (cached[v]) targetEl.style.setProperty(v, String(cached[v]));
-            }
+          if (cached && typeof cached === 'object' && (cached['--theme-primary-bg'] || cached['--theme-card-bg'])) {
             applyHostBookVars(cached);
+            return;
           }
         }
       } catch (e) { /* ignore */ }
-    }
-
-    // 2. Read live theme variables from sourceDoc or host frames and refresh cache
-    let src = tryDoc(sourceDoc);
-    if (!src && host) {
-      try {
-        const topW = host.top || host;
-        src = tryDoc(topW && topW.document);
-        if (!src && topW && topW.frames) {
-          for (let i = 0; i < topW.frames.length && i < 30; i++) {
-            src = tryDoc(topW.frames[i] && topW.frames[i].document);
-            if (src) break;
-          }
-        }
-      } catch (e) { /* ignore */ }
-    }
-
-    if (src) {
-      const cs = src.win.getComputedStyle(src.el);
-      const captured = {};
-      for (const v of vars) {
-        const val = cs.getPropertyValue(v).trim();
-        if (val) {
-          targetEl.style.setProperty(v, val);
-          captured[v] = val;
-        }
-      }
-      applyHostBookVars(captured);
-      if (st && Object.keys(captured).length) {
-        try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(captured)); } catch (e) { /* ignore */ }
-      }
-      return;
     }
 
     // 3. Fallback to SillyTavern's native --SmartTheme* CSS variables
@@ -17694,6 +17870,36 @@ function wireBoxCornerResize(doc, boxEl, gripEl, opts) {
 
 // ---- ui/host/overlayManager.js ----
 // Standalone HD image lightbox, codex illustration peek/zoom primitive & scoped modal confirm overlay primitives.
+let awOverlayActiveCodexCache = null;
+
+function awOverlayWithCodexCache(cache, fn) {
+  const previous = awOverlayActiveCodexCache;
+  awOverlayActiveCodexCache = cache || null;
+  try { return fn(); } finally { awOverlayActiveCodexCache = previous; }
+}
+
+function awOverlayCachedNextTurnCues(opts) {
+  const cache = awOverlayActiveCodexCache;
+  if (cache?.nextTurnCues) return cache.nextTurnCues;
+  const rows = opts?.api?.injection?.getNextTurnCues?.() || [];
+  if (cache) cache.nextTurnCues = rows;
+  return rows;
+}
+
+function awOverlayCueIndex(opts) {
+  const cache = awOverlayActiveCodexCache;
+  if (cache?.cueIndex) return cache.cueIndex;
+  const index = new Map();
+  const rows = awOverlayCachedNextTurnCues(opts);
+  rows.forEach(row => {
+    if (!row || !row.domain || row.entryId == null) return;
+    const key = `${row.domain}|${String(row.subkind || '')}|${String(row.entryId)}`;
+    index.set(key, row);
+  });
+  if (cache) cache.cueIndex = index;
+  return index;
+}
+
 const THEME_VAR_NAMES = [
   '--theme-window-bg',
   '--theme-card-bg',
@@ -17804,12 +18010,7 @@ function ensureLightboxStyles(doc) {
 }
 
 function resolveLightboxMountHost(doc) {
-  if (!doc) return null;
-  const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement || null;
-  if (fsEl && fsEl !== doc.documentElement && typeof fsEl.appendChild === 'function') {
-    return fsEl;
-  }
-  return doc.body || doc.documentElement || null;
+  return resolveTopLevelMountHost(doc);
 }
 
 function syncLightboxThemeVars(doc, lb, sourceEl) {
@@ -18264,9 +18465,18 @@ function readCodexFloor(UI, opts) {
 function isCodexCueActive(opts, domain, idOrName, subkind) {
   try {
     if (readPureChassisGuard(opts)) return false;
+    const dom = String(domain || '').trim();
+    const sk = String((idOrName && idOrName.subkind) || subkind || (dom === 'creature' ? 'monster' : '')).trim();
+    const candidateId = idOrName && typeof idOrName === 'object'
+      ? (idOrName.entryId ?? idOrName.codexId ?? idOrName.id ?? idOrName.w3Id ?? idOrName.name)
+      : idOrName;
+    const cueIndex = awOverlayCueIndex(opts);
+    if (candidateId != null && String(candidateId).trim()) {
+      return cueIndex.has(`${dom}|${sk}|${String(candidateId).trim()}`);
+    }
     const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
     const matchSet = new Set(ref._matchIds || [ref.entryId]);
-    const rows = opts.api.injection.getNextTurnCues();
+    const rows = awOverlayCachedNextTurnCues(opts);
     return Array.isArray(rows) && rows.some(row => row && row.domain === ref.domain
       && String(row.subkind || '') === String(ref.subkind || '')
       && matchSet.has(String(row.entryId)));
@@ -18795,12 +19005,12 @@ function getAwBaseAndCommonCss() {
         position: relative;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 5px 11px; border-radius: 999px; cursor: pointer;
-        font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
+        font-size: 12px; font-weight: 600; letter-spacing: 0.3px;
         border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
-        background: var(--theme-card-bg, rgba(246, 238, 220, 0.92));
+        background: var(--theme-card-bg, rgba(246, 238, 220, 0.96));
         color: var(--theme-text-primary, #2e2216);
         box-shadow: 0 2px 10px rgba(0,0,0,0.22);
-        backdrop-filter: blur(4px);
+        backdrop-filter: none;
         transition: all 0.16s ease;
       }
       .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
@@ -18887,7 +19097,7 @@ function getAwBaseAndCommonCss() {
         border-top: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
         color: var(--theme-text-primary, #2b2015);
       }
-      }`;
+    `;
 }
 
 // ---- ui/styles/mapHudStyles.js ----
@@ -19532,6 +19742,9 @@ function getAwMapHudCss() {
         box-shadow: 0 2px 6px rgba(30, 20, 10, 0.36);
         color: #3d2a16;
       }
+      .aw-custom-pin-head svg {
+        width: 13px; height: 13px; display: block; flex-shrink: 0;
+      }
       .aw-custom-pin-tip {
         width: 0; height: 0;
         border-left: 4px solid transparent;
@@ -19631,9 +19844,9 @@ function getAwCodexCss() {
         --theme-primary-bg: var(--aw-book-brass);
         --theme-primary-text: var(--aw-host-primary-text, #fffaf0);
         position: fixed;
-        left: calc(50% + var(--aw-codex-dx, 0px));
-        top: calc(50% + var(--aw-codex-dy, 0px));
-        transform: translate(-50%, -50%);
+        left: var(--aw-codex-left, calc(50% + var(--aw-codex-dx, 0px)));
+        top: var(--aw-codex-top, calc(50% + var(--aw-codex-dy, 0px)));
+        transform: var(--aw-codex-transform, translate(-50%, -50%));
         z-index: 8945;
         width: min(var(--aw-codex-w, 820px), calc(100vw - 24px));
         height: min(var(--aw-codex-h, 580px), calc(100vh - 24px));
@@ -19643,7 +19856,11 @@ function getAwCodexCss() {
         border: 0; border-radius: 12px;
         background: transparent;
         color: var(--theme-text-primary, #2b2117);
-        font: 11.5px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        font: 12px/1.55 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+        -webkit-font-smoothing: auto;
+        -moz-osx-font-smoothing: auto;
+        text-rendering: optimizeLegibility;
+        font-synthesis: none;
         box-shadow: none;
         backdrop-filter: none;
         pointer-events: auto;
@@ -19667,14 +19884,24 @@ function getAwCodexCss() {
         #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); height: calc(100dvh - 8px); max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
       }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
+      .aw-codex-foot {
+        flex-shrink: 0;
+        display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+        padding: 3px 7px 4px;
+        border-top: 1px dashed color-mix(in srgb, var(--aw-book-line, rgba(154, 116, 56, 0.34)) 65%, transparent);
+        background: color-mix(in srgb, var(--aw-book-page-bg, rgba(248, 241, 226, 0.96)) 96%, var(--aw-book-page-deep, #f3ead7));
+        border-radius: 0 0 6px 6px;
+      }
       .aw-codex-resize-grip {
-        position: absolute; right: 32px; bottom: 4px; z-index: 25;
-        width: 12px; height: 12px; display: block;
-        cursor: nwse-resize; font-size: 0; line-height: 0; opacity: 0.68;
-        color: var(--theme-text-muted, #7d6b56);
-        border-right: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
-        border-bottom: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
-        border-bottom-right-radius: 5px; user-select: none; touch-action: none;
+        position: static; float: none; margin: 0;
+        width: 22px; height: 22px; flex-shrink: 0; z-index: 4;
+        display: inline-flex; align-items: center; justify-content: center;
+        border-radius: 6px; cursor: nwse-resize; touch-action: none; user-select: none;
+        font-size: 12px; font-weight: 700; line-height: 1; opacity: 0.85;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248,241,226,0.96)) 92%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 65%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+        box-shadow: 0 2px 6px rgba(0,0,0,0.16);
       }
       .aw-codex-resize-grip:hover { opacity: 1; color: var(--theme-primary-bg); border-color: var(--theme-primary-bg); }
       .aw-codex-head {
@@ -19776,7 +20003,7 @@ function getAwCodexCss() {
       .aw-book-case::before { left: 3px; top: 3px; border-left: 1px solid; border-top: 1px solid; border-top-left-radius: 7px; }
       .aw-book-case::after { right: 3px; bottom: 3px; border-right: 1px solid; border-bottom: 1px solid; border-bottom-right-radius: 7px; }
       .aw-book-spread {
-        position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; border-radius: 6px;
+        position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; border-radius: 6px 6px 0 0;
         display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
         background:
           radial-gradient(circle at 0 0, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
@@ -19817,26 +20044,29 @@ function getAwCodexCss() {
       .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: 10px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs {
         grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
-        padding: 18px 0; min-height: 0; z-index: 8; background: transparent; border: 0; flex-wrap: nowrap;
+        padding: 18px 0; min-height: 0; max-width: none; overflow: visible; overflow-x: visible; overflow-y: visible;
+        z-index: 8; background: transparent; border: 0; flex-wrap: nowrap;
       }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip {
-        width: 28px; min-height: 54px; height: auto; margin: 0 0 0 -2px; padding: 9px 0 9px 2px;
+        box-sizing: border-box;
+        width: 28px; min-height: 54px; height: auto; margin: 0 0 0 -2px; padding: 9px 4px 9px 2px;
+        display: flex; align-items: center; justify-content: center;
         writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 2px;
-        font: 600 11px/1 "Noto Serif SC", "Microsoft YaHei", serif;
+        font: 600 12px/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
         border-radius: 0 6px 6px 0; border: 1px solid color-mix(in srgb, var(--aw-book-brass-light) 52%, var(--aw-book-line)); border-left: 0;
         background: linear-gradient(90deg, color-mix(in srgb, var(--aw-book-jacket-solid) 34%, var(--aw-book-page-deep)) 0%, var(--aw-book-page-deep) 42%, color-mix(in srgb, var(--aw-book-page-bg) 86%, var(--aw-book-brass-light)) 100%);
         color: var(--aw-book-muted);
         box-shadow: inset -2px 0 0 color-mix(in srgb, var(--aw-book-brass) 42%, transparent), 2px 3px 7px rgba(20, 14, 8, 0.22);
         transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
       }
-      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip:hover:not(:disabled):not(.aw-chip--on) { transform: translateX(1.5px); color: var(--aw-book-ink); box-shadow: inset -2px 0 0 var(--aw-book-brass), 2px 3px 7px rgba(20, 14, 8, 0.22); }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip:hover:not(:disabled):not(.aw-chip--on) { transform: translateX(1px); color: var(--aw-book-ink); box-shadow: inset -2px 0 0 var(--aw-book-brass), 2px 3px 7px rgba(20, 14, 8, 0.22); }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-chip--on {
-        width: 36px; margin-left: -8px; padding-left: 8px; z-index: 12; position: relative;
+        width: 36px; margin-left: -8px; padding-left: 8px; padding-right: 5px; z-index: 12; position: relative;
         background: linear-gradient(90deg, var(--aw-book-page-bg) 0%, var(--aw-book-page-bg) 80%, color-mix(in srgb, var(--aw-book-page-bg) 82%, var(--aw-book-brass-light)) 100%);
         color: var(--aw-book-ink); font-weight: 700; border-color: color-mix(in srgb, var(--aw-book-brass) 72%, transparent); border-left: 0;
         box-shadow: inset -3px 0 0 var(--aw-book-brass), 3px 3px 8px rgba(20, 14, 8, 0.20); transform: none;
       }
-      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 18px; }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
       .aw-book-mobile-bar { display: none; }
       .aw-book-drawer-scrim { display: none; }
@@ -19847,8 +20077,6 @@ function getAwCodexCss() {
         background: linear-gradient(180deg, var(--aw-book-brass-light), var(--aw-book-brass));
         filter: drop-shadow(0 2px 2px rgba(40,28,16,.24));
       }
-      .aw-codex-resize-grip { right: 32px; bottom: 4px; color: var(--aw-book-brass); border-color: var(--aw-book-brass) !important; }
-      .aw-codex-resize-grip:hover { color: var(--aw-book-brass); }
       .aw-master-card { background: color-mix(in srgb, var(--aw-book-page-deep) 42%, transparent); border-color: var(--aw-book-line); }
       .aw-master-card > h3 { border-bottom-color: var(--aw-book-line); }
       #__aw_codex_modal__ .aw-master-input { margin: 0; width: auto; max-width: 100%; height: 25px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--aw-book-line); background: color-mix(in srgb, var(--aw-book-page-deep) 56%, var(--aw-book-page-bg)); color: var(--aw-book-ink); font-size: 10.5px; outline: none; }
@@ -19865,8 +20093,8 @@ function getAwCodexCss() {
       #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
       .aw-book-spread > [data-aw-codex-body="1"] > :is(.aw-codex-list, .aw-codex-reader) { animation: awBookPageTurnFade 160ms ease-out both; }
       @keyframes awBookSpreadOpen {
-        from { opacity: 0; transform: translate(-50%, -50%) scale(.965, .985); }
-        to { opacity: 1; transform: translate(-50%, -50%) scale(1, 1); }
+        from { opacity: 0; }
+        to { opacity: 1; }
       }
       @keyframes awBookPageTurnFade { from { opacity: .35; } to { opacity: 1; } }
       .aw-codex-item {
@@ -19908,7 +20136,7 @@ function getAwCodexCss() {
         box-shadow: 0 4px 10px -4px rgba(40, 28, 16, 0.08);
       }
       .aw-lore-quote {
-        margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-style: italic; line-height: 1.68; font-size: 11.5px;
+        margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-style: italic; line-height: 1.68; font-size: 12px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 80%, transparent);
         border-left: 3px solid color-mix(in srgb, var(--theme-primary-bg) 70%, transparent);
       }
@@ -19926,17 +20154,17 @@ function getAwCodexCss() {
       .aw-lore-sec {
         margin-top: 8px; padding: 7px 9px; border-radius: 8px;
         border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
-        font-size: 11.5px; line-height: 1.68;
+        font-size: 12px; line-height: 1.68;
       }
       .aw-lore-hook {
         margin-top: 8px; padding: 7px 9px; border-radius: 8px;
         background: color-mix(in srgb, var(--theme-primary-bg) 8%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg) 24%, transparent);
-        font-size: 11.2px; line-height: 1.64;
+        font-size: 12px; line-height: 1.64;
       }
-      .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg); margin-bottom: 3px; }
+      .aw-lore-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg); margin-bottom: 3px; }
       .aw-lore-txt { white-space: pre-wrap; }
-      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
+      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 12px; margin-top: 6px; }
       .aw-radar-toggle {
         margin-top: 7px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
         padding: 5px 9px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 11px; text-align: left;
@@ -20026,7 +20254,7 @@ function getAwCodexCss() {
         border: 0; background: color-mix(in srgb, var(--theme-surface-muted, #e9dbbd) 65%, transparent);
       }
       .aw-creature-abilities {
-        margin-top: 9px; padding: 2px 0 2px 8px; font-size: 11.5px;
+        margin-top: 9px; padding: 2px 0 2px 8px; font-size: 12px;
         border-left: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
       }
       .aw-creature-taming {
@@ -20345,18 +20573,18 @@ function getAwCodexCss() {
         background-repeat: no-repeat !important; background-position: right 9px center !important; background-size: 10px 6px !important;
         color: var(--aw-book-ink); font: 600 10.5px/1 "Noto Serif SC", "Microsoft YaHei", serif;
         cursor: pointer; outline: none;
-        box-shadow: inset 0 1px 0 rgba(255,250,238,.72), 0 1px 2px rgba(40,28,16,.08);
+        box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 55%, transparent), 0 1px 2px rgba(40,28,16,.08);
         transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
       }
       #__aw_codex_modal__ select:hover:not(:disabled) {
         border-color: var(--aw-book-brass);
         background-color: color-mix(in srgb, var(--aw-book-page-deep) 36%, var(--aw-book-page-bg));
         color: var(--aw-book-ink);
-        box-shadow: inset 0 1px 0 rgba(255,250,238,.8), 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 12%, transparent);
+        box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 65%, transparent), 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 12%, transparent);
       }
       #__aw_codex_modal__ select:focus-visible {
         border-color: var(--aw-book-brass); outline: none;
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 24%, transparent), inset 0 1px 0 rgba(255,250,238,.8);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 24%, transparent), inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 65%, transparent);
       }
       #__aw_codex_modal__ select:disabled { cursor: not-allowed; opacity: .5; }
       #__aw_codex_modal__ .aw-codex-filters select.aw-chip {
@@ -20496,7 +20724,7 @@ function getAwCodexCss() {
         }
         #__aw_codex_modal__[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
         .aw-book-ribbon-grip { left: 50%; bottom: -12px; }
-        .aw-codex-resize-grip { display: none; }
+        .aw-codex-foot, .aw-codex-resize-grip { display: none; }
         .aw-phenology-columns { gap: 3px; }
         .aw-ndim-matrix-grid { grid-template-columns: minmax(0, 1fr); }
       }
@@ -20667,9 +20895,10 @@ function getAwStudioCss() {
       .aw-dev-rule-body { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
       .aw-dev-range-grid { display: flex; flex-direction: column; gap: 4px; }
       .aw-dev-range-row {
-        display: grid; grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 5px;
+        display: grid; grid-template-columns: minmax(140px, max-content) minmax(44px, 1fr) minmax(44px, 1fr); align-items: center; gap: 6px;
         font-size: 10.5px; color: var(--theme-text-secondary, #5c4935);
       }
+      .aw-dev-range-row > label, .aw-dev-range-row > span { white-space: nowrap; }
       .aw-dev-range-row--pheno {
         grid-template-columns: minmax(108px, 1.15fr) 56px minmax(48px, 1fr) minmax(48px, 1fr) 56px; gap: 5px;
       }
@@ -20798,7 +21027,7 @@ function getAwStudioCss() {
       }
       .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
       .aw-curtain-skip { margin-top: 14px; font-size: 10.5px; color: rgba(248, 236, 212, 0.62); cursor: pointer; }
-    }`;
+  `;
 }
 
 // ---- ui/styles/uiStyles.js ----
@@ -20836,19 +21065,68 @@ const CODEX_THEMES = [
 
 const CODEX_HERO_SEEN_KEY = 'aw_codex_hero_seen_v2_0_0';
 
-function codexHeroSeen(ctx) {
+function codexHeroSeen(ctx, codexModal) {
+  if (ctx?.UI?.codexHeroSeen) return true;
+  const stores = [];
   try {
-    const win = ctx?.UI?.doc?.defaultView;
-    if (win?.localStorage?.getItem(CODEX_HERO_SEEN_KEY) === '1') return true;
-  } catch (e) { /* storage may be unavailable in embedded hosts */ }
+    const uiSt = getUiStorage(ctx?.host);
+    if (uiSt) stores.push(uiSt);
+  } catch (e) { /* ignore */ }
+  try {
+    const modalWin = codexModal?.ownerDocument?.defaultView || ctx?.UI?.codexModal?.ownerDocument?.defaultView;
+    if (modalWin?.localStorage) stores.push(modalWin.localStorage);
+  } catch (e) { /* ignore */ }
+  try {
+    const docWin = ctx?.UI?.doc?.defaultView;
+    if (docWin?.localStorage) stores.push(docWin.localStorage);
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage) stores.push(localStorage);
+  } catch (e) { /* ignore */ }
+  for (const st of stores) {
+    try {
+      if (st && typeof st.getItem === 'function' && st.getItem(CODEX_HERO_SEEN_KEY) === '1') {
+        if (ctx?.UI) ctx.UI.codexHeroSeen = true;
+        return true;
+      }
+    } catch (e) { /* ignore */ }
+  }
   return Boolean(ctx?.UI?.codexHeroSeen);
+}
+
+function persistCodexHeroSeen(ctx, doc) {
+  const UI = ctx?.UI;
+  if (UI) {
+    UI.codexHeroStage = -1;
+    UI.codexHeroSeen = true;
+  }
+  const stores = [];
+  try {
+    const uiSt = getUiStorage(ctx?.host);
+    if (uiSt) stores.push(uiSt);
+  } catch (e) { /* ignore */ }
+  try {
+    if (doc?.defaultView?.localStorage) stores.push(doc.defaultView.localStorage);
+  } catch (e) { /* ignore */ }
+  try {
+    if (UI?.doc?.defaultView?.localStorage) stores.push(UI.doc.defaultView.localStorage);
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage) stores.push(localStorage);
+  } catch (e) { /* ignore */ }
+  for (const st of stores) {
+    try {
+      if (st && typeof st.setItem === 'function') st.setItem(CODEX_HERO_SEEN_KEY, '1');
+    } catch (e) { /* ignore */ }
+  }
+  try { ctx?.savePrefs?.(); } catch (e) { /* ignore */ }
 }
 
 function renderCodexHero(codexModal, ctx, replay) {
   if (!codexModal || !ctx?.UI) return;
   const UI = ctx.UI;
   if (replay) UI.codexHeroStage = 0;
-  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx) ? -1 : 0;
+  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx, codexModal) ? -1 : 0;
   const old = codexModal.querySelector('[data-aw-codex-hero]');
   if (UI.codexHeroStage < 0) { old?.remove(); return; }
   const doc = codexModal.ownerDocument || UI.doc;
@@ -20894,8 +21172,7 @@ function renderCodexHero(codexModal, ctx, replay) {
   next.onclick = ev => {
     ev?.stopPropagation?.();
     if (stage === 0) { UI.codexHeroStage = 1; renderCodexHero(codexModal, ctx); return; }
-    UI.codexHeroStage = -1; UI.codexHeroSeen = true;
-    try { (doc.defaultView || UI.doc?.defaultView)?.localStorage?.setItem(CODEX_HERO_SEEN_KEY, '1'); } catch (e) { /* session fallback */ }
+    persistCodexHeroSeen(ctx, doc);
     const win = doc.defaultView;
     const canAnimate = typeof win?.matchMedia === 'function' && !win.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof win.setTimeout === 'function';
     const exitGhost = canAnimate && typeof hero.cloneNode === 'function' ? hero.cloneNode(true) : null;
@@ -21017,6 +21294,7 @@ function splitShellRefreshMobileBar(shell) {
 function splitShellSync(codexModal, shell, ctx) {
   shell._ctx = ctx || shell._ctx || {};
   const activeCtx = shell._ctx;
+  if (codexModal) syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host);
   const pages = splitShellResolvePages(activeCtx);
   const activeDomain = (activeCtx.activeDomain)
     || (activeCtx.UI && activeCtx.UI.codexDomain)
@@ -21102,37 +21380,68 @@ function splitShellSync(codexModal, shell, ctx) {
   }
 }
 
-function applyCodexModalTransform(codexModal, UI) {
+function codexViewportMetrics(doc) {
+  const win = doc && doc.defaultView;
+  const vv = win && win.visualViewport;
+  const width = Number(vv && vv.width) > 0 ? Number(vv.width) : (Number(doc?.documentElement?.clientWidth || win?.innerWidth) || 1200);
+  const height = Number(vv && vv.height) > 0 ? Number(vv.height) : (Number(doc?.documentElement?.clientHeight || win?.innerHeight) || 800);
+  return { width, height, left: Number(vv && vv.offsetLeft) || 0, top: Number(vv && vv.offsetTop) || 0 };
+}
+
+function codexOffsetBounds(codexModal, UI, doc, sizeOverride) {
+  const viewport = codexViewportMetrics(doc);
+  const rect = typeof codexModal?.getBoundingClientRect === 'function' ? codexModal.getBoundingClientRect() : null;
+  const width = sizeOverride && sizeOverride.width > 0 ? sizeOverride.width : (Number(UI?.codexW) > 0 ? Number(UI.codexW) : (rect && rect.width > 0 ? rect.width : Math.min(820, Math.max(320, viewport.width - 24))));
+  const height = sizeOverride && sizeOverride.height > 0 ? sizeOverride.height : (Number(UI?.codexH) > 0 ? Number(UI.codexH) : (rect && rect.height > 0 ? rect.height : Math.min(580, Math.max(260, viewport.height - 24))));
+  const baseLeft = viewport.left + (viewport.width - width) / 2;
+  const baseTop = viewport.top + (viewport.height - height) / 2;
+  return {
+    viewport, width, height,
+    minDx: viewport.left + 8 - baseLeft,
+    maxDx: viewport.left + viewport.width - 8 - baseLeft - width,
+    minDy: viewport.top + 8 - baseTop,
+    maxDy: viewport.top + viewport.height - 8 - baseTop - height
+  };
+}
+
+function applyCodexModalTransform(codexModal, UI, sizeOverride) {
   if (!codexModal || !codexModal.style || typeof codexModal.style.setProperty !== 'function' || !UI) return;
   const doc = codexModal.ownerDocument;
-  const win = doc && doc.defaultView;
-  const vW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : 0;
-  const vH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : 0;
-  if (vW > 0 && vW < 760) {
-    codexModal.style.setProperty('--aw-codex-dx', '0px');
-    codexModal.style.setProperty('--aw-codex-dy', '0px');
-  } else {
-    const mW = Math.min(Number(UI.codexW) || 820, vW > 0 ? Math.max(320, vW - 24) : 820);
-    const mH = Math.min(Number(UI.codexH) || 580, vH > 0 ? Math.max(260, vH - 24) : 580);
-    const maxDx = vW > 0 ? Math.max(0, Math.round((vW - mW) / 2 - 4)) : 600;
-    const maxDy = vH > 0 ? Math.max(0, Math.round((vH - mH) / 2 - 4)) : 400;
-    if (Number.isFinite(UI.codexDx)) {
-      const clampedDx = Math.max(-maxDx, Math.min(maxDx, Math.round(UI.codexDx)));
-      codexModal.style.setProperty('--aw-codex-dx', `${clampedDx}px`);
-    } else if (typeof codexModal.style.removeProperty === 'function') {
-      codexModal.style.removeProperty('--aw-codex-dx');
-    }
-    if (Number.isFinite(UI.codexDy)) {
-      const clampedDy = Math.max(-maxDy, Math.min(maxDy, Math.round(UI.codexDy)));
-      codexModal.style.setProperty('--aw-codex-dy', `${clampedDy}px`);
-    } else if (typeof codexModal.style.removeProperty === 'function') {
-      codexModal.style.removeProperty('--aw-codex-dy');
-    }
+  codexModal._awCodexUi = UI;
+  if (!codexModal._awViewportClampBound) {
+    const win = doc && doc.defaultView;
+    const vv = win && win.visualViewport;
+    const onResize = () => applyCodexModalTransform(codexModal, codexModal._awCodexUi);
+    if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', onResize, { passive: true });
+    if (vv && typeof vv.addEventListener === 'function') vv.addEventListener('resize', onResize, { passive: true });
+    codexModal._awViewportClampBound = true;
+    codexModal._awCleanupViewportClamp = () => {
+      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', onResize);
+      if (vv && typeof vv.removeEventListener === 'function') vv.removeEventListener('resize', onResize);
+      codexModal._awViewportClampBound = false;
+    };
   }
+  const viewport = codexViewportMetrics(doc);
   if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-w');
   if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${Math.round(UI.codexH)}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-h');
+  if (viewport.width > 0 && viewport.width < 760) {
+    UI.codexDx = 0; UI.codexDy = 0;
+  }
+  const bounds = codexOffsetBounds(codexModal, UI, doc, sizeOverride);
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  UI.codexDx = Math.round(Number.isFinite(UI.codexDx) ? clamp(UI.codexDx, bounds.minDx, bounds.maxDx) : 0);
+  UI.codexDy = Math.round(Number.isFinite(UI.codexDy) ? clamp(UI.codexDy, bounds.minDy, bounds.maxDy) : 0);
+  const width = Math.round(bounds.width);
+  const height = Math.round(bounds.height);
+  const left = Math.round(viewport.left + (viewport.width - width) / 2 + UI.codexDx);
+  const top = Math.round(viewport.top + (viewport.height - height) / 2 + UI.codexDy);
+  codexModal.style.setProperty('--aw-codex-dx', `${UI.codexDx}px`);
+  codexModal.style.setProperty('--aw-codex-dy', `${UI.codexDy}px`);
+  codexModal.style.setProperty('--aw-codex-left', `${left}px`);
+  codexModal.style.setProperty('--aw-codex-top', `${top}px`);
+  codexModal.style.setProperty('--aw-codex-transform', 'none');
 }
 
 function wireCodexModalDragAndResize(codexModal, shell, doc) {
@@ -21160,22 +21469,14 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
       onStart: (pt, ev, session) => {
         const UI = (shell._ctx && shell._ctx.UI) || {};
         const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-        const parentEl = codexModal.parentElement || doc.documentElement;
-        const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
-        const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : { width: 760, height: 540 };
-        const pW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200);
-        const pH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
         session.startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
         session.startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
-        session.maxDx = Math.max(0, Math.round((pW - (mRect.width || Number(UI.codexW) || 760)) / 2 - 4));
-        const maxDy = Math.max(0, Math.round((pH - (mRect.height || Number(UI.codexH) || 540)) / 2 - 4));
-        session.minDy = -maxDy;
-        session.maxDy = maxDy;
+        session.bounds = codexOffsetBounds(codexModal, UI, doc);
         session.UI = UI;
       },
       onMove: (pt, dx, dy, ev, session) => {
-        session.UI.codexDx = Math.round(Math.max(-session.maxDx, Math.min(session.maxDx, session.startDx + dx)));
-        session.UI.codexDy = Math.round(Math.max(session.minDy, Math.min(session.maxDy, session.startDy + dy)));
+        session.UI.codexDx = Math.round(Math.max(session.bounds.minDx, Math.min(session.bounds.maxDx, session.startDx + dx)));
+        session.UI.codexDy = Math.round(Math.max(session.bounds.minDy, Math.min(session.bounds.maxDy, session.startDy + dy)));
         applyCodexModalTransform(codexModal, session.UI);
       }
     });
@@ -21223,17 +21524,15 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
       onStart: (pt, ev, session) => {
         const UI = (shell._ctx && shell._ctx.UI) || {};
         const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : null;
-        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-        const parentEl = codexModal.parentElement || doc.documentElement;
-        const pRect = (typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
+        const viewport = codexViewportMetrics(doc);
         Object.assign(session, {
           UI,
           startW: (mRect && mRect.width > 0) ? mRect.width : (Number(UI.codexW) || 760),
           startH: (mRect && mRect.height > 0) ? mRect.height : (Number(UI.codexH) || 540),
           startDx: Number.isFinite(UI.codexDx) ? UI.codexDx : 0,
           startDy: Number.isFinite(UI.codexDy) ? UI.codexDy : 0,
-          maxW: Math.max(480, ((win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200)) - 16),
-          maxH: Math.max(340, ((win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800)) - 16)
+          maxW: Math.max(480, viewport.width - 16),
+          maxH: Math.max(340, viewport.height - 16)
         });
       },
       onMove: (pt, dx, dy, ev, session) => {
@@ -21243,7 +21542,7 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         session.UI.codexH = nextH;
         session.UI.codexDx = Math.round(session.startDx + (nextW - session.startW) / 2);
         session.UI.codexDy = Math.round(session.startDy + (nextH - session.startH) / 2);
-        applyCodexModalTransform(codexModal, session.UI);
+        applyCodexModalTransform(codexModal, session.UI, { width: nextW, height: nextH });
       }
     });
     shell.resizeGrip.ondblclick = ev => {
@@ -21282,6 +21581,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   if (!doc || typeof doc.createElement !== 'function') return null;
 
   if (typeof codexModal._awCleanupBookKeydown === 'function') codexModal._awCleanupBookKeydown();
+  if (typeof codexModal._awCleanupViewportClamp === 'function') codexModal._awCleanupViewportClamp();
   codexModal.innerHTML = '';
 
   const domainTabs = doc.createElement('div');
@@ -21337,10 +21637,14 @@ function ensureWorkbenchShell(codexModal, ctx) {
   bookRibbonGrip.setAttribute('title', '按住暗红书签绸带移动典籍位置 · 双击居中复位');
   bookRibbonGrip.setAttribute('aria-hidden', 'true');
 
+  const bookFoot = doc.createElement('div');
+  bookFoot.setAttribute('class', 'aw-codex-foot');
   const resizeGrip = doc.createElement('div');
   resizeGrip.setAttribute('class', 'aw-codex-resize-grip');
   resizeGrip.setAttribute('data-aw-codex-resize', '1');
   resizeGrip.setAttribute('title', '按住拖拽调整图鉴/通用制作台窗口大小 · 双击还原默认尺寸');
+  resizeGrip.textContent = '↘';
+  bookFoot.appendChild(resizeGrip);
 
   let composing = false;
   const shell = {
@@ -21413,11 +21717,11 @@ function ensureWorkbenchShell(codexModal, ctx) {
   bookSpread.appendChild(spineLine);
   bookSpread.appendChild(drawerScrim);
   bookCase.appendChild(bookSpread);
+  bookCase.appendChild(bookFoot);
 
   codexModal.appendChild(bookCase);
   codexModal.appendChild(domainTabs);
   codexModal.appendChild(bookRibbonGrip);
-  codexModal.appendChild(resizeGrip);
 
   const mobileDrawerToggle = mobileBar.querySelector('[data-aw-cx="toggle-mobile-drawer"]');
   const mobilePrev = mobileBar.querySelector('[data-aw-cx="prev-entry"]');
@@ -21849,7 +22153,8 @@ function bindDirectoryTreeEvents(listEl, config) {
 
   if (cfg.savedScrollTop != null && Number.isFinite(Number(cfg.savedScrollTop))) {
     const nextScrollTop = Math.max(0, Number(cfg.savedScrollTop));
-    if (Number(listEl.scrollTop) !== nextScrollTop) listEl.scrollTop = nextScrollTop;
+    if (nextScrollTop > 0 && Number(listEl.scrollTop) !== nextScrollTop) listEl.scrollTop = nextScrollTop;
+    else if (nextScrollTop === 0 && listEl._awHadNonzeroScroll) { listEl.scrollTop = 0; listEl._awHadNonzeroScroll = false; }
   }
 
   listEl.onclick = ev => {
@@ -22037,12 +22342,14 @@ function mountOrUpdateDirectoryTree(containerEl, config) {
   const bound = canPatchSelectionOnly
     ? newListEl
     : bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: targetScroll }));
-  if (Number(newListEl.scrollTop) !== targetScroll) newListEl.scrollTop = targetScroll;
+  if (targetScroll > 0 && Number(newListEl.scrollTop) !== targetScroll) newListEl.scrollTop = targetScroll;
+  else if (targetScroll === 0 && newListEl._awHadNonzeroScroll) { newListEl.scrollTop = 0; newListEl._awHadNonzeroScroll = false; }
 
   if (typeof newListEl.addEventListener === 'function' && !newListEl._awScrollTracked) {
     newListEl._awScrollTracked = true;
     newListEl.addEventListener('scroll', () => {
       containerEl._awLastListScrollTop = newListEl.scrollTop;
+      newListEl._awHadNonzeroScroll = newListEl.scrollTop > 0;
     }, { passive: true });
   }
 
@@ -22085,6 +22392,39 @@ function createDirectoryTreeUnit(defaultConfig) {
   };
 }
 
+function updateCodexReaderSelection(shell, dirCfg, entryKey, readerHtml) {
+  const bodyDiv = shell && shell.bodyDiv;
+  if (!bodyDiv) return { listEl: null, readerEl: null };
+  const listEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
+  const readerEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
+  if (!readerEl) return { listEl, readerEl };
+  const previousPick = String(readerEl._awLastEntryKey || '');
+  const nextPick = String(entryKey || '');
+  const nextHtml = readerHtml || '';
+  if (readerEl._awLastReaderHtml !== nextHtml) readerEl.innerHTML = nextHtml;
+  readerEl._awLastReaderHtml = nextHtml;
+  readerEl._awLastEntryKey = nextPick;
+  readerEl.scrollTop = 0;
+  const pickAttr = dirCfg && dirCfg.pickAttrName || 'data-aw-dir-pick';
+  if (listEl && typeof listEl.querySelectorAll === 'function' && previousPick !== nextPick) {
+    const findPick = value => {
+      if (!value) return null;
+      const escaped = String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      return listEl.querySelector(`[${pickAttr}="${escaped}"]`);
+    };
+    const setActive = (btn, active) => {
+      if (!btn) return;
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('aw-codex-item--sel', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (active) btn.setAttribute('aria-current', 'true');
+      else if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-current');
+    };
+    setActive(findPick(previousPick), false);
+    setActive(findPick(nextPick), true);
+  }
+  return { listEl, readerEl };
+}
+
 function mountWorkbenchSplitPanes(shell, ctx, spec) {
   const bodyDiv = shell && shell.bodyDiv;
   if (!bodyDiv) return { listEl: null, readerEl: null };
@@ -22098,8 +22438,8 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
   const readerExtra = s.readerClass ? ` ${s.readerClass}` : '';
   const readerFullClass = `aw-codex-reader${readerExtra} aw-codex-reader--${theme}`;
   const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
-  const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector(listClassSelector) : null;
-  const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector(readerClassSelector) : null;
+  const existingListEl = bodyDiv.querySelector ? (bodyDiv.querySelector('.aw-codex-list') || bodyDiv.querySelector(listClassSelector)) : null;
+  const existingReaderEl = bodyDiv.querySelector ? (bodyDiv.querySelector('.aw-codex-reader') || bodyDiv.querySelector(readerClassSelector)) : null;
 
   const prevListScroll = existingListEl
     ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
@@ -22119,6 +22459,7 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
     existingListEl.parentElement === bodyDiv &&
     existingReaderEl.parentElement === bodyDiv
   ) {
+    existingListEl.setAttribute('class', dirCfg.listClass ? `aw-codex-list ${dirCfg.listClass}` : 'aw-codex-list');
     mountOrUpdateDirectoryTree(existingListEl, dirCfg);
     existingReaderEl.setAttribute('class', readerFullClass);
     const nextHtml = s.readerHtml || '';
@@ -22917,6 +23258,117 @@ const LORE_RULE_SECTION_KEYS = /^(?:环境条件|触发条件|出现门限|生�
 const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|灾厄等级|环境推力|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|出现大区|出现子区|出现城市\/区域|出现地貌|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|天色前提|天气前提|出现条件|安全度|持续上限|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重|刷新模式)$/;
 const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
+
+let awLoreActiveCodexCache = null;
+const awLoreCodexCacheBuckets = new WeakMap();
+
+function awLoreCodexCacheSignature(UI) {
+  const manualWeather = Object.keys(UI?.weatherManualUnlocked || {}).sort().join(',') + '|' + Object.keys(UI?.weatherRevokedManual || {}).sort().join(',');
+  const manualPheno = Object.keys(UI?.phenologyManualLights || {}).sort().join(',') + '|' + Object.keys(UI?.phenologyUnlocked || {}).sort().join(',');
+  return JSON.stringify([
+    UI?.msgId ?? null, UI?.snapshot?.chatId ?? null, UI?.snapshot?.sessionKey ?? null,
+    UI?.snapshot?.msgId ?? null, UI?._codexDataRevision || 0, manualWeather, manualPheno
+  ]);
+}
+
+function awLoreGetCodexCache(UI, domain, signature) {
+  if (!UI || (typeof UI !== 'object' && typeof UI !== 'function')) return awLoreCreateCodexCache(signature);
+  let buckets = awLoreCodexCacheBuckets.get(UI);
+  if (!buckets) { buckets = new Map(); awLoreCodexCacheBuckets.set(UI, buckets); }
+  const key = String(domain || '');
+  let cache = buckets.get(key);
+  if (!cache || cache.signature !== signature) {
+    cache = awLoreCreateCodexCache(signature);
+    buckets.set(key, cache);
+  }
+  return cache;
+}
+
+function awLoreScheduleCodexCacheWarm(UI, api, signature, fallbacks = {}) {
+  if (!UI || !api || UI._codexWarmSignature === signature) return;
+  UI._codexWarmSignature = signature;
+  if (UI._codexWarmTimer) clearTimeout(UI._codexWarmTimer);
+  UI._codexWarmTimer = setTimeout(() => {
+    UI._codexWarmTimer = null;
+    if (!UI.codexOpen || UI.destroyed || awLoreCodexCacheSignature(UI) !== signature) { UI._codexWarmSignature = ''; return; }
+    for (const domain of ['phenology']) {
+      try {
+        const bucket = awLoreGetCodexCache(UI, domain, signature);
+        awLoreWithCodexCache(bucket, () => {
+          awLoreCachedDomainState(api, domain, fallbacks[domain] || null);
+          const catalog = api.domains?.getCatalog?.(domain);
+          for (const entry of catalog?.all || []) {
+            const subkind = domain === 'creature' ? (entry.subkind === 'plant' ? 'plant' : 'monster') : '';
+            resolveCodexEntryPresentation(api, domain, entry, subkind);
+          }
+        });
+      } catch (e) { /* warm caches are best-effort; the target page can retry on demand */ }
+    }
+  }, 0);
+}
+
+function awLoreCancelCodexCacheWarm(UI) {
+  if (!UI) return;
+  if (UI._codexWarmTimer) clearTimeout(UI._codexWarmTimer);
+  UI._codexWarmTimer = null;
+  UI._codexWarmSignature = '';
+}
+
+function awLoreCreateCodexCache(signature) {
+  return { signature, domainCodex: new Map(), evaluated: new Map(), presentations: new Map() };
+}
+
+function awLoreWithCodexCache(cache, fn) {
+  const previous = awLoreActiveCodexCache;
+  awLoreActiveCodexCache = cache || null;
+  try { return awOverlayWithCodexCache(cache, fn); } finally { awLoreActiveCodexCache = previous; }
+}
+
+function awLoreCachedDomainCodex(api, domain, fallback) {
+  const cache = awLoreActiveCodexCache;
+  const key = String(domain || '');
+  if (cache?.domainCodex?.has(key)) return cache.domainCodex.get(key);
+  const value = api?.codex?.getDomainCodex?.(key) || fallback || null;
+  cache?.domainCodex?.set(key, value);
+  return value;
+}
+
+function awLoreCachedEvaluatedState(api, domain, fallback) {
+  const cache = awLoreActiveCodexCache;
+  const key = String(domain || '');
+  if (cache?.evaluated?.has(key)) return cache.evaluated.get(key);
+  const value = api?.domains?.getEvaluatedState?.(key) || fallback || null;
+  cache?.evaluated?.set(key, value);
+  return value;
+}
+
+function awLoreCachedPoolPolicy(api, domain, entryId, fallback) {
+  const cache = awLoreActiveCodexCache;
+  const key = `${String(domain || '')}|${String(entryId || '')}`;
+  if (cache?.poolPolicies?.has(key)) return cache.poolPolicies.get(key);
+  const value = api?.pool?.getItemPolicy?.(domain, entryId) || fallback || null;
+  if (cache) {
+    if (!cache.poolPolicies) cache.poolPolicies = new Map();
+    cache.poolPolicies.set(key, value);
+  }
+  return value;
+}
+
+function awLoreCachedDomainState(api, domain, fallback) {
+  if (!api?.domains?.getEvaluatedState && !api?.codex?.getDomainCodex) return fallback || null;
+  const cache = awLoreActiveCodexCache;
+  const key = String(domain || '');
+  if (cache?.evaluated?.has(`__merged__${key}`)) return cache.evaluated.get(`__merged__${key}`);
+  const evaluated = awLoreCachedEvaluatedState(api, key, null);
+  const codex = awLoreCachedDomainCodex(api, key, null);
+  const value = evaluated || codex ? Object.assign({}, evaluated || {}, codex || {}) : (fallback || null);
+  if (value) {
+    value.unlocked = Object.assign({}, evaluated?.unlocked || {}, codex?.unlocked || {});
+    value.fragmentLights = Object.assign({}, evaluated?.fragmentLights || {}, codex?.fragmentLights || {});
+  }
+  cache?.evaluated?.set(`__merged__${key}`, value);
+  return value;
+}
 
 function loreIsKnownSystemKey(key) {
   if (!key) return true;
@@ -23740,6 +24192,8 @@ function resolveCodexEntryPresentation(api, domain, entry, subkind) {
     ?? entry.name
     ?? ''
   ).trim();
+  const cacheKey = `${dom}|${sk}|${entryId}`;
+  if (awLoreActiveCodexCache?.presentations?.has(cacheKey)) return awLoreActiveCodexCache.presentations.get(cacheKey);
   if (api?.codex && typeof api.codex.getEntryPresentation === 'function' && entryId) {
     try {
       const pres = api.codex.getEntryPresentation({
@@ -23747,7 +24201,10 @@ function resolveCodexEntryPresentation(api, domain, entry, subkind) {
         ...(dom === 'creature' && sk ? { subkind: sk } : {}),
         entryId
       });
-      if (pres && typeof pres === 'object') return pres;
+      if (pres && typeof pres === 'object') {
+        awLoreActiveCodexCache?.presentations?.set(cacheKey, pres);
+        return pres;
+      }
     } catch (e) { /* fallback to entry properties */ }
   }
   return {
@@ -26241,16 +26698,20 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
-  function renderDeclarativeUnitsPage(page, shell, pageState) {
-    const units = page.units || {};
-    const derived = typeof page.resolveContext === 'function'
-      ? (page.resolveContext(liveCtx, pageState) || {})
-      : {};
+  function renderDeclarativeUnitsPage(page, shell, pageState, extraOpts = {}) {
+    const selectionCache = extraOpts.selectionOnly ? shell._awCodexSelectionCache : null;
+    const units = selectionCache && selectionCache.pageId === page.id ? selectionCache.units : (page.units || {});
+    const selectedBeforeResolve = String(pageState.selectedId || '');
+    const derived = selectionCache && selectionCache.pageId === page.id
+      ? selectionCache.derived
+      : (typeof page.resolveContext === 'function' ? (page.resolveContext(liveCtx, pageState) || {}) : {});
     const resolveSpec = spec => (typeof spec === 'function' ? spec(derived, pageState, liveCtx) : spec);
     const theme = (liveCtx.UI && liveCtx.UI.codexTheme) || 'journal';
     const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
     const sortMode = resolveCodexDomainSortMode(liveCtx.UI, page.id, pageState);
 
+    let dirConfig = selectionCache && selectionCache.pageId === page.id ? selectionCache.dirConfig : null;
+    if (!extraOpts.selectionOnly || !dirConfig) {
     // 1. Header
     const hdr = resolveSpec(units.header) || {};
     const title = hdr.title || page.title || page.label || page.id;
@@ -26393,7 +26854,8 @@ function createCodexPageRegistry(ctx) {
         ? it
         : Object.assign({}, it, { active: String(it && it.id) === String(pageState.selectedId) })
     );
-    const dirConfig = Object.assign({}, dirSpec, {
+    dirConfig = Object.assign({}, dirSpec, {
+      selectedId: String(pageState.selectedId || ''),
       items: sortedRawItems.map(decorateItem),
       groups: sortedGroups
         ? sortedGroups.map(g => Object.assign({}, g, {
@@ -26402,16 +26864,37 @@ function createCodexPageRegistry(ctx) {
         }))
         : undefined,
       onSelect: (id, btn, ev) => {
+        const prevSelId = String(pageState.selectedId || '');
         const nextSelId = String(id || '');
-        if (nextSelId !== String(pageState.selectedId || '')) {
+        const UI = liveCtx.UI || {};
+        const hadActivePeek = Boolean(
+          pageState.peekEntryId ||
+          pageState.peekImageEntryId ||
+          (pageState.peekFields && pageState.peekFields.size > 0) ||
+          UI.weatherPeekEntryName ||
+          UI.weatherPeekImageName ||
+          (UI.weatherPeekFields && UI.weatherPeekFields.size > 0)
+        );
+        if (nextSelId !== prevSelId) {
           pageState.peekEntryId = '';
           pageState.peekImageEntryId = '';
+          if (pageState.peekFields && typeof pageState.peekFields.clear === 'function') pageState.peekFields.clear();
         }
         pageState.selectedId = nextSelId;
         if (typeof dirSpec.onSelect === 'function') {
-          dirSpec.onSelect(pageState.selectedId, pageState, liveCtx, btn, ev);
+          const canonicalId = dirSpec.onSelect(pageState.selectedId, pageState, liveCtx, btn, ev);
+          if (canonicalId != null && String(canonicalId) !== '') pageState.selectedId = String(canonicalId);
         }
-        requestRender(true);
+        const activeSelectionCache = shell._awCodexSelectionCache;
+        if (!extraOpts.selectionOnly && !hadActivePeek && activeSelectionCache && activeSelectionCache.pageId === page.id && typeof page.applySelection === 'function') {
+          page.applySelection(activeSelectionCache.derived, pageState, liveCtx, pageState.selectedId);
+          awLoreWithCodexCache(activeSelectionCache.codexCache, () => renderDeclarativeUnitsPage(page, shell, pageState, { selectionOnly: true }));
+        } else {
+          if (activeSelectionCache && activeSelectionCache.pageId === page.id && typeof page.applySelection === 'function') {
+            page.applySelection(activeSelectionCache.derived, pageState, liveCtx, pageState.selectedId);
+          }
+          requestRender(true);
+        }
       },
       onToggleGroup: (gid, btn, ev) => {
         const key = String(gid || '');
@@ -26425,10 +26908,13 @@ function createCodexPageRegistry(ctx) {
       }
     });
 
+    }
+
     // Re-evaluate reader units after auto-selecting default item
-    const postDerived = typeof page.resolveContext === 'function'
+    const postDerived = typeof page.resolveContext === 'function' && String(pageState.selectedId || '') !== selectedBeforeResolve
       ? (page.resolveContext(liveCtx, pageState) || {})
       : derived;
+    shell._awCodexSelectionCache = { pageId: page.id, derived: postDerived, units, dirConfig, codexCache: shell._awCodexRenderCache };
     const resolvePostSpec = spec => (typeof spec === 'function' ? spec(postDerived, pageState, liveCtx) : spec);
     const ndimSpec = units.ndimView ? resolvePostSpec(units.ndimView) : null;
     const policySpec = units.poolPolicy ? resolvePostSpec(units.poolPolicy) : null;
@@ -26547,12 +27033,16 @@ function createCodexPageRegistry(ctx) {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看详情。</div>';
     }
 
-    const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, liveCtx, {
-      keepListScroll: true,
-      listDataAttr: dirConfig.listDataAttr,
-      readerHtml,
-      dirCfg: dirConfig
-    });
+    const mounted = extraOpts.selectionOnly
+      ? updateCodexReaderSelection(shell, dirConfig, pageState.selectedId, readerHtml)
+      : mountWorkbenchSplitPanes(shell, liveCtx, {
+        entryKey: String(pageState.selectedId || ''),
+        keepListScroll: true,
+        listDataAttr: dirConfig.listDataAttr,
+        readerHtml,
+        dirCfg: dirConfig
+      });
+    const { readerEl: readerDiv } = mounted;
     if (editEntryId) {
       bindDetailEditEntryAction(readerDiv, liveCtx, {
         domain: page.id,
@@ -26646,6 +27136,30 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
+  function prewarmDomainPages(shell, ctx, domains, signature) {
+    const UI = ctx?.UI;
+    if (!UI || !shell || UI._codexPrewarmSignature === signature) return;
+    UI._codexPrewarmSignature = signature;
+    const originalDomain = UI.codexDomain;
+    const api = ctx.opts?.api;
+    for (const domain of domains || []) {
+      if (!domain || domain === originalDomain) continue;
+      const page = pages.get(String(domain));
+      if (!page || !isPageVisible(page, ctx)) continue;
+      const codexCache = awLoreGetCodexCache(UI, domain, signature);
+      awLoreWithCodexCache(codexCache, () => {
+        if (domain === 'creature' || domain === 'phenology') {
+          awLoreCachedDomainState(api, domain, domain === 'creature' ? ctx.opts?.getCreatureState?.() : ctx.opts?.getPhenology?.());
+        } else {
+          awLoreCachedDomainCodex(api, domain);
+          awLoreCachedEvaluatedState(api, domain);
+        }
+        if (typeof page.resolveContext === 'function') {
+          try { page.resolveContext(ctx, getPageState(domain)); } catch (e) { /* ignore prewarm error */ }
+        }
+      });
+    }
+  }
   function renderActivePage(shell, extraOpts) {
     if (!shell) return;
     lastShell = shell;
@@ -26664,15 +27178,23 @@ function createCodexPageRegistry(ctx) {
     }
 
     const pageState = getPageState(page.id);
+    const cacheSignature = awLoreCodexCacheSignature(liveCtx.UI);
+    const codexCache = awLoreGetCodexCache(liveCtx.UI, page.id, cacheSignature);
+    shell._awCodexRenderCache = codexCache;
+    const renderExtra = Object.assign({}, extraOpts || {}, { codexCache });
     try {
-      if (typeof page.render === 'function') {
-        page.render(liveCtx, shell, pageState, extraOpts || {});
-      } else if (page.units && typeof page.units === 'object') {
-        renderDeclarativeUnitsPage(page, shell, pageState);
-      } else if (shell.bodyDiv) {
-        shell.bodyDiv.innerHTML = '<div class="aw-note-muted" style="padding:16px">该图鉴页未配置渲染器或 units。</div>';
-      }
-      bindLoreLinkButtons(shell);
+      awLoreWithCodexCache(codexCache, () => {
+        if (typeof page.render === 'function') {
+          page.render(liveCtx, shell, pageState, renderExtra);
+        } else if (page.units && typeof page.units === 'object') {
+          renderDeclarativeUnitsPage(page, shell, pageState, renderExtra);
+        } else if (shell.bodyDiv) {
+          shell.bodyDiv.innerHTML = '<div class="aw-note-muted" style="padding:16px">该图鉴页未配置渲染器或 units。</div>';
+        }
+        bindLoreLinkButtons(shell);
+        if (shell.bodyDiv?.setAttribute) shell.bodyDiv.setAttribute('data-aw-rendered-domain', page.id);
+        shell.domain = page.id;
+      });
     } catch (err) {
       renderErrorBoundary(shell, page, err);
     }
@@ -26844,7 +27366,7 @@ function createCodexPageRegistry(ctx) {
           st.selectedId = sel.id;
         }
         const pol = sel && opts.api?.pool?.getItemPolicy
-          ? opts.api.pool.getItemPolicy(domainId, sel.id)
+          ? (awLoreCachedPoolPolicy(opts.api, domainId, sel.id, null) || { mode: 'normal', muted: false })
           : { mode: 'normal', muted: false };
         return { meta, title, layout, all, list, picked, sel, pol, chipFieldSpec, chipOptions, activeChip };
       },
@@ -26980,7 +27502,11 @@ function createCodexPageRegistry(ctx) {
     };
   }
 
+  let manifestDomainSignature = null;
   function syncManifestPages() {
+    const revision = liveCtx.UI?._codexDataRevision || 0;
+    if (manifestDomainSignature === revision) return false;
+    manifestDomainSignature = revision;
     const opts = liveCtx.opts || {};
     const doms = opts.api?.domains?.list?.() || [];
     const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
@@ -27030,10 +27556,16 @@ function createCodexPageRegistry(ctx) {
     openCodexForTerm,
     getExtraTokenItems,
     renderActivePage,
+    prewarmDomainPages,
     renderUnitsPage(pageId, shell, pageState, extraOpts) {
       const page = pages.get(String(pageId || ''));
       if (!page || !page.units) return false;
-      renderDeclarativeUnitsPage(page, shell, pageState || getPageState(pageId), extraOpts || {});
+      const state = pageState || getPageState(pageId);
+      const cacheSignature = awLoreCodexCacheSignature(liveCtx.UI);
+      const codexCache = awLoreGetCodexCache(liveCtx.UI, page.id, cacheSignature);
+      shell._awCodexRenderCache = codexCache;
+      awLoreWithCodexCache(codexCache, () => renderDeclarativeUnitsPage(page, shell, state,
+        Object.assign({}, extraOpts || {}, { codexCache })));
       return true;
     },
     syncActiveShell,
@@ -27330,7 +27862,7 @@ function createHudAppletRegistry(initialOpts) {
       win?.removeEventListener?.('resize', onResize);
       UI._fbookDragging = false;
     };
-    (hostDoc.body || hostDoc.documentElement)?.appendChild?.(el);
+    resolveTopLevelMountHost(hostDoc)?.appendChild?.(el);
     applyBookPosition(el, UI, win);
     return el;
   }
@@ -34540,7 +35072,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const snap = UI.snapshot;
     const cat = api?.domains?.getCatalog?.('weather') || opts.getCatalog?.() || null;
     const entries = Array.isArray(cat?.enabled) ? cat.enabled : [];
-    const codex = api?.codex?.getDomainCodex?.('weather') || opts.getCodex?.() || { unlocked: {} };
+    const codex = awLoreCachedDomainCodex(api, 'weather', opts.getCodex?.()) || { unlocked: {} };
     const chatRev = String(snap?.chatId || snap?.sessionKey || snap?.msgId || '');
     if (UI._weatherManualChatRev !== undefined && UI._weatherManualChatRev !== chatRev) {
       if (Object.keys(codex.unlocked || {}).length) {
@@ -34912,7 +35444,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       policyBarHtml: policyHtml(d, selected, status),
       peekBannerHtml: isFullPeeked || hasPartialPeek ? renderEntryPeekBannerHtml({ pureChassis: d.pureChassis }) : '',
       firstAtHtml: !isFullPeeked && isUnl ? `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(d.unlocked[selected.name].firstAt || '本存档')} · ${esc(d.unlocked[selected.name].region || '阿斯塔利亚')}</div>` : '',
-      summaryHtml: `${radar}${fullBody
+      summaryHtml: `<div data-aw-weather-radar-host="1">${radar}</div>${fullBody
         ? `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}${esc(suffix)}</div>`
         : `<div class="aw-lore-meta"><div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}${esc(suffix)}</span></div></div>`}`,
       dossierHtml: fullBody
@@ -34986,13 +35518,23 @@ function weatherCodexAdapterPageDefinition(ctx) {
         toggleStoryShareForUnlockedEntry(UI, d.opts, cuePayload(d, selected));
       },
       bindActions: reader => {
-        const toggle = reader.querySelector('[data-aw-cx-radartog]') || reader.querySelector('[data-aw-radar-toggle]');
-        if (toggle) toggle.onclick = ev => {
-          ev?.stopPropagation?.();
-          if (UI.codexConfirmDialog) return;
-          UI.codexRadarExpanded = !UI.codexRadarExpanded;
-          request(d.c);
+        const bindRadarToggle = () => {
+          const toggle = reader.querySelector('[data-aw-cx-radartog]') || reader.querySelector('[data-aw-radar-toggle]');
+          if (!toggle) return;
+          toggle.onclick = ev => {
+            ev?.stopPropagation?.();
+            if (UI.codexConfirmDialog) return;
+            UI.codexRadarExpanded = !UI.codexRadarExpanded;
+            const host = reader.querySelector('[data-aw-weather-radar-host="1"]');
+            if (host) {
+              host.innerHTML = radarHtml(d, selected, status, showTrueTitle);
+              bindRadarToggle();
+              if (UI.codexRadarExpanded && typeof reader.innerHTML === 'string'
+                  && !reader.innerHTML.includes('data-aw-cx-radarpanel')) request(d.c);
+            } else request(d.c);
+          };
         };
+        bindRadarToggle();
       }
     };
   }
@@ -35003,10 +35545,35 @@ function weatherCodexAdapterPageDefinition(ctx) {
     onOpenTerm(termName, pageState, liveCtx) {
       const UI = liveCtx?.UI || baseCtx.UI;
       const name = String(termName || '');
-      if (UI) UI.codexSelectedName = name;
-      if (pageState) pageState.selectedId = name;
+      if (UI) {
+        UI.codexSelectedName = name;
+        UI.codexFilterTier = 'all';
+        UI.codexFilterStatus = 'all';
+        UI.codexSearch = '';
+      }
+      if (pageState) {
+        pageState.selectedId = name;
+        pageState.search = '';
+      }
     },
     resolveContext,
+    applySelection(d, pageState, liveCtx, name) {
+      const UI = d.UI || (liveCtx && liveCtx.UI) || {};
+      const nextName = String(name || '');
+      const next = d.filtered.find(entry => entry.name === nextName)
+        || d.entries.find(entry => entry.name === nextName) || d.filtered[0] || null;
+      if (UI._weatherLastSelectedName && UI._weatherLastSelectedName !== (next && next.name)) weatherCodexAdapterClearPeek(UI);
+      d.selected = next;
+      UI.codexSelectedName = next ? next.name : nextName;
+      UI._weatherLastSelectedName = next ? next.name : '';
+      if (UI.weatherPeekEntryName && UI.weatherPeekEntryName !== UI.codexSelectedName) UI.weatherPeekEntryName = '';
+      if (UI.weatherPeekImageName && UI.weatherPeekImageName !== UI.codexSelectedName) UI.weatherPeekImageName = '';
+      if (pageState) {
+        pageState.selectedId = UI.codexSelectedName;
+        pageState.peekEntryId = UI.weatherPeekEntryName || '';
+        pageState.peekImageEntryId = UI.weatherPeekImageName || '';
+      }
+    },
     units: {
       header: d => ({
         headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.pureChassis}|${d.nextTurnCueSig}`,
@@ -35249,7 +35816,7 @@ function phenologyCodexAdapterRegionHint(entry, geo) {
 function phenologyCodexAdapterPresentation(api, entry) {
   const id = phenologyCodexAdapterIdentity(entry);
   if (!id || !api || !api.codex || typeof api.codex.getEntryPresentation !== 'function') return null;
-  try { return api.codex.getEntryPresentation({ domain: 'phenology', entryId: id }); } catch (error) { return null; }
+  try { return resolveCodexEntryPresentation(api, 'phenology', entry); } catch (error) { return null; }
 }
 
 function phenologyCodexAdapterEncountered(entry, unlocked, result) {
@@ -35314,8 +35881,7 @@ function phenologyCodexAdapterResolveState(ctx, extraOpts) {
   const supplied = extraOpts && extraOpts.phenologyState;
   if (supplied) return supplied;
   try {
-    const value = opts.api && opts.api.domains && typeof opts.api.domains.getEvaluatedState === 'function'
-      ? opts.api.domains.getEvaluatedState('phenology') : null;
+    const value = awLoreCachedEvaluatedState(opts.api, 'phenology', null);
     if (value) return value;
   } catch (error) { /* Compatibility with pre-domain hosts; no invented probability data. */ }
   return typeof opts.getPhenology === 'function' ? opts.getPhenology() : {};
@@ -35352,7 +35918,8 @@ function phenologyCodexAdapterBuildView(ctx, pageState, extraOpts) {
     const probability = hasRawProbability ? Math.max(0, Number(probabilityRaw)) : fallbackProbability;
     const activeHere = typeof presentation.activeHere === 'boolean' ? presentation.activeHere
       : (typeof entry.activeHere === 'boolean' ? entry.activeHere : (Array.isArray(result.eligible) ? eligibleIds.has(id) : Boolean(entry.active)));
-    const peeked = Boolean(!browseAll && !encountered && ((UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === id) || UI.phenologyPeekFields.has('__all__') || UI.phenologyPeekFields.has('__title__')));
+    const isPeekTarget = Boolean(UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === id);
+    const peeked = Boolean(!browseAll && !encountered && isPeekTarget && (UI.phenologyPeekFields.has('__all__') || UI.phenologyPeekFields.has('__title__')));
     const revealed = Boolean(browseAll || encountered || peeked || !entry.rule && !entry.body && !entry.content && !entry.w3);
     const volumeLabel = phenologyCodexAdapterVolume(entry);
     const valenceLabel = phenologyCodexAdapterValence(entry) || '现象';
@@ -35499,8 +36066,8 @@ function phenologyCodexAdapterArticle(row, view) {
       extraSections: [{ key: 'trigger_reqs', label: '五槽与触发条件', style: 'aw-lore-sec', icon: '◈', text: `${timing || '随当地环境气机自然演化'} ｜ 地域：${regionHint} ｜ 时令：${row.season}`, html: requirements }] })
     : (content ? formatLoreSections(content, entry.name, entry.summary, UI.codexTheme, entry) : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(entry.summary || '暂无景象描述。')}</div></div>`);
   const summaryHtml = isMasked
-    ? `${gauges}<div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span>${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
-    : `${gauges}<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
+    ? `<div data-aw-pheno-gauge-host="1">${gauges}</div><div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span>${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
+    : `<div data-aw-pheno-gauge-host="1">${gauges}</div><div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
   const hookSpec = isMasked ? { mode: 'explore', title: '探索提示', text: '前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。', extraHtml: clueHtml, manualBtnLabel: '手动补录图鉴', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' }
     : (manual && !natural ? { mode: 'manual_recorded', title: '收录提示', text: '本条目为手动补录，未向故事正文投递任何内容。', manualBtnLabel: '撤回手动补录', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' } : { mode: 'hidden' });
   return { title: entry.name, entry, entryId: row.id, name: entry.name, content, summary: entry.summary || '', fragments,
@@ -35640,6 +36207,7 @@ function creatureResourceRecordState(entry, cfg) {
 }
 
 function creatureResourcePeekState(UI, pageState, kind, entryId) {
+  creatureResourceEnsureBags(UI, pageState, kind);
   const spec = creatureResourceKindSpec(kind);
   const fields = UI && UI[spec.peekFieldsKey] instanceof Set
     ? UI[spec.peekFieldsKey]
@@ -35766,7 +36334,7 @@ function creatureResourceCollectPlants(c, state) {
   const api = c && c.opts && c.opts.api;
   const creatureCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('creature')) || {};
   const materialCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('material')) || {};
-  const materialState = (api && api.domains && api.domains.getEvaluatedState && api.domains.getEvaluatedState('material')) || {};
+  const materialState = awLoreCachedEvaluatedState(api, 'material', null) || {};
   const rawPlants = [
     ...(Array.isArray(creatureCat.all) ? creatureCat.all : []),
     ...(Array.isArray(creatureCat.plants) ? creatureCat.plants : []),
@@ -36151,7 +36719,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     const entries = ((cat && (cat.enabled || cat.all)) || []).filter(entry =>
       entry && entry.role !== 'occultMeta' && entry.role !== 'meta' && entry.subkind !== 'plant' && entry.domain !== 'plant'
     );
-    const codex = (api && api.codex && api.codex.getDomainCodex && api.codex.getDomainCodex('material')) || {};
+    const codex = awLoreCachedDomainCodex(api, 'material', null) || {};
     const naturalSeen = new Set([...(codex.seen || []), ...Object.keys(codex.unlocked || {})]);
     const isMaterialKnown = entry => creatureResourceRecordState(entry, {
       seen: naturalSeen,
@@ -36159,7 +36727,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       manualLights: UI.materialManualLights
     }).known;
 
-    const state = (api && api.domains && api.domains.getEvaluatedState && api.domains.getEvaluatedState('material')) || {};
+    const state = awLoreCachedEvaluatedState(api, 'material', null) || {};
     const resources = [...(state.materials || []), ...(state.rows || []).filter(row => row && (!row.domain || row.domain === 'material'))];
     const resourceMap = new Map(resources.map(row => [row.name || row.entry && row.entry.name || row.id, row]));
 
@@ -36333,37 +36901,42 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       });
     });
 
-    let readerHtml = '<div class="aw-note-muted">点击左侧材料查看详情。</div>';
-    let detail = null;
-    if (selected) {
+    const buildDetail = entry => {
+      if (!entry) return { entry: null, entryId: '', detail: null, html: '<div class="aw-note-muted">点击左侧材料查看详情。</div>' };
+      const entryId = creatureResourceEntryId(entry);
+      const record = creatureResourceRecordState(entry, {
+        seen: naturalSeen, manualUnlocked: UI.materialManualUnlocked, manualLights: UI.materialManualLights
+      });
+      const peek = creatureResourcePeekState(UI, stateBag, 'material', entryId);
+      if (!peek.target && peek.fields.size > 0) peek.fields.clear();
       const hasPoolApi = Boolean(api && api.pool && (api.pool.getItemPolicy || api.pool.setItemMode));
-      const policy = hasPoolApi && api.pool.getItemPolicy
-        ? api.pool.getItemPolicy('material', selectedId)
+      const policy = hasPoolApi
+        ? (awLoreCachedPoolPolicy(api, 'material', entryId, null) || { mode: 'normal', muted: false })
         : { mode: 'normal', muted: false };
-      detail = creatureResourceRenderDetail({
-        c,
-        UI,
-        opts,
-        api,
-        kind: 'material',
-        pageState: stateBag,
-        entry: selected,
-        entryId: selectedId,
-        editBtnHtml: typeof renderEditBtn === 'function' ? renderEditBtn(c, selectedId, selected) : undefined,
-        resource: resourceMap.get(selected.name),
-        known: selectedRecord.known,
-        natural: selectedRecord.natural,
-        manual: selectedRecord.manual,
-        browseAll: stateBag.browseAll,
-        peek: selectedPeek,
-        pureChassis,
-        occultEnabled,
-        policy,
+      const detail = creatureResourceRenderDetail({
+        c, UI, opts, api, kind: 'material', pageState: stateBag, entry, entryId,
+        editBtnHtml: typeof renderEditBtn === 'function' ? renderEditBtn(c, entryId, entry) : undefined,
+        resource: resourceMap.get(entry.name), known: record.known, natural: record.natural, manual: record.manual,
+        browseAll: stateBag.browseAll, peek, pureChassis, occultEnabled, policy,
         allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
         allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted)
       });
-      readerHtml = detail.html;
-    }
+      return { entry, entryId, detail, record, peek, html: detail.html };
+    };
+    const bindDetail = (readerEl, built) => {
+      if (!built.entry || !built.detail) return;
+      creatureResourceBindDetailActions(readerEl, {
+        c, UI, opts, api, kind: 'material', pageState: stateBag, entry: built.entry, entryId: built.entryId,
+        known: built.record.known, natural: built.record.natural, manual: built.record.manual,
+        browseAll: stateBag.browseAll, peek: built.peek, idInfo: built.detail.idInfo, cueActive: built.detail.cueActive,
+        allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
+        allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted), onRender: rerender,
+        onReset: () => {
+          revokeCodexManualEntries(UI, opts, 'material', built.entryId);
+          creatureResourceClearPeek(UI, stateBag, 'material');
+        }
+      });
+    };
 
     const eligibleMatCount = Number.isFinite(Number(state && state.eligibleCounts && state.eligibleCounts.material))
       ? Number(state.eligibleCounts.material)
@@ -36371,46 +36944,42 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     const guaranteedMatCount = Array.isArray(state && state.guaranteedRefs)
       ? state.guaranteedRefs.filter(r => String(r).startsWith('material:') && !String(r).startsWith('material:plant:')).length
       : resources.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
-    const { readerEl } = mountWorkbenchSplitPanes(shell, c, {
-      entryKey: selectedId,
-      readerHtml,
-      dirCfg: {
-        items,
-        headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${eligibleMatCount}（当前伴生必现：${guaranteedMatCount}）</div>`,
-        pickAttrName: 'data-aw-material-pick',
-        emptyText: entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
-        onSelect: id => {
-          if (id !== stateBag.selectedId) creatureResourceClearPeek(UI, stateBag, 'material');
-          stateBag.selectedId = id;
+    const dirConfig = {
+      items,
+      headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${eligibleMatCount}（当前伴生必现：${guaranteedMatCount}）</div>`,
+      pickAttrName: 'data-aw-material-pick',
+      emptyText: entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
+      onSelect: id => {
+        const next = list.find(entry => creatureResourceEntryId(entry) === id || entry.id === id || entry.name === id) || null;
+        if (!next) return;
+        const nextCanonicalId = creatureResourceEntryId(next);
+        const switched = nextCanonicalId !== stateBag.selectedId;
+        const hadMatPeek = Boolean(
+          stateBag.peekEntryId ||
+          stateBag.peekImageId ||
+          (stateBag.peekFields && stateBag.peekFields.size > 0) ||
+          UI.materialPeekEntryId ||
+          UI.materialPeekImageId ||
+          (UI.materialPeekFields && UI.materialPeekFields.size > 0)
+        );
+        if (switched) creatureResourceClearPeek(UI, stateBag, 'material');
+        stateBag.selectedId = nextCanonicalId;
+        if (switched && hadMatPeek) {
           rerender();
+          return;
         }
+        const renderSelected = () => {
+          const built = buildDetail(next);
+          const mounted = updateCodexReaderSelection(shell, dirConfig, built.entryId, built.html);
+          bindDetail(mounted.readerEl, built);
+        };
+        if (extraOpts && extraOpts.codexCache) awLoreWithCodexCache(extraOpts.codexCache, renderSelected);
+        else renderSelected();
       }
-    });
-    if (!selected || !detail) return;
-    creatureResourceBindDetailActions(readerEl, {
-      c,
-      UI,
-      opts,
-      api,
-      kind: 'material',
-      pageState: stateBag,
-      entry: selected,
-      entryId: selectedId,
-      known: selectedRecord.known,
-      natural: selectedRecord.natural,
-      manual: selectedRecord.manual,
-      browseAll: stateBag.browseAll,
-      peek: selectedPeek,
-      idInfo: detail.idInfo,
-      cueActive: detail.cueActive,
-      allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
-      allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted),
-      onRender: rerender,
-      onReset: () => {
-        revokeCodexManualEntries(UI, opts, 'material', selectedId);
-        creatureResourceClearPeek(UI, stateBag, 'material');
-      }
-    });
+    };
+    const initialDetail = buildDetail(selected);
+    const { readerEl } = mountWorkbenchSplitPanes(shell, c, { entryKey: initialDetail.entryId, readerHtml: initialDetail.html, dirCfg: dirConfig });
+    bindDetail(readerEl, initialDetail);
   }
 
   return {
@@ -36425,6 +36994,15 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
         state.selectedId = name;
         state.search = '';
       }
+    },
+    applySelection(derived, pageState, liveCtx, selectedId) {
+      const rows = derived && (derived.entries || derived.list || derived.resources) || [];
+      const id = String(selectedId || '');
+      const next = rows.find(entry => entry && [creatureResourceEntryId(entry), entry.id, entry.name].some(key => key != null && String(key) === id)) || null;
+      if (!next || !pageState) return;
+      const canonicalId = creatureResourceEntryId(next);
+      if (pageState.selectedId !== canonicalId) creatureResourceClearPeek((liveCtx && liveCtx.UI) || baseCtx.UI, pageState, 'material');
+      pageState.selectedId = canonicalId;
     },
     render
   };
@@ -36576,6 +37154,7 @@ function createCreatureCodexPage(ctx) {
     };
   }
   function renderCreatureCodexPage(liveCtx, shell, pageState, extraOpts) {
+    const selectionCache = extraOpts && extraOpts.selectionOnly ? shell._awCreatureSelectionCache : null;
     const c = liveCtx || baseCtx;
     const UI = c.UI || {};
     if (!UI.creatureCodex) {
@@ -36589,17 +37168,8 @@ function createCreatureCodexPage(ctx) {
     creatureResourceEnsureBags(UI, null, 'plant');
     const opts = c.opts || {};
     const api = opts.api;
-    const readCreatureState = () => {
-      const evalState = api?.domains?.getEvaluatedState ? api.domains.getEvaluatedState('creature') : null;
-      const codexState = api?.codex?.getDomainCodex ? api.codex.getDomainCodex('creature') : null;
-      if (evalState || codexState) {
-        const merged = Object.assign({}, evalState || {}, codexState || {});
-        merged.unlocked = Object.assign({}, evalState?.unlocked || {}, codexState?.unlocked || {});
-        merged.fragmentLights = Object.assign({}, evalState?.fragmentLights || {}, codexState?.fragmentLights || {});
-        return merged;
-      }
-      return (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null) || {};
-    };
+    const readCreatureState = () => awLoreCachedDomainState(api, 'creature',
+      (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null)) || {};
     const state = (extraOpts && extraOpts.creatureState && Object.keys(extraOpts.creatureState).length)
       ? extraOpts.creatureState
       : readCreatureState();
@@ -36614,10 +37184,10 @@ function createCreatureCodexPage(ctx) {
     const sortMode = resolveCodexDomainSortMode(UI, 'creature', pageState);
     const activeSubkind = (view.subkind === 'monster' || view.subkind === 'plant') ? view.subkind : 'all';
     view.subkind = activeSubkind;
-    const poolData = collectCreatureUnifiedPool(c, state);
+    const poolData = selectionCache && selectionCache.poolData ? selectionCache.poolData : collectCreatureUnifiedPool(c, state);
     const { monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount } = poolData;
     const unlocked = state.unlocked || {};
-    const materialCodex = api?.codex?.getDomainCodex?.('material') || {};
+    const materialCodex = awLoreCachedDomainCodex(api, 'material', null) || {};
     const materialUnlocked = materialCodex.unlocked || {};
     const materialLights = materialCodex.fragmentLights || {};
     const materialSeenSet = new Set(Array.isArray(materialCodex.seen) ? materialCodex.seen : []);
@@ -36625,7 +37195,9 @@ function createCreatureCodexPage(ctx) {
     const mutedIds = new Set(state.mutedIds || []);
     const lights = state.fragmentLights || {};
     const pureChassis = readPureChassisGuard(opts);
-    const occultEnabled = creatureResourceReadOccultEnabledFlag(api);
+    const occultEnabled = selectionCache && selectionCache.occultEnabled !== undefined
+      ? selectionCache.occultEnabled
+      : creatureResourceReadOccultEnabledFlag(api);
     const fragmentMode = 'peek';
     const chatRevision = state.chatRevision || 0;
     if (view.chatRevision !== chatRevision) {
@@ -36660,7 +37232,9 @@ function createCreatureCodexPage(ctx) {
         view.pending = false;
       }
     };
-    const rows = new Map((state.rows || []).filter(r => r && r.entry).map(row => [row.entry.codexId, row]));
+    const rows = selectionCache && selectionCache.rows
+      ? selectionCache.rows
+      : new Map((state.rows || []).filter(r => r && r.entry).map(row => [row.entry.codexId, row]));
     const baseMonsterCategories = ['自然', '元素', '亚龙', '不死', '异种', '魔造', '传说级', '事件总纲'];
     const plantCategories = [...new Set(plants.map(p => formatCodexEntryIdentity(p, 'plant', false).macroCategory).filter(Boolean))];
     const categories = activeSubkind === 'plant'
@@ -36686,6 +37260,7 @@ function createCreatureCodexPage(ctx) {
     const needle = String(view.search || '').trim().toLowerCase();
     const terms = needle.split(/\s+/).filter(Boolean);
     let unifiedCandidates = [];
+    if (!selectionCache) {
     if (activeSubkind === 'all' || activeSubkind === 'monster') {
       for (const entry of monsters) {
         const idInfo = formatCodexEntryIdentity(entry, 'creature', !hiddenMonster(entry) || view.browseAll);
@@ -36764,7 +37339,7 @@ function createCreatureCodexPage(ctx) {
           const peeked = Boolean(view.browseAll || view.peekEntry === entry.codexId || view.peekEntry === candidate.pickKey);
           const revealed = Boolean(candidate.known || peeked);
           return {
-            pinTop: view.selected === entry.codexId || view.selected === candidate.pickKey,
+            pinTop: false,
             inHerePool: probFrac > 0,
             probFrac,
             isRevealed: revealed,
@@ -36787,8 +37362,12 @@ function createCreatureCodexPage(ctx) {
         }, catalogIndex);
       }
     });
+    } else {
+      unifiedCandidates = selectionCache.unifiedCandidates || [];
+    }
     const filteredMonsters = unifiedCandidates.filter(cItem => cItem.kind === 'monster').map(cItem => cItem.entry);
 
+    if (!selectionCache) {
     const setupKey = JSON.stringify([
       activeSubkind,
       view.category,
@@ -36976,6 +37555,7 @@ function createCreatureCodexPage(ctx) {
         });
       };
     }
+    }
     const selectedWrapper = unifiedCandidates.find(cItem =>
       cItem.itemId === view.selected
       || cItem.pickKey === view.selected
@@ -37010,7 +37590,7 @@ function createCreatureCodexPage(ctx) {
     };
     const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
 
-    const dirItems = unifiedCandidates.map(cItem => {
+    const dirItems = selectionCache ? selectionCache.dirItems : unifiedCandidates.map(cItem => {
       const entry = cItem.entry;
       if (cItem.kind === 'plant') {
         const pid = cItem.itemId;
@@ -37028,8 +37608,15 @@ function createCreatureCodexPage(ctx) {
         });
       }
       const concealed = hiddenMonster(entry);
-      const idInfo = formatCodexEntryIdentity(entry, 'creature', !concealed);
-      const catBadge = !concealed ? (badge(entry) || idInfo.macroCategory) : idInfo.macroCategory;
+      const isMonsterPeeked = Boolean(
+        concealed &&
+        cItem === selectedWrapper &&
+        view.peekEntry === entry.codexId &&
+        (view.peekFields.has('__title__') || view.peekFields.has('__all__'))
+      );
+      const showDirTitle = !concealed || isMonsterPeeked;
+      const idInfo = formatCodexEntryIdentity(entry, 'creature', showDirTitle);
+      const catBadge = showDirTitle ? (badge(entry) || idInfo.macroCategory) : idInfo.macroCategory;
       const monsterPres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
       const monsterAdm = (monsterPres && monsterPres.admission) || entry.admission || null;
       const isCompanionRow = Boolean(monsterAdm && monsterAdm.channel === 'companion');
@@ -37048,12 +37635,13 @@ function createCreatureCodexPage(ctx) {
         pickAttrName: 'data-aw-creature-pick',
         pickAttrValue: cItem.pickKey,
         active: cItem === selectedWrapper,
-        locked: concealed,
-        title: concealed ? `??? · 未知${idInfo.macroCategory}` : entry.name,
+        locked: !showDirTitle,
+        title: showDirTitle ? entry.name : `??? · 未知${idInfo.macroCategory}`,
         subtitle: `[${catBadge}] · ${tierLabel(entry)}`,
         badgeHtml: monsterBadgeHtml
       };
     });
+    shell._awCreatureSelectionCache = { unifiedCandidates, dirItems, poolData, rows, occultEnabled };
     let detailHtml = `<div class="aw-note-muted">${activeSubkind === 'plant' ? '当前筛选条件下暂无植物条目。' : '当前筛选条件下暂无生物条目。'}</div>`;
     let creatureCueActive = false;
     let plantDetail = null;
@@ -37063,7 +37651,7 @@ function createCreatureCodexPage(ctx) {
       const record = plantRecord(selected);
       const peek = creatureResourcePeekState(UI, null, 'plant', pid);
       const policy = api?.pool?.getItemPolicy
-        ? api.pool.getItemPolicy('creature', pid)
+        ? (awLoreCachedPoolPolicy(api, 'creature', pid, null) || { mode: modes[pid] || 'normal', muted: mutedIds.has(pid) })
         : { mode: modes[pid] || 'normal', muted: mutedIds.has(pid) };
       plantDetail = creatureResourceRenderDetail({
         c,
@@ -37194,11 +37782,15 @@ function createCreatureCodexPage(ctx) {
         + (normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : '')
         + admissionChannelPill;
 
+      const radarExpandedHtml = formatCreatureRadar(row, true, UI.codexTheme);
+      const radarHtml = view.radarOpen ? radarExpandedHtml : formatCreatureRadar(row, false, UI.codexTheme);
+      shell._awCreatureRadarExpandedHtml = radarExpandedHtml;
+      shell._awCreatureRadarExpandedId = selected.codexId;
       const monsterSummaryBodyHtml = isCodexOnlySel
         ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>`
         : (isCompanionSel
-          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">伴生日常轨 · 本回合入镜边际概率 ${esc(formatEncounterPercent(compProbSel || 0))}（不占用荒野遭遇池、不扣减环境安全度）</div>${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}`
-          : formatCreatureRadar(row, view.radarOpen, UI.codexTheme));
+          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">伴生日常轨 · 本回合入镜边际概率 ${esc(formatEncounterPercent(compProbSel || 0))}（不占用荒野遭遇池、不扣减环境安全度）</div><div data-aw-creature-radar-host="1">${radarHtml}</div>`
+          : `<div data-aw-creature-radar-host="1">${radarHtml}</div>`);
       detailHtml = renderCodexDetailCard({
         titleHtml,
         editBtnHtml,
@@ -37245,7 +37837,7 @@ function createCreatureCodexPage(ctx) {
 
     const theme = esc(UI.codexTheme || 'journal');
     const canToggleDomainEnabled = Boolean(api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function');
-    const matEvalState = api?.domains?.getEvaluatedState?.('material') || null;
+    const matEvalState = awLoreCachedEvaluatedState(api, 'material', null);
     const eligiblePlantCount = Number.isFinite(Number(matEvalState?.eligibleCounts?.plant))
       ? Number(matEvalState.eligibleCounts.plant)
       : plantResourceRows.length;
@@ -37271,28 +37863,52 @@ function createCreatureCodexPage(ctx) {
       ? (plantCount === 0 ? '未检测到《世界植物拓展》词条。' : '当前筛选条件下暂无植物条目。')
       : (totalCount === 0 ? '未检测到《魔物世界书》词条。' : '当前筛选条件下暂无生物条目。');
 
-    const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, c, {
-      entryKey: selectedId,
-      keepListScroll: keepList,
-      keepReaderScroll: keepReader,
-      readerHtml: detailHtml,
-      dirCfg: {
-        items: dirItems,
-        headerSlotHtml: poolBanner,
-        pickAttrName: 'data-aw-creature-pick',
-        emptyText,
-        isLocked: () => Boolean(UI.codexConfirmDialog),
-        onSelect: key => {
-          const hit = unifiedCandidates.find(cItem => cItem.pickKey === key || cItem.itemId === key);
-          const nextId = hit ? hit.itemId : '';
-          if (nextId !== view.selected) {
-            clearCreaturePeek(UI);
-          }
-          view.selected = nextId;
-          triggerRender(true);
+    const creatureDirConfig = {
+      items: dirItems,
+      headerSlotHtml: poolBanner,
+      pickAttrName: 'data-aw-creature-pick',
+      emptyText,
+      isLocked: () => Boolean(UI.codexConfirmDialog),
+      onSelect: key => {
+        const hit = unifiedCandidates.find(cItem => cItem.pickKey === key || cItem.itemId === key);
+        const nextId = hit ? hit.itemId : '';
+        const switched = nextId !== view.selected;
+        const hadCreaturePeek = Boolean(
+          view.peekEntry ||
+          view.peekImageId ||
+          (view.peekFields && view.peekFields.size > 0) ||
+          UI.plantPeekEntryId ||
+          UI.plantPeekImageId ||
+          (UI.plantPeekFields && UI.plantPeekFields.size > 0)
+        );
+        if (switched) {
+          clearCreaturePeek(UI);
+          creatureResourceClearPeek(UI, null, 'plant');
         }
+        view.selected = nextId;
+        if (switched && hadCreaturePeek) {
+          shell._awCreatureSelectionCache = null;
+          shell.creatureBodyHtml = null;
+          triggerRender(true);
+          return;
+        }
+        if (shell._awCreatureSelectionCache) {
+          const renderSelected = () => renderCreatureCodexPage(c, shell, pageState, {
+            selectionOnly: true, creatureState: state, codexCache: extraOpts && extraOpts.codexCache
+          });
+          if (extraOpts && extraOpts.codexCache) awLoreWithCodexCache(extraOpts.codexCache, renderSelected);
+          else renderSelected();
+        } else triggerRender(true);
       }
-    });
+    };
+    const selectedPickKey = selectedWrapper ? selectedWrapper.pickKey : selectedId;
+    const mounted = selectionCache
+      ? updateCodexReaderSelection(shell, creatureDirConfig, selectedPickKey, detailHtml)
+      : mountWorkbenchSplitPanes(shell, c, {
+        entryKey: selectedPickKey, keepListScroll: keepList, keepReaderScroll: keepReader,
+        readerHtml: detailHtml, dirCfg: creatureDirConfig
+      });
+    const { readerEl: readerDiv } = mounted;
     const enableDemoBtn = bodyDiv.querySelector ? bodyDiv.querySelector('[data-aw-creature-enable-demo="1"]') : null;
     if (enableDemoBtn) {
       enableDemoBtn.onclick = ev => {
@@ -37472,13 +38088,25 @@ function createCreatureCodexPage(ctx) {
       },
       crossLinks: false,
       extraBindings: reader => {
-        const radarToggle = bodyDiv.querySelector('[data-aw-creature-radar-toggle]');
-        if (radarToggle) radarToggle.onclick = () => {
-          if (UI.codexConfirmDialog) return;
-          view.radarOpen = !view.radarOpen;
-          triggerRender(true);
-          bodyDiv.querySelector('[data-aw-creature-radar-toggle]')?.focus?.({ preventScroll: true });
+        const radarRow = rows.get(selected.codexId) || selected;
+        const bindRadarToggle = () => {
+          const radarToggle = bodyDiv.querySelector('[data-aw-creature-radar-toggle]');
+          if (!radarToggle) return;
+          radarToggle.onclick = () => {
+            if (UI.codexConfirmDialog) return;
+            view.radarOpen = !view.radarOpen;
+            const host = bodyDiv.querySelector('[data-aw-creature-radar-host="1"]');
+            if (host) {
+              host.innerHTML = view.radarOpen && shell._awCreatureRadarExpandedId === selected.codexId
+                ? shell._awCreatureRadarExpandedHtml
+                : formatCreatureRadar(radarRow, view.radarOpen, UI.codexTheme);
+              bindRadarToggle();
+              bodyDiv.querySelector('[data-aw-creature-radar-toggle]')?.focus?.({ preventScroll: true });
+              if (bodyDiv.innerHTML.includes('data-aw-creature-radar-panel') !== view.radarOpen) triggerRender(true);
+            } else triggerRender(true);
+          };
         };
+        bindRadarToggle();
         const poolButtons = reader.querySelectorAll('[data-aw-creature-pool]');
         const runPoolAction = async fn => {
           poolButtons.forEach(control => { control.disabled = true; });
@@ -37537,6 +38165,19 @@ function createCreatureCodexPage(ctx) {
         return revalidateCreatureCodexLightbox(stateOrUI, stateOrClose, Boolean(close));
       }
       return revalidateCreatureCodexLightbox(baseCtx.UI, stateOrUI, Boolean(stateOrClose));
+    },
+    applySelection(derived, pageState, liveCtx, selectedId) {
+      const UI = (liveCtx && liveCtx.UI) || baseCtx.UI;
+      const view = UI && UI.creatureCodex;
+      if (!view || !derived) return;
+      const rows = [...(derived.monsters || []), ...(derived.plants || []), ...(derived.plantResourceRows || [])];
+      const id = String(selectedId || '');
+      const next = rows.find(row => row && [row.codexId, row.entryId, row.id, row.name].some(key => key != null && String(key) === id)) || null;
+      if (!next) return;
+      if (view.selected !== (next.codexId || next.name)) clearCreaturePeek(UI);
+      view.selected = next.codexId || next.name;
+      UI.codexSelectedName = next.name || view.selected;
+      if (pageState) pageState.selectedId = view.selected;
     },
     render: renderCreatureCodexPage
   };
@@ -37665,6 +38306,8 @@ function createPhenologyCodexPage(ctx) {
       },
       onTitleMask: () => {
         if (view.UI.codexConfirmDialog) return;
+        view.UI.phenologyPeekEntryId = row.id;
+        pageState.peekEntryId = row.id;
         if (view.UI.phenologyPeekFields.has('__title__')) view.UI.phenologyPeekFields.delete('__title__');
         else view.UI.phenologyPeekFields.add('__title__');
       },
@@ -37672,6 +38315,8 @@ function createPhenologyCodexPage(ctx) {
         if (view.UI.codexConfirmDialog) return;
         const key = button.getAttribute('data-aw-codex-fragment');
         if (!key) return;
+        view.UI.phenologyPeekEntryId = row.id;
+        pageState.peekEntryId = row.id;
         if (view.UI.phenologyPeekFields.has(key)) view.UI.phenologyPeekFields.delete(key);
         else view.UI.phenologyPeekFields.add(key);
       },
@@ -37680,15 +38325,23 @@ function createPhenologyCodexPage(ctx) {
         pageState.peekImageEntryId = view.UI.phenologyPeekImageId;
       },
       bindActions: (reader, detailSpec, state, liveCtx, render) => {
-        const gaugesToggle = reader.querySelector('[data-aw-pheno-gauges-toggle="1"]');
-        if (gaugesToggle) gaugesToggle.onclick = event => {
-          event?.stopPropagation?.();
-          if (view.UI.codexConfirmDialog) return;
-          view.gaugesExpanded = !view.gaugesExpanded;
-          view.UI.phenologyGaugesExpanded = view.gaugesExpanded;
-          pageState.gaugesExpanded = view.gaugesExpanded;
-          render(true);
+        const bindGaugesToggle = () => {
+          const gaugesToggle = reader.querySelector('[data-aw-pheno-gauges-toggle="1"]');
+          if (!gaugesToggle) return;
+          gaugesToggle.onclick = event => {
+            event?.stopPropagation?.();
+            if (view.UI.codexConfirmDialog) return;
+            view.gaugesExpanded = !view.gaugesExpanded;
+            view.UI.phenologyGaugesExpanded = view.gaugesExpanded;
+            pageState.gaugesExpanded = view.gaugesExpanded;
+            const host = reader.querySelector('[data-aw-pheno-gauge-host="1"]');
+            if (host) {
+              host.innerHTML = gaugeHtml(view, row);
+              bindGaugesToggle();
+            } else render(true);
+          };
         };
+        bindGaugesToggle();
         const clueToggle = reader.querySelector('[data-aw-pheno-clue-toggle="1"]');
         if (clueToggle) clueToggle.onclick = event => {
           event?.stopPropagation?.();
@@ -37763,12 +38416,19 @@ function createPhenologyCodexPage(ctx) {
           return { items, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"', listDataAttr: 'data-aw-phenology-list',
             pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。',
             headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(view.UI))}</div>`,
-            onSelect: token => { const id = byToken.get(token) || token; pageState.selectedId = id; view.UI.phenologySelectedId = id; clearPeek(view.UI, pageState); } };
+            onSelect: token => {
+              const id = byToken.get(token) || token;
+              const previous = String(pageState.selectedId || '');
+              pageState.selectedId = id;
+              view.UI.phenologySelectedId = id;
+              if (String(id) !== previous) clearPeek(view.UI, pageState);
+              return id;
+            } };
         },
         ndimView: () => null,
         poolPolicy: ({ view, row }) => {
           if (!row || !view.opts.api?.pool?.getItemPolicy) return null;
-          const policy = view.opts.api.pool.getItemPolicy('phenology', row.id) || { mode: 'normal', muted: false };
+          const policy = awLoreCachedPoolPolicy(view.opts.api, 'phenology', row.id, null) || { mode: 'normal', muted: false };
           const canReset = Boolean(view.UI.phenologyUnlocked && (view.UI.phenologyUnlocked[row.id] || view.UI.phenologyUnlocked[row.entry.name]) || view.UI.phenologyPeekFields.size);
           return { mode: policy.mode, muted: policy.muted, modeAttr: 'data-aw-pheno-policy-mode', muteAttr: 'data-aw-pheno-policy-mute',
             ariaLabel: row.revealed ? `现象词条权重控制：${row.entry.name}` : '未知现象词条权重控制',
@@ -37836,36 +38496,81 @@ function createPhenologyCodexPage(ctx) {
     const rows = sortCodexDirectoryEntries(view.filtered, { mode: view.sortMode || 'prob_desc', extractMeta: (row, index) => row.sortMeta });
     const items = rows.map((row, index) => directoryRow(row, index, pageState.selectedId));
     const tokenMap = new Map(items.map(item => [item.id, item.entryId]));
-    const articleSpec = declaration.units.article({ view: derived.view, row: selected });
     const theme = esc(UI.codexTheme || 'journal');
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(UI))}</div>`;
-    const readerHtml = `${gaugeHtml(derived.view, selected)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
-    const policySpec = selected ? declaration.units.poolPolicy(derived) : null;
-    articleSpec.editBtnHtml = selected ? renderEditEntryBtnHtml(context, { domain: 'phenology', entryId: selected.id, entry: selected.entry }) : '';
-    articleSpec.policyBarHtml = policySpec ? renderSegmentedPolicyHtml(policySpec) : '';
-    articleSpec.maskActionsHtml = articleSpec.masked
-      ? renderEntryMaskDualActionsHtml({ pureChassis: readPureChassisGuard(opts), peekActive: Boolean(selected && selected.peeked) }) : '';
-    articleSpec.peekBannerHtml = selected && selected.peeked ? renderEntryPeekBannerHtml({ pureChassis: readPureChassisGuard(opts) }) : '';
-    const rendered = phenologyCodexRenderDirectArticle(articleSpec, view, selected, requestRender);
-    const { readerEl } = mountWorkbenchSplitPanes(shell, context, { entryKey: selected ? selected.id : '',
+    const buildArticle = row => {
+      const spec = declaration.units.article({ view: derived.view, row });
+      const policy = row ? declaration.units.poolPolicy(derived) : null;
+      spec.editBtnHtml = row ? renderEditEntryBtnHtml(context, { domain: 'phenology', entryId: row.id, entry: row.entry }) : '';
+      spec.policyBarHtml = policy ? renderSegmentedPolicyHtml(policy) : '';
+      spec.maskActionsHtml = spec.masked
+        ? renderEntryMaskDualActionsHtml({ pureChassis: readPureChassisGuard(opts), peekActive: Boolean(row && row.peeked) }) : '';
+      spec.peekBannerHtml = row && row.peeked ? renderEntryPeekBannerHtml({ pureChassis: readPureChassisGuard(opts) }) : '';
+      const emptyHtml = `${gaugeHtml(derived.view, row)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
+      return { spec, policy, html: phenologyCodexRenderDirectArticle(spec, view, row, requestRender) || emptyHtml };
+    };
+    const bindReader = (readerEl, row, built) => {
+      if (!row) return;
+      bindCodexDetailActions(readerEl, { UI, opts, domain: 'phenology', domainTitle: '现象图鉴', pageState,
+        entryId: row.id, entry: row.entry, name: row.entry.name, title: row.entry.name, maskedTitle: built.spec.maskedTitle,
+        cuePayload: built.spec.cuePayload, masked: built.spec.masked, content: built.spec.content, fragments: built.spec.fragments,
+        onRender: requestRender, ...phenologyCodexArticleActions(row, derived.view, pageState, requestRender),
+        crossLinks: false, illustrationSpec: built.spec.illustrationSpec,
+        extraBindings: reader => {
+          bindDetailEditEntryAction(reader, context, { domain: 'phenology', entryId: row.id, entry: row.entry, onRender: requestRender });
+          built.spec.bindActions(reader, built.spec, pageState, context, requestRender);
+          if (built.policy) bindSegmentedPolicyEvents(reader, { modeAttr: built.policy.modeAttr, muteAttr: built.policy.muteAttr,
+            isLocked: () => Boolean(UI.codexConfirmDialog),
+            onModeChange: mode => Promise.resolve(built.policy.onModeChange(mode)).then(() => requestRender(true)),
+            onMuteToggle: () => Promise.resolve(built.policy.onMuteToggle()).then(() => requestRender(true)) });
+        } });
+    };
+    const dirConfig = { items, headerSlotHtml: poolBanner, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"',
+      pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。', isLocked: () => Boolean(UI.codexConfirmDialog),
+      onSelect: token => {
+        const id = tokenMap.get(token) || token || '';
+        const next = view.filtered.find(row => row.id === id) || null;
+        if (!next) return;
+        const switched = id !== UI.phenologySelectedId;
+        const hadPhenoPeek = Boolean(
+          UI.phenologyPeekEntryId ||
+          UI.phenologyPeekImageId ||
+          (UI.phenologyPeekFields && UI.phenologyPeekFields.size > 0) ||
+          pageState.peekEntryId ||
+          pageState.peekImageEntryId ||
+          (pageState.peekFields && pageState.peekFields.size > 0) ||
+          view.filtered.some(r => r && (r.peeked || r.titlePeeked || r.imagePeeked))
+        );
+        if (switched) {
+          clearPeek(UI, pageState);
+          view.filtered.forEach(r => {
+            if (!r) return;
+            r.peeked = false;
+            r.titlePeeked = false;
+            r.imagePeeked = false;
+            r.revealed = Boolean(r.unlocked || view.browseAll);
+          });
+        }
+        UI.phenologySelectedId = id; pageState.selectedId = id; UI._phenologyLastSelectedId = id;
+        view.selected = next; derived.view.selected = next;
+        if (switched && hadPhenoPeek) {
+          requestRender(true);
+          return;
+        }
+        const renderSelected = () => {
+          const built = buildArticle(next);
+          const mounted = updateCodexReaderSelection(shell, dirConfig, token || next.id, built.html);
+          bindReader(mounted.readerEl, next, built);
+        };
+        if (extraOpts && extraOpts.codexCache) awLoreWithCodexCache(extraOpts.codexCache, renderSelected);
+        else renderSelected();
+      } };
+    const initialArticle = buildArticle(selected);
+    const initialToken = (selected && ((items.find(it => it.entryId === selected.id) || {}).id || selected.id)) || '';
+    const { readerEl } = mountWorkbenchSplitPanes(shell, context, { entryKey: initialToken,
       listSelector: '.aw-phenology-list', readerSelector: '.aw-phenology-reader', readerClass: 'aw-phenology-reader',
-      listDataAttr: 'data-aw-phenology-list', keepListScroll: true, readerHtml: rendered || readerHtml,
-      dirCfg: { items, headerSlotHtml: poolBanner, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"',
-        pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。', isLocked: () => Boolean(UI.codexConfirmDialog),
-        onSelect: token => { const id = tokenMap.get(token) || token || ''; if (id !== UI.phenologySelectedId) clearPeek(UI, pageState); UI.phenologySelectedId = id; pageState.selectedId = id; requestRender(true); } } });
-    if (selected) bindCodexDetailActions(readerEl, { UI, opts, domain: 'phenology', domainTitle: '现象图鉴', pageState,
-      entryId: selected.id, entry: selected.entry, name: selected.entry.name, title: selected.entry.name, maskedTitle: articleSpec.maskedTitle,
-      cuePayload: articleSpec.cuePayload, masked: articleSpec.masked, content: articleSpec.content, fragments: articleSpec.fragments,
-      onRender: requestRender, ...phenologyCodexArticleActions(selected, derived.view, pageState, requestRender),
-      crossLinks: false, illustrationSpec: articleSpec.illustrationSpec,
-      extraBindings: reader => {
-        if (selected) bindDetailEditEntryAction(reader, context, { domain: 'phenology', entryId: selected.id, entry: selected.entry, onRender: requestRender });
-        articleSpec.bindActions(reader, articleSpec, pageState, context, requestRender);
-        if (policySpec) bindSegmentedPolicyEvents(reader, { modeAttr: policySpec.modeAttr, muteAttr: policySpec.muteAttr,
-          isLocked: () => Boolean(UI.codexConfirmDialog),
-          onModeChange: mode => Promise.resolve(policySpec.onModeChange(mode)).then(() => requestRender(true)),
-          onMuteToggle: () => Promise.resolve(policySpec.onMuteToggle()).then(() => requestRender(true)) });
-      } });
+      listDataAttr: 'data-aw-phenology-list', keepListScroll: true, readerHtml: initialArticle.html, dirCfg: dirConfig });
+    bindReader(readerEl, selected, initialArticle);
   }
 
   const page = {
@@ -37881,7 +38586,19 @@ function createPhenologyCodexPage(ctx) {
       if (UI) UI.phenologySelectedId = name;
       if (pageState) pageState.selectedId = name;
     },
-    render: renderPhenologyCodexPage
+    render: renderPhenologyCodexPage,
+    applySelection(derived, pageState, liveCtx, selectedId) {
+      const view = derived && derived.view;
+      const id = String(selectedId || '');
+      const row = view && Array.isArray(view.filtered) ? view.filtered.find(item => String(item.id) === id) : null;
+      const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};
+      if (!row) return;
+      if (UI._phenologyLastSelectedId && UI._phenologyLastSelectedId !== id) clearPeek(UI, pageState);
+      view.selected = row;
+      UI.phenologySelectedId = id;
+      UI._phenologyLastSelectedId = id;
+      pageState.selectedId = id;
+    }
   };
   page.units = {};
   // The registry captures this object before resolving context; mutate it in place so every
@@ -41196,19 +41913,26 @@ function createMapDevLassoTool(ctx) {
   }
 
   function initAll50VoronoiDrafts() {
-    const vMap = getVoronoiById();
+    Object.keys(draftsMap).forEach(k => { delete draftsMap[k]; });
+    let count = 0;
+    let curValid = false;
     REGIONS.forEach(reg => {
       (reg.subRegions || []).forEach(sr => {
-        const d = draftsMap[sr.id];
-        if (d && d.deleted === true) return;
-        const poly = vMap[sr.id] || [];
+        if (sr.id === state.subRegionId) curValid = true;
+        const poly = Array.isArray(sr.polygon) && sr.polygon.length >= 3 ? awLassoClonePoly(sr.polygon) : [];
         if (poly.length >= 3) {
           persistSubRegionPolygon(sr.id, poly);
+          count++;
         }
       });
     });
+    if (!curValid && REGIONS[0] && Array.isArray(REGIONS[0].subRegions) && REGIONS[0].subRegions[0]) {
+      state.regionId = REGIONS[0].id;
+      state.subRegionId = REGIONS[0].subRegions[0].id;
+    }
     saveDraftsToStorage();
     loadSubRegionIntoState(state.regionId, state.subRegionId, false);
+    return count;
   }
 
   function syncModeFlags() {
@@ -42266,7 +42990,7 @@ function createMapDevLassoTool(ctx) {
         </div>
         <div class="aw-chip-row">
           <button type="button" class="aw-chip" data-aw-lasso-act="reset-voronoi-one" title="将当前子区恢复为无缝泰森多边形初版">重置本区为初版拼图</button>
-          <button type="button" class="aw-chip" data-aw-lasso-act="init-all-voronoi" title="一键把全大陆 50 个子区的无缝拼图与清洗后地标写入草稿">一键初始化全陆 50 区拼图草稿</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="init-all-voronoi" title="强制清空旧草稿，按 src/regions.js 内置正式子区多边形（全 53 区）重置全陆草稿">一键按代码正式边界重置全陆</button>
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div class="aw-lore-lbl">① 圈内命中地标 (${diff ? diff.insideMarkers.length : 0} 处 · 默认勾选收入)</div>
@@ -42309,7 +43033,7 @@ function createMapDevLassoTool(ctx) {
 
     const html = `<div class="aw-subreg-head" title="按住顶栏空白处可自由拖动位置 · 双击顶栏还原默认右上角">
       <div class="aw-chip-row">
-        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">拉线圈地 (50区无缝底图)</button>
+        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">拉线圈地 (正式边界)</button>
         <button type="button" class="aw-chip ${state.tab === 'audit' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="audit">全陆巡检 (漏网${audit.orphanCount}/撞车${audit.conflictCount})</button>
       </div>
       <button type="button" class="aw-close-btn" data-aw-lasso-close="1">×</button>
@@ -42645,8 +43369,8 @@ function createMapDevLassoTool(ctx) {
           refreshOverlayAndFade();
           renderDock(true);
         } else if (act === 'init-all-voronoi') {
-          initAll50VoronoiDrafts();
-          state.statusMsg = '✓ 已一键初始化全大陆 50 个子区的无缝拼图草稿与归属词表';
+          const resetCount = initAll50VoronoiDrafts();
+          state.statusMsg = `✓ 已强制清空旧草稿并按代码正式边界重置全陆 ${resetCount} 个子区`;
           refreshOverlayAndFade();
           renderDock(true);
         } else if (act === 'simplify-poly') {
@@ -43254,7 +43978,7 @@ function createMapCustomLandmarks(ctx) {
         pinEl.style.pointerEvents = lassoActive ? 'none' : 'auto';
       }
       pinEl.title = `${lm.name}（${subLabel}）`;
-      const html = `<span class="aw-custom-pin-anchor"><span class="aw-custom-pin-head">${esc(glyph)}</span><span class="aw-custom-pin-tip"></span></span><span class="aw-custom-pin-label"><b>${esc(lm.name)}</b><small>${esc(subLabel)}</small></span>`;
+      const html = `<span class="aw-custom-pin-anchor"><span class="aw-custom-pin-head">${glyph}</span><span class="aw-custom-pin-tip"></span></span><span class="aw-custom-pin-label"><b>${esc(lm.name)}</b><small>${esc(subLabel)}</small></span>`;
       if (pinEl._awLastHtml !== html) {
         pinEl._awLastHtml = html;
         pinEl.innerHTML = html;
@@ -43674,7 +44398,7 @@ function createMapCustomLandmarks(ctx) {
           const permTag = lm.pinnedPermanent ? '<span class="aw-tag-pill">常驻</span>' : `<span class="aw-tag-pill">#${lm.createdAtMsgId}楼</span>`;
           return `<div class="aw-subreg-row" data-aw-lm-book-row="${esc(lm.id)}" style="cursor:pointer">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-              <span><b>[${esc(glyph)}] ${esc(lm.name)}</b> ${permTag}</span>
+              <span style="display:inline-flex;align-items:center;gap:4px">${glyph}<b>${esc(lm.name)}</b> ${permTag}</span>
               <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">编辑</button>
             </div>
             <div class="aw-note-muted" style="font-size:10px">${esc((sr && sr.name) || lm.subRegionId)} · (${Number(lm.nx).toFixed(3)}, ${Number(lm.ny).toFixed(3)})${lm.notes ? ` · ${esc(lm.notes)}` : ''}</div>
@@ -50124,7 +50848,7 @@ function debugAlternativeStructures(doc) {
 function formatCreatureImage(entry, concealed, surface, options = {}) {
   // Legacy cards retain the historical silhouette; reveal URLs never leave the DTO projection.
   if (concealed) {
-    if (!entry?.imageUrl) return ''; return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
+    if (!entry?.imageUrl) return ''; return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette aw-codex-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
   }
   const urls = publicTermImageUrls(entry);
   if (!urls.length) return '';
@@ -50203,6 +50927,17 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
   }
   return { rows, byName, domains: PUBLIC_DOMAINS, labels: PUBLIC_DOMAIN_LABELS };
 }
+function tfNormalizeMiniDomain(domain) {
+  const aliases = { creature: 'monster', phenomena: 'phenology', flora: 'plant' };
+  const value = String(domain || '').trim();
+  return aliases[value] || value || 'weather';
+}
+
+function tfMiniDomainLabel(index, domain) {
+  const id = tfNormalizeMiniDomain(domain);
+  return (index && index.labels && index.labels[id]) || ({ weather: '天象', monster: '生物', plant: '植物', material: '材料', phenology: '现象' }[id]) || '天象';
+}
+
 function findPublicTermRows(index, name, domain) {
   const rows = index?.byName?.get?.(name) || []; if (!domain) return rows[0] ? [rows[0]] : []; const aliases = domain === 'creature' ? ['monster', 'plant'] : domain === 'phenomena' ? ['phenology'] : [domain]; const exact = rows.find(row => aliases.includes(row.domain)); return exact ? [exact] : [];
 }
@@ -50599,14 +51334,14 @@ function createTextFloatController(host, options) {
     ensureStyle(); const shell = ensureMiniCodexShell(doc); const mc = TF.miniCodex; syncThemeVarsTo(mc); applySizeVars(mc, 'mini'); if (shell.bodyDiv.classList) {
       if (TF.prefs.miniWidth < 370) shell.bodyDiv.classList.add('aw-mini-body--stack'); else shell.bodyDiv.classList.remove('aw-mini-body--stack');
     }
-    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = TF.miniDomain; const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; shell.searchInp.setAttribute('placeholder', `搜${index.labels[domain]}…`); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const searchLow = String(TF.miniSearch || '').trim().toLowerCase(); const filtered = entries.filter(row => {
+    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = tfNormalizeMiniDomain(TF.miniDomain); TF.miniDomain = domain; const domainLabel = tfMiniDomainLabel(index, domain); const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; shell.searchInp.setAttribute('placeholder', `搜${domainLabel}…`); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const searchLow = String(TF.miniSearch || '').trim().toLowerCase(); const filtered = entries.filter(row => {
       if (domain === 'weather' && TF.miniFilterTier !== 'all' && row.entry.tier !== TF.miniFilterTier) return false; if (TF.miniFilterStatus === 'unlocked' && !row.unlocked) return false;
       // Browse-all reveals display text only; it never makes hidden DTO fields searchable.
       const hay = `${row.unlocked ? row.searchText : ''} ${index.labels[domain]} ${row.domain === 'weather' ? (TF_TIER_LABELS[row.entry.tier] || '') : ''}`.toLowerCase(); return !searchLow || hay.includes(searchLow);
     }).sort((a, b) => Number(b.unlocked) - Number(a.unlocked) || a.entry.name.localeCompare(b.entry.name, 'zh')); const selected = filtered.find(row => row.entry.name === TF.miniSelectedName && row.domain === domain)
       || entries.find(row => row.entry.name === TF.miniSelectedName) || filtered[0] || null; if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.entry.name; const domainTabs = index.domains.map(id => `<button type="button" class="aw-mini-chip ${domain === id ? 'aw-mini-chip--on' : ''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
     shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
-        <span>${index.labels[domain]}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
+        <span data-aw-mc-title="1">${domainLabel}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
         <span style="display:inline-flex;gap:3px;flex-wrap:wrap">${domainTabs}</span>
       </div>
       <div style="display:flex;align-items:center;gap:5px">
@@ -50637,7 +51372,7 @@ function createTextFloatController(host, options) {
     });
   }
   function openMiniCodex(termName, anchorEl, domain) {
-    if (!TF.doc) return false; TF.miniOpen = true; TF.miniDomain = domain || TF.activeDomain || 'weather'; TF.miniSelectedName = String(termName || ''); TF.miniFilterStatus = 'all'; TF.miniFilterTier = 'all'; renderMiniCodex(); positionMiniCodex(anchorEl || TF.activeTermEl); return true;
+    if (!TF.doc) return false; const anchorDomain = anchorEl && anchorEl.getAttribute ? anchorEl.getAttribute('data-aw-domain') : ''; TF.miniOpen = true; TF.miniDomain = tfNormalizeMiniDomain(domain || anchorDomain || TF.activeDomain || 'weather'); TF.miniSelectedName = String(termName || ''); TF.miniFilterStatus = 'all'; TF.miniFilterTier = 'all'; renderMiniCodex(); positionMiniCodex(anchorEl || TF.activeTermEl); return true;
   }
   function findCatalogEntry(name) {
     const cat = getWeatherCatalog(); return cat && cat.byName && cat.byName[name];
@@ -50978,21 +51713,31 @@ function createMapUiController(host, options) {
     syncManifestCodexPages();
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api;
-    const creatureState = api?.domains?.getEvaluatedState ? Object.assign({}, api.domains.getEvaluatedState('creature') || {}, api.codex?.getDomainCodex?.('creature') || {}) : opts.getCreatureState?.();
-    creaturePage.revalidateCreatureCodexLightbox(creatureState);
     if (!cm) return;
-    if (UI.codexDomain !== 'creature') creaturePage.clearCreaturePeek();
     cm.style.display = 'flex';
     const shell = ensureWorkbenchShell(cm, ctx);
+    const cacheSignature = awLoreCodexCacheSignature(UI);
+    const codexCache = awLoreGetCodexCache(UI, UI.codexDomain, cacheSignature);
+    shell._awCodexRenderCache = codexCache;
+    const needsCreatureState = UI.codexDomain === 'creature' || Boolean(UI.creatureCodex?.lightbox);
+    const creatureState = needsCreatureState
+      ? awLoreWithCodexCache(codexCache, () => awLoreCachedDomainState(api, 'creature', opts.getCreatureState?.()))
+      : {};
+    if (needsCreatureState) creaturePage.revalidateCreatureCodexLightbox(creatureState);
+    if (UI.codexDomain !== 'creature') creaturePage.clearCreaturePeek();
     if (shell.tokenBarDiv) {
-      const ti = tokenHelper.computeCurrentTokenStats();
-      const sig = JSON.stringify([ti.tStats, ti.rMode, ti.pureChassis, ti.cBrief, ti.srBrief, ti.hasCreature, ti.creatureEnabled, ti.memoShareChars, ti.customDomainsChars, ti.extraItems]);
-      if (shell.tokenBarDiv._awTokenSig !== sig) {
-        shell.tokenBarDiv._awTokenSig = sig;
-        UI.codexTokenDetailsOpen = Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open ?? UI.codexTokenDetailsOpen);
-        shell.tokenBarDiv.innerHTML = tokenHelper.buildCollapsibleTokenStatsHtml(ti, UI.codexTokenDetailsOpen, 'data-aw-codex-token-stats="1"');
-        const nxt = shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]');
-        if (nxt) nxt.ontoggle = () => { UI.codexTokenDetailsOpen = Boolean(nxt.open); };
+      const tokenCacheSig = `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}`;
+      if (shell._awTokenCacheSig !== tokenCacheSig) {
+        shell._awTokenCacheSig = tokenCacheSig;
+        const ti = tokenHelper.computeCurrentTokenStats();
+        const sig = JSON.stringify([ti.tStats, ti.rMode, ti.pureChassis, ti.cBrief, ti.srBrief, ti.hasCreature, ti.creatureEnabled, ti.memoShareChars, ti.customDomainsChars, ti.extraItems]);
+        if (shell.tokenBarDiv._awTokenSig !== sig) {
+          shell.tokenBarDiv._awTokenSig = sig;
+          UI.codexTokenDetailsOpen = Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open ?? UI.codexTokenDetailsOpen);
+          shell.tokenBarDiv.innerHTML = tokenHelper.buildCollapsibleTokenStatsHtml(ti, UI.codexTokenDetailsOpen, 'data-aw-codex-token-stats="1"');
+          const nxt = shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]');
+          if (nxt) nxt.ontoggle = () => { UI.codexTokenDetailsOpen = Boolean(nxt.open); };
+        }
       }
     }
     const domainChanged = shell.domain !== UI.codexDomain;
@@ -51001,19 +51746,20 @@ function createMapUiController(host, options) {
       if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell.creatureBodyHtml = null; }
       Object.assign(shell, { domain: UI.codexDomain }); cm._awKey = shell.headDiv._awKey = shell.filterBtnsSpan._awKey = UI._lastCxFilterSig = null; shell.syncTabs(ctx);
     }
-    const phenologyState = api?.domains?.getEvaluatedState ? api.domains.getEvaluatedState('phenology') : opts.getPhenology?.() || null;
-    pageRegistry.renderActivePage(shell, { forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState });
+    const phenologyState = UI.codexDomain === 'phenology'
+      ? awLoreWithCodexCache(codexCache, () => awLoreCachedEvaluatedState(api, 'phenology', opts.getPhenology?.()))
+      : null;
+    pageRegistry.renderActivePage(shell, { forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState, codexCache });
+    if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer = setTimeout(() => { UI._codexPrewarmTimer = null; if (!UI.destroyed && UI.codexOpen) pageRegistry.prewarmDomainPages(shell, ctx, ['phenology'], awLoreCodexCacheSignature(UI)); }, 0);
+    awLoreScheduleCodexCacheWarm(UI, api, cacheSignature, { creature: opts.getCreatureState });
   }
   function renderAll(forceRebuild) {
     const f = Boolean(forceRebuild);
-    veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
-    veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f);
-    if (UI.codexOpen || (UI.codexModal && UI.codexModal.style.display !== 'none')) renderCodexModal(f);
-    hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
+    veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f); veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f);
+    if (UI.codexOpen || (UI.codexModal && UI.codexModal.style.display !== 'none')) renderCodexModal(f); hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
   function syncNow() {
-    if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return;
-    if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
+    if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
   }
   function attachObserver() {
     if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
@@ -51023,25 +51769,22 @@ function createMapUiController(host, options) {
     try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
   }
   function resetMap() {
-    veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
-    veilAndFx.unmountFrom(UI.canvas);
-    const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex) UI.codexModal?.remove?.();
-    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
+    veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } veilAndFx.unmountFrom(UI.canvas);
+    const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex) UI.codexModal?.remove?.(); Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
     UI.msgId = detectMessageId(UI.doc) ?? UI.snapshot?.msgId ?? host.getLastMessageId?.() ?? null; const api = opts.api;
-    if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; }
-    if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
+    if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; } if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
   };
   function syncSharedPrefsFromApi() {
-    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return;
-    for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
+    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   }
   let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     UI._tickRevision = (UI._tickRevision || 0) + 1;
+    if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
     if (list.includes('prefs')) syncSharedPrefsFromApi();
     if (list.includes('catalog')) syncManifestCodexPages();
     if (list.includes('snapshot')) refreshSnapshot();
@@ -51088,13 +51831,9 @@ function createMapUiController(host, options) {
   return {
     UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
     notifyUpdated() { refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
-    renderAstroBar: veilAndFx.renderAstroBar, renderAll,
-    openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)),
-    closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); },
-    getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
-    destroy() { UI.destroyed = true; if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); UI.codexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); },
-    findMap, detectMessageId
-  };
+    renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)), closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
+    destroy() { UI.destroyed = true; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); UI.codexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); },
+    findMap, detectMessageId };
 }
 
 // ---- main.js ----
@@ -51192,7 +51931,7 @@ function bootAstariaWeather(host) {
   domains.registerDomain(createPhenologyDomain(phenologyExtensions));
   domains.registerDomain(floraMaterialCreateDomain());
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
-  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
     prefsStore, readers, reportWorldbooks, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
@@ -51378,11 +52117,16 @@ function bootAstariaWeather(host) {
   }
 
   function wireEvents() {
+    const invalidateChatReads = () => {
+      chatVars.clearChatCache?.();
+      readers.clearChatCache?.();
+    };
     if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
       const EV = h.tavern_events;
       if (EV.CHAT_CHANGED) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
+            invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
             if (hadInitialFrameEl) {
               try {
@@ -51409,6 +52153,7 @@ function bootAstariaWeather(host) {
         if (EV[k]) {
           try {
             h.eventOn(EV[k], () => {
+              invalidateChatReads();
               if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_DELETED') invalidateCreatureFloor(journalFloor() + 1);
               if (k === 'MESSAGE_RECEIVED') {
@@ -51428,6 +52173,7 @@ function bootAstariaWeather(host) {
         if (EV[k]) {
           try {
             h.eventOn(EV[k], id => {
+              invalidateChatReads();
               if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_SWIPED' || k === 'MESSAGE_EDITED') {
                 const floor = Number.isInteger(id) && id >= 0 ? id : journalFloor();
@@ -51444,6 +52190,7 @@ function bootAstariaWeather(host) {
       if (evSent) {
         try {
           h.eventOn(evSent, () => {
+            invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
             syncLatest(true, { skipCodex: true, auditPreSend: true });
           });

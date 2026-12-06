@@ -24,9 +24,9 @@ function getAwCodexCss() {
         --theme-primary-bg: var(--aw-book-brass);
         --theme-primary-text: var(--aw-host-primary-text, #fffaf0);
         position: fixed;
-        left: calc(50% + var(--aw-codex-dx, 0px));
-        top: calc(50% + var(--aw-codex-dy, 0px));
-        transform: translate(-50%, -50%);
+        left: var(--aw-codex-left, calc(50% + var(--aw-codex-dx, 0px)));
+        top: var(--aw-codex-top, calc(50% + var(--aw-codex-dy, 0px)));
+        transform: var(--aw-codex-transform, translate(-50%, -50%));
         z-index: 8945;
         width: min(var(--aw-codex-w, 820px), calc(100vw - 24px));
         height: min(var(--aw-codex-h, 580px), calc(100vh - 24px));
@@ -36,7 +36,11 @@ function getAwCodexCss() {
         border: 0; border-radius: 12px;
         background: transparent;
         color: var(--theme-text-primary, #2b2117);
-        font: 11.5px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        font: 12px/1.55 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+        -webkit-font-smoothing: auto;
+        -moz-osx-font-smoothing: auto;
+        text-rendering: optimizeLegibility;
+        font-synthesis: none;
         box-shadow: none;
         backdrop-filter: none;
         pointer-events: auto;
@@ -60,14 +64,24 @@ function getAwCodexCss() {
         #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); height: calc(100dvh - 8px); max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
       }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
+      .aw-codex-foot {
+        flex-shrink: 0;
+        display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+        padding: 3px 7px 4px;
+        border-top: 1px dashed color-mix(in srgb, var(--aw-book-line, rgba(154, 116, 56, 0.34)) 65%, transparent);
+        background: color-mix(in srgb, var(--aw-book-page-bg, rgba(248, 241, 226, 0.96)) 96%, var(--aw-book-page-deep, #f3ead7));
+        border-radius: 0 0 6px 6px;
+      }
       .aw-codex-resize-grip {
-        position: absolute; right: 32px; bottom: 4px; z-index: 25;
-        width: 12px; height: 12px; display: block;
-        cursor: nwse-resize; font-size: 0; line-height: 0; opacity: 0.68;
-        color: var(--theme-text-muted, #7d6b56);
-        border-right: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
-        border-bottom: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
-        border-bottom-right-radius: 5px; user-select: none; touch-action: none;
+        position: static; float: none; margin: 0;
+        width: 22px; height: 22px; flex-shrink: 0; z-index: 4;
+        display: inline-flex; align-items: center; justify-content: center;
+        border-radius: 6px; cursor: nwse-resize; touch-action: none; user-select: none;
+        font-size: 12px; font-weight: 700; line-height: 1; opacity: 0.85;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248,241,226,0.96)) 92%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 65%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+        box-shadow: 0 2px 6px rgba(0,0,0,0.16);
       }
       .aw-codex-resize-grip:hover { opacity: 1; color: var(--theme-primary-bg); border-color: var(--theme-primary-bg); }
       .aw-codex-head {
@@ -169,7 +183,7 @@ function getAwCodexCss() {
       .aw-book-case::before { left: 3px; top: 3px; border-left: 1px solid; border-top: 1px solid; border-top-left-radius: 7px; }
       .aw-book-case::after { right: 3px; bottom: 3px; border-right: 1px solid; border-bottom: 1px solid; border-bottom-right-radius: 7px; }
       .aw-book-spread {
-        position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; border-radius: 6px;
+        position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; border-radius: 6px 6px 0 0;
         display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
         background:
           radial-gradient(circle at 0 0, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
@@ -210,26 +224,29 @@ function getAwCodexCss() {
       .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: 10px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs {
         grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
-        padding: 18px 0; min-height: 0; z-index: 8; background: transparent; border: 0; flex-wrap: nowrap;
+        padding: 18px 0; min-height: 0; max-width: none; overflow: visible; overflow-x: visible; overflow-y: visible;
+        z-index: 8; background: transparent; border: 0; flex-wrap: nowrap;
       }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip {
-        width: 28px; min-height: 54px; height: auto; margin: 0 0 0 -2px; padding: 9px 0 9px 2px;
+        box-sizing: border-box;
+        width: 28px; min-height: 54px; height: auto; margin: 0 0 0 -2px; padding: 9px 4px 9px 2px;
+        display: flex; align-items: center; justify-content: center;
         writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 2px;
-        font: 600 11px/1 "Noto Serif SC", "Microsoft YaHei", serif;
+        font: 600 12px/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
         border-radius: 0 6px 6px 0; border: 1px solid color-mix(in srgb, var(--aw-book-brass-light) 52%, var(--aw-book-line)); border-left: 0;
         background: linear-gradient(90deg, color-mix(in srgb, var(--aw-book-jacket-solid) 34%, var(--aw-book-page-deep)) 0%, var(--aw-book-page-deep) 42%, color-mix(in srgb, var(--aw-book-page-bg) 86%, var(--aw-book-brass-light)) 100%);
         color: var(--aw-book-muted);
         box-shadow: inset -2px 0 0 color-mix(in srgb, var(--aw-book-brass) 42%, transparent), 2px 3px 7px rgba(20, 14, 8, 0.22);
         transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
       }
-      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip:hover:not(:disabled):not(.aw-chip--on) { transform: translateX(1.5px); color: var(--aw-book-ink); box-shadow: inset -2px 0 0 var(--aw-book-brass), 2px 3px 7px rgba(20, 14, 8, 0.22); }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip:hover:not(:disabled):not(.aw-chip--on) { transform: translateX(1px); color: var(--aw-book-ink); box-shadow: inset -2px 0 0 var(--aw-book-brass), 2px 3px 7px rgba(20, 14, 8, 0.22); }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-chip--on {
-        width: 36px; margin-left: -8px; padding-left: 8px; z-index: 12; position: relative;
+        width: 36px; margin-left: -8px; padding-left: 8px; padding-right: 5px; z-index: 12; position: relative;
         background: linear-gradient(90deg, var(--aw-book-page-bg) 0%, var(--aw-book-page-bg) 80%, color-mix(in srgb, var(--aw-book-page-bg) 82%, var(--aw-book-brass-light)) 100%);
         color: var(--aw-book-ink); font-weight: 700; border-color: color-mix(in srgb, var(--aw-book-brass) 72%, transparent); border-left: 0;
         box-shadow: inset -3px 0 0 var(--aw-book-brass), 3px 3px 8px rgba(20, 14, 8, 0.20); transform: none;
       }
-      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 18px; }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
       .aw-book-mobile-bar { display: none; }
       .aw-book-drawer-scrim { display: none; }
@@ -240,8 +257,6 @@ function getAwCodexCss() {
         background: linear-gradient(180deg, var(--aw-book-brass-light), var(--aw-book-brass));
         filter: drop-shadow(0 2px 2px rgba(40,28,16,.24));
       }
-      .aw-codex-resize-grip { right: 32px; bottom: 4px; color: var(--aw-book-brass); border-color: var(--aw-book-brass) !important; }
-      .aw-codex-resize-grip:hover { color: var(--aw-book-brass); }
       .aw-master-card { background: color-mix(in srgb, var(--aw-book-page-deep) 42%, transparent); border-color: var(--aw-book-line); }
       .aw-master-card > h3 { border-bottom-color: var(--aw-book-line); }
       #__aw_codex_modal__ .aw-master-input { margin: 0; width: auto; max-width: 100%; height: 25px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--aw-book-line); background: color-mix(in srgb, var(--aw-book-page-deep) 56%, var(--aw-book-page-bg)); color: var(--aw-book-ink); font-size: 10.5px; outline: none; }
@@ -258,8 +273,8 @@ function getAwCodexCss() {
       #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
       .aw-book-spread > [data-aw-codex-body="1"] > :is(.aw-codex-list, .aw-codex-reader) { animation: awBookPageTurnFade 160ms ease-out both; }
       @keyframes awBookSpreadOpen {
-        from { opacity: 0; transform: translate(-50%, -50%) scale(.965, .985); }
-        to { opacity: 1; transform: translate(-50%, -50%) scale(1, 1); }
+        from { opacity: 0; }
+        to { opacity: 1; }
       }
       @keyframes awBookPageTurnFade { from { opacity: .35; } to { opacity: 1; } }
       .aw-codex-item {
@@ -301,7 +316,7 @@ function getAwCodexCss() {
         box-shadow: 0 4px 10px -4px rgba(40, 28, 16, 0.08);
       }
       .aw-lore-quote {
-        margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-style: italic; line-height: 1.68; font-size: 11.5px;
+        margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-style: italic; line-height: 1.68; font-size: 12px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 80%, transparent);
         border-left: 3px solid color-mix(in srgb, var(--theme-primary-bg) 70%, transparent);
       }
@@ -319,17 +334,17 @@ function getAwCodexCss() {
       .aw-lore-sec {
         margin-top: 8px; padding: 7px 9px; border-radius: 8px;
         border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
-        font-size: 11.5px; line-height: 1.68;
+        font-size: 12px; line-height: 1.68;
       }
       .aw-lore-hook {
         margin-top: 8px; padding: 7px 9px; border-radius: 8px;
         background: color-mix(in srgb, var(--theme-primary-bg) 8%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg) 24%, transparent);
-        font-size: 11.2px; line-height: 1.64;
+        font-size: 12px; line-height: 1.64;
       }
-      .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg); margin-bottom: 3px; }
+      .aw-lore-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg); margin-bottom: 3px; }
       .aw-lore-txt { white-space: pre-wrap; }
-      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
+      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 12px; margin-top: 6px; }
       .aw-radar-toggle {
         margin-top: 7px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
         padding: 5px 9px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 11px; text-align: left;
@@ -419,7 +434,7 @@ function getAwCodexCss() {
         border: 0; background: color-mix(in srgb, var(--theme-surface-muted, #e9dbbd) 65%, transparent);
       }
       .aw-creature-abilities {
-        margin-top: 9px; padding: 2px 0 2px 8px; font-size: 11.5px;
+        margin-top: 9px; padding: 2px 0 2px 8px; font-size: 12px;
         border-left: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
       }
       .aw-creature-taming {
@@ -738,18 +753,18 @@ function getAwCodexCss() {
         background-repeat: no-repeat !important; background-position: right 9px center !important; background-size: 10px 6px !important;
         color: var(--aw-book-ink); font: 600 10.5px/1 "Noto Serif SC", "Microsoft YaHei", serif;
         cursor: pointer; outline: none;
-        box-shadow: inset 0 1px 0 rgba(255,250,238,.72), 0 1px 2px rgba(40,28,16,.08);
+        box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 55%, transparent), 0 1px 2px rgba(40,28,16,.08);
         transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
       }
       #__aw_codex_modal__ select:hover:not(:disabled) {
         border-color: var(--aw-book-brass);
         background-color: color-mix(in srgb, var(--aw-book-page-deep) 36%, var(--aw-book-page-bg));
         color: var(--aw-book-ink);
-        box-shadow: inset 0 1px 0 rgba(255,250,238,.8), 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 12%, transparent);
+        box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 65%, transparent), 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 12%, transparent);
       }
       #__aw_codex_modal__ select:focus-visible {
         border-color: var(--aw-book-brass); outline: none;
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 24%, transparent), inset 0 1px 0 rgba(255,250,238,.8);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--aw-book-brass) 24%, transparent), inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 65%, transparent);
       }
       #__aw_codex_modal__ select:disabled { cursor: not-allowed; opacity: .5; }
       #__aw_codex_modal__ .aw-codex-filters select.aw-chip {
@@ -889,7 +904,7 @@ function getAwCodexCss() {
         }
         #__aw_codex_modal__[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
         .aw-book-ribbon-grip { left: 50%; bottom: -12px; }
-        .aw-codex-resize-grip { display: none; }
+        .aw-codex-foot, .aw-codex-resize-grip { display: none; }
         .aw-phenology-columns { gap: 3px; }
         .aw-ndim-matrix-grid { grid-template-columns: minmax(0, 1fr); }
       }

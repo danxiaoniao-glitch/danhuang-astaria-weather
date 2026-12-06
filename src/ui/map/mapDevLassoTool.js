@@ -979,19 +979,26 @@ function createMapDevLassoTool(ctx) {
   }
 
   function initAll50VoronoiDrafts() {
-    const vMap = getVoronoiById();
+    Object.keys(draftsMap).forEach(k => { delete draftsMap[k]; });
+    let count = 0;
+    let curValid = false;
     REGIONS.forEach(reg => {
       (reg.subRegions || []).forEach(sr => {
-        const d = draftsMap[sr.id];
-        if (d && d.deleted === true) return;
-        const poly = vMap[sr.id] || [];
+        if (sr.id === state.subRegionId) curValid = true;
+        const poly = Array.isArray(sr.polygon) && sr.polygon.length >= 3 ? awLassoClonePoly(sr.polygon) : [];
         if (poly.length >= 3) {
           persistSubRegionPolygon(sr.id, poly);
+          count++;
         }
       });
     });
+    if (!curValid && REGIONS[0] && Array.isArray(REGIONS[0].subRegions) && REGIONS[0].subRegions[0]) {
+      state.regionId = REGIONS[0].id;
+      state.subRegionId = REGIONS[0].subRegions[0].id;
+    }
     saveDraftsToStorage();
     loadSubRegionIntoState(state.regionId, state.subRegionId, false);
+    return count;
   }
 
   function syncModeFlags() {
@@ -2049,7 +2056,7 @@ function createMapDevLassoTool(ctx) {
         </div>
         <div class="aw-chip-row">
           <button type="button" class="aw-chip" data-aw-lasso-act="reset-voronoi-one" title="将当前子区恢复为无缝泰森多边形初版">重置本区为初版拼图</button>
-          <button type="button" class="aw-chip" data-aw-lasso-act="init-all-voronoi" title="一键把全大陆 50 个子区的无缝拼图与清洗后地标写入草稿">一键初始化全陆 50 区拼图草稿</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="init-all-voronoi" title="强制清空旧草稿，按 src/regions.js 内置正式子区多边形（全 53 区）重置全陆草稿">一键按代码正式边界重置全陆</button>
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div class="aw-lore-lbl">① 圈内命中地标 (${diff ? diff.insideMarkers.length : 0} 处 · 默认勾选收入)</div>
@@ -2092,7 +2099,7 @@ function createMapDevLassoTool(ctx) {
 
     const html = `<div class="aw-subreg-head" title="按住顶栏空白处可自由拖动位置 · 双击顶栏还原默认右上角">
       <div class="aw-chip-row">
-        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">拉线圈地 (50区无缝底图)</button>
+        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">拉线圈地 (正式边界)</button>
         <button type="button" class="aw-chip ${state.tab === 'audit' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="audit">全陆巡检 (漏网${audit.orphanCount}/撞车${audit.conflictCount})</button>
       </div>
       <button type="button" class="aw-close-btn" data-aw-lasso-close="1">×</button>
@@ -2428,8 +2435,8 @@ function createMapDevLassoTool(ctx) {
           refreshOverlayAndFade();
           renderDock(true);
         } else if (act === 'init-all-voronoi') {
-          initAll50VoronoiDrafts();
-          state.statusMsg = '✓ 已一键初始化全大陆 50 个子区的无缝拼图草稿与归属词表';
+          const resetCount = initAll50VoronoiDrafts();
+          state.statusMsg = `✓ 已强制清空旧草稿并按代码正式边界重置全陆 ${resetCount} 个子区`;
           refreshOverlayAndFade();
           renderDock(true);
         } else if (act === 'simplify-poly') {

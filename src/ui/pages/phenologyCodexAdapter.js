@@ -4,7 +4,9 @@ const {
   formatCodexMonthsDisplay,
   formatLoreFragmentSections,
   formatLoreSections,
-  extractLoreFragmentList
+  extractLoreFragmentList,
+  resolveCodexEntryPresentation,
+  awLoreCachedEvaluatedState
 } = require('../units/loreArticleUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { normalizeMacroCategory } = require('../../loreScanner');
@@ -212,7 +214,7 @@ function phenologyCodexAdapterRegionHint(entry, geo) {
 function phenologyCodexAdapterPresentation(api, entry) {
   const id = phenologyCodexAdapterIdentity(entry);
   if (!id || !api || !api.codex || typeof api.codex.getEntryPresentation !== 'function') return null;
-  try { return api.codex.getEntryPresentation({ domain: 'phenology', entryId: id }); } catch (error) { return null; }
+  try { return resolveCodexEntryPresentation(api, 'phenology', entry); } catch (error) { return null; }
 }
 
 function phenologyCodexAdapterEncountered(entry, unlocked, result) {
@@ -277,8 +279,7 @@ function phenologyCodexAdapterResolveState(ctx, extraOpts) {
   const supplied = extraOpts && extraOpts.phenologyState;
   if (supplied) return supplied;
   try {
-    const value = opts.api && opts.api.domains && typeof opts.api.domains.getEvaluatedState === 'function'
-      ? opts.api.domains.getEvaluatedState('phenology') : null;
+    const value = awLoreCachedEvaluatedState(opts.api, 'phenology', null);
     if (value) return value;
   } catch (error) { /* Compatibility with pre-domain hosts; no invented probability data. */ }
   return typeof opts.getPhenology === 'function' ? opts.getPhenology() : {};
@@ -315,7 +316,8 @@ function phenologyCodexAdapterBuildView(ctx, pageState, extraOpts) {
     const probability = hasRawProbability ? Math.max(0, Number(probabilityRaw)) : fallbackProbability;
     const activeHere = typeof presentation.activeHere === 'boolean' ? presentation.activeHere
       : (typeof entry.activeHere === 'boolean' ? entry.activeHere : (Array.isArray(result.eligible) ? eligibleIds.has(id) : Boolean(entry.active)));
-    const peeked = Boolean(!browseAll && !encountered && ((UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === id) || UI.phenologyPeekFields.has('__all__') || UI.phenologyPeekFields.has('__title__')));
+    const isPeekTarget = Boolean(UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === id);
+    const peeked = Boolean(!browseAll && !encountered && isPeekTarget && (UI.phenologyPeekFields.has('__all__') || UI.phenologyPeekFields.has('__title__')));
     const revealed = Boolean(browseAll || encountered || peeked || !entry.rule && !entry.body && !entry.content && !entry.w3);
     const volumeLabel = phenologyCodexAdapterVolume(entry);
     const valenceLabel = phenologyCodexAdapterValence(entry) || '现象';
@@ -462,8 +464,8 @@ function phenologyCodexAdapterArticle(row, view) {
       extraSections: [{ key: 'trigger_reqs', label: '五槽与触发条件', style: 'aw-lore-sec', icon: '◈', text: `${timing || '随当地环境气机自然演化'} ｜ 地域：${regionHint} ｜ 时令：${row.season}`, html: requirements }] })
     : (content ? formatLoreSections(content, entry.name, entry.summary, UI.codexTheme, entry) : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(entry.summary || '暂无景象描述。')}</div></div>`);
   const summaryHtml = isMasked
-    ? `${gauges}<div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span>${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
-    : `${gauges}<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
+    ? `<div data-aw-pheno-gauge-host="1">${gauges}</div><div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span>${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
+    : `<div data-aw-pheno-gauge-host="1">${gauges}</div><div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
   const hookSpec = isMasked ? { mode: 'explore', title: '探索提示', text: '前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。', extraHtml: clueHtml, manualBtnLabel: '手动补录图鉴', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' }
     : (manual && !natural ? { mode: 'manual_recorded', title: '收录提示', text: '本条目为手动补录，未向故事正文投递任何内容。', manualBtnLabel: '撤回手动补录', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' } : { mode: 'hidden' });
   return { title: entry.name, entry, entryId: row.id, name: entry.name, content, summary: entry.summary || '', fragments,

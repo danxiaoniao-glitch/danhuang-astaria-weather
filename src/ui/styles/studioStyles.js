@@ -115,9 +115,10 @@ function getAwStudioCss() {
       .aw-dev-rule-body { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
       .aw-dev-range-grid { display: flex; flex-direction: column; gap: 4px; }
       .aw-dev-range-row {
-        display: grid; grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 5px;
+        display: grid; grid-template-columns: minmax(140px, max-content) minmax(44px, 1fr) minmax(44px, 1fr); align-items: center; gap: 6px;
         font-size: 10.5px; color: var(--theme-text-secondary, #5c4935);
       }
+      .aw-dev-range-row > label, .aw-dev-range-row > span { white-space: nowrap; }
       .aw-dev-range-row--pheno {
         grid-template-columns: minmax(108px, 1.15fr) 56px minmax(48px, 1fr) minmax(48px, 1fr) 56px; gap: 5px;
       }
@@ -246,7 +247,7 @@ function getAwStudioCss() {
       }
       .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
       .aw-curtain-skip { margin-top: 14px; font-size: 10.5px; color: rgba(248, 236, 212, 0.62); cursor: pointer; }
-    }`;
+  `;
 }
 
 module.exports = { getAwStudioCss };

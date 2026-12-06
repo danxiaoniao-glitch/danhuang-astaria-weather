@@ -1,7 +1,37 @@
 // Standalone HD image lightbox, codex illustration peek/zoom primitive & scoped modal confirm overlay primitives.
 
 const { esc } = require('./domUtils');
-const { findTavernChatInput, writeTavernChatInput } = require('./docBridge');
+const { findTavernChatInput, writeTavernChatInput, resolveTopLevelMountHost } = require('./docBridge');
+
+let awOverlayActiveCodexCache = null;
+
+function awOverlayWithCodexCache(cache, fn) {
+  const previous = awOverlayActiveCodexCache;
+  awOverlayActiveCodexCache = cache || null;
+  try { return fn(); } finally { awOverlayActiveCodexCache = previous; }
+}
+
+function awOverlayCachedNextTurnCues(opts) {
+  const cache = awOverlayActiveCodexCache;
+  if (cache?.nextTurnCues) return cache.nextTurnCues;
+  const rows = opts?.api?.injection?.getNextTurnCues?.() || [];
+  if (cache) cache.nextTurnCues = rows;
+  return rows;
+}
+
+function awOverlayCueIndex(opts) {
+  const cache = awOverlayActiveCodexCache;
+  if (cache?.cueIndex) return cache.cueIndex;
+  const index = new Map();
+  const rows = awOverlayCachedNextTurnCues(opts);
+  rows.forEach(row => {
+    if (!row || !row.domain || row.entryId == null) return;
+    const key = `${row.domain}|${String(row.subkind || '')}|${String(row.entryId)}`;
+    index.set(key, row);
+  });
+  if (cache) cache.cueIndex = index;
+  return index;
+}
 
 const THEME_VAR_NAMES = [
   '--theme-window-bg',
@@ -113,12 +143,7 @@ function ensureLightboxStyles(doc) {
 }
 
 function resolveLightboxMountHost(doc) {
-  if (!doc) return null;
-  const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement || null;
-  if (fsEl && fsEl !== doc.documentElement && typeof fsEl.appendChild === 'function') {
-    return fsEl;
-  }
-  return doc.body || doc.documentElement || null;
+  return resolveTopLevelMountHost(doc);
 }
 
 function syncLightboxThemeVars(doc, lb, sourceEl) {
@@ -573,9 +598,18 @@ function readCodexFloor(UI, opts) {
 function isCodexCueActive(opts, domain, idOrName, subkind) {
   try {
     if (readPureChassisGuard(opts)) return false;
+    const dom = String(domain || '').trim();
+    const sk = String((idOrName && idOrName.subkind) || subkind || (dom === 'creature' ? 'monster' : '')).trim();
+    const candidateId = idOrName && typeof idOrName === 'object'
+      ? (idOrName.entryId ?? idOrName.codexId ?? idOrName.id ?? idOrName.w3Id ?? idOrName.name)
+      : idOrName;
+    const cueIndex = awOverlayCueIndex(opts);
+    if (candidateId != null && String(candidateId).trim()) {
+      return cueIndex.has(`${dom}|${sk}|${String(candidateId).trim()}`);
+    }
     const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
     const matchSet = new Set(ref._matchIds || [ref.entryId]);
-    const rows = opts.api.injection.getNextTurnCues();
+    const rows = awOverlayCachedNextTurnCues(opts);
     return Array.isArray(rows) && rows.some(row => row && row.domain === ref.domain
       && String(row.subkind || '') === String(ref.subkind || '')
       && matchSet.has(String(row.entryId)));
@@ -1083,6 +1117,7 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
 }
 
 module.exports = {
+  awOverlayWithCodexCache,
   cleanIllustrationUrl,
   openAwImageLightbox,
   closeAwImageLightbox,

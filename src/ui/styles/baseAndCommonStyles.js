@@ -19,12 +19,12 @@ function getAwBaseAndCommonCss() {
         position: relative;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 5px 11px; border-radius: 999px; cursor: pointer;
-        font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
+        font-size: 12px; font-weight: 600; letter-spacing: 0.3px;
         border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
-        background: var(--theme-card-bg, rgba(246, 238, 220, 0.92));
+        background: var(--theme-card-bg, rgba(246, 238, 220, 0.96));
         color: var(--theme-text-primary, #2e2216);
         box-shadow: 0 2px 10px rgba(0,0,0,0.22);
-        backdrop-filter: blur(4px);
+        backdrop-filter: none;
         transition: all 0.16s ease;
       }
       .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
@@ -111,7 +111,7 @@ function getAwBaseAndCommonCss() {
         border-top: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
         color: var(--theme-text-primary, #2b2015);
       }
-      }`;
+    `;
 }
 
 module.exports = { getAwBaseAndCommonCss };

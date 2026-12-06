@@ -1491,8 +1491,8 @@ runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via
     assert.strictEqual(ctrl.UI.snapshot, snapshot, 'UI.snapshot populated from api.store.getSnapshot()');
     assert.ok(calls.getSnapshot > 0, 'api.store.getSnapshot called');
     assert.ok(calls.getCatalogWeather > 0, 'api.domains.getCatalog("weather") called');
-    assert.ok(calls.getCreatureState > 0, 'api.domains.getEvaluatedState("creature") called');
-    assert.ok(calls.getPhenologyState > 0, 'api.domains.getEvaluatedState("phenology") called');
+    assert.strictEqual(calls.getCreatureState, 0, 'weather codex does not eagerly read creature state');
+    assert.strictEqual(calls.getPhenologyState, 0, 'weather codex does not eagerly read phenology state');
     assert.ok(calls.getVersionState > 0, 'api.cdn.getVersionState() called');
 
     // 3. Trigger api.store 'prefs' broadcast -> controller prefs auto-sync
@@ -1592,6 +1592,45 @@ runTest('Stage 4 astariaApi Cutover', 'createTextFloatController and createMemoB
     memoCtrl.destroy();
   }
   assert.strictEqual(memoCalls.unsub, 2, 'both textFloat and memoBook unsubscribe on destroy()');
+});
+
+runTest('TextFloat mini codex :: title follows the active public domain', 'normalizes creature/phenomena/flora aliases and never leaves a stale 天象图鉴 title', () => {
+  const doc = createMockDocument();
+  doc.head = doc.createElement('head');
+  doc.addEventListener = () => {};
+  doc.removeEventListener = () => {};
+  const catalogs = {
+    weather: { all: [{ name: '星轨极光', tier: 'grace' }] },
+    phenology: { all: [{ name: '霜降寒潮', categoryLabel: '寒潮' }] },
+    creature: { all: [{ name: '霜冠林枭', codexId: 'c_frost', subkind: 'monster' }] },
+    material: { all: [{ name: '月辉木', codexId: 'm_moon' }] }
+  };
+  const api = {
+    store: { getPrefs: () => ({}), getSnapshot: () => null, subscribe: () => () => {} },
+    domains: {
+      getCatalog: id => catalogs[id] || { all: [], enabled: [], byName: {} },
+      getEvaluatedState: domain => ({ enabled: true, entries: catalogs[domain]?.all || [], rows: [], unlocked: {} })
+    },
+    codex: { getDomainCodex: () => ({ unlocked: {} }) }
+  };
+  const ctrl = createTextFloatController({ document: doc, localStorage: { getItem: () => null, setItem: () => {} } }, { api });
+  try {
+    ctrl.TF.doc = doc;
+    const cases = [
+      ['星轨极光', 'weather', 'weather', '天象图鉴'],
+      ['霜降寒潮', 'phenomena', 'phenology', '现象图鉴'],
+      ['霜冠林枭', 'creature', 'monster', '魔物图鉴'],
+      ['月辉木', 'material', 'material', '材料图鉴'],
+      ['月辉木', 'flora', 'plant', '植物图鉴']
+    ];
+    for (const [term, alias, expectedDomain, title] of cases) {
+      assert.strictEqual(ctrl.openMiniCodex(term, null, alias), true, `openMiniCodex(${alias}) succeeds`);
+      assert.strictEqual(ctrl.TF.miniDomain, expectedDomain, `${alias} normalizes to ${expectedDomain}`);
+      assert.ok(ctrl.TF.miniCodex.innerHTML.includes(`data-aw-mc-title="1">${title}</span>`), `${alias} renders ${title}`);
+    }
+  } finally {
+    ctrl.destroy();
+  }
 });
 
 // ===========================================================================
