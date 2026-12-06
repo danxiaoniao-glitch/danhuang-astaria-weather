@@ -62,25 +62,31 @@ function createChatVarVault(host) {
   function commit(previous, patch, replaceAll = false) {
     const keys = Object.keys(patch);
     if (!keys.length) return;
-    const next = replaceAll ? { ...patch } : { ...previous, ...patch };
     const merge = host.insertOrAssignVariables;
     const replace = host.replaceVariables;
-    if (typeof replace === 'function' && (typeof merge !== 'function' || keys.some(key => vaultDropsKeys(previous[key], patch[key])))) {
+    const useReplace = typeof replace === 'function'
+      && (typeof merge !== 'function' || keys.some(key => vaultDropsKeys(previous[key], patch[key])));
+    const next = replaceAll ? { ...patch } : useReplace ? { ...previous, ...patch } : vaultMergePatch(previous, patch);
+    if (useReplace) {
       replace(next, scope);
     } else if (typeof merge === 'function') {
       merge(patch, scope);
     } else {
       throw new Error('Chat variables are not writable');
     }
-    try {
-      const raw = host.getVariables?.(scope) || {};
-      rememberChatRead(raw);
-    } catch {
-      // The host write succeeded but a transient getter may still be unavailable.
-      chatReadCache = vaultCacheSnapshot(next);
-      chatReadSource = null;
-      chatReadSourceValues = null;
+    // Do not re-read the host after a successful write: getVariables() may klona
+    // a large stat_data tree. The write argument is the authoritative local view.
+    if (useReplace || replaceAll) {
+      chatReadSource = next;
+    } else if (chatReadSource) {
+      for (const key of keys) {
+        try { chatReadSource[key] = vaultMergeValue(chatReadSource[key], patch[key]); } catch { /* getter-only host field */ }
+      }
+    } else {
+      chatReadSource = next;
     }
+    chatReadCache = vaultCacheSnapshot(next);
+    chatReadSourceValues = vaultCacheSourceValues(chatReadSource);
     chatReadRevision++;
   }
 
@@ -191,6 +197,17 @@ function vaultCacheClone(value) {
   if (!value || typeof value !== 'object') return value;
   const out = {};
   for (const key of Object.keys(value)) out[key] = vaultCacheClone(value[key]);
+  return out;
+}
+function vaultMergeValue(previous, patch) {
+  if (!vaultRecord(previous) || !vaultRecord(patch)) return vaultCacheClone(patch);
+  const out = vaultCacheClone(previous);
+  for (const key of Object.keys(patch)) out[key] = vaultMergeValue(previous[key], patch[key]);
+  return out;
+}
+function vaultMergePatch(previous, patch) {
+  const out = vaultCacheClone(previous || {});
+  for (const key of Object.keys(patch || {})) out[key] = vaultMergeValue(previous?.[key], patch[key]);
   return out;
 }
 function vaultCacheSnapshot(value) {

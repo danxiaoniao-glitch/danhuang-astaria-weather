@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.0.0)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.0.1)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.0.0-dev-198e090b';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-dev-f0f01e97';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -529,25 +529,31 @@ function createChatVarVault(host) {
   function commit(previous, patch, replaceAll = false) {
     const keys = Object.keys(patch);
     if (!keys.length) return;
-    const next = replaceAll ? { ...patch } : { ...previous, ...patch };
     const merge = host.insertOrAssignVariables;
     const replace = host.replaceVariables;
-    if (typeof replace === 'function' && (typeof merge !== 'function' || keys.some(key => vaultDropsKeys(previous[key], patch[key])))) {
+    const useReplace = typeof replace === 'function'
+      && (typeof merge !== 'function' || keys.some(key => vaultDropsKeys(previous[key], patch[key])));
+    const next = replaceAll ? { ...patch } : useReplace ? { ...previous, ...patch } : vaultMergePatch(previous, patch);
+    if (useReplace) {
       replace(next, scope);
     } else if (typeof merge === 'function') {
       merge(patch, scope);
     } else {
       throw new Error('Chat variables are not writable');
     }
-    try {
-      const raw = host.getVariables?.(scope) || {};
-      rememberChatRead(raw);
-    } catch {
-      // The host write succeeded but a transient getter may still be unavailable.
-      chatReadCache = vaultCacheSnapshot(next);
-      chatReadSource = null;
-      chatReadSourceValues = null;
+    // Do not re-read the host after a successful write: getVariables() may klona
+    // a large stat_data tree. The write argument is the authoritative local view.
+    if (useReplace || replaceAll) {
+      chatReadSource = next;
+    } else if (chatReadSource) {
+      for (const key of keys) {
+        try { chatReadSource[key] = vaultMergeValue(chatReadSource[key], patch[key]); } catch { /* getter-only host field */ }
+      }
+    } else {
+      chatReadSource = next;
     }
+    chatReadCache = vaultCacheSnapshot(next);
+    chatReadSourceValues = vaultCacheSourceValues(chatReadSource);
     chatReadRevision++;
   }
 
@@ -658,6 +664,17 @@ function vaultCacheClone(value) {
   if (!value || typeof value !== 'object') return value;
   const out = {};
   for (const key of Object.keys(value)) out[key] = vaultCacheClone(value[key]);
+  return out;
+}
+function vaultMergeValue(previous, patch) {
+  if (!vaultRecord(previous) || !vaultRecord(patch)) return vaultCacheClone(patch);
+  const out = vaultCacheClone(previous);
+  for (const key of Object.keys(patch)) out[key] = vaultMergeValue(previous[key], patch[key]);
+  return out;
+}
+function vaultMergePatch(previous, patch) {
+  const out = vaultCacheClone(previous || {});
+  for (const key of Object.keys(patch || {})) out[key] = vaultMergeValue(previous?.[key], patch[key]);
   return out;
 }
 function vaultCacheSnapshot(value) {
@@ -3217,7 +3234,7 @@ function serializeXsmNaturalYaml(domain,form){
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
-const SCRIPT_VERSION = '2.0.0';
+const SCRIPT_VERSION = '2.0.1';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -46964,10 +46981,28 @@ const BUILT_IN_CHANGELOG_V155 = [
   '> 关闭视觉界面**不会影响**世界书同步、五域生态推演、虚拟蓝灯唤醒与剧情运行——即便把前端界面全部关掉，**后台也会照常运转一切核心内容**。请根据设备性能与个人阅读习惯按需开启。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.0.0》',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.0.1》',
   '- **无额外 API 调用** | **日常 Token 稳居 1000 以内**（单脚本日常静态底色实测约 `300–400 Tokens`，连同常驻《世界天象总览》日常合计约 `580–680 Tokens`；按需唤醒设 `800 Tokens` 封顶护栏）',
   '- **从单一气象蜕变为五域活世界底座**：由 `1.6.2` 的 106 条纯天气脚本（12 个文件），全面重构升级为 **74 个内核与界面模块**；主世界书《世界的世界书》内置 **249 条**（248 启用：73 天象 / 22 灾厄 / 64 现象 / 51 材料 / 22 植物 / 16 精选生灵 / 1 总览），配合可选独立《魔兽拓展》**112 条**（111 启用全配图生灵），共计 **361 条（359 启用）**动态生态档案，覆盖 **13 大区 · 53 子区 · 19 类标准地貌**。',
   '- **四大独立前端模块**：**掌中星轨典籍（五域图鉴、制作台与总控） / 地图世界视图 / 正文随文浮窗 / 旅途手账本**。',
+  '',
+  '---',
+  '## v2.0.1 性能跃迁与双端交互全面修缮（脚本热修 · 免重导世界书）',
+  '',
+  '### 1. 图鉴打开与切页告别卡顿',
+  '- **脚本级增量缓存**：重构聊天变量读取为脚本级增量缓存，避开每次切域 / 切词条触发的巨型变量深拷贝（`klona`），图鉴展开与多域切换响应大幅提速。',
+  '',
+  '### 2. 手机端与窄屏视口全面重做',
+  '- **真全屏自适应布局**：图鉴在手机浏览器与桌面窄窗下改用真全屏自适应布局与全屏遮罩，兼容跨框架挂载与宿主外层 `transform` 变换，不再出现遮罩只盖半屏、顶栏被顶出屏幕。',
+  '- **顶部分页标签恢复横向整排**：关闭 `×` 固定在标题行右上角；目录抽屉上下两块左右边对齐，词条标题不再被概率徽章挤成竖排折行。',
+  '- **桌面端瘦身**：精简桌面端右下角缩放页脚。',
+  '',
+  '### 3. 五域「偷偷看」与联动细节校准',
+  '- **五域行为统一**：天象、生物、植物、现象、材料五域「偷偷看」统一为左栏仅揭示当前所选单条，切走或关闭即恢复 `???`。',
+  '- **细节修复**：跨宿主状态栏主题跟随、刷新后扉页不再重复弹出、搜索框占位动态同步，以及开发版自建地标图标渲染与套索按正式 53 区边界一键重置。',
+  '',
+  '### 4. 零折腾升级',
+  '- **免重导世界书**：本版仅升级脚本至 `v2.0.1`，配套《世界的世界书》与《魔兽拓展》基准仍为 `v2.0.0`，玩家**无需重新导入世界书**；在「总控」云端热更新或直接覆写导入脚本即可。',
   '',
   '---',
   '## v2.0.0 五域生态合闸 · 物理权威与时光回溯 · 虚拟蓝灯 · 开卷典籍与通用制作台',
