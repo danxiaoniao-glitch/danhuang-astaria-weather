@@ -24,12 +24,30 @@ function memoStorageExtractNarrativeBody(rawText) {
     .replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ')
     .trim();
 }
-function memoStorageLoadCodex(host) {
+function memoStorageLoadCodex(host, opts) {
+  const maxFloor = Number.isSafeInteger(opts?.maxFloor) ? opts.maxFloor : null;
   try {
     const vars = host?.getVariables?.({ type: 'chat' }) || {};
     const value = vars[MEMO_STORAGE_VAR_CODEX];
     if (value && typeof value === 'object' && value.unlocked && typeof value.unlocked === 'object') {
-      return { ...value, unlocked: Object.fromEntries(Object.entries(value.unlocked).filter(([, item]) => item != null)) };
+      const unlocked = {};
+      for (const [name, item] of Object.entries(value.unlocked)) {
+        if (!item || typeof item !== 'object' || item.revoked === true) continue;
+        const hasFloors = Array.isArray(item.storyFloors);
+        const floors = hasFloors ? item.storyFloors.filter(f => Number.isSafeInteger(f) && (maxFloor == null || f <= maxFloor)) : [];
+        const story = hasFloors ? floors.length > 0 : (item.sources ? Boolean(item.sources.story) : !item.syncedFromMemo);
+        const memo = Boolean(item.sources?.memo || item.syncedFromMemo);
+        const manual = Boolean(item.sources?.manual);
+        if (!story && !memo && !manual) continue;
+        const history = Array.isArray(item.storyHistory) ? item.storyHistory
+          .filter(row => row && Number.isSafeInteger(row.floor) && (maxFloor == null || row.floor <= maxFloor))
+          .sort((a, b) => a.floor - b.floor) : [];
+        const first = history[0];
+        unlocked[name] = { ...item, ...(hasFloors ? { storyFloors: floors, count: floors.length } : {}),
+          ...(first ? { firstAt: first.firstAt || item.firstAt || '', region: first.region || item.region || '' } : {}),
+          sources: { story, memo, manual } };
+      }
+      return { ...value, unlocked };
     }
   } catch {}
   return { unlocked: {} };
@@ -470,7 +488,8 @@ function normalizeInboxItem(it) {
     firstAt: String(it.firstAt || ''),
     region: String(it.region || ''),
     dedupKey: String(it.dedupKey || ''),
-    createdAt: Number(it.createdAt) || Date.now()
+    createdAt: Number(it.createdAt) || Date.now(),
+    ...(Number.isSafeInteger(it.originFloor) ? { originFloor: it.originFloor } : {})
   };
 }
 
@@ -491,7 +510,7 @@ function loadMemoBook(host, codexOpt) {
       const cv = h.getVariables({ type: 'chat' }) || {};
       const m = cv[MEMO_STORAGE_VAR_MEMO];
       if (m && typeof m === 'object') {
-        if (m.entries && typeof m.entries === 'object') entries = Object.assign({}, m.entries);
+        if (m.entries && typeof m.entries === 'object') entries = Object.fromEntries(Object.entries(m.entries).filter(([, entry]) => entry && typeof entry === 'object' && entry.revoked !== true));
         if (Array.isArray(m.order)) order = m.order.map(String).filter(n => n && entries[n]);
         if (m.groups && typeof m.groups === 'object') groups = Object.assign({}, m.groups);
         if (Array.isArray(m.stickers)) stickers = m.stickers.map(normalizeSticker).filter(Boolean);
@@ -789,9 +808,10 @@ function applyMemoCodexSync(host, enableSync) {
     Object.keys(unlocked).forEach(name => {
       if (unlocked[name]) {
         const entry = unlocked[name];
-        const sources = { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo || entry.syncedFromMemo), manual: Boolean(entry.sources?.manual) };
+        const sources = { story: entry.sources ? Boolean(entry.sources.story) : !entry.syncedFromMemo,
+          memo: Boolean(entry.sources?.memo || entry.syncedFromMemo), manual: Boolean(entry.sources?.manual) };
         sources.memo = false;
-        const hasIndependentSource = sources.story || sources.manual || entry.syncedFromMemo === false;
+        const hasIndependentSource = sources.story || sources.manual;
         if (hasIndependentSource) {
           unlocked[name] = { ...entry, sources, syncedFromMemo: false };
         } else if (entry.syncedFromMemo || sources.memo) {
@@ -884,6 +904,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const when = memoStorageFormatSnapshotTimestamp(t);
   const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
   const hasMsgId = extra && extra.msgId != null && String(extra.msgId) !== '';
+  const floor = hasMsgId && Number.isSafeInteger(Number(extra.msgId)) ? Number(extra.msgId) : null;
   const turnKey = buildTurnKey(snapshot, extra && extra.msgId);
   const makeDedupKey = n => (hasMsgId ? `${turnKey}|${n}` : `${turnKey}|${when}|${n}`);
   let changed = false;
@@ -947,20 +968,29 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const repeatHits = [];
   hitList.forEach(hit => {
     const { name, region } = hit;
-    if (!unlocked[name]) {
+    const prior = unlocked[name];
+    if (!prior) {
       unlocked[name] = { firstAt: when, region: region || where, count: 1,
         sources: { story: true, memo: false, manual: false }, syncedFromMemo: false };
-      changed = true;
       newlyUnlocked.push(name);
     } else {
-      const priorSources = unlocked[name].sources || {};
-      unlocked[name].sources = { story: true, memo: Boolean(priorSources.memo), manual: Boolean(priorSources.manual) };
-      unlocked[name].syncedFromMemo = false;
+      const priorSources = prior.sources || {};
+      unlocked[name] = { ...prior, sources: { story: true, memo: Boolean(priorSources.memo), manual: Boolean(priorSources.manual) },
+        syncedFromMemo: false, revoked: false };
       if (!unlocked[name].firstAt && when) unlocked[name].firstAt = when;
       if (!unlocked[name].region && (region || where)) unlocked[name].region = region || where;
       repeatHits.push(hit);
-      changed = true;
     }
+    if (floor != null) {
+      const row = unlocked[name];
+      const storyFloors = Array.from(new Set([...(Array.isArray(row.storyFloors) ? row.storyFloors : []), floor]))
+        .filter(Number.isSafeInteger).sort((a, b) => a - b);
+      const storyHistory = [...(Array.isArray(row.storyHistory) ? row.storyHistory : [])];
+      if (!storyHistory.some(x => x && x.floor === floor)) storyHistory.push({ floor, firstAt: when, region: region || where });
+      storyHistory.sort((a, b) => a.floor - b.floor);
+      unlocked[name] = { ...row, storyFloors, storyHistory, count: storyFloors.length, revoked: false };
+    }
+    changed = true;
   });
 
   const autoMintMemo = extra && typeof extra.autoMintMemo === 'boolean' ? extra.autoMintMemo : true;
@@ -990,7 +1020,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
           firstAt: unlocked[n] ? unlocked[n].firstAt : when,
           region: unlocked[n] ? unlocked[n].region : where,
           dedupKey,
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          ...(floor != null ? { originFloor: floor } : {})
         });
         if (sheet) {
           memo.inbox = [sheet].concat(memo.inbox || []).slice(0, 40);
@@ -1024,7 +1055,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
             firstAt: unlocked[n] ? unlocked[n].firstAt : when,
             region: unlocked[n] ? unlocked[n].region : where,
             note: '',
-            updatedAt: 0
+            updatedAt: 0,
+            ...(floor != null ? { originFloor: floor } : {})
           };
           if (!memo.order.includes(n)) memo.order.push(n);
           newlyGrantedPages.push(n);
@@ -1042,7 +1074,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
               region: unlocked[n] ? unlocked[n].region : where,
               note: '',
               crossSave: false,
-              updatedAt: 0
+              updatedAt: 0,
+              ...(floor != null ? { originFloor: floor } : {})
             };
             if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
             newlyGrantedPages.push(freshKey);
@@ -1097,7 +1130,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
 }
 
 module.exports = {
-  normalizeSticker, normalizeInboxItem, recordCodexFromSnapshot, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme,
+  normalizeSticker, normalizeInboxItem, recordCodexFromSnapshot, memoStorageLoadCodex, loadCodex: memoStorageLoadCodex, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme,
   listMemoVaultSnapshots, saveMemoVaultSnapshot, exportMemoDiaryText, importMemoDiaryText,
   loadMemoBook, persistMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker,
   removeMemoSticker, buildTurnKey, ackMemoTurn, tearMemoPage, claimInboxPaper, dismissInboxPaper,

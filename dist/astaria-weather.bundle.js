@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-player-866568f8';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-player-d6579560';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -647,6 +647,46 @@ function createChatVarVault(host) {
     const raw = vars.astaria_weather_history;
     const history = Array.isArray(raw) ? raw : Object.entries(raw || {}).map(([id, snapshot]) => ({ msgId: Number(id), snapshot }));
     const patch = { astaria_weather_history: history.filter(row => row?.snapshot && row.msgId != null && Number(row.msgId) <= cutoff) };
+    const codex = vars.astaria_weather_codex;
+    if (codex?.unlocked && typeof codex.unlocked === 'object') {
+      const unlocked = {};
+      let codexDirty = false;
+      for (const [name, val] of Object.entries(codex.unlocked)) {
+        if (!val || typeof val !== 'object' || !Array.isArray(val.storyFloors) || !val.storyFloors.some(f => Number(f) > cutoff)) {
+          unlocked[name] = val;
+          continue;
+        }
+        codexDirty = true;
+        const nextFloors = val.storyFloors.filter(f => Number.isSafeInteger(f) && f <= cutoff);
+        const nextHistory = (Array.isArray(val.storyHistory) ? val.storyHistory : []).filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
+        const earliest = nextHistory.slice().sort((a, b) => a.floor - b.floor)[0];
+        const sources = { ...(val.sources || {}), story: nextFloors.length > 0, memo: Boolean(val.sources?.memo), manual: Boolean(val.sources?.manual) };
+        unlocked[name] = { ...val, storyFloors: nextFloors, storyHistory: nextHistory, count: nextFloors.length,
+          firstAt: earliest?.firstAt || (nextFloors.length ? val.firstAt : ''), region: earliest?.region || (nextFloors.length ? val.region : ''),
+          sources, revoked: !sources.story && !sources.memo && !sources.manual };
+      }
+      if (codexDirty) patch.astaria_weather_codex = { ...codex, unlocked };
+    }
+    const memo = vars.astaria_weather_memo;
+    if (memo && typeof memo === 'object') {
+      const entries = { ...(memo.entries || {}) };
+      let memoDirty = false;
+      for (const [key, entry] of Object.entries(entries)) {
+        if (entry && entry.originFloor != null && Number(entry.originFloor) > cutoff && !entry.note && !entry.updatedAt && !entry.crossSave) {
+          entries[key] = null;
+          memoDirty = true;
+        }
+      }
+      const hasStaleInbox = Array.isArray(memo.inbox) && memo.inbox.some(item => item && item.originFloor != null && Number(item.originFloor) > cutoff);
+      if (hasStaleInbox) memoDirty = true;
+      if (memoDirty) {
+        const inbox = Array.isArray(memo.inbox) ? memo.inbox.filter(item => !(item && item.originFloor != null && Number(item.originFloor) > cutoff)) : memo.inbox;
+        const nextMemo = { ...memo, entries };
+        if (Array.isArray(memo.inbox)) nextMemo.inbox = inbox;
+        if (Array.isArray(memo.order)) nextMemo.order = memo.order.filter(key => entries[key] != null);
+        patch.astaria_weather_memo = nextMemo;
+      }
+    }
     for (const key of journalKeys) {
       const rows = vars[key];
       if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
@@ -9655,12 +9695,30 @@ function memoStorageExtractNarrativeBody(rawText) {
     .replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ')
     .trim();
 }
-function memoStorageLoadCodex(host) {
+function memoStorageLoadCodex(host, opts) {
+  const maxFloor = Number.isSafeInteger(opts?.maxFloor) ? opts.maxFloor : null;
   try {
     const vars = host?.getVariables?.({ type: 'chat' }) || {};
     const value = vars[MEMO_STORAGE_VAR_CODEX];
     if (value && typeof value === 'object' && value.unlocked && typeof value.unlocked === 'object') {
-      return { ...value, unlocked: Object.fromEntries(Object.entries(value.unlocked).filter(([, item]) => item != null)) };
+      const unlocked = {};
+      for (const [name, item] of Object.entries(value.unlocked)) {
+        if (!item || typeof item !== 'object' || item.revoked === true) continue;
+        const hasFloors = Array.isArray(item.storyFloors);
+        const floors = hasFloors ? item.storyFloors.filter(f => Number.isSafeInteger(f) && (maxFloor == null || f <= maxFloor)) : [];
+        const story = hasFloors ? floors.length > 0 : (item.sources ? Boolean(item.sources.story) : !item.syncedFromMemo);
+        const memo = Boolean(item.sources?.memo || item.syncedFromMemo);
+        const manual = Boolean(item.sources?.manual);
+        if (!story && !memo && !manual) continue;
+        const history = Array.isArray(item.storyHistory) ? item.storyHistory
+          .filter(row => row && Number.isSafeInteger(row.floor) && (maxFloor == null || row.floor <= maxFloor))
+          .sort((a, b) => a.floor - b.floor) : [];
+        const first = history[0];
+        unlocked[name] = { ...item, ...(hasFloors ? { storyFloors: floors, count: floors.length } : {}),
+          ...(first ? { firstAt: first.firstAt || item.firstAt || '', region: first.region || item.region || '' } : {}),
+          sources: { story, memo, manual } };
+      }
+      return { ...value, unlocked };
     }
   } catch {}
   return { unlocked: {} };
@@ -10101,7 +10159,8 @@ function normalizeInboxItem(it) {
     firstAt: String(it.firstAt || ''),
     region: String(it.region || ''),
     dedupKey: String(it.dedupKey || ''),
-    createdAt: Number(it.createdAt) || Date.now()
+    createdAt: Number(it.createdAt) || Date.now(),
+    ...(Number.isSafeInteger(it.originFloor) ? { originFloor: it.originFloor } : {})
   };
 }
 
@@ -10122,7 +10181,7 @@ function loadMemoBook(host, codexOpt) {
       const cv = h.getVariables({ type: 'chat' }) || {};
       const m = cv[MEMO_STORAGE_VAR_MEMO];
       if (m && typeof m === 'object') {
-        if (m.entries && typeof m.entries === 'object') entries = Object.assign({}, m.entries);
+        if (m.entries && typeof m.entries === 'object') entries = Object.fromEntries(Object.entries(m.entries).filter(([, entry]) => entry && typeof entry === 'object' && entry.revoked !== true));
         if (Array.isArray(m.order)) order = m.order.map(String).filter(n => n && entries[n]);
         if (m.groups && typeof m.groups === 'object') groups = Object.assign({}, m.groups);
         if (Array.isArray(m.stickers)) stickers = m.stickers.map(normalizeSticker).filter(Boolean);
@@ -10420,9 +10479,10 @@ function applyMemoCodexSync(host, enableSync) {
     Object.keys(unlocked).forEach(name => {
       if (unlocked[name]) {
         const entry = unlocked[name];
-        const sources = { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo || entry.syncedFromMemo), manual: Boolean(entry.sources?.manual) };
+        const sources = { story: entry.sources ? Boolean(entry.sources.story) : !entry.syncedFromMemo,
+          memo: Boolean(entry.sources?.memo || entry.syncedFromMemo), manual: Boolean(entry.sources?.manual) };
         sources.memo = false;
-        const hasIndependentSource = sources.story || sources.manual || entry.syncedFromMemo === false;
+        const hasIndependentSource = sources.story || sources.manual;
         if (hasIndependentSource) {
           unlocked[name] = { ...entry, sources, syncedFromMemo: false };
         } else if (entry.syncedFromMemo || sources.memo) {
@@ -10515,6 +10575,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const when = memoStorageFormatSnapshotTimestamp(t);
   const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
   const hasMsgId = extra && extra.msgId != null && String(extra.msgId) !== '';
+  const floor = hasMsgId && Number.isSafeInteger(Number(extra.msgId)) ? Number(extra.msgId) : null;
   const turnKey = buildTurnKey(snapshot, extra && extra.msgId);
   const makeDedupKey = n => (hasMsgId ? `${turnKey}|${n}` : `${turnKey}|${when}|${n}`);
   let changed = false;
@@ -10578,20 +10639,29 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const repeatHits = [];
   hitList.forEach(hit => {
     const { name, region } = hit;
-    if (!unlocked[name]) {
+    const prior = unlocked[name];
+    if (!prior) {
       unlocked[name] = { firstAt: when, region: region || where, count: 1,
         sources: { story: true, memo: false, manual: false }, syncedFromMemo: false };
-      changed = true;
       newlyUnlocked.push(name);
     } else {
-      const priorSources = unlocked[name].sources || {};
-      unlocked[name].sources = { story: true, memo: Boolean(priorSources.memo), manual: Boolean(priorSources.manual) };
-      unlocked[name].syncedFromMemo = false;
+      const priorSources = prior.sources || {};
+      unlocked[name] = { ...prior, sources: { story: true, memo: Boolean(priorSources.memo), manual: Boolean(priorSources.manual) },
+        syncedFromMemo: false, revoked: false };
       if (!unlocked[name].firstAt && when) unlocked[name].firstAt = when;
       if (!unlocked[name].region && (region || where)) unlocked[name].region = region || where;
       repeatHits.push(hit);
-      changed = true;
     }
+    if (floor != null) {
+      const row = unlocked[name];
+      const storyFloors = Array.from(new Set([...(Array.isArray(row.storyFloors) ? row.storyFloors : []), floor]))
+        .filter(Number.isSafeInteger).sort((a, b) => a - b);
+      const storyHistory = [...(Array.isArray(row.storyHistory) ? row.storyHistory : [])];
+      if (!storyHistory.some(x => x && x.floor === floor)) storyHistory.push({ floor, firstAt: when, region: region || where });
+      storyHistory.sort((a, b) => a.floor - b.floor);
+      unlocked[name] = { ...row, storyFloors, storyHistory, count: storyFloors.length, revoked: false };
+    }
+    changed = true;
   });
 
   const autoMintMemo = extra && typeof extra.autoMintMemo === 'boolean' ? extra.autoMintMemo : true;
@@ -10621,7 +10691,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
           firstAt: unlocked[n] ? unlocked[n].firstAt : when,
           region: unlocked[n] ? unlocked[n].region : where,
           dedupKey,
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          ...(floor != null ? { originFloor: floor } : {})
         });
         if (sheet) {
           memo.inbox = [sheet].concat(memo.inbox || []).slice(0, 40);
@@ -10655,7 +10726,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
             firstAt: unlocked[n] ? unlocked[n].firstAt : when,
             region: unlocked[n] ? unlocked[n].region : where,
             note: '',
-            updatedAt: 0
+            updatedAt: 0,
+            ...(floor != null ? { originFloor: floor } : {})
           };
           if (!memo.order.includes(n)) memo.order.push(n);
           newlyGrantedPages.push(n);
@@ -10673,7 +10745,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
               region: unlocked[n] ? unlocked[n].region : where,
               note: '',
               crossSave: false,
-              updatedAt: 0
+              updatedAt: 0,
+              ...(floor != null ? { originFloor: floor } : {})
             };
             if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
             newlyGrantedPages.push(freshKey);
@@ -11523,19 +11596,8 @@ async function ensureWeatherBridgeWorldbook(host) {
   return createInjectionRegistry().ensureBridgeWorldbookSlots(host || globalThis);
 }
 
-function loadCodex(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  try {
-    if (typeof h.getVariables === 'function') {
-      const cv = h.getVariables({ type: 'chat' }) || {};
-      const c = cv[VAR_CODEX];
-      if (c && typeof c === 'object' && c.unlocked && typeof c.unlocked === 'object') {
-        const unlocked = Object.fromEntries(Object.entries(c.unlocked).filter(([, value]) => value != null && value.revoked !== true));
-        return Object.assign({}, c, { unlocked });
-      }
-    }
-  } catch (e) { /* ignore */ }
-  return { unlocked: {} };
+function loadCodex(host, opts) {
+  return memoStorageLoadCodex(host, opts);
 }
 
 function formatSnapshotTimestamp(t) {
@@ -15237,12 +15299,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const operations = createTurnOperations();
   const resync = () => syncLatest(false, { skipCodex: true });
   let runtimeReadCache = null;
+  function effectiveMaxFloor() {
+    if (typeof h.getChatMessages !== 'function') return undefined;
+    const rows = h.getChatMessages() || [];
+    return rows.length ? journalFloor() : -1;
+  }
   function runtimeReads() {
     const storageRevision = chatVars.getRevision?.() ?? 0;
-    const revision = `${chatRevision}:${storageRevision}`;
+    const maxFloor = effectiveMaxFloor();
+    const revision = `${chatRevision}:${storageRevision}:${maxFloor ?? 'na'}`;
     if (runtimeReadCache?.revision === revision) return runtimeReadCache;
     const vars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
-    runtimeReadCache = { revision, vars, codex: loadCodex(h), history: readWeatherHistory(vars) };
+    runtimeReadCache = { revision, vars, codex: loadCodex(h, maxFloor === undefined ? undefined : { maxFloor }), history: readWeatherHistory(vars) };
     return runtimeReadCache;
   }
   const varsNow = () => runtimeReads().vars;
@@ -15631,7 +15699,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           patchManualCodex(normalized, true);
           publishApi?.(['codex']);
           if (normalized.domain === 'weather' && normalized.canonicalId) {
-            const codex = loadCodex(h); const current = codex.unlocked || {};
+            const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const current = codex.unlocked || {};
             const key = Object.keys(current).find(name => name === normalized.canonicalId || current[name]?.id === normalized.canonicalId) || normalized.canonicalId;
             const entry = current[key] || {};
             h.insertOrAssignVariables({ astaria_weather_codex: { unlocked: { ...current, [key]: {
@@ -15651,7 +15719,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           patchManualCodex(normalized, false);
           publishApi?.(['codex']);
           if (normalized.domain === 'weather') {
-            const codex = loadCodex(h); const unlocked = { ...(codex.unlocked || {}) };
+            const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const unlocked = { ...(codex.unlocked || {}) };
             const names = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(unlocked);
             for (const name of names) {
               const key = Object.keys(unlocked).find(candidate => candidate === name || unlocked[candidate]?.id === name) || name;
@@ -15693,13 +15761,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (monster) revealed = Boolean(state?.unlocked?.[entry.codexId]);
           else if (catalogDomain === 'material') {
             const journal = pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()));
-            revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
+            const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
+            revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
           } else if (domain === 'weather' || domain === 'phenology') {
             revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
             if (domain === 'phenology') revealed ||= runtime.history.some(floor => floor.phenomenaPicked?.includes(entry.id));
           } else {
             const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
-            revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
+            const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
+            revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
           }
           const manualTable = manualCodexTable();
           const manualKey = plant ? 'plant' : domain;
@@ -15770,7 +15840,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               || phenologyJournal?.unlocked?.[idForJournal.replace(/^phenology:/, '')]
               || runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))
               || runtime.codex.unlocked?.[entry.name]);
-            else revealed = Boolean(journal?.seen?.includes(entryId) || journal?.unlocked?.[entryId]);
+            else revealed = aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
             revealed ||= isManual;
             const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material'
               ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
@@ -16045,7 +16115,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const blacklistNames = loadBlacklist(h);
     const mutedNames = loadMutedPool(h);
     const poolPolicy = loadPoolPolicy(h);
-    const codexData = loadCodex(h);
+    const codexData = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() });
     const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
     return computeWorldWeather({
       seed,
@@ -16152,6 +16222,14 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
           if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
+          if (typeof h.getChatMessages === 'function') {
+            const cutoff = Number.isSafeInteger(msgId) ? msgId : -1;
+            const vars = h.getVariables({ type: 'chat' }) || {};
+            const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
+              || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
+              || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
+            if (staleHistory) invalidateCreatureFloor(cutoff + 1);
+          }
           if (firstInvalidFloor != null) {
             const vars = h.getVariables({ type: 'chat' });
             if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
@@ -16339,7 +16417,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         await syncLatest(false);
       },
       getCatalog: () => STATE.catalog,
-      getCodex: () => loadCodex(h),
+      getCodex: () => loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }),
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
       setCreatureFragmentMode: mode => changeCreatureJournal(state => {

@@ -11,7 +11,7 @@ const { resolveTurnSafety } = require('./envKernel');
 const { weatherFixedGlobalVisible } = require('./engine');
 
 const { stripNonNarrativeBlocks, readNarrativeStoryBody, extractNarrativeBodyForCodex, readRecentSignalChat } = require('./dossierParser');
-const { normalizeSticker, recordCodexFromSnapshot, normalizeInboxItem, loadMemoBook, persistMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, ackMemoTurn, buildTurnKey, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, exportMemoDiaryText, importMemoDiaryText, loadMemoShare, setMemoShare, clearMemoShare } = require('./memoStorage');
+const { normalizeSticker, recordCodexFromSnapshot, normalizeInboxItem, memoStorageLoadCodex, loadMemoBook, persistMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, ackMemoTurn, buildTurnKey, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, exportMemoDiaryText, importMemoDiaryText, loadMemoShare, setMemoShare, clearMemoShare } = require('./memoStorage');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -809,19 +809,8 @@ async function ensureWeatherBridgeWorldbook(host) {
   return createInjectionRegistry().ensureBridgeWorldbookSlots(host || globalThis);
 }
 
-function loadCodex(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  try {
-    if (typeof h.getVariables === 'function') {
-      const cv = h.getVariables({ type: 'chat' }) || {};
-      const c = cv[VAR_CODEX];
-      if (c && typeof c === 'object' && c.unlocked && typeof c.unlocked === 'object') {
-        const unlocked = Object.fromEntries(Object.entries(c.unlocked).filter(([, value]) => value != null && value.revoked !== true));
-        return Object.assign({}, c, { unlocked });
-      }
-    }
-  } catch (e) { /* ignore */ }
-  return { unlocked: {} };
+function loadCodex(host, opts) {
+  return memoStorageLoadCodex(host, opts);
 }
 
 function formatSnapshotTimestamp(t) {
@@ -1044,6 +1033,7 @@ module.exports = {
   saveWeatherToChat,
   readWeatherForFloor,
   loadCodex,
+  memoStorageLoadCodex,
   loadMemoBook,
   saveMemoNote,
   toggleMemoPin,

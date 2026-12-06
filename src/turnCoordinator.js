@@ -539,12 +539,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const operations = createTurnOperations();
   const resync = () => syncLatest(false, { skipCodex: true });
   let runtimeReadCache = null;
+  function effectiveMaxFloor() {
+    if (typeof h.getChatMessages !== 'function') return undefined;
+    const rows = h.getChatMessages() || [];
+    return rows.length ? journalFloor() : -1;
+  }
   function runtimeReads() {
     const storageRevision = chatVars.getRevision?.() ?? 0;
-    const revision = `${chatRevision}:${storageRevision}`;
+    const maxFloor = effectiveMaxFloor();
+    const revision = `${chatRevision}:${storageRevision}:${maxFloor ?? 'na'}`;
     if (runtimeReadCache?.revision === revision) return runtimeReadCache;
     const vars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
-    runtimeReadCache = { revision, vars, codex: loadCodex(h), history: readWeatherHistory(vars) };
+    runtimeReadCache = { revision, vars, codex: loadCodex(h, maxFloor === undefined ? undefined : { maxFloor }), history: readWeatherHistory(vars) };
     return runtimeReadCache;
   }
   const varsNow = () => runtimeReads().vars;
@@ -933,7 +939,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           patchManualCodex(normalized, true);
           publishApi?.(['codex']);
           if (normalized.domain === 'weather' && normalized.canonicalId) {
-            const codex = loadCodex(h); const current = codex.unlocked || {};
+            const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const current = codex.unlocked || {};
             const key = Object.keys(current).find(name => name === normalized.canonicalId || current[name]?.id === normalized.canonicalId) || normalized.canonicalId;
             const entry = current[key] || {};
             h.insertOrAssignVariables({ astaria_weather_codex: { unlocked: { ...current, [key]: {
@@ -953,7 +959,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           patchManualCodex(normalized, false);
           publishApi?.(['codex']);
           if (normalized.domain === 'weather') {
-            const codex = loadCodex(h); const unlocked = { ...(codex.unlocked || {}) };
+            const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const unlocked = { ...(codex.unlocked || {}) };
             const names = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(unlocked);
             for (const name of names) {
               const key = Object.keys(unlocked).find(candidate => candidate === name || unlocked[candidate]?.id === name) || name;
@@ -995,13 +1001,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (monster) revealed = Boolean(state?.unlocked?.[entry.codexId]);
           else if (catalogDomain === 'material') {
             const journal = pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()));
-            revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
+            const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
+            revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
           } else if (domain === 'weather' || domain === 'phenology') {
             revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
             if (domain === 'phenology') revealed ||= runtime.history.some(floor => floor.phenomenaPicked?.includes(entry.id));
           } else {
             const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
-            revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
+            const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
+            revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
           }
           const manualTable = manualCodexTable();
           const manualKey = plant ? 'plant' : domain;
@@ -1072,7 +1080,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               || phenologyJournal?.unlocked?.[idForJournal.replace(/^phenology:/, '')]
               || runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))
               || runtime.codex.unlocked?.[entry.name]);
-            else revealed = Boolean(journal?.seen?.includes(entryId) || journal?.unlocked?.[entryId]);
+            else revealed = aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
             revealed ||= isManual;
             const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material'
               ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
@@ -1347,7 +1355,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const blacklistNames = loadBlacklist(h);
     const mutedNames = loadMutedPool(h);
     const poolPolicy = loadPoolPolicy(h);
-    const codexData = loadCodex(h);
+    const codexData = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() });
     const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
     return computeWorldWeather({
       seed,
@@ -1454,6 +1462,14 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
           if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
+          if (typeof h.getChatMessages === 'function') {
+            const cutoff = Number.isSafeInteger(msgId) ? msgId : -1;
+            const vars = h.getVariables({ type: 'chat' }) || {};
+            const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
+              || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
+              || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
+            if (staleHistory) invalidateCreatureFloor(cutoff + 1);
+          }
           if (firstInvalidFloor != null) {
             const vars = h.getVariables({ type: 'chat' });
             if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
@@ -1641,7 +1657,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         await syncLatest(false);
       },
       getCatalog: () => STATE.catalog,
-      getCodex: () => loadCodex(h),
+      getCodex: () => loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }),
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
       setCreatureFragmentMode: mode => changeCreatureJournal(state => {

@@ -161,6 +161,46 @@ function createChatVarVault(host) {
     const raw = vars.astaria_weather_history;
     const history = Array.isArray(raw) ? raw : Object.entries(raw || {}).map(([id, snapshot]) => ({ msgId: Number(id), snapshot }));
     const patch = { astaria_weather_history: history.filter(row => row?.snapshot && row.msgId != null && Number(row.msgId) <= cutoff) };
+    const codex = vars.astaria_weather_codex;
+    if (codex?.unlocked && typeof codex.unlocked === 'object') {
+      const unlocked = {};
+      let codexDirty = false;
+      for (const [name, val] of Object.entries(codex.unlocked)) {
+        if (!val || typeof val !== 'object' || !Array.isArray(val.storyFloors) || !val.storyFloors.some(f => Number(f) > cutoff)) {
+          unlocked[name] = val;
+          continue;
+        }
+        codexDirty = true;
+        const nextFloors = val.storyFloors.filter(f => Number.isSafeInteger(f) && f <= cutoff);
+        const nextHistory = (Array.isArray(val.storyHistory) ? val.storyHistory : []).filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
+        const earliest = nextHistory.slice().sort((a, b) => a.floor - b.floor)[0];
+        const sources = { ...(val.sources || {}), story: nextFloors.length > 0, memo: Boolean(val.sources?.memo), manual: Boolean(val.sources?.manual) };
+        unlocked[name] = { ...val, storyFloors: nextFloors, storyHistory: nextHistory, count: nextFloors.length,
+          firstAt: earliest?.firstAt || (nextFloors.length ? val.firstAt : ''), region: earliest?.region || (nextFloors.length ? val.region : ''),
+          sources, revoked: !sources.story && !sources.memo && !sources.manual };
+      }
+      if (codexDirty) patch.astaria_weather_codex = { ...codex, unlocked };
+    }
+    const memo = vars.astaria_weather_memo;
+    if (memo && typeof memo === 'object') {
+      const entries = { ...(memo.entries || {}) };
+      let memoDirty = false;
+      for (const [key, entry] of Object.entries(entries)) {
+        if (entry && entry.originFloor != null && Number(entry.originFloor) > cutoff && !entry.note && !entry.updatedAt && !entry.crossSave) {
+          entries[key] = null;
+          memoDirty = true;
+        }
+      }
+      const hasStaleInbox = Array.isArray(memo.inbox) && memo.inbox.some(item => item && item.originFloor != null && Number(item.originFloor) > cutoff);
+      if (hasStaleInbox) memoDirty = true;
+      if (memoDirty) {
+        const inbox = Array.isArray(memo.inbox) ? memo.inbox.filter(item => !(item && item.originFloor != null && Number(item.originFloor) > cutoff)) : memo.inbox;
+        const nextMemo = { ...memo, entries };
+        if (Array.isArray(memo.inbox)) nextMemo.inbox = inbox;
+        if (Array.isArray(memo.order)) nextMemo.order = memo.order.filter(key => entries[key] != null);
+        patch.astaria_weather_memo = nextMemo;
+      }
+    }
     for (const key of journalKeys) {
       const rows = vars[key];
       if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
