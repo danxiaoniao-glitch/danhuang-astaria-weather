@@ -8,7 +8,844 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-player-7ff122a8';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-player-6845acad';
+
+// ---- catalog/calendarCatalog.js ----
+// Central calendar and celestial static catalog.
+const CALENDAR_OPENING_HOURS = {清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
+const CALENDAR_OPENING_SEASONS = [ ['春','春季','初春'],['夏','夏季','盛夏'],['秋','秋季','金秋','深秋'],['冬','冬季','寒冬','隆冬'] ];
+const SEASONS = ['初春', '初春', '初春', '盛夏', '盛夏', '盛夏', '金秋', '金秋', '金秋', '寒冬', '寒冬', '寒冬'];
+const MONTH_NAMES = [
+  '苏醒之月', '新芽之月', '风信之月',
+  '辉光之月', '繁盛之月', '旅人之月',
+  '丰收之月', '赤叶之月', '静谧之月',
+  '霜降之月', '长夜之月', '星见之月'
+];
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+
+const PERIODS = [
+  { id: 'morning', label: '晨', startHour: 5, endHour: 10 },
+  { id: 'noon', label: '午', startHour: 11, endHour: 16 },
+  { id: 'dusk', label: '暮', startHour: 17, endHour: 19 },
+  { id: 'night', label: '夜', startHour: 20, endHour: 4 }
+];
+
+const FESTIVALS = {
+  '1-1': '创生之日',
+  '5-1': '夏至祭',
+  '9-1': '慰灵日',
+  '12-21': '冬至夜',
+  '12-30': '神恩日',
+  '12-31': '神恩日'
+};
+
+// ---- catalog/geoCatalog.js ----
+// Central geography and biome catalog.
+// Canonical biome vocabulary shared by W3 V2.1 parsers and runtime adapters.
+const biomeLexTable = Object.freeze([
+  ['forest','森林',['森林','密林','雨林','针叶林','树海','古林','林缘'],['forest','rainforest']],
+  ['grassland','草原',['草原','草甸','平原','旷野','荒原','花丘','牧场'],['grassland','steppe','plain']],
+  ['farmland','农田',['农田','麦田','耕地','果园','梯田','田垄'],['farmland']],
+  ['mountain','山地',['山地','丘陵','山谷','峡谷','垭口','山道','矿丘'],['mountain','canyon','mineral']],
+  ['alpine','高山',['高山','雪峰','峰顶','云巅','断崖','绝壁'],['high_altitude','cliff']],
+  ['desert','沙漠',['沙漠','沙海','砾漠','沙丘','旱坡','绿洲'],['desert','arid']],
+  ['snowfield','雪原',['雪原','冰原','冻土','苔原','冰川','雪坡'],['snowfield','arctic','glacier']],
+  ['swamp','沼泽',['沼泽','湿地','泥沼','芦苇荡','菌洼','雾沼'],['swamp','wetland']],
+  ['freshwater','河湖',['河湖','江河','溪涧','湖泊','泉眼','运河','峡湾','瀑布'],['river','lake','water']],
+  ['coast','海岸',['海岸','海滩','礁石','盐田','浅湾','港口码头','海峡'],['coast','port']],
+  ['ocean','海洋',['海洋','远洋','深海','外海','海沟','漩涡','孤岛'],['ocean','deep_sea','island']],
+  ['volcano','火山',['火山','熔岩带','地热裂谷','温泉谷','火山灰岭'],['volcano','hotspring','lava','volcanic']],
+  ['town','城镇',['城镇','城市','城邦','村镇','街道','广场','集市','酒馆','驿站','室内'],['city','citySquare','town','indoor','alley','road']],
+  ['workshop','工坊',['工坊','锻造炉区','铁匠铺','炼金工坊','船坞','矿冶厂'],['forge','workshop']],
+  ['cave','洞窟',['洞窟','矿洞','矿井','地下城','溶洞','地底通道','地下墓穴'],['cave','mine','underground']],
+  ['ruin','遗迹',['遗迹','古神庙','废墟','石阵','祭坛','古堡','封库'],['ruin','ruins']],
+  ['battlefield','战场',['战场','古战场','烽燧前线','关隘','埋骨地','旧坟场'],['battlefield','undead']],
+  ['sanctum','圣地',['圣地','教堂','修道院','神殿','学院塔楼','结界圣域'],['holy','church','academy','sanctuary']],
+  ['sky','空域',['空域','浮岛','云海','高空航道','浮空枢纽'],['cloudsea','sky']]
+].map(([id,label,terms,legacyTags])=>Object.freeze({id,label,terms:Object.freeze(terms),legacyTags:Object.freeze(legacyTags)})));
+const biomeLexByToken = Object.create(null);
+for (const row of biomeLexTable) for (const token of [row.id,row.label,...row.terms,...row.legacyTags]) biomeLexByToken[String(token).normalize('NFKC').trim().toLowerCase()] = row.id;
+const biomeLexNormalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
+function biomeLexResolve(value) { return biomeLexByToken[biomeLexNormalize(value)] || null; }
+function biomeLexScan(raw,tags=[]) {
+  const text = [raw,...(Array.isArray(tags)?tags:[tags])].filter(Boolean).map(String).join(' ');
+  const hits = [];
+  for (const row of biomeLexTable) if ([row.label,...row.terms,row.legacyTags].some(term => text.includes(term))) hits.push(row.id);
+  return hits;
+}
+function biomeLexAffinity(required,siteIds) {
+  const wanted = [...new Set((Array.isArray(required)?required:[required]).map(biomeLexResolve).filter(Boolean))];
+  if (!wanted.length) return 1;
+  const have = new Set((Array.isArray(siteIds)?siteIds:[siteIds]).map(biomeLexResolve).filter(Boolean));
+  return wanted.some(id=>have.has(id)) ? 1.5 : 0.75;
+}
+const REGIONS = [
+  {
+    id: "exile_frozen",
+    name: "西北大陆",
+    shortName: "西北大陆",
+    adminRegions: ["诺斯加德","阿斯塔利亚"],
+    nx: 0.295,
+    ny: 0.27,
+    climateType: "arctic",
+    seasonal: [[14,34,46],[28,38,48],[16,42,47],[6,46,50]],
+    coldBias: true,
+    tags: ["arctic","snowfield","exile","ancient_ruin"],
+    keywords: ["绝东关","血苔原","废渣山","毒麦原","隐风关","永冻冰港","北部冻海","深海大漩涡","寒渊海峡","永冻冰原与放逐之地","西北大陆"],
+    notes: "极北酷寒，星环不可见；5至6月白夜整夜浅暮不见星穹与极光；受白霜之潮直接威胁。",
+    subRegions: [
+      {"id":"exile_ice_port","name":"深海大漩涡","regionId":"exile_frozen","axisDelta":{"temp":-2,"moist":8,"magic":0},"tags":["ocean","arctic"],"keywords":["深海大漩涡"],"polygon":[[0.3491,0.3215],[0.3518,0.3213],[0.3862,0.3164],[0.383,0.3229],[0.3853,0.3568],[0.3962,0.3975],[0.4097,0.4047],[0.3721,0.4558],[0.3595,0.4337],[0.3359,0.3931],[0.3235,0.3605],[0.3162,0.3505],[0.3303,0.3365]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"西北大陆外缘的极寒漩涡海域，暗流与碎冰使航行极度危险。","ringHiddenOverride":false,"whiteNightOverride":false,"safetyBaseOverride":10,"legacyNames":["永冻冰港与冻海"]},
+      {"id":"exile_blood_tundra","name":"血苔原与绝东放逐带","regionId":"exile_frozen","axisDelta":{"temp":0,"moist":-4,"magic":4},"tags":["arctic","snowfield","exile","battlefield"],"keywords":["毒麦原","放逐之地","废渣山","绝东关","血苔原","隐风关"],"polygon":[[0.2415572525541756,0],[0.321597,0.229147],[0.319969,0.291938],[0.349091,0.321512],[0.285465,0.375057],[0.258955,0.416586],[0.239804,0.420165],[0.203781,0.423428],[0.170127,0.453661],[0.132881,0.464229],[0,0.33093512534894487],[0,0]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"干寒风雪与古战痕交错的血苔荒原，隐风关守望放逐带。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"exile_hidden_wind","name":"永冻冰原北部","regionId":"exile_frozen","axisDelta":{"temp":-4,"moist":2,"magic":2},"tags":["ocean","coast","arctic","snowfield"],"keywords":["北部冻海","永冻冰港","永冻冰原（北）","寒渊海峡"],"polygon":[[0.319969,0.291938],[0.321597,0.229147],[0.2415572525541756,0],[0.55175433687686,0],[0.516463,0.28157],[0.50314,0.238862],[0.477629,0.219769],[0.461119,0.247087],[0.41996,0.281337],[0.407403,0.310694],[0.403708,0.336366],[0.402055,0.336381],[0.386242,0.316402],[0.351827,0.321295],[0.338433,0.30962]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["永冻冰原北","永冻冰原（北）"],"notes":"西北大陆北缘的冻海、寒渊海峡与永冻冰港。","ringHiddenOverride":true,"whiteNightOverride":true,"legacyNames":["隐风关与寒渊海峡"]},
+    ]
+  },
+  {
+    id: "nosgard",
+    name: "诺斯加德联盟",
+    shortName: "诺斯加德",
+    adminRegions: ["诺斯加德"],
+    nx: 0.635,
+    ny: 0.365,
+    climateType: "subarctic_maritime",
+    seasonal: [[28,48,48],[44,52,50],[30,56,49],[16,62,50]],
+    tags: ["arctic_edge","coast","snowfield","forest","hotspring"],
+    keywords: ["诺斯加德","内苍白海","外苍白海","白港","凛风渡","霜镜港","雾凇海岸","白曜城","云息盆地","鎏金沃土","琥珀加德","灰岩镇","霜叶之森","林歌城","风切半岛","风切堡","龙吼堡垒","长夜之境","永夜长垣","挽歌堡","凛冬大学","诸王陵寝","北境内海船","热泉坊","诺斯加德联盟"],
+    notes: "受苍白海调节较冰原温和，冬季多雪与海浩；白港北段属极北圈，星环不可见且盛夏有白夜。",
+    subRegions: [
+      {"id":"nosgard_whiteport","name":"极北苍白海与白夜圈层","regionId":"nosgard","axisDelta":{"temp":-4,"moist":8,"magic":2},"tags":["coast","arctic_edge","city"],"keywords":["白港","破冰船"],"polygon":[[0.566276,0.275582],[0.577531,0.275484],[0.590719,0.27572],[0.664578,0.279233],[0.671575,0.287256],[0.682341,0.288435],[0.688242,0.286433],[0.845149,0.286773],[0.926925,0.287452],[1.0,0.289151],[1.0,0.0],[0.55175434,0.0],[0.516463,0.28157],[0.537711,0.29518],[0.56230992,0.36967571],[0.537991,0.292066],[0.5487609,0.27158102],[0.548738,0.27142],[0.54883362,0.27144269],[0.549018,0.271092],[0.5495292,0.27160776]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"极北不冻海港，星环不可见且盛夏有白夜。","ringHiddenOverride":true,"whiteNightOverride":true,"legacyNames":["白港（极北白夜圈）"]},
+      {"id":"nosgard_frostcoast","name":"无尽海北海与风切半岛","regionId":"nosgard","axisDelta":{"temp":-6,"moist":6,"magic":4},"tags":["coast","snowfield","hotspring"],"keywords":["风切半岛","风切堡","龙吼堡垒","霜镜港","热泉坊"],"polygon":[[0.728968,0.473062],[0.724447,0.454374],[0.717665,0.443614],[0.719819,0.436207],[0.722062,0.411956],[0.701596,0.41212],[0.692999,0.373449],[0.679261,0.352639],[0.665244,0.345429],[0.654738,0.342437],[0.650126,0.343261],[0.65355,0.319117],[0.653125,0.308492],[0.657318,0.302364],[0.65933,0.27958],[0.664578,0.279233],[0.671575,0.287256],[0.682341,0.288435],[0.688242,0.286433],[0.845149,0.286773],[0.926925,0.287452],[1,0.289151],[1,0.443876],[0.907914,0.460316],[0.823196,0.433308],[0.730583,0.480424]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"风切半岛与东北海岸，寒风挟海雾，沿岸有地热温泉。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["霜镜与雾凇海岸"]},
+      {"id":"nosgard_valleys","name":"鎏金沃土地带","regionId":"nosgard","axisDelta":{"temp":4,"moist":-2,"magic":0},"tags":["forest","plain","hotspring"],"keywords":["琥珀加德","灰岩镇","鎏金沃土"],"polygon":[[0.6184,0.455],[0.6221,0.4343],[0.6366,0.4331],[0.655431,0.38197],[0.657674,0.400158],[0.657768,0.419821],[0.665999,0.434263],[0.671318,0.437846],[0.673966,0.454294],[0.675991,0.469143],[0.695646,0.470352],[0.717665,0.443614],[0.724447,0.454374],[0.730583,0.480424],[0.725525,0.499356],[0.713899,0.506435],[0.702055,0.51823],[0.6955,0.5167],[0.6883,0.5218],[0.659,0.5241],[0.5995,0.46],[0.5897,0.4576],[0.6024,0.4552],[0.6182,0.4562]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["琥珀谷","林歌乡"],"notes":"受地热谷地温润调节的诺斯加德内陆。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["鎏金沃土与琥珀谷"]},
+      {"id":"nosgard_windcut","name":"诺斯加德腹地","regionId":"nosgard","axisDelta":{"temp":-2,"moist":0,"magic":4},"tags":["city","forest","mountain","snowfield","coast"],"keywords":["白曜城","林歌城","凛冬大学","凛风渡","诺斯加德联盟","霜叶之森","挽歌堡","雾凇海岸","永夜长垣","云息盆地","长夜之境"],"polygon":[[0.617756,0.455042],[0.589681,0.457614],[0.568226,0.433408],[0.563,0.371878],[0.537991,0.292066],[0.549018,0.271092],[0.561458,0.283643],[0.572539,0.297409],[0.581633,0.320578],[0.593077,0.363088],[0.63558,0.367507],[0.647635,0.373898],[0.655431,0.38197],[0.637109,0.431485],[0.622038,0.434316]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["诺斯加德"],"notes":"诺斯加德腹地王都、森地与近长夜幕线的聚落。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["风切半岛与长夜边塞"]},
+      {"id":"frost_ridge_spine","name":"永冻冰原南部","regionId":"nosgard","axisDelta":{"temp":-4,"moist":4,"magic":2},"tags":["mountain","forest","snowfield"],"keywords":["低语针叶林带","碎冕冰脊","雪下小屋","永冻冰原（南）","诸王陵寝"],"polygon":[[0.4097,0.4047],[0.4046,0.4122],[0.3962,0.3975],[0.3853,0.3568],[0.383,0.3229],[0.3862,0.3164],[0.4021,0.3364],[0.4074,0.3107],[0.42,0.2813],[0.4611,0.2471],[0.4776,0.2198],[0.5031,0.2389],[0.5165,0.2816],[0.5377,0.2952],[0.563,0.3718],[0.5662,0.406],[0.5682,0.4334],[0.5707,0.4373],[0.5657,0.4362],[0.5594,0.4222],[0.535,0.4217],[0.5307,0.4071],[0.5251,0.3986],[0.5224,0.3835],[0.5166,0.3701],[0.5025,0.359],[0.4913,0.351],[0.4696,0.3618],[0.4507,0.3649],[0.4089,0.4067]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["低语针叶林","永冻冰原南","永冻冰原（南）"],"notes":"永冻冰原南缘的高寒针叶林和碎冕冰脊，星环可见。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["碎冕高脊与低语针叶林"]},
+      {"id":"nosgard_inner_pale_sea","name":"内苍白海","regionId":"nosgard","axisDelta":{"temp":-1,"moist":10,"magic":0},"tags":["ocean","coast","arctic_edge"],"keywords":["内苍白海"],"polygon":[[0.657042,0.343752],[0.662307,0.344239],[0.679261,0.352639],[0.692999,0.373449],[0.701596,0.41212],[0.722062,0.411956],[0.719819,0.436207],[0.717665,0.443614],[0.695646,0.470352],[0.675991,0.469143],[0.671318,0.437846],[0.665999,0.434263],[0.657768,0.419821],[0.655431,0.38197],[0.644893,0.371772],[0.651061,0.361285]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"白港以南较湿润的内海湾。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"nosgard_outer_pale_sea","name":"外苍白海","regionId":"nosgard","axisDelta":{"temp":-4,"moist":8,"magic":2},"tags":["ocean","arctic_edge"],"keywords":["北境内海船","苍白海","外苍白海"],"polygon":[[0.549018,0.271092],[0.566276,0.275582],[0.577531,0.275484],[0.590719,0.27572],[0.65933,0.27958],[0.660171,0.289248],[0.657318,0.302364],[0.653032,0.309147],[0.653499,0.318979],[0.652508,0.327591],[0.650126,0.343261],[0.654738,0.342437],[0.657042,0.343752],[0.651061,0.361285],[0.644893,0.371772],[0.639879,0.369638],[0.63558,0.367507],[0.593077,0.363088],[0.584008,0.328574],[0.572539,0.297409],[0.561458,0.283643]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"偏冷的北境外海与破冰航线。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+  {
+    id: "augustium",
+    name: "奥古斯提姆帝国腹地",
+    shortName: "帝国腹地",
+    adminRegions: ["奥古斯提姆"],
+    nx: 0.535,
+    ny: 0.565,
+    climateType: "temperate_plain",
+    seasonal: [[50,48,50],[66,52,52],[48,46,50],[32,44,48]],
+    tags: ["plain","city","farmland","road","church","forge","battlefield"],
+    keywords: ["奥古斯提姆","艾瑟嘉德","艾瑟尼亚","辉光台地","维里迪斯","金谷城","红丘省","暮林城","风车镇","索莱尔","翠庭城","渡鸦港","驰原省","红叶镇","铁炉堡","熔铁城","帝国","奥古斯提姆帝国腹地","帝国腹地"],
+    notes: "四季分明的大陆中心平原，官道与农垦繁盛；沿海渡鸦港偶受海风影响。",
+    subRegions: [
+      {"id":"augustium_capital","name":"王都中部腹地","regionId":"augustium","axisDelta":{"temp":2,"moist":0,"magic":4},"tags":["city","church","plain"],"keywords":["艾瑟嘉德","艾瑟尼亚省","奥古斯提姆帝国","白石修道院","白石镇","金谷城","维里迪斯省","辉光台地"],"polygon":[[0.5126,0.5758],[0.4946,0.5547],[0.4916,0.5292],[0.4856,0.5152],[0.482,0.4895],[0.4929,0.4926],[0.5043,0.4743],[0.5227,0.4562],[0.5388,0.4586],[0.5506,0.4569],[0.5611,0.4651],[0.5666,0.4809],[0.5706,0.4904],[0.5716,0.5033],[0.5718,0.554],[0.5681,0.5761],[0.5422,0.5714]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["艾瑟尼亚","维里迪斯","奥古斯提姆","艾瑟加德","皇宫内院","圣殿内院"],"notes":"中心王都与台地城邦，气候平和繁华。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["帝都辉光台地"]},
+      {"id":"augustium_redhill","name":"帝国东部行省地区","regionId":"augustium","axisDelta":{"temp":0,"moist":4,"magic":0},"tags":["plain","farmland","forest"],"keywords":["风车镇","红丘省","暮林城"],"polygon":[[0.666239,0.572756],[0.66799,0.573222],[0.621954,0.615591],[0.587412,0.596911],[0.568131,0.576129],[0.571845,0.554043],[0.571583,0.503316],[0.570275,0.490208],[0.553337,0.45795],[0.573491,0.45761],[0.583761,0.45829],[0.593256,0.455911],[0.599486,0.459999],[0.659036,0.524069],[0.658382,0.537014],[0.65913,0.550286]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["红丘","红丘农垦与暮林带","暮林","农垦","风车丘","麦田"],"notes":"多晨露薄雾的丰饶农林丘陵。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["红丘农垦与暮林带"]},
+      {"id":"augustium_chiyuan","name":"帝国东南部行省地区","regionId":"augustium","axisDelta":{"temp":2,"moist":-4,"magic":0},"tags":["road","plain","coast"],"keywords":["翠庭城","索莱尔省","索莱尔沿海"],"polygon":[[0.571729,0.703819],[0.550889,0.695401],[0.536954,0.665719],[0.517576,0.64839],[0.529397,0.645672],[0.536373,0.640575],[0.533079,0.629362],[0.524119,0.62152],[0.506719,0.623346],[0.506988,0.609897],[0.511966,0.598334],[0.508603,0.587717],[0.512564,0.575806],[0.542198,0.571402],[0.568131,0.576129],[0.587412,0.596911],[0.621954,0.615591],[0.617373,0.641254],[0.620496,0.65942],[0.609664,0.660881],[0.603372,0.673521],[0.583653,0.69245]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["索莱尔","索莱尔镇"],"notes":"开阔官道、秋林古道与索莱尔东南缘沿海地带。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["驰原商道与索莱尔"]},
+      {"id":"augustium_raven","name":"帝国东南沿海地带","regionId":"augustium","axisDelta":{"temp":0,"moist":10,"magic":2},"tags":["coast","port","city"],"keywords":["东海航线区","帝国沿海地带","渡鸦港","魔导客船","商船"],"polygon":[[0.571729,0.703819],[0.583653,0.69245],[0.603372,0.673521],[0.609664,0.660881],[0.620496,0.65942],[0.617373,0.641254],[0.621954,0.615591],[0.66799,0.573222],[0.68452,0.607287],[0.674945,0.679952],[0.657667,0.720159],[0.664626,0.752071],[0.653726,0.759858],[0.64646,0.749475],[0.63704,0.744048],[0.62116,0.753015],[0.610994,0.742647],[0.60918,0.727733],[0.580476,0.722224]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["东海航线","渡鸦港沿海"],"notes":"受海风调节、较腹地湿润的帝国商港。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["渡鸦港沿海"]},
+      {"id":"augustium_forge","name":"帝国西部行省地区","regionId":"augustium","axisDelta":{"temp":4,"moist":-5,"magic":2},"tags":["forge","mountain","road","plain","battlefield"],"keywords":["驰原省","红叶镇","铁炉堡","熔铁城"],"polygon":[[0.404964,0.527719],[0.415541,0.535636],[0.426449,0.522647],[0.441952,0.496484],[0.458035,0.484932],[0.471988,0.481534],[0.481952,0.489519],[0.485616,0.515174],[0.491614,0.52922],[0.494575,0.554703],[0.512564,0.575806],[0.508603,0.587717],[0.511966,0.598334],[0.506988,0.609897],[0.506719,0.623346],[0.499461,0.596815],[0.476921,0.582461],[0.458193,0.582854],[0.442269,0.598978],[0.435094,0.636214],[0.415557,0.662029],[0.400377,0.657333],[0.400704,0.602295],[0.407767,0.580318],[0.407487,0.559508],[0.403469,0.545744],[0.402534,0.540009],[0.403375,0.534929]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["驰原","赤原","古战场","索莱尔古战场"],"notes":"西部行省的驰原、古战场与铁炉城镇。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["铁炉堡与熔铁矿区"]},
+      {"id":"frost_ridge_bishops","name":"帝国北部行省地区","regionId":"augustium","axisDelta":{"temp":-16,"moist":4,"magic":0},"tags":["snowfield","cold","city","mountain"],"keywords":["碧霜省","冰峨镇","霜临城","银溪镇"],"polygon":[[0.458,0.4849],[0.455,0.4714],[0.4478,0.4635],[0.4452,0.4478],[0.4395,0.4353],[0.4266,0.4287],[0.4124,0.4155],[0.4089,0.4067],[0.4507,0.3649],[0.4696,0.3618],[0.4913,0.351],[0.5025,0.359],[0.5166,0.3701],[0.5224,0.3835],[0.5251,0.3986],[0.5307,0.4071],[0.535,0.4217],[0.5594,0.4222],[0.5657,0.4362],[0.5874,0.4588],[0.5813,0.458],[0.5643,0.4578],[0.5227,0.457],[0.4932,0.4922],[0.482,0.4895],[0.472,0.4815]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["碧霜","冰峨","霜临","银溪"],"notes":"碧霜城镇河谷，雪霁常现日晕。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["碧霜省（霜临城/银溪）"]},
+      {"id":"trees_valencia","name":"帝国西南行省地区","regionId":"augustium","axisDelta":{"temp":2,"moist":-6,"magic":6},"tags":["academy","city"],"keywords":["辰钟省","时钟塔城","迷雾村"],"polygon":[[0.5067,0.6233],[0.5241,0.6215],[0.5331,0.6294],[0.5364,0.6406],[0.5294,0.6457],[0.5176,0.6484],[0.4998,0.6521],[0.4822,0.6809],[0.4667,0.6985],[0.4693,0.6929],[0.4677,0.6896],[0.4646,0.6865],[0.4656,0.6763],[0.4439,0.6509],[0.4205,0.6577],[0.4169,0.6629],[0.4351,0.6362],[0.4423,0.599],[0.4582,0.5829],[0.4769,0.5825],[0.4995,0.5968]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["辰钟","时钟塔","时钟塔内城","迷雾村"],"notes":"帝国西南辰钟省的温带城镇，时钟塔内城受专属结界护持。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["瓦伦蒂亚与辰钟内城"]},
+    ]
+  },
+  {
+    id: "bernes_fog",
+    name: "伯伦斯法环与雾晶港",
+    shortName: "伯伦斯·雾晶",
+    adminRegions: ["雾晶港"],
+    nx: 0.688,
+    ny: 0.547,
+    climateType: "mist_coast",
+    seasonal: [[42,66,62],[56,64,65],[44,68,63],[30,52,66]],
+    tags: ["coast","port","mist","arcane","academy"],
+    keywords: ["雾晶港","伯伦斯","伯伦斯法环","伯伦斯枢纽","汐潮学园区","照雾台地","雾晶学院","伯伦斯法环与雾晶港","伯伦斯·雾晶"],
+    notes: "终年多雨雪与三色海雾，唯12月（星见之月）海雾散尽极易见极光；枢纽与雾晶学院受结界庇护。",
+    subRegions: [
+      {"id":"bernes_port","name":"雾晶港湾与照雾台地","regionId":"bernes_fog","axisDelta":{"temp":0,"moist":6,"magic":0},"tags":["coast","port","mist","city","academy"],"keywords":["雾晶港","照雾台地"],"polygon":[[0.702824,0.518648],[0.701889,0.519631],[0.701149,0.533969],[0.694701,0.548389],[0.692901,0.564441],[0.686576,0.563209],[0.6662,0.5728],[0.6591,0.5503],[0.6584,0.537],[0.659,0.5241],[0.6883,0.5218],[0.6955,0.5167],[0.702055,0.51823]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["雾晶学院","学院","学院区","汐潮学园区","伯伦斯"],"notes":"三色海雾常聚港湾，12月多澄澈极光。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"bernes_nexus","name":"伯伦斯法环与高空枢纽","regionId":"bernes_fog","axisDelta":{"temp":-4,"moist":-10,"magic":10},"tags":["arcane","mountain","holy"],"keywords":["伯伦斯法环","伯伦斯枢纽"],"polygon":[[0.666239,0.572756],[0.686576,0.563209],[0.692901,0.564441],[0.700588,0.57477],[0.701522,0.581325],[0.70093,0.588622],[0.693865,0.601225],[0.68452,0.607287],[0.66799,0.573222]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"公理结界稳定的高空浮枢魔力带。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+  {
+    id: "vania_peaks",
+    name: "神迹群山与梵尼亚",
+    shortName: "梵尼亚云巅",
+    adminRegions: ["梵尼亚"],
+    nx: 0.42,
+    ny: 0.487,
+    climateType: "high_alpine",
+    seasonal: [[34,52,56],[48,56,58],[36,50,56],[20,54,55]],
+    tags: ["mountain","high_altitude","cliff","cloudsea","holy"],
+    keywords: ["梵尼亚","翼民圣国","神迹群山","圣都","主峰圣域","穹顶圣域","群峰地带","栖羽城","净羽台","光砾坪","曙峰","月岭","浴羽屿","群山空域","泣歌云海","泣空遗迹","艾琉德雷姆","山脚聚集地","风切崖","神迹群山与梵尼亚","梵尼亚云巅","艾琉德雷姆·尼尔","艾琉德雷姆尼尔"],
+    notes: "高海拔云巅圣域，垂直气候剧烈；雨后破晓黄昏极易生云海云瀑，高空慎防空层错位与乱流。",
+    subRegions: [
+      {"id":"vania_sanctum","name":"圣都主峰区域","regionId":"vania_peaks","axisDelta":{"temp":-2,"moist":-4,"magic":8},"tags":["holy","mountain","high_altitude","cliff","cloudsea"],"keywords":["梵尼亚","山脚聚集地","圣日镇","翼民圣国","圣都","主峰圣域","穹顶圣域","云巢屿","月池屿","眠云岭","霜崖"],"polygon":[[0.3701,0.4975],[0.371431,0.462068],[0.3721,0.4558],[0.4097,0.4047],[0.4124,0.4155],[0.4266,0.4287],[0.4395,0.4353],[0.4452,0.4478],[0.4478,0.4635],[0.455,0.4714],[0.458,0.4849],[0.442,0.4965],[0.4272,0.522],[0.416101,0.535636],[0.404607,0.527443],[0.3879,0.5291],[0.379,0.5034]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["神迹群山","群峰地带","栖羽城","净羽台","光砾坪","曙峰","月岭","浴羽屿","群山空域","泣歌云海","泣空遗迹","泣空遗迹（艾琉德雷姆·尼尔）","风切崖","炽岭","艾琉德雷姆","艾琉德雷姆·尼尔","艾琉德雷姆尼尔"],"notes":"梵尼亚圣都主峰、翼民聚落与周边云海高崖。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["圣都主峰圣域"]},
+    ]
+  },
+  {
+    id: "beast_steppe",
+    name: "兽族大草原",
+    shortName: "兽族大草原",
+    adminRegions: ["兽族联盟"],
+    nx: 0.255,
+    ny: 0.585,
+    climateType: "steppe",
+    seasonal: [[48,42,48],[64,46,50],[46,36,48],[26,38,46]],
+    tags: ["grassland","plain","wind","steppe"],
+    keywords: ["兽族联盟","卡拉什利亚斯","风语草原","恒风草原","月隐谷原","风痕草原","风信子城","石蒜城","鼠族王国","比比喇泊","兽爪湖","葱茵湖","鹿鸣峡湾","风泣雪原","巨熊城","天霜王国","兽族大草原"],
+    notes: "风脉辽阔的长风草海，春多绒风、夏秋警惕旱季火风暴、初冬警惕冻灾封原。",
+    subRegions: [
+      {"id":"beast_kalash","name":"恒风草原南部","regionId":"beast_steppe","axisDelta":{"temp":2,"moist":-4,"magic":0},"tags":["grassland","wind","steppe"],"keywords":["葱茵湖","风信子城","兽爪湖","月隐谷原","风痕草原","兽族联盟"],"polygon":[[0.2686,0.6126],[0.2727,0.5551],[0.271273,0.576526],[0.298883,0.59316],[0.308975,0.581558],[0.3238,0.5692],[0.327975,0.553747],[0.3375,0.5479],[0.35271,0.549779],[0.358253,0.542277],[0.3878,0.5291],[0.404403,0.527883],[0.4022,0.5385],[0.4035,0.5457],[0.405898,0.554101],[0.407487,0.559508],[0.408,0.5824],[0.4006,0.6014],[0.400438,0.62769],[0.400377,0.657333],[0.387788,0.671421],[0.382554,0.683055],[0.3481,0.6753],[0.324284,0.68788],[0.267112,0.684717],[0.267919,0.672328],[0.276095,0.664363],[0.277609,0.645779],[0.27983,0.636752]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["卡拉什平原"],"notes":"长风不息的开阔牧场与部落王庭。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["风语与恒风大草原"]},
+      {"id":"beast_lakes","name":"恒风草原北部","regionId":"beast_steppe","axisDelta":{"temp":0,"moist":4,"magic":0},"tags":["plain","grassland","wind","steppe"],"keywords":["恒风草原","石蒜城","鼠族王国"],"polygon":[[0.387756,0.529057],[0.358253,0.542277],[0.35271,0.549779],[0.337549,0.547884],[0.327975,0.553747],[0.323817,0.569174],[0.308975,0.581558],[0.298883,0.59316],[0.271273,0.576526],[0.272735,0.55508],[0.268623,0.612595],[0.27289480386417264,0.5520166649204741],[0.261159,0.51647],[0.284615,0.495332],[0.316201,0.483206],[0.346853,0.446502],[0.371431,0.462068],[0.37007,0.497515],[0.379368,0.503944]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"恒风草原北部的石蒜城与鼠族地带。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["河湖峡湾与鼠族谷"]},
+      {"id":"beast_frost","name":"风泣雪原与北部地区","regionId":"beast_steppe","axisDelta":{"temp":-3,"moist":4,"magic":2},"tags":["snowfield","steppe","grassland","wind"],"keywords":["风泣雪原","巨熊城","天霜王国"],"polygon":[[0.203781,0.423428],[0.239804,0.420165],[0.249252,0.439705],[0.25592,0.472123],[0.284615,0.495332],[0.261159,0.51647],[0.231485,0.508912],[0.225161,0.524953],[0.219274,0.527903],[0.213204,0.533782],[0.210418,0.545463],[0.201091,0.564366],[0.176502,0.582844],[0.160997,0.584755],[0.14808,0.60714],[0.124766,0.549298],[0.133441,0.495493],[0.132881,0.464229],[0.170127,0.453661]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["风蚀荒原","啸风沙原","沉沙砾谷","沉沙谷","晶脉荒丘","匿泉","风泣雪原区域"],"notes":"较群山大裂谷温和的北部雪原，西侧兼有风蚀荒原与干燥砾谷。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["风泣雪原与天霜北疆"]},
+      {"id":"storm_desert_behemoth","name":"巡天王庭区域","regionId":"beast_steppe","axisDelta":{"temp":-2,"moist":0,"magic":8},"tags":["desert","wind","holy"],"keywords":["暴风沙漠","卡拉什利亚斯","巡天巨兽/巡天王庭","巡天巨兽","巡天王庭","巨兽背庭"],"polygon":[[0.268623,0.612595],[0.263605,0.613398],[0.257243,0.614653],[0.256288,0.597684],[0.23956,0.598667],[0.231991,0.591621],[0.22358,0.590146],[0.196558,0.571945],[0.19617,0.569906],[0.201091,0.564366],[0.210418,0.545463],[0.213204,0.533782],[0.219274,0.527903],[0.225161,0.525117],[0.231485,0.508912],[0.261159,0.51647],[0.268074,0.537608],[0.27289480386417264,0.5520166649204742]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["巡天王庭","巡天巨兽","巨兽背庭"],"notes":"干燥沙暴与五日必雨并存；巨兽护持近域，背庭为安全城镇。","ringHiddenOverride":false,"whiteNightOverride":false,"climateTypeOverride":"storm_desert","fiveDayRainRule":true,"seasonalOverride":[[62,22,54],[78,24,55],[60,20,54],[42,20,52]],"safetyBaseOverride":64,"legacyNames":["巡天王庭（巨兽背庭）"]},
+      {"id":"beast_windwhisper","name":"风语大草原","regionId":"beast_steppe","axisDelta":{"temp":2,"moist":-4,"magic":0},"tags":["grassland","wind","steppe","plain"],"keywords":["风语草原"],"polygon":[[0.14808,0.60714],[0.160997,0.584755],[0.176502,0.582844],[0.201091,0.564366],[0.196558,0.571945],[0.214328,0.583264],[0.232551,0.59244],[0.240214,0.599158],[0.255934,0.598267],[0.257243,0.614653],[0.26845,0.612039],[0.27983,0.636752],[0.277609,0.645779],[0.276095,0.664363],[0.267919,0.672328],[0.267112,0.684717],[0.224597,0.717193],[0.182357,0.729647],[0.178277,0.694634],[0.171334,0.67991],[0.166974,0.653294],[0.15357,0.63404],[0.147111,0.616484]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"长风掠过的开阔大草原。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"beast_rift_valley","name":"群山大裂谷","regionId":"beast_steppe","axisDelta":{"temp":-6,"moist":8,"magic":2},"tags":["mountain","canyon","river","grassland"],"keywords":["比比喇泊","鹿鸣峡湾"],"polygon":[[0.258955,0.416586],[0.285465,0.375057],[0.314177,0.350289],[0.32351,0.36049],[0.3359,0.3931],[0.372057,0.455848],[0.371431,0.462068],[0.346853,0.446502],[0.316201,0.483206],[0.295683,0.490645],[0.284615,0.495332],[0.274802,0.486811],[0.25592,0.472123],[0.249252,0.439705],[0.239804,0.420165]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"较风泣雪原更冷的北缘峡谷、河湖带。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+  {
+    id: "dragon_spine",
+    name: "龙脊山脉与冬帷林海",
+    shortName: "龙脊·冬帷",
+    adminRegions: ["兽族联盟"],
+    nx: 0.112,
+    ny: 0.558,
+    climateType: "volcanic_geothermal",
+    seasonal: [[54,62,56],[70,68,58],[52,60,56],[34,58,55]],
+    tags: ["volcano","mountain","forest","hotspring","wetland"],
+    keywords: ["龙脊山脉","龙眠之地","冬帷林海","冬帷林盘","蒸云腹林","烬骨谷","龙眠余烬","天镜湖","龙渊京","蝾螈王朝","炽岭","龙脊山脉与冬帷林海","龙脊·冬帷"],
+    notes: "活火山地热与湿热林海交织，温差大、多蒸汽热雾与暖雪；深处受曜日龙姬眠梦余波影响。",
+    subRegions: [
+      {"id":"dragon_winter_forest","name":"冬帷与沉眠之地","regionId":"dragon_spine","axisDelta":{"temp":2,"moist":8,"magic":0},"tags":["forest","hotspring","wetland"],"keywords":["冬帷林海","龙眠之地","冬帷林盘","蒸云腹林"],"polygon":[[0,0.577787],[0,0.33093512534894476],[0.132881,0.464229],[0.133441,0.495493],[0.124766,0.549298],[0.063671,0.556141]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"热泉水汽升腾、四季常见暖雾的密林。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["冬帷与蒸云腹林"]},
+      {"id":"dragon_mirror_lake","name":"天镜湖湿地","regionId":"dragon_spine","axisDelta":{"temp":0,"moist":4,"magic":6},"tags":["hotspring","city","mountain","wetland"],"keywords":["龙渊京","蝾螈王朝","天镜湖湿地"],"polygon":[[0.059061,0.670916],[0.0828,0.6367],[0.118206,0.614219],[0.147111,0.616484],[0.15357,0.63404],[0.166974,0.653294],[0.171334,0.67991],[0.178277,0.694634],[0.182357,0.729647],[0.17918,0.771922],[0.13854,0.800191],[0.127996,0.776761],[0.069817,0.744573],[0.0592,0.7104],[0.0599,0.7005],[0.0586,0.6961],[0.053392,0.679327]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["天镜湖"],"notes":"湖光映空、受古龙眠梦魔力余波浸润。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["龙渊京与天镜湖"]},
+      {"id":"dragon_ember_ridge","name":"烬骨谷与炽岭火山带","regionId":"dragon_spine","axisDelta":{"temp":12,"moist":-10,"magic":8},"tags":["volcano","hotspring","ash"],"keywords":["龙脊山脉","烬骨谷","龙眠余烬","炽岭"],"polygon":[[0.047417,0.687536],[0.08282,0.636658],[0.118206,0.614219],[0.147111,0.616484],[0.14808,0.60714],[0.124766,0.549298],[0.063671,0.556141],[0.0,0.577787],[0.0,0.646762],[0.0,0.694287],[0.026065,0.671171],[0.0407205,0.68848941]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"地热炙烤与火山灰气交织的高温荒谷。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+  {
+    id: "kemosh",
+    name: "克摩什大陆",
+    shortName: "克摩什大陆",
+    adminRegions: ["克摩什大陆"],
+    nx: 0.088,
+    ny: 0.855,
+    climateType: "dragon_wild",
+    seasonal: [[64,46,66],[82,48,70],[66,44,66],[48,42,64]],
+    tags: ["volcano","dragon","ash","ruin"],
+    keywords: ["克摩什","巨龙大陆","龙头大陆","绝望之巢","巨龙之井","尖刺山","克摩什大陆"],
+    notes: "极西巨龙盘踞之异土，多火山灰与燥热乱流；全大陆唯有此处可见上位奇观「蚀日」。",
+    subRegions: [
+      {"id":"kemosh_nest","name":"绝望之巢与灰烬荒岭","regionId":"kemosh","axisDelta":{"temp":4,"moist":-4,"magic":4},"tags":["volcano","ash","dragon"],"keywords":["绝望之巢","克摩什","巨龙大陆","龙头大陆"],"polygon":[[0.13854,0.800191],[0.13245517107291918,0.8154921846222939],[0,0.9293998495084488],[0,0.694287],[0.026065,0.671171],[0.059235,0.710368],[0.069817,0.744573],[0.127996,0.776761]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"炽灰漫空、巨龙气息盘桓的高热地段。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"kemosh_well","name":"巨龙之井与尖刺山","regionId":"kemosh","axisDelta":{"temp":-2,"moist":2,"magic":10},"tags":["volcano","ruin","dragon"],"keywords":["巨龙之井","尖刺山"],"polygon":[[0,0.9293998495084488],[0.13245517107291918,0.8154921846222939],[0.144009,0.845504],[0.144569,0.8827],[0.157279,0.912194],[0.147092,0.936773],[0.142046,0.994779],[0.15565135787793966,1],[0,1]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"魔力乱流最为活跃的险峻群峰与深井。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+  {
+    id: "elven_court",
+    name: "精灵王庭 · 卢森提亚",
+    shortName: "精灵王庭",
+    adminRegions: ["精灵王庭"],
+    nx: 0.205,
+    ny: 0.835,
+    climateType: "magical_forest_coast",
+    seasonal: [[52,56,68],[66,60,70],[50,54,68],[38,50,66]],
+    tags: ["forest","coast","arcane","fairy","cliff"],
+    keywords: ["精灵王庭","卢森提亚","卢泰西亚","艾尔文海姆","眠根谷","星辰崖","烁露林间","白焰港","星冕港","暗澜群岛","沉月城","黑方舟","西部海峡","北部边境带","东部山林区","中央平原区","南部沿海带","东南山海区","曙光瞭望","精灵王庭 · 卢森提亚"],
+    notes: "世界树与海洋滋养的丰沛魔力半岛，德鲁伊元素与星穹天象交融极盛，外海暗澜群岛暗流涌动。",
+    subRegions: [
+      {"id":"elven_capital","name":"卢泰西亚王庭与平原","regionId":"elven_court","axisDelta":{"temp":0,"moist":0,"magic":6},"tags":["forest","arcane","fairy","city","plain"],"keywords":["精灵王庭","卢泰西亚","中央平原区","卢森提亚"],"polygon":[[0.229748,0.837551],[0.218066,0.844761],[0.211058,0.862622],[0.19704,0.879171],[0.175255,0.867616],[0.139287,0.799863],[0.17918,0.771922],[0.223008,0.821244]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"世界树根脉拂润的常青古林王都。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["卢森提亚王城与林间平原"]},
+      {"id":"elven_root_cliff","name":"世界树地区","regionId":"elven_court","axisDelta":{"temp":-4,"moist":4,"magic":4},"tags":["forest","cliff","fairy"],"keywords":["艾尔文海姆","北部边境带","东部山林区","眠根谷","曙光瞭望","烁露林间"],"polygon":[[0.182357,0.729647],[0.224597,0.717193],[0.267112,0.684717],[0.324284,0.68788],[0.308304,0.729827],[0.309986,0.755062],[0.290548,0.777518],[0.276418,0.782434],[0.25941,0.799313],[0.252539,0.817639],[0.245541,0.832799],[0.229748,0.837551],[0.223008,0.821244],[0.202542,0.797157],[0.191515,0.786014],[0.184319,0.777493],[0.17918,0.771922]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"世界树与眠根谷的古林，烁露林间延展至王庭东侧。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["眠根谷与星辰北崖"]},
+      {"id":"elven_ports","name":"白焰星冕沿海港带","regionId":"elven_court","axisDelta":{"temp":2,"moist":8,"magic":2},"tags":["coast","port","arcane"],"keywords":["白焰港","南部沿海带","西部海峡","星冕港"],"polygon":[[0.19704,0.879171],[0.1862,0.918334],[0.157279,0.912194],[0.144569,0.8827],[0.144009,0.845504],[0.1324551710729192,0.815492184622294],[0.13854,0.800191],[0.139287,0.799863],[0.175255,0.867616]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"暖湿海风与港口魔法灯火相映的海岸。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"elven_dark_isles","name":"暗澜群岛外海与黑方舟","regionId":"elven_court","axisDelta":{"temp":-4,"moist":10,"magic":8},"tags":["coast","island","arcane"],"keywords":["暗澜群岛","沉月城","黑方舟"],"polygon":[[0.342469,1],[0.1556513578779396,1],[0.142046,0.994779],[0.147092,0.936773],[0.157279,0.912194],[0.1862,0.918334],[0.215489,0.939477],[0.233992,0.886583],[0.254921,0.849612],[0.254551,0.832905],[0.25371,0.81488],[0.25941,0.799313],[0.276418,0.782434],[0.290548,0.777518],[0.29195,0.784884],[0.296903,0.802417],[0.289875,0.828249],[0.285342,0.865735],[0.271784,0.902314],[0.297052,0.918502],[0.324367,0.936801]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"魔流沉郁、海雾深锁的外海群岛。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["暗澜群岛与沉月黑方舟"]},
+      {"id":"elven_star_cliff","name":"星辰海崖地区","regionId":"elven_court","axisDelta":{"temp":-2,"moist":6,"magic":4},"tags":["coast","cliff","mountain","fairy","arcane"],"keywords":["东南山海区","星辰崖"],"polygon":[[0.218066,0.844761],[0.229748,0.837551],[0.245541,0.832799],[0.25371,0.81488],[0.254921,0.849612],[0.233054,0.887955],[0.215223,0.940455],[0.1862,0.918334],[0.19704,0.879171],[0.211058,0.862622]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"精灵东南临海高崖，星风掠过山海。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+  {
+    id: "endless_trees",
+    name: "无尽树海与瓦伦蒂亚",
+    shortName: "无尽树海",
+    adminRegions: ["无尽树海","奥古斯提姆"],
+    nx: 0.39,
+    ny: 0.77,
+    climateType: "rainforest",
+    seasonal: [[52,78,62],[64,84,65],[52,76,62],[42,70,60]],
+    tags: ["rainforest","forest","river","ruin","academy"],
+    keywords: ["无尽树海","瓦伦蒂亚","诺瓦·瓦伦蒂亚","诺瓦尔河","诺瓦尔峡谷","永寂雷林","永寂密林","真菌洼地","埋骨圣所","黑色据点","文明哨站","生态瓶","臭鱼窝","无尽地城","边陲之国","无尽树海与瓦伦蒂亚"],
+    notes: "受渊脉龙姬影响终年湿冷多雨的巨型魔法雨林；瓦伦蒂亚内城与时钟塔内城有气候结界护持。",
+    subRegions: [
+      {"id":"trees_thunder_rot","name":"无尽树海中部","regionId":"endless_trees","axisDelta":{"temp":-2,"moist":8,"magic":6},"tags":["rainforest","ruin","swamp"],"keywords":["臭鱼窝","生态瓶","无尽树海","永寂密林","埋骨圣所"],"polygon":[[0.290548,0.777518],[0.309986,0.755062],[0.345562,0.758177],[0.373934,0.777054],[0.41201107157536737,0.7820770647578997],[0.395241,0.820706],[0.383354,0.847645],[0.380326,0.850201],[0.37342,0.879963],[0.348814,0.85433],[0.332666,0.828571],[0.289875,0.828249],[0.296903,0.802417],[0.291763,0.784556]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"终年闷湿多雷暴与菌雾的深邃原始雨林。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["永寂雷林与真菌洼地"]},
+      {"id":"trees_outposts","name":"无尽树海北部","regionId":"endless_trees","axisDelta":{"temp":0,"moist":4,"magic":-2},"tags":["river","road","forest"],"keywords":["黑色据点","诺瓦尔河","诺瓦尔河流域","诺瓦尔峡谷","文明哨站","真菌洼地"],"polygon":[[0.309986,0.755062],[0.308304,0.729827],[0.324284,0.68788],[0.348097,0.675323],[0.382554,0.683055],[0.391926,0.688268],[0.417905,0.698264],[0.4368,0.7265],[0.444069,0.73043],[0.444849,0.747237],[0.44489,0.748326],[0.423618,0.759675],[0.418149,0.773399],[0.414596,0.768811],[0.40936,0.770449],[0.41201107157536737,0.7820770647578998],[0.373934,0.777054],[0.345562,0.758177]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"河谷湿气与外围边陲营地聚落带。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["诺瓦尔河谷与前哨带"]},
+      {"id":"trees_valencia_city","name":"瓦伦蒂亚区域","regionId":"endless_trees","axisDelta":{"temp":2,"moist":-6,"magic":6},"tags":["academy","city","rainforest"],"keywords":["诺瓦·瓦伦蒂亚城","瓦伦蒂亚公国","无尽地城"],"polygon":[[0.3919,0.6883],[0.382554,0.683055],[0.387788,0.671421],[0.400377,0.657333],[0.4169,0.6629],[0.4205,0.6577],[0.4439,0.6509],[0.4656,0.6763],[0.4646,0.6865],[0.4693,0.6929],[0.45321,0.735599],[0.4368,0.7265],[0.4179,0.6983]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["瓦伦蒂亚","诺瓦·瓦伦蒂亚","瓦伦蒂亚内城"],"notes":"无尽树海的瓦伦蒂亚独立城邦；内城结界隔绝极端风雨。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"trees_south_coast","name":"无尽树海南部与沿海","regionId":"endless_trees","axisDelta":{"temp":1,"moist":8,"magic":4},"tags":["rainforest","coast","forest","ruin"],"keywords":["边陲之国","永寂雷林"],"polygon":[[0.289875,0.828249],[0.332666,0.828571],[0.348814,0.85433],[0.37342,0.879963],[0.407498,0.917773],[0.395872,0.99898],[0.342469,1],[0.324367,0.936801],[0.297052,0.918502],[0.271708,0.902772],[0.285342,0.865735]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"无尽树海南缘的永寂雷林与潮湿沿海。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+  {
+    id: "wailing_swamp",
+    name: "悲鸣沼泽",
+    shortName: "悲鸣沼泽",
+    adminRegions: ["悲鸣沼泽"],
+    nx: 0.468,
+    ny: 0.848,
+    climateType: "necrotic_swamp",
+    seasonal: [[46,74,58],[58,76,60],[44,72,58],[34,68,56]],
+    tags: ["swamp","undead","ruin","mist"],
+    keywords: ["悲鸣沼泽","骸响之都","伯恩·瑞瑟喃斯","永夜盟约","诺克瓦罗斯","黑沼镇","龙骨丘陵","亡灵帝国"],
+    notes: "亡灵死气与阴冷浓雾终年徘徊的南境绝域，雾夜易生冷火鬼火与死霾。",
+    subRegions: [
+      {"id":"swamp_resonance","name":"沼泽南部亡灵地带","regionId":"wailing_swamp","axisDelta":{"temp":-2,"moist":-4,"magic":6},"tags":["city","undead","swamp"],"keywords":["伯恩·瑞瑟喃斯（骸响之都）","诺克瓦罗斯","亡灵帝国","永夜盟约"],"polygon":[[0.395872,0.99898],[0.407498,0.917773],[0.37342,0.879963],[0.380326,0.850201],[0.382905,0.848628],[0.417535,0.839285],[0.46258,0.87365],[0.51308,0.880842],[0.52842,0.89901],[0.54726,0.887643],[0.559819,0.884497],[0.573052,0.897278],[0.587518,0.880958],[0.5681419682283647,1]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["伯恩·瑞瑟喃斯","骸响之都"],"notes":"亡灵都会，阴凉魔导暗灯与冷雾交织。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["骸响之都（永夜盟约）"]},
+      {"id":"swamp_blackmire","name":"悲鸣沼泽西部地区","regionId":"wailing_swamp","axisDelta":{"temp":0,"moist":8,"magic":2},"tags":["swamp","mist"],"keywords":["白色据点","悲鸣沼泽","第一前哨站","黑沼镇"],"polygon":[[0.44489,0.748326],[0.455829,0.749801],[0.463204,0.78636],[0.480096,0.81099],[0.482765,0.837765],[0.461739,0.863654],[0.46258,0.87365],[0.417535,0.839285],[0.382905,0.848628],[0.41201107157536737,0.7820770647578997],[0.40936,0.770449],[0.414596,0.768811],[0.418149,0.773399],[0.423618,0.759675]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["深沼","深沼雾区","黑沼"],"notes":"湿泥重雾弥漫、多鬼火冷光的沼泽低地。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["黑沼镇与深沼雾区"]},
+      {"id":"swamp_bonehills","name":"悲鸣沼泽东部地区","regionId":"wailing_swamp","axisDelta":{"temp":-4,"moist":0,"magic":8},"tags":["ruin","undead","swamp"],"keywords":["龙骨丘陵"],"polygon":[[0.58544,0.85523],[0.578098,0.862868],[0.587518,0.880958],[0.573052,0.897278],[0.559819,0.884497],[0.54726,0.887643],[0.52842,0.89901],[0.51308,0.880842],[0.46258,0.87365],[0.461739,0.863654],[0.482765,0.837765],[0.480096,0.81099],[0.521441,0.827953],[0.559569,0.834344]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"荒丘遗骸遍布、阴寒魔力凝聚之域。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["龙骨丘陵与诺克瓦罗斯"]},
+    ]
+  },
+  {
+    id: "sahra",
+    name: "萨赫拉赤金沙海",
+    shortName: "萨赫拉沙海",
+    adminRegions: ["萨赫拉"],
+    nx: 0.528,
+    ny: 0.735,
+    climateType: "arid_desert",
+    seasonal: [[70,14,44],[90,10,46],[74,16,45],[52,18,44]],
+    tags: ["desert","oasis","canyon","coast_east"],
+    keywords: ["萨赫拉","赤金沙海","绿洲城邦区","阿兹哈尔","拜特·纳尔","拜特纳尔","达尔·苏克","达尔苏克","巴哈尔港","鹰之山脉","阿勒穆特","金蚀荒海","金砂旱坡","萨赫拉赤金沙海","萨赫拉沙海"],
+    notes: "烈日炎烤的赤金汪洋，8月进入沙暴高发季；日落岩壁偶现归火石息，夜空星象澄澈。",
+    subRegions: [
+      {"id":"sahra_oasis","name":"沙漠绿洲地区","regionId":"sahra","axisDelta":{"temp":-4,"moist":12,"magic":0},"tags":["oasis","city","desert"],"keywords":["阿兹哈尔","拜特·纳尔","赤金沙海","达尔·苏克","绿洲城邦区","拜特纳尔","达尔苏克"],"polygon":[[0.531347,0.732423],[0.485462,0.751431],[0.45321,0.735599],[0.459427,0.719512],[0.466716,0.698473],[0.482196,0.680867],[0.499798,0.652068],[0.517576,0.64839],[0.536954,0.665719],[0.550889,0.695401]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"坎儿井与棕榈荫蔽下的凉爽绿洲聚落。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["阿兹哈尔绿洲城邦"]},
+      {"id":"sahra_dunes","name":"沙漠腹地","regionId":"sahra","axisDelta":{"temp":4,"moist":-4,"magic":0},"tags":["desert","wind"],"keywords":["金蚀荒海","萨赫拉联邦","金砂旱坡"],"polygon":[[0.504261,0.782788],[0.485462,0.751431],[0.53172,0.732095],[0.550889,0.695401],[0.571729,0.703819],[0.580476,0.722224],[0.575273,0.751747],[0.564131,0.773833],[0.553831,0.801113]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["萨赫拉","赤金沙海腹地","萨赫拉沙海"],"notes":"极旱炽日与流沙狂飙的核心荒漠。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["赤金与金蚀沙海腹地"]},
+      {"id":"sahra_coast","name":"沙漠东部沿海","regionId":"sahra","axisDelta":{"temp":-2,"moist":16,"magic":2},"tags":["coast","port","desert"],"keywords":["巴哈尔港","东部海岸区"],"polygon":[[0.580476,0.722224],[0.60918,0.727733],[0.610994,0.742647],[0.5907504430810744,0.8216309902348505],[0.59357,0.845398],[0.58544,0.85523],[0.559569,0.834344],[0.554257,0.801468],[0.504261,0.782788],[0.553831,0.801113],[0.564131,0.773833],[0.575273,0.751747]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"面临无尽东海、兼具海汽与热风的港口。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["巴哈尔港东岸"]},
+      {"id":"sahra_eagle","name":"南部群山群","regionId":"sahra","axisDelta":{"temp":-8,"moist":-2,"magic":4},"tags":["mountain","canyon","desert"],"keywords":["阿勒穆特","鹰之山脉"],"polygon":[[0.45321,0.735599],[0.485462,0.751431],[0.504261,0.782788],[0.554257,0.801468],[0.559569,0.834344],[0.521441,0.827953],[0.480096,0.81099],[0.463204,0.78636],[0.455829,0.749801],[0.44489,0.748326],[0.444849,0.747237],[0.444069,0.73043]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"高峻风化峡谷，日落后岩壁偶现归火石息。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["鹰之山脉岩岭"]},
+    ]
+  },
+  {
+    id: "solentis",
+    name: "索伦蒂斯与碎星群岛",
+    shortName: "索伦蒂斯",
+    adminRegions: ["索伦蒂斯"],
+    nx: 0.695,
+    ny: 0.785,
+    climateType: "tropical_marine",
+    seasonal: [[60,58,54],[76,68,56],[62,60,55],[48,52,52]],
+    tags: ["coast","ocean","port","island"],
+    keywords: ["索伦蒂斯","潮汐王座","漂流环礁","银月湾","银帆城","珍珠湾","风暴堡","怒涛海峡","镇海坝","琉璃镇","香氛港","冲积大平原","赛瑞利亚","苍籁剧场","碎星群岛","蓝泪岛","星眠之岛","落星之岛","龙角港","外海岛链","无尽海","魔导战船","索伦蒂斯与碎星群岛"],
+    notes: "温暖繁荣的海洋贸易带，盛夏至初秋沿海谨防台风；潮汐王座内环受深海法阵庇护。",
+    subRegions: [
+      {"id":"solentis_bay","name":"大陆内海岸线地区与平原","regionId":"solentis","axisDelta":{"temp":0,"moist":0,"magic":0},"tags":["coast","port","plain","city"],"keywords":["冲积大平原","琉璃镇","香氛港","银帆城","银月湾核心区"],"polygon":[[0.5907504430810744,0.8216309902348505],[0.610994,0.742647],[0.62116,0.753015],[0.63704,0.744048],[0.64646,0.749475],[0.653726,0.759858],[0.664626,0.752071],[0.670547,0.763397],[0.686802,0.779841],[0.67968,0.799593],[0.664207,0.808389],[0.657016,0.814145],[0.645122,0.815154],[0.633154,0.833836],[0.62223,0.847041],[0.60942,0.838355]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["银月湾"],"notes":"气候温煦宜人的港湾都会与商贸平原。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["银月珍珠湾与内陆平原"]},
+      {"id":"solentis_throne","name":"大陆外海岸线地区与近海","regionId":"solentis","axisDelta":{"temp":-2,"moist":6,"magic":8},"tags":["ocean","island","arcane"],"keywords":["潮汐王座","魔导战船","索伦蒂斯王国","漂流环礁"],"polygon":[[0.733186,0.782342],[0.747458,0.801221],[0.733413,0.845876],[0.711932,0.874714],[0.691835,0.941775],[0.69558,0.974398],[0.697762078820168,1],[0.638921,0.877546],[0.626371,0.873211],[0.625562,0.859098],[0.62223,0.847041],[0.633154,0.833836],[0.645122,0.815154],[0.657016,0.814145],[0.664207,0.808389],[0.67968,0.799593],[0.686802,0.779841],[0.705335,0.780266]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["索伦蒂斯","潮汐王座内环"],"notes":"魔力涌潮强盛的环礁深海法阵区。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["潮汐王座与漂流环礁"]},
+      {"id":"solentis_roaring","name":"怒涛海峡与风暴堡","regionId":"solentis","axisDelta":{"temp":-4,"moist":8,"magic":2},"tags":["ocean","coast","wind"],"keywords":["风暴堡","怒涛海峡防线","镇海坝"],"polygon":[[0.5681419682283648,1],[0.587518,0.880958],[0.578098,0.862868],[0.58544,0.85523],[0.59357,0.845398],[0.5907504430810744,0.8216309902348505],[0.60942,0.838355],[0.62223,0.847041],[0.625562,0.859098],[0.626371,0.873211],[0.638921,0.877546],[0.697762078820168,1]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["怒涛海峡"],"notes":"风浪奔涌、夏秋多阵风与海涌的海峡前哨。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"solentis_shattered","name":"无尽海中部与外海群岛","regionId":"solentis","axisDelta":{"temp":2,"moist":10,"magic":4},"tags":["ocean","island"],"keywords":["蓝泪岛","龙角港","落星之岛","碎星群岛","星眠之岛","无尽海"],"polygon":[[0.731984,0.480953],[0.725532,0.498821],[0.713851,0.506031],[0.702055,0.51823],[0.701149,0.533969],[0.694701,0.548389],[0.692901,0.564441],[0.700588,0.57477],[0.701522,0.581325],[0.70093,0.588622],[0.696108,0.600897],[0.68452,0.607287],[0.674945,0.679952],[0.706208,0.71243],[0.710515,0.743813],[0.704997,0.78015],[0.733186,0.782342],[0.747458,0.801221],[0.763324,0.78008],[0.780016,0.810424],[0.798731,0.840158],[0.847155,0.83113],[0.931536,0.779752],[1.0,0.779323],[1.0,0.443876],[0.907914,0.460316],[0.823196,0.433308],[0.75061537,0.47023272]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"星辉海面与零散群岛航道。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["碎星外海群岛与航线"]},
+      {"id":"solentis_pearl_isles","name":"珍珠湾岛屿","regionId":"solentis","axisDelta":{"temp":1,"moist":8,"magic":2},"tags":["ocean","island","coast","port"],"keywords":["外海岛链区","珍珠湾"],"polygon":[[0.657667,0.720159],[0.674945,0.679952],[0.706208,0.71243],[0.710515,0.743813],[0.704997,0.78015],[0.686802,0.779841],[0.670547,0.763397],[0.664626,0.752071]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["外海岛链"],"notes":"温湿海风环绕的珍珠湾近岸岛链。","ringHiddenOverride":false,"whiteNightOverride":false},
+      {"id":"solentis_south_ocean","name":"无尽海南部海域岛屿区","regionId":"solentis","axisDelta":{"temp":2,"moist":10,"magic":4},"tags":["ocean","island","coast"],"keywords":["苍籁剧场","赛瑞利亚"],"polygon":[[0.763324,0.78008],[0.780016,0.810424],[0.798731,0.840158],[0.847155,0.83113],[0.931536,0.779752],[1,0.779323],[1,1],[0.69829,1],[0.691835,0.941775],[0.711932,0.874714],[0.733413,0.845876],[0.747458,0.801221]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"索伦蒂斯南端温暖外海与剧场岛屿。","ringHiddenOverride":false,"whiteNightOverride":false},
+    ]
+  },
+];
+
+// Narrow compatibility for old worldbooks, drafts and manual map pins.
+const LEGACY_GEO_REDIRECTS = {
+  "frost_ridge": [
+    "frost_ridge_spine",
+    "frost_ridge_bishops"
+  ],
+  "storm_desert": [
+    "storm_desert_behemoth"
+  ]
+};
+const LEGACY_REGION_TERMS = {
+  "frost_ridge": [
+    "碎冕冰脊与碧霜寒地",
+    "碧霜寒地"
+  ],
+  "storm_desert": [
+    "暴风沙漠"
+  ]
+};
+const LEGACY_SUBREGION_REDIRECTS = {
+  "frost_ridge_whitestone": "augustium_capital",
+  "bernes_academy": "bernes_port",
+  "vania_peaks_high": "vania_sanctum",
+  "vania_cloudsea": "vania_sanctum",
+  "storm_desert_sands": "beast_frost",
+  "storm_desert_crystal": "beast_frost",
+  "nosgard_custom_1": "nosgard_inner_pale_sea",
+  "nosgard_custom_2": "nosgard_outer_pale_sea",
+  "beast_steppe_custom_1": "beast_windwhisper",
+  "beast_steppe_custom_2": "beast_rift_valley",
+  "beast_steppe_custom_3": "beast_frost",
+  "endless_trees_custom_1": "trees_valencia_city",
+  "endless_trees_custom_2": "trees_south_coast",
+  "elven_court_custom_1": "elven_star_cliff",
+  "solentis_custom_1": "solentis_pearl_isles",
+  "solentis_custom_2": "solentis_south_ocean"
+};
+const LEGACY_SUBREGION_TERMS = {
+  "frost_ridge_whitestone": [
+    "白石修道院山道"
+  ],
+  "bernes_academy": [
+    "汐潮学园区（雾晶学院）"
+  ],
+  "vania_peaks_high": [
+    "栖羽曙月群峰"
+  ],
+  "vania_cloudsea": [
+    "泣歌云海与风切崖"
+  ],
+  "storm_desert_sands": [
+    "啸风沙原与沉沙谷"
+  ],
+  "storm_desert_crystal": [
+    "晶脉荒丘与匿泉"
+  ]
+};
+
+const REGION_BY_ID = {};
+const SUBREGION_BY_ID = {};
+REGIONS.forEach(r => {
+  REGION_BY_ID[r.id] = r;
+  (r.subRegions || []).forEach(sr => {
+    sr.regionId = r.id;
+    sr.keywords = [...new Set([...sr.keywords, ...sr.extraTextKeywords, ...(sr.legacyNames || []), sr.name])]
+      .filter(key => ![...sr.excludedMarkers, ...sr.excludedTextKeywords].includes(key));
+    SUBREGION_BY_ID[sr.id] = sr;
+  });
+});
+
+// ---- catalog/xsmLexiconCatalog.js ----
+// This table is the only vocabulary shared by the forward and reverse compilers.
+const xsmYamlLexicon = (() => {
+  const sections=Object.fromEntries(['环境条件','生态偏好','抽选调度','环境修正','伴生修正','跨槽余波'].map(k=>[k,k]));
+  Object.assign(sections,{触发条件:'环境条件',出现门限:'环境条件'});
+  const fields={weather:{},creature:{},phenology:{},plant:{},material:{}},enums={};
+  const add=(d,p,n,kind,target,extra={})=>{
+    const [label,...aliases]=n.split('|');const spec={key:label,label,kind,target:target?target.split('.'):[],status:'active',...extra};
+    for(const k of [label,...aliases])(fields[d][p]??={})[k]=spec;
+  };
+  const e=(id,rows)=>{const read={},write={};for(const [names,value] of rows){const [label,...aliases]=names.split('|');for(const n of [label,...aliases])read[n]=value;if(!Array.isArray(value)&&value!=null)write[value]??=label;}enums[id]={read,write};};
+  const pairs=(names,values)=>names.split('/').map((n,i)=>[n,values.split(' ')[i]]);
+  const num=(min,max,integer=false)=>({range:[min,max],integer});
+  const en=enumId=>({enumId});
+  const reserved={status:'reserved'};
+  e('tier',pairs('大区|区域/星穹|星象/微观|局部/魔力/神恩/尊位/灾厄','region celestial micro mana grace sovereign disaster'));
+  e('disaster',pairs('剧烈天象|L1|剧烈天象(L1)/自然天灾|L2|自然天灾(L2)/超常灾厄|L3|超常灾厄(L3)','L1 L2 L3'));
+  e('icon',pairs('晴日|晴/晴夜/间晴/阴云/浓雾/风/雨/雷暴/降雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
+  e('period',[...pairs('清晨|晨/正午|午|午后/黄昏|暮|傍晚/夜晚|夜|深夜','morning noon dusk night'),['白昼',['morning','noon','dusk']],['晨暮',['morning','dusk']],['全天|不限',null]]);
+  e('weather',[...pairs('晴朗|晴/小雨|微雨/雨|阴雨|降雨/暴雨|风暴|雷暴/降雪|雪/起雾|雾|浓雾/大风|风|狂风/多云|阴/间晴/暴风雪|暴雪/沙暴|沙尘暴','clear rain_light rain storm snow mist wind cloudy partly storm:snow storm:sand_heat'),['不限|任意',null]]);
+  e('condition',[...pairs('极寒晴夜/降雪或严寒','clear_cold snow_or_cold'),...pairs('任意|不限/晴朗|晴/小雨|微雨/雨|阴雨|降雨/暴雨|风暴|雷暴/降雪|雪/起雾|雾|浓雾/大风|风|狂风/多云|阴/间晴','any clear rain_light rain storm snow mist wind cloudy partly')]);
+  e('climate',pairs('极地/副极地海洋/温带平原|大陆性/雾岸/高山/草原/火山地热/龙域荒野/魔法林海岸/热带雨林/死灵沼泽/干旱沙漠/热带海洋/暴风沙漠/高寒山地','arctic subarctic_maritime temperate_plain mist_coast high_alpine steppe volcanic_geothermal dragon_wild magical_forest_coast rainforest necrotic_swamp arid_desert tropical_marine storm_desert alpine_cold'));
+  e('celestial',pairs('满月魔力涨潮|魔力涨潮/新月魔力落潮|魔力落潮/银月观测窗|弓与翼观测窗/流星雨极盛/天帷大彗最盛期|大彗最盛/大彗白昼可见/星钟归中','blueMoon.manaTide blueMoon.manaEbb silverMoon.bowAndWingsWindow meteorPeak cometPeak cometDaylight skyClockWindow'));
+  e('reservedCelestial',pairs('青月满月/赤月朔暗/三轮同辉/流星雨窗口','blueMoon.isFull redMoon.isNew tripleMoon meteorWindow'));
+  e('tag',pairs('海岸|沿海/海洋|远海/森林|密林/雨林/高山|山脉|峰岭/冰原/雪原/极寒/沙漠|沙海/草原/荒原/沼泽/湿地/火山/地热|温泉/峡谷/遗迹|废墟/古战场/亡灵地/城市|城邦/港口/学院/教堂|圣所/街巷/官道|商道/河流|溪流/湖泊/室内/高地/云海/高崖/矿区','coast ocean forest rainforest mountain glacier snowfield arctic desert steppe grassland swamp wetland volcano hotspring canyon ruins battlefield undead city port academy church alley road river lake indoor high_altitude cloudsea cliff mineral'));
+  e('rarity',['常见','偶见','罕见','奇珍','传说'].map(value=>[value,value]));
+  e('size',pairs('微型|小型/中型|常规/大型/巨型|超巨型','tiny medium large colossal'));
+  e('trophic',pairs('草食|植食/掠食|肉食/食魔|吸魔/食岩|矿食/食腐|腐食/杂食','herbivore predator mana_feeder lithovore necrotic_scavenger omnivore'));
+  e('social',pairs('独居/群居|集群/迁徙|洄游','solitary pack_herd migratory'));
+  e('authority',pairs('普通|常规/霸主尊位|生态霸主','standard apex_sovereign'));
+  e('channel',pairs('大区主池/局部微观池/局部稀世池/全陆常驻/自动','macro local_micro local_rare global_fixed auto'));
+  e('calendar',pairs('任一满足|或/同时满足|且','or and'));
+  e('schedule',[...pairs('昼行/夜行','day night'),['全天|不限',null]]);
+  e('cold',pairs('极寒适应/酷热适应/干热生境/不限','extremeCold extremeHeat dryHabitat any'));
+  e('water',pairs('深水/海岸海域/需有水/不限','deepWater marine aquatic any'));
+  e('season',pairs('春|春季/夏|夏季/秋|秋季/冬|冬季','春 夏 秋 冬'));
+  e('affinity',pairs('晴朗|晴/雨|降雨|小雨/雷暴/暴风雪|暴雪/降雪|雪/雾|浓雾|起雾/风|大风/沙暴|沙尘暴/满月涨潮|满月魔力涨潮|魔力涨潮','clear rain thunder snowstorm snow mist wind sand tide'));
+  e('valence',pairs('良性|好/中性/恶性|坏','good neutral bad'));
+  e('severity',pairs('极轻度/轻度/中度/剧烈/极端剧烈|极度剧烈','trace light moderate severe extreme'));
+  const axis={temp:'寒暑|寒暑轴|气温指数|温度指数',moist:'水汽|水汽轴|湿度|湿度轴|干湿',magic:'魔力|魔力浓度|魔力轴|灵气浓度|以太浓度',celsius:'摄氏温度|摄氏度|实际气温',safety:'安全度|安全|治安度|环境治安|动态安全度',habitatSafety:'生境安全|野外安全|栖息安全',intensity:'气候烈度|气候剧烈|天候烈度|环境烈度',vitality:'生机丰饶度|生态活力|生机度',humanActivity:'人烟喧嚣度|人类活动|人烟度',windSpeed:'环流风速|风速',food:'食物丰度|食物可得量'};
+  e('axis',Object.entries(axis).map(([v,n])=>[n,v]));
+  const slots=[['炽暖槽|热量槽|暑气槽|炽暖蓄压|炽暖','heat'],['严寒槽|寒意槽|凛冬槽|严寒蓄压|严寒','cold'],['旱燥槽|干旱槽|燥气槽|旱燥蓄压|旱燥','drought'],['魔力槽|魔潮槽|魔力蓄压|魔力','mana'],['失衡槽|紊乱槽|异变槽|失衡蓄压|失衡','imbalance']];
+  e('slot',slots);e('aftermath',[...slots.map(([n,v])=>[v==='mana'?n.split('|').slice(0,-1).join('|'):n,`slot.${v}`]),[axis.safety,'axis.safety']]);
+  e('companion',[[axis.temp,'temperature'],[axis.moist,'moisture'],[axis.magic,'mana'],[axis.safety,'safety'],[axis.intensity,'intensity']]);
+  for(const d of Object.keys(fields)){
+    const A=(...x)=>add(d,...x),g='环境条件',p='生态偏好',q='抽选调度',m='环境修正';
+    const geoNames=['适用大区','全域大区','排除大区','适用子区','排除子区'];
+    const geoKeys=['regionIds','wholeRegionIds','excludedRegionIds','subRegionIds','excludedSubRegionIds'];
+    const phenoKeys=['regions','wholeRegionIds','excludedRegions','subRegions','excludedSubRegions'];
+    for(let i=0;i<5;i++)if(d!=='creature'||i!==1)A(g,geoNames[i],i<3?'region':'subregion',d==='weather'?`geo.${geoKeys[i]}`:(d==='creature'?geoKeys:phenoKeys)[i]);
+    if(d!=='creature'){
+      A('', '全局显现','global','effects.globalScope',d==='phenology'?reserved:{});
+      A(g,'适用月份','months',d==='weather'?'time.months':'months');
+      A(g,'触发时段',d==='weather'?'enums':'phenoPeriod',d==='weather'?'time.periods':'nightOnly',en('period'));
+    }
+    const ax=(parent,k,to,opts={})=>A(parent,axis[k],'interval',to,{...num(...(k==='celsius'?[-60,60]:k==='windSpeed'?[0,10]:[0,100])),unit:k==='celsius'?'celsius':'index',...opts});
+    const E=(parent,key,to,id)=>A(parent,key,'enum',to,en(id));
+    const L=(parent,key,to,id)=>A(parent,key,'enums',to,en(id));
+    if(d==='weather'){
+      E('','天象层级|气象层级','tier','tier');E('','气象图标|图标','icon','icon');E('','灾厄等级','effects.disasterTier','disaster');
+      for(const [name,key] of [['微观地貌','requiredMicroTags'],['场地标签','requiredSiteTags']])L(g,name,`geo.${key}`,'tag');
+      A(g,'排除地点词','texts','geo.excludeLocationKeywords');A(g,'分大区月份','regionMap','time.regionMonthOverrides',{child:'months'});
+      A(g,'大区地点词','regionMap','geo.locationInRegion',{child:'text'});A(g,'大区或微地貌','object','geo.regionOrMicroTags');
+      A(g,'星期','weekdays','time.weekdays');A(g,'节庆','festivals','time.festivals');E(g,'历法组合','time.weekdayOrFestivalMode','calendar');
+      for(const k of ['temp','moist','magic','celsius'])ax(g,k,`axes.${k}`);
+      A(g,'条件轴覆写','objects','axes.conditionalOverrides');L(`${g}.条件轴覆写`,'非天色','whenNotBaseKinds','weather');A(`${g}.条件轴覆写`,'月份','months','whenMonths');
+      for(const k of ['temp','moist','magic'])ax(`${g}.条件轴覆写`,k,k);
+      A(g,'前置天气','weatherPremise','sky.allowedBaseKinds');E(g,'天气前提','sky.weatherCondition','condition');L(g,'排除天气','sky.forbidBaseKinds','weather');A(g,'雨后初晴','bool','sky.requireJustCleared');L(g,'气候类型','sky.allowedClimates','climate');
+      A(g,'任一天气触发','triggers','sky.anyOfTriggers');A(`${g}.任一天气触发`,'雨后初晴','bool','justCleared');A(`${g}.任一天气触发`,'暗夜','bool','darkSky');L(`${g}.任一天气触发`,'基础天色','baseKinds','weather');L(`${g}.任一天气触发`,'气候类型','climates','climate');A(`${g}.任一天气触发`,'天色与标签','object','baseAndTag');
+      for(const [n,k,id] of [['基础天色','baseKinds','weather'],['大区标签','regionTags','tag'],['场地标签','siteTags','tag']])L(`${g}.任一天气触发.天色与标签`,n,k,id);
+      A(`${g}.大区或微地貌`,'适用大区','region','regionIds');L(`${g}.大区或微地貌`,'微观地貌','microTags','tag');
+      L(g,'星穹条件','celestial.allOfGates','celestial');L(g,'星穹任一','celestial.anyOfGates','celestial');
+      for(const [n,k] of [['禁止永夜','forbidEternalNight'],['禁止白夜','forbidWhiteNight'],['要求暗夜','requireDarkSky'],['要求星环可见','requireRingVisible']])A(g,n,'bool',`celestial.${k}`);
+      E(q,'抽选通道','pool.channel','channel');A(q,'权重倍率','number','pool.weightMultiplier',num(.05,10));A(q,'追猎别名','texts','chaseAliases');A(q,'与全局魔潮互斥','bool','pool.conflictWithGlobalMana');
+      A(q,'优先检定','object','pool.priorityStep');const pr=`${q}.优先检定`;
+      A(pr,'顺序','number','order',num(1,Number.MAX_SAFE_INTEGER,true));for(const [n,k] of [['基础概率','baseOdds'],['追猎概率','chasedOdds'],['降权概率','blockedOdds']])A(pr,n,'number',k,num(0,1));
+      L(pr,'星穹前提','whenCelestialGates','celestial');A(pr,'适用大区','region','whenRegionIds');L(pr,'场地标签','whenSiteTags','tag');L(pr,'触发时段','whenPeriods','period');A(pr,'雨后初晴','bool','requireJustCleared');A(pr,'要求启用条目','text','requiresEnabled');
+      A(q,'星穹提率','object','pool.boostMacroGateOn');E(`${q}.星穹提率`,'星穹前提','celestialGate','celestial');A(`${q}.星穹提率`,'门控概率','number','gateProb',num(0,1));
+      for(const [n,k] of [['寒暑','temp'],['水汽','moist'],['魔力','magic']])A(m,`${n}偏移`,'delta',`effects.axisDeltas.${k}`,num(-50,50));
+      A(m,'安全度偏移','delta','effects.safetyDelta',num(-100,100));A(m,'槽位推力','pulses','effects.slotPulses');A(m,'覆写天色','object','effects.baseOverride');const b=`${m}.覆写天色`;
+      E(b,'类型','kind','weather');E(b,'图标','icon','icon');A(b,'显示名','text','label');L(b,'仅当天色','onlyWhenBaseKindsIn','weather');L(b,'跳过天色','skipKinds','weather');A(b,'跳过同图标','bool','skipSameIcon');
+      A(m,'保留原天色','bool','effects.suppressBaseOverride');A(m,'豁免晴空覆写','bool','effects.exemptClearOverride');A(m,'星穹横幅注记','text','effects.astroBannerNote');
+    }else if(d==='creature'){
+      for(const [n,k,id] of [['体型档位','sizeClass','size'],['食性角色','trophicRole','trophic'],['社会习性','sociality','social'],['生态位阶','authorityTier','authority']])E('',n,k,id);
+      E('','生态频率|生态频度|罕见度|稀有度','rarityLabel','rarity');
+      const ep='ecologicalProfile.';E(g,'活动作息',ep+'schedule','schedule');L(g,'休眠季节',ep+'dormantSeasons','season');
+      A(g,'冷暖底限','flags',ep.slice(0,-1),en('cold'));A(g,'水域依赖','flags',ep.slice(0,-1),en('water'));
+      ax(p,'habitatSafety',ep+'preferences.safety');ax(p,'magic',ep+'preferences.mana');ax(p,'intensity',ep+'preferences.intensity');
+      A(p,'魔力依赖','bool',ep+'manaDependent');L(p,'偏好地貌',ep+'habitatTerrain','tag');L(p,'活跃天气',ep+'affinities.weather','affinity');L(p,'活跃时段',ep+'affinities.periods','period');
+      A(p,'生态信号牵引','reserved','',reserved);A('伴生修正','目标','text','axis');A('伴生修正','偏移','delta','offset',num(-35,35));
+    }else if(d==='plant'||d==='material'){
+      const kind=d==='plant'?'植物分类':'材料分类';
+      A('',kind,'text','category');
+      A('', '品质与层级','text','grade');
+      A('', '来源生物|关联来源','text','sourceCreature');
+      A('', '影响','text','impactText');
+      A('', '稀有权重|基础权重','number','baseWeight',num(.05,10));
+      A(g,'适用月份|时令','months','months');
+      A(g,'触发时段|时段','text','periodsText');
+      A(g,'出现大区','region','regionIds');
+      A(g,'出现子区','subregion','subRegionIds');
+      A(g,'出现城市/区域|常见地带|显现地带','text','locationInRegion');
+      A(g,'出现地貌|栖息地貌','enums','terrainTags',en('tag'));
+    }else{
+      E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');
+      A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
+      L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
+      A(q,'基础权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
+    }
+    for(const k of Object.keys(axis))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
+      if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
+      if(d==='creature'&&!['habitatSafety','magic','intensity'].includes(k))ax(p,k,'',reserved);
+    }
+  }
+  const freeze=o=>{if(o&&typeof o==='object'&&!Object.isFrozen(o)){Object.values(o).forEach(freeze);Object.freeze(o);}return o;};
+  return freeze({version:1,sections,fields,enums,units:{celsius:['℃','°C'],index:['%','％'],duration:{时段:1,槽:1,天:4,日:4}},levels:{pulse:{微升:.08,中升:.16,强升:.28,微降:-.08,中降:-.16,强降:-.28},aftermath:{小幅抬升:6,明显抬升:12,剧烈抬升:20,小幅回落:-6,明显回落:-12,剧烈回落:-20},slot:{低谷:[0,18],低平稳定:[0,45],趋势渐浓:[45,88],积压爆发:[88]}}});
+})();
+const RULE_PREDICATE_OPERATORS = Object.freeze({ equal: '==', notEqual: '!=', greater: '>', greaterOrEqual: '>=', less: '<', lessOrEqual: '<=' });
+const DOMAIN_SIGNAL_PRESETS = Object.freeze({
+  '极简地域时令': Object.freeze(['geo.regions','time.seasons']),
+  '气候三轴与晴雨': Object.freeze(['geo.regions','sky.weatherKinds','axis.temperature','axis.moisture','axis.mana']),
+  '五槽物候与跨系统伴生': Object.freeze(['slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance','upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
+});
+
+// ---- catalog/weatherLoreCatalog.js ----
+// Pure data: shipping-worldbook compatibility layer, overridden by explicit rules.
+const weatherLegacyPresets = {
+  "流星雨": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"chaseAliases":["流星"]},
+  "台风": {"tier":"region","sky":{"weatherCondition":"wind"},"time":{"months":[4,5,6,7,8]},"effects":{"baseOverride":{"label":"狂风暴雨","kind":"storm","icon":"thunder","skipKinds":["storm"],"skipSameIcon":false}}},
+  "龙卷风": {"tier":"region","sky":{"weatherCondition":"wind"},"time":{"months":[1,2,3,4,5,6],"periods":["noon"]},"effects":{"baseOverride":{"label":"烈风骤卷","kind":"storm","icon":"wind","skipKinds":["storm"],"skipSameIcon":false}}},
+  "沙尘暴": {"tier":"region","sky":{"weatherCondition":"wind","anyOfTriggers":[{"type":"baseKinds","baseKinds":["wind","storm"]},{"type":"climates","climates":["arid_desert","storm_desert"]}]},"axes":{"temp":[38,100],"moist":[0,42]},"effects":{"baseOverride":{"label":"沙暴蔽日","kind":"storm","icon":"sand_heat","skipKinds":[],"skipSameIcon":true}}},
+  "暴风雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[1,2,3,10,11,12]},"effects":{"baseOverride":{"label":"暴风雪","kind":"storm","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
+  "飓风": {"tier":"region","sky":{"weatherCondition":"any"},"effects":{"baseOverride":{"label":"狂风暴雨","kind":"storm","icon":"thunder","skipKinds":["storm"],"skipSameIcon":false}}},
+  "干热风": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain"]},"time":{"months":[1,2,3,4,5,6,7,8,9],"allowedPeriods":["morning","noon","dusk"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[52,100],"moist":[0,48]}},
+  "雾天": {"tier":"region","sky":{"weatherCondition":"mist"},"time":{"months":[10,11,12],"periods":["morning","night"]},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
+  "太阳雨": {"tier":"micro","sky":{"weatherCondition":"rain_light","allowedBaseKinds":["clear","rain_light"]},"time":{"months":[1,2,3,4,5,6],"periods":["noon"]},"celestial":{"forbidEternalNight":true},"axes":{"conditionalOverrides":[{"whenNotBaseKinds":["rain_light"],"moist":[45,100]}]},"effects":{"exemptClearOverride":true}},
+  "冻雨": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[7,8,9,10,11,12]}},
+  "冰雹": {"tier":"region","sky":{"weatherCondition":"storm"},"time":{"months":[1,2,3,4,5,6],"periods":["noon"]},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "雷暴": {"tier":"region","sky":{"weatherCondition":"storm"},"time":{"months":[4,5,6,7,8,9],"periods":["dusk","night"]},"effects":{"baseOverride":{"label":"雷暴","kind":"storm","icon":"thunder","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "云海与云瀑": {"tier":"region","sky":{"weatherCondition":"any","anyOfTriggers":[{"type":"justCleared"},{"type":"baseAndTag","baseKinds":["clear"],"regionTags":["mountain"]}]},"time":{"periods":["morning","dusk"]},"pool":{"priorityStep":{"order":50,"baseOdds":0.6,"chasedOdds":0.78,"blockedOdds":0.03,"whenSiteTags":["mountain"],"requireJustCleared":true}}},
+  "海浩": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[10,11,12],"periods":["morning","dusk"]}},
+  "极光爆发": {"tier":"region","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"months":[1,2,10,11,12],"periods":["night"],"regionMonthOverrides":{"bernes_fog":[10,11,12,1,2]}},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"pool":{"priorityStep":{"order":30,"baseOdds":0.72,"chasedOdds":0.85,"blockedOdds":0.03,"whenRegionIds":["bernes_fog"]}},"chaseAliases":["极光"]},
+  "幻日与日晕": {"tier":"region","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"months":[10,11,12],"periods":["morning"],"allowedPeriods":["morning"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[0,24]}},
+  "钻石尘": {"tier":"micro","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"months":[10,11,12],"periods":["morning"],"allowedPeriods":["morning"]},"axes":{"temp":[0,18]}},
+  "雾凇与雪卷": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[10,11,12],"periods":["morning"]},"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
+  "海市蜃楼": {"tier":"micro","sky":{"weatherCondition":"clear"},"time":{"periods":["noon"]}},
+  "绿闪": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["morning","dusk"],"allowedPeriods":["morning","dusk"]},"celestial":{"forbidEternalNight":true},"geo":{"requiredMicroTags":["coast"]}},
+  "云海光环": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["morning","noon","dusk"]},"celestial":{"forbidEternalNight":true},"geo":{"requiredMicroTags":["mountain"]}},
+  "霞光": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"time":{"periods":["morning","dusk"],"allowedPeriods":["morning","dusk"]},"celestial":{"forbidEternalNight":true},"pool":{"priorityStep":{"order":40,"baseOdds":0.65,"chasedOdds":0.8,"blockedOdds":0.03,"whenPeriods":["dusk"],"requireJustCleared":true}},"effects":{"exemptClearOverride":true}},
+  "荧光海潮": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[1,2,3,4,5,6],"periods":["night"]}},
+  "萤火虫之夜": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[4,5,6],"periods":["night"]}},
+  "花瓣雨与落叶暴": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow"]},"time":{"months":[3,8,9],"periods":["dusk"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[38,100]}},
+  "火山灰雨": {"tier":"region","sky":{"weatherCondition":"any"}},
+  "白夜": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[5,6]}},
+  "不落黄昏": {"tier":"sovereign","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","noon","dusk"]}},
+  "声浪": {"tier":"sovereign","sky":{"weatherCondition":"any"}},
+  "沙寂夜": {"tier":"sovereign","sky":{"weatherCondition":"any"},"time":{"periods":["night"]}},
+  "垂天": {"tier":"sovereign","sky":{"weatherCondition":"any","anyOfTriggers":[{"type":"darkSky"},{"type":"baseKinds","baseKinds":["cloudy","rain","storm","snow"]}]},"time":{"periods":["morning"]}},
+  "蚀日": {"tier":"sovereign","sky":{"weatherCondition":"any"},"geo":{"allowedRegions":["kemosh"]}},
+  "眠霜": {"tier":"sovereign","sky":{"weatherCondition":"any"}},
+  "焦梦": {"tier":"sovereign","sky":{"weatherCondition":"any"}},
+  "地雨": {"tier":"sovereign","sky":{"weatherCondition":"rain"}},
+  "彩影之夜": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"pool":{"priorityStep":{"order":20,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.04,"whenCelestialGates":["blueMoon.manaTide"]}}},
+  "火龙吐息之夜": {"tier":"celestial","sky":{"weatherCondition":"clear"},"time":{"months":[4,5,6,7,8,9],"periods":["night"]}},
+  "弓与翼的霜辉": {"tier":"celestial","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true,"allOfGates":["silverMoon.bowAndWingsWindow"]}},
+  "星环连闪": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[1,2,3,4,5,6,7,8,9],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true,"allOfGates":["ringVisible"]}},
+  "金丝垂星": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["dusk"],"allowedPeriods":["dusk"]},"celestial":{"forbidEternalNight":true}},
+  "夜之眼": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"temp":[0,44]}},
+  "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
+  "魔力落潮": {"tier":"mana","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaEbb"]},"effects":{"globalScope":"always","astroBannerNote":"新月·魔力落潮"}},
+  "魔力失衡": {"tier":"mana","sky":{"weatherCondition":"any"},"axes":{"magic":[56,100]},"pool":{"conflictWithGlobalMana":true}},
+  "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"}},
+  "翠雷": {"tier":"region","sky":{"weatherCondition":"storm"}},
+  "生之雨": {"tier":"region","sky":{"weatherCondition":"rain"}},
+  "祝圣恩典日": {"tier":"grace","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"weekdays":["日"],"festivals":["神恩日"],"weekdayOrFestivalMode":"or"}},
+  "地动": {"tier":"sovereign","sky":{"weatherCondition":"any"},"geo":{"allowedRegions":["beast_steppe"]}},
+  "史莱姆雨": {"tier":"region","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","storm"]},"geo":{"excludeLocationKeywords":["艾瑟嘉德","伯伦斯枢纽"]},"celestial":{"allOfGates":["blueMoon.manaTide"]},"pool":{"priorityStep":{"order":10,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.03,"whenCelestialGates":["blueMoon.manaTide"],"requiresEnabled":"魔力涨潮"}}},
+  "蒲公英天": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain","storm"]},"time":{"months":[1,2,3]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[40,100]}},
+  "浮鲸云": {"tier":"region","sky":{"weatherCondition":"any"}},
+  "银叶潮": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"time":{"months":[1,2,3],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"conditionalOverrides":[{"whenMonths":[4,5,6,7,8,9,10,11,12],"magic":[52,100]}]}},
+  "兽祖的风息": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","storm"]},"geo":{"locationInRegion":{"augustium":"驰原"}},"axes":{"temp":[36,100]}},
+  "妖精迷岚": {"tier":"region","sky":{"weatherCondition":"mist","forbidBaseKinds":["snow","rain","storm"]},"axes":{"temp":[34,100]},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
+  "亮闪闪菌群": {"tier":"region","sky":{"weatherCondition":"mist"},"time":{"periods":["night"]},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
+  "海灯水母潮": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[4,5,6],"periods":["night"]},"chaseAliases":["水母潮"]},
+  "彩鳞风": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain","storm"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[40,100]}},
+  "微灵游火": {"tier":"micro","sky":{"weatherCondition":"any"},"time":{"periods":["night"]}},
+  "龙迹云": {"tier":"region","sky":{"weatherCondition":"any"}},
+  "冷火雾": {"tier":"micro","sky":{"weatherCondition":"mist","allowedBaseKinds":["mist"]},"time":{"periods":["night"]},"geo":{"regionOrMicroTags":{"regionIds":["wailing_swamp"],"microTags":["swamp","battlefield"]}},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
+  "血色残阳": {"tier":"micro","sky":{"weatherCondition":"any"},"time":{"months":[7,8,9],"periods":["dusk"],"allowedPeriods":["dusk"]},"celestial":{"forbidEternalNight":true},"geo":{"requiredMicroTags":["battlefield"]}},
+  "紫梦晚风": {"tier":"micro","sky":{"weatherCondition":"any","allowedBaseKinds":["clear","cloudy"]},"time":{"periods":["dusk","night"],"allowedPeriods":["dusk","night"]},"axes":{"temp":[40,100]}},
+  "虚海倒影": {"tier":"region","sky":{"weatherCondition":"any"}},
+  "焚天巨影": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]}},
+  "旅者的金风": {"tier":"grace","sky":{"weatherCondition":"any"}},
+  "铁火云幕群": {"tier":"micro","sky":{"weatherCondition":"any"},"geo":{"requiredMicroTags":["forge"]}},
+  "彩绘色天穹": {"tier":"grace","sky":{"weatherCondition":"any"},"celestial":{"forbidEternalNight":true}},
+  "天帷大彗": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[3,4,6,8,10,11]},"celestial":{"allOfGates":["cometVisible"]},"chaseAliases":["天帷彗星","天帷星"],"pool":{"randomEligible":false},"effects":{"exemptClearOverride":true}},
+  "星钟归中": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"allOfGates":["skyClockWindow"]}},
+  "掩映双星之摆": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"allOfGates":["doubleStarAlign"]}},
+  "映天": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true}},
+  "怜生之慈雨": {"tier":"grace","sky":{"weatherCondition":"rain"},"time":{"periods":["night"]}},
+  "裂云之光瀑": {"tier":"grace","sky":{"weatherCondition":"any"},"time":{"periods":["night"]},"celestial":{"forbidEternalNight":true}},
+  "海天回流": {"tier":"region","sky":{"weatherCondition":"any"}},
+  "地震": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "海啸": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "三色海雾登陆": {"tier":"disaster","sky":{"weatherCondition":"mist"},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
+  "咆哮带南移": {"tier":"disaster","sky":{"weatherCondition":"any"},"effects":{"baseOverride":{"label":"烈风骤卷","kind":"storm","icon":"wind","skipKinds":["storm"],"skipSameIcon":false}}},
+  "黑沙过境": {"tier":"disaster","sky":{"weatherCondition":"wind"},"effects":{"baseOverride":{"label":"沙暴蔽日","kind":"storm","icon":"sand_heat","skipKinds":[],"skipSameIcon":true}}},
+  "魔力爆鸣": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "黑色地狱": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "蚀界魔力倒灌": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "腐雨": {"tier":"disaster","sky":{"weatherCondition":"storm"},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "绿瘴": {"tier":"disaster","sky":{"weatherCondition":"mist"},"effects":{"baseOverride":{"label":"浊雾笼罩","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
+  "火风暴": {"tier":"disaster","sky":{"weatherCondition":"storm"},"time":{"months":[7,8,9]},"effects":{"baseOverride":{"label":"灼风烈焰","kind":"storm","icon":"sand_heat","skipKinds":["storm","wind"],"skipSameIcon":true}},"geo":{"subRegionByRegion":{"augustium":"augustium_forge"}}},
+  "冻灾": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12]}},
+  "白霜": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "大雪灾": {"tier":"disaster","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[1,11,12]},"effects":{"baseOverride":{"label":"暴风雪","kind":"storm","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
+  "空层错位": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "死霾": {"tier":"disaster","sky":{"weatherCondition":"mist"},"effects":{"baseOverride":{"label":"浊雾笼罩","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
+  "凝露": {"tier":"micro","sky":{"weatherCondition":"any","forbidBaseKinds":["snow"]},"time":{"allowedPeriods":["morning"]},"geo":{"requiredMicroTags":["forest"]}},
+  "圣艾尔摩之火": {"tier":"micro","sky":{"weatherCondition":"storm"},"axes":{"conditionalOverrides":[{"whenNotBaseKinds":["storm"],"moist":[80,100]}]},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "游光": {"tier":"micro","sky":{"weatherCondition":"any","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","noon"]}},
+  "归火石息": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["dusk"]}},
+  "瞬霜": {"tier":"micro","sky":{"weatherCondition":"snow_or_cold"},"time":{"allowedPeriods":["morning"]},"axes":{"temp":[0,26]}},
+  "大地骤醒": {"tier":"micro","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","rain_light"]}},
+  "纱虹": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["noon"]},"geo":{"requiredMicroTags":["citySquare"]}},
+  "地脉断裂": {"tier":"disaster","sky":{"weatherCondition":"any"}},
+  "陨石坠落": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"periods":["night"]}},
+  "蝗灾": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"months":[3,4,5,6,7,8,9],"periods":["night"]}},
+  "大旱": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"months":[4,5,6,7,8,9]}},
+  "魔力干涸": {"tier":"disaster","sky":{"weatherCondition":"any"},"pool":{"conflictWithGlobalMana":true}},
+  "绚丽霞光": {"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","dusk"]},"sky":{"forbidBaseKinds":["snow","storm"]},"pool":{"priorityStep":{"order":40,"baseOdds":0.65,"chasedOdds":0.8,"blockedOdds":0.03,"whenPeriods":["dusk"],"requireJustCleared":true}},"effects":{"exemptClearOverride":true}},
+  "极寒雪暴": {"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
+  "魔力暴走": {"pool":{"conflictWithGlobalMana":true}},
+  "魔力枯竭": {"pool":{"conflictWithGlobalMana":true}},
+  "魔力紊乱": {"pool":{"conflictWithGlobalMana":true}}
+};
+// Structured weather/disaster effects. Kept as an additive overlay so legacy gates and
+// pool tuning above remain untouched; explicit card rules can still replace these fields.
+const weatherEffectOverlay = {
+  '台风': { axisDeltas:{temp:-8,moist:18}, slotPulses:{cold:.08,drought:-.28,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
+  '龙卷风': { axisDeltas:{temp:-4,moist:8}, slotPulses:{imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
+  '沙尘暴': { axisDeltas:{temp:10,moist:-18}, slotPulses:{heat:.22,drought:.36,imbalance:.26}, safetyDelta:-10, disasterTier:'L1' },
+  '暴风雪': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
+  '飓风': { baseOverride:{label:'狂风烈风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, axisDeltas:{moist:4}, slotPulses:{imbalance:.28}, safetyDelta:-14, disasterTier:'L1' },
+  '冰雹': { slotPulses:{cold:.20,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
+  '雷暴': { slotPulses:{heat:-.18,drought:-.22,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
+  '干热风': { slotPulses:{heat:.28,drought:.22}, safetyDelta:-7, disasterTier:'L1' },
+  '冻雨': { slotPulses:{cold:.28,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
+  '火山灰雨': { slotPulses:{heat:.24,drought:.24,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
+  '海天回流': { slotPulses:{drought:-.24,imbalance:.24}, safetyDelta:-8, disasterTier:'L1' },
+  '龙迹云': { slotPulses:{heat:.22,drought:.18}, safetyDelta:-6, disasterTier:'L1' },
+  '暖雪': { suppressBaseOverride:true, slotPulses:{cold:-.18}, safetyDelta:0, disasterTier:'L1' },
+  '翠雷': { suppressBaseOverride:true, slotPulses:{mana:.06,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
+  '生之雨': { slotPulses:{drought:-.18,mana:.06,imbalance:-.18}, safetyDelta:0, disasterTier:'L1' },
+  '魔力涨潮': { slotPulses:{mana:.28}, safetyDelta:0, disasterTier:'L1' },
+  '魔力落潮': { slotPulses:{mana:-.32}, safetyDelta:0, disasterTier:'L1' },
+  '魔力失衡': { slotPulses:{mana:.24,imbalance:.30}, safetyDelta:-8, disasterTier:'L1' },
+  '眠霜': { slotPulses:{cold:.24,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
+  '焦梦': { slotPulses:{heat:.24,drought:.18,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
+  '蚀日': { slotPulses:{heat:.22,mana:.10,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
+  '地动': { slotPulses:{imbalance:.26}, safetyDelta:-8, disasterTier:'L1' },
+  '声浪': { slotPulses:{drought:-.10,imbalance:.12}, safetyDelta:-6, disasterTier:'L1' },
+  '垂天': { slotPulses:{cold:-.12,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
+  '祝圣恩典日': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '旅者的金风': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '彩绘色天穹': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '怜生之慈雨': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '裂云之光瀑': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '史莱姆雨': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
+  '瞬霜': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
+  '大雪灾': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.58,imbalance:.34}, safetyDelta:-22, disasterTier:'L2' },
+  '冻灾': { baseOverride:{label:'酷寒冰封',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.36}, safetyDelta:-22, disasterTier:'L2' },
+  '大旱': { baseOverride:{label:'赤地千里',kind:'clear',icon:'sun',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.55,heat:.26,imbalance:.32}, safetyDelta:-18, disasterTier:'L2' },
+  '腐雨': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.60,imbalance:.42,mana:.08}, safetyDelta:-20, disasterTier:'L2' },
+  '咆哮带南移': { baseOverride:{label:'烈风骤卷',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.30,imbalance:.38}, safetyDelta:-22, disasterTier:'L2' },
+  '黑沙过境': { baseOverride:{label:'沙暴蔽日',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.48,heat:.22,imbalance:.42}, safetyDelta:-24, disasterTier:'L2' },
+  '火风暴': { baseOverride:{label:'灼风烈焰',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{heat:.62,drought:.45,imbalance:.48}, safetyDelta:-28, disasterTier:'L2' },
+  '绿瘴': { baseOverride:{label:'浊雾笼罩',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{heat:.15,imbalance:.40}, safetyDelta:-26, disasterTier:'L2' },
+  '三色海雾登陆': { baseOverride:{label:'浓雾弥漫',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.28,imbalance:.38}, safetyDelta:-24, disasterTier:'L2' },
+  '地震': { slotPulses:{imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
+  '海啸': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.50,imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
+  '蝗灾': { slotPulses:{drought:.20,imbalance:.44}, safetyDelta:-22, disasterTier:'L2' },
+  '黑色地狱': { baseOverride:{label:'黑霾压城',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{imbalance:.36}, safetyDelta:-32, disasterTier:'L2' },
+  '蚀界魔力倒灌': { baseOverride:{label:'墨紫蚀风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.68,imbalance:.82}, safetyDelta:-38, disasterTier:'L3' },
+  '地脉断裂': { slotPulses:{mana:.75,heat:.30,imbalance:.85}, safetyDelta:-40, disasterTier:'L3' },
+  '空层错位': { baseOverride:{label:'碎云冰棱',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.48,mana:.35,imbalance:.78}, safetyDelta:-38, disasterTier:'L3' },
+  '陨石坠落': { slotPulses:{heat:.42,mana:.35,imbalance:.88}, safetyDelta:-40, disasterTier:'L3' },
+  '白霜': { baseOverride:{label:'死白霜潮',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.80,mana:.30,imbalance:.75}, safetyDelta:-40, disasterTier:'L3' },
+  '死霾': { baseOverride:{label:'死气浊霾',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.25,mana:.45,imbalance:.72}, safetyDelta:-38, disasterTier:'L3' },
+  '魔力爆鸣': { slotPulses:{mana:.58,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' },
+  '魔力干涸': { slotPulses:{mana:-.80,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' }
+};
+for (const [name, effects] of Object.entries(weatherEffectOverlay)) {
+  const prior = weatherLegacyPresets[name] || (weatherLegacyPresets[name] = {});
+  prior.effects = { ...(prior.effects || {}), ...effects };
+  if (effects.suppressBaseOverride) delete prior.effects.baseOverride;
+  if (effects.baseOverride) prior.effects.baseOverride = { ...(prior.effects.baseOverride || {}), ...effects.baseOverride };
+}
+
+const META_SKIP_NAMES = new Set(['世界天象总览','交融天象论','随机灾厄调度器','前端天象同步注入']);
+const MICRO_NAMES = new Set(['凝露','瞬霜','游光','纱虹','归火石息','大地骤醒','圣艾尔摩之火','铁火云幕群','血色残阳','冷火雾','紫梦晚风','微灵游火','绿闪','云海光环','太阳雨','海市蜃楼','钻石尘']);
+const SOVEREIGN_NAMES = new Set(['不落黄昏','声浪','沙寂夜','垂天','蚀日','眠霜','焦梦','地雨','地动']);
+const GRACE_NAMES = new Set(['祝圣恩典日','旅者的金风','彩绘色天穹','怜生之慈雨','裂云之光瀑']);
+const CELESTIAL_NAMES = new Set(['流星雨','彩影之夜','火龙吐息之夜','弓与翼的霜辉','星环连闪','金丝垂星','夜之眼','天帷大彗','星钟归中','掩映双星之摆','映天']);
+const MANA_NAMES = new Set(['魔力涨潮','魔力落潮','魔力失衡']);
+const EXAMPLE_PAREN_RE = /[（(](?:如|例如|譬如|比如)[^）)]*[）)]/g;
+const RHETORICAL_EXAMPLE_RE = /(?:^|[，。；\s）)])(?:尤以|常以|并以|其中以|而以|以)[^，。；\n]*?最为(?:显著|常见|动人|壮观)/g;
+const MACRO_BROAD_ALIASES = {
+  augustium: ['帝国', '帝国平原', '帝国腹地', '奥古斯提姆'],
+  beast_steppe: ['兽族', '草原联盟', '兽族大草原'],
+  sahra: ['萨赫拉', '赤金沙海', '沙海'],
+  kemosh: ['克摩什', '巨龙大陆']
+};
+const DEFAULT_WEATHER_BRACKET = '『』';
+
+// ---- catalog/creatureEcologyCatalog.js ----
+// Central creature ecology vocabulary.
+const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级'];
+const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
+const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
+const CREATURE_FRAGMENT_FIELDS = [
+  ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外形'], ['size', '体型'], ['habitat', '栖息地'],
+  ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途'], ['occultProperty', '性质与神秘学定性']
+];
+const CREATURE_FRAGMENT_GROUPS = [
+  ['ability', '能力'], ['drop', '材料价值', '材料与信物']
+];
+const DOSSIER_FIELDS = new Set([
+  ...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS,
+  ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
+  '生态频率', '生态频度', '生态族', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
+]);
+const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+const HABITAT_LANDMARKS = {
+  kemosh: ['灼脊火山带']
+};
+const SIZE_ORDER = ['tiny', 'medium', 'large', 'colossal'];
+const SIZE_LABELS = { tiny: '微小型', medium: '中小型', large: '大型', colossal: '超巨型' };
+const CREATURE_RARITIES = Object.freeze(['常见', '偶见', '罕见', '奇珍', '传说']);
+const RARITY_BASE = Object.freeze({ 常见: 1, 偶见: 0.5, 罕见: 0.22, 奇珍: 0.08, 传说: 0.03 });
+const CREATURE_RARITY_ALIASES = Object.freeze({ 少见: '偶见', 稀有: '罕见', 珍稀: '奇珍', 极罕见: '奇珍', 神话: '传说' });
+const SEASON_NAMES = ['春', '夏', '秋', '冬'];
+const PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night: '夜间' };
+const SITE_LANDMARKS = { sahra: ['古代星宫'] };
+const CLEAR_TWILIGHT_SPECIES = new Set(['霞翼蝶']);
+const GENERIC_LOOKUP_HINTS = /^(?:商船|破冰船|魔导客船|魔导战船|北境内海船|圣都|赤金沙海|苍白海|龙脊山脉|神迹群山)$/;
+const ECOLOGY_TERRAIN_PATTERNS = {
+  forest: /森林|树林|林地|密林|树海|果林|花海|花园|果园|林隙|针叶林|暮林|山林/,
+  mountain: /山脉|山地|山道|山路|山坡|山谷|高山|山脚|山麓|高脊|峰|峭壁|风口|岩岭|峡谷|岩柱/,
+  coast: /海岸|海边|海港|港口|海峡|远洋|大洋|海面|海湾|外海|沿海|礁|岛|航线/,
+  desert: /沙漠|沙海|荒漠|戈壁|沙地|流沙|旱坡|绿洲|匿泉/,
+  swamp: /沼泽|湿地|深沼|泥地|菌洼/,
+  forge: /铁炉堡|熔铁|锻造|熔炉|矿场|矿区|采石场|矿坑|矿道|矿洞|晶窟|工坊/,
+  battlefield: /古战场|战场|战痕|埋骨/,
+  church: /教堂|修道院|圣殿|神殿|圣域/,
+  road: /官道|军道|商道|驿道|驿站|道路|山路/,
+  citySquare: /城区|城内|市区|城镇|广场|集市|学院|王城|王庭|宫殿|古城屋檐/,
+  hotspring: /温泉|热泉|地热|暖泉|泉眼|热池/,
+  plain: /平原|台地|旷野/,
+  grassland: /草原|草地|草甸|草场|牧场|牧区|草坡|草带/,
+  farmland: /农田|麦田|田野|农垦|耕地/,
+  snowfield: /雪原|冰原|雪地|冻土|冰川|冰脊|积雪/,
+  river: /河谷|河道|河床|河滩|河流|暗河/,
+  lake: /湖|深潭/,
+  ocean: /深海|远洋|远海|大洋|外海深层/,
+  oasis: /绿洲|匿泉/,
+  volcano: /火山|熔岩|岩浆/,
+  ruin: /遗迹|废墟|旧庭|残垣|遗址/,
+  cliff: /悬崖|峭壁|高崖/,
+  cloudsea: /云海|云层|云巅/,
+  mineral: /矿脉|矿道|矿坑|矿洞|矿区|矿场|采石场|晶窟/
+};
+const WEATHER_AFFINITY_PATTERNS = {
+  thunder: /雷暴|雷雨|落雷|闪电|雷云|天雷/,
+  storm: /风暴(?!雪)|暴风(?!雨|雪)|台风|飓风/,
+  snowstorm: /暴风雪|暴雪/,
+  mist: /浓雾|大雾|雾气|雾区|雾带|海雾|云雾|菌雾|薄雾|晨雾/,
+  rain: /(?<!雷|风)雨后|雨天|阴雨|降雨|暴雨|雨中/,
+  clear: /晴朗|晴天|晴空|晴日|无云/,
+  wind: /大风(?!暴)|强风|烈风|海风|高空(?:急流|气流)|顺风/,
+  tide: /满月|月相|涨落潮|涨潮|魔力潮汐|潮汐/
+};
+const PERIOD_AFFINITY_PATTERNS = {
+  morning: /清晨|黎明|破晓|日出|早晨/,
+  noon: /白天|白昼|正午|白日/,
+  dusk: /黄昏|傍晚|日落|暮色/,
+  night: /夜晚|夜间|夜行|月夜|夜空|深夜/
+};
+const TERRAIN_ALIASES = { rainforest: 'forest', port: 'coast', city: 'citySquare', academy: 'citySquare', holy: 'church', steppe: 'grassland', wetland: 'swamp' };
+const MACRO_MICRO_TAGS = new Set(['forest', 'coast', 'mountain', 'desert', 'swamp']);
+
+const FLORA_MATERIAL_TERRAIN_ALIASES = Object.freeze({
+  '高山': ['high_altitude'], '山地': ['mountain', 'canyon'], '草原': ['grassland', 'steppe'],
+  '海洋': ['ocean', 'deep_sea'], '海岸': ['coast', 'port'], '沙漠': ['desert', 'arid'],
+  '森林': ['forest', 'rainforest'], '城镇': ['city', 'citySquare', 'town', 'port'],
+  '农田': ['farmland'], '遗迹': ['ruin', 'ruins'], '雪原': ['snowfield', 'arctic'],
+  '河湖': ['river', 'lake'], '沼泽': ['swamp', 'wetland'], '空域': ['cloudsea'],
+  '火山': ['volcano', 'lava', 'volcanic'], '圣地': ['holy', 'church', 'sanctuary'],
+  '工坊': ['forge'], '战场': ['battlefield'], '洞窟': ['cave', 'mine', 'underground'],
+});
+const FLORA_MATERIAL_TERRAIN_CANONICAL = Object.freeze({
+  rainforest: 'forest', port: 'coast', citySquare: 'city', town: 'city', steppe: 'grassland',
+  wetland: 'swamp', lava: 'volcano', volcanic: 'volcano', arctic: 'snowfield',
+  ruins: 'ruin', deep_sea: 'ocean', sanctuary: 'holy', church: 'holy',
+});
+const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze({
+  清晨: 'morning', 破晓: 'morning', 黎明: 'morning', 日出: 'morning', 上午: 'morning',
+  正午: 'noon', 午后: 'noon', 白昼: 'noon', 白天: 'noon',
+  黄昏: 'dusk', 傍晚: 'dusk', 日落: 'dusk', 暮: 'dusk',
+  夜晚: 'night', 深夜: 'night', 入夜: 'night', 夜幕: 'night', 夜间: 'night', 夜: 'night',
+});
+
+// ---- catalog/authoringCatalog.js ----
+// Authoring catalog defaults and extension slots.
+const catalogAuthFieldSlots = new Map([['celestial', new Map()], ['ecology', new Map()]]);
+function catalogAuthClone(value) {
+  if (Array.isArray(value)) return value.map(catalogAuthClone);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, catalogAuthClone(item)]));
+  return value;
+}
+function catalogAuthFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(catalogAuthFreeze); Object.freeze(value); }
+  return value;
+}
+function catalogAuthValidateGroup(slotGroup) {
+  if (!catalogAuthFieldSlots.has(slotGroup)) throw new TypeError(`Unknown catalog field slot group: ${slotGroup}`);
+  return slotGroup;
+}
+function registerCatalogFieldSlot(slotGroup, spec) {
+  catalogAuthValidateGroup(slotGroup);
+  if (!spec || typeof spec !== 'object' || typeof spec.key !== 'string' || !spec.key.trim()) throw new TypeError('Catalog field spec requires key');
+  if (!['text', 'textarea', 'select', 'number', 'tags'].includes(spec.type)) throw new TypeError('Unsupported catalog field type');
+  const dto = catalogAuthFreeze(catalogAuthClone({ ...spec, key: spec.key.trim(), label: String(spec.label ?? spec.key).trim() }));
+  catalogAuthFieldSlots.get(slotGroup).set(dto.key, dto);
+  return dto;
+}
+function listCatalogFieldSlots(slotGroup) {
+  catalogAuthValidateGroup(slotGroup);
+  return catalogAuthFreeze([...catalogAuthFieldSlots.get(slotGroup).values()].map(catalogAuthClone));
+}
+function clearCatalogFieldSlots(slotGroup) {
+  catalogAuthValidateGroup(slotGroup);
+  catalogAuthFieldSlots.get(slotGroup).clear();
+  return [];
+}
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -148,7 +985,6 @@ function recentPoolIds(history, msgId, field, limit = 3) {
 
 // ---- rulePredicates.js ----
 'use strict';
-
 // Shared, domain-neutral rule predicates. Domain-specific vocabulary stays in
 // the owning engine; these helpers only evaluate already-normalized values.
 function rulePredicatesNumber(value) {
@@ -1086,33 +1922,6 @@ function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = p
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
-const CALENDAR_OPENING_HOURS = {清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
-const CALENDAR_OPENING_SEASONS = [ ['春','春季','初春'],['夏','夏季','盛夏'],['秋','秋季','金秋','深秋'],['冬','冬季','寒冬','隆冬'] ];
-const SEASONS = ['初春', '初春', '初春', '盛夏', '盛夏', '盛夏', '金秋', '金秋', '金秋', '寒冬', '寒冬', '寒冬'];
-const MONTH_NAMES = [
-  '苏醒之月', '新芽之月', '风信之月',
-  '辉光之月', '繁盛之月', '旅人之月',
-  '丰收之月', '赤叶之月', '静谧之月',
-  '霜降之月', '长夜之月', '星见之月'
-];
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
-
-const PERIODS = [
-  { id: 'morning', label: '晨', startHour: 5, endHour: 10 },
-  { id: 'noon', label: '午', startHour: 11, endHour: 16 },
-  { id: 'dusk', label: '暮', startHour: 17, endHour: 19 },
-  { id: 'night', label: '夜', startHour: 20, endHour: 4 }
-];
-
-const FESTIVALS = {
-  '1-1': '创生之日',
-  '5-1': '夏至祭',
-  '9-1': '慰灵日',
-  '12-21': '冬至夜',
-  '12-30': '神恩日',
-  '12-31': '神恩日'
-};
-
 function periodFromHour(hour) {
   const h = ((Number(hour) || 0) % 24 + 24) % 24;
   if (h >= 5 && h <= 10) return 'morning';
@@ -1392,328 +2201,6 @@ function getCelestialState(parsed, opts) {
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
 
 // Formal default geography. Author-reviewed boundaries and microclimates are data, not runtime patches.
-const REGIONS = [
-  {
-    id: "exile_frozen",
-    name: "西北大陆",
-    shortName: "西北大陆",
-    adminRegions: ["诺斯加德","阿斯塔利亚"],
-    nx: 0.295,
-    ny: 0.27,
-    climateType: "arctic",
-    seasonal: [[14,34,46],[28,38,48],[16,42,47],[6,46,50]],
-    coldBias: true,
-    tags: ["arctic","snowfield","exile","ancient_ruin"],
-    keywords: ["绝东关","血苔原","废渣山","毒麦原","隐风关","永冻冰港","北部冻海","深海大漩涡","寒渊海峡","永冻冰原与放逐之地","西北大陆"],
-    notes: "极北酷寒，星环不可见；5至6月白夜整夜浅暮不见星穹与极光；受白霜之潮直接威胁。",
-    subRegions: [
-      {"id":"exile_ice_port","name":"深海大漩涡","regionId":"exile_frozen","axisDelta":{"temp":-2,"moist":8,"magic":0},"tags":["ocean","arctic"],"keywords":["深海大漩涡"],"polygon":[[0.3491,0.3215],[0.3518,0.3213],[0.3862,0.3164],[0.383,0.3229],[0.3853,0.3568],[0.3962,0.3975],[0.4097,0.4047],[0.3721,0.4558],[0.3595,0.4337],[0.3359,0.3931],[0.3235,0.3605],[0.3162,0.3505],[0.3303,0.3365]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"西北大陆外缘的极寒漩涡海域，暗流与碎冰使航行极度危险。","ringHiddenOverride":false,"whiteNightOverride":false,"safetyBaseOverride":10,"legacyNames":["永冻冰港与冻海"]},
-      {"id":"exile_blood_tundra","name":"血苔原与绝东放逐带","regionId":"exile_frozen","axisDelta":{"temp":0,"moist":-4,"magic":4},"tags":["arctic","snowfield","exile","battlefield"],"keywords":["毒麦原","放逐之地","废渣山","绝东关","血苔原","隐风关"],"polygon":[[0.2415572525541756,0],[0.321597,0.229147],[0.319969,0.291938],[0.349091,0.321512],[0.285465,0.375057],[0.258955,0.416586],[0.239804,0.420165],[0.203781,0.423428],[0.170127,0.453661],[0.132881,0.464229],[0,0.33093512534894487],[0,0]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"干寒风雪与古战痕交错的血苔荒原，隐风关守望放逐带。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"exile_hidden_wind","name":"永冻冰原北部","regionId":"exile_frozen","axisDelta":{"temp":-4,"moist":2,"magic":2},"tags":["ocean","coast","arctic","snowfield"],"keywords":["北部冻海","永冻冰港","永冻冰原（北）","寒渊海峡"],"polygon":[[0.319969,0.291938],[0.321597,0.229147],[0.2415572525541756,0],[0.55175433687686,0],[0.516463,0.28157],[0.50314,0.238862],[0.477629,0.219769],[0.461119,0.247087],[0.41996,0.281337],[0.407403,0.310694],[0.403708,0.336366],[0.402055,0.336381],[0.386242,0.316402],[0.351827,0.321295],[0.338433,0.30962]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["永冻冰原北","永冻冰原（北）"],"notes":"西北大陆北缘的冻海、寒渊海峡与永冻冰港。","ringHiddenOverride":true,"whiteNightOverride":true,"legacyNames":["隐风关与寒渊海峡"]},
-    ]
-  },
-  {
-    id: "nosgard",
-    name: "诺斯加德联盟",
-    shortName: "诺斯加德",
-    adminRegions: ["诺斯加德"],
-    nx: 0.635,
-    ny: 0.365,
-    climateType: "subarctic_maritime",
-    seasonal: [[28,48,48],[44,52,50],[30,56,49],[16,62,50]],
-    tags: ["arctic_edge","coast","snowfield","forest","hotspring"],
-    keywords: ["诺斯加德","内苍白海","外苍白海","白港","凛风渡","霜镜港","雾凇海岸","白曜城","云息盆地","鎏金沃土","琥珀加德","灰岩镇","霜叶之森","林歌城","风切半岛","风切堡","龙吼堡垒","长夜之境","永夜长垣","挽歌堡","凛冬大学","诸王陵寝","北境内海船","热泉坊","诺斯加德联盟"],
-    notes: "受苍白海调节较冰原温和，冬季多雪与海浩；白港北段属极北圈，星环不可见且盛夏有白夜。",
-    subRegions: [
-      {"id":"nosgard_whiteport","name":"极北苍白海与白夜圈层","regionId":"nosgard","axisDelta":{"temp":-4,"moist":8,"magic":2},"tags":["coast","arctic_edge","city"],"keywords":["白港","破冰船"],"polygon":[[0.566276,0.275582],[0.577531,0.275484],[0.590719,0.27572],[0.664578,0.279233],[0.671575,0.287256],[0.682341,0.288435],[0.688242,0.286433],[0.845149,0.286773],[0.926925,0.287452],[1.0,0.289151],[1.0,0.0],[0.55175434,0.0],[0.516463,0.28157],[0.537711,0.29518],[0.56230992,0.36967571],[0.537991,0.292066],[0.5487609,0.27158102],[0.548738,0.27142],[0.54883362,0.27144269],[0.549018,0.271092],[0.5495292,0.27160776]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"极北不冻海港，星环不可见且盛夏有白夜。","ringHiddenOverride":true,"whiteNightOverride":true,"legacyNames":["白港（极北白夜圈）"]},
-      {"id":"nosgard_frostcoast","name":"无尽海北海与风切半岛","regionId":"nosgard","axisDelta":{"temp":-6,"moist":6,"magic":4},"tags":["coast","snowfield","hotspring"],"keywords":["风切半岛","风切堡","龙吼堡垒","霜镜港","热泉坊"],"polygon":[[0.728968,0.473062],[0.724447,0.454374],[0.717665,0.443614],[0.719819,0.436207],[0.722062,0.411956],[0.701596,0.41212],[0.692999,0.373449],[0.679261,0.352639],[0.665244,0.345429],[0.654738,0.342437],[0.650126,0.343261],[0.65355,0.319117],[0.653125,0.308492],[0.657318,0.302364],[0.65933,0.27958],[0.664578,0.279233],[0.671575,0.287256],[0.682341,0.288435],[0.688242,0.286433],[0.845149,0.286773],[0.926925,0.287452],[1,0.289151],[1,0.443876],[0.907914,0.460316],[0.823196,0.433308],[0.730583,0.480424]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"风切半岛与东北海岸，寒风挟海雾，沿岸有地热温泉。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["霜镜与雾凇海岸"]},
-      {"id":"nosgard_valleys","name":"鎏金沃土地带","regionId":"nosgard","axisDelta":{"temp":4,"moist":-2,"magic":0},"tags":["forest","plain","hotspring"],"keywords":["琥珀加德","灰岩镇","鎏金沃土"],"polygon":[[0.6184,0.455],[0.6221,0.4343],[0.6366,0.4331],[0.655431,0.38197],[0.657674,0.400158],[0.657768,0.419821],[0.665999,0.434263],[0.671318,0.437846],[0.673966,0.454294],[0.675991,0.469143],[0.695646,0.470352],[0.717665,0.443614],[0.724447,0.454374],[0.730583,0.480424],[0.725525,0.499356],[0.713899,0.506435],[0.702055,0.51823],[0.6955,0.5167],[0.6883,0.5218],[0.659,0.5241],[0.5995,0.46],[0.5897,0.4576],[0.6024,0.4552],[0.6182,0.4562]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["琥珀谷","林歌乡"],"notes":"受地热谷地温润调节的诺斯加德内陆。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["鎏金沃土与琥珀谷"]},
-      {"id":"nosgard_windcut","name":"诺斯加德腹地","regionId":"nosgard","axisDelta":{"temp":-2,"moist":0,"magic":4},"tags":["city","forest","mountain","snowfield","coast"],"keywords":["白曜城","林歌城","凛冬大学","凛风渡","诺斯加德联盟","霜叶之森","挽歌堡","雾凇海岸","永夜长垣","云息盆地","长夜之境"],"polygon":[[0.617756,0.455042],[0.589681,0.457614],[0.568226,0.433408],[0.563,0.371878],[0.537991,0.292066],[0.549018,0.271092],[0.561458,0.283643],[0.572539,0.297409],[0.581633,0.320578],[0.593077,0.363088],[0.63558,0.367507],[0.647635,0.373898],[0.655431,0.38197],[0.637109,0.431485],[0.622038,0.434316]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["诺斯加德"],"notes":"诺斯加德腹地王都、森地与近长夜幕线的聚落。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["风切半岛与长夜边塞"]},
-      {"id":"frost_ridge_spine","name":"永冻冰原南部","regionId":"nosgard","axisDelta":{"temp":-4,"moist":4,"magic":2},"tags":["mountain","forest","snowfield"],"keywords":["低语针叶林带","碎冕冰脊","雪下小屋","永冻冰原（南）","诸王陵寝"],"polygon":[[0.4097,0.4047],[0.4046,0.4122],[0.3962,0.3975],[0.3853,0.3568],[0.383,0.3229],[0.3862,0.3164],[0.4021,0.3364],[0.4074,0.3107],[0.42,0.2813],[0.4611,0.2471],[0.4776,0.2198],[0.5031,0.2389],[0.5165,0.2816],[0.5377,0.2952],[0.563,0.3718],[0.5662,0.406],[0.5682,0.4334],[0.5707,0.4373],[0.5657,0.4362],[0.5594,0.4222],[0.535,0.4217],[0.5307,0.4071],[0.5251,0.3986],[0.5224,0.3835],[0.5166,0.3701],[0.5025,0.359],[0.4913,0.351],[0.4696,0.3618],[0.4507,0.3649],[0.4089,0.4067]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["低语针叶林","永冻冰原南","永冻冰原（南）"],"notes":"永冻冰原南缘的高寒针叶林和碎冕冰脊，星环可见。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["碎冕高脊与低语针叶林"]},
-      {"id":"nosgard_inner_pale_sea","name":"内苍白海","regionId":"nosgard","axisDelta":{"temp":-1,"moist":10,"magic":0},"tags":["ocean","coast","arctic_edge"],"keywords":["内苍白海"],"polygon":[[0.657042,0.343752],[0.662307,0.344239],[0.679261,0.352639],[0.692999,0.373449],[0.701596,0.41212],[0.722062,0.411956],[0.719819,0.436207],[0.717665,0.443614],[0.695646,0.470352],[0.675991,0.469143],[0.671318,0.437846],[0.665999,0.434263],[0.657768,0.419821],[0.655431,0.38197],[0.644893,0.371772],[0.651061,0.361285]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"白港以南较湿润的内海湾。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"nosgard_outer_pale_sea","name":"外苍白海","regionId":"nosgard","axisDelta":{"temp":-4,"moist":8,"magic":2},"tags":["ocean","arctic_edge"],"keywords":["北境内海船","苍白海","外苍白海"],"polygon":[[0.549018,0.271092],[0.566276,0.275582],[0.577531,0.275484],[0.590719,0.27572],[0.65933,0.27958],[0.660171,0.289248],[0.657318,0.302364],[0.653032,0.309147],[0.653499,0.318979],[0.652508,0.327591],[0.650126,0.343261],[0.654738,0.342437],[0.657042,0.343752],[0.651061,0.361285],[0.644893,0.371772],[0.639879,0.369638],[0.63558,0.367507],[0.593077,0.363088],[0.584008,0.328574],[0.572539,0.297409],[0.561458,0.283643]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"偏冷的北境外海与破冰航线。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-  {
-    id: "augustium",
-    name: "奥古斯提姆帝国腹地",
-    shortName: "帝国腹地",
-    adminRegions: ["奥古斯提姆"],
-    nx: 0.535,
-    ny: 0.565,
-    climateType: "temperate_plain",
-    seasonal: [[50,48,50],[66,52,52],[48,46,50],[32,44,48]],
-    tags: ["plain","city","farmland","road","church","forge","battlefield"],
-    keywords: ["奥古斯提姆","艾瑟嘉德","艾瑟尼亚","辉光台地","维里迪斯","金谷城","红丘省","暮林城","风车镇","索莱尔","翠庭城","渡鸦港","驰原省","红叶镇","铁炉堡","熔铁城","帝国","奥古斯提姆帝国腹地","帝国腹地"],
-    notes: "四季分明的大陆中心平原，官道与农垦繁盛；沿海渡鸦港偶受海风影响。",
-    subRegions: [
-      {"id":"augustium_capital","name":"王都中部腹地","regionId":"augustium","axisDelta":{"temp":2,"moist":0,"magic":4},"tags":["city","church","plain"],"keywords":["艾瑟嘉德","艾瑟尼亚省","奥古斯提姆帝国","白石修道院","白石镇","金谷城","维里迪斯省","辉光台地"],"polygon":[[0.5126,0.5758],[0.4946,0.5547],[0.4916,0.5292],[0.4856,0.5152],[0.482,0.4895],[0.4929,0.4926],[0.5043,0.4743],[0.5227,0.4562],[0.5388,0.4586],[0.5506,0.4569],[0.5611,0.4651],[0.5666,0.4809],[0.5706,0.4904],[0.5716,0.5033],[0.5718,0.554],[0.5681,0.5761],[0.5422,0.5714]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["艾瑟尼亚","维里迪斯","奥古斯提姆","艾瑟加德","皇宫内院","圣殿内院"],"notes":"中心王都与台地城邦，气候平和繁华。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["帝都辉光台地"]},
-      {"id":"augustium_redhill","name":"帝国东部行省地区","regionId":"augustium","axisDelta":{"temp":0,"moist":4,"magic":0},"tags":["plain","farmland","forest"],"keywords":["风车镇","红丘省","暮林城"],"polygon":[[0.666239,0.572756],[0.66799,0.573222],[0.621954,0.615591],[0.587412,0.596911],[0.568131,0.576129],[0.571845,0.554043],[0.571583,0.503316],[0.570275,0.490208],[0.553337,0.45795],[0.573491,0.45761],[0.583761,0.45829],[0.593256,0.455911],[0.599486,0.459999],[0.659036,0.524069],[0.658382,0.537014],[0.65913,0.550286]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["红丘","红丘农垦与暮林带","暮林","农垦","风车丘","麦田"],"notes":"多晨露薄雾的丰饶农林丘陵。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["红丘农垦与暮林带"]},
-      {"id":"augustium_chiyuan","name":"帝国东南部行省地区","regionId":"augustium","axisDelta":{"temp":2,"moist":-4,"magic":0},"tags":["road","plain","coast"],"keywords":["翠庭城","索莱尔省","索莱尔沿海"],"polygon":[[0.571729,0.703819],[0.550889,0.695401],[0.536954,0.665719],[0.517576,0.64839],[0.529397,0.645672],[0.536373,0.640575],[0.533079,0.629362],[0.524119,0.62152],[0.506719,0.623346],[0.506988,0.609897],[0.511966,0.598334],[0.508603,0.587717],[0.512564,0.575806],[0.542198,0.571402],[0.568131,0.576129],[0.587412,0.596911],[0.621954,0.615591],[0.617373,0.641254],[0.620496,0.65942],[0.609664,0.660881],[0.603372,0.673521],[0.583653,0.69245]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["索莱尔","索莱尔镇"],"notes":"开阔官道、秋林古道与索莱尔东南缘沿海地带。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["驰原商道与索莱尔"]},
-      {"id":"augustium_raven","name":"帝国东南沿海地带","regionId":"augustium","axisDelta":{"temp":0,"moist":10,"magic":2},"tags":["coast","port","city"],"keywords":["东海航线区","帝国沿海地带","渡鸦港","魔导客船","商船"],"polygon":[[0.571729,0.703819],[0.583653,0.69245],[0.603372,0.673521],[0.609664,0.660881],[0.620496,0.65942],[0.617373,0.641254],[0.621954,0.615591],[0.66799,0.573222],[0.68452,0.607287],[0.674945,0.679952],[0.657667,0.720159],[0.664626,0.752071],[0.653726,0.759858],[0.64646,0.749475],[0.63704,0.744048],[0.62116,0.753015],[0.610994,0.742647],[0.60918,0.727733],[0.580476,0.722224]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["东海航线","渡鸦港沿海"],"notes":"受海风调节、较腹地湿润的帝国商港。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["渡鸦港沿海"]},
-      {"id":"augustium_forge","name":"帝国西部行省地区","regionId":"augustium","axisDelta":{"temp":4,"moist":-5,"magic":2},"tags":["forge","mountain","road","plain","battlefield"],"keywords":["驰原省","红叶镇","铁炉堡","熔铁城"],"polygon":[[0.404964,0.527719],[0.415541,0.535636],[0.426449,0.522647],[0.441952,0.496484],[0.458035,0.484932],[0.471988,0.481534],[0.481952,0.489519],[0.485616,0.515174],[0.491614,0.52922],[0.494575,0.554703],[0.512564,0.575806],[0.508603,0.587717],[0.511966,0.598334],[0.506988,0.609897],[0.506719,0.623346],[0.499461,0.596815],[0.476921,0.582461],[0.458193,0.582854],[0.442269,0.598978],[0.435094,0.636214],[0.415557,0.662029],[0.400377,0.657333],[0.400704,0.602295],[0.407767,0.580318],[0.407487,0.559508],[0.403469,0.545744],[0.402534,0.540009],[0.403375,0.534929]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["驰原","赤原","古战场","索莱尔古战场"],"notes":"西部行省的驰原、古战场与铁炉城镇。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["铁炉堡与熔铁矿区"]},
-      {"id":"frost_ridge_bishops","name":"帝国北部行省地区","regionId":"augustium","axisDelta":{"temp":-16,"moist":4,"magic":0},"tags":["snowfield","cold","city","mountain"],"keywords":["碧霜省","冰峨镇","霜临城","银溪镇"],"polygon":[[0.458,0.4849],[0.455,0.4714],[0.4478,0.4635],[0.4452,0.4478],[0.4395,0.4353],[0.4266,0.4287],[0.4124,0.4155],[0.4089,0.4067],[0.4507,0.3649],[0.4696,0.3618],[0.4913,0.351],[0.5025,0.359],[0.5166,0.3701],[0.5224,0.3835],[0.5251,0.3986],[0.5307,0.4071],[0.535,0.4217],[0.5594,0.4222],[0.5657,0.4362],[0.5874,0.4588],[0.5813,0.458],[0.5643,0.4578],[0.5227,0.457],[0.4932,0.4922],[0.482,0.4895],[0.472,0.4815]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["碧霜","冰峨","霜临","银溪"],"notes":"碧霜城镇河谷，雪霁常现日晕。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["碧霜省（霜临城/银溪）"]},
-      {"id":"trees_valencia","name":"帝国西南行省地区","regionId":"augustium","axisDelta":{"temp":2,"moist":-6,"magic":6},"tags":["academy","city"],"keywords":["辰钟省","时钟塔城","迷雾村"],"polygon":[[0.5067,0.6233],[0.5241,0.6215],[0.5331,0.6294],[0.5364,0.6406],[0.5294,0.6457],[0.5176,0.6484],[0.4998,0.6521],[0.4822,0.6809],[0.4667,0.6985],[0.4693,0.6929],[0.4677,0.6896],[0.4646,0.6865],[0.4656,0.6763],[0.4439,0.6509],[0.4205,0.6577],[0.4169,0.6629],[0.4351,0.6362],[0.4423,0.599],[0.4582,0.5829],[0.4769,0.5825],[0.4995,0.5968]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["辰钟","时钟塔","时钟塔内城","迷雾村"],"notes":"帝国西南辰钟省的温带城镇，时钟塔内城受专属结界护持。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["瓦伦蒂亚与辰钟内城"]},
-    ]
-  },
-  {
-    id: "bernes_fog",
-    name: "伯伦斯法环与雾晶港",
-    shortName: "伯伦斯·雾晶",
-    adminRegions: ["雾晶港"],
-    nx: 0.688,
-    ny: 0.547,
-    climateType: "mist_coast",
-    seasonal: [[42,66,62],[56,64,65],[44,68,63],[30,52,66]],
-    tags: ["coast","port","mist","arcane","academy"],
-    keywords: ["雾晶港","伯伦斯","伯伦斯法环","伯伦斯枢纽","汐潮学园区","照雾台地","雾晶学院","伯伦斯法环与雾晶港","伯伦斯·雾晶"],
-    notes: "终年多雨雪与三色海雾，唯12月（星见之月）海雾散尽极易见极光；枢纽与雾晶学院受结界庇护。",
-    subRegions: [
-      {"id":"bernes_port","name":"雾晶港湾与照雾台地","regionId":"bernes_fog","axisDelta":{"temp":0,"moist":6,"magic":0},"tags":["coast","port","mist","city","academy"],"keywords":["雾晶港","照雾台地"],"polygon":[[0.702824,0.518648],[0.701889,0.519631],[0.701149,0.533969],[0.694701,0.548389],[0.692901,0.564441],[0.686576,0.563209],[0.6662,0.5728],[0.6591,0.5503],[0.6584,0.537],[0.659,0.5241],[0.6883,0.5218],[0.6955,0.5167],[0.702055,0.51823]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["雾晶学院","学院","学院区","汐潮学园区","伯伦斯"],"notes":"三色海雾常聚港湾，12月多澄澈极光。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"bernes_nexus","name":"伯伦斯法环与高空枢纽","regionId":"bernes_fog","axisDelta":{"temp":-4,"moist":-10,"magic":10},"tags":["arcane","mountain","holy"],"keywords":["伯伦斯法环","伯伦斯枢纽"],"polygon":[[0.666239,0.572756],[0.686576,0.563209],[0.692901,0.564441],[0.700588,0.57477],[0.701522,0.581325],[0.70093,0.588622],[0.693865,0.601225],[0.68452,0.607287],[0.66799,0.573222]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"公理结界稳定的高空浮枢魔力带。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-  {
-    id: "vania_peaks",
-    name: "神迹群山与梵尼亚",
-    shortName: "梵尼亚云巅",
-    adminRegions: ["梵尼亚"],
-    nx: 0.42,
-    ny: 0.487,
-    climateType: "high_alpine",
-    seasonal: [[34,52,56],[48,56,58],[36,50,56],[20,54,55]],
-    tags: ["mountain","high_altitude","cliff","cloudsea","holy"],
-    keywords: ["梵尼亚","翼民圣国","神迹群山","圣都","主峰圣域","穹顶圣域","群峰地带","栖羽城","净羽台","光砾坪","曙峰","月岭","浴羽屿","群山空域","泣歌云海","泣空遗迹","艾琉德雷姆","山脚聚集地","风切崖","神迹群山与梵尼亚","梵尼亚云巅","艾琉德雷姆·尼尔","艾琉德雷姆尼尔"],
-    notes: "高海拔云巅圣域，垂直气候剧烈；雨后破晓黄昏极易生云海云瀑，高空慎防空层错位与乱流。",
-    subRegions: [
-      {"id":"vania_sanctum","name":"圣都主峰区域","regionId":"vania_peaks","axisDelta":{"temp":-2,"moist":-4,"magic":8},"tags":["holy","mountain","high_altitude","cliff","cloudsea"],"keywords":["梵尼亚","山脚聚集地","圣日镇","翼民圣国","圣都","主峰圣域","穹顶圣域","云巢屿","月池屿","眠云岭","霜崖"],"polygon":[[0.3701,0.4975],[0.371431,0.462068],[0.3721,0.4558],[0.4097,0.4047],[0.4124,0.4155],[0.4266,0.4287],[0.4395,0.4353],[0.4452,0.4478],[0.4478,0.4635],[0.455,0.4714],[0.458,0.4849],[0.442,0.4965],[0.4272,0.522],[0.416101,0.535636],[0.404607,0.527443],[0.3879,0.5291],[0.379,0.5034]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["神迹群山","群峰地带","栖羽城","净羽台","光砾坪","曙峰","月岭","浴羽屿","群山空域","泣歌云海","泣空遗迹","泣空遗迹（艾琉德雷姆·尼尔）","风切崖","炽岭","艾琉德雷姆","艾琉德雷姆·尼尔","艾琉德雷姆尼尔"],"notes":"梵尼亚圣都主峰、翼民聚落与周边云海高崖。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["圣都主峰圣域"]},
-    ]
-  },
-  {
-    id: "beast_steppe",
-    name: "兽族大草原",
-    shortName: "兽族大草原",
-    adminRegions: ["兽族联盟"],
-    nx: 0.255,
-    ny: 0.585,
-    climateType: "steppe",
-    seasonal: [[48,42,48],[64,46,50],[46,36,48],[26,38,46]],
-    tags: ["grassland","plain","wind","steppe"],
-    keywords: ["兽族联盟","卡拉什利亚斯","风语草原","恒风草原","月隐谷原","风痕草原","风信子城","石蒜城","鼠族王国","比比喇泊","兽爪湖","葱茵湖","鹿鸣峡湾","风泣雪原","巨熊城","天霜王国","兽族大草原"],
-    notes: "风脉辽阔的长风草海，春多绒风、夏秋警惕旱季火风暴、初冬警惕冻灾封原。",
-    subRegions: [
-      {"id":"beast_kalash","name":"恒风草原南部","regionId":"beast_steppe","axisDelta":{"temp":2,"moist":-4,"magic":0},"tags":["grassland","wind","steppe"],"keywords":["葱茵湖","风信子城","兽爪湖","月隐谷原","风痕草原","兽族联盟"],"polygon":[[0.2686,0.6126],[0.2727,0.5551],[0.271273,0.576526],[0.298883,0.59316],[0.308975,0.581558],[0.3238,0.5692],[0.327975,0.553747],[0.3375,0.5479],[0.35271,0.549779],[0.358253,0.542277],[0.3878,0.5291],[0.404403,0.527883],[0.4022,0.5385],[0.4035,0.5457],[0.405898,0.554101],[0.407487,0.559508],[0.408,0.5824],[0.4006,0.6014],[0.400438,0.62769],[0.400377,0.657333],[0.387788,0.671421],[0.382554,0.683055],[0.3481,0.6753],[0.324284,0.68788],[0.267112,0.684717],[0.267919,0.672328],[0.276095,0.664363],[0.277609,0.645779],[0.27983,0.636752]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["卡拉什平原"],"notes":"长风不息的开阔牧场与部落王庭。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["风语与恒风大草原"]},
-      {"id":"beast_lakes","name":"恒风草原北部","regionId":"beast_steppe","axisDelta":{"temp":0,"moist":4,"magic":0},"tags":["plain","grassland","wind","steppe"],"keywords":["恒风草原","石蒜城","鼠族王国"],"polygon":[[0.387756,0.529057],[0.358253,0.542277],[0.35271,0.549779],[0.337549,0.547884],[0.327975,0.553747],[0.323817,0.569174],[0.308975,0.581558],[0.298883,0.59316],[0.271273,0.576526],[0.272735,0.55508],[0.268623,0.612595],[0.27289480386417264,0.5520166649204741],[0.261159,0.51647],[0.284615,0.495332],[0.316201,0.483206],[0.346853,0.446502],[0.371431,0.462068],[0.37007,0.497515],[0.379368,0.503944]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"恒风草原北部的石蒜城与鼠族地带。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["河湖峡湾与鼠族谷"]},
-      {"id":"beast_frost","name":"风泣雪原与北部地区","regionId":"beast_steppe","axisDelta":{"temp":-3,"moist":4,"magic":2},"tags":["snowfield","steppe","grassland","wind"],"keywords":["风泣雪原","巨熊城","天霜王国"],"polygon":[[0.203781,0.423428],[0.239804,0.420165],[0.249252,0.439705],[0.25592,0.472123],[0.284615,0.495332],[0.261159,0.51647],[0.231485,0.508912],[0.225161,0.524953],[0.219274,0.527903],[0.213204,0.533782],[0.210418,0.545463],[0.201091,0.564366],[0.176502,0.582844],[0.160997,0.584755],[0.14808,0.60714],[0.124766,0.549298],[0.133441,0.495493],[0.132881,0.464229],[0.170127,0.453661]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["风蚀荒原","啸风沙原","沉沙砾谷","沉沙谷","晶脉荒丘","匿泉","风泣雪原区域"],"notes":"较群山大裂谷温和的北部雪原，西侧兼有风蚀荒原与干燥砾谷。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["风泣雪原与天霜北疆"]},
-      {"id":"storm_desert_behemoth","name":"巡天王庭区域","regionId":"beast_steppe","axisDelta":{"temp":-2,"moist":0,"magic":8},"tags":["desert","wind","holy"],"keywords":["暴风沙漠","卡拉什利亚斯","巡天巨兽/巡天王庭","巡天巨兽","巡天王庭","巨兽背庭"],"polygon":[[0.268623,0.612595],[0.263605,0.613398],[0.257243,0.614653],[0.256288,0.597684],[0.23956,0.598667],[0.231991,0.591621],[0.22358,0.590146],[0.196558,0.571945],[0.19617,0.569906],[0.201091,0.564366],[0.210418,0.545463],[0.213204,0.533782],[0.219274,0.527903],[0.225161,0.525117],[0.231485,0.508912],[0.261159,0.51647],[0.268074,0.537608],[0.27289480386417264,0.5520166649204742]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["巡天王庭","巡天巨兽","巨兽背庭"],"notes":"干燥沙暴与五日必雨并存；巨兽护持近域，背庭为安全城镇。","ringHiddenOverride":false,"whiteNightOverride":false,"climateTypeOverride":"storm_desert","fiveDayRainRule":true,"seasonalOverride":[[62,22,54],[78,24,55],[60,20,54],[42,20,52]],"safetyBaseOverride":64,"legacyNames":["巡天王庭（巨兽背庭）"]},
-      {"id":"beast_windwhisper","name":"风语大草原","regionId":"beast_steppe","axisDelta":{"temp":2,"moist":-4,"magic":0},"tags":["grassland","wind","steppe","plain"],"keywords":["风语草原"],"polygon":[[0.14808,0.60714],[0.160997,0.584755],[0.176502,0.582844],[0.201091,0.564366],[0.196558,0.571945],[0.214328,0.583264],[0.232551,0.59244],[0.240214,0.599158],[0.255934,0.598267],[0.257243,0.614653],[0.26845,0.612039],[0.27983,0.636752],[0.277609,0.645779],[0.276095,0.664363],[0.267919,0.672328],[0.267112,0.684717],[0.224597,0.717193],[0.182357,0.729647],[0.178277,0.694634],[0.171334,0.67991],[0.166974,0.653294],[0.15357,0.63404],[0.147111,0.616484]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"长风掠过的开阔大草原。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"beast_rift_valley","name":"群山大裂谷","regionId":"beast_steppe","axisDelta":{"temp":-6,"moist":8,"magic":2},"tags":["mountain","canyon","river","grassland"],"keywords":["比比喇泊","鹿鸣峡湾"],"polygon":[[0.258955,0.416586],[0.285465,0.375057],[0.314177,0.350289],[0.32351,0.36049],[0.3359,0.3931],[0.372057,0.455848],[0.371431,0.462068],[0.346853,0.446502],[0.316201,0.483206],[0.295683,0.490645],[0.284615,0.495332],[0.274802,0.486811],[0.25592,0.472123],[0.249252,0.439705],[0.239804,0.420165]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"较风泣雪原更冷的北缘峡谷、河湖带。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-  {
-    id: "dragon_spine",
-    name: "龙脊山脉与冬帷林海",
-    shortName: "龙脊·冬帷",
-    adminRegions: ["兽族联盟"],
-    nx: 0.112,
-    ny: 0.558,
-    climateType: "volcanic_geothermal",
-    seasonal: [[54,62,56],[70,68,58],[52,60,56],[34,58,55]],
-    tags: ["volcano","mountain","forest","hotspring","wetland"],
-    keywords: ["龙脊山脉","龙眠之地","冬帷林海","冬帷林盘","蒸云腹林","烬骨谷","龙眠余烬","天镜湖","龙渊京","蝾螈王朝","炽岭","龙脊山脉与冬帷林海","龙脊·冬帷"],
-    notes: "活火山地热与湿热林海交织，温差大、多蒸汽热雾与暖雪；深处受曜日龙姬眠梦余波影响。",
-    subRegions: [
-      {"id":"dragon_winter_forest","name":"冬帷与沉眠之地","regionId":"dragon_spine","axisDelta":{"temp":2,"moist":8,"magic":0},"tags":["forest","hotspring","wetland"],"keywords":["冬帷林海","龙眠之地","冬帷林盘","蒸云腹林"],"polygon":[[0,0.577787],[0,0.33093512534894476],[0.132881,0.464229],[0.133441,0.495493],[0.124766,0.549298],[0.063671,0.556141]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"热泉水汽升腾、四季常见暖雾的密林。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["冬帷与蒸云腹林"]},
-      {"id":"dragon_mirror_lake","name":"天镜湖湿地","regionId":"dragon_spine","axisDelta":{"temp":0,"moist":4,"magic":6},"tags":["hotspring","city","mountain","wetland"],"keywords":["龙渊京","蝾螈王朝","天镜湖湿地"],"polygon":[[0.059061,0.670916],[0.0828,0.6367],[0.118206,0.614219],[0.147111,0.616484],[0.15357,0.63404],[0.166974,0.653294],[0.171334,0.67991],[0.178277,0.694634],[0.182357,0.729647],[0.17918,0.771922],[0.13854,0.800191],[0.127996,0.776761],[0.069817,0.744573],[0.0592,0.7104],[0.0599,0.7005],[0.0586,0.6961],[0.053392,0.679327]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["天镜湖"],"notes":"湖光映空、受古龙眠梦魔力余波浸润。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["龙渊京与天镜湖"]},
-      {"id":"dragon_ember_ridge","name":"烬骨谷与炽岭火山带","regionId":"dragon_spine","axisDelta":{"temp":12,"moist":-10,"magic":8},"tags":["volcano","hotspring","ash"],"keywords":["龙脊山脉","烬骨谷","龙眠余烬","炽岭"],"polygon":[[0.047417,0.687536],[0.08282,0.636658],[0.118206,0.614219],[0.147111,0.616484],[0.14808,0.60714],[0.124766,0.549298],[0.063671,0.556141],[0.0,0.577787],[0.0,0.646762],[0.0,0.694287],[0.026065,0.671171],[0.0407205,0.68848941]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"地热炙烤与火山灰气交织的高温荒谷。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-  {
-    id: "kemosh",
-    name: "克摩什大陆",
-    shortName: "克摩什大陆",
-    adminRegions: ["克摩什大陆"],
-    nx: 0.088,
-    ny: 0.855,
-    climateType: "dragon_wild",
-    seasonal: [[64,46,66],[82,48,70],[66,44,66],[48,42,64]],
-    tags: ["volcano","dragon","ash","ruin"],
-    keywords: ["克摩什","巨龙大陆","龙头大陆","绝望之巢","巨龙之井","尖刺山","克摩什大陆"],
-    notes: "极西巨龙盘踞之异土，多火山灰与燥热乱流；全大陆唯有此处可见上位奇观「蚀日」。",
-    subRegions: [
-      {"id":"kemosh_nest","name":"绝望之巢与灰烬荒岭","regionId":"kemosh","axisDelta":{"temp":4,"moist":-4,"magic":4},"tags":["volcano","ash","dragon"],"keywords":["绝望之巢","克摩什","巨龙大陆","龙头大陆"],"polygon":[[0.13854,0.800191],[0.13245517107291918,0.8154921846222939],[0,0.9293998495084488],[0,0.694287],[0.026065,0.671171],[0.059235,0.710368],[0.069817,0.744573],[0.127996,0.776761]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"炽灰漫空、巨龙气息盘桓的高热地段。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"kemosh_well","name":"巨龙之井与尖刺山","regionId":"kemosh","axisDelta":{"temp":-2,"moist":2,"magic":10},"tags":["volcano","ruin","dragon"],"keywords":["巨龙之井","尖刺山"],"polygon":[[0,0.9293998495084488],[0.13245517107291918,0.8154921846222939],[0.144009,0.845504],[0.144569,0.8827],[0.157279,0.912194],[0.147092,0.936773],[0.142046,0.994779],[0.15565135787793966,1],[0,1]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"魔力乱流最为活跃的险峻群峰与深井。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-  {
-    id: "elven_court",
-    name: "精灵王庭 · 卢森提亚",
-    shortName: "精灵王庭",
-    adminRegions: ["精灵王庭"],
-    nx: 0.205,
-    ny: 0.835,
-    climateType: "magical_forest_coast",
-    seasonal: [[52,56,68],[66,60,70],[50,54,68],[38,50,66]],
-    tags: ["forest","coast","arcane","fairy","cliff"],
-    keywords: ["精灵王庭","卢森提亚","卢泰西亚","艾尔文海姆","眠根谷","星辰崖","烁露林间","白焰港","星冕港","暗澜群岛","沉月城","黑方舟","西部海峡","北部边境带","东部山林区","中央平原区","南部沿海带","东南山海区","曙光瞭望","精灵王庭 · 卢森提亚"],
-    notes: "世界树与海洋滋养的丰沛魔力半岛，德鲁伊元素与星穹天象交融极盛，外海暗澜群岛暗流涌动。",
-    subRegions: [
-      {"id":"elven_capital","name":"卢泰西亚王庭与平原","regionId":"elven_court","axisDelta":{"temp":0,"moist":0,"magic":6},"tags":["forest","arcane","fairy","city","plain"],"keywords":["精灵王庭","卢泰西亚","中央平原区","卢森提亚"],"polygon":[[0.229748,0.837551],[0.218066,0.844761],[0.211058,0.862622],[0.19704,0.879171],[0.175255,0.867616],[0.139287,0.799863],[0.17918,0.771922],[0.223008,0.821244]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"世界树根脉拂润的常青古林王都。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["卢森提亚王城与林间平原"]},
-      {"id":"elven_root_cliff","name":"世界树地区","regionId":"elven_court","axisDelta":{"temp":-4,"moist":4,"magic":4},"tags":["forest","cliff","fairy"],"keywords":["艾尔文海姆","北部边境带","东部山林区","眠根谷","曙光瞭望","烁露林间"],"polygon":[[0.182357,0.729647],[0.224597,0.717193],[0.267112,0.684717],[0.324284,0.68788],[0.308304,0.729827],[0.309986,0.755062],[0.290548,0.777518],[0.276418,0.782434],[0.25941,0.799313],[0.252539,0.817639],[0.245541,0.832799],[0.229748,0.837551],[0.223008,0.821244],[0.202542,0.797157],[0.191515,0.786014],[0.184319,0.777493],[0.17918,0.771922]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"世界树与眠根谷的古林，烁露林间延展至王庭东侧。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["眠根谷与星辰北崖"]},
-      {"id":"elven_ports","name":"白焰星冕沿海港带","regionId":"elven_court","axisDelta":{"temp":2,"moist":8,"magic":2},"tags":["coast","port","arcane"],"keywords":["白焰港","南部沿海带","西部海峡","星冕港"],"polygon":[[0.19704,0.879171],[0.1862,0.918334],[0.157279,0.912194],[0.144569,0.8827],[0.144009,0.845504],[0.1324551710729192,0.815492184622294],[0.13854,0.800191],[0.139287,0.799863],[0.175255,0.867616]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"暖湿海风与港口魔法灯火相映的海岸。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"elven_dark_isles","name":"暗澜群岛外海与黑方舟","regionId":"elven_court","axisDelta":{"temp":-4,"moist":10,"magic":8},"tags":["coast","island","arcane"],"keywords":["暗澜群岛","沉月城","黑方舟"],"polygon":[[0.342469,1],[0.1556513578779396,1],[0.142046,0.994779],[0.147092,0.936773],[0.157279,0.912194],[0.1862,0.918334],[0.215489,0.939477],[0.233992,0.886583],[0.254921,0.849612],[0.254551,0.832905],[0.25371,0.81488],[0.25941,0.799313],[0.276418,0.782434],[0.290548,0.777518],[0.29195,0.784884],[0.296903,0.802417],[0.289875,0.828249],[0.285342,0.865735],[0.271784,0.902314],[0.297052,0.918502],[0.324367,0.936801]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"魔流沉郁、海雾深锁的外海群岛。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["暗澜群岛与沉月黑方舟"]},
-      {"id":"elven_star_cliff","name":"星辰海崖地区","regionId":"elven_court","axisDelta":{"temp":-2,"moist":6,"magic":4},"tags":["coast","cliff","mountain","fairy","arcane"],"keywords":["东南山海区","星辰崖"],"polygon":[[0.218066,0.844761],[0.229748,0.837551],[0.245541,0.832799],[0.25371,0.81488],[0.254921,0.849612],[0.233054,0.887955],[0.215223,0.940455],[0.1862,0.918334],[0.19704,0.879171],[0.211058,0.862622]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"精灵东南临海高崖，星风掠过山海。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-  {
-    id: "endless_trees",
-    name: "无尽树海与瓦伦蒂亚",
-    shortName: "无尽树海",
-    adminRegions: ["无尽树海","奥古斯提姆"],
-    nx: 0.39,
-    ny: 0.77,
-    climateType: "rainforest",
-    seasonal: [[52,78,62],[64,84,65],[52,76,62],[42,70,60]],
-    tags: ["rainforest","forest","river","ruin","academy"],
-    keywords: ["无尽树海","瓦伦蒂亚","诺瓦·瓦伦蒂亚","诺瓦尔河","诺瓦尔峡谷","永寂雷林","永寂密林","真菌洼地","埋骨圣所","黑色据点","文明哨站","生态瓶","臭鱼窝","无尽地城","边陲之国","无尽树海与瓦伦蒂亚"],
-    notes: "受渊脉龙姬影响终年湿冷多雨的巨型魔法雨林；瓦伦蒂亚内城与时钟塔内城有气候结界护持。",
-    subRegions: [
-      {"id":"trees_thunder_rot","name":"无尽树海中部","regionId":"endless_trees","axisDelta":{"temp":-2,"moist":8,"magic":6},"tags":["rainforest","ruin","swamp"],"keywords":["臭鱼窝","生态瓶","无尽树海","永寂密林","埋骨圣所"],"polygon":[[0.290548,0.777518],[0.309986,0.755062],[0.345562,0.758177],[0.373934,0.777054],[0.41201107157536737,0.7820770647578997],[0.395241,0.820706],[0.383354,0.847645],[0.380326,0.850201],[0.37342,0.879963],[0.348814,0.85433],[0.332666,0.828571],[0.289875,0.828249],[0.296903,0.802417],[0.291763,0.784556]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"终年闷湿多雷暴与菌雾的深邃原始雨林。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["永寂雷林与真菌洼地"]},
-      {"id":"trees_outposts","name":"无尽树海北部","regionId":"endless_trees","axisDelta":{"temp":0,"moist":4,"magic":-2},"tags":["river","road","forest"],"keywords":["黑色据点","诺瓦尔河","诺瓦尔河流域","诺瓦尔峡谷","文明哨站","真菌洼地"],"polygon":[[0.309986,0.755062],[0.308304,0.729827],[0.324284,0.68788],[0.348097,0.675323],[0.382554,0.683055],[0.391926,0.688268],[0.417905,0.698264],[0.4368,0.7265],[0.444069,0.73043],[0.444849,0.747237],[0.44489,0.748326],[0.423618,0.759675],[0.418149,0.773399],[0.414596,0.768811],[0.40936,0.770449],[0.41201107157536737,0.7820770647578998],[0.373934,0.777054],[0.345562,0.758177]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"河谷湿气与外围边陲营地聚落带。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["诺瓦尔河谷与前哨带"]},
-      {"id":"trees_valencia_city","name":"瓦伦蒂亚区域","regionId":"endless_trees","axisDelta":{"temp":2,"moist":-6,"magic":6},"tags":["academy","city","rainforest"],"keywords":["诺瓦·瓦伦蒂亚城","瓦伦蒂亚公国","无尽地城"],"polygon":[[0.3919,0.6883],[0.382554,0.683055],[0.387788,0.671421],[0.400377,0.657333],[0.4169,0.6629],[0.4205,0.6577],[0.4439,0.6509],[0.4656,0.6763],[0.4646,0.6865],[0.4693,0.6929],[0.45321,0.735599],[0.4368,0.7265],[0.4179,0.6983]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["瓦伦蒂亚","诺瓦·瓦伦蒂亚","瓦伦蒂亚内城"],"notes":"无尽树海的瓦伦蒂亚独立城邦；内城结界隔绝极端风雨。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"trees_south_coast","name":"无尽树海南部与沿海","regionId":"endless_trees","axisDelta":{"temp":1,"moist":8,"magic":4},"tags":["rainforest","coast","forest","ruin"],"keywords":["边陲之国","永寂雷林"],"polygon":[[0.289875,0.828249],[0.332666,0.828571],[0.348814,0.85433],[0.37342,0.879963],[0.407498,0.917773],[0.395872,0.99898],[0.342469,1],[0.324367,0.936801],[0.297052,0.918502],[0.271708,0.902772],[0.285342,0.865735]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"无尽树海南缘的永寂雷林与潮湿沿海。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-  {
-    id: "wailing_swamp",
-    name: "悲鸣沼泽",
-    shortName: "悲鸣沼泽",
-    adminRegions: ["悲鸣沼泽"],
-    nx: 0.468,
-    ny: 0.848,
-    climateType: "necrotic_swamp",
-    seasonal: [[46,74,58],[58,76,60],[44,72,58],[34,68,56]],
-    tags: ["swamp","undead","ruin","mist"],
-    keywords: ["悲鸣沼泽","骸响之都","伯恩·瑞瑟喃斯","永夜盟约","诺克瓦罗斯","黑沼镇","龙骨丘陵","亡灵帝国"],
-    notes: "亡灵死气与阴冷浓雾终年徘徊的南境绝域，雾夜易生冷火鬼火与死霾。",
-    subRegions: [
-      {"id":"swamp_resonance","name":"沼泽南部亡灵地带","regionId":"wailing_swamp","axisDelta":{"temp":-2,"moist":-4,"magic":6},"tags":["city","undead","swamp"],"keywords":["伯恩·瑞瑟喃斯（骸响之都）","诺克瓦罗斯","亡灵帝国","永夜盟约"],"polygon":[[0.395872,0.99898],[0.407498,0.917773],[0.37342,0.879963],[0.380326,0.850201],[0.382905,0.848628],[0.417535,0.839285],[0.46258,0.87365],[0.51308,0.880842],[0.52842,0.89901],[0.54726,0.887643],[0.559819,0.884497],[0.573052,0.897278],[0.587518,0.880958],[0.5681419682283647,1]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["伯恩·瑞瑟喃斯","骸响之都"],"notes":"亡灵都会，阴凉魔导暗灯与冷雾交织。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["骸响之都（永夜盟约）"]},
-      {"id":"swamp_blackmire","name":"悲鸣沼泽西部地区","regionId":"wailing_swamp","axisDelta":{"temp":0,"moist":8,"magic":2},"tags":["swamp","mist"],"keywords":["白色据点","悲鸣沼泽","第一前哨站","黑沼镇"],"polygon":[[0.44489,0.748326],[0.455829,0.749801],[0.463204,0.78636],[0.480096,0.81099],[0.482765,0.837765],[0.461739,0.863654],[0.46258,0.87365],[0.417535,0.839285],[0.382905,0.848628],[0.41201107157536737,0.7820770647578997],[0.40936,0.770449],[0.414596,0.768811],[0.418149,0.773399],[0.423618,0.759675]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["深沼","深沼雾区","黑沼"],"notes":"湿泥重雾弥漫、多鬼火冷光的沼泽低地。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["黑沼镇与深沼雾区"]},
-      {"id":"swamp_bonehills","name":"悲鸣沼泽东部地区","regionId":"wailing_swamp","axisDelta":{"temp":-4,"moist":0,"magic":8},"tags":["ruin","undead","swamp"],"keywords":["龙骨丘陵"],"polygon":[[0.58544,0.85523],[0.578098,0.862868],[0.587518,0.880958],[0.573052,0.897278],[0.559819,0.884497],[0.54726,0.887643],[0.52842,0.89901],[0.51308,0.880842],[0.46258,0.87365],[0.461739,0.863654],[0.482765,0.837765],[0.480096,0.81099],[0.521441,0.827953],[0.559569,0.834344]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"荒丘遗骸遍布、阴寒魔力凝聚之域。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["龙骨丘陵与诺克瓦罗斯"]},
-    ]
-  },
-  {
-    id: "sahra",
-    name: "萨赫拉赤金沙海",
-    shortName: "萨赫拉沙海",
-    adminRegions: ["萨赫拉"],
-    nx: 0.528,
-    ny: 0.735,
-    climateType: "arid_desert",
-    seasonal: [[70,14,44],[90,10,46],[74,16,45],[52,18,44]],
-    tags: ["desert","oasis","canyon","coast_east"],
-    keywords: ["萨赫拉","赤金沙海","绿洲城邦区","阿兹哈尔","拜特·纳尔","拜特纳尔","达尔·苏克","达尔苏克","巴哈尔港","鹰之山脉","阿勒穆特","金蚀荒海","金砂旱坡","萨赫拉赤金沙海","萨赫拉沙海"],
-    notes: "烈日炎烤的赤金汪洋，8月进入沙暴高发季；日落岩壁偶现归火石息，夜空星象澄澈。",
-    subRegions: [
-      {"id":"sahra_oasis","name":"沙漠绿洲地区","regionId":"sahra","axisDelta":{"temp":-4,"moist":12,"magic":0},"tags":["oasis","city","desert"],"keywords":["阿兹哈尔","拜特·纳尔","赤金沙海","达尔·苏克","绿洲城邦区","拜特纳尔","达尔苏克"],"polygon":[[0.531347,0.732423],[0.485462,0.751431],[0.45321,0.735599],[0.459427,0.719512],[0.466716,0.698473],[0.482196,0.680867],[0.499798,0.652068],[0.517576,0.64839],[0.536954,0.665719],[0.550889,0.695401]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"坎儿井与棕榈荫蔽下的凉爽绿洲聚落。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["阿兹哈尔绿洲城邦"]},
-      {"id":"sahra_dunes","name":"沙漠腹地","regionId":"sahra","axisDelta":{"temp":4,"moist":-4,"magic":0},"tags":["desert","wind"],"keywords":["金蚀荒海","萨赫拉联邦","金砂旱坡"],"polygon":[[0.504261,0.782788],[0.485462,0.751431],[0.53172,0.732095],[0.550889,0.695401],[0.571729,0.703819],[0.580476,0.722224],[0.575273,0.751747],[0.564131,0.773833],[0.553831,0.801113]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["萨赫拉","赤金沙海腹地","萨赫拉沙海"],"notes":"极旱炽日与流沙狂飙的核心荒漠。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["赤金与金蚀沙海腹地"]},
-      {"id":"sahra_coast","name":"沙漠东部沿海","regionId":"sahra","axisDelta":{"temp":-2,"moist":16,"magic":2},"tags":["coast","port","desert"],"keywords":["巴哈尔港","东部海岸区"],"polygon":[[0.580476,0.722224],[0.60918,0.727733],[0.610994,0.742647],[0.5907504430810744,0.8216309902348505],[0.59357,0.845398],[0.58544,0.85523],[0.559569,0.834344],[0.554257,0.801468],[0.504261,0.782788],[0.553831,0.801113],[0.564131,0.773833],[0.575273,0.751747]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"面临无尽东海、兼具海汽与热风的港口。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["巴哈尔港东岸"]},
-      {"id":"sahra_eagle","name":"南部群山群","regionId":"sahra","axisDelta":{"temp":-8,"moist":-2,"magic":4},"tags":["mountain","canyon","desert"],"keywords":["阿勒穆特","鹰之山脉"],"polygon":[[0.45321,0.735599],[0.485462,0.751431],[0.504261,0.782788],[0.554257,0.801468],[0.559569,0.834344],[0.521441,0.827953],[0.480096,0.81099],[0.463204,0.78636],[0.455829,0.749801],[0.44489,0.748326],[0.444849,0.747237],[0.444069,0.73043]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"高峻风化峡谷，日落后岩壁偶现归火石息。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["鹰之山脉岩岭"]},
-    ]
-  },
-  {
-    id: "solentis",
-    name: "索伦蒂斯与碎星群岛",
-    shortName: "索伦蒂斯",
-    adminRegions: ["索伦蒂斯"],
-    nx: 0.695,
-    ny: 0.785,
-    climateType: "tropical_marine",
-    seasonal: [[60,58,54],[76,68,56],[62,60,55],[48,52,52]],
-    tags: ["coast","ocean","port","island"],
-    keywords: ["索伦蒂斯","潮汐王座","漂流环礁","银月湾","银帆城","珍珠湾","风暴堡","怒涛海峡","镇海坝","琉璃镇","香氛港","冲积大平原","赛瑞利亚","苍籁剧场","碎星群岛","蓝泪岛","星眠之岛","落星之岛","龙角港","外海岛链","无尽海","魔导战船","索伦蒂斯与碎星群岛"],
-    notes: "温暖繁荣的海洋贸易带，盛夏至初秋沿海谨防台风；潮汐王座内环受深海法阵庇护。",
-    subRegions: [
-      {"id":"solentis_bay","name":"大陆内海岸线地区与平原","regionId":"solentis","axisDelta":{"temp":0,"moist":0,"magic":0},"tags":["coast","port","plain","city"],"keywords":["冲积大平原","琉璃镇","香氛港","银帆城","银月湾核心区"],"polygon":[[0.5907504430810744,0.8216309902348505],[0.610994,0.742647],[0.62116,0.753015],[0.63704,0.744048],[0.64646,0.749475],[0.653726,0.759858],[0.664626,0.752071],[0.670547,0.763397],[0.686802,0.779841],[0.67968,0.799593],[0.664207,0.808389],[0.657016,0.814145],[0.645122,0.815154],[0.633154,0.833836],[0.62223,0.847041],[0.60942,0.838355]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["银月湾"],"notes":"气候温煦宜人的港湾都会与商贸平原。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["银月珍珠湾与内陆平原"]},
-      {"id":"solentis_throne","name":"大陆外海岸线地区与近海","regionId":"solentis","axisDelta":{"temp":-2,"moist":6,"magic":8},"tags":["ocean","island","arcane"],"keywords":["潮汐王座","魔导战船","索伦蒂斯王国","漂流环礁"],"polygon":[[0.733186,0.782342],[0.747458,0.801221],[0.733413,0.845876],[0.711932,0.874714],[0.691835,0.941775],[0.69558,0.974398],[0.697762078820168,1],[0.638921,0.877546],[0.626371,0.873211],[0.625562,0.859098],[0.62223,0.847041],[0.633154,0.833836],[0.645122,0.815154],[0.657016,0.814145],[0.664207,0.808389],[0.67968,0.799593],[0.686802,0.779841],[0.705335,0.780266]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["索伦蒂斯","潮汐王座内环"],"notes":"魔力涌潮强盛的环礁深海法阵区。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["潮汐王座与漂流环礁"]},
-      {"id":"solentis_roaring","name":"怒涛海峡与风暴堡","regionId":"solentis","axisDelta":{"temp":-4,"moist":8,"magic":2},"tags":["ocean","coast","wind"],"keywords":["风暴堡","怒涛海峡防线","镇海坝"],"polygon":[[0.5681419682283648,1],[0.587518,0.880958],[0.578098,0.862868],[0.58544,0.85523],[0.59357,0.845398],[0.5907504430810744,0.8216309902348505],[0.60942,0.838355],[0.62223,0.847041],[0.625562,0.859098],[0.626371,0.873211],[0.638921,0.877546],[0.697762078820168,1]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["怒涛海峡"],"notes":"风浪奔涌、夏秋多阵风与海涌的海峡前哨。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"solentis_shattered","name":"无尽海中部与外海群岛","regionId":"solentis","axisDelta":{"temp":2,"moist":10,"magic":4},"tags":["ocean","island"],"keywords":["蓝泪岛","龙角港","落星之岛","碎星群岛","星眠之岛","无尽海"],"polygon":[[0.731984,0.480953],[0.725532,0.498821],[0.713851,0.506031],[0.702055,0.51823],[0.701149,0.533969],[0.694701,0.548389],[0.692901,0.564441],[0.700588,0.57477],[0.701522,0.581325],[0.70093,0.588622],[0.696108,0.600897],[0.68452,0.607287],[0.674945,0.679952],[0.706208,0.71243],[0.710515,0.743813],[0.704997,0.78015],[0.733186,0.782342],[0.747458,0.801221],[0.763324,0.78008],[0.780016,0.810424],[0.798731,0.840158],[0.847155,0.83113],[0.931536,0.779752],[1.0,0.779323],[1.0,0.443876],[0.907914,0.460316],[0.823196,0.433308],[0.75061537,0.47023272]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"星辉海面与零散群岛航道。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["碎星外海群岛与航线"]},
-      {"id":"solentis_pearl_isles","name":"珍珠湾岛屿","regionId":"solentis","axisDelta":{"temp":1,"moist":8,"magic":2},"tags":["ocean","island","coast","port"],"keywords":["外海岛链区","珍珠湾"],"polygon":[[0.657667,0.720159],[0.674945,0.679952],[0.706208,0.71243],[0.710515,0.743813],[0.704997,0.78015],[0.686802,0.779841],[0.670547,0.763397],[0.664626,0.752071]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["外海岛链"],"notes":"温湿海风环绕的珍珠湾近岸岛链。","ringHiddenOverride":false,"whiteNightOverride":false},
-      {"id":"solentis_south_ocean","name":"无尽海南部海域岛屿区","regionId":"solentis","axisDelta":{"temp":2,"moist":10,"magic":4},"tags":["ocean","island","coast"],"keywords":["苍籁剧场","赛瑞利亚"],"polygon":[[0.763324,0.78008],[0.780016,0.810424],[0.798731,0.840158],[0.847155,0.83113],[0.931536,0.779752],[1,0.779323],[1,1],[0.69829,1],[0.691835,0.941775],[0.711932,0.874714],[0.733413,0.845876],[0.747458,0.801221]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":[],"notes":"索伦蒂斯南端温暖外海与剧场岛屿。","ringHiddenOverride":false,"whiteNightOverride":false},
-    ]
-  },
-];
-
-// Narrow compatibility for old worldbooks, drafts and manual map pins.
-const LEGACY_GEO_REDIRECTS = {
-  "frost_ridge": [
-    "frost_ridge_spine",
-    "frost_ridge_bishops"
-  ],
-  "storm_desert": [
-    "storm_desert_behemoth"
-  ]
-};
-const LEGACY_REGION_TERMS = {
-  "frost_ridge": [
-    "碎冕冰脊与碧霜寒地",
-    "碧霜寒地"
-  ],
-  "storm_desert": [
-    "暴风沙漠"
-  ]
-};
-const LEGACY_SUBREGION_REDIRECTS = {
-  "frost_ridge_whitestone": "augustium_capital",
-  "bernes_academy": "bernes_port",
-  "vania_peaks_high": "vania_sanctum",
-  "vania_cloudsea": "vania_sanctum",
-  "storm_desert_sands": "beast_frost",
-  "storm_desert_crystal": "beast_frost",
-  "nosgard_custom_1": "nosgard_inner_pale_sea",
-  "nosgard_custom_2": "nosgard_outer_pale_sea",
-  "beast_steppe_custom_1": "beast_windwhisper",
-  "beast_steppe_custom_2": "beast_rift_valley",
-  "beast_steppe_custom_3": "beast_frost",
-  "endless_trees_custom_1": "trees_valencia_city",
-  "endless_trees_custom_2": "trees_south_coast",
-  "elven_court_custom_1": "elven_star_cliff",
-  "solentis_custom_1": "solentis_pearl_isles",
-  "solentis_custom_2": "solentis_south_ocean"
-};
-const LEGACY_SUBREGION_TERMS = {
-  "frost_ridge_whitestone": [
-    "白石修道院山道"
-  ],
-  "bernes_academy": [
-    "汐潮学园区（雾晶学院）"
-  ],
-  "vania_peaks_high": [
-    "栖羽曙月群峰"
-  ],
-  "vania_cloudsea": [
-    "泣歌云海与风切崖"
-  ],
-  "storm_desert_sands": [
-    "啸风沙原与沉沙谷"
-  ],
-  "storm_desert_crystal": [
-    "晶脉荒丘与匿泉"
-  ]
-};
-
-const REGION_BY_ID = {};
-const SUBREGION_BY_ID = {};
-REGIONS.forEach(r => {
-  REGION_BY_ID[r.id] = r;
-  (r.subRegions || []).forEach(sr => {
-    sr.regionId = r.id;
-    sr.keywords=[...new Set([...sr.keywords,...sr.extraTextKeywords,...(sr.legacyNames||[]),sr.name])]
-      .filter(key=>![...sr.excludedMarkers,...sr.excludedTextKeywords].includes(key));
-    SUBREGION_BY_ID[sr.id] = sr;
-  });
-});
-
 function regionsFreezeBase(value) {
   if (!value || typeof value !== 'object') return value;
   return Object.freeze(Array.isArray(value) ? value.map(regionsFreezeBase) :
@@ -2329,44 +2816,7 @@ function effGeoActiveLandmarks(raw,maxMsgId){return effGeoLandmarkRecord(raw).it
 function getActiveCustomLandmarks(vault,maxMsgId){return effGeoActiveLandmarks(vault.host.getVariables({type:'chat'})?.[CUSTOM_LANDMARK_KEY],maxMsgId);}
 
 // ---- biomeLexicon.js ----
-// Canonical biome vocabulary shared by W3 V2.1 parsers and runtime adapters.
-const biomeLexTable = Object.freeze([
-  ['forest','森林',['森林','密林','雨林','针叶林','树海','古林','林缘'],['forest','rainforest']],
-  ['grassland','草原',['草原','草甸','平原','旷野','荒原','花丘','牧场'],['grassland','steppe','plain']],
-  ['farmland','农田',['农田','麦田','耕地','果园','梯田','田垄'],['farmland']],
-  ['mountain','山地',['山地','丘陵','山谷','峡谷','垭口','山道','矿丘'],['mountain','canyon','mineral']],
-  ['alpine','高山',['高山','雪峰','峰顶','云巅','断崖','绝壁'],['high_altitude','cliff']],
-  ['desert','沙漠',['沙漠','沙海','砾漠','沙丘','旱坡','绿洲'],['desert','arid']],
-  ['snowfield','雪原',['雪原','冰原','冻土','苔原','冰川','雪坡'],['snowfield','arctic','glacier']],
-  ['swamp','沼泽',['沼泽','湿地','泥沼','芦苇荡','菌洼','雾沼'],['swamp','wetland']],
-  ['freshwater','河湖',['河湖','江河','溪涧','湖泊','泉眼','运河','峡湾','瀑布'],['river','lake','water']],
-  ['coast','海岸',['海岸','海滩','礁石','盐田','浅湾','港口码头','海峡'],['coast','port']],
-  ['ocean','海洋',['海洋','远洋','深海','外海','海沟','漩涡','孤岛'],['ocean','deep_sea','island']],
-  ['volcano','火山',['火山','熔岩带','地热裂谷','温泉谷','火山灰岭'],['volcano','hotspring','lava','volcanic']],
-  ['town','城镇',['城镇','城市','城邦','村镇','街道','广场','集市','酒馆','驿站','室内'],['city','citySquare','town','indoor','alley','road']],
-  ['workshop','工坊',['工坊','锻造炉区','铁匠铺','炼金工坊','船坞','矿冶厂'],['forge','workshop']],
-  ['cave','洞窟',['洞窟','矿洞','矿井','地下城','溶洞','地底通道','地下墓穴'],['cave','mine','underground']],
-  ['ruin','遗迹',['遗迹','古神庙','废墟','石阵','祭坛','古堡','封库'],['ruin','ruins']],
-  ['battlefield','战场',['战场','古战场','烽燧前线','关隘','埋骨地','旧坟场'],['battlefield','undead']],
-  ['sanctum','圣地',['圣地','教堂','修道院','神殿','学院塔楼','结界圣域'],['holy','church','academy','sanctuary']],
-  ['sky','空域',['空域','浮岛','云海','高空航道','浮空枢纽'],['cloudsea','sky']]
-].map(([id,label,terms,legacyTags])=>Object.freeze({id,label,terms:Object.freeze(terms),legacyTags:Object.freeze(legacyTags)})));
-const biomeLexByToken = Object.create(null);
-for (const row of biomeLexTable) for (const token of [row.id,row.label,...row.terms,...row.legacyTags]) biomeLexByToken[String(token).normalize('NFKC').trim().toLowerCase()] = row.id;
-const biomeLexNormalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
-function biomeLexResolve(value) { return biomeLexByToken[biomeLexNormalize(value)] || null; }
-function biomeLexScan(raw,tags=[]) {
-  const text = [raw,...(Array.isArray(tags)?tags:[tags])].filter(Boolean).map(String).join(' ');
-  const hits = [];
-  for (const row of biomeLexTable) if ([row.label,...row.terms,row.legacyTags].some(term => text.includes(term))) hits.push(row.id);
-  return hits;
-}
-function biomeLexAffinity(required,siteIds) {
-  const wanted = [...new Set((Array.isArray(required)?required:[required]).map(biomeLexResolve).filter(Boolean))];
-  if (!wanted.length) return 1;
-  const have = new Set((Array.isArray(siteIds)?siteIds:[siteIds]).map(biomeLexResolve).filter(Boolean));
-  return wanted.some(id=>have.has(id)) ? 1.5 : 0.75;
-}
+
 
 // ---- poolAdmission.js ----
 // W3 V2.1 shared pool admission and declaration parsers. Pure: no IO, random state, or domain imports.
@@ -2490,122 +2940,7 @@ function poolAdmResolve(entry,domainSpec={}){
 const resolvePoolAdmission=poolAdmResolve,parseV2DisjointGeo=poolAdmParseGeo;
 
 // ---- xsmYamlLexicon.js ----
-// This table is the only vocabulary shared by the forward and reverse compilers.
-const xsmYamlLexicon = (() => {
-  const sections=Object.fromEntries(['环境条件','生态偏好','抽选调度','环境修正','伴生修正','跨槽余波'].map(k=>[k,k]));
-  Object.assign(sections,{触发条件:'环境条件',出现门限:'环境条件'});
-  const fields={weather:{},creature:{},phenology:{},plant:{},material:{}},enums={};
-  const add=(d,p,n,kind,target,extra={})=>{
-    const [label,...aliases]=n.split('|');const spec={key:label,label,kind,target:target?target.split('.'):[],status:'active',...extra};
-    for(const k of [label,...aliases])(fields[d][p]??={})[k]=spec;
-  };
-  const e=(id,rows)=>{const read={},write={};for(const [names,value] of rows){const [label,...aliases]=names.split('|');for(const n of [label,...aliases])read[n]=value;if(!Array.isArray(value)&&value!=null)write[value]??=label;}enums[id]={read,write};};
-  const pairs=(names,values)=>names.split('/').map((n,i)=>[n,values.split(' ')[i]]);
-  const num=(min,max,integer=false)=>({range:[min,max],integer});
-  const en=enumId=>({enumId});
-  const reserved={status:'reserved'};
-  e('tier',pairs('大区|区域/星穹|星象/微观|局部/魔力/神恩/尊位/灾厄','region celestial micro mana grace sovereign disaster'));
-  e('disaster',pairs('剧烈天象|L1|剧烈天象(L1)/自然天灾|L2|自然天灾(L2)/超常灾厄|L3|超常灾厄(L3)','L1 L2 L3'));
-  e('icon',pairs('晴日|晴/晴夜/间晴/阴云/浓雾/风/雨/雷暴/降雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
-  e('period',[...pairs('清晨|晨/正午|午|午后/黄昏|暮|傍晚/夜晚|夜|深夜','morning noon dusk night'),['白昼',['morning','noon','dusk']],['晨暮',['morning','dusk']],['全天|不限',null]]);
-  e('weather',[...pairs('晴朗|晴/小雨|微雨/雨|阴雨|降雨/暴雨|风暴|雷暴/降雪|雪/起雾|雾|浓雾/大风|风|狂风/多云|阴/间晴/暴风雪|暴雪/沙暴|沙尘暴','clear rain_light rain storm snow mist wind cloudy partly storm:snow storm:sand_heat'),['不限|任意',null]]);
-  e('condition',[...pairs('极寒晴夜/降雪或严寒','clear_cold snow_or_cold'),...pairs('任意|不限/晴朗|晴/小雨|微雨/雨|阴雨|降雨/暴雨|风暴|雷暴/降雪|雪/起雾|雾|浓雾/大风|风|狂风/多云|阴/间晴','any clear rain_light rain storm snow mist wind cloudy partly')]);
-  e('climate',pairs('极地/副极地海洋/温带平原|大陆性/雾岸/高山/草原/火山地热/龙域荒野/魔法林海岸/热带雨林/死灵沼泽/干旱沙漠/热带海洋/暴风沙漠/高寒山地','arctic subarctic_maritime temperate_plain mist_coast high_alpine steppe volcanic_geothermal dragon_wild magical_forest_coast rainforest necrotic_swamp arid_desert tropical_marine storm_desert alpine_cold'));
-  e('celestial',pairs('满月魔力涨潮|魔力涨潮/新月魔力落潮|魔力落潮/银月观测窗|弓与翼观测窗/流星雨极盛/天帷大彗最盛期|大彗最盛/大彗白昼可见/星钟归中','blueMoon.manaTide blueMoon.manaEbb silverMoon.bowAndWingsWindow meteorPeak cometPeak cometDaylight skyClockWindow'));
-  e('reservedCelestial',pairs('青月满月/赤月朔暗/三轮同辉/流星雨窗口','blueMoon.isFull redMoon.isNew tripleMoon meteorWindow'));
-  e('tag',pairs('海岸|沿海/海洋|远海/森林|密林/雨林/高山|山脉|峰岭/冰原/雪原/极寒/沙漠|沙海/草原/荒原/沼泽/湿地/火山/地热|温泉/峡谷/遗迹|废墟/古战场/亡灵地/城市|城邦/港口/学院/教堂|圣所/街巷/官道|商道/河流|溪流/湖泊/室内/高地/云海/高崖/矿区','coast ocean forest rainforest mountain glacier snowfield arctic desert steppe grassland swamp wetland volcano hotspring canyon ruins battlefield undead city port academy church alley road river lake indoor high_altitude cloudsea cliff mineral'));
-  e('rarity',['常见','偶见','罕见','奇珍','传说'].map(value=>[value,value]));
-  e('size',pairs('微型|小型/中型|常规/大型/巨型|超巨型','tiny medium large colossal'));
-  e('trophic',pairs('草食|植食/掠食|肉食/食魔|吸魔/食岩|矿食/食腐|腐食/杂食','herbivore predator mana_feeder lithovore necrotic_scavenger omnivore'));
-  e('social',pairs('独居/群居|集群/迁徙|洄游','solitary pack_herd migratory'));
-  e('authority',pairs('普通|常规/霸主尊位|生态霸主','standard apex_sovereign'));
-  e('channel',pairs('大区主池/局部微观池/局部稀世池/全陆常驻/自动','macro local_micro local_rare global_fixed auto'));
-  e('calendar',pairs('任一满足|或/同时满足|且','or and'));
-  e('schedule',[...pairs('昼行/夜行','day night'),['全天|不限',null]]);
-  e('cold',pairs('极寒适应/酷热适应/干热生境/不限','extremeCold extremeHeat dryHabitat any'));
-  e('water',pairs('深水/海岸海域/需有水/不限','deepWater marine aquatic any'));
-  e('season',pairs('春|春季/夏|夏季/秋|秋季/冬|冬季','春 夏 秋 冬'));
-  e('affinity',pairs('晴朗|晴/雨|降雨|小雨/雷暴/暴风雪|暴雪/降雪|雪/雾|浓雾|起雾/风|大风/沙暴|沙尘暴/满月涨潮|满月魔力涨潮|魔力涨潮','clear rain thunder snowstorm snow mist wind sand tide'));
-  e('valence',pairs('良性|好/中性/恶性|坏','good neutral bad'));
-  e('severity',pairs('极轻度/轻度/中度/剧烈/极端剧烈|极度剧烈','trace light moderate severe extreme'));
-  const axis={temp:'寒暑|寒暑轴|气温指数|温度指数',moist:'水汽|水汽轴|湿度|湿度轴|干湿',magic:'魔力|魔力浓度|魔力轴|灵气浓度|以太浓度',celsius:'摄氏温度|摄氏度|实际气温',safety:'安全度|安全|治安度|环境治安|动态安全度',habitatSafety:'生境安全|野外安全|栖息安全',intensity:'气候烈度|气候剧烈|天候烈度|环境烈度',vitality:'生机丰饶度|生态活力|生机度',humanActivity:'人烟喧嚣度|人类活动|人烟度',windSpeed:'环流风速|风速',food:'食物丰度|食物可得量'};
-  e('axis',Object.entries(axis).map(([v,n])=>[n,v]));
-  const slots=[['炽暖槽|热量槽|暑气槽|炽暖蓄压|炽暖','heat'],['严寒槽|寒意槽|凛冬槽|严寒蓄压|严寒','cold'],['旱燥槽|干旱槽|燥气槽|旱燥蓄压|旱燥','drought'],['魔力槽|魔潮槽|魔力蓄压|魔力','mana'],['失衡槽|紊乱槽|异变槽|失衡蓄压|失衡','imbalance']];
-  e('slot',slots);e('aftermath',[...slots.map(([n,v])=>[v==='mana'?n.split('|').slice(0,-1).join('|'):n,`slot.${v}`]),[axis.safety,'axis.safety']]);
-  e('companion',[[axis.temp,'temperature'],[axis.moist,'moisture'],[axis.magic,'mana'],[axis.safety,'safety'],[axis.intensity,'intensity']]);
-  for(const d of Object.keys(fields)){
-    const A=(...x)=>add(d,...x),g='环境条件',p='生态偏好',q='抽选调度',m='环境修正';
-    const geoNames=['适用大区','全域大区','排除大区','适用子区','排除子区'];
-    const geoKeys=['regionIds','wholeRegionIds','excludedRegionIds','subRegionIds','excludedSubRegionIds'];
-    const phenoKeys=['regions','wholeRegionIds','excludedRegions','subRegions','excludedSubRegions'];
-    for(let i=0;i<5;i++)if(d!=='creature'||i!==1)A(g,geoNames[i],i<3?'region':'subregion',d==='weather'?`geo.${geoKeys[i]}`:(d==='creature'?geoKeys:phenoKeys)[i]);
-    if(d!=='creature'){
-      A('', '全局显现','global','effects.globalScope',d==='phenology'?reserved:{});
-      A(g,'适用月份','months',d==='weather'?'time.months':'months');
-      A(g,'触发时段',d==='weather'?'enums':'phenoPeriod',d==='weather'?'time.periods':'nightOnly',en('period'));
-    }
-    const ax=(parent,k,to,opts={})=>A(parent,axis[k],'interval',to,{...num(...(k==='celsius'?[-60,60]:k==='windSpeed'?[0,10]:[0,100])),unit:k==='celsius'?'celsius':'index',...opts});
-    const E=(parent,key,to,id)=>A(parent,key,'enum',to,en(id));
-    const L=(parent,key,to,id)=>A(parent,key,'enums',to,en(id));
-    if(d==='weather'){
-      E('','天象层级|气象层级','tier','tier');E('','气象图标|图标','icon','icon');E('','灾厄等级','effects.disasterTier','disaster');
-      for(const [name,key] of [['微观地貌','requiredMicroTags'],['场地标签','requiredSiteTags']])L(g,name,`geo.${key}`,'tag');
-      A(g,'排除地点词','texts','geo.excludeLocationKeywords');A(g,'分大区月份','regionMap','time.regionMonthOverrides',{child:'months'});
-      A(g,'大区地点词','regionMap','geo.locationInRegion',{child:'text'});A(g,'大区或微地貌','object','geo.regionOrMicroTags');
-      A(g,'星期','weekdays','time.weekdays');A(g,'节庆','festivals','time.festivals');E(g,'历法组合','time.weekdayOrFestivalMode','calendar');
-      for(const k of ['temp','moist','magic','celsius'])ax(g,k,`axes.${k}`);
-      A(g,'条件轴覆写','objects','axes.conditionalOverrides');L(`${g}.条件轴覆写`,'非天色','whenNotBaseKinds','weather');A(`${g}.条件轴覆写`,'月份','months','whenMonths');
-      for(const k of ['temp','moist','magic'])ax(`${g}.条件轴覆写`,k,k);
-      A(g,'前置天气','weatherPremise','sky.allowedBaseKinds');E(g,'天气前提','sky.weatherCondition','condition');L(g,'排除天气','sky.forbidBaseKinds','weather');A(g,'雨后初晴','bool','sky.requireJustCleared');L(g,'气候类型','sky.allowedClimates','climate');
-      A(g,'任一天气触发','triggers','sky.anyOfTriggers');A(`${g}.任一天气触发`,'雨后初晴','bool','justCleared');A(`${g}.任一天气触发`,'暗夜','bool','darkSky');L(`${g}.任一天气触发`,'基础天色','baseKinds','weather');L(`${g}.任一天气触发`,'气候类型','climates','climate');A(`${g}.任一天气触发`,'天色与标签','object','baseAndTag');
-      for(const [n,k,id] of [['基础天色','baseKinds','weather'],['大区标签','regionTags','tag'],['场地标签','siteTags','tag']])L(`${g}.任一天气触发.天色与标签`,n,k,id);
-      A(`${g}.大区或微地貌`,'适用大区','region','regionIds');L(`${g}.大区或微地貌`,'微观地貌','microTags','tag');
-      L(g,'星穹条件','celestial.allOfGates','celestial');L(g,'星穹任一','celestial.anyOfGates','celestial');
-      for(const [n,k] of [['禁止永夜','forbidEternalNight'],['禁止白夜','forbidWhiteNight'],['要求暗夜','requireDarkSky'],['要求星环可见','requireRingVisible']])A(g,n,'bool',`celestial.${k}`);
-      E(q,'抽选通道','pool.channel','channel');A(q,'权重倍率','number','pool.weightMultiplier',num(.05,10));A(q,'追猎别名','texts','chaseAliases');A(q,'与全局魔潮互斥','bool','pool.conflictWithGlobalMana');
-      A(q,'优先检定','object','pool.priorityStep');const pr=`${q}.优先检定`;
-      A(pr,'顺序','number','order',num(1,Number.MAX_SAFE_INTEGER,true));for(const [n,k] of [['基础概率','baseOdds'],['追猎概率','chasedOdds'],['降权概率','blockedOdds']])A(pr,n,'number',k,num(0,1));
-      L(pr,'星穹前提','whenCelestialGates','celestial');A(pr,'适用大区','region','whenRegionIds');L(pr,'场地标签','whenSiteTags','tag');L(pr,'触发时段','whenPeriods','period');A(pr,'雨后初晴','bool','requireJustCleared');A(pr,'要求启用条目','text','requiresEnabled');
-      A(q,'星穹提率','object','pool.boostMacroGateOn');E(`${q}.星穹提率`,'星穹前提','celestialGate','celestial');A(`${q}.星穹提率`,'门控概率','number','gateProb',num(0,1));
-      for(const [n,k] of [['寒暑','temp'],['水汽','moist'],['魔力','magic']])A(m,`${n}偏移`,'delta',`effects.axisDeltas.${k}`,num(-50,50));
-      A(m,'安全度偏移','delta','effects.safetyDelta',num(-100,100));A(m,'槽位推力','pulses','effects.slotPulses');A(m,'覆写天色','object','effects.baseOverride');const b=`${m}.覆写天色`;
-      E(b,'类型','kind','weather');E(b,'图标','icon','icon');A(b,'显示名','text','label');L(b,'仅当天色','onlyWhenBaseKindsIn','weather');L(b,'跳过天色','skipKinds','weather');A(b,'跳过同图标','bool','skipSameIcon');
-      A(m,'保留原天色','bool','effects.suppressBaseOverride');A(m,'豁免晴空覆写','bool','effects.exemptClearOverride');A(m,'星穹横幅注记','text','effects.astroBannerNote');
-    }else if(d==='creature'){
-      for(const [n,k,id] of [['体型档位','sizeClass','size'],['食性角色','trophicRole','trophic'],['社会习性','sociality','social'],['生态位阶','authorityTier','authority']])E('',n,k,id);
-      E('','生态频率|生态频度|罕见度|稀有度','rarityLabel','rarity');
-      const ep='ecologicalProfile.';E(g,'活动作息',ep+'schedule','schedule');L(g,'休眠季节',ep+'dormantSeasons','season');
-      A(g,'冷暖底限','flags',ep.slice(0,-1),en('cold'));A(g,'水域依赖','flags',ep.slice(0,-1),en('water'));
-      ax(p,'habitatSafety',ep+'preferences.safety');ax(p,'magic',ep+'preferences.mana');ax(p,'intensity',ep+'preferences.intensity');
-      A(p,'魔力依赖','bool',ep+'manaDependent');L(p,'偏好地貌',ep+'habitatTerrain','tag');L(p,'活跃天气',ep+'affinities.weather','affinity');L(p,'活跃时段',ep+'affinities.periods','period');
-      A(p,'生态信号牵引','reserved','',reserved);A('伴生修正','目标','text','axis');A('伴生修正','偏移','delta','offset',num(-35,35));
-    }else if(d==='plant'||d==='material'){
-      const kind=d==='plant'?'植物分类':'材料分类';
-      A('',kind,'text','category');
-      A('', '品质与层级','text','grade');
-      A('', '来源生物|关联来源','text','sourceCreature');
-      A('', '影响','text','impactText');
-      A('', '稀有权重|基础权重','number','baseWeight',num(.05,10));
-      A(g,'适用月份|时令','months','months');
-      A(g,'触发时段|时段','text','periodsText');
-      A(g,'出现大区','region','regionIds');
-      A(g,'出现子区','subregion','subRegionIds');
-      A(g,'出现城市/区域|常见地带|显现地带','text','locationInRegion');
-      A(g,'出现地貌|栖息地貌','enums','terrainTags',en('tag'));
-    }else{
-      E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');
-      A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
-      L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
-      A(q,'基础权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
-    }
-    for(const k of Object.keys(axis))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
-      if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
-      if(d==='creature'&&!['habitatSafety','magic','intensity'].includes(k))ax(p,k,'',reserved);
-    }
-  }
-  const freeze=o=>{if(o&&typeof o==='object'&&!Object.isFrozen(o)){Object.values(o).forEach(freeze);Object.freeze(o);}return o;};
-  return freeze({version:1,sections,fields,enums,units:{celsius:['℃','°C'],index:['%','％'],duration:{时段:1,槽:1,天:4,日:4}},levels:{pulse:{微升:.08,中升:.16,强升:.28,微降:-.08,中降:-.16,强降:-.28},aftermath:{小幅抬升:6,明显抬升:12,剧烈抬升:20,小幅回落:-6,明显回落:-12,剧烈回落:-20},slot:{低谷:[0,18],低平稳定:[0,45],趋势渐浓:[45,88],积压爆发:[88]}}});
-})();
+
 
 // ---- xsmYamlCompiler.js ----
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
@@ -4964,11 +5299,7 @@ domainSignalRange('ecology.vitality','生机丰饶度',0,100,ctx => ctx.blackboa
 domainSignalRange('ecology.humanActivity','人烟喧嚣度',0,100,ctx => ctx.blackboard?.ecology?.humanActivity ?? domainSignalEnv(ctx).ecology?.humanActivity ?? 50,'runtime');
 domainSignalRange('atmosphere.windSpeed','环流风速',0,10,ctx => ctx.blackboard?.atmosphere?.windSpeed ?? domainSignalEnv(ctx).atmosphere?.windSpeed ?? 0,'runtime');
 
-const DOMAIN_SIGNAL_PRESETS = Object.freeze({
-  '极简地域时令': Object.freeze(['geo.regions','time.seasons']),
-  '气候三轴与晴雨': Object.freeze(['geo.regions','sky.weatherKinds','axis.temperature','axis.moisture','axis.mana']),
-  '五槽物候与跨系统伴生': Object.freeze([...Object.keys(domainSignalSlotLabels).map(k => `slot.${k}`),'upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
-});
+// DOMAIN_SIGNAL_PRESETS is centralized in catalog/xsmLexiconCatalog.
 
 function domainSignalRecord(value) { return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
 function normalizeCustomRule(rawRule) {
@@ -5015,179 +5346,7 @@ function evaluateCustomDomainRule(rawRule, ctx = {}, { onMissingSignal = 'ignore
 }
 
 // ---- weatherLegacyPresets.js ----
-// Pure data: shipping-worldbook compatibility layer, overridden by explicit rules.
-const weatherLegacyPresets = {
-  "流星雨": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"chaseAliases":["流星"]},
-  "台风": {"tier":"region","sky":{"weatherCondition":"wind"},"time":{"months":[4,5,6,7,8]},"effects":{"baseOverride":{"label":"狂风暴雨","kind":"storm","icon":"thunder","skipKinds":["storm"],"skipSameIcon":false}}},
-  "龙卷风": {"tier":"region","sky":{"weatherCondition":"wind"},"time":{"months":[1,2,3,4,5,6],"periods":["noon"]},"effects":{"baseOverride":{"label":"烈风骤卷","kind":"storm","icon":"wind","skipKinds":["storm"],"skipSameIcon":false}}},
-  "沙尘暴": {"tier":"region","sky":{"weatherCondition":"wind","anyOfTriggers":[{"type":"baseKinds","baseKinds":["wind","storm"]},{"type":"climates","climates":["arid_desert","storm_desert"]}]},"axes":{"temp":[38,100],"moist":[0,42]},"effects":{"baseOverride":{"label":"沙暴蔽日","kind":"storm","icon":"sand_heat","skipKinds":[],"skipSameIcon":true}}},
-  "暴风雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[1,2,3,10,11,12]},"effects":{"baseOverride":{"label":"暴风雪","kind":"storm","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
-  "飓风": {"tier":"region","sky":{"weatherCondition":"any"},"effects":{"baseOverride":{"label":"狂风暴雨","kind":"storm","icon":"thunder","skipKinds":["storm"],"skipSameIcon":false}}},
-  "干热风": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain"]},"time":{"months":[1,2,3,4,5,6,7,8,9],"allowedPeriods":["morning","noon","dusk"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[52,100],"moist":[0,48]}},
-  "雾天": {"tier":"region","sky":{"weatherCondition":"mist"},"time":{"months":[10,11,12],"periods":["morning","night"]},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
-  "太阳雨": {"tier":"micro","sky":{"weatherCondition":"rain_light","allowedBaseKinds":["clear","rain_light"]},"time":{"months":[1,2,3,4,5,6],"periods":["noon"]},"celestial":{"forbidEternalNight":true},"axes":{"conditionalOverrides":[{"whenNotBaseKinds":["rain_light"],"moist":[45,100]}]},"effects":{"exemptClearOverride":true}},
-  "冻雨": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[7,8,9,10,11,12]}},
-  "冰雹": {"tier":"region","sky":{"weatherCondition":"storm"},"time":{"months":[1,2,3,4,5,6],"periods":["noon"]},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
-  "雷暴": {"tier":"region","sky":{"weatherCondition":"storm"},"time":{"months":[4,5,6,7,8,9],"periods":["dusk","night"]},"effects":{"baseOverride":{"label":"雷暴","kind":"storm","icon":"thunder","skipKinds":["storm","rain"],"skipSameIcon":false}}},
-  "云海与云瀑": {"tier":"region","sky":{"weatherCondition":"any","anyOfTriggers":[{"type":"justCleared"},{"type":"baseAndTag","baseKinds":["clear"],"regionTags":["mountain"]}]},"time":{"periods":["morning","dusk"]},"pool":{"priorityStep":{"order":50,"baseOdds":0.6,"chasedOdds":0.78,"blockedOdds":0.03,"whenSiteTags":["mountain"],"requireJustCleared":true}}},
-  "海浩": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[10,11,12],"periods":["morning","dusk"]}},
-  "极光爆发": {"tier":"region","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"months":[1,2,10,11,12],"periods":["night"],"regionMonthOverrides":{"bernes_fog":[10,11,12,1,2]}},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"pool":{"priorityStep":{"order":30,"baseOdds":0.72,"chasedOdds":0.85,"blockedOdds":0.03,"whenRegionIds":["bernes_fog"]}},"chaseAliases":["极光"]},
-  "幻日与日晕": {"tier":"region","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"months":[10,11,12],"periods":["morning"],"allowedPeriods":["morning"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[0,24]}},
-  "钻石尘": {"tier":"micro","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"months":[10,11,12],"periods":["morning"],"allowedPeriods":["morning"]},"axes":{"temp":[0,18]}},
-  "雾凇与雪卷": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[10,11,12],"periods":["morning"]},"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
-  "海市蜃楼": {"tier":"micro","sky":{"weatherCondition":"clear"},"time":{"periods":["noon"]}},
-  "绿闪": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["morning","dusk"],"allowedPeriods":["morning","dusk"]},"celestial":{"forbidEternalNight":true},"geo":{"requiredMicroTags":["coast"]}},
-  "云海光环": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["morning","noon","dusk"]},"celestial":{"forbidEternalNight":true},"geo":{"requiredMicroTags":["mountain"]}},
-  "霞光": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"time":{"periods":["morning","dusk"],"allowedPeriods":["morning","dusk"]},"celestial":{"forbidEternalNight":true},"pool":{"priorityStep":{"order":40,"baseOdds":0.65,"chasedOdds":0.8,"blockedOdds":0.03,"whenPeriods":["dusk"],"requireJustCleared":true}},"effects":{"exemptClearOverride":true}},
-  "荧光海潮": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[1,2,3,4,5,6],"periods":["night"]}},
-  "萤火虫之夜": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[4,5,6],"periods":["night"]}},
-  "花瓣雨与落叶暴": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow"]},"time":{"months":[3,8,9],"periods":["dusk"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[38,100]}},
-  "火山灰雨": {"tier":"region","sky":{"weatherCondition":"any"}},
-  "白夜": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[5,6]}},
-  "不落黄昏": {"tier":"sovereign","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","noon","dusk"]}},
-  "声浪": {"tier":"sovereign","sky":{"weatherCondition":"any"}},
-  "沙寂夜": {"tier":"sovereign","sky":{"weatherCondition":"any"},"time":{"periods":["night"]}},
-  "垂天": {"tier":"sovereign","sky":{"weatherCondition":"any","anyOfTriggers":[{"type":"darkSky"},{"type":"baseKinds","baseKinds":["cloudy","rain","storm","snow"]}]},"time":{"periods":["morning"]}},
-  "蚀日": {"tier":"sovereign","sky":{"weatherCondition":"any"},"geo":{"allowedRegions":["kemosh"]}},
-  "眠霜": {"tier":"sovereign","sky":{"weatherCondition":"any"}},
-  "焦梦": {"tier":"sovereign","sky":{"weatherCondition":"any"}},
-  "地雨": {"tier":"sovereign","sky":{"weatherCondition":"rain"}},
-  "彩影之夜": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"pool":{"priorityStep":{"order":20,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.04,"whenCelestialGates":["blueMoon.manaTide"]}}},
-  "火龙吐息之夜": {"tier":"celestial","sky":{"weatherCondition":"clear"},"time":{"months":[4,5,6,7,8,9],"periods":["night"]}},
-  "弓与翼的霜辉": {"tier":"celestial","sky":{"weatherCondition":"clear_cold","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true,"allOfGates":["silverMoon.bowAndWingsWindow"]}},
-  "星环连闪": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[1,2,3,4,5,6,7,8,9],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true,"allOfGates":["ringVisible"]}},
-  "金丝垂星": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["dusk"],"allowedPeriods":["dusk"]},"celestial":{"forbidEternalNight":true}},
-  "夜之眼": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"temp":[0,44]}},
-  "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
-  "魔力落潮": {"tier":"mana","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaEbb"]},"effects":{"globalScope":"always","astroBannerNote":"新月·魔力落潮"}},
-  "魔力失衡": {"tier":"mana","sky":{"weatherCondition":"any"},"axes":{"magic":[56,100]},"pool":{"conflictWithGlobalMana":true}},
-  "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"}},
-  "翠雷": {"tier":"region","sky":{"weatherCondition":"storm"}},
-  "生之雨": {"tier":"region","sky":{"weatherCondition":"rain"}},
-  "祝圣恩典日": {"tier":"grace","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"weekdays":["日"],"festivals":["神恩日"],"weekdayOrFestivalMode":"or"}},
-  "地动": {"tier":"sovereign","sky":{"weatherCondition":"any"},"geo":{"allowedRegions":["beast_steppe"]}},
-  "史莱姆雨": {"tier":"region","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","storm"]},"geo":{"excludeLocationKeywords":["艾瑟嘉德","伯伦斯枢纽"]},"celestial":{"allOfGates":["blueMoon.manaTide"]},"pool":{"priorityStep":{"order":10,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.03,"whenCelestialGates":["blueMoon.manaTide"],"requiresEnabled":"魔力涨潮"}}},
-  "蒲公英天": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain","storm"]},"time":{"months":[1,2,3]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[40,100]}},
-  "浮鲸云": {"tier":"region","sky":{"weatherCondition":"any"}},
-  "银叶潮": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"time":{"months":[1,2,3],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"conditionalOverrides":[{"whenMonths":[4,5,6,7,8,9,10,11,12],"magic":[52,100]}]}},
-  "兽祖的风息": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","storm"]},"geo":{"locationInRegion":{"augustium":"驰原"}},"axes":{"temp":[36,100]}},
-  "妖精迷岚": {"tier":"region","sky":{"weatherCondition":"mist","forbidBaseKinds":["snow","rain","storm"]},"axes":{"temp":[34,100]},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
-  "亮闪闪菌群": {"tier":"region","sky":{"weatherCondition":"mist"},"time":{"periods":["night"]},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
-  "海灯水母潮": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[4,5,6],"periods":["night"]},"chaseAliases":["水母潮"]},
-  "彩鳞风": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain","storm"]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[40,100]}},
-  "微灵游火": {"tier":"micro","sky":{"weatherCondition":"any"},"time":{"periods":["night"]}},
-  "龙迹云": {"tier":"region","sky":{"weatherCondition":"any"}},
-  "冷火雾": {"tier":"micro","sky":{"weatherCondition":"mist","allowedBaseKinds":["mist"]},"time":{"periods":["night"]},"geo":{"regionOrMicroTags":{"regionIds":["wailing_swamp"],"microTags":["swamp","battlefield"]}},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
-  "血色残阳": {"tier":"micro","sky":{"weatherCondition":"any"},"time":{"months":[7,8,9],"periods":["dusk"],"allowedPeriods":["dusk"]},"celestial":{"forbidEternalNight":true},"geo":{"requiredMicroTags":["battlefield"]}},
-  "紫梦晚风": {"tier":"micro","sky":{"weatherCondition":"any","allowedBaseKinds":["clear","cloudy"]},"time":{"periods":["dusk","night"],"allowedPeriods":["dusk","night"]},"axes":{"temp":[40,100]}},
-  "虚海倒影": {"tier":"region","sky":{"weatherCondition":"any"}},
-  "焚天巨影": {"tier":"region","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]}},
-  "旅者的金风": {"tier":"grace","sky":{"weatherCondition":"any"}},
-  "铁火云幕群": {"tier":"micro","sky":{"weatherCondition":"any"},"geo":{"requiredMicroTags":["forge"]}},
-  "彩绘色天穹": {"tier":"grace","sky":{"weatherCondition":"any"},"celestial":{"forbidEternalNight":true}},
-  "天帷大彗": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[3,4,6,8,10,11]},"celestial":{"allOfGates":["cometVisible"]},"chaseAliases":["天帷彗星","天帷星"],"pool":{"randomEligible":false},"effects":{"exemptClearOverride":true}},
-  "星钟归中": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"allOfGates":["skyClockWindow"]}},
-  "掩映双星之摆": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"allOfGates":["doubleStarAlign"]}},
-  "映天": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true}},
-  "怜生之慈雨": {"tier":"grace","sky":{"weatherCondition":"rain"},"time":{"periods":["night"]}},
-  "裂云之光瀑": {"tier":"grace","sky":{"weatherCondition":"any"},"time":{"periods":["night"]},"celestial":{"forbidEternalNight":true}},
-  "海天回流": {"tier":"region","sky":{"weatherCondition":"any"}},
-  "地震": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "海啸": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "三色海雾登陆": {"tier":"disaster","sky":{"weatherCondition":"mist"},"effects":{"baseOverride":{"label":"浓雾弥漫","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
-  "咆哮带南移": {"tier":"disaster","sky":{"weatherCondition":"any"},"effects":{"baseOverride":{"label":"烈风骤卷","kind":"storm","icon":"wind","skipKinds":["storm"],"skipSameIcon":false}}},
-  "黑沙过境": {"tier":"disaster","sky":{"weatherCondition":"wind"},"effects":{"baseOverride":{"label":"沙暴蔽日","kind":"storm","icon":"sand_heat","skipKinds":[],"skipSameIcon":true}}},
-  "魔力爆鸣": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "黑色地狱": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "蚀界魔力倒灌": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "腐雨": {"tier":"disaster","sky":{"weatherCondition":"storm"},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
-  "绿瘴": {"tier":"disaster","sky":{"weatherCondition":"mist"},"effects":{"baseOverride":{"label":"浊雾笼罩","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
-  "火风暴": {"tier":"disaster","sky":{"weatherCondition":"storm"},"time":{"months":[7,8,9]},"effects":{"baseOverride":{"label":"灼风烈焰","kind":"storm","icon":"sand_heat","skipKinds":["storm","wind"],"skipSameIcon":true}},"geo":{"subRegionByRegion":{"augustium":"augustium_forge"}}},
-  "冻灾": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12]}},
-  "白霜": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "大雪灾": {"tier":"disaster","sky":{"weatherCondition":"snow_or_cold"},"time":{"months":[1,11,12]},"effects":{"baseOverride":{"label":"暴风雪","kind":"storm","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
-  "空层错位": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "死霾": {"tier":"disaster","sky":{"weatherCondition":"mist"},"effects":{"baseOverride":{"label":"浊雾笼罩","kind":"mist","icon":"fog","skipKinds":["mist"],"skipSameIcon":false}}},
-  "凝露": {"tier":"micro","sky":{"weatherCondition":"any","forbidBaseKinds":["snow"]},"time":{"allowedPeriods":["morning"]},"geo":{"requiredMicroTags":["forest"]}},
-  "圣艾尔摩之火": {"tier":"micro","sky":{"weatherCondition":"storm"},"axes":{"conditionalOverrides":[{"whenNotBaseKinds":["storm"],"moist":[80,100]}]},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
-  "游光": {"tier":"micro","sky":{"weatherCondition":"any","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","noon"]}},
-  "归火石息": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["dusk"]}},
-  "瞬霜": {"tier":"micro","sky":{"weatherCondition":"snow_or_cold"},"time":{"allowedPeriods":["morning"]},"axes":{"temp":[0,26]}},
-  "大地骤醒": {"tier":"micro","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","rain_light"]}},
-  "纱虹": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["noon"]},"geo":{"requiredMicroTags":["citySquare"]}},
-  "地脉断裂": {"tier":"disaster","sky":{"weatherCondition":"any"}},
-  "陨石坠落": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"periods":["night"]}},
-  "蝗灾": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"months":[3,4,5,6,7,8,9],"periods":["night"]}},
-  "大旱": {"tier":"disaster","sky":{"weatherCondition":"any"},"time":{"months":[4,5,6,7,8,9]}},
-  "魔力干涸": {"tier":"disaster","sky":{"weatherCondition":"any"},"pool":{"conflictWithGlobalMana":true}},
-  "绚丽霞光": {"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","dusk"]},"sky":{"forbidBaseKinds":["snow","storm"]},"pool":{"priorityStep":{"order":40,"baseOdds":0.65,"chasedOdds":0.8,"blockedOdds":0.03,"whenPeriods":["dusk"],"requireJustCleared":true}},"effects":{"exemptClearOverride":true}},
-  "极寒雪暴": {"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
-  "魔力暴走": {"pool":{"conflictWithGlobalMana":true}},
-  "魔力枯竭": {"pool":{"conflictWithGlobalMana":true}},
-  "魔力紊乱": {"pool":{"conflictWithGlobalMana":true}}
-};
-// Structured weather/disaster effects. Kept as an additive overlay so legacy gates and
-// pool tuning above remain untouched; explicit card rules can still replace these fields.
-const weatherEffectOverlay = {
-  '台风': { axisDeltas:{temp:-8,moist:18}, slotPulses:{cold:.08,drought:-.28,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
-  '龙卷风': { axisDeltas:{temp:-4,moist:8}, slotPulses:{imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
-  '沙尘暴': { axisDeltas:{temp:10,moist:-18}, slotPulses:{heat:.22,drought:.36,imbalance:.26}, safetyDelta:-10, disasterTier:'L1' },
-  '暴风雪': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
-  '飓风': { baseOverride:{label:'狂风烈风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, axisDeltas:{moist:4}, slotPulses:{imbalance:.28}, safetyDelta:-14, disasterTier:'L1' },
-  '冰雹': { slotPulses:{cold:.20,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
-  '雷暴': { slotPulses:{heat:-.18,drought:-.22,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
-  '干热风': { slotPulses:{heat:.28,drought:.22}, safetyDelta:-7, disasterTier:'L1' },
-  '冻雨': { slotPulses:{cold:.28,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
-  '火山灰雨': { slotPulses:{heat:.24,drought:.24,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
-  '海天回流': { slotPulses:{drought:-.24,imbalance:.24}, safetyDelta:-8, disasterTier:'L1' },
-  '龙迹云': { slotPulses:{heat:.22,drought:.18}, safetyDelta:-6, disasterTier:'L1' },
-  '暖雪': { suppressBaseOverride:true, slotPulses:{cold:-.18}, safetyDelta:0, disasterTier:'L1' },
-  '翠雷': { suppressBaseOverride:true, slotPulses:{mana:.06,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
-  '生之雨': { slotPulses:{drought:-.18,mana:.06,imbalance:-.18}, safetyDelta:0, disasterTier:'L1' },
-  '魔力涨潮': { slotPulses:{mana:.28}, safetyDelta:0, disasterTier:'L1' },
-  '魔力落潮': { slotPulses:{mana:-.32}, safetyDelta:0, disasterTier:'L1' },
-  '魔力失衡': { slotPulses:{mana:.24,imbalance:.30}, safetyDelta:-8, disasterTier:'L1' },
-  '眠霜': { slotPulses:{cold:.24,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
-  '焦梦': { slotPulses:{heat:.24,drought:.18,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
-  '蚀日': { slotPulses:{heat:.22,mana:.10,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
-  '地动': { slotPulses:{imbalance:.26}, safetyDelta:-8, disasterTier:'L1' },
-  '声浪': { slotPulses:{drought:-.10,imbalance:.12}, safetyDelta:-6, disasterTier:'L1' },
-  '垂天': { slotPulses:{cold:-.12,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
-  '祝圣恩典日': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
-  '旅者的金风': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
-  '彩绘色天穹': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
-  '怜生之慈雨': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
-  '裂云之光瀑': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
-  '史莱姆雨': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
-  '瞬霜': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
-  '大雪灾': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.58,imbalance:.34}, safetyDelta:-22, disasterTier:'L2' },
-  '冻灾': { baseOverride:{label:'酷寒冰封',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.36}, safetyDelta:-22, disasterTier:'L2' },
-  '大旱': { baseOverride:{label:'赤地千里',kind:'clear',icon:'sun',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.55,heat:.26,imbalance:.32}, safetyDelta:-18, disasterTier:'L2' },
-  '腐雨': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.60,imbalance:.42,mana:.08}, safetyDelta:-20, disasterTier:'L2' },
-  '咆哮带南移': { baseOverride:{label:'烈风骤卷',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.30,imbalance:.38}, safetyDelta:-22, disasterTier:'L2' },
-  '黑沙过境': { baseOverride:{label:'沙暴蔽日',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.48,heat:.22,imbalance:.42}, safetyDelta:-24, disasterTier:'L2' },
-  '火风暴': { baseOverride:{label:'灼风烈焰',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{heat:.62,drought:.45,imbalance:.48}, safetyDelta:-28, disasterTier:'L2' },
-  '绿瘴': { baseOverride:{label:'浊雾笼罩',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{heat:.15,imbalance:.40}, safetyDelta:-26, disasterTier:'L2' },
-  '三色海雾登陆': { baseOverride:{label:'浓雾弥漫',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.28,imbalance:.38}, safetyDelta:-24, disasterTier:'L2' },
-  '地震': { slotPulses:{imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
-  '海啸': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.50,imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
-  '蝗灾': { slotPulses:{drought:.20,imbalance:.44}, safetyDelta:-22, disasterTier:'L2' },
-  '黑色地狱': { baseOverride:{label:'黑霾压城',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{imbalance:.36}, safetyDelta:-32, disasterTier:'L2' },
-  '蚀界魔力倒灌': { baseOverride:{label:'墨紫蚀风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.68,imbalance:.82}, safetyDelta:-38, disasterTier:'L3' },
-  '地脉断裂': { slotPulses:{mana:.75,heat:.30,imbalance:.85}, safetyDelta:-40, disasterTier:'L3' },
-  '空层错位': { baseOverride:{label:'碎云冰棱',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.48,mana:.35,imbalance:.78}, safetyDelta:-38, disasterTier:'L3' },
-  '陨石坠落': { slotPulses:{heat:.42,mana:.35,imbalance:.88}, safetyDelta:-40, disasterTier:'L3' },
-  '白霜': { baseOverride:{label:'死白霜潮',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.80,mana:.30,imbalance:.75}, safetyDelta:-40, disasterTier:'L3' },
-  '死霾': { baseOverride:{label:'死气浊霾',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.25,mana:.45,imbalance:.72}, safetyDelta:-38, disasterTier:'L3' },
-  '魔力爆鸣': { slotPulses:{mana:.58,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' },
-  '魔力干涸': { slotPulses:{mana:-.80,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' }
-};
-for (const [name, effects] of Object.entries(weatherEffectOverlay)) {
-  const prior = weatherLegacyPresets[name] || (weatherLegacyPresets[name] = {});
-  prior.effects = { ...(prior.effects || {}), ...effects };
-  if (effects.suppressBaseOverride) delete prior.effects.baseOverride;
-  if (effects.baseOverride) prior.effects.baseOverride = { ...(prior.effects.baseOverride || {}), ...effects.baseOverride };
-}
+
 
 // ---- weatherRuleEngine.js ----
 // Restricted data grammar: JSON, indentation maps/lists, and inline YAML-style collections.
@@ -5587,38 +5746,6 @@ function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
     return loreScannerFreeze(dto);
   } catch { return null; }
 }
-const META_SKIP_NAMES = new Set([
-  '世界天象总览',
-  '交融天象论',
-  '随机灾厄调度器',
-  '前端天象同步注入'
-]);
-
-const MICRO_NAMES = new Set([
-  '凝露', '瞬霜', '游光', '纱虹', '归火石息', '大地骤醒',
-  '圣艾尔摩之火', '铁火云幕群', '血色残阳', '冷火雾', '紫梦晚风',
-  '微灵游火', '绿闪', '云海光环', '太阳雨', '海市蜃楼', '钻石尘'
-]);
-
-const SOVEREIGN_NAMES = new Set([
-  '不落黄昏', '声浪', '沙寂夜', '垂天', '蚀日',
-  '眠霜', '焦梦', '地雨', '地动'
-]);
-
-const GRACE_NAMES = new Set([
-  '祝圣恩典日', '旅者的金风', '彩绘色天穹', '怜生之慈雨', '裂云之光瀑'
-]);
-
-const CELESTIAL_NAMES = new Set([
-  '流星雨', '彩影之夜', '火龙吐息之夜', '弓与翼的霜辉',
-  '星环连闪', '金丝垂星', '夜之眼', '天帷大彗',
-  '星钟归中', '掩映双星之摆', '映天'
-]);
-
-const MANA_NAMES = new Set([
-  '魔力涨潮', '魔力落潮', '魔力失衡'
-]);
-
 function extractField(content, labels) {
   for (const label of labels) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -5933,18 +6060,7 @@ function parsePeriods(text) {
 }
 
 const EXCL_CLAUSE_RE = /(?:亦不可见|不可见|不会出现|绝不会|不发(?:生)?|罕有|极少波及)/;
-const EXAMPLE_PAREN_RE = /[（(](?:如|例如|譬如|比如)[^）)]*[）)]/g;
-const RHETORICAL_EXAMPLE_RE = /(?:^|[，。；\s）)])(?:尤以|常以|并以|其中以|而以|以)[^，。；\n]*?最为(?:显著|常见|动人|壮观)/g;
-const MACRO_BROAD_ALIASES = {
-  augustium: ['帝国', '帝国平原', '帝国腹地', '奥古斯提姆'],
-  bernes_fog: ['伯伦斯', '伯伦斯法环', '法环'],
-  solentis: ['索伦蒂斯'],
-  endless_trees: ['树海', '无尽树海'],
-  elven_court: ['精灵', '精灵王庭'],
-  beast_steppe: ['兽族', '兽族大草原', '大草原'],
-  dragon_spine: ['龙脊'],
-  nosgard: ['北境', '诺斯加德']
-};
+/* Static lore parsing vocabulary is centralized in catalog/weatherLoreCatalog. */
 
 function splitAreaClauses(rawText) {
   const parts = String(rawText || '').split(/[，。；;\n（）()]+/);
@@ -6447,8 +6563,6 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   return catalog;
 }
 
-const DEFAULT_WEATHER_BRACKET = '『』';
-
 function escapeRegExp(str) {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -6641,25 +6755,6 @@ function ruleRarityFromDossier(natural, legacy, rarity) {
 
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
-const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级'];
-const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
-const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
-const CREATURE_FRAGMENT_FIELDS = [
-  ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外形'], ['size', '体型'], ['habitat', '栖息地'],
-  ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途'], ['occultProperty', '性质与神秘学定性']
-];
-const CREATURE_FRAGMENT_GROUPS = [
-  ['ability', '能力'], ['drop', '材料价值', '材料与信物']
-];
-const DOSSIER_FIELDS = new Set([
-  ...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS,
-  ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
-  '生态频率', '生态频度', '生态族', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
-]);
-const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
-const HABITAT_LANDMARKS = {
-  kemosh: ['灼脊火山带']
-};
 
 function placeNames(place) {
   return [...new Set([place.name, place.shortName, ...place.keywords].filter(Boolean))];
@@ -6766,8 +6861,6 @@ function inferGeography(habitat) {
   return { regionIds, subRegionIds };
 }
 
-const SIZE_ORDER = ['tiny', 'medium', 'large', 'colossal'];
-const SIZE_LABELS = { tiny: '微小型', medium: '中小型', large: '大型', colossal: '超巨型' };
 // The demo defines these by typical occupied space even when the record crosses a threshold.
 const LENGTH = /(\d+(?:\.\d+)?)\s*(厘米|公分|米|cm|m)?\s*(?:[-~～—–至到]\s*(\d+(?:\.\d+)?)\s*)?(厘米|公分|米|cm|m)?/gi;
 
@@ -6791,9 +6884,6 @@ function parseSizeClass(name, text = '') {
   return typical > 0 ? 'tiny' : 'medium';
 }
 
-const CREATURE_RARITIES = Object.freeze(['常见', '偶见', '罕见', '奇珍', '传说']);
-const RARITY_BASE = Object.freeze({ 常见: 1, 偶见: 0.5, 罕见: 0.22, 奇珍: 0.08, 传说: 0.03 });
-const CREATURE_RARITY_ALIASES = Object.freeze({ 少见: '偶见', 稀有: '罕见', 珍稀: '奇珍', 极罕见: '奇珍', 神话: '传说' });
 
 function normalizeCreatureRarity(raw) {
   const label = typeof raw === 'string' ? raw.trim() : '';
@@ -6865,13 +6955,8 @@ function inferRarity(group, classification, habitat, level) {
   return level.max >= 3 || level.min >= 2 ? '偶见' : '常见';
 }
 
-const SEASON_NAMES = ['春', '夏', '秋', '冬'];
-const PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night: '夜间' };
 // Some habitat landmarks are below the resolution of the weather map.
-const SITE_LANDMARKS = { sahra: ['古代星宫'] };
 // Section 3 also treats the butterfly's low-angle light as a clear-weather cue.
-const CLEAR_TWILIGHT_SPECIES = new Set(['霞翼蝶']);
-const GENERIC_LOOKUP_HINTS = /^(?:商船|破冰船|魔导客船|魔导战船|北境内海船|圣都|赤金沙海|苍白海|龙脊山脉|神迹群山)$/;
 
 
 function findSiteLandmarks(text, regionId) {
@@ -6891,48 +6976,6 @@ function findSiteLandmarks(text, regionId) {
   )));
 }
 
-const ECOLOGY_TERRAIN_PATTERNS = {
-  forest: /森林|树林|林地|密林|树海|果林|花海|花园|果园|林隙|针叶林|暮林|山林/,
-  mountain: /山脉|山地|山道|山路|山坡|山谷|高山|山脚|山麓|高脊|峰|峭壁|风口|岩岭|峡谷|岩柱/,
-  coast: /海岸|海边|海港|港口|海峡|远洋|大洋|海面|海湾|外海|沿海|礁|岛|航线/,
-  desert: /沙漠|沙海|荒漠|戈壁|沙地|流沙|旱坡|绿洲|匿泉/,
-  swamp: /沼泽|湿地|深沼|泥地|菌洼/,
-  forge: /铁炉堡|熔铁|锻造|熔炉|矿场|矿区|采石场|矿坑|矿道|矿洞|晶窟|工坊/,
-  battlefield: /古战场|战场|战痕|埋骨/,
-  church: /教堂|修道院|圣殿|神殿|圣域/,
-  road: /官道|军道|商道|驿道|驿站|道路|山路/,
-  citySquare: /城区|城内|市区|城镇|广场|集市|学院|王城|王庭|宫殿|古城屋檐/,
-  hotspring: /温泉|热泉|地热|暖泉|泉眼|热池/,
-  plain: /平原|台地|旷野/,
-  grassland: /草原|草地|草甸|草场|牧场|牧区|草坡|草带/,
-  farmland: /农田|麦田|田野|农垦|耕地/,
-  snowfield: /雪原|冰原|雪地|冻土|冰川|冰脊|积雪/,
-  river: /河谷|河道|河床|河滩|河流|暗河/,
-  lake: /湖|深潭/,
-  ocean: /深海|远洋|远海|大洋|外海深层/,
-  oasis: /绿洲|匿泉/,
-  volcano: /火山|熔岩|岩浆/,
-  ruin: /遗迹|废墟|旧庭|残垣|遗址/,
-  cliff: /悬崖|峭壁|高崖/,
-  cloudsea: /云海|云层|云巅/,
-  mineral: /矿脉|矿道|矿坑|矿洞|矿区|矿场|采石场|晶窟/
-};
-const WEATHER_AFFINITY_PATTERNS = {
-  thunder: /雷暴|雷雨|落雷|闪电|雷云|天雷/,
-  storm: /风暴(?!雪)|暴风(?!雨|雪)|台风|飓风/,
-  snowstorm: /暴风雪|暴雪/,
-  mist: /浓雾|大雾|雾气|雾区|雾带|海雾|云雾|菌雾|薄雾|晨雾/,
-  rain: /(?<!雷|风)雨后|雨天|阴雨|降雨|暴雨|雨中/,
-  clear: /晴朗|晴天|晴空|晴日|无云/,
-  wind: /大风(?!暴)|强风|烈风|海风|高空(?:急流|气流)|顺风/,
-  tide: /满月|月相|涨落潮|涨潮|魔力潮汐|潮汐/
-};
-const PERIOD_AFFINITY_PATTERNS = {
-  morning: /清晨|黎明|破晓|日出|早晨/,
-  noon: /白天|白昼|正午|白日/,
-  dusk: /黄昏|傍晚|日落|暮色/,
-  night: /夜晚|夜间|夜行|月夜|夜空|深夜/
-};
 
 const AFFINITY_ACTION = /偏好|喜[欢爱食在随乘]|喜借|活跃|最频繁|出没|活动|觅食|捕食|追逐|栖息|迁徙|迁移|迁游|移动|飞舞|漂浮|滑翔|集群|成群|浮现|游猎|巡游|进食|吞饮|才能|后(?:残留|凝聚)|随[^。；]{0,16}(?:移|游)|雷云团内部|巢穴周围常年/;
 const AFFINITY_CONTRARY = /不喜欢|不受|无视|并非|不分|休眠|冬眠|蛰伏|低活性|避暑|畏惧|畏光|讨厌|伪装|躲避|驱散|警惕|拖入|卷起|收集到|投射|现身时必然|自身就是/;
@@ -7199,8 +7242,6 @@ function evaluateGates(creature, profile, env) {
   ];
 }
 
-const TERRAIN_ALIASES = { rainforest: 'forest', port: 'coast', city: 'citySquare', academy: 'citySquare', holy: 'church', steppe: 'grassland', wetland: 'swamp' };
-const MACRO_MICRO_TAGS = new Set(['forest', 'coast', 'mountain', 'desert', 'swamp']);
 const canonicalTerrain = tag => TERRAIN_ALIASES[tag] || tag;
 
 function readEcologySite(context, region, raw) {
@@ -12803,7 +12844,6 @@ function buildAuthoringGuideText() {
 
 // ---- authoringRegistry.js ----
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
-
 function authoringManifestPersistence(manifest) {
   const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
   const profile = authoringPersistenceProfile(declaration, 'stateless');
@@ -13123,6 +13163,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   return {getDomainMeta:meta,previewEntry:preview,inspectEntry,listWritableBooks:()=>listAvailableWorldbooks(host),evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
     listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
+    registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},
     async saveEntry(id, form) {
       const draft=preview(id,form);if(draft.canSave===false)return {ok:false,diagnostics:draft.diagnostics};
@@ -13138,27 +13179,6 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
 // Static flora/material candidates. This module deliberately has no prompt injection,
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
 // a deterministic, gated, without-replacement resource ordering.
-const FLORA_MATERIAL_TERRAIN_ALIASES = Object.freeze({
-  '高山': ['high_altitude'], '山地': ['mountain', 'canyon'], '草原': ['grassland', 'steppe'],
-  '海洋': ['ocean', 'deep_sea'], '海岸': ['coast', 'port'], '沙漠': ['desert', 'arid'],
-  '森林': ['forest', 'rainforest'], '城镇': ['city', 'citySquare', 'town', 'port'],
-  '农田': ['farmland'], '遗迹': ['ruin', 'ruins'], '雪原': ['snowfield', 'arctic'],
-  '河湖': ['river', 'lake'], '沼泽': ['swamp', 'wetland'], '空域': ['cloudsea'],
-  '火山': ['volcano', 'lava', 'volcanic'], '圣地': ['holy', 'church', 'sanctuary'],
-  '工坊': ['forge'], '战场': ['battlefield'], '洞窟': ['cave', 'mine', 'underground'],
-});
-const FLORA_MATERIAL_TERRAIN_CANONICAL = Object.freeze({
-  rainforest: 'forest', port: 'coast', citySquare: 'city', town: 'city', steppe: 'grassland',
-  wetland: 'swamp', lava: 'volcano', volcanic: 'volcano', arctic: 'snowfield',
-  ruins: 'ruin', deep_sea: 'ocean', sanctuary: 'holy', church: 'holy',
-});
-const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze({
-  清晨: 'morning', 破晓: 'morning', 黎明: 'morning', 日出: 'morning', 上午: 'morning',
-  正午: 'noon', 午后: 'noon', 白昼: 'noon', 白天: 'noon',
-  黄昏: 'dusk', 傍晚: 'dusk', 日落: 'dusk', 暮: 'dusk',
-  夜晚: 'night', 深夜: 'night', 入夜: 'night', 夜幕: 'night', 夜间: 'night', 夜: 'night',
-});
-
 function floraMaterialText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000\s]+/g, '').trim(); }
 function floraMaterialDisplayText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000]+/g, ' ').trim(); }
 function floraMaterialArray(value) { return Array.isArray(value) ? value : value == null ? [] : [value]; }
@@ -16018,7 +16038,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
-      authoring: Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
+      authoring: { ...Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
+         registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots },
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
         getVersionState, checkUpdates: checkVersionUpdates }
     }

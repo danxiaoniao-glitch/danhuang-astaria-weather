@@ -30,6 +30,7 @@ const {
   OCCULT_CHAT_KEY
 } = require('./bridge');
 const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = require('./authoringRegistry');
+const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { buildImpactIndex, collectImpactContributions } = require('./impactBridge');
 const { buildVirtualGreenLightIndex, buildWorldMaterialsPrompt, readNextTurnCues, prepareNextTurnCuesPatch,
   queueNextTurnCue, ackNextTurnCues, w3EntryRef, w3RefKey, W3_CUE_VAR } = require('./virtualGreenLight');
@@ -1194,7 +1195,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
-      authoring: Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
+      authoring: { ...Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
+         registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots },
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
         getVersionState, checkUpdates: checkVersionUpdates }
     }

@@ -58,7 +58,17 @@ const UI_MODULES = [
   'ui/map/mapHudPanels.js'
 ];
 
+const CATALOG_MODULES = [
+  'catalog/calendarCatalog.js',
+  'catalog/geoCatalog.js',
+  'catalog/xsmLexiconCatalog.js',
+  'catalog/weatherLoreCatalog.js',
+  'catalog/creatureEcologyCatalog.js',
+  'catalog/authoringCatalog.js'
+];
+
 const ORDER_PLAYER = [
+  ...CATALOG_MODULES,
   'poolKernel.js',
   'rulePredicates.js',
   'impactBridge.js',
@@ -117,8 +127,8 @@ function stripCommonJs(code, filename) {
   code = String(code).replace(/\r\n/g, '\n');
   // Remove single- or multi-line destructured require(...) lines referencing relative local modules (./ or ../)
   let out = code.replace(/^\s*const\s+\{[\s\S]*?\}\s*=\s*require\(['"](?:\.\.?\/)+[^'"]+['"]\);\s*\r?\n?/gm, '');
-  // Remove trailing module.exports = { ... };
-  out = out.replace(/\r?\nmodule\.exports\s*=\s*\{[\s\S]*?\};\s*$/m, '\n');
+  // Remove trailing module.exports = { ... }; (including pure re-export files where require was stripped above)
+  out = out.replace(/(?:^|\r?\n)\s*module\.exports\s*=\s*\{[\s\S]*?\};\s*$/m, '\n');
   return `// ---- ${filename} ----\n${out.trim()}\n`;
 }
 

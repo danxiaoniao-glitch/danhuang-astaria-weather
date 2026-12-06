@@ -6,28 +6,9 @@ const { w3ReadEntity, normalizeMacroCategory } = require('./loreScanner');
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
 // a deterministic, gated, without-replacement resource ordering.
 const { REGIONS } = require('./regions');
+const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
 
-const FLORA_MATERIAL_TERRAIN_ALIASES = Object.freeze({
-  '高山': ['high_altitude'], '山地': ['mountain', 'canyon'], '草原': ['grassland', 'steppe'],
-  '海洋': ['ocean', 'deep_sea'], '海岸': ['coast', 'port'], '沙漠': ['desert', 'arid'],
-  '森林': ['forest', 'rainforest'], '城镇': ['city', 'citySquare', 'town', 'port'],
-  '农田': ['farmland'], '遗迹': ['ruin', 'ruins'], '雪原': ['snowfield', 'arctic'],
-  '河湖': ['river', 'lake'], '沼泽': ['swamp', 'wetland'], '空域': ['cloudsea'],
-  '火山': ['volcano', 'lava', 'volcanic'], '圣地': ['holy', 'church', 'sanctuary'],
-  '工坊': ['forge'], '战场': ['battlefield'], '洞窟': ['cave', 'mine', 'underground'],
-});
-const FLORA_MATERIAL_TERRAIN_CANONICAL = Object.freeze({
-  rainforest: 'forest', port: 'coast', citySquare: 'city', town: 'city', steppe: 'grassland',
-  wetland: 'swamp', lava: 'volcano', volcanic: 'volcano', arctic: 'snowfield',
-  ruins: 'ruin', deep_sea: 'ocean', sanctuary: 'holy', church: 'holy',
-});
-const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze({
-  清晨: 'morning', 破晓: 'morning', 黎明: 'morning', 日出: 'morning', 上午: 'morning',
-  正午: 'noon', 午后: 'noon', 白昼: 'noon', 白天: 'noon',
-  黄昏: 'dusk', 傍晚: 'dusk', 日落: 'dusk', 暮: 'dusk',
-  夜晚: 'night', 深夜: 'night', 入夜: 'night', 夜幕: 'night', 夜间: 'night', 夜: 'night',
-});
 
 function floraMaterialText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000\s]+/g, '').trim(); }
 function floraMaterialDisplayText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000]+/g, ' ').trim(); }

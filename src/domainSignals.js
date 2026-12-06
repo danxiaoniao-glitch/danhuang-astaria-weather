@@ -1,5 +1,6 @@
 const { REGIONS } = require('./regions');
 const { SEASONS, MONTH_NAMES, PERIODS } = require('./calendar');
+const { DOMAIN_SIGNAL_PRESETS } = require('./catalog/xsmLexiconCatalog');
 const { ENVIRONMENT_WEATHER_SEVERITY, environmentSeasonIndex, readPhenologySiteTags } = require('./envKernel');
 
 const DOMAIN_SIGNAL_REGISTRY = Object.create(null);
@@ -173,11 +174,7 @@ domainSignalRange('ecology.vitality','生机丰饶度',0,100,ctx => ctx.blackboa
 domainSignalRange('ecology.humanActivity','人烟喧嚣度',0,100,ctx => ctx.blackboard?.ecology?.humanActivity ?? domainSignalEnv(ctx).ecology?.humanActivity ?? 50,'runtime');
 domainSignalRange('atmosphere.windSpeed','环流风速',0,10,ctx => ctx.blackboard?.atmosphere?.windSpeed ?? domainSignalEnv(ctx).atmosphere?.windSpeed ?? 0,'runtime');
 
-const DOMAIN_SIGNAL_PRESETS = Object.freeze({
-  '极简地域时令': Object.freeze(['geo.regions','time.seasons']),
-  '气候三轴与晴雨': Object.freeze(['geo.regions','sky.weatherKinds','axis.temperature','axis.moisture','axis.mana']),
-  '五槽物候与跨系统伴生': Object.freeze([...Object.keys(domainSignalSlotLabels).map(k => `slot.${k}`),'upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
-});
+// DOMAIN_SIGNAL_PRESETS is centralized in catalog/xsmLexiconCatalog.
 
 function domainSignalRecord(value) { return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
 function normalizeCustomRule(rawRule) {

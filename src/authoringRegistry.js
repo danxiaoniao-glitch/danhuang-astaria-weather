@@ -17,6 +17,7 @@ const { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGui
 const { rand01 } = require('./poolKernel');
 const { poolAdmResolve } = require('./poolAdmission');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
+const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 
 function authoringManifestPersistence(manifest) {
   const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
@@ -337,6 +338,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   return {getDomainMeta:meta,previewEntry:preview,inspectEntry,listWritableBooks:()=>listAvailableWorldbooks(host),evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
     listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
+    registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},
     async saveEntry(id, form) {
       const draft=preview(id,form);if(draft.canSave===false)return {ok:false,diagnostics:draft.diagnostics};

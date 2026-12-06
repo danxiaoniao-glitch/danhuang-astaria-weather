@@ -1,4 +1,5 @@
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
+const { META_SKIP_NAMES, MICRO_NAMES, SOVEREIGN_NAMES, GRACE_NAMES, CELESTIAL_NAMES, MANA_NAMES, EXAMPLE_PAREN_RE, RHETORICAL_EXAMPLE_RE, MACRO_BROAD_ALIASES, DEFAULT_WEATHER_BRACKET } = require('./catalog/weatherLoreCatalog');
 const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, weatherMergeDossierRule, parseWeatherEffectFields, normalizeWeatherEffects } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR, w3CompileRules } = require('./xsmYamlCompiler');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
@@ -97,37 +98,11 @@ const { poolAdmResolve, poolAdmParseGeo } = require('./poolAdmission');
 const { inspectWorldbookCompatibility } = require('./versioning');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
 
-const META_SKIP_NAMES = new Set([
-  '世界天象总览',
-  '交融天象论',
-  '随机灾厄调度器',
-  '前端天象同步注入'
-]);
 
-const MICRO_NAMES = new Set([
-  '凝露', '瞬霜', '游光', '纱虹', '归火石息', '大地骤醒',
-  '圣艾尔摩之火', '铁火云幕群', '血色残阳', '冷火雾', '紫梦晚风',
-  '微灵游火', '绿闪', '云海光环', '太阳雨', '海市蜃楼', '钻石尘'
-]);
 
-const SOVEREIGN_NAMES = new Set([
-  '不落黄昏', '声浪', '沙寂夜', '垂天', '蚀日',
-  '眠霜', '焦梦', '地雨', '地动'
-]);
 
-const GRACE_NAMES = new Set([
-  '祝圣恩典日', '旅者的金风', '彩绘色天穹', '怜生之慈雨', '裂云之光瀑'
-]);
 
-const CELESTIAL_NAMES = new Set([
-  '流星雨', '彩影之夜', '火龙吐息之夜', '弓与翼的霜辉',
-  '星环连闪', '金丝垂星', '夜之眼', '天帷大彗',
-  '星钟归中', '掩映双星之摆', '映天'
-]);
 
-const MANA_NAMES = new Set([
-  '魔力涨潮', '魔力落潮', '魔力失衡'
-]);
 
 function extractField(content, labels) {
   for (const label of labels) {
@@ -445,18 +420,7 @@ function parsePeriods(text) {
 }
 
 const EXCL_CLAUSE_RE = /(?:亦不可见|不可见|不会出现|绝不会|不发(?:生)?|罕有|极少波及)/;
-const EXAMPLE_PAREN_RE = /[（(](?:如|例如|譬如|比如)[^）)]*[）)]/g;
-const RHETORICAL_EXAMPLE_RE = /(?:^|[，。；\s）)])(?:尤以|常以|并以|其中以|而以|以)[^，。；\n]*?最为(?:显著|常见|动人|壮观)/g;
-const MACRO_BROAD_ALIASES = {
-  augustium: ['帝国', '帝国平原', '帝国腹地', '奥古斯提姆'],
-  bernes_fog: ['伯伦斯', '伯伦斯法环', '法环'],
-  solentis: ['索伦蒂斯'],
-  endless_trees: ['树海', '无尽树海'],
-  elven_court: ['精灵', '精灵王庭'],
-  beast_steppe: ['兽族', '兽族大草原', '大草原'],
-  dragon_spine: ['龙脊'],
-  nosgard: ['北境', '诺斯加德']
-};
+/* Static lore parsing vocabulary is centralized in catalog/weatherLoreCatalog. */
 
 function splitAreaClauses(rawText) {
   const parts = String(rawText || '').split(/[，。；;\n（）()]+/);
@@ -958,8 +922,6 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   if (!catalog.enabled.length) console.warn('[AstariaWeather] 当前世界书未开启天象条目。');
   return catalog;
 }
-
-const DEFAULT_WEATHER_BRACKET = '『』';
 
 function escapeRegExp(str) {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

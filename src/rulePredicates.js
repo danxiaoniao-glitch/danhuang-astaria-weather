@@ -1,5 +1,7 @@
 'use strict';
 
+const { RULE_PREDICATE_OPERATORS } = require('./catalog/xsmLexiconCatalog');
+
 // Shared, domain-neutral rule predicates. Domain-specific vocabulary stays in
 // the owning engine; these helpers only evaluate already-normalized values.
 function rulePredicatesNumber(value) {
@@ -62,6 +64,7 @@ function matchRuleWindow({ month, months, excludedMonths, periodId, periods, ete
 }
 
 module.exports = {
+  RULE_PREDICATE_OPERATORS,
   matchMonthSet,
   matchPeriodSet,
   matchClosedRange,
