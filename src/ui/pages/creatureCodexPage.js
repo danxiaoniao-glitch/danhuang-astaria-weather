@@ -238,7 +238,7 @@ function createCreatureCodexPage(ctx) {
     const mutedIds = new Set(state.mutedIds || []);
     const lights = state.fragmentLights || {};
     const pureChassis = readPureChassisGuard(opts);
-    const occultEnabled = creatureResourceReadOccultEnabledFlag(api);
+    const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
     const chatRevision = state.chatRevision || 0;
     if (view.chatRevision !== chatRevision) {
       view.chatRevision = chatRevision;

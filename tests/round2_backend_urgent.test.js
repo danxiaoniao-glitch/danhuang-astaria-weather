@@ -1,0 +1,146 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parseImpactDirectives, buildImpactIndex, collectImpactContributions } = require('../src/impactBridge');
+const { computeCreaturePool } = require('../src/creaturePool');
+const { createTurnCoordinator } = require('../src/turnCoordinator');
+const { buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
+const { loadOccultSystemEnabled, saveOccultSystemEnabled } = require('../src/bridge');
+const { getBridgeStorage, createSharedPrefsStore, createUiLayoutVault } = require('../src/storageAdapter');
+
+const baseSnapshot = (mode = 'wild') => ({ seed: 'urgent', poolGateMode: mode, location: { regionId: 'kemosh', siteName: '灼脊火山带' }, time: { totalSlots: 10 }, environment: { location: { regionId: 'kemosh', siteName: '灼脊火山带', sanctuary: mode === 'sanctuary' }, ecology: { gateMode: mode } } });
+const entry = (name, extra = {}) => ({ name, codexId: `creature:${name}`, id: `id:${name}`, geography: { regionIds: ['kemosh'], subRegionIds: [] }, lifeLevel: { min: 1, max: 2 }, rarityBase: 1, ecology: '', ecologicalProfile: { dormantSeasons: [], activePeriods: [], schedule: '', extremeCold: false, extremeHeat: false, deepWater: false, marine: false, aquatic: false, dryHabitat: false, preferences: { temperature: [0, 100], moisture: [0, 100], mana: [0, 100], intensity: [0, 100], safety: [0, 100] } }, sizeClass: 'medium', w3: true, ...extra });
+
+function pool(entries, impacts = [], mode = 'wild', mutedIds = []) {
+  return computeCreaturePool(entries, baseSnapshot(mode), { enabled: true, msgId: 100, turnIndex: 10, history: [], unlocked: {}, poolModes: {}, mutedIds, unlockedMode: 'all', impacts });
+}
+
+test('impact parser accepts creature guaranteed forms and index aliases', () => {
+  for (const suffix of ['[必现]', '(必现)']) {
+    const parsed = parseImpactDirectives(`生物:游荡雨狩${suffix}`, { sourceId: 'weather:1', line: 1 });
+    assert.equal(parsed.diagnostics.length, 0);
+    assert.deepEqual(parsed.directives[0], { domain: 'creature', subkind: 'monster', targetName: '游荡雨狩', multiplier: 10, tier: 2, guaranteed: true, sourceId: 'weather:1', line: 1 });
+  }
+  const target = entry('游荡雨狩');
+  const index = buildImpactIndex({ creature: [target] });
+  assert.equal(index.exact.get(JSON.stringify(['creature', 'monster', target.codexId])).size, 1);
+  assert.equal(index.exact.get(JSON.stringify(['creature', 'monster', target.id])).size, 1);
+});
+
+test('guaranteed creature impact is gated, direct-picked, and sanctuary-safe', () => {
+  const target = entry('必现兽');
+  const impact = [{ domain: 'creature', subkind: 'monster', entryId: target.codexId, multiplier: 10, guaranteed: true, sourceId: 'weather:1' }];
+  const result = pool([target], impact);
+  assert.equal(result.selected, target);
+  assert.deepEqual(result.guaranteedRefs, [target.codexId]);
+  assert.equal(result.rows[0].guaranteedEffective, true);
+  assert.equal(pool([target], impact, 'sanctuary').rows[0].guaranteedEffective, false);
+  assert.equal(pool([entry('暂退兽')], [{ ...impact[0], entryId: 'creature:暂退兽' }], 'wild', ['creature:暂退兽']).selected, null);
+});
+
+test('ecology family caps only opted-in members and preserves single member weight', () => {
+  const a = entry('甲', { ecologyFamily: '史莱姆' });
+  const b = entry('乙', { ecologyFamily: '史莱姆' });
+  const c = entry('丙');
+  const result = pool([a, b, c]);
+  const rows = result.rows;
+  const family = rows.filter(row => row.ecologyFamily);
+  const max = Math.max(...family.map(row => row.preFamilyWeight));
+  assert.ok(Math.abs(family.reduce((sum, row) => sum + row.weight, 0) - max) < 1e-9);
+  assert.ok(Math.abs(rows.find(row => row.entry === c).weight - rows.find(row => row.entry === c).preFamilyWeight) < 1e-12);
+  const one = pool([a]);
+  assert.ok(Math.abs(one.rows[0].weight - one.rows[0].preFamilyWeight) < 1e-12);
+});
+
+test('passive green light excludes weather, phenology, codex-only, and uncollected monsters', () => {
+  const rows = [
+    { domain: 'weather', entry: { name: '风暴', id: 'w', summary: '风暴景象' } },
+    { domain: 'phenology', entry: { name: '花期', id: 'p', summary: '花期景象' } },
+    { domain: 'material', entry: { name: '仅图鉴矿', id: 'm', admission: { channel: 'codex_only' }, summary: '矿石' } },
+    { domain: 'creature', subkind: 'monster', entry: { name: '未收录兽', codexId: 'c', summary: '兽' } }
+  ];
+  const index = buildVirtualGreenLightIndex(rows);
+  const prompt = buildWorldMaterialsPrompt({ index, wakeMessages: [{ role: 'user', text: '风暴 花期 仅图鉴矿 未收录兽' }], estimateTokens: text => Math.ceil(String(text).length / 4), resolveNarrativeAccess: () => ({ unlocked: false }), audit: true });
+  assert.equal(prompt.text, '');
+  assert.ok(prompt.audit.skipped.some(row => /codex_only/.test(row.reason)));
+});
+
+test('occult bridge defaults false and honors explicit boolean/string compatibility', () => {
+  const values = new Map();
+  const store = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
+  const host = { getVariables: () => ({}), getChatId: () => 'urgent', localStorage: store };
+  assert.equal(loadOccultSystemEnabled(host), false);
+  store.setItem('__astaria_occult_system_enabled__', '1');
+  assert.equal(loadOccultSystemEnabled(host), true);
+  assert.equal(saveOccultSystemEnabled(host, undefined), false);
+  assert.equal(saveOccultSystemEnabled({ getVariables: () => ({ astaria_occult_system_enabled: true }) }, true), true);
+  assert.equal(getBridgeStorage({ localStorage: store }), store);
+});
+
+test('coordinator passes collected real impact into the creature domain pool', () => {
+  const target = entry('协调器必现兽');
+  const weather = { id: 'weather:coordinator', name: '协调器天气', impactText: '生物:协调器必现兽[必现]' };
+  const snapshot = baseSnapshot();
+  snapshot.currentRegion = { special: { name: weather.name } };
+  snapshot.localSurprise = { name: weather.name };
+  let seenImpacts;
+  const domains = {
+    ordered: () => [{ id: 'weather', consumes: [], evaluate: () => ({ picked: weather }) },
+      { id: 'creature', consumes: ['weather'], evaluate: args => { seenImpacts = args.signalCtx.activeImpacts; return computeCreaturePool([target], args.snapshot, {
+        enabled: true, msgId: 100, turnIndex: 10, history: [], unlocked: {}, poolModes: {}, mutedIds: [], unlockedMode: 'all',
+        impacts: args.signalCtx.activeImpacts
+      }); } }],
+    getCatalog: id => id === 'weather' ? { byName: { [weather.name]: weather }, all: [weather] } : { all: [target] }
+  };
+  const pools = { getPoolPolicy: () => ({ enabled: true, modes: {}, mutedIds: [], global: { unlockedMode: 'all' } }), readJournal: () => [], replay: () => ({}) };
+  const evaluated = createTurnCoordinator({ domains, pools, injection: {}, estimateTokens: () => 0 })
+    .evaluateDomains({ msgId: 100 }, snapshot.environment, [], {}, snapshot);
+  assert.equal(seenImpacts.length, 1, JSON.stringify(seenImpacts));
+  const rerun = computeCreaturePool([target], snapshot, {
+    enabled: true, msgId: 100, turnIndex: 10, history: [], unlocked: {}, poolModes: {}, mutedIds: [], unlockedMode: 'all', impacts: seenImpacts
+  });
+  assert.equal(rerun.selected, target, JSON.stringify({ seenImpacts, output: evaluated.outputs.creature }));
+  assert.deepEqual(rerun.guaranteedRefs, [target.codexId]);
+});
+
+test('real impact collection carries location and slot into guaranteed creature pool selection', () => {
+  const target = entry('真实必现兽');
+  const source = { id: 'weather:real', name: '真实天气', domain: 'weather', impactText: '生物:真实必现兽[必现]' };
+  const snapshot = baseSnapshot();
+  const site = { location: snapshot.location, appliesAtSlot: snapshot.time.totalSlots };
+  const collected = collectImpactContributions([{ entry: source, sourceDomain: 'weather' }], buildImpactIndex({ creature: [target] }), site);
+  assert.equal(collected.diagnostics.length, 0);
+  assert.equal(collected.contributions.length, 1);
+  assert.equal(collected.contributions[0].siteKey, JSON.stringify(['kemosh', '', '灼脊火山带']));
+  assert.equal(collected.contributions[0].appliesAtSlot, 10);
+  const result = pool([target], collected.contributions);
+  assert.equal(result.selected, target);
+  assert.deepEqual(result.guaranteedRefs, [target.codexId]);
+});
+
+test('active cue narratives preserve long prose, reject later over-budget cards, and reject empty shells', () => {
+  const long = '长正文'.repeat(700);
+  const rows = [
+    { domain: 'weather', entry: { id: 'weather-long', name: '长天象', summary: long } },
+    { domain: 'phenology', entry: { id: 'phenology-second', name: '第二现象', hook: '第二条正文'.repeat(700) } },
+    { domain: 'weather', entry: { id: 'weather-empty', name: '空天象' } }
+  ];
+  const index = buildVirtualGreenLightIndex(rows);
+  const prompt = buildWorldMaterialsPrompt({ index, cues: [
+    { domain: 'weather', entryId: 'weather-long' },
+    { domain: 'phenology', entryId: 'phenology-second' },
+    { domain: 'weather', entryId: 'weather-empty' }
+  ], estimateTokens: text => Math.ceil(String(text).length / 4), activeBudget: 800, passiveBudget: 800, audit: true });
+  assert.ok(prompt.text.includes(long), 'the first long narrative is injected in full');
+  assert.equal(prompt.text.includes('第二条正文'), false, 'the second card is rejected as a whole when cumulative budget is exceeded');
+  assert.equal(prompt.text.includes('空天象】'), false, 'an empty weather card never emits a heading-only shell');
+  assert.ok(prompt.audit.skipped.some(row => row.name === '空天象' && row.reason === '无有效正文描述'));
+});
+
+test('wake token budget accepts 4000 and rejects 4001', async () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, String(value)); return true; }, removeItem: key => values.delete(key) };
+  const prefs = createSharedPrefsStore(createUiLayoutVault(storage), {});
+  const saved = await prefs.setWakeQuotaConfig({ greenLightTokenBudget: 4000 });
+  assert.equal(saved.greenLightTokenBudget, 4000);
+  await assert.rejects(() => prefs.setWakeQuotaConfig({ greenLightTokenBudget: 4001 }), /Invalid wake quota/);
+});

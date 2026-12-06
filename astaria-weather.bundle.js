@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-player-8a831512';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-player-c642d27b';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -246,7 +246,7 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
       const literal = bracketNumber ?? (arrows ? bareNumber : undefined);
       // Without an arrow, a bare suffix may be part of the exact name; numeric-only modifiers need parentheses.
       const fullName = !arrows && bareNumber ? body : targetName;
-      if (!fullName || (guaranteed && subkind === 'monster')) { diagnostic('INVALID_IMPACT_DIRECTIVE', token); continue; }
+      if (!fullName) { diagnostic('INVALID_IMPACT_DIRECTIVE', token); continue; }
       const declared = literal == null ? (guaranteed ? 10 : IMPACT_DEFAULT_MULTIPLIERS[arrows]) : Number(literal);
       if (!Number.isFinite(declared) || (arrows[0] === '↑' && declared < 1) || (arrows[0] === '↓' && declared > 1)) {
         diagnostic('INVALID_IMPACT_MULTIPLIER', token); continue;
@@ -274,6 +274,13 @@ function buildImpactIndex({ creature, material, plants = material?.plants, class
       const matches = exact.get(key) ?? new Map();
       matches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
       exact.set(key, matches);
+      for (const alias of [entry.codexId, entry.id, entry.w3Id, entry.sourceKey]) {
+        if (!alias || alias === entry.name) continue;
+        const aliasKey = impactTargetKey(domain, subkind, alias);
+        const aliasMatches = exact.get(aliasKey) ?? new Map();
+        aliasMatches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
+        exact.set(aliasKey, aliasMatches);
+      }
     }
   }
   // Registration is explicit and scoped; similarly named prose/categories are never scanned.
@@ -792,7 +799,7 @@ function createUiLayoutVault(storage) {
 const W3_WAKE_QUOTA_KEY = 'aw_wake_quota_v1';
 const W3_WAKE_QUOTA_FIELDS = Object.freeze({
   greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
-  greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 2000],
+  greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 4000],
   capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
 });
 const W3_WAKE_QUOTA_DEFAULT = Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1});
@@ -5556,7 +5563,7 @@ const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 �
 for (const key of '出现大区 出现子区 出现城市/区域 出现地貌 栖息地貌 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
-const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频度']);
+const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频度', '生态族']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
@@ -5676,6 +5683,7 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   },classifyChannel:entry=>domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?(/魔宠|使魔|伴生/.test(String(fields['生物分类']||''))?'companion':'wild_encounter'):'impact_only'}):null;
   const geoScope = role==='entry' ? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,
+    ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
     impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
@@ -6521,7 +6529,7 @@ const CREATURE_FRAGMENT_GROUPS = [
 const DOSSIER_FIELDS = new Set([
   ...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS,
   ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
-  '生态频率', '生态频度', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
+  '生态频率', '生态频度', '生态族', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
 ]);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
@@ -6998,6 +7006,7 @@ function parseCreatureEntries(entries) {
       lifeLevels,
       encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
       habitat,
+      ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
       ecology: fields['生态与习性'] || '',
       ...(v2GeoScope?{v2GeoScope}:{}),
       geography: v2GeoScope ? {regionIds:v2GeoScope.regionIds,subRegionIds:v2GeoScope.subRegionIds} : geoScope ? {regionIds:geoScope.restricted?effGeoScopeParents(geoScope):inferredGeo.regionIds,subRegionIds:geoScope.subRegionIds} : inferredGeo,
@@ -10750,11 +10759,12 @@ function loadOccultSystemEnabled(host) {
   try {
     const vars = host?.getVariables?.({ type: 'chat' }) || {};
     if (typeof vars[OCCULT_CHAT_KEY] === 'boolean') return vars[OCCULT_CHAT_KEY];
-    return getBridgeStorage(host)?.getItem(OCCULT_SYSTEM_KEY) !== '0';
-  } catch (e) { return true; }
+    const value = getBridgeStorage(host)?.getItem(OCCULT_SYSTEM_KEY);
+    return value === '1' || value === 'true';
+  } catch (e) { return false; }
 }
 function saveOccultSystemEnabled(host, enabled, { chatOverride = false } = {}) {
-  const next = enabled !== false;
+  const next = enabled === true;
   try {
     if (chatOverride && typeof host?.insertOrAssignVariables === 'function') {
       host.insertOrAssignVariables({ [OCCULT_CHAT_KEY]: next }, { type: 'chat' });
@@ -11844,8 +11854,11 @@ function creatureResidence(history, msgId, turn, sceneKey) {
   return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
 }
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard, audit = false } = {}) {
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard, impacts = [], audit = false } = {}) {
   const normalizedBlackboard=blackboard||{};
+  const impactView = snapshot?.environment || snapshot;
+  const currentImpactSiteKey = impactSiteKey(impactView?.location || snapshot?.location || snapshot);
+  const currentSlot = impactView?.time?.totalSlots ?? snapshot?.time?.totalSlots;
   const modes = Object.entries(poolModes || {});
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
@@ -11872,15 +11885,40 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
       : !snapshot ? '环境待演算'
         : poolGateMode === 'sanctuary' ? '结界庇护总率 0%'
           : entry.disabled ? '原世界书已停用'
-            : isMuted ? '已暂退随机池' : '';
+            : isMuted ? '已暂退随机池'
+              : ['codex_only', 'companion'].includes(entry.admission?.channel) ? '仅图鉴/伴生条目不可进入遭遇池' : '';
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
     const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
-    const weight = assessment.weight * poolMultiplier;
+    const ids = new Set([entry.codexId, entry.id, entry.w3Id, entry.name].filter(Boolean));
+    const matchedImpacts = impacts.filter(row => row?.domain === 'creature' && (row.subkind || 'monster') === 'monster'
+      && ids.has(row.entryId ?? row.targetName)
+      && (row.siteKey == null || !currentImpactSiteKey || row.siteKey === currentImpactSiteKey)
+      && (row.appliesAtSlot == null || currentSlot == null || row.appliesAtSlot === currentSlot));
+    const impact = combineImpactWeights(matchedImpacts, { baseWeight: assessment.weight * poolMultiplier, localGatePassed: !poolBlock && assessment.weight > 0 });
+    const weight = impact.weight;
     total += weight;
-    return { ...assessment, entry, weight, ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
+    return { ...assessment, entry, weight, preFamilyWeight: weight, ecologyFamily: entry.ecologyFamily || null,
+      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: impact.guaranteed && !poolBlock && assessment.weight > 0,
+      guaranteedSources: matchedImpacts.filter(row => row.guaranteed).map(row => row.sourceId).filter(Boolean),
+      ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
+  const families = new Map();
+  for (const row of rows) if (row.ecologyFamily && row.preFamilyWeight > 0) {
+    const group = families.get(row.ecologyFamily) || []; group.push(row); families.set(row.ecologyFamily, group);
+  }
+  for (const group of families.values()) {
+    const familyTotalWeight = group.reduce((sum, row) => sum + row.preFamilyWeight, 0);
+    const familyMaxWeight = Math.max(...group.map(row => row.preFamilyWeight));
+    for (const row of group) {
+      row.familyTotalWeight = familyTotalWeight; row.familyMaxWeight = familyMaxWeight;
+      row.weight = familyTotalWeight > 0 ? row.preFamilyWeight * familyMaxWeight / familyTotalWeight : 0;
+    }
+  }
+  total = rows.reduce((sum, row) => sum + row.weight, 0);
   const candidates = rows.filter(row => row.weight > 0);
+  const guaranteedRows = candidates.filter(row => row.guaranteedEffective && poolGateMode !== 'sanctuary');
+  const guaranteedRefs = guaranteedRows.map(row => row.entry.codexId);
   const passCount = candidates.length;
   const allDownweighted = passCount > 0 && candidates.every(row => row.poolMode === 'down');
   const chance = !passCount ? 0 : allDownweighted ? Math.min(limit, BLACKLIST_WEIGHT) : limit;
@@ -11903,13 +11941,16 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const canRoll = chance > 0 && key && !locked;
   const gateRoll = canRoll ? rand01(`${rollKey}:gate`) : null;
   const gatePassed = canRoll && gateRoll < chance;
+  const guaranteedRoll = !locked && guaranteedRows.length ? rand01(`${rollKey}:guaranteed`) : null;
   const roll = gatePassed ? rand01(`${rollKey}:pick`) : null;
-  const selected = gatePassed ? pickPoolRow(rows, roll, total)?.entry || null : null;
+  const selected = !locked && guaranteedRows.length
+    ? pickPoolRow(guaranteedRows, guaranteedRoll, guaranteedRows.reduce((sum, row) => sum + row.weight, 0))?.entry || null
+    : gatePassed ? pickPoolRow(rows, roll, total)?.entry || null : null;
   let auditDraw;
   if (audit) {
     const outcome = locked ? 'cooldown' : !canRoll ? 'empty' : selected ? 'picked' : 'miss';
     const reason = locked ? '场景冷却，沿用既有抽签结果（防重抽）' : !canRoll ? '当前场景无可抽候选或池未开放'
-      : selected ? '命中候选权重区间' : '随机抽签未中（遭遇门槛）';
+      : selected && guaranteedRows.length ? '命中来源[必现]候选' : selected ? '命中候选权重区间' : '随机抽签未中（遭遇门槛）';
     const cooldownRemaining = !locked ? 0 : residence.id ? COOLDOWN_TURNS + 1 - (turn - residence.turn) : (cycle + 1) * COOLDOWN_TURNS - turn;
     auditDraw = { domain: 'creature', channel: 'wild_encounter', outcome, reason, cooldownRemaining,
       gateProbability: chance, gateRoll, roll, picked: selected ? [selected.codexId] : [],
@@ -11922,7 +11963,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const ecologyMultiplier=selectedEntry ? computeEcologyMultiplier(selectedEntry,normalizedBlackboard) : 1;
   const sceneEntry=selectedEntry || resident;
   const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign' ? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard) : null;
-  return { rows, selected, resident, scene, cooldownActive, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary,
+  return { rows, selected, resident, scene, cooldownActive, guaranteedRefs, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary,
     ...(auditDraw && { auditDraw }) };
 }
 
@@ -12250,7 +12291,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   return sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
 }
 
-function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard }) {
+function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
     const { msgId, allowCollect: collect, chat, prefs } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
     const events = [...journalEvents];
@@ -12272,9 +12313,9 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
       for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
     }
-    const { rows, selected, resident, scene, cooldownActive, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, resident, scene, cooldownActive, guaranteedRefs, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
-      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, audit: turnCtx.auditInjection
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, impacts: signalCtx?.activeImpacts || [], audit: turnCtx.auditInjection
     });
     const companion = evaluateCompanionRail({entries:state.entries,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
@@ -12305,7 +12346,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
-    const view = { ...journal, rows, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
+    const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
     return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry:reveal?null:distant, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, encounterBand, ecologyMultiplier, environmentModifier };
   }
 
@@ -13381,7 +13422,7 @@ const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象',
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
 const W3_OCCULT_LABEL = /神秘学|超凡特性|灵性(?:反应|活性|提纯)|调配禁忌|仪式(?:用途|效果)|星曜|相性共鸣|魔药(?:用途|配方)/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
-const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|天色前提|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
+const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
 const W3_SECRET_CLAUSE = /弱点|隐(?:藏|蔽).{0,8}(?:能力|材料|掉落)|(?:掉落物|掉落材料|材料价值|作者注|编辑注)\s*[:：]/;
 const W3_FOOTNOTE = /^(?:无|暂无|无固定|不限|未知|N\/A)$/i;
 const W3_OCCULT_INTENT = /神秘学|(?:调[配制]|炼制|熬制|配制|提纯|研究|制作|处理|分析|实验).{0,9}(?:魔药|灵性|超凡材料|魔力材料|炼金|试剂)|(?:魔药|灵性|超凡材料|魔力材料|炼金|仪式|占星).{0,9}(?:调[配制]|炼制|熬制|配制|提纯|处理|准备|研究|制作|分析|实验|举行)|举行仪式|仪式准备|魔药调配|灵性提纯/;
@@ -13389,6 +13430,7 @@ const W3_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasonin
 
 function w3Glyphs(value) { return Array.from(value); }
 function w3Cap(value, max) {
+  if (max == null) return value;
   const chars = w3Glyphs(value);
   return chars.length <= max ? value : chars.slice(0, Math.max(0, max - 1)).join('').trimEnd() + (max ? '…' : '');
 }
@@ -13433,7 +13475,7 @@ function w3SafeCueText(value) {
   const plain = String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ');
   return w3Scalar(plain, 240, true).trim();
 }
-function w3EntryUsable(entry, occultEnabled = true) {
+function w3EntryUsable(entry, occultEnabled = false) {
   return !!entry && !entry.disabled && entry.enabled !== false && (!entry.role || entry.role === 'entry')
     && !entry.event && (occultEnabled || !w3OccultExclusive(entry));
 }
@@ -13487,7 +13529,7 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     const entry = row?.entry ?? row;
     const ref = w3EntryRef(entry, row?.domain, row?.subkind);
     const name = w3Word(entry?.name);
-    if (!ref || !name || !w3EntryUsable(entry)) continue;
+    if (!ref || !name || !w3EntryUsable(entry, true)) continue;
     const key = w3RefKey(ref);
     if (members.has(key)) continue;
     const member = Object.freeze({ key, ref: Object.freeze(ref), entry });
@@ -13504,7 +13546,7 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
   const ordered = Object.freeze([...terms.keys()].sort((a, b) => b.length - a.length || w3Cmp(a, b)));
   return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref)) || null });
 }
-function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled = true } = {}) {
+function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled = false } = {}) {
   const hits = (index?.getTerm(term) || []).filter(hit => (!domain || hit.ref.domain === domain) && (!subkind || hit.ref.subkind === subkind) && w3EntryUsable(hit.entry, occultEnabled));
   const exact = hits.filter(hit => hit.exact);
   const choices = exact.length ? exact : hits;
@@ -13536,7 +13578,7 @@ function w3GreenLightHits(index, text, occultEnabled) {
   return accepted.filter(hit => !hit.ambiguous).sort(w3MatchRank);
 }
 function matchVirtualGreenLight(index, options = {}) {
-  const { occultEnabled = true, occupied = [], limit = 3 } = options;
+  const { occultEnabled = false, occupied = [], limit = 3 } = options;
   const { userText, previousAssistantText } = w3NarrativeWindow(options);
   const texts = options.wakeMessages ? options.wakeMessages.map(row=>[row.role,row.text,row.floor]) : [['user',userText],['assistant',previousAssistantText]];
   const seen = new Set([...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref)).filter(Boolean));
@@ -13552,7 +13594,7 @@ function matchVirtualGreenLight(index, options = {}) {
   return hits;
 }
 
-function w3Scalar(value, max, occultEnabled = true) {
+function w3Scalar(value, max, occultEnabled = false) {
   if (typeof value !== 'string' || !value || W3_FOOTNOTE.test(value.trim())) return '';
   if (/[<>]|https?:\/\/|&(?:lt|gt|#0*60|#x0*3c);|\{\{/i.test(value) || W3_RULE_CLAUSE.test(value) || W3_SECRET_CLAUSE.test(value)
     || (!occultEnabled && W3_OCCULT_CLAUSE.test(value))) return '';
@@ -13568,7 +13610,7 @@ function w3Field(entry, ...names) {
   }
   return '';
 }
-function w3PublicProse(value, max, occultEnabled = true, { usages = false, allowConditionalHook = false } = {}) {
+function w3PublicProse(value, max, occultEnabled = false, { usages = false, allowConditionalHook = false } = {}) {
   if (typeof value !== 'string') return '';
   const prose = value.replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n');
   const out = [];
@@ -13598,16 +13640,27 @@ function w3FragmentText(entry, lit, key, occultEnabled, max) {
   const frag = w3Array(entry.fragments).find(row => row?.key === key);
   return w3PublicProse(frag?.text ?? frag?.value ?? '', max, occultEnabled);
 }
-function projectW3Narrative(entry, { domain, subkind, occultEnabled = true, unlocked = false, litKeys = [], revealSource = false } = {}) {
+function w3ExtractFallbackProse(entry) {
+  const body = entry?.body ?? entry?.content;
+  if (typeof body !== 'string') return '';
+  const prose = body.split(/\r?\n/).filter(line => {
+    const text = line.trim();
+    if (!text) return false;
+    const label = /^([^\s:：]{1,24})\s*[:：]/.exec(text)?.[1];
+    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
+  }).join('\n');
+  return w3PublicProse(prose, undefined, false);
+}
+function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false } = {}) {
   const ref = w3EntryRef(entry, domain, subkind);
   if (!ref || !w3EntryUsable(entry, occultEnabled)) return null;
-  const name = w3Scalar(entry.name, 32);
+  const name = w3Scalar(entry.name, 32, true);
   if (!name) return null;
   const kind = ref.subkind || ref.domain;
   const rawClass = w3Field(entry, '生物分类', '材料分类', '植物分类', '天象分类', '现象归卷', '现象分类') || entry.classification || entry.category;
-  const category = w3Scalar(rawClass, 20) || '未明';
+  const category = w3Scalar(rawClass, 20, true) || '未明';
   const monster = kind === 'monster';
-  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, 20) || '未明';
+  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, 20, true) || '未明';
   // A monster naming lookup does not grant access to its note, definition, abilities or drops.
   // For a discovered card, explicit fragment keys—not the presence of a card or tier—authorize detail.
   const lit = new Set(litKeys);
@@ -13618,17 +13671,21 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = true, unlo
   const base = { ref, key: w3RefKey(ref), domainLabel, name, grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
     category: monster && unlocked && !lit.has('classification') ? '未明' : category, geoBrief: geo || '未明', season: !monster||unlocked?w3SeasonBrief(entry):'' };
   if (monster) {
-    const appearance = unlocked ? w3FragmentText(entry, lit, 'appearance', occultEnabled, 58) : '';
-    const usage = unlocked ? w3FragmentText(entry, lit, 'definition', occultEnabled, 48) || w3FragmentText(entry, lit, 'ecology', occultEnabled, 48) : '';
+    const appearance = unlocked ? w3FragmentText(entry, lit, 'appearance', occultEnabled, undefined) : '';
+    const usage = unlocked ? [w3FragmentText(entry, lit, 'definition', occultEnabled, undefined), w3FragmentText(entry, lit, 'ecology', occultEnabled, undefined)].filter(Boolean).join('；') : '';
     return w3Freeze({ ...base, appearance, usage, source: '', occultRelevant: false });
   }
-  const physicalText = w3Field(entry, '外观特征', '物理性状', '景象', '外形', '核心定义');
-  const usageText = w3Field(entry, '特性与用途', '公开用途', '用途', '叙事钩子', '旅途钩子', '核心定义');
-  const appearance = w3PublicProse(physicalText, 67, occultEnabled);
-  const usage = physicalText !== usageText ? w3PublicProse(usageText, 52, occultEnabled, { usages: true }) : '';
+  const physicalText = w3Field(entry, '外观特征', '物理性状', '景象', '预报简介', '地图简介', '外形', '核心定义')
+    || (!monster ? String(entry.summary || '') : '')
+    || (!monster && ['weather', 'phenology'].includes(ref.domain) ? w3ExtractFallbackProse(entry) : '');
+  const usageTexts = [w3Field(entry, '特性与用途', '公开用途', '用途', '观测影响', '叙事钩子', '旅途钩子', '交互提示', '余韵'),
+    w3Field(entry, '禁忌', '使用禁忌', '调配禁忌'), (!monster && entry.hook) ? String(entry.hook) : '',
+    (!monster && entry.travelerNote) ? String(entry.travelerNote) : ''];
+  const appearance = w3PublicProse(physicalText, undefined, occultEnabled);
+  const usage = [...new Set(usageTexts.map(value => w3PublicProse(value, undefined, occultEnabled, { usages: true })).filter(value => value && value !== appearance))].join('；');
   const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源'), 25, occultEnabled) : '';
   const occultRelevant = occultEnabled && (kind === 'material' || kind === 'plant') && (w3OccultExclusive(entry)
-    || entry.w3?.occultRelevant === true || W3_OCCULT_CLAUSE.test([rawClass, physicalText, usageText].filter(Boolean).join(' ')));
+    || entry.w3?.occultRelevant === true || W3_OCCULT_CLAUSE.test([rawClass, physicalText, usageTexts.join(' ')].filter(Boolean).join(' ')));
   return w3Freeze({ ...base, appearance, usage, source, occultRelevant });
 }
 
@@ -13640,14 +13697,14 @@ function w3SeasonBrief(entry) {
   return [months?.length&&months.length!==12?format(months):'',excluded?.length?`不含${format(excluded)}`:''].filter(Boolean).join('；');
 }
 
-function w3CardLines(card, detail = 1) {
+function w3CardLines(card) {
   const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${card.season?`｜时令:${card.season}`:''}）`;
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
-  const ceremony = first + '\n  性状与表征: \n  机制与用途: ' + source;
-  const space = Math.max(0, 140 - w3Glyphs(ceremony).length);
-  const appearanceMax = Math.min(Math.ceil(space * 0.57), detail ? 62 : 22);
-  const usageMax = Math.min(space - appearanceMax, detail ? 49 : 16);
-  return `${first}\n  性状与表征: ${w3Cap(card.appearance, appearanceMax)}\n  机制与用途: ${w3Cap(card.usage, usageMax)}${source}`;
+  const lines = [first];
+  if (card.appearance) lines.push(`  性状与表征: ${card.appearance}`);
+  if (card.usage) lines.push(`  机制与用途: ${card.usage}`);
+  if (source) lines.push(source.trimStart());
+  return lines.join('\n');
 }
 function w3PromptText({ active, passive, resources, anchor }) {
   if (!active.length && !passive.length && !resources.length && !anchor) return '';
@@ -13747,7 +13804,7 @@ function w3ResourceLines(resources, options, occupied, skip) {
 // Inputs are pre-approved catalog references/entries, not caller-authored summaries.
 // Coordinator owns which historical messages, main-pool identities and resource candidates count.
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
-  occultEnabled = true, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
+  occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
@@ -13775,8 +13832,10 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const active = [], passive = [], resourceLines = [], deliveredCueKeys = [], deliveredCueRefs = [], greenLightKeys = [], resourceKeys = [];
   let anchor = false;
   const cost = (list, nextAnchor) => estimateTokens(w3PromptText({ ...list, anchor: nextAnchor }));
-  const fit = (card, list, type, limit, nextAnchor) => [1, 0].map(detail => w3CardLines(card, detail)).find(line =>
-    cost({ ...list, [type]: [...list[type], line] }, nextAnchor) <= limit);
+  const fit = (card, list, type, limit, nextAnchor) => {
+    const line = w3CardLines(card);
+    return cost({ ...list, [type]: [...list[type], line] }, nextAnchor) <= limit ? line : undefined;
+  };
   for (const cue of w3Array(cues)) {
     const member = index?.getEntry(cue);
     const card = project(member);
@@ -13785,6 +13844,12 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       continue;
     }
     const nextAnchor = anchor || intent || card.occultRelevant;
+    const hasQuestion = Boolean(w3SafeCueText(cue.question) || w3SafeCueText(cue.directive));
+    const silentMonsterQuestion = card.ref.subkind === 'monster' && hasQuestion;
+    if (!card.appearance && !card.usage && !card.source && !silentMonsterQuestion) {
+      skip?.(member?.entry, member?.ref || cue, '无有效正文描述');
+      continue;
+    }
     const line = fit(card, { active, passive: [], resources: [] }, 'active', activeBudget, nextAnchor);
     if (!line) { skip?.(card, card.ref, '主动投递 Token预算截断'); continue; }
     const question = w3SafeCueText(cue.question), directive = w3SafeCueText(cue.directive);
@@ -13822,7 +13887,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   }
   const hits = matchVirtualGreenLight(index, { ...window, occultEnabled, occupied: audit ? [] : used, audit, limit: Number.MAX_SAFE_INTEGER });
   if (observed && !occultEnabled) {
-    for (const hit of matchVirtualGreenLight(index, { ...window, audit, limit: Number.MAX_SAFE_INTEGER })) {
+    for (const hit of matchVirtualGreenLight(index, { ...window, occultEnabled: true, audit, limit: Number.MAX_SAFE_INTEGER })) {
       if (!w3OccultExclusive(hit.entry)) continue;
       skip(hit.entry, hit.ref, '神秘学开关关闭');
       observed.greenLightHits.push({ ...identify(hit.entry, hit.ref), term: hit.term, floor: hit.floor, source: hit.source, status: 'skipped', reason: '神秘学开关关闭' });
@@ -13836,6 +13901,9 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       if (!observed) break;
       block('达到总上限'); continue;
     }
+    if (['weather', 'phenology'].includes(hit.ref.domain)) { block('被动通道剔除 weather/phenology'); continue; }
+    if (hit.entry?.admission?.channel === 'codex_only' || hit.entry?.admission?.reason === 'explicit_codex_only' || hit.entry?.fields?.['刷新模式'] === '仅图鉴') { block('codex_only：被动蓝灯禁止投递'); continue; }
+    if (hit.ref.subkind === 'monster' && !resolveNarrativeAccess?.(hit.entry)?.unlocked) { block('未收录魔物禁止被动蓝灯投递'); continue; }
     if (used.has(hit.key)) { block('已由其他通道投递'); continue; }
     if (cooled.has(hit.key)) { block(`冷却中（剩余${cooldownRemaining[hit.key] ?? quota.greenLightCooldownTurns ?? 2}轮）`); continue; }
     if (!hasRoom(hit.ref)) { block('达到分域上限'); continue; }
@@ -14966,7 +15034,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const policy = pools.getPoolPolicy(spec.id);
       // Impacts are material inputs, not XSM blackboard mutations. Resolve them only
       // after weather/phenology have produced their actual picks and before material evaluates.
-      if (spec.id === 'material') activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs);
+      if (spec.id === 'creature' || spec.id === 'material') activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs);
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
@@ -14980,7 +15048,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         creatureCatalog:domains.getCatalog('creature'), prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
         recentChatText:Object.freeze(recentChatText), activeImpacts:Object.freeze(activeImpacts),
         occultSystemEnabled: typeof vars?.astaria_occult_system_enabled === 'boolean' ? vars.astaria_occult_system_enabled
-          : turnCtx.occultSystemEnabled !== false,
+          : turnCtx.occultSystemEnabled === true,
         nextTurnCues: readNextTurnCues(vars, { weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'), creature: domains.getCatalog('creature'), material: domains.getCatalog('material') }) });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
@@ -15017,9 +15085,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const access = entry=>({unlocked:Boolean(creature?.unlocked?.[entry.codexId]),litKeys:creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId])});
         const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
           resources:outputs.material.candidates||[],resourceIntent:outputs.material.resourceIntent===true,
-          occultEnabled:signalCtx.occultSystemEnabled!==false,wakeMessages:turnCtx.wakeMessages,
+          occultEnabled:signalCtx.occultSystemEnabled === true,wakeMessages:turnCtx.wakeMessages,
           userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
-          passiveBudget:config.greenLightTokenBudget??800,estimateTokens,resolveNarrativeAccess:access,
+          passiveBudget:config.greenLightTokenBudget??800, activeBudget:Math.max(600, config.greenLightTokenBudget ?? 800),estimateTokens,resolveNarrativeAccess:access,
           audit: turnCtx.auditInjection, cooldownRemaining,
           renderMonster:entry=>creature?.enabled&&access(entry).unlocked?buildCreatureBluePrompt(entry,access(entry).litKeys):'' });
         const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
@@ -15178,7 +15246,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return runtimeReadCache;
   }
   const varsNow = () => runtimeReads().vars;
-  const occultEnabled = () => (varsNow().astaria_occult_system_enabled ?? prefsStore.get('occultSystemEnabled')) !== false;
+  const occultEnabled = () => typeof varsNow().astaria_occult_system_enabled === 'boolean' ? varsNow().astaria_occult_system_enabled : prefsStore.get('occultSystemEnabled') === true;
   const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
     creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
@@ -16054,8 +16122,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const revision = chatRevision;
     try {
       if (!occultHostSynced || syncOpts?.syncOccult) {
-        const setting = typeof varsNow()[OCCULT_CHAT_KEY] === 'boolean' ? varsNow()[OCCULT_CHAT_KEY] : prefsStore.get('occultSystemEnabled');
-        await syncOccultWorldbooks(h, setting !== false);
+        const setting = typeof varsNow()[OCCULT_CHAT_KEY] === 'boolean' ? varsNow()[OCCULT_CHAT_KEY] : prefsStore.get('occultSystemEnabled') === true;
+        await syncOccultWorldbooks(h, setting === true);
         occultHostSynced = true;
       }
       if(!syncOpts?.skipGeoScan)await refreshCatalog(Boolean(forceCatalog));
@@ -16102,7 +16170,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const wakeConfig = prefsStore.getWakeQuotaConfig?.();
           const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
           const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
-            pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: prefsStore.get('occultSystemEnabled') !== false,
+            pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: typeof varsNow()[OCCULT_CHAT_KEY] === 'boolean' ? varsNow()[OCCULT_CHAT_KEY] : prefsStore.get('occultSystemEnabled') === true,
             statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
             wakeMessages:readWakeWindow?.(msgId,wakeConfig),
             chat: readChatContext(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
@@ -16412,7 +16480,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getSubRegionBrief: () => prefsStore.get('subRegionBrief'),
       getOccultSystemEnabled: () => prefsStore.get('occultSystemEnabled'),
       setOccultSystemEnabled: async (on, { chatOverride = false } = {}) => {
-        const next = on !== false;
+        const next = on === true;
         if (chatOverride) saveOccultSystemEnabled(h, next, { chatOverride: true });
         else prefsStore.patch({ occultSystemEnabled: next });
         const hostResult = await syncOccultWorldbooks(h, next);
@@ -37460,13 +37528,13 @@ function creatureResourcePeekState(UI, pageState, kind, entryId) {
   return resolveEntryPeekView(st, entryId, false, false);
 }
 
-function creatureResourceReadOccultEnabledFlag(api) {
+function creatureResourceReadOccultEnabledFlag(api, opts) {
   try {
-    if (api && api.store && api.store.getOccultSystemEnabled) return Boolean(api.store.getOccultSystemEnabled());
-    const prefs = api && api.store && api.store.getPrefs ? api.store.getPrefs() : null;
-    if (prefs && prefs.occultSystemEnabled !== undefined) return Boolean(prefs.occultSystemEnabled);
-  } catch (e) { /* ignore */ }
-  return true;
+    if (typeof api?.store?.getOccultSystemEnabled === 'function' && api.store.getOccultSystemEnabled() === true) return true;
+    if (typeof opts?.getOccultSystemEnabled === 'function' && opts.getOccultSystemEnabled() === true) return true;
+    return api?.store?.getPrefs?.()?.occultSystemEnabled === true;
+  } catch (e) { /* missing or invalid occult state defaults to disabled */ }
+  return false;
 }
 
 function creatureResourceFormatPublicSeason(raw, entry, pres) {
@@ -38007,7 +38075,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       stateBag.selectedId = selectedId;
     }
     const pureChassis = readPureChassisGuard(opts);
-    const occultEnabled = creatureResourceReadOccultEnabledFlag(api);
+    const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
     const collectedCount = entries.filter(entry => isMaterialKnown(entry)).length;
     const eligibleMatCount = Number.isFinite(Number(state && state.eligibleCounts && state.eligibleCounts.material))
       ? Number(state.eligibleCounts.material)
@@ -38397,7 +38465,7 @@ function createCreatureCodexPage(ctx) {
     const mutedIds = new Set(state.mutedIds || []);
     const lights = state.fragmentLights || {};
     const pureChassis = readPureChassisGuard(opts);
-    const occultEnabled = creatureResourceReadOccultEnabledFlag(api);
+    const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
     const chatRevision = state.chatRevision || 0;
     if (view.chatRevision !== chatRevision) {
       view.chatRevision = chatRevision;
@@ -39712,15 +39780,18 @@ function createMasterControlCodexPage(ctx) {
     return { version: 1, preset, ...Object.fromEntries(FREQUENCY_FIELDS.map(key => [key, mult])) };
   }
   function readOccultSystemEnabled(store, opts) {
-    if (typeof store.getOccultSystemEnabled === 'function') return store.getOccultSystemEnabled() !== false;
-    if (typeof opts.getOccultSystemEnabled === 'function') return opts.getOccultSystemEnabled() !== false;
-    if (typeof store.getPrefs === 'function') return store.getPrefs()?.occultSystemEnabled !== false;
-    return null;
+    try {
+      if (typeof store?.getOccultSystemEnabled === 'function') return store.getOccultSystemEnabled() === true;
+      if (typeof opts?.getOccultSystemEnabled === 'function') return opts.getOccultSystemEnabled() === true;
+      if (typeof store?.getPrefs === 'function') return store.getPrefs()?.occultSystemEnabled === true;
+    } catch (e) { /* missing or invalid occult state defaults to disabled */ }
+    return false;
   }
   async function writeOccultSystemEnabled(store, opts, enabled) {
-    if (typeof store.setOccultSystemEnabled === 'function') return store.setOccultSystemEnabled(enabled);
-    if (typeof opts.setOccultSystemEnabled === 'function') return opts.setOccultSystemEnabled(enabled);
-    if (typeof store.patchPrefs === 'function') return store.patchPrefs({ occultSystemEnabled: enabled });
+    const normalized = Boolean(enabled);
+    if (typeof store?.setOccultSystemEnabled === 'function') return store.setOccultSystemEnabled(normalized);
+    if (typeof opts?.setOccultSystemEnabled === 'function') return opts.setOccultSystemEnabled(normalized);
+    if (typeof store?.patchPrefs === 'function') return store.patchPrefs({ occultSystemEnabled: normalized });
     throw new Error('没有可用的神秘学系统写入接口');
   }
   function readFrequencyConfig(store, opts) {
@@ -40030,7 +40101,7 @@ function createMasterControlCodexPage(ctx) {
     const poolPolicy = readUiPoolPolicy();
     const store = opts.api?.store || {};
     ensureMasterStoreSubscription(store);
-    const occultEnabled = readOccultSystemEnabled(store, opts) ?? true;
+    const occultEnabled = readOccultSystemEnabled(store, opts) === true;
     const frequency = readFrequencyConfig(store, opts);
     const wakeQuota = readWakeQuotaConfig(store);
     const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen]);
@@ -40240,7 +40311,7 @@ function createMasterControlCodexPage(ctx) {
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>被动冷却楼 (0-8)</span><input type="number" class="aw-master-input" style="width:58px" min="0" max="8" step="1" data-aw-wake-quota="greenLightCooldownTurns" value="${esc(String(UI.wakeQuotaDraft?.greenLightCooldownTurns ?? wakeQuota.greenLightCooldownTurns ?? 2))}"></label>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>安全次级别名</span><button type="button" class="aw-mod-toggle ${wakeQuota.greenLightAllowAliases !== false ? 'aw-mod-toggle--on' : ''}" data-aw-wake-quota="greenLightAllowAliases" data-aw-wake-quota-bool="${wakeQuota.greenLightAllowAliases !== false ? '1' : '0'}">${wakeQuota.greenLightAllowAliases !== false ? '已开启' : '已关闭'}</button></div>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>单轮总条数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightMaxTotal" value="${esc(String(UI.wakeQuotaDraft?.greenLightMaxTotal ?? wakeQuota.greenLightMaxTotal ?? 4))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-2000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="2000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-4000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="4000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>植物上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capPlant" value="${esc(String(UI.wakeQuotaDraft?.capPlant ?? wakeQuota.capPlant ?? 2))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>材料上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capMaterial" value="${esc(String(UI.wakeQuotaDraft?.capMaterial ?? wakeQuota.capMaterial ?? 2))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>伴生同框 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="companionMaxPerTurn" value="${esc(String(UI.wakeQuotaDraft?.companionMaxPerTurn ?? wakeQuota.companionMaxPerTurn ?? 2))}"></label>

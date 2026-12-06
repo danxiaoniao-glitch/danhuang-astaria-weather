@@ -140,13 +140,13 @@ function creatureResourcePeekState(UI, pageState, kind, entryId) {
   return resolveEntryPeekView(st, entryId, false, false);
 }
 
-function creatureResourceReadOccultEnabledFlag(api) {
+function creatureResourceReadOccultEnabledFlag(api, opts) {
   try {
-    if (api && api.store && api.store.getOccultSystemEnabled) return Boolean(api.store.getOccultSystemEnabled());
-    const prefs = api && api.store && api.store.getPrefs ? api.store.getPrefs() : null;
-    if (prefs && prefs.occultSystemEnabled !== undefined) return Boolean(prefs.occultSystemEnabled);
-  } catch (e) { /* ignore */ }
-  return true;
+    if (typeof api?.store?.getOccultSystemEnabled === 'function' && api.store.getOccultSystemEnabled() === true) return true;
+    if (typeof opts?.getOccultSystemEnabled === 'function' && opts.getOccultSystemEnabled() === true) return true;
+    return api?.store?.getPrefs?.()?.occultSystemEnabled === true;
+  } catch (e) { /* missing or invalid occult state defaults to disabled */ }
+  return false;
 }
 
 function creatureResourceFormatPublicSeason(raw, entry, pres) {
@@ -687,7 +687,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       stateBag.selectedId = selectedId;
     }
     const pureChassis = readPureChassisGuard(opts);
-    const occultEnabled = creatureResourceReadOccultEnabledFlag(api);
+    const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
     const collectedCount = entries.filter(entry => isMaterialKnown(entry)).length;
     const eligibleMatCount = Number.isFinite(Number(state && state.eligibleCounts && state.eligibleCounts.material))
       ? Number(state.eligibleCounts.material)

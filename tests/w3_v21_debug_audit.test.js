@@ -120,7 +120,7 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
   assert.equal(report.coord.period, 'noon');
   assert.equal(typeof report.coord.season, 'string');
   assert.ok(report.coord.regionId && Array.isArray(report.coord.biomes));
-  assert.equal(report.coord.occultEnabled, true);
+  assert.equal(report.coord.occultEnabled, false);
   assert.equal(report.coord.wakeQuota.greenLightMaxTotal, 4);
   const row = (channel, name) => {
     const item = report.delivered.find(item => item.channel === channel && (!name || item.name === name));

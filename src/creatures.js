@@ -25,7 +25,7 @@ const CREATURE_FRAGMENT_GROUPS = [
 const DOSSIER_FIELDS = new Set([
   ...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS,
   ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
-  '生态频率', '生态频度', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
+  '生态频率', '生态频度', '生态族', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
 ]);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
@@ -503,6 +503,7 @@ function parseCreatureEntries(entries) {
       lifeLevels,
       encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
       habitat,
+      ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
       ecology: fields['生态与习性'] || '',
       ...(v2GeoScope?{v2GeoScope}:{}),
       geography: v2GeoScope ? {regionIds:v2GeoScope.regionIds,subRegionIds:v2GeoScope.subRegionIds} : geoScope ? {regionIds:geoScope.restricted?effGeoScopeParents(geoScope):inferredGeo.regionIds,subRegionIds:geoScope.subRegionIds} : inferredGeo,

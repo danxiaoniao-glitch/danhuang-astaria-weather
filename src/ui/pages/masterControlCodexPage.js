@@ -40,15 +40,18 @@ function createMasterControlCodexPage(ctx) {
     return { version: 1, preset, ...Object.fromEntries(FREQUENCY_FIELDS.map(key => [key, mult])) };
   }
   function readOccultSystemEnabled(store, opts) {
-    if (typeof store.getOccultSystemEnabled === 'function') return store.getOccultSystemEnabled() !== false;
-    if (typeof opts.getOccultSystemEnabled === 'function') return opts.getOccultSystemEnabled() !== false;
-    if (typeof store.getPrefs === 'function') return store.getPrefs()?.occultSystemEnabled !== false;
-    return null;
+    try {
+      if (typeof store?.getOccultSystemEnabled === 'function') return store.getOccultSystemEnabled() === true;
+      if (typeof opts?.getOccultSystemEnabled === 'function') return opts.getOccultSystemEnabled() === true;
+      if (typeof store?.getPrefs === 'function') return store.getPrefs()?.occultSystemEnabled === true;
+    } catch (e) { /* missing or invalid occult state defaults to disabled */ }
+    return false;
   }
   async function writeOccultSystemEnabled(store, opts, enabled) {
-    if (typeof store.setOccultSystemEnabled === 'function') return store.setOccultSystemEnabled(enabled);
-    if (typeof opts.setOccultSystemEnabled === 'function') return opts.setOccultSystemEnabled(enabled);
-    if (typeof store.patchPrefs === 'function') return store.patchPrefs({ occultSystemEnabled: enabled });
+    const normalized = Boolean(enabled);
+    if (typeof store?.setOccultSystemEnabled === 'function') return store.setOccultSystemEnabled(normalized);
+    if (typeof opts?.setOccultSystemEnabled === 'function') return opts.setOccultSystemEnabled(normalized);
+    if (typeof store?.patchPrefs === 'function') return store.patchPrefs({ occultSystemEnabled: normalized });
     throw new Error('没有可用的神秘学系统写入接口');
   }
   function readFrequencyConfig(store, opts) {
@@ -358,7 +361,7 @@ function createMasterControlCodexPage(ctx) {
     const poolPolicy = readUiPoolPolicy();
     const store = opts.api?.store || {};
     ensureMasterStoreSubscription(store);
-    const occultEnabled = readOccultSystemEnabled(store, opts) ?? true;
+    const occultEnabled = readOccultSystemEnabled(store, opts) === true;
     const frequency = readFrequencyConfig(store, opts);
     const wakeQuota = readWakeQuotaConfig(store);
     const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen]);
@@ -568,7 +571,7 @@ function createMasterControlCodexPage(ctx) {
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>被动冷却楼 (0-8)</span><input type="number" class="aw-master-input" style="width:58px" min="0" max="8" step="1" data-aw-wake-quota="greenLightCooldownTurns" value="${esc(String(UI.wakeQuotaDraft?.greenLightCooldownTurns ?? wakeQuota.greenLightCooldownTurns ?? 2))}"></label>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>安全次级别名</span><button type="button" class="aw-mod-toggle ${wakeQuota.greenLightAllowAliases !== false ? 'aw-mod-toggle--on' : ''}" data-aw-wake-quota="greenLightAllowAliases" data-aw-wake-quota-bool="${wakeQuota.greenLightAllowAliases !== false ? '1' : '0'}">${wakeQuota.greenLightAllowAliases !== false ? '已开启' : '已关闭'}</button></div>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>单轮总条数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightMaxTotal" value="${esc(String(UI.wakeQuotaDraft?.greenLightMaxTotal ?? wakeQuota.greenLightMaxTotal ?? 4))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-2000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="2000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-4000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="4000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>植物上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capPlant" value="${esc(String(UI.wakeQuotaDraft?.capPlant ?? wakeQuota.capPlant ?? 2))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>材料上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capMaterial" value="${esc(String(UI.wakeQuotaDraft?.capMaterial ?? wakeQuota.capMaterial ?? 2))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>伴生同框 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="companionMaxPerTurn" value="${esc(String(UI.wakeQuotaDraft?.companionMaxPerTurn ?? wakeQuota.companionMaxPerTurn ?? 2))}"></label>

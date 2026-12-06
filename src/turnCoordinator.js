@@ -336,7 +336,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const policy = pools.getPoolPolicy(spec.id);
       // Impacts are material inputs, not XSM blackboard mutations. Resolve them only
       // after weather/phenology have produced their actual picks and before material evaluates.
-      if (spec.id === 'material') activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs);
+      if (spec.id === 'creature' || spec.id === 'material') activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs);
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
@@ -350,7 +350,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         creatureCatalog:domains.getCatalog('creature'), prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
         recentChatText:Object.freeze(recentChatText), activeImpacts:Object.freeze(activeImpacts),
         occultSystemEnabled: typeof vars?.astaria_occult_system_enabled === 'boolean' ? vars.astaria_occult_system_enabled
-          : turnCtx.occultSystemEnabled !== false,
+          : turnCtx.occultSystemEnabled === true,
         nextTurnCues: readNextTurnCues(vars, { weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'), creature: domains.getCatalog('creature'), material: domains.getCatalog('material') }) });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
@@ -387,9 +387,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const access = entry=>({unlocked:Boolean(creature?.unlocked?.[entry.codexId]),litKeys:creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId])});
         const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
           resources:outputs.material.candidates||[],resourceIntent:outputs.material.resourceIntent===true,
-          occultEnabled:signalCtx.occultSystemEnabled!==false,wakeMessages:turnCtx.wakeMessages,
+          occultEnabled:signalCtx.occultSystemEnabled === true,wakeMessages:turnCtx.wakeMessages,
           userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
-          passiveBudget:config.greenLightTokenBudget??800,estimateTokens,resolveNarrativeAccess:access,
+          passiveBudget:config.greenLightTokenBudget??800, activeBudget:Math.max(600, config.greenLightTokenBudget ?? 800),estimateTokens,resolveNarrativeAccess:access,
           audit: turnCtx.auditInjection, cooldownRemaining,
           renderMonster:entry=>creature?.enabled&&access(entry).unlocked?buildCreatureBluePrompt(entry,access(entry).litKeys):'' });
         const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
@@ -548,7 +548,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return runtimeReadCache;
   }
   const varsNow = () => runtimeReads().vars;
-  const occultEnabled = () => (varsNow().astaria_occult_system_enabled ?? prefsStore.get('occultSystemEnabled')) !== false;
+  const occultEnabled = () => typeof varsNow().astaria_occult_system_enabled === 'boolean' ? varsNow().astaria_occult_system_enabled : prefsStore.get('occultSystemEnabled') === true;
   const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
     creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
@@ -1424,8 +1424,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const revision = chatRevision;
     try {
       if (!occultHostSynced || syncOpts?.syncOccult) {
-        const setting = typeof varsNow()[OCCULT_CHAT_KEY] === 'boolean' ? varsNow()[OCCULT_CHAT_KEY] : prefsStore.get('occultSystemEnabled');
-        await syncOccultWorldbooks(h, setting !== false);
+        const setting = typeof varsNow()[OCCULT_CHAT_KEY] === 'boolean' ? varsNow()[OCCULT_CHAT_KEY] : prefsStore.get('occultSystemEnabled') === true;
+        await syncOccultWorldbooks(h, setting === true);
         occultHostSynced = true;
       }
       if(!syncOpts?.skipGeoScan)await refreshCatalog(Boolean(forceCatalog));
@@ -1472,7 +1472,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const wakeConfig = prefsStore.getWakeQuotaConfig?.();
           const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
           const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
-            pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: prefsStore.get('occultSystemEnabled') !== false,
+            pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: typeof varsNow()[OCCULT_CHAT_KEY] === 'boolean' ? varsNow()[OCCULT_CHAT_KEY] : prefsStore.get('occultSystemEnabled') === true,
             statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
             wakeMessages:readWakeWindow?.(msgId,wakeConfig),
             chat: readChatContext(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
@@ -1782,7 +1782,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getSubRegionBrief: () => prefsStore.get('subRegionBrief'),
       getOccultSystemEnabled: () => prefsStore.get('occultSystemEnabled'),
       setOccultSystemEnabled: async (on, { chatOverride = false } = {}) => {
-        const next = on !== false;
+        const next = on === true;
         if (chatOverride) saveOccultSystemEnabled(h, next, { chatOverride: true });
         else prefsStore.patch({ occultSystemEnabled: next });
         const hostResult = await syncOccultWorldbooks(h, next);

@@ -10,7 +10,7 @@ const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象',
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
 const W3_OCCULT_LABEL = /神秘学|超凡特性|灵性(?:反应|活性|提纯)|调配禁忌|仪式(?:用途|效果)|星曜|相性共鸣|魔药(?:用途|配方)/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
-const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|天色前提|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
+const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
 const W3_SECRET_CLAUSE = /弱点|隐(?:藏|蔽).{0,8}(?:能力|材料|掉落)|(?:掉落物|掉落材料|材料价值|作者注|编辑注)\s*[:：]/;
 const W3_FOOTNOTE = /^(?:无|暂无|无固定|不限|未知|N\/A)$/i;
 const W3_OCCULT_INTENT = /神秘学|(?:调[配制]|炼制|熬制|配制|提纯|研究|制作|处理|分析|实验).{0,9}(?:魔药|灵性|超凡材料|魔力材料|炼金|试剂)|(?:魔药|灵性|超凡材料|魔力材料|炼金|仪式|占星).{0,9}(?:调[配制]|炼制|熬制|配制|提纯|处理|准备|研究|制作|分析|实验|举行)|举行仪式|仪式准备|魔药调配|灵性提纯/;
@@ -18,6 +18,7 @@ const W3_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasonin
 
 function w3Glyphs(value) { return Array.from(value); }
 function w3Cap(value, max) {
+  if (max == null) return value;
   const chars = w3Glyphs(value);
   return chars.length <= max ? value : chars.slice(0, Math.max(0, max - 1)).join('').trimEnd() + (max ? '…' : '');
 }
@@ -62,7 +63,7 @@ function w3SafeCueText(value) {
   const plain = String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ');
   return w3Scalar(plain, 240, true).trim();
 }
-function w3EntryUsable(entry, occultEnabled = true) {
+function w3EntryUsable(entry, occultEnabled = false) {
   return !!entry && !entry.disabled && entry.enabled !== false && (!entry.role || entry.role === 'entry')
     && !entry.event && (occultEnabled || !w3OccultExclusive(entry));
 }
@@ -119,7 +120,7 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     const entry = row?.entry ?? row;
     const ref = w3EntryRef(entry, row?.domain, row?.subkind);
     const name = w3Word(entry?.name);
-    if (!ref || !name || !w3EntryUsable(entry)) continue;
+    if (!ref || !name || !w3EntryUsable(entry, true)) continue;
     const key = w3RefKey(ref);
     if (members.has(key)) continue;
     const member = Object.freeze({ key, ref: Object.freeze(ref), entry });
@@ -136,7 +137,7 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
   const ordered = Object.freeze([...terms.keys()].sort((a, b) => b.length - a.length || w3Cmp(a, b)));
   return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref)) || null });
 }
-function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled = true } = {}) {
+function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled = false } = {}) {
   const hits = (index?.getTerm(term) || []).filter(hit => (!domain || hit.ref.domain === domain) && (!subkind || hit.ref.subkind === subkind) && w3EntryUsable(hit.entry, occultEnabled));
   const exact = hits.filter(hit => hit.exact);
   const choices = exact.length ? exact : hits;
@@ -168,7 +169,7 @@ function w3GreenLightHits(index, text, occultEnabled) {
   return accepted.filter(hit => !hit.ambiguous).sort(w3MatchRank);
 }
 function matchVirtualGreenLight(index, options = {}) {
-  const { occultEnabled = true, occupied = [], limit = 3 } = options;
+  const { occultEnabled = false, occupied = [], limit = 3 } = options;
   const { userText, previousAssistantText } = w3NarrativeWindow(options);
   const texts = options.wakeMessages ? options.wakeMessages.map(row=>[row.role,row.text,row.floor]) : [['user',userText],['assistant',previousAssistantText]];
   const seen = new Set([...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref)).filter(Boolean));
@@ -184,7 +185,7 @@ function matchVirtualGreenLight(index, options = {}) {
   return hits;
 }
 
-function w3Scalar(value, max, occultEnabled = true) {
+function w3Scalar(value, max, occultEnabled = false) {
   if (typeof value !== 'string' || !value || W3_FOOTNOTE.test(value.trim())) return '';
   if (/[<>]|https?:\/\/|&(?:lt|gt|#0*60|#x0*3c);|\{\{/i.test(value) || W3_RULE_CLAUSE.test(value) || W3_SECRET_CLAUSE.test(value)
     || (!occultEnabled && W3_OCCULT_CLAUSE.test(value))) return '';
@@ -200,7 +201,7 @@ function w3Field(entry, ...names) {
   }
   return '';
 }
-function w3PublicProse(value, max, occultEnabled = true, { usages = false, allowConditionalHook = false } = {}) {
+function w3PublicProse(value, max, occultEnabled = false, { usages = false, allowConditionalHook = false } = {}) {
   if (typeof value !== 'string') return '';
   const prose = value.replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n');
   const out = [];
@@ -230,16 +231,27 @@ function w3FragmentText(entry, lit, key, occultEnabled, max) {
   const frag = w3Array(entry.fragments).find(row => row?.key === key);
   return w3PublicProse(frag?.text ?? frag?.value ?? '', max, occultEnabled);
 }
-function projectW3Narrative(entry, { domain, subkind, occultEnabled = true, unlocked = false, litKeys = [], revealSource = false } = {}) {
+function w3ExtractFallbackProse(entry) {
+  const body = entry?.body ?? entry?.content;
+  if (typeof body !== 'string') return '';
+  const prose = body.split(/\r?\n/).filter(line => {
+    const text = line.trim();
+    if (!text) return false;
+    const label = /^([^\s:：]{1,24})\s*[:：]/.exec(text)?.[1];
+    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
+  }).join('\n');
+  return w3PublicProse(prose, undefined, false);
+}
+function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false } = {}) {
   const ref = w3EntryRef(entry, domain, subkind);
   if (!ref || !w3EntryUsable(entry, occultEnabled)) return null;
-  const name = w3Scalar(entry.name, 32);
+  const name = w3Scalar(entry.name, 32, true);
   if (!name) return null;
   const kind = ref.subkind || ref.domain;
   const rawClass = w3Field(entry, '生物分类', '材料分类', '植物分类', '天象分类', '现象归卷', '现象分类') || entry.classification || entry.category;
-  const category = w3Scalar(rawClass, 20) || '未明';
+  const category = w3Scalar(rawClass, 20, true) || '未明';
   const monster = kind === 'monster';
-  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, 20) || '未明';
+  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, 20, true) || '未明';
   // A monster naming lookup does not grant access to its note, definition, abilities or drops.
   // For a discovered card, explicit fragment keys—not the presence of a card or tier—authorize detail.
   const lit = new Set(litKeys);
@@ -250,17 +262,21 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = true, unlo
   const base = { ref, key: w3RefKey(ref), domainLabel, name, grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
     category: monster && unlocked && !lit.has('classification') ? '未明' : category, geoBrief: geo || '未明', season: !monster||unlocked?w3SeasonBrief(entry):'' };
   if (monster) {
-    const appearance = unlocked ? w3FragmentText(entry, lit, 'appearance', occultEnabled, 58) : '';
-    const usage = unlocked ? w3FragmentText(entry, lit, 'definition', occultEnabled, 48) || w3FragmentText(entry, lit, 'ecology', occultEnabled, 48) : '';
+    const appearance = unlocked ? w3FragmentText(entry, lit, 'appearance', occultEnabled, undefined) : '';
+    const usage = unlocked ? [w3FragmentText(entry, lit, 'definition', occultEnabled, undefined), w3FragmentText(entry, lit, 'ecology', occultEnabled, undefined)].filter(Boolean).join('；') : '';
     return w3Freeze({ ...base, appearance, usage, source: '', occultRelevant: false });
   }
-  const physicalText = w3Field(entry, '外观特征', '物理性状', '景象', '外形', '核心定义');
-  const usageText = w3Field(entry, '特性与用途', '公开用途', '用途', '叙事钩子', '旅途钩子', '核心定义');
-  const appearance = w3PublicProse(physicalText, 67, occultEnabled);
-  const usage = physicalText !== usageText ? w3PublicProse(usageText, 52, occultEnabled, { usages: true }) : '';
+  const physicalText = w3Field(entry, '外观特征', '物理性状', '景象', '预报简介', '地图简介', '外形', '核心定义')
+    || (!monster ? String(entry.summary || '') : '')
+    || (!monster && ['weather', 'phenology'].includes(ref.domain) ? w3ExtractFallbackProse(entry) : '');
+  const usageTexts = [w3Field(entry, '特性与用途', '公开用途', '用途', '观测影响', '叙事钩子', '旅途钩子', '交互提示', '余韵'),
+    w3Field(entry, '禁忌', '使用禁忌', '调配禁忌'), (!monster && entry.hook) ? String(entry.hook) : '',
+    (!monster && entry.travelerNote) ? String(entry.travelerNote) : ''];
+  const appearance = w3PublicProse(physicalText, undefined, occultEnabled);
+  const usage = [...new Set(usageTexts.map(value => w3PublicProse(value, undefined, occultEnabled, { usages: true })).filter(value => value && value !== appearance))].join('；');
   const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源'), 25, occultEnabled) : '';
   const occultRelevant = occultEnabled && (kind === 'material' || kind === 'plant') && (w3OccultExclusive(entry)
-    || entry.w3?.occultRelevant === true || W3_OCCULT_CLAUSE.test([rawClass, physicalText, usageText].filter(Boolean).join(' ')));
+    || entry.w3?.occultRelevant === true || W3_OCCULT_CLAUSE.test([rawClass, physicalText, usageTexts.join(' ')].filter(Boolean).join(' ')));
   return w3Freeze({ ...base, appearance, usage, source, occultRelevant });
 }
 
@@ -272,14 +288,14 @@ function w3SeasonBrief(entry) {
   return [months?.length&&months.length!==12?format(months):'',excluded?.length?`不含${format(excluded)}`:''].filter(Boolean).join('；');
 }
 
-function w3CardLines(card, detail = 1) {
+function w3CardLines(card) {
   const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${card.season?`｜时令:${card.season}`:''}）`;
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
-  const ceremony = first + '\n  性状与表征: \n  机制与用途: ' + source;
-  const space = Math.max(0, 140 - w3Glyphs(ceremony).length);
-  const appearanceMax = Math.min(Math.ceil(space * 0.57), detail ? 62 : 22);
-  const usageMax = Math.min(space - appearanceMax, detail ? 49 : 16);
-  return `${first}\n  性状与表征: ${w3Cap(card.appearance, appearanceMax)}\n  机制与用途: ${w3Cap(card.usage, usageMax)}${source}`;
+  const lines = [first];
+  if (card.appearance) lines.push(`  性状与表征: ${card.appearance}`);
+  if (card.usage) lines.push(`  机制与用途: ${card.usage}`);
+  if (source) lines.push(source.trimStart());
+  return lines.join('\n');
 }
 function w3PromptText({ active, passive, resources, anchor }) {
   if (!active.length && !passive.length && !resources.length && !anchor) return '';
@@ -379,7 +395,7 @@ function w3ResourceLines(resources, options, occupied, skip) {
 // Inputs are pre-approved catalog references/entries, not caller-authored summaries.
 // Coordinator owns which historical messages, main-pool identities and resource candidates count.
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
-  occultEnabled = true, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
+  occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
@@ -407,8 +423,10 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const active = [], passive = [], resourceLines = [], deliveredCueKeys = [], deliveredCueRefs = [], greenLightKeys = [], resourceKeys = [];
   let anchor = false;
   const cost = (list, nextAnchor) => estimateTokens(w3PromptText({ ...list, anchor: nextAnchor }));
-  const fit = (card, list, type, limit, nextAnchor) => [1, 0].map(detail => w3CardLines(card, detail)).find(line =>
-    cost({ ...list, [type]: [...list[type], line] }, nextAnchor) <= limit);
+  const fit = (card, list, type, limit, nextAnchor) => {
+    const line = w3CardLines(card);
+    return cost({ ...list, [type]: [...list[type], line] }, nextAnchor) <= limit ? line : undefined;
+  };
   for (const cue of w3Array(cues)) {
     const member = index?.getEntry(cue);
     const card = project(member);
@@ -417,6 +435,12 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       continue;
     }
     const nextAnchor = anchor || intent || card.occultRelevant;
+    const hasQuestion = Boolean(w3SafeCueText(cue.question) || w3SafeCueText(cue.directive));
+    const silentMonsterQuestion = card.ref.subkind === 'monster' && hasQuestion;
+    if (!card.appearance && !card.usage && !card.source && !silentMonsterQuestion) {
+      skip?.(member?.entry, member?.ref || cue, '无有效正文描述');
+      continue;
+    }
     const line = fit(card, { active, passive: [], resources: [] }, 'active', activeBudget, nextAnchor);
     if (!line) { skip?.(card, card.ref, '主动投递 Token预算截断'); continue; }
     const question = w3SafeCueText(cue.question), directive = w3SafeCueText(cue.directive);
@@ -454,7 +478,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   }
   const hits = matchVirtualGreenLight(index, { ...window, occultEnabled, occupied: audit ? [] : used, audit, limit: Number.MAX_SAFE_INTEGER });
   if (observed && !occultEnabled) {
-    for (const hit of matchVirtualGreenLight(index, { ...window, audit, limit: Number.MAX_SAFE_INTEGER })) {
+    for (const hit of matchVirtualGreenLight(index, { ...window, occultEnabled: true, audit, limit: Number.MAX_SAFE_INTEGER })) {
       if (!w3OccultExclusive(hit.entry)) continue;
       skip(hit.entry, hit.ref, '神秘学开关关闭');
       observed.greenLightHits.push({ ...identify(hit.entry, hit.ref), term: hit.term, floor: hit.floor, source: hit.source, status: 'skipped', reason: '神秘学开关关闭' });
@@ -468,6 +492,9 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       if (!observed) break;
       block('达到总上限'); continue;
     }
+    if (['weather', 'phenology'].includes(hit.ref.domain)) { block('被动通道剔除 weather/phenology'); continue; }
+    if (hit.entry?.admission?.channel === 'codex_only' || hit.entry?.admission?.reason === 'explicit_codex_only' || hit.entry?.fields?.['刷新模式'] === '仅图鉴') { block('codex_only：被动蓝灯禁止投递'); continue; }
+    if (hit.ref.subkind === 'monster' && !resolveNarrativeAccess?.(hit.entry)?.unlocked) { block('未收录魔物禁止被动蓝灯投递'); continue; }
     if (used.has(hit.key)) { block('已由其他通道投递'); continue; }
     if (cooled.has(hit.key)) { block(`冷却中（剩余${cooldownRemaining[hit.key] ?? quota.greenLightCooldownTurns ?? 2}轮）`); continue; }
     if (!hasRoom(hit.ref)) { block('达到分域上限'); continue; }

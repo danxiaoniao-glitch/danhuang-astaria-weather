@@ -33,7 +33,7 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
       const literal = bracketNumber ?? (arrows ? bareNumber : undefined);
       // Without an arrow, a bare suffix may be part of the exact name; numeric-only modifiers need parentheses.
       const fullName = !arrows && bareNumber ? body : targetName;
-      if (!fullName || (guaranteed && subkind === 'monster')) { diagnostic('INVALID_IMPACT_DIRECTIVE', token); continue; }
+      if (!fullName) { diagnostic('INVALID_IMPACT_DIRECTIVE', token); continue; }
       const declared = literal == null ? (guaranteed ? 10 : IMPACT_DEFAULT_MULTIPLIERS[arrows]) : Number(literal);
       if (!Number.isFinite(declared) || (arrows[0] === '↑' && declared < 1) || (arrows[0] === '↓' && declared > 1)) {
         diagnostic('INVALID_IMPACT_MULTIPLIER', token); continue;
@@ -61,6 +61,13 @@ function buildImpactIndex({ creature, material, plants = material?.plants, class
       const matches = exact.get(key) ?? new Map();
       matches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
       exact.set(key, matches);
+      for (const alias of [entry.codexId, entry.id, entry.w3Id, entry.sourceKey]) {
+        if (!alias || alias === entry.name) continue;
+        const aliasKey = impactTargetKey(domain, subkind, alias);
+        const aliasMatches = exact.get(aliasKey) ?? new Map();
+        aliasMatches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
+        exact.set(aliasKey, aliasMatches);
+      }
     }
   }
   // Registration is explicit and scoped; similarly named prose/categories are never scanned.

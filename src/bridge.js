@@ -43,11 +43,12 @@ function loadOccultSystemEnabled(host) {
   try {
     const vars = host?.getVariables?.({ type: 'chat' }) || {};
     if (typeof vars[OCCULT_CHAT_KEY] === 'boolean') return vars[OCCULT_CHAT_KEY];
-    return getBridgeStorage(host)?.getItem(OCCULT_SYSTEM_KEY) !== '0';
-  } catch (e) { return true; }
+    const value = getBridgeStorage(host)?.getItem(OCCULT_SYSTEM_KEY);
+    return value === '1' || value === 'true';
+  } catch (e) { return false; }
 }
 function saveOccultSystemEnabled(host, enabled, { chatOverride = false } = {}) {
-  const next = enabled !== false;
+  const next = enabled === true;
   try {
     if (chatOverride && typeof host?.insertOrAssignVariables === 'function') {
       host.insertOrAssignVariables({ [OCCULT_CHAT_KEY]: next }, { type: 'chat' });

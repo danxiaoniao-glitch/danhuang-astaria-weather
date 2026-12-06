@@ -7770,6 +7770,150 @@ runTest('Post-slim closure gate :: confirm dialog Esc/backdrop, dynamic resize s
   assert.ok(!box.style.getPropertyValue?.('--aw-window-width'), 'onResize without setSize does not write inline --aw-window-width');
 });
 
+runTest('Stage 1 sync :: occult system defaults off across master, plant, material, and creature codex pages', 'Missing configuration is false; only explicit true enables occult sections', () => {
+  const { createInitialUiState } = require('../src/ui/host/domUtils');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { creatureResourceReadOccultEnabledFlag } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const { w3ReadEntity } = require('../src/loreScanner');
+
+  assert.strictEqual(creatureResourceReadOccultEnabledFlag({}, {}), false, 'resource reader defaults to false without configuration');
+  assert.strictEqual(creatureResourceReadOccultEnabledFlag({ store: { getOccultSystemEnabled: () => undefined } }, {}), false, 'undefined store getter is not treated as enabled');
+  assert.strictEqual(creatureResourceReadOccultEnabledFlag({}, { getOccultSystemEnabled: () => true }), true, 'explicit opts getter true enables the resource reader');
+  assert.strictEqual(creatureResourceReadOccultEnabledFlag({ store: { getPrefs: () => ({ occultSystemEnabled: true }) } }, {}), true, 'explicit prefs true enables the resource reader');
+
+  const renderMasterOccultButton = prefs => {
+    const doc = createMockDocument();
+    doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+    const modal = doc.createElement('div');
+    doc.body.appendChild(modal);
+    const ctx = {
+      UI: Object.assign(createInitialUiState('『』'), { doc, codexModal: modal, codexOpen: true, codexDomain: 'master' }),
+      opts: { api: { store: { getPrefs: () => prefs, subscribe: () => () => {} } } }
+    };
+    const shell = ensureWorkbenchShell(modal, ctx);
+    createMasterControlCodexPage(ctx).render(ctx, shell, {}, { domainChanged: true });
+    return shell.bodyDiv.querySelector('[data-aw-occult="1"]');
+  };
+  const masterOff = renderMasterOccultButton({ pureChassis: false });
+  assert.ok(masterOff && masterOff.textContent === '已关闭' && !masterOff.classList.contains('aw-mod-toggle--on'), 'master occult toggle defaults off when prefs omit the flag');
+  const masterOn = renderMasterOccultButton({ pureChassis: false, occultSystemEnabled: true });
+  assert.ok(masterOn && masterOn.textContent === '已开启' && masterOn.classList.contains('aw-mod-toggle--on'), 'master occult toggle is on only for explicit true');
+
+  const plant = w3ReadEntity({
+    uid: 921,
+    comment: '[DLC][植物][星辉试植草]',
+    content: '植物-星辉试植草:\n  植物分类: 超凡魔法植物-试植草\n  品质与层级: 优良（对应第二层级）\n  出现大区: 诺斯加德\n  核心定义: 测试植物。\n  性质与神秘学定性: 植物神秘学内容'
+  });
+  const material = w3ReadEntity({
+    uid: 922,
+    comment: '[DLC][材料][星辉试矿晶]',
+    content: '材料-星辉试矿晶:\n  材料分类: 超凡矿物-试矿晶\n  品质与层级: 精良（对应第三层级）\n  出现大区: 诺斯加德\n  核心定义: 测试材料。\n  性质与神秘学定性: 材料神秘学内容'
+  });
+  const monster = {
+    codexId: 'm_occult_stage1', id: 'm_occult_stage1', name: '星辉试魔物', subdomain: 'monster', category: '自然',
+    classification: '自然魔物-试魔物', lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '常见', geography: { regionIds: [] },
+    fragments: [{ key: 'occultProperty', label: '性质与神秘学定性', group: 'field', name: '', text: '魔物神秘学内容' }]
+  };
+
+  const renderCodexBody = (kind, prefs) => {
+    const doc = createMockDocument();
+    doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+    const modal = doc.createElement('div');
+    doc.body.appendChild(modal);
+    const UI = {
+      doc, codexModal: modal, codexTheme: 'journal', plantPeekFields: new Set(), materialPeekFields: new Set(),
+      creatureCodex: {
+        subkind: kind === 'plant' ? 'plant' : 'monster', category: 'all', level: 'all', status: 'all', rarity: 'all',
+        search: '', selected: '', browseAll: true, radarOpen: false, chatRevision: 1, peekEntry: '', peekFields: new Set()
+      }
+    };
+    const api = {
+      domains: {
+        getCatalog: domain => domain === 'material'
+          ? { all: [material], enabled: [material], plants: [plant] }
+          : { all: kind === 'plant' ? [plant] : [monster, plant], plants: [plant] },
+        getEvaluatedState: () => ({
+          enabled: true, entries: [monster], plants: [plant], materials: [material],
+          rows: monster ? [{ entry: monster, probability: 0.1, weight: 1, totalWeight: 1, poolGatePct: 34, passCount: 1, axes: { safety: { current: 50, min: 0, max: 100, ok: true }, mana: { current: 50, min: 0, max: 100, ok: true }, intensity: { current: 50, min: 0, max: 100, ok: true } }, gates: [], environment: {}, tips: [] }] : [],
+          unlocked: { [monster.codexId]: true }, poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 }
+        })
+      },
+      codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }) },
+      pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {}, toggleItemMuted: () => {} },
+      injection: { getNextTurnCues: () => [] },
+      store: { getPrefs: () => prefs }
+    };
+    const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+    const shell = ensureWorkbenchShell(modal, ctx);
+    if (kind === 'material') {
+      const page = createMaterialCodexPage(ctx);
+      const state = page.initialState();
+      state.browseAll = true;
+      page.render(ctx, shell, state, { domainChanged: true });
+    } else {
+      createCreatureCodexPage(ctx).render(ctx, shell, {}, { domainChanged: true });
+    }
+    return shell.bodyDiv.innerHTML;
+  };
+
+  for (const kind of ['plant', 'material', 'monster']) {
+    const offHtml = renderCodexBody(kind, { pureChassis: false });
+    assert.ok(!offHtml.includes('性质与神秘学定性'), `${kind} codex omits occult section when configuration is missing`);
+    const onHtml = renderCodexBody(kind, { pureChassis: false, occultSystemEnabled: true });
+    assert.ok(onHtml.includes('性质与神秘学定性'), `${kind} codex renders occult section for explicit true`);
+  }
+});
+
+runTest('Stage 1 sync :: master wake quota accepts 4000 token ceiling and saves 3600 unchanged', 'Wake quota panel exposes the widened range and submits the entered numeric value', () => {
+  const { createInitialUiState } = require('../src/ui/host/domUtils');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  let quota = {
+    version: 1, revision: 1, greenLightScanFloors: 4, greenLightScanCharsPerFloor: 3000,
+    greenLightCooldownTurns: 2, greenLightAllowAliases: true, greenLightMaxTotal: 4,
+    greenLightTokenBudget: 800, capPlant: 2, capMaterial: 2, companionMaxPerTurn: 2,
+    capMonsterBlue: 2, capWeatherPheno: 1
+  };
+  let savedPatch = null;
+  const ctx = {
+    UI: Object.assign(createInitialUiState('『』'), { doc, codexModal: modal, codexOpen: true, codexDomain: 'master' }),
+    opts: {
+      api: {
+        store: {
+          getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }),
+          subscribe: () => () => {},
+          getWakeQuotaConfig: () => quota,
+          setWakeQuotaConfig: (patch, options) => {
+            savedPatch = patch;
+            quota = Object.assign({}, quota, patch, { revision: (options.expectedRevision || 0) + 1 });
+            return Promise.resolve(quota);
+          }
+        }
+      }
+    }
+  };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const querySelectorAll = shell.bodyDiv.querySelectorAll.bind(shell.bodyDiv);
+  shell.bodyDiv.querySelectorAll = selector => selector === 'input[data-aw-wake-quota]'
+    ? querySelectorAll('[data-aw-wake-quota]').filter(el => el.tagName === 'INPUT')
+    : querySelectorAll(selector);
+  createMasterControlCodexPage(ctx).render(ctx, shell, {}, { domainChanged: true });
+  assert.ok(shell.bodyDiv.innerHTML.includes('Token预算 (200-4000)'), 'master renders the 200-4000 token label');
+  const input = shell.bodyDiv.querySelector('[data-aw-wake-quota="greenLightTokenBudget"]');
+  assert.ok(input && /max="4000"[^>]*data-aw-wake-quota="greenLightTokenBudget"/.test(shell.bodyDiv.innerHTML), 'token budget input has max=4000');
+  assert.strictEqual(input.value, '800', 'token budget default remains 800');
+  input.value = '3600';
+  input.oninput({ stopPropagation() {} });
+  shell.bodyDiv.querySelector('[data-aw-wake-quota-save="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(savedPatch.greenLightTokenBudget, 3600, 'saving submits the entered 3600 value unchanged');
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

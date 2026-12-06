@@ -6,6 +6,7 @@ const { replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
 const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, drawWithoutReplacement, scanPriorWindow } = require('./poolKernel');
+const { combineImpactWeights, impactSiteKey } = require('./impactBridge');
 
 const CREATURE_POOL_GATES = {
   sanctuary: { limit: 0, label: '结界庇护' },
@@ -67,8 +68,11 @@ function creatureResidence(history, msgId, turn, sceneKey) {
   return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
 }
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard, audit = false } = {}) {
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard, impacts = [], audit = false } = {}) {
   const normalizedBlackboard=blackboard||{};
+  const impactView = snapshot?.environment || snapshot;
+  const currentImpactSiteKey = impactSiteKey(impactView?.location || snapshot?.location || snapshot);
+  const currentSlot = impactView?.time?.totalSlots ?? snapshot?.time?.totalSlots;
   const modes = Object.entries(poolModes || {});
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
@@ -95,15 +99,40 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
       : !snapshot ? '环境待演算'
         : poolGateMode === 'sanctuary' ? '结界庇护总率 0%'
           : entry.disabled ? '原世界书已停用'
-            : isMuted ? '已暂退随机池' : '';
+            : isMuted ? '已暂退随机池'
+              : ['codex_only', 'companion'].includes(entry.admission?.channel) ? '仅图鉴/伴生条目不可进入遭遇池' : '';
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
     const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
-    const weight = assessment.weight * poolMultiplier;
+    const ids = new Set([entry.codexId, entry.id, entry.w3Id, entry.name].filter(Boolean));
+    const matchedImpacts = impacts.filter(row => row?.domain === 'creature' && (row.subkind || 'monster') === 'monster'
+      && ids.has(row.entryId ?? row.targetName)
+      && (row.siteKey == null || !currentImpactSiteKey || row.siteKey === currentImpactSiteKey)
+      && (row.appliesAtSlot == null || currentSlot == null || row.appliesAtSlot === currentSlot));
+    const impact = combineImpactWeights(matchedImpacts, { baseWeight: assessment.weight * poolMultiplier, localGatePassed: !poolBlock && assessment.weight > 0 });
+    const weight = impact.weight;
     total += weight;
-    return { ...assessment, entry, weight, ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
+    return { ...assessment, entry, weight, preFamilyWeight: weight, ecologyFamily: entry.ecologyFamily || null,
+      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: impact.guaranteed && !poolBlock && assessment.weight > 0,
+      guaranteedSources: matchedImpacts.filter(row => row.guaranteed).map(row => row.sourceId).filter(Boolean),
+      ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
+  const families = new Map();
+  for (const row of rows) if (row.ecologyFamily && row.preFamilyWeight > 0) {
+    const group = families.get(row.ecologyFamily) || []; group.push(row); families.set(row.ecologyFamily, group);
+  }
+  for (const group of families.values()) {
+    const familyTotalWeight = group.reduce((sum, row) => sum + row.preFamilyWeight, 0);
+    const familyMaxWeight = Math.max(...group.map(row => row.preFamilyWeight));
+    for (const row of group) {
+      row.familyTotalWeight = familyTotalWeight; row.familyMaxWeight = familyMaxWeight;
+      row.weight = familyTotalWeight > 0 ? row.preFamilyWeight * familyMaxWeight / familyTotalWeight : 0;
+    }
+  }
+  total = rows.reduce((sum, row) => sum + row.weight, 0);
   const candidates = rows.filter(row => row.weight > 0);
+  const guaranteedRows = candidates.filter(row => row.guaranteedEffective && poolGateMode !== 'sanctuary');
+  const guaranteedRefs = guaranteedRows.map(row => row.entry.codexId);
   const passCount = candidates.length;
   const allDownweighted = passCount > 0 && candidates.every(row => row.poolMode === 'down');
   const chance = !passCount ? 0 : allDownweighted ? Math.min(limit, BLACKLIST_WEIGHT) : limit;
@@ -126,13 +155,16 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const canRoll = chance > 0 && key && !locked;
   const gateRoll = canRoll ? rand01(`${rollKey}:gate`) : null;
   const gatePassed = canRoll && gateRoll < chance;
+  const guaranteedRoll = !locked && guaranteedRows.length ? rand01(`${rollKey}:guaranteed`) : null;
   const roll = gatePassed ? rand01(`${rollKey}:pick`) : null;
-  const selected = gatePassed ? pickPoolRow(rows, roll, total)?.entry || null : null;
+  const selected = !locked && guaranteedRows.length
+    ? pickPoolRow(guaranteedRows, guaranteedRoll, guaranteedRows.reduce((sum, row) => sum + row.weight, 0))?.entry || null
+    : gatePassed ? pickPoolRow(rows, roll, total)?.entry || null : null;
   let auditDraw;
   if (audit) {
     const outcome = locked ? 'cooldown' : !canRoll ? 'empty' : selected ? 'picked' : 'miss';
     const reason = locked ? '场景冷却，沿用既有抽签结果（防重抽）' : !canRoll ? '当前场景无可抽候选或池未开放'
-      : selected ? '命中候选权重区间' : '随机抽签未中（遭遇门槛）';
+      : selected && guaranteedRows.length ? '命中来源[必现]候选' : selected ? '命中候选权重区间' : '随机抽签未中（遭遇门槛）';
     const cooldownRemaining = !locked ? 0 : residence.id ? COOLDOWN_TURNS + 1 - (turn - residence.turn) : (cycle + 1) * COOLDOWN_TURNS - turn;
     auditDraw = { domain: 'creature', channel: 'wild_encounter', outcome, reason, cooldownRemaining,
       gateProbability: chance, gateRoll, roll, picked: selected ? [selected.codexId] : [],
@@ -145,7 +177,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const ecologyMultiplier=selectedEntry ? computeEcologyMultiplier(selectedEntry,normalizedBlackboard) : 1;
   const sceneEntry=selectedEntry || resident;
   const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign' ? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard) : null;
-  return { rows, selected, resident, scene, cooldownActive, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary,
+  return { rows, selected, resident, scene, cooldownActive, guaranteedRefs, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary,
     ...(auditDraw && { auditDraw }) };
 }
 
@@ -473,7 +505,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   return sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
 }
 
-function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard }) {
+function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
     const { msgId, allowCollect: collect, chat, prefs } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
     const events = [...journalEvents];
@@ -495,9 +527,9 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
       for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
     }
-    const { rows, selected, resident, scene, cooldownActive, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, resident, scene, cooldownActive, guaranteedRefs, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
-      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, audit: turnCtx.auditInjection
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, impacts: signalCtx?.activeImpacts || [], audit: turnCtx.auditInjection
     });
     const companion = evaluateCompanionRail({entries:state.entries,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
@@ -528,7 +560,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
-    const view = { ...journal, rows, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
+    const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
     return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry:reveal?null:distant, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, encounterBand, ecologyMultiplier, environmentModifier };
   }
 
