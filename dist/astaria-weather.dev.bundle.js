@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-dev-f5bdcba7';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-dev-2cc8734a';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -38622,14 +38622,15 @@ function createCreatureCodexPage(ctx) {
     if (!image) return;
     const pageState = rawPageState || baseCtx.pageRegistry?.getPageState?.('creature') || null;
     const peekView = resolveEntryPeekView(pageState, image.id, false, false);
+    const isUnlockedMonster = view._selectedKind !== 'plant' && Boolean(state?.unlocked?.[image.id]);
+    const canKeepUnlockedPlant = view._selectedKind === 'plant' && Boolean(
+      UI?.plantManualUnlocked?.[image.id]
+      || view.browseAll
+      || peekView.image
+    );
     const canKeep = !close
       && (state?.chatRevision || 0) === image.chatRevision
-      && Boolean(
-        state?.unlocked?.[image.id]
-        || UI?.plantManualUnlocked?.[image.id]
-        || view.browseAll
-        || peekView.image
-      );
+      && Boolean(isUnlockedMonster || canKeepUnlockedPlant);
     if (!canKeep) {
       const lightboxDoc = image.element?.ownerDocument || UI?.codexModal?.ownerDocument || UI?.hostDoc || UI?.doc;
       if (lightboxDoc) {
@@ -39025,8 +39026,10 @@ function createCreatureCodexPage(ctx) {
       });
       const titlePeeked = Boolean(concealed && peekView.title);
       const showTrueTitle = !concealed || titlePeeked;
-      const showTrueVisual = !concealed;
-      const isImagePeeked = Boolean(!showTrueVisual && peekView.image);
+      const showTrueVisual = Boolean(unlocked[selected.codexId]);
+      // Stage 7A: an uncollected monster always keeps a black silhouette.
+      // Temporary prose/title peek must never expose its color image or lightbox.
+      const isImagePeeked = false;
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
       const hasManualRecord = Object.keys(entryLights.manual || {}).length > 0;
       const allFrags = Array.isArray(selected.fragments) ? selected.fragments : [];
@@ -39288,7 +39291,7 @@ function createCreatureCodexPage(ctx) {
       },
       onPeek: () => {
         if (UI.codexConfirmDialog) return;
-        peekPageEntryFull(pageState, selected.codexId, allFragKeys, Boolean(selected.imageUrl || (Array.isArray(selected.imageUrls) && selected.imageUrls.length)));
+        peekPageEntryFull(pageState, selected.codexId, allFragKeys, false);
       },
       onRehide: () => {
         if (UI.codexConfirmDialog) return;
@@ -39302,14 +39305,13 @@ function createCreatureCodexPage(ctx) {
         legacyZoomAttr: 'data-aw-creature-image-zoom',
         wrapAttrs: 'data-aw-creature-image="1"',
         onOpenLightbox: element => {
-          if (!element) return;
+          if (!element || !unlocked[selected.codexId]) return;
           view.lightbox = { id: selected.codexId, chatRevision, element };
           revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
         },
         onCloseLightbox: () => { if (view.lightbox && view.lightbox.id === selected.codexId) view.lightbox = null; }
       },
-      onImagePeek: nextPeek => {
-        setPageEntryImagePeek(pageState, selected.codexId, nextPeek);
+      onImagePeek: () => {
         revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
       },
       crossLinks: false,

@@ -5622,7 +5622,7 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
   }
 });
 
-runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightbox Fix :: validates temporary peek reset on switch/reopen, persistent record with pureChassis guard, silhouette flip, and lightbox Esc/backdrop/close/fullscreen across 3 codices', () => {
+runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Lightbox Fix :: validates temporary peek reset on switch/reopen, persistent record with pureChassis guard, uncollected silhouette red line, and lightbox Esc/backdrop/close/fullscreen across 3 codices', () => {
   const doc = createMockDocument();
   const mapPage = doc.createElement('div');
   mapPage.setAttribute('data-page', 'map');
@@ -5942,7 +5942,7 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   assert.ok(!pReader.innerHTML.includes('城墙冰凌共振'), 'queued phenology clue does not tear off the discovery mask');
 
   // -------------------------------------------------------------------------
-  // 3. Creature Codex: Unencountered Silhouette Click-to-Peek Flip + Lightbox + Auto-Rehide
+  // 3. Creature Codex: Unencountered Silhouette Never Exposes Color or Lightbox
   // -------------------------------------------------------------------------
   ctrl.openCodexForTerm(undefined, 'creature');
   let cBody = modal.querySelector('.aw-codex-body');
@@ -5951,23 +5951,14 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   assert.ok(silBox && silImg && silImg.classList.contains('aw-codex-img--silhouette'), 'unencountered creature renders black silhouette');
   assert.strictEqual(cBody.querySelector('[data-aw-img-zoom="1"]'), null, 'black silhouette cannot directly pop lightbox before flipping');
 
-  // Click silhouette box -> flips to temporary color illustration!
-  silBox.onclick({ stopPropagation() {} });
+  // Stage 7A: clicking an uncollected silhouette must not reveal color or open HD lightbox.
+  silBox.onclick?.({ stopPropagation() {} });
   cBody = modal.querySelector('.aw-codex-body');
-  const peekedBox = cBody.querySelector('[data-aw-img-box="peeked"]');
-  const peekedImg = cBody.querySelector('.aw-codex-img');
-  assert.ok(peekedBox && peekedImg && !peekedImg.classList.contains('aw-codex-img--silhouette'), 'clicking silhouette flips to color image');
-  const cReader = modal.querySelector('.aw-codex-reader');
-  assert.ok(cReader.innerHTML.includes('临时偷看中 · 切走自动恢复黑影') && cBody.querySelector('[data-aw-silhouette-rehide="1"]'), 'shows lightweight peek banner and rehide button');
-  assert.strictEqual(Object.keys(creatureUnlocked).length, 0, 'flipping silhouette never mutates creatureUnlocked state');
-
-  // Clicking flipped color image opens HD lightbox; clicking backdrop closes it!
-  cBody.querySelector('[data-aw-img-zoom="1"]').onclick({ stopPropagation() {} });
-  lb = doc.getElementById('__aw_lightbox__');
-  assert.ok(lb && lb.style.display === 'flex' && lb.innerHTML.includes('creature-fox.webp'), 'clicking flipped creature image opens HD lightbox');
-  // Backdrop click (target === lb) closes lightbox
-  lb.onclick({ target: lb, stopPropagation() {} });
-  assert.strictEqual(lb.style.display, 'none', 'clicking lightbox backdrop closes lightbox');
+  assert.ok(cBody.querySelector('[data-aw-img-box="silhouette"]'), 'uncollected creature silhouette remains black after click');
+  assert.strictEqual(cBody.querySelector('[data-aw-img-zoom="1"]'), null, 'uncollected creature never exposes a lightbox target');
+  const creatureLightbox = doc.getElementById('__aw_lightbox__');
+  assert.ok(!creatureLightbox || creatureLightbox.style.display !== 'flex', 'clicking uncollected creature image never opens a lightbox');
+  assert.strictEqual(Object.keys(creatureUnlocked).length, 0, 'viewing silhouette never mutates creatureUnlocked state');
 
   // Switch to another creature and back -> silhouette automatically covers back!
   const creaturePicks = Array.from(cBody.querySelectorAll('[data-aw-creature-pick]'));
@@ -5981,12 +5972,10 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   foxItem.onclick({ stopPropagation() {} });
   assert.ok(cBody.querySelector('[data-aw-img-box="silhouette"]') && cBody.querySelector('.aw-codex-img').classList.contains('aw-codex-img--silhouette'), 'switching creature entry automatically covers silhouette back');
 
-  // Flip silhouette again -> close codex modal -> reopen -> silhouette automatically covers back!
-  cBody.querySelector('[data-aw-img-box="silhouette"]').onclick({ stopPropagation() {} });
-  assert.ok(cBody.querySelector('[data-aw-img-box="peeked"]'), 'silhouette flipped again before close');
+  // Close/reopen keeps the uncollected image masked.
   modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
   ctrl.openCodexForTerm(undefined, 'creature');
-  assert.ok(modal.querySelector('[data-aw-img-box="silhouette"]') && modal.querySelector('.aw-codex-img').classList.contains('aw-codex-img--silhouette'), 'closing and reopening codex modal automatically covers silhouette back');
+  assert.ok(modal.querySelector('[data-aw-img-box="silhouette"]') && modal.querySelector('.aw-codex-img').classList.contains('aw-codex-img--silhouette'), 'closing and reopening codex modal keeps silhouette masked');
   } finally {
     if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
   }
@@ -8139,6 +8128,105 @@ runTest('Stage 5 :: awaiting world time standby and recovery', 'map waits cleanl
     assert.strictEqual(ctrl.UI.svg.style.display, 'block');
     assert.strictEqual(ctrl.UI.badgesHost.style.display, 'block');
   } finally { ctrl.destroy(); }
+});
+
+runTest('Stage 7A :: uncollected monster image red line', 'prose peek never exposes color image or HD lightbox; formal collection restores both', () => {
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { closeAwImageLightbox } = require('../src/ui/host/overlayManager');
+  const doc = createMockDocument();
+  const UI = {
+    doc,
+    codexOpen: true,
+    codexDomain: 'creature',
+    codexTheme: 'journal',
+    creatureCodex: {
+      subkind: 'monster', category: 'all', level: 'all', status: 'all', rarity: 'all',
+      search: '', selected: '', browseAll: false, radarOpen: false,
+      peekEntry: '', peekImageId: '', peekFields: new Set(), lightbox: null
+    }
+  };
+  const monster = {
+    codexId: 'stage7a_monster',
+    name: '雾尾灵狐',
+    subdomain: 'monster',
+    category: '自然',
+    classification: '自然魔物',
+    lifeLevel: { min: 2, max: 2 },
+    lifeLevels: [2],
+    rarityLabel: '罕见',
+    imageUrl: 'https://images.example.test/stage7a-fox.webp',
+    geography: { regionIds: [] },
+    fragments: [{ key: 'core', name: '核心定义', text: '栖于迷雾林地的敏捷幻兽。' }]
+  };
+  const creatureState = {
+    enabled: true,
+    entries: [monster],
+    rows: [],
+    unlocked: {},
+    fragmentLights: {},
+    poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 }
+  };
+  const ctx = {
+    UI,
+    opts: {
+      getCreatureState: () => creatureState,
+      getPureChassisMode: () => false
+    }
+  };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createCreatureCodexPage(ctx);
+  const pageState = page.initialState();
+  ctx.renderCodexModal = () => page.render(ctx, shell, pageState);
+  const render = () => page.render(ctx, shell, pageState);
+  const assertMaskedImage = stage => {
+    const box = shell.bodyDiv.querySelector('[data-aw-img-box="silhouette"]');
+    const img = shell.bodyDiv.querySelector('.aw-codex-img');
+    assert.ok(box && img, `${stage}: masked image exists`);
+    assert.ok(img.classList.contains('aw-codex-img--silhouette'), `${stage}: image keeps black silhouette class`);
+    assert.strictEqual(img.getAttribute('alt'), '', `${stage}: image alt is empty`);
+    assert.strictEqual(img.getAttribute('aria-hidden'), 'true', `${stage}: image is hidden from accessibility tree`);
+    assert.strictEqual(img.getAttribute('title'), null, `${stage}: image has no title`);
+    assert.strictEqual(img.getAttribute('data-aw-codex-img-url'), null, `${stage}: image has no lightbox URL attribute`);
+    assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), null, `${stage}: no lightbox target is exposed`);
+    box.onclick?.({ stopPropagation() {} });
+    const lightbox = doc.getElementById('__aw_lightbox__');
+    assert.ok(!lightbox || lightbox.style.display !== 'flex', `${stage}: clicking image cannot open lightbox`);
+  };
+
+  try {
+    render();
+    assertMaskedImage('default uncollected');
+
+    const peekButton = shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]');
+    assert.ok(peekButton, 'uncollected monster exposes temporary prose peek');
+    peekButton.onclick({ stopPropagation() {} });
+    assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('栖于迷雾林地的敏捷幻兽'), 'temporary peek reveals prose');
+    assertMaskedImage('prose peek');
+    assert.strictEqual(creatureState.unlocked[monster.codexId], undefined, 'prose peek does not formally collect monster');
+
+    UI.creatureCodex.browseAll = true;
+    render();
+    assertMaskedImage('browse-all uncollected');
+    UI.creatureCodex.browseAll = false;
+    render();
+
+    creatureState.unlocked[monster.codexId] = true;
+    render();
+    const revealedImg = shell.bodyDiv.querySelector('.aw-codex-img');
+    const zoomTarget = shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]');
+    assert.ok(revealedImg && !revealedImg.classList.contains('aw-codex-img--silhouette'), 'collected monster image is full color');
+    assert.strictEqual(revealedImg.getAttribute('alt'), monster.name, 'collected monster image restores accessible name');
+    assert.ok(zoomTarget, 'collected monster image restores lightbox target');
+    zoomTarget.onclick({ stopPropagation() {} });
+    const lightbox = doc.getElementById('__aw_lightbox__');
+    assert.ok(lightbox && lightbox.style.display === 'flex', 'collected monster image opens HD lightbox');
+    assert.ok(lightbox.innerHTML.includes('stage7a-fox.webp'), 'HD lightbox displays collected monster image');
+  } finally {
+    closeAwImageLightbox?.(doc);
+  }
 });
 
 // ---------------------------------------------------------------------------

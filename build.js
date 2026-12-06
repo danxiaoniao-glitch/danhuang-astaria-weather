@@ -328,6 +328,235 @@ function scanTopLevelDeclarations(code) {
   return names;
 }
 
+function compactCssChunk(chunk) {
+  return String(chunk || '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function compactBundleModule(code, relPath) {
+  const src = String(code || '');
+  const isStyleModule = String(relPath || '').startsWith('ui/styles/');
+  const len = src.length;
+  const out = [];
+  let i = 0;
+  let depth = 0;
+  const tplBraceStack = [];
+  const parenCondStack = [];
+  let prevToken = '';
+  let prevChar = '';
+  let afterCondParen = false;
+
+  const isIdentStart = ch => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch === '$';
+  const isIdentPart = ch => isIdentStart(ch) || (ch >= '0' && ch <= '9');
+  const regexAllowedAfterKw = new Set([
+    'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete', 'new', 'yield', 'await', 'else', 'do'
+  ]);
+  const condParenKw = new Set(['if', 'while', 'for', 'with']);
+  const canStartRegex = () => {
+    if (!prevChar || afterCondParen) return true;
+    if (regexAllowedAfterKw.has(prevToken)) return true;
+    return '([{:;,=!?&|+-*%^~<>'.includes(prevChar);
+  };
+
+  const scanTemplateSpan = () => {
+    const chunkStart = i;
+    while (i < len) {
+      if (src[i] === '\\') {
+        i += 2;
+      } else if (src[i] === '`') {
+        const rawChunk = src.slice(chunkStart, i);
+        out.push(isStyleModule ? compactCssChunk(rawChunk) : rawChunk, '`');
+        i++;
+        return 'closed';
+      } else if (src[i] === '$' && src[i + 1] === '{') {
+        const rawChunk = src.slice(chunkStart, i);
+        out.push(isStyleModule ? compactCssChunk(rawChunk) : rawChunk, '${');
+        tplBraceStack.push(depth);
+        depth++;
+        i += 2;
+        return 'expr';
+      } else {
+        i++;
+      }
+    }
+    out.push(src.slice(chunkStart, i));
+    return 'eof';
+  };
+
+  while (i < len) {
+    const ch = src[i];
+    const next = i + 1 < len ? src[i + 1] : '';
+
+    if (ch === '\n') {
+      if (out.length && out[out.length - 1] === ' ') out.pop();
+      if (out.length && out[out.length - 1] !== '\n') out.push('\n');
+      i++;
+      continue;
+    }
+    if (ch === '\r') {
+      i++;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t') {
+      while (i < len && (src[i] === ' ' || src[i] === '\t')) i++;
+      const lastOut = out.length ? out[out.length - 1] : '\n';
+      if (lastOut !== '\n' && lastOut !== ' ' && !',;:({[!'.includes(lastOut)) out.push(' ');
+      continue;
+    }
+
+    // Single-line comment
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < len && src[i] !== '\n') i++;
+      continue;
+    }
+
+    // Multi-line comment
+    if (ch === '/' && next === '*') {
+      let sawNewline = false;
+      i += 2;
+      while (i < len && !(src[i] === '*' && src[i + 1] === '/')) {
+        if (src[i] === '\n') sawNewline = true;
+        i++;
+      }
+      i += 2;
+      out.push(sawNewline ? '\n' : ' ');
+      continue;
+    }
+
+    // Quoted string
+    if (ch === '\'' || ch === '"') {
+      const q = ch;
+      const start = i;
+      i++;
+      while (i < len && src[i] !== q) {
+        if (src[i] === '\\') i += 2;
+        else i++;
+      }
+      if (i < len) i++;
+      out.push(src.slice(start, i));
+      prevToken = '';
+      prevChar = q;
+      afterCondParen = false;
+      continue;
+    }
+
+    // Template literal
+    if (ch === '`') {
+      out.push('`');
+      i++;
+      const state = scanTemplateSpan();
+      prevToken = '';
+      prevChar = state === 'expr' ? '{' : '`';
+      afterCondParen = false;
+      continue;
+    }
+
+    // Regex literal
+    if (ch === '/' && canStartRegex()) {
+      const start = i;
+      i++;
+      let inClass = false;
+      while (i < len) {
+        if (src[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (src[i] === '[') inClass = true;
+        else if (src[i] === ']') inClass = false;
+        else if (src[i] === '/' && !inClass) {
+          i++;
+          while (i < len && /[a-z]/i.test(src[i])) i++;
+          break;
+        } else if (src[i] === '\n') {
+          break;
+        }
+        i++;
+      }
+      out.push(src.slice(start, i));
+      prevToken = '';
+      prevChar = '/';
+      afterCondParen = false;
+      continue;
+    }
+
+    if (ch === '{') {
+      if (out.length && out[out.length - 1] === ' ') out.pop();
+      depth++;
+      out.push('{');
+      i++;
+      prevToken = '';
+      prevChar = '{';
+      afterCondParen = false;
+      continue;
+    }
+    if (ch === '}') {
+      if (out.length && out[out.length - 1] === ' ') out.pop();
+      depth = Math.max(0, depth - 1);
+      out.push('}');
+      i++;
+      afterCondParen = false;
+      if (tplBraceStack.length && tplBraceStack[tplBraceStack.length - 1] === depth) {
+        tplBraceStack.pop();
+        const state = scanTemplateSpan();
+        prevToken = '';
+        prevChar = state === 'expr' ? '{' : '`';
+      } else {
+        prevToken = '';
+        prevChar = '}';
+      }
+      continue;
+    }
+
+    if (ch === '(') {
+      if (out.length && out[out.length - 1] === ' ' && !isIdentPart(prevChar)) out.pop();
+      parenCondStack.push(condParenKw.has(prevToken));
+      out.push('(');
+      i++;
+      prevToken = '';
+      prevChar = '(';
+      afterCondParen = false;
+      continue;
+    }
+    if (ch === ')') {
+      if (out.length && out[out.length - 1] === ' ') out.pop();
+      afterCondParen = Boolean(parenCondStack.pop());
+      out.push(')');
+      i++;
+      prevToken = '';
+      prevChar = ')';
+      continue;
+    }
+
+    if (isIdentStart(ch)) {
+      const start = i;
+      i++;
+      while (i < len && isIdentPart(src[i])) i++;
+      const word = src.slice(start, i);
+      out.push(word);
+      prevToken = word;
+      prevChar = word[word.length - 1];
+      afterCondParen = false;
+      continue;
+    }
+
+    if (',;:]=|&?'.includes(ch) && out.length && out[out.length - 1] === ' ') out.pop();
+    out.push(ch);
+    prevToken = '';
+    prevChar = ch;
+    afterCondParen = false;
+    i++;
+  }
+
+  const compacted = `// ---- ${relPath} ----\n` + out.join('').trim();
+  new Function(compacted);
+  return compacted;
+}
+
 function assertNoTopLevelCollisions(fileEntries) {
   const declared = new Map();
   for (const entry of fileEntries || []) {
@@ -357,7 +586,7 @@ function buildEdition(opts) {
     return { relPath: f, strippedCode: stripCommonJs(raw, f) };
   });
   assertNoTopLevelCollisions(fileEntries);
-  const parts = fileEntries.map(e => e.strippedCode);
+  const parts = fileEntries.map(e => isDev ? e.strippedCode : compactBundleModule(e.strippedCode, e.relPath));
   const editionName = isDev ? 'dev' : 'player';
   const buildHash = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 8);
   const buildToken = `${SCRIPT_VERSION}-${editionName}-${buildHash}`;
