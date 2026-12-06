@@ -54,7 +54,7 @@ function createMapUiController(host, options) {
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api;
     if (!cm) return;
-    cm.style.display = 'grid';
+    cm.style.display = 'flex';
     const shell = ensureWorkbenchShell(cm, ctx);
     const cacheSignature = awLoreCodexCacheSignature(UI);
     const codexCache = awLoreGetCodexCache(UI, UI.codexDomain, cacheSignature);
@@ -135,7 +135,7 @@ function createMapUiController(host, options) {
     const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
     const m = findMap(), mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
     const mapLost = Boolean((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected));
-    const tickDigest = UI.codexOpen ? JSON.stringify([UI.msgId, UI.codexDomain, UI.snapshot?.time, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]) : 'closed';
+    const tickDigest = JSON.stringify([UI.codexOpen, UI.msgId, UI.codexOpen ? UI.codexDomain : 'closed', UI.snapshot?.awaitingWorldTime, UI.snapshot?.time, UI.snapshot?.ephemeris?.benchmark?.timeText, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]);
     if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { schedule(); return; }
     UI._lastTickDigest = tickDigest; hudRegistry.syncHostCodexShortcuts(ctx);
     try {

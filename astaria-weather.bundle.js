@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-player-d08d4033';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-player-7ff122a8';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -5502,6 +5502,91 @@ function readRecentSignalChat(source, msgId) {
 // Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
 // Supports both existing 106-entry lorebook formats AND optional future metadata tags:
 //   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
+const loreScannerEphemerisCache = new Map();
+const loreScannerEphemerisTitles = new Set(['[俗名][阿斯塔利亚实时星历]', '[通用名][阿斯塔利亚实时星历]']);
+
+function loreScannerCompileEphemeris(content) {
+  if (loreScannerEphemerisCache.has(content)) return loreScannerEphemerisCache.get(content);
+  const matcher = /<%([_=-]?)([\s\S]*?)%>/g;
+  let cursor = 0, trimNext = false, source = "let __out=''; const __esc=v=>String(v??'').replace(/[&<>\\\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\\\"':'&quot;',\"'\":'&#39;'}[c]));";
+  for (const match of content.matchAll(matcher)) {
+    let before = content.slice(cursor, match.index);
+    if (trimNext) before = before.replace(/^\s+/, '');
+    if (match[1] === '_') before = before.replace(/\s+$/, '');
+    if (before) source += `__out+=${JSON.stringify(before)};`;
+    const marker = match[1], code = match[2];
+    if (marker === '=' || marker === '-') source += `__out+=${marker === '=' ? '__esc' : 'String'}((${code.trim()}));`;
+    else if (code.trim()) source += `${code.replace(/^\s*_/, '').replace(/_\s*$/, '').trim()}\n`;
+    trimNext = /_%>$/.test(match[0]);
+    cursor = match.index + match[0].length;
+  }
+  let tail = content.slice(cursor);
+  if (trimNext) tail = tail.replace(/^\s+/, '');
+  source += `__out+=${JSON.stringify(tail)}; return __out;`;
+  let fn = null;
+  try {
+    fn = new Function('stat_data', 'getMessageVar', 'getvar', 'window', 'localStorage', source);
+  } catch {
+    fn = null;
+  }
+  loreScannerEphemerisCache.set(content, fn);
+  return fn;
+}
+
+function loreScannerFreeze(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) loreScannerFreeze(child);
+  return Object.freeze(value);
+}
+
+function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
+  try {
+    if (!statData?.世界?.时间) return null;
+    const row = (rows || []).find(item => {
+      if (!item || item.disable === true || item.disabled === true || item.enabled === false) return false;
+      const title = String(item.comment || item.name || '').trim();
+      const content = String(item.content || '');
+      return loreScannerEphemerisTitles.has(title) && content.includes('阿斯塔利亚全天体实时星历') &&
+        content.includes('<阿斯塔利亚实时星历>') && content.includes('</阿斯塔利亚实时星历>') && content.includes('<%');
+    });
+    if (!row) return null;
+    const title = String(row.comment || row.name || '').trim();
+    const cloned = loreScannerFreeze(JSON.parse(JSON.stringify(statData)));
+    const localStorage = Object.freeze({ getItem: key => key === 'asteria-sky:meteorDays' ? meteorDays ?? null : null });
+    const readonlyWindow = Object.freeze({ localStorage, parent: Object.freeze({ localStorage }) });
+    const readonlyGet = key => key === 'stat_data' ? cloned : null;
+    const compile = loreScannerCompileEphemeris(String(row.content));
+    if (typeof compile !== 'function') return null;
+    const rendered = compile(cloned, readonlyGet, readonlyGet, readonlyWindow, localStorage);
+    const matches = [...String(rendered || '').matchAll(/<阿斯塔利亚实时星历>([\s\S]*?)<\/阿斯塔利亚实时星历>/g)];
+    if (matches.length !== 1) return null;
+    const rawBlock = matches[0][1].trim();
+    const rawLines = rawBlock.split(/\r?\n/);
+    const lines = rawLines.map(line => line.trim()).filter(Boolean);
+    const header = /^【基准时刻】(.+?)\s*\|\s*观测地：(.+?)\s*\|\s*天幕：(.+)$/u.exec(lines[0] || '');
+    if (!header) return null;
+    const items = [];
+    let note = '', nightGlow = '', meteorForecast = '';
+    for (const rawLine of rawLines.slice(1)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (!items.length && (line.startsWith('>') || line.startsWith('（注：'))) { note = line.replace(/^>\s*/, ''); continue; }
+      const item = /^·\s+(.+?)(?:\[([^\]]+)\])?[：:]\s*(.+)$/.exec(line);
+      if (item) { items.push({ raw: line, name: item[1].trim(), color: (item[2] || '').trim(), detail: item[3].trim(), subLines: [] }); continue; }
+      const sub = /^└\s*(.+)$/.exec(line);
+      if (sub && items.length) {
+        const subText = sub[1].trim();
+        items.at(-1).subLines.push(subText);
+        if (subText.includes('月色')) nightGlow = subText;
+        if (subText.includes('流星雨')) meteorForecast = subText;
+      }
+    }
+    if (items.length < 2) return null;
+    const dto = { active: true, variant: title.startsWith('[通用名]') ? 'canonical' : 'vernacular', title,
+      benchmark: { timeText: header[1].trim(), siteText: header[2].trim(), skyText: header[3].trim() }, note, nightGlow, meteorForecast, items, rawBlock };
+    return loreScannerFreeze(dto);
+  } catch { return null; }
+}
 const META_SKIP_NAMES = new Set([
   '世界天象总览',
   '交融天象论',
@@ -9471,7 +9556,7 @@ function createInjectionRegistry() {
     slots.set(domainId, slot);
     return () => slots.get(domainId) === slot && slots.delete(domainId);
   }
-  registerSlot({ domainId: 'weather', entryName: BRIDGE_ENTRY_NAME, depth: 2, order: 504, allowInPureChassis: true,
+  registerSlot({ domainId: 'weather', entryName: BRIDGE_ENTRY_NAME, depth: 0, order: 504, allowInPureChassis: true,
     renderPrompt: ({ output }) => output?.prompt || '' });
   registerSlot({ domainId: 'creature', entryName: '[DLC][生物][前端生物生态注入]', depth: 0, order: 505,
     renderPrompt: ({ output }) => output?.prompt || '' });
@@ -9532,7 +9617,7 @@ function createInjectionRegistry() {
     return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
-  return Object.freeze({ registerSummarySlot, registerSlot, ensureBridgeWorldbookSlots, renderAll, getTokenBreakdown: () => breakdown,
+  return Object.freeze({ registerSummarySlot, registerSlot, ensureBridgeWorldbookSlots, renderAll, listSlots: ordered, getTokenBreakdown: () => breakdown,
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
 
@@ -10808,7 +10893,7 @@ const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
 const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
-const STORY_YIELD_RULE = '[自由让步] 天气与遭遇以玩家正文为先，不强行套用词条。';
+const STORY_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写天气或遭遇时以玩家正文为先；否则天色、气温体感、风湿与当轮天象必须严格以 <weather_current> 为准，严禁沿用旧楼层 <tp> 或自行推演覆盖。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const VAR_CODEX = 'astaria_weather_codex';
 const VAR_MEMO = 'astaria_weather_memo';
@@ -11058,6 +11143,9 @@ function collectRecentFullLoreNames(history, currentMsgId) {
 }
 
 function buildPromptResult(snapshot, extraOpts) {
+  if (!snapshot || snapshot.awaitingWorldTime === true || snapshot.timeProvisional === true || snapshot.timeSource === 'seed-fallback') {
+    return { text: '', fullDeliveredNames: [], phenomenonFull: null, auditItems: [] };
+  }
   if (extraOpts?.pureChassisMode) return { text: buildPureChassisPrompt(snapshot, extraOpts.phenology), fullDeliveredNames: [] };
   if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) {
     return { text: '', fullDeliveredNames: [] };
@@ -11137,30 +11225,6 @@ function buildPromptResult(snapshot, extraOpts) {
     }
   }
 
-  // Notable astronomical lines (filtered against mutedPool / disabled lorebook entries)
-  const astroNotes = [];
-  if (cel.eternalNight) astroNotes.push('阿斯塔利亚的永夜笼罩中');
-  else if (cel.arcticWhiteNight) astroNotes.push('极北白夜浅暮（星穹与极光隐没）');
-  else {
-    if (cel.blueMoon.manaTide && !globalList.some(g => g.name === '魔力涨潮') && !isAstroHidden('魔力涨潮')) astroNotes.push('青月满月·全大陆魔力涨潮');
-    if (cel.blueMoon.manaEbb && !globalList.some(g => g.name === '魔力落潮') && !isAstroHidden('魔力落潮')) astroNotes.push('青月新月·全大陆魔力落潮');
-    if (cel.meteorStatus && !isAstroHidden('流星雨')) astroNotes.push(cel.meteorStatus);
-    if ((cel.cometPeak || cel.cometDaylight) && !isAstroHidden('天帷大彗')) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
-    if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night' && !isAstroHidden('弓与翼的霜辉')) astroNotes.push('银月弓与翼观测窗口');
-    if (t.periodId === 'night' && reg.base.kind === 'clear') astroNotes.push('三轮明月外观:赤月琥珀红、银月霜白、青月冷翠');
-    if (cel.skyClockWindow && !isAstroHidden('星钟归中')) astroNotes.push('星钟归中时刻');
-    if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
-  }
-  if (astroNotes.length) {
-    if (auditItems) {
-      const names = ['魔力涨潮', '魔力落潮', '流星雨', '天帷大彗', '弓与翼的霜辉', '星钟归中'];
-      for (const text of astroNotes) {
-        const name = names.find(value => text.includes(value)) || (text.startsWith('银月弓与翼') ? '弓与翼的霜辉' : null);
-        if (name) auditWeather({ name }, text, 'global', 'fixed_cycle');
-      }
-    }
-    lines.push(`${provisional?'参考':''}星穹节点: ${astroNotes.join('；')}`);
-  }
 
   const includeSubBrief = opt.subRegionBrief !== false;
   const subList = Array.isArray(reg.subRegions) ? reg.subRegions : [];
@@ -15272,6 +15336,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   let chatRevision = 0;
   let scanWarnings = [];
   const catalogScanCache = { books: new Map(), bookNames: new Set(), catalog: null };
+  let ephemerisRows = [];
+  let currentMeteorDays = null;
   let lastTurnDebugReport = null;
   let turnDebugRevision = 0;
   let lastPreSendAudit = null;
@@ -15555,12 +15621,21 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
           }
           if(row?.snapshot){
-            const saved=row.snapshot, old=saved.location;
+            const saved=row.snapshot;
+            if (saved.awaitingWorldTime === true || saved.timeProvisional === true || saved.timeSource === 'seed-fallback') return domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
+              timeSource: saved.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
+              currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
+            const old=saved.location;
             if(!old||SUBREGION_BY_ID[old.subRegionId]?.regionId===old.regionId)return domainFrozenDto(saved);
             const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved});
             return domainFrozenDto({...live,time:saved.time||live.time});
           }
-          return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true})):null;
+          if (!computeFallback) return null;
+          const timing = resolveTurnTiming(Number(id), readStatData(Number(id), { historical: true }));
+          if (timing.timeProvisional === true) return domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
+            timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
+            currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
+          return domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true}));
         },
         getPrefs: prefsStore.snapshot,
         getLastTurnDebugReport,
@@ -15883,6 +15958,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         memo: memoApi
       },
       environment: {
+        getCurrentEphemeris: () => STATE.lastSnapshot?.ephemeris || null,
         getBiomeLexicon: () => biomeLexTable.map(row => ({id:row.id,label:row.label,terms:[row.label,...row.terms],legacyTags:row.legacyTags})),
         getEffectiveGeo, getGeoRevision, locateNormalizedPoint, getSubRegionShape,
         getLocalGeoPatch:()=>localGeo,
@@ -16088,6 +16164,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         catch(error){geoWarnings=[...warnings,{code:error.code,source:'effective',path:error.path}];}
         if(before!==getGeoRevision())pendingGeo=true;
         geoBooks=bookRows;lastGeoRows=rows;
+        ephemerisRows = rows;
         ingestGeoRows(rows);
         return STATE.catalog;
       });
@@ -16117,7 +16194,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const poolPolicy = loadPoolPolicy(h);
     const codexData = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() });
     const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
-    return computeWorldWeather({
+    const weatherSnapshot = computeWorldWeather({
       seed,
       ...timing,
       worldLocation,
@@ -16137,6 +16214,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       mageBias: getMageBias(),
       auditInjection
     });
+    return { ...weatherSnapshot, ephemeris: loreScannerEvaluateEphemeris(ephemerisRows, statData, currentMeteorDays) };
+  }
+
+  function resolveTurnTiming(msgId, statData) {
+    const worldTime = statData?.世界?.时间 || '';
+    const confirmedTime = msgId == null ? null : readWeatherHistory(varsNow()).filter(row => Number(row.msgId) < Number(msgId) && row.snapshot?.time &&
+      row.snapshot.timeSource !== 'seed-fallback' && row.snapshot.timeProvisional !== true).sort((a, b) => Number(b.msgId) - Number(a.msgId))[0]?.snapshot;
+    const statTime = parseWorldTime(worldTime);
+    const seed = getOrCreateSeed({ persist: false });
+    return resolveOpeningTime({ seed, statTime, confirmed: confirmedTime, hint: statTime || confirmedTime ? undefined : readOpeningHint?.(msgId) });
   }
 
   function journalFloor() {
@@ -16239,6 +16326,17 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           }
           if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
           const statData=readStatData(msgId);
+          try { currentMeteorDays = h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays') ?? null; } catch { currentMeteorDays = null; }
+          const timing = resolveTurnTiming(msgId, statData);
+          if (timing.timeProvisional === true) {
+            const standbySnap = domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
+              timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
+              currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
+            const slotKeys = injection.listSlots?.().map(slot => slot.varKey) || ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
+            const vars = varsNow();
+            if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
+            return { standbySnap, stamp };
+          }
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const collect = !skipCodex && hasPlayerStartedStory(msgId);
           const alreadyGenerated = readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
@@ -16359,6 +16457,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         Object.assign(STATE.creature, oldCreature);
         STATE.phenology = oldPhenology;
         throw e;
+      }
+      if (turn.standbySnap) {
+        firstInvalidFloor = null;
+        clearShareOnSync = false;
+        STATE.lastSnapshot = turn.standbySnap;
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, fragmentLights: {}, promptText: '' };
+        STATE.phenology = null;
+        injection.publishBreakdown({ slots: [], totalTokens: 0 });
+        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget']);
+        return turn.standbySnap;
       }
       firstInvalidFloor = null;
       clearShareOnSync = false;
@@ -39549,7 +39657,7 @@ function phenologyCodexMonitorText(UI) {
 function phenologyCodexHeaderMeta(UI) {
   const monitorText = phenologyCodexMonitorText(UI);
   return `<span data-aw-pheno-safety-monitor="1" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">${esc(monitorText)}</span>`
-    + (UI && UI.snapshot && UI.snapshot.timeProvisional ? '<span class="aw-tag-pill" data-aw-pheno-time-provisional="1">时间 provisional</span>' : '');
+    + (UI && UI.snapshot && (UI.snapshot.timeProvisional || UI.snapshot.awaitingWorldTime) ? '<span class="aw-tag-pill" data-aw-pheno-time-provisional="1">等待首楼时间同步</span>' : '');
 }
 
 function createPhenologyCodexPage(ctx) {
@@ -44427,6 +44535,7 @@ function createMapVeilAndFx(ctx) {
     const UI = getUI();
     const opts = getOpts();
     const snap = UI.snapshot;
+    if (snap?.awaitingWorldTime === true) return;
     if (!snap || !snap.regions) return;
     const hereId = snap.location ? snap.location.regionId : '';
     const svgDefs = defs || (UI.svg && UI.svg.querySelector ? UI.svg.querySelector('defs') : null);
@@ -44481,7 +44590,7 @@ function createMapVeilAndFx(ctx) {
     const snap = UI.snapshot;
     if (!UI.svg || !UI.badgesHost) return;
 
-    const show = UI.modMapView && UI.forecastMode && snap && snap.regions;
+    const show = UI.modMapView && UI.forecastMode && snap && snap.awaitingWorldTime !== true && snap.regions;
     const showSvg = show && UI.fxLevel !== 'off';
     const showFx = show && UI.fxLevel === 'dynamic';
     UI.svg.style.display = showSvg ? 'block' : 'none';
@@ -44607,20 +44716,32 @@ function createMapVeilAndFx(ctx) {
     } catch (e) { return null; }
   }
 
+  function readCurrentEphemeris(snap, opts) {
+    if (snap?.awaitingWorldTime === true) return null;
+    if (snap?.ephemeris?.active === true) return snap.ephemeris;
+    try {
+      const current = opts?.api?.environment?.getCurrentEphemeris?.();
+      return current?.active === true ? current : null;
+    } catch (e) { return null; }
+  }
+
+  function ephemerisDetailLines(item) {
+    return [item.detail, ...(Array.isArray(item.subLines) ? item.subLines : [])]
+      .map(line => String(line || '').trim()).filter(Boolean);
+  }
+
   function renderAstroBar() {
     const UI = getUI();
     const ab = UI.astroBar;
     const snap = UI.snapshot;
     if (!ab) return;
-    const celestial = snap && (snap.celestial || (snap.environment && (snap.environment.celestial || snap.environment.comet)));
-    if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || !snap || !snap.time || !celestial) {
+    const ephemeris = readCurrentEphemeris(snap, getOpts());
+    const standby = snap?.awaitingWorldTime === true;
+    if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || standby) {
+      ab.innerHTML = '';
       ab.style.display = 'none';
       return;
     }
-    ab.style.display = 'flex';
-    const t = snap.time;
-    const cel = celestial;
-    const cometStatus = cel.cometStatus ?? cel.comet?.status ?? cel.status;
     const phenology = readPhenology(snap, getOpts());
     const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
     const asc = snap.ascension;
@@ -44660,50 +44781,53 @@ function createMapVeilAndFx(ctx) {
       html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${picked ? `<span class="aw-pheno-hud-picked">｜ 显现：${esc(picked.name)}</span>` : ''}</span></div>`;
     }
 
-    html += '<div class="aw-astro-card">';
-    html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
-    html += `<span class="aw-astro-title">${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
-    if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
-    (snap.disasters || []).forEach(d => {
-      html += `<span class="aw-tag-pill aw-tag-pill--warn">${esc(d.name)}·${esc(d.stage)}</span>`;
-    });
-    html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
-
-    if (!UI.astroCollapsed) {
-      html += '<div class="aw-astro-body">';
-      const rm = cel.redMoon || {};
-      const sm = cel.silverMoon || {};
-      const bm = cel.blueMoon || {};
-      html += '<div class="aw-moons-row">';
-      html += `<span class="aw-moon-chip">${renderMoonDot(rm.illum || 0, '#f97316')} 赤月:${esc(rm.label || '-')}</span>`;
-      html += `<span class="aw-moon-chip">${renderMoonDot(sm.illum || 0, '#e2e8f0')} 银月:${esc(sm.label || '-')}</span>`;
-      html += `<span class="aw-moon-chip">${renderMoonDot(bm.illum || 0, '#34d399')} 青月:${esc(bm.label || '-')}</span>`;
-      html += '</div>';
-
-      html += '<div class="aw-astro-meta">';
-      html += `<span>星环: ${esc(cel.ringState)}</span>`;
-      html += `<span>双星: ${esc(cel.doubleStar)}</span>`;
-      html += `<span>天帷彗星: ${esc(cometStatus)}</span>`;
-      const cometReturn = /回归/.test(String(cometStatus || ''));
-      const cometVisible = cel.cometPeak || cel.cometDaylight || cel.cometVisible || cel.comet?.visible;
-      if (cometReturn || cometVisible) {
-        const returnText = cometReturn ? '八年周期回归提示 · 当前天象由日历实际状态给出' : '天帷大彗当前可见';
-        html += `<button type="button" class="aw-tag-pill" data-aw-comet-jump="1" title="${esc(returnText)}">天帷大彗 · ${cometReturn ? '回归期' : '可见'}</button>`;
-      }
-      if (cel.skyClockWindow) html += `<span style="color:#0284c7;font-weight:700">星钟归中时刻</span>`;
-      html += '</div>';
-
-      if (snap.upcomingCelestial && snap.upcomingCelestial.length) {
-        html += '<div class="aw-astro-upcoming">';
-        snap.upcomingCelestial.forEach(item => {
-          html += `<span class="aw-tag-pill">${esc(item.label)}(${esc(item.date)}): ${esc(item.tags.join('·'))}</span>`;
+    if (ephemeris) {
+      const items = Array.isArray(ephemeris.items) ? ephemeris.items : [];
+      const moons = items.filter(item => /[赤银青]月/.test(item.name || item.raw || ''));
+      const bodies = items.filter(item => !/[赤银青]月/.test(item.name || item.raw || ''));
+      const benchmark = ephemeris.benchmark || {};
+      html += '<div class="aw-astro-card" data-aw-ephemeris="1">';
+      html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
+      html += `<span class="aw-astro-title">${esc(ephemeris.title || '菲佬实时星历')}</span>`;
+      html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
+      if (!UI.astroCollapsed) {
+        html += '<div class="aw-astro-body">';
+        html += `<div class="aw-astro-meta"><span>${esc(benchmark.timeText || '—')}</span><span>天幕：${esc(benchmark.skyText || '—')}</span><span>观测地：${esc(benchmark.siteText || '—')}</span></div>`;
+        if (moons.length) {
+          html += '<div class="aw-moons-row">';
+          moons.forEach(item => {
+            const detail = ephemerisDetailLines(item).join('；');
+            const illum = Number(String(detail).match(/(\d+(?:\.\d+)?)\s*%/)?.[1] || 0);
+            const tint = item.color || (/赤月/.test(item.name || item.raw) ? '#f97316' : /银月/.test(item.name || item.raw) ? '#e2e8f0' : '#34d399');
+            html += `<span class="aw-moon-chip">${renderMoonDot(illum, tint)} ${esc(item.name || item.raw)}${detail ? `：${esc(detail)}` : ''}</span>`;
+          });
+          html += '</div>';
+        }
+        if (ephemeris.nightGlow) html += `<div class="aw-note-muted">${esc(ephemeris.nightGlow)}</div>`;
+        html += '<div class="aw-astro-meta" style="display:block;max-height:168px;overflow:auto">';
+        bodies.forEach(item => {
+          const name = item.name || item.raw || '未命名天体';
+          const lines = ephemerisDetailLines(item);
+          html += `<div class="aw-astro-body-row"><b style="color:${esc(item.color || 'inherit')}">${esc(name)}</b>${lines.map(line => `<div>${esc(line)}</div>`).join('')}</div>`;
+          if (/天帷大彗/.test(name) && lines.some(line => /可见|回归/.test(line))) {
+            html += `<button type="button" class="aw-tag-pill" data-aw-comet-jump="1" title="在图鉴查看天帷大彗">天帷大彗 · 查看图鉴</button>`;
+          }
         });
+        html += '</div>';
+        if (ephemeris.meteorForecast) {
+          html += `<div class="aw-astro-upcoming" data-aw-meteor-forecast="1"><span class="aw-tag-pill">${esc(ephemeris.meteorForecast)}</span></div>`;
+        }
+        if (ephemeris.note) html += `<div class="aw-note-muted">${esc(ephemeris.note)}</div>`;
         html += '</div>';
       }
       html += '</div>';
     }
-    html += '</div>';
-
+    if (!ephemeris && !html.trim()) {
+      ab.innerHTML = '';
+      ab.style.display = 'none';
+      return;
+    }
+    ab.style.display = 'flex';
     ab.innerHTML = html;
     const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
     if (sovPill) {
@@ -46260,12 +46384,26 @@ function createMapHudPanels(ctx) {
     } catch (e) { return null; }
   }
 
+  function readCurrentEphemeris(snap, opts) {
+    if (snap?.awaitingWorldTime === true) return null;
+    if (snap?.ephemeris?.active === true) return snap.ephemeris;
+    try {
+      const current = opts?.api?.environment?.getCurrentEphemeris?.();
+      return current?.active === true ? current : null;
+    } catch (e) { return null; }
+  }
+
   function renderDetailCard(forceRebuild) {
     const UI = getUI();
     const opts = getOpts();
     const dc = UI.detailCard;
     const snap = UI.snapshot;
     if (!dc) return;
+    if (snap?.awaitingWorldTime === true) {
+      dc.innerHTML = '<div class="aw-detail-scroll"><div class="aw-card-sec aw-note-muted" data-aw-world-time-standby="1">等待首楼世界时间同步</div></div>';
+      dc.style.display = UI.modMapView && UI.forecastMode ? 'block' : 'none';
+      return;
+    }
     const preview = editingTarget('detail');
     const rid = preview && snap && snap.regions
       ? ((snap.location && snap.location.regionId) || Object.keys(snap.regions)[0])
@@ -46281,6 +46419,7 @@ function createMapHudPanels(ctx) {
     const meta = REGION_BY_ID[rid];
     const ax = reg.axes || {};
     const api = opts.api;
+    const ephemeris = readCurrentEphemeris(snap, opts);
     const curBias = (api?.environment?.getMageBias ? api.environment.getMageBias() : (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null)) || { temp: 0, moist: 0, magic: 0 };
     const pinsAll = (api?.pool?.getChasePins ? api.pool.getChasePins() : (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null)) || { items: [] };
     const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid || it.regionId === '__all__');
@@ -46490,10 +46629,13 @@ function createMapHudPanels(ctx) {
     });
     html += '</div></div>';
 
-    html += '<div class="aw-card-sec"><div class="aw-sec-label">未来三日气象与星穹趋势</div>';
+    html += '<div class="aw-card-sec"><div class="aw-sec-label">未来三日气象趋势</div>';
     viewForecast.forEach(f => {
-      html += `<div class="aw-forecast-row"><span class="aw-note-muted">${esc(f.dateLabel)}</span><span>${renderWeatherIcon(f.icon, UI.iconMode, 12)} <b>${esc(f.dayLabel)}</b>${f.celestialHint ? ` <span class="aw-tag-pill">${esc(f.celestialHint)}</span>` : ''}</span></div>`;
+      html += `<div class="aw-forecast-row"><span class="aw-note-muted">${esc(f.dateLabel)}</span><span>${renderWeatherIcon(f.icon, UI.iconMode, 12)} <b>${esc(f.dayLabel)}</b></span></div>`;
     });
+    if (ephemeris?.meteorForecast) {
+      html += `<div class="aw-note-muted" data-aw-meteor-forecast="1">流星雨预报：${esc(ephemeris.meteorForecast)}</div>`;
+    }
     html += '</div>';
 
     if (meta && meta.notes) {
@@ -46630,6 +46772,11 @@ function createMapHudPanels(ctx) {
     const pop = UI.subRegPop;
     const snap = UI.snapshot;
     if (!pop) return;
+    if (snap?.awaitingWorldTime === true) {
+      pop.innerHTML = '';
+      pop.style.display = 'none';
+      return;
+    }
     if ((!editingTarget('subreg') && (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen)) || !snap || !snap.regions) {
       pop.style.display = 'none';
       return;
@@ -47662,7 +47809,7 @@ function createMemoBookController(host, options) {
     if (MB.saveTimer) {
       clearTimeout(MB.saveTimer); MB.saveTimer = null;
     }
-    if (!MB.bookModal) return; const areas = MB.bookModal.querySelectorAll ? MB.bookModal.querySelectorAll('textarea[data-aw-mb-name]') : []; const cat = getWeatherCatalog(); const snap = getSnapshot(); const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; areas.forEach(ta => {
+    if (!MB.bookModal) return; const areas = MB.bookModal.querySelectorAll ? MB.bookModal.querySelectorAll('textarea[data-aw-mb-name]') : []; const cat = getWeatherCatalog(); const snap = getSnapshot(); const fallbackWhen = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; areas.forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name'); if (!nm || ta._awDirty !== true) return; ta._awDirty = false; const catEntry = cat && cat.byName && cat.byName[nm]; mb.saveMemoNote(nm, ta.value || '', {
         tier: (catEntry && catEntry.tier) || '',
         iconKey: (catEntry && catEntry.iconKey) || 'celestial',
@@ -47672,7 +47819,7 @@ function createMemoBookController(host, options) {
     }); const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : ''; if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, mb.loadMemoBook());
   }
   function buildSceneDraft(phenomName, kind) {
-    const snap = getSnapshot(); const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {}; const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : []; const when = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const chars = mb.capturePresentCharacters(statData, aiTexts); const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName); if (kind === 'chars') {
+    const snap = getSnapshot(); const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {}; const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : []; const when = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const chars = mb.capturePresentCharacters(statData, aiTexts); const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName); if (kind === 'chars') {
       return chars.summaryText
         ? `在场：${chars.summaryText}`
         : `在场：（暂未从角色管理器识别到同行人物，可手动补记）`;
@@ -48516,7 +48663,7 @@ function createMemoBookController(host, options) {
       getGlobalStyleObj(),
       resolvePageStyle(scopeCtx.leftKey),
       resolvePageStyle(scopeCtx.rightKey)
-    ]); const snap = getSnapshot(); const curReg = snap && snap.currentRegion; const curPhenom = (curReg && curReg.special && curReg.special.name)
+    ]); const snap = getSnapshot(); const curReg = snap && snap.awaitingWorldTime !== true && snap.currentRegion; const curPhenom = (curReg && curReg.special && curReg.special.name)
       || (snap && snap.localSurprise && snap.localSurprise.name)
       || (curReg && curReg.base && curReg.base.label)
       || ''; const texClass = `aw-mb-tex--${MB.textureId}`; const stickers = (data.memo && data.memo.stickers) || []; const favList = mb.loadFavoriteMemes(); const favMap = {}; favList.forEach(f => { favMap[f.id] = f.src; }); const activeShare = mb.loadMemoShare(); const previousPanel = modal.querySelector('[data-aw-mb-panel]'); const keepStyleUi = previousPanel && previousPanel.style.display !== 'none' && modal.style.display !== 'none'; const previousStyleRow = keepStyleUi && modal.querySelector('[data-aw-mb-style-row]'); const previousImport = keepStyleUi && modal.querySelector('[data-aw-mb-style-import]'); const importOpen = Boolean(previousImport && previousImport.hidden === false); const styleScrollLeft = previousStyleRow ? previousStyleRow.scrollLeft : 0; const focusedStepper = previousStyleRow && doc.activeElement && previousStyleRow.contains(doc.activeElement)
@@ -48940,7 +49087,7 @@ function createMemoBookController(host, options) {
       };
     }); const cat = getWeatherCatalog(); modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name'); const savedLbl = modal.querySelector(`[data-aw-mb-saved="${nm}"]`); const commitNow = () => {
-        ta._awDirty = false; const memoNow = mb.loadMemoBook(); if (memoNow && memoNow.torn && memoNow.torn[nm]) return; const catEntry = cat && cat.byName && cat.byName[nm]; const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; const savedMb = mb.saveMemoNote(nm, ta.value || '', {
+        ta._awDirty = false; const memoNow = mb.loadMemoBook(); if (memoNow && memoNow.torn && memoNow.torn[nm]) return; const catEntry = cat && cat.byName && cat.byName[nm]; const fallbackWhen = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; const savedMb = mb.saveMemoNote(nm, ta.value || '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
           firstAt: fallbackWhen,
@@ -49022,7 +49169,7 @@ function createMemoBookController(host, options) {
         mb.saveMemoNote(cleanName, '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
-          firstAt: snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '',
+          firstAt: snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : '',
           region: (snap && snap.currentRegion && snap.currentRegion.shortName) || ''
         });
       }
@@ -50453,7 +50600,7 @@ function createMapUiController(host, options) {
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api;
     if (!cm) return;
-    cm.style.display = 'grid';
+    cm.style.display = 'flex';
     const shell = ensureWorkbenchShell(cm, ctx);
     const cacheSignature = awLoreCodexCacheSignature(UI);
     const codexCache = awLoreGetCodexCache(UI, UI.codexDomain, cacheSignature);
@@ -50534,7 +50681,7 @@ function createMapUiController(host, options) {
     const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
     const m = findMap(), mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
     const mapLost = Boolean((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected));
-    const tickDigest = UI.codexOpen ? JSON.stringify([UI.msgId, UI.codexDomain, UI.snapshot?.time, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]) : 'closed';
+    const tickDigest = JSON.stringify([UI.codexOpen, UI.msgId, UI.codexOpen ? UI.codexDomain : 'closed', UI.snapshot?.awaitingWorldTime, UI.snapshot?.time, UI.snapshot?.ephemeris?.benchmark?.timeText, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]);
     if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { schedule(); return; }
     UI._lastTickDigest = tickDigest; hudRegistry.syncHostCodexShortcuts(ctx);
     try {

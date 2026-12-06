@@ -17,7 +17,7 @@ function createInjectionRegistry() {
     slots.set(domainId, slot);
     return () => slots.get(domainId) === slot && slots.delete(domainId);
   }
-  registerSlot({ domainId: 'weather', entryName: BRIDGE_ENTRY_NAME, depth: 2, order: 504, allowInPureChassis: true,
+  registerSlot({ domainId: 'weather', entryName: BRIDGE_ENTRY_NAME, depth: 0, order: 504, allowInPureChassis: true,
     renderPrompt: ({ output }) => output?.prompt || '' });
   registerSlot({ domainId: 'creature', entryName: '[DLC][生物][前端生物生态注入]', depth: 0, order: 505,
     renderPrompt: ({ output }) => output?.prompt || '' });
@@ -78,7 +78,7 @@ function createInjectionRegistry() {
     return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
-  return Object.freeze({ registerSummarySlot, registerSlot, ensureBridgeWorldbookSlots, renderAll, getTokenBreakdown: () => breakdown,
+  return Object.freeze({ registerSummarySlot, registerSlot, ensureBridgeWorldbookSlots, renderAll, listSlots: ordered, getTokenBreakdown: () => breakdown,
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
 

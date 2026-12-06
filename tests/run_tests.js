@@ -4395,7 +4395,7 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
   assert.strictEqual(matchEntryCondition(eqCat.byName['地动'], regSteppe, { month: 4, periodId: 'noon', weekdayChar: '一' }, { kind: 'clear' }, { effectiveTemp: 60, effectiveMoist: 40, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }, { subRegionId: 'beast_windwhisper' }), true, '地动 aligns with 风语草原 (beast_steppe)');
   assert.strictEqual(eqCat.byName['祝圣恩典日'].subRegionIds, null, '祝圣恩典日 rhetorical example clause does not narrow-lock subRegionIds');
 
-  // Star node hides muted / disabled entries in <weather_current>
+  // Celestial details are supplied only by the read-only ephemeris DTO, never weather injection.
   const starCat = parseLoreEntries([
     { comment: '[DLC][天气][天帷大彗]', enabled: true, content: '星穹天象-天帷大彗:\n  观察手记: 观察手记第一视角文本。\n  景象: 三色巨尾。\n  常见地带: 全大陆各地' },
     { comment: '[DLC][天气][流星雨]', enabled: false, content: '星穹天象-流星雨:\n  景象: 漫天流星。' }
@@ -4408,7 +4408,7 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
     loreCatalog: starCat
   });
   const starPrompt = buildPromptText(starSnap, { loreCatalog: starCat });
-  assert.ok(!starPrompt.includes('天帷大彗:') && !starPrompt.includes('流星雨'), '星穹节点 suppresses muted (天帷大彗) and disabled (流星雨) entries');
+  assert.ok(!starPrompt.includes('星穹节点') && !starPrompt.includes('参考星穹节点') && !starPrompt.includes('天帷大彗:'), 'legacy hardcoded celestial notes are absent from weather injection');
 
   // 6. <weather_lore> whitelist pruning & floor-aware deduplication (2-3 turn follow-up + delete/reroll safety)
   const sampleLore = {

@@ -40,7 +40,7 @@ function phenologyCodexMonitorText(UI) {
 function phenologyCodexHeaderMeta(UI) {
   const monitorText = phenologyCodexMonitorText(UI);
   return `<span data-aw-pheno-safety-monitor="1" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">${esc(monitorText)}</span>`
-    + (UI && UI.snapshot && UI.snapshot.timeProvisional ? '<span class="aw-tag-pill" data-aw-pheno-time-provisional="1">时间 provisional</span>' : '');
+    + (UI && UI.snapshot && (UI.snapshot.timeProvisional || UI.snapshot.awaitingWorldTime) ? '<span class="aw-tag-pill" data-aw-pheno-time-provisional="1">等待首楼时间同步</span>' : '');
 }
 
 function createPhenologyCodexPage(ctx) {

@@ -2,7 +2,7 @@ const { domainFrozenDto } = require('./domainRegistry');
 const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety } = require('./envKernel');
 const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluatePhenology, preparePhenologyReplay } = require('./phenology');
-const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource } = require('./loreScanner');
+const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource, loreScannerEvaluateEphemeris } = require('./loreScanner');
 const { REGION_BY_ID, SUBREGION_BY_ID, resolveLocation } = require('./regions');
 const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoPatchPayload, locateNormalizedPoint, getSubRegionShape,
   getActiveCustomLandmarks, setGeoLandmarkProvider, effGeoLandmarkBinding, effGeoLandmarkRecord, effGeoCleanLandmark, effGeoCanonical, effGeoName, effGeoError, CUSTOM_LANDMARK_KEY } = require('./effectiveGeo');
@@ -512,6 +512,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   let chatRevision = 0;
   let scanWarnings = [];
   const catalogScanCache = { books: new Map(), bookNames: new Set(), catalog: null };
+  let ephemerisRows = [];
+  let currentMeteorDays = null;
   let lastTurnDebugReport = null;
   let turnDebugRevision = 0;
   let lastPreSendAudit = null;
@@ -795,12 +797,21 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
           }
           if(row?.snapshot){
-            const saved=row.snapshot, old=saved.location;
+            const saved=row.snapshot;
+            if (saved.awaitingWorldTime === true || saved.timeProvisional === true || saved.timeSource === 'seed-fallback') return domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
+              timeSource: saved.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
+              currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
+            const old=saved.location;
             if(!old||SUBREGION_BY_ID[old.subRegionId]?.regionId===old.regionId)return domainFrozenDto(saved);
             const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved});
             return domainFrozenDto({...live,time:saved.time||live.time});
           }
-          return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true})):null;
+          if (!computeFallback) return null;
+          const timing = resolveTurnTiming(Number(id), readStatData(Number(id), { historical: true }));
+          if (timing.timeProvisional === true) return domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
+            timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
+            currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
+          return domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true}));
         },
         getPrefs: prefsStore.snapshot,
         getLastTurnDebugReport,
@@ -1123,6 +1134,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         memo: memoApi
       },
       environment: {
+        getCurrentEphemeris: () => STATE.lastSnapshot?.ephemeris || null,
         getBiomeLexicon: () => biomeLexTable.map(row => ({id:row.id,label:row.label,terms:[row.label,...row.terms],legacyTags:row.legacyTags})),
         getEffectiveGeo, getGeoRevision, locateNormalizedPoint, getSubRegionShape,
         getLocalGeoPatch:()=>localGeo,
@@ -1328,6 +1340,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         catch(error){geoWarnings=[...warnings,{code:error.code,source:'effective',path:error.path}];}
         if(before!==getGeoRevision())pendingGeo=true;
         geoBooks=bookRows;lastGeoRows=rows;
+        ephemerisRows = rows;
         ingestGeoRows(rows);
         return STATE.catalog;
       });
@@ -1357,7 +1370,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const poolPolicy = loadPoolPolicy(h);
     const codexData = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() });
     const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
-    return computeWorldWeather({
+    const weatherSnapshot = computeWorldWeather({
       seed,
       ...timing,
       worldLocation,
@@ -1377,6 +1390,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       mageBias: getMageBias(),
       auditInjection
     });
+    return { ...weatherSnapshot, ephemeris: loreScannerEvaluateEphemeris(ephemerisRows, statData, currentMeteorDays) };
+  }
+
+  function resolveTurnTiming(msgId, statData) {
+    const worldTime = statData?.世界?.时间 || '';
+    const confirmedTime = msgId == null ? null : readWeatherHistory(varsNow()).filter(row => Number(row.msgId) < Number(msgId) && row.snapshot?.time &&
+      row.snapshot.timeSource !== 'seed-fallback' && row.snapshot.timeProvisional !== true).sort((a, b) => Number(b.msgId) - Number(a.msgId))[0]?.snapshot;
+    const statTime = parseWorldTime(worldTime);
+    const seed = getOrCreateSeed({ persist: false });
+    return resolveOpeningTime({ seed, statTime, confirmed: confirmedTime, hint: statTime || confirmedTime ? undefined : readOpeningHint?.(msgId) });
   }
 
   function journalFloor() {
@@ -1479,6 +1502,17 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           }
           if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
           const statData=readStatData(msgId);
+          try { currentMeteorDays = h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays') ?? null; } catch { currentMeteorDays = null; }
+          const timing = resolveTurnTiming(msgId, statData);
+          if (timing.timeProvisional === true) {
+            const standbySnap = domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
+              timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
+              currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
+            const slotKeys = injection.listSlots?.().map(slot => slot.varKey) || ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
+            const vars = varsNow();
+            if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
+            return { standbySnap, stamp };
+          }
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const collect = !skipCodex && hasPlayerStartedStory(msgId);
           const alreadyGenerated = readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
@@ -1599,6 +1633,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         Object.assign(STATE.creature, oldCreature);
         STATE.phenology = oldPhenology;
         throw e;
+      }
+      if (turn.standbySnap) {
+        firstInvalidFloor = null;
+        clearShareOnSync = false;
+        STATE.lastSnapshot = turn.standbySnap;
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, fragmentLights: {}, promptText: '' };
+        STATE.phenology = null;
+        injection.publishBreakdown({ slots: [], totalTokens: 0 });
+        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget']);
+        return turn.standbySnap;
       }
       firstInvalidFloor = null;
       clearShareOnSync = false;

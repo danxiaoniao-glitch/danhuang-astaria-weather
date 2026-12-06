@@ -117,12 +117,26 @@ function createMapHudPanels(ctx) {
     } catch (e) { return null; }
   }
 
+  function readCurrentEphemeris(snap, opts) {
+    if (snap?.awaitingWorldTime === true) return null;
+    if (snap?.ephemeris?.active === true) return snap.ephemeris;
+    try {
+      const current = opts?.api?.environment?.getCurrentEphemeris?.();
+      return current?.active === true ? current : null;
+    } catch (e) { return null; }
+  }
+
   function renderDetailCard(forceRebuild) {
     const UI = getUI();
     const opts = getOpts();
     const dc = UI.detailCard;
     const snap = UI.snapshot;
     if (!dc) return;
+    if (snap?.awaitingWorldTime === true) {
+      dc.innerHTML = '<div class="aw-detail-scroll"><div class="aw-card-sec aw-note-muted" data-aw-world-time-standby="1">等待首楼世界时间同步</div></div>';
+      dc.style.display = UI.modMapView && UI.forecastMode ? 'block' : 'none';
+      return;
+    }
     const preview = editingTarget('detail');
     const rid = preview && snap && snap.regions
       ? ((snap.location && snap.location.regionId) || Object.keys(snap.regions)[0])
@@ -138,6 +152,7 @@ function createMapHudPanels(ctx) {
     const meta = REGION_BY_ID[rid];
     const ax = reg.axes || {};
     const api = opts.api;
+    const ephemeris = readCurrentEphemeris(snap, opts);
     const curBias = (api?.environment?.getMageBias ? api.environment.getMageBias() : (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null)) || { temp: 0, moist: 0, magic: 0 };
     const pinsAll = (api?.pool?.getChasePins ? api.pool.getChasePins() : (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null)) || { items: [] };
     const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid || it.regionId === '__all__');
@@ -347,10 +362,13 @@ function createMapHudPanels(ctx) {
     });
     html += '</div></div>';
 
-    html += '<div class="aw-card-sec"><div class="aw-sec-label">未来三日气象与星穹趋势</div>';
+    html += '<div class="aw-card-sec"><div class="aw-sec-label">未来三日气象趋势</div>';
     viewForecast.forEach(f => {
-      html += `<div class="aw-forecast-row"><span class="aw-note-muted">${esc(f.dateLabel)}</span><span>${renderWeatherIcon(f.icon, UI.iconMode, 12)} <b>${esc(f.dayLabel)}</b>${f.celestialHint ? ` <span class="aw-tag-pill">${esc(f.celestialHint)}</span>` : ''}</span></div>`;
+      html += `<div class="aw-forecast-row"><span class="aw-note-muted">${esc(f.dateLabel)}</span><span>${renderWeatherIcon(f.icon, UI.iconMode, 12)} <b>${esc(f.dayLabel)}</b></span></div>`;
     });
+    if (ephemeris?.meteorForecast) {
+      html += `<div class="aw-note-muted" data-aw-meteor-forecast="1">流星雨预报：${esc(ephemeris.meteorForecast)}</div>`;
+    }
     html += '</div>';
 
     if (meta && meta.notes) {
@@ -487,6 +505,11 @@ function createMapHudPanels(ctx) {
     const pop = UI.subRegPop;
     const snap = UI.snapshot;
     if (!pop) return;
+    if (snap?.awaitingWorldTime === true) {
+      pop.innerHTML = '';
+      pop.style.display = 'none';
+      return;
+    }
     if ((!editingTarget('subreg') && (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen)) || !snap || !snap.regions) {
       pop.style.display = 'none';
       return;

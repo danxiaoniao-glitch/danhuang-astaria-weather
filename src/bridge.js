@@ -18,7 +18,7 @@ const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
 const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
-const STORY_YIELD_RULE = '[自由让步] 天气与遭遇以玩家正文为先，不强行套用词条。';
+const STORY_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写天气或遭遇时以玩家正文为先；否则天色、气温体感、风湿与当轮天象必须严格以 <weather_current> 为准，严禁沿用旧楼层 <tp> 或自行推演覆盖。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const { CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const VAR_CODEX = 'astaria_weather_codex';
@@ -271,6 +271,9 @@ function collectRecentFullLoreNames(history, currentMsgId) {
 }
 
 function buildPromptResult(snapshot, extraOpts) {
+  if (!snapshot || snapshot.awaitingWorldTime === true || snapshot.timeProvisional === true || snapshot.timeSource === 'seed-fallback') {
+    return { text: '', fullDeliveredNames: [], phenomenonFull: null, auditItems: [] };
+  }
   if (extraOpts?.pureChassisMode) return { text: buildPureChassisPrompt(snapshot, extraOpts.phenology), fullDeliveredNames: [] };
   if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) {
     return { text: '', fullDeliveredNames: [] };
@@ -350,30 +353,6 @@ function buildPromptResult(snapshot, extraOpts) {
     }
   }
 
-  // Notable astronomical lines (filtered against mutedPool / disabled lorebook entries)
-  const astroNotes = [];
-  if (cel.eternalNight) astroNotes.push('阿斯塔利亚的永夜笼罩中');
-  else if (cel.arcticWhiteNight) astroNotes.push('极北白夜浅暮（星穹与极光隐没）');
-  else {
-    if (cel.blueMoon.manaTide && !globalList.some(g => g.name === '魔力涨潮') && !isAstroHidden('魔力涨潮')) astroNotes.push('青月满月·全大陆魔力涨潮');
-    if (cel.blueMoon.manaEbb && !globalList.some(g => g.name === '魔力落潮') && !isAstroHidden('魔力落潮')) astroNotes.push('青月新月·全大陆魔力落潮');
-    if (cel.meteorStatus && !isAstroHidden('流星雨')) astroNotes.push(cel.meteorStatus);
-    if ((cel.cometPeak || cel.cometDaylight) && !isAstroHidden('天帷大彗')) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
-    if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night' && !isAstroHidden('弓与翼的霜辉')) astroNotes.push('银月弓与翼观测窗口');
-    if (t.periodId === 'night' && reg.base.kind === 'clear') astroNotes.push('三轮明月外观:赤月琥珀红、银月霜白、青月冷翠');
-    if (cel.skyClockWindow && !isAstroHidden('星钟归中')) astroNotes.push('星钟归中时刻');
-    if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
-  }
-  if (astroNotes.length) {
-    if (auditItems) {
-      const names = ['魔力涨潮', '魔力落潮', '流星雨', '天帷大彗', '弓与翼的霜辉', '星钟归中'];
-      for (const text of astroNotes) {
-        const name = names.find(value => text.includes(value)) || (text.startsWith('银月弓与翼') ? '弓与翼的霜辉' : null);
-        if (name) auditWeather({ name }, text, 'global', 'fixed_cycle');
-      }
-    }
-    lines.push(`${provisional?'参考':''}星穹节点: ${astroNotes.join('；')}`);
-  }
 
   const includeSubBrief = opt.subRegionBrief !== false;
   const subList = Array.isArray(reg.subRegions) ? reg.subRegions : [];
@@ -1019,6 +998,7 @@ module.exports = {
   OCCULT_CHAT_KEY,
   BRIDGE_BOOK_NAME,
   BRIDGE_ENTRY_NAME,
+  STORY_YIELD_RULE,
   formatSnapshotTimestamp,
   capturePresentCharacters,
   extractStorySnippetForMemo,

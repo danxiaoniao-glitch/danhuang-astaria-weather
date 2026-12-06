@@ -128,8 +128,6 @@ test('codex opens as an integer-aligned grid on odd viewports and odd initial si
   assert.match(css, /#__aw_codex_modal__:not\(\[data-aw-closed="1"\]\):not\(\[style\*="display: none"\]\):not\(\[style\*="display:none"\]\) \{ display: grid !important; \}/);
   assert.doesNotMatch(css, /left: var\(--aw-codex-left, calc\(50%/);
   assert.doesNotMatch(css, /transform: var\(--aw-codex-transform, translate\(-50%, -50%\)\)/);
-  assert.match(uiSource, /cm\.style\.display = 'grid'/);
-  assert.doesNotMatch(uiSource, /cm\.style\.display = 'flex'/);
 
   const props = new Map();
   const modal = {

@@ -814,7 +814,7 @@ function createMemoBookController(host, options) {
     if (MB.saveTimer) {
       clearTimeout(MB.saveTimer); MB.saveTimer = null;
     }
-    if (!MB.bookModal) return; const areas = MB.bookModal.querySelectorAll ? MB.bookModal.querySelectorAll('textarea[data-aw-mb-name]') : []; const cat = getWeatherCatalog(); const snap = getSnapshot(); const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; areas.forEach(ta => {
+    if (!MB.bookModal) return; const areas = MB.bookModal.querySelectorAll ? MB.bookModal.querySelectorAll('textarea[data-aw-mb-name]') : []; const cat = getWeatherCatalog(); const snap = getSnapshot(); const fallbackWhen = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; areas.forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name'); if (!nm || ta._awDirty !== true) return; ta._awDirty = false; const catEntry = cat && cat.byName && cat.byName[nm]; mb.saveMemoNote(nm, ta.value || '', {
         tier: (catEntry && catEntry.tier) || '',
         iconKey: (catEntry && catEntry.iconKey) || 'celestial',
@@ -824,7 +824,7 @@ function createMemoBookController(host, options) {
     }); const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : ''; if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, mb.loadMemoBook());
   }
   function buildSceneDraft(phenomName, kind) {
-    const snap = getSnapshot(); const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {}; const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : []; const when = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const chars = mb.capturePresentCharacters(statData, aiTexts); const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName); if (kind === 'chars') {
+    const snap = getSnapshot(); const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {}; const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : []; const when = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const chars = mb.capturePresentCharacters(statData, aiTexts); const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName); if (kind === 'chars') {
       return chars.summaryText
         ? `在场：${chars.summaryText}`
         : `在场：（暂未从角色管理器识别到同行人物，可手动补记）`;
@@ -1668,7 +1668,7 @@ function createMemoBookController(host, options) {
       getGlobalStyleObj(),
       resolvePageStyle(scopeCtx.leftKey),
       resolvePageStyle(scopeCtx.rightKey)
-    ]); const snap = getSnapshot(); const curReg = snap && snap.currentRegion; const curPhenom = (curReg && curReg.special && curReg.special.name)
+    ]); const snap = getSnapshot(); const curReg = snap && snap.awaitingWorldTime !== true && snap.currentRegion; const curPhenom = (curReg && curReg.special && curReg.special.name)
       || (snap && snap.localSurprise && snap.localSurprise.name)
       || (curReg && curReg.base && curReg.base.label)
       || ''; const texClass = `aw-mb-tex--${MB.textureId}`; const stickers = (data.memo && data.memo.stickers) || []; const favList = mb.loadFavoriteMemes(); const favMap = {}; favList.forEach(f => { favMap[f.id] = f.src; }); const activeShare = mb.loadMemoShare(); const previousPanel = modal.querySelector('[data-aw-mb-panel]'); const keepStyleUi = previousPanel && previousPanel.style.display !== 'none' && modal.style.display !== 'none'; const previousStyleRow = keepStyleUi && modal.querySelector('[data-aw-mb-style-row]'); const previousImport = keepStyleUi && modal.querySelector('[data-aw-mb-style-import]'); const importOpen = Boolean(previousImport && previousImport.hidden === false); const styleScrollLeft = previousStyleRow ? previousStyleRow.scrollLeft : 0; const focusedStepper = previousStyleRow && doc.activeElement && previousStyleRow.contains(doc.activeElement)
@@ -2092,7 +2092,7 @@ function createMemoBookController(host, options) {
       };
     }); const cat = getWeatherCatalog(); modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name'); const savedLbl = modal.querySelector(`[data-aw-mb-saved="${nm}"]`); const commitNow = () => {
-        ta._awDirty = false; const memoNow = mb.loadMemoBook(); if (memoNow && memoNow.torn && memoNow.torn[nm]) return; const catEntry = cat && cat.byName && cat.byName[nm]; const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; const savedMb = mb.saveMemoNote(nm, ta.value || '', {
+        ta._awDirty = false; const memoNow = mb.loadMemoBook(); if (memoNow && memoNow.torn && memoNow.torn[nm]) return; const catEntry = cat && cat.byName && cat.byName[nm]; const fallbackWhen = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || ''; const savedMb = mb.saveMemoNote(nm, ta.value || '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
           firstAt: fallbackWhen,
@@ -2174,7 +2174,7 @@ function createMemoBookController(host, options) {
         mb.saveMemoNote(cleanName, '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
-          firstAt: snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '',
+          firstAt: snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : '',
           region: (snap && snap.currentRegion && snap.currentRegion.shortName) || ''
         });
       }

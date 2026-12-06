@@ -606,6 +606,7 @@ function createMapVeilAndFx(ctx) {
     const UI = getUI();
     const opts = getOpts();
     const snap = UI.snapshot;
+    if (snap?.awaitingWorldTime === true) return;
     if (!snap || !snap.regions) return;
     const hereId = snap.location ? snap.location.regionId : '';
     const svgDefs = defs || (UI.svg && UI.svg.querySelector ? UI.svg.querySelector('defs') : null);
@@ -660,7 +661,7 @@ function createMapVeilAndFx(ctx) {
     const snap = UI.snapshot;
     if (!UI.svg || !UI.badgesHost) return;
 
-    const show = UI.modMapView && UI.forecastMode && snap && snap.regions;
+    const show = UI.modMapView && UI.forecastMode && snap && snap.awaitingWorldTime !== true && snap.regions;
     const showSvg = show && UI.fxLevel !== 'off';
     const showFx = show && UI.fxLevel === 'dynamic';
     UI.svg.style.display = showSvg ? 'block' : 'none';
@@ -786,20 +787,32 @@ function createMapVeilAndFx(ctx) {
     } catch (e) { return null; }
   }
 
+  function readCurrentEphemeris(snap, opts) {
+    if (snap?.awaitingWorldTime === true) return null;
+    if (snap?.ephemeris?.active === true) return snap.ephemeris;
+    try {
+      const current = opts?.api?.environment?.getCurrentEphemeris?.();
+      return current?.active === true ? current : null;
+    } catch (e) { return null; }
+  }
+
+  function ephemerisDetailLines(item) {
+    return [item.detail, ...(Array.isArray(item.subLines) ? item.subLines : [])]
+      .map(line => String(line || '').trim()).filter(Boolean);
+  }
+
   function renderAstroBar() {
     const UI = getUI();
     const ab = UI.astroBar;
     const snap = UI.snapshot;
     if (!ab) return;
-    const celestial = snap && (snap.celestial || (snap.environment && (snap.environment.celestial || snap.environment.comet)));
-    if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || !snap || !snap.time || !celestial) {
+    const ephemeris = readCurrentEphemeris(snap, getOpts());
+    const standby = snap?.awaitingWorldTime === true;
+    if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || standby) {
+      ab.innerHTML = '';
       ab.style.display = 'none';
       return;
     }
-    ab.style.display = 'flex';
-    const t = snap.time;
-    const cel = celestial;
-    const cometStatus = cel.cometStatus ?? cel.comet?.status ?? cel.status;
     const phenology = readPhenology(snap, getOpts());
     const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
     const asc = snap.ascension;
@@ -839,50 +852,53 @@ function createMapVeilAndFx(ctx) {
       html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${picked ? `<span class="aw-pheno-hud-picked">｜ 显现：${esc(picked.name)}</span>` : ''}</span></div>`;
     }
 
-    html += '<div class="aw-astro-card">';
-    html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
-    html += `<span class="aw-astro-title">${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
-    if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
-    (snap.disasters || []).forEach(d => {
-      html += `<span class="aw-tag-pill aw-tag-pill--warn">${esc(d.name)}·${esc(d.stage)}</span>`;
-    });
-    html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
-
-    if (!UI.astroCollapsed) {
-      html += '<div class="aw-astro-body">';
-      const rm = cel.redMoon || {};
-      const sm = cel.silverMoon || {};
-      const bm = cel.blueMoon || {};
-      html += '<div class="aw-moons-row">';
-      html += `<span class="aw-moon-chip">${renderMoonDot(rm.illum || 0, '#f97316')} 赤月:${esc(rm.label || '-')}</span>`;
-      html += `<span class="aw-moon-chip">${renderMoonDot(sm.illum || 0, '#e2e8f0')} 银月:${esc(sm.label || '-')}</span>`;
-      html += `<span class="aw-moon-chip">${renderMoonDot(bm.illum || 0, '#34d399')} 青月:${esc(bm.label || '-')}</span>`;
-      html += '</div>';
-
-      html += '<div class="aw-astro-meta">';
-      html += `<span>星环: ${esc(cel.ringState)}</span>`;
-      html += `<span>双星: ${esc(cel.doubleStar)}</span>`;
-      html += `<span>天帷彗星: ${esc(cometStatus)}</span>`;
-      const cometReturn = /回归/.test(String(cometStatus || ''));
-      const cometVisible = cel.cometPeak || cel.cometDaylight || cel.cometVisible || cel.comet?.visible;
-      if (cometReturn || cometVisible) {
-        const returnText = cometReturn ? '八年周期回归提示 · 当前天象由日历实际状态给出' : '天帷大彗当前可见';
-        html += `<button type="button" class="aw-tag-pill" data-aw-comet-jump="1" title="${esc(returnText)}">天帷大彗 · ${cometReturn ? '回归期' : '可见'}</button>`;
-      }
-      if (cel.skyClockWindow) html += `<span style="color:#0284c7;font-weight:700">星钟归中时刻</span>`;
-      html += '</div>';
-
-      if (snap.upcomingCelestial && snap.upcomingCelestial.length) {
-        html += '<div class="aw-astro-upcoming">';
-        snap.upcomingCelestial.forEach(item => {
-          html += `<span class="aw-tag-pill">${esc(item.label)}(${esc(item.date)}): ${esc(item.tags.join('·'))}</span>`;
+    if (ephemeris) {
+      const items = Array.isArray(ephemeris.items) ? ephemeris.items : [];
+      const moons = items.filter(item => /[赤银青]月/.test(item.name || item.raw || ''));
+      const bodies = items.filter(item => !/[赤银青]月/.test(item.name || item.raw || ''));
+      const benchmark = ephemeris.benchmark || {};
+      html += '<div class="aw-astro-card" data-aw-ephemeris="1">';
+      html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
+      html += `<span class="aw-astro-title">${esc(ephemeris.title || '菲佬实时星历')}</span>`;
+      html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
+      if (!UI.astroCollapsed) {
+        html += '<div class="aw-astro-body">';
+        html += `<div class="aw-astro-meta"><span>${esc(benchmark.timeText || '—')}</span><span>天幕：${esc(benchmark.skyText || '—')}</span><span>观测地：${esc(benchmark.siteText || '—')}</span></div>`;
+        if (moons.length) {
+          html += '<div class="aw-moons-row">';
+          moons.forEach(item => {
+            const detail = ephemerisDetailLines(item).join('；');
+            const illum = Number(String(detail).match(/(\d+(?:\.\d+)?)\s*%/)?.[1] || 0);
+            const tint = item.color || (/赤月/.test(item.name || item.raw) ? '#f97316' : /银月/.test(item.name || item.raw) ? '#e2e8f0' : '#34d399');
+            html += `<span class="aw-moon-chip">${renderMoonDot(illum, tint)} ${esc(item.name || item.raw)}${detail ? `：${esc(detail)}` : ''}</span>`;
+          });
+          html += '</div>';
+        }
+        if (ephemeris.nightGlow) html += `<div class="aw-note-muted">${esc(ephemeris.nightGlow)}</div>`;
+        html += '<div class="aw-astro-meta" style="display:block;max-height:168px;overflow:auto">';
+        bodies.forEach(item => {
+          const name = item.name || item.raw || '未命名天体';
+          const lines = ephemerisDetailLines(item);
+          html += `<div class="aw-astro-body-row"><b style="color:${esc(item.color || 'inherit')}">${esc(name)}</b>${lines.map(line => `<div>${esc(line)}</div>`).join('')}</div>`;
+          if (/天帷大彗/.test(name) && lines.some(line => /可见|回归/.test(line))) {
+            html += `<button type="button" class="aw-tag-pill" data-aw-comet-jump="1" title="在图鉴查看天帷大彗">天帷大彗 · 查看图鉴</button>`;
+          }
         });
+        html += '</div>';
+        if (ephemeris.meteorForecast) {
+          html += `<div class="aw-astro-upcoming" data-aw-meteor-forecast="1"><span class="aw-tag-pill">${esc(ephemeris.meteorForecast)}</span></div>`;
+        }
+        if (ephemeris.note) html += `<div class="aw-note-muted">${esc(ephemeris.note)}</div>`;
         html += '</div>';
       }
       html += '</div>';
     }
-    html += '</div>';
-
+    if (!ephemeris && !html.trim()) {
+      ab.innerHTML = '';
+      ab.style.display = 'none';
+      return;
+    }
+    ab.style.display = 'flex';
     ab.innerHTML = html;
     const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
     if (sovPill) {

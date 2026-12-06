@@ -7,6 +7,92 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validat
 //   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
 
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
+const loreScannerEphemerisCache = new Map();
+const loreScannerEphemerisTitles = new Set(['[俗名][阿斯塔利亚实时星历]', '[通用名][阿斯塔利亚实时星历]']);
+
+function loreScannerCompileEphemeris(content) {
+  if (loreScannerEphemerisCache.has(content)) return loreScannerEphemerisCache.get(content);
+  const matcher = /<%([_=-]?)([\s\S]*?)%>/g;
+  let cursor = 0, trimNext = false, source = "let __out=''; const __esc=v=>String(v??'').replace(/[&<>\\\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\\\"':'&quot;',\"'\":'&#39;'}[c]));";
+  for (const match of content.matchAll(matcher)) {
+    let before = content.slice(cursor, match.index);
+    if (trimNext) before = before.replace(/^\s+/, '');
+    if (match[1] === '_') before = before.replace(/\s+$/, '');
+    if (before) source += `__out+=${JSON.stringify(before)};`;
+    const marker = match[1], code = match[2];
+    if (marker === '=' || marker === '-') source += `__out+=${marker === '=' ? '__esc' : 'String'}((${code.trim()}));`;
+    else if (code.trim()) source += `${code.replace(/^\s*_/, '').replace(/_\s*$/, '').trim()}\n`;
+    trimNext = /_%>$/.test(match[0]);
+    cursor = match.index + match[0].length;
+  }
+  let tail = content.slice(cursor);
+  if (trimNext) tail = tail.replace(/^\s+/, '');
+  source += `__out+=${JSON.stringify(tail)}; return __out;`;
+  let fn = null;
+  try {
+    fn = new Function('stat_data', 'getMessageVar', 'getvar', 'window', 'localStorage', source);
+  } catch {
+    fn = null;
+  }
+  loreScannerEphemerisCache.set(content, fn);
+  return fn;
+}
+
+function loreScannerFreeze(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) loreScannerFreeze(child);
+  return Object.freeze(value);
+}
+
+function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
+  try {
+    if (!statData?.世界?.时间) return null;
+    const row = (rows || []).find(item => {
+      if (!item || item.disable === true || item.disabled === true || item.enabled === false) return false;
+      const title = String(item.comment || item.name || '').trim();
+      const content = String(item.content || '');
+      return loreScannerEphemerisTitles.has(title) && content.includes('阿斯塔利亚全天体实时星历') &&
+        content.includes('<阿斯塔利亚实时星历>') && content.includes('</阿斯塔利亚实时星历>') && content.includes('<%');
+    });
+    if (!row) return null;
+    const title = String(row.comment || row.name || '').trim();
+    const cloned = loreScannerFreeze(JSON.parse(JSON.stringify(statData)));
+    const localStorage = Object.freeze({ getItem: key => key === 'asteria-sky:meteorDays' ? meteorDays ?? null : null });
+    const readonlyWindow = Object.freeze({ localStorage, parent: Object.freeze({ localStorage }) });
+    const readonlyGet = key => key === 'stat_data' ? cloned : null;
+    const compile = loreScannerCompileEphemeris(String(row.content));
+    if (typeof compile !== 'function') return null;
+    const rendered = compile(cloned, readonlyGet, readonlyGet, readonlyWindow, localStorage);
+    const matches = [...String(rendered || '').matchAll(/<阿斯塔利亚实时星历>([\s\S]*?)<\/阿斯塔利亚实时星历>/g)];
+    if (matches.length !== 1) return null;
+    const rawBlock = matches[0][1].trim();
+    const rawLines = rawBlock.split(/\r?\n/);
+    const lines = rawLines.map(line => line.trim()).filter(Boolean);
+    const header = /^【基准时刻】(.+?)\s*\|\s*观测地：(.+?)\s*\|\s*天幕：(.+)$/u.exec(lines[0] || '');
+    if (!header) return null;
+    const items = [];
+    let note = '', nightGlow = '', meteorForecast = '';
+    for (const rawLine of rawLines.slice(1)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (!items.length && (line.startsWith('>') || line.startsWith('（注：'))) { note = line.replace(/^>\s*/, ''); continue; }
+      const item = /^·\s+(.+?)(?:\[([^\]]+)\])?[：:]\s*(.+)$/.exec(line);
+      if (item) { items.push({ raw: line, name: item[1].trim(), color: (item[2] || '').trim(), detail: item[3].trim(), subLines: [] }); continue; }
+      const sub = /^└\s*(.+)$/.exec(line);
+      if (sub && items.length) {
+        const subText = sub[1].trim();
+        items.at(-1).subLines.push(subText);
+        if (subText.includes('月色')) nightGlow = subText;
+        if (subText.includes('流星雨')) meteorForecast = subText;
+      }
+    }
+    if (items.length < 2) return null;
+    const dto = { active: true, variant: title.startsWith('[通用名]') ? 'canonical' : 'vernacular', title,
+      benchmark: { timeText: header[1].trim(), siteText: header[2].trim(), skyText: header[3].trim() }, note, nightGlow, meteorForecast, items, rawBlock };
+    return loreScannerFreeze(dto);
+  } catch { return null; }
+}
+
 const { poolAdmResolve, poolAdmParseGeo } = require('./poolAdmission');
 const { inspectWorldbookCompatibility } = require('./versioning');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
@@ -940,7 +1026,7 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
 const findWinningLoreTerms = findBracketedLoreTerms;
 
 module.exports = {
-  extractGeoPatchesFromLorebooks, loreGeoMetadataOnly,
+  extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, loreScannerEvaluateEphemeris,
   META_SKIP_NAMES,
   MICRO_NAMES,
   SOVEREIGN_NAMES,

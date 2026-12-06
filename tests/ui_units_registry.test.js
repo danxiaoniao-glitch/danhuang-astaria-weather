@@ -8030,6 +8030,117 @@ runTest('Stage 1 sync :: master wake quota accepts 4000 token ceiling and saves 
   assert.strictEqual(savedPatch.greenLightTokenBudget, 3600, 'saving submits the entered 3600 value unchanged');
 });
 
+runTest('Stage 5 :: live ephemeris map rendering', 'renders benchmark, three moons and real bodies; missing ephemeris keeps five slots without legacy hints', () => {
+  const { createMapVeilAndFx } = require('../src/ui/map/mapVeilAndFx');
+  const doc = createMockDocument();
+  const phenology = {
+    slots: Object.fromEntries([
+      ['heat', { value: 12, label: '炽暖蓄压' }], ['cold', { value: 8, label: '严寒蓄压' }],
+      ['drought', { value: 5, label: '旱燥蓄压' }], ['mana', { value: 18, label: '魔力蓄压' }],
+      ['imbalance', { value: 3, label: '生态失衡' }]
+    ])
+  };
+  const ephemeris = {
+    active: true, title: '菲佬实时星历', benchmark: { timeText: '复兴纪元488年 4月7日 20:30', siteText: '奥古斯提亚', skyText: '夜幕' },
+    nightGlow: '三月色光照稳定', meteorForecast: '4月7日天帷星流星雨逐日eZHR：18 / 22 / 15',
+    items: [
+      { raw: '太阳', name: '太阳', detail: '地平线下' },
+      { raw: '星环', name: '星环', detail: '横贯南天' },
+      { raw: '赤月', name: '赤月(火月)', detail: '盈凸月，照明度 72%' },
+      { raw: '银月', name: '银月(月)', detail: '弦月，照明度 41%' },
+      { raw: '青月', name: '青月(风月)', detail: '满月，照明度 100%' },
+      { raw: '天帷大彗', name: '天帷大彗', detail: '当前可见', subLines: ['接近近日点'] },
+      { raw: '天帷星', name: '克莉索菲(天帷星)', detail: '可见' }
+    ]
+  };
+  const UI = { doc, astroBar: doc.createElement('div'), modMapView: true, forecastMode: true, iconMode: 'mono', snapshot: { time: {}, ephemeris, celestial: null, phenology } };
+  const map = createMapVeilAndFx({ UI });
+  map.renderAstroBar();
+  const html = UI.astroBar.innerHTML;
+  assert.ok(html.includes('aw-astro-card') && html.includes('aw-moons-row'));
+  for (const text of ['复兴纪元488年 4月7日 20:30', '天幕：夜幕', '观测地：奥古斯提亚', '赤月(火月)', '银月(月)', '青月(风月)', '太阳', '星环', '克莉索菲(天帷星)', '18 / 22 / 15']) assert.ok(html.includes(text), text);
+  assert.ok(html.includes('aw-pheno-hud-slot') && (html.match(/aw-pheno-hud-slot/g) || []).length === 5);
+  UI.snapshot = { time: {}, ephemeris: null, upcomingCelestial: [{ label: '旧彗星', date: '明日', tags: ['回归'] }], celestial: { cometStatus: '回归' }, phenology };
+  map.renderAstroBar();
+  const missingHtml = UI.astroBar.innerHTML;
+  assert.ok(!missingHtml.includes('aw-astro-card') && !missingHtml.includes('aw-moons-row') && !missingHtml.includes('aw-astro-upcoming'));
+  assert.ok(!missingHtml.includes('旧彗星') && !missingHtml.includes('天帷彗星'));
+  assert.ok(missingHtml.includes('aw-pheno-hud-slot') && (missingHtml.match(/aw-pheno-hud-slot/g) || []).length === 5);
+  assert.strictEqual(UI.astroBar.style.display, 'flex');
+});
+
+runTest('Stage 5 :: region forecast drops legacy celestialHint', 'missing ephemeris never prints old celestial hints or meteor forecast', () => {
+  const doc = createMockDocument();
+  const snap = {
+    time: { era: '复兴', year: 488, month: 4, day: 7, totalDays: 1, season: '春', monthName: '樱月', weekday: '一', periodLabel: '夜' },
+    location: { regionId: 'test' }, currentRegion: { id: 'test' }, celestial: {},
+    regions: { test: {
+      name: '测试地区', shortName: '测试', base: { icon: 'clear', label: '晴朗' }, axes: {}, candidates: [],
+      todayPeriods: [{ periodLabel: '夜', icon: 'clear', label: '晴朗' }],
+      forecast: [{ dateLabel: '4月8日', dayLabel: '明日', icon: 'clear', celestialHint: '旧硬编码月相提示' }]
+    } }
+  };
+  const UI = { doc, detailCard: doc.createElement('div'), detailSubRegionMap: {}, subRegPop: doc.createElement('div'), modMapView: true, forecastMode: true, selectedRegionId: 'test', snapshot: snap };
+  const panels = createMapHudPanels({ UI, opts: { api: { environment: { getCurrentEphemeris: () => null } } } });
+  panels.renderDetailCard(true);
+  assert.ok(!UI.detailCard.innerHTML.includes('旧硬编码月相提示'));
+  assert.ok(!UI.detailCard.innerHTML.includes('data-aw-meteor-forecast'));
+});
+
+runTest('Stage 5 :: awaiting world time standby and recovery', 'map waits cleanly, codex still opens, real snapshot restores region weather', () => {
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  doc.createElementNS = doc.createElement;
+  const createElement = doc.createElement.bind(doc);
+  doc.createElement = tag => Object.assign(createElement(tag), { dataset: {} });
+  const host = { document: doc, localStorage: doc.defaultView.localStorage };
+  let snap = { awaitingWorldTime: true, time: null, regions: {}, ephemeris: null, currentRegion: null, location: null };
+  const api = {
+    store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
+    domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }), getEvaluatedState: () => null },
+    codex: { getDomainCodex: () => ({ unlocked: {} }) }, pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }) },
+    injection: { getNextTurnCues: () => [] }, environment: { listDimensions: () => [] }
+  };
+  const ctrl = createMapUiController(host, { api });
+  try {
+    Object.assign(ctrl.UI, { doc, modMapView: true, forecastMode: true, selectedRegionId: 'exile_frozen', detailSubRegionMap: {} });
+    ctrl.UI.astroBar = doc.createElement('div');
+    ctrl.UI.detailCard = doc.createElement('div');
+    ctrl.UI.subRegPop = doc.createElement('div');
+    ctrl.UI.svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    ctrl.UI.badgesHost = doc.createElement('div');
+    ctrl.UI.badgeMap = {}; ctrl.UI.veilMap = {}; ctrl.UI.ringMap = {};
+    ctrl.UI.fxCanvas = doc.createElement('canvas');
+    ctrl.UI.subRegOpen = true;
+    ctrl.UI.snapshot = snap;
+    ctrl.renderAll(true);
+    assert.ok(ctrl.UI.detailCard.innerHTML.includes('等待首楼世界时间同步'));
+    assert.strictEqual(ctrl.UI.astroBar.style.display, 'none');
+    assert.strictEqual(ctrl.UI.svg.style.display, 'none');
+    assert.strictEqual(ctrl.UI.fxCanvas.style.display, 'none');
+    assert.strictEqual(ctrl.UI.badgesHost.style.display, 'none');
+    assert.strictEqual(ctrl.UI.subRegPop.style.display, 'none');
+    ctrl.UI.codexOpen = true;
+    ctrl.UI.codexModal = doc.createElement('div');
+    doc.body.appendChild(ctrl.UI.codexModal);
+    ctrl.renderAll(true);
+    assert.strictEqual(ctrl.UI.codexModal.style.display, 'flex');
+    snap = {
+      awaitingWorldTime: false, time: { era: '复兴', year: 488, month: 4, day: 7, totalDays: 1, season: '春', monthName: '樱月', weekday: '一', periodLabel: '夜' },
+      location: { regionId: 'exile_frozen' }, currentRegion: { id: 'exile_frozen' },
+      regions: { exile_frozen: { name: '测试地区', shortName: '测试', base: { icon: 'clear', label: '晴朗' }, axes: {}, candidates: [], todayPeriods: [], forecast: [] } }
+    };
+    ctrl.UI.snapshot = snap;
+    ctrl.UI.subRegOpen = false;
+    ctrl.renderAll(true);
+    assert.strictEqual(ctrl.UI.snapshot, snap, 'render keeps current real snapshot');
+    assert.strictEqual(ctrl.UI.selectedRegionId, 'exile_frozen', 'selected region remains selected');
+    assert.ok(ctrl.UI.detailCard.innerHTML.includes('测试地区'), `real snapshot restores detail: ${ctrl.UI.detailCard.innerHTML.slice(0, 300)}`);
+    assert.strictEqual(ctrl.UI.svg.style.display, 'block');
+    assert.strictEqual(ctrl.UI.badgesHost.style.display, 'block');
+  } finally { ctrl.destroy(); }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
