@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-player-d6579560';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-player-d08d4033';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -20495,7 +20495,7 @@ function codexNarrowLayoutCss(scope) {
         }
         ${S}[data-aw-mobile-drawer="open"] .aw-book-spread > .aw-codex-filters,
         ${S}[data-aw-mobile-drawer="open"] .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list {
-          transform: translateX(0); visibility: visible; transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s;
+          transform: none; visibility: visible; transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s;
         }
         ${S} .aw-book-spread > .aw-codex-filters .aw-codex-search { width: 100%; margin-left: 0; }
         ${S} .aw-book-spread > .aw-codex-filters .aw-codex-filter-btns { gap: 3px 4px; }
@@ -20541,9 +20541,9 @@ function getAwCodexCss() {
         --theme-primary-bg: var(--aw-book-brass);
         --theme-primary-text: var(--aw-host-primary-text, #fffaf0);
         position: fixed;
-        left: var(--aw-codex-left, calc(50% + var(--aw-codex-dx, 0px)));
-        top: var(--aw-codex-top, calc(50% + var(--aw-codex-dy, 0px)));
-        transform: var(--aw-codex-transform, translate(-50%, -50%));
+        left: var(--aw-codex-left, 0px);
+        top: var(--aw-codex-top, 0px);
+        transform: var(--aw-codex-transform, none);
         z-index: 8945;
         width: min(var(--aw-codex-w, 820px), calc(100vw - 24px));
         height: min(var(--aw-codex-h, 580px), calc(100vh - 24px));
@@ -20563,7 +20563,7 @@ function getAwCodexCss() {
         pointer-events: auto;
         animation: awBookSpreadOpen 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
-      #__aw_codex_modal__:not([style*="none"]) { display: grid !important; }
+      #__aw_codex_modal__:not([data-aw-closed="1"]):not([style*="display: none"]):not([style*="display:none"]) { display: grid !important; }
       #__aw_codex_modal__[data-aw-top-portal="1"] { z-index: 2147482920; }
       #__aw_changelog_modal__[data-aw-top-portal="1"] { z-index: 2147482940; }
       #__aw_lightbox__, #__aw_img_lightbox__ { z-index: 2147482960; }
@@ -22067,19 +22067,33 @@ function codexViewportMetrics(doc) {
   return { width, height, left: Number(vv && vv.offsetLeft) || 0, top: Number(vv && vv.offsetTop) || 0 };
 }
 
+function codexNormalizeDesktopSize(width, height, maxWidth) {
+  let normalizedWidth = Math.round(width);
+  let normalizedHeight = Math.round(height);
+  if (Number.isFinite(maxWidth) && maxWidth > 0 && normalizedWidth > maxWidth) normalizedWidth = Math.floor(maxWidth);
+  // Desktop shell geometry subtracts an even 44px (28px ribbon rail + 16px case padding/border).
+  // Keeping the outer width even therefore keeps the spread and both 1fr pages on integer edges.
+  if (normalizedWidth % 2 !== 0) {
+    normalizedWidth += (Number.isFinite(maxWidth) && maxWidth > 0 && normalizedWidth + 1 > maxWidth) ? -1 : 1;
+  }
+  return { width: normalizedWidth, height: normalizedHeight };
+}
+
 function codexOffsetBounds(codexModal, UI, doc, sizeOverride) {
   const viewport = codexViewportMetrics(doc);
+  const maxAllowedW = viewport.width > 0 ? Math.max(320, Math.floor(viewport.width - 24)) : 0;
   const rect = typeof codexModal?.getBoundingClientRect === 'function' ? codexModal.getBoundingClientRect() : null;
-  const width = sizeOverride && sizeOverride.width > 0 ? sizeOverride.width : (Number(UI?.codexW) > 0 ? Number(UI.codexW) : (rect && rect.width > 0 ? rect.width : Math.min(820, Math.max(320, viewport.width - 24))));
+  const width = sizeOverride && sizeOverride.width > 0 ? sizeOverride.width : (Number(UI?.codexW) > 0 ? Number(UI.codexW) : (rect && rect.width > 0 ? rect.width : Math.min(820, maxAllowedW || 820)));
   const height = sizeOverride && sizeOverride.height > 0 ? sizeOverride.height : (Number(UI?.codexH) > 0 ? Number(UI.codexH) : (rect && rect.height > 0 ? rect.height : Math.min(580, Math.max(260, viewport.height - 24))));
-  const baseLeft = viewport.left + (viewport.width - width) / 2;
-  const baseTop = viewport.top + (viewport.height - height) / 2;
+  const size = codexNormalizeDesktopSize(width, height, maxAllowedW);
+  const baseLeft = viewport.left + (viewport.width - size.width) / 2;
+  const baseTop = viewport.top + (viewport.height - size.height) / 2;
   return {
-    viewport, width, height,
+    viewport, width: size.width, height: size.height,
     minDx: viewport.left + 8 - baseLeft,
-    maxDx: viewport.left + viewport.width - 8 - baseLeft - width,
+    maxDx: viewport.left + viewport.width - 8 - baseLeft - size.width,
     minDy: viewport.top + 8 - baseTop,
-    maxDy: viewport.top + viewport.height - 8 - baseTop - height
+    maxDy: viewport.top + viewport.height - 8 - baseTop - size.height
   };
 }
 
@@ -22283,9 +22297,13 @@ function applyCodexModalTransform(codexModal, UI, sizeOverride) {
     return;
   }
   const viewport = codexViewportMetrics(doc);
-  if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
+  const maxAllowedW = viewport.width > 0 ? Math.max(320, Math.floor(viewport.width - 24)) : 0;
+  if (Number.isFinite(UI.codexW) && UI.codexW > 0) UI.codexW = codexNormalizeDesktopSize(UI.codexW, 0, maxAllowedW).width;
+  if (Number.isFinite(UI.codexH) && UI.codexH > 0) UI.codexH = codexNormalizeDesktopSize(0, UI.codexH).height;
+  if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${UI.codexW}px`);
+  else if (maxAllowedW > 0 && maxAllowedW < 820) codexModal.style.setProperty('--aw-codex-w', `${codexNormalizeDesktopSize(maxAllowedW, 0, maxAllowedW).width}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-w');
-  if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${Math.round(UI.codexH)}px`);
+  if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${UI.codexH}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-h');
   if (viewport.width > 0 && viewport.width < 760) {
     UI.codexDx = 0; UI.codexDy = 0;
@@ -22397,8 +22415,12 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         });
       },
       onMove: (pt, dx, dy, ev, session) => {
-        const nextW = Math.round(Math.max(420, Math.min(session.maxW, session.startW + dx)));
-        const nextH = Math.round(Math.max(300, Math.min(session.maxH, session.startH + dy)));
+        const nextSize = codexNormalizeDesktopSize(
+          Math.max(420, Math.min(session.maxW, session.startW + dx)),
+          Math.max(300, Math.min(session.maxH, session.startH + dy))
+        );
+        const nextW = nextSize.width;
+        const nextH = nextSize.height;
         session.UI.codexW = nextW;
         session.UI.codexH = nextH;
         session.UI.codexDx = Math.round(session.startDx + (nextW - session.startW) / 2);
@@ -49758,9 +49780,9 @@ function createTextFloatController(host, options) {
   }
   function applySizeVars(el, kind) {
     if (!el || !el.style || typeof el.style.setProperty !== 'function') return; const fs = resolveFontSize(); el.style.setProperty('--aw-float-fs', fs + 'px'); if (kind === 'pop') {
-      el.style.setProperty('--aw-pop-w', TF.prefs.popWidth + 'px'); el.style.setProperty('--aw-pop-mh', TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight + 'px' : '300px');
+      el.style.setProperty('--aw-pop-w', Math.round(TF.prefs.popWidth) + 'px'); el.style.setProperty('--aw-pop-mh', Math.round(TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight : 300) + 'px');
     } else if (kind === 'mini') {
-      el.style.setProperty('--aw-mini-w', TF.prefs.miniWidth + 'px'); el.style.setProperty('--aw-mini-h', TF.prefs.miniHeight + 'px');
+      el.style.setProperty('--aw-mini-w', Math.round(TF.prefs.miniWidth) + 'px'); el.style.setProperty('--aw-mini-h', Math.round(TF.prefs.miniHeight) + 'px');
     }
   }
   function setFontSize(nextFs) {
@@ -49918,7 +49940,7 @@ function createTextFloatController(host, options) {
     } else if (top + popH > vh - 10) {
       top = Math.max(10, vh - popH - 10);
     }
-    const roundedLeft = Math.round(left); const roundedTop = Math.round(top); pop.style.left = roundedLeft + 'px'; pop.style.top = roundedTop + 'px'; debugPopoverPosition = {
+    const roundedLeft = Math.round(left); const roundedTop = Math.round(top); pop.style.left = roundedLeft + 'px'; pop.style.top = roundedTop + 'px'; pop.style.transform = 'none'; debugPopoverPosition = {
       left: roundedLeft,
       top: roundedTop,
       rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
@@ -49933,7 +49955,7 @@ function createTextFloatController(host, options) {
     if (left < 10) {
       left = Math.max(10, Math.round((vw - mcW) / 2));
     }
-    let top = rect.top; if (top + mcH > vh - 12) top = Math.max(12, vh - mcH - 12); if (top < 12) top = 12; mc.style.left = Math.round(left) + 'px'; mc.style.top = Math.round(top) + 'px';
+    let top = rect.top; if (top + mcH > vh - 12) top = Math.max(12, vh - mcH - 12); if (top < 12) top = 12; mc.style.left = Math.round(left) + 'px'; mc.style.top = Math.round(top) + 'px'; mc.style.transform = 'none';
     clampFloatingBoxInViewport(mc, 'mini');
   }
   function getActiveCodexTheme() {
@@ -50431,7 +50453,7 @@ function createMapUiController(host, options) {
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api;
     if (!cm) return;
-    cm.style.display = 'flex';
+    cm.style.display = 'grid';
     const shell = ensureWorkbenchShell(cm, ctx);
     const cacheSignature = awLoreCodexCacheSignature(UI);
     const codexCache = awLoreGetCodexCache(UI, UI.codexDomain, cacheSignature);

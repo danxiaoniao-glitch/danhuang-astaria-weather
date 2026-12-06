@@ -112,9 +112,55 @@ test('codex transform uses integer viewport coordinates without fractional cente
     getBoundingClientRect: () => ({ left: 90, top: 10, width: 821, height: 581 })
   };
   applyCodexModalTransform(modal, { codexDx: 0, codexDy: 0, codexW: 821, codexH: 581 });
-  assert.equal(props.get('--aw-codex-left'), '90px');
+  assert.equal(props.get('--aw-codex-left'), '89px');
   assert.equal(props.get('--aw-codex-top'), '10px');
+  assert.equal(props.get('--aw-codex-w'), '822px', 'odd desktop width is rounded up so the spread stays even');
+  assert.equal(props.get('--aw-codex-h'), '581px');
   assert.equal(props.get('--aw-codex-transform'), 'none');
+});
+
+test('codex opens as an integer-aligned grid on odd viewports and odd initial sizes', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const { applyCodexViewportPosition } = require('../src/ui/units/splitShellUnit');
+  const css = getAwCodexCss();
+  const uiSource = read('src/ui.js');
+  assert.doesNotMatch(css, /:not\(\[style\*="none"\]\)/);
+  assert.match(css, /#__aw_codex_modal__:not\(\[data-aw-closed="1"\]\):not\(\[style\*="display: none"\]\):not\(\[style\*="display:none"\]\) \{ display: grid !important; \}/);
+  assert.doesNotMatch(css, /left: var\(--aw-codex-left, calc\(50%/);
+  assert.doesNotMatch(css, /transform: var\(--aw-codex-transform, translate\(-50%, -50%\)\)/);
+  assert.match(uiSource, /cm\.style\.display = 'grid'/);
+  assert.doesNotMatch(uiSource, /cm\.style\.display = 'flex'/);
+
+  const props = new Map();
+  const modal = {
+    style: {
+      display: 'grid',
+      setProperty: (key, value) => props.set(key, value),
+      removeProperty: key => props.delete(key)
+    },
+    ownerDocument: { defaultView: { visualViewport: { width: 1281, height: 861, offsetLeft: 0, offsetTop: 0 } } },
+    getBoundingClientRect: () => ({ left: 230, top: 140, width: 822, height: 581 })
+  };
+  applyCodexViewportPosition(modal, { codexDx: 0, codexDy: 0, codexW: 821, codexH: 581 });
+  assert.equal(modal.style.display, 'grid');
+  assert.equal(props.get('--aw-codex-w'), '822px');
+  assert.equal(props.get('--aw-codex-h'), '581px');
+  assert.equal(props.get('--aw-codex-left'), '230px');
+  assert.equal(props.get('--aw-codex-top'), '140px');
+  assert.equal(props.get('--aw-codex-transform'), 'none');
+  for (const key of ['--aw-codex-left', '--aw-codex-top', '--aw-codex-w', '--aw-codex-h']) {
+    assert.match(props.get(key), /^-?\d+px$/, `${key} must be an integer pixel value`);
+  }
+  assert.equal((Number.parseInt(props.get('--aw-codex-w'), 10) - 44) % 2, 0, 'spread width must be even after the 28px rail and 16px case chrome');
+});
+
+test('floating text overlays settle on integer coordinates without a compositor transform', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const source = read('src/textFloat.js');
+  const css = getAwCodexCss();
+  assert.match(source, /pop\.style\.left = roundedLeft \+ 'px'; pop\.style\.top = roundedTop \+ 'px'; pop\.style\.transform = 'none'/);
+  assert.match(source, /mc\.style\.left = Math\.round\(left\) \+ 'px'; mc\.style\.top = Math\.round\(top\) \+ 'px'; mc\.style\.transform = 'none'/);
+  assert.match(css, /data-aw-mobile-drawer="open"[\s\S]*?transform: none; visibility: visible;/);
 });
 
 test('creature selection never pins and local reader swap preserves directory nodes', () => {

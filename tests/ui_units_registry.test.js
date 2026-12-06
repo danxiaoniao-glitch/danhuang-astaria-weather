@@ -7221,7 +7221,8 @@ runTest('W3 R3.5 fix :: book shell CSS enforces grid, weighted tabs, scrollbar i
   const { getAwStudioCss } = require('../src/ui/styles/studioStyles');
   const css = getAwCodexCss();
   assert.ok(css.includes('color-scheme: light;'));
-  assert.ok(css.includes('#__aw_codex_modal__:not([style*="none"]) { display: grid !important; }'));
+  assert.ok(!css.includes('#__aw_codex_modal__:not([style*="none"])'));
+  assert.ok(css.includes('#__aw_codex_modal__:not([data-aw-closed="1"]):not([style*="display: none"]):not([style*="display:none"]) { display: grid !important; }'));
   assert.ok(css.includes('#__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip {'));
   assert.ok(css.includes('width: 36px; margin-left: -8px; padding-left: 8px;'));
   assert.ok(css.includes('#__aw_codex_modal__ ::-webkit-scrollbar-thumb'));

@@ -340,19 +340,33 @@ function codexViewportMetrics(doc) {
   return { width, height, left: Number(vv && vv.offsetLeft) || 0, top: Number(vv && vv.offsetTop) || 0 };
 }
 
+function codexNormalizeDesktopSize(width, height, maxWidth) {
+  let normalizedWidth = Math.round(width);
+  let normalizedHeight = Math.round(height);
+  if (Number.isFinite(maxWidth) && maxWidth > 0 && normalizedWidth > maxWidth) normalizedWidth = Math.floor(maxWidth);
+  // Desktop shell geometry subtracts an even 44px (28px ribbon rail + 16px case padding/border).
+  // Keeping the outer width even therefore keeps the spread and both 1fr pages on integer edges.
+  if (normalizedWidth % 2 !== 0) {
+    normalizedWidth += (Number.isFinite(maxWidth) && maxWidth > 0 && normalizedWidth + 1 > maxWidth) ? -1 : 1;
+  }
+  return { width: normalizedWidth, height: normalizedHeight };
+}
+
 function codexOffsetBounds(codexModal, UI, doc, sizeOverride) {
   const viewport = codexViewportMetrics(doc);
+  const maxAllowedW = viewport.width > 0 ? Math.max(320, Math.floor(viewport.width - 24)) : 0;
   const rect = typeof codexModal?.getBoundingClientRect === 'function' ? codexModal.getBoundingClientRect() : null;
-  const width = sizeOverride && sizeOverride.width > 0 ? sizeOverride.width : (Number(UI?.codexW) > 0 ? Number(UI.codexW) : (rect && rect.width > 0 ? rect.width : Math.min(820, Math.max(320, viewport.width - 24))));
+  const width = sizeOverride && sizeOverride.width > 0 ? sizeOverride.width : (Number(UI?.codexW) > 0 ? Number(UI.codexW) : (rect && rect.width > 0 ? rect.width : Math.min(820, maxAllowedW || 820)));
   const height = sizeOverride && sizeOverride.height > 0 ? sizeOverride.height : (Number(UI?.codexH) > 0 ? Number(UI.codexH) : (rect && rect.height > 0 ? rect.height : Math.min(580, Math.max(260, viewport.height - 24))));
-  const baseLeft = viewport.left + (viewport.width - width) / 2;
-  const baseTop = viewport.top + (viewport.height - height) / 2;
+  const size = codexNormalizeDesktopSize(width, height, maxAllowedW);
+  const baseLeft = viewport.left + (viewport.width - size.width) / 2;
+  const baseTop = viewport.top + (viewport.height - size.height) / 2;
   return {
-    viewport, width, height,
+    viewport, width: size.width, height: size.height,
     minDx: viewport.left + 8 - baseLeft,
-    maxDx: viewport.left + viewport.width - 8 - baseLeft - width,
+    maxDx: viewport.left + viewport.width - 8 - baseLeft - size.width,
     minDy: viewport.top + 8 - baseTop,
-    maxDy: viewport.top + viewport.height - 8 - baseTop - height
+    maxDy: viewport.top + viewport.height - 8 - baseTop - size.height
   };
 }
 
@@ -556,9 +570,13 @@ function applyCodexModalTransform(codexModal, UI, sizeOverride) {
     return;
   }
   const viewport = codexViewportMetrics(doc);
-  if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
+  const maxAllowedW = viewport.width > 0 ? Math.max(320, Math.floor(viewport.width - 24)) : 0;
+  if (Number.isFinite(UI.codexW) && UI.codexW > 0) UI.codexW = codexNormalizeDesktopSize(UI.codexW, 0, maxAllowedW).width;
+  if (Number.isFinite(UI.codexH) && UI.codexH > 0) UI.codexH = codexNormalizeDesktopSize(0, UI.codexH).height;
+  if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${UI.codexW}px`);
+  else if (maxAllowedW > 0 && maxAllowedW < 820) codexModal.style.setProperty('--aw-codex-w', `${codexNormalizeDesktopSize(maxAllowedW, 0, maxAllowedW).width}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-w');
-  if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${Math.round(UI.codexH)}px`);
+  if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${UI.codexH}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-h');
   if (viewport.width > 0 && viewport.width < 760) {
     UI.codexDx = 0; UI.codexDy = 0;
@@ -670,8 +688,12 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         });
       },
       onMove: (pt, dx, dy, ev, session) => {
-        const nextW = Math.round(Math.max(420, Math.min(session.maxW, session.startW + dx)));
-        const nextH = Math.round(Math.max(300, Math.min(session.maxH, session.startH + dy)));
+        const nextSize = codexNormalizeDesktopSize(
+          Math.max(420, Math.min(session.maxW, session.startW + dx)),
+          Math.max(300, Math.min(session.maxH, session.startH + dy))
+        );
+        const nextW = nextSize.width;
+        const nextH = nextSize.height;
         session.UI.codexW = nextW;
         session.UI.codexH = nextH;
         session.UI.codexDx = Math.round(session.startDx + (nextW - session.startW) / 2);
@@ -1210,6 +1232,7 @@ module.exports = {
   renderCodexHero,
   codexOffsetBounds,
   applyCodexModalTransform,
+  applyCodexViewportPosition: applyCodexModalTransform,
   codexIsNarrowViewport,
   codexSyncNarrowFlags,
   codexEnforceFullscreen,

@@ -466,9 +466,9 @@ function createTextFloatController(host, options) {
   }
   function applySizeVars(el, kind) {
     if (!el || !el.style || typeof el.style.setProperty !== 'function') return; const fs = resolveFontSize(); el.style.setProperty('--aw-float-fs', fs + 'px'); if (kind === 'pop') {
-      el.style.setProperty('--aw-pop-w', TF.prefs.popWidth + 'px'); el.style.setProperty('--aw-pop-mh', TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight + 'px' : '300px');
+      el.style.setProperty('--aw-pop-w', Math.round(TF.prefs.popWidth) + 'px'); el.style.setProperty('--aw-pop-mh', Math.round(TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight : 300) + 'px');
     } else if (kind === 'mini') {
-      el.style.setProperty('--aw-mini-w', TF.prefs.miniWidth + 'px'); el.style.setProperty('--aw-mini-h', TF.prefs.miniHeight + 'px');
+      el.style.setProperty('--aw-mini-w', Math.round(TF.prefs.miniWidth) + 'px'); el.style.setProperty('--aw-mini-h', Math.round(TF.prefs.miniHeight) + 'px');
     }
   }
   function setFontSize(nextFs) {
@@ -626,7 +626,7 @@ function createTextFloatController(host, options) {
     } else if (top + popH > vh - 10) {
       top = Math.max(10, vh - popH - 10);
     }
-    const roundedLeft = Math.round(left); const roundedTop = Math.round(top); pop.style.left = roundedLeft + 'px'; pop.style.top = roundedTop + 'px'; debugPopoverPosition = {
+    const roundedLeft = Math.round(left); const roundedTop = Math.round(top); pop.style.left = roundedLeft + 'px'; pop.style.top = roundedTop + 'px'; pop.style.transform = 'none'; debugPopoverPosition = {
       left: roundedLeft,
       top: roundedTop,
       rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
@@ -641,7 +641,7 @@ function createTextFloatController(host, options) {
     if (left < 10) {
       left = Math.max(10, Math.round((vw - mcW) / 2));
     }
-    let top = rect.top; if (top + mcH > vh - 12) top = Math.max(12, vh - mcH - 12); if (top < 12) top = 12; mc.style.left = Math.round(left) + 'px'; mc.style.top = Math.round(top) + 'px';
+    let top = rect.top; if (top + mcH > vh - 12) top = Math.max(12, vh - mcH - 12); if (top < 12) top = 12; mc.style.left = Math.round(left) + 'px'; mc.style.top = Math.round(top) + 'px'; mc.style.transform = 'none';
     clampFloatingBoxInViewport(mc, 'mini');
   }
   function getActiveCodexTheme() {
