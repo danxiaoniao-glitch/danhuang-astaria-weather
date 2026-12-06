@@ -228,3 +228,104 @@ test('phenology peek reveals ONLY the single peeked entry in left directory and 
 
 
 
+
+test('narrow viewports drop every stale desktop pixel override and repair a defeated fixed frame', () => {
+  const { applyCodexModalTransform, codexIsNarrowViewport, codexEnforceFullscreen } = require('../src/ui/units/splitShellUnit');
+  const makeModal = (width, height, rect) => {
+    const props = new Map();
+    const attrs = new Map();
+    return {
+      props,
+      attrs,
+      modal: {
+        ownerDocument: { defaultView: { visualViewport: { width, height, offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0 }, scrollX: 0, scrollY: 0 } },
+        style: { setProperty: (k, v) => props.set(k, v), removeProperty: k => props.delete(k) },
+        setAttribute: (k, v) => attrs.set(k, v),
+        getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+        removeAttribute: k => attrs.delete(k),
+        getBoundingClientRect: () => rect
+      }
+    };
+  };
+
+  const wide = makeModal(1280, 800, { left: 216, top: 38, width: 940, height: 660 });
+  applyCodexModalTransform(wide.modal, { codexDx: 46, codexDy: -32, codexW: 940, codexH: 660 });
+  assert.equal(codexIsNarrowViewport(wide.modal, { codexW: 940, codexH: 660 }), false, '1280x800 with a fitting book is a wide viewport');
+  assert.equal(wide.attrs.has('data-aw-narrow'), false, 'wide viewport sets no narrow flag');
+  assert.equal(wide.props.get('--aw-codex-w'), '940px', 'wide viewport keeps the cached desktop width');
+  assert.match(wide.props.get('--aw-codex-left'), /px$/, 'wide viewport keeps absolute left coordinates');
+
+  const narrow = makeModal(390, 844, { left: 0, top: 0, width: 390, height: 844 });
+  applyCodexModalTransform(narrow.modal, { codexDx: 46, codexDy: -32, codexW: 940, codexH: 660 });
+  assert.equal(codexIsNarrowViewport(narrow.modal, { codexW: 940, codexH: 660 }), true, '390x844 is a narrow viewport');
+  assert.equal(narrow.attrs.get('data-aw-narrow'), '1', 'narrow viewport flags the modal for the narrow stylesheet');
+  assert.equal(narrow.attrs.get('data-aw-mobile'), '1', 'narrow viewport flags the modal as mobile');
+  for (const key of ['--aw-codex-w', '--aw-codex-h', '--aw-codex-dx', '--aw-codex-dy', '--aw-codex-left', '--aw-codex-top', '--aw-codex-transform']) {
+    assert.equal(narrow.props.has(key), false, `narrow viewport clears ${key}`);
+  }
+  assert.equal(narrow.attrs.has('data-aw-fs-fallback'), false, 'a frame that already covers the viewport needs no repair');
+
+  const pushed = makeModal(390, 844, { left: 0, top: -240, width: 390, height: 844 });
+  applyCodexModalTransform(pushed.modal, { codexDx: 0, codexDy: 0, codexW: 940, codexH: 660 });
+  assert.equal(pushed.attrs.get('data-aw-fs-fallback'), '1', 'a frame pushed out of the viewport is repaired in page coordinates');
+  assert.equal(pushed.props.get('--aw-fs-top'), '0px', 'repair pins the frame to the visual viewport top');
+  assert.equal(pushed.props.get('--aw-fs-w'), '390px', 'repair sizes the frame to the visual viewport width');
+  assert.equal(pushed.props.get('--aw-fs-h'), '844px', 'repair sizes the frame to the visual viewport height');
+
+  const fit = makeModal(390, 844, { left: 0, top: 0, width: 390, height: 844 });
+  codexEnforceFullscreen(fit.modal);
+  assert.equal(fit.attrs.has('data-aw-fs-fallback'), false, 'enforce is a no-op when the frame already covers the viewport');
+
+  const sticky = makeModal(390, 844, { left: 0, top: 0, width: 390, height: 844 });
+  sticky.attrs.set('data-aw-fs-fallback', '1');
+  sticky.props.set('--aw-fs-top', '420px');
+  codexEnforceFullscreen(sticky.modal);
+  assert.equal(sticky.attrs.get('data-aw-fs-fallback'), '1', 'a repaired frame stays repaired instead of oscillating back to fixed');
+  assert.equal(sticky.props.get('--aw-fs-top'), '0px', 'a repaired frame keeps refreshing its page coordinates');
+
+  const oversized = makeModal(1280, 800, { left: 0, top: 0, width: 1280, height: 800 });
+  assert.equal(
+    codexIsNarrowViewport(oversized.modal, { codexW: 1400, codexH: 900 }),
+    true,
+    'a cached desktop size that cannot fit the viewport forces the narrow layout'
+  );
+});
+
+test('narrow codex layout ships for both the media query and the JS narrow flag', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const css = getAwCodexCss();
+  const attrStart = css.indexOf('#__aw_codex_modal__[data-aw-narrow="1"] {');
+  assert.ok(attrStart > 0, 'attribute-scoped narrow block exists');
+  const mediaStart = css.lastIndexOf('@media (max-width: 759px) {', attrStart);
+  assert.ok(mediaStart > 0 && mediaStart < attrStart, 'media-query narrow block precedes the attribute block');
+
+  for (const [label, slice] of [['media', css.slice(mediaStart, attrStart)], ['attribute', css.slice(attrStart)]]) {
+    assert.match(slice, /position: fixed !important;/, `${label}: narrow modal stays fixed`);
+    assert.match(slice, /left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important;/, `${label}: narrow modal pins to the viewport`);
+    assert.match(slice, /margin: 0 !important; padding: 4px !important; box-sizing: border-box !important;/, `${label}: narrow modal is a full-viewport frame`);
+    assert.match(slice, /transform: none !important/, `${label}: narrow modal never keeps a stale transform`);
+    assert.match(slice, /height: 100vh !important; height: 100dvh !important;/, `${label}: narrow modal is full bleed`);
+    assert.match(slice, /background: rgba\(14, 10, 7, 0\.84\) !important;/, `${label}: the modal itself carries the dark mask`);
+    assert.doesNotMatch(slice, /z-index: -1/, `${label}: no pseudo-element mask that a stacking context could truncate`);
+    assert.match(slice, /\[data-aw-fs-fallback="1"\] \{[\s\S]*?position: absolute !important;/, `${label}: runtime repair rule exists`);
+    assert.match(slice, /grid-template-rows: 34px minmax\(0, 1fr\)/, `${label}: tabs get their own top row`);
+    assert.match(slice, /\.aw-codex-domain-tabs \{[\s\S]*?grid-column: 1; grid-row: 1;/, `${label}: tabs occupy the first row`);
+    assert.match(slice, /writing-mode: horizontal-tb/, `${label}: narrow tabs are horizontal`);
+    assert.match(slice, /box-sizing: border-box; width: min\(92%, 380px\)/, `${label}: drawer halves share one border-box width`);
+    assert.match(slice, /padding: 7px 10px/, `${label}: filter half uses the shared horizontal padding`);
+    assert.match(slice, /padding: 8px 10px 16px/, `${label}: list half uses the shared horizontal padding`);
+    assert.match(slice, /\.aw-codex-item-main \{ flex: 1 1 100%; min-width: 0; \}/, `${label}: directory titles own a full row`);
+    assert.match(slice, /\.aw-codex-head-actions \{[\s\S]*?flex-wrap: nowrap !important;/, `${label}: header actions never wrap into extra rows`);
+    assert.match(slice, /\.aw-codex-head \.aw-close-btn \{[\s\S]*?position: absolute; top: 4px; right: 5px;/, `${label}: close button is pinned to the header corner`);
+  }
+});
+
+test('directory cards expose stable title and badge hooks for the narrow layout', () => {
+  const { renderDirectoryTreeHtml } = require('../src/ui/units/directoryTreeUnit');
+  const html = renderDirectoryTreeHtml({
+    items: [{ id: 'a', title: '极光爆发', badgeHtml: '<span class="aw-tag-pill">本区概率 0%</span>' }]
+  });
+  assert.match(html, /<span class="aw-codex-item-main"><b>极光爆发<\/b><\/span>/, 'title column carries the stable main hook');
+  assert.match(html, /<span class="aw-codex-item-badge"><span class="aw-tag-pill">本区概率 0%<\/span><\/span>/, 'probability badge is wrapped in the stable badge hook');
+  assert.doesNotMatch(html, /style="flex:1;min-width:0"/, 'title column no longer hard-codes an inline flex that would beat the narrow rule');
+});

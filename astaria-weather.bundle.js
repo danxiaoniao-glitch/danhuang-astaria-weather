@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.0.0-player-be1e7a48';
+  const ASTARIA_BUILD_TOKEN = '2.0.0-player-2624a052';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -16627,11 +16627,17 @@ function hasTavernShellMarkers(doc) {
 
 function resolveTavernHostDoc(host, fallbackDoc, options = {}) {
   const docs = collectAccessibleDocs(host, fallbackDoc, options);
-  for (const d of docs) {
-    try {
-      if (d.querySelector('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm')) return d;
-    } catch (e) { /* ignore */ }
-  }
+  const hasMarkers = d => {
+    try { return Boolean(d.querySelector('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm')); } catch (e) { return false; }
+  };
+  const isTopLevel = d => {
+    try { return !(d.defaultView && d.defaultView.frameElement); } catch (e) { return false; }
+  };
+  // Prefer an outermost (frame-free) document: mounting the codex inside a message iframe
+  // is what makes the mask cover only the upper half of a phone screen.
+  for (const d of docs) { if (isTopLevel(d) && hasMarkers(d)) return d; }
+  for (const d of docs) { if (hasMarkers(d)) return d; }
+  for (const d of docs) { try { if (d.body && isTopLevel(d)) return d; } catch (e) { /* ignore */ } }
   for (const d of docs) {
     try { if (d.body) return d; } catch (e) { /* ignore */ }
   }
@@ -16987,6 +16993,7 @@ function ensureCodexModalHost(host, UI, helpers) {
       UI.codexModal.addEventListener?.('pointerdown', resync, true);
       UI.codexModal._awThemeSyncBound = true;
     }
+    try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
   }
   if (UI.doc && UI.canvas?.parentElement) {
@@ -17004,6 +17011,7 @@ function ensureCodexModalHost(host, UI, helpers) {
     if (UI.codexModal.parentElement !== anchor) anchor.appendChild(UI.codexModal);
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
   }
   return oldCm || null;
@@ -19821,6 +19829,152 @@ function getAwMapHudCss() {
 // Codex SplitShell, DirectoryTree, FilterToolbar, NDimView, LoreArticle, Creature Dossier & Phenomena styles.
 // Layout scroll containers (.aw-codex-body, .aw-codex-list, .aw-codex-reader) are strictly isolated from content cards.
 
+function codexNarrowLayoutCss(scope) {
+  const S = String(scope || '#__aw_codex_modal__');
+  return `
+        /* narrow: the modal itself becomes the full-viewport frame and carries the mask */
+        ${S} {
+          position: fixed !important;
+          left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important;
+          width: 100vw !important;
+          height: calc(100vh - 8px); height: calc(100dvh - 8px);
+          max-width: 100vw !important;
+          max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px);
+          min-width: 0; min-height: 0;
+          margin: 0 !important; padding: 4px !important; box-sizing: border-box !important;
+          transform: none !important; animation: none !important;
+          grid-template-columns: minmax(0, 1fr); grid-template-rows: 34px minmax(0, 1fr);
+          border: 0; border-radius: 0; background: rgba(14, 10, 7, 0.84) !important;
+          box-shadow: none; overflow: hidden;
+        }
+        /* full-bleed override: no inset gap and no ::before mask, so nothing can push the frame out of the viewport */
+        ${S} {
+          height: 100vh !important; height: 100dvh !important;
+          max-height: 100vh !important; max-height: 100dvh !important;
+        }
+        /* runtime repair when position:fixed is defeated by a transformed ancestor or a scrolled layout viewport */
+        ${S}[data-aw-fs-fallback="1"] {
+          position: absolute !important;
+          left: var(--aw-fs-left, 0px) !important; top: var(--aw-fs-top, 0px) !important;
+          right: auto !important; bottom: auto !important;
+          width: var(--aw-fs-w, 100vw) !important; height: var(--aw-fs-h, 100vh) !important;
+          max-width: none !important; max-height: none !important;
+        }
+        ${S} .aw-codex-domain-tabs {
+          grid-column: 1; grid-row: 1; width: 100%; max-width: none; height: 34px; min-height: 34px;
+          display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; justify-content: stretch;
+          gap: 3px; padding: 0 2px; margin: 0; box-sizing: border-box;
+          background: transparent; border: 0; overflow: hidden; z-index: 8; cursor: default;
+        }
+        ${S} .aw-codex-domain-tabs .aw-chip,
+        ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end,
+        ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end.aw-chip--on,
+        ${S} .aw-codex-domain-tabs .aw-chip.aw-chip--on {
+          position: relative; flex: 1 1 0; min-width: 0; width: auto; max-width: none;
+          height: 32px; min-height: 32px; margin: 0; padding: 0 3px; box-sizing: border-box;
+          display: flex; align-items: center; justify-content: center;
+          writing-mode: horizontal-tb; text-orientation: mixed; letter-spacing: 0; white-space: nowrap; overflow: hidden;
+          border-radius: 8px 8px 0 0; border: 1px solid var(--aw-book-line); border-bottom: 0;
+          font: 600 11.5px/1 "Noto Serif SC", "Microsoft YaHei", serif;
+          background: color-mix(in srgb, var(--aw-book-jacket-solid) 28%, var(--aw-book-page-deep));
+          color: var(--aw-book-muted); box-shadow: none; transform: none;
+        }
+        ${S} .aw-codex-domain-tabs .aw-chip.aw-chip--on {
+          background: var(--aw-book-page-bg); color: var(--aw-book-ink); font-weight: 700;
+          box-shadow: inset 0 2px 0 var(--aw-book-brass);
+        }
+        ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin: 0; }
+        ${S} .aw-codex-domain-tabs .aw-red-dot { right: 2px; top: 2px; }
+        ${S} .aw-book-case { grid-column: 1; grid-row: 2; padding: 4px 4px 4px 8px; border-radius: 8px; min-width: 0; min-height: 0; }
+        ${S} .aw-book-case::before {
+          content: ''; position: absolute; z-index: 12; left: 0; top: 0; bottom: 0; width: 5px;
+          border-radius: 7px 0 0 7px; pointer-events: none;
+          background: linear-gradient(90deg, color-mix(in srgb, var(--aw-book-jacket-solid) 92%, #000), var(--aw-book-jacket-solid));
+          box-shadow: inset -1px 0 var(--aw-book-brass-light), 1px 0 2px rgba(40,28,16,.18);
+        }
+        ${S} .aw-book-spread {
+          grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); border-radius: 4px;
+          box-shadow: inset 0 0 0 1px rgba(255,255,255,.54), 2px 2px 0 var(--aw-book-page-deep), -2px 2px 0 var(--aw-book-page-deep);
+        }
+        ${S} .aw-book-spine-line { display: none; }
+        ${S} .aw-book-ribbon-grip, ${S} .aw-book-ribbon { display: none; }
+        ${S} .aw-codex-head {
+          position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+          padding: 5px 36px 5px 8px;
+        }
+        ${S} .aw-codex-head::before { display: none; }
+        ${S} .aw-codex-head > .aw-card-title { flex: 1 1 100%; min-width: 0; font-size: 12px; gap: 4px; }
+        ${S} .aw-codex-head-actions {
+          flex: 1 1 100%; min-width: 0; max-width: 100%;
+          flex-wrap: nowrap !important; gap: 4px !important;
+          overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+        }
+        ${S} .aw-codex-head-actions::-webkit-scrollbar { display: none; }
+        ${S} .aw-codex-head-actions > * { flex: 0 0 auto; }
+        ${S} .aw-codex-head .aw-chip { height: 22px; padding: 0 7px; font-size: 10px; }
+        ${S} .aw-codex-head .aw-close-btn {
+          position: absolute; top: 4px; right: 5px; z-index: 4;
+          width: 24px; height: 24px; padding: 0; margin: 0; font-size: 15px; line-height: 1;
+          display: inline-flex; align-items: center; justify-content: center;
+        }
+        ${S} .aw-codex-token-bar { padding: 2px 8px; }
+        ${S} .aw-book-mobile-bar {
+          display: flex; align-items: center; gap: 5px; height: 30px; flex: 0 0 30px;
+          padding: 2px 8px; border-bottom: 1px dashed var(--aw-book-line); background: var(--aw-book-page-bg);
+        }
+        ${S} .aw-book-mobile-bar .aw-chip { height: 24px; padding: 0 7px; font-size: 10px; }
+        ${S} .aw-book-mobile-position { margin-left: auto; font-size: 10px; color: var(--aw-book-muted); font-variant-numeric: tabular-nums; }
+        ${S} .aw-book-mobile-nav { display: inline-flex; gap: 4px; }
+        ${S}[data-aw-book-view="master"] .aw-book-mobile-bar,
+        ${S}[data-aw-book-view="studio"] .aw-book-mobile-bar { display: none; }
+        ${S} .aw-book-spread > [data-aw-codex-body="1"] { position: relative; display: block; height: 100%; overflow: hidden; }
+        ${S} .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list { grid-column: auto; grid-row: auto; }
+        ${S}[data-aw-book-view="master"] .aw-book-spread > [data-aw-codex-body="1"] { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; }
+        ${S}[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"] { display: block; height: 100%; overflow-y: auto; overflow-x: hidden; }
+        ${S} .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-reader {
+          grid-column: 1; grid-row: 1; width: 100%; height: 100%; padding: 10px 11px 14px 12px;
+        }
+        ${S}[data-aw-book-view="spread"] .aw-book-spread > .aw-codex-filters {
+          display: flex !important; position: absolute; z-index: 22; top: 0; left: 0; bottom: auto;
+          box-sizing: border-box; width: min(92%, 380px); min-height: 0; max-height: min(46%, 240px); overflow-y: auto; overflow-x: hidden;
+          padding: 7px 10px; gap: 4px 5px; border-right: 1px solid var(--aw-book-line); border-bottom: 1px dashed var(--aw-book-line);
+          background: var(--aw-book-page-bg); box-shadow: 8px 0 22px rgba(40,28,16,.12);
+          transform: translateX(-104%); visibility: hidden;
+          transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s linear 220ms;
+        }
+        ${S}[data-aw-book-view="spread"] .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list {
+          position: absolute; z-index: 21; top: var(--aw-mobile-filters-h, 112px); bottom: 0; left: 0;
+          box-sizing: border-box; width: min(92%, 380px);
+          padding: 8px 10px 16px; border-right: 1px solid var(--aw-book-line); background: var(--aw-book-page-bg);
+          box-shadow: 8px 0 22px rgba(40,28,16,.12);
+          transform: translateX(-104%); visibility: hidden;
+          transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s linear 220ms;
+        }
+        ${S}[data-aw-mobile-drawer="open"] .aw-book-spread > .aw-codex-filters,
+        ${S}[data-aw-mobile-drawer="open"] .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list {
+          transform: translateX(0); visibility: visible; transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s;
+        }
+        ${S} .aw-book-spread > .aw-codex-filters .aw-codex-search { width: 100%; margin-left: 0; }
+        ${S} .aw-book-spread > .aw-codex-filters .aw-codex-filter-btns { gap: 3px 4px; }
+        ${S} .aw-book-spread > .aw-codex-filters .aw-chip { height: 21px; padding: 0 6px; font-size: 10px; }
+        ${S} .aw-book-drawer-scrim {
+          display: block; position: absolute; z-index: 20; inset: 0; background: rgba(22,16,10,.30);
+          backdrop-filter: none; opacity: 0; pointer-events: none; transition: opacity 220ms ease;
+        }
+        ${S}[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
+        ${S} .aw-codex-list .aw-codex-item {
+          flex-wrap: wrap; align-items: flex-start; row-gap: 3px; column-gap: 6px; padding: 6px 8px;
+        }
+        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-main { flex: 1 1 100%; min-width: 0; }
+        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-main > b { display: block; overflow-wrap: anywhere; }
+        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; max-width: 100%; display: inline-flex; }
+        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { max-width: 100%; }
+        ${S} .aw-codex-foot, ${S} .aw-codex-resize-grip { display: none; }
+        ${S} .aw-phenology-columns { gap: 3px; }
+        ${S} .aw-ndim-matrix-grid { grid-template-columns: minmax(0, 1fr); }
+`;
+}
+
 function getAwCodexCss() {
   return `
       #__aw_codex_modal__ {
@@ -20106,6 +20260,8 @@ function getAwCodexCss() {
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-codex-item--sel { border-color: var(--theme-primary-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg) 40%, transparent); }
+      .aw-codex-item > .aw-codex-item-main { flex: 1 1 auto; min-width: 0; }
+      .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; display: inline-flex; align-items: center; min-width: 0; }
       .aw-book-ribbon-grip, .aw-book-ribbon {
         position: absolute; z-index: 30; left: calc((100% - 28px) / 2); bottom: -19px;
         width: 24px; height: 20px; transform: translateX(-50%); cursor: grab; touch-action: none;
@@ -20643,91 +20799,8 @@ function getAwCodexCss() {
         display: flex; flex-direction: column; gap: 8px;
         font-size: 11.5px; line-height: 1.55;
       }
-      @media (max-width: 759px) {
-        #__aw_codex_modal__ {
-          left: 50% !important; top: 50% !important;
-          --aw-codex-dx: 0px !important; --aw-codex-dy: 0px !important;
-          transform: translate(-50%, -50%) !important;
-          width: calc(100vw - 8px); height: calc(100vh - 8px); height: calc(100dvh - 8px);
-          max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px);
-          grid-template-columns: minmax(0, 1fr); grid-template-rows: 30px minmax(0, 1fr);
-          border-radius: 10px;
-          background: color-mix(in srgb, var(--aw-book-jacket-solid, #2a1e15) 92%, #110c08);
-          box-shadow: 0 0 0 8px rgba(14, 10, 7, 0.90), 0 12px 32px rgba(0, 0, 0, 0.45);
-        }
-        .aw-book-case { grid-column: 1; grid-row: 2; padding: 4px 4px 4px 8px; border-radius: 8px; }
-        .aw-book-case::before {
-          content: ''; position: absolute; z-index: 12; left: 0; top: 0; bottom: 0; width: 5px;
-          border-radius: 7px 0 0 7px; pointer-events: none;
-          background: linear-gradient(90deg, color-mix(in srgb, var(--aw-book-jacket-solid) 92%, #000), var(--aw-book-jacket-solid));
-          box-shadow: inset -1px 0 var(--aw-book-brass-light), 1px 0 2px rgba(40,28,16,.18);
-        }
-        .aw-book-spread { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.54), 2px 2px 0 var(--aw-book-page-deep), -2px 2px 0 var(--aw-book-page-deep); }
-        #__aw_codex_modal__ .aw-codex-domain-tabs {
-          grid-column: 1; grid-row: 1; width: 100%; height: 30px; display: flex; flex-direction: row; flex-wrap: nowrap; gap: 2px;
-          padding: 0 4px; box-sizing: border-box; background: transparent; border: 0; overflow: hidden;
-        }
-        #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip,
-        #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end,
-        #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end.aw-chip--on {
-          flex: 1 1 0; min-width: 0; width: auto; height: 30px; min-height: 30px; margin: 0; padding: 0 4px;
-          writing-mode: horizontal-tb; text-orientation: mixed; letter-spacing: .5px; border-radius: 7px 7px 0 0;
-          border: 1px solid var(--aw-book-line); border-bottom: 0; font: 600 11px/1 "Noto Serif SC", "Microsoft YaHei", serif;
-          background: color-mix(in srgb, var(--aw-book-jacket-solid) 28%, var(--aw-book-page-deep)); color: var(--aw-book-muted); box-shadow: none;
-        }
-        #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-chip--on { background: var(--aw-book-page-bg); color: var(--aw-book-ink); font-weight: 700; box-shadow: inset 0 2px 0 var(--aw-book-brass); }
-        #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 2px; }
-        .aw-codex-head { padding: 5px 7px 6px; gap: 4px; }
-        .aw-codex-head::before { display: none; }
-        .aw-codex-head .aw-chip { height: 22px; padding: 0 6px; font-size: 10px; }
-        .aw-codex-token-bar { padding: 2px 7px; }
-        .aw-book-mobile-bar {
-          display: flex; align-items: center; gap: 5px; height: 30px; flex: 0 0 30px;
-          padding: 2px 7px; border-bottom: 1px dashed var(--aw-book-line); background: var(--aw-book-page-bg);
-        }
-        .aw-book-mobile-bar .aw-chip { height: 24px; padding: 0 7px; font-size: 10px; }
-        .aw-book-mobile-position { margin-left: auto; font-size: 10px; color: var(--aw-book-muted); font-variant-numeric: tabular-nums; }
-        .aw-book-mobile-nav { display: inline-flex; gap: 4px; }
-        #__aw_codex_modal__[data-aw-book-view="master"] .aw-book-mobile-bar,
-        #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-mobile-bar { display: none; }
-        .aw-book-spine-line { display: none; }
-        .aw-book-spread > [data-aw-codex-body="1"] { position: relative; display: block; height: 100%; overflow: hidden; }
-        .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list { grid-column: auto; grid-row: auto; }
-        #__aw_codex_modal__[data-aw-book-view="master"] .aw-book-spread > [data-aw-codex-body="1"] { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; }
-        #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"] { display: block; height: 100%; overflow-y: auto; overflow-x: hidden; }
-        .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-reader {
-          grid-column: 1; grid-row: 1; width: 100%; height: 100%; padding: 10px 11px 14px 12px;
-        }
-        #__aw_codex_modal__[data-aw-book-view="spread"] .aw-book-spread > .aw-codex-filters {
-          display: flex !important; position: absolute; z-index: 22; top: 0; left: 0; bottom: auto;
-          width: min(84%, 308px); min-height: 0; max-height: min(44%, 220px); overflow-y: auto; overflow-x: hidden;
-          padding: 7px 9px; gap: 4px 5px; border-right: 1px solid var(--aw-book-line); border-bottom: 1px dashed var(--aw-book-line);
-          background: var(--aw-book-page-bg); box-shadow: 8px 0 22px rgba(40,28,16,.12);
-          transform: translateX(-104%); visibility: hidden;
-          transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s linear 220ms;
-        }
-        #__aw_codex_modal__[data-aw-book-view="spread"] .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list {
-          position: absolute; z-index: 21; top: var(--aw-mobile-filters-h, 112px); bottom: 0; left: 0; width: min(84%, 308px);
-          padding: 8px 10px 12px; border-right: 1px solid var(--aw-book-line); background: var(--aw-book-page-bg);
-          box-shadow: 8px 0 22px rgba(40,28,16,.12);
-          transform: translateX(-104%); visibility: hidden;
-          transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s linear 220ms;
-        }
-        #__aw_codex_modal__[data-aw-mobile-drawer="open"] .aw-book-spread > .aw-codex-filters,
-        #__aw_codex_modal__[data-aw-mobile-drawer="open"] .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list {
-          transform: translateX(0); visibility: visible; transition: transform 220ms cubic-bezier(.22,1,.36,1), visibility 0s;
-        }
-        .aw-book-spread > .aw-codex-filters .aw-codex-search { width: 100%; margin-left: 0; }
-        .aw-book-drawer-scrim {
-          display: block; position: absolute; z-index: 20; inset: 0; background: rgba(22,16,10,.30);
-          backdrop-filter: none; opacity: 0; pointer-events: none; transition: opacity 220ms ease;
-        }
-        #__aw_codex_modal__[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
-        .aw-book-ribbon-grip { left: 50%; bottom: -12px; }
-        .aw-codex-foot, .aw-codex-resize-grip { display: none; }
-        .aw-phenology-columns { gap: 3px; }
-        .aw-ndim-matrix-grid { grid-template-columns: minmax(0, 1fr); }
-      }
+      @media (max-width: 759px) { ${codexNarrowLayoutCss('#__aw_codex_modal__')} }
+      ${codexNarrowLayoutCss('#__aw_codex_modal__[data-aw-narrow="1"]')}
       @keyframes awHeroBackdropIn { from { opacity: 0; } to { opacity: 1; } }
       @keyframes awHeroItemRise { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
       @keyframes awHeroRuleDraw { from { opacity: 0; transform: scaleX(0.18); } to { opacity: 1; transform: scaleX(1); } }
@@ -21064,6 +21137,11 @@ const CODEX_THEMES = [
 ];
 
 const CODEX_HERO_SEEN_KEY = 'aw_codex_hero_seen_v2_0_0';
+const CODEX_NARROW_MAX_WIDTH = 760;
+const CODEX_NARROW_INLINE_VARS = [
+  '--aw-codex-w', '--aw-codex-h', '--aw-codex-dx', '--aw-codex-dy',
+  '--aw-codex-left', '--aw-codex-top', '--aw-codex-transform'
+];
 
 function codexHeroSeen(ctx, codexModal) {
   if (ctx?.UI?.codexHeroSeen) return true;
@@ -21404,22 +21482,204 @@ function codexOffsetBounds(codexModal, UI, doc, sizeOverride) {
   };
 }
 
+function codexViewportWidthCandidates(doc, UI) {
+  const widths = [];
+  const push = value => {
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) widths.push(n);
+  };
+  const win = doc && doc.defaultView;
+  const pushWin = w => {
+    try { push(w && w.visualViewport && w.visualViewport.width); } catch (e) { /* ignore */ }
+    try { push(w && w.innerWidth); } catch (e) { /* ignore */ }
+    try { push(w && w.document && w.document.documentElement && w.document.documentElement.clientWidth); } catch (e) { /* ignore */ }
+    try { push(w && w.screen && w.screen.width); } catch (e) { /* ignore */ }
+  };
+  try { push(doc && doc.documentElement && doc.documentElement.clientWidth); } catch (e) { /* ignore */ }
+  pushWin(win);
+  try {
+    const topWin = win && win.top;
+    if (topWin && topWin !== win) pushWin(topWin);
+  } catch (e) { /* cross-origin */ }
+  try {
+    const mapWin = UI && UI.doc && UI.doc.defaultView;
+    if (mapWin && mapWin !== win) pushWin(mapWin);
+  } catch (e) { /* cross-origin */ }
+  try {
+    const hostWin = UI && UI.host && (UI.host.top || UI.host);
+    if (hostWin && hostWin !== win && typeof hostWin === 'object') pushWin(hostWin);
+  } catch (e) { /* cross-origin */ }
+  return widths;
+}
+
+function codexIsNarrowViewport(codexModal, UI) {
+  const doc = codexModal && codexModal.ownerDocument;
+  const win = doc && doc.defaultView;
+  const widths = codexViewportWidthCandidates(doc, UI);
+  const minWidth = widths.length ? Math.min.apply(null, widths) : 0;
+  if (minWidth > 0 && minWidth < CODEX_NARROW_MAX_WIDTH) return true;
+  if (!widths.length) {
+    try {
+      if (win && typeof win.matchMedia === 'function' && win.matchMedia('(max-width: 759px)').matches === true) return true;
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+  // A cached desktop size that cannot fit the current viewport must never be honoured:
+  // it is what pushes the book out of the screen when a phone inherits desktop residue.
+  try {
+    const metrics = codexViewportMetrics(doc);
+    const w = Number(UI && UI.codexW) > 0 ? Number(UI.codexW) : Math.min(820, Math.max(320, metrics.width - 24));
+    const h = Number(UI && UI.codexH) > 0 ? Number(UI.codexH) : Math.min(580, Math.max(260, metrics.height - 24));
+    if (metrics.width > 0 && metrics.height > 0 && (w > metrics.width - 16 || h > metrics.height - 16)) return true;
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+function codexSyncNarrowFlags(codexModal, UI) {
+  if (!codexModal || typeof codexModal.setAttribute !== 'function') return false;
+  const narrow = codexIsNarrowViewport(codexModal, UI);
+  if (narrow) {
+    codexModal.setAttribute('data-aw-narrow', '1');
+    codexModal.setAttribute('data-aw-mobile', '1');
+  } else {
+    if (typeof codexModal.removeAttribute === 'function') {
+      codexModal.removeAttribute('data-aw-narrow');
+      codexModal.removeAttribute('data-aw-mobile');
+    } else {
+      codexModal.setAttribute('data-aw-narrow', '0');
+      codexModal.setAttribute('data-aw-mobile', '0');
+    }
+    if (typeof codexModal.removeAttribute === 'function') codexModal.removeAttribute('data-aw-fs-fallback');
+    else codexModal.setAttribute('data-aw-fs-fallback', '0');
+  }
+  return narrow;
+}
+
+function codexViewportSize(doc) {
+  const win = doc && doc.defaultView;
+  const vv = win && win.visualViewport;
+  const width = Number(vv && vv.width) > 0 ? Number(vv.width) : (Number(doc?.documentElement?.clientWidth || win?.innerWidth) || 0);
+  const height = Number(vv && vv.height) > 0 ? Number(vv.height) : (Number(doc?.documentElement?.clientHeight || win?.innerHeight) || 0);
+  return { width, height, win, vv };
+}
+
+// Narrow mode asks CSS for a full-viewport frame. If position:fixed is defeated
+// (transformed ancestor, scrolled layout viewport, zoomed visual viewport) the frame
+// silently lands somewhere else, so measure it and repair it in page coordinates.
+function codexEnforceFullscreen(codexModal) {
+  if (!codexModal || typeof codexModal.getBoundingClientRect !== 'function') return false;
+  const doc = codexModal.ownerDocument;
+  const { width, height, win, vv } = codexViewportSize(doc);
+  if (!win || !width || !height) return false;
+  let rect = null;
+  try { rect = codexModal.getBoundingClientRect(); } catch (e) { return false; }
+  if (!rect || (rect.width === 0 && rect.height === 0)) return false;
+  const right = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width;
+  const bottom = Number.isFinite(rect.bottom) ? rect.bottom : rect.top + rect.height;
+  const covers = rect.left <= 1 && rect.top <= 1 && right >= width - 1 && bottom >= height - 1;
+  const style = codexModal.style;
+  const setVar = (key, value) => {
+    if (style && typeof style.setProperty === 'function') style.setProperty(key, value);
+  };
+  const clearVar = key => {
+    if (style && typeof style.removeProperty === 'function') style.removeProperty(key);
+    else if (style && typeof style.setProperty === 'function') style.setProperty(key, '');
+  };
+  // Once repaired, stay repaired: a repaired frame covers the viewport by construction, so
+  // re-testing "does it cover?" would clear the repair and start an oscillation.
+  const fallbackActive = typeof codexModal.getAttribute === 'function' && codexModal.getAttribute('data-aw-fs-fallback') === '1';
+  if (covers && !fallbackActive) {
+    ['--aw-fs-left', '--aw-fs-top', '--aw-fs-w', '--aw-fs-h'].forEach(clearVar);
+    return false;
+  }
+  const scrollX = Number(vv && vv.pageLeft) || Number(win.scrollX) || Number(win.pageXOffset) || 0;
+  const scrollY = Number(vv && vv.pageTop) || Number(win.scrollY) || Number(win.pageYOffset) || 0;
+  codexModal.setAttribute('data-aw-fs-fallback', '1');
+  setVar('--aw-fs-left', `${Math.round(scrollX)}px`);
+  setVar('--aw-fs-top', `${Math.round(scrollY)}px`);
+  setVar('--aw-fs-w', `${Math.round(width)}px`);
+  setVar('--aw-fs-h', `${Math.round(height)}px`);
+  return true;
+}
+
 function applyCodexModalTransform(codexModal, UI, sizeOverride) {
   if (!codexModal || !codexModal.style || typeof codexModal.style.setProperty !== 'function' || !UI) return;
   const doc = codexModal.ownerDocument;
   codexModal._awCodexUi = UI;
+  // Exposed so the host tick (which does not re-render the codex while the map is alive)
+  // can re-apply the layout every round without importing this module.
+  codexModal._awReapply = () => applyCodexModalTransform(codexModal, codexModal._awCodexUi);
   if (!codexModal._awViewportClampBound) {
     const win = doc && doc.defaultView;
     const vv = win && win.visualViewport;
     const onResize = () => applyCodexModalTransform(codexModal, codexModal._awCodexUi);
-    if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', onResize, { passive: true });
-    if (vv && typeof vv.addEventListener === 'function') vv.addEventListener('resize', onResize, { passive: true });
+    const verify = () => {
+      if (codexModal._awCodexUi && codexModal.getAttribute('data-aw-narrow') === '1') codexEnforceFullscreen(codexModal);
+    };
+    // Layout settles after the event that triggered it (address bar, zoom, scroll restoration),
+    // so re-verify on a short burst instead of trusting the first frame.
+    const scheduleVerify = () => {
+      verify();
+      const timerWin = codexModal.ownerDocument && codexModal.ownerDocument.defaultView;
+      if (!timerWin || typeof timerWin.setTimeout !== 'function') return;
+      (codexModal._awFsTimers || []).forEach(t => { try { timerWin.clearTimeout(t); } catch (e) { /* ignore */ } });
+      codexModal._awFsTimers = [120, 320, 700].map(ms => timerWin.setTimeout(verify, ms));
+    };
+    const onScroll = () => scheduleVerify();
+    if (win && typeof win.addEventListener === 'function') {
+      win.addEventListener('resize', onResize, { passive: true });
+      win.addEventListener('orientationchange', onResize, { passive: true });
+      win.addEventListener('scroll', onScroll, { passive: true });
+    }
+    if (vv && typeof vv.addEventListener === 'function') {
+      vv.addEventListener('resize', onResize, { passive: true });
+      vv.addEventListener('scroll', onScroll, { passive: true });
+    }
+    // The host tick does not re-run the transform while the map is alive, and scroll/resize
+    // delivery is not guaranteed across documents, so keep a cheap periodic self-check.
+    if (win && typeof win.setInterval === 'function') {
+      codexModal._awFsInterval = win.setInterval(verify, 250);
+    }
     codexModal._awViewportClampBound = true;
     codexModal._awCleanupViewportClamp = () => {
-      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', onResize);
-      if (vv && typeof vv.removeEventListener === 'function') vv.removeEventListener('resize', onResize);
+      if (win && typeof win.removeEventListener === 'function') {
+        win.removeEventListener('resize', onResize);
+        win.removeEventListener('orientationchange', onResize);
+        win.removeEventListener('scroll', onScroll);
+      }
+      if (vv && typeof vv.removeEventListener === 'function') {
+        vv.removeEventListener('resize', onResize);
+        vv.removeEventListener('scroll', onScroll);
+      }
+      const timerWin = codexModal.ownerDocument && codexModal.ownerDocument.defaultView;
+      (codexModal._awFsTimers || []).forEach(t => { try { if (timerWin) timerWin.clearTimeout(t); } catch (e) { /* ignore */ } });
+      codexModal._awFsTimers = [];
+      if (codexModal._awFsInterval != null && win && typeof win.clearInterval === 'function') {
+        try { win.clearInterval(codexModal._awFsInterval); } catch (e) { /* ignore */ }
+      }
+      codexModal._awFsInterval = null;
       codexModal._awViewportClampBound = false;
     };
+  }
+  const narrow = codexSyncNarrowFlags(codexModal, UI);
+  if (narrow) {
+    // Narrow / mobile: the stylesheet owns centering and sizing, so drop every stale desktop pixel override.
+    UI.codexDx = 0;
+    UI.codexDy = 0;
+    if (typeof codexModal.style.removeProperty === 'function') {
+      CODEX_NARROW_INLINE_VARS.forEach(key => codexModal.style.removeProperty(key));
+    } else {
+      CODEX_NARROW_INLINE_VARS.forEach(key => codexModal.style.setProperty(key, ''));
+    }
+    codexEnforceFullscreen(codexModal);
+    const settleWin = doc && doc.defaultView;
+    if (settleWin && typeof settleWin.setTimeout === 'function' && typeof settleWin.clearTimeout === 'function') {
+      (codexModal._awFsTimers || []).forEach(t => { try { settleWin.clearTimeout(t); } catch (e) { /* ignore */ } });
+      codexModal._awFsTimers = [120, 320, 700].map(ms => settleWin.setTimeout(() => {
+        if (codexModal._awCodexUi && codexModal.getAttribute('data-aw-narrow') === '1') codexEnforceFullscreen(codexModal);
+      }, ms));
+    }
+    return;
   }
   const viewport = codexViewportMetrics(doc);
   if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
@@ -21871,7 +22131,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     const pageActionsHtml = headerCfg.pageActionsHtml || '';
     const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
     const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
-    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : '';
+    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : ' class="aw-codex-head-actions"';
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuHtml}${browseToggleHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
@@ -22066,10 +22326,10 @@ function dirTreeDefaultItemHtml(item, idx, config) {
   const iconHtml = item && item.iconHtml ? item.iconHtml : '';
   const titleText = item && item.title != null ? item.title : '';
   const subtitleHtml = item && item.subtitle ? ` <span class="aw-note-muted">${esc(item.subtitle)}</span>` : '';
-  const badgeHtml = item && item.badgeHtml ? item.badgeHtml : '';
+  const badgeHtml = item && item.badgeHtml ? `<span class="aw-codex-item-badge">${item.badgeHtml}</span>` : '';
   const mutedAttr = muted ? ' data-aw-dir-muted="1"' : '';
   const extraAttrs = item && item.extraAttrs ? ` ${String(item.extraAttrs).trim()}` : '';
-  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}"${extraAttrs} aria-pressed="${active ? 'true' : 'false'}"${active ? ' aria-current="true"' : ''}${mutedAttr}>${iconHtml}<span style="flex:1;min-width:0"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
+  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}"${extraAttrs} aria-pressed="${active ? 'true' : 'false'}"${active ? ' aria-current="true"' : ''}${mutedAttr}>${iconHtml}<span class="aw-codex-item-main"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
 }
 
 function dirTreeFindClosest(node, stopRoot, predicate) {
@@ -27869,6 +28129,11 @@ function createHudAppletRegistry(initialOpts) {
 
   function syncHostCodexShortcuts(ctx) {
     const c = ctx || {}, UI = c.UI || {};
+    // The host tick runs this every round; re-apply the codex frame so a narrow layout that
+    // was defeated by a scrolled or transformed viewport repairs itself without user input.
+    if (UI.codexOpen && UI.codexModal && typeof UI.codexModal._awReapply === 'function') {
+      try { UI.codexModal._awReapply(); } catch (e) { /* ignore */ }
+    }
     const docs = collectAccessibleDocs(c.host, UI.doc);
     const hostDoc = resolveTavernHostDoc(c.host, UI.doc);
     UI.hostDoc = hostDoc;

@@ -287,6 +287,11 @@ function createHudAppletRegistry(initialOpts) {
 
   function syncHostCodexShortcuts(ctx) {
     const c = ctx || {}, UI = c.UI || {};
+    // The host tick runs this every round; re-apply the codex frame so a narrow layout that
+    // was defeated by a scrolled or transformed viewport repairs itself without user input.
+    if (UI.codexOpen && UI.codexModal && typeof UI.codexModal._awReapply === 'function') {
+      try { UI.codexModal._awReapply(); } catch (e) { /* ignore */ }
+    }
     const docs = collectAccessibleDocs(c.host, UI.doc);
     const hostDoc = resolveTavernHostDoc(c.host, UI.doc);
     UI.hostDoc = hostDoc;

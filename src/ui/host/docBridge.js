@@ -38,11 +38,17 @@ function hasTavernShellMarkers(doc) {
 
 function resolveTavernHostDoc(host, fallbackDoc, options = {}) {
   const docs = collectAccessibleDocs(host, fallbackDoc, options);
-  for (const d of docs) {
-    try {
-      if (d.querySelector('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm')) return d;
-    } catch (e) { /* ignore */ }
-  }
+  const hasMarkers = d => {
+    try { return Boolean(d.querySelector('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm')); } catch (e) { return false; }
+  };
+  const isTopLevel = d => {
+    try { return !(d.defaultView && d.defaultView.frameElement); } catch (e) { return false; }
+  };
+  // Prefer an outermost (frame-free) document: mounting the codex inside a message iframe
+  // is what makes the mask cover only the upper half of a phone screen.
+  for (const d of docs) { if (isTopLevel(d) && hasMarkers(d)) return d; }
+  for (const d of docs) { if (hasMarkers(d)) return d; }
+  for (const d of docs) { try { if (d.body && isTopLevel(d)) return d; } catch (e) { /* ignore */ } }
   for (const d of docs) {
     try { if (d.body) return d; } catch (e) { /* ignore */ }
   }
@@ -398,6 +404,7 @@ function ensureCodexModalHost(host, UI, helpers) {
       UI.codexModal.addEventListener?.('pointerdown', resync, true);
       UI.codexModal._awThemeSyncBound = true;
     }
+    try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
   }
   if (UI.doc && UI.canvas?.parentElement) {
@@ -415,6 +422,7 @@ function ensureCodexModalHost(host, UI, helpers) {
     if (UI.codexModal.parentElement !== anchor) anchor.appendChild(UI.codexModal);
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
   }
   return oldCm || null;

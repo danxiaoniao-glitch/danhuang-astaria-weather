@@ -11,6 +11,11 @@ const CODEX_THEMES = [
 ];
 
 const CODEX_HERO_SEEN_KEY = 'aw_codex_hero_seen_v2_0_0';
+const CODEX_NARROW_MAX_WIDTH = 760;
+const CODEX_NARROW_INLINE_VARS = [
+  '--aw-codex-w', '--aw-codex-h', '--aw-codex-dx', '--aw-codex-dy',
+  '--aw-codex-left', '--aw-codex-top', '--aw-codex-transform'
+];
 
 function codexHeroSeen(ctx, codexModal) {
   if (ctx?.UI?.codexHeroSeen) return true;
@@ -351,22 +356,204 @@ function codexOffsetBounds(codexModal, UI, doc, sizeOverride) {
   };
 }
 
+function codexViewportWidthCandidates(doc, UI) {
+  const widths = [];
+  const push = value => {
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) widths.push(n);
+  };
+  const win = doc && doc.defaultView;
+  const pushWin = w => {
+    try { push(w && w.visualViewport && w.visualViewport.width); } catch (e) { /* ignore */ }
+    try { push(w && w.innerWidth); } catch (e) { /* ignore */ }
+    try { push(w && w.document && w.document.documentElement && w.document.documentElement.clientWidth); } catch (e) { /* ignore */ }
+    try { push(w && w.screen && w.screen.width); } catch (e) { /* ignore */ }
+  };
+  try { push(doc && doc.documentElement && doc.documentElement.clientWidth); } catch (e) { /* ignore */ }
+  pushWin(win);
+  try {
+    const topWin = win && win.top;
+    if (topWin && topWin !== win) pushWin(topWin);
+  } catch (e) { /* cross-origin */ }
+  try {
+    const mapWin = UI && UI.doc && UI.doc.defaultView;
+    if (mapWin && mapWin !== win) pushWin(mapWin);
+  } catch (e) { /* cross-origin */ }
+  try {
+    const hostWin = UI && UI.host && (UI.host.top || UI.host);
+    if (hostWin && hostWin !== win && typeof hostWin === 'object') pushWin(hostWin);
+  } catch (e) { /* cross-origin */ }
+  return widths;
+}
+
+function codexIsNarrowViewport(codexModal, UI) {
+  const doc = codexModal && codexModal.ownerDocument;
+  const win = doc && doc.defaultView;
+  const widths = codexViewportWidthCandidates(doc, UI);
+  const minWidth = widths.length ? Math.min.apply(null, widths) : 0;
+  if (minWidth > 0 && minWidth < CODEX_NARROW_MAX_WIDTH) return true;
+  if (!widths.length) {
+    try {
+      if (win && typeof win.matchMedia === 'function' && win.matchMedia('(max-width: 759px)').matches === true) return true;
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+  // A cached desktop size that cannot fit the current viewport must never be honoured:
+  // it is what pushes the book out of the screen when a phone inherits desktop residue.
+  try {
+    const metrics = codexViewportMetrics(doc);
+    const w = Number(UI && UI.codexW) > 0 ? Number(UI.codexW) : Math.min(820, Math.max(320, metrics.width - 24));
+    const h = Number(UI && UI.codexH) > 0 ? Number(UI.codexH) : Math.min(580, Math.max(260, metrics.height - 24));
+    if (metrics.width > 0 && metrics.height > 0 && (w > metrics.width - 16 || h > metrics.height - 16)) return true;
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+function codexSyncNarrowFlags(codexModal, UI) {
+  if (!codexModal || typeof codexModal.setAttribute !== 'function') return false;
+  const narrow = codexIsNarrowViewport(codexModal, UI);
+  if (narrow) {
+    codexModal.setAttribute('data-aw-narrow', '1');
+    codexModal.setAttribute('data-aw-mobile', '1');
+  } else {
+    if (typeof codexModal.removeAttribute === 'function') {
+      codexModal.removeAttribute('data-aw-narrow');
+      codexModal.removeAttribute('data-aw-mobile');
+    } else {
+      codexModal.setAttribute('data-aw-narrow', '0');
+      codexModal.setAttribute('data-aw-mobile', '0');
+    }
+    if (typeof codexModal.removeAttribute === 'function') codexModal.removeAttribute('data-aw-fs-fallback');
+    else codexModal.setAttribute('data-aw-fs-fallback', '0');
+  }
+  return narrow;
+}
+
+function codexViewportSize(doc) {
+  const win = doc && doc.defaultView;
+  const vv = win && win.visualViewport;
+  const width = Number(vv && vv.width) > 0 ? Number(vv.width) : (Number(doc?.documentElement?.clientWidth || win?.innerWidth) || 0);
+  const height = Number(vv && vv.height) > 0 ? Number(vv.height) : (Number(doc?.documentElement?.clientHeight || win?.innerHeight) || 0);
+  return { width, height, win, vv };
+}
+
+// Narrow mode asks CSS for a full-viewport frame. If position:fixed is defeated
+// (transformed ancestor, scrolled layout viewport, zoomed visual viewport) the frame
+// silently lands somewhere else, so measure it and repair it in page coordinates.
+function codexEnforceFullscreen(codexModal) {
+  if (!codexModal || typeof codexModal.getBoundingClientRect !== 'function') return false;
+  const doc = codexModal.ownerDocument;
+  const { width, height, win, vv } = codexViewportSize(doc);
+  if (!win || !width || !height) return false;
+  let rect = null;
+  try { rect = codexModal.getBoundingClientRect(); } catch (e) { return false; }
+  if (!rect || (rect.width === 0 && rect.height === 0)) return false;
+  const right = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width;
+  const bottom = Number.isFinite(rect.bottom) ? rect.bottom : rect.top + rect.height;
+  const covers = rect.left <= 1 && rect.top <= 1 && right >= width - 1 && bottom >= height - 1;
+  const style = codexModal.style;
+  const setVar = (key, value) => {
+    if (style && typeof style.setProperty === 'function') style.setProperty(key, value);
+  };
+  const clearVar = key => {
+    if (style && typeof style.removeProperty === 'function') style.removeProperty(key);
+    else if (style && typeof style.setProperty === 'function') style.setProperty(key, '');
+  };
+  // Once repaired, stay repaired: a repaired frame covers the viewport by construction, so
+  // re-testing "does it cover?" would clear the repair and start an oscillation.
+  const fallbackActive = typeof codexModal.getAttribute === 'function' && codexModal.getAttribute('data-aw-fs-fallback') === '1';
+  if (covers && !fallbackActive) {
+    ['--aw-fs-left', '--aw-fs-top', '--aw-fs-w', '--aw-fs-h'].forEach(clearVar);
+    return false;
+  }
+  const scrollX = Number(vv && vv.pageLeft) || Number(win.scrollX) || Number(win.pageXOffset) || 0;
+  const scrollY = Number(vv && vv.pageTop) || Number(win.scrollY) || Number(win.pageYOffset) || 0;
+  codexModal.setAttribute('data-aw-fs-fallback', '1');
+  setVar('--aw-fs-left', `${Math.round(scrollX)}px`);
+  setVar('--aw-fs-top', `${Math.round(scrollY)}px`);
+  setVar('--aw-fs-w', `${Math.round(width)}px`);
+  setVar('--aw-fs-h', `${Math.round(height)}px`);
+  return true;
+}
+
 function applyCodexModalTransform(codexModal, UI, sizeOverride) {
   if (!codexModal || !codexModal.style || typeof codexModal.style.setProperty !== 'function' || !UI) return;
   const doc = codexModal.ownerDocument;
   codexModal._awCodexUi = UI;
+  // Exposed so the host tick (which does not re-render the codex while the map is alive)
+  // can re-apply the layout every round without importing this module.
+  codexModal._awReapply = () => applyCodexModalTransform(codexModal, codexModal._awCodexUi);
   if (!codexModal._awViewportClampBound) {
     const win = doc && doc.defaultView;
     const vv = win && win.visualViewport;
     const onResize = () => applyCodexModalTransform(codexModal, codexModal._awCodexUi);
-    if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', onResize, { passive: true });
-    if (vv && typeof vv.addEventListener === 'function') vv.addEventListener('resize', onResize, { passive: true });
+    const verify = () => {
+      if (codexModal._awCodexUi && codexModal.getAttribute('data-aw-narrow') === '1') codexEnforceFullscreen(codexModal);
+    };
+    // Layout settles after the event that triggered it (address bar, zoom, scroll restoration),
+    // so re-verify on a short burst instead of trusting the first frame.
+    const scheduleVerify = () => {
+      verify();
+      const timerWin = codexModal.ownerDocument && codexModal.ownerDocument.defaultView;
+      if (!timerWin || typeof timerWin.setTimeout !== 'function') return;
+      (codexModal._awFsTimers || []).forEach(t => { try { timerWin.clearTimeout(t); } catch (e) { /* ignore */ } });
+      codexModal._awFsTimers = [120, 320, 700].map(ms => timerWin.setTimeout(verify, ms));
+    };
+    const onScroll = () => scheduleVerify();
+    if (win && typeof win.addEventListener === 'function') {
+      win.addEventListener('resize', onResize, { passive: true });
+      win.addEventListener('orientationchange', onResize, { passive: true });
+      win.addEventListener('scroll', onScroll, { passive: true });
+    }
+    if (vv && typeof vv.addEventListener === 'function') {
+      vv.addEventListener('resize', onResize, { passive: true });
+      vv.addEventListener('scroll', onScroll, { passive: true });
+    }
+    // The host tick does not re-run the transform while the map is alive, and scroll/resize
+    // delivery is not guaranteed across documents, so keep a cheap periodic self-check.
+    if (win && typeof win.setInterval === 'function') {
+      codexModal._awFsInterval = win.setInterval(verify, 250);
+    }
     codexModal._awViewportClampBound = true;
     codexModal._awCleanupViewportClamp = () => {
-      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', onResize);
-      if (vv && typeof vv.removeEventListener === 'function') vv.removeEventListener('resize', onResize);
+      if (win && typeof win.removeEventListener === 'function') {
+        win.removeEventListener('resize', onResize);
+        win.removeEventListener('orientationchange', onResize);
+        win.removeEventListener('scroll', onScroll);
+      }
+      if (vv && typeof vv.removeEventListener === 'function') {
+        vv.removeEventListener('resize', onResize);
+        vv.removeEventListener('scroll', onScroll);
+      }
+      const timerWin = codexModal.ownerDocument && codexModal.ownerDocument.defaultView;
+      (codexModal._awFsTimers || []).forEach(t => { try { if (timerWin) timerWin.clearTimeout(t); } catch (e) { /* ignore */ } });
+      codexModal._awFsTimers = [];
+      if (codexModal._awFsInterval != null && win && typeof win.clearInterval === 'function') {
+        try { win.clearInterval(codexModal._awFsInterval); } catch (e) { /* ignore */ }
+      }
+      codexModal._awFsInterval = null;
       codexModal._awViewportClampBound = false;
     };
+  }
+  const narrow = codexSyncNarrowFlags(codexModal, UI);
+  if (narrow) {
+    // Narrow / mobile: the stylesheet owns centering and sizing, so drop every stale desktop pixel override.
+    UI.codexDx = 0;
+    UI.codexDy = 0;
+    if (typeof codexModal.style.removeProperty === 'function') {
+      CODEX_NARROW_INLINE_VARS.forEach(key => codexModal.style.removeProperty(key));
+    } else {
+      CODEX_NARROW_INLINE_VARS.forEach(key => codexModal.style.setProperty(key, ''));
+    }
+    codexEnforceFullscreen(codexModal);
+    const settleWin = doc && doc.defaultView;
+    if (settleWin && typeof settleWin.setTimeout === 'function' && typeof settleWin.clearTimeout === 'function') {
+      (codexModal._awFsTimers || []).forEach(t => { try { settleWin.clearTimeout(t); } catch (e) { /* ignore */ } });
+      codexModal._awFsTimers = [120, 320, 700].map(ms => settleWin.setTimeout(() => {
+        if (codexModal._awCodexUi && codexModal.getAttribute('data-aw-narrow') === '1') codexEnforceFullscreen(codexModal);
+      }, ms));
+    }
+    return;
   }
   const viewport = codexViewportMetrics(doc);
   if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
@@ -818,7 +1005,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     const pageActionsHtml = headerCfg.pageActionsHtml || '';
     const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
     const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
-    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : '';
+    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : ' class="aw-codex-head-actions"';
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuHtml}${browseToggleHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
@@ -1011,5 +1198,8 @@ module.exports = {
   renderCodexHero,
   codexOffsetBounds,
   applyCodexModalTransform,
+  codexIsNarrowViewport,
+  codexSyncNarrowFlags,
+  codexEnforceFullscreen,
   CODEX_HERO_SEEN_KEY
 };

@@ -11,10 +11,10 @@ function dirTreeDefaultItemHtml(item, idx, config) {
   const iconHtml = item && item.iconHtml ? item.iconHtml : '';
   const titleText = item && item.title != null ? item.title : '';
   const subtitleHtml = item && item.subtitle ? ` <span class="aw-note-muted">${esc(item.subtitle)}</span>` : '';
-  const badgeHtml = item && item.badgeHtml ? item.badgeHtml : '';
+  const badgeHtml = item && item.badgeHtml ? `<span class="aw-codex-item-badge">${item.badgeHtml}</span>` : '';
   const mutedAttr = muted ? ' data-aw-dir-muted="1"' : '';
   const extraAttrs = item && item.extraAttrs ? ` ${String(item.extraAttrs).trim()}` : '';
-  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}"${extraAttrs} aria-pressed="${active ? 'true' : 'false'}"${active ? ' aria-current="true"' : ''}${mutedAttr}>${iconHtml}<span style="flex:1;min-width:0"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
+  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}"${extraAttrs} aria-pressed="${active ? 'true' : 'false'}"${active ? ' aria-current="true"' : ''}${mutedAttr}>${iconHtml}<span class="aw-codex-item-main"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
 }
 
 function dirTreeFindClosest(node, stopRoot, predicate) {
