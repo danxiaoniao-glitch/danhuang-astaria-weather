@@ -293,9 +293,14 @@ function publicTermSearchText(entry, domain, unlocked, fragments) {
       entry.fields?.['景象'], entry.fields?.['核心定义'], entry.fields?.['外观特征'], entry.fields?.['特性与用途']]; return values.filter(value => typeof value === 'string' && value.trim()).join('\n');
 }
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
+  const codexCache = new Map();
+  const getCodex = backendDomain => {
+    if (!codexCache.has(backendDomain)) codexCache.set(backendDomain, backendDomain === 'weather' && !api?.codex?.getDomainCodex && legacy.weatherCodex
+      ? legacy.weatherCodex() : publicTermCodexState(api, backendDomain));
+    return codexCache.get(backendDomain);
+  };
   const rows = []; const add = (entry, domain, backendDomain, state) => {
-    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || entry.disabled || (entry.role && entry.role !== 'entry')) return; const codex = domain === 'weather' && !api?.codex?.getDomainCodex && legacy.weatherCodex
-      ? legacy.weatherCodex() : publicTermCodexState(api, backendDomain); const unlocked = publicTermUnlocked(codex, entry, domain, state); const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry) : { manual: {}, encounter: {}, keys: new Set() }; const fragments = publicTermVisibleFragments(entry, lights, unlocked); rows.push({ domain, backendDomain, entry, codex, state, unlocked, lights, fragments,
+    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || entry.disabled || (entry.role && entry.role !== 'entry')) return; const codex = getCodex(backendDomain); const unlocked = publicTermUnlocked(codex, entry, domain, state); const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry) : { manual: {}, encounter: {}, keys: new Set() }; const fragments = publicTermVisibleFragments(entry, lights, unlocked); rows.push({ domain, backendDomain, entry, codex, state, unlocked, lights, fragments,
       imageUrls: publicTermImageUrls(entry), searchText: publicTermSearchText(entry, domain, unlocked, fragments) });
   }; const weather = catalogs.weather || legacy.weather?.(), phenology = catalogs.phenology || legacy.phenology?.(); const creature = catalogs.creature || legacy.creature?.(), material = catalogs.material || legacy.material?.(); const weatherState = publicTermEvaluatedState(api, 'weather'); const phenologyState = publicTermEvaluatedState(api, 'phenology', legacy.phenologyState); const creatureState = publicTermEvaluatedState(api, 'creature', legacy.creatureState); const materialState = publicTermEvaluatedState(api, 'material'); for (const entry of publicTermArray(weather?.all ?? weather?.enabled)) add(entry, 'weather', 'weather', weatherState); for (const entry of publicTermArray(phenology?.all ?? phenology?.enabled)) add(entry, 'phenology', 'phenology', phenologyState); for (const entry of publicTermArray(creature?.all ?? creature?.entries)) {
     if (entry.subkind === 'plant' || entry.subdomain === 'plant' || entry.domain === 'plant') add(entry, 'plant', 'material', materialState); else add(entry, 'monster', 'creature', creatureState);
@@ -517,12 +522,16 @@ function createTextFloatController(host, options) {
     const p = readSharedPrefs(); if (typeof p.modTextFloat === 'boolean') return p.modTextFloat; return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
   }
   function findChatDoc() {
-    const scriptDoc = typeof document !== 'undefined' ? document : null; const docs = collectAccessibleDocs(host, scriptDoc, { includeParent: false }); let found = null, skipped = 0, selectedDoc = null; const documents = [], probes = []; for (const doc of docs) {
-      try {
-        if (!doc) continue; const chat = doc.querySelector('#chat'), capture = documents.length < TF_DEBUG_DOC_LIMIT; const info = capture ? { href: debugDocHref(doc), hasChatEl: Boolean(chat), mesTextCount: debugSelectorCount(doc, '.mes_text'), isSameAsScriptDoc: doc === scriptDoc } : null; if (capture) documents.push(info); if (probes.length < 3 && !probes.includes(doc)) probes.push(doc); if (!found && (chat || doc.querySelector('.mes_text'))) {
-          found = { doc, root: chat || doc.body || doc.documentElement }; selectedDoc = info;
-        }
-      } catch (e) { skipped++; }
+    const scriptDoc = typeof document !== 'undefined' ? document : null; const docs = collectAccessibleDocs(host, scriptDoc, { includeParent: false }); let found = null, skipped = 0, selectedDoc = null; const documents = [], probes = [], probedDocs = new Set(); const probeDocs = sourceDocs => {
+      for (const doc of sourceDocs) {
+        try {
+          if (!doc || probedDocs.has(doc)) continue; probedDocs.add(doc); const chat = doc.querySelector('#chat'), capture = documents.length < TF_DEBUG_DOC_LIMIT; const info = capture ? { href: debugDocHref(doc), hasChatEl: Boolean(chat), mesTextCount: debugSelectorCount(doc, '.mes_text'), isSameAsScriptDoc: doc === scriptDoc } : null; if (capture) documents.push(info); if (probes.length < 3 && !probes.includes(doc)) probes.push(doc); if (!found && (chat || doc.querySelector('.mes_text'))) {
+            found = { doc, root: chat || doc.body || doc.documentElement }; selectedDoc = info;
+          }
+        } catch (e) { skipped++; }
+      }
+    }; probeDocs(docs); if (!found) {
+      const fallbackDocs = collectAccessibleDocs(host, scriptDoc, { includeParent: true }); for (const doc of fallbackDocs) if (!docs.includes(doc)) docs.push(doc); probeDocs(fallbackDocs);
     }
     const snapshot = { windowCount: docs.length, skippedWindowCount: skipped, readableDocCount: docs.length - skipped, omittedDocCount: Math.max(0, docs.length - skipped - documents.length), documents, selectedDoc, chatRoot: debugDescribeElement(found?.root), error: found ? null : '未能定位到任何 #chat 或 .mes_text' }; if (!found) {
       if (scriptDoc && !probes.includes(scriptDoc)) probes[2] = scriptDoc; snapshot.alternatives = probes.filter(Boolean).map(debugAlternativeStructures);
@@ -669,6 +678,7 @@ function createTextFloatController(host, options) {
       id: '__aw_text_popover__',
       zLayer: 'TEXT_POPOVER',
       attrs: { 'data-aw-ignore': '1' },
+      ensureStyles: targetDoc => ensureTextFloatStyles(targetDoc),
       sourceDoc: typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : doc
     });
     if (!pop) return null;
@@ -713,6 +723,7 @@ function createTextFloatController(host, options) {
         id: '__aw_mini_codex__',
         zLayer: 'MINI_CODEX',
         attrs: { 'data-aw-ignore': '1' },
+        ensureStyles: targetDoc => ensureTextFloatStyles(targetDoc),
         sourceDoc: typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : doc
       });
     }
@@ -954,7 +965,7 @@ function createTextFloatController(host, options) {
   }
   function bindDocListeners(doc) {
     if (!doc || TF.docBound) return; TF.docBound = true; doc.addEventListener('click', ev => {
-      const tgt = ev && ev.target; const insidePop = TF.popover && (TF.popover === tgt || (typeof TF.popover.contains === 'function' && TF.popover.contains(tgt))); const insideMini = TF.miniCodex && (TF.miniCodex === tgt || (typeof TF.miniCodex.contains === 'function' && TF.miniCodex.contains(tgt))); const isTerm = tgt && tgt.classList && typeof tgt.classList.contains === 'function' && tgt.classList.contains('aw-lore-term'); if (TF.miniOpen && !insideMini && !insidePop && !isTerm) {
+      const tgt = ev && ev.target; const insideByClosest = el => el && typeof tgt?.closest === 'function' && Boolean(tgt.closest(`#${el.id}`)); const insidePop = TF.popover && (TF.popover === tgt || (typeof TF.popover.contains === 'function' && TF.popover.contains(tgt)) || insideByClosest(TF.popover)); const insideMini = TF.miniCodex && (TF.miniCodex === tgt || (typeof TF.miniCodex.contains === 'function' && TF.miniCodex.contains(tgt)) || insideByClosest(TF.miniCodex)); const isTerm = tgt && ((tgt.classList && typeof tgt.classList.contains === 'function' && tgt.classList.contains('aw-lore-term')) || (typeof tgt.closest === 'function' && Boolean(tgt.closest('.aw-lore-term')))); if (TF.miniOpen && !insideMini && !insidePop && !isTerm) {
         closeMiniCodex();
       }
       if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {

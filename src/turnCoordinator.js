@@ -1040,43 +1040,53 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               fragmentLights: STATE.creature.fragmentLights, fragmentMode: STATE.creature.fragmentMode });
           }
           const domain = id === 'plant' ? 'plant' : id;
-          const catalog = domains.getCatalog(domain === 'plant' ? 'material' : domain);
-          const unlocked = {}, manualUnlocked = {}, naturalUnlocked = {}, sources = {};
+          const catalogDomain = domain === 'plant' ? 'material' : domain;
+          const catalog = domains.getCatalog(catalogDomain);
+          const runtime = runtimeReads();
+          const manualTable = manualCodexTable();
+          const state = domains.getEvaluatedState(catalogDomain);
+          const journal = (domain === 'material' || domain === 'plant')
+            ? pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor())) : null;
+          const phenologyJournal = domain === 'phenology'
+            ? pools.replay('phenology', pools.readJournal('phenology', runtime.vars, journalFloor())) : null;
+          const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
+          const unlocked = rawWeatherCodex?.unlocked ? { ...rawWeatherCodex.unlocked } : {};
+          const manualUnlocked = {}, naturalUnlocked = {}, sources = {};
+          const put = (target, key, entry) => {
+            if (target === unlocked && rawWeatherCodex && Object.hasOwn(rawWeatherCodex.unlocked || {}, key)) return;
+            target[key] = entry;
+          };
           for (const entry of catalog?.all || []) {
             if (domain === 'plant' && entry.subkind !== 'plant') continue;
             const entryId = String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.name);
-            const row = astariaApi.codex.getEntryPresentation({ domain, ...(domain === 'plant' && { subkind: 'plant' }), entryId });
-            if (!row) continue;
-            const keys = [entryId, entry.codexId, entry.name].filter(Boolean).map(String);
-            if (row.isRevealed) for (const key of keys) unlocked[key] = entry;
-            if (row.manualUnlocked) for (const key of keys) manualUnlocked[key] = entry;
-            if (row.naturalUnlocked) for (const key of keys) naturalUnlocked[key] = entry;
-            for (const key of keys) sources[key] = row.sources;
+            const idForJournal = String(entry.id ?? entry.entryId ?? entry.codexId ?? entry.name);
+            const aliasKeys = [...new Set([entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+              idForJournal.replace(/^phenology:/, '')].filter(Boolean).map(String))];
+            const manualKey = domain === 'plant' ? 'plant' : domain;
+            const isManual = aliasKeys.some(key => manualTable[manualKey]?.[key]?.manual === true);
+            const stateRow = state?.rows?.find(row => row.entryId === entryId || row.entryId === idForJournal);
+            const stateUnlocked = Boolean(stateRow?.unlocked || state?.unlocked?.[entryId] || state?.unlocked?.[idForJournal]);
+            let revealed;
+            if (domain === 'weather') revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
+            else if (domain === 'phenology') revealed = Boolean(phenologyJournal?.seen?.includes(idForJournal.replace(/^phenology:/, ''))
+              || phenologyJournal?.unlocked?.[idForJournal.replace(/^phenology:/, '')]
+              || runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))
+              || runtime.codex.unlocked?.[entry.name]);
+            else revealed = Boolean(journal?.seen?.includes(entryId) || journal?.unlocked?.[entryId]);
+            revealed ||= isManual;
+            const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material'
+              ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
+              : false;
+            if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
+            if (isManual) for (const key of aliasKeys) put(manualUnlocked, key, entry);
+            if (natural) for (const key of aliasKeys) put(naturalUnlocked, key, entry);
+            const raw = runtime.codex.unlocked?.[entry.name];
+            const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, ''))))),
+              memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo), manual: isManual };
+            for (const key of aliasKeys) sources[key] = sourceRow;
           }
-          if (domain === 'weather') Object.assign(unlocked, loadCodex(h).unlocked || {});
-          if (domain === 'phenology') {
-            const manual = manualCodexTable().phenology || {};
-            const journal = pools.replay(domain, pools.readJournal(domain, varsNow(), journalFloor()));
-            const picked = runtimeReads().history.flatMap(floor => floor.phenomenaPicked || []);
-            for (const entry of catalog?.all || []) {
-              const entryId = String(entry.id ?? entry.codexId ?? entry.name).replace(/^phenology:/, '');
-              const natural = picked.includes(entryId) || journal.seen?.includes(entryId) || journal.unlocked?.[entryId]
-                || Boolean(runtimeReads().codex.unlocked?.[entry.name]);
-              const aliasKeys = [entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
-                String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String);
-              const manualRow = aliasKeys.some(key => manual[key]?.manual === true);
-              const keys = [...new Set(aliasKeys)];
-              if (natural || manualRow) for (const key of keys) unlocked[key] = entry;
-              if (natural) for (const key of keys) naturalUnlocked[key] = entry;
-              if (manualRow) for (const key of keys) manualUnlocked[key] = entry;
-              const sourceRow = { story: Boolean(runtimeReads().codex.unlocked?.[entry.name]?.sources?.story || picked.includes(entryId)),
-                memo: Boolean(runtimeReads().codex.unlocked?.[entry.name]?.sources?.memo), manual: Boolean(manualRow) };
-              for (const key of keys) sources[key] = sourceRow;
-            }
-            return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources, journal });
-          }
-          return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources,
-            ...(domain === 'weather' ? loadCodex(h) : {}) });
+          return domainFrozenDto({ ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
+            ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
         },
         async dispatchJournalAction(id, action) {
           if (id === 'creature') {

@@ -1594,6 +1594,121 @@ runTest('Stage 4 astariaApi Cutover', 'createTextFloatController and createMemoB
   assert.strictEqual(memoCalls.unsub, 2, 'both textFloat and memoBook unsubscribe on destroy()');
 });
 
+function mountTextFloatMockMessage(doc, text) {
+  doc.head = doc.body;
+  doc.documentElement = doc.body;
+  doc.createTextNode = value => ({ nodeType: 3, nodeValue: String(value), parentNode: null, parentElement: null });
+  const chat = doc.createElement('div'); chat.id = 'chat'; doc.body.appendChild(chat);
+  const mes = doc.createElement('div'); mes.setAttribute('class', 'mes_text'); chat.appendChild(mes);
+  const textNode = doc.createTextNode(text); textNode.parentNode = mes; textNode.parentElement = mes; mes.childNodes = [textNode]; mes._text = text;
+  mes.replaceChild = (replacement, oldNode) => {
+    if (oldNode !== textNode) return replacement;
+    mes._text = ''; mes.children = [];
+    for (const child of (replacement.children || []).filter(child => child.nodeType === 1)) { child.parentNode = mes; child.parentElement = mes; mes.children.push(child); }
+    mes.childNodes = mes.children.slice();
+    return oldNode;
+  };
+  return { chat, mes };
+}
+
+runTest('TextFloat public index :: large catalogs read each domain codex once and open the clicked term', 'caches getDomainCodex per backend domain during one scan and renders title plus brief', () => {
+  const doc = createMockDocument();
+  const weatherEntries = Array.from({ length: 128 }, (_, i) => ({
+    name: `回归天象${String(i).padStart(3, '0')}`,
+    tier: 'region',
+    content: i === 0 ? '景象: 回归天象简介' : `景象: 第${i}种天象`,
+    summary: i === 0 ? '回归天象简介' : `第${i}种天象`
+  }));
+  const catalogs = {
+    weather: { all: weatherEntries },
+    phenology: { all: [{ name: '回归潮汐', categoryLabel: '潮汐' }] },
+    creature: { all: [{ name: '回归林枭', codexId: 'regression_owl', subkind: 'monster' }] },
+    material: { all: [{ name: '回归木材', codexId: 'regression_wood' }] }
+  };
+  const codexCalls = Object.create(null);
+  const api = {
+    store: { getPrefs: () => ({ weatherBracket: '「」' }), getSnapshot: () => null, subscribe: () => () => {} },
+    domains: {
+      getCatalog: id => catalogs[id] || { all: [], enabled: [], byName: {} },
+      getEvaluatedState: () => ({ enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex(domain) {
+        codexCalls[domain] = (codexCalls[domain] || 0) + 1;
+        return { unlocked: domain === 'weather' ? { [weatherEntries[0].name]: true } : {}, seen: [], records: [], fragmentLights: {} };
+      }
+    }
+  };
+  const { mes } = mountTextFloatMockMessage(doc, `观测「${weatherEntries[0].name}」。`);
+  const host = { document: doc, frames: [], localStorage: { getItem: () => null, setItem: () => {} } };
+  host.top = host; host.parent = host;
+  const ctrl = createTextFloatController(host, { api });
+  try {
+    ctrl.scanNow('regression-large-catalog');
+    assert.deepStrictEqual({ ...codexCalls }, { weather: 1, phenology: 1, creature: 1, material: 1 }, 'one index build reads each backend codex at most once');
+    assert.strictEqual(ctrl.TF.publicIndex.rows.length, 131, 'all 131 public entries are indexed');
+    const term = mes.querySelector('.aw-lore-term');
+    assert.ok(term, 'bracketed weather term is wrapped');
+    term.onclick({ target: term, stopPropagation() {} });
+    const popover = doc.getElementById('__aw_text_popover__');
+    assert.ok(popover, 'clicked term creates the popover');
+    assert.strictEqual(popover.style.display, 'block', 'popover opens');
+    assert.ok(popover.innerHTML.includes(weatherEntries[0].name), 'popover contains the term title');
+    assert.ok(popover.innerHTML.includes('回归天象简介'), 'popover contains the term brief');
+    assert.ok(doc.getElementById('__astaria_text_float_css__'), 'popover target document has text-float styles');
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+runTest('TextFloat document discovery :: parent fallback preserves same-host priority', 'subframe hosts fall back to parent #chat and never cross to parent when their own #chat exists', () => {
+  const api = {
+    store: { getPrefs: () => ({ weatherBracket: '「」' }), getSnapshot: () => null, subscribe: () => () => {} },
+    domains: {
+      getCatalog: () => ({ all: [{ name: '父窗天象', tier: 'region', content: '景象: 父窗天象简介', summary: '父窗天象简介' }] }),
+      getEvaluatedState: () => ({ enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} })
+    },
+    codex: { getDomainCodex: () => ({ unlocked: { '父窗天象': true }, seen: [], records: [], fragmentLights: {} }) }
+  };
+  const makeHost = (withOwnChat) => {
+    const ownDoc = createMockDocument(); const parentDoc = createMockDocument();
+    const own = mountTextFloatMockMessage(ownDoc, withOwnChat ? '本窗「父窗天象」。' : '');
+    const parent = mountTextFloatMockMessage(parentDoc, '父窗「父窗天象」。');
+    if (!withOwnChat) { own.chat.remove(); own.mes.remove(); }
+    const parentWin = { document: parentDoc, frames: [], localStorage: { getItem: () => null, setItem: () => {} } };
+    const hostWin = { document: ownDoc, frames: [], parent: parentWin, top: parentWin, localStorage: { getItem: () => null, setItem: () => {} } };
+    parentWin.parent = parentWin; parentWin.top = parentWin; parentWin.frames = [hostWin];
+    return { ownDoc, parentDoc, own, parent, hostWin };
+  };
+  const fallback = makeHost(false);
+  const fallbackCtrl = createTextFloatController(fallback.hostWin, { api });
+  try {
+    fallbackCtrl.scanNow('regression-parent-fallback');
+    assert.strictEqual(fallbackCtrl.TF.doc, fallback.parentDoc, 'missing own #chat falls back to parent document');
+    const term = fallback.parent.mes.querySelector('.aw-lore-term');
+    assert.ok(term, 'parent message term is wrapped');
+    term.onclick({ target: term, stopPropagation() {} });
+    const popover = fallback.parentDoc.getElementById('__aw_text_popover__');
+    assert.ok(popover && popover.ownerDocument === fallback.parentDoc, 'popover mounts in the parent document');
+    assert.strictEqual(popover.style.display, 'block', 'parent-document popover opens');
+    assert.strictEqual(fallback.ownDoc.getElementById('__aw_text_popover__'), null, 'fallback does not mount in the child document');
+  } finally {
+    fallbackCtrl.destroy();
+  }
+  const isolated = makeHost(true);
+  const isolatedCtrl = createTextFloatController(isolated.hostWin, { api });
+  try {
+    isolatedCtrl.scanNow('regression-same-host-priority');
+    assert.strictEqual(isolatedCtrl.TF.doc, isolated.ownDoc, 'existing own #chat wins over parent #chat');
+    assert.strictEqual(isolatedCtrl.TF.chatRoot, isolated.own.chat, 'same-host chat root is selected');
+    const term = isolated.own.mes.querySelector('.aw-lore-term');
+    assert.ok(term, 'same-host message term is wrapped');
+    assert.strictEqual(isolated.parent.mes.querySelector('.aw-lore-term'), null, 'parent message remains untouched');
+  } finally {
+    isolatedCtrl.destroy();
+  }
+});
+
 runTest('TextFloat mini codex :: title follows the active public domain', 'normalizes creature/phenomena/flora aliases and never leaves a stale 天象图鉴 title', () => {
   const doc = createMockDocument();
   doc.head = doc.createElement('head');

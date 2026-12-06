@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseImpactDirectives, buildImpactIndex, collectImpactContributions } = require('../src/impactBridge');
 const { computeCreaturePool } = require('../src/creaturePool');
-const { createTurnCoordinator } = require('../src/turnCoordinator');
+const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
 const { buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
 const { loadOccultSystemEnabled, saveOccultSystemEnabled } = require('../src/bridge');
 const { getBridgeStorage, createSharedPrefsStore, createUiLayoutVault } = require('../src/storageAdapter');
@@ -134,6 +134,45 @@ test('active cue narratives preserve long prose, reject later over-budget cards,
   assert.equal(prompt.text.includes('第二条正文'), false, 'the second card is rejected as a whole when cumulative budget is exceeded');
   assert.equal(prompt.text.includes('空天象】'), false, 'an empty weather card never emits a heading-only shell');
   assert.ok(prompt.audit.skipped.some(row => row.name === '空天象' && row.reason === '无有效正文描述'));
+});
+
+test('weather codex preserves raw metadata while adding manual unlocks', () => {
+  const weather = { id: 'weather:manual', entryId: 'weather:manual', codexId: 'weather:manual', name: '手动天象' };
+  let vars = { astaria_weather_codex: { unlocked: {
+    [weather.name]: { firstAt: '第7楼', region: '帝国腹地', sources: { story: true, memo: false, manual: false } }
+  } } };
+  const host = { getVariables: () => vars, insertOrAssignVariables: patch => { vars = { ...vars, ...patch }; } };
+  const chatVars = { getSnapshot: () => vars, getRevision: () => 0, invalidate() {}, run: fn => fn() };
+  const domains = { getCatalog: id => id === 'weather' ? { all: [weather] } : { all: [] }, getEvaluatedState: () => ({}) };
+  const pools = { getPoolPolicy: () => ({ enabled: true, modes: {}, mutedIds: [], global: {} }), readJournal: () => [], replay: () => ({}) };
+  const readers = { getLatestMessageId: () => 7, readStatData: () => ({}), readOpeningHint: () => '', getOrCreateSeed: () => 'urgent',
+    getEternalOverride: () => null, setEternalOverride() {}, getMageBias: () => null, setMageBias() {}, readChatSlice: () => [],
+    readWakeWindow: () => [], readRecentUserMessages: () => [], readRecentAssistantMessages: () => [], hasPlayerStartedStory: () => false };
+  const runtime = createTurnRuntime({ h: host, STATE: { creature: { entries: [] }, lastSnapshot: null }, chatVars, domains, pools,
+    injection: {}, coordinator: {}, environmentExtensions: {}, phenologyExtensions: {}, prefsStore: { get: () => false, snapshot: () => ({}) }, readers, isActive: () => true });
+  runtime.astariaApi.codex.manualRecord({ domain: 'weather', entryId: weather.entryId });
+  const codex = runtime.astariaApi.codex.getDomainCodex('weather');
+  assert.deepEqual(codex.manualUnlocked[weather.entryId], weather);
+  assert.deepEqual(codex.unlocked[weather.name], { firstAt: '第7楼', region: '帝国腹地', sources: { story: true, memo: false, manual: false } });
+});
+
+test('domain codex repeated reads stay below the regression budget', () => {
+  const makeEntries = (domain, count) => Array.from({ length: count }, (_, i) => ({ id: `${domain}:${i}`, entryId: `${domain}:${i}`, codexId: `${domain}:${i}`, name: `${domain}-${i}` }));
+  const catalogs = { weather: { all: makeEntries('weather', 103) }, creature: { all: makeEntries('creature', 103) }, material: { all: makeEntries('material', 103) }, phenology: { all: makeEntries('phenology', 103) } };
+  let vars = {};
+  const host = { getVariables: () => vars, insertOrAssignVariables: patch => { vars = { ...vars, ...patch }; } };
+  const chatVars = { getSnapshot: () => vars, getRevision: () => 0, invalidate() {}, run: fn => fn() };
+  const domains = { getCatalog: id => catalogs[id] || { all: [] }, getEvaluatedState: () => ({}) };
+  const pools = { getPoolPolicy: () => ({ enabled: true, modes: {}, mutedIds: [], global: {} }), readJournal: () => [], replay: () => ({}) };
+  const readers = { getLatestMessageId: () => 0, readStatData: () => ({}), readOpeningHint: () => '', getOrCreateSeed: () => 'urgent',
+    getEternalOverride: () => null, setEternalOverride() {}, getMageBias: () => null, setMageBias() {}, readChatSlice: () => [],
+    readWakeWindow: () => [], readRecentUserMessages: () => [], readRecentAssistantMessages: () => [], hasPlayerStartedStory: () => false };
+  const runtime = createTurnRuntime({ h: host, STATE: { creature: { entries: catalogs.creature.all }, lastSnapshot: null }, chatVars, domains, pools,
+    injection: {}, coordinator: {}, environmentExtensions: {}, phenologyExtensions: {}, prefsStore: { get: () => false, snapshot: () => ({}) }, readers, isActive: () => true });
+  const start = process.hrtime.bigint();
+  for (let i = 0; i < 20; i++) for (const domain of ['weather', 'creature', 'material', 'plant', 'phenology']) runtime.astariaApi.codex.getDomainCodex(domain);
+  const elapsed = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.ok(elapsed < 200, `codex reads took ${elapsed.toFixed(2)}ms`);
 });
 
 test('wake token budget accepts 4000 and rejects 4001', async () => {

@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-dev-d82777a4';
+  const ASTARIA_BUILD_TOKEN = '2.0.1-dev-e7f99d03';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -15738,43 +15738,53 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               fragmentLights: STATE.creature.fragmentLights, fragmentMode: STATE.creature.fragmentMode });
           }
           const domain = id === 'plant' ? 'plant' : id;
-          const catalog = domains.getCatalog(domain === 'plant' ? 'material' : domain);
-          const unlocked = {}, manualUnlocked = {}, naturalUnlocked = {}, sources = {};
+          const catalogDomain = domain === 'plant' ? 'material' : domain;
+          const catalog = domains.getCatalog(catalogDomain);
+          const runtime = runtimeReads();
+          const manualTable = manualCodexTable();
+          const state = domains.getEvaluatedState(catalogDomain);
+          const journal = (domain === 'material' || domain === 'plant')
+            ? pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor())) : null;
+          const phenologyJournal = domain === 'phenology'
+            ? pools.replay('phenology', pools.readJournal('phenology', runtime.vars, journalFloor())) : null;
+          const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
+          const unlocked = rawWeatherCodex?.unlocked ? { ...rawWeatherCodex.unlocked } : {};
+          const manualUnlocked = {}, naturalUnlocked = {}, sources = {};
+          const put = (target, key, entry) => {
+            if (target === unlocked && rawWeatherCodex && Object.hasOwn(rawWeatherCodex.unlocked || {}, key)) return;
+            target[key] = entry;
+          };
           for (const entry of catalog?.all || []) {
             if (domain === 'plant' && entry.subkind !== 'plant') continue;
             const entryId = String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.name);
-            const row = astariaApi.codex.getEntryPresentation({ domain, ...(domain === 'plant' && { subkind: 'plant' }), entryId });
-            if (!row) continue;
-            const keys = [entryId, entry.codexId, entry.name].filter(Boolean).map(String);
-            if (row.isRevealed) for (const key of keys) unlocked[key] = entry;
-            if (row.manualUnlocked) for (const key of keys) manualUnlocked[key] = entry;
-            if (row.naturalUnlocked) for (const key of keys) naturalUnlocked[key] = entry;
-            for (const key of keys) sources[key] = row.sources;
+            const idForJournal = String(entry.id ?? entry.entryId ?? entry.codexId ?? entry.name);
+            const aliasKeys = [...new Set([entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+              idForJournal.replace(/^phenology:/, '')].filter(Boolean).map(String))];
+            const manualKey = domain === 'plant' ? 'plant' : domain;
+            const isManual = aliasKeys.some(key => manualTable[manualKey]?.[key]?.manual === true);
+            const stateRow = state?.rows?.find(row => row.entryId === entryId || row.entryId === idForJournal);
+            const stateUnlocked = Boolean(stateRow?.unlocked || state?.unlocked?.[entryId] || state?.unlocked?.[idForJournal]);
+            let revealed;
+            if (domain === 'weather') revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
+            else if (domain === 'phenology') revealed = Boolean(phenologyJournal?.seen?.includes(idForJournal.replace(/^phenology:/, ''))
+              || phenologyJournal?.unlocked?.[idForJournal.replace(/^phenology:/, '')]
+              || runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))
+              || runtime.codex.unlocked?.[entry.name]);
+            else revealed = Boolean(journal?.seen?.includes(entryId) || journal?.unlocked?.[entryId]);
+            revealed ||= isManual;
+            const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material'
+              ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
+              : false;
+            if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
+            if (isManual) for (const key of aliasKeys) put(manualUnlocked, key, entry);
+            if (natural) for (const key of aliasKeys) put(naturalUnlocked, key, entry);
+            const raw = runtime.codex.unlocked?.[entry.name];
+            const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, ''))))),
+              memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo), manual: isManual };
+            for (const key of aliasKeys) sources[key] = sourceRow;
           }
-          if (domain === 'weather') Object.assign(unlocked, loadCodex(h).unlocked || {});
-          if (domain === 'phenology') {
-            const manual = manualCodexTable().phenology || {};
-            const journal = pools.replay(domain, pools.readJournal(domain, varsNow(), journalFloor()));
-            const picked = runtimeReads().history.flatMap(floor => floor.phenomenaPicked || []);
-            for (const entry of catalog?.all || []) {
-              const entryId = String(entry.id ?? entry.codexId ?? entry.name).replace(/^phenology:/, '');
-              const natural = picked.includes(entryId) || journal.seen?.includes(entryId) || journal.unlocked?.[entryId]
-                || Boolean(runtimeReads().codex.unlocked?.[entry.name]);
-              const aliasKeys = [entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
-                String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String);
-              const manualRow = aliasKeys.some(key => manual[key]?.manual === true);
-              const keys = [...new Set(aliasKeys)];
-              if (natural || manualRow) for (const key of keys) unlocked[key] = entry;
-              if (natural) for (const key of keys) naturalUnlocked[key] = entry;
-              if (manualRow) for (const key of keys) manualUnlocked[key] = entry;
-              const sourceRow = { story: Boolean(runtimeReads().codex.unlocked?.[entry.name]?.sources?.story || picked.includes(entryId)),
-                memo: Boolean(runtimeReads().codex.unlocked?.[entry.name]?.sources?.memo), manual: Boolean(manualRow) };
-              for (const key of keys) sources[key] = sourceRow;
-            }
-            return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources, journal });
-          }
-          return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources,
-            ...(domain === 'weather' ? loadCodex(h) : {}) });
+          return domainFrozenDto({ ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
+            ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
         },
         async dispatchJournalAction(id, action) {
           if (id === 'creature') {
@@ -52079,9 +52089,14 @@ function publicTermSearchText(entry, domain, unlocked, fragments) {
       entry.fields?.['景象'], entry.fields?.['核心定义'], entry.fields?.['外观特征'], entry.fields?.['特性与用途']]; return values.filter(value => typeof value === 'string' && value.trim()).join('\n');
 }
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
+  const codexCache = new Map();
+  const getCodex = backendDomain => {
+    if (!codexCache.has(backendDomain)) codexCache.set(backendDomain, backendDomain === 'weather' && !api?.codex?.getDomainCodex && legacy.weatherCodex
+      ? legacy.weatherCodex() : publicTermCodexState(api, backendDomain));
+    return codexCache.get(backendDomain);
+  };
   const rows = []; const add = (entry, domain, backendDomain, state) => {
-    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || entry.disabled || (entry.role && entry.role !== 'entry')) return; const codex = domain === 'weather' && !api?.codex?.getDomainCodex && legacy.weatherCodex
-      ? legacy.weatherCodex() : publicTermCodexState(api, backendDomain); const unlocked = publicTermUnlocked(codex, entry, domain, state); const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry) : { manual: {}, encounter: {}, keys: new Set() }; const fragments = publicTermVisibleFragments(entry, lights, unlocked); rows.push({ domain, backendDomain, entry, codex, state, unlocked, lights, fragments,
+    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || entry.disabled || (entry.role && entry.role !== 'entry')) return; const codex = getCodex(backendDomain); const unlocked = publicTermUnlocked(codex, entry, domain, state); const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry) : { manual: {}, encounter: {}, keys: new Set() }; const fragments = publicTermVisibleFragments(entry, lights, unlocked); rows.push({ domain, backendDomain, entry, codex, state, unlocked, lights, fragments,
       imageUrls: publicTermImageUrls(entry), searchText: publicTermSearchText(entry, domain, unlocked, fragments) });
   }; const weather = catalogs.weather || legacy.weather?.(), phenology = catalogs.phenology || legacy.phenology?.(); const creature = catalogs.creature || legacy.creature?.(), material = catalogs.material || legacy.material?.(); const weatherState = publicTermEvaluatedState(api, 'weather'); const phenologyState = publicTermEvaluatedState(api, 'phenology', legacy.phenologyState); const creatureState = publicTermEvaluatedState(api, 'creature', legacy.creatureState); const materialState = publicTermEvaluatedState(api, 'material'); for (const entry of publicTermArray(weather?.all ?? weather?.enabled)) add(entry, 'weather', 'weather', weatherState); for (const entry of publicTermArray(phenology?.all ?? phenology?.enabled)) add(entry, 'phenology', 'phenology', phenologyState); for (const entry of publicTermArray(creature?.all ?? creature?.entries)) {
     if (entry.subkind === 'plant' || entry.subdomain === 'plant' || entry.domain === 'plant') add(entry, 'plant', 'material', materialState); else add(entry, 'monster', 'creature', creatureState);
@@ -52303,12 +52318,16 @@ function createTextFloatController(host, options) {
     const p = readSharedPrefs(); if (typeof p.modTextFloat === 'boolean') return p.modTextFloat; return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
   }
   function findChatDoc() {
-    const scriptDoc = typeof document !== 'undefined' ? document : null; const docs = collectAccessibleDocs(host, scriptDoc, { includeParent: false }); let found = null, skipped = 0, selectedDoc = null; const documents = [], probes = []; for (const doc of docs) {
-      try {
-        if (!doc) continue; const chat = doc.querySelector('#chat'), capture = documents.length < TF_DEBUG_DOC_LIMIT; const info = capture ? { href: debugDocHref(doc), hasChatEl: Boolean(chat), mesTextCount: debugSelectorCount(doc, '.mes_text'), isSameAsScriptDoc: doc === scriptDoc } : null; if (capture) documents.push(info); if (probes.length < 3 && !probes.includes(doc)) probes.push(doc); if (!found && (chat || doc.querySelector('.mes_text'))) {
-          found = { doc, root: chat || doc.body || doc.documentElement }; selectedDoc = info;
-        }
-      } catch (e) { skipped++; }
+    const scriptDoc = typeof document !== 'undefined' ? document : null; const docs = collectAccessibleDocs(host, scriptDoc, { includeParent: false }); let found = null, skipped = 0, selectedDoc = null; const documents = [], probes = [], probedDocs = new Set(); const probeDocs = sourceDocs => {
+      for (const doc of sourceDocs) {
+        try {
+          if (!doc || probedDocs.has(doc)) continue; probedDocs.add(doc); const chat = doc.querySelector('#chat'), capture = documents.length < TF_DEBUG_DOC_LIMIT; const info = capture ? { href: debugDocHref(doc), hasChatEl: Boolean(chat), mesTextCount: debugSelectorCount(doc, '.mes_text'), isSameAsScriptDoc: doc === scriptDoc } : null; if (capture) documents.push(info); if (probes.length < 3 && !probes.includes(doc)) probes.push(doc); if (!found && (chat || doc.querySelector('.mes_text'))) {
+            found = { doc, root: chat || doc.body || doc.documentElement }; selectedDoc = info;
+          }
+        } catch (e) { skipped++; }
+      }
+    }; probeDocs(docs); if (!found) {
+      const fallbackDocs = collectAccessibleDocs(host, scriptDoc, { includeParent: true }); for (const doc of fallbackDocs) if (!docs.includes(doc)) docs.push(doc); probeDocs(fallbackDocs);
     }
     const snapshot = { windowCount: docs.length, skippedWindowCount: skipped, readableDocCount: docs.length - skipped, omittedDocCount: Math.max(0, docs.length - skipped - documents.length), documents, selectedDoc, chatRoot: debugDescribeElement(found?.root), error: found ? null : '未能定位到任何 #chat 或 .mes_text' }; if (!found) {
       if (scriptDoc && !probes.includes(scriptDoc)) probes[2] = scriptDoc; snapshot.alternatives = probes.filter(Boolean).map(debugAlternativeStructures);
@@ -52455,6 +52474,7 @@ function createTextFloatController(host, options) {
       id: '__aw_text_popover__',
       zLayer: 'TEXT_POPOVER',
       attrs: { 'data-aw-ignore': '1' },
+      ensureStyles: targetDoc => ensureTextFloatStyles(targetDoc),
       sourceDoc: typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : doc
     });
     if (!pop) return null;
@@ -52499,6 +52519,7 @@ function createTextFloatController(host, options) {
         id: '__aw_mini_codex__',
         zLayer: 'MINI_CODEX',
         attrs: { 'data-aw-ignore': '1' },
+        ensureStyles: targetDoc => ensureTextFloatStyles(targetDoc),
         sourceDoc: typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : doc
       });
     }
@@ -52740,7 +52761,7 @@ function createTextFloatController(host, options) {
   }
   function bindDocListeners(doc) {
     if (!doc || TF.docBound) return; TF.docBound = true; doc.addEventListener('click', ev => {
-      const tgt = ev && ev.target; const insidePop = TF.popover && (TF.popover === tgt || (typeof TF.popover.contains === 'function' && TF.popover.contains(tgt))); const insideMini = TF.miniCodex && (TF.miniCodex === tgt || (typeof TF.miniCodex.contains === 'function' && TF.miniCodex.contains(tgt))); const isTerm = tgt && tgt.classList && typeof tgt.classList.contains === 'function' && tgt.classList.contains('aw-lore-term'); if (TF.miniOpen && !insideMini && !insidePop && !isTerm) {
+      const tgt = ev && ev.target; const insideByClosest = el => el && typeof tgt?.closest === 'function' && Boolean(tgt.closest(`#${el.id}`)); const insidePop = TF.popover && (TF.popover === tgt || (typeof TF.popover.contains === 'function' && TF.popover.contains(tgt)) || insideByClosest(TF.popover)); const insideMini = TF.miniCodex && (TF.miniCodex === tgt || (typeof TF.miniCodex.contains === 'function' && TF.miniCodex.contains(tgt)) || insideByClosest(TF.miniCodex)); const isTerm = tgt && ((tgt.classList && typeof tgt.classList.contains === 'function' && tgt.classList.contains('aw-lore-term')) || (typeof tgt.closest === 'function' && Boolean(tgt.closest('.aw-lore-term')))); if (TF.miniOpen && !insideMini && !insidePop && !isTerm) {
         closeMiniCodex();
       }
       if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {
