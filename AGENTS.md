@@ -21,13 +21,14 @@
 
 ## 2. 前后端架构与管线铁律
 
-> 详细架构、模块行号与契约见两张核心参考表：`docs/ENGINE_REFERENCE.md`（后端）与 `docs/FRONTEND_ARCHITECTURE.md`（前端）。
+> **动手前必先通读**：改后端前先通读 `docs/ENGINE_REFERENCE.md`，改前端前先通读 `docs/FRONTEND_ARCHITECTURE.md`，涉及世界书条目/规则写法对照 `docs/世界书写作规范.txt`。
 
 ### 2.1 后端三段式管线与生态纪律
 1. **三段式统一管线（In → Decide → Out）**：所有世界书内容与域逻辑必须按正规管线（`loreScanner / xsmYamlCompiler` → `envKernel / engine / creatures / phenology / floraMaterialPool / virtualGreenLight` → `turnCoordinator / injectionRegistry / storageAdapter`）接入，遵守无环单向依赖（`engine.js` 严禁反向依赖 `phenology.js`）。
-2. **严禁硬编码内容**：严禁在引擎或提示词中硬编码具体地域名、星穹名、魔物/植物/材料名；星穹为静态典藏，实时星历只读识别社区菲欧娜星历世界书。
-3. **严禁旁路破坏门控与预算**：生物四道硬门控全失败或候选全暂退时必须返回空池、注入 0 token，绝不跨区硬捞兜底；严禁旁路泄露未解锁字段，严禁绕过双线互斥、虚拟蓝灯配额（`greenLightMaxTotal` / 分域上限）与冷却预算。
-4. **楼层一致性与只读 `stat_data`**：所有楼层状态与披露账本必须严格支持 `floor <= cutoff` 同步回滚（删楼/重骰/离线截短）；宿主 `stat_data` 仅被动只读，绝不写回。
+2. **XSM 规则引擎与三层编译纪律**：自然 YAML 与显式规则块统一经 `xsmYamlCompiler`（`parseSafeNaturalYaml` → `normalizeToXsmIR` → `validateXsmIR` → `mergeThreeLayerRules`）编译并在正文展示前剥离规则段，严禁在各域自造平行 YAML 解析器或绕过 IR 校验。
+3. **严禁硬编码内容**：严禁在引擎或提示词中硬编码具体地域名、星穹名、魔物/植物/材料名；星穹为静态典藏，实时星历只读识别社区菲欧娜星历世界书。
+4. **严禁旁路破坏门控与预算**：生物四道硬门控全失败或候选全暂退时必须返回空池、注入 0 token，绝不跨区硬捞兜底；严禁旁路泄露未解锁字段，严禁绕过双线互斥、虚拟蓝灯配额（`greenLightMaxTotal` / 分域上限）与冷却预算。
+5. **楼层一致性与只读 `stat_data`**：所有楼层状态与披露账本必须严格支持 `floor <= cutoff` 同步回滚（删楼/重骰/离线截短）；宿主 `stat_data` 仅被动只读，绝不写回。
 
 ### 2.2 前端直读方案二与 `.TH-render` 局部 DOM 隔离红线
 1. **方案二直读原生消息文本**：`<world_appear>` 与 `<books_info>` 双卡片渲染必须由 `src/textFloat.js` 直读原生楼层消息文本（`TavernHelper.getChatMessages` → `SillyTavern.getContext().chat`），**严禁要求用户外挂酒馆正则脚本**。
@@ -51,9 +52,10 @@
 
 ## 3. 强制维护前后端核心双表条款
 
-- **同提交强制同步**：任何新增/删改模块、调整三段式管线边界、改动存储结构、修改前端页面/渲染契约、更新 `astariaApi` 命名空间或调整卡片标签协议，**必须在同一次 `git commit` 内同步更新**：
+- **同任务闭环强制同步**：任何新增/删改模块、调整三段式管线边界、改动存储结构、修改前端页面/渲染契约、更新 `astariaApi` 命名空间或调整卡片标签协议，**必须在同一次开发任务闭环内同步更新**：
   1. `docs/ENGINE_REFERENCE.md`（后端引擎参考手册）
   2. `docs/FRONTEND_ARCHITECTURE.md`（前端设计架构工程书）
+  （注：`docs/` 已被主仓库 `.gitignore` 忽略且内部为独立嵌套目录，源码改动后直接在 `docs/` 内原位更新该文件即可，**不要**试图用 `git add -f` 将 `docs/` 塞入主仓库提交。）
 - **保持 `docs/` 洁净**：严禁在 `docs/` 中新建临时设计稿、审计报告或过程文档；临时文档一律放入 `roming/<任务目录>/`。
 
 ---
