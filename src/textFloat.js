@@ -2,6 +2,7 @@
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, normalizeMacroCategory, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { creatureSelectRemoteHook } = require('./creaturePool');
 const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
 const { esc, escStamp, getUiStorage, ensureVersionedStyle } = require('./ui/host/domUtils');
@@ -10,7 +11,7 @@ const { syncThemeVariablesTo, collectAccessibleDocs, Z_LAYER, mountOverlayPortal
 const { wireBoxCornerResize, bindPointerDragSession } = require('./ui/host/gestureKit');
 const { mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, resolveCodexDomainSortMode } = require('./ui/units/directorySortUnit');
-const TF_STYLE_VER = '1.7.0-public-five-domain' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const TF_STYLE_VER = '2.1.3-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
 const TF_DEBUG_INTERVAL = 4000;
@@ -30,7 +31,8 @@ const TF_TIER_LABELS = {
   'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'BUTTON', 'A', 'SVG', 'CANVAS', 'IMG'
 ]); const SKIP_CLASSES = new Set([
   'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',
-  'thought', 'thoughts', 'thinking', 'analysis', 'analysis-box'
+  'thought', 'thoughts', 'thinking', 'analysis', 'analysis-box',
+  'aw-world-appear-card', 'aw-books-info-banner'
 ]); const INLINE_TEXT_TAGS = new Set([
   'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'DATA', 'DEL', 'DFN', 'EM', 'FONT', 'I',
   'INS', 'MARK', 'Q', 'S', 'SMALL', 'SPAN', 'STRIKE', 'STRONG', 'SUB', 'SUP',
@@ -205,6 +207,47 @@ function ensureTextFloatStyles(doc) {
     .aw-mini-foot-grip {
     position: absolute; right: 5px; bottom: 5px; z-index: 3; width: 15px; height: 15px; display: flex; align-items: center; justify-content: center; cursor: nwse-resize; font-size: 10px; line-height: 1; opacity: 0.6; color: var(--theme-text-muted, #7d6b56); border-right: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent); border-bottom: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent); border-bottom-right-radius: 4px; touch-action: none; user-select: none; }
     .aw-mini-foot-grip:hover { opacity: 1; border-color: var(--theme-primary-bg, #967238); }
+    .aw-world-appear-card {
+    box-sizing: border-box; width: min(100%, var(--aw-appear-card-w, 600px)); margin: 14px auto; padding: 13px 15px 12px; border-radius: 13px; border: 1px solid rgba(198, 162, 98, 0.58); outline: 1px solid rgba(198, 162, 98, 0.2); outline-offset: -5px; background: radial-gradient(125% 120% at 14% 0%, rgba(196, 160, 98, 0.16) 0%, rgba(36, 28, 21, 0.96) 52%, rgba(23, 18, 14, 0.98) 100%); color: #f2e8d5; box-shadow: 0 12px 30px rgba(8, 6, 4, 0.44), inset 0 1px 0 rgba(255, 236, 198, 0.14), inset 0 0 28px rgba(206, 168, 102, 0.04); font-family: var(--aw-chat-font, var(--mainFontFamily, "Songti SC", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif)); transition: border-color 0.22s ease, box-shadow 0.22s ease; }
+    .aw-world-appear-card:hover { border-color: rgba(220, 182, 114, 0.62); box-shadow: 0 14px 34px rgba(8, 6, 4, 0.52), inset 0 1px 0 rgba(255, 236, 198, 0.2); }
+    .aw-appear-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding-bottom: 9px; border-bottom: 1px dashed rgba(196, 160, 98, 0.26); }
+    .aw-appear-title-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .aw-appear-eyebrow { font-size: 10.5px; letter-spacing: 0.1em; color: #d4b170; opacity: 0.92; font-weight: 600; line-height: 1.25; }
+    .aw-appear-title { font-size: 15px; font-weight: 700; color: #f8efe0; line-height: 1.35; overflow-wrap: anywhere; }
+    .aw-appear-cat-pill { flex: 0 0 auto; font-size: 11px; line-height: 1.4; padding: 2px 10px; border-radius: 999px; border: 1px solid rgba(198, 162, 98, 0.36); background: rgba(154, 116, 56, 0.18); color: #e6c992; font-weight: 600; white-space: nowrap; }
+    .aw-appear-stage { perspective: 1200px; -webkit-perspective: 1200px; margin: 11px 0; }
+    .aw-appear-flipper { display: grid; grid-template-columns: minmax(0, 1fr); position: relative; width: 100%; min-height: 268px; transform-style: preserve-3d; -webkit-transform-style: preserve-3d; transition: transform 0.58s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer; user-select: none; }
+    .aw-world-appear-card.is-flipped .aw-appear-flipper { transform: rotateY(180deg); -webkit-transform: rotateY(180deg); }
+    .aw-appear-face { grid-area: 1 / 1; box-sizing: border-box; width: 100%; min-height: 268px; border-radius: 10px; backface-visibility: hidden; -webkit-backface-visibility: hidden; display: flex; flex-direction: column; justify-content: space-between; }
+    .aw-appear-face--front { transform: rotateY(0deg); -webkit-transform: rotateY(0deg); background: linear-gradient(158deg, rgba(58, 43, 29, 0.98) 0%, rgba(25, 19, 14, 0.98) 100%); border: 1px solid rgba(196, 160, 98, 0.28); padding: 10px 10px 8px; overflow: hidden; }
+    .aw-appear-face--back { transform: rotateY(180deg); -webkit-transform: rotateY(180deg); background: linear-gradient(162deg, rgba(47, 37, 27, 0.98) 0%, rgba(27, 21, 16, 0.99) 100%); border: 1px solid rgba(196, 160, 98, 0.36); padding: 15px 16px 10px; user-select: text; }
+    .aw-world-appear-card:not(.is-flipped) .aw-appear-face--back { pointer-events: none; }
+    .aw-world-appear-card.is-flipped .aw-appear-face--front { pointer-events: none; }
+    .aw-appear-art-well { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; width: 100%; padding: 0; border-radius: 8px; overflow: hidden; position: relative; background: rgba(14, 11, 8, 0.72); }
+    .aw-appear-art-img { display: block !important; width: 100% !important; height: auto !important; max-width: 100% !important; max-height: none !important; object-fit: contain !important; border-radius: 8px !important; clip-path: none !important; mask-image: none !important; -webkit-mask-image: none !important; margin: 0 auto !important; filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.48)); transition: filter 0.32s ease; }
+    .aw-world-appear-card[data-aw-image-unmasked="0"] .aw-appear-art-img { filter: brightness(0) contrast(1.12); }
+    .aw-appear-mystery-seal { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; color: rgba(214, 176, 108, 0.62); text-align: center; }
+    .aw-appear-mystery-seal::before { content: "✦"; display: grid; place-items: center; width: 86px; height: 86px; border: 1px solid rgba(214, 176, 108, 0.32); border-radius: 50%; box-shadow: inset 0 0 0 5px rgba(214, 176, 108, 0.035), 0 0 22px rgba(214, 176, 108, 0.08); font-size: 25px; }
+    .aw-appear-mystery-seal span { font-size: 10px; letter-spacing: 0.22em; text-shadow: 0 1px 6px #000; }
+    .aw-world-appear-card[data-aw-image-unmasked="1"] .aw-appear-mystery-seal { display: none; }
+    .aw-appear-flip-cue { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 7px; margin-top: 6px; border-top: 1px solid rgba(196, 160, 98, 0.16); font-size: 11px; color: rgba(228, 200, 146, 0.8); letter-spacing: 0.03em; }
+    .aw-appear-back-kicker { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; color: #d6b372; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+    .aw-appear-hook-prose { flex: 1 1 auto; font-size: 13.2px; line-height: 1.74; color: #f1e6d2; text-align: justify; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .aw-appear-prose-plaque { margin: 10px 0 11px; padding: 13px 15px; border-radius: 10px; border: 1px solid rgba(196, 160, 98, 0.28); background: linear-gradient(162deg, rgba(44, 34, 25, 0.94) 0%, rgba(27, 21, 16, 0.97) 100%); }
+    .aw-appear-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px dashed rgba(196, 160, 98, 0.22); }
+    .aw-appear-foot-hint { font-size: 11px; color: rgba(220, 201, 168, 0.66); line-height: 1.35; }
+    .aw-appear-inspect-btn { flex: 0 0 auto; padding: 5px 14px; font-size: 12px; font-weight: 600; font-family: inherit; border-radius: 999px; border: 1px solid rgba(210, 168, 100, 0.56); background: linear-gradient(180deg, rgba(162, 120, 56, 0.36) 0%, rgba(112, 76, 32, 0.48) 100%); color: #f9ebd0; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 238, 204, 0.16); transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease; }
+    .aw-appear-inspect-btn:hover:not(:disabled) { border-color: rgba(232, 192, 122, 0.82); background: linear-gradient(180deg, rgba(186, 138, 66, 0.48) 0%, rgba(128, 88, 38, 0.6) 100%); }
+    .aw-appear-inspect-btn:disabled { cursor: default; opacity: 0.85; border-color: rgba(142, 176, 136, 0.48); background: rgba(72, 98, 68, 0.28); color: #cfe3c8; }
+    .aw-books-info-banner { box-sizing: border-box; width: min(100%, 780px); margin: 10px auto; padding: 6px 14px; line-height: 1.35; min-height: 0; border-radius: 10px; border: 1px solid rgba(198, 162, 98, 0.38); border-left: 3px solid #cfa866; background: linear-gradient(92deg, rgba(44, 34, 25, 0.96) 0%, rgba(30, 23, 17, 0.96) 100%); color: #f2e7d3; box-shadow: 0 6px 18px rgba(8, 6, 4, 0.32), inset 0 1px 0 rgba(255, 236, 198, 0.1); font-family: var(--aw-chat-font, var(--mainFontFamily, "Songti SC", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif)); font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; transition: border-color 0.18s ease, background 0.18s ease; }
+    .aw-books-info-banner:hover { border-color: rgba(224, 188, 122, 0.68); background: linear-gradient(92deg, rgba(52, 40, 29, 0.98) 0%, rgba(36, 28, 20, 0.98) 100%); }
+    .aw-books-info-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+    .aw-books-seal { flex: 0 0 auto; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; padding: 1.5px 8px; border-radius: 999px; border: 1px solid rgba(206, 168, 102, 0.44); background: rgba(176, 134, 66, 0.22); color: #ebd09a; }
+    .aw-books-name { font-weight: 700; font-size: 13px; color: #fbf2e3; }
+    .aw-books-sec-chip { display: inline-flex; align-items: center; font-size: 11px; padding: 1px 8px; border-radius: 5px; border: 1px solid rgba(198, 162, 98, 0.28); background: rgba(245, 232, 206, 0.08); color: #e4cfa4; }
+    .aw-books-jump { flex: 0 0 auto; font-size: 11.5px; font-weight: 600; color: #dfc082; white-space: nowrap; opacity: 0.92; }
+    .aw-books-info-banner:hover .aw-books-jump { opacity: 1; color: #f3d79e; }
+    @media (prefers-reduced-motion: reduce) { .aw-appear-flipper, .aw-appear-art-img { transition: none !important; } }
   `; ensureVersionedStyle(doc, {
     id: TF_STYLE_ID,
     verAttr: 'data-aw-tf-ver',
@@ -929,32 +972,235 @@ function createTextFloatController(host, options) {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
+  function readRawFloorMessage(floorId) {
+    if (!Number.isInteger(floorId) || floorId < 0) return null;
+    const range = `${floorId}-${floorId}`;
+    const helperRoots = [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
+    for (const root of helperRoots) {
+      if (typeof root.getChatMessages !== 'function') continue;
+      try {
+        const res = root.getChatMessages(range);
+        const row = Array.isArray(res) ? res[0] : null;
+        if (!row || typeof row !== 'object') continue;
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true };
+        if (row.complete === false || row.extra?.is_streaming === true) return { skip: true };
+        const txt = typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : null;
+        if (txt != null) return { text: txt };
+      } catch (e) { /* try next chat source */ }
+    }
+    const winRoots = [host, host?.top].filter(Boolean);
+    for (const w of winRoots) {
+      let stCtx = null;
+      try { stCtx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      const chats = [stCtx?.chat, w.SillyTavern?.chat].filter(Array.isArray);
+      for (const chat of chats) {
+        const row = chat[floorId];
+        if (!row || typeof row !== 'object') continue;
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true };
+        const streaming = row.complete === false || row.extra?.is_streaming === true
+          || Boolean(stCtx?.streamingProcessor && stCtx.streamingProcessor.isFinished === false && floorId === chat.length - 1);
+        if (streaming) return { skip: true };
+        const txt = typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : null;
+        if (txt != null) return { text: txt };
+      }
+    }
+    return null;
+  }
+
   function renderDisclosureCardsInMesText(mesText, matcher) {
     if (!mesText || !TF.doc || typeof mesText.innerHTML !== 'string') return;
+    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
+    if (mesWrap?.getAttribute) {
+      if (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true') return;
+    }
+    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+    const rawMesId = idWrap?.getAttribute?.('mesid');
+    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
+    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
+    const floorNum = hasFloorId ? parsedFloor : 0;
+
+    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
+    if (rawLookup?.skip) return;
+
     const rawHtml = mesText.innerHTML || '';
     const rawTxt = mesText.textContent || '';
+    const domHasLiteralTags = /<(?:world_appear|books_info)\b/i.test(rawHtml)
+      || /&lt;(?:world_appear|books_info)&gt;/i.test(rawHtml)
+      || /<(?:world_appear|books_info)\b/i.test(rawTxt);
+    const rawSource = typeof rawLookup?.text === 'string'
+      ? rawLookup.text.replace(/<(?:think|thinking)\b[^>]*>[\s\S]*?<\/(?:think|thinking)>/gi, '')
+      : null;
+    const rawHasTags = rawSource != null
+      && (/<(?:world_appear|books_info)\b/i.test(rawSource) || /&lt;(?:world_appear|books_info)&gt;/i.test(rawSource));
+    const existingInjected = typeof mesText.querySelectorAll === 'function'
+      ? Array.from(mesText.querySelectorAll('[data-aw-disclosure-injected="1"], .aw-world-appear-card, .aw-books-info-banner'))
+      : [];
+
+    if (!rawHasTags && !domHasLiteralTags && !existingInjected.length) return;
+
     const index = matcher?.index || TF.publicIndex || { byName: new Map(), rows: [] };
     const hasCatalog = Array.isArray(index.rows) && index.rows.length > 0;
-    const hasRawTags = /<(?:world_appear|books_info)\b/i.test(rawHtml) || /<(?:world_appear|books_info)\b/i.test(rawTxt);
-    const unresolvedCards = hasCatalog && typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('.aw-world-appear-card[data-aw-appear-unresolved="1"]'))
-      : [];
-    if (!hasRawTags && !unresolvedCards.length) return;
-    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
-    const floorNum = Number(idWrap?.getAttribute?.('mesid') ?? 0) || 0;
+    const DOMAIN_PREFIX_RE = /^(?:魔物|怪物|生物|植物|材料|天象|现象|奇花异草|生灵|生态)$/i;
+    const stripHtmlBits = val => String(val ?? '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?(?:p|div|li)\b[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .trim();
     const resolveRow = rawName => {
-      const key = String(rawName || '').trim();
+      const key = String(rawName ?? '').normalize('NFKC').trim();
       if (!key) return null;
       const direct = findPublicTermRows(index, key)[0];
       if (direct) return direct;
       for (const row of (index.rows || [])) {
-        if (row.entry?.name === key || (Array.isArray(row.entry?.aliases) && row.entry.aliases.includes(key))) return row;
+        if (!row?.entry) continue;
+        if (String(row.entry.name || '').normalize('NFKC').trim() === key) return row;
+        if (Array.isArray(row.entry.aliases) && row.entry.aliases.some(a => String(a || '').normalize('NFKC').trim() === key)) return row;
       }
       return null;
     };
+    const normalizeAppearTarget = rawLine => {
+      const trimmed = String(rawLine ?? '').trim();
+      if (!trimmed) return null;
+      if (resolveRow(trimmed) || !trimmed.includes('|')) {
+        return { name: trimmed, residues: [trimmed] };
+      }
+      const parts = trimmed.split('|').map(s => s.trim()).filter(Boolean);
+      if (parts.length >= 2 && (resolveRow(parts[1]) || DOMAIN_PREFIX_RE.test(parts[0]))) {
+        return { name: parts[1], residues: [trimmed, parts[1]] };
+      }
+      return { name: trimmed, residues: [trimmed] };
+    };
+    const parseBooksItems = rawBody => {
+      const cleaned = stripHtmlBits(rawBody);
+      const lines = cleaned.split(/\r?\n|;/).map(s => s.trim()).filter(Boolean);
+      const items = [];
+      for (const line of lines) {
+        if (!line.includes('|')) continue;
+        const parts = line.split('|').map(s => s.trim()).filter(Boolean);
+        if (parts.length < 2) continue;
+        let targetName = parts[0];
+        let sections = parts.slice(1);
+        const firstHit = resolveRow(parts[0]);
+        if (parts.length >= 3 && (!firstHit || DOMAIN_PREFIX_RE.test(parts[0]))) {
+          const secondHit = resolveRow(parts[1]);
+          if (secondHit || (!firstHit && DOMAIN_PREFIX_RE.test(parts[0]))) {
+            targetName = parts[1];
+            sections = parts.slice(2);
+          }
+        }
+        if (!targetName || !sections.length) continue;
+        const residues = [line, `${targetName}|${sections.join('|')}`];
+        items.push({ name: targetName, sections, residues: Array.from(new Set(residues)) });
+      }
+      return items;
+    };
+    const parseFromSource = src => {
+      const text = String(src ?? '');
+      const appears = [];
+      const books = [];
+      const tagRe = /&lt;world_appear&gt;([\s\S]*?)&lt;\/world_appear&gt;|<world_appear>([\s\S]*?)<\/world_appear>|&lt;books_info&gt;([\s\S]*?)(?:&lt;\/books_info&gt;|(?=&lt;(?:world_appear|books_info)\b)|$)|<books_info>([\s\S]*?)(?:<\/books_info>|(?=<(?:world_appear|books_info)\b)|$)/gi;
+      const stripAllTags = s => String(s ?? '')
+        .replace(/&lt;\/?(?:world_appear|books_info)&gt;/gi, '')
+        .replace(/<\/?(?:world_appear|books_info)>/gi, '')
+        .replace(/<[^>]+>/g, '');
+      for (const m of text.matchAll(tagRe)) {
+        if (m[1] !== undefined || m[2] !== undefined) {
+          const body = stripHtmlBits(m[1] ?? m[2] ?? '');
+          const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+          const idx = m.index ?? 0;
+          const endIdx = idx + m[0].length;
+          const lineStart = text.lastIndexOf('\n', idx - 1) + 1;
+          const nextNl = text.indexOf('\n', endIdx);
+          const lineEnd = nextNl === -1 ? text.length : nextNl;
+          const beforeLine = stripAllTags(text.slice(lineStart, idx)).trim();
+          const afterLine = stripAllTags(text.slice(endIdx, lineEnd)).trim();
+          const standalone = !beforeLine && !afterLine;
+          const beforePlain = stripAllTags(text.slice(Math.max(0, idx - 36), idx)).replace(/\s+/g, ' ').trim().slice(-16);
+          for (const ln of lines) {
+            const norm = normalizeAppearTarget(ln);
+            if (norm) appears.push({ ...norm, standalone, beforeAnchor: beforePlain });
+          }
+        } else {
+          const body = m[3] ?? m[4] ?? '';
+          books.push(...parseBooksItems(body));
+        }
+      }
+      return { appears, books };
+    };
+
+    const parsed = rawHasTags ? parseFromSource(rawSource) : (domHasLiteralTags ? parseFromSource(rawHtml) : { appears: [], books: [] });
+    const wantCards = parsed.appears.length + parsed.books.length > 0;
+
+    if (!existingInjected.length) {
+      mesText._awBaseSanitizedHtml = rawHtml;
+      mesText._awBaseRawSource = rawSource;
+    }
+
+    const stateFingerprint = [
+      ...parsed.appears.map(a => {
+        const r = resolveRow(a.name);
+        return `A:${a.name}:${r ? 1 : 0}:${r?.unlocked ? 1 : 0}:${r?.imageUnmasked ? 1 : 0}`;
+      }),
+      ...parsed.books.map(b => {
+        const r = resolveRow(b.name);
+        return `B:${b.name}:${b.sections.join(',')}:${r ? 1 : 0}`;
+      })
+    ].join('|');
+    const desiredSig = wantCards
+      ? `${floorNum}|${hasCatalog ? 1 : 0}|${rawHasTags ? 'raw:' + rawSource : 'dom'}|${stateFingerprint}`
+      : '';
+    const prevSig = mesText.getAttribute?.('data-aw-disclosure-sig') || '';
+
+    if (!wantCards) {
+      if (existingInjected.length || prevSig) {
+        TF.mutating = true;
+        try {
+          existingInjected.forEach(node => { const parent = node.parentNode; if (parent && typeof parent.removeChild === 'function') parent.removeChild(node); else if (typeof node.remove === 'function') node.remove(); });
+          mesText.removeAttribute?.('data-aw-disclosure-sig');
+          mesText._awLoreSig = '';
+        } finally {
+          TF.mutating = false;
+        }
+      }
+      return;
+    }
+
+    if (prevSig === desiredSig && existingInjected.length) return;
+
+    const snapForHook = opts.api?.store?.getSnapshot?.() || null;
+    const localSiteForHook = snapForHook?.currentSubRegion || snapForHook?.currentRegion || null;
+    const hookWeatherLabel = String(localSiteForHook?.base?.label || localSiteForHook?.base?.name || '');
+    const hookEventNames = [
+      localSiteForHook?.special?.name,
+      snapForHook?.localSurprise?.name,
+      snapForHook?.phenology?.picked?.name,
+      ...(Array.isArray(snapForHook?.globalPhenomena) ? snapForHook.globalPhenomena.map(g => g?.name) : [])
+    ].filter(Boolean);
+
+    const resolveAppearHookProse = (entry, row) => {
+      const authoredRaw = String(entry?.distantHook || entry?.remoteHook || entry?.fields?.['远景钩子'] || '').trim();
+      if (authoredRaw) {
+        const sel = typeof creatureSelectRemoteHook === 'function'
+          ? creatureSelectRemoteHook({ ...entry, distantHook: authoredRaw, remoteHook: authoredRaw }, { weatherLabel: hookWeatherLabel, localEventNames: hookEventNames })
+          : null;
+        if (sel && sel.matched && typeof sel.text === 'string' && sel.text.trim()) return sel.text.trim();
+        const firstClause = authoredRaw
+          .split(/[；;\r\n]+/)
+          .map(s => s.trim())
+          .filter(Boolean)
+          .find(s => !/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]/.test(s))
+          || authoredRaw.split(/[；;\r\n]+/)[0]?.replace(/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]\s*/, '').trim();
+        if (firstClause) return firstClause;
+      }
+      const fallbackField = entry?.fields?.['外观特征'] || entry?.fields?.['外形'] || entry?.fields?.['景象'] || entry?.hook || entry?.silhouette || '';
+      return String(fallbackField || (row ? distillBrief(entry) : '') || '远方隐约浮现未知的生态踪迹。').trim();
+    };
+
     const buildAppearCardHtml = rawName => {
-      const cleanName = String(rawName || '').trim();
+      const norm = normalizeAppearTarget(rawName) || { name: String(rawName ?? '').trim() };
+      const cleanName = norm.name;
+      if (!cleanName) return '';
       const row = resolveRow(cleanName);
       const entry = row?.entry || { name: cleanName, domain: 'monster' };
       const domain = row?.domain || entry.domain || (entry.subkind === 'plant' ? 'plant' : 'monster');
@@ -962,130 +1208,361 @@ function createTextFloatController(host, options) {
       const unlocked = Boolean(row?.unlocked);
       const imageUnmasked = row ? Boolean(row.imageUnmasked) : Boolean(entry?.imageUnmasked);
       const rawImg = String(entry.imageUrl || entry.illustrationUrl || entry.image || '').trim();
-      const visualFallback = entry.fields?.['远景钩子'] || entry.fields?.['外观特征'] || entry.fields?.['外形'] || entry.fields?.['景象'] || '';
-      const hookText = String(entry.distantHook || entry.hook || entry.silhouette || visualFallback || (row ? distillBrief(entry) : '') || '远方隐约浮现未知的生态踪迹。').trim();
+      const hookText = resolveAppearHookProse(entry, row);
       const categoryText = String(entry.category || (isPlant ? '奇花异草' : '未知生灵')).trim();
       const displayName = unlocked ? (entry.name || cleanName) : `??? · ${categoryText}`;
       const btnLabel = isPlant ? '拨雾一探究竟' : '循迹近观';
+      const footHint = isPlant ? '上前拨看将在下一轮揭示植株细节' : '循声靠近将在下一轮揭示近距面貌';
       const hasImage = Boolean(rawImg);
-      const imgFaceHtml = hasImage
-        ? `<div class="aw-appear-face aw-appear-face--front" data-aw-appear-front="1" style="position:relative;cursor:pointer" title="点击卡片翻面查看远景描述">
-             <img src="${esc(rawImg)}" alt="" aria-hidden="true" style="display:block;width:100%;max-height:180px;object-fit:cover;border-radius:6px;${imageUnmasked ? '' : 'filter:brightness(0) contrast(1.15);'}">
-             <div style="font-size:11px;opacity:0.78;margin-top:4px;text-align:right">点击翻面阅读远景掠影 ↻</div>
-           </div>
-           <div class="aw-appear-face aw-appear-face--back" data-aw-appear-back="1" hidden style="cursor:pointer;padding:8px;background:rgba(139,115,85,0.08);border-radius:6px" title="点击翻回立绘面">
-             <div style="font-size:12.5px;line-height:1.55">${esc(hookText)}</div>
-             <div style="font-size:11px;opacity:0.78;margin-top:4px;text-align:right">点击翻回立绘 ↻</div>
+      const stageHtml = hasImage
+        ? `<div class="aw-appear-stage">
+             <div class="aw-appear-flipper" data-aw-appear-flip="1" role="button" tabindex="0" aria-label="点击翻面切换远景立绘与目击纪要">
+               <div class="aw-appear-face aw-appear-face--front" data-aw-appear-front="1" aria-hidden="false" title="点击卡片翻面查看远景目击描述">
+                 <div class="aw-appear-art-well">
+                   <img class="aw-appear-art-img" src="${esc(rawImg)}" alt="" aria-hidden="true" loading="lazy">
+                   <div class="aw-appear-mystery-seal" aria-hidden="true"><span>未知生态轮廓</span></div>
+                 </div>
+                 <div class="aw-appear-flip-cue">
+                   <span>${imageUnmasked ? '已辨明真容' : '远景未知剪影'}</span>
+                   <span>点击翻面阅读掠影 ↻</span>
+                 </div>
+               </div>
+               <div class="aw-appear-face aw-appear-face--back" data-aw-appear-back="1" aria-hidden="true" title="点击翻回立绘面">
+                 <div>
+                   <div class="aw-appear-back-kicker">◈ 远景目击纪要</div>
+                   <div class="aw-appear-hook-prose">${esc(hookText)}</div>
+                 </div>
+                 <div class="aw-appear-flip-cue">
+                   <span>生态掠影记录</span>
+                   <span>点击翻回立绘面 ↺</span>
+                 </div>
+               </div>
+             </div>
            </div>`
-        : `<div class="aw-appear-prose" style="padding:6px 2px;font-size:12.5px;line-height:1.55">${esc(hookText)}</div>`;
-      return `<div class="aw-world-appear-card" data-aw-world-appear="${esc(entry.name || cleanName)}" data-aw-appear-unresolved="${row ? '0' : '1'}" data-aw-appear-domain="${esc(domain)}" data-aw-appear-floor="${floorNum}" data-aw-has-image="${hasImage ? '1' : '0'}" data-aw-image-unmasked="${imageUnmasked ? '1' : '0'}" style="margin:8px 0;padding:10px 12px;border:1px solid rgba(139,115,85,0.45);border-radius:8px;background:rgba(246,241,231,0.92);color:#2c221e;box-shadow:0 2px 6px rgba(0,0,0,0.08)">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
-          <span style="font-weight:700;font-size:13px">✦ 生态远景 · ${esc(displayName)}</span>
-          <span style="font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(139,115,85,0.16)">${esc(categoryText)}</span>
+        : `<div class="aw-appear-prose-plaque">
+             <div class="aw-appear-back-kicker">◈ 远景目击纪要</div>
+             <div class="aw-appear-hook-prose">${esc(hookText)}</div>
+           </div>`;
+      return `<div class="aw-world-appear-card" data-aw-disclosure-injected="1" data-aw-world-appear="${esc(entry.name || cleanName)}" data-aw-appear-unresolved="${row ? '0' : '1'}" data-aw-appear-domain="${esc(domain)}" data-aw-appear-floor="${floorNum}" data-aw-has-image="${hasImage ? '1' : '0'}" data-aw-image-unmasked="${imageUnmasked ? '1' : '0'}" data-aw-flipped="0">
+        <div class="aw-appear-head">
+          <div class="aw-appear-title-stack">
+            <span class="aw-appear-eyebrow">✦ 生态远景掠影</span>
+            <span class="aw-appear-title">${esc(displayName)}</span>
+          </div>
+          <span class="aw-appear-cat-pill">${esc(categoryText)}</span>
         </div>
-        <div class="aw-appear-body" data-aw-appear-flip="${hasImage ? '1' : '0'}">${imgFaceHtml}</div>
-        <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px">
-          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name || cleanName)}" data-aw-inspect-floor="${floorNum}" style="padding:4px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(139,58,43,0.55);background:rgba(139,58,43,0.12);color:#8b3a2b;cursor:pointer;font-weight:600">${esc(btnLabel)}</button>
+        <div class="aw-appear-body">${stageHtml}</div>
+        <div class="aw-appear-foot">
+          <span class="aw-appear-foot-hint">${esc(footHint)}</span>
+          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name || cleanName)}" data-aw-inspect-floor="${floorNum}">${esc(btnLabel)}</button>
         </div>
       </div>`;
     };
+    const buildSingleBooksBannerHtml = it => {
+      const row = resolveRow(it.name);
+      const canonical = row?.entry?.name || it.name;
+      const secLabel = it.sections.join('、');
+      const chipsHtml = it.sections.map(sec => `<span class="aw-books-sec-chip">${esc(sec)}</span>`).join('');
+      return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
+        <div class="aw-books-info-main">
+          <span class="aw-books-seal">✦ 图鉴点亮</span>
+          <span class="aw-books-name">${esc(canonical)}</span>
+          ${chipsHtml}
+        </div>
+        <span class="aw-books-jump">查阅图鉴 ▸</span>
+      </div>`;
+    };
     const buildBooksInfoBannerHtml = rawBody => {
-      const lines = String(rawBody || '').split(/\r?\n|;/).map(s => s.trim()).filter(Boolean);
-      const items = [];
-      for (const line of lines) {
-        if (!line.includes('|')) continue;
-        const parts = line.split('|').map(s => s.trim()).filter(Boolean);
-        if (parts.length >= 2) {
-          const targetName = parts[0];
-          const secs = parts.slice(1);
-          items.push({ name: targetName, sections: secs });
-        }
-      }
+      const items = parseBooksItems(rawBody);
       if (!items.length) return '';
-      return items.map(it => {
-        const row = resolveRow(it.name);
-        const canonical = row?.entry?.name || it.name;
-        const secLabel = it.sections.join('、');
-        return `<div class="aw-books-info-banner" data-aw-books-info="${esc(canonical)}" data-aw-books-sections="${esc(secLabel)}" style="margin:6px 0;padding:6px 10px;border-left:3px solid #8b3a2b;border-radius:4px;background:rgba(139,115,85,0.12);font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer" title="点击在完整图鉴中查阅已解锁内容">
-          <span>✦ 图鉴记录更新 · <b>${esc(canonical)}</b> ｜ 已点亮「${esc(secLabel)}」</span>
-          <span style="font-size:11px;opacity:0.75">查阅图鉴 ▸</span>
-        </div>`;
-      }).join('');
+      return items.map(buildSingleBooksBannerHtml).join('');
     };
 
-    let mutated = false;
-    if (unresolvedCards.length) {
-      TF.mutating = true;
-      try {
-        for (const staleCard of unresolvedCards) {
-          const targetName = staleCard.getAttribute('data-aw-world-appear') || '';
-          if (targetName && resolveRow(targetName)) {
-            staleCard.outerHTML = buildAppearCardHtml(targetName);
-            mutated = true;
-          }
+    const htmlToNode = htmlStr => {
+      if (!htmlStr) return null;
+      const box = TF.doc.createElement('div');
+      box.innerHTML = htmlStr;
+      return box.firstElementChild || box.firstChild || null;
+    };
+    const isInjectedEl = node => Boolean(node && node.nodeType === 1 && (
+      node.getAttribute?.('data-aw-disclosure-injected') === '1'
+      || node.classList?.contains?.('aw-world-appear-card')
+      || node.classList?.contains?.('aw-books-info-banner')
+    ));
+    const walkPlainTextNodes = root => {
+      const out = [];
+      const visit = node => {
+        if (!node || isInjectedEl(node)) return;
+        if (node.nodeType === 3) {
+          out.push(node);
+          return;
         }
-      } finally {
-        TF.mutating = false;
+        const kids = node.childNodes ? Array.from(node.childNodes) : [];
+        for (const k of kids) visit(k);
+      };
+      visit(root);
+      return out;
+    };
+    const removeAdjacentBr = node => {
+      if (!node || !node.parentNode) return;
+      const isBr = n => Boolean(n && n.nodeType === 1 && String(n.nodeName || '').toUpperCase() === 'BR');
+      const isWs = n => Boolean(n && n.nodeType === 3 && !String(n.nodeValue || '').trim());
+      let prev = node.previousSibling;
+      while (prev && isWs(prev)) {
+        const ws = prev;
+        prev = prev.previousSibling;
+        if (typeof ws.remove === 'function') ws.remove();
+        else ws.parentNode?.removeChild?.(ws);
       }
-    }
-    const currentHtml = mutated ? (mesText.innerHTML || '') : rawHtml;
-    let nextHtml = currentHtml
-      .replace(/&lt;world_appear&gt;([\s\S]*?)&lt;\/world_appear&gt;|<world_appear>([\s\S]*?)<\/world_appear>/gi, (_, a, b) => buildAppearCardHtml(a || b))
-      .replace(/&lt;books_info&gt;([\s\S]*?)(?:&lt;\/books_info&gt;|$)|<books_info>([\s\S]*?)(?:<\/books_info>|$)/gi, (_, a, b) => buildBooksInfoBannerHtml(a || b));
+      if (isBr(prev)) {
+        if (typeof prev.remove === 'function') prev.remove();
+        else prev.parentNode?.removeChild?.(prev);
+      }
+      let next = node.nextSibling;
+      while (next && isWs(next)) {
+        const ws = next;
+        next = next.nextSibling;
+        if (typeof ws.remove === 'function') ws.remove();
+        else ws.parentNode?.removeChild?.(ws);
+      }
+      if (isBr(next)) {
+        if (typeof next.remove === 'function') next.remove();
+        else next.parentNode?.removeChild?.(next);
+      }
+    };
+    const replaceStandaloneLineInDom = (candidates, cardNode) => {
+      if (!cardNode) return false;
+      const candSet = new Set(candidates.map(s => String(s || '').trim()).filter(Boolean));
+      if (!candSet.size) return false;
+      for (const tn of walkPlainTextNodes(mesText)) {
+        const rawVal = String(tn.nodeValue || '');
+        if (!rawVal.trim()) continue;
+        const lines = rawVal.split(/\r?\n/);
+        const hitIdx = lines.findIndex(ln => candSet.has(ln.trim()));
+        if (hitIdx === -1) continue;
+        const parent = tn.parentNode;
+        if (!parent) continue;
+        // Verify that on this visual <br>-bounded line there are no sibling inline elements carrying extra prose on the same line.
+        const singleLineHit = lines.length === 1;
+        if (singleLineHit) {
+          const checkSide = dir => {
+            let cur = dir < 0 ? tn.previousSibling : tn.nextSibling;
+            while (cur) {
+              if (cur.nodeType === 1 && String(cur.nodeName || '').toUpperCase() === 'BR') return true;
+              if (isInjectedEl(cur)) return true;
+              if (String(cur.textContent ?? cur.nodeValue ?? '').trim()) return false;
+              cur = dir < 0 ? cur.previousSibling : cur.nextSibling;
+            }
+            return true;
+          };
+          if (!checkSide(-1) || !checkSide(1)) continue;
+          parent.insertBefore(cardNode, tn);
+          if (typeof tn.remove === 'function') tn.remove();
+          else parent.removeChild(tn);
+          removeAdjacentBr(cardNode);
+          return true;
+        }
+        const beforeTxt = lines.slice(0, hitIdx).join('\n');
+        const afterTxt = lines.slice(hitIdx + 1).join('\n');
+        if (beforeTxt.trim()) parent.insertBefore(TF.doc.createTextNode(beforeTxt), tn);
+        parent.insertBefore(cardNode, tn);
+        if (afterTxt.trim()) parent.insertBefore(TF.doc.createTextNode(afterTxt), tn);
+        if (typeof tn.remove === 'function') tn.remove();
+        else parent.removeChild(tn);
+        removeAdjacentBr(cardNode);
+        return true;
+      }
+      return false;
+    };
+    const insertAfterProseAnchor = (appearItem, cardNode) => {
+      if (!cardNode) return false;
+      const needleFull = appearItem.beforeAnchor ? `${appearItem.beforeAnchor}${appearItem.name}` : appearItem.name;
+      const blocks = typeof mesText.querySelectorAll === 'function'
+        ? Array.from(mesText.querySelectorAll('p, li, blockquote')).filter(el => !isInjectedEl(el))
+        : [];
+      let hitBlock = blocks.find(b => needleFull && (b.textContent || '').replace(/\s+/g, ' ').includes(needleFull))
+        || blocks.find(b => (b.textContent || '').includes(appearItem.name));
+      if (hitBlock && hitBlock.parentNode) {
+        hitBlock.parentNode.insertBefore(cardNode, hitBlock.nextSibling);
+        return true;
+      }
+      for (const tn of walkPlainTextNodes(mesText)) {
+        const val = String(tn.nodeValue || '');
+        if (!val.includes(appearItem.name)) continue;
+        const parent = tn.parentNode;
+        if (!parent) continue;
+        // Walk forward to the next <br> so we don't split the inline prose sentence.
+        let cursor = tn.nextSibling;
+        while (cursor && !(cursor.nodeType === 1 && String(cursor.nodeName || '').toUpperCase() === 'BR') && !isInjectedEl(cursor)) {
+          cursor = cursor.nextSibling;
+        }
+        parent.insertBefore(cardNode, cursor || null);
+        return true;
+      }
+      return false;
+    };
+    const cleanupPureWrapperParagraphs = () => {
+      if (typeof mesText.querySelectorAll !== 'function') return;
+      for (const p of Array.from(mesText.querySelectorAll('p'))) {
+        const kids = Array.from(p.childNodes || []);
+        const hasProse = kids.some(k => {
+          if (isInjectedEl(k)) return false;
+          if (k.nodeType === 1 && String(k.nodeName || '').toUpperCase() === 'BR') return false;
+          return Boolean(String(k.textContent ?? k.nodeValue ?? '').trim());
+        });
+        if (hasProse) continue;
+        const injectedKids = kids.filter(isInjectedEl);
+        const parent = p.parentNode;
+        if (!parent) continue;
+        for (const card of injectedKids) parent.insertBefore(card, p);
+        if (typeof p.remove === 'function') p.remove();
+        else parent.removeChild(p);
+      }
+    };
 
-    if (nextHtml !== currentHtml || mutated) {
-      TF.mutating = true;
-      try {
-        if (nextHtml !== currentHtml) mesText.innerHTML = nextHtml;
+    TF.mutating = true;
+    try {
+      if (existingInjected.length) {
+        if (rawSource != null && rawSource === mesText._awBaseRawSource && typeof mesText._awBaseSanitizedHtml === 'string') {
+          mesText.innerHTML = mesText._awBaseSanitizedHtml;
+        } else {
+          existingInjected.forEach(node => { const parent = node.parentNode; if (parent && typeof parent.removeChild === 'function') parent.removeChild(node); else if (typeof node.remove === 'function') node.remove(); });
+          mesText._awBaseSanitizedHtml = mesText.innerHTML || '';
+          mesText._awBaseRawSource = rawSource;
+        }
+      }
+
+      const curHtml = mesText.innerHTML || '';
+      const stillHasLiteral = /<(?:world_appear|books_info)\b/i.test(curHtml) || /&lt;(?:world_appear|books_info)&gt;/i.test(curHtml);
+      if (stillHasLiteral) {
+        const nextHtml = curHtml
+          .replace(/&lt;world_appear&gt;([\s\S]*?)&lt;\/world_appear&gt;|<world_appear>([\s\S]*?)<\/world_appear>/gi, (_, a, b) => {
+            const body = stripHtmlBits(a ?? b ?? '');
+            const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+            return lines.map(buildAppearCardHtml).join('') || '';
+          })
+          .replace(/&lt;books_info&gt;([\s\S]*?)(?:&lt;\/books_info&gt;|(?=&lt;(?:world_appear|books_info)\b)|$)|<books_info>([\s\S]*?)(?:<\/books_info>|(?=<(?:world_appear|books_info)\b)|$)/gi, (_, a, b) => buildBooksInfoBannerHtml(a ?? b ?? '') || '');
+        if (nextHtml !== curHtml) mesText.innerHTML = nextHtml;
+      } else if (rawHasTags) {
+        for (const app of parsed.appears) {
+          const cardNode = htmlToNode(buildAppearCardHtml(app.name));
+          if (!cardNode) continue;
+          const row = resolveRow(app.name);
+          const cands = Array.from(new Set([...(app.residues || []), app.name, row?.entry?.name].filter(Boolean)));
+          let placed = false;
+          if (app.standalone) placed = replaceStandaloneLineInDom(cands, cardNode);
+          if (!placed && !app.standalone) placed = insertAfterProseAnchor(app, cardNode);
+          if (!placed) placed = replaceStandaloneLineInDom(cands, cardNode) || insertAfterProseAnchor(app, cardNode);
+          if (!placed) mesText.appendChild(cardNode);
+        }
+        for (const bk of parsed.books) {
+          const bannerNode = htmlToNode(buildSingleBooksBannerHtml(bk));
+          if (!bannerNode) continue;
+          const placed = replaceStandaloneLineInDom(bk.residues, bannerNode);
+          if (!placed) mesText.appendChild(bannerNode);
+        }
+        cleanupPureWrapperParagraphs();
+      }
+
+      mesText.setAttribute?.('data-aw-disclosure-sig', desiredSig);
+      mesText._awLoreSig = '';
+
+      if (typeof mesText.querySelectorAll === 'function') {
+        const syncAppearCardAspect = artImg => {
+          const nw = artImg.naturalWidth || 0, nh = artImg.naturalHeight || 0;
+          const card = typeof artImg.closest === 'function' ? artImg.closest('.aw-world-appear-card') : null;
+          if (nw > 0 && nh > 0 && card) {
+            const ratio = nw / nh;
+            const idealCardW = ratio >= 1.18 ? 620 : Math.max(340, Math.min(620, Math.round(480 * ratio + 52)));
+            card.style.setProperty('--aw-appear-card-w', `${idealCardW}px`);
+          }
+        };
         mesText.querySelectorAll('[data-aw-appear-flip="1"]').forEach(flipEl => {
           flipEl.onclick = ev => {
+            if (ev && ev._awDisclosureHandled) return;
+            if (ev) ev._awDisclosureHandled = true;
             if (ev && ev.stopPropagation) ev.stopPropagation();
-            const front = flipEl.querySelector('[data-aw-appear-front]');
-            const back = flipEl.querySelector('[data-aw-appear-back]');
-            if (!front || !back) return;
-            const showingBack = !back.hasAttribute('hidden');
-            if (showingBack) {
-              back.setAttribute('hidden', '');
-              back.hidden = true;
-              front.removeAttribute('hidden');
-              front.hidden = false;
-            } else {
-              front.setAttribute('hidden', '');
-              front.hidden = true;
-              back.removeAttribute('hidden');
-              back.hidden = false;
-            }
+            toggleAppearCardFlip(flipEl);
           };
+          const artImg = flipEl.querySelector('.aw-appear-art-img');
+          if (artImg) {
+            artImg.onload = () => syncAppearCardAspect(artImg);
+            if (artImg.complete && artImg.naturalWidth > 0) syncAppearCardAspect(artImg);
+            artImg.onerror = () => {
+              const card = typeof flipEl.closest === 'function' ? flipEl.closest('.aw-world-appear-card') : null;
+              if (card && !card.classList.contains('is-flipped')) toggleAppearCardFlip(flipEl);
+            };
+          }
         });
         mesText.querySelectorAll('[data-aw-near-inspect]').forEach(btn => {
           btn.onclick = ev => {
+            if (ev && ev._awDisclosureHandled) return;
+            if (ev) ev._awDisclosureHandled = true;
             if (ev && ev.stopPropagation) ev.stopPropagation();
-            const targetName = btn.getAttribute('data-aw-near-inspect') || '';
-            const fl = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
-            const inspectFn = opts.api?.domains?.triggerNearInspection || opts.api?.codex?.triggerNearInspection || opts.triggerNearInspection;
-            if (typeof inspectFn === 'function') inspectFn(targetName, fl);
-            const card = typeof btn.closest === 'function' ? btn.closest('.aw-world-appear-card') : null;
-            if (card) {
-              card.setAttribute('data-aw-image-unmasked', '1');
-              const img = card.querySelector('img');
-              if (img) img.style.filter = 'none';
-            }
-            btn.textContent = '已记入下轮近观';
-            btn.disabled = true;
+            activateAppearNearInspect(btn);
           };
         });
         mesText.querySelectorAll('[data-aw-books-info]').forEach(banner => {
           banner.onclick = ev => {
+            if (ev && ev._awDisclosureHandled) return;
+            if (ev) ev._awDisclosureHandled = true;
             if (ev && ev.stopPropagation) ev.stopPropagation();
-            const targetName = banner.getAttribute('data-aw-books-info') || '';
-            const row = resolveRow(targetName);
-            const dom = row?.domain || 'monster';
-            if (typeof opts.onOpenCodex === 'function') opts.onOpenCodex({ domain: dom, name: targetName });
+            activateBooksInfoJump(banner);
           };
         });
-      } finally {
-        TF.mutating = false;
       }
+    } finally {
+      TF.mutating = false;
+    }
+  }
+  function findParentAppearCard(node) {
+    if (!node) return null;
+    if (typeof node.closest === 'function') {
+      const c = node.closest('.aw-world-appear-card');
+      if (c) return c;
+    }
+    let cur = node;
+    let guard = 0;
+    while (cur && guard++ < 12) {
+      if (cur.classList?.contains?.('aw-world-appear-card') || cur.getAttribute?.('data-aw-world-appear')) return cur;
+      cur = cur.parentElement || cur.parentNode;
+    }
+    return null;
+  }
+  function toggleAppearCardFlip(flipEl) {
+    if (!flipEl) return;
+    const card = findParentAppearCard(flipEl);
+    const front = flipEl.querySelector ? flipEl.querySelector('[data-aw-appear-front]') : null;
+    const back = flipEl.querySelector ? flipEl.querySelector('[data-aw-appear-back]') : null;
+    if (!card) return;
+    const nextFlipped = !card.classList.contains('is-flipped');
+    card.classList.toggle('is-flipped', nextFlipped);
+    card.setAttribute?.('data-aw-flipped', nextFlipped ? '1' : '0');
+    if (front) front.setAttribute?.('aria-hidden', nextFlipped ? 'true' : 'false');
+    if (back) back.setAttribute?.('aria-hidden', nextFlipped ? 'false' : 'true');
+  }
+  function activateAppearNearInspect(btn) {
+    if (!btn || btn.disabled) return;
+    const targetName = btn.getAttribute('data-aw-near-inspect') || '';
+    const fl = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
+    const inspectFn = opts.api?.domains?.triggerNearInspection || opts.api?.codex?.triggerNearInspection || opts.triggerNearInspection;
+    if (typeof inspectFn === 'function') inspectFn(targetName, fl);
+    const card = findParentAppearCard(btn);
+    if (card) card.setAttribute('data-aw-image-unmasked', '1');
+    btn.textContent = '已记入下轮近观';
+    btn.disabled = true;
+  }
+  function activateBooksInfoJump(banner) {
+    if (!banner) return;
+    const targetName = banner.getAttribute('data-aw-books-info') || '';
+    const matcher = buildCatalogMatcher();
+    const rows = findPublicTermRows(matcher.index || { byName: new Map() }, targetName);
+    const dom = rows[0]?.domain || 'monster';
+    const jumpDomain = dom === 'monster' || dom === 'plant' ? 'creature' : dom;
+    if (jumpDomain === 'weather' && typeof opts.onJumpToCodex === 'function') {
+      opts.onJumpToCodex(targetName);
+    } else if (typeof opts.onOpenCodex === 'function') {
+      opts.onOpenCodex(targetName, jumpDomain);
     }
   }
   function highlightMesText(mesText, matcher, detail, blockedReason) {
@@ -1164,7 +1641,28 @@ function createTextFloatController(host, options) {
   }
   function bindDocListeners(doc) {
     if (!doc || TF.docBound) return; TF.docBound = true; doc.addEventListener('click', ev => {
-      const tgt = ev && ev.target; const insideByClosest = el => el && typeof tgt?.closest === 'function' && Boolean(tgt.closest(`#${el.id}`)); const insidePop = TF.popover && (TF.popover === tgt || (typeof TF.popover.contains === 'function' && TF.popover.contains(tgt)) || insideByClosest(TF.popover)); const insideMini = TF.miniCodex && (TF.miniCodex === tgt || (typeof TF.miniCodex.contains === 'function' && TF.miniCodex.contains(tgt)) || insideByClosest(TF.miniCodex)); const isTerm = tgt && ((tgt.classList && typeof tgt.classList.contains === 'function' && tgt.classList.contains('aw-lore-term')) || (typeof tgt.closest === 'function' && Boolean(tgt.closest('.aw-lore-term')))); if (TF.miniOpen && !insideMini && !insidePop && !isTerm) {
+      const tgt = ev && ev.target;
+      if (tgt && typeof tgt.closest === 'function' && !(ev && ev._awDisclosureHandled)) {
+        const inspectBtn = tgt.closest('[data-aw-near-inspect]');
+        if (inspectBtn) {
+          ev._awDisclosureHandled = true;
+          activateAppearNearInspect(inspectBtn);
+          return;
+        }
+        const flipEl = tgt.closest('[data-aw-appear-flip="1"]');
+        if (flipEl) {
+          ev._awDisclosureHandled = true;
+          toggleAppearCardFlip(flipEl);
+          return;
+        }
+        const booksBanner = tgt.closest('[data-aw-books-info]');
+        if (booksBanner) {
+          ev._awDisclosureHandled = true;
+          activateBooksInfoJump(booksBanner);
+          return;
+        }
+      }
+      const insideByClosest = el => el && typeof tgt?.closest === 'function' && Boolean(tgt.closest(`#${el.id}`)); const insidePop = TF.popover && (TF.popover === tgt || (typeof TF.popover.contains === 'function' && TF.popover.contains(tgt)) || insideByClosest(TF.popover)); const insideMini = TF.miniCodex && (TF.miniCodex === tgt || (typeof TF.miniCodex.contains === 'function' && TF.miniCodex.contains(tgt)) || insideByClosest(TF.miniCodex)); const isTerm = tgt && ((tgt.classList && typeof tgt.classList.contains === 'function' && tgt.classList.contains('aw-lore-term')) || (typeof tgt.closest === 'function' && Boolean(tgt.closest('.aw-lore-term')))); if (TF.miniOpen && !insideMini && !insidePop && !isTerm) {
         closeMiniCodex();
       }
       if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {

@@ -86,6 +86,7 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
   const stack = [];
   let cursor = 0;
   let visible = '';
+  let disclosure = null;
   for (const token of source.matchAll(tokens)) {
     if (!stack.length) visible += source.slice(cursor, token.index);
     cursor = token.index + token[0].length;
@@ -97,7 +98,14 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
       } else if (!token[0].endsWith('/>')) stack.push(tag);
       if (!stack.length) visible += ' ';
     } else if (!stack.length) {
-      visible += tag === 'gametxt' || (preserveDisclosureTags && ['world_appear', 'books_info'].includes(tag)) ? token[0] : ' ';
+      if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info')) {
+        disclosure = token[0].startsWith('</') ? null : tag;
+        visible += token[0];
+      } else if (tag === 'gametxt') {
+        disclosure = null;
+        visible += token[0];
+      } else if (!disclosure) visible += ' ';
+      else if (tag === 'br') visible += '\n';
     }
   }
   if (!stack.length) visible += source.slice(cursor);

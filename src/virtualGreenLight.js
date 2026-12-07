@@ -253,8 +253,7 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unl
   const category = w3Scalar(rawClass, undefined, true) || '未明';
   const monster = kind === 'monster';
   const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, undefined, true) || '未明';
-  // A monster naming lookup does not grant access to its note, definition, abilities or drops.
-  // For a discovered card, explicit fragment keys—not the presence of a card or tier—authorize detail.
+  // This projection is for lookup/cues. Passive monster matches use renderMonster and their own budget.
   const lit = new Set(litKeys);
   const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, undefined)
     : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, undefined, occultEnabled) || w3Geometry(entry, occultEnabled)
@@ -497,7 +496,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const reason = observed ? `虚拟蓝灯扫描${hit.floor == null ? '近期消息' : `第${hit.floor}楼`}命中「${hit.term}」` : '';
     if(hit.ref.subkind==='monster'&&typeof renderMonster==='function'){
       const line=renderMonster(hit.entry);
-      if (!line) { block('生物域关闭'); continue; }
+      if (!line) { block('魔物条目未生成可投递文本'); continue; }
       if (passiveCost({ active: [], passive, resources: resourceLines }, passiveAnchor, [...creatureLines, line]) > passiveBudget) {
         block('Token预算截断'); continue;
       }

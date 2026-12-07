@@ -342,9 +342,16 @@ function creatureResourceRenderDetail(cfg) {
   const peek = c.peek || creatureResourcePeekState(UI, c.pageState, spec.kind, entryId);
   const known = Boolean(c.known);
   const browseAll = Boolean(c.browseAll);
+  const matCodex = awLoreCachedDomainCodex(api, 'material', null) || {};
+  const explicitPlantMask = spec.kind === 'plant' && matCodex.imageUnmasked && Object.prototype.hasOwnProperty.call(matCodex.imageUnmasked, entryId)
+    ? matCodex.imageUnmasked[entryId]
+    : (spec.kind === 'plant' && matCodex.imageUnmasked && entry?.name && Object.prototype.hasOwnProperty.call(matCodex.imageUnmasked, entry.name)
+      ? matCodex.imageUnmasked[entry.name]
+      : undefined);
+  const baseVisualUnlocked = known && explicitPlantMask !== false;
   const showTrueTitle = Boolean(known || browseAll || peek.title);
   const revealAll = Boolean(known || browseAll || peek.full);
-  const showTrueVisual = Boolean(known || browseAll);
+  const showTrueVisual = Boolean(browseAll || baseVisualUnlocked);
   const idInfo = formatCodexEntryIdentity(entry, spec.domainHint, showTrueTitle);
   const iconHtml = renderUiIcon(spec.iconKey, 18);
 
@@ -499,7 +506,7 @@ function creatureResourceBindDetailActions(container, cfg) {
     title: entry.name,
     maskedTitle: c.idInfo && c.idInfo.maskedTitle,
     cuePayload,
-    masked: !(c.known || c.browseAll),
+    masked: !((c.known && c.imageUnmasked !== false) || c.browseAll),
     onRender: render,
     fragmentSelector: spec.fragmentSelector,
     titleMaskSelector: spec.titleMaskSelector,

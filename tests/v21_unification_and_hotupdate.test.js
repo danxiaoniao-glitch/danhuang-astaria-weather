@@ -2,15 +2,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { persistVersionToHostScriptTree, cleanStaleOverrideOnBoot, compareSemver, extractBundleHeaderVersion, SCRIPT_REF_KEY } = require('../src/cdnUpdater');
+const { persistVersionToHostScriptTree, cleanStaleOverrideOnBoot, compareSemver, extractBundleHeaderVersion, SCRIPT_REF_KEY, SCRIPT_VERSION, fetchAndRunCdnBundle } = require('../src/cdnUpdater');
 const { evaluateUpdateState } = require('../src/versioning');
-const { parseWorldAppearAndBooksInfoTags, stripDisclosureTagsFromPromptText } = require('../src/creatures');
-const { triggerNearInspection } = require('../src/creaturePool');
+const { bootAstariaWeather } = require('../src/main');
+const { parseWorldAppearAndBooksInfoTags, parseCreatureEntries } = require('../src/creatures');
+const { readVisibleDossierText } = require('../src/dossierParser');
+const { creatureDisclosureState, replayCreatureJournal, applyDisclosureTagEvents } = require('../src/creatureJournal');
+const { buildCreatureNearEvent } = require('../src/creaturePool');
 const { impactLinkerWake } = require('../src/impactLinker');
 const { buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
 const { poolAdmPeriods } = require('../src/poolAdmission');
 const { normalizePeriodId, normalizePeriodIds, PERIOD_CANONICAL_LABELS } = require('../src/catalog/calendarCatalog');
-const { parseCreatureEntries } = require('../src/creatures');
 const { averageGradeWeight } = require('../src/catalog/creatureEcologyCatalog');
 
 test('grade and life-tier ranges average every matched default weight', () => {
@@ -23,10 +25,10 @@ test('hot update preserves folder tree, closes panels, and rejects raw github UR
   let closed = 0; let saved;
   const host = { localStorage: { getItem:()=>null, removeItem(){}, setItem(){} }, getScriptId:()=> 'script',
     getScriptTrees: ({ type } = {}) => type === 'global' ? [{ id:'folder', scripts:[{ id:'script', content:'// @ref old' }] }] : [],
-    updateScriptTreesWith: async tree => { saved = tree; } };
+    updateScriptTreesWith: async (update, opts) => { saved = update(host.getScriptTrees(opts)); } };
   const result = await persistVersionToHostScriptTree('v2.1.0', { host, closePanels:()=>closed++, url:'https://raw.githubusercontent.com/a/b/main/x.js' });
   assert.equal(result.ok, true); assert.equal(closed, 1); assert.equal(saved[0].scripts[0].id, 'script');
-  assert.match(result.url, /cdn\.jsdelivr\.net/); assert.doesNotMatch(result.url, /raw\.githubusercontent/);
+  assert.equal(result.url, 'https://cdn.jsdelivr.net/gh/a/b@main/x.js');
 });
 
 test('boot cleanup, prerelease/build semver, header extraction, and update red-dot convergence', () => {
@@ -40,20 +42,100 @@ test('boot cleanup, prerelease/build semver, header extraction, and update red-d
   assert.equal(typeof state, 'object');
 });
 
+test('boot runtime only reads the host script tree and clears an older override', () => {
+  const values = new Map([[SCRIPT_REF_KEY, '1.0.0']]);
+  let reads = 0, writes = 0;
+  const host = {
+    localStorage: { getItem: key => values.get(key), removeItem: key => values.delete(key), setItem: (key, value) => values.set(key, value) },
+    getVariables: () => ({}),
+    TavernHelper: {
+      getScriptId: () => 'x',
+      getScriptTrees: () => { reads++; return [{ id: 'x', content: '// @ref v2.1.0' }]; },
+      updateScriptTreesWith: () => { writes++; }
+    }
+  };
+  bootAstariaWeather(host);
+  try {
+    assert.equal(reads, 1);
+    assert.equal(writes, 0);
+    assert.equal(values.has(SCRIPT_REF_KEY), false);
+    assert.deepEqual(cleanStaleOverrideOnBoot({ ...host, getScriptTrees: () => { reads++; } }), { cleaned: false, ref: null });
+    assert.equal(reads, 1, 'never read tree without an override');
+    values.set(SCRIPT_REF_KEY, SCRIPT_VERSION);
+    assert.deepEqual(cleanStaleOverrideOnBoot({ localStorage: host.localStorage }), { cleaned: false, ref: null });
+    values.set(SCRIPT_REF_KEY, '1.0.0');
+    assert.deepEqual(cleanStaleOverrideOnBoot({ localStorage: host.localStorage }), { cleaned: true, ref: 'v' + SCRIPT_VERSION });
+  } finally { host.__astariaWeatherTeardown(); }
+});
+
+test('successful manual cdn switch executes then writes the host callback tree once; local updates do not persist', async () => {
+  let tree = [{ id: 'outer', folders: [{ id: 'inner', scripts: [{ id: 'self', content: '// @version v1.0.0', info: 'keep' }, { id: 'sibling' }] }] }];
+  const before = tree;
+  const values = new Map();
+  const actions = [];
+  const code = '// @version v99.0.0\nconst inner = "// @ref literal";\n' + '// remote executable content\n'.repeat(4);
+  const host = {
+    localStorage: { getItem: key => values.get(key), removeItem: key => values.delete(key), setItem: (key, value) => values.set(key, value) },
+    getScriptId: () => 'self', getScriptTrees: () => tree,
+    updateScriptTreesWith(update, scope) {
+      assert.deepEqual(scope, { type: 'global' });
+      actions.push('persist');
+      tree = update(tree);
+      return tree;
+    }
+  };
+  const opts = { fetcher: async () => ({ ok: true, text: async () => code }), closePanels: () => actions.push('close'),
+    dryRunExecutor: () => actions.push('execute') };
+  const cfg = { repo: 'a/b', targetVersion: '99.0.0' };
+  const first = fetchAndRunCdnBundle(host, cfg, opts);
+  assert.equal((await fetchAndRunCdnBundle(host, cfg, opts)).reason, 'switch_in_progress');
+  const result = await first;
+  assert.equal(result.ok, true);
+  assert.equal(result.persisted, true);
+  assert.deepEqual(actions, ['close', 'execute', 'persist']);
+  const script = tree[0].folders[0].scripts[0];
+  assert.equal(script.content, '// @ref v99.0.0\n' + code);
+  assert.equal(script.url, 'https://cdn.jsdelivr.net/gh/a/b@v99.0.0/dist/astaria-weather.bundle.js');
+  assert.equal(script.info, 'keep');
+  assert.deepEqual(tree[0].folders[0].scripts[1], { id: 'sibling' });
+  assert.equal(before[0].folders[0].scripts[0].content, '// @version v1.0.0');
+  assert.equal(values.has(SCRIPT_REF_KEY), false);
+  const unsupported = await fetchAndRunCdnBundle({ localStorage: host.localStorage }, cfg, opts);
+  assert.equal(unsupported.ok, true);
+  assert.equal(unsupported.persisted, false);
+  assert.equal(values.get(SCRIPT_REF_KEY), 'v99.0.0');
+  actions.length = 0;
+  const local = await fetchAndRunCdnBundle(host, { repo: '127.0.0.1:8080', targetVersion: '100.0.0' }, opts);
+  assert.equal(local.ok, true);
+  assert.equal(local.persisted, false);
+  assert.deepEqual(actions, ['close', 'execute']);
+  assert.equal(values.get(SCRIPT_REF_KEY), 'v99.0.0');
+});
+
 test('disclosure parser handles multiline/unclosed tags and display stripping is non-mutating', () => {
   const source = '前文\n<world_appear>霞翼蝶</world_appear>\n<books_info>霞翼蝶|外观特征';
   const catalog = [{ name: '霞翼蝶', fragments: [{ key: 'appearance', label: '外观特征' }] }];
   const parsed = parseWorldAppearAndBooksInfoTags(source, catalog);
   assert.equal(parsed.worldAppear[0]?.name, '霞翼蝶');
   assert.equal(parsed.booksInfo[0]?.entry?.name, '霞翼蝶');
-  const stripped = stripDisclosureTagsFromPromptText(source);
+  const stripped = readVisibleDossierText(source);
   assert.doesNotMatch(stripped, /<world_appear>|<books_info>/);
   assert.match(source, /<world_appear>/);
 });
 
+test('creature journal writes canonical disclosure ops and replays legacy spellings without unlocking distant appearances', () => {
+  const entry = { codexId: 'creature:霞翼蝶', fragments: [{ key: 'appearance' }] };
+  const events = applyDisclosureTagEvents([], { worldAppear: [entry], booksInfo: [{ entry, key: 'appearance' }] }, 2, [entry]);
+  assert.deepEqual(events.map(row => row.op), ['appear', 'books_info']);
+  const legacy = events.map((event, index) => ({ ...event, op: index ? 'booksInfo' : 'worldAppear' }));
+  assert.deepEqual(replayCreatureJournal(legacy, [entry]), replayCreatureJournal(events, [entry]));
+  assert.deepEqual(creatureDisclosureState(legacy, [entry]), creatureDisclosureState(events, [entry]));
+  assert.deepEqual(replayCreatureJournal(legacy.slice(0, 1), [entry]).unlocked, {});
+});
+
 test('near inspection unlocks creature fragments and rollback remains floor-addressable', () => {
   const entries = [{ name:'霞翼蝶', codexId:'creature:霞翼蝶', fragments:{ name:{revealed:false}, appearance:{revealed:false} } }];
-  const event = triggerNearInspection('霞翼蝶', 4, entries);
+  const event = buildCreatureNearEvent('霞翼蝶', 4, entries);
   assert.equal(event?.id, 'creature:霞翼蝶');
   assert.equal(event?.floor, 4);
 });
@@ -83,6 +165,19 @@ test('worldbook canonical fields preserve legacy aliases and period encodings', 
   }
   assert.deepEqual(normalizePeriodIds(['早晨','中午','黄昏','夜晚']), ['morning','noon','dusk','night']);
   assert.deepEqual(PERIOD_CANONICAL_LABELS, { morning:'早晨', noon:'中午', dusk:'黄昏', night:'夜晚', all:'全天' });
+});
+
+test('parseCreatureEntries populates both remoteHook and distantHook and buildWorldAppearPrompt resolves weather variant text', () => {
+  const { buildWorldAppearPrompt } = require('../src/creaturePool');
+  const raw = `清泉水团:\n  生物分类: 元素魔物\n  生命层级: 第一层级\n  远景钩子: 清澈溪石旁有一团微颤的透明水球 ；在小雨: 雨滴落入溪湾时，一团晶莹水球正欢快地接住雨丝\n  外形: 半透明清泉凝成的水团`;
+  const entry = parseCreatureEntries([{ comment: '[DLC][魔物][清泉水团]', content: raw }])[0];
+  assert.ok(entry.remoteHook.includes('清澈溪石旁'), 'remoteHook preserved');
+  assert.equal(entry.distantHook, entry.remoteHook, 'distantHook populated identically');
+  const promptRain = buildWorldAppearPrompt([{ entry, unlocked: false }], { weatherLabel: '小雨' });
+  assert.ok(promptRain.includes('雨滴落入溪湾时，一团晶莹水球正欢快地接住雨丝'), 'selects weather variant text');
+  assert.ok(!promptRain.includes('[object Object]'), 'never emits [object Object]');
+  const promptClear = buildWorldAppearPrompt([{ entry, unlocked: false }], { weatherLabel: '晴朗' });
+  assert.ok(promptClear.includes('清澈溪石旁有一团微颤的透明水球'), 'selects default first clause when weather unmatched');
 });
 
 test('production source includes the v2.1 unification hooks', () => {

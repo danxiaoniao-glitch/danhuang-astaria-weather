@@ -4,6 +4,7 @@ const { w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = requir
 const { memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
 const { parseWorldAppearAndBooksInfoTags } = require('./creatures');
 const { readVisibleDossierText } = require('./dossierParser');
+const { hostIsCompletedAssistant } = require('./hostResolver');
 
 // Static flora/material candidates. This module deliberately has no prompt injection,
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
@@ -311,12 +312,16 @@ function floraMaterialCreateDomain() {
   const persistence = createW3ResourcePersistence('material', 'seen');
   const replaySeen = persistence.journalReducer;
   persistence.journalReducer = (state, event) => {
+    // A distant appearance is logged without unlocking the plant or its appearance.
+    if (event?.op === 'worldAppear') return state;
     const seen = replaySeen(state, event);
-    if (event?.op !== 'booksInfo' || event.domain !== 'material' || !event.entryId || !event.key || !Number.isSafeInteger(event.floor)) return seen;
-    const sections = state.sectionFloors?.[event.entryId] || {};
-    if (Object.hasOwn(sections, event.key)) return seen;
-    return { ...seen, sectionFloors: { ...state.sectionFloors,
-      [event.entryId]: { ...sections, [event.key]: event.floor } } };
+    if (event?.domain !== 'material' || !event.entryId || !Number.isSafeInteger(event.floor)) return seen;
+    const keys = event.op === 'near' ? ['appearance', 'growth'] : event.op === 'booksInfo' && event.key ? [event.key] : [];
+    const sections = { ...state.sectionFloors?.[event.entryId] };
+    const missing = keys.filter(key => !Object.hasOwn(sections, key));
+    if (!missing.length) return seen;
+    for (const key of missing) sections[key] = event.floor;
+    return { ...seen, sectionFloors: { ...state.sectionFloors, [event.entryId]: sections } };
   };
   return { id: 'material', label: '植物与材料', version: 1, consumes: ['weather','creature','phenology'],
     skipSamplingInPureChassis: true,
@@ -331,8 +336,7 @@ function floraMaterialCreateDomain() {
       const index = memoStorageLoreNameIndex(entries);
       const held = inventory.flatMap(name => index.get(name) || []);
       const latest = turnCtx.chat?.at(-1);
-      const prose = latest && !latest.is_user && !latest.is_system && ['assistant', 'character', undefined].includes(latest.role)
-        ? memoStorageExtractNarrativeBody(latest.message ?? latest.mes ?? '') : '';
+      const prose = hostIsCompletedAssistant(latest) ? memoStorageExtractNarrativeBody(latest.message ?? latest.mes ?? '') : '';
       const mentioned = memoStorageBracketedLoreEntries(prose, entries, turnCtx.prefs?.weatherBracket);
       const known = new Set(journalState?.seen || []);
       const discoveries = [...held, ...mentioned].map(entry => floraMaterialEntryId(entry, entry.subkind || entry.domain)).filter(id => !known.has(id));
@@ -340,6 +344,7 @@ function floraMaterialCreateDomain() {
       const record = entryId => ({ domain: 'material', entryId, slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
         siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null, originFloor: turnCtx.msgId });
       return [...[...new Set([...delivered, ...discoveries])].filter(id => typeof id === 'string' && id).map(record),
+        ...(evalResult?.plantAppearances || []).map(entryId => ({ ...record(entryId), op: 'worldAppear' })),
         ...(evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }])];
     },
@@ -362,17 +367,16 @@ function floraMaterialCreateDomain() {
         turnCtx?.recentUserTexts?.[0] || '');
       const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
       const latest = turnCtx?.chat?.at(-1);
-      const assistant = latest && !latest.is_user && !latest.is_system && ['assistant', 'character', undefined].includes(latest.role)
-        && !latest.pending && !latest.streaming && !latest.hidden && !latest.is_hidden && !latest.deleted && !latest.is_deleted && latest.complete !== false;
-      const source = turnCtx?.allowCollect && assistant
+      const source = turnCtx?.allowCollect && hostIsCompletedAssistant(latest)
         ? readVisibleDossierText(latest.message ?? latest.mes ?? '', false, { preserveDisclosureTags: true }) : '';
-      const plantDisclosures = parseWorldAppearAndBooksInfoTags(source, catalog?.plants || []).booksInfo
-        .map(({ entry, key }) => ({ entryId: floraMaterialEntryId(entry, 'plant'), key }));
+      const disclosure = parseWorldAppearAndBooksInfoTags(source, catalog?.plants || []);
+      const plantAppearances = disclosure.worldAppear.map(entry => floraMaterialEntryId(entry, 'plant'));
+      const plantDisclosures = disclosure.booksInfo.map(({ entry, key }) => ({ entryId: floraMaterialEntryId(entry, 'plant'), key }));
       const sectionFloors = { ...journalState?.sectionFloors };
       for (const { entryId, key } of plantDisclosures) {
         sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
       }
-      return {...resources, pickedIds, resourceIntent:intent, plantDisclosures, sectionFloors};
+      return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors};
     },
     evaluateSilent: () => ({ plants: [], materials: [], all: [], candidates: [], rows: [], promptText: '', tokenCount: 0, empty: true })
   };
@@ -432,8 +436,8 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
         baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
-        distantHook: floraMaterialDisplayText(entry.distantHook || floraMaterialField(entry, '远景钩子') || floraMaterialField(entry, '外观特征', '外形', '景象', '核心定义').split(/[。！？；\n]/)[0]) || '远处可见一抹植物轮廓', weight,
-        siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
+        distantHook: floraMaterialDisplayText(entry.distantHook || floraMaterialField(entry, '远景钩子') || floraMaterialField(entry, '外观特征', '外形', '景象', '核心定义').split(/[。！？；\n]/)[0]) || '远处可见一抹植物轮廓',
+        weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         guaranteed, guaranteedEffective: guaranteed && weight > 0, localGatePassed, active: weight > 0,
         nextEligibleSlot: null, gates: { ...gate, source: !sourceBlocked, muted: !muted, exclusive: !exclusiveBlocked },
         reason: !gate.ok ? 'hard-gate' : sourceBlocked ? 'source-creature-unsatisfied' : muted ? 'muted' : exclusiveBlocked ? 'exclusive-locked' : weight > 0 ? null : 'zero-weight' });

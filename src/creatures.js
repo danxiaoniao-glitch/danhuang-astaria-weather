@@ -454,9 +454,11 @@ function parseCreatureEntries(entries) {
       rarityLabel,
       explicitRarityWeight,
       rarityBase: explicitRarityWeight ?? ECOLOGY_FREQUENCY_BASE[rarityLabel] ?? gradeWeight ?? 1,
+      remoteHook: fields['远景钩子'] || '',
+      distantHook: fields['远景钩子'] || '',
       ...(w3Entity?{biomeIds:rule.biomeIds||rule.ecologicalProfile?.biomeIds||[],admission,scheduleKind:admission.scheduleKind}:{}),
       ...(authored?{diagnostics:authored.diagnostics}:{}),
-      ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,remoteHook:fields['远景钩子']||'',occultProperty:fields['性质与神秘学定性']||null}:{}),
+      ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,occultProperty:fields['性质与神秘学定性']||null}:{}),
       rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
     };
     if(!w3Entity)Object.defineProperty(record,'admission',{value:admission});
@@ -682,20 +684,27 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   const entries = Array.isArray(catalog) ? catalog : Object.values(catalog || {});
   const resolve = name => {
     const key = String(name || '').normalize('NFKC').trim();
-    return entries.find(entry => [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key)) || null;
+    return key ? entries.find(entry => [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key)) || null : null;
   };
+  const disclosureLines = block => block.replace(/<br\b[^>]*>/gi, '\n')
+    .replace(/<\/?[a-z][\w-]*\b[^>]*>/gi, '').replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
+    .replace(/[ \t]*\r?\n[ \t]*(?=[|｜])|(?<=[|｜])[ \t]*\r?\n[ \t]*/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const worldAppear = [];
-  const worldRe = /<world_appear>\s*([\s\S]*?)\s*(?:<\/world_appear>|(?=<|$))/gi;
-  for (const match of source.matchAll(worldRe)) { const entry = resolve(match[1]); if (entry) worldAppear.push(entry); }
+  const worldRe = /<world_appear\b[^>]*>([\s\S]*?)(?:<\/world_appear\s*>|(?=<\/?(?:world_appear|books_info)\b|$))/gi;
+  for (const block of source.matchAll(worldRe)) for (const line of disclosureLines(block[1])) {
+    const entry = resolve(line) || resolve(line.split(/[|｜]/)[1]);
+    if (entry) worldAppear.push(entry);
+  }
   const booksInfo = [];
-  const booksRe = /<books_info>([\s\S]*?)(?:<\/books_info>|(?=<[^\n]*>|$))/gi;
-  for (const block of source.matchAll(booksRe)) for (const line of block[1].split(/\r?\n/)) {
-    const parts = line.split('|').map(value => value.trim()).filter(Boolean);
+  const booksRe = /<books_info\b[^>]*>([\s\S]*?)(?:<\/books_info\s*>|(?=<\/?(?:world_appear|books_info)\b|$))/gi;
+  for (const block of source.matchAll(booksRe)) for (const line of disclosureLines(block[1])) {
+    const parts = line.split(/[|｜]/).map(part => part.trim());
     if (parts.length < 2) continue;
-    const entry = resolve(parts.shift());
+    const direct = resolve(parts[0]);
+    const entry = direct || (parts.length >= 3 ? resolve(parts[1]) : null);
     if (!entry) continue;
     const aliases = { '外观': ['外观特征', '外形', '景象'], '外观特征': ['外观', '外形', '景象'], '外形': ['外观', '外观特征', '景象'], '景象': ['外观', '外观特征', '外形'] };
-    for (const title of parts) {
+    for (const title of parts.slice(direct ? 1 : 2)) {
       const normalizedTitle = title.normalize('NFKC');
       const fragments = entry.fragments || [];
       const fragment = fragments.find(item => disclosureFragmentTitle(item)?.normalize('NFKC') === normalizedTitle || item.key === title)
@@ -705,10 +714,6 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   }
   return { worldAppear, booksInfo };
 }
-function stripDisclosureTagsFromPromptText(text) {
-  return String(text || '').replace(/<\/?(?:world_appear|books_info)>/gi, '');
-}
-
 module.exports = { readEnvironment, evaluateGates, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
   WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines,
-  parseWorldAppearAndBooksInfoTags, stripDisclosureTagsFromPromptText };
+  parseWorldAppearAndBooksInfoTags };

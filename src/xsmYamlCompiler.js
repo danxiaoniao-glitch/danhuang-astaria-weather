@@ -333,7 +333,7 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
         const rp=`${row.key}[${i}]`,o=object(rule,rp,section);if(!o)continue;
         const t=rule.entries?.find(x=>x.key==='目标')||rule;
         const axis=enumValueSilent(o.axis,aftermath?'aftermath':'companion');
-        if(!axis){if(enumValueSilent(o.axis,'axis')||o.axis==='严寒')reserved(t,`${rp}.目标`);else badEnum(t,`${rp}.目标`);continue;}
+        if(!axis){if(enumValueSilent(o.axis,'axis')||enumValueSilent(o.axis,'retiredAxis')||o.axis==='严寒')reserved(t,`${rp}.目标`);else badEnum(t,`${rp}.目标`);continue;}
         if(!aftermath&&Math.abs(o.offset)>20){reserved(rule.entries.find(x=>x.key==='偏移')||rule,`${rp}.偏移`);continue;}
         if(!Number.isFinite(o.offset)||aftermath&&!Number.isSafeInteger(o.duration)){if(!rule.entries.some(x=>x.key==='偏移')||aftermath&&!rule.entries.some(x=>x.key==='持续'))badEnum(rule,rp,['目标','偏移',...(aftermath?['持续']:[])]);continue;}
         values.push({axis,offset:o.offset,...(aftermath?{duration:o.duration}:{})});

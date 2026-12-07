@@ -3,9 +3,10 @@ const { logTextFloatDebug } = require('./hostResolver');
 
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const { SCRIPT_VERSION, fetchRemoteVersionTags, evaluateUpdateState, compareSemVer } = require('./versioning');
+const { SCRIPT_VERSION, fetchRemoteVersionTags, evaluateUpdateState, compareSemVer, parseSemVer } = require('./versioning');
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
+const CDN_SCRIPT_REF_PATTERN = /^(\s*\/\/\s*@ref[ \t]+)([^\s*]+)/im;
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'cdn.jsdelivr.net'];
 
 function getStorageSafe(host) {
@@ -110,10 +111,25 @@ function buildJsdelivrUrls(cfg) {
   return JSDELIVR_HOSTS.map(domain => `https://${domain}/gh/${repo}@${ref}/${filePath}${mutable ? `?t=${Date.now()}` : ''}`);
 }
 
-async function fetchAndRunCdnBundle(host, cfg, opts) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
-  const o = opts || {};
+function fetchAndRunCdnBundle(host, cfg, opts = {}) {
+  const h = host || globalThis;
+  const top = (() => { try { return h.top || h; } catch { return h; } })();
+  if (switchingPromise || top.__astariaCdnSwitch) return Promise.resolve({ ok: false, reason: 'switch_in_progress', message: '热更正在进行' });
+  const epoch = ++switchEpoch;
+  switchingPromise = Promise.resolve().then(() => {
+    if (opts.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
+    return runCdnBundleSwitch(h, top, opts.saveConfig ? saveCdnConfig(h, cfg) : cfg, opts);
+  }).finally(() => {
+    if (switchEpoch === epoch) {
+      if (top.__astariaCdnSwitch === switchingPromise) delete top.__astariaCdnSwitch;
+      switchingPromise = null;
+    }
+  });
+  top.__astariaCdnSwitch = switchingPromise;
+  return switchingPromise;
+}
+
+async function runCdnBundleSwitch(h, TOP, cfg, o) {
   const urls = buildJsdelivrUrls(cfg);
   if (!urls.length) return { ok: false, reason: 'invalid_repo', message: '未配置有效的 GitHub 仓库（格式：用户名/仓库名）' };
 
@@ -213,39 +229,46 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
   if (remoteVersion && compareSemver(remoteVersion, currentVersion) < 0 && !allowDowngrade) {
     return { ok: false, reason: 'stale_cache', remoteVersion, currentVersion, url: fetchedFrom, message: `拒绝低于当前版本的远端包（${remoteVersion} < ${currentVersion}）` };
   }
-  if (o.dryRunExecutor) {
-    if (typeof TOP.__astariaWeatherTeardown === 'function') {
-      try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
-    }
-    TOP.__ASTARIA_CDN_BOOT_GUARD__ = normalizeCdnRef(cfg && cfg.targetVersion);
-    await o.dryRunExecutor(fetchedCode, fetchedFrom);
-    return { ok: true, url: fetchedFrom, message: `已热更加载 ${normalizeCdnRef(cfg && cfg.targetVersion)}（${fetchedFrom.split('/')[2]}）` };
-  }
-
+  if (o.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
+  const targetRef = normalizeCdnRef(cfg?.targetVersion);
   try {
-    TOP.__ASTARIA_CDN_BOOT_GUARD__ = normalizeCdnRef(cfg && cfg.targetVersion);
+    o.closePanels?.();
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = targetRef;
     if (typeof TOP.__astariaWeatherTeardown === 'function') {
       try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
     }
     logTextFloatDebug('CDN execute', { status: 'starting', url: fetchedFrom, targetRef: TOP.__ASTARIA_CDN_BOOT_GUARD__ });
-    const blob = new Blob([fetchedCode], { type: 'application/javascript;charset=utf-8' });
-    const moduleUrl = URL.createObjectURL(blob);
-    try {
-      await import(moduleUrl);
-    } catch (impErr) {
-      // Fallback for WebViews whose CSP restricts blob: module imports
-      logTextFloatDebug('CDN execute', { status: 'blob_import_failed_try_eval', error: impErr?.message });
-      (0, eval)(fetchedCode);
-    } finally {
-      try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
+    if (o.dryRunExecutor) await o.dryRunExecutor(fetchedCode, fetchedFrom);
+    else {
+      const blob = new Blob([fetchedCode], { type: 'application/javascript;charset=utf-8' });
+      const moduleUrl = URL.createObjectURL(blob);
+      try {
+        await import(moduleUrl);
+      } catch (impErr) {
+        // Fallback for WebViews whose CSP restricts blob: module imports
+        logTextFloatDebug('CDN execute', { status: 'blob_import_failed_try_eval', error: impErr?.message });
+        (0, eval)(fetchedCode);
+      } finally {
+        try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
+      }
     }
     logTextFloatDebug('CDN execute', { status: 'remote_script_executed', url: fetchedFrom });
-    return { ok: true, url: fetchedFrom, message: `已从 jsDelivr 热更载入 ${normalizeCdnRef(cfg && cfg.targetVersion)}，无需重导脚本` };
   } catch (e) {
     TOP.__ASTARIA_CDN_BOOT_GUARD__ = '';
     logTextFloatDebug('CDN execute', { status: 'failed', url: fetchedFrom, error: e?.message });
     return { ok: false, reason: 'exec_failed', message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
   }
+
+  let persisted = false;
+  if (!readLocalCdnUrl(fetchedFrom)) {
+    // The previous runtime was intentionally torn down; its lifecycle token cannot guard this write.
+    const persistRes = await persistVersionToHostScriptTree(targetRef, {
+      host: h, repo: cfg?.repo, filePath: cfg?.filePath, url: fetchedFrom, code: fetchedCode
+    });
+    persisted = persistRes.ok;
+    if (!persisted) try { getStorageSafe(h)?.setItem(SCRIPT_REF_KEY, targetRef); } catch {}
+  }
+  return { ok: true, url: fetchedFrom, persisted, message: `已热更载入 ${targetRef}（${new URL(fetchedFrom).host}）` };
 }
 
 function scheduleInitialAutoReload(host, opts) {
@@ -396,7 +419,6 @@ function scanHostScript(rawHost) {
   let scriptId = ''; try { scriptId = typeof host.getScriptId === 'function' ? String(host.getScriptId() || '') : ''; } catch {}
   if (!scriptId) { try { scriptId = String(host.getIframeName?.() || '').match(/TH-script--[^-]+--(.+)$/)?.[1] || ''; } catch {} }
   const scopes = ['global', 'character', 'preset'];
-  const refPattern = /@ref\s+([^\s*]+)/i;
   const walk = (node, seen) => {
     if (!node || typeof node !== 'object' || seen.has(node)) return null; seen.add(node);
     if (Array.isArray(node)) {
@@ -405,7 +427,7 @@ function scanHostScript(rawHost) {
     }
     const id = String(node.id ?? node.scriptId ?? node.name ?? '');
     const body = String(node.content ?? node.script ?? node.code ?? '');
-    if (scriptId && id === scriptId) return { node, currentRef: body.match(refPattern)?.[1] || null };
+    if (scriptId && id === scriptId) return { node, currentRef: body.match(CDN_SCRIPT_REF_PATTERN)?.[2] || extractBundleHeaderVersion(body) || null };
     for (const child of Array.isArray(node.scripts) ? node.scripts : []) { const hit = walk(child, seen); if (hit) return hit; }
     for (const child of Array.isArray(node.folders) ? node.folders : []) { const hit = walk(child, seen); if (hit) return hit; }
     return null;
@@ -418,32 +440,63 @@ function scanHostScript(rawHost) {
   return { scriptId, scope: null, currentRef: null, node: null };
 }
 function cleanStaleOverrideOnBoot(rawHost) {
-  const host = rawHost || globalThis; const scan = scanHostScript(host); const storage = getStorageSafe(host);
-  let overrideRef = null; try { overrideRef = storage?.getItem(SCRIPT_REF_KEY); } catch {}
-  if (scan.currentRef && scan.currentRef === overrideRef) { try { storage.removeItem(SCRIPT_REF_KEY); } catch {} return { cleaned: true, ref: scan.currentRef }; }
-  return { cleaned: false, ref: scan.currentRef || null };
+  const host = rawHost || globalThis;
+  const storage = getStorageSafe(host);
+  try {
+    const overrideRef = storage?.getItem(SCRIPT_REF_KEY);
+    if (!overrideRef) return { cleaned: false, ref: null };
+    const scan = scanHostScript(host);
+    const stale = scan.currentRef
+      ? normalizeCdnRef(scan.currentRef) === normalizeCdnRef(overrideRef) ||
+        Boolean(parseSemVer(scan.currentRef) && parseSemVer(overrideRef) && compareSemver(scan.currentRef, overrideRef) >= 0)
+      : !scan.node && Boolean(parseSemVer(overrideRef) && compareSemver(SCRIPT_VERSION, overrideRef) > 0);
+    if (!stale) return { cleaned: false, ref: scan.currentRef || null };
+    storage.removeItem(SCRIPT_REF_KEY);
+    return { cleaned: true, ref: scan.currentRef || ('v' + SCRIPT_VERSION) };
+  } catch { return { cleaned: false, ref: null }; }
 }
 function cleanPersistUrl(url) {
-  const value = String(url || '').replace(/^https?:\/\/raw\.githubusercontent\.com/i, 'https://cdn.jsdelivr.net');
-  return value.replace(/[?#].*$/, '').replace('cdn.jsdelivr.net/', 'cdn.jsdelivr.net/gh/');
+  return String(url || '').replace(/[?#].*$/, '')
+    .replace(/^https?:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/([^/]+)\//i, 'https://cdn.jsdelivr.net/gh/$1@$2/');
 }
 async function persistVersionToHostScriptTree(targetRef, opts = {}) {
-  const host = opts.host || globalThis; if (opts.closePanels) opts.closePanels(); if (opts.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
-  const scan = scanHostScript(host), scope = scan.scope || 'global'; if (!scan.node) return { ok: false, reason: 'script_not_found' };
-  const url = cleanPersistUrl(opts.url || `https://cdn.jsdelivr.net/gh/${normalizeCdnRepo(opts.repo || DEFAULT_CDN_REPO)}@${normalizeCdnRef(targetRef)}/${opts.filePath || getDefaultBundleFile()}`);
-  let trees; try { trees = host.getScriptTrees?.({ type: scope }); } catch { return { ok: false, reason: 'tree_read_failed' }; }
-  const tree = Array.isArray(trees) ? trees : []; let found = false;
-  const clone = node => { if (Array.isArray(node)) return node.map(clone); if (!node || typeof node !== 'object') return node; const next = { ...node }; const nodeId = String(node.id ?? node.scriptId ?? node.name ?? ''); if (node === scan.node || (scan.scriptId && nodeId === scan.scriptId)) { found = true; next.content = String(node.content || '').replace(/(@ref\s+)[^\s*]+/i, `$1${targetRef}`); next.url = url; } if (Array.isArray(node.scripts)) next.scripts = node.scripts.map(clone); if (Array.isArray(node.folders)) next.folders = node.folders.map(clone); return next; };
-  const updated = tree.map(clone); if (!found) return { ok: false, reason: 'script_not_found' };
-  const updater = host.updateScriptTreesWith; if (typeof updater !== 'function') return { ok: false, reason: 'update_api_missing' };
-  let timer; try { await Promise.race([Promise.resolve(updater(updated, { type: scope })), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 3500); })]);
-    const storage = getStorageSafe(host); storage?.removeItem?.(SCRIPT_REF_KEY); storage?.setItem?.('__astaria_weather_update_receipt__', JSON.stringify({ ref: targetRef, url, at: Date.now() })); return { ok: true, ref: targetRef, url };
-  } catch (error) { return { ok: false, reason: error.message === 'timeout' ? 'timeout' : 'update_failed', error }; } finally { clearTimeout(timer); }
+  const host = opts.host || globalThis;
+  let timer;
+  try {
+    if (opts.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
+    opts.closePanels?.();
+    if (typeof host.updateScriptTreesWith !== 'function') return { ok: false, reason: 'update_api_missing' };
+    const scan = scanHostScript(host);
+    if (!scan.node) return { ok: false, reason: 'script_not_found' };
+    const url = cleanPersistUrl(opts.url || `https://cdn.jsdelivr.net/gh/${normalizeCdnRepo(opts.repo || DEFAULT_CDN_REPO)}@${normalizeCdnRef(targetRef)}/${opts.filePath || getDefaultBundleFile()}`);
+    let found = false;
+    const replace = node => {
+      if (Array.isArray(node)) return node.map(replace);
+      if (!node || typeof node !== 'object') return node;
+      if (String(node.id ?? node.scriptId ?? node.name ?? '') === scan.scriptId) {
+        found = true;
+        const field = ['content', 'script', 'code'].find(key => typeof node[key] === 'string') || 'content';
+        const code = opts.code ?? node[field] ?? '';
+        const content = CDN_SCRIPT_REF_PATTERN.test(code) ? code.replace(CDN_SCRIPT_REF_PATTERN, (_, prefix) => prefix + targetRef) : `// @ref ${targetRef}\n${code}`;
+        return { ...node, [field]: content, url };
+      }
+      return { ...node, ...(Array.isArray(node.scripts) ? { scripts: node.scripts.map(replace) } : {}),
+        ...(Array.isArray(node.folders) ? { folders: node.folders.map(replace) } : {}) };
+    };
+    await Promise.race([
+      Promise.resolve(host.updateScriptTreesWith(replace, { type: scan.scope })),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 3500); })
+    ]);
+    if (!found) return { ok: false, reason: 'script_not_found' };
+    try {
+      const storage = getStorageSafe(host);
+      storage?.removeItem(SCRIPT_REF_KEY);
+      storage?.setItem('__astaria_weather_update_receipt__', JSON.stringify({ ref: targetRef, url, at: Date.now() }));
+    } catch { /* Script tree write succeeded even if local storage is blocked. */ }
+    return { ok: true, ref: targetRef, url };
+  } catch (error) { return { ok: false, reason: error?.message === 'timeout' ? 'timeout' : 'update_failed', error }; }
+  finally { clearTimeout(timer); }
 }
 const compareSemver = compareSemVer;
 function extractBundleHeaderVersion(code) { const head = String(code || '').slice(0, 2048); return head.match(/\/\/\s*@version\s+v?([0-9]+(?:\.[0-9]+){1,2})/i)?.[1] || head.match(/SCRIPT_VERSION\s*=\s*['"]v?([0-9.]+)['"]/i)?.[1] || null; }
-function persistSessionState(state, host = globalThis) { const payload = JSON.stringify(state || {}), storage = host.sessionStorage; try { storage?.setItem?.('__AW_SESSION_STATE__', payload); } catch (error) { if (error?.name === 'QuotaExceededError') try { storage?.setItem?.('__AW_SESSION_STATE__', JSON.stringify({ version: state?.version, ref: state?.ref })); } catch {} } try { host.__AW_SESSION_HANDOFF__ = state || {}; } catch {} return state; }
-function hydrateSessionState(host = globalThis) { try { const raw = host.sessionStorage?.getItem?.('__AW_SESSION_STATE__'); if (raw) return JSON.parse(raw); } catch {} return host.__AW_SESSION_HANDOFF__ || null; }
-function applyPendingSelfBoot(opts = {}) { if (!opts.pendingSelfBoot) return false; if (opts.isGenerating?.() || opts.isPanelOpened?.()) return false; const pending = opts.pendingSelfBoot; opts.execute?.(pending); return true; }
-
-module.exports = { SCRIPT_VERSION, createCdnVersionChecker, DEFAULT_CDN_REPO, SCRIPT_REF_KEY, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, scanHostScript, cleanStaleOverrideOnBoot, persistVersionToHostScriptTree, compareSemver, extractBundleHeaderVersion, persistSessionState, hydrateSessionState, applyPendingSelfBoot };
+module.exports = { SCRIPT_VERSION, createCdnVersionChecker, DEFAULT_CDN_REPO, SCRIPT_REF_KEY, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, scanHostScript, cleanStaleOverrideOnBoot, persistVersionToHostScriptTree, compareSemver, extractBundleHeaderVersion };

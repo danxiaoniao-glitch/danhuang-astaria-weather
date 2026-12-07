@@ -1,5 +1,6 @@
 const { domainFrozenDto } = require('./domainRegistry');
-const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety } = require('./envKernel');
+const { hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./hostResolver');
+const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety, isEnvironmentCrossTickAxis } = require('./envKernel');
 const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluatePhenology, preparePhenologyReplay } = require('./phenology');
 const { isEnvironmentTextConfigRow, readWorldbookEnvironmentText } = require('./environmentTextConfig');
@@ -10,9 +11,8 @@ const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoP
 const { evaluateCreature } = require('./creatures');
 const { biomeLexTable } = require('./biomeLexicon');
 const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
-  appendCreatureDisclosureRule } = require('./creaturePool');
+  appendCreatureDisclosureRule, buildCreatureNearEvent } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
-const { triggerNearInspection } = require('./creaturePool');
 const { hashStr } = require('./poolKernel');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { parseWorldTime, resolveOpeningTime } = require('./calendar');
@@ -297,28 +297,24 @@ function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, tu
   const permitted = new Set(spec.modifierAxes || (spec.id === 'creature'
     ? ['axis.temperature','axis.moisture','axis.mana','axis.intensity','axis.safety','ecology.multiplier'] : []));
   const {environmentPatch,ecologyMultiplier,nextEffects} = modifiers;
-  const shape = {axes:{...envView.axes},ecology:{...envView.ecology},atmosphere:{...envView.atmosphere}};
-  const allowed = {axes:['temperature','moisture','mana','intensity','safety'],ecology:['vitality','humanActivity'],atmosphere:['windSpeed']};
-  const bound = (value,max=100)=>Math.min(max,Math.max(0,value));
-  const scope = section=>section === 'axes'?'axis':section;
+  const axes = { ...envView.axes };
   let changed = false;
-  for (const [section,keys] of Object.entries(allowed)) for (const key of keys) {
-    const value = environmentPatch?.[section]?.[key];
-    if (Number.isFinite(value) && permitted.has(`${scope(section)}.${key}`)) {
-      shape[section][key] = bound(value,section==='atmosphere'?10:100);
+  for (const [key, value] of Object.entries(environmentPatch?.axes || {})) {
+    const axis = `axis.${key}`;
+    if (Number.isFinite(value) && permitted.has(axis) && isEnvironmentCrossTickAxis(axis)) {
+      axes[key] = Math.min(100, Math.max(0, value));
       changed = true;
     }
   }
-  if (changed) envView = domainFrozenDto(projectSiteSafety({...envView,...shape},shape.axes.safety));
-  const ecology = {...blackboard.ecology,vitality:envView.ecology.vitality,humanActivity:envView.ecology.humanActivity};
+  if (changed) envView = domainFrozenDto(projectSiteSafety({ ...envView, axes }, axes.safety));
+  const ecology = { ...blackboard.ecology, ...envView.ecology };
   if (Number.isFinite(ecologyMultiplier)&&permitted.has('ecology.multiplier')) ecology.multiplier=Math.min(10,Math.max(.05,ecologyMultiplier));
-  blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,environment:envView}),ecology:Object.freeze(ecology),
-    atmosphere:Object.freeze({...blackboard.atmosphere,...envView.atmosphere})});
+  blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,environment:envView}),ecology:Object.freeze(ecology)});
   const effects = [];
   const slot = envView.time?.totalSlots;
   if (Number.isSafeInteger(slot) && Number.isSafeInteger(turnCtx.msgId)) for (const effect of Array.isArray(nextEffects)?nextEffects:[]) {
     if (!permitted.has(effect?.axis) || !Number.isFinite(effect.offset)) continue;
-    if (!/^(?:axis\.(?:temperature|moisture|mana|intensity|safety)|ecology\.(?:vitality|humanActivity)|atmosphere\.windSpeed|slot\.(?:heat|cold|drought|mana|imbalance))$/.test(effect.axis)) continue;
+    if (!isEnvironmentCrossTickAxis(effect.axis)) continue;
     if (!Number.isSafeInteger(effect.expiresAt) || effect.expiresAt<slot || effect.expiresAt>slot+1440) continue;
     effects.push({...effect,sourceDomain:spec.id});
   }
@@ -608,10 +604,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const resync = () => syncLatest(false, { skipCodex: true });
   let runtimeReadCache = null;
   function effectiveMaxFloor() {
-    const hasChatSource = typeof h.getLastMessageId === 'function'
-      || typeof h.getChatMessages === 'function'
-      || Array.isArray(h.SillyTavern?.chat);
-    if (!hasChatSource) return undefined;
+    if (!hostHasLiveChatSource(h)) return undefined;
     const id = getLatestMessageId();
     if (Number.isSafeInteger(id) && id >= 0) return id;
     if (typeof h.getChatMessages === 'function') {
@@ -905,6 +898,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         }
       },
       domains: {
+        triggerNearInspection,
         register: registerExtension, unregister: unregisterExtension, flushExtensions, getExtensionStatus,
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
         getCatalog(id) {
@@ -1011,6 +1005,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           ...(id === 'creature' ? STATE.creature.poolSummary : domains.getEvaluatedState(id)?.summary) })
       },
       codex: {
+        triggerNearInspection,
         normalizeCodexRef,
         manualRecord(ref, meta = {}) {
           const normalized = normalizeCodexRef(ref);
@@ -1149,7 +1144,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             ? pools.replay('phenology', pools.readJournal('phenology', runtime.vars, journalFloor())) : null;
           const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
           const unlocked = rawWeatherCodex?.unlocked ? { ...rawWeatherCodex.unlocked } : {};
-          const manualUnlocked = {}, naturalUnlocked = {}, sources = {};
+          const manualUnlocked = {}, naturalUnlocked = {}, sources = {}, plantImageUnmasked = {};
           const put = (target, key, entry) => {
             if (target === unlocked && rawWeatherCodex && Object.hasOwn(rawWeatherCodex.unlocked || {}, key)) return;
             target[key] = entry;
@@ -1178,13 +1173,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
             if (isManual) for (const key of aliasKeys) put(manualUnlocked, key, entry);
             if (natural) for (const key of aliasKeys) put(naturalUnlocked, key, entry);
+            if (domain === 'plant' && aliasKeys.some(key => Object.hasOwn(journal?.sectionFloors?.[key] || {}, 'appearance'))) {
+              for (const key of aliasKeys) plantImageUnmasked[key] = true;
+            }
             const raw = runtime.codex.unlocked?.[entry.name];
             const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, ''))))),
               memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo), manual: isManual };
             for (const key of aliasKeys) sources[key] = sourceRow;
           }
           return domainFrozenDto({ ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
-            ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {} } : {}),
+            ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {}, imageUnmasked: plantImageUnmasked } : {}),
             ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
         },
         async dispatchJournalAction(id, action) {
@@ -1494,23 +1492,45 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return Number.isSafeInteger(id) ? id : -1;
   }
 
-  function changeCreatureJournal(makeEvents) {
+  function triggerNearInspection(name, floor = getLatestMessageId()) {
+    const currentFloor = journalFloor();
+    if (!Number.isSafeInteger(Number(floor)) || Number(floor) < 0 || Number(floor) > currentFloor) return null;
+    const event = buildCreatureNearEvent(name, currentFloor, STATE.creature.entries.filter(entry => !entry.disabled));
+    if (event) return changeCreatureJournal(() => [event]);
+    const key = String(name || '').normalize('NFKC').trim();
+    const plant = key && (domains.getCatalog('material')?.all || []).find(entry => entry.subkind === 'plant' && !entry.disabled &&
+      [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC').trim() === key));
+    if (!plant) return null;
+    return turnChangeJournal((vars, validFloor) => {
+      const event = { op: 'near', domain: 'material', entryId: plant.entryId ?? plant.w3Id ?? plant.id,
+        originFloor: validFloor, imageUnmasked: true };
+      const { patch } = pools.stageEvents('material', vars, [event], validFloor);
+      h.insertOrAssignVariables(patch, { type: 'chat' });
+      return true;
+    });
+  }
+
+  function turnChangeJournal(change) {
     const revision = chatRevision;
     const floor = journalFloor();
     if (floor < 0) return;
     return enqueueTurn(async () => {
-      if (revision !== chatRevision || floor !== journalFloor()) return;
+      if (!isActive() || revision !== chatRevision || floor !== journalFloor()) return;
       if (firstInvalidFloor != null) await runSyncLatest(false);
-      if (revision !== chatRevision || floor !== journalFloor() || firstInvalidFloor != null) return;
-      const updated = chatVars.run(() => {
-        const events = loadCreatureJournal(h.getVariables({ type: 'chat' }), floor);
-        const additions = makeEvents(replayCreatureJournal(events, STATE.creature.entries));
-        if (!additions.length) return false;
-        events.push(...additions.map(event => ({ ...event, floor })));
-        h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events }, { type: 'chat' });
-        return true;
-      });
+      if (!isActive() || revision !== chatRevision || floor !== journalFloor() || firstInvalidFloor != null) return;
+      const updated = chatVars.run(() => change(h.getVariables({ type: 'chat' }), floor));
       if (updated) return runSyncLatest(false, { skipCodex: true });
+    });
+  }
+
+  function changeCreatureJournal(makeEvents) {
+    return turnChangeJournal((vars, floor) => {
+      const events = loadCreatureJournal(vars, floor);
+      const additions = makeEvents(replayCreatureJournal(events, STATE.creature.entries));
+      if (!additions.length) return false;
+      events.push(...additions.map(event => ({ ...event, floor })));
+      h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events }, { type: 'chat' });
+      return true;
     });
   }
 
@@ -1572,7 +1592,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
           if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
-          if (typeof h.getLastMessageId === 'function' || typeof h.getChatMessages === 'function' || Array.isArray(h.SillyTavern?.chat)) {
+          if (hostHasLiveChatSource(h)) {
             const cutoff = Number.isSafeInteger(msgId) ? msgId : -1;
             const vars = h.getVariables({ type: 'chat' }) || {};
             const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
@@ -1603,10 +1623,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const collect = !skipCodex && hasPlayerStartedStory(msgId);
           const alreadyGenerated = readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
-          const completedAssistant = message && !message.is_user && !message.is_system && !message.pending && !message.streaming
-            && !message.hidden && !message.is_hidden && !message.deleted && !message.is_deleted && message.complete !== false
-            && (message.is_user === false || ['assistant', 'character'].includes(message.role))
-            && message.role !== 'system' && message.role !== 'user';
+          const completedAssistant = hostIsCompletedAssistant(message);
           const commitDelivery = Boolean(collect && completedAssistant && !alreadyGenerated);
           const preSendStamp = stamp && syncOpts?.auditPreSend && (message.is_user === true || message.role === 'user')
             ? `${stamp.id}:${stamp.hash}` : null;
@@ -1618,8 +1635,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           let auditProjection = null;
           const wakeConfig = prefsStore.getWakeQuotaConfig?.();
           let wakeMessages = readWakeWindow?.(msgId, wakeConfig);
-          if (wakeMessages && (message?.is_user === true || message?.role === 'user') && !message.hidden && !message.is_hidden
-            && !message.deleted && !message.is_deleted && !message.pending && !message.streaming && message.complete !== false) {
+          if (wakeMessages && hostIsUserMessage(message) && hostIsCompletedChatMessage(message)) {
             const text = w3NarrativeOnly(message.message ?? message.mes ?? '', false);
             const maxChars = wakeConfig?.greenLightScanCharsPerFloor ?? Infinity;
             if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages];
@@ -1813,12 +1829,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getCodex: () => loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }),
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
-      triggerNearInspection: (name, floor = getLatestMessageId()) => {
-        if (!Number.isSafeInteger(Number(floor)) || Number(floor) < 0 || Number(floor) > journalFloor()) return null;
-        const event = triggerNearInspection(name, journalFloor(), STATE.creature.entries);
-        if (!event) return null;
-        return changeCreatureJournal(() => [event]);
-      },
+      triggerNearInspection,
       setCreatureFragmentMode: mode => changeCreatureJournal(state => {
         if (!['story', 'peek'].includes(mode) || mode === state.fragmentMode) return [];
         return [...(mode === 'peek' ? [{ op: 'manualReset' }] : []), { op: 'mode', value: mode }];
@@ -2048,8 +2059,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       defaultCdnRepo: DEFAULT_CDN_REPO,
       getCdnConfig: () => loadCdnConfig(h),
       applyCdnUpdate: async (patch) => {
-        const nextCfg = saveCdnConfig(h, patch);
-        return fetchAndRunCdnBundle(h, nextCfg);
+        return fetchAndRunCdnBundle(h, patch, { saveConfig: true, isDestroyed: () => !isActive(), closePanels: () => STATE.uiCtrl?.closePanelsForMemo?.() });
       },
       disableCdnUpdate: () => saveCdnConfig(h, { enabled: false }),
       refreshCatalog: () => syncLatest(true),

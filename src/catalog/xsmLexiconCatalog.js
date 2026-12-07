@@ -42,8 +42,10 @@ const xsmYamlLexicon = (() => {
   e('affinity',pairs('晴朗|晴/雨|降雨|小雨/雷暴/暴风雪|暴雪/降雪|雪/雾|浓雾|起雾/风|大风/沙暴|沙尘暴/满月涨潮|满月魔力涨潮|魔力涨潮','clear rain thunder snowstorm snow mist wind sand tide'));
   e('valence',sharedRows(PHENO_VALENCE_ROWS));
   e('severity',sharedRows(PHENO_SEVERITY_ROWS));
-  const axis={temp:'寒暑|寒暑轴|气温指数|温度指数',moist:'水汽|水汽轴|湿度|湿度轴|干湿',magic:'魔力|魔力浓度|魔力轴|灵气浓度|以太浓度',celsius:'摄氏温度|摄氏度|实际气温',safety:'安全度|安全|治安度|环境治安|动态安全度',humanActivity:'人烟喧嚣度|人类活动度',habitatSafety:'生境安全|野外安全|栖息安全',intensity:'气候烈度|气候剧烈|天候烈度|环境烈度',food:'食物丰度|食物可得量'};
+  const axis={temp:'寒暑|寒暑轴|气温指数|温度指数',moist:'水汽|水汽轴|湿度|湿度轴|干湿',magic:'魔力|魔力浓度|魔力轴|灵气浓度|以太浓度',celsius:'摄氏温度|摄氏度|实际气温',safety:'安全度|安全|治安度|环境治安|动态安全度',habitatSafety:'生境安全|野外安全|栖息安全',intensity:'气候烈度|气候剧烈|天候烈度|环境烈度',food:'食物丰度|食物可得量'};
   e('axis',Object.entries(axis).map(([v,n])=>[n,v]));
+  // Recognize legacy authoring text for diagnostics only; it is not a runtime axis.
+  e('retiredAxis',[['人烟喧嚣度|人类活动度','unsupported']]);
   const slots=PHENO_SLOT_ROWS.map(({id,xsm,short})=>[`${xsm}|${short}`,id]);
   e('slot',slots);e('aftermath',[...slots.map(([n,v])=>[v==='mana'?n.split('|').slice(0,-1).join('|'):n,`slot.${v}`]),[axis.safety,'axis.safety']]);
   e('companion',[[axis.temp,'temperature'],[axis.moist,'moisture'],[axis.magic,'mana'],[axis.safety,'safety'],[axis.intensity,'intensity']]);
@@ -58,7 +60,7 @@ const xsmYamlLexicon = (() => {
       A(g,'适用月份','months',d==='weather'?'time.months':'months');
       A(g,'出现时段|触发时段|活动时段',d==='weather'?'enums':'phenoPeriod',d==='weather'?'time.periods':'nightOnly',en('period'));
     }
-    const ax=(parent,k,to,opts={})=>A(parent,axis[k],'interval',to,{...num(...(k==='celsius'?[-60,60]:k==='windSpeed'?[0,10]:[0,100])),unit:k==='celsius'?'celsius':'index',...opts});
+    const ax=(parent,k,to,opts={})=>A(parent,axis[k],'interval',to,{...num(...(k==='celsius'?[-60,60]:[0,100])),unit:k==='celsius'?'celsius':'index',...opts});
     const E=(parent,key,to,id)=>A(parent,key,'enum',to,en(id));
     const L=(parent,key,to,id)=>A(parent,key,'enums',to,en(id));
     if(d==='weather'){
@@ -112,7 +114,7 @@ const xsmYamlLexicon = (() => {
       L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
       A(q,'基础权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
     }
-    for(const k of Object.keys(axis).filter(k=>!['vitality','humanActivity','windSpeed'].includes(k)))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
+    for(const k of Object.keys(axis))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
       if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
       if(d==='creature'&&!['habitatSafety','magic','intensity'].includes(k))ax(p,k,'',reserved);
     }

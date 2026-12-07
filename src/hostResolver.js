@@ -8,7 +8,8 @@ const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const HOST_API_FUNCTIONS = new Set([
   'getVariables', 'insertOrAssignVariables', 'replaceVariables', 'getMessageVar', 'getWorldbook',
   'getWorldbookNames', 'getCharWorldbookNames', 'getChatWorldbookName', 'getGlobalWorldbookNames',
-  'createOrReplaceWorldbook', 'rebindGlobalWorldbooks', 'getChatMessages', 'getLastMessageId', 'eventOn'
+  'createOrReplaceWorldbook', 'rebindGlobalWorldbooks', 'getChatMessages', 'getLastMessageId', 'eventOn',
+  'getScriptId', 'getIframeName', 'getScriptTrees', 'updateScriptTreesWith'
 ]);
 const HOST_API_OBJECTS = new Set(['tavern_events', 'SillyTavern', 'TavernHelper']);
 
@@ -111,6 +112,37 @@ function extractStatInventoryItems(statData) {
   return [...names];
 }
 
+function hostReadNativeChat(h) {
+  const local = readHostProp(h, 'SillyTavern');
+  const top = readHostProp(readHostProp(h, 'top'), 'SillyTavern');
+  for (const tavern of new Set([local, top])) {
+    const chat = readHostProp(tavern, 'chat');
+    if (Array.isArray(chat)) return chat;
+    try {
+      const contextChat = tavern?.getContext?.()?.chat;
+      if (Array.isArray(contextChat)) return contextChat;
+    } catch { /* try the other accessible host */ }
+  }
+  return null;
+}
+
+function hostHasLiveChatSource(h) {
+  return typeof h.getLastMessageId === 'function' || typeof h.getChatMessages === 'function' || hostReadNativeChat(h) !== null;
+}
+
+function hostIsUserMessage(row) {
+  return row?.is_user === true || row?.role === 'user';
+}
+
+function hostIsCompletedChatMessage(row) {
+  return Boolean(row && !row.is_system && row.role !== 'system' && !row.pending && !row.streaming
+    && !row.hidden && !row.is_hidden && !row.deleted && !row.is_deleted && row.complete !== false && row.extra?.is_streaming !== true);
+}
+
+function hostIsCompletedAssistant(row) {
+  return hostIsCompletedChatMessage(row) && !hostIsUserMessage(row);
+}
+
 function createHostReaders(h) {
   // TavernHelper deep-clones every returned message. Keep only a short-lived,
   // immutable request cache and never ask it for the complete chat transcript.
@@ -148,13 +180,13 @@ function createHostReaders(h) {
         if (list) { if (cache) sliceCache.set(key, { at: Date.now(), rows: list }); return cloneRows(trim(list)); }
       }
     } catch (e) { /* fall through to the local chat mirror */ }
-    try {
-      if (Array.isArray(h.SillyTavern?.chat)) {
-        const rows = h.SillyTavern.chat.slice(lower, fetchUpper + 1);
-        if (cache) sliceCache.set(key, { at: Date.now(), rows });
-        return cloneRows(trim(rows));
-      }
-    } catch (e) { /* ignore */ }
+    const chat = hostReadNativeChat(h);
+    if (chat) {
+      // Native rows use their absolute array index as the floor. Annotate only copies.
+      const rows = chat.slice(lower, fetchUpper + 1).map((row, index) => row && { ...row, message_id: lower + index });
+      if (cache) sliceCache.set(key, { at: Date.now(), rows });
+      return cloneRows(rows);
+    }
     return null;
   }
   function getLatestMessageId() {
@@ -164,12 +196,8 @@ function createHostReaders(h) {
         if (id != null && isFinite(Number(id))) return Number(id);
       }
     } catch (e) { /* ignore */ }
-    try {
-      if (typeof h.SillyTavern !== 'undefined' && Array.isArray(h.SillyTavern.chat) && h.SillyTavern.chat.length) {
-        return h.SillyTavern.chat.length - 1;
-      }
-    } catch (e) { /* ignore */ }
-    return null;
+    const chat = hostReadNativeChat(h);
+    return chat?.length ? chat.length - 1 : null;
   }
 
   function readStatData(msgId,{historical=false}={}) {
@@ -297,15 +325,11 @@ function createHostReaders(h) {
   function readChatContext(msgId) {
     const rows = readRecentSlices(msgId);
     if (!Array.isArray(rows)) return rows;
-    const source = h.SillyTavern?.chat;
-    if (!Array.isArray(source)) return rows;
+    const source = hostReadNativeChat(h);
+    if (!source) return rows;
     const bound = Number(msgId ?? getLatestMessageId());
-    const isUser = row => row?.is_user === true || row?.role === 'user';
-    const totalUsers = source.reduce((count, row, index) => {
-      const id = Number(row?.message_id ?? row?.msgId ?? row?.id ?? index);
-      return id <= bound && isUser(row) ? count + 1 : count;
-    }, 0);
-    const presentUsers = rows.reduce((count, row) => count + (isUser(row) ? 1 : 0), 0);
+    const totalUsers = source.reduce((count, row, index) => index <= bound && hostIsUserMessage(row) ? count + 1 : count, 0);
+    const presentUsers = rows.reduce((count, row) => count + (hostIsUserMessage(row) ? 1 : 0), 0);
     // creaturePool uses chat.length/filter(user) for its deterministic turn
     // salt. Preserve that count without cloning the historical message bodies.
     const placeholders = Array.from({ length: Math.max(0, totalUsers - presentUsers) }, (_, index) => ({
@@ -322,7 +346,7 @@ function createHostReaders(h) {
     const bound=Math.min(Number(msgId ?? getLatestMessageId()), end);
     const rows=fromStart.map((m,i)=>({m,id:Number(m?.message_id??m?.msgId??i)}))
       .filter(({m,id})=>m&&Number.isSafeInteger(id)&&id>=0&&id<=bound&&!m.is_system&&!m.deleted&&m.is_deleted!==true&&
-        m.is_selected!==false&&m.role!=='system'&&(!m.role||['user','assistant','character'].includes(m.role))).sort((a,b)=>a.id-b.id);
+        m.is_selected!==false&&hostIsCompletedChatMessage(m)).sort((a,b)=>a.id-b.id);
     function visible(m) {
       const selected=m.swipes?.[m.swipe_id] ?? m.message ?? m.mes ?? '';
       return readNarrativeStoryBody(String(selected)
@@ -356,9 +380,8 @@ function createHostReaders(h) {
     const rows=[];
     for(let i=chat.length-1;i>=0&&rows.length<maxRows;i--){
       const message=chat[i], floor=Number(message?.message_id??message?.msgId??message?.id??i);
-      if(!message||!Number.isSafeInteger(floor)||floor>bound||message.is_system||message.deleted||message.is_deleted===true||message.is_hidden===true||message.hidden===true||message.pending||message.streaming||message.complete===false||message.role==='system')continue;
-      const role=message.is_user===true||message.role==='user'?'user':message.is_user===false||message.role==='assistant'||message.role==='character'?'assistant':null;
-      if(!role)continue;
+      if(!hostIsCompletedChatMessage(message)||!Number.isSafeInteger(floor)||floor>bound)continue;
+      const role=hostIsUserMessage(message)?'user':'assistant';
       const raw=String(message.message??message.mes??'');
       const text=w3NarrativeOnly(raw);
       if(!text)continue;
@@ -395,18 +418,13 @@ function createHostReaders(h) {
   function readRecentAssistantMessages(msgId, limit) {
     const maxAi = limit || 2;
     return collectRecentMessages(msgId, maxAi,
-      (message, text) => message && message.is_user !== true && message.role !== 'user' && message.role !== 'system' && Boolean(text),
+      (message, text) => hostIsCompletedAssistant(message) && Boolean(text),
       message => String(message?.message != null ? message.message : (message?.mes != null ? message.mes : '')).trim().slice(0, 6000));
   }
 
   function hasPlayerStartedStory(msgId) {
-    try {
-      const chat = h.SillyTavern && Array.isArray(h.SillyTavern.chat) ? h.SillyTavern.chat : null;
-      if (chat && chat.length > 0) {
-        const hasUser = chat.some(m => m && (m.is_user === true || m.role === 'user'));
-        if (!hasUser && (msgId === 0 || chat.length <= 1)) return false;
-      }
-    } catch (e) { /* ignore */ }
+    const chat = hostReadNativeChat(h);
+    if (chat?.length && !chat.some(hostIsUserMessage) && (msgId === 0 || chat.length <= 1)) return false;
     return true;
   }
 
@@ -432,4 +450,5 @@ function hostExtractOpeningHint(text) {
   return partial;
 }
 
-module.exports = { getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders, extractStatInventoryItems };
+module.exports = { getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders, extractStatInventoryItems,
+  hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant };

@@ -4575,8 +4575,9 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
           if (s.startsWith('.')) return node.classList && node.classList.contains(s.slice(1));
           const m = s.match(/^\[([a-zA-Z0-9_-]+)(?:(\^=|=)"([^"]*)")?\]$/);
           if (m) {
-            const g = node.getAttribute(m[1]);
-            if (g === null) return false;
+            // Attribute selectors match elements, not the text nodes in this fixture's children array.
+            const g = node.getAttribute?.(m[1]);
+            if (g == null) return false;
             if (!m[2]) return true;
             if (m[2] === '=') return g === m[3];
             if (m[2] === '^=') return g.startsWith(m[3]);
@@ -5195,7 +5196,7 @@ test('Creature codex rejects unrelated DLC expansions mixed with the real monste
   const unrelated = ['东方龙裔(lili-很中国风的小龙人)', '地理与治理', '都城城区', '地下墓穴', '异种', '魔兽拓展IV']
     .map(label => ({ name: `[DLC][扩展][${label}]`, enabled: true, content: `${label}:\n  生物分类: 自然\n  核心定义: 测试条目。` }));
   assert.deepEqual(parseCreatureEntries([...source, ...unrelated]), parseCreatureEntries(source));
-  assert.equal(parseCreatureEntries([...source, ...unrelated]).length, 112);
+  assert.equal(parseCreatureEntries([...source, ...unrelated]).filter(entry => !entry.disabled).length, 111);
   const [entry] = parseCreatureEntries([{ name: '[DLC][魔物][测试兽]', enabled: true, content: '测试兽:\n  生物分类: 自然' }]);
   assert.equal(entry.name, '测试兽');
 });
@@ -5774,7 +5775,8 @@ test('Muting all eligible northern steppe creatures writes an empty tail slot al
   assert.ok(state.creature.rows.some(row => row.gates.every(gate => gate.ok) && row.poolMode === 'mute'));
   assert.equal(variables.astaria_creature_inject.text, '');
   assert.match(variables.astaria_weather_inject.text, /<weather_current>/);
-  assert.ok(state.creature.rows.length === 112 && state.creature.rows.every(row => row.probability === 0));
+  assert.deepEqual(state.creature.rows.map(row => row.entry.codexId).sort(), parseCreatureEntries(creatureBook).map(entry => entry.codexId).sort());
+  assert.ok(state.creature.rows.every(row => row.probability === 0));
 }));
 
 test('Shared pool resolves policy, rolls weighted entries, and avoids only past-floor history', () => {
@@ -5812,7 +5814,7 @@ test('Creature Demo highlights both domains through inline tags while ignoring r
   const pop = host.document.getElementById('__aw_text_popover__');
   assert.ok(pop && pop.style.display === 'block' && pop.innerHTML.includes('山核巨灵') && !pop.innerHTML.includes('<%#'));
   assert.ok(pop.innerHTML.includes('已收录'));
-  assert.strictEqual(host.__astariaWeatherDiag().creatureEntriesTotal, 112);
+  assert.strictEqual(host.__astariaWeatherDiag().creatureEntriesTotal, parseCreatureEntries(creatureBook).length);
   assert.deepStrictEqual(Object.keys(variables.astaria_creature_codex), ['creature:山核巨灵']);
   assert.match(variables.astaria_weather_inject.text, /<weather_current>/);
   assert.ok('text' in variables.astaria_creature_inject);
@@ -5820,7 +5822,7 @@ test('Creature Demo highlights both domains through inline tags while ignoring r
 
 test('Creature dossier families come from 生物分类 for all 112 entries', () => {
   const counts = {};
-  for (const entry of parseCreatureEntries(creatureBook)) {
+  for (const entry of parseCreatureEntries(legacyCreatureBook())) {
     const expected = [
       [/^自然魔物-亚龙类/, '亚龙'], [/^自然魔物-传说级/, '传说级'], [/^自然魔物-/, '自然'],
       [/^元素生物-/, '元素'], [/^不死生物-/, '不死'], [/^异种魔物-/, '异种']

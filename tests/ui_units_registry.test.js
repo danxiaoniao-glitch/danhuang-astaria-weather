@@ -5951,14 +5951,15 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
   assert.ok(silBox && silImg && silImg.classList.contains('aw-codex-img--silhouette'), 'unencountered creature renders black silhouette');
   assert.strictEqual(cBody.querySelector('[data-aw-img-zoom="1"]'), null, 'black silhouette cannot directly pop lightbox before flipping');
 
-  // Stage 7A: clicking an uncollected silhouette must not reveal color or open HD lightbox.
+  // Clicking an uncollected silhouette temporarily peeks the image without mutating persistent unlocked state,
+  // and switching to another creature automatically covers the silhouette back.
   silBox.onclick?.({ stopPropagation() {} });
   cBody = modal.querySelector('.aw-codex-body');
-  assert.ok(cBody.querySelector('[data-aw-img-box="silhouette"]'), 'uncollected creature silhouette remains black after click');
-  assert.strictEqual(cBody.querySelector('[data-aw-img-zoom="1"]'), null, 'uncollected creature never exposes a lightbox target');
+  const peekedCreatureImg = cBody.querySelector('.aw-codex-img');
+  assert.ok(peekedCreatureImg && !peekedCreatureImg.classList.contains('aw-codex-img--silhouette'), 'clicking silhouette temporarily peeks single creature image');
   const creatureLightbox = doc.getElementById('__aw_lightbox__');
-  assert.ok(!creatureLightbox || creatureLightbox.style.display !== 'flex', 'clicking uncollected creature image never opens a lightbox');
-  assert.strictEqual(Object.keys(creatureUnlocked).length, 0, 'viewing silhouette never mutates creatureUnlocked state');
+  assert.ok(!creatureLightbox || creatureLightbox.style.display !== 'flex', 'first click on silhouette peeks inline without jumping straight into lightbox');
+  assert.strictEqual(Object.keys(creatureUnlocked).length, 0, 'peeking silhouette never mutates creatureUnlocked state');
 
   // Switch to another creature and back -> silhouette automatically covers back!
   const creaturePicks = Array.from(cBody.querySelectorAll('[data-aw-creature-pick]'));
@@ -8191,9 +8192,8 @@ runTest('Stage 7A :: uncollected monster image red line', 'prose peek never expo
     assert.strictEqual(img.getAttribute('title'), null, `${stage}: image has no title`);
     assert.strictEqual(img.getAttribute('data-aw-codex-img-url'), null, `${stage}: image has no lightbox URL attribute`);
     assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), null, `${stage}: no lightbox target is exposed`);
-    box.onclick?.({ stopPropagation() {} });
     const lightbox = doc.getElementById('__aw_lightbox__');
-    assert.ok(!lightbox || lightbox.style.display !== 'flex', `${stage}: clicking image cannot open lightbox`);
+    assert.ok(!lightbox || lightbox.style.display !== 'flex', `${stage}: image does not open lightbox while masked`);
   };
 
   try {
@@ -8207,11 +8207,27 @@ runTest('Stage 7A :: uncollected monster image red line', 'prose peek never expo
     assertMaskedImage('prose peek');
     assert.strictEqual(creatureState.unlocked[monster.codexId], undefined, 'prose peek does not formally collect monster');
 
+    // Single-image temporary peek via silhouette button lifts and re-hides cleanly without mutating persistence
+    const silPeekBtn = shell.bodyDiv.querySelector('[data-aw-silhouette-peek-btn="1"]');
+    assert.ok(silPeekBtn, 'silhouette exposes single-image temporary peek bar');
+    silPeekBtn.onclick({ stopPropagation() {} });
+    const singlePeekImg = shell.bodyDiv.querySelector('.aw-codex-img');
+    assert.ok(singlePeekImg && !singlePeekImg.classList.contains('aw-codex-img--silhouette'), 'single silhouette click temporarily unmasks image');
+    assert.strictEqual(creatureState.unlocked[monster.codexId], undefined, 'single image peek never mutates persistent unlocked');
+    const rehideImgBtn = shell.bodyDiv.querySelector('[data-aw-silhouette-rehide="1"]');
+    assert.ok(rehideImgBtn, 'peeked image exposes re-hide silhouette button');
+    rehideImgBtn.onclick({ stopPropagation() {} });
+    assertMaskedImage('re-hidden after single image peek');
+
+    // Global browse-all ("全局偷偷看") immediately unmasks all illustrations and restores mask when turned off
     UI.creatureCodex.browseAll = true;
     render();
-    assertMaskedImage('browse-all uncollected');
+    const browseImg = shell.bodyDiv.querySelector('.aw-codex-img');
+    assert.ok(browseImg && !browseImg.classList.contains('aw-codex-img--silhouette'), 'browseAll (全局偷偷看) immediately unmasks monster illustration');
+    assert.strictEqual(creatureState.unlocked[monster.codexId], undefined, 'browseAll does not mutate persistent unlocked state');
     UI.creatureCodex.browseAll = false;
     render();
+    assertMaskedImage('browse-all turned off restores black silhouette');
 
     creatureState.unlocked[monster.codexId] = true;
     render();
@@ -8289,6 +8305,16 @@ runTest('V2.1 Line-2 :: awakened monster keeps black silhouette until appearance
     assert.ok(maskedImg && maskedImg.classList.contains('aw-codex-img--silhouette'), 'line-2 awakened monster keeps black silhouette while imageUnmasked is false');
     assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), null, 'line-2 awakened monster blocks lightbox while imageUnmasked is false');
 
+    // Global browseAll ("全局偷偷看") unmasks even Line-2 imageUnmasked:false without altering persistent imageUnmasked
+    UI.creatureCodex.browseAll = true;
+    page.render(ctx, shell, pageState);
+    const browseLine2Img = shell.bodyDiv.querySelector('.aw-codex-img');
+    assert.ok(browseLine2Img && !browseLine2Img.classList.contains('aw-codex-img--silhouette'), 'browseAll unmasks Line-2 imageUnmasked:false monster');
+    assert.deepStrictEqual(creatureState.unlocked[monster.codexId], { msgId: 2, imageUnmasked: false }, 'browseAll preserves persistent imageUnmasked:false');
+    UI.creatureCodex.browseAll = false;
+    page.render(ctx, shell, pageState);
+    assert.ok(shell.bodyDiv.querySelector('.aw-codex-img').classList.contains('aw-codex-img--silhouette'), 'turning off browseAll restores Line-2 black silhouette');
+
     creatureState.unlocked[monster.codexId] = { msgId: 2, imageUnmasked: true };
     creatureState.fragmentLights[monster.codexId].encounter.appearance = 3;
     page.render(ctx, shell, pageState);
@@ -8297,6 +8323,266 @@ runTest('V2.1 Line-2 :: awakened monster keeps black silhouette until appearance
     assert.ok(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), 'books_info appearance unlock enables HD lightbox');
   } finally {
     closeAwImageLightbox?.(doc);
+  }
+});
+
+runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear & 3-part books_info and refreshes on edit', 'reads raw chat[mesid], cleans pipe residue, preserves inline prose, and retracts on tag removal', () => {
+  const { createTextFloatController } = require('../src/textFloat');
+  const doc = createMockDocument();
+  doc.head = doc.body;
+  doc.documentElement = doc.body;
+  doc.createTextNode = value => ({
+    nodeType: 3,
+    nodeValue: String(value),
+    parentNode: null,
+    parentElement: null,
+    get previousSibling() {
+      const list = this.parentNode?.childNodes || [];
+      const idx = list.indexOf(this);
+      return idx > 0 ? list[idx - 1] : null;
+    },
+    get nextSibling() {
+      const list = this.parentNode?.childNodes || [];
+      const idx = list.indexOf(this);
+      return idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+    },
+    remove() {
+      if (!this.parentNode) return;
+      this.parentNode.childNodes = (this.parentNode.childNodes || []).filter(n => n !== this);
+      this.parentNode = null;
+      this.parentElement = null;
+    }
+  });
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const base = origCreateEl(tag);
+    const el = Object.create(base);
+    el.tagName = base.tagName;
+    el.nodeType = 1;
+    el.nodeName = String(tag).toUpperCase();
+    el.attributes = base.attributes;
+    el.style = base.style;
+    el.classList = base.classList;
+    el.dataset = base.dataset;
+    el.children = base.children;
+    el.childNodes = el.children;
+    const syncChildren = () => {
+      el.children = (el.childNodes || []).filter(n => n && n.nodeType === 1);
+      base.children = el.children;
+    };
+    el.appendChild = child => {
+      if (child.parentNode) child.remove?.();
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes = el.childNodes || [];
+      el.childNodes.push(child);
+      syncChildren();
+      return child;
+    };
+    el.insertBefore = (child, ref) => {
+      if (child.parentNode) child.remove?.();
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes = el.childNodes || [];
+      const idx = ref ? el.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) el.childNodes.splice(idx, 0, child);
+      else el.childNodes.push(child);
+      syncChildren();
+      return child;
+    };
+    el.removeChild = child => {
+      const hadChild = (el.childNodes || []).includes(child);
+      if (child.parentNode === el) {
+        el.childNodes = (el.childNodes || []).filter(n => n !== child);
+        child.parentNode = null;
+        child.parentElement = null;
+        child.isConnected = false;
+      }
+      if (hadChild) syncChildren();
+      else base.removeChild(child);
+      return child;
+    };
+    el.remove = () => {
+      if (el.parentNode) {
+        el.parentNode.childNodes = (el.parentNode.childNodes || []).filter(n => n !== el);
+        el.parentNode.children = (el.parentNode.childNodes || []).filter(n => n && n.nodeType === 1);
+      }
+      el.parentNode = null;
+      el.parentElement = null;
+      el.isConnected = false;
+    };
+    Object.defineProperty(el, 'previousSibling', {
+      configurable: true,
+      get() {
+        const list = el.parentNode?.childNodes || [];
+        const idx = list.indexOf(el);
+        return idx > 0 ? list[idx - 1] : null;
+      }
+    });
+    Object.defineProperty(el, 'nextSibling', {
+      configurable: true,
+      get() {
+        const list = el.parentNode?.childNodes || [];
+        const idx = list.indexOf(el);
+        return idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+      }
+    });
+    Object.defineProperty(el, 'firstElementChild', {
+      configurable: true,
+      get() { return (el.children || [])[0] || null; }
+    });
+    Object.defineProperty(el, 'firstChild', {
+      configurable: true,
+      get() { return (el.childNodes || [])[0] || null; }
+    });
+    Object.defineProperty(el, 'textContent', {
+      configurable: true,
+      get() {
+        if (!el.childNodes || !el.childNodes.length) return el._text || '';
+        return el.childNodes.map(n => n.nodeType === 3 ? n.nodeValue : (n.textContent || '')).join('');
+      },
+      set(v) {
+        el._text = String(v ?? '');
+        base.textContent = el._text;
+        el.childNodes = el._text ? [doc.createTextNode(el._text)] : [];
+        el.childNodes.forEach(n => { n.parentNode = el; n.parentElement = el; });
+        syncChildren();
+      }
+    });
+    Object.defineProperty(el, 'innerHTML', {
+      configurable: true,
+      get() {
+        return base.innerHTML;
+      },
+      set(v) {
+        base.innerHTML = v;
+        el.children = base.children;
+        el.childNodes = el.children.slice();
+      }
+    });
+    el.querySelectorAll = sel => base.querySelectorAll(sel);
+    el.querySelector = sel => base.querySelector(sel);
+    el.setAttribute = (k, v) => base.setAttribute(k, v);
+    el.getAttribute = k => base.getAttribute(k);
+    el.removeAttribute = k => base.removeAttribute(k);
+    el.hasAttribute = k => base.hasAttribute(k);
+    el.matchesSelector = sel => base.matchesSelector(sel);
+    Object.defineProperty(el, 'id', {
+      configurable: true,
+      get() { return base.id; },
+      set(v) { base.id = v; }
+    });
+    el.closest = sel => {
+      let cur = el;
+      while (cur) {
+        if (typeof cur.matchesSelector === 'function' && cur.matchesSelector(sel)) return cur;
+        cur = cur.parentNode || cur.parentElement;
+      }
+      return null;
+    };
+    return el;
+  };
+
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  doc.body.appendChild(chat);
+
+  const mes = doc.createElement('div');
+  mes.setAttribute('class', 'mes');
+  mes.setAttribute('mesid', '0');
+  mes.setAttribute('is_user', 'false');
+  const mesText = doc.createElement('div');
+  mesText.setAttribute('class', 'mes_text');
+  const setSanitizedLines = lines => {
+    mesText.innerHTML = '';
+    const p = doc.createElement('p');
+    lines.forEach((ln, idx) => {
+      if (idx > 0) p.appendChild(doc.createElement('br'));
+      p.appendChild(doc.createTextNode(idx > 0 ? '\n' + ln : ln));
+    });
+    mesText.appendChild(p);
+  };
+  setSanitizedLines(['余烬跳火', '魔物|余烬跳火|外观特征']);
+  mes.appendChild(mesText);
+  chat.appendChild(mes);
+
+  const rawChat = [{
+    mes: '<world_appear>\n余烬跳火\n</world_appear>\n<books_info>\n魔物|余烬跳火|外观特征\n</books_info>',
+    is_user: false,
+    is_system: false
+  }];
+  const monsterEntry = {
+    codexId: 'creature:余烬跳火',
+    name: '余烬跳火',
+    subkind: 'monster',
+    domain: 'monster',
+    category: '元素魔物',
+    imageUrl: 'https://cdn.example/ember.webp',
+    remoteHook: '岩缝间跃动的一团橘红火苗；在小雨：雨丝撞上岩石边缘溅起细小白汽与火星。',
+    silhouette: '短短的自动剪影。',
+    content: '外观特征: 形如拳头大小的跳动火球。'
+  };
+  const nearCalls = [];
+  const api = {
+    store: {
+      getPrefs: () => ({ modTextFloat: true, modCreature: true, weatherBracket: '『』' }),
+      getSnapshot: () => ({ currentSubRegion: { base: { label: '小雨' } } }),
+      subscribe: () => () => {}
+    },
+    domains: {
+      getCatalog: d => (d === 'creature' ? { all: [monsterEntry], enabled: [monsterEntry], byName: { '余烬跳火': monsterEntry } } : { all: [], enabled: [], byName: {} }),
+      getEvaluatedState: d => (d === 'creature' ? { enabled: true, all: [monsterEntry], candidates: [], pickedIds: [], unlocked: {} } : { enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} }),
+      triggerNearInspection: (name, fl) => nearCalls.push({ name, fl })
+    },
+    codex: {
+      getDomainCodex: d => (d === 'creature' ? { unlocked: {}, fragmentLights: {}, imageUnmasked: {} } : { unlocked: {} })
+    }
+  };
+  const host = {
+    document: doc,
+    frames: [],
+    localStorage: { getItem: () => null, setItem: () => {} },
+    SillyTavern: { getContext: () => ({ chat: rawChat }) }
+  };
+  host.top = host;
+  host.parent = host;
+  const ctrl = createTextFloatController(host, { api });
+  try {
+    ctrl.scanNow('dompurify-step-1');
+    const firstCard = mesText.querySelector('.aw-world-appear-card');
+    assert.ok(firstCard, 'renders world_appear card from raw chat[].mes');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 1, 'renders 3-part books_info banner from raw chat[].mes');
+    assert.ok(!mesText.textContent.includes('魔物|余烬跳火|外观特征'), 'cleans bare pipe residue from DOMPurify-stripped mes_text');
+    assert.ok(!rawChat[0].mes.includes('aw-world-appear-card'), 'never writes card HTML back into raw chat message');
+    assert.ok(firstCard.innerHTML.includes('雨丝撞上岩石边缘溅起细小白汽与火星'), 'selects weather-matched remoteHook prose instead of auto silhouette');
+    assert.ok(!firstCard.innerHTML.includes('[object Object]'), 'never stringifies creatureSelectRemoteHook object');
+    const flipper = firstCard.querySelector('[data-aw-appear-flip="1"]');
+    assert.ok(flipper, 'card with image renders 3D flipper');
+    assert.strictEqual(firstCard.getAttribute('data-aw-flipped'), '0');
+    flipper.onclick({ stopPropagation() {} });
+    assert.strictEqual(firstCard.getAttribute('data-aw-flipped'), '1', 'clicking flipper rotates 3D card to back face');
+    assert.ok(firstCard.classList.contains('is-flipped'), 'card toggles is-flipped class for 3D rotateY(180deg)');
+    const inspectBtn = firstCard.querySelector('[data-aw-near-inspect]');
+    inspectBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(nearCalls.length, 1, 'clicking near-inspect invokes api.domains.triggerNearInspection');
+    assert.strictEqual(nearCalls[0].name, '余烬跳火');
+    const styleEl = doc.getElementById('__astaria_text_float_css__');
+    assert.ok(styleEl && styleEl.textContent.includes('object-fit: contain') && styleEl.textContent.includes('preserve-3d'), 'injects contain aspect & 3D flip styles');
+
+    // Edit to inline prose + different tag
+    rawChat[0].mes = '林荫雾气里走出一只<world_appear>余烬跳火</world_appear>，抖落火星。';
+    setSanitizedLines(['林荫雾气里走出一只余烬跳火，抖落火星。']);
+    ctrl.scanNow('dompurify-step-2');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 1, 'renders card for inline appear');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 0, 'removes old books_info banner after edit');
+    assert.ok(mesText.textContent.includes('林荫雾气里走出一只余烬跳火，抖落火星。'), 'preserves inline prose sentence without breaking');
+
+    // Edit to remove all tags (even without external DOM reset)
+    rawChat[0].mes = '林荫雾气里走出一只余烬跳火，抖落火星。';
+    ctrl.scanNow('dompurify-step-3');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'retracts old world_appear card when tag edited out');
+  } finally {
+    ctrl.destroy();
   }
 });
 

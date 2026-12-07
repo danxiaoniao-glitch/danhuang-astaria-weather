@@ -17,7 +17,7 @@ const envView = {seed:'test',axes:{temperature:24,moisture:65,mana:78,celsius:-6
 const phenologyState = {slots:{heat:{value:11},cold:{value:22},drought:{value:33},mana:{value:144},imbalance:{value:55}},active:[{name:'符石微鸣',rule:{valence:'neutral'}}]};
 const fixtureCreature = {name:'山核巨灵',codexId:'creature:山核巨灵',category:'元素',classification:'元素生物-纯地元素',lifeLevels:[4]};
 
-test('dictionary projects all continuous, categorical, upstream and reserved signals',()=>{
+test('dictionary projects registered signals and excludes retired axes',()=>{
   const ctx={envView,phenologyState,snapshot:{currentSubRegion:{special:{name:'极光',kind:'celestial'}},localSurprise:{name:'绿闪'},globalPhenomena:[{name:'魔力落潮'}]},
     creatureCatalog:{all:[fixtureCreature]},upstream:{creature:{scene:{id:fixtureCreature.codexId}}},recentChatText:['过路','看见','采摘']};
   const expected={'axis.temperature':24,'axis.moisture':65,'axis.mana':78,'axis.celsius':-6,'axis.safety':45,'ecology.habitatSafety':60,'axis.intensity':27,
@@ -25,8 +25,12 @@ test('dictionary projects all continuous, categorical, upstream and reserved sig
     'geo.siteTags':['coast','cold','indoor','sanctuary'],'geo.gateMode':'wild','time.seasons':3,'time.months':11,'time.periods':'night','sky.weatherKinds':'fog',
     'celestial.gates':['manaEbb','ringVisible'],'upstream.weatherNames':['极光','celestial','绿闪','魔力落潮'],
     'upstream.creatureTags':['creature:山核巨灵','山核巨灵','元素','元素生物-纯地元素','4','T4'],'upstream.phenomenaValence':['neutral'],
-    'upstream.phenomenaNames':['符石微鸣'],'context.chatKeywords':'看见\n采摘','ecology.vitality':undefined,'ecology.humanActivity':undefined,'atmosphere.windSpeed':undefined};
+    'upstream.phenomenaNames':['符石微鸣'],'context.chatKeywords':'看见\n采摘'};
   assert.equal(listDomainSignals().length,26);
+  for (const id of ['ecology.vitality', 'ecology.humanActivity', 'atmosphere.windSpeed']) {
+    assert.equal(Object.hasOwn(DOMAIN_SIGNAL_REGISTRY, id), false);
+    assert.equal(getDomainSignal(id), undefined);
+  }
   for(const [id,value] of Object.entries(expected)){
     assert.equal(DOMAIN_SIGNAL_REGISTRY[id],getDomainSignal(id),id);
     assert.deepEqual(readSignalValue(id,ctx),value,id);

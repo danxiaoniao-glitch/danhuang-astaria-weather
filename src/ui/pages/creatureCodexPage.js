@@ -54,6 +54,7 @@ const {
   ensureCanonicalPageState,
   clearPagePeek,
   peekPageEntryFull,
+  setPageEntryImagePeek,
   togglePageEntryTitlePeek,
   togglePageEntryFragmentPeek,
   resolveEntryPeekView,
@@ -155,7 +156,20 @@ function createCreatureCodexPage(ctx) {
     if (!image) return;
     const pageState = rawPageState || baseCtx.pageRegistry?.getPageState?.('creature') || null;
     const peekView = resolveEntryPeekView(pageState, image.id, false, false);
-    const isUnlockedMonster = view._selectedKind !== 'plant' && Boolean(state?.unlocked?.[image.id]);
+    const unlockedCard = state?.unlocked?.[image.id];
+    const explicitMaskMap = state?.imageUnmasked || null;
+    const explicitUnmasked = explicitMaskMap && Object.prototype.hasOwnProperty.call(explicitMaskMap, image.id)
+      ? explicitMaskMap[image.id]
+      : (unlockedCard && typeof unlockedCard === 'object' && Object.prototype.hasOwnProperty.call(unlockedCard, 'imageUnmasked')
+        ? unlockedCard.imageUnmasked
+        : undefined);
+    const lights = state?.fragmentLights?.[image.id] || {};
+    const monsterBaseVisual = Boolean(unlockedCard) && (explicitUnmasked !== false || Boolean(lights?.manual?.appearance || lights?.encounter?.appearance));
+    const isUnlockedMonster = view._selectedKind !== 'plant' && Boolean(
+      monsterBaseVisual
+      || view.browseAll
+      || Boolean(peekView.target && pageState?.peek?.image)
+    );
     const canKeepUnlockedPlant = view._selectedKind === 'plant' && Boolean(
       UI?.plantManualUnlocked?.[image.id]
       || view.browseAll
@@ -536,8 +550,20 @@ function createCreatureCodexPage(ctx) {
       const mode = modes[selected.codexId] || row?.basePoolMode || 'normal';
       const muted = mutedIds.has(selected.codexId);
       const entryLights = lights[selected.codexId] || {};
+      const unlockedCard = unlocked[selected.codexId];
+      const creatureCodex = awLoreCachedDomainCodex(api, 'creature', null) || {};
+      const explicitMaskMap = creatureCodex.imageUnmasked || state.imageUnmasked || null;
+      const explicitUnmasked = explicitMaskMap && Object.prototype.hasOwnProperty.call(explicitMaskMap, selected.codexId)
+        ? explicitMaskMap[selected.codexId]
+        : (unlockedCard && typeof unlockedCard === 'object' && Object.prototype.hasOwnProperty.call(unlockedCard, 'imageUnmasked')
+          ? unlockedCard.imageUnmasked
+          : undefined);
+      const baseImageUnlocked = Boolean(unlockedCard) && (explicitUnmasked !== false || Boolean(entryLights?.manual?.appearance || entryLights?.encounter?.appearance));
+      const allFrags = Array.isArray(selected.fragments) ? selected.fragments : [];
+      const rawLitKeysSet = new Set([...Object.keys(entryLights.encounter || {}), ...Object.keys(entryLights.manual || {})]);
+      const baseFullyUnlocked = Boolean(unlockedCard) && baseImageUnlocked && allFrags.every(f => rawLitKeysSet.has(f.key));
       const concealed = !unlocked[selected.codexId] && !view.browseAll;
-      const peekView = resolveEntryPeekView(pageState, selected.codexId, Boolean(unlocked[selected.codexId]), view.browseAll);
+      const peekView = resolveEntryPeekView(pageState, selected.codexId, baseFullyUnlocked, view.browseAll);
       const hasEntryPeek = peekView.any;
       const hasEntryRecord = Boolean(
         hasEntryPeek ||
@@ -559,23 +585,12 @@ function createCreatureCodexPage(ctx) {
       });
       const titlePeeked = Boolean(concealed && peekView.title);
       const showTrueTitle = !concealed || titlePeeked;
-      const unlockedCard = unlocked[selected.codexId];
-      const creatureCodex = awLoreCachedDomainCodex(api, 'creature', null) || {};
-      const explicitMaskMap = creatureCodex.imageUnmasked || state.imageUnmasked || null;
-      const explicitUnmasked = explicitMaskMap && Object.prototype.hasOwnProperty.call(explicitMaskMap, selected.codexId)
-        ? explicitMaskMap[selected.codexId]
-        : (unlockedCard && typeof unlockedCard === 'object' && Object.prototype.hasOwnProperty.call(unlockedCard, 'imageUnmasked')
-          ? unlockedCard.imageUnmasked
-          : undefined);
-      const showTrueVisual = Boolean(unlockedCard) && (explicitUnmasked !== false || Boolean(entryLights?.manual?.appearance || entryLights?.encounter?.appearance));
-      // Stage 7A: an uncollected monster always keeps a black silhouette.
-      // Temporary prose/title peek must never expose its color image or lightbox.
-      const isImagePeeked = false;
+      const showTrueVisual = Boolean(view.browseAll || baseImageUnlocked);
+      const isImagePeeked = Boolean(!showTrueVisual && peekView.target && pageState?.peek?.image);
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
       const hasManualRecord = Object.keys(entryLights.manual || {}).length > 0;
-      const allFrags = Array.isArray(selected.fragments) ? selected.fragments : [];
       const litKeysSet = new Set([...Object.keys(encounter), ...Object.keys(manual)]);
-      const isFullyLit = !concealed && allFrags.every(f => litKeysSet.has(f.key));
+      const isFullyLit = !concealed && baseImageUnlocked && allFrags.every(f => litKeysSet.has(f.key));
       const isFullPeekedNow = Boolean(concealed && peekView.target && (peekView.full || (allFrags.length > 0 && allFrags.every(f => peekView.fields.has(f.key)))));
       const canReveal = !view.browseAll;
       const mScope = selected.v2GeoScope || selected.geoScope || null;
@@ -753,7 +768,17 @@ function createCreatureCodexPage(ctx) {
       return;
     }
 
-    const concealedImg = !Boolean(unlocked[selected.codexId]) && !view.browseAll;
+    const bindUnlockedCard = unlocked[selected.codexId];
+    const bindCodex = awLoreCachedDomainCodex(api, 'creature', null) || {};
+    const bindMaskMap = bindCodex.imageUnmasked || readCreatureState()?.imageUnmasked || null;
+    const bindExplicitUnmasked = bindMaskMap && Object.prototype.hasOwnProperty.call(bindMaskMap, selected.codexId)
+      ? bindMaskMap[selected.codexId]
+      : (bindUnlockedCard && typeof bindUnlockedCard === 'object' && Object.prototype.hasOwnProperty.call(bindUnlockedCard, 'imageUnmasked')
+        ? bindUnlockedCard.imageUnmasked
+        : undefined);
+    const bindEntryLights = lights[selected.codexId] || {};
+    const bindBaseVisual = Boolean(bindUnlockedCard) && (bindExplicitUnmasked !== false || Boolean(bindEntryLights?.manual?.appearance || bindEntryLights?.encounter?.appearance));
+    const concealedImg = !Boolean(view.browseAll || bindBaseVisual);
     const allFragKeys = (selected.fragments || []).map(f => f && f.key).filter(Boolean);
     bindDetailEditEntryAction(readerDiv, c, {
       domain: 'creature',
@@ -846,13 +871,15 @@ function createCreatureCodexPage(ctx) {
         legacyZoomAttr: 'data-aw-creature-image-zoom',
         wrapAttrs: 'data-aw-creature-image="1"',
         onOpenLightbox: element => {
-          if (!element || !unlocked[selected.codexId]) return;
+          const curPeek = resolveEntryPeekView(pageState, selected.codexId, false, view.browseAll);
+          if (!element || (concealedImg && !(curPeek.target && pageState?.peek?.image))) return;
           view.lightbox = { id: selected.codexId, chatRevision, element };
           revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
         },
         onCloseLightbox: () => { if (view.lightbox && view.lightbox.id === selected.codexId) view.lightbox = null; }
       },
-      onImagePeek: () => {
+      onImagePeek: nextPeek => {
+        setPageEntryImagePeek(pageState, selected.codexId, nextPeek);
         revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
       },
       crossLinks: false,

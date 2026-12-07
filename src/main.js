@@ -1,5 +1,5 @@
 const { getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders } = require('./hostResolver');
-const { SCRIPT_VERSION, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { SCRIPT_VERSION, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, cleanStaleOverrideOnBoot } = require('./cdnUpdater');
 const { createEnvironmentExtensionRegistry } = require('./envKernel');
 const { createDomainRegistry } = require('./domainRegistry');
 const { createPoolCodexService, createLegacyPoolAdapters } = require('./poolCodexService');
@@ -463,6 +463,7 @@ function bootAstariaWeather(host) {
   function startTextFloat() {
     STATE.textFloatCtrl = createTextFloatController(h, {
       api: astariaApi,
+      triggerNearInspection: operations.triggerNearInspection,
       onOpenCodex: (termName, domain) => STATE.uiCtrl?.openCodexForTerm(termName, domain),
       getThemeDoc,
       onOpenMemo: (termName) => {
@@ -514,6 +515,7 @@ function bootAstariaWeather(host) {
       log('getVariables 不可用：请在酒馆助手环境中启用本脚本');
       return;
     }
+    cleanStaleOverrideOnBoot(h);
     const cdnCfg = loadCdnConfig(h);
     const wantRef = normalizeCdnRef(cdnCfg.targetVersion);
     const curRef = normalizeCdnRef(SCRIPT_VERSION);

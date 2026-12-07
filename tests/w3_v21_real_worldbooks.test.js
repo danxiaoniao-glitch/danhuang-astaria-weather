@@ -64,7 +64,11 @@ test('the unified book has 249 rows and all new phenomena parse without diagnost
 test('real W and M catalogs parse every enabled dossier and preserve image ordering', {skip:!M&&`missing ${external}`},()=>{
   const monsters=parseCreatureEntries(M);
   assert.equal(monsters.filter(e=>!e.disabled).length,111);
-  assert.deepEqual(monsters.filter(e=>e.disabled).map(e=>e.name),['潮陆裂天·本体']);
+  // The illustration export may omit the disabled historical overview; it must never enter the enabled catalog.
+  const historicalOverview = '潮陆裂天·本体';
+  const hasOverview = M.some(row => row.content?.includes(`${historicalOverview}:`) || row.content?.includes(`${historicalOverview}：`));
+  assert.deepEqual(monsters.filter(e=>e.disabled).map(e=>e.name),hasOverview?[historicalOverview]:[]);
+  assert.ok(!monsters.some(entry => entry.name === historicalOverview && !entry.disabled));
   assert.ok([W,M].every(book=>book.every(row=>!/仙子小鼠|黑帽星杖猫/.test(row.content))));
   for(const [book,entries] of [[W,worldMonsters],[M,monsters.filter(e=>!e.disabled)]]){
     for(const raw of book){
@@ -79,7 +83,7 @@ test('real W and M catalogs parse every enabled dossier and preserve image order
     }
   }
   const moss=monsters.find(e=>e.name==='苔背芽兽');
-  assert.ok(M.some(row=>row.uid===99337&&row.comment.includes(moss.name)));
+  assert.ok(M.some(row=>w3ReadEntity(row)?.name===moss.name), 'export UIDs are not stable across editions');
   assert.equal(moss.admission.channel,'wild_encounter');
   assert.equal(creatureSelectRemoteHook(moss,{weatherLabel:'小雨'}).matched,true);
 });

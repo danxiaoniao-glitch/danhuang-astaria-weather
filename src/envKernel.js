@@ -144,7 +144,7 @@ function projectSiteSafety(view, value) {
   const gate = view.ecology.gateMode;
   const equilibrium=Number.isFinite(eq)?eq:resolveSafetySite(view.location).equilibrium;
   const safety = gate === 'sanctuary' ? 100 : clampEnvAxis(Number.isFinite(value) ? value : equilibrium);
-  const habitatSafety = gate === 'city' ? Math.max(equilibrium-18,safety) : safety;
+  const habitatSafety = clampEnvAxis(gate === 'city' ? Math.max(equilibrium-18,safety) : safety);
   return Object.freeze({...view,axes:Object.freeze({...view.axes,safety}),ecology:Object.freeze({...view.ecology,safetyEquilibrium:equilibrium,habitatSafety})});
 }
 
@@ -270,7 +270,8 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const naturalSafety = stepSiteSafety({site,weather,hasDisaster,localKind:localSurpriseKind,weatherSafetyDelta}).core;
   const explicitSafety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : undefined);
   const safetyViewDelta = Number.isFinite(explicitSafety) ? clampEnvAxis(explicitSafety)-naturalSafety : (old.safetyViewDelta ?? 0);
-  axes.intensity = overrides.axes?.intensity ?? (!recalculating ? old.axes?.intensity ?? old.intensity : null) ?? intensity;
+  const explicitIntensity = overrides.axes?.intensity ?? (!recalculating ? old.axes?.intensity ?? old.intensity : null);
+  axes.intensity = Number.isFinite(explicitIntensity) ? clampEnvAxis(explicitIntensity) : intensity;
   const sky = { ...snap.celestial, ...old.celestial, ...overrides.celestial };
   const celestial = frozenEnvironmentCopy({ ...sky, eternalNight: Boolean(overrides.eternalNight ?? sky.eternalNight ?? old.eternalNight ?? snap.eternalNight),
     arcticWhiteNight: Boolean(sky.arcticWhiteNight ?? old.whiteNight), cometPeak: Boolean(sky.cometPeak), meteorPeak: Boolean(sky.meteorPeak),
@@ -303,30 +304,35 @@ function normalizeEnvironmentView(input = {}, overrides) {
 
 function environmentOf(input) { return normalizeEnvironmentView(input); }
 
-const FALLBACK_ATMOSPHERE_VIEW = Object.freeze({ windSpeed: 0 });
+const ENVIRONMENT_EFFECT_AXES = Object.freeze(['temperature', 'moisture', 'mana', 'intensity']);
+const ENVIRONMENT_EFFECT_SLOTS = Object.freeze(['heat', 'cold', 'drought', 'mana', 'imbalance']);
+function isEnvironmentCrossTickAxis(axis) {
+  return typeof axis === 'string' && (axis === 'axis.safety' ||
+    (axis.startsWith('axis.') && ENVIRONMENT_EFFECT_AXES.includes(axis.slice(5))) ||
+    (axis.startsWith('slot.') && ENVIRONMENT_EFFECT_SLOTS.includes(axis.slice(5))));
+}
 function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } = {}) {
   const raw = normalizeEnvironmentView(snapshot);
   const safety = Number.isSafeInteger(snapshot.msgId) ? resolveTurnSafety(raw,history,snapshot.msgId) : {view:raw};
   const environment = safety.view;
   const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
   const effects = [];
-  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.intensity','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
   for (const floor of Array.isArray(history) ? history : []) {
     if (Number.isSafeInteger(snapshot.msgId) && !(floor?.msgId != null && Number(floor.msgId) < snapshot.msgId)) continue;
     for (const effect of Array.isArray(floor?.crossTickEffects) ? floor.crossTickEffects : []) {
       const expiresAt = Number(effect?.expiresAt);
-      if (Number.isFinite(expiresAt) && expiresAt >= totalSlots && allowedAxes.has(effect.axis) && Number.isFinite(effect.offset)) effects.push(effect);
+      if (Number.isFinite(expiresAt) && expiresAt >= totalSlots && isEnvironmentCrossTickAxis(effect.axis) && effect.axis !== 'axis.safety' && Number.isFinite(effect.offset)) effects.push(effect);
     }
   }
   const activeCrossTickEffects = effects.sort((a,b)=>Number(a.createdAt||0)-Number(b.createdAt||0)||String(a.id||'').localeCompare(String(b.id||'')));
   const offsets = Object.create(null);
   for (const effect of activeCrossTickEffects) offsets[effect.axis] = (offsets[effect.axis] || 0) + Number(effect.offset);
   const axes = { ...environment.axes };
-  for (const axis of ['temperature','moisture','mana','intensity']) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
+  for (const axis of ENVIRONMENT_EFFECT_AXES) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
   const ecology = { ...environment.ecology };
   const projected = frozenEnvironmentCopy({ ...environment, axes, ecology });
   const sourcePressure = snapshot.phenologyState?.slots || snapshot.pressure || {};
-  const slotValues=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(key=>[key,Number(sourcePressure[key]?.value??sourcePressure[key]??0)]));
+  const slotValues=Object.fromEntries(ENVIRONMENT_EFFECT_SLOTS.map(key=>[key,Number(sourcePressure[key]?.value??sourcePressure[key]??0)]));
   for(const [axis,value] of Object.entries(offsets))if(axis.startsWith('slot.')&&Object.hasOwn(slotValues,axis.slice(5)))slotValues[axis.slice(5)]=Math.max(0,Math.min(155,slotValues[axis.slice(5)]+value));
   const pressure = Object.freeze(slotValues);
   const projectedEcology = projected.ecology;
@@ -963,6 +969,6 @@ function sealStandardEnvironmentView(raw, patches = []) {
   return view;
 }
 
-module.exports = { envSiteCelestialOpts, envSeasonalNormal, envSiteAxisBias, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, simulateRegionAxesRange, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
-  readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, readPhenologySiteTags,
+module.exports = { envSiteCelestialOpts, envSeasonalNormal, envSiteAxisBias, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, simulateRegionAxesRange, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView,
+  readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, readPhenologySiteTags, isEnvironmentCrossTickAxis,
   readEnvironmentSafety, resolveSafetySite, stepSiteSafety, projectSiteSafety, resolveTurnSafety, readEnvironmentIntensity, ENVIRONMENT_WEATHER_SEVERITY, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

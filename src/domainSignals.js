@@ -61,10 +61,8 @@ function registerSignal(spec) {
   };
 }
 
-const domainReservedSignals = new Map(['ecology.vitality', 'ecology.humanActivity', 'atmosphere.windSpeed'].map(id => [id, Object.freeze({ id, label: id, kind: 'range', stage: 'runtime', read: () => undefined })]));
-for (const [id, value] of domainReservedSignals) Object.defineProperty(DOMAIN_SIGNAL_REGISTRY, id, { configurable: true, enumerable: true, value });
 function listDomainSignals() { return [...domainSignalSpecs.values()]; }
-function getDomainSignal(id) { return domainSignalSpecs.get(id) || domainReservedSignals.get(id); }
+function getDomainSignal(id) { return domainSignalSpecs.get(id); }
 function readSignalValue(id, ctx = {}) { return getDomainSignal(id)?.read(ctx); }
 
 const domainSignalEnv = ctx => ctx.envView ?? ctx.blackboard?.base?.environment ?? ctx.snapshot?.environment ?? {};

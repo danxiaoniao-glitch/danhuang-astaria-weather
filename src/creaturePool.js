@@ -1,5 +1,6 @@
 const { extractNarrativeBodyForCodex } = require('./bridge');
 const { readVisibleDossierText } = require('./dossierParser');
+const { hostIsUserMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexAffinity } = require('./biomeLexicon');
 const { parseCreatureEntries, readEnvironment, evaluateGates, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
@@ -31,7 +32,8 @@ function computeEcologyMultiplier(entry, blackboard) {
   if(!Number.isFinite(value))return 1;
   const multiplier=Math.max(0.5,Math.min(1.5,value));
   const context=blackboard?.ecology||{};
-  const axis=pull.signal||'vitality';
+  const axis=pull.signal;
+  if (!['habitatSafety', 'habitatIntensity', 'safetyEquilibrium'].includes(axis)) return 1;
   const score=Number(context[axis]);
   if(!Number.isFinite(score))return 1;
   const bounds=Array.isArray(pull.range)?pull.range:[0,100];
@@ -284,7 +286,7 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
 }
 
 function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[]}={}) {
-  const raw=String(entry?.remoteHook||'');
+  const raw=String(entry?.distantHook||entry?.remoteHook||entry?.fields?.['远景钩子']||'');
   const fallback=entry?.silhouette||'远处有一道轮廓模糊的身影在视野边缘缓缓移动';
   const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
   const weather=String(weatherLabel||'');
@@ -490,13 +492,19 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
   return `[检索小抄·${category}(Tier ${tierRange}抽样) | 仅作传闻/目录提及，无蓝灯档案者禁编造生态与能力细节]:\n${names.join(' / ')}`;
 }
 
-function triggerNearInspection(name, floor, entries = []) {
+function buildCreatureNearEvent(name, floor, entries = []) {
   const key = String(name || '').normalize('NFKC').trim();
   const entry = (entries || []).find(row => [row.name, ...(row.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key));
   return entry ? { op: 'near', id: entry.codexId, floor: Number(floor), imageUnmasked: true } : null;
 }
-function buildWorldAppearPrompt(candidates = []) {
-  const lines = candidates.filter(row => row?.entry?.name).map(row => `${row.entry.category || row.entry.classification || '生物'}|${row.entry.name}|${row.entry.distantHook || row.entry.silhouette || row.entry.summary || '远处掠过一抹难辨的生灵痕迹'}|${row.unlocked ? '已解锁' : '尚未解锁'}`);
+function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
+  const lines = candidates.filter(row => row?.entry?.name).map(row => {
+    const entry = row.entry;
+    const rawHook = String(entry.distantHook || entry.remoteHook || entry.fields?.['远景钩子'] || '').trim();
+    const selectedHook = rawHook ? creatureSelectRemoteHook(entry, hookCtx) : null;
+    const hookText = String((selectedHook && selectedHook.matched ? selectedHook.text : '') || rawHook.split(/[；;]/)[0]?.trim() || entry.silhouette || entry.summary || '远处掠过一抹难辨的生灵痕迹').trim();
+    return `${entry.category || entry.classification || '生物'}|${entry.name}|${hookText}|${row.unlocked ? '已解锁' : '尚未解锁'}`;
+  });
   return lines.length ? `${WORLD_APPEAR_RULE_TEXT}\n${lines.join('\n')}` : '';
 }
 function appendCreatureBlueLines(prompt, lines) {
@@ -532,7 +540,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     opts.observe?.(known, line, 'green_light');
   }
   if (blues.length) sections.push([CREATURE_BLUE_RULE, ...blues].join('\n'));
-  if (opts.worldAppearCandidates?.length) sections.push(buildWorldAppearPrompt(opts.worldAppearCandidates));
+  if (opts.worldAppearCandidates?.length) sections.push(buildWorldAppearPrompt(opts.worldAppearCandidates, opts.hookCtx));
   if (opts.nearDisclosure) sections.push(opts.nearDisclosure);
   if (opts.query) {
     sections.push(opts.query);
@@ -552,14 +560,10 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       journal = replayCreatureJournal(events, state.entries);
     };
     const bracketSpec = prefs.weatherBracket;
-    const isUser = message => message?.is_user === true || message?.role === 'user';
-    const turnIndex = chat.length ? chat.filter(isUser).length : undefined;
+    const turnIndex = chat.length ? chat.filter(hostIsUserMessage).length : undefined;
     const latest = chat.at(-1);
-    const userText = isUser(latest) ? latest.message ?? latest.mes ?? '' : '';
-    const isAssistant = message => message && !isUser(message) && !message.is_system && message.role !== 'system'
-      && !message.pending && !message.streaming && !message.hidden && !message.is_hidden
-      && !message.deleted && !message.is_deleted && message.complete !== false;
-    const assistant = [...chat].reverse().find(isAssistant);
+    const userText = hostIsUserMessage(latest) ? latest.message ?? latest.mes ?? '' : '';
+    const assistant = [...chat].reverse().find(hostIsCompletedAssistant);
     const prose = extractNarrativeBodyForCodex(assistant?.message ?? assistant?.mes ?? '');
     if (collect && latest === assistant && assistant && Number.isSafeInteger(msgId)) {
       const taggedProse = readVisibleDossierText(assistant.message ?? assistant.mes ?? '', false, { preserveDisclosureTags: true });
@@ -624,8 +628,13 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     } : undefined;
     const pair = resolveWeatherBracket(bracketSpec);
     const additionalNear = revealedEntries.filter(entry => entry !== foreground);
+    const localSite = snapshot?.currentSubRegion || snapshot?.currentRegion;
+    const hookCtx = {
+      weatherLabel: localSite?.base?.label || localSite?.base?.name || '',
+      localEventNames: [localSite?.special?.name, snapshot?.localSurprise?.name, ...(signalCtx?.activeImpacts || []).map(x => x?.sourceName || x?.name)].filter(Boolean)
+    };
     const wildText=buildCreaturePrompt(foreground,pair,{
-      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe,
+      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe,hookCtx,
       nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n'),
       worldAppearCandidates: selected ? [{ entry: selected, unlocked: Boolean(journal.unlocked[selected.codexId]) }] : []
     });
@@ -651,5 +660,5 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, evaluateCompanionRail, creatureSelectRemoteHook, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, triggerNearInspection, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, evaluateCompanionRail, creatureSelectRemoteHook, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
 };
