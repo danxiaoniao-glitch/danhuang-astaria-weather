@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { parseLoreEntries, expandWorldbookPackRows, loreScannerEvaluateEphemeris, scanActiveWorldbooks } = require('../src/loreScanner');
 const { buildRegionSpecialPlan, buildLocalSurprisePlan, evaluateRegionCandidates, evaluateEntryRadar, extractChasedPhenomena, computeWorldWeather, matchEntryCondition } = require('../src/engine');
 const { resolveLocation, REGIONS } = require('../src/regions');
-const { buildPromptText } = require('../src/bridge');
+const { buildPromptText, buildCompactSnapshot } = require('../src/bridge');
 const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 const { evaluatePhenology, projectPhenology, createPhenologyDomain, createPhenologyExtensions } = require('../src/phenology');
 const { createWeatherDomain } = require('../src/engine');
@@ -124,6 +124,25 @@ test('Fiona display names and large phenomenon banners retain their structured f
   assert.deepEqual(phenology.bannerItems, [{ name: '广度测试', durationText: '3~7日', scopeText: '全大陆', salienceText: '极端', summary: '全境有光。', icon: 'magic' }]);
   const tree = parsePhenomenaEntries(rows).find(item => item.name === '世界树盛放');
   assert.equal(tree.durationText, '5天');
+});
+
+test('future special weather forecast matches the same deterministic slot after advancing', () => {
+  const name = '未来同步测试天象', label = '未来覆写晴空';
+  const entry = { name, tier: 'region', rule: { sky: { weatherCondition: 'any' }, pool: { channel: 'macro', priorityStep: { order: 1, baseOdds: 1 } }, effects: { baseOverride: { kind: 'clear', label, icon: 'sun' } } } };
+  const loreCatalog = { enabled: [entry], byName: { [name]: entry }, enabledByTier: { region: [entry] } };
+  const seed = 'future-special-alignment';
+  const first = computeWorldWeather({ seed, worldLocation: '白港', worldTime: time, loreCatalog });
+  const expected = first.currentSubRegion.forecastNext[0];
+  assert.equal(expected.special?.name, name);
+  assert.equal(expected.forecastMode, 'deterministic-known-inputs');
+  assert.equal(expected.weather.label, label);
+  const hourByPeriod = { morning: '08:00', noon: '13:00', dusk: '18:00', night: '22:00' };
+  const futureTime = `${expected.time.year}年-${expected.time.month}月-${expected.time.day}日 ${hourByPeriod[expected.time.periodId]}`;
+  const advanced = computeWorldWeather({ seed, worldLocation: '白港', worldTime: futureTime, loreCatalog });
+  assert.equal(advanced.currentRegion.base.label, expected.weather.label);
+  assert.equal(advanced.currentRegion.special?.name, expected.special?.name);
+  assert.equal(advanced.environment.forecastNext?.[0]?.weather?.label, advanced.forecastNext?.[0]?.weather?.label);
+  assert.equal(buildCompactSnapshot(first).environment.forecastNext[0].special.name, name);
 });
 
 test('ordinary macro and subregion override synchronize today forecast and weather_current', () => {

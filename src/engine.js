@@ -383,6 +383,32 @@ function weatherSyncCurrentSchedule(schedule, base, syncPeriod) {
   };
 }
 
+function weatherProjectForecastSchedule(schedule, { seed, region, locInfo, localLocInfo = locInfo, eternalNight, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, globalNames = [] }) {
+  if (!schedule?.forecastNext?.length || !locInfo || locInfo.isolatedSky) return schedule;
+  const forecastNext = schedule.forecastNext.map(row => {
+    const dt = row.time;
+    const siteLoc = { ...locInfo, ...envSiteCelestialOpts(locInfo, eternalNight) };
+    const cel = getCelestialState(dt, envSiteCelestialOpts(siteLoc, eternalNight));
+    const axes = { effectiveTemp: row.axes.temperature, effectiveMoist: row.axes.moisture, effectiveMagic: row.axes.mana,
+      tempTier: axisTier(row.axes.temperature), moistTier: axisTier(row.axes.moisture), magicTier: axisTier(row.axes.mana),
+      celsius: environmentCelsius({ temperature: row.axes.temperature }, locInfo, dt).celsius };
+    const rawBase = row.weather;
+    const plan = buildRegionSpecialPlan(seed, region, dt, rawBase, axes, cel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, locInfo, globalNames);
+    const special = executeWeatherPlan(plan, rand01(`${seed}|${region.id}|${locInfo.subRegionId}|${dt.totalSlots}|spec`));
+    let base = resolvePhenomenonBaseOverride(special, rawBase, dt, cel);
+    let local = null;
+    if (!weatherIsActiveDisaster(special) && locInfo.isOutdoor && !locInfo.sanctuary) {
+      const localPlan = buildLocalSurprisePlan(seed, localLocInfo, dt, base, axes, cel, loreCatalog, chasedSet, special?.name, blacklistSet, mutedSet);
+      local = executeWeatherPlan(localPlan, rand01(`${seed}|local|${localLocInfo.regionId}|${dt.totalSlots}|surprise`));
+      if (local) base = resolvePhenomenonBaseOverride(local, base, dt, cel);
+    }
+    return Object.freeze({ ...row, forecastMode: 'deterministic-known-inputs', weather: readEnvironmentWeather(base), ...(special ? { special: Object.freeze({ kind: special.kind, name: special.name,
+      summary: special.summary, icon: special.icon, ...(special.stage ? { stage: special.stage } : {}) }) } : {}), ...(local ? { localSurprise: Object.freeze({ kind: local.kind, name: local.name,
+      summary: local.summary, icon: local.icon }) } : {}) });
+  });
+  return { ...schedule, forecastNext: Object.freeze(forecastNext) };
+}
+
 /** Evaluate fine-grained sub-regions inside a macro-region deterministically. */
 function computeRegionSubRegions(regionId, ctx) {
   const reg = REGION_BY_ID[regionId];
@@ -415,6 +441,10 @@ function computeRegionSubRegions(regionId, ctx) {
       extension: o.extension, worldSeed: seed, subRegionId: sr.id, curBase: rawBase, curCel: srCel,
       subWhiteNight: srLoc.whiteNightPossible, isolatedSky: srLoc.isolatedSky, siteCelestial: envSiteCelestialOpts(srLoc, eternalNight)
     }));
+    const forecastSchedule = sr.id === locInfo?.subRegionId && rawSchedule?.forecastNext?.length
+      ? weatherProjectForecastSchedule(rawSchedule, { seed, region: effGeoRegionForSite(reg, sr), locInfo: srLoc,
+        localLocInfo: sr.id === locInfo?.subRegionId ? (locInfo.explicitSubRegionId ? locInfo : { ...locInfo, geoScopeSubRegionId: null }) : srLoc, eternalNight,
+        loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, globalNames: [] }) : rawSchedule;
     if (special && globalSet.has(special.name)) {
       special = Object.assign({}, special, { isGlobalBanner: true });
     }
@@ -430,7 +460,7 @@ function computeRegionSubRegions(regionId, ctx) {
       magicLabel: MAGIC_LABELS[String(axes.magicTier)],
       base,
       special,
-      ...(rawSchedule && weatherSyncCurrentSchedule(rawSchedule, base, overridden)),
+      ...(forecastSchedule && weatherSyncCurrentSchedule(forecastSchedule, base, overridden)),
       macroCandidates: projectWeatherCandidates(macroPlan),
       isHere: Boolean(locInfo && locInfo.regionId === reg.id && locInfo.subRegionId === sr.id)
     };
@@ -702,7 +732,7 @@ function computeWorldWeather(params) {
 
   const rawRegion = rawFrame.regions[locInfo.regionId];
   const rawView = buildStandardEnvironment({ seed, location: locInfo, ...timing, celestial: cel, axes: rawRegion.axes, base: rawRegion.base,
-    droughtWarn: rawRegion.droughtWarn, forecastNext: rawRegion.schedule.forecastNext, anomalies: rawRegion.axes.anomalies,
+    droughtWarn: rawRegion.droughtWarn, forecastNext: curRegState.forecastNext, anomalies: rawRegion.axes.anomalies,
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
   const special=(currentSubRegion||curRegState).special;
   const impact=weatherBuildImpact(special,localSurprise,globalPhenomena,cel);

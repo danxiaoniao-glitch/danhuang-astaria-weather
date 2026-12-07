@@ -584,6 +584,7 @@ function buildCompactSnapshot(snapshot) {
       timeProvisional:snapshot.environment.timeProvisional,
       axes: snapshot.environment.axes,
       weather: snapshot.environment.weather,
+      forecastNext: snapshot.environment.forecastNext,
       hasDisaster: snapshot.environment.hasDisaster,
       specialKind: snapshot.environment.specialKind,
       ...(snapshot.environment.disasterStage ? {disasterStage:snapshot.environment.disasterStage} : {}),

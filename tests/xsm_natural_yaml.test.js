@@ -83,6 +83,24 @@ const phenoYaml=`${prose.phenology}
   - {目标: 严寒槽, 偏移: -18, 持续: 2天}
   - {目标: 失衡槽, 偏移: 小幅回落, 持续: 6时段}`;
 
+test('compiled XSM special weather forecast matches the later actual slot',()=>{
+  const spec = { tier:'region', icon:'sand_heat', geo:{regionIds:['nosgard']}, time:{periods:['night']}, sky:{weatherCondition:'any'}, pool:{channel:'macro',priorityStep:{order:1,baseOdds:1}}, effects:{baseOverride:{kind:'clear',icon:'sun',label:'XSM未来晴空'}} };
+  const yaml = `自然天象-绯烬焚风:\n  天象层级: 大区\n  气象图标: 沙暴\n  预报简介: 日下散出热气。\n  景象: 天光如熔铜。\n${block('weather',spec)}`;
+  const loreCatalog = parseLoreEntries([raw('weather', '绯烬焚风', yaml)]);
+  let matched;
+  for (let i = 0; i < 100 && !matched; i++) {
+    const seed = `xsm-future-alignment-${i}`;
+    const first = computeWorldWeather({ seed, worldTime: '复兴纪元488年-4月-7日-星期一-17:30', worldLocation: '白港', loreCatalog, chasedNames: ['绯烬焚风'] });
+    const forecast = first.currentSubRegion.forecastNext.find(row => row.time.periodId === 'night');
+    if (forecast?.special?.name === '绯烬焚风') matched = { seed, forecast };
+  }
+  assert.ok(matched, 'compiled XSM rule must hit within the deterministic seed fixture range');
+  const { seed, forecast } = matched;
+  const advanced = computeWorldWeather({ seed, worldTime: `复兴纪元${forecast.time.year}年-${forecast.time.month}月-${forecast.time.day}日 22:00`, worldLocation: '白港', loreCatalog, chasedNames: ['绯烬焚风'] });
+  assert.equal(advanced.currentRegion.base.label, forecast.weather.label);
+  assert.equal(advanced.currentRegion.special?.name, forecast.special.name);
+});
+
 test('weather C.1 compiled and equivalent EJS match real draws, radar, scopes and instantaneous effects',()=>{
   const d='weather',name='绯烬焚风',a=compile(d,weatherYaml);assert.deepEqual(a.diagnostics,[]);
   assert.deepEqual(a.patch.axes,{temp:[20,100],moist:[0,100],celsius:[-20,55]});

@@ -290,6 +290,7 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
     anomalies: anomalies ? frozenEnvironmentCopy({ ...NO_ENV_ANOMALIES, ...anomalies }) : NO_ENV_ANOMALIES,
     localSurpriseKind,
     droughtWarn: Boolean(old.droughtWarn ?? row?.droughtWarn),
+    forecastNext: old.forecastNext || snap.forecastNext || row?.forecastNext,
     forecastNextKind: (old.forecastNext || snap.forecastNext || row?.forecastNext)?.[0]?.weather?.kind || old.forecastNextKind || '' }, Number.isFinite(explicitSafety) ? explicitSafety : naturalSafety+safetyViewDelta);
 }
 
@@ -822,7 +823,7 @@ function buildRegionSchedule(opts) {
     const time = dateFromTotalSlots(parsed, totalSlots);
     const axes = daily?.[totalSlots-dayStartSlot] ?? simulateRegionAxes(seedScope, region, parsed, totalSlots, axesOpts);
     const weather = isolatedSky?envIsolatedSkyWeather():pickBaseWeather(seedScope, region, time, axes, { eternalNight, whiteNight: subWhiteNight });
-    return { time, axes, weather };
+    return { time, axes, weather: { ...weather, justCleared: Boolean(axes.prevMoistOff >= 72 && axes.moistOff < 62) } };
   };
   const todaySlots = PERIODS.map((_, idx) => readSlot(dayStartSlot + idx));
   const todayPeriods = todaySlots.map(({ time, axes: ax, weather: bw }) => {
