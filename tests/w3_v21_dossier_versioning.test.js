@@ -76,7 +76,7 @@ const v2 = { scriptVersion: '2.0.0', worldbookVersion: '2.0.0', minWorldbookVers
 const entry = (comment, content = '', extra) => ({ comment, content, ...extra });
 
 test('unified overview accepts plain and bracketed titles, and content markers take priority over title suffixes', () => {
-  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.1.0', '2.0.0', '2.0.0']);
+  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.1.1', '2.0.0', '2.0.0']);
   for (const overview of [
     entry('世界总览 v2.0.0'),
     entry('[DLC][世界][世界总览] v2.0.0'),

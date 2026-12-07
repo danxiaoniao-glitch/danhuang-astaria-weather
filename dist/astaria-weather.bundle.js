@@ -1,7 +1,7 @@
-// @version v2.1.0
+// @version v2.1.1
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 (内核 v2.1.0)
+// 阿斯塔利亚 · 世界 (内核 v2.1.1)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本 · jsDelivr云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.0-player-9d6541c7';
+  const ASTARIA_BUILD_TOKEN = '2.1.1-player-fd3def9f';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -4120,7 +4120,7 @@ for (const [i,slot] of slots.entries()) expanded[slot]= byIndex.get(i)?? rest.sh
 return expanded;
 }
 // ---- versioning.js ----
-const SCRIPT_VERSION= '2.1.0';
+const SCRIPT_VERSION= '2.1.1';
 const WORLDBOOK_VERSION= '2.0.0';
 const MIN_WORLDBOOK_VERSION= '2.0.0';
 const REMOTE_TAGS_CACHE_KEY= '__astaria_weather_remote_tags_cache__';
@@ -25109,7 +25109,29 @@ const theme= ['journal','parchment','archive','minimal'].includes(themeId)? them
 const mode= o.mode=== 'story'? 'story':'peek';
 const canReveal= Boolean(o.canReveal !== false);
 const manual= o.manual||{};
-const encounter= Boolean(o.encounter);
+const encounterRaw= o.encounter;
+const encounterBag= encounterRaw&& typeof encounterRaw=== 'object'? encounterRaw:null;
+const encounter= encounterBag? true:Boolean(encounterRaw);
+const encounterHasKey= key=>{
+if (!encounterBag|| !key) return false;
+if (typeof encounterBag.has=== 'function') return Boolean(encounterBag.has(key));
+if (!Object.prototype.hasOwnProperty.call(encounterBag,key)) return false;
+const value= encounterBag[key];
+return value !== false&& value != null;
+};
+const encounterUnlocks= key=>{
+if (!encounterBag) return Boolean(encounter);
+if (encounterHasKey(key)) return true;
+const k= String(key|| '');
+if (k=== 'harvest') return encounterHasKey('growth')|| encounterHasKey('获取与生长环境')|| encounterHasKey('获取与保存方式');
+if (k.startsWith('use_')) return encounterHasKey('usage')|| encounterHasKey('特性与用途');
+if (k=== 'definition') return encounterHasKey('核心定义');
+if (k=== 'appearance') return encounterHasKey('外观特征')|| encounterHasKey('外形');
+if (k=== 'story') return encounterHasKey('背后的故事')|| encounterHasKey('旅人手记');
+if (k=== 'occult') return encounterHasKey('性质与神秘学定性');
+if (k=== 'links') return encounterHasKey('生态关联与来源');
+return false;
+};
 const peekSet= o.peek instanceof Set? o.peek:new Set(Array.isArray(o.peek)? o.peek:[]);
 const browseAll= Boolean(o.browseAll);
 const occultEnabled= o.occultEnabled !== false;
@@ -25225,7 +25247,7 @@ for (const sec of sectionDefs){
 const itemHtmlList= [];
 for (const item of sec.items){
 const key= String(item.key);
-const isEnc= encounter&& !item.forceMask;
+const isEnc= encounterUnlocks(key)&& !item.forceMask;
 const isMan= !isEnc&& Boolean(manual[key])&& !item.forceMask;
 const isPk= !isEnc&& !isMan&&(peekSet.has(key)|| peekSet.has('__all__'));
 const isBr= !isEnc&& !isMan&& !isPk&& browseAll&& !item.forceMask;
@@ -36625,6 +36647,63 @@ return String(entry&&(entry.id|| entry.codexId|| entry.w3Id|| entry.name)|| '');
 function creatureResourceEntryKeys(entry){
 return [...new Set([creatureResourceEntryId(entry),entry&& entry.name,entry&& entry.codexId].filter(Boolean).map(String))];
 }
+function creatureResourcePlantGateKeys(entry,entryId){
+return [...new Set([
+entryId,
+...creatureResourceEntryKeys(entry),
+entry&& entry.entryId,
+entry&& entry.id,
+entry&& entry.codexId,
+entry&& entry.w3Id,
+entry&& entry.name? `plant:${entry.name}`:''
+].filter(Boolean).map(String))];
+}
+function creatureResourceBagHasKey(bag,keys){
+if (!bag|| typeof bag !== 'object') return false;
+return (Array.isArray(keys)? keys:[]).some(key=> Object.prototype.hasOwnProperty.call(bag,key));
+}
+function creatureResourceBagPickValue(bag,keys){
+if (!bag|| typeof bag !== 'object') return undefined;
+for (const key of (Array.isArray(keys)? keys:[])){
+if (Object.prototype.hasOwnProperty.call(bag,key)) return bag[key];
+}
+return undefined;
+}
+function creatureResourcePlantSectionKeys(entry){
+const e= entry&& typeof entry=== 'object'? entry:{};
+const fields=(e.fields&& typeof e.fields=== 'object')? e.fields:{};
+const keys= [];
+if (String(e.travelerNote|| fields['背后的故事']|| fields['旅人手记']|| '').trim()) keys.push('story');
+if (String(fields['核心定义']|| e.summary|| '').trim()) keys.push('definition');
+if (String(fields['外观特征']|| fields['外形']|| e.appearance|| '').trim()) keys.push('appearance');
+if (String(e.occultProperty|| fields['性质与神秘学定性']|| '').trim()) keys.push('occult');
+if (String(fields['获取与生长环境']|| fields['获取与保存方式']|| '').trim()) keys.push('harvest');
+const crossVals= [
+fields['来源生物']|| e.sourceCreature|| '',
+fields['来源植物']|| '',
+fields['伴生材料']|| '',
+fields['影响']|| e.impactText|| ''
+].map(v=> String(v|| '').trim()).filter(v=> v&& v !== '无');
+if (crossVals.length) keys.push('links');
+let usageCount= 0;
+try{usageCount= extractResourceUsageChildren(e).length;} catch (error){usageCount= 0;}
+for (let i= 0;i < Math.min(usageCount,8);i++) keys.push(`use_${i}`);
+return keys;
+}
+function creatureResourcePlantSectionUnlocked(key,sectionFloors,manualLights){
+const k= String(key|| '');
+const bags= [sectionFloors,manualLights].filter(bag=> bag&& typeof bag=== 'object');
+const has= name=> bags.some(bag=> Object.prototype.hasOwnProperty.call(bag,name)&& bag[name] !== false&& bag[name] != null);
+if (has(k)) return true;
+if (k=== 'harvest') return has('growth')|| has('获取与生长环境')|| has('获取与保存方式');
+if (k.startsWith('use_')) return has('usage')|| has('特性与用途');
+if (k=== 'definition') return has('核心定义');
+if (k=== 'appearance') return has('外观特征')|| has('外形');
+if (k=== 'story') return has('背后的故事')|| has('旅人手记');
+if (k=== 'occult') return has('性质与神秘学定性');
+if (k=== 'links') return has('生态关联与来源');
+return false;
+}
 function creatureResourceRecordState(entry,cfg){
 const c= cfg||{};
 const keys= creatureResourceEntryKeys(entry);
@@ -36844,15 +36923,39 @@ const peek= c.peek|| creatureResourcePeekState(UI,c.pageState,spec.kind,entryId)
 const known= Boolean(c.known);
 const browseAll= Boolean(c.browseAll);
 const matCodex= awLoreCachedDomainCodex(api,'material',null)||{};
-const explicitPlantMask= spec.kind=== 'plant'&& matCodex.imageUnmasked&& Object.prototype.hasOwnProperty.call(matCodex.imageUnmasked,entryId)
-? matCodex.imageUnmasked[entryId]
-:(spec.kind=== 'plant'&& matCodex.imageUnmasked&& entry?.name&& Object.prototype.hasOwnProperty.call(matCodex.imageUnmasked,entry.name)
-? matCodex.imageUnmasked[entry.name]
-:undefined);
-const baseVisualUnlocked= known&& explicitPlantMask !== false;
+const isPlantKind= spec.kind=== 'plant';
+const rawPlantCodex= isPlantKind?(awLoreCachedDomainCodex(api,'plant',null)||{}):{};
+const plantCodex= isPlantKind&& !Object.keys(rawPlantCodex).length? matCodex:rawPlantCodex;
+const plantGateKeys= isPlantKind? creatureResourcePlantGateKeys(entry,entryId):[];
+const plantMaskBag= isPlantKind
+?(creatureResourceBagHasKey(plantCodex.imageUnmasked,plantGateKeys)
+? plantCodex.imageUnmasked
+:(creatureResourceBagHasKey(matCodex.imageUnmasked,plantGateKeys)? matCodex.imageUnmasked:null))
+:null;
+const explicitPlantMask= isPlantKind
+?(plantMaskBag? Boolean(creatureResourceBagPickValue(plantMaskBag,plantGateKeys)):undefined)
+:undefined;
+const plantSectionFloorsProvided= isPlantKind&& Boolean(
+(plantCodex.sectionFloors&& typeof plantCodex.sectionFloors=== 'object')
+||(matCodex.sectionFloors&& typeof matCodex.sectionFloors=== 'object'));
+const plantSectionFloors= isPlantKind
+?(creatureResourceBagPickValue(plantCodex.sectionFloors,plantGateKeys)
+|| creatureResourceBagPickValue(matCodex.sectionFloors,plantGateKeys)
+||{})
+:{};
+const manualLights= UI[spec.manualLightsKey]||{};
+const manualEntryLights= manualLights[entryId]||{};
+const plantAppearanceLit= isPlantKind&& creatureResourcePlantSectionUnlocked('appearance',plantSectionFloors,manualEntryLights);
+const plantGateProvided= isPlantKind&&(explicitPlantMask !== undefined|| plantSectionFloorsProvided);
+const baseVisualUnlocked= isPlantKind
+?(known&&(plantGateProvided?(Boolean(explicitPlantMask)|| plantAppearanceLit):explicitPlantMask !== false))
+:(known&& explicitPlantMask !== false);
 const showTrueTitle= Boolean(known|| browseAll|| peek.title);
-const revealAll= Boolean(known|| browseAll|| peek.full);
+const revealAll= isPlantKind? Boolean(browseAll|| peek.full):Boolean(known|| browseAll|| peek.full);
+const showIdentityMeta= isPlantKind? Boolean(known|| browseAll|| peek.full):revealAll;
 const showTrueVisual= Boolean(browseAll|| baseVisualUnlocked);
+const isPlantFullyUnlocked= isPlantKind&& Boolean(baseVisualUnlocked)
+&& creatureResourcePlantSectionKeys(entry).every(key=> creatureResourcePlantSectionUnlocked(key,plantSectionFloors,manualEntryLights));
 const idInfo= formatCodexEntryIdentity(entry,spec.domainHint,showTrueTitle);
 const iconHtml= renderUiIcon(spec.iconKey,18);
 let titleHtml;
@@ -36872,11 +36975,11 @@ const guaranteed= Boolean((presentation&& presentation.guaranteedHere)||(resourc
 const admissionPill= guaranteed
 ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
 :`<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((presentation&& presentation.admission&& presentation.admission.badgeText)|| '按需唤醒 · 天象伴生')}</span>`;
-const tagPillsHtml= `<span class="aw-tag-pill">${esc(revealAll? idInfo.fullClassification:idInfo.macroCategory)}</span>`
-+ creatureResourceRenderGradePill(idInfo,revealAll)
+const tagPillsHtml= `<span class="aw-tag-pill">${esc(showIdentityMeta? idInfo.fullClassification:idInfo.macroCategory)}</span>`
++ creatureResourceRenderGradePill(idInfo,showIdentityMeta)
 + `<span class="aw-tag-pill">${known? '已收录':'未收录'}</span>`
 + admissionPill;
-const maskActionsHtml=(!known&& !browseAll)
+const maskActionsHtml=(isPlantKind?(!browseAll&& !isPlantFullyUnlocked):(!known&& !browseAll))
 ? renderEntryMaskDualActionsHtml({
 pureChassis:c.pureChassis,
 peekActive:peek.full,
@@ -36901,7 +37004,9 @@ allowMute:Boolean(c.allowPoolMute),
 ariaLabel:showTrueTitle? `${spec.label}刷新权重控制：${entry.name}`:`未知${spec.label}刷新权重控制`,
 extraHtml:resetBtnHtml
 });
-const peekBannerHtml=(!known&& !browseAll&&(peek.full|| peek.partial||(spec.peekBannerIncludesImage&& peek.image)))
+const peekBannerHtml=(isPlantKind
+?(!browseAll&& !isPlantFullyUnlocked&&(peek.full|| peek.partial||(spec.peekBannerIncludesImage&& peek.image)))
+:(!known&& !browseAll&&(peek.full|| peek.partial||(spec.peekBannerIncludesImage&& peek.image))))
 ? renderEntryPeekBannerHtml({pureChassis:c.pureChassis})
 :'';
 const imageUrl= entry.imageUrl||(Array.isArray(entry.imageUrls)&& entry.imageUrls[0])|| '';
@@ -36919,12 +37024,13 @@ wrapAttrs:spec.imageWrapAttrs
 })
 :'';
 const summaryHtml= creatureResourceBuildPublicSummaryHtml(entry,resource,spec.kind=== 'plant',showTrueTitle,idInfo,presentation,api);
-const manualLights= UI[spec.manualLightsKey]||{};
 const dossierHtml= formatResourceFragmentSections(entry,UI.codexTheme|| 'journal',{
 mode:'peek',
-canReveal:!known&& !browseAll,
-manual:manualLights[entryId]||{},
-encounter:Boolean(c.natural),
+canReveal:isPlantKind? !browseAll:(!known&& !browseAll),
+manual:manualEntryLights,
+encounter:isPlantKind
+?(plantSectionFloorsProvided? plantSectionFloors:Boolean(c.natural))
+:Boolean(c.natural),
 peek:peek.target? peek.fields:new Set(),
 browseAll:revealAll,
 occultEnabled:c.occultEnabled,
@@ -36957,7 +37063,7 @@ summaryHtml,
 dossierHtml,
 hookSpec
 });
-return{html,cueActive,idInfo};
+return{html,cueActive,idInfo,imageUnmasked:baseVisualUnlocked};
 }
 function creatureResourceBindDetailActions(container,cfg){
 const c= cfg||{};
@@ -38055,6 +38161,7 @@ creatureResourceBindDetailActions(readerDiv,{
 c,UI,opts,api,kind:'plant',pageState,entry:selected,entryId:pid,
 known:record.known,natural:record.natural,manual:record.manual,
 browseAll:view.browseAll,peek,idInfo:built.plantDetail&& built.plantDetail.idInfo,
+imageUnmasked:built.plantDetail&& built.plantDetail.imageUnmasked,
 cueActive:built.creatureCueActive,bindEdit:false,
 allowPoolMode:Boolean(api?.pool?.setItemMode|| typeof opts.setCreaturePoolMode=== 'function'),
 allowPoolMute:Boolean(api?.pool?.toggleItemMuted|| typeof opts.toggleCreatureMuted=== 'function'),
@@ -44075,12 +44182,24 @@ const BUILT_IN_CHANGELOG_V155= [
 '关闭视觉界面不会影响世界书同步、五大类生态推演、虚拟蓝灯唤醒与剧情运行。即便把前端界面全部关掉，后台也会照常运转一切核心内容。请根据设备性能与个人阅读习惯按需开启。',
 '',
 '---',
-'# 欢迎来到《阿斯塔利亚 · 世界 2.1.0》',
+'# 欢迎来到《阿斯塔利亚 · 世界 2.1.1》',
 '无额外 API 调用，日常 Token 稳居 1000 以内。单脚本日常静态底色实测约 300 至 400 Tokens，连同常驻世界天象总览日常合计约 580 至 680 Tokens；按需唤醒默认 800 Tokens 封顶护栏，最高支持开放至 4000 Tokens。',
 '',
 '从单一气象蜕变为五大类活世界底座（天象、现象、魔物、植物、材料，图鉴合编为四大分页外加总控）：由 1.6.2 的 106 条纯天气脚本全面重构升级为 80 余个内核与界面模块；主世界书内置 249 条（248 启用），配合可选独立魔兽拓展 112 条（111 启用全配图生灵），支持单条散装世界书与 5 合 1 总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
 '',
 '四大独立前端模块：掌中星轨典籍（图鉴、制作台与总控）、地图世界视图、正文随文浮窗、旅途手账本。',
+'',
+'---',
+'## v2.1.1 双线披露体验升级 · 3D 翻面远景卡与原位状态栏保护 · 植物逐项解锁与热更安全加固',
+'',
+'### 1. 远景发现卡片 3D 翻面重设 · 原位渲染不伤状态栏',
+'远景发现卡片升级为羊皮卷 3D 立体翻面交互，未揭晓外观时保持黑影轮廓与未知封印，点击即可平滑翻面查看目击描述；正文卡片与图鉴点亮横幅改用局部节点挂载，全程不覆写消息容器，彻底解决与酒馆前端状态栏及折叠代码块的冲突，并在流式生成期间保持静默不抢跑。',
+'',
+'### 2. 魔物与植物双线渐进解锁统一 · 全览与临时偷看随时可用',
+'植物与魔物统一遵循双线渐进披露：野外远景发现与传闻提及均实行逐小标题解锁，未观察到外观前立绘保持黑影遮罩，不会提前剧透未解锁档案；同时完整保留图鉴顶部「全览」与单条/单小标题「偷偷看」功能，方便随时临时查阅且绝不篡改存档进度。',
+'',
+'### 3. 植物生态门槛对齐与云端热更安全加固',
+'补齐植物在大区、子区、具体地貌、时令、时段、天色与环境维度上的生态准入判断；云端热更新改为先校验加载新版再平稳接管旧实例，若拉取失败或版本标签缺失则完整保留当前运行环境，不乱退回主分支。',
 '',
 '---',
 '## v2.1.0 植物入池与渐进揭露双卡片 · 推荐搭配菲欧娜实时星历 · 材料静态化与随文小窗回归 · 热更新防回退（兼容散装与 5 合 1 总集世界书）',
@@ -48270,6 +48389,50 @@ const name= entry?.name,id= publicTermId(entry);if (domain=== 'monster') return 
 function publicTermCreatureLights(codex,state,entry){
 const light= codex.fragmentLights?.[publicTermId(entry)]|| state.fragmentLights?.[publicTermId(entry)]||{};const manual= light.manual&& typeof light.manual=== 'object'? light.manual:{};const encounter= light.encounter&& typeof light.encounter=== 'object'? light.encounter:{};return{manual,encounter,keys:new Set([...Object.keys(manual),...Object.keys(encounter)])};
 }
+function publicTermPlantCandidateKeys(entry){
+const name= entry?.name;
+return [...new Set([publicTermId(entry),entry?.entryId,entry?.id,entry?.codexId,entry?.w3Id,entry?.sourceKey,name,name? 'plant:' + name:''].filter(Boolean).map(String))];
+}
+function publicTermPlantSectionFloorsBag(codex,state){
+for (const bag of [codex?.sectionFloors,state?.sectionFloors]){
+if (bag&& typeof bag=== 'object') return bag;
+}
+return null;
+}
+function publicTermPlantSectionFloors(codex,state,entry){
+const bag= publicTermPlantSectionFloorsBag(codex,state);
+if (!bag) return null;
+for (const key of publicTermPlantCandidateKeys(entry)){
+if (Object.prototype.hasOwnProperty.call(bag,key)&& bag[key]&& typeof bag[key]=== 'object') return bag[key];
+}
+return{};
+}
+const PUBLIC_PLANT_SECTION_ALIASES= Object.freeze({growth:['harvest'],harvest:['growth'],usage:['use_0'],use_0:['usage']});
+function publicTermPlantLights(codex,state,entry){
+const secMap= publicTermPlantSectionFloors(codex,state,entry);
+const encounter={};
+if (secMap){
+for (const key of Object.keys(secMap)){
+if (!key) continue;
+encounter[key]= secMap[key];
+for (const alias of PUBLIC_PLANT_SECTION_ALIASES[key]|| []) encounter[alias]= secMap[key];
+}
+}
+return{manual:{},encounter,keys:new Set(Object.keys(encounter))};
+}
+function publicTermPlantBrief(entry,lights){
+const keys= lights?.keys instanceof Set? lights.keys:new Set();
+const fields=(entry&& entry.fields&& typeof entry.fields=== 'object')? entry.fields:{};
+if (keys.has('definition')){
+const def= String(fields['核心定义']|| entry?.summary|| '').trim();
+if (def) return def;
+}
+if (keys.has('appearance')){
+const app= String(fields['外观特征']|| fields['外形']|| entry?.appearance|| '').trim();
+if (app) return app;
+}
+return '其余档案尚未点亮。';
+}
 function publicTermVisibleFragments(entry,lights,unlocked){
 return unlocked? publicTermArray(entry?.fragments).filter(fragment=> lights.keys.has(fragment.key)):[];
 }
@@ -48294,29 +48457,51 @@ if (card&& typeof card=== 'object'&& Object.prototype.hasOwnProperty.call(card,'
 return true;
 }
 if (domain=== 'plant'){
-for (const key of [id,name].filter(Boolean)){
+for (const key of publicTermPlantCandidateKeys(entry)){
 if (codex?.imageUnmasked&& Object.prototype.hasOwnProperty.call(codex.imageUnmasked,key)) return Boolean(codex.imageUnmasked[key]);
 if (state?.imageUnmasked&& Object.prototype.hasOwnProperty.call(state.imageUnmasked,key)) return Boolean(state.imageUnmasked[key]);
 }
+const secMap= publicTermPlantSectionFloors(codex,state,entry);
+if (secMap) return Object.prototype.hasOwnProperty.call(secMap,'appearance')|| Boolean(lights?.keys?.has('appearance'));
 }
 return true;
 }
 function buildPublicTermIndex({api,catalogs={},legacy={}}={}){
 const codexCache= new Map();
 const getCodex= backendDomain=>{
-if (!codexCache.has(backendDomain)) codexCache.set(backendDomain,backendDomain=== 'weather'&& !api?.codex?.getDomainCodex&& legacy.weatherCodex
-? legacy.weatherCodex():publicTermCodexState(api,backendDomain));
+if (!codexCache.has(backendDomain)){
+const base= backendDomain=== 'weather'&& !api?.codex?.getDomainCodex&& legacy.weatherCodex
+? legacy.weatherCodex():publicTermCodexState(api,backendDomain);
+if (backendDomain=== 'plant'){
+const own= base&& typeof base=== 'object'? base:{};
+const hasOwn= Boolean(
+(own.unlocked&& Object.keys(own.unlocked).length)
+||(Array.isArray(own.seen)&& own.seen.length)
+||(own.sectionFloors&& Object.keys(own.sectionFloors).length)
+||(own.imageUnmasked&& Object.keys(own.imageUnmasked).length));
+if (!hasOwn){
+const material= getCodex('material')||{};
+codexCache.set(backendDomain,{
+...material,...own,
+unlocked:{...(material.unlocked||{}),...(own.unlocked||{})},
+seen:[...(Array.isArray(material.seen)? material.seen:[]),...(Array.isArray(own.seen)? own.seen:[])]
+});
+return codexCache.get(backendDomain);
+}
+}
+codexCache.set(backendDomain,base);
+}
 return codexCache.get(backendDomain);
 };
 const rows= [];const add=(entry,domain,backendDomain,state)=>{
-if (!entry|| typeof entry.name !== 'string'|| !entry.name.trim()|| entry.disabled||(entry.role&& entry.role !== 'entry')) return;const codex= getCodex(backendDomain);const unlocked= publicTermUnlocked(codex,entry,domain,state);const lights= domain=== 'monster'? publicTermCreatureLights(codex,state,entry):{manual:{},encounter:{},keys:new Set()};const imageUnmasked= publicTermImageUnmasked(codex,entry,domain,state,unlocked,lights);const fragments= publicTermVisibleFragments(entry,lights,unlocked);rows.push({domain,backendDomain,entry,codex,state,unlocked,imageUnmasked,lights,fragments,
+if (!entry|| typeof entry.name !== 'string'|| !entry.name.trim()|| entry.disabled||(entry.role&& entry.role !== 'entry')) return;const codex= getCodex(backendDomain);const unlocked= publicTermUnlocked(codex,entry,domain,state);const lights= domain=== 'monster'? publicTermCreatureLights(codex,state,entry):domain=== 'plant'? publicTermPlantLights(codex,state,entry):{manual:{},encounter:{},keys:new Set()};const imageUnmasked= publicTermImageUnmasked(codex,entry,domain,state,unlocked,lights);const fragments= publicTermVisibleFragments(entry,lights,unlocked);const hasSectionGate= domain=== 'plant'&& Boolean(publicTermPlantSectionFloorsBag(codex,state));rows.push({domain,backendDomain,entry,codex,state,unlocked,imageUnmasked,lights,fragments,hasSectionGate,
 imageUrls:publicTermImageUrls(entry),searchText:publicTermSearchText(entry,domain,unlocked,fragments)});
 };const weather= catalogs.weather|| legacy.weather?.(),phenology= catalogs.phenology|| legacy.phenology?.();const creature= catalogs.creature|| legacy.creature?.(),material= catalogs.material|| legacy.material?.();const weatherState= publicTermEvaluatedState(api,'weather');const phenologyState= publicTermEvaluatedState(api,'phenology',legacy.phenologyState);const creatureState= publicTermEvaluatedState(api,'creature',legacy.creatureState);const materialState= publicTermEvaluatedState(api,'material');for (const entry of publicTermArray(weather?.all?? weather?.enabled)) add(entry,'weather','weather',weatherState);for (const entry of publicTermArray(phenology?.all?? phenology?.enabled)) add(entry,'phenology','phenology',phenologyState);for (const entry of publicTermArray(creature?.all?? creature?.entries)){
-if (entry.subkind=== 'plant'|| entry.subdomain=== 'plant'|| entry.domain=== 'plant') add(entry,'plant','material',materialState);else add(entry,'monster','creature',creatureState);
+if (entry.subkind=== 'plant'|| entry.subdomain=== 'plant'|| entry.domain=== 'plant') add(entry,'plant','plant',materialState);else add(entry,'monster','creature',creatureState);
 }
 for (const entry of publicTermArray(material?.all?? material?.enabled)){
 if (entry.subkind=== 'plant'|| entry.domain=== 'creature'){
-if (!rows.some(row=> row.domain=== 'plant'&& publicTermId(row.entry)=== publicTermId(entry))) add(entry,'plant','material',materialState);
+if (!rows.some(row=> row.domain=== 'plant'&& publicTermId(row.entry)=== publicTermId(entry))) add(entry,'plant','plant',materialState);
 } else add(entry,'material','material',materialState);
 }
 rows.sort((a,b)=> b.entry.name.length - a.entry.name.length|| PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain));const byName= new Map();
@@ -48720,12 +48905,17 @@ h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录�
 if (domain=== 'weather'){
 const regNames=(entry.regionIds|| []).map(id=>(REGION_BY_ID[id]&& REGION_BY_ID[id].shortName)|| id);const regionHint= regNames.length >= 13? '全大陆广域':(regNames.slice(0,5).join('、') +(regNames.length > 5? ' 等地':'')|| '待探索');const monthHint= entry.months&& entry.months.length? `${entry.months.join('/')}月`:'全年皆可';h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
 }
-h += domain=== 'monster'&& row.imageUnmasked=== false
+h +=(domain=== 'monster'|| domain=== 'plant')&& row.imageUnmasked=== false
 ? formatCreatureImage(entry,true,'popover',{legacySilhouette:true})
 :formatFallbackImage(entry,false,domain=== 'monster'? 'aw-pop-img-wrap--creature':'');if (domain=== 'monster'){
 h += formatCreatureSections(entry,getActiveCodexTheme(),{
 mode:'peek',canReveal:false,manual:unlocked? lights.manual:{},
 encounter:unlocked? lights.encounter:{},browseAll:false
+});
+} else if (domain=== 'plant'&& row.hasSectionGate&& unlocked){
+h += formatResourceFragmentSections(entry,getActiveCodexTheme(),{
+mode:'peek',canReveal:false,manual:lights.manual||{},
+encounter:lights.encounter||{},browseAll:false
 });
 } else{
 const rendered={...entry,domain:domain=== 'phenology'? 'phenology':domain=== 'plant'? 'creature':domain};h += formatLoreJournalHtml(rendered,getActiveCodexTheme());
@@ -48857,8 +49047,9 @@ if (click) click.reason= 'popover-unavailable';return;
 }
 syncThemeVarsTo(pop);applySizeVars(pop,'pop');const codex= publicRow?.codex|| getWeatherCodex();const progress= isCreature? creaturePopoverProgress(entry,state):null;const unlocked= Boolean(publicRow?.unlocked);const iconMode= getIconMode();const codexEnabled= getCodexEnabled();
 const concealed= !unlocked&& domain !== 'weather';const jumpDomain= domain=== 'monster'|| domain=== 'plant'? 'creature':domain;const canJump= codexEnabled&&(legacyCreature? unlocked:
-(typeof opts.onOpenCodex=== 'function'||(domain=== 'weather'&& typeof opts.onJumpToCodex=== 'function')));const title= concealed? `??? · 未知${publicTermLabel(publicRow)}${isCreature? '生物':''}`:entry.name;const jumpTitle= '在完整图鉴中打开此条目（未解锁时保持遮罩）';const tierLbl= publicTermLabel(publicRow);const brief= !unlocked&& domain !== 'weather'?(legacyCreature? entry.silhouette|| '遭遇后解锁详细档案。':'遭遇或采集后解锁详细档案。')
+(typeof opts.onOpenCodex=== 'function'||(domain=== 'weather'&& typeof opts.onJumpToCodex=== 'function')));const title= concealed? `??? · 未知${publicTermLabel(publicRow)}${isCreature? '生物':''}`:entry.name;const jumpTitle= '在完整图鉴中打开此条目（未解锁时保持遮罩）';const tierLbl= publicTermLabel(publicRow);const plantGatedBrief= domain=== 'plant'&& unlocked&& publicRow?.hasSectionGate? publicTermPlantBrief(entry,publicRow.lights):null;const brief= !unlocked&& domain !== 'weather'?(legacyCreature? entry.silhouette|| '遭遇后解锁详细档案。':'遭遇或采集后解锁详细档案。')
 :progress? progress.brief
+:plantGatedBrief != null? plantGatedBrief
 :domain=== 'weather'? distillBrief(entry)
 :(distillBrief(entry)|| String(entry.appearance|| entry.hook|| entry.usage|| entry.summary|| '已收录，详细档案见完整图鉴。'));const icon= domain=== 'weather'? renderWeatherIcon(entry.iconKey,iconMode,15):'';
 let html= `<div class="aw-pop-head">

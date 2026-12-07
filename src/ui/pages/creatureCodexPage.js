@@ -746,6 +746,7 @@ function createCreatureCodexPage(ctx) {
         c, UI, opts, api, kind: 'plant', pageState, entry: selected, entryId: pid,
         known: record.known, natural: record.natural, manual: record.manual,
         browseAll: view.browseAll, peek, idInfo: built.plantDetail && built.plantDetail.idInfo,
+        imageUnmasked: built.plantDetail && built.plantDetail.imageUnmasked,
         cueActive: built.creatureCueActive, bindEdit: false,
         allowPoolMode: Boolean(api?.pool?.setItemMode || typeof opts.setCreaturePoolMode === 'function'),
         allowPoolMute: Boolean(api?.pool?.toggleItemMuted || typeof opts.toggleCreatureMuted === 'function'),

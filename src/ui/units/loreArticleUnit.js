@@ -1076,7 +1076,29 @@ function formatResourceFragmentSections(entry, themeId, fragOpts) {
   const mode = o.mode === 'story' ? 'story' : 'peek';
   const canReveal = Boolean(o.canReveal !== false);
   const manual = o.manual || {};
-  const encounter = Boolean(o.encounter);
+  const encounterRaw = o.encounter;
+  const encounterBag = encounterRaw && typeof encounterRaw === 'object' ? encounterRaw : null;
+  const encounter = encounterBag ? true : Boolean(encounterRaw);
+  const encounterHasKey = key => {
+    if (!encounterBag || !key) return false;
+    if (typeof encounterBag.has === 'function') return Boolean(encounterBag.has(key));
+    if (!Object.prototype.hasOwnProperty.call(encounterBag, key)) return false;
+    const value = encounterBag[key];
+    return value !== false && value != null;
+  };
+  const encounterUnlocks = key => {
+    if (!encounterBag) return Boolean(encounter);
+    if (encounterHasKey(key)) return true;
+    const k = String(key || '');
+    if (k === 'harvest') return encounterHasKey('growth') || encounterHasKey('获取与生长环境') || encounterHasKey('获取与保存方式');
+    if (k.startsWith('use_')) return encounterHasKey('usage') || encounterHasKey('特性与用途');
+    if (k === 'definition') return encounterHasKey('核心定义');
+    if (k === 'appearance') return encounterHasKey('外观特征') || encounterHasKey('外形');
+    if (k === 'story') return encounterHasKey('背后的故事') || encounterHasKey('旅人手记');
+    if (k === 'occult') return encounterHasKey('性质与神秘学定性');
+    if (k === 'links') return encounterHasKey('生态关联与来源');
+    return false;
+  };
   const peekSet = o.peek instanceof Set ? o.peek : new Set(Array.isArray(o.peek) ? o.peek : []);
   const browseAll = Boolean(o.browseAll);
   const occultEnabled = o.occultEnabled !== false;
@@ -1201,7 +1223,7 @@ function formatResourceFragmentSections(entry, themeId, fragOpts) {
     const itemHtmlList = [];
     for (const item of sec.items) {
       const key = String(item.key);
-      const isEnc = encounter && !item.forceMask;
+      const isEnc = encounterUnlocks(key) && !item.forceMask;
       const isMan = !isEnc && Boolean(manual[key]) && !item.forceMask;
       const isPk = !isEnc && !isMan && (peekSet.has(key) || peekSet.has('__all__'));
       const isBr = !isEnc && !isMan && !isPk && browseAll && !item.forceMask;
@@ -1500,6 +1522,7 @@ module.exports = {
   awLoreCachedEvaluatedState,
   awLoreCachedDomainState,
   awLoreCachedPoolPolicy,
+  extractResourceUsageChildren,
   formatCodexMonthsDisplay,
   formatCodexPeriodsDisplay,
   formatCodexBiomesDisplay,

@@ -27,6 +27,7 @@ const {
   formatCodexMonthsDisplay,
   formatCodexBiomesDisplay,
   formatResourceFragmentSections,
+  extractResourceUsageChildren,
   renderCodexDetailCard,
   bindCodexDetailActions
 } = require('../units/loreArticleUnit');
@@ -108,6 +109,70 @@ function creatureResourceEntryId(entry) {
 
 function creatureResourceEntryKeys(entry) {
   return [...new Set([creatureResourceEntryId(entry), entry && entry.name, entry && entry.codexId].filter(Boolean).map(String))];
+}
+
+// Plant entries are gated per section by the backend `sectionFloors` journal, so the
+// codex page must resolve candidate id/name aliases before deciding what is lit.
+function creatureResourcePlantGateKeys(entry, entryId) {
+  return [...new Set([
+    entryId,
+    ...creatureResourceEntryKeys(entry),
+    entry && entry.entryId,
+    entry && entry.id,
+    entry && entry.codexId,
+    entry && entry.w3Id,
+    entry && entry.name ? `plant:${entry.name}` : ''
+  ].filter(Boolean).map(String))];
+}
+
+function creatureResourceBagHasKey(bag, keys) {
+  if (!bag || typeof bag !== 'object') return false;
+  return (Array.isArray(keys) ? keys : []).some(key => Object.prototype.hasOwnProperty.call(bag, key));
+}
+
+function creatureResourceBagPickValue(bag, keys) {
+  if (!bag || typeof bag !== 'object') return undefined;
+  for (const key of (Array.isArray(keys) ? keys : [])) {
+    if (Object.prototype.hasOwnProperty.call(bag, key)) return bag[key];
+  }
+  return undefined;
+}
+
+function creatureResourcePlantSectionKeys(entry) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  const fields = (e.fields && typeof e.fields === 'object') ? e.fields : {};
+  const keys = [];
+  if (String(e.travelerNote || fields['背后的故事'] || fields['旅人手记'] || '').trim()) keys.push('story');
+  if (String(fields['核心定义'] || e.summary || '').trim()) keys.push('definition');
+  if (String(fields['外观特征'] || fields['外形'] || e.appearance || '').trim()) keys.push('appearance');
+  if (String(e.occultProperty || fields['性质与神秘学定性'] || '').trim()) keys.push('occult');
+  if (String(fields['获取与生长环境'] || fields['获取与保存方式'] || '').trim()) keys.push('harvest');
+  const crossVals = [
+    fields['来源生物'] || e.sourceCreature || '',
+    fields['来源植物'] || '',
+    fields['伴生材料'] || '',
+    fields['影响'] || e.impactText || ''
+  ].map(v => String(v || '').trim()).filter(v => v && v !== '无');
+  if (crossVals.length) keys.push('links');
+  let usageCount = 0;
+  try { usageCount = extractResourceUsageChildren(e).length; } catch (error) { usageCount = 0; }
+  for (let i = 0; i < Math.min(usageCount, 8); i++) keys.push(`use_${i}`);
+  return keys;
+}
+
+function creatureResourcePlantSectionUnlocked(key, sectionFloors, manualLights) {
+  const k = String(key || '');
+  const bags = [sectionFloors, manualLights].filter(bag => bag && typeof bag === 'object');
+  const has = name => bags.some(bag => Object.prototype.hasOwnProperty.call(bag, name) && bag[name] !== false && bag[name] != null);
+  if (has(k)) return true;
+  if (k === 'harvest') return has('growth') || has('获取与生长环境') || has('获取与保存方式');
+  if (k.startsWith('use_')) return has('usage') || has('特性与用途');
+  if (k === 'definition') return has('核心定义');
+  if (k === 'appearance') return has('外观特征') || has('外形');
+  if (k === 'story') return has('背后的故事') || has('旅人手记');
+  if (k === 'occult') return has('性质与神秘学定性');
+  if (k === 'links') return has('生态关联与来源');
+  return false;
 }
 
 function creatureResourceRecordState(entry, cfg) {
@@ -343,15 +408,39 @@ function creatureResourceRenderDetail(cfg) {
   const known = Boolean(c.known);
   const browseAll = Boolean(c.browseAll);
   const matCodex = awLoreCachedDomainCodex(api, 'material', null) || {};
-  const explicitPlantMask = spec.kind === 'plant' && matCodex.imageUnmasked && Object.prototype.hasOwnProperty.call(matCodex.imageUnmasked, entryId)
-    ? matCodex.imageUnmasked[entryId]
-    : (spec.kind === 'plant' && matCodex.imageUnmasked && entry?.name && Object.prototype.hasOwnProperty.call(matCodex.imageUnmasked, entry.name)
-      ? matCodex.imageUnmasked[entry.name]
-      : undefined);
-  const baseVisualUnlocked = known && explicitPlantMask !== false;
+  const isPlantKind = spec.kind === 'plant';
+  const rawPlantCodex = isPlantKind ? (awLoreCachedDomainCodex(api, 'plant', null) || {}) : {};
+  const plantCodex = isPlantKind && !Object.keys(rawPlantCodex).length ? matCodex : rawPlantCodex;
+  const plantGateKeys = isPlantKind ? creatureResourcePlantGateKeys(entry, entryId) : [];
+  const plantMaskBag = isPlantKind
+    ? (creatureResourceBagHasKey(plantCodex.imageUnmasked, plantGateKeys)
+      ? plantCodex.imageUnmasked
+      : (creatureResourceBagHasKey(matCodex.imageUnmasked, plantGateKeys) ? matCodex.imageUnmasked : null))
+    : null;
+  const explicitPlantMask = isPlantKind
+    ? (plantMaskBag ? Boolean(creatureResourceBagPickValue(plantMaskBag, plantGateKeys)) : undefined)
+    : undefined;
+  const plantSectionFloorsProvided = isPlantKind && Boolean(
+    (plantCodex.sectionFloors && typeof plantCodex.sectionFloors === 'object')
+    || (matCodex.sectionFloors && typeof matCodex.sectionFloors === 'object'));
+  const plantSectionFloors = isPlantKind
+    ? (creatureResourceBagPickValue(plantCodex.sectionFloors, plantGateKeys)
+      || creatureResourceBagPickValue(matCodex.sectionFloors, plantGateKeys)
+      || {})
+    : {};
+  const manualLights = UI[spec.manualLightsKey] || {};
+  const manualEntryLights = manualLights[entryId] || {};
+  const plantAppearanceLit = isPlantKind && creatureResourcePlantSectionUnlocked('appearance', plantSectionFloors, manualEntryLights);
+  const plantGateProvided = isPlantKind && (explicitPlantMask !== undefined || plantSectionFloorsProvided);
+  const baseVisualUnlocked = isPlantKind
+    ? (known && (plantGateProvided ? (Boolean(explicitPlantMask) || plantAppearanceLit) : explicitPlantMask !== false))
+    : (known && explicitPlantMask !== false);
   const showTrueTitle = Boolean(known || browseAll || peek.title);
-  const revealAll = Boolean(known || browseAll || peek.full);
+  const revealAll = isPlantKind ? Boolean(browseAll || peek.full) : Boolean(known || browseAll || peek.full);
+  const showIdentityMeta = isPlantKind ? Boolean(known || browseAll || peek.full) : revealAll;
   const showTrueVisual = Boolean(browseAll || baseVisualUnlocked);
+  const isPlantFullyUnlocked = isPlantKind && Boolean(baseVisualUnlocked)
+    && creatureResourcePlantSectionKeys(entry).every(key => creatureResourcePlantSectionUnlocked(key, plantSectionFloors, manualEntryLights));
   const idInfo = formatCodexEntryIdentity(entry, spec.domainHint, showTrueTitle);
   const iconHtml = renderUiIcon(spec.iconKey, 18);
 
@@ -373,11 +462,11 @@ function creatureResourceRenderDetail(cfg) {
   const admissionPill = guaranteed
     ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
     : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((presentation && presentation.admission && presentation.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
-  const tagPillsHtml = `<span class="aw-tag-pill">${esc(revealAll ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
-    + creatureResourceRenderGradePill(idInfo, revealAll)
+  const tagPillsHtml = `<span class="aw-tag-pill">${esc(showIdentityMeta ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
+    + creatureResourceRenderGradePill(idInfo, showIdentityMeta)
     + `<span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span>`
     + admissionPill;
-  const maskActionsHtml = (!known && !browseAll)
+  const maskActionsHtml = (isPlantKind ? (!browseAll && !isPlantFullyUnlocked) : (!known && !browseAll))
     ? renderEntryMaskDualActionsHtml({
       pureChassis: c.pureChassis,
       peekActive: peek.full,
@@ -404,7 +493,9 @@ function creatureResourceRenderDetail(cfg) {
     extraHtml: resetBtnHtml
   });
 
-  const peekBannerHtml = (!known && !browseAll && (peek.full || peek.partial || (spec.peekBannerIncludesImage && peek.image)))
+  const peekBannerHtml = (isPlantKind
+    ? (!browseAll && !isPlantFullyUnlocked && (peek.full || peek.partial || (spec.peekBannerIncludesImage && peek.image)))
+    : (!known && !browseAll && (peek.full || peek.partial || (spec.peekBannerIncludesImage && peek.image))))
     ? renderEntryPeekBannerHtml({ pureChassis: c.pureChassis })
     : '';
   const imageUrl = entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls[0]) || '';
@@ -422,12 +513,13 @@ function creatureResourceRenderDetail(cfg) {
     })
     : '';
   const summaryHtml = creatureResourceBuildPublicSummaryHtml(entry, resource, spec.kind === 'plant', showTrueTitle, idInfo, presentation, api);
-  const manualLights = UI[spec.manualLightsKey] || {};
   const dossierHtml = formatResourceFragmentSections(entry, UI.codexTheme || 'journal', {
     mode: 'peek',
-    canReveal: !known && !browseAll,
-    manual: manualLights[entryId] || {},
-    encounter: Boolean(c.natural),
+    canReveal: isPlantKind ? !browseAll : (!known && !browseAll),
+    manual: manualEntryLights,
+    encounter: isPlantKind
+      ? (plantSectionFloorsProvided ? plantSectionFloors : Boolean(c.natural))
+      : Boolean(c.natural),
     peek: peek.target ? peek.fields : new Set(),
     browseAll: revealAll,
     occultEnabled: c.occultEnabled,
@@ -460,7 +552,7 @@ function creatureResourceRenderDetail(cfg) {
     dossierHtml,
     hookSpec
   });
-  return { html, cueActive, idInfo };
+  return { html, cueActive, idInfo, imageUnmasked: baseVisualUnlocked };
 }
 
 function creatureResourceBindDetailActions(container, cfg) {

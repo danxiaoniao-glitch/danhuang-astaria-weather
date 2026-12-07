@@ -6,7 +6,7 @@ const { creatureSelectRemoteHook } = require('./creaturePool');
 const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
 const { esc, escStamp, getUiStorage, ensureVersionedStyle } = require('./ui/host/domUtils');
-const { formatLoreJournalHtml, formatCreatureSections } = require('./ui/units/loreArticleUnit');
+const { formatLoreJournalHtml, formatCreatureSections, formatResourceFragmentSections } = require('./ui/units/loreArticleUnit');
 const { syncThemeVariablesTo, collectAccessibleDocs, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
 const { wireBoxCornerResize, bindPointerDragSession } = require('./ui/host/gestureKit');
 const { mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
@@ -332,6 +332,50 @@ function publicTermUnlocked(codex, entry, domain, state) {
 function publicTermCreatureLights(codex, state, entry) {
   const light = codex.fragmentLights?.[publicTermId(entry)] || state.fragmentLights?.[publicTermId(entry)] || {}; const manual = light.manual && typeof light.manual === 'object' ? light.manual : {}; const encounter = light.encounter && typeof light.encounter === 'object' ? light.encounter : {}; return { manual, encounter, keys: new Set([...Object.keys(manual), ...Object.keys(encounter)]) };
 }
+function publicTermPlantCandidateKeys(entry) {
+  const name = entry?.name;
+  return [...new Set([publicTermId(entry), entry?.entryId, entry?.id, entry?.codexId, entry?.w3Id, entry?.sourceKey, name, name ? 'plant:' + name : ''].filter(Boolean).map(String))];
+}
+function publicTermPlantSectionFloorsBag(codex, state) {
+  for (const bag of [codex?.sectionFloors, state?.sectionFloors]) {
+    if (bag && typeof bag === 'object') return bag;
+  }
+  return null;
+}
+function publicTermPlantSectionFloors(codex, state, entry) {
+  const bag = publicTermPlantSectionFloorsBag(codex, state);
+  if (!bag) return null;
+  for (const key of publicTermPlantCandidateKeys(entry)) {
+    if (Object.prototype.hasOwnProperty.call(bag, key) && bag[key] && typeof bag[key] === 'object') return bag[key];
+  }
+  return {};
+}
+const PUBLIC_PLANT_SECTION_ALIASES = Object.freeze({ growth: ['harvest'], harvest: ['growth'], usage: ['use_0'], use_0: ['usage'] });
+function publicTermPlantLights(codex, state, entry) {
+  const secMap = publicTermPlantSectionFloors(codex, state, entry);
+  const encounter = {};
+  if (secMap) {
+    for (const key of Object.keys(secMap)) {
+      if (!key) continue;
+      encounter[key] = secMap[key];
+      for (const alias of PUBLIC_PLANT_SECTION_ALIASES[key] || []) encounter[alias] = secMap[key];
+    }
+  }
+  return { manual: {}, encounter, keys: new Set(Object.keys(encounter)) };
+}
+function publicTermPlantBrief(entry, lights) {
+  const keys = lights?.keys instanceof Set ? lights.keys : new Set();
+  const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
+  if (keys.has('definition')) {
+    const def = String(fields['核心定义'] || entry?.summary || '').trim();
+    if (def) return def;
+  }
+  if (keys.has('appearance')) {
+    const app = String(fields['外观特征'] || fields['外形'] || entry?.appearance || '').trim();
+    if (app) return app;
+  }
+  return '其余档案尚未点亮。';
+}
 function publicTermVisibleFragments(entry, lights, unlocked) {
   return unlocked ? publicTermArray(entry?.fragments).filter(fragment => lights.keys.has(fragment.key)) : [];
 }
@@ -356,29 +400,52 @@ function publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights) 
     return true;
   }
   if (domain === 'plant') {
-    for (const key of [id, name].filter(Boolean)) {
+    for (const key of publicTermPlantCandidateKeys(entry)) {
       if (codex?.imageUnmasked && Object.prototype.hasOwnProperty.call(codex.imageUnmasked, key)) return Boolean(codex.imageUnmasked[key]);
       if (state?.imageUnmasked && Object.prototype.hasOwnProperty.call(state.imageUnmasked, key)) return Boolean(state.imageUnmasked[key]);
     }
+    const secMap = publicTermPlantSectionFloors(codex, state, entry);
+    if (secMap) return Object.prototype.hasOwnProperty.call(secMap, 'appearance') || Boolean(lights?.keys?.has('appearance'));
   }
   return true;
 }
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
   const codexCache = new Map();
   const getCodex = backendDomain => {
-    if (!codexCache.has(backendDomain)) codexCache.set(backendDomain, backendDomain === 'weather' && !api?.codex?.getDomainCodex && legacy.weatherCodex
-      ? legacy.weatherCodex() : publicTermCodexState(api, backendDomain));
+    if (!codexCache.has(backendDomain)) {
+      const base = backendDomain === 'weather' && !api?.codex?.getDomainCodex && legacy.weatherCodex
+        ? legacy.weatherCodex() : publicTermCodexState(api, backendDomain);
+      if (backendDomain === 'plant') {
+        const own = base && typeof base === 'object' ? base : {};
+        const hasOwn = Boolean(
+          (own.unlocked && Object.keys(own.unlocked).length)
+          || (Array.isArray(own.seen) && own.seen.length)
+          || (own.sectionFloors && Object.keys(own.sectionFloors).length)
+          || (own.imageUnmasked && Object.keys(own.imageUnmasked).length));
+        if (!hasOwn) {
+          // Legacy hosts only expose a combined material codex; merge its unlock records.
+          const material = getCodex('material') || {};
+          codexCache.set(backendDomain, {
+            ...material, ...own,
+            unlocked: { ...(material.unlocked || {}), ...(own.unlocked || {}) },
+            seen: [...(Array.isArray(material.seen) ? material.seen : []), ...(Array.isArray(own.seen) ? own.seen : [])]
+          });
+          return codexCache.get(backendDomain);
+        }
+      }
+      codexCache.set(backendDomain, base);
+    }
     return codexCache.get(backendDomain);
   };
   const rows = []; const add = (entry, domain, backendDomain, state) => {
-    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || entry.disabled || (entry.role && entry.role !== 'entry')) return; const codex = getCodex(backendDomain); const unlocked = publicTermUnlocked(codex, entry, domain, state); const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry) : { manual: {}, encounter: {}, keys: new Set() }; const imageUnmasked = publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights); const fragments = publicTermVisibleFragments(entry, lights, unlocked); rows.push({ domain, backendDomain, entry, codex, state, unlocked, imageUnmasked, lights, fragments,
+    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || entry.disabled || (entry.role && entry.role !== 'entry')) return; const codex = getCodex(backendDomain); const unlocked = publicTermUnlocked(codex, entry, domain, state); const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry) : domain === 'plant' ? publicTermPlantLights(codex, state, entry) : { manual: {}, encounter: {}, keys: new Set() }; const imageUnmasked = publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights); const fragments = publicTermVisibleFragments(entry, lights, unlocked); const hasSectionGate = domain === 'plant' && Boolean(publicTermPlantSectionFloorsBag(codex, state)); rows.push({ domain, backendDomain, entry, codex, state, unlocked, imageUnmasked, lights, fragments, hasSectionGate,
       imageUrls: publicTermImageUrls(entry), searchText: publicTermSearchText(entry, domain, unlocked, fragments) });
   }; const weather = catalogs.weather || legacy.weather?.(), phenology = catalogs.phenology || legacy.phenology?.(); const creature = catalogs.creature || legacy.creature?.(), material = catalogs.material || legacy.material?.(); const weatherState = publicTermEvaluatedState(api, 'weather'); const phenologyState = publicTermEvaluatedState(api, 'phenology', legacy.phenologyState); const creatureState = publicTermEvaluatedState(api, 'creature', legacy.creatureState); const materialState = publicTermEvaluatedState(api, 'material'); for (const entry of publicTermArray(weather?.all ?? weather?.enabled)) add(entry, 'weather', 'weather', weatherState); for (const entry of publicTermArray(phenology?.all ?? phenology?.enabled)) add(entry, 'phenology', 'phenology', phenologyState); for (const entry of publicTermArray(creature?.all ?? creature?.entries)) {
-    if (entry.subkind === 'plant' || entry.subdomain === 'plant' || entry.domain === 'plant') add(entry, 'plant', 'material', materialState); else add(entry, 'monster', 'creature', creatureState);
+    if (entry.subkind === 'plant' || entry.subdomain === 'plant' || entry.domain === 'plant') add(entry, 'plant', 'plant', materialState); else add(entry, 'monster', 'creature', creatureState);
   }
   for (const entry of publicTermArray(material?.all ?? material?.enabled)) {
     if (entry.subkind === 'plant' || entry.domain === 'creature') {
-      if (!rows.some(row => row.domain === 'plant' && publicTermId(row.entry) === publicTermId(entry))) add(entry, 'plant', 'material', materialState);
+      if (!rows.some(row => row.domain === 'plant' && publicTermId(row.entry) === publicTermId(entry))) add(entry, 'plant', 'plant', materialState);
     } else add(entry, 'material', 'material', materialState);
   }
   rows.sort((a, b) => b.entry.name.length - a.entry.name.length || PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain)); const byName = new Map();
@@ -786,13 +853,19 @@ function createTextFloatController(host, options) {
     if (domain === 'weather') {
       const regNames = (entry.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id); const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索'); const monthHint = entry.months && entry.months.length ? `${entry.months.join('/')}月` : '全年皆可'; h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
     }
-    h += domain === 'monster' && row.imageUnmasked === false
+    h += (domain === 'monster' || domain === 'plant') && row.imageUnmasked === false
       ? formatCreatureImage(entry, true, 'popover', { legacySilhouette: true })
       : formatFallbackImage(entry, false, domain === 'monster' ? 'aw-pop-img-wrap--creature' : ''); if (domain === 'monster') {
       // Browse-all is a local reveal, not a fragment unlock: keep every fragment masked.
       h += formatCreatureSections(entry, getActiveCodexTheme(), {
         mode: 'peek', canReveal: false, manual: unlocked ? lights.manual : {},
         encounter: unlocked ? lights.encounter : {}, browseAll: false
+      });
+    } else if (domain === 'plant' && row.hasSectionGate && unlocked) {
+      // Plant dossier is gated per section by the backend sectionFloors journal.
+      h += formatResourceFragmentSections(entry, getActiveCodexTheme(), {
+        mode: 'peek', canReveal: false, manual: lights.manual || {},
+        encounter: lights.encounter || {}, browseAll: false
       });
     } else {
       const rendered = { ...entry, domain: domain === 'phenology' ? 'phenology' : domain === 'plant' ? 'creature' : domain }; h += formatLoreJournalHtml(rendered, getActiveCodexTheme());
@@ -926,8 +999,9 @@ function createTextFloatController(host, options) {
     syncThemeVarsTo(pop); applySizeVars(pop, 'pop'); const codex = publicRow?.codex || getWeatherCodex(); const progress = isCreature ? creaturePopoverProgress(entry, state) : null; const unlocked = Boolean(publicRow?.unlocked); const iconMode = getIconMode(); const codexEnabled = getCodexEnabled();
     // Weather popovers historically expose the forecast entry; mini-codex and search remain gated.
     const concealed = !unlocked && domain !== 'weather'; const jumpDomain = domain === 'monster' || domain === 'plant' ? 'creature' : domain; const canJump = codexEnabled && (legacyCreature ? unlocked :
-      (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
+      (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const plantGatedBrief = domain === 'plant' && unlocked && publicRow?.hasSectionGate ? publicTermPlantBrief(entry, publicRow.lights) : null; const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
       : progress ? progress.brief
+      : plantGatedBrief != null ? plantGatedBrief
       : domain === 'weather' ? distillBrief(entry)
       : (distillBrief(entry) || String(entry.appearance || entry.hook || entry.usage || entry.summary || '已收录，详细档案见完整图鉴。')); const icon = domain === 'weather' ? renderWeatherIcon(entry.iconKey, iconMode, 15) : '';
     let html = `<div class="aw-pop-head">

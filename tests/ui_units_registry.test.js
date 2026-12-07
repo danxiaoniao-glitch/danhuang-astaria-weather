@@ -8887,6 +8887,266 @@ runTest('V2.1 TH-render isolation :: textFloat never overwrites mesText.innerHTM
   }
 });
 
+runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouette and never mutates the backend codex', 'known plant shows title and 核心定义 only; 外观特征/获取与生长环境/特性与用途 stay masked and the illustration stays a black silhouette until peek or browseAll', () => {
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { w3ReadEntity } = require('../src/loreScanner');
+
+  const plant = w3ReadEntity({
+    uid: 951,
+    comment: '[DLC][植物][霜月铃兰]',
+    content: [
+      '背后的故事: 守夜人用霜月铃兰标记归途。',
+      '植物-霜月铃兰:',
+      '  植物分类: 超凡魔法植物-夜放香草',
+      '  品质与层级: 优良（对应第二层级）',
+      '  出现大区: 诺斯加德',
+      '  出现地貌: 针叶林与溪谷',
+      '  时令: 秋',
+      '  核心定义: 只在霜月夜绽放的铃兰。',
+      '  外观特征: 花冠泛着银白冷光。',
+      '  获取与生长环境: 霜降后于溪谷采集。',
+      '  特性与用途:',
+      '    夜行提神: 佩戴可驱散困意。',
+      '    祭仪香料: 用于冬祭熏香。'
+    ].join('\n')
+  });
+  plant.imageUrl = 'https://images.example.test/frost-lily.webp';
+  plant.imageUrls = [plant.imageUrl];
+
+  const plantCodex = {
+    unlocked: { [plant.id]: plant },
+    imageUnmasked: { [plant.id]: false },
+    sectionFloors: { [plant.id]: { definition: 2 } }
+  };
+  const snapshotSectionFloors = JSON.stringify(plantCodex.sectionFloors);
+  const snapshotImageUnmasked = JSON.stringify(plantCodex.imageUnmasked);
+
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+
+  const UI = {
+    doc,
+    codexModal: modal,
+    codexTheme: 'journal',
+    plantPeekFields: new Set(),
+    materialPeekFields: new Set(),
+    creatureCodex: {
+      subkind: 'plant', category: 'all', level: 'all', status: 'all', rarity: 'all',
+      search: '', selected: '', browseAll: false, radarOpen: false,
+      chatRevision: 1, peekEntry: '', peekFields: new Set()
+    }
+  };
+  const api = {
+    domains: {
+      getCatalog: dom => (dom === 'material'
+        ? { all: [], enabled: [], plants: [plant] }
+        : { all: [plant], plants: [plant] }),
+      getEvaluatedState: () => ({ entries: [], plants: [plant], materials: [], rows: [] })
+    },
+    codex: { getDomainCodex: d => (d === 'plant' ? plantCodex : { unlocked: {}, seen: [], fragmentLights: {} }) },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {}, toggleItemMuted: () => {} },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: false }) }
+  };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createCreatureCodexPage(ctx);
+  const pageState = page.initialState();
+  ctx.renderCodexModal = () => page.render(ctx, shell, pageState, { domainChanged: false });
+  const reader = () => shell.bodyDiv.querySelector('.aw-codex-reader');
+  const readerHtml = () => reader().innerHTML;
+  const fragState = key => {
+    const el = shell.bodyDiv.querySelector(`[data-aw-codex-fragment="${key}"]`);
+    return el ? el.getAttribute('data-aw-creature-fragment-state') : null;
+  };
+  const img = () => shell.bodyDiv.querySelector('.aw-codex-img');
+
+  page.render(ctx, shell, pageState, { domainChanged: true });
+  assert.ok(readerHtml().includes(plant.name), 'known plant shows its real title');
+  assert.strictEqual(fragState('definition'), 'encounter', '核心定义 lit by sectionFloors renders as encounter');
+  assert.strictEqual(fragState('appearance'), 'hidden', '外观特征 stays masked without sectionFloors appearance');
+  assert.strictEqual(fragState('harvest'), 'hidden', '获取与生长环境 stays masked without sectionFloors growth');
+  assert.strictEqual(fragState('use_0'), 'hidden', '特性与用途 child stays masked without sectionFloors usage');
+  assert.ok(readerHtml().includes('只在霜月夜绽放的铃兰。'), 'lit 核心定义 prose is visible');
+  assert.ok(!readerHtml().includes('花冠泛着银白冷光。') && !readerHtml().includes('霜降后于溪谷采集。') && !readerHtml().includes('夜行提神'), 'unlit plant sections never leak their prose');
+  assert.ok(img() && img().classList.contains('aw-codex-img--silhouette'), 'imageUnmasked:false plant keeps a pure black silhouette');
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), null, 'imageUnmasked:false plant blocks the HD lightbox');
+  assert.ok(shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]'), 'partially lit plant keeps the entry-level 偷偷看 button');
+
+  // Single-fragment temporary peek
+  shell.bodyDiv.querySelector('[data-aw-codex-fragment="harvest"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(fragState('harvest'), 'peek', 'clicking a masked plant fragment temporarily reveals it');
+  assert.ok(readerHtml().includes('霜降后于溪谷采集。'), 'peeked 获取与生长环境 prose is visible');
+  assert.strictEqual(fragState('appearance'), 'hidden', 'single-fragment peek keeps other plant sections masked');
+  assert.ok(img() && img().classList.contains('aw-codex-img--silhouette'), 'single-fragment peek keeps the silhouette');
+
+  // Entry-level 偷偷看
+  shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  assert.ok(readerHtml().includes('花冠泛着银白冷光。') && readerHtml().includes('夜行提神') && readerHtml().includes('祭仪香料'), 'entry 偷偷看 reveals every plant section');
+  assert.ok(img() && !img().classList.contains('aw-codex-img--silhouette'), 'entry 偷偷看 temporarily unmasks the plant illustration');
+
+  shell.bodyDiv.querySelector('[data-aw-codex-rehide-entry="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(fragState('appearance'), 'hidden', '盖回遮罩 restores the plant mask');
+  assert.ok(img() && img().classList.contains('aw-codex-img--silhouette'), '盖回遮罩 restores the plant silhouette');
+
+  // Global browseAll
+  UI.creatureCodex.browseAll = true;
+  page.render(ctx, shell, pageState, { domainChanged: false });
+  assert.ok(readerHtml().includes('花冠泛着银白冷光。') && readerHtml().includes('夜行提神'), 'browseAll reveals every plant section');
+  assert.ok(img() && !img().classList.contains('aw-codex-img--silhouette'), 'browseAll unmasks the plant illustration');
+  UI.creatureCodex.browseAll = false;
+  page.render(ctx, shell, pageState, { domainChanged: false });
+  assert.strictEqual(fragState('appearance'), 'hidden', 'turning browseAll off restores the plant mask');
+
+  assert.strictEqual(JSON.stringify(plantCodex.sectionFloors), snapshotSectionFloors, 'peek/browseAll never mutate plantCodex.sectionFloors');
+  assert.strictEqual(JSON.stringify(plantCodex.imageUnmasked), snapshotImageUnmasked, 'peek/browseAll never mutate plantCodex.imageUnmasked');
+
+  // Backend finally unlocks appearance + unmasks the image
+  plantCodex.sectionFloors[plant.id].appearance = 5;
+  plantCodex.imageUnmasked[plant.id] = true;
+  page.render(ctx, shell, pageState, { domainChanged: false });
+  assert.strictEqual(fragState('appearance'), 'encounter', 'sectionFloors appearance unlocks 外观特征 permanently');
+  assert.ok(img() && !img().classList.contains('aw-codex-img--silhouette'), 'imageUnmasked:true unmaskes the plant illustration');
+  assert.ok(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), 'imageUnmasked:true enables the HD lightbox');
+});
+
+runTest('V2.1 plant explicit contract :: textFloat plant rows and world_appear cards honour getDomainCodex("plant")', 'reads the plant codex, keeps imageUnmasked:false, and unmasks only after appearance/imageUnmasked land', () => {
+  const plant = {
+    id: 'creature:plant:frost-lily',
+    codexId: 'creature:plant:frost-lily',
+    name: '霜月铃兰',
+    subkind: 'plant',
+    domain: 'plant',
+    category: '超凡魔法植物',
+    imageUrl: 'https://images.example.test/frost-lily.webp',
+    fields: {
+      '核心定义': '只在霜月夜绽放的铃兰。',
+      '外观特征': '花冠泛着银白冷光。',
+      '获取与生长环境': '霜降后于溪谷采集。',
+      '特性与用途': '夜行提神：佩戴可驱散困意。'
+    }
+  };
+  const plantCodex = {
+    unlocked: { [plant.id]: plant },
+    imageUnmasked: { [plant.id]: false },
+    sectionFloors: { [plant.id]: { definition: 2 } }
+  };
+  const codexCalls = Object.create(null);
+  const doc = createMockDocument();
+  doc.head = doc.body;
+  doc.documentElement = doc.body;
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const el = origCreateElement(tag);
+    if (!Object.getOwnPropertyDescriptor(el, 'firstElementChild')) {
+      Object.defineProperty(el, 'firstElementChild', { configurable: true, get() { return (this.children || [])[0] || null; } });
+    }
+    if (!Object.getOwnPropertyDescriptor(el, 'firstChild')) {
+      Object.defineProperty(el, 'firstChild', { configurable: true, get() { return (this.children || [])[0] || null; } });
+    }
+    if (typeof el.closest !== 'function') el.closest = () => null;
+    if (typeof el.insertBefore !== 'function') {
+      el.insertBefore = function (child, ref) {
+        if (child.parentElement && Array.isArray(child.parentElement.children)) {
+          child.parentElement.children = child.parentElement.children.filter(c => c !== child);
+        }
+        child.parentElement = this; child.parentNode = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, child); else this.children.push(child);
+        return child;
+      };
+    }
+    if (typeof el.removeChild !== 'function') {
+      el.removeChild = function (child) {
+        this.children = this.children.filter(c => c !== child);
+        if (child.parentElement === this) { child.parentElement = null; child.parentNode = null; }
+        return child;
+      };
+    }
+    return el;
+  };
+  doc.createTextNode = value => ({
+    nodeType: 3,
+    nodeValue: String(value),
+    parentNode: null,
+    parentElement: null,
+    get textContent() { return this.nodeValue; },
+    remove() { const p = this.parentNode; if (p && typeof p.removeChild === 'function') p.removeChild(this); }
+  });
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  doc.body.appendChild(chat);
+  const mes = doc.createElement('div');
+  mes.setAttribute('class', 'mes_text');
+  chat.appendChild(mes);
+  const textNode = doc.createTextNode('<world_appear>\n霜月铃兰\n</world_appear>');
+  const nodeList = [textNode];
+  textNode.parentNode = mes;
+  textNode.parentElement = mes;
+  Object.defineProperty(mes, 'childNodes', { configurable: true, get() { return nodeList.slice(); } });
+  mes.insertBefore = (child, ref) => {
+    const idx = ref ? nodeList.indexOf(ref) : -1;
+    if (idx >= 0) nodeList.splice(idx, 0, child); else nodeList.push(child);
+    child.parentNode = mes; child.parentElement = mes;
+    if (child.nodeType === 1) {
+      const kids = mes.children;
+      const rIdx = ref ? kids.indexOf(ref) : -1;
+      if (rIdx >= 0) kids.splice(rIdx, 0, child); else kids.push(child);
+    }
+    return child;
+  };
+  mes.removeChild = child => {
+    const i = nodeList.indexOf(child);
+    if (i >= 0) nodeList.splice(i, 1);
+    mes.children = mes.children.filter(c => c !== child);
+    child.parentNode = null; child.parentElement = null;
+    return child;
+  };
+  const api = {
+    store: { getPrefs: () => ({ weatherBracket: '「」' }), getSnapshot: () => null, subscribe: () => () => {} },
+    domains: {
+      getCatalog: id => (id === 'creature' ? { all: [plant], plants: [plant] } : { all: [], enabled: [], byName: {} }),
+      getEvaluatedState: () => ({ enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex(domain) {
+        codexCalls[domain] = (codexCalls[domain] || 0) + 1;
+        return domain === 'plant' ? plantCodex : { unlocked: {}, seen: [], records: [], fragmentLights: {} };
+      }
+    }
+  };
+  const host = { document: doc, frames: [], localStorage: { getItem: () => null, setItem: () => {} } };
+  host.top = host; host.parent = host;
+  const ctrl = createTextFloatController(host, { api });
+  try {
+    ctrl.scanNow('plant-contract-masked');
+    assert.ok(codexCalls.plant >= 1, 'buildPublicTermIndex reads getDomainCodex("plant")');
+    const row = ctrl.TF.publicIndex.rows.find(r => r.domain === 'plant');
+    assert.ok(row, 'plant entry is indexed as a plant row');
+    assert.strictEqual(row.backendDomain, 'plant', 'plant rows use the plant backend domain');
+    assert.strictEqual(row.unlocked, true, 'plant row is unlocked from the plant codex');
+    assert.strictEqual(row.imageUnmasked, false, 'plant row keeps imageUnmasked:false while appearance is unlit');
+    assert.ok(row.lights.keys.has('definition') && !row.lights.keys.has('appearance'), 'plant lights come from sectionFloors');
+    const card = mes.querySelector('.aw-world-appear-card');
+    assert.ok(card, 'world_appear tag renders a plant card');
+    assert.strictEqual(card.getAttribute('data-aw-image-unmasked'), '0', 'world_appear plant card stays a silhouette');
+
+    plantCodex.sectionFloors[plant.id].appearance = 5;
+    plantCodex.imageUnmasked[plant.id] = true;
+    ctrl.scanNow('plant-contract-unmasked');
+    const row2 = ctrl.TF.publicIndex.rows.find(r => r.domain === 'plant');
+    assert.strictEqual(row2.imageUnmasked, true, 'plant row unmasks once appearance + imageUnmasked land');
+    const card2 = mes.querySelector('.aw-world-appear-card');
+    assert.ok(card2, 'world_appear plant card survives the refresh');
+    assert.strictEqual(card2.getAttribute('data-aw-image-unmasked'), '1', 'world_appear plant card unmasks after appearance unlock');
+  } finally {
+    ctrl.destroy();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

@@ -124,7 +124,7 @@ test('loaded replacement registers before teardown; failure after staging leaves
     getVariables: () => ({}), console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, setInterval, clearInterval };
   host.window = host; host.top = host;
   const sandbox = vm.createContext(host);
-  const cfg = { repo: 'a/b', targetVersion: '2.1.0' };
+  const cfg = { repo: 'a/b', targetVersion: '2.1.1' };
   const fetcher = async () => ({ ok: true, text: async () => code });
   const options = { fetcher, closePanels: () => events.push('close'), dryRunExecutor: body => {
     vm.runInContext(body, sandbox);
@@ -141,7 +141,7 @@ test('loaded replacement registers before teardown; failure after staging leaves
   const success = await fetchAndRunCdnBundle(host, cfg, { ...options, dryRunExecutor: body => vm.runInContext(body, sandbox) });
   try {
     assert.equal(success.ok, true);
-    assert.deepEqual([success.requestedRef, success.actualRef, success.remoteVersion], ['v2.1.0', 'v2.1.0', '2.1.0']);
+    assert.deepEqual([success.requestedRef, success.actualRef, success.remoteVersion], ['v2.1.1', 'v2.1.1', '2.1.1']);
     assert.deepEqual(events, ['close', 'teardown']);
     assert.notEqual(host.__astariaActiveToken, token);
   } finally { if (host.__astariaWeatherTeardown !== oldTeardown) host.__astariaWeatherTeardown?.(); }
