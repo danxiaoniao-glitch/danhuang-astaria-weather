@@ -654,9 +654,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   // growing forever. Arrays are scalar-replaced by the host and remain bounded.
   const allHistory = readWeatherHistory(chatVars);
   const priorSameFloor = msgId == null ? null : allHistory.find(row => Number(row.msgId) === Number(msgId));
-  let history = allHistory.filter(row => msgId == null || Number(row.msgId) < Number(msgId));
-  const recentLoreNames = collectRecentFullLoreNames(history, msgId);
-  const evaluated = turn?.evaluate(history, chatVars);
+  let history = allHistory.filter(row => (row.generated !== false || row.projectionOnly === true) && (msgId == null || Number(row.msgId) < Number(msgId)));
+  const storyHistory = history.filter(row => row.generated !== false);
+  const recentLoreNames = collectRecentFullLoreNames(storyHistory, msgId);
+  const evaluated = turn?.evaluate(storyHistory, chatVars);
   const fallbackSafety = evaluated?.resolvedSnapshot ? null : resolveTurnSafety(environmentOf(snapshot),history,msgId == null ? null : Number(msgId));
   snapshot = evaluated?.resolvedSnapshot ?? (fallbackSafety ? {...snapshot,environment:fallbackSafety.view} : snapshot);
   const compact = buildCompactSnapshot(snapshot);
@@ -682,7 +683,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const promptText = promptRes.text;
 
   let pendingFloor;
-  if (msgId != null && isFinite(Number(msgId))) {
+  if (turn?.persistFloor !== false && msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
@@ -702,8 +703,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }
     }
-    pendingFloor = floor;
-    history.push(floor);
+    pendingFloor = turn?.persistStory === false
+      ? { msgId: id, snapshot: floor.snapshot, generated: false, projectionOnly: true }
+      : floor;
+    history.push(pendingFloor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
   }
@@ -729,14 +732,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     };
     if(evaluated){
       reduced = turn.reduce(evaluated,chatVars);
-      if(pendingFloor)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
+      if(pendingFloor && !pendingFloor.projectionOnly)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
         pendingFloor.domains ||= {};
         pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
       }
     }
     const patch = {
       [VAR_STATE]: compact,
-      [VAR_HISTORY]: history,
+      [VAR_HISTORY]: pendingFloor ? history : allHistory.filter(row => (row.generated !== false || row.projectionOnly === true) && (msgId == null || Number(row.msgId) !== Number(msgId))),
       ...(creature ? {
         [VAR_CREATURE_CODEX]: creature.unlocked,
         ...(creature.events ? { [CREATURE_JOURNAL_KEY]: creature.events } : {})

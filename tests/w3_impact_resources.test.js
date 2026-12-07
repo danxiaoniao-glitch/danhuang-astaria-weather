@@ -49,7 +49,7 @@ test('real W3 plant/material catalogs produce stable, non-injecting resource sna
   assert.deepEqual(first.deliveredRefs,[]);
 });
 
-test('geography and season are hard gates while terrain affinity alone cannot lock a resource out', () => {
+test('plant geography, season and declared terrain are hard gates', () => {
   const nightBloom = resource('为夜绽放');
   assert.ok(nightBloom);
   const pass = floraMaterialEntryGate(nightBloom, site());
@@ -59,7 +59,7 @@ test('geography and season are hard gates while terrain affinity alone cannot lo
   assert.equal(floraMaterialEntryGate(nightBloom, site({ periodId: 'noon' })).ok, true);
   assert.equal(floraMaterialEntryGate(nightBloom, site({ subRegionId: 'elven_capital', siteName: '霜叶之森' })).ok, true);
   assert.equal(floraMaterialEntryGate(nightBloom, site({ subRegionId: 'augustium_raven', regionId: 'augustium' })).ok, false);
-  assert.equal(floraMaterialEntryGate(nightBloom, site({ siteTags: ['desert'] })).ok, true);
+  assert.equal(floraMaterialEntryGate(nightBloom, site({ siteTags: ['desert'] })).ok, false);
 
   const crystal = resource('沙之魔晶');
   const crystalSite = { regionId: 'sahra', subRegionId: 'sahra_dunes', siteName: '晶脉荒丘', siteTags: ['desert'], month: 8, periodId: 'noon', isOutdoor: true };

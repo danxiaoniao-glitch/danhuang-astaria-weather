@@ -127,14 +127,13 @@ test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade', (
   }).status, 'matched');
 });
 
-test('CDN JSON fallbacks try new unversioned and versioned names before old names', async () => {
+test('mutable CDN refs try current and legacy JSON; fixed refs never probe mutable JSON', async () => {
   const newName = '阿斯塔利亚 · 世界.json';
-  const versioned = '阿斯塔利亚 · 世界 v2.0.0.json';
   const legacy = '阿斯塔利亚 · 世界天象预报.json';
   for (const [targetVersion, served, expected] of [
     ['main', newName, [newName]],
-    ['2.0.0', versioned, [newName, versioned]],
-    ['2.0.0', legacy, [newName, versioned, '阿斯塔利亚 · 世界v2.0.0.json', legacy]]
+    ['main', legacy, [newName, legacy]],
+    ['2.0.0', newName, []]
   ]) {
     const attempted = new Set();
     const code = '// mocked JSON script body for the fallback regression\n'.repeat(2);
@@ -146,8 +145,8 @@ test('CDN JSON fallbacks try new unversioned and versioned names before old name
     const delivered = [];
     const result = await fetchAndRunCdnBundle(host, { repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion },
       { dryRunExecutor: body => delivered.push(body) });
-    assert.equal(result.ok, true);
+    assert.equal(result.ok, targetVersion === 'main');
     assert.deepEqual([...attempted], expected);
-    assert.deepEqual(delivered, [code]);
+    assert.deepEqual(delivered, targetVersion === 'main' ? [code] : []);
   }
 });

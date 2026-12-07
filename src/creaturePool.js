@@ -1,6 +1,6 @@
 const { extractNarrativeBodyForCodex } = require('./bridge');
 const { readVisibleDossierText } = require('./dossierParser');
-const { hostIsUserMessage, hostIsCompletedAssistant } = require('./hostResolver');
+const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexAffinity } = require('./biomeLexicon');
 const { parseCreatureEntries, readEnvironment, evaluateGates, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
@@ -286,20 +286,19 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
 }
 
 function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[]}={}) {
-  const raw=String(entry?.distantHook||entry?.remoteHook||entry?.fields?.['远景钩子']||'');
-  const fallback=entry?.silhouette||'远处有一道轮廓模糊的身影在视野边缘缓缓移动';
+  const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].map(value=>String(value??'').trim()).find(Boolean)||'';
+  const fallback=entry?.silhouette || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
   const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
   const weather=String(weatherLabel||'');
-  const standard=/晴朗|多云|雾|风|小雨|雨|雪|暴风雨|暴风雪|雷暴|沙尘暴/;
   const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
   let unconditional=null, weatherMatch=null, eventMatch=null;
   for(const part of parts){
     const match=/^在\s*(?:\[([^\]]+)\]|“([^”]+)”|「([^」]+)」|([^:：]+))\s*[:：]\s*(.+)$/.exec(part);
-    if(!match){ if(!unconditional&&!/[<>]|规则|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
+    if(!match){ if(!unconditional&&!/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
     const condition=(match[1]||match[2]||match[3]||match[4]||'').trim(), text=match[5].trim();
     if(!text||/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(text)||text.includes(entry?.name||'\u0000'))continue;
     if(events.has(condition))eventMatch ||= text;
-    else if(weather.includes(condition)||(standard.test(condition)&&weather.includes(condition)))weatherMatch ||= text;
+    else if(condition && weather.includes(condition))weatherMatch ||= text;
   }
   return { text: eventMatch||weatherMatch||unconditional||fallback, matched: Boolean(eventMatch||weatherMatch||unconditional) };
 }
@@ -500,9 +499,7 @@ function buildCreatureNearEvent(name, floor, entries = []) {
 function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
   const lines = candidates.filter(row => row?.entry?.name).map(row => {
     const entry = row.entry;
-    const rawHook = String(entry.distantHook || entry.remoteHook || entry.fields?.['远景钩子'] || '').trim();
-    const selectedHook = rawHook ? creatureSelectRemoteHook(entry, hookCtx) : null;
-    const hookText = String((selectedHook && selectedHook.matched ? selectedHook.text : '') || rawHook.split(/[；;]/)[0]?.trim() || entry.silhouette || entry.summary || '远处掠过一抹难辨的生灵痕迹').trim();
+    const hookText = (row.hook || creatureSelectRemoteHook(entry, hookCtx)).text;
     return `${entry.category || entry.classification || '生物'}|${entry.name}|${hookText}|${row.unlocked ? '已解锁' : '尚未解锁'}`;
   });
   return lines.length ? `${WORLD_APPEAR_RULE_TEXT}\n${lines.join('\n')}` : '';
@@ -529,7 +526,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     '- 认知限制：真名与其余维度全未知(???)。仅可描写视觉轮廓、动静与环境痕迹，严禁点破真名、能力或触发<char_info>。'
   ].join('\n'));
   if (entry) opts.observe?.(entry, sections[0], 'encounter');
-  const seen = new Set(revealed ? [entry.name] : []);
+  const seen = new Set(entry ? [entry.name] : []);
   const blues = [];
   for (const mention of opts.mentions || []) {
     const known = mention?.entry;
@@ -546,7 +543,8 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     sections.push(opts.query);
     opts.observe?.({ name: '生物名录' }, opts.query, 'directory');
   }
-  return sections.length ? appendCreatureDisclosureRule(`<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>`) : '';
+  const prompt = sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
+  return opts.deferDisclosureRule ? prompt : appendCreatureDisclosureRule(prompt);
 }
 
 function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
@@ -560,9 +558,9 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       journal = replayCreatureJournal(events, state.entries);
     };
     const bracketSpec = prefs.weatherBracket;
-    const turnIndex = chat.length ? chat.filter(hostIsUserMessage).length : undefined;
+    const turnIndex = chat.length ? chat.filter(row => hostIsCompletedChatMessage(row) && hostIsUserMessage(row)).length : undefined;
     const latest = chat.at(-1);
-    const userText = hostIsUserMessage(latest) ? latest.message ?? latest.mes ?? '' : '';
+    const userText = hostIsCompletedChatMessage(latest) && hostIsUserMessage(latest) ? latest.message ?? latest.mes ?? '' : '';
     const assistant = [...chat].reverse().find(hostIsCompletedAssistant);
     const prose = extractNarrativeBodyForCodex(assistant?.message ?? assistant?.mes ?? '');
     if (collect && latest === assistant && assistant && Number.isSafeInteger(msgId)) {
@@ -593,7 +591,6 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, impacts: signalCtx?.activeImpacts || [], audit: turnCtx.auditInjection
     });
-    const companion = evaluateCompanionRail({entries:state.entries,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
     const replayReveal = resident && scene.revealedAt === Number(msgId);
     const reveal = Boolean(revealing || replayReveal);
@@ -607,9 +604,12 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const near = nearEntries[0];
     const foreground = near || (reveal ? resident : distant);
     const revealedEntries = [...new Set([...nearEntries, ...(reveal ? [resident] : [])])];
+    // Near > wild sighting > companions > blue lights; the coordinator reserves these same IDs.
+    const occupied = new Set([foreground, ...revealedEntries]);
+    const companion = evaluateCompanionRail({entries:state.entries.filter(entry => !occupied.has(entry)),snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
-      && !revealedEntries.includes(entry) && entry.admission?.channel !== 'codex_only' && entry.fields?.['刷新模式'] !== '仅图鉴'
+      && !occupied.has(entry) && !companion.template.includes(entry) && entry.admission?.channel !== 'codex_only' && entry.fields?.['刷新模式'] !== '仅图鉴'
       && [entry.name, ...(entry.aliases || [])].some(name => name && (userText.includes(name) || prose.includes(name))))
       .map(entry => ({ entry, litKeys: lit(entry) })) : [];
     const asc = snapshot.ascension;
@@ -628,21 +628,15 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     } : undefined;
     const pair = resolveWeatherBracket(bracketSpec);
     const additionalNear = revealedEntries.filter(entry => entry !== foreground);
-    const localSite = snapshot?.currentSubRegion || snapshot?.currentRegion;
-    const hookCtx = {
-      weatherLabel: localSite?.base?.label || localSite?.base?.name || '',
-      localEventNames: [localSite?.special?.name, snapshot?.localSurprise?.name, ...(signalCtx?.activeImpacts || []).map(x => x?.sourceName || x?.name)].filter(Boolean)
-    };
     const wildText=buildCreaturePrompt(foreground,pair,{
-      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe,hookCtx,
-      nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n'),
-      worldAppearCandidates: selected ? [{ entry: selected, unlocked: Boolean(journal.unlocked[selected.codexId]) }] : []
+      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe, deferDisclosureRule:true,
+      nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n')
     });
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
+    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, worldAppearEntry: !near && !reveal ? selected : null, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {

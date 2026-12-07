@@ -3075,18 +3075,19 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
         ok: true,
         status: 200,
         headers: { get: () => 'application/javascript; charset=utf-8' },
-        text: async () => '// remote astaria bundle v1.4.0\nconsole.log("remote boot ok");' + ' '.repeat(60)
+        text: async () => '// @version v1.4.0\nconsole.log("remote boot ok");' + ' '.repeat(60)
       };
     },
-    dryRunExecutor: async (code) => { executedCode = code; }
+    currentVersion: '1.3.0',
+    dryRunExecutor: async (code) => { assert.strictEqual(teardownCalled, 0); executedCode = code; }
   });
   assert.strictEqual(res.ok, true, 'Falls over cleanly from primary CDN failure to testingcf mirror');
   assert.strictEqual(hitUrls.length, 2, 'Tried both jsDelivr endpoints in order');
-  assert.strictEqual(teardownCalled, 1, 'Tears down existing script UI before executing remote hot-updated bundle');
+  assert.strictEqual(teardownCalled, 0, 'A load-only executor cannot tear down the live instance');
   assert.ok(executedCode.includes('remote boot ok'), 'Executes verified remote JS payload');
   assert.strictEqual(host.__ASTARIA_CDN_BOOT_GUARD__, 'v1.4.0', 'Sets recursion boot guard for hot-loaded version');
 
-  // Verify shorthand version (e.g. "1.3" -> "v1.3.0") & @main root JSON extraction fallback via host.fetch
+  // A missing fixed tag must not read the otherwise available mutable @main JSON.
   const fallbackHits = [];
   let fallbackExec = '';
   const shortHost = Object.assign({}, host, {
@@ -3106,13 +3107,9 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   const shortRes = await fetchAndRunCdnBundle(shortHost, { enabled: true, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.3' }, {
     dryRunExecutor: async (c) => { fallbackExec = c; }
   });
-  assert.strictEqual(shortRes.ok, true, 'Resolves shorthand "1.3" seamlessly to v1.3.0 JSON export on @main');
-  assert.ok(fallbackExec.includes('short130'), 'Extracts .content from SillyTavern script JSON export');
-  assert.ok(fallbackHits.some(u => u.includes('@v1.3.0/')), 'Probes expanded v1.3.0 git tag before @main JSON fallback');
-  const mainJsonPaths = fallbackHits.map(u => decodeURIComponent(u)).filter(u => u.includes('@main/') && u.endsWith('.json'));
-  const currentPath = mainJsonPaths.findIndex(u => u.endsWith('@main/阿斯塔利亚 · 世界 v1.3.0.json'));
-  const legacyPath = mainJsonPaths.findIndex(u => u.endsWith('@main/阿斯塔利亚 · 世界天象预报 v1.3.0.json'));
-  assert.ok(currentPath >= 0 && currentPath < legacyPath, 'Current filename is tried before the legacy fallback');
+  assert.strictEqual(shortRes.reason, 'invalid_ref');
+  assert.strictEqual(fallbackExec, '', 'A fixed ref miss does not execute mutable JSON');
+  assert.ok(fallbackHits.length && fallbackHits.every(u => u.includes('@v1.3.0/')));
 
   // Verify UI Modules Popover: version input (without requiring user repo), Changelog viewer modal, MemoBook size sliders & Feedback drawer
   let appliedPatch = null;

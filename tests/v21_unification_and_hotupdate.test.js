@@ -92,7 +92,7 @@ test('successful manual cdn switch executes then writes the host callback tree o
   const result = await first;
   assert.equal(result.ok, true);
   assert.equal(result.persisted, true);
-  assert.deepEqual(actions, ['close', 'execute', 'persist']);
+  assert.deepEqual(actions, ['execute', 'close', 'persist']);
   const script = tree[0].folders[0].scripts[0];
   assert.equal(script.content, '// @ref v99.0.0\n' + code);
   assert.equal(script.url, 'https://cdn.jsdelivr.net/gh/a/b@v99.0.0/dist/astaria-weather.bundle.js');
@@ -108,7 +108,7 @@ test('successful manual cdn switch executes then writes the host callback tree o
   const local = await fetchAndRunCdnBundle(host, { repo: '127.0.0.1:8080', targetVersion: '100.0.0' }, opts);
   assert.equal(local.ok, true);
   assert.equal(local.persisted, false);
-  assert.deepEqual(actions, ['close', 'execute']);
+  assert.deepEqual(actions, ['execute', 'close']);
   assert.equal(values.get(SCRIPT_REF_KEY), 'v99.0.0');
 });
 

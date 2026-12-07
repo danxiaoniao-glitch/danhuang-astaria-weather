@@ -11,7 +11,7 @@ const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoP
 const { evaluateCreature } = require('./creatures');
 const { biomeLexTable } = require('./biomeLexicon');
 const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
-  appendCreatureDisclosureRule, buildCreatureNearEvent } = require('./creaturePool');
+  appendCreatureDisclosureRule, buildCreatureNearEvent, buildWorldAppearPrompt } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr } = require('./poolKernel');
 const { poolAdmMatchGeo } = require('./poolAdmission');
@@ -344,6 +344,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     return collectImpactContributions(sourceRows, impactIndex, { location: snapshot.location, appliesAtSlot: snapshot.time?.totalSlots }).contributions;
   }
   function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
+    history = history.filter(row => row.generated !== false);
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
@@ -398,6 +399,29 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         blackboard = Object.freeze({ ...blackboard, base: Object.freeze({ ...blackboard.base, pressure: Object.freeze(pressure) }) });
         pressureReady = true;
       }
+      const local = spec.id === 'material' && (snapshot.currentSubRegion || snapshot.currentRegion);
+      const hookCtx = local && { weatherLabel: local.base?.label || local.base?.name,
+        localEventNames: [local.special?.name, snapshot.localSurprise?.name, outputs.phenology?.picked?.name,
+          ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean) } || {};
+      if (spec.id === 'material' && outputs.creature?.view) {
+        const creature = outputs.creature;
+        let promptText = creature.promptText || '';
+        let auditItems = creature.auditItems;
+        if (creature.distantEntry) {
+          const hook = creatureSelectRemoteHook(creature.distantEntry, hookCtx);
+          if (hook.matched) {
+            const replace = text => text.replace(/^- 前台可见：.*$/m, () => `- 远景动静：${hook.text}`);
+            promptText = replace(promptText);
+            auditItems = auditItems?.map(row => ({ ...row, text: replace(row.text) }));
+          }
+          if (creature.worldAppearEntry) {
+            const entry = creature.worldAppearEntry;
+            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]) }]);
+            promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
+          }
+        }
+        outputs.creature = domainFrozenDto({ ...creature, promptText, auditItems });
+      }
       if (spec.id === 'material' && policy.enabled && !silent && outputs.material) {
         const catalogRows = [
           ...(domains.getCatalog('weather')?.all || []).map(entry => ({ domain: 'weather', entry })),
@@ -414,8 +438,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const occupied = [
           ...localWeather.map(hit=>w3EntryRef(domains.getCatalog('weather')?.byName?.[hit.name],'weather')),
           w3EntryRef(outputs.phenology?.picked,'phenology'),
-          ...[...(outputs.creature?.revealedIds || []), ...(companion?.pickedRefs || [])]
-            .map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature'))
+          ...[...(outputs.creature?.revealedIds || []), outputs.creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
+            .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
+          ...[...(outputs.material.plantNear || []), outputs.material.plantFar].filter(Boolean)
+            .map(entry => w3EntryRef(entry, 'creature', 'plant'))
         ].filter(Boolean);
         const cooldownTurns = config.greenLightCooldownTurns ?? 2;
         const recent = cooldownTurns ? history.filter(floor => floor.generated !== false).slice(-cooldownTurns) : [];
@@ -426,7 +452,14 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const access = (entry, ref) => ref?.subkind === 'plant'
           ? { unlocked: journalState.seen?.includes(ref.entryId), litKeys: Object.keys(outputs.material.sectionFloors?.[ref.entryId] || {}) }
           : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
+        const plantFar = outputs.material.plantFar;
+        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar }], hookCtx) : '';
         const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
+          plantNear: outputs.material.plantNear, plantFar: plantFarText,
+          renderCreatureSlot: lines => {
+            const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
+            return prompt ? `${prompt}\n${STORY_YIELD_RULE}` : '';
+          },
           resources:outputs.material.candidates||[],resourceIntent:outputs.material.resourceIntent===true,
           occultEnabled:signalCtx.occultSystemEnabled === true,wakeMessages:turnCtx.wakeMessages,
           userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
@@ -441,7 +474,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         outputs.material = domainFrozenDto({ ...outputs.material, pickedIds:deliveredResources.map(row=>row.ref.entryId),
           deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:virtual });
       }
-            if (policy.enabled && !silent && (spec.applyModifiers || spec.id === 'creature')) {
+      if (policy.enabled && !silent && (spec.applyModifiers || spec.id === 'creature')) {
         const modifiers = spec.applyModifiers
           ? spec.applyModifiers(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}))
           : (spec.id === 'creature' && (outputs[spec.id].environmentModifier || Number.isFinite(outputs[spec.id].ecologyMultiplier))
@@ -456,19 +489,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     }
     if(outputs.creature?.view){
       const creature=outputs.creature;
-      let promptText=creature.promptText||'';
-      const local=(snapshot.currentSubRegion||snapshot.currentRegion);
-      if(creature.distantEntry){
-        const names=[local?.special?.name,snapshot.localSurprise?.name,outputs.phenology?.picked?.name].filter(Boolean);
-        const hook=creatureSelectRemoteHook(creature.distantEntry,{weatherLabel:local?.base?.label||local?.base?.name,localEventNames:names});
-        if(hook.matched)promptText=promptText.replace(/^- 前台可见：.*$/m,()=>`- 远景动静：${hook.text}`);
-      }
-      const lines=outputs.material?.virtualGreenLight?.creatureLines||[];
-      promptText = appendCreatureDisclosureRule(appendCreatureBlueLines(promptText, lines));
-      const remoteLine = creature.auditItems && promptText.match(/^- 远景动静：.*$/m)?.[0];
-      const auditItems = remoteLine ? creature.auditItems.map(row => ({ ...row,
-        text: row.text.replace(/^- 前台可见：.*$/m, () => remoteLine) })) : creature.auditItems;
-      outputs.creature=domainFrozenDto({...creature,promptText,...(auditItems && { auditItems }),view:{...creature.view,promptText}});
+      const rendered = outputs.material?.virtualGreenLight?.creatureText;
+      const promptText = rendered === undefined ? appendCreatureDisclosureRule(creature.promptText || '')
+        : rendered ? rendered.slice(0, -(`\n${STORY_YIELD_RULE}`).length) : '';
+      outputs.creature=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
     }
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
@@ -565,7 +589,7 @@ function createAstariaApi({ version, buildToken, namespaces }) {
 }
 
 function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
-  environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher }) {
+  environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher, deferRuntimeAttachment = false }) {
   const { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
     readChatSlice, readChatContext = readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory, clearChatCache } = readers;
   let firstInvalidFloor = null;
@@ -803,10 +827,14 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     registrations.delete(id);
     return true;
   }
-  if (typeof h.AstariaWeather?.onReady === 'function') {
-    extensionReadyUnsubscribe=h.AstariaWeather.onReady(()=>{ if (isActive?.() !== false) flushExtensions(); });
+  function attachRuntime() {
+    if (typeof h.AstariaWeather?.onReady === 'function') {
+      extensionReadyUnsubscribe=h.AstariaWeather.onReady(()=>{ if (isActive?.() !== false) flushExtensions(); });
+    }
+    if (h.AstariaWeather?.isReady) flushExtensions();
+    // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
+    setGeoLandmarkProvider(()=>isActive()?runtimeLandmarkCache??[]:[]);
   }
-  if (extensionReady) flushExtensions();
   function syncManifests(raw,options){
     const defs=readDomainManifests(raw);
     const remove=[...manifestIds.keys()].filter(id=>!defs.has(id));
@@ -1173,8 +1201,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
             if (isManual) for (const key of aliasKeys) put(manualUnlocked, key, entry);
             if (natural) for (const key of aliasKeys) put(naturalUnlocked, key, entry);
-            if (domain === 'plant' && aliasKeys.some(key => Object.hasOwn(journal?.sectionFloors?.[key] || {}, 'appearance'))) {
-              for (const key of aliasKeys) plantImageUnmasked[key] = true;
+            if (domain === 'plant') {
+              const unmasked = aliasKeys.some(key => Object.hasOwn(journal?.sectionFloors?.[key] || {}, 'appearance'));
+              for (const key of aliasKeys) plantImageUnmasked[key] = unmasked;
             }
             const raw = runtime.codex.unlocked?.[entry.name];
             const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, ''))))),
@@ -1307,8 +1336,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if(!Number.isSafeInteger(maxMsgId)||maxMsgId< -1)throw effGeoError('NO_FLOOR','maxMsgId');
     return getActiveCustomLandmarks(chatVars,maxMsgId);
   }
-  // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
-  setGeoLandmarkProvider(()=>isActive()?runtimeLandmarkCache??[]:[]);
+
   function getLandmark(id,opts){return listLandmarks(opts).find(row=>row.id===id)||null;}
   function cleanBoundLandmark(draft,prior){
     const clean=effGeoCleanLandmark(draft), bound=effGeoLandmarkBinding(clean);
@@ -1589,7 +1617,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const message = readChatSlice(msgId)?.at(-1);
           // Some hosts regenerate via MESSAGE_RECEIVED/UPDATED without emitting MESSAGE_SWIPED.
           // Ordinary refreshes on the same floor are not a regeneration.
-          const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
+          const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, hostIsCompletedChatMessage(message), message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
           if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
           if (hostHasLiveChatSource(h)) {
@@ -1621,9 +1649,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             return { standbySnap, stamp };
           }
           const aiTexts = readRecentAssistantMessages(msgId, 1);
-          const collect = !skipCodex && hasPlayerStartedStory(msgId);
-          const alreadyGenerated = readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
           const completedAssistant = hostIsCompletedAssistant(message);
+          const collect = !skipCodex && completedAssistant && hasPlayerStartedStory(msgId);
+          const alreadyGenerated = completedAssistant && readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
           const commitDelivery = Boolean(collect && completedAssistant && !alreadyGenerated);
           const preSendStamp = stamp && syncOpts?.auditPreSend && (message.is_user === true || message.role === 'user')
             ? `${stamp.id}:${stamp.hash}` : null;
@@ -1638,7 +1666,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (wakeMessages && hostIsUserMessage(message) && hostIsCompletedChatMessage(message)) {
             const text = w3NarrativeOnly(message.message ?? message.mes ?? '', false);
             const maxChars = wakeConfig?.greenLightScanCharsPerFloor ?? Infinity;
-            if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages];
+            if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages]
+              .slice(0, wakeConfig?.greenLightScanFloors ?? 4);
           }
           const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
           const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
@@ -1654,7 +1683,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           let breakdown;
           let cueDeliveryIds = [];
           const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
-            auditInjection,
+            auditInjection, persistFloor: completedAssistant || hostIsUserMessage(message) && hostIsCompletedChatMessage(message),
+            persistStory: collect || alreadyGenerated,
             evaluate: (history, vars) => {
               const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap);
               snap=evaluated.resolvedSnapshot;
@@ -1692,7 +1722,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               if (auditInjection) auditProjection = { evaluated, prompts, rendered: computed };
               const floor = prompts.floor;
               if (floor) floor.generated = commitDelivery || alreadyGenerated;
-              if (floor && commitDelivery) {
+              if (floor && !floor.projectionOnly && commitDelivery) {
                 const companion=evaluated.outputs.creature?.view?.companion;
                 if(companion?.pickedRefs?.length&&computed.patch.astaria_creature_inject?.text){
                   const {turnIndex,sceneKey,pickedRefs:refs}=companion;
@@ -2067,7 +2097,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     };
   }
 
-  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal,
+  if (!deferRuntimeAttachment) attachRuntime();
+  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal, attachRuntime,
     operations,
     changeChat() {
       h.clearChatCache?.();

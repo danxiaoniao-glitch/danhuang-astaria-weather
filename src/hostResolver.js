@@ -1,6 +1,7 @@
 const { VAR_MAGE_BIAS, readNarrativeStoryBody } = require('./bridge');
 const { parseWorldTime } = require('./calendar');
 const { w3NarrativeOnly } = require('./virtualGreenLight');
+const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 
 const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
@@ -130,19 +131,6 @@ function hostHasLiveChatSource(h) {
   return typeof h.getLastMessageId === 'function' || typeof h.getChatMessages === 'function' || hostReadNativeChat(h) !== null;
 }
 
-function hostIsUserMessage(row) {
-  return row?.is_user === true || row?.role === 'user';
-}
-
-function hostIsCompletedChatMessage(row) {
-  return Boolean(row && !row.is_system && row.role !== 'system' && !row.pending && !row.streaming
-    && !row.hidden && !row.is_hidden && !row.deleted && !row.is_deleted && row.complete !== false && row.extra?.is_streaming !== true);
-}
-
-function hostIsCompletedAssistant(row) {
-  return hostIsCompletedChatMessage(row) && !hostIsUserMessage(row);
-}
-
 function createHostReaders(h) {
   // TavernHelper deep-clones every returned message. Keep only a short-lived,
   // immutable request cache and never ask it for the complete chat transcript.
@@ -176,8 +164,18 @@ function createHostReaders(h) {
     try {
       if (typeof h.getChatMessages === 'function') {
         const raw = h.getChatMessages(`${lower}-${fetchUpper}`);
-        const list = Array.isArray(raw) ? raw : null;
-        if (list) { if (cache) sliceCache.set(key, { at: Date.now(), rows: list }); return cloneRows(trim(list)); }
+        if (Array.isArray(raw)) {
+          const native = hostReadNativeChat(h);
+          const list = raw.map(row => {
+            const id = Number(row?.message_id ?? row?.msgId ?? row?.id);
+            const mirror = Number.isSafeInteger(id) ? native?.[id] : null;
+            if (!mirror) return row;
+            // TavernHelper can omit native streaming/visibility flags. Never let that omission make a row complete.
+            return { ...mirror, ...row, ...(hostIsCompletedChatMessage(mirror) ? {} : { complete: false }) };
+          });
+          if (cache) sliceCache.set(key, { at: Date.now(), rows: list });
+          return cloneRows(trim(list));
+        }
       }
     } catch (e) { /* fall through to the local chat mirror */ }
     const chat = hostReadNativeChat(h);
@@ -328,8 +326,8 @@ function createHostReaders(h) {
     const source = hostReadNativeChat(h);
     if (!source) return rows;
     const bound = Number(msgId ?? getLatestMessageId());
-    const totalUsers = source.reduce((count, row, index) => index <= bound && hostIsUserMessage(row) ? count + 1 : count, 0);
-    const presentUsers = rows.reduce((count, row) => count + (hostIsUserMessage(row) ? 1 : 0), 0);
+    const totalUsers = source.reduce((count, row, index) => index <= bound && hostIsCompletedChatMessage(row) && hostIsUserMessage(row) ? count + 1 : count, 0);
+    const presentUsers = rows.reduce((count, row) => count + (hostIsCompletedChatMessage(row) && hostIsUserMessage(row) ? 1 : 0), 0);
     // creaturePool uses chat.length/filter(user) for its deterministic turn
     // salt. Preserve that count without cloning the historical message bodies.
     const placeholders = Array.from({ length: Math.max(0, totalUsers - presentUsers) }, (_, index) => ({
@@ -383,7 +381,7 @@ function createHostReaders(h) {
       if(!hostIsCompletedChatMessage(message)||!Number.isSafeInteger(floor)||floor>bound)continue;
       const role=hostIsUserMessage(message)?'user':'assistant';
       const raw=String(message.message??message.mes??'');
-      const text=w3NarrativeOnly(raw);
+      const text=w3NarrativeOnly(raw, role === 'assistant');
       if(!text)continue;
       rows.push(Object.freeze({floor,role,text:maxChars===Number.MAX_SAFE_INTEGER?text:Array.from(text).slice(0,maxChars).join('')}));
     }
@@ -411,7 +409,7 @@ function createHostReaders(h) {
   function readRecentUserMessages(msgId, limit) {
     const maxUsers = limit || 2;
     return collectRecentMessages(msgId, maxUsers,
-      (message, text) => (message?.is_user === true || message?.role === 'user') && text && !/^(?:\/ooc|[（(]\s*ooc)/i.test(text),
+      (message, text) => hostIsCompletedChatMessage(message) && hostIsUserMessage(message) && text && !/^(?:\/ooc|[（(]\s*ooc)/i.test(text),
       message => String(message?.message != null ? message.message : (message?.mes != null ? message.mes : '')).trim().slice(0, 900));
   }
 
@@ -424,7 +422,7 @@ function createHostReaders(h) {
 
   function hasPlayerStartedStory(msgId) {
     const chat = hostReadNativeChat(h);
-    if (chat?.length && !chat.some(hostIsUserMessage) && (msgId === 0 || chat.length <= 1)) return false;
+    if (chat?.length && !chat.some(row => hostIsCompletedChatMessage(row) && hostIsUserMessage(row)) && (msgId === 0 || chat.length <= 1)) return false;
     return true;
   }
 

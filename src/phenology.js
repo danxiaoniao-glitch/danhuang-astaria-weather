@@ -408,7 +408,7 @@ function historyBySlot(history, site, options = {}) {
     if(Number.isInteger(row.encounterBand)&&row.encounterBand>=0&&row.encounterBand<=3)group.encounterBand=Math.max(group.encounterBand,row.encounterBand);
   }
   history.forEach((row, index) => {
-    if (!row || (cutoff != null && row.msgId != null && Number(row.msgId) >= cutoff)) return;
+    if (!row || row.generated === false || (cutoff != null && row.msgId != null && Number(row.msgId) >= cutoff)) return;
     const observed=phenoObserved(row), {view,row:snapshot}=observed;
     const location=view.location ?? snapshot.location;
     const regionId=location?.regionId??view.regionId??snapshot.currentRegion?.id;
@@ -582,7 +582,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     entries.map(({id,siteMatches,active})=>({id,siteMatches,active})),
     Object.fromEntries(SLOT_IDS.map(id=>[id,slots[id].value])));
   const msgId = options.turnCtx?.msgId ?? options.msgId;
-  const priorFloors = Array.isArray(history) ? history.filter(row => row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
+  const priorFloors = Array.isArray(history) ? history.filter(row => row?.generated !== false && row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
   const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id, row })));
   const slotDistance = row => {
     const pastTime = row.snapshot?.time || row.snapshot?.environment?.time || row.time || environmentOf(row.snapshot || row).time;

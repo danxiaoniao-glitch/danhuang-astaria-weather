@@ -128,11 +128,12 @@ function extractNarrativeBodyForCodex(rawText) {
     .trim();
 }
 
+const { hostIsCompletedChatMessage } = require('./chatMessageState');
 function readRecentSignalChat(source, msgId) {
   const rows = Array.isArray(source) ? source : source == null ? [] : [source];
   return rows.filter(row => {
     if (typeof row === 'string') return true;
-    if (!row || row.is_system || (row.role && !['user', 'assistant'].includes(row.role))) return false;
+    if (!hostIsCompletedChatMessage(row)) return false;
     const floor = row.message_id ?? row.msgId ?? row.id;
     return floor == null || msgId == null || Number(floor) <= msgId;
   }).slice(-2).map(row => readNarrativeStoryBody(typeof row === 'string' ? row : row.message ?? row.mes ?? row.text ?? row.content)).filter(Boolean);

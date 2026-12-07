@@ -654,15 +654,15 @@ function evaluateCreature(creature, context = {}) {
 
 const WORLD_APPEAR_RULE_TEXT = [
   '[生态远景候选]',
-  '上方列表格式为「分类|名字|远景钩子|解锁状态」。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
+  '下方列表格式为「分类|名字|远景钩子|解锁状态」。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT = [
   '[图鉴渐进披露规则]',
-  '仅当剧情中角色真实观察、接触、交手或验证到上方标注「尚未解锁」维度的具体表现时（仅口头提及或道听途说不算），在正文推进至合适处声明：',
+  '仅当剧情中角色真实观察、接触、交手或验证到本轮任一生物或植物卡片中标注「尚未解锁」的小标题所对应的具体表现时（仅口头提及或道听途说不算），在正文推进至合适处声明：',
   '<books_info>',
   '条目名|尚未解锁列表中的准确小标题',
   '</books_info>',
-  '严禁自造清单外小标题，已解锁项目勿重复声明，未解锁且未声明的内容不得剧透编造。'
+  '可先描写角色当场能够观察的表象，再按准确小标题声明；不得凭空编造表象、转述尚未知晓的档案细节，或重复声明已解锁项目。'
 ].join('\n');
 
 const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁，请按照正文推演情况用声明披露，不得自己编造。';
@@ -708,7 +708,7 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
       const normalizedTitle = title.normalize('NFKC');
       const fragments = entry.fragments || [];
       const fragment = fragments.find(item => disclosureFragmentTitle(item)?.normalize('NFKC') === normalizedTitle || item.key === title)
-        || fragments.find(item => item.key === 'appearance' && (aliases[title] || []).includes(item.label));
+        || fragments.find(item => item.key === 'appearance' && Object.hasOwn(aliases, title) && aliases[title].includes(item.label));
       if (fragment) booksInfo.push({ entry, key: fragment.key, title: fragment.label });
     }
   }

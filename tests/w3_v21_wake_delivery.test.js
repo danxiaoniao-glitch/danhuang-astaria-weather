@@ -236,8 +236,7 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   const disclosure = (entry, titles) => `<books_info>${entry.name}|${titles.join('|')}</books_info>`;
   assert.deepEqual(parseWorldAppearAndBooksInfoTags(disclosure(creature, creatureTitles), [creature]).booksInfo.map(row => row.key),
     creature.fragments.map(fragment => fragment.key));
-  once(creatureText());
-  once(plantText());
+  once(`${creatureText()}\n${plantText()}`);
 
   say('assistant', '先看看四周。');
   await sync();
@@ -304,6 +303,7 @@ test('native context-only chat collects multiline disclosures and blue lights on
   messages.push(Object.freeze({ ...role, mes: `${disclosure}<gametxt>『颠茄』亮闪闪幻菌。</gametxt>`, complete: false }));
   await runtime.syncLatest(false);
   assert.equal(readers.getLatestMessageId(), 1);
+  assert.ok(!vars.astaria_weather_history.some(row => row.msgId === 1), 'an incomplete floor never enters formal history');
   assert.equal(api.codex.getDomainCodex('creature').unlocked[creature.codexId], undefined);
   assert.equal(api.codex.getDomainCodex('plant').unlocked[plant.id], undefined);
   assert.ok(!readers.readWakeWindow(2).some(row => row.floor === 1));
@@ -313,6 +313,7 @@ test('native context-only chat collects multiline disclosures and blue lights on
   assert.equal(api.codex.getDomainCodex('creature').unlocked[creature.codexId], undefined);
   assert.equal(api.codex.getDomainCodex('plant').unlocked[plant.id], undefined);
   assert.ok(readers.readWakeWindow(3).every(row => row.floor === 0));
+  assert.ok(!vars.astaria_weather_history.some(row => row.msgId === 2), 'a streaming floor never enters formal history');
 
   const completed = Object.freeze({ ...role, mes: `${disclosure}<gametxt>亮闪闪幻菌。</gametxt>` });
   messages[2] = completed;
@@ -331,7 +332,7 @@ test('native context-only chat collects multiline disclosures and blue lights on
   messages.splice(2);
   await runtime.syncLatest(false, { skipCodex: true });
   assert.equal(api.codex.getDomainCodex('creature').imageUnmasked[creature.codexId], undefined);
-  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[plant.id], undefined);
+  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[plant.id], false);
 });
 
 test('runtime domains near inspection persists both journals and rolls back on swipe and truncation', async () => {
@@ -346,7 +347,7 @@ test('runtime domains near inspection persists both journals and rolls back on s
   await runtime.syncLatest(false);
   assert.equal(api.domains.triggerNearInspection(plant.name, 2), null);
   assert.equal(api.codex.getDomainCodex('creature').imageUnmasked[creature.codexId], undefined);
-  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[plant.id], undefined);
+  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[plant.id], false);
 
   const inspectBoth = async () => {
     await api.domains.triggerNearInspection(creature.name, 1);
@@ -362,8 +363,11 @@ test('runtime domains near inspection persists both journals and rolls back on s
     assert.ok(!vars.astaria_domain_material_journal.some(event => event.op === 'near'));
   };
   await inspectBoth();
+  await api.store.setWakeQuotaConfig({ capPlant: 0, greenLightTokenBudget: 200 });
   messages.push({ role: 'user', message: '继续。' });
   await runtime.syncLatest(false);
+  assert.match(vars.astaria_inject_material.text, /植物近距观察[\s\S]*颠茄/);
+  assert.doesNotMatch(vars.astaria_inject_material.text, /外观特征：尚未解锁/);
   const creatures = api.codex.getDomainCodex('creature');
   const plants = api.codex.getDomainCodex('plant');
   assert.equal(creatures.imageUnmasked[creature.codexId], true);
@@ -381,6 +385,28 @@ test('runtime domains near inspection persists both journals and rolls back on s
   messages.splice(1);
   await runtime.syncLatest(false, { skipCodex: true });
   assertRollback();
+});
+
+test('a real ordinary plant gets a dedicated far slot without a name mention, cannot double-deliver, and records only appearance', async () => {
+  const { runtime, messages, vars } = wakeRuntimeFixture({ seed: 'p1-land-5', location: '世界树地区' });
+  const api = runtime.astariaApi;
+  await api.store.setWakeQuotaConfig({ companionMaxPerTurn: 0, greenLightTokenBudget: 4000 });
+  messages.push({ role: 'assistant', message: '只听见风声。' });
+  await runtime.syncLatest(false);
+  const farText = vars.astaria_inject_material.text;
+  const name = farText.match(/^.*?\|([^|\n]+)\|[^|\n]+\|尚未解锁$/m)?.[1];
+  assert.ok(name, farText);
+  assert.match(farText, /生态远景候选/);
+  const plant = api.domains.getCatalog('material').plants.find(row => row.name === name);
+  assert.equal(api.codex.getDomainCodex('plant').unlocked[plant.id], undefined);
+  messages[0].message = `听说过${name}吗？`;
+  await runtime.syncLatest(false);
+  assert.match(vars.astaria_inject_material.text, /生态远景候选/);
+  assert.ok(!vars.astaria_weather_history.at(-1).domains.material.wake.passiveKeys.includes(w3RefKey(w3EntryRef(plant, 'creature', 'plant'))));
+  messages.push({ role: 'assistant', message: `<world_appear>${name}</world_appear>` });
+  await runtime.syncLatest(false);
+  assert.ok(vars.astaria_domain_material_journal.some(row => row.op === 'worldAppear' && row.entryId === plant.id));
+  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[plant.id], false);
 });
 
 test('disclosure lookup prefers exact entries and accepts multiple rows per tag', () => {

@@ -2,7 +2,7 @@ const { xsmYamlLexicon } = require('./xsmYamlLexicon');
 const { PHENO_SLOT_DOSSIER_CODES, PHENO_SEVERITY_CODES, PHENO_VALENCE_CODES, SKY_DOSSIER_WEATHER_CODES, SKY_JUST_CLEARED_LABEL, WEATHER_TIER_CODES } = require('./catalog/domainSignalCatalog');
 const { FESTIVALS } = require('./calendar');
 const { biomeLexResolve } = require('./biomeLexicon');
-const { poolAdmMonths, poolAdmPeriods, poolAdmParseSky } = require('./poolAdmission');
+const { poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmResourceWeight } = require('./poolAdmission');
 
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
@@ -519,8 +519,28 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     if(monthsText)patch.monthsText=monthsText;
     const periodsText=text('触发时段','时段');
     if(periodsText)patch.periodsText=periodsText;
-    const terrainText=text('出现地貌','栖息地貌','三维偏好');
+    const terrainText=text('出现地貌','栖息地貌');
     if(terrainText)patch.terrainText=terrainText;
+    if(domain==='plant') {
+      const axes={};
+      const labels={寒暑:'temperature',水汽:'moisture',魔力:'mana',魔力浓度:'mana',摄氏度:'celsius',
+        安全:'safety',安全度:'safety',生境安全:'habitatSafety',野外安全:'habitatSafety',气候剧烈:'intensity',气候烈度:'intensity'};
+      let valid=true;
+      for(const value of [text('三维约束'),text('三维偏好')]) {
+        if(!value || /^(?:无|不限)$/.test(value)) continue;
+        for(const line of value.normalize('NFKC').split(/[\r\n;]+/).map(line=>line.trim()).filter(Boolean)) {
+          const parts=/^([^:]+):\s*(.*)$/.exec(line);
+          const key=parts?.[1].trim();
+          const axis=Object.hasOwn(labels,key)?labels[key]:null;
+          const range=parts && interval(parts[2].replace(/℃|°C/gi,''));
+          if(!axis||!range||(axis!=='celsius'&&(range[0]<0||range[1]>100))) {
+            valid=false;
+            diagnostics.push({code:'INVALID_AXIS_RANGE',field:key||line});
+          } else axes[axis]=axes[axis] ? [Math.max(axes[axis][0],range[0]),Math.min(axes[axis][1],range[1])] : range;
+        }
+      }
+      patch.plantAxisGate={valid,axes};
+    }
     const geoText=text('出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带');
     if(geoText){
       patch.geoText=geoText;
@@ -532,7 +552,7 @@ function w3CompileRules(dossier,domain,effectiveGeo){
       }
     }
     const weight=text('稀有权重','基础权重','权重');
-    if(weight){const n=Number(String(weight).match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)/)?.[0]);if(Number.isFinite(n))patch.baseWeight=n;}
+    if(weight){const n=poolAdmResourceWeight(weight);if(n!==undefined)patch.baseWeight=n;}
     const source=text('来源生物','关联来源');if(source)patch.sourceCreature=source;
     const impact=text('影响');if(impact)patch.impactText=impact;
     const category=text(domain==='plant'?'植物分类':'材料分类');if(category)patch.category=category;

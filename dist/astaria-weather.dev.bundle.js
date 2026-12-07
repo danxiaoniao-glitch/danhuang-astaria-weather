@@ -1,4 +1,5 @@
 // @version v2.1.0
+// @astaria-activation staged-v1
 // ============================================================
 // 阿斯塔利亚 · 世界 [开发版] (内核 v2.1.0)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
@@ -9,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.0-dev-0db0e4a4';
+  const ASTARIA_BUILD_TOKEN = '2.1.0-dev-43d099b6';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -3146,7 +3147,8 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
   const regionText=poolAdmOwn(fields,'出现大区')?fields['出现大区']:fields['适用大区'];
   const subText=poolAdmOwn(fields,'出现子区')?fields['出现子区']:fields['适用子区'];
   const placeText=poolAdmOwn(fields,'出现城市/区域')?fields['出现城市/区域']:(poolAdmOwn(fields,'常见地带')?fields['常见地带']:fields['显现地带']);
-  const declared=regionText!==undefined||subText!==undefined||placeText!==undefined;
+  const declared=regionText!==undefined||subText!==undefined||placeText!==undefined
+    || ['排除大区','排除子区','排除城市/区域','排除地点'].some(key=>poolAdmOwn(fields,key));
   const allRegions=Object.keys(effectiveGeo.regionById||{});
   const parse=(value,kind)=>poolAdmList(value).filter(x=>!poolAdmNone(x)).map(x=>({token:x,id:poolAdmResolveToken(x,kind,effectiveGeo)}));
   const regions=parse(regionText,'region'), subs=parse(subText,'subregion');
@@ -3159,7 +3161,8 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
     }
     places.push({term:token,parents});
   }
-  const unrestricted=[...regions,...subs].some(x=>x.token==='全大陆')||places.some(x=>x.term==='全大陆');
+  const unrestricted=(!regions.length&&!subs.length&&!places.length)
+    || [...regions,...subs].some(x=>x.token==='全大陆')||places.some(x=>x.term==='全大陆');
   const unresolved=[...regions,...subs].filter(x=>!x.id&&x.token!=='全大陆').map(x=>x.token).concat(places.filter(x=>!x.parents.length&&x.term!=='全大陆').map(x=>x.term));
   const wholeRegionIds=unrestricted?allRegions:poolAdmUnique(regions.map(x=>x.id));
   const regionIds=poolAdmUnique([...wholeRegionIds,...subs.map(x=>effectiveGeo.subRegionById?.[x.id]?.regionId),...places.flatMap(p=>p.parents.map(x=>x.regionId))]);
@@ -3202,11 +3205,15 @@ function poolAdmMonths(value){
 function poolAdmPeriods(value){
   const text=poolAdmText(value);
   const map=xsmYamlLexicon.enums.period.read;
-  if(!text||map[text]===null||/^(?:昼夜皆可|昼夜不息)$/.test(text))return Object.freeze({declared:Boolean(text),allowedPeriods:[],valid:true});
+  if(!text||/^(?:无|昼夜皆可|昼夜不息)$/.test(text))return Object.freeze({declared:Boolean(text),allowedPeriods:[],valid:true});
   const tokens=poolAdmList(text);
-  const allowed=poolAdmUnique(tokens.flatMap(token=>Object.hasOwn(map,token)?map[token]??[]:
-    Object.entries(map).filter(([label,id])=>id&&label.length>1&&token.includes(label)).flatMap(([,id])=>id)));
-  return Object.freeze({declared:true,allowedPeriods:allowed.includes('all')?[]:allowed,valid:true});
+  const matches=tokens.map(raw=>{
+    const token=raw.replace(/^(?:仅限|仅在|只在|仅|在)/,'').replace(/(?:时段|期间)$/,'');
+    if (poolAdmOwn(map,token)) return map[token] ?? ['all'];
+    return Object.values(map).flat().includes(token) ? [token] : [];
+  });
+  const allowed=poolAdmUnique(matches.flat());
+  return Object.freeze({declared:true,allowedPeriods:allowed.includes('all')?[]:allowed,valid:matches.length>0&&matches.every(row=>row.length>0)});
 }
 function poolAdmParseSky(value){
   const text=poolAdmText(value);if(!text||text==='无')return Object.freeze([]);
@@ -3222,10 +3229,17 @@ function poolAdmMatchSky(groups,ctx={}){
   const sand=['sand','sandstorm','sand_heat'].includes(kind)||['sand','sandstorm','sand_heat'].includes(type);
   const predicates={晴朗:kind==='clear',晴:kind==='clear',晴天:kind==='clear',多云:kind==='cloudy',阴:kind==='cloudy',雨:rain,降雨:rain,降水:rain,雨雪:rain||snow,小雨:kind==='rain_light',雪:snow,降雪:snow,雾:['mist','fog'].includes(kind),浓雾:['mist','fog'].includes(kind),起风:kind==='wind',风:kind==='wind',大风:kind==='wind',强风:kind==='wind'||storm&&type==='wind',风暴:storm,暴风:storm,暴雨:storm&&type==='rain',暴雪:storm&&type==='snow',雷暴:storm&&type==='thunder',沙暴:storm&&sand,沙尘暴:storm&&sand,风沙:sand,扬沙:sand,雨后初晴:Boolean(ctx.justCleared??base?.justCleared)};
   return (groups||[]).every(group=>group.some(({kind:atomKind,value,not})=>{
-    if(atomKind==='period') return not?periodId!=='night':periodId==='night';
+    if(atomKind==='period') return Boolean(periodId) && (not?periodId!=='night':periodId==='night');
     if(poolAdmOwn(predicates,value)) return not?!predicates[value]:predicates[value];
     return !not&&Boolean(value)&& (localNames.includes(value)||base?.label===value||kind===value);
   }));
+}
+function poolAdmResourceWeight(value) {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : undefined;
+  const text = poolAdmText(value).split(/\s*#/u, 1)[0].trim();
+  if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
+  const weight = Number(text);
+  return Number.isFinite(weight) ? weight : undefined;
 }
 function poolAdmField(entry,key){return entry?.fields?.[key]??entry?.rule?.[key]??entry?.[key];}
 function poolAdmBadge(channel,reason){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
@@ -3772,8 +3786,28 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     if(monthsText)patch.monthsText=monthsText;
     const periodsText=text('触发时段','时段');
     if(periodsText)patch.periodsText=periodsText;
-    const terrainText=text('出现地貌','栖息地貌','三维偏好');
+    const terrainText=text('出现地貌','栖息地貌');
     if(terrainText)patch.terrainText=terrainText;
+    if(domain==='plant') {
+      const axes={};
+      const labels={寒暑:'temperature',水汽:'moisture',魔力:'mana',魔力浓度:'mana',摄氏度:'celsius',
+        安全:'safety',安全度:'safety',生境安全:'habitatSafety',野外安全:'habitatSafety',气候剧烈:'intensity',气候烈度:'intensity'};
+      let valid=true;
+      for(const value of [text('三维约束'),text('三维偏好')]) {
+        if(!value || /^(?:无|不限)$/.test(value)) continue;
+        for(const line of value.normalize('NFKC').split(/[\r\n;]+/).map(line=>line.trim()).filter(Boolean)) {
+          const parts=/^([^:]+):\s*(.*)$/.exec(line);
+          const key=parts?.[1].trim();
+          const axis=Object.hasOwn(labels,key)?labels[key]:null;
+          const range=parts && interval(parts[2].replace(/℃|°C/gi,''));
+          if(!axis||!range||(axis!=='celsius'&&(range[0]<0||range[1]>100))) {
+            valid=false;
+            diagnostics.push({code:'INVALID_AXIS_RANGE',field:key||line});
+          } else axes[axis]=axes[axis] ? [Math.max(axes[axis][0],range[0]),Math.min(axes[axis][1],range[1])] : range;
+        }
+      }
+      patch.plantAxisGate={valid,axes};
+    }
     const geoText=text('出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带');
     if(geoText){
       patch.geoText=geoText;
@@ -3785,7 +3819,7 @@ function w3CompileRules(dossier,domain,effectiveGeo){
       }
     }
     const weight=text('稀有权重','基础权重','权重');
-    if(weight){const n=Number(String(weight).match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)/)?.[0]);if(Number.isFinite(n))patch.baseWeight=n;}
+    if(weight){const n=poolAdmResourceWeight(weight);if(n!==undefined)patch.baseWeight=n;}
     const source=text('来源生物','关联来源');if(source)patch.sourceCreature=source;
     const impact=text('影响');if(impact)patch.impactText=impact;
     const category=text(domain==='plant'?'植物分类':'材料分类');if(category)patch.category=category;
@@ -3952,6 +3986,22 @@ function serializeXsmNaturalYaml(domain,form){
   return {content:result,diagnostics:compiled.diagnostics};
 }
 
+// ---- chatMessageState.js ----
+// Shared role/completion gate for native and TavernHelper chat rows.
+function hostIsUserMessage(row) {
+  return row?.is_user === true || row?.role === 'user';
+}
+
+function hostIsCompletedChatMessage(row) {
+  return Boolean(row && !row.is_system && (!row.role || row.role === 'user' || row.role === 'assistant')
+    && !row.pending && !row.streaming && !row.is_streaming && !row.hidden && !row.is_hidden && !row.deleted && !row.is_deleted
+    && row.complete !== false && row.extra?.complete !== false && !row.extra?.is_streaming && !row.extra?.streaming);
+}
+
+function hostIsCompletedAssistant(row) {
+  return hostIsCompletedChatMessage(row) && !hostIsUserMessage(row);
+}
+
 // ---- dossierParser.js ----
 'use strict';
 
@@ -4082,12 +4132,11 @@ function extractNarrativeBodyForCodex(rawText) {
     .replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ')
     .trim();
 }
-
 function readRecentSignalChat(source, msgId) {
   const rows = Array.isArray(source) ? source : source == null ? [] : [source];
   return rows.filter(row => {
     if (typeof row === 'string') return true;
-    if (!row || row.is_system || (row.role && !['user', 'assistant'].includes(row.role))) return false;
+    if (!hostIsCompletedChatMessage(row)) return false;
     const floor = row.message_id ?? row.msgId ?? row.id;
     return floor == null || msgId == null || Number(floor) <= msgId;
   }).slice(-2).map(row => readNarrativeStoryBody(typeof row === 'string' ? row : row.message ?? row.mes ?? row.text ?? row.content)).filter(Boolean);
@@ -5051,7 +5100,7 @@ function resolveTurnSafety(view, history, msgId) {
   const slot = view.time?.totalSlots;
   const site = resolveSafetySite(view.location);
   const previous = Number.isSafeInteger(msgId) && Array.isArray(history) ? history.reduce((latest,row)=>{
-    const floor=row?.msgId==null?NaN:Number(row.msgId);
+    const floor=row?.msgId==null||row.generated===false?NaN:Number(row.msgId);
     return Number.isSafeInteger(floor)&&floor>=0&&floor<msgId&&(latest==null||floor>Number(latest.msgId))?row:latest;
   },null) : null;
   const prior = previous?.safetyState;
@@ -5217,6 +5266,7 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
   const effects = [];
   for (const floor of Array.isArray(history) ? history : []) {
+    if (floor?.generated === false) continue;
     if (Number.isSafeInteger(snapshot.msgId) && !(floor?.msgId != null && Number(floor.msgId) < snapshot.msgId)) continue;
     for (const effect of Array.isArray(floor?.crossTickEffects) ? floor.crossTickEffects : []) {
       const expiresAt = Number(effect?.expiresAt);
@@ -5236,7 +5286,7 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const pressure = Object.freeze(slotValues);
   const projectedEcology = projected.ecology;
   const projectedAtmosphere = projected.atmosphere;
-  const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
+  const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>row?.generated!==false&&Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
   return Object.freeze({ safetyState:safety.state, base:Object.freeze({environment:projected,pressure}), ecology:projectedEcology, atmosphere:projectedAtmosphere,
     activeCrossTickEffects:Object.freeze(activeCrossTickEffects.map(effect=>Object.freeze({ ...effect }))), prevPhenomena:Object.freeze(prevPhenomena) });
 }
@@ -8045,15 +8095,15 @@ function evaluateCreature(creature, context = {}) {
 
 const WORLD_APPEAR_RULE_TEXT = [
   '[生态远景候选]',
-  '上方列表格式为「分类|名字|远景钩子|解锁状态」。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
+  '下方列表格式为「分类|名字|远景钩子|解锁状态」。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT = [
   '[图鉴渐进披露规则]',
-  '仅当剧情中角色真实观察、接触、交手或验证到上方标注「尚未解锁」维度的具体表现时（仅口头提及或道听途说不算），在正文推进至合适处声明：',
+  '仅当剧情中角色真实观察、接触、交手或验证到本轮任一生物或植物卡片中标注「尚未解锁」的小标题所对应的具体表现时（仅口头提及或道听途说不算），在正文推进至合适处声明：',
   '<books_info>',
   '条目名|尚未解锁列表中的准确小标题',
   '</books_info>',
-  '严禁自造清单外小标题，已解锁项目勿重复声明，未解锁且未声明的内容不得剧透编造。'
+  '可先描写角色当场能够观察的表象，再按准确小标题声明；不得凭空编造表象、转述尚未知晓的档案细节，或重复声明已解锁项目。'
 ].join('\n');
 
 const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁，请按照正文推演情况用声明披露，不得自己编造。';
@@ -8099,7 +8149,7 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
       const normalizedTitle = title.normalize('NFKC');
       const fragments = entry.fragments || [];
       const fragment = fragments.find(item => disclosureFragmentTitle(item)?.normalize('NFKC') === normalizedTitle || item.key === title)
-        || fragments.find(item => item.key === 'appearance' && (aliases[title] || []).includes(item.label));
+        || fragments.find(item => item.key === 'appearance' && Object.hasOwn(aliases, title) && aliases[title].includes(item.label));
       if (fragment) booksInfo.push({ entry, key: fragment.key, title: fragment.label });
     }
   }
@@ -8995,7 +9045,7 @@ function historyBySlot(history, site, options = {}) {
     if(Number.isInteger(row.encounterBand)&&row.encounterBand>=0&&row.encounterBand<=3)group.encounterBand=Math.max(group.encounterBand,row.encounterBand);
   }
   history.forEach((row, index) => {
-    if (!row || (cutoff != null && row.msgId != null && Number(row.msgId) >= cutoff)) return;
+    if (!row || row.generated === false || (cutoff != null && row.msgId != null && Number(row.msgId) >= cutoff)) return;
     const observed=phenoObserved(row), {view,row:snapshot}=observed;
     const location=view.location ?? snapshot.location;
     const regionId=location?.regionId??view.regionId??snapshot.currentRegion?.id;
@@ -9169,7 +9219,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     entries.map(({id,siteMatches,active})=>({id,siteMatches,active})),
     Object.fromEntries(SLOT_IDS.map(id=>[id,slots[id].value])));
   const msgId = options.turnCtx?.msgId ?? options.msgId;
-  const priorFloors = Array.isArray(history) ? history.filter(row => row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
+  const priorFloors = Array.isArray(history) ? history.filter(row => row?.generated !== false && row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
   const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id, row })));
   const slotDistance = row => {
     const pastTime = row.snapshot?.time || row.snapshot?.environment?.time || row.time || environmentOf(row.snapshot || row).time;
@@ -12334,9 +12384,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   // growing forever. Arrays are scalar-replaced by the host and remain bounded.
   const allHistory = readWeatherHistory(chatVars);
   const priorSameFloor = msgId == null ? null : allHistory.find(row => Number(row.msgId) === Number(msgId));
-  let history = allHistory.filter(row => msgId == null || Number(row.msgId) < Number(msgId));
-  const recentLoreNames = collectRecentFullLoreNames(history, msgId);
-  const evaluated = turn?.evaluate(history, chatVars);
+  let history = allHistory.filter(row => (row.generated !== false || row.projectionOnly === true) && (msgId == null || Number(row.msgId) < Number(msgId)));
+  const storyHistory = history.filter(row => row.generated !== false);
+  const recentLoreNames = collectRecentFullLoreNames(storyHistory, msgId);
+  const evaluated = turn?.evaluate(storyHistory, chatVars);
   const fallbackSafety = evaluated?.resolvedSnapshot ? null : resolveTurnSafety(environmentOf(snapshot),history,msgId == null ? null : Number(msgId));
   snapshot = evaluated?.resolvedSnapshot ?? (fallbackSafety ? {...snapshot,environment:fallbackSafety.view} : snapshot);
   const compact = buildCompactSnapshot(snapshot);
@@ -12362,7 +12413,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const promptText = promptRes.text;
 
   let pendingFloor;
-  if (msgId != null && isFinite(Number(msgId))) {
+  if (turn?.persistFloor !== false && msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
@@ -12382,8 +12433,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }
     }
-    pendingFloor = floor;
-    history.push(floor);
+    pendingFloor = turn?.persistStory === false
+      ? { msgId: id, snapshot: floor.snapshot, generated: false, projectionOnly: true }
+      : floor;
+    history.push(pendingFloor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
   }
@@ -12409,14 +12462,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     };
     if(evaluated){
       reduced = turn.reduce(evaluated,chatVars);
-      if(pendingFloor)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
+      if(pendingFloor && !pendingFloor.projectionOnly)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
         pendingFloor.domains ||= {};
         pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
       }
     }
     const patch = {
       [VAR_STATE]: compact,
-      [VAR_HISTORY]: history,
+      [VAR_HISTORY]: pendingFloor ? history : allHistory.filter(row => (row.generated !== false || row.projectionOnly === true) && (msgId == null || Number(row.msgId) !== Number(msgId))),
       ...(creature ? {
         [VAR_CREATURE_CODEX]: creature.unlocked,
         ...(creature.events ? { [CREATURE_JOURNAL_KEY]: creature.events } : {})
@@ -13010,20 +13063,19 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
 }
 
 function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[]}={}) {
-  const raw=String(entry?.distantHook||entry?.remoteHook||entry?.fields?.['远景钩子']||'');
-  const fallback=entry?.silhouette||'远处有一道轮廓模糊的身影在视野边缘缓缓移动';
+  const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].map(value=>String(value??'').trim()).find(Boolean)||'';
+  const fallback=entry?.silhouette || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
   const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
   const weather=String(weatherLabel||'');
-  const standard=/晴朗|多云|雾|风|小雨|雨|雪|暴风雨|暴风雪|雷暴|沙尘暴/;
   const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
   let unconditional=null, weatherMatch=null, eventMatch=null;
   for(const part of parts){
     const match=/^在\s*(?:\[([^\]]+)\]|“([^”]+)”|「([^」]+)」|([^:：]+))\s*[:：]\s*(.+)$/.exec(part);
-    if(!match){ if(!unconditional&&!/[<>]|规则|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
+    if(!match){ if(!unconditional&&!/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
     const condition=(match[1]||match[2]||match[3]||match[4]||'').trim(), text=match[5].trim();
     if(!text||/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(text)||text.includes(entry?.name||'\u0000'))continue;
     if(events.has(condition))eventMatch ||= text;
-    else if(weather.includes(condition)||(standard.test(condition)&&weather.includes(condition)))weatherMatch ||= text;
+    else if(condition && weather.includes(condition))weatherMatch ||= text;
   }
   return { text: eventMatch||weatherMatch||unconditional||fallback, matched: Boolean(eventMatch||weatherMatch||unconditional) };
 }
@@ -13224,9 +13276,7 @@ function buildCreatureNearEvent(name, floor, entries = []) {
 function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
   const lines = candidates.filter(row => row?.entry?.name).map(row => {
     const entry = row.entry;
-    const rawHook = String(entry.distantHook || entry.remoteHook || entry.fields?.['远景钩子'] || '').trim();
-    const selectedHook = rawHook ? creatureSelectRemoteHook(entry, hookCtx) : null;
-    const hookText = String((selectedHook && selectedHook.matched ? selectedHook.text : '') || rawHook.split(/[；;]/)[0]?.trim() || entry.silhouette || entry.summary || '远处掠过一抹难辨的生灵痕迹').trim();
+    const hookText = (row.hook || creatureSelectRemoteHook(entry, hookCtx)).text;
     return `${entry.category || entry.classification || '生物'}|${entry.name}|${hookText}|${row.unlocked ? '已解锁' : '尚未解锁'}`;
   });
   return lines.length ? `${WORLD_APPEAR_RULE_TEXT}\n${lines.join('\n')}` : '';
@@ -13253,7 +13303,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     '- 认知限制：真名与其余维度全未知(???)。仅可描写视觉轮廓、动静与环境痕迹，严禁点破真名、能力或触发<char_info>。'
   ].join('\n'));
   if (entry) opts.observe?.(entry, sections[0], 'encounter');
-  const seen = new Set(revealed ? [entry.name] : []);
+  const seen = new Set(entry ? [entry.name] : []);
   const blues = [];
   for (const mention of opts.mentions || []) {
     const known = mention?.entry;
@@ -13270,7 +13320,8 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     sections.push(opts.query);
     opts.observe?.({ name: '生物名录' }, opts.query, 'directory');
   }
-  return sections.length ? appendCreatureDisclosureRule(`<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>`) : '';
+  const prompt = sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
+  return opts.deferDisclosureRule ? prompt : appendCreatureDisclosureRule(prompt);
 }
 
 function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
@@ -13284,9 +13335,9 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       journal = replayCreatureJournal(events, state.entries);
     };
     const bracketSpec = prefs.weatherBracket;
-    const turnIndex = chat.length ? chat.filter(hostIsUserMessage).length : undefined;
+    const turnIndex = chat.length ? chat.filter(row => hostIsCompletedChatMessage(row) && hostIsUserMessage(row)).length : undefined;
     const latest = chat.at(-1);
-    const userText = hostIsUserMessage(latest) ? latest.message ?? latest.mes ?? '' : '';
+    const userText = hostIsCompletedChatMessage(latest) && hostIsUserMessage(latest) ? latest.message ?? latest.mes ?? '' : '';
     const assistant = [...chat].reverse().find(hostIsCompletedAssistant);
     const prose = extractNarrativeBodyForCodex(assistant?.message ?? assistant?.mes ?? '');
     if (collect && latest === assistant && assistant && Number.isSafeInteger(msgId)) {
@@ -13317,7 +13368,6 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, impacts: signalCtx?.activeImpacts || [], audit: turnCtx.auditInjection
     });
-    const companion = evaluateCompanionRail({entries:state.entries,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
     const replayReveal = resident && scene.revealedAt === Number(msgId);
     const reveal = Boolean(revealing || replayReveal);
@@ -13331,9 +13381,12 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const near = nearEntries[0];
     const foreground = near || (reveal ? resident : distant);
     const revealedEntries = [...new Set([...nearEntries, ...(reveal ? [resident] : [])])];
+    // Near > wild sighting > companions > blue lights; the coordinator reserves these same IDs.
+    const occupied = new Set([foreground, ...revealedEntries]);
+    const companion = evaluateCompanionRail({entries:state.entries.filter(entry => !occupied.has(entry)),snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
-      && !revealedEntries.includes(entry) && entry.admission?.channel !== 'codex_only' && entry.fields?.['刷新模式'] !== '仅图鉴'
+      && !occupied.has(entry) && !companion.template.includes(entry) && entry.admission?.channel !== 'codex_only' && entry.fields?.['刷新模式'] !== '仅图鉴'
       && [entry.name, ...(entry.aliases || [])].some(name => name && (userText.includes(name) || prose.includes(name))))
       .map(entry => ({ entry, litKeys: lit(entry) })) : [];
     const asc = snapshot.ascension;
@@ -13352,21 +13405,15 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     } : undefined;
     const pair = resolveWeatherBracket(bracketSpec);
     const additionalNear = revealedEntries.filter(entry => entry !== foreground);
-    const localSite = snapshot?.currentSubRegion || snapshot?.currentRegion;
-    const hookCtx = {
-      weatherLabel: localSite?.base?.label || localSite?.base?.name || '',
-      localEventNames: [localSite?.special?.name, snapshot?.localSurprise?.name, ...(signalCtx?.activeImpacts || []).map(x => x?.sourceName || x?.name)].filter(Boolean)
-    };
     const wildText=buildCreaturePrompt(foreground,pair,{
-      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe,hookCtx,
-      nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n'),
-      worldAppearCandidates: selected ? [{ entry: selected, unlocked: Boolean(journal.unlocked[selected.codexId]) }] : []
+      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe, deferDisclosureRule:true,
+      nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n')
     });
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
+    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, worldAppearEntry: !near && !reveal ? selected : null, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
@@ -14142,9 +14189,10 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
 
 // ---- floraMaterialPool.js ----
 'use strict';
-// Static flora/material candidates. This module deliberately has no prompt injection,
-// worldbook IO, or turn coordination side effects. It only projects catalog rows into
-// a deterministic, gated, without-replacement resource ordering.
+// Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
+const FLORA_MATERIAL_WILD_APPEAR_CHANCE = .34;
+
+
 function floraMaterialText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000\s]+/g, '').trim(); }
 function floraMaterialDisplayText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000]+/g, ' ').trim(); }
 function floraMaterialArray(value) { return Array.isArray(value) ? value : value == null ? [] : [value]; }
@@ -14250,6 +14298,10 @@ function floraMaterialNormalizeSite(site = {}) {
   return {
     regionId: location.regionId ?? site.regionId ?? null,
     subRegionId: location.explicitSubRegionId ?? location.subRegionId ?? site.subRegionId ?? null,
+    geoScopeSubRegionId: location.geoScopeSubRegionId,
+    ambiguousLocation: location.ambiguousLocation,
+    axes: { ...environment.axes, habitatSafety: environment.ecology?.habitatSafety ?? environment.axes?.habitatSafety },
+    weather: environment.weather ?? site.weather,
     landmarkTerms: [...new Set(landmarkTerms)], tags,
     month: Number(time.month ?? site.month),
     periodId: time.periodId ?? site.periodId ?? null,
@@ -14336,30 +14388,40 @@ function floraMaterialTerrainGate(entry, site) {
   if (!requested.length || requested.every(floraMaterialIsNone)) return { ok: true, requested: [] };
   const required = new Set(), unresolved = [];
   for (const token of requested) {
-    const aliases = FLORA_MATERIAL_TERRAIN_ALIASES[token];
-    if (!aliases) { const canonical = FLORA_MATERIAL_TERRAIN_CANONICAL[token] || token; if (site.tags.has(canonical)) required.add(canonical); else unresolved.push(token); }
+    if (floraMaterialIsNone(token)) continue;
+    const aliases = Object.hasOwn(FLORA_MATERIAL_TERRAIN_ALIASES, token) ? FLORA_MATERIAL_TERRAIN_ALIASES[token] : null;
+    if (!aliases) { const canonical = Object.hasOwn(FLORA_MATERIAL_TERRAIN_CANONICAL, token) ? FLORA_MATERIAL_TERRAIN_CANONICAL[token] : token;
+      if (site.tags.has(canonical)) required.add(canonical); else unresolved.push(token); }
     else aliases.forEach(alias => required.add(FLORA_MATERIAL_TERRAIN_CANONICAL[alias] || alias));
   }
   const ok = !unresolved.length && [...required].some(tag => site.tags.has(tag));
   return { ok, requested, required: [...required], unresolved };
 }
-function floraMaterialEntryGate(entry, site) {
+function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant' || entry.domain === 'plant', localNames = [] } = {}) {
   const normalizedSite = floraMaterialNormalizeSite(site);
   const v2 = entry.geoScope?.declared;
-  const geo = v2 ? {regionOk:true,subOk:true,placeOk:true,scopeOk:poolAdmMatchGeo(entry.geoScope,normalizedSite)} : floraMaterialDirectGeo(entry, normalizedSite);
-  const monthValue = entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', 'monthsText');
+  const geo = v2 ? {regionOk:true,subOk:true,placeOk:true,scopeOk:(!plant || !entry.geoScope.unresolved?.length) && poolAdmMatchGeo(entry.geoScope,normalizedSite)} : floraMaterialDirectGeo(entry, normalizedSite);
+  const authored = plant ? (entry.rule?.plantAxisGate ? entry.rule : w3CompileRules({ fields: floraMaterialFields(entry) }, 'plant').patch) : {};
+  const monthValue = entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', '适用月份范围', 'monthsText');
   const monthSpec = typeof monthValue==='string'?poolAdmMonths(monthValue):null;
-  const monthGate = v2&&monthSpec ? {restricted:!!monthSpec.allowedMonths.length,values:new Set(monthSpec.allowedMonths),valid:monthSpec.valid} : floraMaterialParseMonths(monthValue);
+  const monthGate = (v2||plant)&&monthSpec ? {restricted:!!monthSpec.allowedMonths.length,values:new Set(monthSpec.allowedMonths),valid:monthSpec.valid} : floraMaterialParseMonths(monthValue);
   const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '出现时段', '触发时段', '活动时段', '时段', 'periods');
-  const periodSpec = typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
-  const periodGate = v2&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
+  const periodSpec = authored.periodSpec?.declared ? authored.periodSpec : typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
+  const periodGate = (plant||v2)&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
+  if (plant && Array.isArray(periodValue)) periodGate.valid = periodValue.every(id => poolAdmPeriods(id).valid);
   const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
-  const terrain = { ...rawTerrain, ok: v2 ? true : rawTerrain.ok,
-    affinityMatched: rawTerrain.ok, hardGate: !v2 };
-  const monthOk = (!v2||!monthSpec?.excludedMonths.includes(normalizedSite.month)) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
+  const terrain = { ...rawTerrain, ok: plant || !v2 ? rawTerrain.ok : true,
+    affinityMatched: rawTerrain.ok, hardGate: plant || !v2 };
+  const skyOk = !authored.skyGroups?.length || poolAdmMatchSky(authored.skyGroups, { base: normalizedSite.weather,
+    periodId: normalizedSite.periodId, localNames });
+  const axesOk = authored.plantAxisGate?.valid !== false && Object.entries(authored.plantAxisGate?.axes || {}).every(([axis,[min,max]]) => {
+    const value = normalizedSite.axes[axis];
+    return Number.isFinite(value) && value >= min && value <= max;
+  });
+  const monthOk = ((!v2&&!plant)||!monthSpec?.excludedMonths.includes(normalizedSite.month)) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
   const periodOk = !periodGate.restricted || (normalizedSite.periodId != null && periodGate.values.has(normalizedSite.periodId));
-  return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && terrain.ok && monthGate.valid && monthOk && periodGate.valid && periodOk,
-    geography: geo, terrain, month: { ...monthGate, current: normalizedSite.month, ok: monthOk }, period: { ...periodGate, current: normalizedSite.periodId, ok: periodOk } };
+  return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && terrain.ok && monthGate.valid && monthOk && periodGate.valid && periodOk && skyOk && axesOk,
+    geography: geo, terrain, sky: { ok: skyOk }, axes: { ok: axesOk }, month: { ...monthGate, current: normalizedSite.month, ok: monthOk }, period: { ...periodGate, current: normalizedSite.periodId, ok: periodOk } };
 }
 
 function floraMaterialPolicySet(policy, ...keys) {
@@ -14476,13 +14538,14 @@ function floraMaterialCreateDomain() {
         ...(evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }])];
     },
-    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState }) {
+    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [], upstream = {} }) {
       const site = { environment: envView, regionId: envView.location?.regionId, subRegionId: envView.location?.subRegionId,
         siteName: envView.location?.landmark?.name || envView.location?.raw, siteTags: envView.location?.siteTags || envView.location?.tags,
         isOutdoor: envView.location?.isOutdoor, month: envView.time?.month, periodId: envView.time?.periodId,
         totalSlots: envView.time?.totalSlots };
-      const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site, seed: envView.seed || turnCtx?.seed || 'astaria-default',
-        totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy });
+      const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site,
+        totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy,
+        localNames: [envView.weather?.specialName, upstream.phenology?.picked?.name, ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
       const regionalMaterialCapsule = floraMaterialBuildRegionalMaterialCapsule(catalog, site);
       // Materials are static encyclopedia entries in 2.1 unless explicitly linked via guaranteed `影响：` hyperlinks.
       resources.materials = (resources.materials || []).filter(row => row.guaranteedEffective);
@@ -14504,7 +14567,16 @@ function floraMaterialCreateDomain() {
       for (const { entryId, key } of plantDisclosures) {
         sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
       }
-      return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors};
+      const nearIds = new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
+        row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId));
+      const plantNear = (catalog?.plants || []).filter(entry => !entry.disabled && nearIds.has(floraMaterialEntryId(entry, 'plant')));
+      const farRows = resources.plants.filter(row => !row.guaranteedEffective && !nearIds.has(row.entryId)
+        && !journalState?.seen?.includes(row.entryId) && (!(row.entry.occultExclusive || row.entry.w3?.occultExclusive) || signalCtx?.occultSystemEnabled === true));
+      const rollKey = `${envView.seed || turnCtx?.seed || 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}|plant-far`;
+      const wild = envView.location?.isOutdoor === true && envView.ecology?.gateMode === 'wild';
+      const plantFar = wild && !intent && rand01(rollKey) < FLORA_MATERIAL_WILD_APPEAR_CHANCE
+        ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), farRows.reduce((sum,row)=>sum+row.weight,0))?.entry : null;
+      return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar};
     },
     evaluateSilent: () => ({ plants: [], materials: [], all: [], candidates: [], rows: [], promptText: '', tokenCount: 0, empty: true })
   };
@@ -14516,7 +14588,7 @@ function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
   const items = rows.slice(0, 12).map(entry => ({ name: floraMaterialEntryName(entry), grade: entry.grade || floraMaterialField(entry, '品质与层级') || '未明', brief: floraMaterialDisplayText(entry.summary || entry.brief || floraMaterialField(entry, '外观特征', '外形', '特性与用途')) || '地域物产条目' }));
   return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
 }
-function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, seed = 'astaria-default', totalSlots = 0, impacts = [], policy = {} } = {}) {
+function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [] } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
   const siteKey = impactSiteKey(rawSite.environment?.location || rawSite);
@@ -14536,15 +14608,16 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const mutedSet = floraMaterialPolicySet(policy, 'muted', 'mutedIds', 'excluded', 'excludedIds');
       const mode = policy?.modes?.[id] ?? policy?.modes?.[name];
       const muted = mutedSet.has(id) || mutedSet.has(name) || mode === 'mute';
-      const gate = floraMaterialEntryGate(entry, site);
+      const gate = floraMaterialEntryGate(entry, rawSite, { plant: domain === 'plant', localNames });
       const directExclusive = entry.exclusive === true || /^(?:是|true|专属)/i.test(floraMaterialDisplayText(floraMaterialField(entry, '专属')));
       const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
       const impactRows = floraMaterialImpactRows(impacts, entry, domain).filter(row =>
         row.siteKey === siteKey && row.appliesAtSlot === slot && row.localGatePassed !== false);
-      const rawExplicitWeight = entry.baseWeight ?? entry.weight ?? floraMaterialField(entry, '稀有权重', '基础权重');
-      const explicitWeight = rawExplicitWeight === '' || rawExplicitWeight == null || (typeof rawExplicitWeight === 'string' && !rawExplicitWeight.trim()) ? NaN : Number(rawExplicitWeight);
+      const explicitWeight = [entry.baseWeight, entry.weight, entry.rule?.baseWeight, floraMaterialField(entry, '稀有权重', '基础权重', '权重')]
+        .map(poolAdmResourceWeight).find(weight => weight !== undefined);
       const frequency = String(entry.frequency ?? floraMaterialField(entry, '生态频率') ?? '').trim();
-      const frequencyWeight = { 常见: 1, 偶见: .5, 罕见: .22, 奇珍: .08, 传说: .03 }[frequency];
+      const frequencies = { 常见: 1, 偶见: .5, 罕见: .22, 奇珍: .08, 传说: .03 };
+      const frequencyWeight = Object.hasOwn(frequencies, frequency) ? frequencies[frequency] : undefined;
       const grade = String(entry.grade ?? floraMaterialField(entry, '品质与层级') ?? '').trim();
       const gradeWeight = averageGradeWeight(grade);
       const base = Number.isFinite(explicitWeight) ? explicitWeight : frequencyWeight ?? gradeWeight ?? 1;
@@ -14564,14 +14637,14 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
         baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
-        distantHook: floraMaterialDisplayText(entry.distantHook || floraMaterialField(entry, '远景钩子') || floraMaterialField(entry, '外观特征', '外形', '景象', '核心定义').split(/[。！？；\n]/)[0]) || '远处可见一抹植物轮廓',
+        distantHook: [entry.distantHook, floraMaterialField(entry, '远景钩子')].map(floraMaterialDisplayText).find(Boolean) || '',
         weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         guaranteed, guaranteedEffective: guaranteed && weight > 0, localGatePassed, active: weight > 0,
         nextEligibleSlot: null, gates: { ...gate, source: !sourceBlocked, muted: !muted, exclusive: !exclusiveBlocked },
         reason: !gate.ok ? 'hard-gate' : sourceBlocked ? 'source-creature-unsatisfied' : muted ? 'muted' : exclusiveBlocked ? 'exclusive-locked' : weight > 0 ? null : 'zero-weight' });
     }
   }
-  const selected = rows.filter(row => row.eligibleHere).sort((a,b)=>Number(b.guaranteedEffective)-Number(a.guaranteedEffective)||b.weight-a.weight);
+  const selected = rows.filter(row => row.active).sort((a,b)=>Number(b.guaranteedEffective)-Number(a.guaranteedEffective)||b.weight-a.weight);
   const plants = selected.filter(row => row.subkind === 'plant'), materials = selected.filter(row => row.domain === 'material');
   const eligibleRows = rows.filter(row => row.localGatePassed && row.active);
   const guaranteedRefs = selected.filter(row => row.guaranteedEffective).map(row => row.ref);
@@ -14880,11 +14953,11 @@ function w3CardLines(card) {
   if (source) lines.push(source.trimStart());
   return lines.join('\n');
 }
-function w3PromptText({ active, passive, resources, anchor }) {
-  if (!active.length && !passive.length && !resources.length && !anchor) return '';
+function w3PromptText({ active, passive, resources, anchor, ecology = [], sharedRule = true }) {
+  if (!active.length && !passive.length && !resources.length && !anchor && !ecology.length) return '';
   return ['<world_materials>', ...(anchor ? [W3_OCCULT_ANCHOR] : []), W3_MATERIALS_HEADER,
-    ...active, ...passive, ...resources, ...(passive.length || resources.length || (anchor && !active.length) ? [W3_PASSIVE_BOUNDARY] : []),
-    ...(passive.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : []),
+    ...ecology, ...active, ...passive, ...resources, ...(passive.length || resources.length || (anchor && !active.length) ? [W3_PASSIVE_BOUNDARY] : []),
+    ...(sharedRule && [...ecology, ...passive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : []),
     ...(active.length ? [W3_STORY_DIRECTIVE] : []), '</world_materials>'].join('\n');
 }
 function w3CueCatalog(catalogs, domain) {
@@ -14973,6 +15046,7 @@ function w3ResourceLines(resources, options, occupied, skip) {
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
   occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
+  renderCreatureSlot, plantNear = [], plantFar = '',
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
     breakdown: Object.fromEntries(['greenLight', 'resources', 'occultAnchor', 'requestedCue'].map(k => [k, { chars: 0, tokens: 0 }])) });
@@ -14997,6 +15071,20 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     ...identify(entry, ref), channel, reason, slotId, text: line
   }) : null;
   const active = [], passive = [], resourceLines = [], deliveredCueKeys = [], deliveredCueRefs = [], greenLightKeys = [], resourceKeys = [];
+  const plantDisclosure = (entry, ref, card) => entry.fragments?.length ? { ...card,
+    disclosureLines: formatDisclosureFragmentLines(entry.fragments, resolveNarrativeAccess?.(entry, ref)?.litKeys,
+      fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）') } : card;
+  const ecology = [plantFar, ...plantNear.flatMap(entry => {
+    const ref = w3EntryRef(entry, 'creature', 'plant');
+    const card = project({ entry, ref });
+    return card ? [`[植物近距观察 · 已观察外观与生长形态]\n${w3CardLines(plantDisclosure(entry, ref, card))}`] : [];
+  })].filter(Boolean);
+  const creatureSlot = renderCreatureSlot || (lines => [...lines, ...(lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : [])].join('\n'));
+  const render = (list, nextAnchor, lines) => {
+    const creatureText = creatureSlot(lines);
+    const sharedRule = !creatureText.includes(BOOKS_INFO_RULE_TEXT);
+    return { creatureText, sharedRule, text: w3PromptText({ ...list, anchor: nextAnchor, ecology, sharedRule }) };
+  };
   let anchor = false;
   const cost = (list, nextAnchor) => estimateTokens(w3PromptText({ ...list, anchor: nextAnchor }));
   const fit = (card, list, type, limit, nextAnchor) => {
@@ -15034,10 +15122,10 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     deliveredCueKeys.push(cue.key || card.key); deliveredCueRefs.push(card.key);
     receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:'material',deliveryId:cue.deliveryId});
   }
-  let passiveAnchor = intent && cost({ active: [], passive, resources: resourceLines }, true) <= passiveBudget;
-  const monsterCost = lines => estimateTokens(lines.join('\n'))
-    + (lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? estimateTokens(BOOKS_INFO_RULE_TEXT) : 0);
-  const passiveCost=(list,nextAnchor,monsterLines=creatureLines)=>cost(list,nextAnchor)+monsterCost(monsterLines);
+  const slotCost = ({ text, creatureText }) => (text ? estimateTokens(text) : 0) + (creatureText ? estimateTokens(creatureText) : 0);
+  const baseline = slotCost(render({ active, passive: [], resources: [] }, anchor, []));
+  const passiveCost = (list, nextAnchor, lines = creatureLines) => slotCost(render({ ...list, active }, anchor || nextAnchor, lines)) - baseline;
+  let passiveAnchor = intent && passiveCost({ passive, resources: resourceLines }, true) <= passiveBudget;
   for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled,estimateTokens }, used, skip)) {
     if (!guaranteed && !resourceIntent) continue;
     if (used.has(card.key)) continue;
@@ -15089,28 +15177,25 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     }
     const projected = project(hit);
     if (!projected) { block('条目不可投递'); continue; }
-    const fragments = hit.ref.subkind === 'plant' ? hit.entry.fragments : null;
-    const card = fragments?.length ? { ...projected, disclosureLines: formatDisclosureFragmentLines(fragments,
-      resolveNarrativeAccess?.(hit.entry, hit.ref)?.litKeys,
-      fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）') } : projected;
+    const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected) : projected;
     const nextAnchor = passiveAnchor || card.occultRelevant;
-    const line = fit(card, { active: [], passive, resources: resourceLines }, 'passive', passiveBudget-monsterCost(creatureLines), nextAnchor);
-    if (!line) { block('Token预算截断'); continue; }
+    const line = w3CardLines(card);
+    if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }
     deliver?.(card, card.ref, 'green_light', reason, line);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId:'material'});
   }
   anchor ||= passiveAnchor;
-  const text = w3PromptText({ active, passive, resources: resourceLines, anchor });
+  const { text, creatureText, sharedRule } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
   const auditResult = observed ? { audit: observed } : {};
-  if (!text) return w3Freeze({ ...empty(), receipts, greenLightKeys, creatureLines, ...auditResult });
+  if (!text) return w3Freeze({ ...empty(), receipts, greenLightKeys, creatureLines, creatureText, ...auditResult });
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
-  const parts = { greenLight: passive.join('\n'), resources: resourceLines.join('\n'), occultAnchor: anchor ? W3_OCCULT_ANCHOR : '', requestedCue: active.join('\n') };
-  if (passive.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
+  const parts = { greenLight: passive.join('\n'), resources: [...ecology, ...resourceLines].join('\n'), occultAnchor: anchor ? W3_OCCULT_ANCHOR : '', requestedCue: active.join('\n') };
+  if (sharedRule && [...ecology, ...passive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
   if (active.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
   const hasPassiveBoundary = passive.length || resourceLines.length || (anchor && !active.length);
   if (hasPassiveBoundary) parts[passive.length ? 'greenLight' : resourceLines.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
-  const overheadOwner = passive.length ? 'greenLight' : resourceLines.length ? 'resources' : active.length ? 'requestedCue' : 'occultAnchor';
+  const overheadOwner = passive.length ? 'greenLight' : (resourceLines.length || ecology.length) ? 'resources' : active.length ? 'requestedCue' : 'occultAnchor';
   parts[overheadOwner] += `\n<world_materials>\n${W3_MATERIALS_HEADER}\n</world_materials>`;
   const tokens = estimateTokens(text);
   let accountedText = '', accountedChars = 0, accountedTokens = 0;
@@ -15125,7 +15210,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     breakdown[key] = { chars, tokens: nextTokens - accountedTokens };
     accountedChars += chars; accountedTokens = nextTokens;
   }
-  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, breakdown, ...auditResult });
+  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, breakdown, ...auditResult });
 }
 
 // ---- hostResolver.js ----
@@ -15257,19 +15342,6 @@ function hostHasLiveChatSource(h) {
   return typeof h.getLastMessageId === 'function' || typeof h.getChatMessages === 'function' || hostReadNativeChat(h) !== null;
 }
 
-function hostIsUserMessage(row) {
-  return row?.is_user === true || row?.role === 'user';
-}
-
-function hostIsCompletedChatMessage(row) {
-  return Boolean(row && !row.is_system && row.role !== 'system' && !row.pending && !row.streaming
-    && !row.hidden && !row.is_hidden && !row.deleted && !row.is_deleted && row.complete !== false && row.extra?.is_streaming !== true);
-}
-
-function hostIsCompletedAssistant(row) {
-  return hostIsCompletedChatMessage(row) && !hostIsUserMessage(row);
-}
-
 function createHostReaders(h) {
   // TavernHelper deep-clones every returned message. Keep only a short-lived,
   // immutable request cache and never ask it for the complete chat transcript.
@@ -15303,8 +15375,18 @@ function createHostReaders(h) {
     try {
       if (typeof h.getChatMessages === 'function') {
         const raw = h.getChatMessages(`${lower}-${fetchUpper}`);
-        const list = Array.isArray(raw) ? raw : null;
-        if (list) { if (cache) sliceCache.set(key, { at: Date.now(), rows: list }); return cloneRows(trim(list)); }
+        if (Array.isArray(raw)) {
+          const native = hostReadNativeChat(h);
+          const list = raw.map(row => {
+            const id = Number(row?.message_id ?? row?.msgId ?? row?.id);
+            const mirror = Number.isSafeInteger(id) ? native?.[id] : null;
+            if (!mirror) return row;
+            // TavernHelper can omit native streaming/visibility flags. Never let that omission make a row complete.
+            return { ...mirror, ...row, ...(hostIsCompletedChatMessage(mirror) ? {} : { complete: false }) };
+          });
+          if (cache) sliceCache.set(key, { at: Date.now(), rows: list });
+          return cloneRows(trim(list));
+        }
       }
     } catch (e) { /* fall through to the local chat mirror */ }
     const chat = hostReadNativeChat(h);
@@ -15455,8 +15537,8 @@ function createHostReaders(h) {
     const source = hostReadNativeChat(h);
     if (!source) return rows;
     const bound = Number(msgId ?? getLatestMessageId());
-    const totalUsers = source.reduce((count, row, index) => index <= bound && hostIsUserMessage(row) ? count + 1 : count, 0);
-    const presentUsers = rows.reduce((count, row) => count + (hostIsUserMessage(row) ? 1 : 0), 0);
+    const totalUsers = source.reduce((count, row, index) => index <= bound && hostIsCompletedChatMessage(row) && hostIsUserMessage(row) ? count + 1 : count, 0);
+    const presentUsers = rows.reduce((count, row) => count + (hostIsCompletedChatMessage(row) && hostIsUserMessage(row) ? 1 : 0), 0);
     // creaturePool uses chat.length/filter(user) for its deterministic turn
     // salt. Preserve that count without cloning the historical message bodies.
     const placeholders = Array.from({ length: Math.max(0, totalUsers - presentUsers) }, (_, index) => ({
@@ -15510,7 +15592,7 @@ function createHostReaders(h) {
       if(!hostIsCompletedChatMessage(message)||!Number.isSafeInteger(floor)||floor>bound)continue;
       const role=hostIsUserMessage(message)?'user':'assistant';
       const raw=String(message.message??message.mes??'');
-      const text=w3NarrativeOnly(raw);
+      const text=w3NarrativeOnly(raw, role === 'assistant');
       if(!text)continue;
       rows.push(Object.freeze({floor,role,text:maxChars===Number.MAX_SAFE_INTEGER?text:Array.from(text).slice(0,maxChars).join('')}));
     }
@@ -15538,7 +15620,7 @@ function createHostReaders(h) {
   function readRecentUserMessages(msgId, limit) {
     const maxUsers = limit || 2;
     return collectRecentMessages(msgId, maxUsers,
-      (message, text) => (message?.is_user === true || message?.role === 'user') && text && !/^(?:\/ooc|[（(]\s*ooc)/i.test(text),
+      (message, text) => hostIsCompletedChatMessage(message) && hostIsUserMessage(message) && text && !/^(?:\/ooc|[（(]\s*ooc)/i.test(text),
       message => String(message?.message != null ? message.message : (message?.mes != null ? message.mes : '')).trim().slice(0, 900));
   }
 
@@ -15551,7 +15633,7 @@ function createHostReaders(h) {
 
   function hasPlayerStartedStory(msgId) {
     const chat = hostReadNativeChat(h);
-    if (chat?.length && !chat.some(hostIsUserMessage) && (msgId === 0 || chat.length <= 1)) return false;
+    if (chat?.length && !chat.some(row => hostIsCompletedChatMessage(row) && hostIsUserMessage(row)) && (msgId === 0 || chat.length <= 1)) return false;
     return true;
   }
 
@@ -15623,8 +15705,8 @@ function normalizeCdnRepo(raw) {
 function normalizeCdnRef(ver) {
   const v = String(ver || '').trim();
   if (!v) return 'v' + SCRIPT_VERSION;
-  if (/^(main|master|latest)$/i.test(v)) return v.toLowerCase() === 'latest' ? 'main' : v;
-  return v.startsWith('v') ? v : ('v' + v);
+  if (/^(main|master|latest)$/i.test(v)) return v.toLowerCase() === 'latest' ? 'main' : v.toLowerCase();
+  return parseSemVer(v)?.tag || v;
 }
 
 function loadCdnConfig(host) {
@@ -15694,7 +15776,7 @@ function fetchAndRunCdnBundle(host, cfg, opts = {}) {
   const epoch = ++switchEpoch;
   switchingPromise = Promise.resolve().then(() => {
     if (opts.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
-    return runCdnBundleSwitch(h, top, opts.saveConfig ? saveCdnConfig(h, cfg) : cfg, opts);
+    return runCdnBundleSwitch(h, top, cfg, opts);
   }).finally(() => {
     if (switchEpoch === epoch) {
       if (top.__astariaCdnSwitch === switchingPromise) delete top.__astariaCdnSwitch;
@@ -15712,23 +15794,19 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
   const fetcher = o.fetcher || h.fetch || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
   if (typeof fetcher !== 'function') return { ok: false, reason: 'no_fetch', message: '当前环境不支持 fetch 网络请求' };
 
-  // Build candidate URLs: primary Tag dist/*.bundle.js first, then main branch bundle / root JSON exports
+  // Fixed releases may change mirror or filename, never to a mutable branch.
   const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
   const rawVer = String((cfg && cfg.targetVersion) || SCRIPT_VERSION).trim();
-  const cleanVer = rawVer.replace(/^v/i, '');
-  const dottedVer = /^\d+\.\d+$/.test(cleanVer) ? (cleanVer + '.0') : '';
-  const verVariants = Array.from(new Set([cleanVer, dottedVer].filter(Boolean)));
+  const requestedRef = normalizeCdnRef(rawVer);
+  const fixedVersion = parseSemVer(requestedRef);
+  const mutable = /^(main|master)$/.test(requestedRef);
+  const local = Boolean(readLocalCdnUrl(repo));
   const baseName = getDefaultBundleFile().replace(/^dist\//, '');
   const isDevEd = typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev';
   const edTag = isDevEd ? ' [开发版]' : '';
   const tryUrls = urls.slice();
   if (!o.fetcher && repo && !readLocalCdnUrl(repo)) {
-    const altRefs = Array.from(new Set(
-      [normalizeCdnRef(rawVer)]
-        .concat(verVariants.flatMap(v => ['v' + v, v]))
-        .concat(['main'])
-        .filter(Boolean)
-    ));
+    const altRefs = [...new Set([requestedRef, ...(mutable ? ['main'] : [])])];
     const altPaths = [getDefaultBundleFile(), baseName];
     altRefs.forEach(rf => {
       altPaths.forEach(fp => {
@@ -15738,14 +15816,9 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
         });
       });
     });
-    const jsonVersions = verVariants.filter(v => !/^(main|master)$/i.test(v));
-    const jsonCandidates = ['阿斯塔利亚 · 世界', '阿斯塔利亚 · 世界天象预报'].flatMap(name => [
-      `${name}${edTag}.json`, `${name}.json`,
-      ...jsonVersions.flatMap(v => [
-        `${name}${edTag} v${v}.json`, `${name}${edTag}v${v}.json`,
-        `${name} v${v}.json`, `${name}v${v}.json`
-      ])
-    ]);
+    const jsonCandidates = mutable ? ['阿斯塔利亚 · 世界', '阿斯塔利亚 · 世界天象预报'].flatMap(name => [
+      `${name}${edTag}.json`, `${name}.json`
+    ]) : [];
     jsonCandidates.forEach(fname => {
       const encName = encodeURIComponent(fname);
       EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
@@ -15759,6 +15832,9 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
   let lastErr = ''; let saw404 = false; let sawNetworkError = false;
   let fetchedCode = '';
   let fetchedFrom = '';
+  let remoteVersion = null;
+  let rejectedVersion = null;
+  const currentVersion = String(o.currentVersion || SCRIPT_VERSION).replace(/^v/i, '');
   for (const url of tryUrls) {
     try {
       const fetchOpts = { cache: 'no-store' };
@@ -15786,8 +15862,15 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
         lastErr = '返回内容非有效 JS 脚本';
         continue;
       }
+      const version = extractBundleHeaderVersion(txt);
+      if (!local && fixedVersion && (!version || parseSemVer(version)?.tag !== fixedVersion.tag)) {
+        rejectedVersion = { url, remoteVersion: version };
+        lastErr = '脚本声明版本与固定版本不一致';
+        continue;
+      }
       fetchedCode = txt;
       fetchedFrom = url;
+      remoteVersion = version;
       break;
     } catch (e) {
       lastErr = (e && e.message) ? e.message : '网络请求失败'; sawNetworkError = true;
@@ -15796,24 +15879,34 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
 
   if (!fetchedCode) {
     logTextFloatDebug('CDN fetch', { status: 'failed', lastError: lastErr });
-    return { ok: false, reason: sawNetworkError ? 'networkError' : saw404 ? 'invalid_ref' : 'fetch_failed', invalidRef: saw404, message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'} · ${repo}@${normalizeCdnRef(rawVer)}）` };
+    if (rejectedVersion) return { ok: false, reason: 'ref_version_mismatch', requestedRef, ...rejectedVersion, message: lastErr };
+    return { ok: false, reason: sawNetworkError ? 'networkError' : saw404 ? 'invalid_ref' : 'fetch_failed', requestedRef, invalidRef: saw404, message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'} · ${repo}@${normalizeCdnRef(rawVer)}）` };
   }
 
-  const remoteVersion = extractBundleHeaderVersion(fetchedCode);
-  const currentVersion = String(o.currentVersion || SCRIPT_VERSION).replace(/^v/i, '');
   const allowDowngrade = o.allowDowngrade === true;
   if (remoteVersion && compareSemver(remoteVersion, currentVersion) < 0 && !allowDowngrade) {
     return { ok: false, reason: 'stale_cache', remoteVersion, currentVersion, url: fetchedFrom, message: `拒绝低于当前版本的远端包（${remoteVersion} < ${currentVersion}）` };
   }
   if (o.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
-  const targetRef = normalizeCdnRef(cfg?.targetVersion);
-  try {
-    o.closePanels?.();
-    TOP.__ASTARIA_CDN_BOOT_GUARD__ = targetRef;
-    if (typeof TOP.__astariaWeatherTeardown === 'function') {
-      try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+  const actualRef = local ? null : new URL(fetchedFrom).pathname.match(/@([^/]+)/)?.[1] || requestedRef;
+  const previousGuard = TOP.__ASTARIA_CDN_BOOT_GUARD__;
+  let activate = null;
+  const stage = { register(version, commit) {
+    if (activate || typeof commit !== 'function' || (remoteVersion && parseSemVer(version)?.tag !== parseSemVer(remoteVersion)?.tag)) {
+      throw new Error('Replacement bundle activation/version handshake failed');
     }
-    logTextFloatDebug('CDN execute', { status: 'starting', url: fetchedFrom, targetRef: TOP.__ASTARIA_CDN_BOOT_GUARD__ });
+    activate = commit;
+  } };
+  try {
+    // Legacy bundles can call teardown as soon as they execute. Refuse those when replacing a live instance.
+    const stagedBundle = /^\/\/ @astaria-activation staged-v1\s*$/m.test(fetchedCode.slice(0, 2048));
+    if (!o.dryRunExecutor && !stagedBundle && typeof TOP.__astariaWeatherTeardown === 'function') {
+      return { ok: false, reason: 'unstaged_bundle', requestedRef, actualRef, remoteVersion,
+        message: '此版本不支持安全热切换；请在宿主重新加载该版本。' };
+    }
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = actualRef || requestedRef;
+    TOP.__astariaCdnStage = stage;
+    logTextFloatDebug('CDN execute', { status: 'starting', url: fetchedFrom, requestedRef, actualRef });
     if (o.dryRunExecutor) await o.dryRunExecutor(fetchedCode, fetchedFrom);
     else {
       const blob = new Blob([fetchedCode], { type: 'application/javascript;charset=utf-8' });
@@ -15823,28 +15916,36 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
       } catch (impErr) {
         // Fallback for WebViews whose CSP restricts blob: module imports
         logTextFloatDebug('CDN execute', { status: 'blob_import_failed_try_eval', error: impErr?.message });
+        if (activate) throw impErr;
         (0, eval)(fetchedCode);
       } finally {
         try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
       }
     }
+    if (!o.dryRunExecutor && stagedBundle && !activate) throw new Error('Replacement bundle did not register its activation');
+    if (o.isDestroyed?.()) throw new Error('Update origin was destroyed before activation');
+    o.closePanels?.();
+    await activate?.();
     logTextFloatDebug('CDN execute', { status: 'remote_script_executed', url: fetchedFrom });
   } catch (e) {
-    TOP.__ASTARIA_CDN_BOOT_GUARD__ = '';
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = previousGuard;
     logTextFloatDebug('CDN execute', { status: 'failed', url: fetchedFrom, error: e?.message });
-    return { ok: false, reason: 'exec_failed', message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
+    return { ok: false, reason: 'exec_failed', requestedRef, actualRef, remoteVersion, message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
+  } finally {
+    if (TOP.__astariaCdnStage === stage) delete TOP.__astariaCdnStage;
   }
+  if (o.saveConfig) saveCdnConfig(h, { ...cfg, targetVersion: actualRef || requestedRef });
 
   let persisted = false;
   if (!readLocalCdnUrl(fetchedFrom)) {
     // The previous runtime was intentionally torn down; its lifecycle token cannot guard this write.
-    const persistRes = await persistVersionToHostScriptTree(targetRef, {
-      host: h, repo: cfg?.repo, filePath: cfg?.filePath, url: fetchedFrom, code: fetchedCode
+    const persistRes = await persistVersionToHostScriptTree(actualRef, {
+      host: h, repo: cfg?.repo, filePath: cfg?.filePath, url: fetchedFrom, code: fetchedCode, requestedRef, remoteVersion
     });
     persisted = persistRes.ok;
-    if (!persisted) try { getStorageSafe(h)?.setItem(SCRIPT_REF_KEY, targetRef); } catch {}
+    if (!persisted) try { getStorageSafe(h)?.setItem(SCRIPT_REF_KEY, actualRef); } catch {}
   }
-  return { ok: true, url: fetchedFrom, persisted, message: `已热更载入 ${targetRef}（${new URL(fetchedFrom).host}）` };
+  return { ok: true, requestedRef, actualRef, remoteVersion, url: fetchedFrom, persisted, message: `已热更载入 ${actualRef || requestedRef}（${new URL(fetchedFrom).host}）` };
 }
 
 function scheduleInitialAutoReload(host, opts) {
@@ -16067,14 +16168,18 @@ async function persistVersionToHostScriptTree(targetRef, opts = {}) {
     try {
       const storage = getStorageSafe(host);
       storage?.removeItem(SCRIPT_REF_KEY);
-      storage?.setItem('__astaria_weather_update_receipt__', JSON.stringify({ ref: targetRef, url, at: Date.now() }));
+      storage?.setItem('__astaria_weather_update_receipt__', JSON.stringify({ ref: targetRef, requestedRef: opts.requestedRef ?? targetRef, remoteVersion: opts.remoteVersion ?? null, url, at: Date.now() }));
     } catch { /* Script tree write succeeded even if local storage is blocked. */ }
     return { ok: true, ref: targetRef, url };
   } catch (error) { return { ok: false, reason: error?.message === 'timeout' ? 'timeout' : 'update_failed', error }; }
   finally { clearTimeout(timer); }
 }
 const compareSemver = compareSemVer;
-function extractBundleHeaderVersion(code) { const head = String(code || '').slice(0, 2048); return head.match(/\/\/\s*@version\s+v?([0-9]+(?:\.[0-9]+){1,2})/i)?.[1] || head.match(/SCRIPT_VERSION\s*=\s*['"]v?([0-9.]+)['"]/i)?.[1] || null; }
+function extractBundleHeaderVersion(code) {
+  const head = String(code || '').slice(0, 2048);
+  const raw = head.match(/^\/\/\s*@version[ \t]+(\S+)/im)?.[1] || head.match(/SCRIPT_VERSION\s*=\s*['"]([^'"]+)['"]/i)?.[1];
+  return parseSemVer(raw)?.tag.slice(1) || null;
+}
 
 // ---- turnCoordinator.js ----
 function turnProjectPhenologyBanners(snapshot, phenology) {
@@ -16383,6 +16488,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     return collectImpactContributions(sourceRows, impactIndex, { location: snapshot.location, appliesAtSlot: snapshot.time?.totalSlots }).contributions;
   }
   function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
+    history = history.filter(row => row.generated !== false);
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
@@ -16437,6 +16543,29 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         blackboard = Object.freeze({ ...blackboard, base: Object.freeze({ ...blackboard.base, pressure: Object.freeze(pressure) }) });
         pressureReady = true;
       }
+      const local = spec.id === 'material' && (snapshot.currentSubRegion || snapshot.currentRegion);
+      const hookCtx = local && { weatherLabel: local.base?.label || local.base?.name,
+        localEventNames: [local.special?.name, snapshot.localSurprise?.name, outputs.phenology?.picked?.name,
+          ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean) } || {};
+      if (spec.id === 'material' && outputs.creature?.view) {
+        const creature = outputs.creature;
+        let promptText = creature.promptText || '';
+        let auditItems = creature.auditItems;
+        if (creature.distantEntry) {
+          const hook = creatureSelectRemoteHook(creature.distantEntry, hookCtx);
+          if (hook.matched) {
+            const replace = text => text.replace(/^- 前台可见：.*$/m, () => `- 远景动静：${hook.text}`);
+            promptText = replace(promptText);
+            auditItems = auditItems?.map(row => ({ ...row, text: replace(row.text) }));
+          }
+          if (creature.worldAppearEntry) {
+            const entry = creature.worldAppearEntry;
+            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]) }]);
+            promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
+          }
+        }
+        outputs.creature = domainFrozenDto({ ...creature, promptText, auditItems });
+      }
       if (spec.id === 'material' && policy.enabled && !silent && outputs.material) {
         const catalogRows = [
           ...(domains.getCatalog('weather')?.all || []).map(entry => ({ domain: 'weather', entry })),
@@ -16453,8 +16582,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const occupied = [
           ...localWeather.map(hit=>w3EntryRef(domains.getCatalog('weather')?.byName?.[hit.name],'weather')),
           w3EntryRef(outputs.phenology?.picked,'phenology'),
-          ...[...(outputs.creature?.revealedIds || []), ...(companion?.pickedRefs || [])]
-            .map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature'))
+          ...[...(outputs.creature?.revealedIds || []), outputs.creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
+            .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
+          ...[...(outputs.material.plantNear || []), outputs.material.plantFar].filter(Boolean)
+            .map(entry => w3EntryRef(entry, 'creature', 'plant'))
         ].filter(Boolean);
         const cooldownTurns = config.greenLightCooldownTurns ?? 2;
         const recent = cooldownTurns ? history.filter(floor => floor.generated !== false).slice(-cooldownTurns) : [];
@@ -16465,7 +16596,14 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const access = (entry, ref) => ref?.subkind === 'plant'
           ? { unlocked: journalState.seen?.includes(ref.entryId), litKeys: Object.keys(outputs.material.sectionFloors?.[ref.entryId] || {}) }
           : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
+        const plantFar = outputs.material.plantFar;
+        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar }], hookCtx) : '';
         const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
+          plantNear: outputs.material.plantNear, plantFar: plantFarText,
+          renderCreatureSlot: lines => {
+            const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
+            return prompt ? `${prompt}\n${STORY_YIELD_RULE}` : '';
+          },
           resources:outputs.material.candidates||[],resourceIntent:outputs.material.resourceIntent===true,
           occultEnabled:signalCtx.occultSystemEnabled === true,wakeMessages:turnCtx.wakeMessages,
           userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
@@ -16480,7 +16618,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         outputs.material = domainFrozenDto({ ...outputs.material, pickedIds:deliveredResources.map(row=>row.ref.entryId),
           deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:virtual });
       }
-            if (policy.enabled && !silent && (spec.applyModifiers || spec.id === 'creature')) {
+      if (policy.enabled && !silent && (spec.applyModifiers || spec.id === 'creature')) {
         const modifiers = spec.applyModifiers
           ? spec.applyModifiers(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}))
           : (spec.id === 'creature' && (outputs[spec.id].environmentModifier || Number.isFinite(outputs[spec.id].ecologyMultiplier))
@@ -16495,19 +16633,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     }
     if(outputs.creature?.view){
       const creature=outputs.creature;
-      let promptText=creature.promptText||'';
-      const local=(snapshot.currentSubRegion||snapshot.currentRegion);
-      if(creature.distantEntry){
-        const names=[local?.special?.name,snapshot.localSurprise?.name,outputs.phenology?.picked?.name].filter(Boolean);
-        const hook=creatureSelectRemoteHook(creature.distantEntry,{weatherLabel:local?.base?.label||local?.base?.name,localEventNames:names});
-        if(hook.matched)promptText=promptText.replace(/^- 前台可见：.*$/m,()=>`- 远景动静：${hook.text}`);
-      }
-      const lines=outputs.material?.virtualGreenLight?.creatureLines||[];
-      promptText = appendCreatureDisclosureRule(appendCreatureBlueLines(promptText, lines));
-      const remoteLine = creature.auditItems && promptText.match(/^- 远景动静：.*$/m)?.[0];
-      const auditItems = remoteLine ? creature.auditItems.map(row => ({ ...row,
-        text: row.text.replace(/^- 前台可见：.*$/m, () => remoteLine) })) : creature.auditItems;
-      outputs.creature=domainFrozenDto({...creature,promptText,...(auditItems && { auditItems }),view:{...creature.view,promptText}});
+      const rendered = outputs.material?.virtualGreenLight?.creatureText;
+      const promptText = rendered === undefined ? appendCreatureDisclosureRule(creature.promptText || '')
+        : rendered ? rendered.slice(0, -(`\n${STORY_YIELD_RULE}`).length) : '';
+      outputs.creature=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
     }
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
@@ -16604,7 +16733,7 @@ function createAstariaApi({ version, buildToken, namespaces }) {
 }
 
 function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
-  environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher }) {
+  environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher, deferRuntimeAttachment = false }) {
   const { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
     readChatSlice, readChatContext = readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory, clearChatCache } = readers;
   let firstInvalidFloor = null;
@@ -16842,10 +16971,14 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     registrations.delete(id);
     return true;
   }
-  if (typeof h.AstariaWeather?.onReady === 'function') {
-    extensionReadyUnsubscribe=h.AstariaWeather.onReady(()=>{ if (isActive?.() !== false) flushExtensions(); });
+  function attachRuntime() {
+    if (typeof h.AstariaWeather?.onReady === 'function') {
+      extensionReadyUnsubscribe=h.AstariaWeather.onReady(()=>{ if (isActive?.() !== false) flushExtensions(); });
+    }
+    if (h.AstariaWeather?.isReady) flushExtensions();
+    // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
+    setGeoLandmarkProvider(()=>isActive()?runtimeLandmarkCache??[]:[]);
   }
-  if (extensionReady) flushExtensions();
   function syncManifests(raw,options){
     const defs=readDomainManifests(raw);
     const remove=[...manifestIds.keys()].filter(id=>!defs.has(id));
@@ -17212,8 +17345,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
             if (isManual) for (const key of aliasKeys) put(manualUnlocked, key, entry);
             if (natural) for (const key of aliasKeys) put(naturalUnlocked, key, entry);
-            if (domain === 'plant' && aliasKeys.some(key => Object.hasOwn(journal?.sectionFloors?.[key] || {}, 'appearance'))) {
-              for (const key of aliasKeys) plantImageUnmasked[key] = true;
+            if (domain === 'plant') {
+              const unmasked = aliasKeys.some(key => Object.hasOwn(journal?.sectionFloors?.[key] || {}, 'appearance'));
+              for (const key of aliasKeys) plantImageUnmasked[key] = unmasked;
             }
             const raw = runtime.codex.unlocked?.[entry.name];
             const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, ''))))),
@@ -17346,8 +17480,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if(!Number.isSafeInteger(maxMsgId)||maxMsgId< -1)throw effGeoError('NO_FLOOR','maxMsgId');
     return getActiveCustomLandmarks(chatVars,maxMsgId);
   }
-  // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
-  setGeoLandmarkProvider(()=>isActive()?runtimeLandmarkCache??[]:[]);
+
   function getLandmark(id,opts){return listLandmarks(opts).find(row=>row.id===id)||null;}
   function cleanBoundLandmark(draft,prior){
     const clean=effGeoCleanLandmark(draft), bound=effGeoLandmarkBinding(clean);
@@ -17628,7 +17761,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const message = readChatSlice(msgId)?.at(-1);
           // Some hosts regenerate via MESSAGE_RECEIVED/UPDATED without emitting MESSAGE_SWIPED.
           // Ordinary refreshes on the same floor are not a regeneration.
-          const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
+          const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, hostIsCompletedChatMessage(message), message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
           if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
           if (hostHasLiveChatSource(h)) {
@@ -17660,9 +17793,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             return { standbySnap, stamp };
           }
           const aiTexts = readRecentAssistantMessages(msgId, 1);
-          const collect = !skipCodex && hasPlayerStartedStory(msgId);
-          const alreadyGenerated = readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
           const completedAssistant = hostIsCompletedAssistant(message);
+          const collect = !skipCodex && completedAssistant && hasPlayerStartedStory(msgId);
+          const alreadyGenerated = completedAssistant && readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
           const commitDelivery = Boolean(collect && completedAssistant && !alreadyGenerated);
           const preSendStamp = stamp && syncOpts?.auditPreSend && (message.is_user === true || message.role === 'user')
             ? `${stamp.id}:${stamp.hash}` : null;
@@ -17677,7 +17810,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (wakeMessages && hostIsUserMessage(message) && hostIsCompletedChatMessage(message)) {
             const text = w3NarrativeOnly(message.message ?? message.mes ?? '', false);
             const maxChars = wakeConfig?.greenLightScanCharsPerFloor ?? Infinity;
-            if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages];
+            if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages]
+              .slice(0, wakeConfig?.greenLightScanFloors ?? 4);
           }
           const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
           const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
@@ -17693,7 +17827,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           let breakdown;
           let cueDeliveryIds = [];
           const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
-            auditInjection,
+            auditInjection, persistFloor: completedAssistant || hostIsUserMessage(message) && hostIsCompletedChatMessage(message),
+            persistStory: collect || alreadyGenerated,
             evaluate: (history, vars) => {
               const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap);
               snap=evaluated.resolvedSnapshot;
@@ -17731,7 +17866,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               if (auditInjection) auditProjection = { evaluated, prompts, rendered: computed };
               const floor = prompts.floor;
               if (floor) floor.generated = commitDelivery || alreadyGenerated;
-              if (floor && commitDelivery) {
+              if (floor && !floor.projectionOnly && commitDelivery) {
                 const companion=evaluated.outputs.creature?.view?.companion;
                 if(companion?.pickedRefs?.length&&computed.patch.astaria_creature_inject?.text){
                   const {turnIndex,sceneKey,pickedRefs:refs}=companion;
@@ -18106,7 +18241,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     };
   }
 
-  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal,
+  if (!deferRuntimeAttachment) attachRuntime();
+  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal, attachRuntime,
     operations,
     changeChat() {
       h.clearChatCache?.();
@@ -55486,11 +55622,12 @@ function createMapUiController(host, options) {
 
 // ---- main.js ----
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
-function bootAstariaWeather(host) {
+function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const TOP = getHostTop(rawHost);
-  const sdk = TOP.AstariaWeather ||= {};
-  if (!sdk.ready || sdk.isReady) {
+  const sdk = TOP.AstariaWeather || {};
+  function prepareReady() {
+    if (sdk.ready && !sdk.isReady) return;
     let resolve;
     sdk.ready = new Promise(done => {resolve=done;});
     sdk.isReady=false; sdk.apiVersion='1.1.0';
@@ -55526,13 +55663,7 @@ function bootAstariaWeather(host) {
     buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
     apiSources: getApiSources()
   });
-  TOP.__astariaBootWithHost = bootAstariaWeather;
   const instanceToken = {};
-
-  if (typeof TOP.__astariaWeatherTeardown === 'function') {
-    try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
-  }
-  TOP.__astariaActiveToken = instanceToken;
 
   const { read: readCreaturePreference, write: writeCreaturePreference } = createJsonPreferences(backendStorage);
 
@@ -55581,26 +55712,20 @@ function bootAstariaWeather(host) {
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
-    prefsStore, readers, reportWorldbooks, isActive: () => TOP.__astariaActiveToken === instanceToken,
+    prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
   const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, operations } = backend;
   STATE.api = astariaApi;
-  sdk.api = astariaApi;
   const bridgeDiagnostics = Object.freeze({ diag: astariaApi.debug.diag });
-  sdk.bridge = bridgeDiagnostics;
-  rawHost.AstariaWeather = TOP.AstariaWeather;
-  const unsubscribePrefs = prefsStore.subscribe(() => publishApi(['prefs']));
-  const unsubscribeWakeQuota = prefsStore.subscribeWakeQuota(() => publishApi(['prefs','wakeQuota']));
+  let unsubscribePrefs, unsubscribeWakeQuota;
   const onWakeQuotaStorage = event => {
     if(event.key===W3_WAKE_QUOTA_KEY) prefsStore.refreshWakeQuota();
   };
-  TOP.addEventListener?.('storage',onWakeQuotaStorage);
   let worldbookReport = null;
   let lastWorldbookLog = '';
   let cdnReport = null;
   let textFloatStartStatus = 'pending';
-  publishDiagnostics();
 
   function reportWorldbooks(report) {
     worldbookReport = report;
@@ -55707,8 +55832,8 @@ function bootAstariaWeather(host) {
         tgt.removeEventListener?.('pagehide', onSelfContextUnload);
       } catch (e) { /* ignore */ }
     }
-    unsubscribePrefs();
-    unsubscribeWakeQuota();
+    unsubscribePrefs?.();
+    unsubscribeWakeQuota?.();
     TOP.removeEventListener?.('storage', onWakeQuotaStorage);
     const isStillActive = TOP.__astariaActiveToken === instanceToken;
     if (isStillActive) backend.releaseGeo();
@@ -55737,6 +55862,7 @@ function bootAstariaWeather(host) {
     instanceTeardown();
   }
 
+  function hookLifecycle() {
   for (const tgt of unloadTargets) {
     try {
       tgt.addEventListener?.('pagehide', onSelfContextUnload);
@@ -55762,7 +55888,7 @@ function bootAstariaWeather(host) {
     }, 1200);
   }
 
-  TOP.__astariaWeatherTeardown = instanceTeardown;
+  }
 
   function log(...a) {
     try { console.log('%c[AstariaWeather]', 'color:#d97706;font-weight:bold', ...a); } catch (e) { /* ignore */ }
@@ -55971,8 +56097,8 @@ function bootAstariaWeather(host) {
     } catch (e) { /* ignore */ }
   }
 
-  // Wait until TavernHelper APIs are ready, then honor remote jsDelivr version override if configured
-  (function waitEnv(retries) {
+  // Wait until TavernHelper APIs are ready; startup never initiates a switch.
+  function waitEnv(retries) {
     if (TOP.__astariaActiveToken !== instanceToken) return;
     if (typeof h.getVariables !== 'function') {
       if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
@@ -55991,14 +56117,35 @@ function bootAstariaWeather(host) {
     reportCdn({ ...check, status: 'checked' });
     // Startup only reports local state; remote takeover is available exclusively by explicit user action.
     init();
-  })(25);
+  }
 
-  return STATE;
+  function activate() {
+    if (deferActivation && typeof h.getVariables !== 'function') throw new Error('Replacement host APIs are not ready');
+    try { TOP.__astariaWeatherTeardown?.(); } catch { /* old instance cleanup is best effort */ }
+    TOP.__astariaActiveToken = instanceToken;
+    TOP.__astariaWeatherTeardown = instanceTeardown;
+    TOP.__astariaBootWithHost = bootAstariaWeather;
+    TOP.AstariaWeather = sdk;
+    rawHost.AstariaWeather = sdk;
+    prepareReady();
+    sdk.api = astariaApi;
+    sdk.bridge = bridgeDiagnostics;
+    backend.attachRuntime();
+    unsubscribePrefs = prefsStore.subscribe(() => publishApi(['prefs']));
+    unsubscribeWakeQuota = prefsStore.subscribeWakeQuota(() => publishApi(['prefs','wakeQuota']));
+    try { TOP.addEventListener?.('storage',onWakeQuotaStorage); } catch { /* optional */ }
+    hookLifecycle();
+    publishDiagnostics();
+    waitEnv(25);
+    return STATE;
+  }
+  return deferActivation ? activate : activate();
 }
 
 if (typeof window !== 'undefined' && typeof globalThis !== 'undefined' && !globalThis.__ASTARIA_WEATHER_TEST__) {
-  getHostTop(globalThis).__astariaBootWithHost = bootAstariaWeather;
-  bootAstariaWeather(globalThis);
+  const stage = getHostTop(globalThis).__astariaCdnStage;
+  if (stage) stage.register(SCRIPT_VERSION, bootAstariaWeather(globalThis, { deferActivation: true }));
+  else bootAstariaWeather(globalThis);
 }
 
 })();

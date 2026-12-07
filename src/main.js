@@ -21,11 +21,12 @@ const { createMapUiController } = require('./ui');
 const { createPhenologyDomain, createPhenologyExtensions } = require('./phenology');
 
 const { CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY } = require('./storageAdapter');
-function bootAstariaWeather(host) {
+function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const TOP = getHostTop(rawHost);
-  const sdk = TOP.AstariaWeather ||= {};
-  if (!sdk.ready || sdk.isReady) {
+  const sdk = TOP.AstariaWeather || {};
+  function prepareReady() {
+    if (sdk.ready && !sdk.isReady) return;
     let resolve;
     sdk.ready = new Promise(done => {resolve=done;});
     sdk.isReady=false; sdk.apiVersion='1.1.0';
@@ -61,13 +62,7 @@ function bootAstariaWeather(host) {
     buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
     apiSources: getApiSources()
   });
-  TOP.__astariaBootWithHost = bootAstariaWeather;
   const instanceToken = {};
-
-  if (typeof TOP.__astariaWeatherTeardown === 'function') {
-    try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
-  }
-  TOP.__astariaActiveToken = instanceToken;
 
   const { read: readCreaturePreference, write: writeCreaturePreference } = createJsonPreferences(backendStorage);
 
@@ -116,26 +111,20 @@ function bootAstariaWeather(host) {
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
-    prefsStore, readers, reportWorldbooks, isActive: () => TOP.__astariaActiveToken === instanceToken,
+    prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
   const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, operations } = backend;
   STATE.api = astariaApi;
-  sdk.api = astariaApi;
   const bridgeDiagnostics = Object.freeze({ diag: astariaApi.debug.diag });
-  sdk.bridge = bridgeDiagnostics;
-  rawHost.AstariaWeather = TOP.AstariaWeather;
-  const unsubscribePrefs = prefsStore.subscribe(() => publishApi(['prefs']));
-  const unsubscribeWakeQuota = prefsStore.subscribeWakeQuota(() => publishApi(['prefs','wakeQuota']));
+  let unsubscribePrefs, unsubscribeWakeQuota;
   const onWakeQuotaStorage = event => {
     if(event.key===W3_WAKE_QUOTA_KEY) prefsStore.refreshWakeQuota();
   };
-  TOP.addEventListener?.('storage',onWakeQuotaStorage);
   let worldbookReport = null;
   let lastWorldbookLog = '';
   let cdnReport = null;
   let textFloatStartStatus = 'pending';
-  publishDiagnostics();
 
   function reportWorldbooks(report) {
     worldbookReport = report;
@@ -242,8 +231,8 @@ function bootAstariaWeather(host) {
         tgt.removeEventListener?.('pagehide', onSelfContextUnload);
       } catch (e) { /* ignore */ }
     }
-    unsubscribePrefs();
-    unsubscribeWakeQuota();
+    unsubscribePrefs?.();
+    unsubscribeWakeQuota?.();
     TOP.removeEventListener?.('storage', onWakeQuotaStorage);
     const isStillActive = TOP.__astariaActiveToken === instanceToken;
     if (isStillActive) backend.releaseGeo();
@@ -272,6 +261,7 @@ function bootAstariaWeather(host) {
     instanceTeardown();
   }
 
+  function hookLifecycle() {
   for (const tgt of unloadTargets) {
     try {
       tgt.addEventListener?.('pagehide', onSelfContextUnload);
@@ -297,7 +287,7 @@ function bootAstariaWeather(host) {
     }, 1200);
   }
 
-  TOP.__astariaWeatherTeardown = instanceTeardown;
+  }
 
   function log(...a) {
     try { console.log('%c[AstariaWeather]', 'color:#d97706;font-weight:bold', ...a); } catch (e) { /* ignore */ }
@@ -506,8 +496,8 @@ function bootAstariaWeather(host) {
     } catch (e) { /* ignore */ }
   }
 
-  // Wait until TavernHelper APIs are ready, then honor remote jsDelivr version override if configured
-  (function waitEnv(retries) {
+  // Wait until TavernHelper APIs are ready; startup never initiates a switch.
+  function waitEnv(retries) {
     if (TOP.__astariaActiveToken !== instanceToken) return;
     if (typeof h.getVariables !== 'function') {
       if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
@@ -526,14 +516,35 @@ function bootAstariaWeather(host) {
     reportCdn({ ...check, status: 'checked' });
     // Startup only reports local state; remote takeover is available exclusively by explicit user action.
     init();
-  })(25);
+  }
 
-  return STATE;
+  function activate() {
+    if (deferActivation && typeof h.getVariables !== 'function') throw new Error('Replacement host APIs are not ready');
+    try { TOP.__astariaWeatherTeardown?.(); } catch { /* old instance cleanup is best effort */ }
+    TOP.__astariaActiveToken = instanceToken;
+    TOP.__astariaWeatherTeardown = instanceTeardown;
+    TOP.__astariaBootWithHost = bootAstariaWeather;
+    TOP.AstariaWeather = sdk;
+    rawHost.AstariaWeather = sdk;
+    prepareReady();
+    sdk.api = astariaApi;
+    sdk.bridge = bridgeDiagnostics;
+    backend.attachRuntime();
+    unsubscribePrefs = prefsStore.subscribe(() => publishApi(['prefs']));
+    unsubscribeWakeQuota = prefsStore.subscribeWakeQuota(() => publishApi(['prefs','wakeQuota']));
+    try { TOP.addEventListener?.('storage',onWakeQuotaStorage); } catch { /* optional */ }
+    hookLifecycle();
+    publishDiagnostics();
+    waitEnv(25);
+    return STATE;
+  }
+  return deferActivation ? activate : activate();
 }
 
 if (typeof window !== 'undefined' && typeof globalThis !== 'undefined' && !globalThis.__ASTARIA_WEATHER_TEST__) {
-  getHostTop(globalThis).__astariaBootWithHost = bootAstariaWeather;
-  bootAstariaWeather(globalThis);
+  const stage = getHostTop(globalThis).__astariaCdnStage;
+  if (stage) stage.register(SCRIPT_VERSION, bootAstariaWeather(globalThis, { deferActivation: true }));
+  else bootAstariaWeather(globalThis);
 }
 
 module.exports = {

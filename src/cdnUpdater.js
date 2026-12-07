@@ -47,8 +47,8 @@ function normalizeCdnRepo(raw) {
 function normalizeCdnRef(ver) {
   const v = String(ver || '').trim();
   if (!v) return 'v' + SCRIPT_VERSION;
-  if (/^(main|master|latest)$/i.test(v)) return v.toLowerCase() === 'latest' ? 'main' : v;
-  return v.startsWith('v') ? v : ('v' + v);
+  if (/^(main|master|latest)$/i.test(v)) return v.toLowerCase() === 'latest' ? 'main' : v.toLowerCase();
+  return parseSemVer(v)?.tag || v;
 }
 
 function loadCdnConfig(host) {
@@ -118,7 +118,7 @@ function fetchAndRunCdnBundle(host, cfg, opts = {}) {
   const epoch = ++switchEpoch;
   switchingPromise = Promise.resolve().then(() => {
     if (opts.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
-    return runCdnBundleSwitch(h, top, opts.saveConfig ? saveCdnConfig(h, cfg) : cfg, opts);
+    return runCdnBundleSwitch(h, top, cfg, opts);
   }).finally(() => {
     if (switchEpoch === epoch) {
       if (top.__astariaCdnSwitch === switchingPromise) delete top.__astariaCdnSwitch;
@@ -136,23 +136,19 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
   const fetcher = o.fetcher || h.fetch || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
   if (typeof fetcher !== 'function') return { ok: false, reason: 'no_fetch', message: '当前环境不支持 fetch 网络请求' };
 
-  // Build candidate URLs: primary Tag dist/*.bundle.js first, then main branch bundle / root JSON exports
+  // Fixed releases may change mirror or filename, never to a mutable branch.
   const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
   const rawVer = String((cfg && cfg.targetVersion) || SCRIPT_VERSION).trim();
-  const cleanVer = rawVer.replace(/^v/i, '');
-  const dottedVer = /^\d+\.\d+$/.test(cleanVer) ? (cleanVer + '.0') : '';
-  const verVariants = Array.from(new Set([cleanVer, dottedVer].filter(Boolean)));
+  const requestedRef = normalizeCdnRef(rawVer);
+  const fixedVersion = parseSemVer(requestedRef);
+  const mutable = /^(main|master)$/.test(requestedRef);
+  const local = Boolean(readLocalCdnUrl(repo));
   const baseName = getDefaultBundleFile().replace(/^dist\//, '');
   const isDevEd = typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev';
   const edTag = isDevEd ? ' [开发版]' : '';
   const tryUrls = urls.slice();
   if (!o.fetcher && repo && !readLocalCdnUrl(repo)) {
-    const altRefs = Array.from(new Set(
-      [normalizeCdnRef(rawVer)]
-        .concat(verVariants.flatMap(v => ['v' + v, v]))
-        .concat(['main'])
-        .filter(Boolean)
-    ));
+    const altRefs = [...new Set([requestedRef, ...(mutable ? ['main'] : [])])];
     const altPaths = [getDefaultBundleFile(), baseName];
     altRefs.forEach(rf => {
       altPaths.forEach(fp => {
@@ -162,14 +158,9 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
         });
       });
     });
-    const jsonVersions = verVariants.filter(v => !/^(main|master)$/i.test(v));
-    const jsonCandidates = ['阿斯塔利亚 · 世界', '阿斯塔利亚 · 世界天象预报'].flatMap(name => [
-      `${name}${edTag}.json`, `${name}.json`,
-      ...jsonVersions.flatMap(v => [
-        `${name}${edTag} v${v}.json`, `${name}${edTag}v${v}.json`,
-        `${name} v${v}.json`, `${name}v${v}.json`
-      ])
-    ]);
+    const jsonCandidates = mutable ? ['阿斯塔利亚 · 世界', '阿斯塔利亚 · 世界天象预报'].flatMap(name => [
+      `${name}${edTag}.json`, `${name}.json`
+    ]) : [];
     jsonCandidates.forEach(fname => {
       const encName = encodeURIComponent(fname);
       EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
@@ -183,6 +174,9 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
   let lastErr = ''; let saw404 = false; let sawNetworkError = false;
   let fetchedCode = '';
   let fetchedFrom = '';
+  let remoteVersion = null;
+  let rejectedVersion = null;
+  const currentVersion = String(o.currentVersion || SCRIPT_VERSION).replace(/^v/i, '');
   for (const url of tryUrls) {
     try {
       const fetchOpts = { cache: 'no-store' };
@@ -210,8 +204,15 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
         lastErr = '返回内容非有效 JS 脚本';
         continue;
       }
+      const version = extractBundleHeaderVersion(txt);
+      if (!local && fixedVersion && (!version || parseSemVer(version)?.tag !== fixedVersion.tag)) {
+        rejectedVersion = { url, remoteVersion: version };
+        lastErr = '脚本声明版本与固定版本不一致';
+        continue;
+      }
       fetchedCode = txt;
       fetchedFrom = url;
+      remoteVersion = version;
       break;
     } catch (e) {
       lastErr = (e && e.message) ? e.message : '网络请求失败'; sawNetworkError = true;
@@ -220,24 +221,34 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
 
   if (!fetchedCode) {
     logTextFloatDebug('CDN fetch', { status: 'failed', lastError: lastErr });
-    return { ok: false, reason: sawNetworkError ? 'networkError' : saw404 ? 'invalid_ref' : 'fetch_failed', invalidRef: saw404, message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'} · ${repo}@${normalizeCdnRef(rawVer)}）` };
+    if (rejectedVersion) return { ok: false, reason: 'ref_version_mismatch', requestedRef, ...rejectedVersion, message: lastErr };
+    return { ok: false, reason: sawNetworkError ? 'networkError' : saw404 ? 'invalid_ref' : 'fetch_failed', requestedRef, invalidRef: saw404, message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'} · ${repo}@${normalizeCdnRef(rawVer)}）` };
   }
 
-  const remoteVersion = extractBundleHeaderVersion(fetchedCode);
-  const currentVersion = String(o.currentVersion || SCRIPT_VERSION).replace(/^v/i, '');
   const allowDowngrade = o.allowDowngrade === true;
   if (remoteVersion && compareSemver(remoteVersion, currentVersion) < 0 && !allowDowngrade) {
     return { ok: false, reason: 'stale_cache', remoteVersion, currentVersion, url: fetchedFrom, message: `拒绝低于当前版本的远端包（${remoteVersion} < ${currentVersion}）` };
   }
   if (o.isDestroyed?.()) return { ok: false, reason: 'destroyed' };
-  const targetRef = normalizeCdnRef(cfg?.targetVersion);
-  try {
-    o.closePanels?.();
-    TOP.__ASTARIA_CDN_BOOT_GUARD__ = targetRef;
-    if (typeof TOP.__astariaWeatherTeardown === 'function') {
-      try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+  const actualRef = local ? null : new URL(fetchedFrom).pathname.match(/@([^/]+)/)?.[1] || requestedRef;
+  const previousGuard = TOP.__ASTARIA_CDN_BOOT_GUARD__;
+  let activate = null;
+  const stage = { register(version, commit) {
+    if (activate || typeof commit !== 'function' || (remoteVersion && parseSemVer(version)?.tag !== parseSemVer(remoteVersion)?.tag)) {
+      throw new Error('Replacement bundle activation/version handshake failed');
     }
-    logTextFloatDebug('CDN execute', { status: 'starting', url: fetchedFrom, targetRef: TOP.__ASTARIA_CDN_BOOT_GUARD__ });
+    activate = commit;
+  } };
+  try {
+    // Legacy bundles can call teardown as soon as they execute. Refuse those when replacing a live instance.
+    const stagedBundle = /^\/\/ @astaria-activation staged-v1\s*$/m.test(fetchedCode.slice(0, 2048));
+    if (!o.dryRunExecutor && !stagedBundle && typeof TOP.__astariaWeatherTeardown === 'function') {
+      return { ok: false, reason: 'unstaged_bundle', requestedRef, actualRef, remoteVersion,
+        message: '此版本不支持安全热切换；请在宿主重新加载该版本。' };
+    }
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = actualRef || requestedRef;
+    TOP.__astariaCdnStage = stage;
+    logTextFloatDebug('CDN execute', { status: 'starting', url: fetchedFrom, requestedRef, actualRef });
     if (o.dryRunExecutor) await o.dryRunExecutor(fetchedCode, fetchedFrom);
     else {
       const blob = new Blob([fetchedCode], { type: 'application/javascript;charset=utf-8' });
@@ -247,28 +258,36 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
       } catch (impErr) {
         // Fallback for WebViews whose CSP restricts blob: module imports
         logTextFloatDebug('CDN execute', { status: 'blob_import_failed_try_eval', error: impErr?.message });
+        if (activate) throw impErr;
         (0, eval)(fetchedCode);
       } finally {
         try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
       }
     }
+    if (!o.dryRunExecutor && stagedBundle && !activate) throw new Error('Replacement bundle did not register its activation');
+    if (o.isDestroyed?.()) throw new Error('Update origin was destroyed before activation');
+    o.closePanels?.();
+    await activate?.();
     logTextFloatDebug('CDN execute', { status: 'remote_script_executed', url: fetchedFrom });
   } catch (e) {
-    TOP.__ASTARIA_CDN_BOOT_GUARD__ = '';
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = previousGuard;
     logTextFloatDebug('CDN execute', { status: 'failed', url: fetchedFrom, error: e?.message });
-    return { ok: false, reason: 'exec_failed', message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
+    return { ok: false, reason: 'exec_failed', requestedRef, actualRef, remoteVersion, message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
+  } finally {
+    if (TOP.__astariaCdnStage === stage) delete TOP.__astariaCdnStage;
   }
+  if (o.saveConfig) saveCdnConfig(h, { ...cfg, targetVersion: actualRef || requestedRef });
 
   let persisted = false;
   if (!readLocalCdnUrl(fetchedFrom)) {
     // The previous runtime was intentionally torn down; its lifecycle token cannot guard this write.
-    const persistRes = await persistVersionToHostScriptTree(targetRef, {
-      host: h, repo: cfg?.repo, filePath: cfg?.filePath, url: fetchedFrom, code: fetchedCode
+    const persistRes = await persistVersionToHostScriptTree(actualRef, {
+      host: h, repo: cfg?.repo, filePath: cfg?.filePath, url: fetchedFrom, code: fetchedCode, requestedRef, remoteVersion
     });
     persisted = persistRes.ok;
-    if (!persisted) try { getStorageSafe(h)?.setItem(SCRIPT_REF_KEY, targetRef); } catch {}
+    if (!persisted) try { getStorageSafe(h)?.setItem(SCRIPT_REF_KEY, actualRef); } catch {}
   }
-  return { ok: true, url: fetchedFrom, persisted, message: `已热更载入 ${targetRef}（${new URL(fetchedFrom).host}）` };
+  return { ok: true, requestedRef, actualRef, remoteVersion, url: fetchedFrom, persisted, message: `已热更载入 ${actualRef || requestedRef}（${new URL(fetchedFrom).host}）` };
 }
 
 function scheduleInitialAutoReload(host, opts) {
@@ -491,12 +510,16 @@ async function persistVersionToHostScriptTree(targetRef, opts = {}) {
     try {
       const storage = getStorageSafe(host);
       storage?.removeItem(SCRIPT_REF_KEY);
-      storage?.setItem('__astaria_weather_update_receipt__', JSON.stringify({ ref: targetRef, url, at: Date.now() }));
+      storage?.setItem('__astaria_weather_update_receipt__', JSON.stringify({ ref: targetRef, requestedRef: opts.requestedRef ?? targetRef, remoteVersion: opts.remoteVersion ?? null, url, at: Date.now() }));
     } catch { /* Script tree write succeeded even if local storage is blocked. */ }
     return { ok: true, ref: targetRef, url };
   } catch (error) { return { ok: false, reason: error?.message === 'timeout' ? 'timeout' : 'update_failed', error }; }
   finally { clearTimeout(timer); }
 }
 const compareSemver = compareSemVer;
-function extractBundleHeaderVersion(code) { const head = String(code || '').slice(0, 2048); return head.match(/\/\/\s*@version\s+v?([0-9]+(?:\.[0-9]+){1,2})/i)?.[1] || head.match(/SCRIPT_VERSION\s*=\s*['"]v?([0-9.]+)['"]/i)?.[1] || null; }
+function extractBundleHeaderVersion(code) {
+  const head = String(code || '').slice(0, 2048);
+  const raw = head.match(/^\/\/\s*@version[ \t]+(\S+)/im)?.[1] || head.match(/SCRIPT_VERSION\s*=\s*['"]([^'"]+)['"]/i)?.[1];
+  return parseSemVer(raw)?.tag.slice(1) || null;
+}
 module.exports = { SCRIPT_VERSION, createCdnVersionChecker, DEFAULT_CDN_REPO, SCRIPT_REF_KEY, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, scanHostScript, cleanStaleOverrideOnBoot, persistVersionToHostScriptTree, compareSemver, extractBundleHeaderVersion };

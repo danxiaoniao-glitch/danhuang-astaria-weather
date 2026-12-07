@@ -298,11 +298,11 @@ function w3CardLines(card) {
   if (source) lines.push(source.trimStart());
   return lines.join('\n');
 }
-function w3PromptText({ active, passive, resources, anchor }) {
-  if (!active.length && !passive.length && !resources.length && !anchor) return '';
+function w3PromptText({ active, passive, resources, anchor, ecology = [], sharedRule = true }) {
+  if (!active.length && !passive.length && !resources.length && !anchor && !ecology.length) return '';
   return ['<world_materials>', ...(anchor ? [W3_OCCULT_ANCHOR] : []), W3_MATERIALS_HEADER,
-    ...active, ...passive, ...resources, ...(passive.length || resources.length || (anchor && !active.length) ? [W3_PASSIVE_BOUNDARY] : []),
-    ...(passive.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : []),
+    ...ecology, ...active, ...passive, ...resources, ...(passive.length || resources.length || (anchor && !active.length) ? [W3_PASSIVE_BOUNDARY] : []),
+    ...(sharedRule && [...ecology, ...passive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : []),
     ...(active.length ? [W3_STORY_DIRECTIVE] : []), '</world_materials>'].join('\n');
 }
 function w3CueCatalog(catalogs, domain) {
@@ -391,6 +391,7 @@ function w3ResourceLines(resources, options, occupied, skip) {
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
   occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
+  renderCreatureSlot, plantNear = [], plantFar = '',
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
     breakdown: Object.fromEntries(['greenLight', 'resources', 'occultAnchor', 'requestedCue'].map(k => [k, { chars: 0, tokens: 0 }])) });
@@ -415,6 +416,20 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     ...identify(entry, ref), channel, reason, slotId, text: line
   }) : null;
   const active = [], passive = [], resourceLines = [], deliveredCueKeys = [], deliveredCueRefs = [], greenLightKeys = [], resourceKeys = [];
+  const plantDisclosure = (entry, ref, card) => entry.fragments?.length ? { ...card,
+    disclosureLines: formatDisclosureFragmentLines(entry.fragments, resolveNarrativeAccess?.(entry, ref)?.litKeys,
+      fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）') } : card;
+  const ecology = [plantFar, ...plantNear.flatMap(entry => {
+    const ref = w3EntryRef(entry, 'creature', 'plant');
+    const card = project({ entry, ref });
+    return card ? [`[植物近距观察 · 已观察外观与生长形态]\n${w3CardLines(plantDisclosure(entry, ref, card))}`] : [];
+  })].filter(Boolean);
+  const creatureSlot = renderCreatureSlot || (lines => [...lines, ...(lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : [])].join('\n'));
+  const render = (list, nextAnchor, lines) => {
+    const creatureText = creatureSlot(lines);
+    const sharedRule = !creatureText.includes(BOOKS_INFO_RULE_TEXT);
+    return { creatureText, sharedRule, text: w3PromptText({ ...list, anchor: nextAnchor, ecology, sharedRule }) };
+  };
   let anchor = false;
   const cost = (list, nextAnchor) => estimateTokens(w3PromptText({ ...list, anchor: nextAnchor }));
   const fit = (card, list, type, limit, nextAnchor) => {
@@ -452,10 +467,10 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     deliveredCueKeys.push(cue.key || card.key); deliveredCueRefs.push(card.key);
     receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:'material',deliveryId:cue.deliveryId});
   }
-  let passiveAnchor = intent && cost({ active: [], passive, resources: resourceLines }, true) <= passiveBudget;
-  const monsterCost = lines => estimateTokens(lines.join('\n'))
-    + (lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? estimateTokens(BOOKS_INFO_RULE_TEXT) : 0);
-  const passiveCost=(list,nextAnchor,monsterLines=creatureLines)=>cost(list,nextAnchor)+monsterCost(monsterLines);
+  const slotCost = ({ text, creatureText }) => (text ? estimateTokens(text) : 0) + (creatureText ? estimateTokens(creatureText) : 0);
+  const baseline = slotCost(render({ active, passive: [], resources: [] }, anchor, []));
+  const passiveCost = (list, nextAnchor, lines = creatureLines) => slotCost(render({ ...list, active }, anchor || nextAnchor, lines)) - baseline;
+  let passiveAnchor = intent && passiveCost({ passive, resources: resourceLines }, true) <= passiveBudget;
   for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled,estimateTokens }, used, skip)) {
     if (!guaranteed && !resourceIntent) continue;
     if (used.has(card.key)) continue;
@@ -507,28 +522,25 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     }
     const projected = project(hit);
     if (!projected) { block('条目不可投递'); continue; }
-    const fragments = hit.ref.subkind === 'plant' ? hit.entry.fragments : null;
-    const card = fragments?.length ? { ...projected, disclosureLines: formatDisclosureFragmentLines(fragments,
-      resolveNarrativeAccess?.(hit.entry, hit.ref)?.litKeys,
-      fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）') } : projected;
+    const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected) : projected;
     const nextAnchor = passiveAnchor || card.occultRelevant;
-    const line = fit(card, { active: [], passive, resources: resourceLines }, 'passive', passiveBudget-monsterCost(creatureLines), nextAnchor);
-    if (!line) { block('Token预算截断'); continue; }
+    const line = w3CardLines(card);
+    if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }
     deliver?.(card, card.ref, 'green_light', reason, line);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId:'material'});
   }
   anchor ||= passiveAnchor;
-  const text = w3PromptText({ active, passive, resources: resourceLines, anchor });
+  const { text, creatureText, sharedRule } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
   const auditResult = observed ? { audit: observed } : {};
-  if (!text) return w3Freeze({ ...empty(), receipts, greenLightKeys, creatureLines, ...auditResult });
+  if (!text) return w3Freeze({ ...empty(), receipts, greenLightKeys, creatureLines, creatureText, ...auditResult });
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
-  const parts = { greenLight: passive.join('\n'), resources: resourceLines.join('\n'), occultAnchor: anchor ? W3_OCCULT_ANCHOR : '', requestedCue: active.join('\n') };
-  if (passive.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
+  const parts = { greenLight: passive.join('\n'), resources: [...ecology, ...resourceLines].join('\n'), occultAnchor: anchor ? W3_OCCULT_ANCHOR : '', requestedCue: active.join('\n') };
+  if (sharedRule && [...ecology, ...passive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
   if (active.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
   const hasPassiveBoundary = passive.length || resourceLines.length || (anchor && !active.length);
   if (hasPassiveBoundary) parts[passive.length ? 'greenLight' : resourceLines.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
-  const overheadOwner = passive.length ? 'greenLight' : resourceLines.length ? 'resources' : active.length ? 'requestedCue' : 'occultAnchor';
+  const overheadOwner = passive.length ? 'greenLight' : (resourceLines.length || ecology.length) ? 'resources' : active.length ? 'requestedCue' : 'occultAnchor';
   parts[overheadOwner] += `\n<world_materials>\n${W3_MATERIALS_HEADER}\n</world_materials>`;
   const tokens = estimateTokens(text);
   let accountedText = '', accountedChars = 0, accountedTokens = 0;
@@ -543,7 +555,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     breakdown[key] = { chars, tokens: nextTokens - accountedTokens };
     accountedChars += chars; accountedTokens = nextTokens;
   }
-  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, breakdown, ...auditResult });
+  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, breakdown, ...auditResult });
 }
 
 module.exports = { buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,

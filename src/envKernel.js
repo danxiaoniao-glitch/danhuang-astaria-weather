@@ -152,7 +152,7 @@ function resolveTurnSafety(view, history, msgId) {
   const slot = view.time?.totalSlots;
   const site = resolveSafetySite(view.location);
   const previous = Number.isSafeInteger(msgId) && Array.isArray(history) ? history.reduce((latest,row)=>{
-    const floor=row?.msgId==null?NaN:Number(row.msgId);
+    const floor=row?.msgId==null||row.generated===false?NaN:Number(row.msgId);
     return Number.isSafeInteger(floor)&&floor>=0&&floor<msgId&&(latest==null||floor>Number(latest.msgId))?row:latest;
   },null) : null;
   const prior = previous?.safetyState;
@@ -318,6 +318,7 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
   const effects = [];
   for (const floor of Array.isArray(history) ? history : []) {
+    if (floor?.generated === false) continue;
     if (Number.isSafeInteger(snapshot.msgId) && !(floor?.msgId != null && Number(floor.msgId) < snapshot.msgId)) continue;
     for (const effect of Array.isArray(floor?.crossTickEffects) ? floor.crossTickEffects : []) {
       const expiresAt = Number(effect?.expiresAt);
@@ -337,7 +338,7 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const pressure = Object.freeze(slotValues);
   const projectedEcology = projected.ecology;
   const projectedAtmosphere = projected.atmosphere;
-  const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
+  const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>row?.generated!==false&&Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
   return Object.freeze({ safetyState:safety.state, base:Object.freeze({environment:projected,pressure}), ecology:projectedEcology, atmosphere:projectedAtmosphere,
     activeCrossTickEffects:Object.freeze(activeCrossTickEffects.map(effect=>Object.freeze({ ...effect }))), prevPhenomena:Object.freeze(prevPhenomena) });
 }
