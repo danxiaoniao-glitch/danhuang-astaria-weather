@@ -39,9 +39,18 @@ const TF_TIER_LABELS = {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 function distillBrief(entry) {
-  if (!entry) return ''; const { fields, travelerNoteLabel } = readLoreDossier(entry.content, 'weather', entry.name);
-  // A cached summary from an older scanner may itself be a quotation from the note.
-  const fallback = travelerNoteLabel ? `${entry.name}已降临` : entry.summary || `${entry.name}已显现。`; return (fields.景象 || fields.预报简介 || fields.地图简介 || fallback).trim().replace(/^["“]|["”]$/g, '');
+  if (!entry) return '';
+  const domainHint = entry.domain === 'phenomena' ? 'phenology' : (entry.domain || 'weather');
+  const { fields, travelerNote, travelerNoteLabel, publicBody } = readLoreDossier(entry.content || entry.body || '', domainHint, entry.name);
+  const cleanSummary = entry.summary && !String(entry.summary).trim().endsWith('…') ? String(entry.summary).trim() : '';
+  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || '';
+  if (direct && String(direct).trim()) return String(direct).trim().replace(/^["“]|["”]$/g, '');
+  if (cleanSummary && !travelerNoteLabel) return cleanSummary.replace(/^["“]|["”]$/g, '');
+  const bodyText = String(publicBody || '').trim();
+  if (bodyText && !travelerNoteLabel) return bodyText.replace(/^["“]|["”]$/g, '');
+  if (travelerNote && !travelerNoteLabel) return String(travelerNote).trim().replace(/^["“]|["”]$/g, '');
+  const fallback = travelerNoteLabel ? `${entry.name}已降临` : (cleanSummary || bodyText || entry.summary || `${entry.name}已显现。`);
+  return String(fallback).trim().replace(/^["“]|["”]$/g, '');
 }
 function isNodeSkipped(node, stopRoot) {
   let cur = node; let guard = 0;
@@ -264,7 +273,7 @@ function openImageLightbox(doc, imageUrl, title, subtitle) {
   if (!doc || !imageUrl) return null; ensureTextFloatStyles(doc); return openAwImageLightbox(doc, imageUrl, title, subtitle);
 }
 // Frontend-only public term projection. Raw DTOs never become hidden search text.
-const PUBLIC_DOMAINS = Object.freeze(['weather', 'phenology', 'monster', 'plant', 'material']); const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; }
+const PUBLIC_DOMAINS = Object.freeze(['weather', 'phenology', 'monster', 'plant', 'material']); const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', creature: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; }
 function publicTermId(entry) { return String(entry?.codexId ?? entry?.id ?? entry?.w3Id ?? entry?.sourceKey ?? entry?.name ?? ''); }
 function publicTermCodexState(api, domain) {
   if (!api?.codex?.getDomainCodex) return {}; try { return api.codex.getDomainCodex(domain) || {}; } catch (error) { return {}; }
@@ -310,8 +319,17 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
       if (!rows.some(row => row.domain === 'plant' && publicTermId(row.entry) === publicTermId(entry))) add(entry, 'plant', 'material', materialState);
     } else add(entry, 'material', 'material', materialState);
   }
-  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain)); const byName = new Map(); for (const row of rows) {
-    const list = byName.get(row.entry.name) || []; if (!list.some(item => item.domain === row.domain && publicTermId(item.entry) === publicTermId(row.entry))) list.push(row); byName.set(row.entry.name, list);
+  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain)); const byName = new Map();
+  const registerTerm = (term, row) => {
+    const key = String(term || '').trim();
+    if (!key) return;
+    const list = byName.get(key) || [];
+    if (!list.some(item => item.domain === row.domain && publicTermId(item.entry) === publicTermId(row.entry))) list.push(row);
+    byName.set(key, list);
+  };
+  for (const row of rows) {
+    registerTerm(row.entry.name, row);
+    for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row);
   }
   return { rows, byName, domains: PUBLIC_DOMAINS, labels: PUBLIC_DOMAIN_LABELS };
 }
@@ -323,7 +341,7 @@ function tfNormalizeMiniDomain(domain) {
 
 function tfMiniDomainLabel(index, domain) {
   const id = tfNormalizeMiniDomain(domain);
-  return (index && index.labels && index.labels[id]) || ({ weather: '天象', monster: '生物', plant: '植物', material: '材料', phenology: '现象' }[id]) || '天象';
+  return (index && index.labels && index.labels[id]) || PUBLIC_DOMAIN_LABELS[id] || '天象';
 }
 
 function findPublicTermRows(index, name, domain) {
@@ -547,7 +565,7 @@ function createTextFloatController(host, options) {
       weather: get('weather') || getWeatherCatalog(), phenology: get('phenology'),
       creature: get('creature'), material: get('material')
     }, legacy: { weather: getWeatherCatalog, weatherCodex: getWeatherCodex,
-      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = parseBracketPair(getWeatherBracket()); const names = [...index.byName.keys()].filter(name => name.length >= 2); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
+      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = parseBracketPair(getWeatherBracket()); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
       TF.lastCatSig = sig; TF.compiledNames = names; debugMatcherVersion++;
     }
     return { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
@@ -847,7 +865,7 @@ function createTextFloatController(host, options) {
       (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
       : progress ? progress.brief
       : domain === 'weather' ? distillBrief(entry)
-      : String(entry.summary || entry.hook || entry.appearance || entry.usage || '已收录，详细档案见完整图鉴。'); const icon = domain === 'weather' ? renderWeatherIcon(entry.iconKey, iconMode, 15) : '';
+      : (distillBrief(entry) || String(entry.appearance || entry.hook || entry.usage || entry.summary || '已收录，详细档案见完整图鉴。')); const icon = domain === 'weather' ? renderWeatherIcon(entry.iconKey, iconMode, 15) : '';
     let html = `<div class="aw-pop-head">
       <div class="aw-pop-title">${icon}<span>${esc(title)}</span></div>
       <div class="aw-pop-pills">

@@ -4,6 +4,7 @@
 // without forcing character/chat binding.
 
 const { REGIONS } = require('./regions');
+const { expandWorldbookPackRows } = require('./lorePack');
 
 const COVENANT_CLAUSES = [
   {
@@ -237,6 +238,61 @@ function listAvailableWorldbooks(host) {
   return Array.from(set);
 }
 
+function devPackedReplacement(container, block, draft) {
+  const { _packHeaderEnd: start, _packBodyEnd: end, _packBlockEnd: blockEnd, _packMetadata: metadata } = block;
+  if (draft === block.content) return container;
+  const text = container.content;
+  const body = text.slice(start, end);
+  const delimiter = text.slice(block._packBlockStart, start);
+  const proposed = expandWorldbookPackRows([{ comment: block._packContainerComment,
+    content: `${delimiter}${/[\r\n]$/.test(delimiter) ? '' : '\n'}${draft}` }]);
+  if (proposed.length !== 1 || !proposed[0]._isPackedBlock) return null;
+
+  const sidecar = container._wbPackRoundtrip;
+  const siblingCount = expandWorldbookPackRows([container]).filter(row =>
+    row._packBlockIndex < block._packBlockIndex && row.comment === block.comment).length;
+  const metaIndex = sidecar?.v === 1 && Array.isArray(sidecar.items)
+    ? sidecar.items.map((item, index) => item?.title === block.comment ? index : -1).filter(index => index >= 0)[siblingCount] : undefined;
+  const meta = sidecar?.items?.[metaIndex];
+  const exact = typeof meta?.after === 'string' && body.startsWith(meta.after)
+    && metadata.every(line => line.end - start <= meta.after.length)
+    && block.content === (meta.before || '') + body.slice(meta.after.length);
+  let nextBody, nextSidecar = sidecar;
+  if (exact && draft.startsWith(meta.before || '') && draft.slice((meta.before || '').length).trim()) {
+    // Reuse the converter's exact overlay when the restored prefix was not edited.
+    const suffix = draft.slice((meta.before || '').length);
+    const prefixEndsInLine = !meta.after || /[\r\n]$/.test(meta.after);
+    if (prefixEndsInLine) nextBody = meta.after + suffix;
+  }
+  if (nextBody === undefined) {
+    // Rebuild just the edited overlay, carrying the original metadata bytes verbatim.
+    const newBlock = proposed[0];
+    const prefixEnd = (newBlock._packMetadata.at(-1)?.end ?? newBlock._packHeaderEnd) - newBlock._packHeaderEnd;
+    let prefix = '', offset = 0;
+    for (const line of newBlock._packMetadata) {
+      prefix += draft.slice(offset, line.start - newBlock._packHeaderEnd);
+      offset = line.end - newBlock._packHeaderEnd;
+    }
+    prefix += draft.slice(offset, prefixEnd);
+    const eol = /\r\n|\n|\r/.exec(body)?.[0] || '\n';
+    let overlay = metadata.map(line => line.line).join('');
+    if (overlay && !/[\r\n]$/.test(overlay) && (prefix || draft.slice(prefixEnd))) overlay += eol;
+    nextBody = overlay + prefix + draft.slice(prefixEnd);
+    if (meta) {
+      const { before: _oldBefore, after: _oldAfter, ...settings } = meta;
+      const updated = exact ? { ...settings, before: draft.slice(0, prefixEnd), after: overlay + prefix } : settings;
+      nextSidecar = { ...sidecar, items: sidecar.items.map((item, index) => index === metaIndex ? updated : item) };
+    }
+  }
+  // Hand-written packs have no separate join LF; keep the following delimiter on its own line.
+  if (blockEnd < text.length && end === blockEnd && !/[\r\n]$/.test(nextBody)) {
+    nextBody += /(?:\r\n|\n|\r)$/.exec(body)?.[0] || '\n';
+  }
+  const boundary = /[\r\n]$/.test(delimiter) ? '' : '\n';
+  return { ...container, ...(nextSidecar !== sidecar ? { _wbPackRoundtrip: nextSidecar } : {}),
+    content: text.slice(0, start) + boundary + nextBody + text.slice(end) };
+}
+
 async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWorldbookEntry) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
@@ -261,23 +317,64 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
   const probeEntry = buildEntry(form, 0);
   const draftPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(probeEntry.comment || probeEntry.name || ''));
   const shortName = String(probeEntry.name || probeEntry.comment || '').match(/\[([^\]]+)\]$/)?.[1] || cleanName;
-  const idx = existing.findIndex(e => {
+  const matches = e => {
     if (!e) return false;
+    if ((probeEntry.comment && e.comment === probeEntry.comment) || (probeEntry.name && (e.name === probeEntry.name || e.comment === probeEntry.name))) return true;
     if (draftPrefix) {
       const existingPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(e.comment || e.name || ''));
       return Boolean(existingPrefix && existingPrefix[1] === draftPrefix[1]
         && (String(e.name || e.comment || '').match(/\[([^\]]+)\]$/)?.[1] || '') === shortName);
     }
-    return e.name === probeEntry.name || e.comment === probeEntry.name;
-  });
-  let replaced = false;
-  if (idx >= 0) {
+    return false;
+  };
+  const idx = existing.findIndex(matches);
+  const source = form.sourceEntry || form.rawEntry;
+  const sourceWorld = source?._world || source?.world || source?.book;
+  const packedSource = source?._isPackedBlock && matches(source) && (!sourceWorld || sourceWorld === targetBook);
+  let uid, replaced = false;
+  if (idx >= 0 && !packedSource) {
     const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
     existing[idx] = devMergeWorldbookEntry(existing[idx], { ...probeEntry, uid: keepUid }, form);
+    uid = keepUid;
     replaced = true;
   } else {
-    const maxUid = existing.reduce((mx, e) => Math.max(mx, Number(e && e.uid) || 0), -1);
-    existing.push(devMergeWorldbookEntry({}, { ...probeEntry, uid: maxUid + 1 }, form));
+    const sameContainer = (row, sourceBlock) => {
+      const title = String(row?.comment || row?.name || '').trim();
+      return title === sourceBlock._packContainerComment && (row?.uid ?? title) === sourceBlock._packContainerUid;
+    };
+    const packed = expandWorldbookPackRows(existing).filter(row => row?._isPackedBlock && matches(row));
+    let candidates = packed;
+    if (packedSource) {
+      const sameTitle = packed.filter(row => row._packContainerUid === source._packContainerUid
+        && row._packContainerComment === source._packContainerComment && row.comment === source.comment);
+      const exact = sameTitle.filter(row => row.content === source.content);
+      candidates = exact.length ? exact : sameTitle;
+      if (!candidates.length && (sourceWorld === targetBook || existing.some(row => sameContainer(row, source)))) {
+        return { ok: false, error: '找不到原总集子条目，已取消覆盖' };
+      }
+      if (!candidates.length) candidates = packed;
+    }
+    if (candidates.length > 1) return { ok: false, error: '找到多个同名总集子条目，已取消覆盖' };
+    const block = candidates[0];
+    if (block) {
+      const containers = existing.map((row, index) => ({ row, index })).filter(({ row }) => sameContainer(row, block));
+      if (containers.length !== 1) return { ok: false, error: '无法唯一定位总集容器，已取消覆盖' };
+      const { row, index } = containers[0];
+      const updated = devPackedReplacement(row, block, String(probeEntry.content ?? ''));
+      if (!updated) return { ok: false, error: '条目正文含总集分隔符，已取消覆盖' };
+      existing[index] = updated;
+      uid = block.uid;
+      replaced = true;
+    } else if (idx >= 0) {
+      const keepUid = existing[idx].uid ?? idx;
+      existing[idx] = devMergeWorldbookEntry(existing[idx], { ...probeEntry, uid: keepUid }, form);
+      uid = keepUid;
+      replaced = true;
+    } else {
+      const maxUid = existing.reduce((mx, e) => Math.max(mx, Number(e && e.uid) || 0), -1);
+      uid = maxUid + 1;
+      existing.push(devMergeWorldbookEntry({}, { ...probeEntry, uid }, form));
+    }
   }
 
   await h.createOrReplaceWorldbook(targetBook, existing);
@@ -289,7 +386,6 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
     }
   }
 
-  const uid = existing.find(entry => entry.name === probeEntry.name)?.uid;
   return { ok: true, book: targetBook, uid, entryName: probeEntry.name, replaced, count: existing.length };
 }
 

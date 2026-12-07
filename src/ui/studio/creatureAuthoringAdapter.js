@@ -14,122 +14,12 @@ const {
   xsmYamlEqual
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
-const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures');
+const { normalizeCreatureRarity } = require('../../creatures');
+const { CREATURE_RARITIES, CREATURE_FRAGMENT_FIELDS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS } = require('../../catalog/creatureEcologyCatalog');
+const { GEO_BIOME_LABELS, biomeLexResolve } = require('../../catalog/geoCatalog');
 
-const creatureAuthoringCategories = [
-  '自然魔物',
-  '自然魔物-亚龙类',
-  '元素生物',
-  '不死生物',
-  '异种魔物',
-  '魔造生物',
-  '自然魔物-传说级'
-];
-
-const creatureAuthoringLifeLevels = [
-  '第一层级',
-  '第二层级',
-  '第三层级',
-  '第四层级',
-  '第五层级',
-  '第六层级'
-];
-
-const creatureAuthoringRarities = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
-  ? [...CREATURE_RARITIES]
-  : ['常见', '偶见', '罕见', '奇珍', '传说'];
-
-const creatureAuthoringSizeClasses = [
-  ['tiny', '微小型 (<1.2m)'],
-  ['medium', '中小型 (1.2-3.5m)'],
-  ['large', '大型 (3.5-12m · 禁入城镇)'],
-  ['colossal', '超巨型 (>=12m · 仅限开阔荒野)']
-];
-
-const creatureAuthoringTerrains = [
-  '森林', '草原', '农田', '山地', '高山', '沙漠', '雪原', '沼泽', '河湖',
-  '海岸', '海洋', '火山', '城镇', '工坊', '洞窟', '遗迹', '战场', '圣地', '空域'
-];
-
-const creatureAuthoringTerrainToInternal = {
-  '森林': 'forest',
-  '草原': 'grassland',
-  '农田': 'farmland',
-  '山地': 'mountain',
-  '高山': 'alpine',
-  '沙漠': 'desert',
-  '雪原': 'snowfield',
-  '沼泽': 'swamp',
-  '河湖': 'freshwater',
-  '海岸': 'coast',
-  '海洋': 'ocean',
-  '火山': 'volcano',
-  '城镇': 'town',
-  '工坊': 'workshop',
-  '洞窟': 'cave',
-  '遗迹': 'ruin',
-  '战场': 'battlefield',
-  '圣地': 'sanctum',
-  '空域': 'sky'
-};
-
-const creatureAuthoringInternalToTerrain = {
-  forest: '森林',
-  rainforest: '森林',
-  grassland: '草原',
-  steppe: '草原',
-  plain: '草原',
-  farmland: '农田',
-  mountain: '山地',
-  canyon: '山地',
-  mineral: '山地',
-  alpine: '高山',
-  high_altitude: '高山',
-  cliff: '高山',
-  desert: '沙漠',
-  arid: '沙漠',
-  snowfield: '雪原',
-  glacier: '雪原',
-  arctic: '雪原',
-  swamp: '沼泽',
-  wetland: '沼泽',
-  freshwater: '河湖',
-  lake: '河湖',
-  river: '河湖',
-  water: '河湖',
-  coast: '海岸',
-  port: '海岸',
-  ocean: '海洋',
-  deep_sea: '海洋',
-  island: '海洋',
-  volcano: '火山',
-  hotspring: '火山',
-  lava: '火山',
-  volcanic: '火山',
-  town: '城镇',
-  city: '城镇',
-  citySquare: '城镇',
-  indoor: '城镇',
-  road: '城镇',
-  workshop: '工坊',
-  forge: '工坊',
-  cave: '洞窟',
-  mine: '洞窟',
-  underground: '洞窟',
-  ruin: '遗迹',
-  ruins: '遗迹',
-  battlefield: '战场',
-  undead: '战场',
-  sanctum: '圣地',
-  holy: '圣地',
-  church: '圣地',
-  academy: '圣地',
-  sanctuary: '圣地',
-  sky: '空域',
-  cloudsea: '空域'
-};
-
-const creatureAuthoringTextKeys = ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性', '驯养与用途'];
+const creatureAuthoringTerrains = Object.values(GEO_BIOME_LABELS);
+const creatureAuthoringTextKeys = CREATURE_FRAGMENT_FIELDS.filter(([key])=>key!=='occultProperty').map(([,label])=>label);
 
 function creatureAuthoringCreateDefaultForm(baseBook) {
   return {
@@ -324,7 +214,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     delete merged.preferences;
     const dirtyRules = (cf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
     const schedInternal = cf.schedule === '昼行' ? 'day' : (cf.schedule === '夜行' ? 'night' : null);
-    const terrainInternal = (cf.terrains || []).map(t => creatureAuthoringTerrainToInternal[t]).filter(Boolean);
+    const terrainInternal = (cf.terrains || []).map(biomeLexResolve).filter(Boolean);
     const candidatePatch = {
       sizeClass: cf.sizeClass || 'medium',
       regionIds: (Array.isArray(cf.regionIds) && cf.regionIds.length > 0) ? cf.regionIds.slice() : undefined,
@@ -438,14 +328,14 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
 
   if (effEntry.classification || effEntry.category || entry.classification || entry.category || fd['生物分类']) {
     const rawCat = fd['生物分类'] || effEntry.classification || effEntry.category || entry.classification || entry.category || cf.category;
-    cf.category = creatureAuthoringCategories.find(c => c === rawCat || c.includes(rawCat) || rawCat.includes(c)) || rawCat;
+    cf.category = CREATURE_AUTHORING_CATEGORIES.find(c => c === rawCat || c.includes(rawCat) || rawCat.includes(c)) || rawCat;
   }
   if (fd['生命层级']) cf.lifeLevel = fd['生命层级'];
   else {
     const lvObj = effEntry.lifeLevel || entry.lifeLevel;
     if (lvObj && Number.isFinite(lvObj.min)) {
       const lvIdx = Math.max(1, Math.min(6, Number(lvObj.min))) - 1;
-      if (creatureAuthoringLifeLevels[lvIdx]) cf.lifeLevel = creatureAuthoringLifeLevels[lvIdx];
+      if (CREATURE_AUTHORING_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_AUTHORING_LIFE_LEVELS[lvIdx];
     }
   }
   const rawRarity = fd['生态频率'] || fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || effEntry.rarityLabel || entry.rarityLabel || '';
@@ -506,7 +396,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       : (entry.ecologicalProfile || {}));
   cf.schedule = ep.schedule === 'day' ? '昼行' : (ep.schedule === 'night' ? '夜行' : '全天');
   if (Array.isArray(ep.habitatTerrain) && ep.habitatTerrain.length) {
-    cf.terrains = [...new Set(ep.habitatTerrain.map(t => creatureAuthoringInternalToTerrain[t] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
+    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[biomeLexResolve(t)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
   } else if (cf.fields['栖息地']) {
     cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['栖息地'].includes(t));
   }
@@ -536,10 +426,10 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   return cf;
 }
 
-const CREATURE_STUDIO_CATEGORIES = creatureAuthoringCategories;
-const CREATURE_STUDIO_LIFE_LEVELS = creatureAuthoringLifeLevels;
-const CREATURE_STUDIO_RARITIES = creatureAuthoringRarities;
-const CREATURE_STUDIO_SIZE_CLASSES = creatureAuthoringSizeClasses;
+const CREATURE_STUDIO_CATEGORIES = CREATURE_AUTHORING_CATEGORIES;
+const CREATURE_STUDIO_LIFE_LEVELS = CREATURE_AUTHORING_LIFE_LEVELS;
+const CREATURE_STUDIO_RARITIES = CREATURE_RARITIES;
+const CREATURE_STUDIO_SIZE_CLASSES = CREATURE_AUTHORING_SIZE_OPTIONS;
 const CREATURE_STUDIO_TERRAINS = creatureAuthoringTerrains;
 const CREATURE_STUDIO_TEXT_KEYS = creatureAuthoringTextKeys;
 

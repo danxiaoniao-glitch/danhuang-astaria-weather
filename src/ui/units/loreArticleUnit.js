@@ -8,9 +8,9 @@ const { readLoreDossier, normalizeMacroCategory } = require('../../loreScanner')
 const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
 
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
-const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/;
+const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标|编号|状态|刷新模式|入池策略|调度模式)$/;
 const LORE_RULE_SECTION_KEYS = /^(?:环境条件|触发条件|出现门限|生态偏好|抽选调度|环境修正|伴生修正|跨槽余波|体型档位|食性角色|社会习性|生态位阶|全局显现|三维约束|三维偏好|五槽与触发条件|寒暑|水汽|魔力|温度|湿度|烈度)$/;
-const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|灾厄等级|环境推力|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|出现大区|出现子区|出现城市\/区域|出现地貌|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|天色前提|天气前提|出现条件|安全度|持续上限|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重|刷新模式)$/;
+const LORE_META_KEYS = /^(?:外号|俗称|别名|触发词|天象分类|天象层级|气象层级|灾厄等级|环境推力|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|出现大区|出现子区|出现城市\/区域|出现地貌|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|天色前提|天气前提|出现条件|安全度|持续上限|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重|刷新模式)$/;
 const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
 
@@ -252,7 +252,7 @@ function loreDistillFallbackBrief(entry) {
   if (!entry) return '';
   const content = loreSanitizeBuiltinProse(entry.content || entry.body || '', entry);
   const dossier = loreDetectDossier(content, entry.name, entry);
-  const sceneText = String(dossier.fields['景象'] || '').trim().replace(/^["“]|["”]$/g, '');
+  const sceneText = String(dossier.fields['景象'] || dossier.fields['外观特征'] || dossier.fields['核心定义'] || '').trim().replace(/^["“]|["”]$/g, '');
   if (sceneText) return sceneText;
   const briefText = String(
     dossier.fields['预报简介']

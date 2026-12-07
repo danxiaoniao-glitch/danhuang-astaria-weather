@@ -1,6 +1,7 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity } = require('./loreScanner');
+const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
+  expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
@@ -346,7 +347,7 @@ function creatureSafeEcology(profile){
 
 function parseCreatureEntries(entries) {
   const source = entries?.entries && typeof entries.entries !== 'function' ? entries.entries : entries;
-  const list = Array.isArray(source) ? source : Object.values(source || {});
+  const list = expandWorldbookPackRows(Object.values(source || {}));
   const creatures = new Map();
   for (const raw of list) {
     if (!raw) continue;
@@ -409,8 +410,9 @@ function parseCreatureEntries(entries) {
     const v2GeoScope=!hasMacro&&!natural?.geoDenied&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     const admission=poolAdmResolve({name,body,summary,disabled,fields,classification,rule,geoScope:v2GeoScope},{id:'creature',
       hasPoolPrerequisites:()=>!w3Entity||lifeLevel.min!==null||Object.keys(rule.ecologicalProfile?.preferences||{}).length>0});
+    const aliases = loreScannerAliases(raw, name, fields);
     const record={
-      name,
+      name, aliases,
       ...(w3Entity ? { id: w3Entity.w3Id } : {}),
       codexId: `creature:${name}`,
       category,
@@ -422,7 +424,7 @@ function parseCreatureEntries(entries) {
       summary,
       imageUrls,
       imageUrl,
-      silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', ...bareTitles]),
+      silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', ...bareTitles, ...aliases]),
       subdomain: 'monster',
       disabled,
       classification,

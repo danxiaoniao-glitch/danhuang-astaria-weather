@@ -2,6 +2,7 @@
 
 const { resolveAstariaStorage, loadBlacklist, loadMutedPool, loadPureChassisMode, loadWeatherBracket } = require('./storageAdapter');
 const { findBracketedLoreTerms } = require('./loreScanner');
+const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 const { readNarrativeStoryBody } = require('./dossierParser');
 
 const MEMO_STORAGE_FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
@@ -19,6 +20,28 @@ function memoStorageFormatSnapshotTimestamp(t) {
   const yearPart = t.year ? String(t.year) + '年' : '';
   return eraPart + yearPart + String(t.month ?? '') + '月' + String(t.day ?? '') + '日 [' + String(t.periodLabel ?? '') + ']';
 }
+function memoStorageLoreNameIndex(entries) {
+  const index = new Map();
+  for (const entry of entries) {
+    if (!entry?.name || entry.disabled) continue;
+    for (const key of Array.isArray(entry.aliases) ? entry.aliases : []) {
+      if (typeof key !== 'string' || !key) continue;
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(entry);
+    }
+  }
+  // A literal canonical name takes precedence over another entry's alias.
+  for (const entry of entries) if (entry?.name && !entry.disabled) index.set(entry.name, [entry]);
+  return index;
+}
+
+function memoStorageBracketedLoreEntries(text, entries, bracketSpec) {
+  const index = memoStorageLoreNameIndex(entries);
+  const brackets = new Map([resolveWeatherBracket(bracketSpec), resolveWeatherBracket(DEFAULT_WEATHER_BRACKET)].map(pair => [pair.raw,pair])).values();
+  const hits = [...brackets].flatMap(pair => findBracketedLoreTerms(text, [...index.keys()], pair));
+  return hits.sort((a, b) => a.start - b.start).flatMap(hit => index.get(hit.term));
+}
+
 function memoStorageExtractNarrativeBody(rawText) {
   return readNarrativeStoryBody(rawText)
     .replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ')
@@ -919,31 +942,17 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     hitList.push({ name, region: regLabel || where });
   };
 
-  if (snapshot.currentRegion) {
-    if (snapshot.currentRegion.special) recordHit(snapshot.currentRegion.special.name, snapshot.currentRegion.shortName);
-    if (snapshot.currentRegion.base?.whiteNight || ['白夜清辉', '极昼浅暮'].includes(snapshot.currentRegion.base?.label)) recordHit('白夜', snapshot.currentRegion.shortName);
-  }
-  if (snapshot.localSurprise) {
-    recordHit(snapshot.localSurprise.name, where);
-  }
+  if (snapshot.currentRegion?.special) recordHit(snapshot.currentRegion.special.name, where);
+  if (snapshot.currentSubRegion?.special) recordHit(snapshot.currentSubRegion.special.name, where);
+  recordHit((snapshot.localSpecial ?? snapshot.localSurprise)?.name, where);
+  recordHit(snapshot.phenology?.picked?.name, where);
+  for (const entry of extra?.deliveredEntries || []) if (!entry.disabled) recordHit(entry.name, where);
 
-  // Record simultaneous objective celestial phenomena active in the current snapshot (respecting active blacklist so 天帷大彗 won't spam)
-  const cel = snapshot.celestial;
-  const curBase = snapshot.currentRegion && snapshot.currentRegion.base;
   const loreCat = extra && extra.loreCatalog;
   const blkSet = new Set(Array.isArray(extra && extra.blacklistNames) ? extra.blacklistNames.map(String) : loadBlacklist(h));
   const muteSet = new Set(Array.isArray(extra && extra.mutedNames) ? extra.mutedNames.map(String) : loadMutedPool(h));
   const isSuppressed = n => blkSet.has(n) || muteSet.has(n);
-  const hasEnabled = n => !loreCat || !loreCat.byName || (loreCat.byName[n] && !loreCat.byName[n].disabled);
-  if (cel && !cel.eternalNight) {
-    const isClear = curBase && curBase.kind === 'clear';
-    const isDark = (t && t.periodId === 'night') || cel.eternalNight;
-    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗') && !isSuppressed('天帷大彗')) recordHit('天帷大彗', where);
-    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨') && !isSuppressed('流星雨')) recordHit('流星雨', where);
-    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中') && !isSuppressed('星钟归中')) recordHit('星钟归中', where);
-    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮') && !isSuppressed('魔力涨潮')) recordHit('魔力涨潮', where);
-    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !isSuppressed('魔力落潮')) recordHit('魔力落潮', where);
-  }
+  const hasEnabled = n => !loreCat?.byName?.[n]?.disabled;
   if (Array.isArray(snapshot.globalPhenomena)) {
     snapshot.globalPhenomena.forEach(gp => {
       if (gp && gp.name && hasEnabled(gp.name) && !isSuppressed(gp.name)) {
@@ -956,13 +965,12 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
   const weatherBracket = (extra && extra.weatherBracket) || loadWeatherBracket(h);
   let narrativeMatchedCount = 0;
-  if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
+  if (aiTexts.length) {
     const cleanBody = memoStorageExtractNarrativeBody(aiTexts[0]);
-    const hits = findBracketedLoreTerms(cleanBody, loreCat, weatherBracket);
+    const entries = [...(loreCat?.enabled || []), ...(extra?.phenologyEntries || [])];
+    const hits = memoStorageBracketedLoreEntries(cleanBody, entries, weatherBracket);
     narrativeMatchedCount = hits.length;
-    for (let i = 0; i < hits.length; i++) {
-      recordHit(hits[i].term, where);
-    }
+    for (const entry of hits) recordHit(entry.name, where);
   }
 
   const repeatHits = [];
@@ -1130,6 +1138,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
 }
 
 module.exports = {
+  memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody,
   normalizeSticker, normalizeInboxItem, recordCodexFromSnapshot, memoStorageLoadCodex, loadCodex: memoStorageLoadCodex, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme,
   listMemoVaultSnapshots, saveMemoVaultSnapshot, exportMemoDiaryText, importMemoDiaryText,
   loadMemoBook, persistMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker,

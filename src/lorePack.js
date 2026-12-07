@@ -1,0 +1,111 @@
+const { stripWorkshopMeta } = require("./dossierParser");
+const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
+
+const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料)\]|(天象|现象|生物|植物|材料))(?:[·•\-_\s]*第\d+卷)?/u;
+const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
+const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
+const loreScannerAliasGeneric = /^(?:世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
+
+function loreScannerAliases(raw, name, fields = {}) {
+  const body = stripWorkshopMeta(String(raw?.content || ''));
+  const listed = [raw?.keysecondary, raw?.key, raw?.keys, raw?.strategy?.keys?.keys, raw?.strategy?.keys_secondary?.keys,
+    ...loreScannerAliasFields.flatMap(key => [fields[key], raw?.[key]])];
+  for (const line of body.split(/\r\n|\n|\r/u)) {
+    const match = loreScannerPackMeta.exec(line);
+    if (match && loreScannerAliasFields.includes(match[1])) listed.push(match[2]);
+  }
+  const normalize = text => String(text || '').normalize('NFKC').toLowerCase();
+  const seen = new Set([normalize(name)]);
+  return listed.flat().filter(text => typeof text === 'string').flatMap(text => text.split(loreScannerAliasSplit)).map(text => text.trim()).filter(text => {
+    const id = normalize(text);
+    if (Array.from(id).length < 2 || id.startsWith('[dlc]') || loreScannerAliasGeneric.test(id) || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+function loreScannerPackHead(body, name) {
+  let end = 0, intro = false;
+  const metadata = [];
+  for (const line of body.matchAll(/([^\r\n]*)(\r\n|\n|\r|$)/gu)) {
+    if (!line[0]) continue;
+    const text = line[1].trim();
+    const match = loreScannerPackMeta.exec(line[1]);
+    if (match && (match[1] !== '状态' || /^(?:停用|禁用|关闭|false|disabled|启用|true|enabled)$/iu.test(match[2].trim()))) {
+      metadata.push({ key: match[1], value: match[2].trim(), start: line.index, end: line.index + line[0].length, line: line[0] });
+    } else if (!text || text.startsWith('#') || /^(?:(?:材料|植物|生物|现象|天象|灾厄)?分类|天象层级)\s*[:：]/u.test(text) || text === `${name}:` || text === `${name}：`) {
+      // These preamble lines do not end the metadata header.
+    } else if (!intro && /^(?:背后的故事|[^:：]{1,20}手记)\s*[:：]/u.test(text)) intro = true;
+    else break;
+    end += line[0].length;
+  }
+  return { end, metadata };
+}
+
+function expandWorldbookPackRows(rows) {
+  const list = Array.isArray(rows) ? rows : Object.values(rows || {});
+  const expanded = [];
+  const order = [];
+  for (const row of list) {
+    if (!row || row._isPackedBlock) { expanded.push(row); continue; }
+    const title = String(row.comment || row.name || '').trim();
+    const text = String(row.content || '');
+    const named = loreScannerPackTitle.test(title);
+    const blocks = [...text.matchAll(loreScannerPackDelimiter)];
+    if (!named && !blocks.length) { expanded.push(row); continue; }
+    const sidecar = row._wbPackRoundtrip;
+    const managed = sidecar?.v === 1 && Array.isArray(sidecar.items) && sidecar.common && typeof sidecar.common === 'object';
+    // The HTML tool deliberately exports disabled gray shells; an explicit host enabled:false or a disabled hand-written pack really stops it.
+    if (row.enabled === false || row.disable === true && !managed || !blocks.length) continue;
+    const pool = new Map();
+    if (managed) for (const item of sidecar.items) {
+      if (!item || typeof item.title !== 'string') continue;
+      if (!pool.has(item.title)) pool.set(item.title, []);
+      pool.get(item.title).push(item);
+    }
+    const containerUid = row.uid ?? title;
+    for (const [idx, block] of blocks.entries()) {
+      const comment = block[1];
+      const next = blocks[idx + 1]?.index ?? text.length;
+      const delimiterEnd = block.index + block[0].length;
+      const headerEnd = delimiterEnd + (/^(?:\r\n|\n|\r)/u.exec(text.slice(delimiterEnd))?.[0].length || 0);
+      const bodyEnd = managed && idx + 1 < blocks.length && text[next - 1] === '\n' ? next - 1 : next;
+      const body = text.slice(headerEnd, bodyEnd);
+      const titleParts = /^\[DLC\]\[([^\]]+)\]\[([^\]]+)\](.*)$/u.exec(comment);
+      const name = titleParts?.[1] === '扩展' && titleParts[3].trim() ? titleParts[3].trim() : titleParts?.[2];
+      const head = loreScannerPackHead(body, name);
+      const item = pool.get(comment)?.shift();
+      const settings = item ? { ...sidecar.common, ...item.extra } : {};
+      const aliases = loreScannerAliases({ keysecondary: head.metadata.filter(x => loreScannerAliasFields.includes(x.key)).map(x => x.value) }, name);
+      const stop = head.metadata.some(x => x.key === '状态' && /^(?:停用|禁用|关闭|false|disabled)$/iu.test(x.value));
+      const exact = typeof item?.after === 'string' && body.startsWith(item.after) && head.metadata.length === loreScannerPackHead(item.after, name).metadata.length;
+      const number = head.metadata.find(x => x.key === '编号')?.value;
+      const content = exact ? (item.before || '') + body.slice(item.after.length) : body.replace(/[^\r\n]+(?:\r\n|\n|\r|$)|\r\n|\n|\r/gu, (line, at) => head.metadata.some(x => x.start === at) || !managed && line.startsWith('#') ? '' : line);
+      const disabled = stop || exact && (settings.disable === true || settings.enabled === false);
+      const virtual = { constant: false, selective: true, vectorized: false, ...settings, comment, content,
+        key: ['世界脚本托管中'], keysecondary: [...new Set([...(exact && Array.isArray(settings.keysecondary) ? settings.keysecondary : []), ...aliases])],
+        disable: Boolean(disabled), enabled: !disabled, uid: `${containerUid}::${idx}`, _world: row._world, world: row.world, book: row.book,
+        _isPackedBlock: true, _packContainerUid: containerUid, _packContainerComment: title, _packBlockIndex: idx,
+        _packBlockStart: block.index, _packBlockEnd: next, _packHeaderEnd: headerEnd, _packBodyEnd: bodyEnd,
+        _packMetadata: head.metadata.map(x => ({ ...x, start: headerEnd + x.start, end: headerEnd + x.end })),
+        _packOriginalUid: number && /^\d+$/u.test(number) ? Number(number) : number, _packSourceUid: item?.uid ?? settings.uid ?? (Number.isInteger(settings.displayIndex) && settings.displayIndex === item.i ? item.i : undefined) };
+      expanded.push(virtual);
+      order.push({ index: item?.i, virtual, group: row._world ?? row.world ?? row.book ?? '' });
+    }
+  }
+  // Managed volumes carry original book positions; restore ordering only when a whole book's coordinates are usable.
+  for (const group of new Set(order.map(x => x.group))) {
+    const items = order.filter(x => x.group === group);
+    const slots = expanded.flatMap((row, i) => row && (row._world ?? row.world ?? row.book ?? '') === group ? [i] : []);
+    const indices = new Set(items.map(x => x.index));
+    if (indices.size !== items.length || !items.every(x => Number.isInteger(x.index) && x.index >= 0 && x.index < slots.length)) continue;
+    const packed = new Set(items.map(x => x.virtual));
+    const rest = slots.map(i => expanded[i]).filter(row => !packed.has(row));
+    const byIndex = new Map(items.map(x => [x.index, x.virtual]));
+    for (const [i, slot] of slots.entries()) expanded[slot] = byIndex.get(i) ?? rest.shift();
+  }
+  return expanded;
+}
+
+module.exports = { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields };

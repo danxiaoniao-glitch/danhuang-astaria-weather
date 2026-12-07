@@ -7,28 +7,29 @@ const {
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
 const { readLoreDossier, parseMonths } = require('../../loreScanner');
+const { CALENDAR_PERIOD_LABELS, CALENDAR_PERIOD_DETAIL_LABELS } = require('../../catalog/calendarCatalog');
+const { SKY_AUTHORING_LABELS, SKY_AUTHORING_CODES } = require('../../catalog/domainSignalCatalog');
+const { WEATHER_AUTHORING_MICROTAGS, WEATHER_AUTHORING_CELESTIAL_OPTIONS, WEATHER_AUTHORING_ICON_OPTIONS } = require('../../catalog/authoringCatalog');
 
-const weatherAuthoringMicrotags = [['forge', '锻造'], ['battlefield', '战场'], ['coast', '海岸'], ['mountain', '高山'], ['forest', '森林'], ['swamp', '沼泽'], ['citySquare', '城邦广场']];
-const weatherAuthoringCelGates = [['blueMoon.manaTide', '满月涨潮'], ['blueMoon.manaEbb', '新月落潮'], ['silverMoon.bowAndWingsWindow', '银月弓翼'], ['ringVisible', '星环可见'], ['skyClockWindow', '星钟归中'], ['cometPeak', '天帷大彗最盛'], ['cometDaylight', '大彗白昼可见'], ['meteorPeak', '流星雨极盛']];
-const weatherAuthoringIconOpts = [['auto', '自动推演'], ['sun', '晴日'], ['moon', '晴夜'], ['partly', '间晴'], ['cloudy', '阴云'], ['celestial', '星穹'], ['rain', '降雨'], ['thunder', '雷暴'], ['snow', '冰雪'], ['wind', '风系'], ['fog', '雾岚'], ['sand_heat', '沙暴'], ['magic', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']];
-const weatherAuthoringPeriodLabels = { morning: '清晨', noon: '正午', dusk: '黄昏', night: '夜晚' };
-const weatherAuthoringCondToPremise = { any: '任意', clear: '晴朗', rain_light: '小雨', rain: '下雨', storm: '暴雨', mist: '起雾', wind: '大风', cloudy: '多云', partly: '间晴', snow: '降雪', snow_or_cold: '降雪', clear_cold: '极寒晴夜' };
-const weatherAuthoringPremiseToCond = { '任意': 'any', '晴朗': 'clear', '小雨': 'rain_light', '下雨': 'rain', '暴雨': 'storm', '起雾': 'mist', '大风': 'wind', '多云': 'cloudy', '间晴': 'partly', '降雪': 'snow_or_cold', '极寒晴夜': 'clear_cold' };
+const weatherAuthoringMicrotags = WEATHER_AUTHORING_MICROTAGS;
+const weatherAuthoringCelGates = WEATHER_AUTHORING_CELESTIAL_OPTIONS;
+const weatherAuthoringIconOpts = WEATHER_AUTHORING_ICON_OPTIONS;
+const weatherAuthoringCondToPremise = SKY_AUTHORING_LABELS;
+const weatherAuthoringPremiseToCond = SKY_AUTHORING_CODES;
 
 function weatherAuthoringFormatPeriods(periodId, periodsArr) {
   const list = Array.isArray(periodsArr) && periodsArr.length ? periodsArr : (periodId && periodId !== 'all' ? String(periodId).split(',').map(s => s.trim()).filter(Boolean) : []);
   if (!list.length || list.length >= 4) return '昼夜皆可';
   if (list.length === 1) {
-    const labels = { morning: '清晨', noon: '正午白昼', dusk: '黄昏日落', night: '夜晚深夜' };
-    if (labels[list[0]]) return labels[list[0]];
+    if (CALENDAR_PERIOD_DETAIL_LABELS[list[0]]) return CALENDAR_PERIOD_DETAIL_LABELS[list[0]];
   }
-  return list.map(p => weatherAuthoringPeriodLabels[p] || p).join('、');
+  return list.map(p => CALENDAR_PERIOD_LABELS[p] || p).join('、');
 }
 
 function weatherAuthoringParsePeriods(periodId) {
   const s = String(periodId || 'all').trim();
   if (!s || s === 'all') return null;
-  const parts = s.split(',').map(x => x.trim()).filter(x => ['morning', 'noon', 'dusk', 'night'].includes(x));
+  const parts = s.split(',').map(x => x.trim()).filter(x => Object.hasOwn(CALENDAR_PERIOD_LABELS,x));
   return parts.length ? parts : null;
 }
 

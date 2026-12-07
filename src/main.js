@@ -111,7 +111,7 @@ function bootAstariaWeather(host) {
   };
   domains.registerDomain(createWeatherDomain());
   domains.registerDomain(createCreatureDomain());
-  domains.registerDomain(createPhenologyDomain(phenologyExtensions));
+  domains.registerDomain(createPhenologyDomain(phenologyExtensions, environmentExtensions));
   domains.registerDomain(floraMaterialCreateDomain());
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });

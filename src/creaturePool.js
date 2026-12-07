@@ -3,7 +3,8 @@ const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexAffinity } = require('./biomeLexicon');
 const { parseCreatureEntries, readEnvironment, evaluateGates } = require('./creatures');
 const { replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
-const { findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
+const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket, WEATHER_DIRECTORY_BRACKETS } = require('./catalog/weatherLoreCatalog');
+const { memoStorageBracketedLoreEntries } = require('./memoStorage');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
 const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, drawWithoutReplacement, scanPriorWindow } = require('./poolKernel');
 const { combineImpactWeights, impactSiteKey } = require('./impactBridge');
@@ -406,7 +407,7 @@ const CREATURE_QUERY_INTENT = /有哪些|名录|图鉴|查询|检索|打听|查�
 const CREATURE_QUERY_CATEGORY = /传说级|自然|元素|亚龙|不死|异种/g;
 const CREATURE_QUERY_LEVEL = /第\s*([一二三四五六1-6])\s*层级/g;
 
-function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDraw) {
+function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDraw, weatherBracket) {
   const input = String(text || '').normalize('NFKC');
   if (!CREATURE_QUERY_INTENT.test(input)) return '';
   // Looking up one named creature is not a category query merely because its name contains 亚龙 or 元素.
@@ -440,13 +441,19 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
     const lines = [`[命定名录·${category}(Tier ${tierRange}全集) | 仅亮真名与阶位，未解锁详情禁剧透]:`,
       ...Array.from(byTier, ([tier, names]) => `T${tier}: ${names.join('、')}`)];
     // A catalogue request alone does not confer protection on any of its members.
-    const coreName = '(?:『([^』]+)』|「([^」]+)」|【([^】]+)】|([^\\s，。；！？,;!?、:『』「」【】]+?))';
+    const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapeClass = value => value.replace(/[\\\]\-^]/g, '\\$&');
+    const pairs = [weatherBracket, DEFAULT_WEATHER_BRACKET, ...WEATHER_DIRECTORY_BRACKETS].map(resolveWeatherBracket)
+      .map(({ open, close }) => ({ open:open.normalize('NFKC'), close:close.normalize('NFKC') }));
+    const framed = pairs.map(({ open, close }) => `${escape(open)}(.+?)${escape(close)}`);
+    const delimiters = escapeClass([...new Set(Array.from(pairs.map(({ open, close }) => open+close).join('')))].join(''));
+    const coreName = `(?:${framed.join('|')}|([^\\s，。；！？,;!?、:${delimiters}]+?))`;
     const corePatterns = [
       new RegExp(`命定核心\\s*:?\\s*${coreName}(?=$|[\\s，。；！？,;!?、]|和命定核心)`, 'g'),
       new RegExp(`${coreName}\\s*(?:是|为|是否为)\\s*命定核心`, 'g')
     ];
     const explicitNames = new Set(corePatterns.flatMap(pattern => Array.from(input.matchAll(pattern),
-      match => match[1] ?? match[2] ?? match[3] ?? match[4])));
+      match => match.slice(1).find(value => value !== undefined))));
     const identified = candidates.filter(({ name }) => explicitNames.has(name.normalize('NFKC')));
     if (identified.length === 1) {
       lines.push(`[核心锁定：${identified[0].name}（命定生态锚点·三道锁激活）]`,
@@ -480,7 +487,7 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
 function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   const sections = [];
   const revealed = entry && (opts.phase === 'revealed' || opts.revealed === true || hasCreatureApproachIntent(opts.userText, entry));
-  if (revealed) sections.push(buildNearCreaturePrompt(entry, bracketPair || { open: '『', close: '』' }, opts.litKeys));
+  if (revealed) sections.push(buildNearCreaturePrompt(entry, resolveWeatherBracket(bracketPair), opts.litKeys));
   else if (entry) sections.push([
     '[生灵：???（远景掠影）]',
     `- 前台可见：外形(${entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动'}) | 体型(远处难以判明) | 栖息地(仅见当前地点痕迹)`,
@@ -506,7 +513,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
 }
 
 function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
-    const { msgId, allowCollect: collect, chat, prefs } = turnCtx;
+    const { msgId, allowCollect: collect, chat = [], prefs = {} } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
     const events = [...journalEvents];
     let journal = replayCreatureJournal(events, state.entries);
@@ -520,12 +527,23 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const turnIndex = chat.length ? chat.filter(isUser).length : undefined;
     const latest = chat.at(-1);
     const userText = isUser(latest) ? latest.message ?? latest.mes ?? '' : '';
-    const assistant = [...chat].reverse().find(m => m && !isUser(m) && m.role !== 'system');
-    const raw = String(assistant?.message ?? assistant?.mes ?? '').replace(/<(char_info|creature_ecology|thinking|reasoning|recorder_thinking|details)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, ' ');
-    const prose = extractNarrativeBodyForCodex(raw);
-    if (state.enabled && collect && latest === assistant && /<gametxt\b[^>]*>[\s\S]*?<\/gametxt>/i.test(raw)) {
-      const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
-      for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
+    const isAssistant = message => message && !isUser(message) && !message.is_system && message.role !== 'system';
+    const assistant = [...chat].reverse().find(isAssistant);
+    const prose = extractNarrativeBodyForCodex(assistant?.message ?? assistant?.mes ?? '');
+    if (state.enabled && collect && assistant && latest === assistant) {
+      for (const entry of memoStorageBracketedLoreEntries(prose, state.entries, bracketSpec)) meet(entry);
+    }
+    if (state.enabled && collect && Number.isSafeInteger(msgId) && msgId >= 0) {
+      const inventory = new Set(turnCtx.statData?.inventoryItems || []);
+      if (inventory.size) for (const entry of state.entries) {
+        if (entry.disabled) continue;
+        const lit = creatureLitKeys(journal.fragmentLights[entry.codexId]);
+        for (const fragment of entry.fragments || []) {
+          if (fragment.group !== 'drop' || !inventory.has(fragment.name) || lit.includes(fragment.key)) continue;
+          events.push({ op: 'on', id: entry.codexId, key: fragment.key, floor: msgId });
+        }
+      }
+      if (events.length !== journalEvents.length) journal = replayCreatureJournal(events, state.entries);
     }
     const { rows, selected, resident, scene, cooldownActive, guaranteedRefs, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
@@ -539,13 +557,14 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     if (reveal) meet(resident);
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
-      && (userText.includes(entry.name) || prose.includes(entry.name))).map(entry => ({ entry, litKeys: lit(entry) })) : [];
+      && [entry.name, ...(entry.aliases || [])].some(name => name && (userText.includes(name) || prose.includes(name))))
+      .map(entry => ({ entry, litKeys: lit(entry) })) : [];
     const asc = snapshot.ascension;
     const inferredTier = asc?.active || /第\s*[一二三四五六七八九十\d]+\s*(?:层级|阶)|^[1-9]\d?$/.test(asc?.lifeTier || '') ? asc.tierNum : 2;
     const tier = journal.playerTierOverride ?? inferredTier;
     const directoryDraws = turnCtx.auditInjection ? [] : null;
     const lookup = text => buildCreatureDirectory(state.entries, rows, text, tier, `${snapshot.seed}|${msgId}|${text}`,
-      directoryDraws && (draw => directoryDraws.push(draw)));
+      directoryDraws && (draw => directoryDraws.push(draw)), bracketSpec);
     const query = state.enabled ? lookup(userText) || lookup(prose.slice(-500)) : '';
     const auditItems = turnCtx.auditInjection ? [] : null;
     const observe = auditItems ? (entry, text, kind) => {
@@ -554,7 +573,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
         channel: kind === 'encounter' ? selected ? 'random_pool' : 'encounter_continuation' : kind,
         weight: row?.weight, probability: row?.probability });
     } : undefined;
-    const wildText=buildCreaturePrompt(reveal ? resident : distant,parseBracketPair(bracketSpec),{
+    const wildText=buildCreaturePrompt(reveal ? resident : distant,resolveWeatherBracket(bracketSpec),{
       revealed:reveal,litKeys:lit(resident),mentions,query,observe
     });
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));

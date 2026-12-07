@@ -1,4 +1,5 @@
 const { biomeLexAffinity, biomeLexScan } = require('./biomeLexicon');
+const { CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE, PHENOLOGY_SANCTUARY_PROJECTION_CUE, formatEnvironmentText } = require('./catalog/environmentTextCatalog');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
 const { normalizeWeatherEffects } = require('./weatherRuleEngine');
@@ -45,16 +46,6 @@ const CLIMATE_AXES = ['temperature', 'moisture', 'mana'];
 const CLIMATE_DELTAS = ['temp', 'moist', 'magic'];
 const HIGH_COLD_TAGS = ['arctic', 'arctic_edge', 'snowfield', 'cold', 'high_altitude'];
 const MIGRATION_CLIMATES = ['temperate_plain', 'steppe', 'magical_forest_coast', 'mist_coast', 'rainforest', 'subarctic_maritime'];
-const CALM_PROJECTION_CUE = '当地自然节律平稳，暂未出现明显变化';
-const COMPOUND_PROJECTION_RULES = Object.freeze({
-  'drought+heat': '燥热彼此叠压，水汽消散尤快',
-  'cold+imbalance': '寒潮伴随乱流，风雪侵袭更显凛冽',
-  'heat+mana': '暖意牵引魔力活跃上浮',
-  'cold+mana': '低温令游离魔力趋于凝练沉降',
-  'imbalance+mana': '充沛魔力受乱流扰动而起伏不稳',
-  'drought+imbalance': '久燥水土在乱风下愈发脆弱易扬'
-});
-
 const ZERO_PULSE = Object.freeze({});
 const PHENOLOGY_CALM_FRONT=Object.freeze({shock:0,offSeason:0});
 const WEATHER_PRESSURE_TABLE = Object.freeze({
@@ -90,58 +81,6 @@ const EVENT_PULSE_TABLE = Object.freeze({
   local_sovereign:    Object.freeze({ mana: +0.14 }),
   local_grace:        Object.freeze({ mana: +0.08, imbalance: -0.22 }),
   drought_warn:       Object.freeze({ heat: +0.08, drought: +0.14 })
-});
-
-const CLIMATE_PROJECTION_MATRIX = Object.freeze({
-  cryo_alpine: Object.freeze({
-    heat:      { elevated: '高寒积雪表层微融，冻土边缘渗出细碎冰水', critical: '积冰成片松动消融，山涧融水骤涨，雪坡暗藏滑塌' },
-    cold:      { elevated: '霜气凝重贴地不散，露水与浅滩渐次结冰', critical: '酷寒彻骨封冻水脉，风雪所经处岩木覆满硬霜' },
-    drought:   { elevated: '寒风干冽少雪，冻原表层浮冰风化起屑', critical: '空气干冷刺喉，背风坡积雪消瘦，冰裂声频传' },
-    mana:      { elevated: '冰晶与高空云层折射微弱奥术辉光，气感清冽', critical: '寒地魔力高度凝滞回荡，金属与冰棱边缘隐现微芒' },
-    imbalance: { elevated: '山地风向与气压起伏不定，林雪间静谧反常', critical: '高寒气流剧烈冲撞，冰谷回声紊乱，野外久留易耗体神' }
-  }),
-  arid_sand: Object.freeze({
-    heat:      { elevated: '沙海蓄热不散，午后地气蒸腾使远景微晃', critical: '酷暑炙烤岩沙，日照下热浪灼喉，昼间露天难久留' },
-    cold:      { elevated: '荒漠昼夜热量骤散，背阴岩隙透出干冷寒意', critical: '戈壁寒流贴地疾掠，浮沙凝霜，夜间寒气逼人' },
-    drought:   { elevated: '地表水汽久匮，浮沙松散易扬，浅滩水线微敛', critical: '赤地燥烈生烟，风过处砂砾割面，浅层湿气近乎涸绝' },
-    mana:      { elevated: '晶矿与沙丘表层游离魔力微振，干燥空气偶生静电', critical: '地脉魔力在矿砂间躁动汇聚，风沙摩擦隐带奥术微光' },
-    imbalance: { elevated: '沙脊风向频变，流沙与乱流令旧路痕迹难辨', critical: '狂沙与乱压席卷荒原，地貌移易不定，野外行止险急' }
-  }),
-  geothermal_ash: Object.freeze({
-    heat:      { elevated: '地脉余温上涌，岩缝与林间蒸起温热白气', critical: '地热炽盛烘烤地表，焦岩烫手，低洼处热气郁结' },
-    cold:      { elevated: '高坡寒流压抑地热，温泉与裂隙白雾低垂凝霜', critical: '严寒封压外围山林，冷风与地脉余热交界处冰雾弥漫' },
-    drought:   { elevated: '温燥山风加速水汽蒸发，灰壤干结起尘', critical: '焦土久旱龟裂，浮灰随热风翻卷，地表溪涧显著瘦减' },
-    mana:      { elevated: '火山地脉与游离魔力共振，温热气流中灵气活跃', critical: '深层魔力随地热奔涌翻腾，岩脉裂隙间奥术波动剧烈' },
-    imbalance: { elevated: '地气起伏不匀，温差与山风交错令周遭气场紧绷', critical: '地热、灰尘与乱流剧烈冲撞，山野震颤感与压迫感倍增' }
-  }),
-  arcane_mist: Object.freeze({
-    heat:      { elevated: '海雾与林冠拢住暖意，潮湿空气略显温闷', critical: '暖湿热气滞留海湾与林间，雾气蒸腾久聚不散' },
-    cold:      { elevated: '寒意渗入沿海浓雾，石阶与枝叶凝出冷露薄霜', critical: '冻雾锁住港湾与密林，湿冷寒气直透衣甲' },
-    drought:   { elevated: '海风偏干吹散常雾，林表落叶与石岸渐趋干爽', critical: '常年水雾罕见消退，空气干涩，苔痕与浅溪明显萎缩' },
-    mana:      { elevated: '雾晶与林间魔力充盈流转，潮声与叶影间气感敏锐', critical: '高浓魔力浸润海雾与树冠，空气凝重如带微弱共鸣' },
-    imbalance: { elevated: '潮汐、雾流与魔力节律偶有错拍，视野深浅不定', critical: '乱流搅动浓雾与魔潮，方向感易失，周遭气机紊乱' }
-  }),
-  humid_mire: Object.freeze({
-    heat:      { elevated: '密林与泽地湿热郁蒸，腐殖层散出温热潮气', critical: '暑湿闷热笼罩低地，水汽滚烫滞重，呼吸略感窒闷' },
-    cold:      { elevated: '阴冷湿气贴附水面与树根，晨昏白雾寒凉', critical: '寒潮侵入沼泽与密林，泥水半凝，阴寒蚀骨' },
-    drought:   { elevated: '雨势暂歇使表层泥沼收干，林间落叶微脆', critical: '湿地水位大幅回落，干裂泥滩裸露，林间水汽反常稀薄' },
-    mana:      { elevated: '丰沛水汽吸纳游离魔力，古木与潭水间灵韵微漾', critical: '浓郁魔力淤积于林海深潭，湿雾中隐现微光与低鸣' },
-    imbalance: { elevated: '林泽气压低沉，水文涨落与风声透出躁动不安', critical: '浊气、乱风与暴涨水脉交织翻涌，密林泽国步步暗藏险阻' }
-  }),
-  marine_archipelago: Object.freeze({
-    heat:      { elevated: '洋面暖意蒸腾，海风温热湿润，礁石蓄温不退', critical: '烈日炙烤群岛浅海，热浪随潮风扑面，甲板与沙岸滚烫' },
-    cold:      { elevated: '偏北冷流掠过海面，浪沫与夜风透出清寒', critical: '罕见寒潮南下压低海温，冷风急浪拍岸，水汽凄冷' },
-    drought:   { elevated: '信风干爽少雨，岛礁表土风干，空气盐粒感明显', critical: '群岛久晴少云，淡水溪涧缩减，干热海风吹裂木石' },
-    mana:      { elevated: '洋流与潮汐牵引水下魔力，夜海浪花偶泛微光', critical: '远洋魔潮随大浪翻涌汇聚，海天交界处奥术气感浩荡' },
-    imbalance: { elevated: '近海风浪节律紊乱，潮位涨落失常，暗流渐急', critical: '狂浪、乱风与旋流在岛链间激烈冲撞，航道与海岸水文险急' }
-  }),
-  temperate_open: Object.freeze({
-    heat:      { elevated: '旷野日照蓄足暖意，午后暖风拂过原野与城郭', critical: '盛暑热浪笼罩平原草场，地面热气升腾，旅途易生困乏' },
-    cold:      { elevated: '原野北风转峭，晨昏草叶与屋瓦覆上白霜', critical: '凛冽寒潮横扫旷野，土脉冻硬，浅水河湾结起厚冰' },
-    drought:   { elevated: '晴风连日带走表土湿气，官道起尘，草尖微黄', critical: '旷野久旱少雨，田畴与草场干裂扬尘，浅井溪流显著见底' },
-    mana:      { elevated: '开阔天穹下地脉魔力平顺渐涨，风中气感清朗活跃', critical: '原野上空魔力潮汐奔涌充沛，旷野远眺可见微弱灵光流转' },
-    imbalance: { elevated: '旷野气压与风向频频骤变，天际云势翻涌不定', critical: '强风与剧烈冷暖锋面在原野拉锯，地表和空气的变化加剧' }
-  })
 });
 
 function isColdSite(region, tags) {
@@ -286,7 +225,7 @@ function overlayReadings(estimate, observed, encounterBand, dt, location, equili
     if(!name||stage==='平息')return [];
     const effect=normalizeWeatherEffects(hit?.entry?.rule?.effects ?? weatherLegacyPresets[name]?.effects);
     if(!effect?.slotPulses&&!effect?.disasterTier&&kind!=='disaster')return [];
-    return [{name,kind,slotPulses:effect?.slotPulses,disasterTier:effect?.disasterTier??(kind==='disaster'?'L2':undefined)}];
+    return [{name,kind,slotPulses:effect?.slotPulses,disasterTier:effect?.disasterTier??(kind==='disaster'?'L2':undefined),replacesCelestialPulse:effect?.replacesCelestialPulse}];
   });
   const celestial=view.celestial ?? row.celestial;
   const celsius=tempObserved&&Number.isFinite(axes.celsius)?axes.celsius:environmentCelsius({temperature},location,dt).celsius;
@@ -315,9 +254,10 @@ function resolveWeatherPulse(kind = 'cloudy', icon) {
 }
 
 function collectEventKeys(readings) {
+  const replaces = key => readings.weatherEffects.some(e=>e.replacesCelestialPulse===key&&Number.isFinite(e.slotPulses?.mana));
   return [
-    readings.manaTide && !readings.weatherEffects.some(e=>e.name==='魔力涨潮'&&Number.isFinite(e.slotPulses?.mana)) && 'mana_tide',
-    readings.manaEbb && !readings.weatherEffects.some(e=>e.name==='魔力落潮'&&Number.isFinite(e.slotPulses?.mana)) && 'mana_ebb',
+    readings.manaTide && !replaces('mana_tide') && 'mana_tide',
+    readings.manaEbb && !replaces('mana_ebb') && 'mana_ebb',
     readings.eternalNight && 'eternal_night',
     readings.whiteNight && 'white_night',
     readings.disaster && !readings.sp && !readings.weatherEffects.some(e=>e.kind==='disaster') && 'disaster',
@@ -384,7 +324,7 @@ function pressureDrivers(readings, normal, coldSite, front, canonicalDay) {
     for(const id of SLOT_IDS)if(Number.isFinite(pushes[id])){
       // Blue moon is already present in the axis; the named tide replaces its
       // residual pulse rather than stacking a second full lunar surge.
-      const scale=id==='mana'&&effect.name==='魔力涨潮'&&tide?1-tideLevel:1;
+      const scale=id==='mana'&&effect.replacesCelestialPulse==='mana_tide'&&tide?1-tideLevel:1;
       pulse[id]=(pulse[id]??0)+pushes[id]*scale;
     }
   }
@@ -592,6 +532,20 @@ function computePressureSlots(snapshot = {}, history, extensions, options) {
   return replayPressure(snapshot, readSite(snapshot), history, extensions, options).slots;
 }
 
+function phenoBuildBannerItems(picked, active) {
+  const seen = new Set();
+  return [picked, ...active].flatMap(entry => {
+    if (!entry?.name || entry.disabled || seen.has(entry.name)) return [];
+    const { name, durationText = '', scopeText = '', salienceText = '', summary = '' } = entry;
+    const broad = /\b(?:region|continental|global)\b/i.test(scopeText) || /大区|全大陆|全域/.test(scopeText);
+    const prominent = /\b(?:severe|extreme)\b/i.test(salienceText) || /显著|极端/.test(salienceText)
+      || ['severe', 'extreme'].includes(entry.rule?.severity);
+    if (!broad && !prominent) return [];
+    seen.add(name);
+    return [{ name, durationText, scopeText, salienceText, summary, icon: 'magic' }];
+  });
+}
+
 function evaluatePhenology(snapshot = {}, history, extensions, catalog, options = {}) {
   const site = readSite(snapshot);
   const pickedEntries = catalog?.all?.length ? catalog.all : [];
@@ -702,20 +656,23 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     sourceFloor:msgId,siteKey:site.safetySite.siteKey,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id}));
   const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}过后，附近环境仍有余波。`:'';
   const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
-  return { slots, entries, active, eligible, probabilities, picked, sampled,
-    ...(auditDraw && { auditDraw, auditPickedWeight: pickedRow?.weight }), releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1), projection: projectPhenology(site, slots) };
+  const bannerItems = phenoBuildBannerItems(picked, active);
+  return { slots, entries, active, eligible, probabilities, picked, sampled, bannerItems,
+    ...(auditDraw && { auditDraw, auditPickedWeight: pickedRow?.weight }), releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1), projection: projectPhenology(site, slots, options.projectionText ?? catalog?.environmentText?.phenology) };
 }
 
-function projectPhenology({ climateFamily, location }, slots) {
+function projectPhenology({ climateFamily, location }, slots, text = {}) {
   const dominantSlots = Object.values(slots).filter(slot => slot.value >= 45)
     .sort((a, b) => b.value - a.value).slice(0, 3);
   const [lead, second] = dominantSlots;
-  if (!lead) return { climateFamily, tier: 'calm', dominantSlots, cue: CALM_PROJECTION_CUE };
+  if (!lead) return { climateFamily, tier: 'calm', dominantSlots, cue: text.calm ?? CALM_PROJECTION_CUE };
   const tier = lead.released ? 'releasing' : lead.value >= 75 ? 'critical' : 'elevated';
-  const cell = CLIMATE_PROJECTION_MATRIX[climateFamily][lead.id];
-  const suffix = second?.value >= 55 ? COMPOUND_PROJECTION_RULES[[lead.id, second.id].sort().join('+')] : '';
-  const baseCue = (tier === 'elevated' ? cell.elevated : cell.critical) + (suffix ? `；${suffix}` : '');
-  const cue = location.sanctuary ? `结界外${baseCue}，帷幕内仍维持恒温静谧` : baseCue;
+  const tone = tier === 'elevated' ? 'elevated' : 'critical';
+  const mainCue = text.climate?.[climateFamily]?.[lead.id]?.[tone] ?? CLIMATE_PROJECTION_MATRIX[climateFamily][lead.id][tone];
+  const pair = second?.value >= 55 ? [lead.id, second.id].sort().join('+') : '';
+  const suffix = pair ? text.compound?.[pair] ?? COMPOUND_PROJECTION_RULES[pair] : '';
+  const baseCue = mainCue + (suffix ? `；${suffix}` : '');
+  const cue = location.sanctuary ? formatEnvironmentText(text.sanctuary ?? PHENOLOGY_SANCTUARY_PROJECTION_CUE, { cue: baseCue }) : baseCue;
   return { climateFamily, tier, dominantSlots, cue };
 }
 
@@ -745,20 +702,20 @@ function createPhenologyExtensions() {
   });
 }
 
-function createPhenologyDomain(extensions) {
+function createPhenologyDomain(extensions, environmentExtensions) {
   return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, consumes: ['weather', 'creature'],
-    evaluate: args => evaluateDomainPhenology(args, extensions, false),
-    evaluateSilent: args => evaluateDomainPhenology(args, extensions, true) };
+    evaluate: args => evaluateDomainPhenology(args, extensions, false, environmentExtensions?.getEnvironmentText().phenology),
+    evaluateSilent: args => evaluateDomainPhenology(args, extensions, true, environmentExtensions?.getEnvironmentText().phenology) };
 }
-function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard, preparedReplay }, extensions, silent) {
+function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard, preparedReplay }, extensions, silent, projectionText) {
   return evaluatePhenology({...snapshot,encounterBand:upstream.creature?.encounterBand ?? 0},
-    history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard, preparedReplay });
+    history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard, preparedReplay, projectionText });
 }
 
 module.exports = { createPhenologyDomain,
   createPhenologyExtensions, PHENOLOGY_PROTOTYPES, WEATHER_PRESSURE_TABLE, EVENT_PULSE_TABLE, CLIMATE_FAMILY_BY_TYPE,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
-  computePressureSlots, replayPressure, preparePhenologyReplay, advancePressure, evaluatePhenology, readSite, projectPhysicalTempC, environmentOf,
+  computePressureSlots, replayPressure, preparePhenologyReplay, advancePressure, evaluatePhenology, projectPhenology, readSite, projectPhysicalTempC, environmentOf,
   readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, clampAxis100, clampSlotValue,
   PRESSURE_CAP, SLOT_VALUE_MAX, SEVERE_THRESHOLD, LEGACY_HIGH_THRESHOLD, EXTREME_THRESHOLD, SUPERCRITICAL_VALVE,
   SUPERCRITICAL_STREAK_LIMIT, RELEASE_DAMPING, SLOT_DYNAMICS, PHENO_COOLDOWN_SLOTS,

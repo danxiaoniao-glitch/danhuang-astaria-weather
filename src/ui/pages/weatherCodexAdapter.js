@@ -43,14 +43,9 @@ const { renderEditEntryBtnHtml } = require('../units/splitShellUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { REGION_BY_ID } = require('../../regions');
 
-const weatherCodexAdapterTierNames = {
-  region: '大区奇观', celestial: '星穹', micro: '微观瞬间', mana: '魔力',
-  grace: '神恩', sovereign: '尊位余波', disaster: '灾厄'
-};
-const weatherCodexAdapterTierShort = {
-  region: '大区', celestial: '星穹', micro: '微观', mana: '魔力',
-  grace: '神恩', sovereign: '尊位', disaster: '灾厄'
-};
+const { WEATHER_TIER_TITLES, WEATHER_TIER_LABELS } = require('../../catalog/domainSignalCatalog');
+const weatherCodexAdapterTierNames = WEATHER_TIER_TITLES;
+const weatherCodexAdapterTierShort = WEATHER_TIER_LABELS;
 
 function weatherCodexAdapterProbability(cand) {
   if (!cand) return 0;

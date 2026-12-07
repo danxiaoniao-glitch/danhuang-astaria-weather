@@ -21,22 +21,15 @@ const {
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
 const { readLoreDossier } = require('../../loreScanner');
+const { CALENDAR_SEASON_LABELS } = require('../../catalog/calendarCatalog');
+const { PHENO_VALENCE_OPTIONS, PHENO_VALENCE_CODES, PHENO_VALENCE_DISPLAY, PHENO_SLOT_OPTIONS, PHENO_SLOT_ROWS,
+  PHENO_SEVERITY_LABELS, PHENO_SEVERITY_CODES, PHENO_SEVERITY_DISPLAY, PHENO_SEVERITY_WEIGHTS } = require('../../catalog/domainSignalCatalog');
 
 const PHENOLOGY_AUTHORING_SLOT_MAX = 155;
 
-const PHENOLOGY_AUTHORING_SEASONS = ['初春', '盛夏', '金秋', '寒冬', '全年'];
-const PHENOLOGY_AUTHORING_VALENCES = [
-  ['良性', '良性（祥瑞/宜人）'],
-  ['中性', '中性（时序风物）'],
-  ['恶性', '恶性（灾兆/严酷）']
-];
-const PHENOLOGY_AUTHORING_SLOTS = [
-  ['heat', '炽暖'],
-  ['cold', '严寒'],
-  ['drought', '旱燥'],
-  ['mana', '魔力'],
-  ['imbalance', '生态失衡']
-];
+const PHENOLOGY_AUTHORING_SEASONS = [...CALENDAR_SEASON_LABELS, '全年'];
+const PHENOLOGY_AUTHORING_VALENCES = PHENO_VALENCE_OPTIONS;
+const PHENOLOGY_AUTHORING_SLOTS = PHENO_SLOT_OPTIONS;
 const PHENOLOGY_AUTHORING_STAGES = [
   ['低平稳定', '低平稳定 [0..44]'],
   ['趋势渐浓', '趋势渐浓 [45..87]'],
@@ -45,21 +38,10 @@ const PHENOLOGY_AUTHORING_STAGES = [
 const PHENOLOGY_AUTHORING_SECONDARY_TRENDS = [
   ['', '无副趋势'],
   ['平稳（其余四槽在低位）', '平稳（其余四槽在低位）'],
-  ['炽暖', '炽暖'],
-  ['严寒', '严寒'],
-  ['旱燥', '旱燥'],
-  ['魔力', '魔力'],
-  ['失衡', '生态失衡']
+  ...PHENO_SLOT_ROWS.map(({short,label})=>[short,label])
 ];
-const PHENOLOGY_AUTHORING_SEVERITIES = ['极轻度', '轻度', '中度', '剧烈', '极端剧烈'];
-const PHENOLOGY_AUTHORING_DEFAULT_WEIGHT_BY_SEVERITY = {
-  '极轻度': 1.25,
-  '轻度': 1,
-  '中度': 0.75,
-  '剧烈': 0.45,
-  '极端剧烈': 0.08,
-  '极度剧烈': 0.08
-};
+const PHENOLOGY_AUTHORING_SEVERITIES = Object.values(PHENO_SEVERITY_LABELS);
+const PHENOLOGY_AUTHORING_DEFAULT_WEIGHT_BY_SEVERITY = PHENO_SEVERITY_WEIGHTS;
 const PHENOLOGY_AUTHORING_SAFETY_PRESETS = [
   ['unbounded', '不限', '', ''],
   ['calm', '安稳 ≥65', '65', ''],
@@ -68,8 +50,8 @@ const PHENOLOGY_AUTHORING_SAFETY_PRESETS = [
   ['danger', '高危 ≤40', '', '40']
 ];
 
-const PHENOLOGY_AUTHORING_VALENCE_TO_RULE = { '良性': 'good', '中性': 'neutral', '恶性': 'bad', '好': 'good', '中': 'neutral', '坏': 'bad' };
-const PHENOLOGY_AUTHORING_SEVERITY_TO_RULE = { '极轻度': 'trace', '轻度': 'light', '中度': 'moderate', '剧烈': 'severe', '极端剧烈': 'extreme', '极度剧烈': 'extreme' };
+const PHENOLOGY_AUTHORING_VALENCE_TO_RULE = PHENO_VALENCE_CODES;
+const PHENOLOGY_AUTHORING_SEVERITY_TO_RULE = PHENO_SEVERITY_CODES;
 
 function phenologyAuthoringStripEntryHeader(text, name) {
   return String(text || '').replace(/^背后的故事\s*[：:].*(?:\r?\n)/, '')
@@ -589,7 +571,6 @@ function phenologyAuthoringCreateAdapter(deps) {
     const noteKey = String(pf.travelerNoteLabel || pf.noteLabel || '旅人手记').trim() || '旅人手记';
     const valenceNormMap = { '好': '良性', '中': '中性', '坏': '恶性', good: '良性', neutral: '中性', bad: '恶性' };
     const stageNormMap = { '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发', low: '低平稳定', mid: '趋势渐浓', high: '积压爆发' };
-    const sevNormMap = { '极度剧烈': '极端剧烈', trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈' };
 
     const stageLabel = stageNormMap[pf.stage] || pf.stage || '低平稳定';
     const mainSlot = pf.slotLabel || '魔力';
@@ -623,7 +604,7 @@ function phenologyAuthoringCreateAdapter(deps) {
     }
     fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
     fields['显现时机'] = stageLabel;
-    fields['现象烈度'] = sevNormMap[pf.severity] || pf.severity || '中度';
+    fields['现象烈度'] = PHENO_SEVERITY_DISPLAY[pf.severity] || pf.severity || '中度';
     fields['关联趋势'] = trendText;
     const checkedImage = studioValidateHttpImageUrl(pf.imageUrl);
     if ((pf.dirtyPaths || []).includes('fields.图鉴配图') && !checkedImage.empty && checkedImage.ok) fields['图鉴配图'] = checkedImage.url;
@@ -757,8 +738,6 @@ function phenologyAuthoringCreateAdapter(deps) {
     pf.imageUrl = studioNormalizeImageUrlInput(effEntry?.imageUrl || entry?.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');
     const sourceImageKey = ['图鉴配图', '配图', '插图', '图片'].find(key => fd[key] != null && String(fd[key]).trim()) || '';
     pf._sourceImageField = sourceImageKey ? { key: sourceImageKey, value: String(fd[sourceImageKey]).trim() } : null;
-    const valenceMap = { good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性' };
-    const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈', '极度剧烈': '极端剧烈' };
     const stageMap = { low: '低平稳定', mid: '趋势渐浓', high: '积压爆发', stable: '低平稳定', '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发' };
 
     const noteLabel = String(effEntry.travelerNoteLabel || entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
@@ -776,7 +755,7 @@ function phenologyAuthoringCreateAdapter(deps) {
 
     const rawValence = String(fd['现象分类'] || fd['现象性质'] || explicitRule.valence || finalRule.valence || effEntry.categoryLabel || entry.categoryLabel || entry.category || '').trim();
     if (rawValence) {
-      if ( valenceMap[rawValence]) pf.valence = valenceMap[rawValence];
+      if (PHENO_VALENCE_DISPLAY[rawValence]) pf.valence = PHENO_VALENCE_DISPLAY[rawValence];
       else if (rawValence.includes('好') || rawValence.includes('良')) pf.valence = '良性';
       else if (rawValence.includes('坏') || rawValence.includes('恶')) pf.valence = '恶性';
       else if (rawValence.includes('中')) pf.valence = '中性';
@@ -785,9 +764,7 @@ function phenologyAuthoringCreateAdapter(deps) {
 
     const rawSeverity = String(fd['现象烈度'] || explicitRule.severity || finalRule.severity || effEntry.severityLabel || entry.severityLabel || '').trim();
     if (rawSeverity) {
-      if (severityMap[rawSeverity]) pf.severity = severityMap[rawSeverity];
-      else if (rawSeverity === '极端剧烈' || rawSeverity === '极度剧烈') pf.severity = '极端剧烈';
-      else pf.severity = PHENOLOGY_AUTHORING_SEVERITIES.find(s => s === rawSeverity) || rawSeverity;
+      pf.severity = PHENO_SEVERITY_DISPLAY[rawSeverity] || rawSeverity;
     }
 
     const rawSeason = String(fd['时令倾向'] || fd['时令'] || '').trim();

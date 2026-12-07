@@ -1,9 +1,10 @@
 // Read-only shared environment. A weather representative is not necessarily a creature habitat.
 const { rand01 } = require('./poolKernel');
 const { PERIODS, resolveOpeningTime, addDays, getCelestialState } = require('./calendar');
-const { biomeLexScan } = require('./biomeLexicon');
+const { biomeLexScan, GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
 const { REGIONS, resolveLocation, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { getEffectiveGeo, effGeoRegionForSite } = require('./effectiveGeo');
+const { normalizeSanctuaryTextPatch, normalizePhenologyTextPatch, mergeEnvironmentTextPatches } = require('./environmentTextConfig');
 function envSiteCelestialOpts(location, eternalNight) {
   return {isArctic:Boolean(location?.isArcticSpot),eternalNight,
     ...(location?.whiteNightPossible!=null?{whiteNightPossible:location.whiteNightPossible}:{}),
@@ -35,15 +36,11 @@ const SAFETY_SETTLEMENTS = {
   swamp_blackmire: /黑沼镇|白色据点|第一前哨站/, solentis_south_ocean:/赛瑞利亚|苍籁剧场/, solentis_bay: /银帆城|香氛港|琉璃镇/, solentis_roaring: /风暴堡/, solentis_shattered: /龙角港/
 };
 const SAFETY_CITY_CORES = new Set(['elven_capital','vania_sanctum','trees_valencia_city','solentis_throne']);
-const SAFETY_NATURAL_LEAF = /古战场|深沼|旷野|林间|森林|半岛$|海峡|外海|海面|航行|甲板|商船|冻海|破冰船|矿区|山道|天镜湖|云海|遗迹|大平原|河谷|内苍白海/;
+const { naturalLeaf: SAFETY_NATURAL_LEAF, water: WATER_LOCATION, indoor: LOCALITY_INDOOR,
+  alley: LOCALITY_ALLEY, church: LOCALITY_CHURCH, city: LOCALITY_CITY } = GEO_SITE_TERRAIN_PATTERNS;
 const NARROW_TAGS = ['city', 'church', 'indoor', 'alley', 'academy'];
 const OPEN_TAGS = ['mountain', 'coast', 'ocean', 'plain', 'exile', 'battlefield', 'swamp', 'desert', 'volcano', 'grassland', 'steppe', 'snowfield', 'high_altitude', 'cliff', 'cloudsea', 'river', 'wetland', 'island'];
 const WATER_TAGS = ['coast', 'ocean', 'coast_east', 'river', 'lake', 'wetland', 'swamp', 'oasis', 'hotspring', 'water', 'maritime'];
-const WATER_LOCATION = /黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|海面|甲板|海船|船上|海底|海湾|外海|礁|湖|湿地|沼泽|深潭|河道|河床|暗河|温泉|热泉/;
-const LOCALITY_INDOOR = /室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/;
-const LOCALITY_ALLEY = /小巷|窄巷|巷道|街巷/;
-const LOCALITY_CHURCH = /教堂|圣殿|神殿|修道院/;
-const LOCALITY_CITY = /城区|城内|市区|城镇|村镇|街道|广场|集市|酒馆|驿站|学院|铁匠铺|炼金工坊|锻造炉区|船坞|矿冶厂/;
 const CLIMATE_FAMILY_BY_TYPE = Object.freeze({
   arctic: 'cryo_alpine', subarctic_maritime: 'cryo_alpine', alpine_cold: 'cryo_alpine', high_alpine: 'cryo_alpine',
   storm_desert: 'arid_sand', arid_desert: 'arid_sand', volcanic_geothermal: 'geothermal_ash', dragon_wild: 'geothermal_ash',
@@ -70,8 +67,8 @@ function readPhenologySiteTags(location = {}) {
     tags.add(tag);
   }
   const leafRaw = String(location.raw || '').split(/[-·]/).pop() || '';
-  if (/港|海岸|沿海|海湾|群岛|环礁/.test(leafRaw)) tags.add('coast');
-  if (/沼泽|湿地/.test(leafRaw)) tags.add('swamp');
+  if (GEO_SITE_TERRAIN_PATTERNS.coast.test(leafRaw)) tags.add('coast');
+  if (GEO_SITE_TERRAIN_PATTERNS.swamp.test(leafRaw)) tags.add('swamp');
   return { region, subRegion, tags };
 }
 
@@ -102,9 +99,9 @@ function resolveSafetySite(location = {}) {
   if (location.isOutdoor === false || LOCALITY_INDOOR.test(raw)) tags.add('indoor');
   if (LOCALITY_ALLEY.test(leaf)) tags.add('alley');
   if (LOCALITY_CHURCH.test(leaf)) tags.add('church');
-  if (/官道|驿道|商道/.test(leaf)) tags.add('road');
-  if (/古战场|战痕|埋骨/.test(finalTerrain)) tags.add('battlefield');
-  if (/深沼|沼泽|湿地/.test(finalTerrain)) tags.add('swamp');
+  if (GEO_SITE_TERRAIN_PATTERNS.road.test(leaf)) tags.add('road');
+  if (GEO_SITE_TERRAIN_PATTERNS.battlefield.test(finalTerrain)) tags.add('battlefield');
+  if (GEO_SITE_TERRAIN_PATTERNS.deepSwamp.test(finalTerrain)) tags.add('swamp');
   const core = SAFETY_CITY_CORES.has(selectedSub?.id) && !(/漂流环礁|烁露林/.test(leaf));
   const named = SAFETY_SETTLEMENTS[selectedSub?.id]?.test(localParts.join('-'));
   const settlement = landmark&&landmark.kind!=='marker' ? landmark.kind==='town' : !natural && (royalAlias || core || named || LOCALITY_CITY.test(leaf) || LOCALITY_ALLEY.test(leaf) ||
@@ -403,6 +400,33 @@ function createEnvironmentExtensionRegistry() {
   const providers = new Map();
   const dimensions = new Map();
   const modifiers = new Map();
+  const sanctuaryTextPatches = new Map(), phenologyTextPatches = new Map();
+  let worldbookText = {}, resolvedText;
+  function registerText(table, normalize, id, spec) {
+    if (!/^[a-z][a-z0-9_]*$/.test(id || '') || !spec || typeof spec !== 'object' || Array.isArray(spec)) {
+      throw new TypeError('Invalid environment text extension');
+    }
+    const patch = normalize(spec);
+    table.set(id, patch);
+    resolvedText = null;
+    return () => {
+      if (table.get(id) !== patch) return false;
+      resolvedText = null;
+      return table.delete(id);
+    };
+  }
+  function resolveText(table, patch, bookPatch) {
+    let output = patch;
+    for (const id of [...table.keys()].sort()) output = mergeEnvironmentTextPatches(output, table.get(id));
+    // Worldbooks describe the active world; extension registrations supply defaults.
+    return mergeEnvironmentTextPatches(output, bookPatch || {});
+  }
+  function getEnvironmentText() {
+    return resolvedText ||= frozenEnvironmentCopy({
+      sanctuary: resolveText(sanctuaryTextPatches, {}, worldbookText.sanctuary),
+      phenology: resolveText(phenologyTextPatches, {}, worldbookText.phenology)
+    });
+  }
   function register(table, spec, method) {
     if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec[method] !== 'function') throw new TypeError('Invalid environment extension');
     const descriptor = Object.freeze({ ...spec });
@@ -424,7 +448,13 @@ function createEnvironmentExtensionRegistry() {
     }
     return frozenEnvironmentCopy(totals);
   }
-  return Object.freeze({ sampleAnomalies,
+  return Object.freeze({ sampleAnomalies, getEnvironmentText,
+    setWorldbookEnvironmentText(config) {
+      worldbookText = { sanctuary: normalizeSanctuaryTextPatch(config?.sanctuary), phenology: normalizePhenologyTextPatch(config?.phenology) };
+      resolvedText = null;
+    },
+    overrideSanctuaryConfig: (id, spec) => registerText(sanctuaryTextPatches, normalizeSanctuaryTextPatch, id, spec),
+    registerPhenologyProjection: (id, spec) => registerText(phenologyTextPatches, normalizePhenologyTextPatch, id, spec),
     registerCirculationProvider: spec => register(providers, spec, 'sampleAnomalies'),
     registerEnvironmentModifier: spec => register(modifiers, spec, 'modify'),
     applyModifiers(raw, builtin) {

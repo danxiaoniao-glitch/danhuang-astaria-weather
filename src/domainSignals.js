@@ -1,6 +1,14 @@
 const { REGIONS } = require('./regions');
 const { SEASONS, MONTH_NAMES, PERIODS } = require('./calendar');
 const { DOMAIN_SIGNAL_PRESETS } = require('./catalog/xsmLexiconCatalog');
+const { PHENO_SLOT_LABELS, SKY_SIGNAL_ALIASES, SKY_SIGNAL_LABELS, CELESTIAL_SIGNAL_LABELS, PHENO_VALENCE_LABELS } = require('./catalog/domainSignalCatalog');
+const { GEO_SITE_LABELS } = require('./catalog/geoCatalog');
+const domainSignalSlotLabels = PHENO_SLOT_LABELS;
+const domainSignalWeatherAliases = SKY_SIGNAL_ALIASES;
+const domainSignalWeatherLabels = SKY_SIGNAL_LABELS;
+const domainSignalCelestialLabels = CELESTIAL_SIGNAL_LABELS;
+const domainSignalValenceLabels = PHENO_VALENCE_LABELS;
+const domainSignalSiteLabels = GEO_SITE_LABELS;
 const { ENVIRONMENT_WEATHER_SEVERITY, environmentSeasonIndex, readPhenologySiteTags } = require('./envKernel');
 
 const DOMAIN_SIGNAL_REGISTRY = Object.create(null);
@@ -57,16 +65,11 @@ function listDomainSignals() { return [...domainSignalSpecs.values()]; }
 function getDomainSignal(id) { return domainSignalSpecs.get(id); }
 function readSignalValue(id, ctx = {}) { return getDomainSignal(id)?.read(ctx); }
 
-const domainSignalSlotLabels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '生态失衡' };
 const domainSignalEnv = ctx => ctx.envView ?? ctx.blackboard?.base?.environment ?? ctx.snapshot?.environment ?? {};
 const domainSignalPhenology = ctx => ctx.phenologyState ?? ctx.phenology ?? ctx.upstream?.phenology;
 const domainSignalArray = value => value == null ? [] : Array.isArray(value) ? value : value instanceof Set ? [...value] : [value];
-const domainSignalWeatherAliases = { mist: 'fog', wind: 'gale' };
-const domainSignalWeatherLabels = { clear:'晴朗', partly:'少云', cloudy:'多云', overcast:'阴天', fog:'雾', gale:'大风', rain_light:'小雨', rain:'雨', storm:'暴风雨', snow:'雪', disaster:'灾厄' };
 const domainSignalSkyKind = kind => Object.hasOwn(domainSignalWeatherAliases, kind) ? domainSignalWeatherAliases[kind] : kind;
-const domainSignalSiteLabels = { coast:'海岸', forest:'森林', cold:'高寒', desert:'荒漠', swamp:'沼泽', volcanic:'火山', citySquare:'城镇', indoor:'室内', sanctuary:'结界庇护' };
-const domainSignalCelestialLabels = { manaTide:'满月涨潮', manaEbb:'新月落潮', meteorPeak:'流星雨峰值', cometPeak:'彗星峰值', ringVisible:'星环可见', eternalNight:'永夜', arcticWhiteNight:'极地白夜' };
-const domainSignalValenceLabels = { good:'良性', neutral:'中性', bad:'恶性' };
+const domainSignalValenceCodes = Object.freeze(Object.fromEntries(Object.entries(domainSignalValenceLabels).map(([id,label])=>[label,id])));
 
 function domainSignalSiteTags(ctx) {
   const loc = domainSignalEnv(ctx).location;
@@ -117,12 +120,11 @@ function domainSignalCreatureTags(ctx) {
 function domainSignalPhenomena(ctx, field) {
   const state = domainSignalPhenology(ctx);
   if (!state) return undefined;
-  const labels = { 良性:'good', 中性:'neutral', 恶性:'bad' };
   return [...new Set(domainSignalArray(state.active).flatMap(entry => {
     if (field === 'name') return typeof entry === 'string' ? [entry] : entry?.name ? [entry.name] : [];
     const label = entry?.valence ?? entry?.rule?.valence ?? entry?.categoryLabel ?? entry?.category;
     if (Object.hasOwn(domainSignalValenceLabels,label)) return [label];
-    return Object.hasOwn(labels,label) ? [labels[label]] : [];
+    return Object.hasOwn(domainSignalValenceCodes,label) ? [domainSignalValenceCodes[label]] : [];
   }))];
 }
 

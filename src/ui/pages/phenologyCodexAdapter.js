@@ -12,23 +12,23 @@ const {
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { ensureCanonicalPageState, clearPagePeek, resolveEntryPeekView } = require('../registry/codexPageRegistry');
 const { normalizeMacroCategory } = require('../../loreScanner');
+const { PHENO_SLOT_IDS, PHENO_SLOT_SHORT_LABELS, PHENO_SEVERITY_CODES, PHENO_SEVERITY_DISPLAY, PHENO_VALENCE_DISPLAY } = require('../../catalog/domainSignalCatalog');
+const { CALENDAR_OPENING_SEASONS } = require('../../catalog/calendarCatalog');
 
 const phenologyCodexAdapterVolumes = Object.freeze(['自然', '生态', '人文社会']);
-const phenologyCodexAdapterSlotIds = Object.freeze(['heat', 'cold', 'drought', 'mana', 'imbalance']);
-const phenologyCodexAdapterSlotLabels = Object.freeze({ heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡', safety: '安全度', 'axis.safety': '安全度', stable: '平稳', calm: '平稳', none: '平稳' });
+const phenologyCodexAdapterSlotIds = PHENO_SLOT_IDS;
+const phenologyCodexAdapterSlotLabels = Object.freeze({ ...PHENO_SLOT_SHORT_LABELS, safety: '安全度', 'axis.safety': '安全度', stable: '平稳', calm: '平稳', none: '平稳' });
 const phenologyCodexAdapterStageLabels = Object.freeze({
   low: '低[45..64]', mid: '中[65..87]', high: '高[>=88]', stable: '平稳[低位]', trough: '低谷[0..35)',
   low_calm: '低平[0..45)', receding_low: '消退[0..55)', unguarded: '未盛[0..65)', gentle: '温和[25..65)',
   secondary: '副势[>=45]', gradual: '渐浓[45..88)', severe_high: '爆发[>=82]', extreme_high: '爆发[>=98]',
   custom: '精确区间', '低平稳定': '低平稳定', '趋势渐浓': '趋势渐浓', '积压爆发': '积压爆发'
 });
-const phenologyCodexAdapterSeverityLabels = Object.freeze({
-  trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈',
-  '极轻度': '极轻度', '轻度': '轻度', '中度': '中度', '剧烈': '剧烈', '极端剧烈': '极端剧烈', '极度剧烈': '极端剧烈'
-});
-const phenologyCodexAdapterSeverityCodes = Object.freeze({ '极轻度': 'trace', '轻度': 'light', '中度': 'moderate', '剧烈': 'severe', '极端剧烈': 'extreme' });
-const phenologyCodexAdapterValenceLabels = Object.freeze({ good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性', '良性': '良性', '中性': '中性', '恶性': '恶性' });
-const phenologyCodexAdapterSeasonLabels = Object.freeze({ spring: '春季', summer: '夏季', autumn: '秋季', fall: '秋季', winter: '冬季', 0: '春季', 1: '夏季', 2: '秋季', 3: '冬季' });
+const phenologyCodexAdapterSeverityLabels = PHENO_SEVERITY_DISPLAY;
+const phenologyCodexAdapterSeverityCodes = PHENO_SEVERITY_CODES;
+const phenologyCodexAdapterValenceLabels = PHENO_VALENCE_DISPLAY;
+const phenologyCodexAdapterSeasonLabels = Object.freeze(Object.fromEntries(CALENDAR_OPENING_SEASONS.flatMap(([,label],i)=>
+  [i,...[['spring'],['summer'],['autumn','fall'],['winter']][i]].map(key=>[key,label]))));
 
 function phenologyCodexAdapterIdentity(entry) {
   return String(entry && (entry.entryId ?? entry.id ?? entry.w3Id ?? entry.name) || '').trim();

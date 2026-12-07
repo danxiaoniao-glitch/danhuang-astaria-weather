@@ -1,4 +1,12 @@
 // Authoring catalog defaults and extension slots.
+const { GEO_BIOME_LABELS } = require('./geoCatalog');
+const { CELESTIAL_SIGNAL_LABELS, WEATHER_TIER_LABELS } = require('./domainSignalCatalog');
+const catalogAuthoringOptions = rows => Object.freeze(rows.map(Object.freeze));
+const WEATHER_AUTHORING_MICROTAGS = catalogAuthoringOptions([['forge','锻造'],['battlefield',GEO_BIOME_LABELS.battlefield],['coast',GEO_BIOME_LABELS.coast],['mountain',GEO_BIOME_LABELS.alpine],['forest',GEO_BIOME_LABELS.forest],['swamp',GEO_BIOME_LABELS.swamp],['citySquare','城邦广场']]);
+const WEATHER_AUTHORING_CELESTIAL_OPTIONS = catalogAuthoringOptions([['blueMoon.manaTide',CELESTIAL_SIGNAL_LABELS.manaTide],['blueMoon.manaEbb',CELESTIAL_SIGNAL_LABELS.manaEbb],['silverMoon.bowAndWingsWindow','银月弓翼'],['ringVisible',CELESTIAL_SIGNAL_LABELS.ringVisible],['skyClockWindow','星钟归中'],['cometPeak','天帷大彗最盛'],['cometDaylight','大彗白昼可见'],['meteorPeak','流星雨极盛']]);
+const WEATHER_AUTHORING_ICON_OPTIONS = catalogAuthoringOptions([['auto','自动推演'],['sun','晴日'],['moon','晴夜'],['partly','间晴'],['cloudy','阴云'],['celestial',WEATHER_TIER_LABELS.celestial],['rain','降雨'],['thunder','雷暴'],['snow','冰雪'],['wind','风系'],['fog','雾岚'],['sand_heat','沙暴'],['magic',WEATHER_TIER_LABELS.mana],['grace',WEATHER_TIER_LABELS.grace],['sovereign',WEATHER_TIER_LABELS.sovereign],['disaster',WEATHER_TIER_LABELS.disaster]]);
+const RESOURCE_AUTHORING_REFRESH_OPTIONS = catalogAuthoringOptions([['','默认按需伴生'],['仅图鉴','仅图鉴']]);
+const AUTHORING_ALL_REGIONS_LABEL = '全大陆';
 const catalogAuthFieldSlots = new Map([['celestial', new Map()], ['ecology', new Map()]]);
 function catalogAuthClone(value) {
   if (Array.isArray(value)) return value.map(catalogAuthClone);
@@ -30,4 +38,4 @@ function clearCatalogFieldSlots(slotGroup) {
   catalogAuthFieldSlots.get(slotGroup).clear();
   return [];
 }
-module.exports = { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots };
+module.exports = { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots, WEATHER_AUTHORING_MICROTAGS, WEATHER_AUTHORING_CELESTIAL_OPTIONS, WEATHER_AUTHORING_ICON_OPTIONS, RESOURCE_AUTHORING_REFRESH_OPTIONS, AUTHORING_ALL_REGIONS_LABEL };

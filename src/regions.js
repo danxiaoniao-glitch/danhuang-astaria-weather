@@ -3,6 +3,7 @@
 
 // Formal default geography. Author-reviewed boundaries and microclimates are data, not runtime patches.
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, LEGACY_GEO_REDIRECTS, LEGACY_REGION_TERMS, LEGACY_SUBREGION_REDIRECTS, LEGACY_SUBREGION_TERMS } = require('./catalog/geoCatalog');
+const { SANCTUARIES } = require('./catalog/environmentTextCatalog');
 
 function regionsFreezeBase(value) {
   if (!value || typeof value !== 'object') return value;
@@ -13,20 +14,19 @@ const BASE_REGIONS = regionsFreezeBase(REGIONS);
 let regionsGeoHooks = {};
 function installGeoRuntimeHooks(hooks) { regionsGeoHooks = { ...regionsGeoHooks, ...hooks }; }
 
+function applySanctuaryText(sanctuary, config) {
+  if (!sanctuary || !config) return sanctuary;
+  const { desc, ...local } = Object.hasOwn(config.sanctuaries || {}, sanctuary.name) ? config.sanctuaries[sanctuary.name] : {};
+  const prompts = { ...config.prompts, ...local };
+  return desc || Object.keys(prompts).length ? {
+    ...sanctuary, ...(desc && { desc }), ...(Object.keys(prompts).length && { prompts })
+  } : sanctuary;
+}
+
 function getSubRegionsForRegion(regionId) {
   const reg = REGION_BY_ID[regionId];
   return (reg && Array.isArray(reg.subRegions)) ? reg.subRegions : [];
 }
-
-// Five climate barrier sanctuaries defined in [DLC][天气][世界天象总览]
-const SANCTUARIES = [
-  { name: '雾晶学院结界', pattern: /雾晶学院|汐潮学园区|伯伦斯.*学院|^学院(?:区)?(?:$|[-－·])/, regionId: 'bernes_fog', desc: '学院细雨结界隔绝外界浓毒海雾与严寒暴风' },
-  { name: '瓦伦蒂亚内城', pattern: /瓦伦蒂亚(?!.*外环)|诺瓦·瓦伦蒂亚/, regionId: 'endless_trees', desc: '大型气候法阵护持，城内免受极端暴雨与腐雨直袭' },
-  { name: '时钟塔内城', pattern: /时钟塔(?!.*外)/, regionId: 'augustium', desc: '时钟塔魔导结界稳固城内温湿与晴雨' },
-  { name: '潮汐王座内环', pattern: /潮汐王座(?!.*(外环|漂流环礁))/, regionId: 'solentis', desc: '深海潮汐结界庇护内环海域免受狂风巨浪侵袭' },
-  { name: '伯伦斯枢纽', pattern: /伯伦斯枢纽|伯伦斯法环(?!.*(雾晶|外))/, regionId: 'bernes_fog', desc: '高空公理结界维持云巅枢纽恒温晴朗' },
-  { name: '皇宫内院结界', pattern: /(?:帝国|艾瑟嘉德)?皇宫内院|圣殿内院/, regionId: 'augustium', desc: '恒温常润魔导结界隔绝外界风雨严寒' }
-];
 
 // Explicit mapping from uid=105 11 admin regions + disaster name -> exact meteorological region IDs
 const ADMIN_TO_REGIONS = {
@@ -208,6 +208,7 @@ function resolveLocation(rawLocation, opts = {}) {
 
   if (regionsGeoHooks.sanctuary) sanctuary = regionsGeoHooks.sanctuary(loc, region, subRegion, sanctuary);
   if (landmark?.sanctuary) sanctuary = { name: landmark.name, desc: landmark.notes || '', regionId: region.id };
+  sanctuary = applySanctuaryText(sanctuary, opts.sanctuaryConfig);
 
   const isIndoor = /(?:室内|屋内|房间|酒馆内|旅馆内|宫殿内|大殿|教堂内|书房|地窖|密室|工坊内|帐篷内|石屋|木屋|地下城|矿坑深处)/.test(loc);
   const isMaritime = /(?:无尽海|苍白海|海峡|远洋|大洋|海面|甲板|商船|客船|战船|破冰船|海船|船上)/.test(loc);
@@ -260,7 +261,7 @@ module.exports = {
   REGION_BY_ID,
   SUBREGION_BY_ID,
   getSubRegionsForRegion,
-  SANCTUARIES,
+  SANCTUARIES, applySanctuaryText,
   ADMIN_TO_REGIONS,
   mapDisasterToRegions,
   resolveLocation

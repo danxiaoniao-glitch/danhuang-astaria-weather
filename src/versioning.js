@@ -2,7 +2,9 @@
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
-const SCRIPT_VERSION = '2.0.2';
+const { expandWorldbookPackRows } = require('./lorePack');
+
+const SCRIPT_VERSION = '2.0.3';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -131,7 +133,7 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
   const expectedWbSem = parseSemVer(o.worldbookVersion || WORLDBOOK_VERSION)
     || parseSemVer(deriveWorldbookVersion(scriptSem));
   const minWbSem = parseSemVer(o.minWorldbookVersion || MIN_WORLDBOOK_VERSION) || expectedWbSem;
-  const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
+  const list = expandWorldbookPackRows(rawEntries);
 
   const overviewEntries = [];
   const loreEntries = [];

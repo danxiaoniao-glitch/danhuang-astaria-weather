@@ -61,10 +61,12 @@ const UI_MODULES = [
 const CATALOG_MODULES = [
   'catalog/calendarCatalog.js',
   'catalog/geoCatalog.js',
-  'catalog/xsmLexiconCatalog.js',
+  'catalog/domainSignalCatalog.js',
   'catalog/weatherLoreCatalog.js',
   'catalog/creatureEcologyCatalog.js',
-  'catalog/authoringCatalog.js'
+  'catalog/xsmLexiconCatalog.js',
+  'catalog/authoringCatalog.js',
+  'catalog/environmentTextCatalog.js'
 ];
 
 const ORDER_PLAYER = [
@@ -81,12 +83,14 @@ const ORDER_PLAYER = [
   'poolAdmission.js',
   'xsmYamlLexicon.js',
   'xsmYamlCompiler.js',
+  'dossierParser.js',
+  'environmentTextConfig.js',
+  'lorePack.js',
   'versioning.js',
   'envKernel.js',
   'domainSignals.js',
   'weatherLegacyPresets.js',
   'weatherRuleEngine.js',
-  'dossierParser.js',
   'loreScanner.js',
   'domainRegistry.js',
   'creatures.js',
@@ -126,7 +130,7 @@ function stripCommonJs(code, filename) {
   // Keep generated bundles stable regardless of the checkout's working-tree EOL.
   code = String(code).replace(/\r\n/g, '\n');
   // Remove single- or multi-line destructured require(...) lines referencing relative local modules (./ or ../)
-  let out = code.replace(/^\s*const\s+\{[\s\S]*?\}\s*=\s*require\(['"](?:\.\.?\/)+[^'"]+['"]\);\s*\r?\n?/gm, '');
+  let out = code.replace(/^\s*const\s+\{[^{}]*\}\s*=\s*require\(['"](?:\.\.?\/)+[^'"]+['"]\);\s*\r?\n?/gm, '');
   // Remove trailing module.exports = { ... }; (including pure re-export files where require was stripped above)
   out = out.replace(/(?:^|\r?\n)\s*module\.exports\s*=\s*\{[\s\S]*?\};\s*$/m, '\n');
   return `// ---- ${filename} ----\n${out.trim()}\n`;
@@ -553,7 +557,8 @@ function compactBundleModule(code, relPath) {
   }
 
   const compacted = `// ---- ${relPath} ----\n` + out.join('').trim();
-  new Function(compacted);
+  try { new Function(compacted); }
+  catch (error) { throw new Error(`[build.js] Invalid compacted module: ${relPath}`, { cause: error }); }
   return compacted;
 }
 

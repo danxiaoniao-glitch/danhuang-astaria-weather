@@ -1,13 +1,12 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity } = require('./loreScanner');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, getEffectiveGeo } = require('./effectiveGeo');
-const PHENO_SEVERITIES = [ ['极轻度','trace',1.25],['轻度','light',1],['中度','moderate',0.75],['剧烈','severe',0.45],['极端剧烈','extreme',0.08] ];
-const PHENO_DRIVERS = { 炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance' };
-const PHENO_SLOT_IDS = ['heat','cold','drought','mana','imbalance'];
-const PHENO_VALENCE_LABELS = { good:'良性', neutral:'中性', bad:'恶性' };
+const { PHENO_SEVERITIES, PHENO_DRIVERS, PHENO_SLOT_IDS, PHENO_VALENCE_LABELS, PHENO_AFTERMATH_SLOT_CODES, PHENO_WEATHER_PREDICATES } = require('./catalog/domainSignalCatalog');
+const { GEO_SITE_LABELS } = require('./catalog/geoCatalog');
+const { CALENDAR_OPENING_SEASONS } = require('./catalog/calendarCatalog');
 
 function phenoPositiveWeight(raw) {
   const value = typeof raw === 'string' ? Number(raw) : raw;
@@ -42,8 +41,7 @@ function phenoGeography(macro, subs, legacy) {
   }
   if (!macro && !subs) {
     const regions = parseRegionIds(area,false,false);
-    const siteTags = Object.entries({海岸:'coast',森林:'forest',高寒:'cold',荒漠:'desert',沼泽:'swamp',火山:'volcanic',城镇:'citySquare'})
-      .filter(([k])=>area.includes(k)).map(([,t])=>t);
+    const siteTags = Object.entries(GEO_SITE_LABELS).filter(([id,label])=>!['indoor','sanctuary'].includes(id)&&area.includes(label)).map(([id])=>id);
     return {regions,subRegions:parseSubRegionIds('',area,regions)||effGeoLegacySubIds(area),siteTags,excludedRegions,excludedSubRegions};
   }
   const regions=/^无/.test(area)?[]:regionIds(area);
@@ -62,7 +60,7 @@ function phenoTime(text) {
   const excludedMonths = clauses.filter(c=>/除外|不发|禁发/.test(c)).flatMap(c=>parseMonths(c.replace(/全年/g,''))||[]);
   const preferredMonths = annual ? clauses.filter(c=>/尤以/.test(c)).flatMap(c=>parseMonths(c)||[]) : [];
   const months = !annual && /\d/.test(text) ? parseMonths(text)||[] : [];
-  const seasons = annual || months.length ? [] : ['春','夏','秋','冬'].flatMap((s,i)=>text.includes(s)?[i]:[]);
+  const seasons = annual || months.length ? [] : CALENDAR_OPENING_SEASONS.flatMap(([s],i)=>text.includes(s)?[i]:[]);
   return {months,seasons,excludedMonths,preferredMonths,nightOnly:/之夜(?!后)|夜晚/.test(text),
     excludeWeatherKinds:/无雨雪/.test(text)?['rain_light','rain','storm','snow']:/无雪/.test(text)?['snow']:[]};
 }
@@ -134,10 +132,6 @@ function phenoCopyExplicitRule(value) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, phenoCopyExplicitRule(item)]));
 }
 
-const PHENO_WEATHER_PREDICATES = {
-  风暴:'storm',暴风:'storm',暴雨:'storm:rain',暴雪:'storm:snow',雷暴:'storm:thunder',起风:'wind',强风:'wind',
-  风沙:'sand',扬沙:'sand',沙暴:'storm:sand_heat',沙尘暴:'storm:sand_heat',雨:'rain',降水:'rain',太阳雨:'name:太阳雨',雪:'snow'
-};
 function phenoWeatherMatches(predicate, weather, names) {
   const kind=typeof weather==='string'?weather:weather?.kind;
   const icon=weather?.icon;
@@ -189,7 +183,7 @@ function phenoParseCrossTickEffects(text) {
   if(durationMatch&&(!Number.isFinite(days)||days<0.25||days>8))return [];
   const duration=durationMatch?Math.max(1,Math.round(days*4)):8;
   const body=durationMatch?raw.slice(0,durationMatch.index).trim():raw;
-  const aliases={...PHENO_DRIVERS,热:'heat',寒:'cold',干旱:'drought',安全度:'safety',生态失衡:'imbalance',炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance'};
+  const aliases=PHENO_AFTERMATH_SLOT_CODES;
   const magnitude={微幅:8,小幅:15,温和:15,略微:15,无程度:24,大幅:38,剧烈:52};
   const effects=[];
   const groups=[];
@@ -262,7 +256,7 @@ const { poolAdmMatchGeo, poolAdmMatchSky, poolAdmResolve } = require('./poolAdmi
 
 function parsePhenomenaEntries(source) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
-  return Object.values(rows || {}).flatMap(raw=>{
+  return expandWorldbookPackRows(Object.values(rows || {})).flatMap(raw=>{
     const w3Entity=classifyWorldbookEntry(raw)?.domain==='phenology'?w3ReadEntity(raw):null;
     const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw?.comment || raw?.name)?.[1] || w3Entity?.name;
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
@@ -275,6 +269,12 @@ function parsePhenomenaEntries(source) {
     const conditions = phenoConditions(field('出现条件'), time);
     const volume = field('现象归卷') || undefined;
     const aftermath = field('跨槽改写') || undefined;
+    const durationText = field('持续时间') || (w3Entity && /[（(]\s*持续\s*([^）)]+)[）)]/.exec(aftermath || '')?.[1]?.trim()) || '';
+    const scopeText = field('影响广度') || (w3Entity ? field('出现大区','适用大区') : '');
+    const salienceText = field('显著度') || (w3Entity ? severity : '');
+    const aliases = loreScannerAliases(raw, name, dossier.fields);
+    // No invented properties on historical rows that never declared banner data or aliases.
+    const bannerFields = w3Entity || durationText || scopeText || salienceText ? { durationText, scopeText, salienceText } : {};
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const legacy=readAstariaRuleBlock(raw.content,'phenology-rules')||{};
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null, explicitRule=authored?.rule||legacy;
@@ -327,7 +327,8 @@ function parsePhenomenaEntries(source) {
       {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded)}):null;
     return [rememberLoreAuthorSource({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category:hasNatural?(PHENO_VALENCE_LABELS[rule.valence]||nature):nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
-      severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
+      ...(w3Entity || aliases.length ? { aliases } : {}),...bannerFields,
+      severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象','现象表现','场景表现'),
       hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:hasNatural?rule.volume:volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
 }

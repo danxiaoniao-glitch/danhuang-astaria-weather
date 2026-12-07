@@ -21,7 +21,9 @@ const {
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
 const { getLoreAuthorSource } = require('../../loreScanner');
-const { biomeLexTable, biomeLexResolve, biomeLexScan } = require('../../biomeLexicon');
+const { GEO_BIOME_LABELS, GEO_BIOME_OPTIONS, biomeLexResolve, biomeLexScan } = require('../../catalog/geoCatalog');
+const { CALENDAR_PERIOD_OPTIONS } = require('../../catalog/calendarCatalog');
+const { RESOURCE_AUTHORING_REFRESH_OPTIONS, AUTHORING_ALL_REGIONS_LABEL } = require('../../catalog/authoringCatalog');
 const { parseW3ResourceEntries } = require('../../floraMaterialPool');
 const resourceStudioParseW3ResourceEntries = parseW3ResourceEntries;
 
@@ -86,7 +88,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fields['出现大区'] = form.allRegions ? '全大陆' : (regionNames.length ? regionNames.join('、') : '无');
     if (subNames) fields['出现子区'] = subNames;
     if (String(form.citiesText || '').trim()) fields['出现城市/区域'] = String(form.citiesText).trim();
-    const terrainText = (form.terrains || []).map(t => (biomeLexTable.find(row => row.id === t) || {}).label || t).join('、');
+    const terrainText = (form.terrains || []).map(t => GEO_BIOME_LABELS[t] || t).join('、');
     if (terrainText) fields['出现地貌'] = terrainText;
     if (String(form.seasonText || '').trim()) fields['时令'] = String(form.seasonText).trim();
     if (String(form.periodsText || '').trim()) fields['触发时段'] = String(form.periodsText).trim();
@@ -193,15 +195,15 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         { key: 'category', type: 'text', label: isPlant ? '植物分类' : '材料分类', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'grade', type: 'text', label: '品质与层级', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'imageUrl', type: 'text', label: '图鉴配图外链', placeholder: 'https://…（直链 URL，留空则无配图）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
-        { key: 'refreshMode', type: 'select', label: '刷新模式', options: [['', '默认按需伴生'], ['仅图鉴', '仅图鉴']], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel' },
+        { key: 'refreshMode', type: 'select', label: '刷新模式', options: RESOURCE_AUTHORING_REFRESH_OPTIONS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel' },
         ...(!isPlant ? [{ key: 'sourceCreature', type: 'text', label: '来源生物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' }] : []),
-        { key: 'regionIds', type: 'region-select', allKey: 'allRegions', allLabel: '全大陆', label: '出现大区（多选）', options: resolveStudioRegionOptions(opts) },
+        { key: 'regionIds', type: 'region-select', allKey: 'allRegions', allLabel: AUTHORING_ALL_REGIONS_LABEL, label: '出现大区（多选）', options: resolveStudioRegionOptions(opts) },
         { key: 'subRegionIds', type: 'multiselect', label: '出现子区', options: resolveStudioSubRegionOptions(opts), rowClass: 'aw-dev-row' },
         { key: 'subRegionsText', type: 'text', label: '子区文本补充', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'citiesText', type: 'text', label: '出现城市/区域', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
-        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: biomeLexTable.map(row => [row.id, row.label]), rowClass: 'aw-dev-row' },
+        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: GEO_BIOME_OPTIONS, rowClass: 'aw-dev-row' },
         { key: 'seasonText', type: 'text', label: '时令', placeholder: '全年皆可 / -3月、-4月', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
-        { key: 'periodsText', type: 'text', label: '触发时段', placeholder: '清晨、正午、黄昏、夜晚', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'periodsText', type: 'text', label: '触发时段', placeholder: CALENDAR_PERIOD_OPTIONS.map(([,label])=>label).join('、'), rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'note', type: 'textarea', label: '背后的故事 / 旅人手记', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
         { key: 'appearance', type: 'textarea', label: '外观特征', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
         ...(!isPlant ? [{ key: 'physicalTraits', type: 'textarea', label: '物理性状', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' }] : []),

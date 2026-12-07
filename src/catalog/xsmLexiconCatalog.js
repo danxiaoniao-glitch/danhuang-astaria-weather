@@ -1,4 +1,7 @@
 // This table is the only vocabulary shared by the forward and reverse compilers.
+const { CALENDAR_PERIOD_TERMS, PERIODS, CALENDAR_OPENING_SEASONS } = require('./calendarCatalog');
+const { WEATHER_TIER_ROWS, SKY_WEATHER_ROWS, SKY_JUST_CLEARED_LABEL, PHENO_SEVERITY_ROWS, PHENO_VALENCE_ROWS, PHENO_SLOT_ROWS, PHENO_SLOT_IDS } = require('./domainSignalCatalog');
+const { CREATURE_RARITIES } = require('./creatureEcologyCatalog');
 const xsmYamlLexicon = (() => {
   const sections=Object.fromEntries(['环境条件','生态偏好','抽选调度','环境修正','伴生修正','跨槽余波'].map(k=>[k,k]));
   Object.assign(sections,{触发条件:'环境条件',出现门限:'环境条件'});
@@ -12,17 +15,20 @@ const xsmYamlLexicon = (() => {
   const num=(min,max,integer=false)=>({range:[min,max],integer});
   const en=enumId=>({enumId});
   const reserved={status:'reserved'};
-  e('tier',pairs('大区|区域/星穹|星象/微观|局部/魔力/神恩/尊位/灾厄','region celestial micro mana grace sovereign disaster'));
+  const sharedRows=rows=>rows.map(({names,id})=>[names,id]);
+  e('tier',sharedRows(WEATHER_TIER_ROWS));
   e('disaster',pairs('剧烈天象|L1|剧烈天象(L1)/自然天灾|L2|自然天灾(L2)/超常灾厄|L3|超常灾厄(L3)','L1 L2 L3'));
   e('icon',pairs('晴日|晴/晴夜/间晴/阴云/浓雾/风/雨/雷暴/降雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
-  e('period',[...pairs('清晨|晨/正午|午|午后/黄昏|暮|傍晚/夜晚|夜|深夜','morning noon dusk night'),['白昼',['morning','noon','dusk']],['晨暮',['morning','dusk']],['全天|不限',null]]);
-  e('weather',[...pairs('晴朗|晴/小雨|微雨/雨|阴雨|降雨/暴雨|风暴|雷暴/降雪|雪/起雾|雾|浓雾/大风|风|狂风/多云|阴/间晴/暴风雪|暴雪/沙暴|沙尘暴','clear rain_light rain storm snow mist wind cloudy partly storm:snow storm:sand_heat'),['不限|任意',null]]);
-  e('condition',[...pairs('极寒晴夜/降雪或严寒','clear_cold snow_or_cold'),...pairs('任意|不限/晴朗|晴/小雨|微雨/雨|阴雨|降雨/暴雨|风暴|雷暴/降雪|雪/起雾|雾|浓雾/大风|风|狂风/多云|阴/间晴','any clear rain_light rain storm snow mist wind cloudy partly')]);
+  const xsmPeriodAliases={noon:CALENDAR_PERIOD_TERMS[1].extra[0],dusk:CALENDAR_PERIOD_TERMS[2].affinity[0],night:CALENDAR_PERIOD_TERMS[3].qualifier};
+  e('period',[...CALENDAR_PERIOD_TERMS.map(({id,label},i)=>[[label,PERIODS[i].label,xsmPeriodAliases[id]].filter(Boolean).join('|'),id]),[CALENDAR_PERIOD_TERMS[1].qualifier,['morning','noon','dusk']],['晨暮',['morning','dusk']],['全天|不限',null]]);
+  const xsmWeatherRows=sharedRows(SKY_WEATHER_ROWS.filter(row=>row.names));
+  e('weather',[...xsmWeatherRows,['不限|任意',null]]);
+  e('condition',[...pairs('极寒晴夜/降雪或严寒/任意|不限','clear_cold snow_or_cold any'),...xsmWeatherRows.filter(([,id])=>!id.includes(':'))]);
   e('climate',pairs('极地/副极地海洋/温带平原|大陆性/雾岸/高山/草原/火山地热/龙域荒野/魔法林海岸/热带雨林/死灵沼泽/干旱沙漠/热带海洋/暴风沙漠/高寒山地','arctic subarctic_maritime temperate_plain mist_coast high_alpine steppe volcanic_geothermal dragon_wild magical_forest_coast rainforest necrotic_swamp arid_desert tropical_marine storm_desert alpine_cold'));
   e('celestial',pairs('满月魔力涨潮|魔力涨潮/新月魔力落潮|魔力落潮/银月观测窗|弓与翼观测窗/流星雨极盛/天帷大彗最盛期|大彗最盛/大彗白昼可见/星钟归中','blueMoon.manaTide blueMoon.manaEbb silverMoon.bowAndWingsWindow meteorPeak cometPeak cometDaylight skyClockWindow'));
   e('reservedCelestial',pairs('青月满月/赤月朔暗/三轮同辉/流星雨窗口','blueMoon.isFull redMoon.isNew tripleMoon meteorWindow'));
   e('tag',pairs('海岸|沿海/海洋|远海/森林|密林/雨林/高山|山脉|峰岭/冰原/雪原/极寒/沙漠|沙海/草原/荒原/沼泽/湿地/火山/地热|温泉/峡谷/遗迹|废墟/古战场/亡灵地/城市|城邦/港口/学院/教堂|圣所/街巷/官道|商道/河流|溪流/湖泊/室内/高地/云海/高崖/矿区','coast ocean forest rainforest mountain glacier snowfield arctic desert steppe grassland swamp wetland volcano hotspring canyon ruins battlefield undead city port academy church alley road river lake indoor high_altitude cloudsea cliff mineral'));
-  e('rarity',['常见','偶见','罕见','奇珍','传说'].map(value=>[value,value]));
+  e('rarity',CREATURE_RARITIES.map(value=>[value,value]));
   e('size',pairs('微型|小型/中型|常规/大型/巨型|超巨型','tiny medium large colossal'));
   e('trophic',pairs('草食|植食/掠食|肉食/食魔|吸魔/食岩|矿食/食腐|腐食/杂食','herbivore predator mana_feeder lithovore necrotic_scavenger omnivore'));
   e('social',pairs('独居/群居|集群/迁徙|洄游','solitary pack_herd migratory'));
@@ -32,13 +38,13 @@ const xsmYamlLexicon = (() => {
   e('schedule',[...pairs('昼行/夜行','day night'),['全天|不限',null]]);
   e('cold',pairs('极寒适应/酷热适应/干热生境/不限','extremeCold extremeHeat dryHabitat any'));
   e('water',pairs('深水/海岸海域/需有水/不限','deepWater marine aquatic any'));
-  e('season',pairs('春|春季/夏|夏季/秋|秋季/冬|冬季','春 夏 秋 冬'));
+  e('season',CALENDAR_OPENING_SEASONS.map(([short,label])=>[`${short}|${label}`,short]));
   e('affinity',pairs('晴朗|晴/雨|降雨|小雨/雷暴/暴风雪|暴雪/降雪|雪/雾|浓雾|起雾/风|大风/沙暴|沙尘暴/满月涨潮|满月魔力涨潮|魔力涨潮','clear rain thunder snowstorm snow mist wind sand tide'));
-  e('valence',pairs('良性|好/中性/恶性|坏','good neutral bad'));
-  e('severity',pairs('极轻度/轻度/中度/剧烈/极端剧烈|极度剧烈','trace light moderate severe extreme'));
+  e('valence',sharedRows(PHENO_VALENCE_ROWS));
+  e('severity',sharedRows(PHENO_SEVERITY_ROWS));
   const axis={temp:'寒暑|寒暑轴|气温指数|温度指数',moist:'水汽|水汽轴|湿度|湿度轴|干湿',magic:'魔力|魔力浓度|魔力轴|灵气浓度|以太浓度',celsius:'摄氏温度|摄氏度|实际气温',safety:'安全度|安全|治安度|环境治安|动态安全度',habitatSafety:'生境安全|野外安全|栖息安全',intensity:'气候烈度|气候剧烈|天候烈度|环境烈度',vitality:'生机丰饶度|生态活力|生机度',humanActivity:'人烟喧嚣度|人类活动|人烟度',windSpeed:'环流风速|风速',food:'食物丰度|食物可得量'};
   e('axis',Object.entries(axis).map(([v,n])=>[n,v]));
-  const slots=[['炽暖槽|热量槽|暑气槽|炽暖蓄压|炽暖','heat'],['严寒槽|寒意槽|凛冬槽|严寒蓄压|严寒','cold'],['旱燥槽|干旱槽|燥气槽|旱燥蓄压|旱燥','drought'],['魔力槽|魔潮槽|魔力蓄压|魔力','mana'],['失衡槽|紊乱槽|异变槽|失衡蓄压|失衡','imbalance']];
+  const slots=PHENO_SLOT_ROWS.map(({id,xsm,short})=>[`${xsm}|${short}`,id]);
   e('slot',slots);e('aftermath',[...slots.map(([n,v])=>[v==='mana'?n.split('|').slice(0,-1).join('|'):n,`slot.${v}`]),[axis.safety,'axis.safety']]);
   e('companion',[[axis.temp,'temperature'],[axis.moist,'moisture'],[axis.magic,'mana'],[axis.safety,'safety'],[axis.intensity,'intensity']]);
   for(const d of Object.keys(fields)){
@@ -64,8 +70,8 @@ const xsmYamlLexicon = (() => {
       for(const k of ['temp','moist','magic','celsius'])ax(g,k,`axes.${k}`);
       A(g,'条件轴覆写','objects','axes.conditionalOverrides');L(`${g}.条件轴覆写`,'非天色','whenNotBaseKinds','weather');A(`${g}.条件轴覆写`,'月份','months','whenMonths');
       for(const k of ['temp','moist','magic'])ax(`${g}.条件轴覆写`,k,k);
-      A(g,'前置天气','weatherPremise','sky.allowedBaseKinds');E(g,'天气前提','sky.weatherCondition','condition');L(g,'排除天气','sky.forbidBaseKinds','weather');A(g,'雨后初晴','bool','sky.requireJustCleared');L(g,'气候类型','sky.allowedClimates','climate');
-      A(g,'任一天气触发','triggers','sky.anyOfTriggers');A(`${g}.任一天气触发`,'雨后初晴','bool','justCleared');A(`${g}.任一天气触发`,'暗夜','bool','darkSky');L(`${g}.任一天气触发`,'基础天色','baseKinds','weather');L(`${g}.任一天气触发`,'气候类型','climates','climate');A(`${g}.任一天气触发`,'天色与标签','object','baseAndTag');
+      A(g,'前置天气','weatherPremise','sky.allowedBaseKinds');E(g,'天气前提','sky.weatherCondition','condition');L(g,'排除天气','sky.forbidBaseKinds','weather');A(g,SKY_JUST_CLEARED_LABEL,'bool','sky.requireJustCleared');L(g,'气候类型','sky.allowedClimates','climate');
+      A(g,'任一天气触发','triggers','sky.anyOfTriggers');A(`${g}.任一天气触发`,SKY_JUST_CLEARED_LABEL,'bool','justCleared');A(`${g}.任一天气触发`,'暗夜','bool','darkSky');L(`${g}.任一天气触发`,'基础天色','baseKinds','weather');L(`${g}.任一天气触发`,'气候类型','climates','climate');A(`${g}.任一天气触发`,'天色与标签','object','baseAndTag');
       for(const [n,k,id] of [['基础天色','baseKinds','weather'],['大区标签','regionTags','tag'],['场地标签','siteTags','tag']])L(`${g}.任一天气触发.天色与标签`,n,k,id);
       A(`${g}.大区或微地貌`,'适用大区','region','regionIds');L(`${g}.大区或微地貌`,'微观地貌','microTags','tag');
       L(g,'星穹条件','celestial.allOfGates','celestial');L(g,'星穹任一','celestial.anyOfGates','celestial');
@@ -73,7 +79,7 @@ const xsmYamlLexicon = (() => {
       E(q,'抽选通道','pool.channel','channel');A(q,'权重倍率','number','pool.weightMultiplier',num(.05,10));A(q,'追猎别名','texts','chaseAliases');A(q,'与全局魔潮互斥','bool','pool.conflictWithGlobalMana');
       A(q,'优先检定','object','pool.priorityStep');const pr=`${q}.优先检定`;
       A(pr,'顺序','number','order',num(1,Number.MAX_SAFE_INTEGER,true));for(const [n,k] of [['基础概率','baseOdds'],['追猎概率','chasedOdds'],['降权概率','blockedOdds']])A(pr,n,'number',k,num(0,1));
-      L(pr,'星穹前提','whenCelestialGates','celestial');A(pr,'适用大区','region','whenRegionIds');L(pr,'场地标签','whenSiteTags','tag');L(pr,'触发时段','whenPeriods','period');A(pr,'雨后初晴','bool','requireJustCleared');A(pr,'要求启用条目','text','requiresEnabled');
+      L(pr,'星穹前提','whenCelestialGates','celestial');A(pr,'适用大区','region','whenRegionIds');L(pr,'场地标签','whenSiteTags','tag');L(pr,'触发时段','whenPeriods','period');A(pr,SKY_JUST_CLEARED_LABEL,'bool','requireJustCleared');A(pr,'要求启用条目','text','requiresEnabled');
       A(q,'星穹提率','object','pool.boostMacroGateOn');E(`${q}.星穹提率`,'星穹前提','celestialGate','celestial');A(`${q}.星穹提率`,'门控概率','number','gateProb',num(0,1));
       for(const [n,k] of [['寒暑','temp'],['水汽','moist'],['魔力','magic']])A(m,`${n}偏移`,'delta',`effects.axisDeltas.${k}`,num(-50,50));
       A(m,'安全度偏移','delta','effects.safetyDelta',num(-100,100));A(m,'槽位推力','pulses','effects.slotPulses');A(m,'覆写天色','object','effects.baseOverride');const b=`${m}.覆写天色`;
@@ -118,7 +124,7 @@ const RULE_PREDICATE_OPERATORS = Object.freeze({ equal: '==', notEqual: '!=', gr
 const DOMAIN_SIGNAL_PRESETS = Object.freeze({
   '极简地域时令': Object.freeze(['geo.regions','time.seasons']),
   '气候三轴与晴雨': Object.freeze(['geo.regions','sky.weatherKinds','axis.temperature','axis.moisture','axis.mana']),
-  '五槽物候与跨系统伴生': Object.freeze(['slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance','upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
+  '五槽物候与跨系统伴生': Object.freeze([...PHENO_SLOT_IDS.map(id=>`slot.${id}`),'upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
 });
 module.exports={xsmYamlLexicon, RULE_PREDICATE_OPERATORS, DOMAIN_SIGNAL_PRESETS};
 

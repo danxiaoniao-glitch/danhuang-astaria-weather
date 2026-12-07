@@ -815,11 +815,14 @@ function createMapVeilAndFx(ctx) {
     }
     const phenology = readPhenology(snap, getOpts());
     const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
+    const phenoBanners = Array.isArray(phenology?.bannerItems) ? phenology.bannerItems : [];
     const asc = snap.ascension;
     const showSovereign = Boolean(asc && asc.active);
+    const cel = snap?.celestial || null;
+    const t = snap?.time || {};
 
     let html = '';
-    if (snap.eternalNight || globalList.length || showSovereign) {
+    if (snap.eternalNight || globalList.length || phenoBanners.length || showSovereign) {
       html += '<div class="aw-global-stack" data-aw-global-stack="1">';
       if (showSovereign) {
         const sovTier = asc.tierLabel || '第六层级';
@@ -832,7 +835,13 @@ function createMapVeilAndFx(ctx) {
       }
       globalList.forEach(gp => {
         const cls = gp.kind === 'disaster' ? 'aw-global-banner aw-global-banner--warn' : 'aw-global-banner aw-global-banner--mana';
-        html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name)}" title="${esc(gp.summary || gp.name)}（全大陆共见天象 · 点击查看图鉴）">${renderWeatherIcon(gp.icon || 'celestial', UI.iconMode, 13)}<span>${esc(gp.tagLabel || gp.name)} · 全域生效</span></button>`;
+        const durSuffix = gp.durationText ? ` · 持续：${gp.durationText}` : ' · 全域生效';
+        html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name)}" title="${esc(gp.summary || gp.name)}（全大陆共见天象 · 点击查看图鉴）">${renderWeatherIcon(gp.icon || 'celestial', UI.iconMode, 13)}<span>${esc(gp.tagLabel || gp.name)}${esc(durSuffix)}</span></button>`;
+      });
+      phenoBanners.forEach(pb => {
+        if (!pb || !pb.name || globalList.some(g => g.name === pb.name)) return;
+        const durText = pb.durationText ? ` · 持续：${pb.durationText}` : (pb.scopeText ? ` · ${pb.scopeText}` : ' · 广域显现');
+        html += `<button type="button" class="aw-global-banner aw-global-banner--mana" data-aw-pheno-jump="${esc(pb.name)}" title="${esc(pb.summary || pb.name)}（大型现象显现 · 点击查看图鉴）">${renderWeatherIcon(pb.icon || 'magic', UI.iconMode, 13)}<span>${esc(pb.name)}${esc(durText)}</span></button>`;
       });
       html += '</div>';
     }
@@ -869,7 +878,7 @@ function createMapVeilAndFx(ctx) {
           moons.forEach(item => {
             const detail = ephemerisDetailLines(item).join('；');
             const illum = Number(String(detail).match(/(\d+(?:\.\d+)?)\s*%/)?.[1] || 0);
-            const tint = item.color || (/赤月/.test(item.name || item.raw) ? '#f97316' : /银月/.test(item.name || item.raw) ? '#e2e8f0' : '#34d399');
+            const tint = /赤月/.test(item.name || item.raw) ? '#f97316' : /银月/.test(item.name || item.raw) ? '#e2e8f0' : '#34d399';
             html += `<span class="aw-moon-chip">${renderMoonDot(illum, tint)} ${esc(item.name || item.raw)}${detail ? `：${esc(detail)}` : ''}</span>`;
           });
           html += '</div>';
@@ -879,10 +888,8 @@ function createMapVeilAndFx(ctx) {
         bodies.forEach(item => {
           const name = item.name || item.raw || '未命名天体';
           const lines = ephemerisDetailLines(item);
-          html += `<div class="aw-astro-body-row"><b style="color:${esc(item.color || 'inherit')}">${esc(name)}</b>${lines.map(line => `<div>${esc(line)}</div>`).join('')}</div>`;
-          if (/天帷大彗/.test(name) && lines.some(line => /可见|回归/.test(line))) {
-            html += `<button type="button" class="aw-tag-pill" data-aw-comet-jump="1" title="在图鉴查看天帷大彗">天帷大彗 · 查看图鉴</button>`;
-          }
+          const colorBadge = item.color ? ` <span style="opacity:0.75;font-weight:400">[${esc(item.color)}]</span>` : '';
+          html += `<div class="aw-astro-body-row"><b>${esc(name)}${colorBadge}</b>${lines.map(line => `<div>${esc(line)}</div>`).join('')}</div>`;
         });
         html += '</div>';
         if (ephemeris.meteorForecast) {
@@ -892,8 +899,53 @@ function createMapVeilAndFx(ctx) {
         html += '</div>';
       }
       html += '</div>';
+    } else if (cel && t && t.year != null) {
+      const rm = cel.redMoon || {};
+      const sm = cel.silverMoon || {};
+      const bm = cel.blueMoon || {};
+      const upcoming = Array.isArray(cel.upcoming) ? cel.upcoming : [];
+      const nextTag = upcoming[0] ? `${upcoming[0].label}（${upcoming[0].daysUntil}日后）` : '星轨平稳';
+      html += '<div class="aw-astro-card" data-aw-legacy-calendar="1">';
+      html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
+      html += `<span class="aw-astro-title">阿斯塔利亚星象历 · ${esc(t.era || '星环纪元')} ${t.year}年${t.month}月${t.day}日</span>`;
+      html += `<span class="aw-tag-pill">${esc(t.seasonLabel || '')} · ${esc(t.periodLabel || '')}</span>`;
+      if (UI.astroCollapsed) {
+        html += `<span class="aw-moons-row" style="margin-left:2px">
+          <span class="aw-moon-chip" title="赤月 · ${esc(rm.phase || '')}">${renderMoonDot(rm.illum, '#f97316')}赤${esc(rm.phase || '')}</span>
+          <span class="aw-moon-chip" title="银月 · ${esc(sm.phase || '')}">${renderMoonDot(sm.illum, '#e2e8f0')}银${esc(sm.phase || '')}</span>
+          <span class="aw-moon-chip" title="青月 · ${esc(bm.phase || '')}">${renderMoonDot(bm.illum, '#34d399')}青${esc(bm.phase || '')}</span>
+        </span>`;
+        html += `<span class="aw-tag-pill" title="近期星象">${esc(nextTag)}</span>`;
+      }
+      html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span>`;
+      html += '</div>';
+      if (!UI.astroCollapsed) {
+        html += '<div class="aw-astro-body">';
+        html += '<div class="aw-moons-row">';
+        html += `<span class="aw-moon-chip" title="${esc(rm.note || '')}">${renderMoonDot(rm.illum, '#f97316')} <b>赤月</b>(火·3.5日)：${esc(rm.phase || '')}${rm.eclipse ? ' · 月食!' : ''}</span>`;
+        html += `<span class="aw-moon-chip" title="${esc(sm.note || '')}">${renderMoonDot(sm.illum, '#e2e8f0')} <b>银月</b>(霜·7日)：${esc(sm.phase || '')}${sm.bowWings ? ' · 弓与翼' : ''}</span>`;
+        html += `<span class="aw-moon-chip" title="${esc(bm.note || '')}">${renderMoonDot(bm.illum, '#34d399')} <b>青月</b>(风·30日)：${esc(bm.phase || '')}${bm.manaTide ? ' · 魔力涨潮' : bm.manaEbb ? ' · 魔力退潮' : ''}</span>`;
+        html += '</div>';
+        html += '<div class="aw-astro-meta">';
+        html += `<span>星环：<b>${esc(cel.ring?.state || '常显')}</b></span>`;
+        html += `<span>时钟双星：<b>${esc(cel.clockStar?.state || '常显')}</b></span>`;
+        html += `<span>天帷彗星：<b>${esc(cel.comet?.state || '深空')}</b></span>`;
+        if (cel.meteorActive) html += `<span style="color:#fbbf24">★ 流星雨季${cel.meteorPeak ? '（极盛）' : ''}</span>`;
+        if (cel.tricolorNight) html += `<span style="color:#c084fc">★ 三月同辉·彩影之夜</span>`;
+        html += '</div>';
+        if (upcoming.length > 0) {
+          html += '<div class="aw-astro-upcoming"><span style="opacity:0.72">近期预报：</span>';
+          upcoming.forEach((u, index) => {
+            if (index >= 3) return;
+            html += `<span class="aw-tag-pill" title="${esc(u.detail || '')}">★ ${esc(u.label)} · ${u.daysUntil}日后(${esc(u.dateLabel)})</span>`;
+          });
+          html += '</div>';
+        }
+        html += '</div>';
+      }
+      html += '</div>';
     }
-    if (!ephemeris && !html.trim()) {
+    if (!html.trim()) {
       ab.innerHTML = '';
       ab.style.display = 'none';
       return;
@@ -921,17 +973,16 @@ function createMapVeilAndFx(ctx) {
         renderAll(true);
       };
     });
-    const cometJump = ab.querySelector('[data-aw-comet-jump]');
-    if (cometJump) {
-      cometJump.onclick = ev => {
+    ab.querySelectorAll('[data-aw-pheno-jump]').forEach(btn => {
+      btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
-        UI.codexDomain = 'weather';
-        UI.codexSelectedName = '天帷大彗';
+        UI.codexDomain = 'phenology';
+        UI.codexSelectedName = btn.getAttribute('data-aw-pheno-jump') || '';
         UI.codexOpen = true;
         renderAll(true);
       };
-    }
+    });
     const head = ab.querySelector('[data-aw-astro-toggle]');
     if (head) {
       head.onclick = ev => {

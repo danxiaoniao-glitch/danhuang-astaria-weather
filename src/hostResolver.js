@@ -77,6 +77,40 @@ function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
   };
 }
 
+function hostStatInventorySource(statData) {
+  return statData?.主角?.背包 ?? statData?.主角?.物品 ?? statData?.背包 ?? statData?.物品;
+}
+
+function extractStatInventoryItems(statData) {
+  const inventory = hostStatInventorySource(statData);
+  const names = new Set();
+  const add = text => {
+    if (typeof text !== 'string') return;
+    const name = text.trim();
+    if (name && !/^(?:无|空|暂无|空无|none|null|undefined|\$__META_EXTENSIBLE__\$)$/i.test(name)) names.add(name);
+  };
+  const present = count => count !== false && count !== 0 && count !== '0' && count !== null;
+  const collect = (value, key) => {
+    if (!present(value) || value === '' || Array.isArray(value)) return;
+    if (value && typeof value === 'object') {
+      const count = value.数量 ?? value.count ?? value.quantity;
+      if (!present(count)) return;
+      add(key);
+      add(value.名称);
+      add(value.name);
+    } else if (key !== undefined) add(key);
+    else add(value);
+  };
+  if (typeof inventory === 'string') inventory.split(/[,，、;；\r\n]+/).forEach(add);
+  else if (Array.isArray(inventory)) inventory.forEach(value => collect(value));
+  else if (inventory && typeof inventory === 'object') {
+    for (const [key, value] of Object.entries(inventory)) {
+      if (key !== '$__META_EXTENSIBLE__$') collect(value, key);
+    }
+  }
+  return [...names];
+}
+
 function createHostReaders(h) {
   // TavernHelper deep-clones every returned message. Keep only a short-lived,
   // immutable request cache and never ask it for the complete chat transcript.
@@ -152,15 +186,16 @@ function createHostReaders(h) {
     if(!message&&!historical&&(msgId==null||Number(msgId)===getLatestMessageId())) {
       try {message=record(h.getMessageVar?.('stat_data'));} catch { /* unsupported host */ }
     }
-    if(historical)return message||{};
+    if(historical)return {...message, inventoryItems: extractStatInventoryItems(message)};
     const chat=read({type:'chat'});
-    if(!chat)return message||{};
-    if(!message)return chat;
+    // An explicitly empty message inventory is authoritative; only an absent field can use chat fallback.
+    const inventoryItems=extractStatInventoryItems(hostStatInventorySource(message) != null ? message : chat);
+    if(!chat || !message)return {...(message || chat), inventoryItems};
     const fromMessage=record(message.世界), fromChat=record(chat.世界);
     const world={...fromChat,...Object.fromEntries(Object.entries(fromMessage||{}).filter(([,value])=>value!=null))};
     if(!parseWorldTime(fromMessage?.时间)&&parseWorldTime(fromChat?.时间))world.时间=fromChat.时间;
     if(!(typeof fromMessage?.地点==='string'&&fromMessage.地点.trim())&&fromChat?.地点)world.地点=fromChat.地点;
-    return {...chat,...Object.fromEntries(Object.entries(message).filter(([,value])=>value!=null)),...(fromMessage||fromChat?{世界:world}:{})};
+    return {...chat,...Object.fromEntries(Object.entries(message).filter(([,value])=>value!=null)),...(fromMessage||fromChat?{世界:world}:{}), inventoryItems};
   }
 
   function getOrCreateSeed({persist=true}={}) {
@@ -397,4 +432,4 @@ function hostExtractOpeningHint(text) {
   return partial;
 }
 
-module.exports = { getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders };
+module.exports = { getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders, extractStatInventoryItems };

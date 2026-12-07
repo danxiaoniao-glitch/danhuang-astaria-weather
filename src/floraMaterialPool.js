@@ -1,6 +1,7 @@
 'use strict';
 
-const { w3ReadEntity, normalizeMacroCategory } = require('./loreScanner');
+const { w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
+const { memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
 
 // Static flora/material candidates. This module deliberately has no prompt injection,
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
@@ -285,7 +286,8 @@ const { poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods } = require('./poolAdmiss
 const { impactSiteKey } = require('./impactBridge');
 
 function floraMaterialParseW3ResourceEntries(rows) {
-  const list = Array.isArray(rows) ? rows : Object.values(rows || {});
+  const source = rows?.entries && typeof rows.entries !== 'function' ? rows.entries : rows;
+  const list = expandWorldbookPackRows(Object.values(source || {}));
   const plants = [], materials = [];
   for (const raw of list) {
     const entry = w3ReadEntity(raw);
@@ -303,11 +305,22 @@ function floraMaterialCreateDomain() {
     skipSamplingInPureChassis: true,
     worldbook: { parseEntries: floraMaterialParseW3ResourceEntries, includeDisabled: true },
     persistence: createW3ResourcePersistence('material', 'seen'),
-    collectTurnEvents({ turnCtx, evalResult }) {
+    collectTurnEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery }) {
       if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
       const rows = Array.isArray(evalResult?.pickedIds) ? evalResult.pickedIds :
         (Array.isArray(evalResult?.all) ? evalResult.all.filter(row => row?.picked || row?.selected).map(row => row.id) : []);
-      return rows.filter(id => typeof id === 'string' && id).map(entryId => ({
+      const entries = catalog?.all || [];
+      const inventory = turnCtx.statData?.inventoryItems || [];
+      const index = memoStorageLoreNameIndex(entries);
+      const held = inventory.flatMap(name => index.get(name) || []);
+      const latest = turnCtx.chat?.at(-1);
+      const prose = latest && !latest.is_user && !latest.is_system && ['assistant', 'character', undefined].includes(latest.role)
+        ? memoStorageExtractNarrativeBody(latest.message ?? latest.mes ?? '') : '';
+      const mentioned = memoStorageBracketedLoreEntries(prose, entries, turnCtx.prefs?.weatherBracket);
+      const known = new Set(journalState?.seen || []);
+      const discoveries = [...held, ...mentioned].map(entry => floraMaterialEntryId(entry, entry.subkind || entry.domain)).filter(id => !known.has(id));
+      const delivered = commitDelivery === false ? [] : rows;
+      return [...new Set([...delivered, ...discoveries])].filter(id => typeof id === 'string' && id).map(entryId => ({
         domain: 'material', entryId, slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
         siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null, originFloor: turnCtx.msgId
       }));

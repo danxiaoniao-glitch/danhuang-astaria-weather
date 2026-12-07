@@ -1,3 +1,5 @@
+const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
+
 // W3 V2.1 shared pool admission and declaration parsers. Pure: no IO, random state, or domain imports.
 const poolAdmOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);
 const poolAdmText=v=>String(v??'').normalize('NFKC').trim();
@@ -69,9 +71,12 @@ function poolAdmMonths(value){
   return Object.freeze({declared:true,allowedMonths:poolAdmUnique(allowed),excludedMonths:poolAdmUnique(excluded),valid});
 }
 function poolAdmPeriods(value){
-  const text=poolAdmText(value);if(!text||/^(?:昼夜皆可|昼夜不息|全天|不限)$/.test(text))return Object.freeze({declared:Boolean(text),allowedPeriods:[],valid:true});
-  const map=[['清晨','morning'],['早晨','morning'],['正午','noon'],['午后','noon'],['黄昏','dusk'],['傍晚','dusk'],['夜晚','night'],['深夜','night']];
-  const allowed=poolAdmUnique(map.filter(([label])=>text.includes(label)).map(([,id])=>id));
+  const text=poolAdmText(value);
+  const map=xsmYamlLexicon.enums.period.read;
+  if(!text||map[text]===null||/^(?:昼夜皆可|昼夜不息)$/.test(text))return Object.freeze({declared:Boolean(text),allowedPeriods:[],valid:true});
+  const tokens=poolAdmList(text);
+  const allowed=poolAdmUnique(tokens.flatMap(token=>Object.hasOwn(map,token)?map[token]??[]:
+    Object.entries(map).filter(([label,id])=>id&&label.length>1&&token.includes(label)).flatMap(([,id])=>id)));
   return Object.freeze({declared:true,allowedPeriods:allowed,valid:allowed.length>0});
 }
 function poolAdmParseSky(value){

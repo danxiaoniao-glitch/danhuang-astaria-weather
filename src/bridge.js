@@ -6,6 +6,8 @@ const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATH
 const { createChatVarVault, resolveAstariaStorage, getBridgeStorage, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy } = require('./storageAdapter');
 const { scanPriorWindow } = require('./poolKernel');
 const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE } = require('./phenology');
+const { SANCTUARY_TEXT_DEFAULTS, formatEnvironmentText } = require('./catalog/environmentTextCatalog');
+const { PHENO_SLOT_SHORT_LABELS } = require('./catalog/domainSignalCatalog');
 const { formatPhenomenonCue } = require('./phenologyRuleEngine');
 const { resolveTurnSafety } = require('./envKernel');
 const { weatherFixedGlobalVisible } = require('./engine');
@@ -120,21 +122,27 @@ async function syncOccultWorldbooks(host, enabled) {
   return { hostStatus: failed ? 'error' : 'ok', changedBooks: report.filter(row => row.status === 'updated').map(row => row.book), entries: report.reduce((sum, row) => sum + (row.entries || 0), 0), report };
 }
 
-function formatPureChassisPhenologyLine(phenology, location) {
-  const labels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡' };
+function bridgeSanctuaryText(sanctuary, key, fields = {}) {
+  return formatEnvironmentText(sanctuary?.prompts?.[key] ?? SANCTUARY_TEXT_DEFAULTS[key], {
+    name: sanctuary?.name, desc: sanctuary?.desc, ...fields
+  });
+}
+
+function formatPureChassisPhenologyLine(phenology, location, sanctuary) {
+  const labels = PHENO_SLOT_SHORT_LABELS;
   const arrows = { rising: '↑', falling: '↓', steady: '→' };
   const slots = Object.values(phenology.slots).sort((a, b) => b.value - a.value);
   const elevated = slots.filter(slot => slot.value >= 45);
   const cue = phenology.projection.cue;
   const reading = slot => `${Math.round(slot.value)}%${arrows[slot.trend]}`;
   if (location?.sanctuary) {
-    if (!elevated.length) return '物候监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。';
+    if (!elevated.length) return bridgeSanctuaryText(sanctuary, 'phenologyCalmPrompt', { cue });
     const outside = elevated.slice(0, 2).map(slot => `${labels[slot.id]} ${reading(slot)}`).join(' | ');
-    return `物候监测：[结界隔绝 · 外域${outside}] ${cue}。`;
+    return bridgeSanctuaryText(sanctuary, 'phenologyActivePrompt', { outside, cue });
   }
   if (!elevated.length) {
     const [peak] = slots;
-    return `物候监测：[诸槽平缓 · 峰值${labels[peak.id]} ${reading(peak)}] ${CALM_PROJECTION_CUE}。`;
+    return `物候监测：[诸槽平缓 · 峰值${labels[peak.id]} ${reading(peak)}] ${phenology.projection.tier === 'calm' ? cue ?? CALM_PROJECTION_CUE : CALM_PROJECTION_CUE}。`;
   }
   const top = elevated.slice(0, 3).map(slot => {
     const band = slot.released || (slot.cooldown > 0 && slot.value >= 65) ? '宣泄回落' : slot.value >= 75 ? '盈极' : '蓄势';
@@ -161,7 +169,7 @@ function formatCurrentLandmarkNote(location) {
   const notes=[...item.notes.trim()].slice(0,Math.max(1,44-[...prefix].length)).join('');
   return `${prefix}${notes}）`;
 }
-function buildPureChassisPrompt(snapshot, phenologyInput) {
+function buildPureChassisPrompt(snapshot, phenologyInput, projectionText) {
   const landmarkLine=formatCurrentLandmarkNote(snapshot.location);
   const env = environmentOf(snapshot);
   const t = snapshot.time || env.time || {};
@@ -171,14 +179,15 @@ function buildPureChassisPrompt(snapshot, phenologyInput) {
   const weather = env.weather || sub.base || reg.base || {};
   const { safety, mana, intensity } = env.axes || {};
   const level=safety>=75?0:safety>=45?1:2;
-  const security=loc.sanctuary?'结界内平静':(env.ecology?.gateMode==='city'?
+  const sanctuary = snapshot.location?.sanctuary;
+  const security=loc.sanctuary?bridgeSanctuaryText(sanctuary, 'securityCue'):(env.ecology?.gateMode==='city'?
     ['聚落防御稳固','街区秩序平稳','聚落警戒趋紧']:['沿途安稳','野外尚可通行','野外风险较高'])[level];
   const pulse = mana < 30 ? '魔力微弱沉寂' : mana < 65 ? '魔力清润流转' : '魔力如潮躁动';
   const futureKind = env.forecastNext?.[0]?.weather?.kind || env.forecastNextKind || '';
   const trend = !futureKind || futureKind === weather.kind ? '天色暂稳' : /snow|cold/.test(futureKind) ? '寒意将深' : /clear/.test(futureKind) ? '晴朗渐开' : '阴云渐合，似有风雨欲来';
   const sky = env.celestial?.eternalNight ? '极夜幽暗无日' : env.celestial?.arcticWhiteNight ? '白夜浅暮，光照不落' : env.celestial?.blueMoon?.manaTide ? '青月潮汐牵动空气与月光' : '三轮明月依时显影';
-  const phenology = phenologyInput || evaluatePhenology(snapshot);
-  const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc);
+  const phenology = phenologyInput || evaluatePhenology(snapshot, undefined, undefined, undefined, { projectionText });
+  const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc, sanctuary);
   const provisional=bridgeTimeMode(snapshot)==='provisional';
   const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
   return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
@@ -274,7 +283,9 @@ function buildPromptResult(snapshot, extraOpts) {
   if (!snapshot || snapshot.awaitingWorldTime === true || snapshot.timeProvisional === true || snapshot.timeSource === 'seed-fallback') {
     return { text: '', fullDeliveredNames: [], phenomenonFull: null, auditItems: [] };
   }
-  if (extraOpts?.pureChassisMode) return { text: buildPureChassisPrompt(snapshot, extraOpts.phenology), fullDeliveredNames: [] };
+  if (extraOpts?.pureChassisMode) return {
+    text: buildPureChassisPrompt(snapshot, extraOpts.phenology, extraOpts.loreCatalog?.environmentText?.phenology), fullDeliveredNames: []
+  };
   if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) {
     return { text: '', fullDeliveredNames: [] };
   }
@@ -301,7 +312,8 @@ function buildPromptResult(snapshot, extraOpts) {
   lines.push(`${date} | 地:${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
 
   if (loc.sanctuary) {
-    lines.push(`结界内: 恒温常润(${loc.sanctuary.name}庇护生效中; 城外:${reg.base.label}${reg.special ? `·${reg.special.name}` : ''})`);
+    const outside = `${reg.base.label}${reg.special ? `·${reg.special.name}` : ''}`;
+    lines.push(bridgeSanctuaryText(loc.sanctuary, 'weatherPrompt', { outside }));
   } else {
     const overrideNote = reg.base && reg.base.overriddenFrom ? `(突发覆写,原预报:${reg.base.overriddenFrom})` : '';
     lines.push(`天色:${reg.base.label}${overrideNote} | 体感:${reg.tempLabel} | 湿风:${reg.moistLabel}`);

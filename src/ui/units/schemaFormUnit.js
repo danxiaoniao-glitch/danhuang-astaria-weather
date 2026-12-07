@@ -1,5 +1,6 @@
 const { esc } = require('../host/domUtils');
 const { getEffectiveGeo } = require('../../effectiveGeo');
+const { AUTHORING_ALL_REGIONS_LABEL } = require('../../catalog/authoringCatalog');
 
 // Offline Pinyin Syllable Index (derived from CC-CEDICT / Unihan public-domain / MIT pinyin readings).
 // Zero network/CDN/npm dependencies; covers Astaria baseline, 53-subregion DLC patches, and common Chinese characters.
@@ -653,7 +654,7 @@ function sfUnit_renderField(field, values) {
     const allOn = field.allKey ? Boolean(sfUnit_getByPath(values, field.allKey)) : false;
     const selectedSet = new Set(sfUnit_normArray(rawVal));
     const allBtnHtml = field.allKey
-      ? `<button type="button" class="aw-chip${allOn ? ' aw-chip--on' : ''}" data-aw-sf-regall="${esc(key)}" aria-pressed="${allOn ? 'true' : 'false'}"${field.allAttrs ? ` ${field.allAttrs}` : ''}>${esc(field.allLabel || '全大陆')}</button>`
+      ? `<button type="button" class="aw-chip${allOn ? ' aw-chip--on' : ''}" data-aw-sf-regall="${esc(key)}" aria-pressed="${allOn ? 'true' : 'false'}"${field.allAttrs ? ` ${field.allAttrs}` : ''}>${esc(field.allLabel || AUTHORING_ALL_REGIONS_LABEL)}</button>`
       : '';
     const chipsHtml = opts.map(o => {
       const active = !allOn && selectedSet.has(o.value);

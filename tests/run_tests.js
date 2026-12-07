@@ -3205,7 +3205,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   master.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   assert.strictEqual(uiCtrl.UI.codexModal.style.display, 'none', 'Opening changelog closes the overlapping codex window');
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.0.2 开局待命与天象强守护') && clModal.innerHTML.includes('v2.0.1 性能跃迁与双端交互全面修缮') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.2') && clModal.innerHTML.includes('v2.0.0 五域生态合闸') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + v2.0.2 / v2.0.1 / v2.0.0 说明');
+  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.0.3 5合1总集双轨适配') && clModal.innerHTML.includes('v2.0.2 开局待命与天象强守护') && clModal.innerHTML.includes('v2.0.1 性能跃迁与双端交互全面修缮') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.3') && clModal.innerHTML.includes('v2.0.0 五域生态合闸') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 说明');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
   const clEd = clModal.querySelector('[data-aw-cl-editor]');
   assert.ok(clEd && uiCtrl.UI.changelogDraft.includes('# 【版本安装须知】'), 'Changelog editor includes 【版本安装须知】 so author can customize both notice & changelog');
@@ -3213,7 +3213,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.querySelector('[data-aw-cl-save]').onclick({ stopPropagation() {} });
   assert.ok(clModal.innerHTML.includes('<strong>自定义公告母版测试</strong>') && clModal.querySelector('[data-aw-cl-restore]'), 'Saves custom Markdown as master & offers restore-previous button');
   clModal.querySelector('[data-aw-cl-restore]').onclick({ stopPropagation() {} });
-  assert.ok(clModal.innerHTML.includes('v2.0.2 开局待命与天象强守护') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.2'), 'Restores previous changelog cleanly');
+  assert.ok(clModal.innerHTML.includes('v2.0.3 5合1总集双轨适配') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.3'), 'Restores previous changelog cleanly');
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
@@ -3847,14 +3847,14 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.doc = evDoc;
   const upgMaster = openMasterCodex(upgCtrl);
   const upgHtml = masterCodexHtml(upgCtrl);
-  assert.ok(upgHtml.includes('运行 v2.0.2') && !upgHtml.includes('尊位冠冕横幅') && upgHtml.includes('鸽子乐园') && upgHtml.includes('附带全大陆14区简况') && upgHtml.includes('附带本大区子区实况') && upgHtml.includes('data-aw-fbook-reset="1"') && upgHtml.includes('aw-mod-details') && upgHtml.includes('下一轮Token上传公示'), 'Cloud updater displays live running v2.0.2 header, removes sovereign toggle, keeps brief toggles, book reset, collapsed Token disclosure & collapsible details');
+  assert.ok(upgHtml.includes(`运行 v${SCRIPT_VERSION}`) && !upgHtml.includes('尊位冠冕横幅') && upgHtml.includes('鸽子乐园') && upgHtml.includes('附带全大陆14区简况') && upgHtml.includes('附带本大区子区实况') && upgHtml.includes('data-aw-fbook-reset="1"') && upgHtml.includes('aw-mod-details') && upgHtml.includes('下一轮Token上传公示'), 'Cloud updater displays live running version header, removes sovereign toggle, keeps brief toggles, book reset, collapsed Token disclosure & collapsible details');
   upgMaster.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgMaster.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.0.2', 'v2.0.2 开局待命与天象强守护', 'v2.0.1 性能跃迁与双端交互全面修缮', 'v2.0.0 五域生态合闸', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the new 2.0.2 announcement while keeping v2.0.1 and v2.0.0 history');
+  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.0.3', 'v2.0.3 5合1总集双轨适配', 'v2.0.2 开局待命与天象强守护', 'v2.0.1 性能跃迁与双端交互全面修缮', 'v2.0.0 五域生态合闸', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the new 2.0.3 announcement while keeping v2.0.2, v2.0.1 and v2.0.0 history');
   assert.ok(!clUpd.innerHTML.includes('旧缓存公告'), 'The old announcement is no longer the visible master');
-  assert.strictEqual(upgStore['__astaria_weather_changelog_built_ver__'], '2.0.2');
+  assert.strictEqual(upgStore['__astaria_weather_changelog_built_ver__'], SCRIPT_VERSION);
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.5.3 Sovereign pill renders compact single-line inside bottom-left astroBar ONLY when ascension.active is true
@@ -3880,7 +3880,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
 
   // 6. Verify v1.4.0 LoreScanner compatibility for 星环连闪 & 黑色地狱
   const wb11Sample = parseLoreEntries([
-    { comment: '[DLC][天气][星环连闪]', enabled: true, content: '星穹天象-星环连闪:\n  出现条件: 盛夏及春末秋初的晴朗夜晚最明亮壮观；春分与秋分星环隐没不见，永冻冰原北部与白港等极北之地亦不可见\n  景象: 跨越天穹的老银色星环流光闪耀。' },
+    { comment: '[DLC][天气][星环连闪]', enabled: true, content: '星穹天象-星环连闪:\n  适用大区: 全大陆；永冻冰原北部与白港等极北之地亦不可见\n  出现条件: 盛夏及春末秋初的晴朗夜晚最明亮壮观；春分与秋分星环隐没不见\n  景象: 跨越天穹的老银色星环流光闪耀。' },
     { comment: '[DLC][灾厄][黑色地狱]', enabled: true, content: '灾厄天象-黑色地狱:\n  常见地带: 爆发广域疫病的人类与混居人口密集城邦、贫民区、港口街区、战后难民营与湿热村镇\n  景象: 疫城上空终日笼罩黑霾。' }
   ]);
   assert.ok(wb11Sample.byName['星环连闪'].regionIds.includes('augustium') && wb11Sample.byName['星环连闪'].geoScope.excludedSubRegionIds.includes('exile_hidden_wind'), '星环连闪 covers continent while excluding arctic frozen zone');
@@ -4140,7 +4140,7 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
   const regAug = REGIONS.find(r => r.id === 'augustium');
   assert.strictEqual(matchEntryCondition(glowEntry, regAug, { month: 4, periodId: 'noon', weekdayChar: '一' }, { kind: 'clear' }, { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }), false, '霞光 blocked at noon');
   assert.strictEqual(matchEntryCondition(glowEntry, regAug, { month: 4, periodId: 'dusk', weekdayChar: '一' }, { kind: 'storm' }, { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }), false, '霞光 blocked during storm');
-  assert.strictEqual(matchEntryCondition(glowEntry, regAug, { month: 4, periodId: 'dusk', weekdayChar: '一' }, { kind: 'partly' }, { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }), true, '霞光 allowed at clear/partly dusk');
+  assert.strictEqual(matchEntryCondition(glowEntry, regAug, { month: 4, periodId: 'dusk', weekdayChar: '一' }, { kind: 'partly', justCleared: true }, { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }), true, '霞光 allowed at clear/partly dusk after precipitation clears');
 
   const stripped = extractNarrativeBodyForCodex(
     '<gametxt><thinking>推演『地动』</thinking><cot>不应解锁『星环连闪』</cot><reasoning>假设『台风』</reasoning><details><summary>设定</summary>『极光爆发』</details>傍晚天际涌现『霞光』。</gametxt>'
@@ -4476,7 +4476,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: '2.0.2', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: '2.0.3', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -6339,7 +6339,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 }));
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '2.0.2');
+  assert.strictEqual(SCRIPT_VERSION, '2.0.3');
   assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
@@ -6603,11 +6603,13 @@ test('Version checker skips loopback and reads tags and manifest for a remote re
   const data = new Map();
   const host = { localStorage: { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) } };
   const urls = [];
+  const [major, minor, patch] = SCRIPT_VERSION.split('.').map(Number);
+  const nextVersion = `${major}.${minor}.${patch + 1}`;
   const checker = createCdnVersionChecker(host, () => null, () => {}, async url => {
     urls.push(url);
     return { ok: true, json: async () => url.endsWith('/version.json')
-      ? { scriptVersion: '2.0.3', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' }
-      : [{ name: 'v2.0.3' }] };
+      ? { scriptVersion: nextVersion, worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' }
+      : [{ name: `v${nextVersion}` }] };
   });
   for (const repo of ['http://localhost:8788', 'http://127.0.0.1:8788']) {
     saveCdnConfig(host, { repo });

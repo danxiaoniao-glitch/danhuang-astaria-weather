@@ -1,4 +1,5 @@
 const { xsmYamlLexicon } = require('./xsmYamlLexicon');
+const { PHENO_SLOT_DOSSIER_CODES, PHENO_SEVERITY_CODES, PHENO_VALENCE_CODES, SKY_DOSSIER_WEATHER_CODES, SKY_JUST_CLEARED_LABEL, WEATHER_TIER_CODES } = require('./catalog/domainSignalCatalog');
 const { FESTIVALS } = require('./calendar');
 const { biomeLexResolve } = require('./biomeLexicon');
 const { poolAdmMonths, poolAdmPeriods, poolAdmParseSky } = require('./poolAdmission');
@@ -274,7 +275,7 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
         const rows=n.kind==='list'?n.items:[n],out=[];for(const [i,row] of rows.entries()){
           const rp=`${p}[${i}]`,o=object(row,rp,`${parent}.${s.label}`);if(!o||!Object.keys(o).length)continue;
           if(s.kind==='objects'){out.push(o);continue;}
-          const keys=Object.keys(o);if(keys.length!==1){badEnum(row,rp,['雨后初晴','暗夜','基础天色','气候类型','天色与标签']);continue;}
+          const keys=Object.keys(o);if(keys.length!==1){badEnum(row,rp,[SKY_JUST_CLEARED_LABEL,'暗夜','基础天色','气候类型','天色与标签']);continue;}
           const type=keys[0],v=o[type];
           if(['justCleared','darkSky'].includes(type)&&v===true)out.push({type});else if(['baseKinds','climates'].includes(type)&&v?.length)out.push({type,[type]:v});
           else if(type==='baseAndTag'&&v.baseKinds?.length&&Boolean(v.regionTags?.length)!==Boolean(v.siteTags?.length))out.push({type,...v});else badEnum(row,rp);
@@ -464,27 +465,29 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     const min=Number(m[1]),max=Number(m[2]);
     return Number.isFinite(min)&&Number.isFinite(max)&&min<=max?[min,max]:undefined;
   };
-  const slotMap={炽暖:'heat',炽暖槽:'heat',热量:'heat',严寒:'cold',严寒槽:'cold',寒意:'cold',旱燥:'drought',旱燥槽:'drought',干旱:'drought',魔力:'mana',魔力槽:'mana',失衡:'imbalance',生态失衡:'imbalance'};
   const terrainIds=[...new Set(words(text('栖息地貌','出现地貌')).map(biomeLexResolve).filter(Boolean))];
   if(terrainIds.length)patch.biomeIds=terrainIds;
   patch.monthSpec=poolAdmMonths(text('时令','适用月份','适用月份范围'));
   patch.periodSpec=poolAdmPeriods(text('触发时段','显现时机','时段'));
-  if(text('天色前提'))patch.skyGroups=poolAdmParseSky(text('天色前提'));
-  const severityMap={极轻度:'trace',轻度:'light',中度:'moderate',剧烈:'severe',极端剧烈:'extreme',极度剧烈:'extreme'};
+  if (text('天色前提')) {
+    patch.skyGroups = poolAdmParseSky(text('天色前提'));
+    if (domain === 'weather' && patch.skyGroups.some(group => group.length && group.every(atom => !atom.not && atom.value === SKY_JUST_CLEARED_LABEL))) {
+      patch.requireJustCleared = true;
+    }
+  }
   if(domain==='phenology'){
-    const valence=enumMap(text('现象分类','现象性质'),{良性:'good',好:'good',中性:'neutral',中:'neutral',恶性:'bad',坏:'bad'});
-    const severity=severityMap[text('现象烈度')?.replace('极度剧烈','极端剧烈')];
+    const valence=enumMap(text('现象分类','现象性质'),PHENO_VALENCE_CODES);
+    const severity=PHENO_SEVERITY_CODES[text('现象烈度')];
     if(valence)patch.valence=valence;if(severity)patch.severity=severity;
     const volume=text('现象归卷');if(volume)patch.volume=volume;
     const trend=text('关联趋势'), gates=[];
     for(const clause of trend.split(/[+＋\/／]/).map(x=>x.trim()).filter(Boolean)){
       const head=/^([^·\s（(]+)\s*(?:·\s*)?(.*)$/.exec(clause);if(!head)continue;
-      const slot=slotMap[head[1]];if(!slot)continue;const range=interval(head[2]);
+      const slot=PHENO_SLOT_DOSSIER_CODES[head[1]];if(!slot)continue;const range=interval(head[2]);
       if(range)gates.push({slot,stage:'custom',min:range[0],max:range[1]});
     }
     if(gates.length)patch.slotGates=gates;
-    const sky=text('天色前提');const weatherMap={晴朗:'clear',晴:'clear',多云:'cloudy',阴:'cloudy',雾:'mist',起雾:'mist',风:'wind',起风:'wind',小雨:'rain_light',雨:'rain',降水:'rain',雪:'snow',降雪:'snow',暴雨:'storm:rain',暴风:'storm',雷暴:'storm:thunder',沙暴:'storm:sand_heat',风沙:'sand'};
-    const weather=words(sky).map(x=>weatherMap[x]).filter(Boolean);if(weather.length)patch.conditions={weatherGroups:[weather]};
+    const weather=words(text('天色前提')).map(x=>SKY_DOSSIER_WEATHER_CODES[x]).filter(Boolean);if(weather.length)patch.conditions={weatherGroups:[weather]};
     const timing=text('触发时段');if(/夜/.test(timing))patch.nightOnly=true;
   } else if(domain==='creature'){
     const profile={preferences:{}};
@@ -499,7 +502,7 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     const trophic=enumMap(text('食性角色'),{草食:'herbivore',植食:'herbivore',掠食:'predator',肉食:'predator',杂食:'omnivore'});if(trophic)patch.trophicRole=trophic;
     const social=enumMap(text('社会习性'),{独居:'solitary',群居:'pack_herd',集群:'pack_herd',迁徙:'migratory'});if(social)patch.sociality=social;
   } else if(domain==='weather'){
-    const tier=enumMap(text('天象层级','气象层级'),{大区:'region',星穹:'celestial',星象:'celestial',微观:'micro',局部:'micro',魔力:'mana',神恩:'grace',尊位:'sovereign',灾厄:'disaster'});if(tier)patch.tier=tier;
+    const tier=enumMap(text('天象层级','气象层级'),WEATHER_TIER_CODES);if(tier)patch.tier=tier;
     const icon=text('气象图标','图标');if(icon)patch.iconLabel=icon;
     const axes={};
     for(const line of text('三维约束').split(/\r?\n/)){

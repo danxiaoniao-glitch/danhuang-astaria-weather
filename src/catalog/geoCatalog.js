@@ -1,6 +1,6 @@
 // Central geography and biome catalog.
 // Canonical biome vocabulary shared by W3 V2.1 parsers and runtime adapters.
-const biomeLexTable = Object.freeze([
+const geoBiomeDefinitions = [
   ['forest','森林',['森林','密林','雨林','针叶林','树海','古林','林缘'],['forest','rainforest']],
   ['grassland','草原',['草原','草甸','平原','旷野','荒原','花丘','牧场'],['grassland','steppe','plain']],
   ['farmland','农田',['农田','麦田','耕地','果园','梯田','田垄'],['farmland']],
@@ -20,17 +20,79 @@ const biomeLexTable = Object.freeze([
   ['battlefield','战场',['战场','古战场','烽燧前线','关隘','埋骨地','旧坟场'],['battlefield','undead']],
   ['sanctum','圣地',['圣地','教堂','修道院','神殿','学院塔楼','结界圣域'],['holy','church','academy','sanctuary']],
   ['sky','空域',['空域','浮岛','云海','高空航道','浮空枢纽'],['cloudsea','sky']]
-].map(([id,label,terms,legacyTags])=>Object.freeze({id,label,terms:Object.freeze(terms),legacyTags:Object.freeze(legacyTags)})));
+];
+// Legacy microhabitats retain their own keys and order for creature gates. The
+// canonical biome id is separate: e.g. 河岸、湖岸 share 河湖 but are not equivalent habitats.
+const geoBiomeHabitats = [
+  ['forest','forest','森林|树林|林地|密林|树海|果林|花海|花园|果园|林隙|针叶林|暮林|山林'],
+  ['mountain','mountain','山脉|山地|山道|山路|山坡|山谷|高山|山脚|山麓|高脊|峰|峭壁|风口|岩岭|峡谷|岩柱'],
+  ['coast','coast','海岸|海边|海港|港口|海峡|远洋|大洋|海面|海湾|外海|沿海|礁|岛|航线'],
+  ['desert','desert','沙漠|沙海|荒漠|戈壁|沙地|流沙|旱坡|绿洲|匿泉'],
+  ['swamp','swamp','沼泽|湿地|深沼|泥地|菌洼'],
+  ['workshop','forge','铁炉堡|熔铁|锻造|熔炉|矿场|矿区|采石场|矿坑|矿道|矿洞|晶窟|工坊'],
+  ['battlefield','battlefield','古战场|战场|战痕|埋骨'],
+  ['sanctum','church','教堂|修道院|圣殿|神殿|圣域'],
+  ['town','road','官道|军道|商道|驿道|驿站|道路|山路'],
+  ['town','citySquare','城区|城内|市区|城镇|广场|集市|学院|王城|王庭|宫殿|古城屋檐'],
+  ['volcano','hotspring','温泉|热泉|地热|暖泉|泉眼|热池'],
+  ['grassland','plain','平原|台地|旷野'],
+  ['grassland','grassland','草原|草地|草甸|草场|牧场|牧区|草坡|草带'],
+  ['farmland','farmland','农田|麦田|田野|农垦|耕地'],
+  ['snowfield','snowfield','雪原|冰原|雪地|冻土|冰川|冰脊|积雪'],
+  ['freshwater','river','河谷|河道|河床|河滩|河流|暗河'],
+  ['freshwater','lake','湖|深潭'],
+  ['ocean','ocean','深海|远洋|远海|大洋|外海深层'],
+  ['desert','oasis','绿洲|匿泉'],
+  ['volcano','volcano','火山|熔岩|岩浆'],
+  ['ruin','ruin','遗迹|废墟|旧庭|残垣|遗址'],
+  ['alpine','cliff','悬崖|峭壁|高崖'],
+  ['sky','cloudsea','云海|云层|云巅'],
+  ['mountain','mineral','矿脉|矿道|矿坑|矿洞|矿区|矿场|采石场|晶窟']
+];
+const geoBiomeSynonyms = new Map();
+// Exact original terms take precedence over broader legacy habitat matches.
+for (const [id,label,terms] of geoBiomeDefinitions) for (const term of [label,...terms]) geoBiomeSynonyms.set(term,id);
+for (const [id,,terms] of geoBiomeHabitats) for (const term of terms.split('|'))
+  if (term.length>1 && !geoBiomeSynonyms.has(term)) geoBiomeSynonyms.set(term,id);
+// Where only broad microhabitats previously matched, exact canonical lookup
+// prefers the more specific biome. Existing canonical terms already win above.
+geoBiomeSynonyms.set('大洋','ocean');
+geoBiomeSynonyms.set('矿坑','cave');
+const biomeLexTable = Object.freeze(geoBiomeDefinitions.map(([id,label,terms,legacyTags])=>Object.freeze({id,label,
+  terms:Object.freeze([...terms]),
+  legacyTags:Object.freeze([...legacyTags,...geoBiomeHabitats.filter(([biome,tag])=>biome===id&&!legacyTags.includes(tag)).map(([,tag])=>tag),
+    ...[...geoBiomeSynonyms].filter(([,biome])=>biome===id).map(([term])=>term).filter(term=>!([label,...terms]).includes(term))])})));
+const GEO_BIOME_OPTIONS = Object.freeze(biomeLexTable.map(({id,label})=>Object.freeze([id,label])));
+const GEO_BIOME_LABELS = Object.freeze(Object.fromEntries(GEO_BIOME_OPTIONS));
 const biomeLexByToken = Object.create(null);
-for (const row of biomeLexTable) for (const token of [row.id,row.label,...row.terms,...row.legacyTags]) biomeLexByToken[String(token).normalize('NFKC').trim().toLowerCase()] = row.id;
 const biomeLexNormalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
+for (const row of biomeLexTable) for (const token of [row.id,row.label,...row.terms,...row.legacyTags]) biomeLexByToken[biomeLexNormalize(token)] = row.id;
 function biomeLexResolve(value) { return biomeLexByToken[biomeLexNormalize(value)] || null; }
 function biomeLexScan(raw,tags=[]) {
-  const text = [raw,...(Array.isArray(tags)?tags:[tags])].filter(Boolean).map(String).join(' ');
-  const hits = [];
-  for (const row of biomeLexTable) if ([row.label,...row.terms,row.legacyTags].some(term => text.includes(term))) hits.push(row.id);
-  return hits;
+  const input = [raw,...(Array.isArray(tags)?tags:[tags])].filter(Boolean).map(biomeLexNormalize);
+  const exact = new Set(input.flatMap(text=>text.split(/[^a-z0-9_]+/)).map(biomeLexResolve).filter(Boolean));
+  return biomeLexTable.filter(row=>exact.has(row.id)||[...row.terms,...row.legacyTags].some(term=>input.some(text=>text.includes(term)))).map(row=>row.id);
 }
+const geoHabitatTermsByTag = Object.fromEntries(geoBiomeHabitats.map(([,tag,terms])=>[tag,terms.split('|')]));
+const geoTerrainPattern = terms => new RegExp(terms.join('|'));
+const GEO_ECOLOGY_TERRAIN_PATTERNS = Object.freeze(Object.fromEntries(Object.entries(geoHabitatTermsByTag).map(([tag,terms])=>[tag,geoTerrainPattern(terms)])));
+const GEO_ECOLOGY_TERRAIN_ALIASES = Object.freeze({rainforest:'forest',port:'coast',city:'citySquare',academy:'citySquare',holy:'church',steppe:'grassland',wetland:'swamp'});
+const GEO_SITE_LABELS = Object.freeze({coast:GEO_BIOME_LABELS.coast,forest:GEO_BIOME_LABELS.forest,cold:'高寒',desert:'荒漠',swamp:GEO_BIOME_LABELS.swamp,volcanic:GEO_BIOME_LABELS.volcano,citySquare:GEO_BIOME_LABELS.town,indoor:'室内',sanctuary:'结界庇护'});
+const GEO_SITE_TERRAIN_PATTERNS = Object.freeze({
+  // Site context is stricter than a biome match: not every wilderness-style word
+  // cancels a city's safety, nor does every coastal word imply usable water.
+  naturalLeaf:/古战场|深沼|旷野|林间|森林|半岛$|海峡|外海|海面|航行|甲板|商船|冻海|破冰船|矿区|山道|天镜湖|云海|遗迹|大平原|河谷|内苍白海/,
+  water:/黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|海面|甲板|海船|船上|海底|海湾|外海|礁|湖|湿地|沼泽|深潭|河道|河床|暗河|温泉|热泉/,
+  indoor:/室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/,
+  alley:/小巷|窄巷|巷道|街巷/,
+  church:geoTerrainPattern(geoHabitatTermsByTag.church.slice(0,4)),
+  city:/城区|城内|市区|城镇|村镇|街道|广场|集市|酒馆|驿站|学院|铁匠铺|炼金工坊|锻造炉区|船坞|矿冶厂/,
+  coast:/港|海岸|沿海|海湾|群岛|环礁/,
+  swamp:geoTerrainPattern(geoHabitatTermsByTag.swamp.slice(0,2)),
+  road:geoTerrainPattern(geoHabitatTermsByTag.road.slice(0,4).filter(term=>term!=='军道')),
+  battlefield:geoTerrainPattern(geoHabitatTermsByTag.battlefield.filter(term=>term!==GEO_BIOME_LABELS.battlefield)),
+  deepSwamp:geoTerrainPattern(geoHabitatTermsByTag.swamp.slice(0,3))
+});
 function biomeLexAffinity(required,siteIds) {
   const wanted = [...new Set((Array.isArray(required)?required:[required]).map(biomeLexResolve).filter(Boolean))];
   if (!wanted.length) return 1;
@@ -359,4 +421,4 @@ REGIONS.forEach(r => {
   });
 });
 
-module.exports = { biomeLexTable, biomeLexResolve, biomeLexScan, biomeLexAffinity, REGIONS, REGION_BY_ID, SUBREGION_BY_ID, LEGACY_GEO_REDIRECTS, LEGACY_REGION_TERMS, LEGACY_SUBREGION_REDIRECTS, LEGACY_SUBREGION_TERMS };
+module.exports = { biomeLexTable, biomeLexResolve, biomeLexScan, biomeLexAffinity, GEO_BIOME_OPTIONS, GEO_BIOME_LABELS, GEO_ECOLOGY_TERRAIN_PATTERNS, GEO_ECOLOGY_TERRAIN_ALIASES, GEO_SITE_LABELS, GEO_SITE_TERRAIN_PATTERNS, REGIONS, REGION_BY_ID, SUBREGION_BY_ID, LEGACY_GEO_REDIRECTS, LEGACY_REGION_TERMS, LEGACY_SUBREGION_REDIRECTS, LEGACY_SUBREGION_TERMS };

@@ -96,7 +96,7 @@ const { poolAdmMonths } = require('./poolAdmission');
 function w3ApprovedAliases(entry, approvedAliases) {
   const raw = getLoreAuthorSource(entry) || {};
   const requested = new Set([
-    ...w3Array(entry.keysecondary), ...w3Array(entry.strategy?.keys_secondary?.keys),
+    ...w3Array(entry.aliases), ...w3Array(entry.keysecondary), ...w3Array(entry.strategy?.keys_secondary?.keys),
     ...w3Array(raw.keysecondary), ...w3Array(raw.strategy?.keys_secondary?.keys)
   ].map(w3Word));
   if(typeof approvedAliases==='function')return w3Array(approvedAliases(entry)).map(w3Word).filter(alias=>requested.has(alias));
