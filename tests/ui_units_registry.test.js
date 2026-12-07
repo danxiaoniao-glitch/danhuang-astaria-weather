@@ -8586,6 +8586,307 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
   }
 });
 
+runTest('V2.1 TH-render isolation :: textFloat never overwrites mesText.innerHTML', 'preserves .TH-render iframe object identity across initial, secondary refresh, retract, and literal replacement cycles', () => {
+  const { createTextFloatController } = require('../src/textFloat');
+  const doc = createMockDocument();
+  doc.head = doc.body;
+  doc.documentElement = doc.body;
+  doc.createTextNode = value => ({
+    nodeType: 3,
+    nodeValue: String(value),
+    parentNode: null,
+    parentElement: null,
+    get previousSibling() {
+      const list = this.parentNode?.childNodes || [];
+      const idx = list.indexOf(this);
+      return idx > 0 ? list[idx - 1] : null;
+    },
+    get nextSibling() {
+      const list = this.parentNode?.childNodes || [];
+      const idx = list.indexOf(this);
+      return idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+    },
+    remove() {
+      if (!this.parentNode) return;
+      this.parentNode.childNodes = (this.parentNode.childNodes || []).filter(n => n !== this);
+      this.parentNode = null;
+      this.parentElement = null;
+    }
+  });
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const base = origCreateEl(tag);
+    const el = Object.create(base);
+    el.tagName = base.tagName;
+    el.nodeType = 1;
+    el.nodeName = String(tag).toUpperCase();
+    el.attributes = base.attributes;
+    el.style = base.style;
+    el.classList = base.classList;
+    el.dataset = base.dataset;
+    el.children = base.children;
+    el.childNodes = el.children;
+    const syncChildren = () => {
+      el.children = (el.childNodes || []).filter(n => n && n.nodeType === 1);
+      base.children = el.children;
+    };
+    el.appendChild = child => {
+      if (child.parentNode) child.remove?.();
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes = el.childNodes || [];
+      el.childNodes.push(child);
+      syncChildren();
+      return child;
+    };
+    el.insertBefore = (child, ref) => {
+      if (child.parentNode) child.remove?.();
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes = el.childNodes || [];
+      const idx = ref ? el.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) el.childNodes.splice(idx, 0, child);
+      else el.childNodes.push(child);
+      syncChildren();
+      return child;
+    };
+    el.removeChild = child => {
+      el.childNodes = (el.childNodes || []).filter(n => n !== child);
+      syncChildren();
+      if (child) {
+        child.parentNode = null;
+        child.parentElement = null;
+      }
+      return child;
+    };
+    el.remove = () => {
+      if (el.parentNode && typeof el.parentNode.removeChild === 'function') el.parentNode.removeChild(el);
+    };
+    Object.defineProperty(el, 'previousSibling', {
+      configurable: true,
+      get() {
+        const list = el.parentNode?.childNodes || [];
+        const idx = list.indexOf(el);
+        return idx > 0 ? list[idx - 1] : null;
+      }
+    });
+    Object.defineProperty(el, 'nextSibling', {
+      configurable: true,
+      get() {
+        const list = el.parentNode?.childNodes || [];
+        const idx = list.indexOf(el);
+        return idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+      }
+    });
+    Object.defineProperty(el, 'firstElementChild', {
+      configurable: true,
+      get() { return (el.children || [])[0] || null; }
+    });
+    Object.defineProperty(el, 'firstChild', {
+      configurable: true,
+      get() { return (el.childNodes || [])[0] || null; }
+    });
+    Object.defineProperty(el, 'textContent', {
+      configurable: true,
+      get() {
+        if (!el.childNodes || !el.childNodes.length) return el._text || '';
+        return el.childNodes.map(n => n.nodeType === 3 ? n.nodeValue : (n.textContent || '')).join('');
+      },
+      set(v) {
+        el._text = String(v ?? '');
+        base.textContent = el._text;
+        el.childNodes = el._text ? [doc.createTextNode(el._text)] : [];
+        el.childNodes.forEach(n => { n.parentNode = el; n.parentElement = el; });
+        syncChildren();
+      }
+    });
+    Object.defineProperty(el, 'innerHTML', {
+      configurable: true,
+      get() { return base.innerHTML; },
+      set(v) {
+        base.innerHTML = v;
+        el.children = base.children;
+        el.childNodes = el.children.slice();
+      }
+    });
+    el.querySelectorAll = sel => base.querySelectorAll(sel);
+    el.querySelector = sel => base.querySelector(sel);
+    el.setAttribute = (k, v) => base.setAttribute(k, v);
+    el.getAttribute = k => base.getAttribute(k);
+    el.removeAttribute = k => base.removeAttribute(k);
+    el.hasAttribute = k => base.hasAttribute(k);
+    el.matchesSelector = sel => base.matchesSelector(sel);
+    Object.defineProperty(el, 'id', {
+      configurable: true,
+      get() { return base.id; },
+      set(v) { base.id = v; }
+    });
+    el.closest = sel => {
+      let cur = el;
+      while (cur) {
+        if (typeof cur.matchesSelector === 'function' && cur.matchesSelector(sel)) return cur;
+        cur = cur.parentNode || cur.parentElement;
+      }
+      return null;
+    };
+    return el;
+  };
+
+  const chatRoot = doc.createElement('div');
+  chatRoot.setAttribute('id', 'chat');
+  doc.body.appendChild(chatRoot);
+
+  const mes = doc.createElement('div');
+  mes.setAttribute('class', 'mes');
+  mes.setAttribute('mesid', '0');
+  mes.setAttribute('is_user', 'false');
+  const mesText = doc.createElement('div');
+  mesText.setAttribute('class', 'mes_text');
+  mes.appendChild(mesText);
+  chatRoot.appendChild(mes);
+
+  // Trap any write to mesText.innerHTML after initial setup
+  let mesTextInnerHtmlWrites = 0;
+  const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(mesText, 'innerHTML');
+  Object.defineProperty(mesText, 'innerHTML', {
+    configurable: true,
+    get() { return origInnerHtmlDesc.get.call(mesText); },
+    set(v) {
+      mesTextInnerHtmlWrites += 1;
+      origInnerHtmlDesc.set.call(mesText, v);
+    }
+  });
+
+  const monsterEntry = {
+    codexId: 'creature:余烬跳火',
+    name: '余烬跳火',
+    subkind: 'monster',
+    domain: 'monster',
+    category: '元素魔物',
+    imageUrl: 'https://cdn.example/ember.webp',
+    remoteHook: '岩缝间跃动的一团橘红火苗。',
+    content: '外观特征: 形如拳头大小的跳动火球。'
+  };
+  let catalogLoaded = false;
+  let unlockedState = false;
+  let imageUnmaskedState = false;
+  const rawChat = [{
+    is_user: false,
+    is_system: false,
+    mes: '溪谷夜雾渐浓，『余烬跳火』掠过。\n<world_appear>\n余烬跳火\n</world_appear>\n<books_info>\n魔物|余烬跳火|外观特征\n</books_info>'
+  }];
+
+  const host = {
+    document: doc,
+    frames: [],
+    localStorage: { getItem: () => null, setItem: () => {} },
+    SillyTavern: { getContext: () => ({ chat: rawChat }) }
+  };
+  host.top = host;
+  host.parent = host;
+
+  const api = {
+    store: {
+      getPrefs: () => ({ modTextFloat: true, modCreature: true, weatherBracket: '『』' }),
+      getSnapshot: () => ({ currentSubRegion: { base: { label: '晴朗' } } }),
+      subscribe: () => () => {}
+    },
+    domains: {
+      getCatalog: d => (catalogLoaded && d === 'creature'
+        ? { all: [monsterEntry], enabled: [monsterEntry], byName: { '余烬跳火': monsterEntry } }
+        : { all: [], enabled: [], byName: {} }),
+      getEvaluatedState: d => (catalogLoaded && d === 'creature'
+        ? { enabled: true, all: [monsterEntry], candidates: [], pickedIds: [], unlocked: unlockedState ? { 'creature:余烬跳火': true } : {} }
+        : { enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex: d => (d === 'creature'
+        ? { unlocked: unlockedState ? { 'creature:余烬跳火': true } : {}, fragmentLights: {}, imageUnmasked: { 'creature:余烬跳火': imageUnmaskedState } }
+        : { unlocked: {} })
+    }
+  };
+
+  // Helper to build initial sanitized prose + TH-render status bar
+  const pProse = doc.createElement('p');
+  pProse.appendChild(doc.createTextNode('溪谷夜雾渐浓，『余烬跳火』掠过。'));
+  pProse.appendChild(doc.createElement('br'));
+  pProse.appendChild(doc.createTextNode('余烬跳火'));
+  pProse.appendChild(doc.createElement('br'));
+  pProse.appendChild(doc.createTextNode('魔物|余烬跳火|外观特征'));
+  mesText.appendChild(pProse);
+
+  const buildThRenderPair = () => {
+    const thDiv = doc.createElement('div');
+    thDiv.setAttribute('class', 'TH-render');
+    const thIframe = doc.createElement('iframe');
+    thIframe.setAttribute('data-th', '1');
+    thDiv.appendChild(thIframe);
+    const thBtn = doc.createElement('div');
+    thBtn.setAttribute('class', 'TH-collapse-code-block-button');
+    thBtn.textContent = '折叠代码';
+    const thPre = doc.createElement('pre');
+    thPre.setAttribute('class', 'hidden!');
+    const thCode = doc.createElement('code');
+    thCode.textContent = '<body><script>window.dlcStatusBar=1;/* 『余烬跳火』 <world_appear>假代码块</world_appear> */</script></body>';
+    thPre.appendChild(thCode);
+    return { thDiv, thIframe, thBtn, thPre, thCode };
+  };
+
+  // Phase 1: First scan BEFORE TH-render mounts & BEFORE catalog loads (simulates early boot race)
+  const ctrl = createTextFloatController(host, { api });
+  try {
+    ctrl.scanNow('th-phase-1-before-th-mount');
+    assert.strictEqual(mesTextInnerHtmlWrites, 0, 'Phase 1: zero mesText.innerHTML writes');
+    const initialCard = mesText.querySelector('.aw-world-appear-card');
+    assert.ok(initialCard, 'Phase 1: initial unresolved card mounted');
+    assert.strictEqual(initialCard.getAttribute('data-aw-appear-unresolved'), '1', 'Phase 1: unresolved before catalog loads');
+
+    // Phase 2: JS-Slash-Runner mounts .TH-render + iframe + hidden <pre><code> AFTER initial card scan
+    const { thDiv, thIframe, thBtn, thPre, thCode } = buildThRenderPair();
+    mesText.appendChild(thDiv);
+    mesText.appendChild(thBtn);
+    mesText.appendChild(thPre);
+
+    // Now catalog loads AND monster unlocks -> desiredSig changes, triggering secondary in-place refresh!
+    catalogLoaded = true;
+    unlockedState = true;
+    imageUnmaskedState = true;
+    ctrl.scanNow('th-phase-2-secondary-refresh-after-th-mount');
+
+    assert.strictEqual(mesTextInnerHtmlWrites, 0, 'Phase 2: secondary refresh performs zero mesText.innerHTML writes');
+    assert.strictEqual(mesText.querySelector('.TH-render'), thDiv, 'Phase 2: .TH-render is exact same DOM object reference (===)');
+    assert.strictEqual(mesText.querySelector('.TH-render').querySelector('iframe'), thIframe, 'Phase 2: TH-render iframe is exact same DOM object reference (===)');
+    assert.strictEqual(mesText.querySelector('pre'), thPre, 'Phase 2: hidden <pre> is exact same DOM object reference (===)');
+    assert.strictEqual(thCode.querySelectorAll('.aw-lore-term').length, 0, 'Phase 2: highlightMesText skips <pre><code> terms');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 1, 'Phase 2: exactly 1 upgraded world_appear card');
+    const upgradedCard = mesText.querySelector('.aw-world-appear-card');
+    assert.strictEqual(upgradedCard.getAttribute('data-aw-appear-unresolved'), '0', 'Phase 2: card upgraded in place to resolved catalog entry');
+    assert.strictEqual(upgradedCard.getAttribute('data-aw-image-unmasked'), '1', 'Phase 2: card upgraded in place to imageUnmasked=1');
+
+    // Phase 3: Tags removed -> card retracts without touching .TH-render or iframe
+    rawChat[0].mes = '溪谷夜雾渐浓，『余烬跳火』掠过。';
+    ctrl.scanNow('th-phase-3-retract');
+    assert.strictEqual(mesTextInnerHtmlWrites, 0, 'Phase 3: retraction performs zero mesText.innerHTML writes');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'Phase 3: world_appear card cleanly retracted');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 0, 'Phase 3: books_info banner cleanly retracted');
+    assert.strictEqual(mesText.querySelector('.TH-render'), thDiv, 'Phase 3: .TH-render preserved (===) on retraction');
+    assert.strictEqual(thDiv.querySelector('iframe'), thIframe, 'Phase 3: iframe preserved (===) on retraction');
+
+    // Phase 4: Literal tags present in DOM while .TH-render already exists (both custom element & text literal)
+    const pLit = doc.createElement('p');
+    pLit.appendChild(doc.createTextNode('火光一闪。<world_appear>余烬跳火</world_appear><books_info>余烬跳火|外观特征</books_info>'));
+    mesText.insertBefore(pLit, thDiv);
+    ctrl.scanNow('th-phase-4-literal-with-existing-th-render');
+    assert.strictEqual(mesTextInnerHtmlWrites, 0, 'Phase 4: literal replacement performs zero mesText.innerHTML writes');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 1, 'Phase 4: literal world_appear locally replaced with card');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 1, 'Phase 4: literal books_info locally replaced with banner');
+    assert.strictEqual(mesText.querySelector('.TH-render'), thDiv, 'Phase 4: .TH-render preserved (===) during literal tag replacement');
+    assert.strictEqual(thDiv.querySelector('iframe'), thIframe, 'Phase 4: iframe preserved (===) during literal tag replacement');
+  } finally {
+    ctrl.destroy();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

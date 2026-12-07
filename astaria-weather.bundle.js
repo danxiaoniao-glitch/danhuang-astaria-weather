@@ -9,7 +9,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.0-player-ccc231ad';
+  const ASTARIA_BUILD_TOKEN = '2.1.0-player-b37eeaae';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -47839,10 +47839,11 @@ sovereign:'尊位',
 disaster:'灾厄'
 };const SKIP_TAGS= new Set([
 'CODE','PRE','DETAILS','SUMMARY','SCRIPT','STYLE','NOSCRIPT',
-'TEXTAREA','INPUT','SELECT','OPTION','BUTTON','A','SVG','CANVAS','IMG'
+'TEXTAREA','INPUT','SELECT','OPTION','BUTTON','A','SVG','CANVAS','IMG','IFRAME'
 ]);const SKIP_CLASSES= new Set([
 'mes_reasoning','mes_reasoning_edit','reasoning','cot','cot-box',
 'thought','thoughts','thinking','analysis','analysis-box',
+'TH-render','TH-collapse-code-block-button',
 'aw-world-appear-card','aw-books-info-banner'
 ]);const INLINE_TEXT_TAGS= new Set([
 'ABBR','B','BDI','BDO','CITE','DATA','DEL','DFN','EM','FONT','I',
@@ -47869,7 +47870,7 @@ function isNodeSkipped(node,stopRoot){
 let cur= node;let guard= 0;
 while (cur&& cur !== stopRoot&& guard++ < 24){
 if (cur.nodeType=== 1){
-const tag= String(cur.tagName|| '').toUpperCase();if (SKIP_TAGS.has(tag)) return true;if (cur.id=== '__aw_text_popover__'|| cur.id=== '__aw_mini_codex__'|| cur.id=== '__aw_lightbox__') return true;if (cur.classList&& typeof cur.classList.contains=== 'function'&&
+const tag= String(cur.tagName|| cur.nodeName|| '').toUpperCase();if (SKIP_TAGS.has(tag)) return true;if (cur.id=== '__aw_text_popover__'|| cur.id=== '__aw_mini_codex__'|| cur.id=== '__aw_lightbox__') return true;if (cur.classList&& typeof cur.classList.contains=== 'function'&&
 (cur.classList.contains('aw-lore-term')|| Array.from(SKIP_CLASSES).some(c=> cur.classList.contains(c)))) return true;if (typeof cur.getAttribute=== 'function'&& cur.getAttribute('data-aw-ignore') != null) return true;
 }
 cur= cur.parentElement|| cur.parentNode;
@@ -48818,16 +48819,55 @@ const hasFloorId= Number.isInteger(parsedFloor)&& parsedFloor >= 0;
 const floorNum= hasFloorId? parsedFloor:0;
 const rawLookup= hasFloorId? readRawFloorMessage(floorNum):null;
 if (rawLookup?.skip) return;
-const rawHtml= mesText.innerHTML|| '';
-const rawTxt= mesText.textContent|| '';
-const domHasLiteralTags= /<(?:world_appear|books_info)\b/i.test(rawHtml)
-|| /&lt;(?:world_appear|books_info)&gt;/i.test(rawHtml)
-|| /<(?:world_appear|books_info)\b/i.test(rawTxt);
+const isInjectedEl= node=> Boolean(node&& node.nodeType=== 1&&(
+node.getAttribute?.('data-aw-disclosure-injected')=== '1'
+|| node.classList?.contains?.('aw-world-appear-card')
+|| node.classList?.contains?.('aw-books-info-banner')
+));
+const isProtectedNode= node=>{
+if (!node) return true;
+if (isInjectedEl(node)) return true;
+if (node.nodeType=== 1&& isNodeSkipped(node,mesText)) return true;
+if (node.nodeType=== 3&& isNodeSkipped(node.parentNode|| node.parentElement,mesText)) return true;
+return false;
+};
+const walkPlainTextNodes= root=>{
+const out= [];
+const visit= node=>{
+if (!node) return;
+if (node !== root&& isProtectedNode(node)) return;
+if (node.nodeType=== 3){
+out.push(node);
+return;
+}
+const kids= node.childNodes? Array.from(node.childNodes):[];
+for (const k of kids) visit(k);
+};
+visit(root);
+return out;
+};
+const removeDomNode= node=>{
+if (!node) return;
+const parent= node.parentNode|| node.parentElement;
+if (parent&& typeof parent.removeChild=== 'function') parent.removeChild(node);
+else if (typeof node.remove=== 'function') node.remove();
+};
+const LITERAL_TAG_TEST_RE= /<(?:world_appear|books_info)\b/i;
+const ESC_TAG_TEST_RE= /&lt;(?:world_appear|books_info)&gt;/i;
+const domLiteralEls= typeof mesText.querySelectorAll=== 'function'
+? Array.from(mesText.querySelectorAll('world_appear, books_info')).filter(el=> !isNodeSkipped(el.parentNode|| el.parentElement,mesText))
+:[];
+const initialPlainNodes= walkPlainTextNodes(mesText);
+const domLiteralTextNodes= initialPlainNodes.filter(tn=>{
+const v= String(tn.nodeValue|| '');
+return LITERAL_TAG_TEST_RE.test(v)|| ESC_TAG_TEST_RE.test(v);
+});
+const domHasLiteralTags= domLiteralEls.length > 0|| domLiteralTextNodes.length > 0;
 const rawSource= typeof rawLookup?.text=== 'string'
 ? rawLookup.text.replace(/<(?:think|thinking)\b[^>]*>[\s\S]*?<\/(?:think|thinking)>/gi,'')
 :null;
 const rawHasTags= rawSource != null
-&&(/<(?:world_appear|books_info)\b/i.test(rawSource)|| /&lt;(?:world_appear|books_info)&gt;/i.test(rawSource));
+&&(LITERAL_TAG_TEST_RE.test(rawSource)|| ESC_TAG_TEST_RE.test(rawSource));
 const existingInjected= typeof mesText.querySelectorAll=== 'function'
 ? Array.from(mesText.querySelectorAll('[data-aw-disclosure-injected="1"], .aw-world-appear-card, .aw-books-info-banner'))
 :[];
@@ -48889,16 +48929,16 @@ items.push({name:targetName,sections,residues:Array.from(new Set(residues))});
 }
 return items;
 };
+const TAG_SCAN_RE= /&lt;world_appear&gt;([\s\S]*?)&lt;\/world_appear&gt;|<world_appear>([\s\S]*?)<\/world_appear>|&lt;books_info&gt;([\s\S]*?)(?:&lt;\/books_info&gt;|(?=&lt;(?:world_appear|books_info)\b)|$)|<books_info>([\s\S]*?)(?:<\/books_info>|(?=<(?:world_appear|books_info)\b)|$)/gi;
 const parseFromSource= src=>{
 const text= String(src?? '');
 const appears= [];
 const books= [];
-const tagRe= /&lt;world_appear&gt;([\s\S]*?)&lt;\/world_appear&gt;|<world_appear>([\s\S]*?)<\/world_appear>|&lt;books_info&gt;([\s\S]*?)(?:&lt;\/books_info&gt;|(?=&lt;(?:world_appear|books_info)\b)|$)|<books_info>([\s\S]*?)(?:<\/books_info>|(?=<(?:world_appear|books_info)\b)|$)/gi;
 const stripAllTags= s=> String(s?? '')
 .replace(/&lt;\/?(?:world_appear|books_info)&gt;/gi,'')
 .replace(/<\/?(?:world_appear|books_info)>/gi,'')
 .replace(/<[^>]+>/g,'');
-for (const m of text.matchAll(tagRe)){
+for (const m of text.matchAll(TAG_SCAN_RE)){
 if (m[1] !== undefined|| m[2] !== undefined){
 const body= stripHtmlBits(m[1]?? m[2]?? '');
 const lines= body.split(/\r?\n/).map(s=> s.trim()).filter(Boolean);
@@ -48922,12 +48962,42 @@ books.push(...parseBooksItems(body));
 }
 return{appears,books};
 };
-const parsed= rawHasTags? parseFromSource(rawSource):(domHasLiteralTags? parseFromSource(rawHtml):{appears:[],books:[]});
-const wantCards= parsed.appears.length + parsed.books.length > 0;
-if (!existingInjected.length){
-mesText._awBaseSanitizedHtml= rawHtml;
-mesText._awBaseRawSource= rawSource;
+const parseFromDomLiterals=()=>{
+const chunks= [];
+for (const el of domLiteralEls){
+const tag= String(el.tagName|| el.nodeName|| '').toLowerCase();
+const body= el.textContent|| '';
+chunks.push(`<${tag}>${body}</${tag}>`);
 }
+for (const tn of domLiteralTextNodes){
+chunks.push(String(tn.nodeValue|| ''));
+}
+return parseFromSource(chunks.join('\n'));
+};
+const parseFromExistingInjected= nodes=>{
+const appears= [];
+const books= [];
+for (const n of nodes){
+const appName= n.getAttribute?.('data-aw-world-appear');
+if (appName){
+appears.push({name:appName,residues:[appName],standalone:true,beforeAnchor:''});
+continue;
+}
+const bkName= n.getAttribute?.('data-aw-books-info');
+if (bkName){
+const secRaw= n.getAttribute?.('data-aw-books-sections')|| '';
+const sections= secRaw.split('、').map(s=> s.trim()).filter(Boolean);
+if (sections.length) books.push({name:bkName,sections,residues:[`${bkName}|${sections.join('|')}`]});
+}
+}
+return{appears,books};
+};
+const parsed= rawHasTags
+? parseFromSource(rawSource)
+:(domHasLiteralTags
+? parseFromDomLiterals()
+:(rawSource== null&& existingInjected.length? parseFromExistingInjected(existingInjected):{appears:[],books:[]}));
+const wantCards= parsed.appears.length + parsed.books.length > 0;
 const stateFingerprint= [
 ...parsed.appears.map(a=>{
 const r= resolveRow(a.name);
@@ -48939,14 +49009,14 @@ return `B:${b.name}:${b.sections.join(',')}:${r? 1:0}`;
 })
 ].join('|');
 const desiredSig= wantCards
-? `${floorNum}|${hasCatalog? 1:0}|${rawHasTags? 'raw:' + rawSource:'dom'}|${stateFingerprint}`
+? `${floorNum}|${hasCatalog? 1:0}|${rawHasTags? 'raw:' + rawSource:'dom'}|${domHasLiteralTags? 1:0}|${stateFingerprint}`
 :'';
 const prevSig= mesText.getAttribute?.('data-aw-disclosure-sig')|| '';
 if (!wantCards){
 if (existingInjected.length|| prevSig){
 TF.mutating= true;
 try{
-existingInjected.forEach(node=>{const parent= node.parentNode;if (parent&& typeof parent.removeChild=== 'function') parent.removeChild(node);else if (typeof node.remove=== 'function') node.remove();});
+existingInjected.forEach(removeDomNode);
 mesText.removeAttribute?.('data-aw-disclosure-sig');
 mesText._awLoreSig= '';
 } finally{
@@ -48955,7 +49025,7 @@ TF.mutating= false;
 }
 return;
 }
-if (prevSig=== desiredSig&& existingInjected.length) return;
+if (prevSig=== desiredSig&& existingInjected.length&& !domHasLiteralTags) return;
 const snapForHook= opts.api?.store?.getSnapshot?.()|| null;
 const localSiteForHook= snapForHook?.currentSubRegion|| snapForHook?.currentRegion|| null;
 const hookWeatherLabel= String(localSiteForHook?.base?.label|| localSiteForHook?.base?.name|| '');
@@ -49058,35 +49128,21 @@ return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-a
         <span class="aw-books-jump">查阅图鉴 ▸</span>
       </div>`;
 };
-const buildBooksInfoBannerHtml= rawBody=>{
-const items= parseBooksItems(rawBody);
-if (!items.length) return '';
-return items.map(buildSingleBooksBannerHtml).join('');
-};
 const htmlToNode= htmlStr=>{
 if (!htmlStr) return null;
 const box= TF.doc.createElement('div');
 box.innerHTML= htmlStr;
 return box.firstElementChild|| box.firstChild|| null;
 };
-const isInjectedEl= node=> Boolean(node&& node.nodeType=== 1&&(
-node.getAttribute?.('data-aw-disclosure-injected')=== '1'
-|| node.classList?.contains?.('aw-world-appear-card')
-|| node.classList?.contains?.('aw-books-info-banner')
-));
-const walkPlainTextNodes= root=>{
-const out= [];
-const visit= node=>{
-if (!node|| isInjectedEl(node)) return;
-if (node.nodeType=== 3){
-out.push(node);
-return;
+const appendBeforeProtectedTail= cardNode=>{
+if (!cardNode) return;
+const kids= Array.from(mesText.children|| []);
+const tailAnchor= kids.find(ch=> ch.classList?.contains?.('TH-render')|| ch.classList?.contains?.('TH-collapse-code-block-button'));
+if (tailAnchor&& tailAnchor.parentNode=== mesText&& typeof mesText.insertBefore=== 'function'){
+mesText.insertBefore(cardNode,tailAnchor);
+} else{
+mesText.appendChild(cardNode);
 }
-const kids= node.childNodes? Array.from(node.childNodes):[];
-for (const k of kids) visit(k);
-};
-visit(root);
-return out;
 };
 const removeAdjacentBr= node=>{
 if (!node|| !node.parentNode) return;
@@ -49096,24 +49152,16 @@ let prev= node.previousSibling;
 while (prev&& isWs(prev)){
 const ws= prev;
 prev= prev.previousSibling;
-if (typeof ws.remove=== 'function') ws.remove();
-else ws.parentNode?.removeChild?.(ws);
+removeDomNode(ws);
 }
-if (isBr(prev)){
-if (typeof prev.remove=== 'function') prev.remove();
-else prev.parentNode?.removeChild?.(prev);
-}
+if (isBr(prev)) removeDomNode(prev);
 let next= node.nextSibling;
 while (next&& isWs(next)){
 const ws= next;
 next= next.nextSibling;
-if (typeof ws.remove=== 'function') ws.remove();
-else ws.parentNode?.removeChild?.(ws);
+removeDomNode(ws);
 }
-if (isBr(next)){
-if (typeof next.remove=== 'function') next.remove();
-else next.parentNode?.removeChild?.(next);
-}
+if (isBr(next)) removeDomNode(next);
 };
 const replaceStandaloneLineInDom=(candidates,cardNode)=>{
 if (!cardNode) return false;
@@ -49141,8 +49189,7 @@ return true;
 };
 if (!checkSide(-1)|| !checkSide(1)) continue;
 parent.insertBefore(cardNode,tn);
-if (typeof tn.remove=== 'function') tn.remove();
-else parent.removeChild(tn);
+removeDomNode(tn);
 removeAdjacentBr(cardNode);
 return true;
 }
@@ -49151,8 +49198,7 @@ const afterTxt= lines.slice(hitIdx + 1).join('\n');
 if (beforeTxt.trim()) parent.insertBefore(TF.doc.createTextNode(beforeTxt),tn);
 parent.insertBefore(cardNode,tn);
 if (afterTxt.trim()) parent.insertBefore(TF.doc.createTextNode(afterTxt),tn);
-if (typeof tn.remove=== 'function') tn.remove();
-else parent.removeChild(tn);
+removeDomNode(tn);
 removeAdjacentBr(cardNode);
 return true;
 }
@@ -49162,9 +49208,9 @@ const insertAfterProseAnchor=(appearItem,cardNode)=>{
 if (!cardNode) return false;
 const needleFull= appearItem.beforeAnchor? `${appearItem.beforeAnchor}${appearItem.name}`:appearItem.name;
 const blocks= typeof mesText.querySelectorAll=== 'function'
-? Array.from(mesText.querySelectorAll('p, li, blockquote')).filter(el=> !isInjectedEl(el))
+? Array.from(mesText.querySelectorAll('p, li, blockquote')).filter(el=> !isInjectedEl(el)&& !isNodeSkipped(el,mesText))
 :[];
-let hitBlock= blocks.find(b=> needleFull&&(b.textContent|| '').replace(/\s+/g,' ').includes(needleFull))
+const hitBlock= blocks.find(b=> needleFull&&(b.textContent|| '').replace(/\s+/g,' ').includes(needleFull))
 || blocks.find(b=>(b.textContent|| '').includes(appearItem.name));
 if (hitBlock&& hitBlock.parentNode){
 hitBlock.parentNode.insertBefore(cardNode,hitBlock.nextSibling);
@@ -49184,9 +49230,82 @@ return true;
 }
 return false;
 };
+const replaceLiteralDomNodesLocally=()=>{
+let replacedAny= false;
+for (const el of domLiteralEls){
+const parent= el.parentNode|| el.parentElement;
+if (!parent) continue;
+const tag= String(el.tagName|| el.nodeName|| '').toLowerCase();
+const body= stripHtmlBits(el.textContent|| '');
+const newNodes= [];
+if (tag=== 'world_appear'){
+for (const ln of body.split(/\r?\n/).map(s=> s.trim()).filter(Boolean)){
+const norm= normalizeAppearTarget(ln);
+const node= norm? htmlToNode(buildAppearCardHtml(norm.name)):null;
+if (node) newNodes.push(node);
+}
+} else if (tag=== 'books_info'){
+for (const it of parseBooksItems(body)){
+const node= htmlToNode(buildSingleBooksBannerHtml(it));
+if (node) newNodes.push(node);
+}
+}
+for (const n of newNodes) parent.insertBefore(n,el);
+removeDomNode(el);
+for (const n of newNodes) removeAdjacentBr(n);
+replacedAny= true;
+}
+for (const tn of walkPlainTextNodes(mesText)){
+const val= String(tn.nodeValue|| '');
+if (!LITERAL_TAG_TEST_RE.test(val)&& !ESC_TAG_TEST_RE.test(val)) continue;
+const parent= tn.parentNode|| tn.parentElement;
+if (!parent) continue;
+let lastIdx= 0;
+let hit= false;
+const insertedCards= [];
+for (const m of val.matchAll(TAG_SCAN_RE)){
+hit= true;
+const start= m.index?? 0;
+if (start > lastIdx){
+const pre= val.slice(lastIdx,start);
+if (pre) parent.insertBefore(TF.doc.createTextNode(pre),tn);
+}
+if (m[1] !== undefined|| m[2] !== undefined){
+const body= stripHtmlBits(m[1]?? m[2]?? '');
+for (const ln of body.split(/\r?\n/).map(s=> s.trim()).filter(Boolean)){
+const norm= normalizeAppearTarget(ln);
+const node= norm? htmlToNode(buildAppearCardHtml(norm.name)):null;
+if (node){
+parent.insertBefore(node,tn);
+insertedCards.push(node);
+}
+}
+} else{
+for (const it of parseBooksItems(m[3]?? m[4]?? '')){
+const node= htmlToNode(buildSingleBooksBannerHtml(it));
+if (node){
+parent.insertBefore(node,tn);
+insertedCards.push(node);
+}
+}
+}
+lastIdx= start + m[0].length;
+}
+if (!hit) continue;
+if (lastIdx < val.length){
+const tail= val.slice(lastIdx);
+if (tail) parent.insertBefore(TF.doc.createTextNode(tail),tn);
+}
+removeDomNode(tn);
+for (const n of insertedCards) removeAdjacentBr(n);
+replacedAny= true;
+}
+return replacedAny;
+};
 const cleanupPureWrapperParagraphs=()=>{
 if (typeof mesText.querySelectorAll !== 'function') return;
 for (const p of Array.from(mesText.querySelectorAll('p'))){
+if (isNodeSkipped(p,mesText)) continue;
 const kids= Array.from(p.childNodes|| []);
 const hasProse= kids.some(k=>{
 if (isInjectedEl(k)) return false;
@@ -49195,55 +49314,74 @@ return Boolean(String(k.textContent?? k.nodeValue?? '').trim());
 });
 if (hasProse) continue;
 const injectedKids= kids.filter(isInjectedEl);
+if (!injectedKids.length) continue;
 const parent= p.parentNode;
 if (!parent) continue;
 for (const card of injectedKids) parent.insertBefore(card,p);
-if (typeof p.remove=== 'function') p.remove();
-else parent.removeChild(p);
+removeDomNode(p);
 }
 };
-TF.mutating= true;
-try{
-if (existingInjected.length){
-if (rawSource != null&& rawSource=== mesText._awBaseRawSource&& typeof mesText._awBaseSanitizedHtml=== 'string'){
-mesText.innerHTML= mesText._awBaseSanitizedHtml;
-} else{
-existingInjected.forEach(node=>{const parent= node.parentNode;if (parent&& typeof parent.removeChild=== 'function') parent.removeChild(node);else if (typeof node.remove=== 'function') node.remove();});
-mesText._awBaseSanitizedHtml= mesText.innerHTML|| '';
-mesText._awBaseRawSource= rawSource;
-}
-}
-const curHtml= mesText.innerHTML|| '';
-const stillHasLiteral= /<(?:world_appear|books_info)\b/i.test(curHtml)|| /&lt;(?:world_appear|books_info)&gt;/i.test(curHtml);
-if (stillHasLiteral){
-const nextHtml= curHtml
-.replace(/&lt;world_appear&gt;([\s\S]*?)&lt;\/world_appear&gt;|<world_appear>([\s\S]*?)<\/world_appear>/gi,(_,a,b)=>{
-const body= stripHtmlBits(a?? b?? '');
-const lines= body.split(/\r?\n/).map(s=> s.trim()).filter(Boolean);
-return lines.map(buildAppearCardHtml).join('')|| '';
-})
-.replace(/&lt;books_info&gt;([\s\S]*?)(?:&lt;\/books_info&gt;|(?=&lt;(?:world_appear|books_info)\b)|$)|<books_info>([\s\S]*?)(?:<\/books_info>|(?=<(?:world_appear|books_info)\b)|$)/gi,(_,a,b)=> buildBooksInfoBannerHtml(a?? b?? '')|| '');
-if (nextHtml !== curHtml) mesText.innerHTML= nextHtml;
-} else if (rawHasTags){
-for (const app of parsed.appears){
-const cardNode= htmlToNode(buildAppearCardHtml(app.name));
-if (!cardNode) continue;
+const placeAppearLocally=(app,cardNode)=>{
 const row= resolveRow(app.name);
 const cands= Array.from(new Set([...(app.residues|| []),app.name,row?.entry?.name].filter(Boolean)));
 let placed= false;
 if (app.standalone) placed= replaceStandaloneLineInDom(cands,cardNode);
 if (!placed&& !app.standalone) placed= insertAfterProseAnchor(app,cardNode);
 if (!placed) placed= replaceStandaloneLineInDom(cands,cardNode)|| insertAfterProseAnchor(app,cardNode);
-if (!placed) mesText.appendChild(cardNode);
+if (!placed) appendBeforeProtectedTail(cardNode);
+};
+const placeBookLocally=(bk,bannerNode)=>{
+const placed= replaceStandaloneLineInDom(bk.residues,bannerNode);
+if (!placed) appendBeforeProtectedTail(bannerNode);
+};
+TF.mutating= true;
+try{
+const handledLiteral= domHasLiteralTags? replaceLiteralDomNodesLocally():false;
+if (!handledLiteral){
+const oldAppears= existingInjected.filter(n=> n.classList?.contains?.('aw-world-appear-card')|| n.getAttribute?.('data-aw-world-appear'));
+const oldBooks= existingInjected.filter(n=> n.classList?.contains?.('aw-books-info-banner')|| n.getAttribute?.('data-aw-books-info'));
+for (let i= 0;i < parsed.appears.length;i++){
+const app= parsed.appears[i];
+const cardNode= htmlToNode(buildAppearCardHtml(app.name));
+if (!cardNode) continue;
+const prevCard= oldAppears[i];
+if (prevCard&&(prevCard.parentNode|| prevCard.parentElement)){
+if (prevCard.getAttribute?.('data-aw-world-appear')=== cardNode.getAttribute?.('data-aw-world-appear')&& prevCard.classList?.contains?.('is-flipped')){
+cardNode.classList.add('is-flipped');
+cardNode.setAttribute?.('data-aw-flipped','1');
+const front= cardNode.querySelector?.('[data-aw-appear-front]');
+const back= cardNode.querySelector?.('[data-aw-appear-back]');
+if (front) front.setAttribute?.('aria-hidden','true');
+if (back) back.setAttribute?.('aria-hidden','false');
 }
-for (const bk of parsed.books){
+const p= prevCard.parentNode|| prevCard.parentElement;
+p.insertBefore(cardNode,prevCard);
+removeDomNode(prevCard);
+} else{
+placeAppearLocally(app,cardNode);
+}
+}
+for (let j= parsed.appears.length;j < oldAppears.length;j++){
+removeDomNode(oldAppears[j]);
+}
+for (let i= 0;i < parsed.books.length;i++){
+const bk= parsed.books[i];
 const bannerNode= htmlToNode(buildSingleBooksBannerHtml(bk));
 if (!bannerNode) continue;
-const placed= replaceStandaloneLineInDom(bk.residues,bannerNode);
-if (!placed) mesText.appendChild(bannerNode);
+const prevBanner= oldBooks[i];
+if (prevBanner&&(prevBanner.parentNode|| prevBanner.parentElement)){
+const p= prevBanner.parentNode|| prevBanner.parentElement;
+p.insertBefore(bannerNode,prevBanner);
+removeDomNode(prevBanner);
+} else{
+placeBookLocally(bk,bannerNode);
+}
+}
+for (let j= parsed.books.length;j < oldBooks.length;j++){
+removeDomNode(oldBooks[j]);
+}
 }
 cleanupPureWrapperParagraphs();
-}
 mesText.setAttribute?.('data-aw-disclosure-sig',desiredSig);
 mesText._awLoreSig= '';
 if (typeof mesText.querySelectorAll=== 'function'){
