@@ -83,7 +83,8 @@ test('Stage C: full text float, plain changelog, and astro fallback/banner rende
     assert.ok(brief.startsWith(longField.slice(0, 20)), `${name} brief must preserve the complete field start`);
     assert.ok(brief.length >= longField.length - 2, `${name} brief must not materially shorten the field`);
   }
-  assert.match(BUILT_IN_CHANGELOG_V155, /2\.0\.3/u);
+  assert.match(BUILT_IN_CHANGELOG_V155, /2\.1\.0/u);
+  assert.doesNotMatch(BUILT_IN_CHANGELOG_V155, /## v2\.0\.[23]/u);
   assert.doesNotMatch(BUILT_IN_CHANGELOG_V155, /^- /mu);
   assert.doesNotMatch(BUILT_IN_CHANGELOG_V155, /^•/mu);
   assert.doesNotMatch(BUILT_IN_CHANGELOG_V155, /\*\*/u);
@@ -350,7 +351,7 @@ test('official HTML converter: five domain DTOs, compatibility and byte-bounded 
     assert.deepEqual(parse(packedRows).map(select), original.map(select));
   }
   assert.deepEqual(inspectWorldbookCompatibility(packedRows), inspectWorldbookCompatibility(rows));
-  assert.equal(SCRIPT_VERSION, '2.0.3');
+  assert.equal(SCRIPT_VERSION, '2.1.0');
   const candidate = virtual.find(r => r._isPackedBlock && r.comment === '[DLC][天气][夜之眼]');
   const source = packedRows.find(r => r.uid === candidate._packContainerUid);
   let saved;

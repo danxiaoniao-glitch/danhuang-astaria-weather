@@ -421,29 +421,23 @@ function buildPromptResult(snapshot, extraOpts) {
     : new Set(Array.isArray(opt.recentLoreNames) ? opt.recentLoreNames.map(String) : []);
   const fullDeliveredNames = [];
 
-  const adjacent = new Set();
   for (const sr of includeSubBrief ? subList : []) {
     const entry = sr.special?.entry;
     if (!entry || sr.isHere || sr.id === loc.subRegionId || triggeredEntries.some(e => e.name === entry.name)) continue;
-    adjacent.add(entry.name);
     triggeredEntries.push(entry);
   }
   if (triggeredEntries.length > 0) {
     lines.push('');
     lines.push('<weather_lore>');
     for (const e of triggeredEntries) {
-      const trimmed = formatWeatherLoreForPrompt(e, adjacent.has(e.name) ? 'adjacent' : 'here');
+      const trimmed = formatWeatherLoreForPrompt(e, 'here');
       if (!trimmed) continue;
-      if (recentLoreSet.has(e.name)) {
-        lines.push(`续效：${bPair.open}${e.name}${bPair.close}仍在持续，沿用前文景象与设定。`);
-      } else {
-        lines.push(trimmed);
-        fullDeliveredNames.push(e.name);
-      }
+      lines.push(trimmed);
+      fullDeliveredNames.push(e.name);
       if (auditItems) {
         const existing = auditItems.find(row => row.domain === 'weather' && row.name === e.name);
         if (existing) existing.fragments.push(lines.at(-1));
-        else auditWeather(e, lines.at(-1), 'adjacent', 'regional_brief');
+        else auditWeather(e, lines.at(-1), 'here', 'regional_brief');
       }
     }
     lines.push('</weather_lore>');

@@ -417,7 +417,7 @@ function bootAstariaWeather(host) {
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚世界${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
-    scheduleInitialAutoReload(h);
+    // Startup remains read-only; updates are explicit user actions.
   }
 
   function startMap() {
@@ -522,21 +522,7 @@ function bootAstariaWeather(host) {
       : wantRef === curRef && !readLocalCdnUrl(cdnCfg.repo) ? 'same_version' : guard === wantRef ? 'already_loading_target' : 'attempt_remote_takeover';
     const check = { enabled: cdnCfg.enabled, repo: cdnCfg.repo, targetRef: wantRef, localRef: curRef, guard, decision };
     reportCdn({ ...check, status: 'checked' });
-    if (decision === 'attempt_remote_takeover') {
-      fetchAndRunCdnBundle(h, cdnCfg).then(res => {
-        if (res?.ok) {
-          reportCdn({ ...check, status: 'remote_script_executed', url: res.url });
-        } else {
-          reportCdn({ ...check, status: 'fallback_to_local', reason: res?.reason, message: res?.message });
-          log('云端版本热更回退内置版：', res && res.message);
-          init();
-        }
-      }).catch(e => {
-        reportCdn({ ...check, status: 'fallback_to_local', message: e?.message });
-        init();
-      });
-      return;
-    }
+    // Startup only reports local state; remote takeover is available exclusively by explicit user action.
     init();
   })(25);
 

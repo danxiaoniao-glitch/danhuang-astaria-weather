@@ -184,5 +184,5 @@ test('resource studio preserves specific region, empty-macro-region (无), biome
   p.ensureDraft().imageUrl = image;
   const outCity = p.buildPayload(p.ensureDraft(), false).content;
   assert.match(outCity, /  出现大区: 无/);
-  assert.match(outCity, /  出现城市\/区域: 迷雾村/);
+  assert.match(outCity, /  出现城市-区域: 迷雾村/);
 });

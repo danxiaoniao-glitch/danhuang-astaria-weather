@@ -7,7 +7,7 @@ const { memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageEx
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
 // a deterministic, gated, without-replacement resource ordering.
 const { REGIONS } = require('./regions');
-const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES } = require('./catalog/creatureEcologyCatalog');
+const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
 
 
@@ -196,7 +196,7 @@ function floraMaterialParsePeriods(value) {
   return { restricted: true, values, valid: values.size > 0 };
 }
 function floraMaterialTerrainGate(entry, site) {
-  const value = floraMaterialField(entry, '出现地貌', '栖息地貌', 'terrain', 'siteTags');
+  const value = floraMaterialField(entry, '出现地貌', '栖息地貌', '栖息地', '常见地带', 'terrain', 'siteTags');
   const direct = floraMaterialArray(entry.terrainTags ?? entry.siteTags);
   const requested = direct.length ? direct.flatMap(tag => [String(tag)]) : floraMaterialSplit(value);
   if (!requested.length || requested.every(floraMaterialIsNone)) return { ok: true, requested: [] };
@@ -216,7 +216,7 @@ function floraMaterialEntryGate(entry, site) {
   const monthValue = entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', 'monthsText');
   const monthSpec = typeof monthValue==='string'?poolAdmMonths(monthValue):null;
   const monthGate = v2&&monthSpec ? {restricted:!!monthSpec.allowedMonths.length,values:new Set(monthSpec.allowedMonths),valid:monthSpec.valid} : floraMaterialParseMonths(monthValue);
-  const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '触发时段', '时段', 'periods');
+  const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '出现时段', '触发时段', '活动时段', '时段', 'periods');
   const periodSpec = typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
   const periodGate = v2&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
   const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
@@ -332,15 +332,29 @@ function floraMaterialCreateDomain() {
         totalSlots: envView.time?.totalSlots };
       const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site, seed: envView.seed || turnCtx?.seed || 'astaria-default',
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy });
+      const regionalMaterialCapsule = floraMaterialBuildRegionalMaterialCapsule(catalog, site);
+      // Materials are static encyclopedia entries in 2.1 unless explicitly linked via guaranteed `影响：` hyperlinks.
+      resources.materials = (resources.materials || []).filter(row => row.guaranteedEffective);
+      resources.all = (resources.all || []).filter(row => row.subkind === 'plant' || row.guaranteedEffective);
+      resources.candidates = resources.all;
+      const pickedIds = resources.all.filter(row => row.guaranteedEffective).map(row => row.entryId || row.id).filter(Boolean);
+      resources.pickedIds = pickedIds;
+      resources.regionalMaterialCapsule = regionalMaterialCapsule;
       const text = String(turnCtx?.userText || turnCtx?.recentUserText ||
         turnCtx?.recentUserTexts?.[0] || '');
       const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
-      return {...resources, pickedIds:[], resourceIntent:intent};
+      return {...resources, pickedIds, resourceIntent:intent};
     },
     evaluateSilent: () => ({ plants: [], materials: [], all: [], candidates: [], rows: [], promptText: '', tokenCount: 0, empty: true })
   };
 }
 
+function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
+  const region = REGIONS.find(row => row.id === site.regionId);
+  const rows = floraMaterialCatalogRows(catalogs, 'material').filter(entry => !entry?.disabled && entry?.role === 'entry');
+  const items = rows.slice(0, 12).map(entry => ({ name: floraMaterialEntryName(entry), grade: entry.grade || floraMaterialField(entry, '品质与层级') || '未明', brief: floraMaterialDisplayText(entry.summary || entry.brief || floraMaterialField(entry, '外观特征', '外形', '特性与用途')) || '地域物产条目' }));
+  return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
+}
 function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, seed = 'astaria-default', totalSlots = 0, impacts = [], policy = {} } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
@@ -366,8 +380,13 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
       const impactRows = floraMaterialImpactRows(impacts, entry, domain).filter(row =>
         row.siteKey === siteKey && row.appliesAtSlot === slot && row.localGatePassed !== false);
-      const baseWeight = Number(entry.baseWeight ?? entry.weight ?? floraMaterialField(entry, '稀有权重', '基础权重'));
-      const base = Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight : 1;
+      const rawExplicitWeight = entry.baseWeight ?? entry.weight ?? floraMaterialField(entry, '稀有权重', '基础权重');
+      const explicitWeight = rawExplicitWeight === '' || rawExplicitWeight == null || (typeof rawExplicitWeight === 'string' && !rawExplicitWeight.trim()) ? NaN : Number(rawExplicitWeight);
+      const frequency = String(entry.frequency ?? floraMaterialField(entry, '生态频率') ?? '').trim();
+      const frequencyWeight = { 常见: 1, 偶见: .5, 罕见: .22, 奇珍: .08, 传说: .03 }[frequency];
+      const grade = String(entry.grade ?? floraMaterialField(entry, '品质与层级') ?? '').trim();
+      const gradeWeight = averageGradeWeight(grade);
+      const base = Number.isFinite(explicitWeight) ? explicitWeight : frequencyWeight ?? gradeWeight ?? 1;
       const modeMultiplier = mode === 'up' ? 4 : mode === 'down' ? .04 : 1;
       const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
       const localGatePassed = entry.admission?.channel !== 'codex_only' && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
@@ -383,7 +402,8 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         category: normalizeMacroCategory(classification, name, domain === 'plant' ? '奇异植物' : '超凡材料'),
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
-        baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, weight, ref, sources,
+        baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
+        distantHook: floraMaterialDisplayText(entry.distantHook || floraMaterialField(entry, '远景钩子') || floraMaterialField(entry, '外观特征', '外形', '景象', '核心定义').split(/[。！？；\n]/)[0]) || '远处可见一抹植物轮廓', weight,
         siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         guaranteed, guaranteedEffective: guaranteed && weight > 0, localGatePassed, active: weight > 0,
         nextEligibleSlot: null, gates: { ...gate, source: !sourceBlocked, muted: !muted, exclusive: !exclusiveBlocked },
@@ -405,7 +425,7 @@ const createMaterialDomain = floraMaterialCreateDomain;
 const parseW3ResourceEntries = floraMaterialParseW3ResourceEntries;
 const buildRegionalResources = floraMaterialBuildRegionalResources;
 module.exports = { createMaterialDomain, floraMaterialCreateDomain, parseW3ResourceEntries, floraMaterialParseW3ResourceEntries,
-  buildRegionalResources, floraMaterialBuildRegionalResources,
+  buildRegionalResources, floraMaterialBuildRegionalResources, floraMaterialBuildRegionalMaterialCapsule,
   // Exported for focused backend tests; none perform IO or mutate caller state.
   floraMaterialEntryGate, floraMaterialNormalizeSite, floraMaterialParseMonths, floraMaterialParsePeriods,
   floraMaterialTerrainGate };

@@ -75,7 +75,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     }
     const snap = form._hydratedSnapshot;
     const managed = ['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区',
-      '出现子区', '出现城市/区域', '出现地貌', '时令', '触发时段', '背后的故事', '旅人手记', form.noteLabel,
+      '出现子区', '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '背后的故事', '旅人手记', form.noteLabel,
       '外观特征', '物理性状', isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...RESOURCE_STUDIO_IMAGE_ALIASES];
     const fields = Object.assign({}, form._preservedExtraFields || {});
     const regionNames = (!form.allRegions && Array.isArray(form.regionIds) && form.regionIds.length
@@ -87,11 +87,11 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     if (!isPlant && String(form.sourceCreature || '').trim()) fields['来源生物'] = String(form.sourceCreature).trim();
     fields['出现大区'] = form.allRegions ? '全大陆' : (regionNames.length ? regionNames.join('、') : '无');
     if (subNames) fields['出现子区'] = subNames;
-    if (String(form.citiesText || '').trim()) fields['出现城市/区域'] = String(form.citiesText).trim();
+    if (String(form.citiesText || '').trim()) fields['出现城市-区域'] = String(form.citiesText).trim();
     const terrainText = (form.terrains || []).map(t => GEO_BIOME_LABELS[t] || t).join('、');
     if (terrainText) fields['出现地貌'] = terrainText;
     if (String(form.seasonText || '').trim()) fields['时令'] = String(form.seasonText).trim();
-    if (String(form.periodsText || '').trim()) fields['触发时段'] = String(form.periodsText).trim();
+    if (String(form.periodsText || '').trim()) fields['出现时段'] = String(form.periodsText).trim();
     const hasTopStory = Boolean(form._topStoryHeader);
     const cleanNote = String(form.note || '').trim().replace(/^["“]|["”]$/g, '');
     if (cleanNote && !hasTopStory) fields[String(form.noteLabel || '旅人手记')] = cleanNote;
@@ -147,10 +147,10 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.regionIds = fresh.allRegions ? [] : (Array.isArray(eff.regionIds) && eff.regionIds.length ? eff.regionIds.slice() : REGIONS.filter(r => rawRegionField.includes(r.shortName) || rawRegionField.includes(r.name)).map(r => r.id));
     fresh.subRegionIds = Array.isArray(eff.subRegionIds) ? eff.subRegionIds.slice() : parseSubRegionTextToIds(fd['出现子区'], opts);
     fresh.subRegionsText = fd['出现子区'] || '';
-    fresh.citiesText = fd['出现城市/区域'] || '';
+    fresh.citiesText = fd['出现城市-区域'] || fd['出现城市/区域'] || ''; 
     fresh.terrains = Array.isArray(eff.biomeIds) && eff.biomeIds.length ? eff.biomeIds.map(id => biomeLexResolve(id) || id) : biomeLexScan(fd['出现地貌']);
     fresh.seasonText = fd['时令'] || '全年皆可';
-    fresh.periodsText = fd['触发时段'] || '';
+    fresh.periodsText = fd['出现时段'] || fd['触发时段'] || fd['活动时段'] || '';
     fresh.note = fd['旅人手记'] || fd['背后的故事'] || eff.travelerNote || entry.travelerNote || '';
     fresh.noteLabel = eff.travelerNoteLabel || entry.travelerNoteLabel || (fd['旅人手记'] != null ? '旅人手记' : (fd['背后的故事'] != null ? '背后的故事' : ''));
     fresh.appearance = fd['外观特征'] || eff.summary || entry.summary || '';
@@ -159,7 +159,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.usage = fd['特性与用途'] || '';
     fresh._topStoryHeader = (/^背后的故事\s*[：:].*$/m.exec(sourceContent) || [''])[0];
     const managed = new Set(['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区', '出现子区',
-      '出现城市/区域', '出现地貌', '时令', '触发时段', '背后的故事', '旅人手记', fresh.noteLabel, '外观特征', '物理性状',
+      '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '触发时段', '活动时段', '背后的故事', '旅人手记', fresh.noteLabel, '外观特征', '物理性状',
       isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...RESOURCE_STUDIO_IMAGE_ALIASES]);
     fresh._preservedExtraFields = Object.fromEntries(Object.entries(fd).filter(([key, value]) => !managed.has(key) && value != null && String(value).trim()));
     fresh._hydratedSnapshot = resourceStudioSnapshot(fresh);

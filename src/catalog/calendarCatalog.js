@@ -12,18 +12,35 @@ const MONTH_NAMES = [
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
 const PERIODS = [
-  { id: 'morning', label: '晨', startHour: 5, endHour: 10 },
-  { id: 'noon', label: '午', startHour: 11, endHour: 16 },
-  { id: 'dusk', label: '暮', startHour: 17, endHour: 19 },
-  { id: 'night', label: '夜', startHour: 20, endHour: 4 }
+  { id: 'morning', label: '早晨', startHour: 5, endHour: 10 },
+  { id: 'noon', label: '中午', startHour: 11, endHour: 16 },
+  { id: 'dusk', label: '黄昏', startHour: 17, endHour: 19 },
+  { id: 'night', label: '夜晚', startHour: 20, endHour: 4 }
 ];
+const PERIOD_CANONICAL_LABELS = Object.freeze({ morning:'早晨', noon:'中午', dusk:'黄昏', night:'夜晚', all:'全天' });
+const PERIOD_ALIASES = Object.freeze({
+  早晨:'morning', 清晨:'morning', 晨:'morning', dawn:'morning', morning:'morning',
+  中午:'noon', 正午:'noon', 午:'noon', noon:'noon', day:'noon', 白昼:'noon', 白天:'noon',
+  黄昏:'dusk', 暮:'dusk', 傍晚:'dusk', dusk:'dusk',
+  夜晚:'night', 夜:'night', 深夜:'night', 夜间:'night', night:'night',
+  全天:'all', 全日:'all', 不限:'all', all:'all'
+});
+function normalizePeriodId(value) {
+  const key = String(value ?? '').trim().toLowerCase();
+  return PERIOD_ALIASES[key] || PERIOD_ALIASES[String(value ?? '').trim()] || '';
+}
+function normalizePeriodIds(value) {
+  const tokens = Array.isArray(value) ? value : String(value ?? '').split(/[、,，|/\s]+/);
+  const ids = [...new Set(tokens.map(normalizePeriodId).filter(Boolean))];
+  return ids.includes('all') ? ['all'] : ids;
+}
 
 // These projections distinguish point labels, prose aliases and grouped daytime.
 const CALENDAR_PERIOD_TERMS = Object.freeze([
-  ['morning', '清晨', '', '', ['黎明','破晓','日出','早晨'], ['上午']],
-  ['noon', '正午', '白天', '白昼', ['白日'], ['午后']],
-  ['dusk', '黄昏', '', '日落', ['傍晚','暮色'], []],
-  ['night', '夜晚', '夜间', '深夜', ['夜行','月夜','夜空'], ['入夜','夜幕']]
+  ['morning', '早晨', '', '', ['黎明','破晓','日出','清晨','晨'], ['上午']],
+  ['noon', '中午', '白天', '白昼', ['白日','午'], ['正午','午后']],
+  ['dusk', '黄昏', '', '日落', ['傍晚','暮色','暮'], []],
+  ['night', '夜晚', '夜间', '深夜', ['夜行','月夜','夜空','夜'], ['入夜','夜幕']]
 ].map(([id,label,ecology,qualifier,affinity,extra]) => Object.freeze({ id,label,ecology,qualifier,affinity:Object.freeze(affinity),extra:Object.freeze(extra) })));
 const CALENDAR_PERIOD_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label})=>[id,label])));
 const CALENDAR_PERIOD_DETAIL_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label,qualifier})=>[id,label+qualifier])));
@@ -40,4 +57,4 @@ const FESTIVALS = {
 };
 
 
-module.exports = { CALENDAR_OPENING_HOURS, CALENDAR_OPENING_SEASONS, CALENDAR_SEASON_LABELS, SEASONS, MONTH_NAMES, WEEKDAYS, PERIODS, CALENDAR_PERIOD_TERMS, CALENDAR_PERIOD_LABELS, CALENDAR_PERIOD_DETAIL_LABELS, CALENDAR_PERIOD_OPTIONS, CALENDAR_PERIOD_IDS, FESTIVALS };
+module.exports = { CALENDAR_OPENING_HOURS, CALENDAR_OPENING_SEASONS, CALENDAR_SEASON_LABELS, SEASONS, MONTH_NAMES, WEEKDAYS, PERIODS, PERIOD_CANONICAL_LABELS, PERIOD_ALIASES, normalizePeriodId, normalizePeriodIds, CALENDAR_PERIOD_TERMS, CALENDAR_PERIOD_LABELS, CALENDAR_PERIOD_DETAIL_LABELS, CALENDAR_PERIOD_OPTIONS, CALENDAR_PERIOD_IDS, FESTIVALS };

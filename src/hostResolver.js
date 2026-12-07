@@ -348,7 +348,7 @@ function createHostReaders(h) {
 
   function readWakeWindow(beforeFloor, config = {}) {
     const maxRows = Number.isInteger(config.greenLightScanFloors) ? Math.max(1, config.greenLightScanFloors) : 4;
-    const maxChars = Number.isInteger(config.greenLightScanCharsPerFloor) ? Math.max(0, config.greenLightScanCharsPerFloor) : 3000;
+    const maxChars = Number.isInteger(config.greenLightScanCharsPerFloor) ? Math.max(0, config.greenLightScanCharsPerFloor) : Number.MAX_SAFE_INTEGER;
     const bound = beforeFloor == null ? getLatestMessageId() : Number(beforeFloor) - 1;
     if (!Number.isSafeInteger(bound) || bound < 0) return [];
     const chat = readRecentSlices(bound, maxRows);
@@ -362,7 +362,7 @@ function createHostReaders(h) {
       const raw=String(message.message??message.mes??'');
       const text=w3NarrativeOnly(raw);
       if(!text)continue;
-      rows.push(Object.freeze({floor,role,text:maxChars?Array.from(text).slice(0,maxChars).join(''):text}));
+      rows.push(Object.freeze({floor,role,text:maxChars===Number.MAX_SAFE_INTEGER?text:Array.from(text).slice(0,maxChars).join('')}));
     }
     return rows;
   }

@@ -188,7 +188,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
 
   // Eternal night does not make daytime-only entries valid; it only keeps night-window entries eligible.
   const periods = rule.time?.periods ?? rule.time?.allowedPeriods ?? entry.periods;
-  if (cel.eternalNight && Array.isArray(periods) && periods.length && !periods.includes('night')) return false;
+  if (cel.eternalNight && Array.isArray(periods) && periods.length && !periods.includes('all') && !periods.includes('night')) return false;
   if (!matchPeriodSet(dt.periodId, periods, { eternalNight: Boolean(cel.eternalNight) && !Object.hasOwn(rule.time || {}, 'allowedPeriods') })) return false;
 
   const envelope = resolveEntryConditionEnvelope(entry, { region, dt, cel, base, allowAllTags });

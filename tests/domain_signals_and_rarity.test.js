@@ -25,8 +25,8 @@ test('dictionary projects all continuous, categorical, upstream and reserved sig
     'geo.siteTags':['coast','cold','indoor','sanctuary'],'geo.gateMode':'wild','time.seasons':3,'time.months':11,'time.periods':'night','sky.weatherKinds':'fog',
     'celestial.gates':['manaEbb','ringVisible'],'upstream.weatherNames':['极光','celestial','绿闪','魔力落潮'],
     'upstream.creatureTags':['creature:山核巨灵','山核巨灵','元素','元素生物-纯地元素','4','T4'],'upstream.phenomenaValence':['neutral'],
-    'upstream.phenomenaNames':['符石微鸣'],'context.chatKeywords':'看见\n采摘','ecology.vitality':50,'ecology.humanActivity':50,'atmosphere.windSpeed':0};
-  assert.equal(listDomainSignals().length,Object.keys(expected).length);
+    'upstream.phenomenaNames':['符石微鸣'],'context.chatKeywords':'看见\n采摘','ecology.vitality':undefined,'ecology.humanActivity':undefined,'atmosphere.windSpeed':undefined};
+  assert.equal(listDomainSignals().length,26);
   for(const [id,value] of Object.entries(expected)){
     assert.equal(DOMAIN_SIGNAL_REGISTRY[id],getDomainSignal(id),id);
     assert.deepEqual(readSignalValue(id,ctx),value,id);
@@ -44,12 +44,12 @@ test('legacy climate axes, AND groups, OR choices, and missing signal policies u
     flags:{'celestial.gates':['cometPeak','manaEbb']},upstream:{chatKeywords:['搜寻','采摘']},weight:0.25};
   assert.deepEqual(normalizeCustomRule(raw).ranges,{'axis.temperature':[20,26],'axis.moisture':[60,69],'axis.mana':[78,78]});
   const ctx={envView,recentChatText:'我去采摘。'};
-  assert.deepEqual(evaluateCustomDomainRule(raw,ctx).results.map(r=>r.matched),Array(7).fill(true));
+  assert.deepEqual(evaluateCustomDomainRule(raw,ctx).results.map(r=>r.matched),[true,true,true,true,true,true,true]);
   assert.equal(evaluateCustomDomainRule(raw,{...ctx,recentChatText:'我离开。'}).active,false);
   assert.equal(evaluateCustomDomainRule(raw,{...ctx,envView:{...envView,axes:{temp:24,moist:65,magic:77}}}).active,false);
   const missing={ranges:{'future.foo':[1,2],'ecology.vitality':[25,70]}};
   assert.equal(evaluateCustomDomainRule(missing,ctx).active,true);
-  assert.deepEqual(evaluateCustomDomainRule(missing,ctx).results.map(r=>r.missing),[true,false]);
+  assert.deepEqual(evaluateCustomDomainRule(missing,ctx).results.map(r=>r.missing),[true,true]);
   assert.equal(evaluateCustomDomainRule(missing,ctx,{onMissingSignal:'fail'}).active,false);
   const spec={id:'future.foo',label:'未来测试',kind:'range',min:0,max:100,read:()=>9};
   const dispose=registerSignal(spec);

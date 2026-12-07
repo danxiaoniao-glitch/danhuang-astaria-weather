@@ -310,7 +310,7 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const environment = safety.view;
   const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
   const effects = [];
-  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.intensity','ecology.vitality','ecology.humanActivity','atmosphere.windSpeed','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
+  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.intensity','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
   for (const floor of Array.isArray(history) ? history : []) {
     if (Number.isSafeInteger(snapshot.msgId) && !(floor?.msgId != null && Number(floor.msgId) < snapshot.msgId)) continue;
     for (const effect of Array.isArray(floor?.crossTickEffects) ? floor.crossTickEffects : []) {
@@ -323,13 +323,8 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   for (const effect of activeCrossTickEffects) offsets[effect.axis] = (offsets[effect.axis] || 0) + Number(effect.offset);
   const axes = { ...environment.axes };
   for (const axis of ['temperature','moisture','mana','intensity']) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
-  const ecology = { ...environment.ecology,
-    vitality:Number.isFinite(Number(environment.ecology?.vitality))?clampEnvAxis(Number(environment.ecology.vitality)):50,
-    humanActivity:Number.isFinite(Number(environment.ecology?.humanActivity))?clampEnvAxis(Number(environment.ecology.humanActivity)):50 };
-  for (const axis of ['vitality','humanActivity']) if (Number.isFinite(offsets[`ecology.${axis}`])) ecology[axis] = clampEnvAxis(ecology[axis] + offsets[`ecology.${axis}`]);
-  const atmosphere={windSpeed:Number.isFinite(Number(environment.atmosphere?.windSpeed))?Math.max(0,Math.min(10,Number(environment.atmosphere.windSpeed))):FALLBACK_ATMOSPHERE_VIEW.windSpeed};
-  if(Number.isFinite(offsets['atmosphere.windSpeed']))atmosphere.windSpeed=Math.max(0,Math.min(10,atmosphere.windSpeed+offsets['atmosphere.windSpeed']));
-  const projected = frozenEnvironmentCopy({ ...environment, axes, ecology, atmosphere });
+  const ecology = { ...environment.ecology };
+  const projected = frozenEnvironmentCopy({ ...environment, axes, ecology });
   const sourcePressure = snapshot.phenologyState?.slots || snapshot.pressure || {};
   const slotValues=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(key=>[key,Number(sourcePressure[key]?.value??sourcePressure[key]??0)]));
   for(const [axis,value] of Object.entries(offsets))if(axis.startsWith('slot.')&&Object.hasOwn(slotValues,axis.slice(5)))slotValues[axis.slice(5)]=Math.max(0,Math.min(155,slotValues[axis.slice(5)]+value));

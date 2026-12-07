@@ -11,6 +11,7 @@ const { evaluateCreature } = require('./creatures');
 const { biomeLexTable } = require('./biomeLexicon');
 const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
+const { triggerNearInspection } = require('./creaturePool');
 const { hashStr } = require('./poolKernel');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { parseWorldTime, resolveOpeningTime } = require('./calendar');
@@ -1777,6 +1778,11 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getCodex: () => loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }),
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
+      triggerNearInspection: (name, floor = getLatestMessageId()) => {
+        const event = triggerNearInspection(name, Number(floor) + 1, STATE.creature.entries);
+        if (!event) return null;
+        return changeCreatureJournal(() => [event]);
+      },
       setCreatureFragmentMode: mode => changeCreatureJournal(state => {
         if (!['story', 'peek'].includes(mode) || mode === state.fragmentMode) return [];
         return [...(mode === 'peek' ? [{ op: 'manualReset' }] : []), { op: 'mode', value: mode }];

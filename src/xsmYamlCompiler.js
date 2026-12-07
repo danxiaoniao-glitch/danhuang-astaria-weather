@@ -7,7 +7,7 @@ const { poolAdmMonths, poolAdmPeriods, poolAdmParseSky } = require('./poolAdmiss
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
-const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','触发时段':'触发时段','安全度':'安全度','安全':'安全度','稀有权重':'基础权重'};
+const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','安全度':'安全度','安全':'安全度','稀有权重':'基础权重'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
 const xsmYamlBadKey=k=>['__proto__','constructor','prototype','<<'].includes(k);
 const xsmYamlHeader=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
@@ -465,10 +465,10 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     const min=Number(m[1]),max=Number(m[2]);
     return Number.isFinite(min)&&Number.isFinite(max)&&min<=max?[min,max]:undefined;
   };
-  const terrainIds=[...new Set(words(text('栖息地貌','出现地貌')).map(biomeLexResolve).filter(Boolean))];
+  const terrainIds=[...new Set(words(text('出现地貌','栖息地貌','栖息地','常见地带')).map(biomeLexResolve).filter(Boolean))];
   if(terrainIds.length)patch.biomeIds=terrainIds;
   patch.monthSpec=poolAdmMonths(text('时令','适用月份','适用月份范围'));
-  patch.periodSpec=poolAdmPeriods(text('触发时段','显现时机','时段'));
+  patch.periodSpec=poolAdmPeriods(text('出现时段','触发时段','活动时段','显现时机','时段'));
   if (text('天色前提')) {
     patch.skyGroups = poolAdmParseSky(text('天色前提'));
     if (domain === 'weather' && patch.skyGroups.some(group => group.length && group.every(atom => !atom.not && atom.value === SKY_JUST_CLEARED_LABEL))) {

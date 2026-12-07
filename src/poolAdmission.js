@@ -77,7 +77,7 @@ function poolAdmPeriods(value){
   const tokens=poolAdmList(text);
   const allowed=poolAdmUnique(tokens.flatMap(token=>Object.hasOwn(map,token)?map[token]??[]:
     Object.entries(map).filter(([label,id])=>id&&label.length>1&&token.includes(label)).flatMap(([,id])=>id)));
-  return Object.freeze({declared:true,allowedPeriods:allowed,valid:allowed.length>0});
+  return Object.freeze({declared:true,allowedPeriods:allowed.includes('all')?[]:allowed,valid:true});
 }
 function poolAdmParseSky(value){
   const text=poolAdmText(value);if(!text||text==='无')return Object.freeze([]);
@@ -108,7 +108,8 @@ function poolAdmResolve(entry,domainSpec={}){
   const explicit=[poolAdmField(entry,'刷新模式'),poolAdmField(entry,'入池策略'),poolAdmField(entry,'调度模式'),poolAdmField(entry,'生态定位')].find(v=>poolAdmText(v));
   const ex=poolAdmText(explicit);
   let channel=null,reason='admitted',scheduleKind='random';
-  if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一|按需唤醒)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
+  if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
+  else if(/^(按需唤醒|伴生唤醒)$/.test(ex)){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
   else if(ex&&domain==='creature'&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
   else if(/^(周期固定|星历固定)$/.test(ex)&&domain==='weather'&&entry.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
   else if(ex){channel='codex_only';reason='unsupported_channel';scheduleKind='none';}

@@ -52,4 +52,31 @@ function creatureLitKeys(lights) {
   return Object.keys({ ...lights?.encounter, ...lights?.manual }).filter(key => key !== '__title__');
 }
 
-module.exports = { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys };
+function creatureDisclosureState(events, entries, cutoff = Infinity) {
+  const index = new Map((entries || []).map(entry => [entry.codexId, entry]));
+  const state = {};
+  for (const event of (events || []).filter(item => Number(item?.floor) <= cutoff).sort((a, b) => Number(a.floor) - Number(b.floor))) {
+    const entry = index.get(event.id); if (!entry) continue;
+    const card = state[event.id] ||= { unlockedFloor: null, imageUnmaskedFloor: null, sectionFloors: {}, worldAppearFloors: [] };
+    const floor = Number(event.floor);
+    if (event.op === 'worldAppear') card.worldAppearFloors.push(floor);
+    if (event.op === 'near' || event.op === 'meet') card.unlockedFloor ??= floor;
+    if (event.op === 'booksInfo' || event.op === 'on') {
+      card.unlockedFloor ??= floor;
+      if (event.key) card.sectionFloors[event.key] ??= floor;
+      if (event.imageUnmasked) card.imageUnmaskedFloor ??= floor;
+    }
+    if (event.op === 'imageUnmask') card.imageUnmaskedFloor ??= floor;
+    if (event.op === 'reset') delete state[event.id];
+  }
+  return state;
+}
+function applyDisclosureTagEvents(events, parsed, floor, entries) {
+  const index = new Map((entries || []).map(entry => [entry.codexId, entry]));
+  const next = [...(events || [])];
+  for (const entry of parsed?.worldAppear || []) if (index.has(entry.codexId)) next.push({ op: 'worldAppear', id: entry.codexId, floor });
+  for (const item of parsed?.booksInfo || []) if (index.has(item.entry.codexId)) next.push({ op: 'booksInfo', id: item.entry.codexId, key: item.key, floor,
+    imageUnmasked: /外观|外形|景象/.test(item.title) });
+  return next;
+}
+module.exports = { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys, creatureDisclosureState, applyDisclosureTagEvents };

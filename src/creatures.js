@@ -3,13 +3,19 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompil
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
   expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
-const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
+const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
+const PERIOD_TIP_LABELS = Object.freeze({ morning: '清晨', noon: '白昼', dusk: '黄昏', night: '夜晚' });
 const { poolAdmResolve, poolAdmMatchGeo } = require('./poolAdmission');
 const { matchClosedRange } = require('./rulePredicates');
 
 function ruleRarityFromDossier(natural, legacy, rarity) {
   return natural?.patch?.rarityLabel ?? legacy?.rarityLabel ?? rarity;
+}
+function explicitCreatureWeight(fields, natural, legacy) {
+  const raw = natural?.patch?.baseWeight ?? legacy?.baseWeight ?? fields['稀有权重'];
+  const value = raw === '' || raw == null ? NaN : Number(raw);
+  return Number.isFinite(value) ? value : undefined;
 }
 
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
@@ -101,7 +107,7 @@ function parseCreatureFragments(fields) {
 function parseLevels(text) {
   const [ordinary, ...exceptions] = text.split(/[；;]/);
   const levels = value => Array.from(
-    value.matchAll(/(?:第\s*)?([一二三四五六1-6１-６])(?:\s*层级|(?=\s*[至到~～—-]))/g),
+    value.matchAll(/(?:第\s*)?([一二三四五六七1-7１-７])(?:\s*层级|(?=\s*[至到~～—-]))/g),
     match => LEVELS[match[1]] ?? Number(match[1].normalize('NFKC'))
   );
   const usual = levels(ordinary);
@@ -186,7 +192,7 @@ function buildSilhouette(fields, raw, names) {
   const parts = (value, definition) => stripNames((value || '').normalize('NFKC'))
     .split(/[。！？；;，,\n]+/).map(clause => clause.trim().replace(/^\s*(?:[-*]\s+|["“「『])|["”」』]+$/g, ''))
     .filter(clause => clause && !NONVISUAL_CUE.test(clause) && (!definition || APPEARANCE_CUE.test(clause)));
-  const appearance = parts(fields['外形'], false);
+  const appearance = parts(fields['外观特征'] || fields['外形'], false);
   const definition = parts(fields['核心定义'], true);
   const clauses = [...new Set([...appearance, ...definition])];
   const glyphs = text => Array.from(text);
@@ -270,7 +276,7 @@ function refinePreferences(preferences, lifeLevel, sizeClass, identity, habits, 
 }
 
 function inferEcology(fields, category, lifeLevel, sizeClass) {
-  const habitat = fields['栖息地'] || '';
+  const habitat = fields['出现地貌'] || fields['栖息地'] || '';
   const classification = fields['生物分类'] || '';
   const definition = fields['核心定义'] || '';
   const habits = [fields['生态与习性'], fields['作息'], fields['活动规律'], definition]
@@ -356,7 +362,7 @@ function parseCreatureEntries(entries) {
     const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean)
       || titles.map(value => /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(value)).find(Boolean);
     const event = titles.map(value => EVENT_TITLE.exec(value)).find(Boolean);
-    const w3Creature = Boolean(w3Entity && w3Entity.subkind === 'monster');
+    const w3Creature = Boolean(w3Entity && w3Entity.subkind === 'monster' && titles.some(value => CREATURE_TITLE.test(value)));
     if (!event && !title && !w3Creature) continue;
     const legacy=readAstariaRuleBlock(raw.content,'creature-rules');
     const natural=event?null:compileXsmNaturalYaml(raw.content,'creature',getEffectiveGeo(),{authorityTier:legacy.authorityTier});
@@ -371,25 +377,27 @@ function parseCreatureEntries(entries) {
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.[3] || (title?.[0]?.startsWith('[DLC][魔物]') ? title?.[1] : '') ||
       (title?.input ? title.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim() : '');
-    const name = event ? `${event[1]}·${event[3]}` : w3Entity?.name || fields['真名'] || parsed?.name || fields['名称'] || taggedName || bareTitles[0];
+    const name = event ? `${event[1]}·${event[3]}` : parsed?.name || fields['真名'] || fields['名称'] || w3Entity?.name || taggedName || bareTitles[0];
     if (!name) continue;
     const sourceGroup = event ? event[2] : title?.[2] || title?.[1] || w3Entity?.subkind || '';
     const previous = creatures.get(name);
     if (previous && (!previous.disabled || disabled)) continue;
     const classification = fields['生物分类'] || '';
     const category = event ? '事件总纲' : classifyCreature(classification, sourceGroup, fields['核心定义'] || '');
-    const habitat = fields['栖息地'] || [fields['出现子区'],fields['出现城市/区域'],fields['栖息地貌']].filter(Boolean).join('、');
+    const habitat = fields['出现地貌'] || fields['栖息地'] || [fields['出现子区'],fields['出现城市/区域'],fields['栖息地貌']].filter(Boolean).join('、');
     const lifeLevel = parseLevels(fields['生命层级'] || '');
     const lifeLevels = lifeLevel.min === null ? [] : Array.from(
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
     );
-    const definition = fields['核心定义'] || fields['外形'] || (event ? '潮陆裂天事件条目'
+    const definition = fields['核心定义'] || fields['外观特征'] || fields['外形'] || (event ? '潮陆裂天事件条目'
       : classification || (!CREATURE_IMAGE_FIELDS.some(key => Object.hasOwn(fields, key)) ? body : ''));
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['生态频率'] ?? fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
     const authoredRarity = normalizeCreatureRarity(ruleRarityFromDossier(natural, legacy, rarity));
     const rarityLabel = authoredRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const explicitRarityWeight = explicitCreatureWeight(fields, natural, legacy);
+    const gradeWeight = averageGradeWeight(fields['品质与层级']);
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||mergeAstariaRules(w3Entity?.rule||{},legacy);
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
     const inheritedLeaves=effGeoLegacySubIds(habitat);
@@ -444,7 +452,8 @@ function parseCreatureEntries(entries) {
         .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
       sizeClass,
       rarityLabel,
-      rarityBase: RARITY_BASE[rarityLabel],
+      explicitRarityWeight,
+      rarityBase: explicitRarityWeight ?? ECOLOGY_FREQUENCY_BASE[rarityLabel] ?? gradeWeight ?? 1,
       ...(w3Entity?{biomeIds:rule.biomeIds||rule.ecologicalProfile?.biomeIds||[],admission,scheduleKind:admission.scheduleKind}:{}),
       ...(authored?{diagnostics:authored.diagnostics}:{}),
       ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,remoteHook:fields['远景钩子']||'',occultProperty:fields['性质与神秘学定性']||null}:{}),
@@ -570,7 +579,8 @@ function evaluateEcologicalFit(creature, profile, env) {
   const twilightLight = CLEAR_TWILIGHT_SPECIES.has(creature.name) && (env.period === 'morning' || env.period === 'dusk');
   const weatherMatches = readWeatherCues(env.activityBase).filter(kind => weather.includes(kind) || (kind === 'clear' && twilightLight));
   const tideMatch = weather.includes('tide') && Boolean(env.celestial?.blueMoon?.manaTide);
-  const periodMatch = periods.includes(env.period) ? env.period : null;
+  const periodAliases = { dawn: 'morning', day: 'noon', morning: 'morning', noon: 'noon', dusk: 'dusk', night: 'night' };
+  const periodMatch = periods.some(period => periodAliases[period] === periodAliases[env.period]) ? env.period : null;
   const activityMultiplier = weatherMatches.length || tideMatch || periodMatch ? 1.55 : 1;
   return {
     subRegionId: site.subRegionId || null, landmark, siteTerrain: site.terrain, terrainMatches,
@@ -586,7 +596,7 @@ function describeTips(creature, profile, axes, gates) {
   if (!gates[0].ok && regions.length) tips.push(`前往有分布记载的地区：${regions.join('、')}。`);
   if (!gates[1].ok) tips.push('移步山野、海岸或其他开阔地，再寻找大型生物。');
   if (profile.schedule) tips.push(`在${profile.schedule === 'night' ? '夜间' : '白天'}探索，避开相反时段。`);
-  else if (profile.activePeriods.length) tips.push(`优先在${profile.activePeriods.map(id => PERIOD_LABELS[id]).join('或')}探索。`);
+  else if (profile.activePeriods.length) tips.push(`优先在${profile.activePeriods.map(id => PERIOD_TIP_LABELS[id] || PERIOD_LABELS[id]).join('或')}探索。`);
   if (profile.dormantSeasons.length) tips.push(`避开${profile.dormantSeasons.join('、')}季休眠期。`);
   if (!gates[3].ok) {
     if (profile.deepWater || profile.aquatic) tips.push('到沿海或确有水域的地点探索。');
@@ -630,7 +640,7 @@ function evaluateCreature(creature, context = {}) {
   const ecology = evaluateEcologicalFit(creature, profile, env);
   return {
     weight: !creature.disabled && gates.every(item => item.ok)
-      ? fitFactor * creature.rarityBase * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
+      ? fitFactor * (creature.explicitRarityWeight ?? creature.rarityBase) * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
     fit: Math.round(fitFactor * 100),
     ecology,
     axes,
@@ -640,4 +650,47 @@ function evaluateCreature(creature, context = {}) {
   };
 }
 
-module.exports = { readEnvironment, evaluateGates, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity };
+const WORLD_APPEAR_RULE_TEXT = [
+  '[生态远景候选]',
+  '上方列表格式为「分类|名字|远景钩子|解锁状态」。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
+].join('\n');
+const BOOKS_INFO_RULE_TEXT = [
+  '[图鉴渐进披露规则]',
+  '仅当剧情中角色真实观察、接触、交手或验证到上方标注「尚未解锁」维度的具体表现时（仅口头提及或道听途说不算），在正文推进至合适处声明：',
+  '<books_info>',
+  '条目名|尚未解锁列表中的准确小标题',
+  '</books_info>',
+  '严禁自造清单外小标题，已解锁项目勿重复声明，未解锁且未声明的内容不得剧透编造。'
+].join('\n');
+
+function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
+  const source = String(text || '');
+  const entries = Array.isArray(catalog) ? catalog : Object.values(catalog || {});
+  const resolve = name => {
+    const key = String(name || '').normalize('NFKC').trim();
+    return entries.find(entry => [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key)) || null;
+  };
+  const worldAppear = [];
+  const worldRe = /<world_appear>\s*([\s\S]*?)\s*(?:<\/world_appear>|(?=<|$))/gi;
+  for (const match of source.matchAll(worldRe)) { const entry = resolve(match[1]); if (entry) worldAppear.push(entry); }
+  const booksInfo = [];
+  const booksRe = /<books_info>([\s\S]*?)(?:<\/books_info>|(?=<[^\n]*>|$))/gi;
+  for (const block of source.matchAll(booksRe)) for (const line of block[1].split(/\r?\n/)) {
+    const parts = line.split('|').map(value => value.trim()).filter(Boolean);
+    if (parts.length < 2) continue;
+    const entry = resolve(parts.shift());
+    if (!entry) continue;
+    const aliases = { '外观': ['外观特征', '外形', '景象'], '外观特征': ['外观', '外形', '景象'], '外形': ['外观', '外观特征', '景象'], '景象': ['外观', '外观特征', '外形'] };
+    for (const title of parts) {
+      const fragment = (entry.fragments || []).find(item => item.label === title || item.key === title || (aliases[title] || []).includes(item.label));
+      if (fragment) booksInfo.push({ entry, key: fragment.key, title: fragment.label });
+    }
+  }
+  return { worldAppear, booksInfo };
+}
+function stripDisclosureTagsFromPromptText(text) {
+  return String(text || '').replace(/<\/?(?:world_appear|books_info)>/gi, '');
+}
+
+module.exports = { readEnvironment, evaluateGates, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
+  WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, parseWorldAppearAndBooksInfoTags, stripDisclosureTagsFromPromptText };

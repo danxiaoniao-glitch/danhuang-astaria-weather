@@ -622,6 +622,7 @@ function createMasterControlCodexPage(ctx) {
       : (verState.remoteError ? '离线/本地' : '未检查');
 
     advancedHtml += '</section>';
+    const verAdvOpen = Boolean(UI.verAdvancedOpen);
     let versionHtml = `<section class="aw-master-card" data-aw-master-card="version"><h3>版本与热更</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <span class="aw-mod-name">版本匹配与更新${verState.showRedDot ? ' · <span style="color:#e11d48;font-weight:700">待处理</span>' : ''}</span>
@@ -647,18 +648,21 @@ function createMasterControlCodexPage(ctx) {
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:10px;opacity:0.8">目标版本</label>
-        <input type="text" class="aw-master-input" style="width:76px;flex:0 0 auto" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
-        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">拉取更新</button>
-        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
+        <input type="text" class="aw-master-input" style="width:76px;flex:0 0 auto" data-aw-cdn-ver="1" ${UI.cdnSwitching ? 'readonly' : ''} value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
+        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1" ${UI.cdnSwitching ? 'disabled' : ''}>${UI.cdnSwitching ? '切换中…' : '拉取更新'}</button>
+        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1" ${UI.cdnSwitching ? 'disabled' : ''}>${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
+        <button type="button" class="aw-chip" data-aw-ver-adv-toggle="1" aria-expanded="${verAdvOpen ? 'true' : 'false'}">${verAdvOpen ? '收起高级源 ▴' : '高级源与仓库 ▾'}</button>
       </div>
-      <details style="font-size:10px;opacity:0.78">
-        <summary style="cursor:pointer;user-select:none">官方源：${esc(cdnCfg.repo || defaultRepo)}（展开可改） · 当前内核 v${esc(curVer)}</summary>
-        <div style="display:flex;gap:4px;margin-top:4px">
-          <input type="text" class="aw-master-input" style="flex:1;min-width:0" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
+      <div data-aw-ver-adv-panel="1" ${verAdvOpen ? '' : 'hidden'} style="font-size:10px;opacity:0.85;margin-top:4px;min-width:0;overflow-wrap:anywhere">
+        <div style="margin-bottom:4px">官方源：${esc(cdnCfg.repo || defaultRepo)} · 当前内核 v${esc(curVer)}</div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap">
+          <input type="text" class="aw-master-input" style="flex:1;min-width:0" data-aw-cdn-repo="1" ${UI.cdnSwitching ? 'readonly' : ''} value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
           <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
         </div>
-      </details>
-      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（支持 GitHub/jsDelivr 自动查新与 5 分钟缓存冷却）；当前 v' + curVer)}</div>
+      </div>
+      ${UI.cdnNetworkError ? `<div class="aw-mod-desc" data-aw-cdn-net-err="1" style="min-width:0;overflow-wrap:anywhere;color:#b45309">网络检查提示：${esc(UI.cdnNetworkError)}</div>` : ''}
+      ${UI.cdnActionError ? `<div class="aw-mod-desc" data-aw-cdn-act-err="1" style="min-width:0;overflow-wrap:anywhere;color:#e11d48">操作提示：${esc(UI.cdnActionError)}</div>` : ''}
+      <div class="aw-mod-desc" data-aw-cdn-status="1" style="min-width:0;overflow-wrap:anywhere">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（支持 GitHub/jsDelivr 自动查新与 5 分钟缓存冷却）；当前 v' + curVer)}</div>
     </div>`;
 
     const fbCats = [
@@ -871,6 +875,24 @@ function createMasterControlCodexPage(ctx) {
         renderMaster(true);
       };
     }
+    const verAdvToggleBtn = mp.querySelector('[data-aw-ver-adv-toggle]');
+    if (verAdvToggleBtn) {
+      verAdvToggleBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.verAdvancedOpen = !UI.verAdvancedOpen;
+        const advPanel = mp.querySelector('[data-aw-ver-adv-panel]');
+        if (advPanel) {
+          if (UI.verAdvancedOpen) {
+            advPanel.removeAttribute('hidden');
+            advPanel.hidden = false;
+          } else {
+            advPanel.setAttribute('hidden', '');
+            advPanel.hidden = true;
+          }
+        }
+        renderMaster(true);
+      };
+    }
     const verCheckBtn = mp.querySelector('[data-aw-ver-check]');
     if (verCheckBtn) {
       verCheckBtn.onclick = async ev => {
@@ -880,11 +902,16 @@ function createMasterControlCodexPage(ctx) {
         if (checkUpdatesFn) {
           try {
             const st = await checkUpdatesFn(true);
-            UI.cdnStatusMsg = st && st.remoteOk
-              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`
-              : `版本检查未连接（${(st && st.remoteError) || '请检查网络'}），已保留本地世界书检测`;
+            if (st && st.remoteOk) {
+              UI.cdnNetworkError = '';
+              UI.cdnStatusMsg = `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`;
+            } else {
+              UI.cdnNetworkError = (st && st.remoteError) || '网络未连接，已保活缓存与本地检测';
+              UI.cdnStatusMsg = `版本检查未连接（${UI.cdnNetworkError}），已保留本地世界书检测`;
+            }
           } catch (e) {
-            UI.cdnStatusMsg = '版本检查失败：' + (e && e.message ? e.message : '网络异常');
+            UI.cdnNetworkError = e && e.message ? e.message : '网络异常';
+            UI.cdnStatusMsg = '版本检查失败：' + UI.cdnNetworkError;
           }
           renderToolbar(true);
           renderMaster(true);
@@ -894,9 +921,14 @@ function createMasterControlCodexPage(ctx) {
     mp.querySelectorAll('[data-aw-cdn-quick]').forEach(qBtn => {
       qBtn.onclick = async ev => {
         ev.stopPropagation();
+        if (UI.cdnSwitching) return;
         const ver = String(qBtn.getAttribute('data-aw-cdn-quick') || '').trim();
         const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
         if (!ver) return;
+        UI.cdnSwitching = true;
+        UI.cdnActionError = '';
+        if (verInp) verInp.readOnly = true;
+        if (repoInp) repoInp.readOnly = true;
         UI.cdnStatusMsg = `正在从 jsDelivr 热切换至 v${ver}...`;
         renderMaster(true);
         if (applyUpdateFn) {
@@ -904,9 +936,16 @@ function createMasterControlCodexPage(ctx) {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
             UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
           } catch (e) {
-            UI.cdnStatusMsg = '切换失败：' + (e && e.message ? e.message : '网络或版本号有误');
+            UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
+            UI.cdnStatusMsg = '切换失败：' + UI.cdnActionError;
+          } finally {
+            UI.cdnSwitching = false;
+            if (verInp) verInp.readOnly = false;
+            if (repoInp) repoInp.readOnly = false;
           }
           renderMaster(true);
+        } else {
+          UI.cdnSwitching = false;
         }
       };
     });
@@ -914,8 +953,13 @@ function createMasterControlCodexPage(ctx) {
     if (applyCdnBtn) {
       applyCdnBtn.onclick = async ev => {
         ev.stopPropagation();
+        if (UI.cdnSwitching) return;
         const ver = verInp ? String(verInp.value || '').trim() : curVer;
         const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
+        UI.cdnSwitching = true;
+        UI.cdnActionError = '';
+        if (verInp) verInp.readOnly = true;
+        if (repoInp) repoInp.readOnly = true;
         UI.cdnStatusMsg = `正在从 jsDelivr 拉取 ${ver || curVer}...`;
         renderMaster(true);
         if (applyUpdateFn) {
@@ -923,9 +967,16 @@ function createMasterControlCodexPage(ctx) {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
             UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
           } catch (e) {
-            UI.cdnStatusMsg = '拉取失败：' + (e && e.message ? e.message : '网络或版本号有误');
+            UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
+            UI.cdnStatusMsg = '拉取失败：' + UI.cdnActionError;
+          } finally {
+            UI.cdnSwitching = false;
+            if (verInp) verInp.readOnly = false;
+            if (repoInp) repoInp.readOnly = false;
           }
           renderMaster(true);
+        } else {
+          UI.cdnSwitching = false;
         }
       };
     }

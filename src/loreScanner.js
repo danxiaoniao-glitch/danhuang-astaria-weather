@@ -190,8 +190,8 @@ function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(S
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
-const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
-for (const key of '出现大区 出现子区 出现城市/区域 出现地貌 栖息地貌 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
+const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
+for (const key of '出现大区 出现子区 出现城市-区域 出现城市/区域 出现地貌 栖息地貌 栖息地 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
 const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态']);
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
@@ -259,7 +259,7 @@ function w3ReadDossier(raw) {
     records[r.key]=record;fields[r.key]=record.text;
   }
   const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
-  const w3=['出现大区','出现子区','出现城市/区域','出现地貌','栖息地貌','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
+  const w3=['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
   const result={w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
   if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
   return result;
@@ -433,10 +433,11 @@ function parsePeriods(text) {
     .replace(/入夜[^，。；\n]*(?:散去|消融|歇火|停歇)[^，。；\n]*/g, '')
     .replace(/随夜色[^，。；\n]*(?:散去|消融)[^，。；\n]*/g, '');
   if (!s) return null;
-  if (/无关何时|昼夜皆|白天黑夜|白昼亦|昼夜不息/.test(s)) return null;
+  if (/无关何时|昼夜皆|白天黑夜|白昼亦|昼夜不息|全天|全日|不限/.test(s)) return null;
   const set = new Set();
   if (/清晨|破晓|黎明|日出|上午|晨/.test(s)) set.add('morning');
-  if (/午后|正午|白昼|白天|烈日/.test(s)) set.add('noon');
+  if (/白昼/.test(s)) ['morning', 'noon', 'dusk'].forEach(period => set.add(period));
+  else if (/午后|正午|白天|烈日/.test(s)) set.add('noon');
   if (/黄昏|傍晚|日落|斜阳|日没|暮/.test(s)) set.add('dusk');
   if (/夜晚|深夜|入夜|夜空|夜幕|极夜|寒夜|暖夜|夏夜|冬夜|晴夜|夜/.test(s) && !/白夜|昼夜/.test(s)) set.add('night');
   return set.size ? Array.from(set) : null;
@@ -737,9 +738,9 @@ function parseLoreEntries(rawEntries, opts) {
     const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向']);
     const months = parseMonths(seasonText);
 
-    const explicitPeriods = extractField(content, ['触发时段']);
+    const explicitPeriods = extractField(content, ['出现时段', '触发时段', '活动时段']);
     const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向']);
-    const periods = parsePeriods(periodText);
+    const periods = /(?:全天|全日|不限)/.test(String(periodText || '')) ? null : parsePeriods(periodText);
 
     const explicitIcon = extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);

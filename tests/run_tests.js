@@ -99,7 +99,7 @@ test('Calendar parses canonical 360-day date & tolerates day=31', () => {
   assert.strictEqual(t1.day, 15);
   assert.strictEqual(t1.season, '初春');
   assert.strictEqual(t1.periodId, 'noon');
-  assert.strictEqual(t1.periodLabel, '午');
+  assert.strictEqual(t1.periodLabel, '中午');
 
   const t31 = parseWorldTime('复兴纪元488年-5月-31日-星期日-23:45');
   assert.ok(t31);
@@ -3205,7 +3205,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   master.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   assert.strictEqual(uiCtrl.UI.codexModal.style.display, 'none', 'Opening changelog closes the overlapping codex window');
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.0.3 5合1总集双轨适配') && clModal.innerHTML.includes('v2.0.2 开局待命与天象强守护') && clModal.innerHTML.includes('v2.0.1 性能跃迁与双端交互全面修缮') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.3') && clModal.innerHTML.includes('v2.0.0 五域生态合闸') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 说明');
+  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.1.0') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.0') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 说明');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
   const clEd = clModal.querySelector('[data-aw-cl-editor]');
   assert.ok(clEd && uiCtrl.UI.changelogDraft.includes('# 【版本安装须知】'), 'Changelog editor includes 【版本安装须知】 so author can customize both notice & changelog');
@@ -3213,7 +3213,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.querySelector('[data-aw-cl-save]').onclick({ stopPropagation() {} });
   assert.ok(clModal.innerHTML.includes('<strong>自定义公告母版测试</strong>') && clModal.querySelector('[data-aw-cl-restore]'), 'Saves custom Markdown as master & offers restore-previous button');
   clModal.querySelector('[data-aw-cl-restore]').onclick({ stopPropagation() {} });
-  assert.ok(clModal.innerHTML.includes('v2.0.3 5合1总集双轨适配') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.3'), 'Restores previous changelog cleanly');
+  assert.ok(clModal.innerHTML.includes('v2.1.0') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.0'), 'Restores previous changelog cleanly');
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
@@ -3852,7 +3852,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgMaster.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.0.3', 'v2.0.3 5合1总集双轨适配', 'v2.0.2 开局待命与天象强守护', 'v2.0.1 性能跃迁与双端交互全面修缮', 'v2.0.0 五域生态合闸', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the new 2.0.3 announcement while keeping v2.0.2, v2.0.1 and v2.0.0 history');
+  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.1.0', 'v2.1.0', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the new 2.0.3 announcement while keeping v2.0.2, v2.0.1 and v2.0.0 history');
   assert.ok(!clUpd.innerHTML.includes('旧缓存公告'), 'The old announcement is no longer the visible master');
   assert.strictEqual(upgStore['__astaria_weather_changelog_built_ver__'], SCRIPT_VERSION);
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
@@ -4452,7 +4452,7 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
   assert.ok(msg10Prompt.includes('景象:') && !msg10Prompt.includes('续效：'), 'First floor emits full pruned <weather_lore>');
   saveWeatherToChat(dedupHost, 11, loreSnap);
   const msg11Prompt = dedupHistVars.astaria_weather_inject.text;
-  assert.ok(msg11Prompt.includes('续效：『绚丽霞光』仍在持续') && !msg11Prompt.includes('观察手记:'), 'Consecutive floor within 3 turns downgrades to compact continuation reminder');
+  assert.ok(!msg11Prompt.includes('续效：') && !msg11Prompt.includes('观察手记:'), 'v2.1 removes consecutive-floor continuation shorthand');
   // Reroll at msgId=10 only reads history < 10 -> re-emits full <weather_lore>
   saveWeatherToChat(dedupHost, 10, loreSnap);
   assert.ok(dedupHistVars.astaria_weather_inject.text.includes('景象:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
@@ -4476,7 +4476,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: '2.0.3', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: '2.1.0', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -6339,7 +6339,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 }));
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '2.0.3');
+  assert.strictEqual(SCRIPT_VERSION, '2.1.0');
   assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');

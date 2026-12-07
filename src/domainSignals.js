@@ -61,8 +61,10 @@ function registerSignal(spec) {
   };
 }
 
+const domainReservedSignals = new Map(['ecology.vitality', 'ecology.humanActivity', 'atmosphere.windSpeed'].map(id => [id, Object.freeze({ id, label: id, kind: 'range', stage: 'runtime', read: () => undefined })]));
+for (const [id, value] of domainReservedSignals) Object.defineProperty(DOMAIN_SIGNAL_REGISTRY, id, { configurable: true, enumerable: true, value });
 function listDomainSignals() { return [...domainSignalSpecs.values()]; }
-function getDomainSignal(id) { return domainSignalSpecs.get(id); }
+function getDomainSignal(id) { return domainSignalSpecs.get(id) || domainReservedSignals.get(id); }
 function readSignalValue(id, ctx = {}) { return getDomainSignal(id)?.read(ctx); }
 
 const domainSignalEnv = ctx => ctx.envView ?? ctx.blackboard?.base?.environment ?? ctx.snapshot?.environment ?? {};
@@ -172,9 +174,6 @@ domainSignalDiscrete('upstream.creatureTags','在场魔物','tag-match',undefine
 domainSignalDiscrete('upstream.phenomenaValence','现象分类','enum-multi',Object.entries(domainSignalValenceLabels),ctx => domainSignalPhenomena(ctx,'valence'));
 domainSignalDiscrete('upstream.phenomenaNames','激活现象','tag-match',undefined,ctx => domainSignalPhenomena(ctx,'name'));
 domainSignalDiscrete('context.chatKeywords','正文关键词','keyword-any',undefined,domainSignalChatKeywords);
-domainSignalRange('ecology.vitality','生机丰饶度',0,100,ctx => ctx.blackboard?.ecology?.vitality ?? domainSignalEnv(ctx).ecology?.vitality ?? 50,'runtime');
-domainSignalRange('ecology.humanActivity','人烟喧嚣度',0,100,ctx => ctx.blackboard?.ecology?.humanActivity ?? domainSignalEnv(ctx).ecology?.humanActivity ?? 50,'runtime');
-domainSignalRange('atmosphere.windSpeed','环流风速',0,10,ctx => ctx.blackboard?.atmosphere?.windSpeed ?? domainSignalEnv(ctx).atmosphere?.windSpeed ?? 0,'runtime');
 
 // DOMAIN_SIGNAL_PRESETS is centralized in catalog/xsmLexiconCatalog.
 

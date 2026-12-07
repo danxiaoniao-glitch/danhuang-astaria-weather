@@ -50,9 +50,9 @@ function creatureAuthoringCreateDefaultForm(baseBook) {
     fields: {
       '核心定义': '',
       '生命本质': '',
-      '外形': '',
+      '外观特征': '',
       '体型': '约 2.2 米，矫健修长',
-      '栖息地': '',
+      '出现地貌': '',
       '生态与习性': '',
       '驯养与用途': ''
     },
@@ -97,7 +97,7 @@ function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
     subNames.length ? subNames.join('、') : '',
     (cf.terrains || []).length ? cf.terrains.join('、') : ''
   ].filter(Boolean);
-  const habitatText = String(cf.fields['栖息地'] || '').trim() || autoHabitatParts.join('的') || '全大陆荒野';
+  const habitatText = String(cf.fields['出现地貌'] || cf.fields['栖息地'] || '').trim() || autoHabitatParts.join('的') || '全大陆荒野';
   const rawHabits = String(cf.fields['生态与习性'] || '').trim();
   const schedNote = cf.schedule === '昼行' ? '昼行活跃' : (cf.schedule === '夜行' ? '夜行活跃' : '');
   const habitsText = (schedNote && !rawHabits.includes(schedNote))
@@ -113,9 +113,9 @@ function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
   if (String(cf.fields['核心定义'] || '').trim()) lines.push(`  核心定义: ${String(cf.fields['核心定义']).trim()}`);
   if (String(cf.fields['生命本质'] || '').trim()) lines.push(`  生命本质: ${String(cf.fields['生命本质']).trim()}`);
-  if (String(cf.fields['外形'] || '').trim()) lines.push(`  外形: ${String(cf.fields['外形']).trim()}`);
+  if (String(cf.fields['外观特征'] || cf.fields['外形'] || '').trim()) lines.push(`  外观特征: ${String(cf.fields['外观特征'] || cf.fields['外形']).trim()}`);
   if (String(cf.fields['体型'] || '').trim()) lines.push(`  体型: ${String(cf.fields['体型']).trim()}`);
-  lines.push(`  栖息地: ${habitatText}`);
+  lines.push(`  出现地貌: ${habitatText}`);
   if (habitsText) lines.push(`  生态与习性: ${habitsText}`);
   const validAbilities = (cf.abilities || []).filter(a => a && (String(a.name || '').trim() || String(a.desc || '').trim()));
   if (validAbilities.length) {
@@ -311,9 +311,9 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   cf.fields = {
     '核心定义': '',
     '生命本质': '',
-    '外形': '',
+    '外观特征': '',
     '体型': '',
-    '栖息地': '',
+    '出现地貌': '',
     '生态与习性': '',
     '驯养与用途': ''
   };
@@ -372,8 +372,8 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
     frags.forEach(fr => {
       if (!fr || !fr.key) return;
       const label = fr.label || fr.key;
-      if (['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].includes(label) && fr.text) cf.fields[label] = String(fr.text);
-      else if (['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].includes(fr.key) && fr.text) cf.fields[fr.key] = String(fr.text);
+      if (['核心定义', '生命本质', '外观特征', '外形', '体型', '出现地貌', '栖息地', '生态与习性'].includes(label) && fr.text) cf.fields[label === '外形' ? '外观特征' : label === '栖息地' ? '出现地貌' : label] = String(fr.text);
+      else if (['核心定义', '生命本质', '外观特征', '外形', '体型', '出现地貌', '栖息地', '生态与习性'].includes(fr.key) && fr.text) cf.fields[fr.key === '外形' ? '外观特征' : fr.key === '栖息地' ? '出现地貌' : fr.key] = String(fr.text);
       else if ((label === '驯养与用途' || label === '互动与用途' || fr.key === '驯养与用途' || fr.key === '互动与用途' || fr.key === 'taming') && fr.text) cf.fields['驯养与用途'] = String(fr.text);
       else if ((fr.group === 'ability' || fr.key.startsWith('ability_')) && (fr.name || fr.text)) abFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
       else if ((fr.group === 'drop' || fr.key.startsWith('drop_')) && (fr.name || fr.text)) drFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
@@ -382,8 +382,8 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
     if (drFromFrags.length) cf.drops = drFromFrags;
   }
 
-  ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].forEach(k => {
-    if (fd[k] != null) cf.fields[k] = String(fd[k]);
+  [['核心定义','核心定义'], ['生命本质','生命本质'], ['外观特征','外观特征'], ['外形','外观特征'], ['体型','体型'], ['出现地貌','出现地貌'], ['栖息地','出现地貌'], ['生态与习性','生态与习性']].forEach(([source, target]) => {
+    if (fd[source] != null && !cf.fields[target]) cf.fields[target] = String(fd[source]);
   });
   if (fd['驯养与用途'] != null || fd['互动与用途'] != null) cf.fields['驯养与用途'] = String(fd['驯养与用途'] != null ? fd['驯养与用途'] : fd['互动与用途']);
   if (parsed.nested['能力'] && parsed.nested['能力'].length) cf.abilities = parsed.nested['能力'].slice();
@@ -397,8 +397,8 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   cf.schedule = ep.schedule === 'day' ? '昼行' : (ep.schedule === 'night' ? '夜行' : '全天');
   if (Array.isArray(ep.habitatTerrain) && ep.habitatTerrain.length) {
     cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[biomeLexResolve(t)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
-  } else if (cf.fields['栖息地']) {
-    cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['栖息地'].includes(t));
+  } else if (cf.fields['出现地貌']) {
+    cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['出现地貌'].includes(t));
   }
 
   const nestedPrefs = (explicitRule.ecologicalProfile && explicitRule.ecologicalProfile.preferences)

@@ -73,6 +73,7 @@ const ORDER_PLAYER = [
   ...CATALOG_MODULES,
   'poolKernel.js',
   'rulePredicates.js',
+  'impactLinker.js',
   'impactBridge.js',
   'saveMigration.js',
   'storageAdapter.js',
@@ -597,6 +598,7 @@ function buildEdition(opts) {
   const buildToken = `${SCRIPT_VERSION}-${editionName}-${buildHash}`;
 
   const bundledJs = [
+    `// @version v${SCRIPT_VERSION}`,
     '// ============================================================',
     `// 阿斯塔利亚 · 世界${editionTag} (内核 v${SCRIPT_VERSION})`,
     '// 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终',
@@ -656,6 +658,7 @@ function buildEdition(opts) {
 function buildCdnLoader(opts) {
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   const loaderJs = [
+    `// @version v${SCRIPT_VERSION}`,
     '// ============================================================',
     '// 阿斯塔利亚 · 世界 [云端热更加载器]',
     '// 创作者 / 原世界书作者：蛋黄鸟派',

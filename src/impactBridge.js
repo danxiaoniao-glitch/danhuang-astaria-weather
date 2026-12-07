@@ -1,3 +1,4 @@
+const { impactLinkerParse, impactLinkerResolve, impactLinkerWake } = require('./impactLinker');
 const IMPACT_DOMAIN_LABELS = Object.freeze({ 生物: ['creature', 'monster'], 植物: ['creature', 'plant'], 材料: ['material'] });
 const IMPACT_DEFAULT_MULTIPLIERS = Object.freeze({ '↓↓': .15, '↓': .5, '': 1, '↑': 2, '↑↑': 3.8, '↑↑↑': 7.5 });
 const IMPACT_NUMBER_PATTERN = '(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
@@ -164,4 +165,4 @@ function combineImpactWeights(contributions, { baseWeight = 1, localGatePassed =
   return { multiplier, tier: impactTier(multiplier), guaranteed, weight, localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
 }
 
-module.exports = { parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactContributionsFor };
+module.exports = { parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactContributionsFor, impactLinkerParse, impactLinkerResolve, impactLinkerWake };

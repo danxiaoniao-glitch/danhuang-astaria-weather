@@ -178,7 +178,7 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
     assert.match(block?.text || '', pattern);
   }
   assert.deepEqual(calls.filter(call => call[0] === 'info' && call[1] === '%s').map(call => call[2]), blocks.map(block => block.text));
-  assert.match(calls[0][1], /^\[Astaria Debug\] 本轮注入审计 \| 白石镇·5月·午 \| 注入 \d+ 条/);
+  assert.match(calls[0][1], /^\[Astaria Debug\] 本轮注入审计 \| 白石镇·5月·(?:午|中午) \| 注入 \d+ 条/);
   assert.deepEqual(calls.filter(call => call[0] === 'info' && Array.isArray(call[2])).map(call => call[1]),
     ['[实际注入及触发原因]', '[虚拟蓝灯命中线索]', '[被拦截/跳过及原因]', '[随机池/伴生微池候选及结果]', '[逐次抽签与落选原因]', '[世界书解析告警]']);
   assert.equal(calls.at(-1)[0], 'end');

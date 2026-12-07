@@ -88,7 +88,7 @@ function w3NarrativeWindow({ userText, previousAssistantText, messages, beforeFl
     userText ??= text(lastUser?.row);
     previousAssistantText ??= text(lastAssistant?.row);
   }
-  return { userText: w3NarrativeOnly(userText, false), previousAssistantText: w3Glyphs(w3NarrativeOnly(previousAssistantText)).slice(-240).join('') };
+  return { userText: w3NarrativeOnly(userText, false), previousAssistantText: w3NarrativeOnly(previousAssistantText, false) };
 }
 
 const { poolAdmMonths } = require('./poolAdmission');
@@ -362,18 +362,10 @@ function ackNextTurnCues(vars, deliveryIds, msgId) {
     ? { ...row, status: 'consumed', consumedAtMsgId: msgId } : row) };
 }
 
-function w3CausalLine(card, source, estimateTokens) {
+function w3CausalLine(card, source) {
   const reason=w3Scalar(source,undefined);
   if(!reason||!card.appearance)return '';
-  const prefix=`- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：`;
-  const tail='。仅作环境风物；未实际采集，不写入背包。';
-  const glyphs=w3Glyphs(card.appearance.replace(/[。；]$/,''));
-  for(let n=glyphs.length;n>0;n--){
-    const line=prefix+glyphs.slice(0,n).join('').replace(/[，、；]$/,'')+tail;
-    const count=estimateTokens(line);
-    if(count>=55&&count<=75)return line;
-  }
-  return '';
+  return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅作环境风物；未实际采集，不写入背包。`;
 }
 function w3ResourceLines(resources, options, occupied, skip) {
   const rows = [];
@@ -385,7 +377,7 @@ function w3ResourceLines(resources, options, occupied, skip) {
       continue;
     }
     const guaranteed=item.guaranteedEffective===true;
-    const line=guaranteed?w3CausalLine(card,item.sources?.[0]?.sourceName,options.estimateTokens):`- 【${card.domainLabel}｜${card.name}】（分类:${card.category}）`;
+    const line=guaranteed?w3CausalLine(card,item.sources?.[0]?.sourceName):`- 【${card.domainLabel}｜${card.name}】（分类:${card.category}）`;
     if (line) rows.push({ card, line, guaranteed, sourceName: item.sources?.[0]?.sourceName });
     else if (guaranteed) skip?.(card, card.ref, '必现短卡无法满足长度限制');
   }

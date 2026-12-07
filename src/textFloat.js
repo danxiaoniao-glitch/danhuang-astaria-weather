@@ -907,8 +907,167 @@ function createTextFloatController(host, options) {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
+  function renderDisclosureCardsInMesText(mesText, matcher) {
+    if (!mesText || !TF.doc || typeof mesText.innerHTML !== 'string') return;
+    const rawHtml = mesText.innerHTML || '';
+    const rawTxt = mesText.textContent || '';
+    const index = matcher?.index || TF.publicIndex || { byName: new Map(), rows: [] };
+    const hasCatalog = Array.isArray(index.rows) && index.rows.length > 0;
+    const hasRawTags = /<(?:world_appear|books_info)\b/i.test(rawHtml) || /<(?:world_appear|books_info)\b/i.test(rawTxt);
+    const unresolvedCards = hasCatalog && typeof mesText.querySelectorAll === 'function'
+      ? Array.from(mesText.querySelectorAll('.aw-world-appear-card[data-aw-appear-unresolved="1"]'))
+      : [];
+    if (!hasRawTags && !unresolvedCards.length) return;
+    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
+    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+    const floorNum = Number(idWrap?.getAttribute?.('mesid') ?? 0) || 0;
+    const resolveRow = rawName => {
+      const key = String(rawName || '').trim();
+      if (!key) return null;
+      const direct = findPublicTermRows(index, key)[0];
+      if (direct) return direct;
+      for (const row of (index.rows || [])) {
+        if (row.entry?.name === key || (Array.isArray(row.entry?.aliases) && row.entry.aliases.includes(key))) return row;
+      }
+      return null;
+    };
+    const buildAppearCardHtml = rawName => {
+      const cleanName = String(rawName || '').trim();
+      const row = resolveRow(cleanName);
+      const entry = row?.entry || { name: cleanName, domain: 'monster' };
+      const domain = row?.domain || entry.domain || (entry.subkind === 'plant' ? 'plant' : 'monster');
+      const isPlant = domain === 'plant' || domain === 'flora' || entry.subkind === 'plant';
+      const unlocked = Boolean(row?.unlocked);
+      const imageUnmasked = Boolean(row?.imageUnmasked || entry?.imageUnmasked || (unlocked && row?.progress?.imageUnmasked !== false));
+      const rawImg = String(entry.imageUrl || entry.illustrationUrl || entry.image || '').trim();
+      const visualFallback = entry.fields?.['远景钩子'] || entry.fields?.['外观特征'] || entry.fields?.['外形'] || entry.fields?.['景象'] || '';
+      const hookText = String(entry.distantHook || entry.hook || entry.silhouette || visualFallback || (row ? distillBrief(entry) : '') || '远方隐约浮现未知的生态踪迹。').trim();
+      const categoryText = String(entry.category || (isPlant ? '奇花异草' : '未知生灵')).trim();
+      const displayName = unlocked ? (entry.name || cleanName) : `??? · ${categoryText}`;
+      const btnLabel = isPlant ? '拨雾一探究竟' : '循迹近观';
+      const hasImage = Boolean(rawImg);
+      const imgFaceHtml = hasImage
+        ? `<div class="aw-appear-face aw-appear-face--front" data-aw-appear-front="1" style="position:relative;cursor:pointer" title="点击卡片翻面查看远景描述">
+             <img src="${esc(rawImg)}" alt="" aria-hidden="true" style="display:block;width:100%;max-height:180px;object-fit:cover;border-radius:6px;${imageUnmasked ? '' : 'filter:brightness(0) contrast(1.15);'}">
+             <div style="font-size:11px;opacity:0.78;margin-top:4px;text-align:right">点击翻面阅读远景掠影 ↻</div>
+           </div>
+           <div class="aw-appear-face aw-appear-face--back" data-aw-appear-back="1" hidden style="cursor:pointer;padding:8px;background:rgba(139,115,85,0.08);border-radius:6px" title="点击翻回立绘面">
+             <div style="font-size:12.5px;line-height:1.55">${esc(hookText)}</div>
+             <div style="font-size:11px;opacity:0.78;margin-top:4px;text-align:right">点击翻回立绘 ↻</div>
+           </div>`
+        : `<div class="aw-appear-prose" style="padding:6px 2px;font-size:12.5px;line-height:1.55">${esc(hookText)}</div>`;
+      return `<div class="aw-world-appear-card" data-aw-world-appear="${esc(entry.name || cleanName)}" data-aw-appear-unresolved="${row ? '0' : '1'}" data-aw-appear-domain="${esc(domain)}" data-aw-appear-floor="${floorNum}" data-aw-has-image="${hasImage ? '1' : '0'}" data-aw-image-unmasked="${imageUnmasked ? '1' : '0'}" style="margin:8px 0;padding:10px 12px;border:1px solid rgba(139,115,85,0.45);border-radius:8px;background:rgba(246,241,231,0.92);color:#2c221e;box-shadow:0 2px 6px rgba(0,0,0,0.08)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+          <span style="font-weight:700;font-size:13px">✦ 生态远景 · ${esc(displayName)}</span>
+          <span style="font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(139,115,85,0.16)">${esc(categoryText)}</span>
+        </div>
+        <div class="aw-appear-body" data-aw-appear-flip="${hasImage ? '1' : '0'}">${imgFaceHtml}</div>
+        <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px">
+          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name || cleanName)}" data-aw-inspect-floor="${floorNum}" style="padding:4px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(139,58,43,0.55);background:rgba(139,58,43,0.12);color:#8b3a2b;cursor:pointer;font-weight:600">${esc(btnLabel)}</button>
+        </div>
+      </div>`;
+    };
+    const buildBooksInfoBannerHtml = rawBody => {
+      const lines = String(rawBody || '').split(/\r?\n|;/).map(s => s.trim()).filter(Boolean);
+      const items = [];
+      for (const line of lines) {
+        if (!line.includes('|')) continue;
+        const parts = line.split('|').map(s => s.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          const targetName = parts[0];
+          const secs = parts.slice(1);
+          items.push({ name: targetName, sections: secs });
+        }
+      }
+      if (!items.length) return '';
+      return items.map(it => {
+        const row = resolveRow(it.name);
+        const canonical = row?.entry?.name || it.name;
+        const secLabel = it.sections.join('、');
+        return `<div class="aw-books-info-banner" data-aw-books-info="${esc(canonical)}" data-aw-books-sections="${esc(secLabel)}" style="margin:6px 0;padding:6px 10px;border-left:3px solid #8b3a2b;border-radius:4px;background:rgba(139,115,85,0.12);font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer" title="点击在完整图鉴中查阅已解锁内容">
+          <span>✦ 图鉴记录更新 · <b>${esc(canonical)}</b> ｜ 已点亮「${esc(secLabel)}」</span>
+          <span style="font-size:11px;opacity:0.75">查阅图鉴 ▸</span>
+        </div>`;
+      }).join('');
+    };
+
+    let mutated = false;
+    if (unresolvedCards.length) {
+      TF.mutating = true;
+      try {
+        for (const staleCard of unresolvedCards) {
+          const targetName = staleCard.getAttribute('data-aw-world-appear') || '';
+          if (targetName && resolveRow(targetName)) {
+            staleCard.outerHTML = buildAppearCardHtml(targetName);
+            mutated = true;
+          }
+        }
+      } finally {
+        TF.mutating = false;
+      }
+    }
+    const currentHtml = mutated ? (mesText.innerHTML || '') : rawHtml;
+    let nextHtml = currentHtml
+      .replace(/&lt;world_appear&gt;([\s\S]*?)&lt;\/world_appear&gt;|<world_appear>([\s\S]*?)<\/world_appear>/gi, (_, a, b) => buildAppearCardHtml(a || b))
+      .replace(/&lt;books_info&gt;([\s\S]*?)(?:&lt;\/books_info&gt;|$)|<books_info>([\s\S]*?)(?:<\/books_info>|$)/gi, (_, a, b) => buildBooksInfoBannerHtml(a || b));
+
+    if (nextHtml !== currentHtml || mutated) {
+      TF.mutating = true;
+      try {
+        if (nextHtml !== currentHtml) mesText.innerHTML = nextHtml;
+        mesText.querySelectorAll('[data-aw-appear-flip="1"]').forEach(flipEl => {
+          flipEl.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const front = flipEl.querySelector('[data-aw-appear-front]');
+            const back = flipEl.querySelector('[data-aw-appear-back]');
+            if (!front || !back) return;
+            const showingBack = !back.hasAttribute('hidden');
+            if (showingBack) {
+              back.setAttribute('hidden', '');
+              back.hidden = true;
+              front.removeAttribute('hidden');
+              front.hidden = false;
+            } else {
+              front.setAttribute('hidden', '');
+              front.hidden = true;
+              back.removeAttribute('hidden');
+              back.hidden = false;
+            }
+          };
+        });
+        mesText.querySelectorAll('[data-aw-near-inspect]').forEach(btn => {
+          btn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const targetName = btn.getAttribute('data-aw-near-inspect') || '';
+            const fl = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
+            const inspectFn = opts.api?.domains?.triggerNearInspection || opts.api?.codex?.triggerNearInspection || opts.triggerNearInspection;
+            if (typeof inspectFn === 'function') inspectFn(targetName, fl);
+            const card = typeof btn.closest === 'function' ? btn.closest('.aw-world-appear-card') : null;
+            if (card) {
+              card.setAttribute('data-aw-image-unmasked', '1');
+              const img = card.querySelector('img');
+              if (img) img.style.filter = 'none';
+            }
+            btn.textContent = '已记入下轮近观';
+            btn.disabled = true;
+          };
+        });
+        mesText.querySelectorAll('[data-aw-books-info]').forEach(banner => {
+          banner.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const targetName = banner.getAttribute('data-aw-books-info') || '';
+            const row = resolveRow(targetName);
+            const dom = row?.domain || 'monster';
+            if (typeof opts.onOpenCodex === 'function') opts.onOpenCodex({ domain: dom, name: targetName });
+          };
+        });
+      } finally {
+        TF.mutating = false;
+      }
+    }
+  }
   function highlightMesText(mesText, matcher, detail, blockedReason) {
-    if (!mesText || (!detail && !TF.doc)) return; const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null; const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true'); if (isUser && !detail) return; const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
+    if (!mesText || (!detail && !TF.doc)) return; renderDisclosureCardsInMesText(mesText, matcher); const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null; const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true'); if (isUser && !detail) return; const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {
       const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap; const mesid = idWrap && idWrap.getAttribute && idWrap.getAttribute('mesid'); Object.assign(detail, {

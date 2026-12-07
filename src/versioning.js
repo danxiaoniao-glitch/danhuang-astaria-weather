@@ -4,7 +4,7 @@
 
 const { expandWorldbookPackRows } = require('./lorePack');
 
-const SCRIPT_VERSION = '2.0.3';
+const SCRIPT_VERSION = '2.1.0';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -12,35 +12,30 @@ const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function parseSemVer(raw) {
   const s = String(raw == null ? '' : raw).trim();
-  const m = /^v?(\d+)\.(\d+)\.(\d+)$/i.exec(s);
+  const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/i.exec(s);
   if (!m) return null;
-  const major = Number(m[1]);
-  const minor = Number(m[2]);
-  const patch = Number(m[3]);
-  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) return null;
-  const canonical = `${major}.${minor}.${patch}`;
-  const wbVersion = `${major}.${minor}.0`;
-  return {
-    major,
-    minor,
-    patch,
-    raw: canonical,
-    tag: `v${canonical}`,
-    minorKey: `${major}.${minor}`,
-    wbVersion,
-    wbTag: `v${wbVersion}`
-  };
+  const major = Number(m[1]), minor = Number(m[2] || 0), patch = Number(m[3] || 0);
+  const fourth = m[4] == null ? null : Number(m[4]);
+  if (![major, minor, patch].every(Number.isSafeInteger) || (fourth != null && !Number.isSafeInteger(fourth))) return null;
+  const prerelease = m[5] ? m[5].split('.').filter(Boolean) : [];
+  const build = m[6] ? m[6].split('.').filter(Boolean) : [];
+  const canonical = `${major}.${minor}.${patch}${fourth == null ? '' : `.${fourth}`}`;
+  return { major, minor, patch, fourth, prerelease, build, raw: canonical,
+    tag: `v${canonical}${m[5] ? `-${m[5]}` : ''}${m[6] ? `+${m[6]}` : ''}`,
+    minorKey: `${major}.${minor}`, wbVersion: `${major}.${minor}.0`, wbTag: `v${major}.${minor}.0` };
 }
-
 function compareSemVer(a, b) {
   const pa = typeof a === 'object' && a && Number.isFinite(a.major) ? a : parseSemVer(a);
   const pb = typeof b === 'object' && b && Number.isFinite(b.major) ? b : parseSemVer(b);
-  if (!pa && !pb) return 0;
-  if (!pa) return -1;
-  if (!pb) return 1;
-  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
-  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
-  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  if (!pa && !pb) return 0; if (!pa) return -1; if (!pb) return 1;
+  for (const key of ['major','minor','patch','fourth']) { const av=pa[key]??0,bv=pb[key]??0; if(av!==bv)return av>bv?1:-1; }
+  const ap=pa.prerelease||[], bp=pb.prerelease||[];
+  if (ap.length || bp.length) {
+    if (!ap.length) return 1; if (!bp.length) return -1;
+    for(let i=0;i<Math.max(ap.length,bp.length);i++){ if(i>=ap.length)return -1;if(i>=bp.length)return 1;const x=ap[i],y=bp[i];if(x===y)continue;const nx=/^\d+$/.test(x),ny=/^\d+$/.test(y);if(nx&&ny)return Number(x)>Number(y)?1:-1;if(nx!==ny)return nx?-1:1;return x>y?1:-1; }
+  }
+  const ad=(pa.build||[]).join('.'),bd=(pb.build||[]).join('.');
+  if(ad!==bd && ((ad==='dev') !== (bd==='dev'))) return ad==='dev'?1:-1;
   return 0;
 }
 
@@ -454,6 +449,7 @@ async function fetchRemoteVersionTags(opts) {
 function evaluateUpdateState(params) {
   const p = params || {};
   const scriptSem = parseSemVer(p.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
+  const loadedSem = parseSemVer(p.loadedRef) || scriptSem;
   const expectedWbSem = parseSemVer(p.worldbookVersion || WORLDBOOK_VERSION)
     || parseSemVer(deriveWorldbookVersion(scriptSem));
   const minWbSem = parseSemVer(p.minWorldbookVersion || MIN_WORLDBOOK_VERSION) || expectedWbSem;
@@ -483,7 +479,10 @@ function evaluateUpdateState(params) {
   );
 
   const wbAnomaly = wbReport.status !== 'matched';
-  const showRedDot = Boolean(wbAnomaly || hasFrontendUpdate || hasCompatibleUpdate || hasWorldbookUpdate);
+  const wbRepair = ['wb_conflict', 'wb_partial_disabled'].includes(wbReport.status);
+  const explicitRepair = wbRepair || hasCompatibleUpdate || (hasFrontendUpdate && isSameMinorBranch(latestFrontend, loadedSem));
+  const showRedDot = Boolean(explicitRepair);
+  const badgeLevel = showRedDot ? 'red' : (remoteRaw && !remoteRaw.ok ? 'amber' : 'neutral');
 
   const reasons = [];
   if (wbAnomaly) reasons.push(wbReport.statusLabel);
@@ -532,6 +531,8 @@ function evaluateUpdateState(params) {
     hasWorldbookUpdate,
     wbAnomaly,
     showRedDot,
+    hasRedDot: showRedDot,
+    badgeLevel,
     reasons,
     wbLine,
     compatLine,

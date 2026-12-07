@@ -109,10 +109,10 @@ function createMapModulesAndSettings(ctx) {
     }
     const isCollapsed = Boolean(UI.toolbarCollapsed);
     const verState = readVersionState();
-    const dotTitle = verState.showRedDot && verState.reasons && verState.reasons.length
+    const dotTitle = (verState.hasRedDot ?? verState.showRedDot) && verState.reasons && verState.reasons.length
       ? verState.reasons.join(' · ')
-      : '有可用更新或世界书版本异常';
-    const redDotHtml = verState.showRedDot
+      : '有可自愈更新或世界书启用异常';
+    const redDotHtml = (verState.hasRedDot ?? verState.showRedDot)
       ? `<span class="aw-red-dot" data-aw-red-dot="1" title="${esc(dotTitle)}"></span>`
       : '';
     let html = '';
@@ -123,6 +123,12 @@ function createMapModulesAndSettings(ctx) {
         const label = snap.location.sanctuary ? '结界恒温常润' : reg.base.label;
         const iconKey = snap.location.sanctuary ? 'grace' : (reg.special ? reg.special.icon : reg.base.icon);
         html += `<div class="aw-corner-pill" data-aw-act="open-cur" title="点击查看当前地区天象详情">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(reg.shortName)} · ${esc(label)}</span></div>`;
+      }
+      const matCap = snap.regionalMaterialCapsule;
+      if (matCap && Array.isArray(matCap.items) && matCap.items.length > 0) {
+        const capOpen = Boolean(UI.regionalMatCapsuleOpen);
+        const namesPreview = matCap.items.slice(0, 3).map(it => it.name).join('、');
+        html += `<div class="aw-corner-pill" data-aw-regional-material-capsule="1" data-aw-act="toggle-mat-capsule" title="当前大区静态物产速览（点击展开/折叠）"><span>物产 · ${esc(matCap.regionName || '')}${capOpen ? `：${esc(namesPreview)}` : ' ▸'}</span></div>`;
       }
     }
 
@@ -162,7 +168,7 @@ function createMapModulesAndSettings(ctx) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${isActive ? 'aw-btn--active' : ''}" data-aw-act="toggle-applet:${esc(applet.id)}" title="${esc(btnTitle)}">${esc(btnLabel)}</button>`;
       }
 
-      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.codexOpen && UI.codexDomain === 'master' ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控${redDotHtml}</button>`;
+      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.codexOpen && UI.codexDomain === 'master' ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控${isCollapsed ? '' : redDotHtml}</button>`;
     }
 
     if (UI.modMapView) {
@@ -188,6 +194,9 @@ function createMapModulesAndSettings(ctx) {
           savePrefs();
           if (!UI.toolbarCollapsed) triggerSilentVersionCheck(false);
           renderAll(true);
+        } else if (act === 'toggle-mat-capsule') {
+          UI.regionalMatCapsuleOpen = !UI.regionalMatCapsuleOpen;
+          renderToolbar(true);
         } else if (act === 'toggle-modules') {
           const isMasterOpen = Boolean(UI.codexOpen && UI.codexDomain === 'master');
           if (isMasterOpen) {

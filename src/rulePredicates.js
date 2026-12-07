@@ -26,6 +26,7 @@ function matchPeriodSet(periodId, allowed, options = {}) {
   const current = String(periodId ?? '');
   const periods = rulePredicatesArray(allowed).map(value => String(value)).filter(Boolean);
   if (!periods.length) return true;
+  if (periods.includes('all')) return true;
   if (periods.includes(current)) return true;
   return options.eternalNight === true && periods.includes('night');
 }

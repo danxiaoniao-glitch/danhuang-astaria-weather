@@ -2,12 +2,12 @@
 const { GEO_ECOLOGY_TERRAIN_PATTERNS, GEO_ECOLOGY_TERRAIN_ALIASES } = require('./geoCatalog');
 const ECOLOGY_TERRAIN_PATTERNS = GEO_ECOLOGY_TERRAIN_PATTERNS;
 const TERRAIN_ALIASES = GEO_ECOLOGY_TERRAIN_ALIASES;
-const { CALENDAR_PERIOD_TERMS, PERIODS, CALENDAR_OPENING_SEASONS } = require('./calendarCatalog');
-const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级'];
+const { CALENDAR_PERIOD_TERMS, PERIODS, CALENDAR_OPENING_SEASONS, normalizePeriodId, normalizePeriodIds, PERIOD_CANONICAL_LABELS } = require('./calendarCatalog');
+const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级', '外观特征', '出现地貌', '触发时段', '稀有权重'];
 const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
 const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
 const CREATURE_FRAGMENT_FIELDS = [
-  ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外形'], ['size', '体型'], ['habitat', '栖息地'],
+  ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外观特征', '外形'], ['size', '体型'], ['habitat', '出现地貌', '栖息地'], ['period', '触发时段'], ['weight', '稀有权重'],
   ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途'], ['occultProperty', '性质与神秘学定性']
 ];
 const CREATURE_FRAGMENT_GROUPS = [
@@ -18,7 +18,7 @@ const DOSSIER_FIELDS = new Set([
   ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
   '生态频率', '生态频度', '生态族', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
 ]);
-const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7 };
 const HABITAT_LANDMARKS = {
   kemosh: ['灼脊火山带']
 };
@@ -29,7 +29,20 @@ const CREATURE_AUTHORING_LIFE_LEVELS = Object.freeze(Object.keys(LEVELS).map(lev
 const CREATURE_AUTHORING_SIZE_OPTIONS = Object.freeze(SIZE_ORDER.map((id,i)=>Object.freeze([id,`${SIZE_LABELS[id]} (${['<1.2m','1.2-3.5m','3.5-12m · 禁入城镇','>=12m · 仅限开阔荒野'][i]})`])));
 const CREATURE_RARITIES = Object.freeze(['常见', '偶见', '罕见', '奇珍', '传说']);
 const RARITY_BASE = Object.freeze({ 常见: 1, 偶见: 0.5, 罕见: 0.22, 奇珍: 0.08, 传说: 0.03 });
+const GRADE_BASE = Object.freeze({ 普通: 1, 优良: 0.8, 稀有: 0.55, 史诗: 0.3, 传说: 0.15, 神话: 0.07, 唯一: 0.02 });
+const LEVEL_GRADE_BASE = Object.freeze({ 一: 1, 二: 0.8, 三: 0.55, 四: 0.3, 五: 0.15, 六: 0.07, 七: 0.02 });
+function averageGradeWeight(value) {
+  const text = String(value ?? '').normalize('NFKC');
+  const matches = [];
+  const gradePattern = /普通|优良|稀有|史诗|传说|神话|唯一/g;
+  for (const match of text.matchAll(gradePattern)) matches.push(GRADE_BASE[match[0]]);
+  const levelPattern = /第\s*([一二三四五六七])\s*层级|([一二三四五六七])\s*阶/g;
+  for (const match of text.matchAll(levelPattern)) matches.push(LEVEL_GRADE_BASE[match[1] || match[2]]);
+  return matches.length ? Number((matches.reduce((sum, weight) => sum + weight, 0) / matches.length).toFixed(12)) : undefined;
+}
+const ECOLOGY_FREQUENCY_BASE = RARITY_BASE;
 const CREATURE_RARITY_ALIASES = Object.freeze({ 少见: '偶见', 稀有: '罕见', 珍稀: '奇珍', 极罕见: '奇珍', 神话: '传说' });
+const GRADE_LABELS = Object.freeze(['普通','优良','稀有','史诗','传说','神话','唯一']);
 const SEASON_NAMES = CALENDAR_OPENING_SEASONS.map(([short])=>short);
 const PERIOD_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label,ecology})=>[id,ecology||label])));
 const SITE_LANDMARKS = { sahra: ['古代星宫'] };
@@ -63,8 +76,8 @@ const FLORA_MATERIAL_TERRAIN_CANONICAL = Object.freeze({
   wetland: 'swamp', lava: 'volcano', volcanic: 'volcano', arctic: 'snowfield',
   ruins: 'ruin', deep_sea: 'ocean', sanctuary: 'holy', church: 'holy',
 });
-const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.flatMap(({id,label,ecology,qualifier,affinity,extra},i)=>
+const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze(Object.fromEntries(Object.entries(PERIOD_CANONICAL_LABELS).flatMap(([id,label]) => [[label,id],[id,id]]).concat(CALENDAR_PERIOD_TERMS.flatMap(({id,label,ecology,qualifier,affinity,extra},i)=>
   [label,ecology,qualifier,...extra,...(id==='morning'?affinity.slice(0,3):id==='dusk'?affinity.slice(0,1):[]),...(i>=2?[PERIODS[i].label]:[])]
-    .filter(Boolean).map(term=>[term,id]))));
+    .filter(Boolean).map(term=>[term,id])))));
 
-module.exports = { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, CREATURE_RARITIES, RARITY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES };
+module.exports = { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, LEVEL_GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES };

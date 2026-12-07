@@ -19,8 +19,8 @@ const xsmYamlLexicon = (() => {
   e('tier',sharedRows(WEATHER_TIER_ROWS));
   e('disaster',pairs('剧烈天象|L1|剧烈天象(L1)/自然天灾|L2|自然天灾(L2)/超常灾厄|L3|超常灾厄(L3)','L1 L2 L3'));
   e('icon',pairs('晴日|晴/晴夜/间晴/阴云/浓雾/风/雨/雷暴/降雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
-  const xsmPeriodAliases={noon:CALENDAR_PERIOD_TERMS[1].extra[0],dusk:CALENDAR_PERIOD_TERMS[2].affinity[0],night:CALENDAR_PERIOD_TERMS[3].qualifier};
-  e('period',[...CALENDAR_PERIOD_TERMS.map(({id,label},i)=>[[label,PERIODS[i].label,xsmPeriodAliases[id]].filter(Boolean).join('|'),id]),[CALENDAR_PERIOD_TERMS[1].qualifier,['morning','noon','dusk']],['晨暮',['morning','dusk']],['全天|不限',null]]);
+  const xsmPeriodAliases={morning:'morning|dawn|晨|清晨',noon:'noon|day|午|正午|白昼',dusk:'dusk|暮',night:'night|深夜|夜'};
+  e('period',[...CALENDAR_PERIOD_TERMS.map(({id,label},i)=>[[label,PERIODS[i].label,xsmPeriodAliases[id]].filter(Boolean).join('|'),id]),['全天|不限|all',['all']],['白昼',['morning','noon','dusk']],['晨暮',['morning','dusk']]]);
   const xsmWeatherRows=sharedRows(SKY_WEATHER_ROWS.filter(row=>row.names));
   e('weather',[...xsmWeatherRows,['不限|任意',null]]);
   e('condition',[...pairs('极寒晴夜/降雪或严寒/任意|不限','clear_cold snow_or_cold any'),...xsmWeatherRows.filter(([,id])=>!id.includes(':'))]);
@@ -42,7 +42,7 @@ const xsmYamlLexicon = (() => {
   e('affinity',pairs('晴朗|晴/雨|降雨|小雨/雷暴/暴风雪|暴雪/降雪|雪/雾|浓雾|起雾/风|大风/沙暴|沙尘暴/满月涨潮|满月魔力涨潮|魔力涨潮','clear rain thunder snowstorm snow mist wind sand tide'));
   e('valence',sharedRows(PHENO_VALENCE_ROWS));
   e('severity',sharedRows(PHENO_SEVERITY_ROWS));
-  const axis={temp:'寒暑|寒暑轴|气温指数|温度指数',moist:'水汽|水汽轴|湿度|湿度轴|干湿',magic:'魔力|魔力浓度|魔力轴|灵气浓度|以太浓度',celsius:'摄氏温度|摄氏度|实际气温',safety:'安全度|安全|治安度|环境治安|动态安全度',habitatSafety:'生境安全|野外安全|栖息安全',intensity:'气候烈度|气候剧烈|天候烈度|环境烈度',vitality:'生机丰饶度|生态活力|生机度',humanActivity:'人烟喧嚣度|人类活动|人烟度',windSpeed:'环流风速|风速',food:'食物丰度|食物可得量'};
+  const axis={temp:'寒暑|寒暑轴|气温指数|温度指数',moist:'水汽|水汽轴|湿度|湿度轴|干湿',magic:'魔力|魔力浓度|魔力轴|灵气浓度|以太浓度',celsius:'摄氏温度|摄氏度|实际气温',safety:'安全度|安全|治安度|环境治安|动态安全度',humanActivity:'人烟喧嚣度|人类活动度',habitatSafety:'生境安全|野外安全|栖息安全',intensity:'气候烈度|气候剧烈|天候烈度|环境烈度',food:'食物丰度|食物可得量'};
   e('axis',Object.entries(axis).map(([v,n])=>[n,v]));
   const slots=PHENO_SLOT_ROWS.map(({id,xsm,short})=>[`${xsm}|${short}`,id]);
   e('slot',slots);e('aftermath',[...slots.map(([n,v])=>[v==='mana'?n.split('|').slice(0,-1).join('|'):n,`slot.${v}`]),[axis.safety,'axis.safety']]);
@@ -56,7 +56,7 @@ const xsmYamlLexicon = (() => {
     if(d!=='creature'){
       A('', '全局显现','global','effects.globalScope',d==='phenology'?reserved:{});
       A(g,'适用月份','months',d==='weather'?'time.months':'months');
-      A(g,'触发时段',d==='weather'?'enums':'phenoPeriod',d==='weather'?'time.periods':'nightOnly',en('period'));
+      A(g,'出现时段|触发时段|活动时段',d==='weather'?'enums':'phenoPeriod',d==='weather'?'time.periods':'nightOnly',en('period'));
     }
     const ax=(parent,k,to,opts={})=>A(parent,axis[k],'interval',to,{...num(...(k==='celsius'?[-60,60]:k==='windSpeed'?[0,10]:[0,100])),unit:k==='celsius'?'celsius':'index',...opts});
     const E=(parent,key,to,id)=>A(parent,key,'enum',to,en(id));
@@ -104,15 +104,15 @@ const xsmYamlLexicon = (() => {
       A(g,'触发时段|时段','text','periodsText');
       A(g,'出现大区','region','regionIds');
       A(g,'出现子区','subregion','subRegionIds');
-      A(g,'出现城市/区域|常见地带|显现地带','text','locationInRegion');
-      A(g,'出现地貌|栖息地貌','enums','terrainTags',en('tag'));
+      A(g,'出现城市-区域|出现城市/区域|常见地带|显现地带','text','locationInRegion');
+      A(g,'出现地貌|栖息地貌|栖息地|常见地带','enums','terrainTags',en('tag'));
     }else{
       E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');
       A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
       L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
       A(q,'基础权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
     }
-    for(const k of Object.keys(axis))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
+    for(const k of Object.keys(axis).filter(k=>!['vitality','humanActivity','windSpeed'].includes(k)))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
       if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
       if(d==='creature'&&!['habitatSafety','magic','intensity'].includes(k))ax(p,k,'',reserved);
     }

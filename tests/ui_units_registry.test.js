@@ -2559,7 +2559,7 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
     assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking creature edit-entry opens studio');
     assert.strictEqual(ctrl.UI.devActiveDomain, 'creature', 'studio switches to creature tab');
     assert.strictEqual(ctrl.UI.devCreatureForm.name, '霜冠林枭', 'studio hydrates creature name 霜冠林枭');
-    assert.strictEqual(ctrl.UI.devCreatureForm.fields['外形'], '羽冠凝结着永不融化的冰晶', 'studio hydrates creature fragment field');
+    assert.strictEqual(ctrl.UI.devCreatureForm.fields['外观特征'], '羽冠凝结着永不融化的冰晶', 'studio hydrates creature fragment field');
     ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
 
     // ⑤ Direct edit from Custom Domain detail card
@@ -3691,7 +3691,7 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
   const filteredReaderHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
   assert.ok(filteredReaderHtml.includes('魔力·精确区间 / 失衡·未盛[0..65)'), 'renders custom & unguarded stage labels');
 
-  // 3. Stage U2: ecology.vitality, ecology.humanActivity, atmosphere.windSpeed promoted to runtime in studio
+  // 3. Stage U2: current runtime axes promoted to the studio
   const { createAuthoringRegistry } = require('../src/authoringRegistry');
   const { computeWorldWeather } = require('../src/engine');
   const snap = computeWorldWeather({ seed: 'regression', worldLocation: '诺斯加德-白港' });
@@ -3701,7 +3701,7 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
     label: '生灵',
     tabIcon: '🦌',
     entryPrefix: '[DLC][生灵]',
-    enabledSignals: ['ecology.vitality', 'ecology.humanActivity', 'atmosphere.windSpeed'],
+    enabledSignals: ['axis.temperature', 'axis.moisture', 'axis.mana'],
     fields: [{ key: '习性', label: '习性', type: 'textarea', slot: 'section' }]
   };
   authoring.registerAdapter('custom_fauna', r2Meta);
@@ -3726,44 +3726,44 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
   const studioBody = doc.createElement('div');
   devCtrl.renderDevStudioPane({ bodyDiv: studioBody });
 
-  // Verify the 3 promoted signals appear in __manifest__ selector
-  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="ecology.vitality"]'), '__manifest__ exposes ecology.vitality checkbox');
-  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="ecology.humanActivity"]'), '__manifest__ exposes ecology.humanActivity checkbox');
-  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="atmosphere.windSpeed"]'), '__manifest__ exposes atmosphere.windSpeed checkbox');
+  // Verify the 3 current axes appear in __manifest__ selector
+  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="axis.temperature"]'), '__manifest__ exposes axis.temperature checkbox');
+  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="axis.moisture"]'), '__manifest__ exposes axis.moisture checkbox');
+  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="axis.mana"]'), '__manifest__ exposes axis.mana checkbox');
 
-  // Switch to custom_fauna and verify range controls + round-trip hydration for all 3 signals
+  // Switch to custom_fauna and verify range controls + round-trip hydration for all 3 axes
   studioBody.querySelector('[data-aw-dev-domain="custom_fauna"]').onclick({ stopPropagation() {} });
-  const vitMin = studioBody.querySelector('[data-aw-dev-x-sig-num-min="ecology.vitality"]');
-  const humMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="ecology.humanActivity"]');
-  const windMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="atmosphere.windSpeed"]');
-  assert.ok(vitMin && humMax && windMax, 'custom_fauna renders range controls for vitality (0..100), humanActivity (0..100), and windSpeed (0..10)');
-  assert.strictEqual(windMax.getAttribute('max'), '10', 'atmosphere.windSpeed max attribute is 10');
+  const tempMin = studioBody.querySelector('[data-aw-dev-x-sig-num-min="axis.temperature"]');
+  const moistureMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="axis.moisture"]');
+  const manaMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="axis.mana"]');
+  assert.ok(tempMin && moistureMax && manaMax, 'custom_fauna renders range controls for temperature, moisture, and mana (0..100)');
+  assert.strictEqual(manaMax.getAttribute('max'), '100', 'axis.mana max attribute is 100');
 
   const faunaName = studioBody.querySelector('[data-aw-dev-x-inp="name"]');
   faunaName.value = '风原雪鹿';
   faunaName.oninput({ stopPropagation() {} });
-  vitMin.value = '40';
-  vitMin.oninput({ stopPropagation() {} });
-  humMax.value = '35';
-  humMax.oninput({ stopPropagation() {} });
-  windMax.value = '6';
-  windMax.oninput({ stopPropagation() {} });
+  tempMin.value = '40';
+  tempMin.oninput({ stopPropagation() {} });
+  moistureMax.value = '35';
+  moistureMax.oninput({ stopPropagation() {} });
+  manaMax.value = '60';
+  manaMax.oninput({ stopPropagation() {} });
 
   studioBody.querySelector('[data-aw-dev-x-save="1"]').onclick({ stopPropagation() {} });
   assert.deepStrictEqual(savedFaunaPayload.rule.ranges, {
-    'ecology.vitality': [40, 100],
-    'ecology.humanActivity': [0, 35],
-    'atmosphere.windSpeed': [0, 6]
-  }, 'saves exact ranges for vitality, humanActivity, and windSpeed');
+    'axis.temperature': [40, 100],
+    'axis.moisture': [0, 35],
+    'axis.mana': [0, 60]
+  }, 'saves exact ranges for temperature, moisture, and mana');
 
   const hydratedFauna = devCtrl.applyEntryToCustomDraft('custom_fauna', {
     name: '回填雪鹿',
     fields: { '习性': '喜静怕风' },
     rule: savedFaunaPayload.rule
   }, r2Meta);
-  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['ecology.vitality'], { enabled: true, min: 40, max: 100 });
-  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['ecology.humanActivity'], { enabled: true, min: 0, max: 35 });
-  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['atmosphere.windSpeed'], { enabled: true, min: 0, max: 6 });
+  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['axis.temperature'], { enabled: true, min: 40, max: 100 });
+  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['axis.moisture'], { enabled: true, min: 0, max: 35 });
+  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['axis.mana'], { enabled: true, min: 0, max: 60 });
 });
 
 runTest('Batch E3 :: SubRegion Map Range Highlight & Dev Lasso Tool (5 Quantitative Redlines)', 'validates <1e-4 round-trip coordinate math across 5 transforms x 20 pts, 0/1/2/collinear3/5-pt envelope geometry, concave pointInPolygon with 1.5e-4 edge tolerance, lossless duplicate-stem UI.mapMarkers, orphan+conflict audit & 白港/挽歌堡/内苍白海 4-col diff, 0 floating balls, and Player/Dev bundle physical isolation', () => {
