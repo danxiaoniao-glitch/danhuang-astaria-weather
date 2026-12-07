@@ -83,7 +83,7 @@ function register(test, assert) {
     assert.doesNotMatch(reset, /冰晶骨刺|肩高1.5m|密林暗记/);
   });
 
-  test('Creature blue prompts count only existing unique lit switches and promote at exactly 80%', () => {
+  test('Creature blue prompts count only existing unique lit switches and fully disclose only at 100%', () => {
     const [entry] = parseCreatureEntries([fixture]);
     assert.equal(buildCreaturePrompt(null, pair), '');
     const mention = litKeys => buildCreaturePrompt(null, pair, { mentions: [{ entry, litKeys }] });
@@ -97,8 +97,12 @@ function register(test, assert) {
     assert.doesNotMatch(partial, /已摸透|本质暗记|冰脊突刺|霜脊髓|【后台建模参考】/);
     const groupsOnlyUnknown = mention([...seven.filter(key => key !== 'ability_0'), 'nature']);
     assert.match(groupsOnlyUnknown, /未知=\?\?\?\(能力\/材料\)/);
-    const full = mention([...seven, 'nature']);
-    assert.match(full, /全量解析≥80%/);
+    const eighty = mention([...seven, 'nature']);
+    assert.doesNotMatch(eighty, /已摸透|冰脊突刺|霜脊髓/);
+    assert.match(eighty, /能力（第2项）：尚未解锁/);
+    assert.match(eighty, /材料价值（第1项）：尚未解锁/);
+    const full = mention(entry.fragments.map(fragment => fragment.key));
+    assert.match(full, /全量解析100%/);
     assert.match(full, /Tier 2 \[已摸透\]/);
     assert.match(full, /本质暗记/);
     assert.match(full, /冰脊突刺.*\n材料: \[霜脊髓\] 炼金主材暗记/);

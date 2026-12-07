@@ -559,7 +559,15 @@ function createCreatureCodexPage(ctx) {
       });
       const titlePeeked = Boolean(concealed && peekView.title);
       const showTrueTitle = !concealed || titlePeeked;
-      const showTrueVisual = Boolean(unlocked[selected.codexId]);
+      const unlockedCard = unlocked[selected.codexId];
+      const creatureCodex = awLoreCachedDomainCodex(api, 'creature', null) || {};
+      const explicitMaskMap = creatureCodex.imageUnmasked || state.imageUnmasked || null;
+      const explicitUnmasked = explicitMaskMap && Object.prototype.hasOwnProperty.call(explicitMaskMap, selected.codexId)
+        ? explicitMaskMap[selected.codexId]
+        : (unlockedCard && typeof unlockedCard === 'object' && Object.prototype.hasOwnProperty.call(unlockedCard, 'imageUnmasked')
+          ? unlockedCard.imageUnmasked
+          : undefined);
+      const showTrueVisual = Boolean(unlockedCard) && (explicitUnmasked !== false || Boolean(entryLights?.manual?.appearance || entryLights?.encounter?.appearance));
       // Stage 7A: an uncollected monster always keeps a black silhouette.
       // Temporary prose/title peek must never expose its color image or lightbox.
       const isImagePeeked = false;

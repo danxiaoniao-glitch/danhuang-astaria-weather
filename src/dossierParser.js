@@ -79,7 +79,7 @@ const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|rea
 
 // Scan boundaries before selecting gametxt. This deliberately prevents a gametxt
 // nested inside analysis/thinking from becoming visible to any caller.
-function readVisibleDossierText(text, preferGameText = true) {
+function readVisibleDossierText(text, preferGameText = true, { preserveDisclosureTags = false } = {}) {
   const source = String(text ?? '');
   if (!source) return '';
   const tokens = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<\/?([\w-]+)\b[^>]*(?:>|$)/g;
@@ -97,7 +97,7 @@ function readVisibleDossierText(text, preferGameText = true) {
       } else if (!token[0].endsWith('/>')) stack.push(tag);
       if (!stack.length) visible += ' ';
     } else if (!stack.length) {
-      visible += tag === 'gametxt' ? token[0] : ' ';
+      visible += tag === 'gametxt' || (preserveDisclosureTags && ['world_appear', 'books_info'].includes(tag)) ? token[0] : ' ';
     }
   }
   if (!stack.length) visible += source.slice(cursor);

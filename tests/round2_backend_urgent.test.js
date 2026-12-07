@@ -51,7 +51,7 @@ test('ecology family caps only opted-in members and preserves single member weig
   assert.ok(Math.abs(one.rows[0].weight - one.rows[0].preFamilyWeight) < 1e-12);
 });
 
-test('passive green light excludes weather, phenology, codex-only, and uncollected monsters', () => {
+test('passive green light includes an uncollected monster but excludes weather, phenology and codex-only', () => {
   const rows = [
     { domain: 'weather', entry: { name: '风暴', id: 'w', summary: '风暴景象' } },
     { domain: 'phenology', entry: { name: '花期', id: 'p', summary: '花期景象' } },
@@ -59,8 +59,12 @@ test('passive green light excludes weather, phenology, codex-only, and uncollect
     { domain: 'creature', subkind: 'monster', entry: { name: '未收录兽', codexId: 'c', summary: '兽' } }
   ];
   const index = buildVirtualGreenLightIndex(rows);
-  const prompt = buildWorldMaterialsPrompt({ index, wakeMessages: [{ role: 'user', text: '风暴 花期 仅图鉴矿 未收录兽' }], estimateTokens: text => Math.ceil(String(text).length / 4), resolveNarrativeAccess: () => ({ unlocked: false }), audit: true });
+  const prompt = buildWorldMaterialsPrompt({ index, wakeMessages: [{ role: 'user', text: '风暴 花期 仅图鉴矿 未收录兽' }],
+    estimateTokens: text => Math.ceil(String(text).length / 4), resolveNarrativeAccess: () => ({ unlocked: false }), audit: true,
+    renderMonster: entry => entry.name });
   assert.equal(prompt.text, '');
+  assert.deepEqual(prompt.creatureLines, ['未收录兽']);
+  assert.deepEqual(prompt.receipts.map(row => [row.kind, row.slotId]), [['passive', 'creature']]);
   assert.ok(prompt.audit.skipped.some(row => /codex_only/.test(row.reason)));
 });
 

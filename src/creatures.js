@@ -663,6 +663,20 @@ const BOOKS_INFO_RULE_TEXT = [
   '严禁自造清单外小标题，已解锁项目勿重复声明，未解锁且未声明的内容不得剧透编造。'
 ].join('\n');
 
+const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁，请按照正文推演情况用声明披露，不得自己编造。';
+
+function disclosureFragmentTitle(fragment) {
+  const index = /^(?:ability|drop)_(\d+)$/.exec(fragment.key);
+  // Stable, distinct headings that do not give away a hidden ability or drop's name.
+  return index ? `${fragment.label}（第${Number(index[1]) + 1}项）` : fragment.label;
+}
+
+function formatDisclosureFragmentLines(fragments, litKeys, readText) {
+  const lit = new Set(litKeys);
+  return fragments.map(fragment => `${disclosureFragmentTitle(fragment)}：${lit.has(fragment.key)
+    ? readText(fragment) : BOOKS_INFO_LOCKED_SECTION_TEXT}`);
+}
+
 function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   const source = String(text || '');
   const entries = Array.isArray(catalog) ? catalog : Object.values(catalog || {});
@@ -682,7 +696,10 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
     if (!entry) continue;
     const aliases = { '外观': ['外观特征', '外形', '景象'], '外观特征': ['外观', '外形', '景象'], '外形': ['外观', '外观特征', '景象'], '景象': ['外观', '外观特征', '外形'] };
     for (const title of parts) {
-      const fragment = (entry.fragments || []).find(item => item.label === title || item.key === title || (aliases[title] || []).includes(item.label));
+      const normalizedTitle = title.normalize('NFKC');
+      const fragments = entry.fragments || [];
+      const fragment = fragments.find(item => disclosureFragmentTitle(item)?.normalize('NFKC') === normalizedTitle || item.key === title)
+        || fragments.find(item => item.key === 'appearance' && (aliases[title] || []).includes(item.label));
       if (fragment) booksInfo.push({ entry, key: fragment.key, title: fragment.label });
     }
   }
@@ -693,4 +710,5 @@ function stripDisclosureTagsFromPromptText(text) {
 }
 
 module.exports = { readEnvironment, evaluateGates, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
-  WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, parseWorldAppearAndBooksInfoTags, stripDisclosureTagsFromPromptText };
+  WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines,
+  parseWorldAppearAndBooksInfoTags, stripDisclosureTagsFromPromptText };

@@ -20,10 +20,12 @@ function createPoolCodexService(domains, storage, legacy = {}) {
   }
   function readJournal(id, vars, cutoff = Infinity) {
     if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff);
+    if (id === 'creature') return loadCreatureJournal(vars, cutoff);
     return (Array.isArray(vars[journalKey(id)]) ? vars[journalKey(id)] : []).filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
   }
   function replay(id, events) {
     if (legacy[id]?.replay) return legacy[id].replay(events);
+    if (id === 'creature') return replayCreatureJournal(events, domains.getCatalog(id)?.all || []);
     const spec = domains.getDescriptor(id)?.persistence;
     const init = typeof spec?.initialState === 'function' ? spec.initialState() : spec?.initialState;
     let state = domainFrozenDto(init || {});

@@ -1,8 +1,10 @@
 const { extractNarrativeBodyForCodex } = require('./bridge');
+const { readVisibleDossierText } = require('./dossierParser');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexAffinity } = require('./biomeLexicon');
-const { parseCreatureEntries, readEnvironment, evaluateGates, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT } = require('./creatures');
-const { replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
+const { parseCreatureEntries, readEnvironment, evaluateGates, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
+  BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('./creatures');
+const { replayCreatureJournal, creatureLitKeys, applyDisclosureTagEvents } = require('./creatureJournal');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket, WEATHER_DIRECTORY_BRACKETS } = require('./catalog/weatherLoreCatalog');
 const { memoStorageBracketedLoreEntries } = require('./memoStorage');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
@@ -365,6 +367,7 @@ function buildNearCreaturePrompt(entry, pair, litKeys) {
     '- 逐项索引：外形/体型/栖息地',
     `- 已明维度：${known.join(' | ') || '无'}`,
     `- 未明遮罩：${hidden.length ? `${hidden.join('/')}均为 ???（严禁脑补或提前道破）` : '无'}`,
+    ...formatDisclosureFragmentLines(fragments, lit, item => compactCreatureText(item.text)),
     `【后台建模参考】（内部隐性底稿：${backend}）：`,
     '- 死命令①：若本轮按<角色生成>首次构建<char_info>，须参考此底稿换算匹配其五维、体长、技能与倾向；但严禁在面板或<gametxt>照抄词条原话，严禁泄露未交手/未解锁的弱点攻略、生态秘密与可拆解掉落材料表！',
     '- 死命令②：若本轮不生成<char_info>，彻底忽略本段，正文对 ??? 项严格保持未知。',
@@ -372,11 +375,11 @@ function buildNearCreaturePrompt(entry, pair, litKeys) {
   ].join('\n');
 }
 
-function buildCreatureBluePrompt(entry, litKeys) {
+function buildCreatureBluePrompt(entry, litKeys, { unlocked } = {}) {
   const fragments = entry.fragments || [];
   const lit = new Set(litKeys);
-  const full = fragments.length > 0 && fragments.filter(item => lit.has(item.key)).length * 5 >= fragments.length * 4;
-  const include = item => full || lit.has(item.key);
+  const full = fragments.length > 0 && fragments.every(item => lit.has(item.key));
+  const include = item => lit.has(item.key);
   const fields = new Map(fragments.filter(item => item.group === 'field').map(item => [item.key, item]));
   const labelOf = item => CREATURE_COMPACT_LABELS[item.key] || item.label;
   const orderedFields = [['definition', 'nature', 'size', 'habitat'], ['appearance'], ['ecology', 'taming']];
@@ -397,9 +400,11 @@ function buildCreatureBluePrompt(entry, litKeys) {
   }
   if (hidden.length) lines.push(`未知=???(${hidden.join('/')})`);
   return [
-    `[生灵：${entry.name}（${full ? '全量解析≥80%' : '传闻局部认知'}）]`,
+    `[生灵：${entry.name}（${full ? '全量解析100%' : '传闻局部认知'}）]`,
     '- 前台可用设定：',
     ...lines,
+    ...(unlocked === false ? ['- 当前仅为提及触发的基础收录，不代表已近观或在场。'] : []),
+    ...formatDisclosureFragmentLines(fragments, lit, item => compactCreatureText(item.text)),
     `- 叙事许可：${full ? '已掌握生态全貌，允许在叙事、战术博弈与驯养拆解中自然调用' : '未列明项仍为 ???，不可越界'}`
   ].join('\n');
 }
@@ -494,6 +499,18 @@ function buildWorldAppearPrompt(candidates = []) {
   const lines = candidates.filter(row => row?.entry?.name).map(row => `${row.entry.category || row.entry.classification || '生物'}|${row.entry.name}|${row.entry.distantHook || row.entry.silhouette || row.entry.summary || '远处掠过一抹难辨的生灵痕迹'}|${row.unlocked ? '已解锁' : '尚未解锁'}`);
   return lines.length ? `${WORLD_APPEAR_RULE_TEXT}\n${lines.join('\n')}` : '';
 }
+function appendCreatureBlueLines(prompt, lines) {
+  if (!lines.length) return prompt;
+  const boundary = '- 被动提及只作谈资、见闻或既有在场对象描写，不得凭空刷新魔物。';
+  const text = `${CREATURE_BLUE_RULE}\n${boundary}\n${lines.join('\n')}`;
+  const body = prompt.replace(`\n${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`, '\n</creature_ecology>');
+  return body ? body.replace('</creature_ecology>', () => `${text}\n</creature_ecology>`)
+    : `<creature_ecology>\n${CREATURE_PROMPT_RULE}\n${text}\n</creature_ecology>`;
+}
+function appendCreatureDisclosureRule(prompt) {
+  return prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT) && !prompt.includes(BOOKS_INFO_RULE_TEXT)
+    ? prompt.replace('</creature_ecology>', () => `${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`) : prompt;
+}
 function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   const sections = [];
   const revealed = entry && (opts.phase === 'revealed' || opts.revealed === true || hasCreatureApproachIntent(opts.userText, entry));
@@ -516,12 +533,12 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   }
   if (blues.length) sections.push([CREATURE_BLUE_RULE, ...blues].join('\n'));
   if (opts.worldAppearCandidates?.length) sections.push(buildWorldAppearPrompt(opts.worldAppearCandidates));
-  if (opts.nearDisclosure) sections.push(`${opts.nearDisclosure}\n${BOOKS_INFO_RULE_TEXT}`);
+  if (opts.nearDisclosure) sections.push(opts.nearDisclosure);
   if (opts.query) {
     sections.push(opts.query);
     opts.observe?.({ name: '生物名录' }, opts.query, 'directory');
   }
-  return sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
+  return sections.length ? appendCreatureDisclosureRule(`<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>`) : '';
 }
 
 function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
@@ -539,14 +556,19 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const turnIndex = chat.length ? chat.filter(isUser).length : undefined;
     const latest = chat.at(-1);
     const userText = isUser(latest) ? latest.message ?? latest.mes ?? '' : '';
-    const isAssistant = message => message && !isUser(message) && !message.is_system && message.role !== 'system';
+    const isAssistant = message => message && !isUser(message) && !message.is_system && message.role !== 'system'
+      && !message.pending && !message.streaming && !message.hidden && !message.is_hidden
+      && !message.deleted && !message.is_deleted && message.complete !== false;
     const assistant = [...chat].reverse().find(isAssistant);
     const prose = extractNarrativeBodyForCodex(assistant?.message ?? assistant?.mes ?? '');
-    const disclosure = parseWorldAppearAndBooksInfoTags(prose, state.entries);
-    if (collect && Number.isSafeInteger(msgId)) {
-      for (const entry of disclosure.worldAppear) events.push({ op: 'worldAppear', id: entry.codexId, floor: msgId });
-      for (const item of disclosure.booksInfo) events.push({ op: 'booksInfo', id: item.entry.codexId, key: item.key, floor: msgId, imageUnmasked: /外观|外形|景象/.test(item.title) });
-      if (disclosure.worldAppear.length || disclosure.booksInfo.length) journal = replayCreatureJournal(events, state.entries);
+    if (collect && latest === assistant && assistant && Number.isSafeInteger(msgId)) {
+      const taggedProse = readVisibleDossierText(assistant.message ?? assistant.mes ?? '', false, { preserveDisclosureTags: true });
+      const disclosure = parseWorldAppearAndBooksInfoTags(taggedProse, state.entries);
+      const tagged = applyDisclosureTagEvents([], disclosure, msgId, state.entries);
+      for (const event of tagged) {
+        if (!events.some(row => row.op === event.op && row.id === event.id && row.key === event.key && row.floor === msgId)) events.push(event);
+      }
+      if (tagged.length) journal = replayCreatureJournal(events, state.entries);
     }
     if (state.enabled && collect && assistant && latest === assistant) {
       for (const entry of memoStorageBracketedLoreEntries(prose, state.entries, bracketSpec)) meet(entry);
@@ -573,8 +595,17 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const reveal = Boolean(revealing || replayReveal);
     const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
     if (reveal) meet(resident);
+    // A click is anchored to the existing floor. Carry its near projection through user input
+    // until the next assistant floor completes; never grant a second, future journal event.
+    const nearEntries = state.enabled ? [...new Set(events.filter(event => event.op === 'near'
+      && !history?.some(row => row.generated === true && row.msgId > event.floor && row.msgId < msgId)).map(event => event.id))]
+      .map(id => state.entries.find(entry => entry.codexId === id && !entry.disabled)).filter(Boolean) : [];
+    const near = nearEntries[0];
+    const foreground = near || (reveal ? resident : distant);
+    const revealedEntries = [...new Set([...nearEntries, ...(reveal ? [resident] : [])])];
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
+      && !revealedEntries.includes(entry) && entry.admission?.channel !== 'codex_only' && entry.fields?.['刷新模式'] !== '仅图鉴'
       && [entry.name, ...(entry.aliases || [])].some(name => name && (userText.includes(name) || prose.includes(name))))
       .map(entry => ({ entry, litKeys: lit(entry) })) : [];
     const asc = snapshot.ascension;
@@ -591,15 +622,18 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
         channel: kind === 'encounter' ? selected ? 'random_pool' : 'encounter_continuation' : kind,
         weight: row?.weight, probability: row?.probability });
     } : undefined;
-    const wildText=buildCreaturePrompt(reveal ? resident : distant,resolveWeatherBracket(bracketSpec),{
-      revealed:reveal,litKeys:lit(resident),mentions,query,observe,
+    const pair = resolveWeatherBracket(bracketSpec);
+    const additionalNear = revealedEntries.filter(entry => entry !== foreground);
+    const wildText=buildCreaturePrompt(foreground,pair,{
+      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe,
+      nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n'),
       worldAppearCandidates: selected ? [{ entry: selected, unlocked: Boolean(journal.unlocked[selected.codexId]) }] : []
     });
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry:reveal?null:distant, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, encounterBand, ecologyMultiplier, environmentModifier };
+    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
@@ -616,6 +650,6 @@ function createCreatureDomain() {
         view: { ...journalState, promptText: '', rows: [] } } };
 }
 
-module.exports = { createCreatureDomain,
+module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule,
   CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, evaluateCompanionRail, creatureSelectRemoteHook, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, triggerNearInspection, hasCreatureApproachIntent
 };

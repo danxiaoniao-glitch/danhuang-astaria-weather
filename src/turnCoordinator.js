@@ -9,7 +9,8 @@ const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoP
   getActiveCustomLandmarks, setGeoLandmarkProvider, effGeoLandmarkBinding, effGeoLandmarkRecord, effGeoCleanLandmark, effGeoCanonical, effGeoName, effGeoError, CUSTOM_LANDMARK_KEY } = require('./effectiveGeo');
 const { evaluateCreature } = require('./creatures');
 const { biomeLexTable } = require('./biomeLexicon');
-const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook } = require('./creaturePool');
+const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
+  appendCreatureDisclosureRule } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { triggerNearInspection } = require('./creaturePool');
 const { hashStr } = require('./poolKernel');
@@ -35,7 +36,7 @@ const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = r
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { buildImpactIndex, collectImpactContributions } = require('./impactBridge');
 const { buildVirtualGreenLightIndex, buildWorldMaterialsPrompt, readNextTurnCues, prepareNextTurnCuesPatch,
-  queueNextTurnCue, ackNextTurnCues, w3EntryRef, w3RefKey, W3_CUE_VAR } = require('./virtualGreenLight');
+  queueNextTurnCue, ackNextTurnCues, w3EntryRef, w3RefKey, w3NarrativeOnly, W3_CUE_VAR } = require('./virtualGreenLight');
 
 function turnProjectPhenologyBanners(snapshot, phenology) {
   const banners = phenology?.bannerItems || [];
@@ -417,7 +418,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const occupied = [
           ...localWeather.map(hit=>w3EntryRef(domains.getCatalog('weather')?.byName?.[hit.name],'weather')),
           w3EntryRef(outputs.phenology?.picked,'phenology'),
-          ...[outputs.creature?.revealedId,...(companion?.pickedRefs||[])].filter(Boolean).map(id=>w3EntryRef(creatures.find(row=>row.codexId===id),'creature'))
+          ...[...(outputs.creature?.revealedIds || []), ...(companion?.pickedRefs || [])]
+            .map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature'))
         ].filter(Boolean);
         const cooldownTurns = config.greenLightCooldownTurns ?? 2;
         const recent = cooldownTurns ? history.filter(floor => floor.generated !== false).slice(-cooldownTurns) : [];
@@ -425,14 +427,20 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const cooldownRemaining = turnCtx.auditInjection ? Object.fromEntries(recent.flatMap((floor, index) =>
           (floor.domains?.material?.wake?.passiveKeys || []).map(key => [key, cooldownTurns - (recent.length - 1 - index)]))) : undefined;
         const creature = outputs.creature;
-        const access = entry=>({unlocked:Boolean(creature?.unlocked?.[entry.codexId]),litKeys:creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId])});
+        const access = (entry, ref) => ref?.subkind === 'plant'
+          ? { unlocked: journalState.seen?.includes(ref.entryId), litKeys: Object.keys(outputs.material.sectionFloors?.[ref.entryId] || {}) }
+          : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
         const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
           resources:outputs.material.candidates||[],resourceIntent:outputs.material.resourceIntent===true,
           occultEnabled:signalCtx.occultSystemEnabled === true,wakeMessages:turnCtx.wakeMessages,
           userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
           passiveBudget:config.greenLightTokenBudget??800, activeBudget:Math.max(600, config.greenLightTokenBudget ?? 800),estimateTokens,resolveNarrativeAccess:access,
           audit: turnCtx.auditInjection, cooldownRemaining,
-          renderMonster:entry=>creature?.enabled&&access(entry).unlocked?buildCreatureBluePrompt(entry,access(entry).litKeys):'' });
+          renderMonster: entry => {
+            if (!creature?.enabled) return '';
+            const { unlocked, litKeys } = access(entry);
+            return buildCreatureBluePrompt(entry, litKeys, { unlocked });
+          } });
         const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
         outputs.material = domainFrozenDto({ ...outputs.material, pickedIds:deliveredResources.map(row=>row.ref.entryId),
           deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:virtual });
@@ -460,10 +468,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         if(hook.matched)promptText=promptText.replace(/^- 前台可见：.*$/m,()=>`- 远景动静：${hook.text}`);
       }
       const lines=outputs.material?.virtualGreenLight?.creatureLines||[];
-      if(lines.length){
-        const text=lines.join('\n');
-        promptText=promptText.includes('</creature_ecology>')?promptText.replace('</creature_ecology>',()=>`${text}\n</creature_ecology>`):`<creature_ecology>\n${text}\n</creature_ecology>`;
-      }
+      promptText = appendCreatureDisclosureRule(appendCreatureBlueLines(promptText, lines));
       const remoteLine = creature.auditItems && promptText.match(/^- 远景动静：.*$/m)?.[0];
       const auditItems = remoteLine ? creature.auditItems.map(row => ({ ...row,
         text: row.text.replace(/^- 前台可见：.*$/m, () => remoteLine) })) : creature.auditItems;
@@ -481,10 +486,29 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       let result = evaluated.outputs[spec.id];
       if(spec.id==='material'&&receipts){
         const delivered=receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource'
-          || row.kind==='cue' && (row.ref?.domain==='material' || row.ref?.subkind==='plant'));
+          || row.kind==='cue' && (row.ref?.domain==='material' || row.ref?.subkind==='plant')
+          || row.kind==='passive' && row.ref?.subkind==='plant');
         result=domainFrozenDto({...result,pickedIds:delivered.map(row=>row.ref.entryId),deliveredRefs:delivered.map(row=>row.ref)});
       }
-      if(spec.id==='creature'&&result.view)result=domainFrozenDto({...result,...(result.view.companion?{companion:result.view.companion}:{})});
+      if (spec.id === 'creature' && result.view) {
+        const catalog = domains.getCatalog('creature');
+        const events = [...(result.events || [])];
+        if (result.enabled && commitDelivery && turnCtx.allowCollect && Number.isSafeInteger(turnCtx.msgId) && turnCtx.msgId >= 0) {
+          const byRef = new Map((catalog?.all || []).map(entry => [w3EntryRef(entry, 'creature')?.entryId, entry]));
+          for (const receipt of receipts || []) {
+            if (receipt.kind !== 'passive' || receipt.ref?.subkind !== 'monster') continue;
+            const entry = byRef.get(receipt.ref.entryId);
+            if (!entry || result.unlocked?.[entry.codexId] || events.some(row => row.op === 'wake' && row.id === entry.codexId)) continue;
+            events.push({ op: 'wake', id: entry.codexId, floor: turnCtx.msgId });
+          }
+        }
+        if (events.length > (result.events?.length || 0)) {
+          const journal = replayCreatureJournal(events, catalog.all);
+          Object.assign(patch, { [CREATURE_JOURNAL_KEY]: events, astaria_creature_codex: journal.unlocked });
+          result = { ...result, events, unlocked: journal.unlocked, view: { ...result.view, ...journal } };
+        }
+        result = domainFrozenDto({ ...result, ...(result.view.companion ? { companion: result.view.companion } : {}) });
+      }
       const { state, policy, silent } = evaluated.journals[spec.id];
       let journalState = state;
       const catalog = domains.getCatalog(spec.id);
@@ -1105,9 +1129,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               const manual = Boolean(Object.keys(STATE.creature.fragmentLights?.[key]?.manual || {}).length);
               if (STATE.creature.unlocked?.[key] || manual) unlocked[key] = entry;
               if (manual) manualUnlocked[key] = entry;
-              sources[key] = { story: Boolean(Object.keys(STATE.creature.fragmentLights?.[key]?.encounter || {}).length), manual, memo: false };
+              sources[key] = { story: Boolean(STATE.creature.woken?.includes(key)
+                || Object.keys(STATE.creature.fragmentLights?.[key]?.encounter || {}).length), manual, memo: false };
             }
-            return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources,
+            const imageUnmasked = Object.fromEntries(Object.entries(STATE.creature.unlocked || {})
+              .map(([key, card]) => [key, card.imageUnmasked === true]));
+            return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources, imageUnmasked,
               fragmentLights: STATE.creature.fragmentLights, fragmentMode: STATE.creature.fragmentMode });
           }
           const domain = id === 'plant' ? 'plant' : id;
@@ -1157,6 +1184,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             for (const key of aliasKeys) sources[key] = sourceRow;
           }
           return domainFrozenDto({ ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
+            ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {} } : {}),
             ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
         },
         async dispatchJournalAction(id, action) {
@@ -1589,11 +1617,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           let auditReport = null;
           let auditProjection = null;
           const wakeConfig = prefsStore.getWakeQuotaConfig?.();
+          let wakeMessages = readWakeWindow?.(msgId, wakeConfig);
+          if (wakeMessages && (message?.is_user === true || message?.role === 'user') && !message.hidden && !message.is_hidden
+            && !message.deleted && !message.is_deleted && !message.pending && !message.streaming && message.complete !== false) {
+            const text = w3NarrativeOnly(message.message ?? message.mes ?? '', false);
+            const maxChars = wakeConfig?.greenLightScanCharsPerFloor ?? Infinity;
+            if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages];
+          }
           const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
           const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
             pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: typeof varsNow()[OCCULT_CHAT_KEY] === 'boolean' ? varsNow()[OCCULT_CHAT_KEY] : prefsStore.get('occultSystemEnabled') === true,
             statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
-            wakeMessages:readWakeWindow?.(msgId,wakeConfig),
+            wakeMessages,
             chat: readChatContext(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
             syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
           let reduced;
@@ -1712,7 +1747,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         firstInvalidFloor = null;
         clearShareOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
-        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, fragmentLights: {}, promptText: '' };
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
         publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget']);
@@ -1779,7 +1814,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
       triggerNearInspection: (name, floor = getLatestMessageId()) => {
-        const event = triggerNearInspection(name, Number(floor) + 1, STATE.creature.entries);
+        if (!Number.isSafeInteger(Number(floor)) || Number(floor) < 0 || Number(floor) > journalFloor()) return null;
+        const event = triggerNearInspection(name, journalFloor(), STATE.creature.entries);
         if (!event) return null;
         return changeCreatureJournal(() => [event]);
       },

@@ -8229,6 +8229,77 @@ runTest('Stage 7A :: uncollected monster image red line', 'prose peek never expo
   }
 });
 
+runTest('V2.1 Line-2 :: awakened monster keeps black silhouette until appearance unmasks', 'base unlock shows title while imageUnmasked:false preserves pure black silhouette and blocks lightbox', () => {
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { closeAwImageLightbox } = require('../src/ui/host/overlayManager');
+  const doc = createMockDocument();
+  const UI = {
+    doc,
+    codexOpen: true,
+    codexDomain: 'creature',
+    codexTheme: 'journal',
+    creatureCodex: {
+      subkind: 'monster', category: 'all', level: 'all', status: 'all', rarity: 'all',
+      search: '', selected: '', browseAll: false, radarOpen: false,
+      peekEntry: '', peekImageId: '', peekFields: new Set(), lightbox: null
+    }
+  };
+  const monster = {
+    codexId: 'line2_wake_monster',
+    name: '星辉夜枭',
+    subdomain: 'monster',
+    category: '自然',
+    classification: '自然魔物',
+    lifeLevel: { min: 3, max: 3 },
+    lifeLevels: [3],
+    rarityLabel: '奇珍',
+    imageUrl: 'https://images.example.test/line2-owl.webp',
+    geography: { regionIds: [] },
+    fragments: [
+      { key: 'appearance', name: '外观特征', text: '双翼点缀银蓝星纹的静默猛禽。' },
+      { key: 'core', name: '核心定义', text: '夜巡星林的高阶猛禽。' }
+    ]
+  };
+  const creatureState = {
+    enabled: true,
+    entries: [monster],
+    rows: [],
+    unlocked: { [monster.codexId]: { msgId: 2, imageUnmasked: false } },
+    fragmentLights: { [monster.codexId]: { manual: {}, encounter: {} } },
+    poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 }
+  };
+  const ctx = {
+    UI,
+    opts: {
+      getCreatureState: () => creatureState,
+      getPureChassisMode: () => false
+    }
+  };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createCreatureCodexPage(ctx);
+  const pageState = page.initialState();
+  ctx.renderCodexModal = () => page.render(ctx, shell, pageState);
+  try {
+    page.render(ctx, shell, pageState);
+    assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes(monster.name), 'line-2 awakened monster shows unlocked card title');
+    const maskedImg = shell.bodyDiv.querySelector('.aw-codex-img');
+    assert.ok(maskedImg && maskedImg.classList.contains('aw-codex-img--silhouette'), 'line-2 awakened monster keeps black silhouette while imageUnmasked is false');
+    assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), null, 'line-2 awakened monster blocks lightbox while imageUnmasked is false');
+
+    creatureState.unlocked[monster.codexId] = { msgId: 2, imageUnmasked: true };
+    creatureState.fragmentLights[monster.codexId].encounter.appearance = 3;
+    page.render(ctx, shell, pageState);
+    const revealedImg = shell.bodyDiv.querySelector('.aw-codex-img');
+    assert.ok(revealedImg && !revealedImg.classList.contains('aw-codex-img--silhouette'), 'books_info appearance unlock reveals color image');
+    assert.ok(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), 'books_info appearance unlock enables HD lightbox');
+  } finally {
+    closeAwImageLightbox?.(doc);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

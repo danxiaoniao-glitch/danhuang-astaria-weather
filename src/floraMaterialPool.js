@@ -2,6 +2,8 @@
 
 const { w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
 const { memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
+const { parseWorldAppearAndBooksInfoTags } = require('./creatures');
+const { readVisibleDossierText } = require('./dossierParser');
 
 // Static flora/material candidates. This module deliberately has no prompt injection,
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
@@ -292,7 +294,12 @@ function floraMaterialParseW3ResourceEntries(rows) {
   for (const raw of list) {
     const entry = w3ReadEntity(raw);
     if (!entry || entry.role !== 'entry' || !['creature','material'].includes(entry.domain)) continue;
-    if (entry.subkind === 'plant') plants.push(entry);
+    if (entry.subkind === 'plant') {
+      const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境'], ['usage', '特性与用途']]
+        .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
+      entry.fragments = fragments;
+      plants.push(entry);
+    }
     else if (entry.domain === 'material') materials.push(entry);
   }
   return { all: [...plants, ...materials], plants, materials,
@@ -301,10 +308,20 @@ function floraMaterialParseW3ResourceEntries(rows) {
 }
 
 function floraMaterialCreateDomain() {
+  const persistence = createW3ResourcePersistence('material', 'seen');
+  const replaySeen = persistence.journalReducer;
+  persistence.journalReducer = (state, event) => {
+    const seen = replaySeen(state, event);
+    if (event?.op !== 'booksInfo' || event.domain !== 'material' || !event.entryId || !event.key || !Number.isSafeInteger(event.floor)) return seen;
+    const sections = state.sectionFloors?.[event.entryId] || {};
+    if (Object.hasOwn(sections, event.key)) return seen;
+    return { ...seen, sectionFloors: { ...state.sectionFloors,
+      [event.entryId]: { ...sections, [event.key]: event.floor } } };
+  };
   return { id: 'material', label: '植物与材料', version: 1, consumes: ['weather','creature','phenology'],
     skipSamplingInPureChassis: true,
     worldbook: { parseEntries: floraMaterialParseW3ResourceEntries, includeDisabled: true },
-    persistence: createW3ResourcePersistence('material', 'seen'),
+    persistence,
     collectTurnEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery }) {
       if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
       const rows = Array.isArray(evalResult?.pickedIds) ? evalResult.pickedIds :
@@ -320,12 +337,13 @@ function floraMaterialCreateDomain() {
       const known = new Set(journalState?.seen || []);
       const discoveries = [...held, ...mentioned].map(entry => floraMaterialEntryId(entry, entry.subkind || entry.domain)).filter(id => !known.has(id));
       const delivered = commitDelivery === false ? [] : rows;
-      return [...new Set([...delivered, ...discoveries])].filter(id => typeof id === 'string' && id).map(entryId => ({
-        domain: 'material', entryId, slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
-        siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null, originFloor: turnCtx.msgId
-      }));
+      const record = entryId => ({ domain: 'material', entryId, slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
+        siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null, originFloor: turnCtx.msgId });
+      return [...[...new Set([...delivered, ...discoveries])].filter(id => typeof id === 'string' && id).map(record),
+        ...(evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
+          Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }])];
     },
-    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx }) {
+    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState }) {
       const site = { environment: envView, regionId: envView.location?.regionId, subRegionId: envView.location?.subRegionId,
         siteName: envView.location?.landmark?.name || envView.location?.raw, siteTags: envView.location?.siteTags || envView.location?.tags,
         isOutdoor: envView.location?.isOutdoor, month: envView.time?.month, periodId: envView.time?.periodId,
@@ -343,7 +361,18 @@ function floraMaterialCreateDomain() {
       const text = String(turnCtx?.userText || turnCtx?.recentUserText ||
         turnCtx?.recentUserTexts?.[0] || '');
       const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
-      return {...resources, pickedIds, resourceIntent:intent};
+      const latest = turnCtx?.chat?.at(-1);
+      const assistant = latest && !latest.is_user && !latest.is_system && ['assistant', 'character', undefined].includes(latest.role)
+        && !latest.pending && !latest.streaming && !latest.hidden && !latest.is_hidden && !latest.deleted && !latest.is_deleted && latest.complete !== false;
+      const source = turnCtx?.allowCollect && assistant
+        ? readVisibleDossierText(latest.message ?? latest.mes ?? '', false, { preserveDisclosureTags: true }) : '';
+      const plantDisclosures = parseWorldAppearAndBooksInfoTags(source, catalog?.plants || []).booksInfo
+        .map(({ entry, key }) => ({ entryId: floraMaterialEntryId(entry, 'plant'), key }));
+      const sectionFloors = { ...journalState?.sectionFloors };
+      for (const { entryId, key } of plantDisclosures) {
+        sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
+      }
+      return {...resources, pickedIds, resourceIntent:intent, plantDisclosures, sectionFloors};
     },
     evaluateSilent: () => ({ plants: [], materials: [], all: [], candidates: [], rows: [], promptText: '', tokenCount: 0, empty: true })
   };

@@ -1,5 +1,6 @@
 const { getLoreAuthorSource } = require('./loreScanner');
 const { readVisibleDossierText } = require('./dossierParser');
+const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('./creatures');
 
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
@@ -88,7 +89,7 @@ function w3NarrativeWindow({ userText, previousAssistantText, messages, beforeFl
     userText ??= text(lastUser?.row);
     previousAssistantText ??= text(lastAssistant?.row);
   }
-  return { userText: w3NarrativeOnly(userText, false), previousAssistantText: w3NarrativeOnly(previousAssistantText, false) };
+  return { userText: w3NarrativeOnly(userText, false), previousAssistantText: w3NarrativeOnly(previousAssistantText) };
 }
 
 const { poolAdmMonths } = require('./poolAdmission');
@@ -290,6 +291,7 @@ function w3SeasonBrief(entry) {
 
 function w3CardLines(card) {
   const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${card.season?`｜时令:${card.season}`:''}）`;
+  if (card.disclosureLines) return [first, ...card.disclosureLines].join('\n');
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
   const lines = [first];
   if (card.appearance) lines.push(`  性状与表征: ${card.appearance}`);
@@ -301,6 +303,7 @@ function w3PromptText({ active, passive, resources, anchor }) {
   if (!active.length && !passive.length && !resources.length && !anchor) return '';
   return ['<world_materials>', ...(anchor ? [W3_OCCULT_ANCHOR] : []), W3_MATERIALS_HEADER,
     ...active, ...passive, ...resources, ...(passive.length || resources.length || (anchor && !active.length) ? [W3_PASSIVE_BOUNDARY] : []),
+    ...(passive.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : []),
     ...(active.length ? [W3_STORY_DIRECTIVE] : []), '</world_materials>'].join('\n');
 }
 function w3CueCatalog(catalogs, domain) {
@@ -451,7 +454,9 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:'material',deliveryId:cue.deliveryId});
   }
   let passiveAnchor = intent && cost({ active: [], passive, resources: resourceLines }, true) <= passiveBudget;
-  const passiveCost=(list,nextAnchor,monsterLines=creatureLines)=>cost(list,nextAnchor)+estimateTokens(monsterLines.join('\n'));
+  const monsterCost = lines => estimateTokens(lines.join('\n'))
+    + (lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? estimateTokens(BOOKS_INFO_RULE_TEXT) : 0);
+  const passiveCost=(list,nextAnchor,monsterLines=creatureLines)=>cost(list,nextAnchor)+monsterCost(monsterLines);
   for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled,estimateTokens }, used, skip)) {
     if (!guaranteed && !resourceIntent) continue;
     if (used.has(card.key)) continue;
@@ -486,14 +491,13 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     }
     if (['weather', 'phenology'].includes(hit.ref.domain)) { block('被动通道剔除 weather/phenology'); continue; }
     if (hit.entry?.admission?.channel === 'codex_only' || hit.entry?.admission?.reason === 'explicit_codex_only' || hit.entry?.fields?.['刷新模式'] === '仅图鉴') { block('codex_only：被动蓝灯禁止投递'); continue; }
-    if (hit.ref.subkind === 'monster' && !resolveNarrativeAccess?.(hit.entry)?.unlocked) { block('未收录魔物禁止被动蓝灯投递'); continue; }
     if (used.has(hit.key)) { block('已由其他通道投递'); continue; }
     if (cooled.has(hit.key)) { block(`冷却中（剩余${cooldownRemaining[hit.key] ?? quota.greenLightCooldownTurns ?? 2}轮）`); continue; }
     if (!hasRoom(hit.ref)) { block('达到分域上限'); continue; }
     const reason = observed ? `虚拟蓝灯扫描${hit.floor == null ? '近期消息' : `第${hit.floor}楼`}命中「${hit.term}」` : '';
     if(hit.ref.subkind==='monster'&&typeof renderMonster==='function'){
       const line=renderMonster(hit.entry);
-      if (!line) { block('生物域关闭或条目未收录'); continue; }
+      if (!line) { block('生物域关闭'); continue; }
       if (passiveCost({ active: [], passive, resources: resourceLines }, passiveAnchor, [...creatureLines, line]) > passiveBudget) {
         block('Token预算截断'); continue;
       }
@@ -502,10 +506,14 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       receipts.push({key:hit.key,ref:hit.ref,kind:'passive',slotId:'creature'});
       continue;
     }
-    const card = project(hit);
-    if (!card) { block('条目不可投递'); continue; }
+    const projected = project(hit);
+    if (!projected) { block('条目不可投递'); continue; }
+    const fragments = hit.ref.subkind === 'plant' ? hit.entry.fragments : null;
+    const card = fragments?.length ? { ...projected, disclosureLines: formatDisclosureFragmentLines(fragments,
+      resolveNarrativeAccess?.(hit.entry, hit.ref)?.litKeys,
+      fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）') } : projected;
     const nextAnchor = passiveAnchor || card.occultRelevant;
-    const line = fit(card, { active: [], passive, resources: resourceLines }, 'passive', passiveBudget-estimateTokens(creatureLines.join('\n')), nextAnchor);
+    const line = fit(card, { active: [], passive, resources: resourceLines }, 'passive', passiveBudget-monsterCost(creatureLines), nextAnchor);
     if (!line) { block('Token预算截断'); continue; }
     deliver?.(card, card.ref, 'green_light', reason, line);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
@@ -517,6 +525,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   if (!text) return w3Freeze({ ...empty(), receipts, greenLightKeys, creatureLines, ...auditResult });
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
   const parts = { greenLight: passive.join('\n'), resources: resourceLines.join('\n'), occultAnchor: anchor ? W3_OCCULT_ANCHOR : '', requestedCue: active.join('\n') };
+  if (passive.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
   if (active.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
   const hasPassiveBoundary = passive.length || resourceLines.length || (anchor && !active.length);
   if (hasPassiveBoundary) parts[passive.length ? 'greenLight' : resourceLines.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
