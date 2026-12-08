@@ -1,7 +1,7 @@
-// @version v2.1.1
+// @version v2.1.2
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.1.1)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.1.2)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.1-dev-abab206d';
+  const ASTARIA_BUILD_TOKEN = '2.1.2-dev-729443d6';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -4468,7 +4468,7 @@ function expandWorldbookPackRows(rows) {
 // Three-part Semantic Versioning (Major.Minor.Patch), Decoupled Worldbook Baseline & Remote Update Checker
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
-const SCRIPT_VERSION = '2.1.1';
+const SCRIPT_VERSION = '2.1.2';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -49773,12 +49773,19 @@ const BUILT_IN_CHANGELOG_V155 = [
   '关闭视觉界面不会影响世界书同步、五大类生态推演、虚拟蓝灯唤醒与剧情运行。即便把前端界面全部关掉，后台也会照常运转一切核心内容。请根据设备性能与个人阅读习惯按需开启。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.1.1》',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.1.2》',
   '无额外 API 调用，日常 Token 稳居 1000 以内。单脚本日常静态底色实测约 300 至 400 Tokens，连同常驻世界天象总览日常合计约 580 至 680 Tokens；按需唤醒默认 800 Tokens 封顶护栏，最高支持开放至 4000 Tokens。',
   '',
   '从单一气象蜕变为五大类活世界底座（天象、现象、魔物、植物、材料，图鉴合编为四大分页外加总控）：由 1.6.2 的 106 条纯天气脚本全面重构升级为 80 余个内核与界面模块；主世界书内置 249 条（248 启用），配合可选独立魔兽拓展 112 条（111 启用全配图生灵），支持单条散装世界书与 5 合 1 总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
   '',
   '四大独立前端模块：掌中星轨典籍（图鉴、制作台与总控）、地图世界视图、正文随文浮窗、旅途手账本。',
+  '',
+  '---',
+  '## v2.1.2 手机端图鉴显示热修复',
+  '',
+  '修复正式包 CSS 压缩器吞掉模板后代选择器空格，导致手机端图鉴全部分区书页高度塌陷、Token 栏下方透出聊天背景的问题。',
+  '',
+  '加固手机端浏览器地址栏偏移（visualViewport）与变换祖先下的全屏兜底判定，并新增正式产物选择器完整性与多视口回归守卫。',
   '',
   '---',
   '## v2.1.1 双线披露体验升级 · 3D 翻面远景卡与原位状态栏保护 · 植物逐项解锁与热更安全加固',
