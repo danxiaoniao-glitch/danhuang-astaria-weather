@@ -1,0 +1,254 @@
+{
+  "count": 31,
+  "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures",
+  "items": [
+    {
+      "id": "001",
+      "name": "深海蛇妖",
+      "sourceFilename": "001_深海蛇妖.png",
+      "file": "001.png",
+      "bytes": 1139152,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.png"
+    },
+    {
+      "id": "002",
+      "name": "大嘴水鸟",
+      "sourceFilename": "002_大嘴水鸟.png",
+      "file": "002.png",
+      "bytes": 861913,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/002.png"
+    },
+    {
+      "id": "003",
+      "name": "深水河鳄",
+      "sourceFilename": "003_深水河鳄.png",
+      "file": "003.png",
+      "bytes": 1437915,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/003.png"
+    },
+    {
+      "id": "004",
+      "name": "林鹿",
+      "sourceFilename": "004_林鹿.png",
+      "file": "004.png",
+      "bytes": 477116,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/004.png"
+    },
+    {
+      "id": "005",
+      "name": "月之麋鹿",
+      "sourceFilename": "005_月之麋鹿.png",
+      "file": "005.png",
+      "bytes": 682196,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/005.png"
+    },
+    {
+      "id": "006",
+      "name": "花冠黄蜂",
+      "sourceFilename": "006_花冠黄蜂.png",
+      "file": "006.png",
+      "bytes": 953769,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/006.png"
+    },
+    {
+      "id": "007",
+      "name": "彩绒海兔",
+      "sourceFilename": "007_彩绒海兔.png",
+      "file": "007.png",
+      "bytes": 682388,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/007.png"
+    },
+    {
+      "id": "008",
+      "name": "诺斯加德大雪熊",
+      "sourceFilename": "008_诺斯加德大雪熊.png",
+      "file": "008.png",
+      "bytes": 889984,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/008.png"
+    },
+    {
+      "id": "009",
+      "name": "苍白寻狩虎",
+      "sourceFilename": "009_苍白寻狩虎.png",
+      "file": "009.png",
+      "bytes": 1115131,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/009.png"
+    },
+    {
+      "id": "010",
+      "name": "盐贼贝",
+      "sourceFilename": "010_盐贼贝.png",
+      "file": "010.png",
+      "bytes": 877542,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/010.png"
+    },
+    {
+      "id": "011",
+      "name": "罐装小球",
+      "sourceFilename": "011_罐装小球.png",
+      "file": "011.png",
+      "bytes": 732553,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/011.png"
+    },
+    {
+      "id": "012",
+      "name": "滚沙馋甲兽",
+      "sourceFilename": "012_滚沙馋甲兽.png",
+      "file": "012.png",
+      "bytes": 1339768,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/012.png"
+    },
+    {
+      "id": "013",
+      "name": "仪式石羽鸟",
+      "sourceFilename": "013_仪式石羽鸟.png",
+      "file": "013.png",
+      "bytes": 1217370,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/013.png"
+    },
+    {
+      "id": "014",
+      "name": "瘴兽",
+      "sourceFilename": "014_瘴兽.png",
+      "file": "014.png",
+      "bytes": 684709,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/014.png"
+    },
+    {
+      "id": "015",
+      "name": "游荡雨狩",
+      "sourceFilename": "015_游荡雨狩.png",
+      "file": "015.png",
+      "bytes": 1092610,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/015.png"
+    },
+    {
+      "id": "016",
+      "name": "浮球沙豚",
+      "sourceFilename": "016_浮球沙豚.png",
+      "file": "016.png",
+      "bytes": 739202,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/016.png"
+    },
+    {
+      "id": "017",
+      "name": "哭泣柳",
+      "sourceFilename": "017_哭泣柳.png",
+      "file": "017.png",
+      "bytes": 2059792,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/017.png"
+    },
+    {
+      "id": "018",
+      "name": "寻宝渡鸦",
+      "sourceFilename": "018_寻宝渡鸦.png",
+      "file": "018.png",
+      "bytes": 780089,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/018.png"
+    },
+    {
+      "id": "019",
+      "name": "小南瓜妖",
+      "sourceFilename": "019_小南瓜妖.png",
+      "file": "019.png",
+      "bytes": 566640,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/019.png"
+    },
+    {
+      "id": "020",
+      "name": "大南瓜妖",
+      "sourceFilename": "020_大南瓜妖.png",
+      "file": "020.png",
+      "bytes": 1395750,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/020.png"
+    },
+    {
+      "id": "021",
+      "name": "南瓜妖",
+      "sourceFilename": "021_南瓜妖.png",
+      "file": "021.png",
+      "bytes": 1079228,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/021.png"
+    },
+    {
+      "id": "022",
+      "name": "镜蝶",
+      "sourceFilename": "022_镜蝶.png",
+      "file": "022.png",
+      "bytes": 904154,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/022.png"
+    },
+    {
+      "id": "023",
+      "name": "黑帽星杖猫",
+      "sourceFilename": "023_黑帽星杖猫.png",
+      "file": "023.png",
+      "bytes": 599899,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/023.png"
+    },
+    {
+      "id": "024",
+      "name": "仙子小鼠",
+      "sourceFilename": "024_仙子小鼠.png",
+      "file": "024.png",
+      "bytes": 496079,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/024.png"
+    },
+    {
+      "id": "025",
+      "name": "石化鸡蛇",
+      "sourceFilename": "025_石化鸡蛇.png",
+      "file": "025.png",
+      "bytes": 912344,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/025.png"
+    },
+    {
+      "id": "026",
+      "name": "冰原雪鸮",
+      "sourceFilename": "026_冰原雪鸮.png",
+      "file": "026.png",
+      "bytes": 758923,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/026.png"
+    },
+    {
+      "id": "027",
+      "name": "枕边小貘",
+      "sourceFilename": "027_枕边小貘.png",
+      "file": "027.png",
+      "bytes": 692061,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/027.png"
+    },
+    {
+      "id": "028",
+      "name": "吃字鱼",
+      "sourceFilename": "028_吃字鱼.png",
+      "file": "028.png",
+      "bytes": 895146,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/028.png"
+    },
+    {
+      "id": "029",
+      "name": "酒桶绒绒",
+      "sourceFilename": "029_酒桶绒绒.png",
+      "file": "029.png",
+      "bytes": 1049221,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/029.png"
+    },
+    {
+      "id": "030",
+      "name": "风滚草蟹",
+      "sourceFilename": "030_风滚草蟹.png",
+      "file": "030.png",
+      "bytes": 1293419,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/030.png"
+    },
+    {
+      "id": "031",
+      "name": "钟楼石像鬼",
+      "sourceFilename": "031_钟楼石像鬼.png",
+      "file": "031.png",
+      "bytes": 684376,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/031.png"
+    }
+  ]
+}
