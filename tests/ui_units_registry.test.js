@@ -6226,6 +6226,54 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
   }
 });
 
+runTest('plant probability frontend :: backend fractions and channel badges are authoritative', 'no weight recomputation; guaranteed is not 100 percent; materials never show random probability', () => {
+  const { creatureResourceProbability, creatureResourceChannelBadge, creatureResourceBuildDirectoryItem } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const resource = { weight: .22, totalWeight: .3, probability: .2493, wildAppearChance: .34, poolShare: .7333, randomPoolEligible: true };
+  const presentation = { probFrac: .2493, guaranteedHere: false, probabilityReason: 'wild_random', admission: { channel: 'plant_pool' }, rarityLabel: '奇珍', rarityLabelSource: 'weight' };
+  assert.strictEqual(creatureResourceProbability(resource, presentation), .2493, 'presentation probability wins over misleading weight/totalWeight');
+  assert.strictEqual(creatureResourceProbability(resource), .2493, 'resource row probability is the fallback');
+  assert.strictEqual(creatureResourceProbability({ weight: 1, totalWeight: 2, probability: 0 }, { probFrac: 0 }), 0, 'zero stays zero');
+  assert.strictEqual(creatureResourceProbability(resource, { probFrac: null }), null, 'null stays non-random');
+  const plantEntry = { id: 'plant:test', name: '测试植物', subkind: 'plant', fields: {} };
+  const item = creatureResourceBuildDirectoryItem({ kind: 'plant', entry: plantEntry, known: true, resource, presentation });
+  assert.ok(item.badgeHtml.includes('野外随机显现') && item.badgeHtml.includes('24.93%'), 'directory shows the real single-plant wild probability');
+  const guaranteed = creatureResourceChannelBadge(true, { ...presentation, probFrac: 0, guaranteedHere: true, probabilityReason: 'impact_guaranteed' }, resource, plantEntry);
+  assert.strictEqual(guaranteed.label, '伴生显现', 'impact guaranteed uses companion wording');
+  assert.ok(!guaranteed.label.includes('100%'), 'guaranteed must not be rendered as random 100 percent');
+  const zero = creatureResourceChannelBadge(true, { ...presentation, probFrac: 0, probabilityReason: 'wild_gate_closed' }, resource, plantEntry);
+  assert.ok(zero.label.includes('本轮无随机显现') && zero.label.includes('0%'), 'zero probability is explicit rather than on-demand wake');
+  const codexOnly = creatureResourceChannelBadge(true, { ...presentation, admission: { channel: 'codex_only' } }, resource, plantEntry);
+  assert.strictEqual(codexOnly.label, '仅图鉴 · 不随机刷新');
+  const material = creatureResourceChannelBadge(false, { probFrac: .9, guaranteedHere: true, probabilityReason: 'impact_guaranteed', admission: { channel: 'impact_only' } }, { probability: .9 }, { id: 'material:test', name: '测试材料' });
+  assert.strictEqual(material.label, '按需唤醒 · 天象伴生', 'material keeps on-demand wording');
+  assert.ok(!material.label.includes('%'), 'material never shows random probability');
+});
+
+runTest('creature authoring rarity :: weight and inferred labels never backfill authored frequency', 'read-only preview preserves the original explicit numeric weight through narrative rebuild', () => {
+  const { creatureAuthoringCreateDefaultForm, creatureAuthoringApplyEntryToDraft, creatureAuthoringBuildPayload } = require('../src/ui/studio/creatureAuthoringAdapter');
+  for (const source of ['weight', 'inferred']) {
+    let draft = creatureAuthoringCreateDefaultForm({});
+    draft = creatureAuthoringApplyEntryToDraft({
+      name: source === 'weight' ? '显痕兽' : '推导兽', body: `${source === 'weight' ? '显痕兽' : '推导兽'}:\n  生物分类: 自然魔物${source === 'weight' ? '\n  稀有权重: 0.08' : ''}`,
+      rarityLabel: source === 'weight' ? '奇珍' : '偶见', rarityLabelSource: source,
+      explicitRarityWeight: source === 'weight' ? .08 : null
+    }, () => draft, {});
+    assert.strictEqual(draft.rarity, '', source + ' label must not populate the editable authored frequency');
+    assert.strictEqual(draft.rarityLabelSource, source);
+    assert.strictEqual(draft.rarityPreview, source === 'weight' ? '奇珍' : '常见');
+    if (source === 'weight') assert.strictEqual(draft._explicitRarityWeight, .08, 'explicit weight retains its original numeric value');
+    draft.fields['核心定义'] = '编辑后的定义。';
+    const payload = creatureAuthoringBuildPayload(draft, false, {});
+    assert.ok(!payload.content.includes('生态频度:'), source + ' save must not fabricate an authored frequency');
+    if (source === 'weight') assert.ok(payload.content.includes('稀有权重: 0.08'), 'save preserves explicit 0.08 instead of replacing it with a tier base');
+  }
+  let authored = creatureAuthoringCreateDefaultForm({});
+  authored = creatureAuthoringApplyEntryToDraft({ name: '作者兽', body: '作者兽:\n  生物分类: 自然魔物\n  生态频率: 传说\n  稀有权重: 0.07', rarityLabel: '传说', rarityLabelSource: 'authored', explicitRarityWeight: .07 }, () => authored, {});
+  assert.strictEqual(authored.rarity, '传说', 'authored label still backfills normally');
+  const payload = creatureAuthoringBuildPayload(authored, false, {});
+  assert.ok(/生态频[度率]: 传说/.test(payload.content) && payload.content.includes('稀有权重: 0.07'));
+});
+
 runTest('W3 frontend :: reversible cue queue never mutates discovery or memo, ask fills host input', 'real prepare/ack contract and anti-spoiler input directive', () => {
   const { toggleCodexCue, isCodexCueActive, askCodexInStory, CODEX_STORY_DIRECTIVE } = require('../src/ui/host/overlayManager');
   const rows = [];
@@ -9021,9 +9069,16 @@ runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouett
       getCatalog: dom => (dom === 'material'
         ? { all: [], enabled: [], plants: [plant] }
         : { all: [plant], plants: [plant] }),
-      getEvaluatedState: () => ({ entries: [], plants: [plant], materials: [], rows: [] })
+      getEvaluatedState: () => ({
+        entries: [], plants: [plant], materials: [],
+        rows: [{ entry: plant, name: plant.name, entryId: plant.id, domain: 'creature', subkind: 'plant', probability: .2493, weight: .22, totalWeight: .3, poolShare: .7333, wildAppearChance: .34, randomPoolEligible: true, probabilityReason: 'wild_random', eligibleHere: true }],
+        plantPoolSummary: { randomPoolCount: 1, totalWeight: .3, wildAppearChance: .34, eligibleCount: 1, guaranteedCount: 0 }
+      })
     },
-    codex: { getDomainCodex: d => (d === 'plant' ? plantCodex : { unlocked: {}, seen: [], fragmentLights: {} }) },
+    codex: {
+      getDomainCodex: d => (d === 'plant' ? plantCodex : { unlocked: {}, seen: [], fragmentLights: {} }),
+      getEntryPresentation: () => ({ probFrac: .2493, guaranteedHere: false, probabilityReason: 'wild_random', admission: { channel: 'plant_pool' }, rarityLabel: '奇珍', rarityLabelSource: 'weight', activeHere: true })
+    },
     pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {}, toggleItemMuted: () => {} },
     injection: { getNextTurnCues: () => [] },
     store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: false }) }
@@ -9043,6 +9098,9 @@ runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouett
 
   page.render(ctx, shell, pageState, { domainChanged: true });
   assert.ok(readerHtml().includes(plant.name), 'known plant shows its real title');
+  assert.ok(shell.bodyDiv.innerHTML.includes('野外随机显现 34%') && shell.bodyDiv.innerHTML.includes('随机池植物: 1') && shell.bodyDiv.innerHTML.includes('本区适配植物: 1'), 'plant summary shows the backend random-pool statistics');
+  assert.ok(shell.bodyDiv.innerHTML.includes('野外随机显现') && shell.bodyDiv.innerHTML.includes('24.93%'), 'plant directory and detail show the backend single-entry wild probability');
+  assert.ok(readerHtml().includes('data-aw-rarity-source="weight"') && readerHtml().includes('显式权重推导'), 'revealed detail shows the backend rarity source without backfilling it');
   assert.strictEqual(fragState('definition'), 'encounter', '核心定义 lit by sectionFloors renders as encounter');
   assert.strictEqual(fragState('appearance'), 'hidden', '外观特征 stays masked without sectionFloors appearance');
   assert.strictEqual(fragState('harvest'), 'hidden', '获取与生长环境 stays masked without sectionFloors growth');

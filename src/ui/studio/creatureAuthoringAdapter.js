@@ -108,7 +108,10 @@ function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   lines.push(`  生物分类: ${cf.category || '自然魔物'}`);
   lines.push(`  生命层级: ${cf.lifeLevel || '第二层级'}`);
   const normRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
-  lines.push(`  生态频度: ${normRarity}`);
+  if (cf.rarity) lines.push(`  生态频度: ${normRarity}`);
+  if (cf._explicitRarityWeight !== undefined && cf._explicitRarityWeight !== null && cf._explicitRarityWeight !== '') {
+    lines.push(`  稀有权重: ${cf._explicitRarityWeight}`);
+  }
   const cleanImg = String(cf.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
   if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
   if (String(cf.fields['核心定义'] || '').trim()) lines.push(`  核心定义: ${String(cf.fields['核心定义']).trim()}`);
@@ -338,10 +341,16 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       if (CREATURE_AUTHORING_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_AUTHORING_LIFE_LEVELS[lvIdx];
     }
   }
-  const rawRarity = fd['生态频率'] || fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || effEntry.rarityLabel || entry.rarityLabel || '';
+  const authoredRarity = fd['生态频率'] || fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || '';
+  const rarityLabelSource = effEntry.rarityLabelSource || entry.rarityLabelSource || (authoredRarity ? 'authored' : 'inferred');
+  const rawRarity = authoredRarity || (rarityLabelSource === 'authored' ? (effEntry.rarityLabel || entry.rarityLabel || '') : '');
+  cf.rarityLabelSource = rarityLabelSource;
+  cf.rarityPreview = rarityLabelSource === 'authored' ? '' : (effEntry.rarityLabel || entry.rarityLabel || '');
   cf.rarity = rawRarity
     ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(rawRarity)) || rawRarity)
-    : '偶见';
+    : '';
+  cf._explicitRarityWeight = effEntry.explicitRarityWeight ?? entry.explicitRarityWeight
+    ?? explicitRule.baseWeight ?? fd['稀有权重'] ?? fd['基础权重'] ?? fd['权重'];
 
   if (explicitRule.sizeClass) cf.sizeClass = explicitRule.sizeClass;
   else if (effEntry.sizeClass || entry.sizeClass) cf.sizeClass = effEntry.sizeClass || entry.sizeClass;

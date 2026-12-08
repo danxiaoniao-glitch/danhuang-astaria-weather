@@ -197,7 +197,7 @@ const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, 
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
-const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频度', '生态族']);
+const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw._isPackedBlock ? raw._packSourceUid ?? String(raw.comment||raw.name||'') : raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
@@ -310,11 +310,12 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   const rawCategory = resourceFallback
     ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
     : fields['植物分类'] || fields['材料分类'] || fields['生物分类'] || '';
-  const admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,defaultChannel:resourceFallback?'impact_only':undefined,hasPoolPrerequisites:entry=>{
+  const admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,subkind,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,hasPoolPrerequisites:()=>{
+    if(subkind==='plant') return true; // The regional resource gates decide local eligibility.
     if(domain==='creature') return Number.isFinite(Number(fields['生命层级']))||Boolean(fields['三维偏好']||fields['三维约束']);
     if(domain==='phenology') return Boolean(compiled?.patch?.slotGates?.length||fields['安全度']||fields['安全']);
     return Boolean(fields['天象层级']||fields['气象层级']||fields['现象分类']||fields['现象归卷']);
-  },classifyChannel:entry=>domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?(/魔宠|使魔|伴生/.test(String(fields['生物分类']||''))?'companion':'wild_encounter'):'impact_only'}):null;
+  }}):null;
   const geoScope = role==='entry' ? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),

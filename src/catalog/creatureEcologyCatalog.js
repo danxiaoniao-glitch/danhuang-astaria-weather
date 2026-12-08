@@ -42,6 +42,22 @@ function averageGradeWeight(value) {
 }
 const ECOLOGY_FREQUENCY_BASE = RARITY_BASE;
 const CREATURE_RARITY_ALIASES = Object.freeze({ 少见: '偶见', 稀有: '罕见', 珍稀: '奇珍', 极罕见: '奇珍', 神话: '传说' });
+const RARITY_WEIGHT_RANGES = Object.freeze(CREATURE_RARITIES.map((label, i) => Object.freeze({
+  label, minExclusive: RARITY_BASE[CREATURE_RARITIES[i + 1]] ?? 0,
+  maxInclusive: i === 0 ? Infinity : RARITY_BASE[label]
+})));
+function inferRarityLabelFromWeight(weight) {
+  if (!Number.isFinite(weight)) return null;
+  return RARITY_WEIGHT_RANGES.find(({ minExclusive, maxInclusive }) => weight > minExclusive && weight <= maxInclusive)?.label ?? null;
+}
+function normalizeCreatureRarity(raw) {
+  const label = typeof raw === 'string' ? raw.trim() : '';
+  return Object.hasOwn(RARITY_BASE, label) ? label
+    : Object.hasOwn(CREATURE_RARITY_ALIASES, label) ? CREATURE_RARITY_ALIASES[label] : undefined;
+}
+function resolveEcologyRarityWeight(entry) {
+  return entry.explicitRarityWeight ?? entry.rarityBase ?? ECOLOGY_FREQUENCY_BASE[entry.rarityLabel] ?? 1;
+}
 const GRADE_LABELS = Object.freeze(['普通','优良','稀有','史诗','传说','神话','唯一']);
 const SEASON_NAMES = CALENDAR_OPENING_SEASONS.map(([short])=>short);
 const PERIOD_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label,ecology})=>[id,ecology||label])));
@@ -80,4 +96,4 @@ const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze(Object.fromEntries(Object.en
   [label,ecology,qualifier,...extra,...(id==='morning'?affinity.slice(0,3):id==='dusk'?affinity.slice(0,1):[]),...(i>=2?[PERIODS[i].label]:[])]
     .filter(Boolean).map(term=>[term,id])))));
 
-module.exports = { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, LEVEL_GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES };
+module.exports = { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, LEVEL_GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, RARITY_WEIGHT_RANGES, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES };

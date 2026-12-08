@@ -3,6 +3,7 @@ const { readVisibleDossierText } = require('./dossierParser');
 const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexAffinity } = require('./biomeLexicon');
+const { resolveEcologyRarityWeight } = require('./catalog/creatureEcologyCatalog');
 const { parseCreatureEntries, readEnvironment, evaluateGates, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
   BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('./creatures');
 const { replayCreatureJournal, creatureLitKeys, applyDisclosureTagEvents } = require('./creatureJournal');
@@ -225,7 +226,7 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
       : gates.some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
     const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);
     const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : null);
-    const rarity={常见:1,偶见:.9,罕见:.8,奇珍:.7,传说:.4}[entry.rarityLabel]??1;
+    const rarity=resolveEcologyRarityWeight(entry);
     const policyFactor={up:4,down:.04}[policy.modes?.[ref]]||1;
     return {ref,entry,named,eligible:!reason,reason,probability:0,
       ...(audit && cooldownRemaining > 0 && { cooldownRemaining }),

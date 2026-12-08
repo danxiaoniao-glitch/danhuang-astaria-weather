@@ -8,10 +8,12 @@ const { hostIsCompletedAssistant } = require('./chatMessageState');
 
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
 const { REGIONS } = require('./regions');
-const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight } = require('./catalog/creatureEcologyCatalog');
+const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
 const { rand01, pickPoolRow } = require('./poolKernel');
-const { w3CompileRules } = require('./xsmYamlCompiler');
+const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
+const { readAstariaRuleBlock } = require('./weatherRuleEngine');
+const { getEffectiveGeo } = require('./effectiveGeo');
 const FLORA_MATERIAL_WILD_APPEAR_CHANCE = .34;
 
 
@@ -303,6 +305,18 @@ function floraMaterialCombineImpactWeights(contributions, { baseWeight = 1, loca
 const { poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods, poolAdmMatchSky, poolAdmResourceWeight } = require('./poolAdmission');
 const { impactSiteKey } = require('./impactBridge');
 
+function floraMaterialPlantRarity(entry, authoredRule = entry.rule) {
+  const authored = [authoredRule?.rarityLabel, entry.frequency, floraMaterialField(entry, '生态频率', '生态频度', '罕见度', '稀有度')]
+    .map(normalizeCreatureRarity).find(Boolean);
+  const explicitRarityWeight = [authoredRule?.baseWeight, authoredRule?.['稀有权重'], entry.explicitRarityWeight, entry.baseWeight, entry.weight,
+    floraMaterialField(entry, '稀有权重', '基础权重', '权重')].map(poolAdmResourceWeight).find(weight => weight !== undefined);
+  const baseWeight = explicitRarityWeight ?? ECOLOGY_FREQUENCY_BASE[authored] ??
+    averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
+  const weighted = inferRarityLabelFromWeight(explicitRarityWeight);
+  return { rarityLabel: authored ?? weighted ?? inferRarityLabelFromWeight(baseWeight || 1),
+    rarityLabelSource: authored ? 'authored' : weighted ? 'weight' : 'inferred', explicitRarityWeight, baseWeight };
+}
+
 function floraMaterialParseW3ResourceEntries(rows) {
   const source = rows?.entries && typeof rows.entries !== 'function' ? rows.entries : rows;
   const list = expandWorldbookPackRows(Object.values(source || {}));
@@ -313,7 +327,11 @@ function floraMaterialParseW3ResourceEntries(rows) {
     if (entry.subkind === 'plant') {
       const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境'], ['usage', '特性与用途']]
         .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
-      entry.fragments = fragments;
+      const natural = compileXsmNaturalYaml(raw.content, 'plant', getEffectiveGeo());
+      const legacy = readAstariaRuleBlock(raw.content, 'plant-rules');
+      const legacyWeight = poolAdmResourceWeight(legacy.baseWeight) ?? poolAdmResourceWeight(legacy['稀有权重']);
+      const authored = mergeThreeLayerRules(entry.rule, { ...legacy, ...(legacyWeight !== undefined ? { baseWeight: legacyWeight } : {}) }, natural);
+      Object.assign(entry, floraMaterialPlantRarity(entry, authored.rule), { fragments });
       plants.push(entry);
     }
     else if (entry.domain === 'material') materials.push(entry);
@@ -368,7 +386,12 @@ function floraMaterialCreateDomain() {
         siteName: envView.location?.landmark?.name || envView.location?.raw, siteTags: envView.location?.siteTags || envView.location?.tags,
         isOutdoor: envView.location?.isOutdoor, month: envView.time?.month, periodId: envView.time?.periodId,
         totalSlots: envView.time?.totalSlots };
+      const text = String(turnCtx?.userText || turnCtx?.recentUserText || turnCtx?.recentUserTexts?.[0] || '');
+      const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
+      const nearIds = new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
+        row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId));
       const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site,
+        resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy,
         localNames: [envView.weather?.specialName, upstream.phenology?.picked?.name, ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
       const regionalMaterialCapsule = floraMaterialBuildRegionalMaterialCapsule(catalog, site);
@@ -379,9 +402,6 @@ function floraMaterialCreateDomain() {
       const pickedIds = resources.all.filter(row => row.guaranteedEffective).map(row => row.entryId || row.id).filter(Boolean);
       resources.pickedIds = pickedIds;
       resources.regionalMaterialCapsule = regionalMaterialCapsule;
-      const text = String(turnCtx?.userText || turnCtx?.recentUserText ||
-        turnCtx?.recentUserTexts?.[0] || '');
-      const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
       const latest = turnCtx?.chat?.at(-1);
       const source = turnCtx?.allowCollect && hostIsCompletedAssistant(latest)
         ? readVisibleDossierText(latest.message ?? latest.mes ?? '', false, { preserveDisclosureTags: true }) : '';
@@ -392,18 +412,15 @@ function floraMaterialCreateDomain() {
       for (const { entryId, key } of plantDisclosures) {
         sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
       }
-      const nearIds = new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
-        row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId));
       const plantNear = (catalog?.plants || []).filter(entry => !entry.disabled && nearIds.has(floraMaterialEntryId(entry, 'plant')));
-      const farRows = resources.plants.filter(row => !row.guaranteedEffective && !nearIds.has(row.entryId)
-        && !journalState?.seen?.includes(row.entryId) && (!(row.entry.occultExclusive || row.entry.w3?.occultExclusive) || signalCtx?.occultSystemEnabled === true));
+      const farRows = resources.plants.filter(row => row.randomPoolEligible);
       const rollKey = `${envView.seed || turnCtx?.seed || 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}|plant-far`;
-      const wild = envView.location?.isOutdoor === true && envView.ecology?.gateMode === 'wild';
-      const plantFar = wild && !intent && rand01(rollKey) < FLORA_MATERIAL_WILD_APPEAR_CHANCE
-        ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), farRows.reduce((sum,row)=>sum+row.weight,0))?.entry : null;
+      const { wildAppearChance, totalWeight } = resources.plantPoolSummary;
+      const plantFar = rand01(rollKey) < wildAppearChance
+        ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), totalWeight)?.entry : null;
       return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar};
     },
-    evaluateSilent: () => ({ plants: [], materials: [], all: [], candidates: [], rows: [], promptText: '', tokenCount: 0, empty: true })
+    evaluateSilent: () => floraMaterialBuildRegionalResources({ policy: { enabled: false } })
   };
 }
 
@@ -413,16 +430,19 @@ function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
   const items = rows.slice(0, 12).map(entry => ({ name: floraMaterialEntryName(entry), grade: entry.grade || floraMaterialField(entry, '品质与层级') || '未明', brief: floraMaterialDisplayText(entry.summary || entry.brief || floraMaterialField(entry, '外观特征', '外形', '特性与用途')) || '地域物产条目' }));
   return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
 }
-function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [] } = {}) {
+function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [],
+  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
   const siteKey = impactSiteKey(rawSite.environment?.location || rawSite);
   const empty = (reason = null) => ({ regionId:site.regionId, subRegionId:site.subRegionId, slot,
     plants:[], materials:[], all:[], candidates:[], rows:[], eligibleCounts:{plant:0,material:0}, guaranteedRefs:[], deliveredRefs:[],
-    totalWeight:0, empty:true, reason, tokenCount:0, promptText:'' });
+    totalWeight:0, plantPoolSummary:{ randomPoolCount:0, totalWeight:0, wildAppearChance:0, eligibleCount:0, guaranteedCount:0 },
+    empty:true, reason, tokenCount:0, promptText:'' });
   if (policy.enabled === false || policy.resourcesEnabled === false) return empty('disabled');
   if (!site.regionId) return empty('location-missing');
-  const rows = [];
+  const rows = [], withheld = new Set([...nearIds, ...seenIds]);
+  const wildAppearChance = site.outdoor === true && site.gateMode === 'wild' && !resourceIntent ? FLORA_MATERIAL_WILD_APPEAR_CHANCE : 0;
   for (const domain of ['plant', 'material']) {
     for (const entry of floraMaterialCatalogRows(catalogs, domain)) {
       if (!entry || entry.role && entry.role !== 'entry' || entry.disabled || entry.meta || entry.role === 'meta' || entry.role === 'occultMeta') continue;
@@ -438,14 +458,13 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
       const impactRows = floraMaterialImpactRows(impacts, entry, domain).filter(row =>
         row.siteKey === siteKey && row.appliesAtSlot === slot && row.localGatePassed !== false);
-      const explicitWeight = [entry.baseWeight, entry.weight, entry.rule?.baseWeight, floraMaterialField(entry, '稀有权重', '基础权重', '权重')]
-        .map(poolAdmResourceWeight).find(weight => weight !== undefined);
-      const frequency = String(entry.frequency ?? floraMaterialField(entry, '生态频率') ?? '').trim();
-      const frequencies = { 常见: 1, 偶见: .5, 罕见: .22, 奇珍: .08, 传说: .03 };
-      const frequencyWeight = Object.hasOwn(frequencies, frequency) ? frequencies[frequency] : undefined;
-      const grade = String(entry.grade ?? floraMaterialField(entry, '品质与层级') ?? '').trim();
-      const gradeWeight = averageGradeWeight(grade);
-      const base = Number.isFinite(explicitWeight) ? explicitWeight : frequencyWeight ?? gradeWeight ?? 1;
+      const plant = domain === 'plant';
+      const rarity = plant ? (entry.rarityLabelSource ? { rarityLabel: entry.rarityLabel, rarityLabelSource: entry.rarityLabelSource,
+        explicitRarityWeight: entry.explicitRarityWeight, baseWeight: entry.baseWeight } : floraMaterialPlantRarity(entry)) : null;
+      const base = rarity?.baseWeight ?? [entry.baseWeight, entry.weight, entry.rule?.baseWeight, floraMaterialField(entry, '稀有权重', '基础权重', '权重')]
+        .map(poolAdmResourceWeight).find(weight => weight !== undefined)
+        ?? ECOLOGY_FREQUENCY_BASE[normalizeCreatureRarity(entry.frequency ?? floraMaterialField(entry, '生态频率'))]
+        ?? averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
       const modeMultiplier = mode === 'up' ? 4 : mode === 'down' ? .04 : 1;
       const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
       const localGatePassed = entry.admission?.channel !== 'codex_only' && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
@@ -453,7 +472,12 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const weight = localGatePassed ? impact.weight * policyMultiplier : 0;
       const sources = impactRows.filter(row => row.guaranteed && row.sourceName && row.sourceId)
         .map(({sourceName,sourceId})=>({sourceName,sourceId}));
-      const guaranteed = (entry.admission?.channel??'impact_only')==='impact_only'&&sources.length>0;
+      const channel = entry.admission?.channel ?? (plant ? 'plant_pool' : 'impact_only');
+      const guaranteed = (channel === 'impact_only' || plant && channel === 'plant_pool') && sources.length > 0;
+      const occultAllowed = occultEnabled || !(entry.occultExclusive || entry.w3?.occultExclusive);
+      const guaranteedEffective = guaranteed && weight > 0 && (!plant || occultAllowed);
+      const randomPoolEligible = plant && channel === 'plant_pool' && entry.admission?.poolEligible !== false
+        && weight > 0 && !guaranteedEffective && !withheld.has(id) && occultAllowed;
       const ref = {domain:domain==='plant'?'creature':'material',...(domain==='plant'?{subkind:'plant'}:{}),entryId:id};
       const classification = entry.classification ?? (floraMaterialField(entry, domain === 'plant' ? '植物分类' : '材料分类') || entry.category || '');
       rows.push({ domain: domain === 'plant' ? 'creature' : 'material', subkind: domain === 'plant' ? 'plant' : undefined,
@@ -464,7 +488,11 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
         distantHook: [entry.distantHook, floraMaterialField(entry, '远景钩子')].map(floraMaterialDisplayText).find(Boolean) || '',
         weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
-        guaranteed, guaranteedEffective: guaranteed && weight > 0, localGatePassed, active: weight > 0,
+        ...rarity,
+        ...(plant ? { randomPoolEligible, wildAppearChance, poolShare: 0, probability: 0,
+          probabilityReason: guaranteedEffective ? 'impact_guaranteed' : !randomPoolEligible ? 'not_in_random_pool'
+            : wildAppearChance > 0 ? 'wild_random' : 'wild_gate_closed' } : {}),
+        guaranteed, guaranteedEffective, localGatePassed, active: weight > 0,
         nextEligibleSlot: null, gates: { ...gate, source: !sourceBlocked, muted: !muted, exclusive: !exclusiveBlocked },
         reason: !gate.ok ? 'hard-gate' : sourceBlocked ? 'source-creature-unsatisfied' : muted ? 'muted' : exclusiveBlocked ? 'exclusive-locked' : weight > 0 ? null : 'zero-weight' });
     }
@@ -474,9 +502,17 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
   const eligibleRows = rows.filter(row => row.localGatePassed && row.active);
   const guaranteedRefs = selected.filter(row => row.guaranteedEffective).map(row => row.ref);
   const eligibleCounts = { plant: eligibleRows.filter(row => row.subkind === 'plant').length, material: eligibleRows.filter(row => row.domain === 'material').length };
+  const randomPool = plants.filter(row => row.randomPoolEligible);
+  const poolTotalWeight = randomPool.reduce((sum,row)=>sum+row.weight,0);
+  for (const row of randomPool) {
+    row.poolShare = row.weight / poolTotalWeight;
+    row.probability = row.wildAppearChance * row.poolShare;
+  }
+  const plantPoolSummary = { randomPoolCount:randomPool.length, totalWeight:poolTotalWeight, wildAppearChance,
+    eligibleCount:eligibleCounts.plant, guaranteedCount:plants.filter(row => row.probabilityReason === 'impact_guaranteed').length };
   const totalWeight = selected.reduce((sum,row)=>sum+row.weight,0);
   return { regionId:site.regionId, subRegionId:site.subRegionId, slot, plants, materials,
-    all:selected, candidates:selected, rows, eligibleCounts, guaranteedRefs, deliveredRefs:[], totalWeight,
+    all:selected, candidates:selected, rows, eligibleCounts, guaranteedRefs, deliveredRefs:[], totalWeight, plantPoolSummary,
     empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'' };
 }
 

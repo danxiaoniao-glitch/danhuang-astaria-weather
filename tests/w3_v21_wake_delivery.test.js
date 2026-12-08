@@ -179,7 +179,9 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
   assert.ok(Object.isFrozen(await api.store.setWakeQuotaConfig({ companionMaxPerTurn: 0 })));
   const season = api.codex.getEntryPresentation({ domain: 'creature', subkind: 'plant', entryId: plant.id });
   assert.deepEqual(season.allowedMonths, [4, 5, 6, 7, 8]);
-  assert.equal(season.probFrac, null);
+  assert.equal(season.admission.channel, 'plant_pool');
+  assert.equal(season.probFrac, 0); // No evaluated wild pool before the first sync.
+  assert.equal(api.codex.getEntryPresentation({ domain: 'material', entryId: material.id }).probFrac, null);
   assert.ok(Object.isFrozen(season.allowedMonths));
   messages.push({ role: 'assistant', message: `<gametxt>${'前'.repeat(499)}亮闪闪幻菌${'后'.repeat(1100)}</gametxt>` });
   messages.push({ role: 'assistant', message: '继续前行。' });
@@ -399,6 +401,16 @@ test('a real ordinary plant gets a dedicated far slot without a name mention, ca
   assert.match(farText, /生态远景候选/);
   const plant = api.domains.getCatalog('material').plants.find(row => row.name === name);
   assert.equal(api.codex.getDomainCodex('plant').unlocked[plant.id], undefined);
+  const resourceState = api.domains.getEvaluatedState('material');
+  const poolRow = resourceState.plants.find(row => row.entryId === plant.id);
+  const presentation = api.codex.getEntryPresentation({ domain: 'plant', entryId: plant.id });
+  assert.ok(Object.isFrozen(resourceState.plantPoolSummary) && Object.isFrozen(poolRow) && Object.isFrozen(presentation));
+  assert.equal(resourceState.plantPoolSummary.wildAppearChance, .34);
+  assert.ok(poolRow.probability > 0);
+  assert.equal(presentation.probFrac, poolRow.probability);
+  assert.equal(presentation.poolShare, poolRow.poolShare);
+  assert.equal(presentation.rarityLabelSource, plant.rarityLabelSource);
+  assert.equal(presentation.displayName, '???');
   messages[0].message = `听说过${name}吗？`;
   await runtime.syncLatest(false);
   assert.match(vars.astaria_inject_material.text, /生态远景候选/);

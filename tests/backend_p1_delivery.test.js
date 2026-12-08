@@ -15,7 +15,7 @@ const { createHostReaders, hostIsCompletedAssistant } = require('../src/hostReso
 const { fetchAndRunCdnBundle } = require('../src/cdnUpdater');
 
 const monster = { name: '雾甲兽', codexId: 'creature:雾甲兽', silhouette: '模糊剪影', fragments: [{ label: '外形', key: 'appearance', text: '粗鳞', group: 'field' }] };
-const plant = { name: '月光花', id: 'plant:月光花', subkind: 'plant', admission: { channel: 'random' },
+const plant = { name: '月光花', id: 'plant:月光花', subkind: 'plant', admission: { channel: 'plant_pool', poolEligible: true },
   fragments: [{ label: '外观特征', key: 'appearance', text: '圆叶' }, { label: '核心定义', key: 'definition', text: '未公开' }] };
 
 test('free books_info still accepts ordinary aliases, ignores prototype titles and keeps multiple rows', () => {

@@ -3,20 +3,11 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompil
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
   expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
-const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
+const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
 const PERIOD_TIP_LABELS = Object.freeze({ morning: '清晨', noon: '白昼', dusk: '黄昏', night: '夜晚' });
-const { poolAdmResolve, poolAdmMatchGeo } = require('./poolAdmission');
+const { poolAdmResolve, poolAdmMatchGeo, poolAdmResourceWeight } = require('./poolAdmission');
 const { matchClosedRange } = require('./rulePredicates');
-
-function ruleRarityFromDossier(natural, legacy, rarity) {
-  return natural?.patch?.rarityLabel ?? legacy?.rarityLabel ?? rarity;
-}
-function explicitCreatureWeight(fields, natural, legacy) {
-  const raw = natural?.patch?.baseWeight ?? legacy?.baseWeight ?? fields['稀有权重'];
-  const value = raw === '' || raw == null ? NaN : Number(raw);
-  return Number.isFinite(value) ? value : undefined;
-}
 
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
@@ -151,11 +142,6 @@ function parseSizeClass(name, text = '') {
 }
 
 
-function normalizeCreatureRarity(raw) {
-  const label = typeof raw === 'string' ? raw.trim() : '';
-  return Object.hasOwn(RARITY_BASE, label) ? label
-    : Object.hasOwn(CREATURE_RARITY_ALIASES, label) ? CREATURE_RARITY_ALIASES[label] : undefined;
-}
 
 function classifyCreature(classification, sourceGroup, definition) {
   const [kind, subtype = ''] = classification.split(/\s*[-－—]\s*/);
@@ -394,9 +380,12 @@ function parseCreatureEntries(entries) {
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['生态频率'] ?? fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
-    const authoredRarity = normalizeCreatureRarity(ruleRarityFromDossier(natural, legacy, rarity));
-    const rarityLabel = authoredRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
-    const explicitRarityWeight = explicitCreatureWeight(fields, natural, legacy);
+    const authoredRarity = [natural?.patch?.rarityLabel, legacy.rarityLabel, rarity].map(normalizeCreatureRarity).find(Boolean);
+    const explicitRarityWeight = [natural?.patch?.baseWeight, legacy.baseWeight, legacy['稀有权重'], fields['稀有权重']]
+      .map(poolAdmResourceWeight).find(weight => weight !== undefined);
+    const weightRarity = inferRarityLabelFromWeight(explicitRarityWeight);
+    const rarityLabel = authoredRarity ?? weightRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const rarityLabelSource = authoredRarity ? 'authored' : weightRarity ? 'weight' : 'inferred';
     const gradeWeight = averageGradeWeight(fields['品质与层级']);
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||mergeAstariaRules(w3Entity?.rule||{},legacy);
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
@@ -452,6 +441,7 @@ function parseCreatureEntries(entries) {
         .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
       sizeClass,
       rarityLabel,
+      rarityLabelSource,
       explicitRarityWeight,
       rarityBase: explicitRarityWeight ?? ECOLOGY_FREQUENCY_BASE[rarityLabel] ?? gradeWeight ?? 1,
       remoteHook: fields['远景钩子'] || '',
@@ -642,7 +632,7 @@ function evaluateCreature(creature, context = {}) {
   const ecology = evaluateEcologicalFit(creature, profile, env);
   return {
     weight: !creature.disabled && gates.every(item => item.ok)
-      ? fitFactor * (creature.explicitRarityWeight ?? creature.rarityBase) * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
+      ? fitFactor * resolveEcologyRarityWeight(creature) * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
     fit: Math.round(fitFactor * 100),
     ecology,
     axes,

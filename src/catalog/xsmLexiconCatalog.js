@@ -1,7 +1,7 @@
 // This table is the only vocabulary shared by the forward and reverse compilers.
 const { CALENDAR_PERIOD_TERMS, PERIODS, CALENDAR_OPENING_SEASONS } = require('./calendarCatalog');
 const { WEATHER_TIER_ROWS, SKY_WEATHER_ROWS, SKY_JUST_CLEARED_LABEL, PHENO_SEVERITY_ROWS, PHENO_VALENCE_ROWS, PHENO_SLOT_ROWS, PHENO_SLOT_IDS } = require('./domainSignalCatalog');
-const { CREATURE_RARITIES } = require('./creatureEcologyCatalog');
+const { CREATURE_RARITIES, CREATURE_RARITY_ALIASES } = require('./creatureEcologyCatalog');
 const xsmYamlLexicon = (() => {
   const sections=Object.fromEntries(['环境条件','生态偏好','抽选调度','环境修正','伴生修正','跨槽余波'].map(k=>[k,k]));
   Object.assign(sections,{触发条件:'环境条件',出现门限:'环境条件'});
@@ -37,7 +37,7 @@ const xsmYamlLexicon = (() => {
   e('celestial',pairs('满月魔力涨潮|魔力涨潮/新月魔力落潮|魔力落潮/银月观测窗|弓与翼观测窗/流星雨极盛/天帷大彗最盛期|大彗最盛/大彗白昼可见/星钟归中','blueMoon.manaTide blueMoon.manaEbb silverMoon.bowAndWingsWindow meteorPeak cometPeak cometDaylight skyClockWindow'));
   e('reservedCelestial',pairs('青月满月/赤月朔暗/三轮同辉/流星雨窗口','blueMoon.isFull redMoon.isNew tripleMoon meteorWindow'));
   e('tag',pairs('海岸|沿海/海洋|远海/森林|密林/雨林/高山|山脉|峰岭/冰原/雪原/极寒/沙漠|沙海/草原/荒原/沼泽/湿地/火山/地热|温泉/峡谷/遗迹|废墟/古战场/亡灵地/城市|城邦/港口/学院/教堂|圣所/街巷/官道|商道/河流|溪流/湖泊/室内/高地/云海/高崖/矿区','coast ocean forest rainforest mountain glacier snowfield arctic desert steppe grassland swamp wetland volcano hotspring canyon ruins battlefield undead city port academy church alley road river lake indoor high_altitude cloudsea cliff mineral'));
-  e('rarity',CREATURE_RARITIES.map(value=>[value,value]));
+  e('rarity',CREATURE_RARITIES.map(value=>[[value,...Object.keys(CREATURE_RARITY_ALIASES).filter(key=>CREATURE_RARITY_ALIASES[key]===value)].join('|'),value]));
   e('size',pairs('微型|小型/中型|常规/大型/巨型|超巨型','tiny medium large colossal'));
   e('trophic',pairs('草食|植食/掠食|肉食/食魔|吸魔/食岩|矿食/食腐|腐食/杂食','herbivore predator mana_feeder lithovore necrotic_scavenger omnivore'));
   e('social',pairs('独居/群居|集群/迁徙|洄游','solitary pack_herd migratory'));
@@ -99,6 +99,8 @@ const xsmYamlLexicon = (() => {
     }else if(d==='creature'){
       for(const [n,k,id] of [['体型档位','sizeClass','size'],['食性角色','trophicRole','trophic'],['社会习性','sociality','social'],['生态位阶','authorityTier','authority']])E('',n,k,id);
       E('','生态频率|生态频度|罕见度|稀有度','rarityLabel','rarity');
+      A('','稀有权重|基础权重','number','baseWeight',num(0,Number.MAX_VALUE));
+      A(q,'稀有权重|基础权重','number','baseWeight',num(0,Number.MAX_VALUE));
       const ep='ecologicalProfile.';E(g,'活动作息',ep+'schedule','schedule');L(g,'休眠季节',ep+'dormantSeasons','season');
       A(g,'冷暖底限','flags',ep.slice(0,-1),en('cold'));A(g,'水域依赖','flags',ep.slice(0,-1),en('water'));
       ax(p,'habitatSafety',ep+'preferences.safety');ax(p,'magic',ep+'preferences.mana');ax(p,'intensity',ep+'preferences.intensity');
@@ -110,7 +112,11 @@ const xsmYamlLexicon = (() => {
       A('', '品质与层级','text','grade');
       A('', '来源生物|关联来源','text','sourceCreature');
       A('', '影响','text','impactText');
-      A('', '稀有权重|基础权重','number','baseWeight',num(.05,10));
+      if(d==='plant'){
+        E('','生态频率|生态频度|罕见度|稀有度','rarityLabel','rarity');
+        A('','稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
+        A(q,'稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
+      }else A('', '稀有权重|基础权重','number','baseWeight',num(.05,10));
       A(g,'适用月份|时令','months','months');
       A(g,'触发时段|时段','text','periodsText');
       A(g,'出现大区','region','regionIds');

@@ -39,9 +39,10 @@ test('real W3 plant/material catalogs produce stable, non-injecting resource sna
   assert.equal(first.rows.length, 73);
   for (const { entry } of first.rows) {
     assert.ok(entry.name);
-    assert.equal(entry.admission.channel, 'impact_only', entry.name);
-    assert.equal(entry.admission.reason, 'domain_on_demand', entry.name);
-    assert.equal(entry.admission.poolEligible, false, entry.name);
+    const isPlant = entry.subkind === 'plant';
+    assert.equal(entry.admission.channel, isPlant ? 'plant_pool' : 'impact_only', entry.name);
+    assert.equal(entry.admission.reason, isPlant ? 'admitted' : 'domain_on_demand', entry.name);
+    assert.equal(entry.admission.poolEligible, isPlant, entry.name);
   }
   assert.deepEqual(first.guaranteedRefs, []);
   assert.deepEqual(first,second);

@@ -1,4 +1,4 @@
-const { esc } = require('../host/domUtils');
+const { esc, formatEncounterPercent } = require('../host/domUtils');
 const {
   renderCodexIllustrationHtml,
   readPureChassisGuard,
@@ -269,11 +269,20 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const isGuaranteedHere = Boolean((pres && pres.guaranteedHere) || (resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed)));
   const isEligibleHere = Boolean((pres && pres.activeHere) || (resourceRow && resourceRow.eligibleHere !== false));
   const admBadge = (pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生';
-  const poolLine = isGuaranteedHere
-    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
-    : (isEligibleHere
-      ? `<div class="aw-creature-pool-summary" data-aw-resource-status="eligible">${esc(admBadge)} · 当前地点与时令适配：${esc(displayTarget)}${resourceRow && resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境牵引 ×${esc(String(resourceRow.multiplier))}` : ''}</div>`
-      : `<div class="aw-note-muted" style="margin-top:4px" data-aw-resource-status="inactive">${esc(admBadge)} · ${isPlant ? '当前所在地点或时令暂不满足该植物生长条件（对话提及关键词仍可按需唤醒）。' : '当前所在地点暂不满足该材料富集条件（对话提及关键词仍可按需唤醒）。'}</div>`);
+  const channel = creatureResourceChannelBadge(isPlant, pres, resourceRow, entry);
+  const poolLine = isPlant
+    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}</div>`
+    : (isGuaranteedHere
+      ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
+      : (isEligibleHere
+        ? `<div class="aw-creature-pool-summary" data-aw-resource-status="eligible">${esc(admBadge)} · 当前地点与时令适配：${esc(displayTarget)}${resourceRow && resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境牵引 ×${esc(String(resourceRow.multiplier))}` : ''}</div>`
+        : `<div class="aw-note-muted" style="margin-top:4px" data-aw-resource-status="inactive">${esc(admBadge)} · ${isPlant ? '当前所在地点或时令暂不满足该植物生长条件（对话提及关键词仍可按需唤醒）。' : '当前所在地点暂不满足该材料富集条件（对话提及关键词仍可按需唤醒）。'}</div>`));
+  const raritySourceText = { authored: '作者设定', weight: '显式权重推导', inferred: '规则推导' };
+  const rarityLabel = pres && pres.rarityLabel;
+  const rarityRow = isPlant && revealed && rarityLabel
+    ? `<div><span class="aw-lore-chip">生态频率</span><span data-aw-rarity-source="${esc(pres.rarityLabelSource || 'inferred')}">${esc(rarityLabel)}${raritySourceText[pres.rarityLabelSource] ? ` · ${raritySourceText[pres.rarityLabelSource]}` : ''}</span></div>`
+    : '';
+  if (rarityRow) metaRows.push(rarityRow);
   const metaBlock = metaRows.length ? `<div class="aw-lore-meta">${metaRows.join('')}</div>` : '';
   return `${poolLine}${metaBlock}`;
 }
@@ -343,19 +352,39 @@ function creatureResourceCollectPlants(c, state) {
   return { plants, plantResourceRows, plantResourceMap, plantCount: plants.length };
 }
 
-function creatureResourceProbability(resource) {
-  const weight = Number(resource && resource.weight);
-  const totalWeight = Number(resource && resource.totalWeight);
+function creatureResourceProbability(resource, presentation) {
+  if (presentation && Object.prototype.hasOwnProperty.call(presentation, 'probFrac')) {
+    return presentation.probFrac === null ? null : (Number.isFinite(Number(presentation.probFrac)) ? Number(presentation.probFrac) : 0);
+  }
   const probability = Number(resource && resource.probability);
-  return Number.isFinite(weight) && weight > 0
-    ? weight / Math.max(weight, Number.isFinite(totalWeight) && totalWeight > 0 ? totalWeight : 1)
-    : (Number.isFinite(probability) ? probability : 0);
+  return Number.isFinite(probability) ? probability : 0;
+}
+
+function creatureResourceChannelBadge(isPlant, presentation, resource, entry) {
+  const channel = (presentation && presentation.admission && presentation.admission.channel)
+    || (entry && entry.admission && entry.admission.channel)
+    || (isPlant ? 'plant_pool' : 'impact_only');
+  if (channel === 'codex_only') return { kind: 'codex_only', label: '仅图鉴 · 不随机刷新' };
+  if (!isPlant || channel === 'impact_only') return { kind: 'impact_only', label: '按需唤醒 · 天象伴生' };
+  const impactGuaranteed = Boolean(
+    (presentation && presentation.guaranteedHere && presentation.probabilityReason === 'impact_guaranteed')
+    || (resource && resource.guaranteedEffective && resource.probabilityReason === 'impact_guaranteed')
+  );
+  if (impactGuaranteed) return { kind: 'guaranteed', label: '伴生显现' };
+  const probability = creatureResourceProbability(resource, presentation);
+  if (probability === null) return { kind: 'plant_pool', label: '野外随机显现 · 暂不进入随机池' };
+  return {
+    kind: 'plant_pool',
+    label: probability === 0 ? '野外随机显现 · 本轮无随机显现（0%）' : `野外随机显现 · P = ${formatEncounterPercent(probability)}`
+  };
 }
 
 function creatureResourceBuildSortMeta(entry, cfg, catalogIndex) {
   const c = cfg || {};
+  const spec = creatureResourceKindSpec(c.kind || (c.domainHint === 'plant' ? 'plant' : 'material'));
   const resource = c.resource || null;
-  const probFrac = creatureResourceProbability(resource);
+  const presentation = c.presentation || resolveCodexEntryPresentation(c.api, spec.domain, entry, spec.cueSubkind);
+  const probFrac = creatureResourceProbability(resource, presentation) ?? 0;
   const revealed = Boolean(c.known || c.browseAll || c.peeked);
   return {
     pinTop: c.pinTop === undefined ? Boolean(resource && resource.guaranteedEffective) : Boolean(c.pinTop),
@@ -377,12 +406,8 @@ function creatureResourceBuildDirectoryItem(cfg) {
   const idInfo = formatCodexEntryIdentity(entry, spec.domainHint, Boolean(c.known || c.browseAll || c.peeked));
   const resource = c.resource || null;
   const pres = c.presentation || resolveCodexEntryPresentation(c.api, spec.domain, entry, spec.cueSubkind);
-  const guaranteed = Boolean((pres && pres.guaranteedHere) || (resource && (resource.guaranteedEffective || resource.guaranteed)));
-  const eligible = Boolean((pres && pres.activeHere) || (resource && resource.eligibleHere !== false));
-  const badgeLabel = guaranteed
-    ? '伴生显现中'
-    : (eligible ? '按需唤醒 · 本区适配' : ((pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生'));
-  const badgeHtml = `<span class="aw-tag-pill" data-aw-admission-badge="${guaranteed ? 'guaranteed' : 'impact_only'}">${esc(badgeLabel)}</span>`;
+  const channel = creatureResourceChannelBadge(spec.kind === 'plant', pres, resource, entry);
+  const badgeHtml = `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}">${esc(channel.label)}</span>`;
   return {
     id: c.id || creatureResourceEntryId(entry),
     pickAttrName: spec.pickAttrName,
@@ -458,10 +483,8 @@ function creatureResourceRenderDetail(cfg) {
     : renderEditEntryBtnHtml(c.c, { domain: spec.domainHint, entryId, entry });
   const presentation = c.presentation || resolveCodexEntryPresentation(api, spec.domain, entry, spec.cueSubkind);
   const resource = c.resource || null;
-  const guaranteed = Boolean((presentation && presentation.guaranteedHere) || (resource && (resource.guaranteedEffective || resource.guaranteed)));
-  const admissionPill = guaranteed
-    ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
-    : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((presentation && presentation.admission && presentation.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
+  const channel = creatureResourceChannelBadge(isPlantKind, presentation, resource, entry);
+  const admissionPill = `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}">${esc(channel.label)}</span>`;
   const tagPillsHtml = `<span class="aw-tag-pill">${esc(showIdentityMeta ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
     + creatureResourceRenderGradePill(idInfo, showIdentityMeta)
     + `<span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span>`
@@ -1002,6 +1025,8 @@ module.exports = {
   creatureResourcePublicSearchText,
   creatureResourceExtractPlantLifeLevels,
   creatureResourceCollectPlants,
+  creatureResourceProbability,
+  creatureResourceChannelBadge,
   creatureResourceBuildSortMeta,
   creatureResourceBuildDirectoryItem,
   creatureResourceRenderDetail,

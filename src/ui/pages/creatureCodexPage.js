@@ -73,10 +73,14 @@ function createCreatureCodexPage(ctx) {
     if (!Number.isFinite(row?.probability)) return '本区概率待演算';
     return `本区概率 ${formatEncounterPercent(row.probability)}`;
   }
-  function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0) {
+  function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0, plantPoolSummary = null) {
     if (activeSubkind === 'plant') {
       if (!plantEntriesCount) return '未检测到《世界植物拓展》 · 随机池数量: 0';
-      return `按需唤醒 · 天象伴生 · 本区适配植物: ${plantResourcesCount}（当前伴生必现: ${guaranteedPlantCount}）`;
+      const randomCount = Number(plantPoolSummary?.randomPoolCount) || 0;
+      const wildChance = Number(plantPoolSummary?.wildAppearChance) || 0;
+      const eligibleCount = Number(plantPoolSummary?.eligibleCount ?? plantResourcesCount) || 0;
+      const guaranteedCount = Number(plantPoolSummary?.guaranteedCount ?? guaranteedPlantCount) || 0;
+      return `野外随机显现 ${formatEncounterPercent(wildChance)} · 随机池植物: ${randomCount} · 本区适配植物: ${eligibleCount} · 伴生必现: ${guaranteedCount}`;
     }
     if (hasEntries === false && !plantEntriesCount) return '未检测到《魔物世界书》 · 随机池数量: 0';
     if (!enabled) return '生物生态暂未开启 · 随机池数量: 0';
@@ -410,6 +414,7 @@ function createCreatureCodexPage(ctx) {
           browseAll: view.browseAll,
           peeked: !candidate.known && peekView.target && (peekView.full || peekView.title),
           resource: resRow,
+          presentation: resolveCodexEntryPresentation(c.api, 'creature', entry, 'plant'),
           subkindRank: 1
         }, catalogIndex);
       }
@@ -1172,7 +1177,7 @@ function createCreatureCodexPage(ctx) {
         const guaranteedPlantCount = Array.isArray(matEvalState?.guaranteedRefs)
           ? matEvalState.guaranteedRefs.filter(r => String(r).startsWith('material:plant:') || String(r).startsWith('plant:')).length
           : d.plantResourceRows.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
-        const explanation = creaturePoolExplanation(d.state.enabled, d.state.poolSummary, d.monsterCount > 0, d.activeSubkind, eligiblePlantCount, d.plantCount, guaranteedPlantCount);
+        const explanation = creaturePoolExplanation(d.state.enabled, d.state.poolSummary, d.monsterCount > 0, d.activeSubkind, eligiblePlantCount, d.plantCount, guaranteedPlantCount, matEvalState?.plantPoolSummary);
         const enableDemoBtnHtml = (!d.state.enabled && d.monsterCount > 0 && canToggleDomainEnabled && d.activeSubkind !== 'plant')
           ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态</button>'
           : '';

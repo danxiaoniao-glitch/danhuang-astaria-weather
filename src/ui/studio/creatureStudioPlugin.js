@@ -71,7 +71,7 @@ function createCreatureStudioPlugin(deps) {
         type: 'grid',
         columns: '0.8fr 1.2fr 0.8fr',
         fields: [
-          { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
+          { key: 'rarity', type: 'select', label: '生态频度', options: cf && cf.rarityLabelSource && cf.rarityLabelSource !== 'authored' && !cf.rarity ? ['未显式声明（不保存）', ...CREATURE_STUDIO_RARITIES] : CREATURE_STUDIO_RARITIES, hint: cf && cf.rarityPreview ? `当前由${cf.rarityLabelSource === 'weight' ? '显式权重' : '规则'}推导为「${cf.rarityPreview}」，仅作只读预览，不会回写为作者声明。` : '', rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
           { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
           { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
         ]
