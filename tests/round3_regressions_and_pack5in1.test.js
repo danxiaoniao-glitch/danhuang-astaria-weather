@@ -372,7 +372,7 @@ test('official HTML converter: five domain DTOs, compatibility and byte-bounded 
     assert.deepEqual(parse(packedRows).map(select), original.map(select));
   }
   assert.deepEqual(inspectWorldbookCompatibility(packedRows), inspectWorldbookCompatibility(rows));
-  assert.equal(SCRIPT_VERSION, '2.1.2');
+  assert.equal(SCRIPT_VERSION, '2.1.3');
   const candidate = virtual.find(r => r._isPackedBlock && r.comment === '[DLC][天气][夜之眼]');
   const source = packedRows.find(r => r.uid === candidate._packContainerUid);
   let saved;
