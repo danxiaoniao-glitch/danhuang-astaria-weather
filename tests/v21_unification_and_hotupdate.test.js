@@ -147,6 +147,109 @@ test('startup checks only version metadata once after readiness, and only from t
   } finally { host.__astariaWeatherTeardown(); }
 });
 
+test('frontend silent version checks deduplicate inflight requests and timestamp only after settlement', async () => {
+  const { createMapModulesAndSettings } = require('../src/ui/map/mapModulesAndSettings');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const realNow = Date.now;
+  let now = 20000;
+  Date.now = () => now;
+  try {
+    let calls = 0;
+    let release;
+    const ui = { codexOpen: false, codexDomain: 'creature' };
+    const opts = { api: { cdn: { checkUpdates: () => { calls += 1; return calls === 1 ? new Promise(resolve => { release = resolve; }) : Promise.resolve({ showRedDot: false }); } } } };
+    const settings = createMapModulesAndSettings({ getUI: () => ui, getOpts: () => opts, getHost: () => ({}) });
+    const first = settings.triggerSilentVersionCheck(false);
+    const joined = settings.triggerSilentVersionCheck(false);
+    assert.strictEqual(first, joined, 'toolbar joins the inflight request');
+    await Promise.resolve();
+    assert.strictEqual(calls, 1);
+    release({ showRedDot: true });
+    await first;
+    await settings.triggerSilentVersionCheck(false);
+    assert.strictEqual(calls, 1, 'settled request starts the throttle window');
+    now += 15000;
+    await settings.triggerSilentVersionCheck(false);
+    assert.strictEqual(calls, 2, 'throttle expires after settlement');
+
+    let masterCalls = 0;
+    let releaseMaster;
+    const masterUi = { codexOpen: false, codexDomain: 'creature' };
+    const master = createMasterControlCodexPage({
+      getUI: () => masterUi,
+      getOpts: () => ({ api: { cdn: { checkUpdates: () => { masterCalls += 1; return new Promise(resolve => { releaseMaster = resolve; }); } } } }),
+      getHost: () => ({}),
+      renderToolbar: () => {}
+    });
+    const masterFirst = master.triggerSilentVersionCheck(false);
+    const masterJoined = master.triggerSilentVersionCheck(false);
+    assert.strictEqual(masterFirst, masterJoined, 'master joins the inflight request');
+    await Promise.resolve();
+    assert.strictEqual(masterCalls, 1);
+    releaseMaster({ showRedDot: true });
+    await masterFirst;
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('frontend version fallback keeps cached remote state and retries after failure', async () => {
+  const { createMapModulesAndSettings } = require('../src/ui/map/mapModulesAndSettings');
+  let calls = 0;
+  const state = { showRedDot: true, remoteOk: true, latestFrontend: { tag: 'v99.0.0' } };
+  const settings = createMapModulesAndSettings({
+    getUI: () => ({}),
+    getOpts: () => ({ checkVersionUpdates: () => { calls += 1; return Promise.resolve(state); } }),
+    getHost: () => ({})
+  });
+  const initial = settings.readVersionState();
+  assert.strictEqual(initial.remoteOk, false, 'missing CDN API is not reported as confirmed latest');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(settings.readVersionState().showRedDot, true, 'legacy cached remote state lights the red dot');
+  assert.strictEqual(calls, 1, 'fallback bridge is started once');
+
+  const realNow = Date.now;
+  let now = 20000;
+  Date.now = () => now;
+  try {
+    let attempts = 0;
+    const retry = createMapModulesAndSettings({
+      getUI: () => ({}),
+      getOpts: () => ({ checkVersionUpdates: () => { attempts += 1; if (attempts === 1) throw new Error('offline'); return Promise.resolve(state); } }),
+      getHost: () => ({})
+    });
+    assert.strictEqual(await retry.triggerSilentVersionCheck(false), null, 'sync throw is contained');
+    now += 15000;
+    assert.strictEqual((await retry.triggerSilentVersionCheck(false)).showRedDot, true, 'failed request releases inflight and later retries');
+    assert.strictEqual(attempts, 2);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('opening the codex toolbar button triggers one silent version check', async () => {
+  const { createMapModulesAndSettings } = require('../src/ui/map/mapModulesAndSettings');
+  let checks = 0;
+  const button = { getAttribute: () => 'toggle-codex', onclick: null };
+  const toolbar = { _awLastHtml: null, innerHTML: '', querySelectorAll: () => [button] };
+  const ui = { toolbar, toolbarCollapsed: false, codexOpen: false, codexDomain: 'creature' };
+  const settings = createMapModulesAndSettings({
+    getUI: () => ui,
+    getOpts: () => ({ api: { cdn: { checkUpdates: async () => { checks += 1; return { showRedDot: false }; } } } }),
+    getHost: () => ({})
+  });
+  settings.renderToolbar(true);
+  button.onclick({ stopPropagation() {} });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(checks, 1);
+  assert.strictEqual(ui.codexOpen, true);
+  button.onclick({ stopPropagation() {} });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(checks, 1, 'closing the codex does not trigger another check');
+});
+
 test('successful manual cdn switch executes then writes the host callback tree once; local updates do not persist', async () => {
   let tree = [{ id: 'outer', folders: [{ id: 'inner', scripts: [{ id: 'self', content: '// @version v1.0.0', info: 'keep' }, { id: 'sibling' }] }] }];
   const before = tree;

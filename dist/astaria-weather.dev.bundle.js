@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-cbd741ea';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-9bf8d9c3';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -21390,6 +21390,7 @@ function getAwBaseAndCommonCss() {
         background: #e11d48;
         border: 1.5px solid var(--theme-card-bg, #fffaf0);
         box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
+        z-index: 1;
         pointer-events: none;
       }
       .aw-tag-pill {
@@ -21466,7 +21467,7 @@ function getAwMapHudCss() {
         max-width: calc(100% - 20px);
         display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap;
         font-family: "Noto Serif SC", "Microsoft YaHei", serif;
-        pointer-events: auto; user-select: none;
+        pointer-events: auto; user-select: none; overflow: visible;
         transform-origin: top right;
       }
       #__aw_toolbar__.aw-tb--col {
@@ -39429,9 +39430,16 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
   const info = idInfo || formatCodexEntryIdentity(entry, isPlant ? 'plant' : 'material', revealed);
   const metaRows = [];
+  const authoredGeo = pres && pres.authoredGeo;
+  const geoFieldMap = { '出现大区': 'regions', '出现子区': 'subRegions', '出现城市/区域': 'places' };
   for (const key of creatureResourcePublicFields) {
     if (key === '时令' && !isPlant && !fields[key] && !(pres && pres.allowedMonths && pres.allowedMonths.length) && !(pres && pres.excludedMonths && pres.excludedMonths.length)) continue;
-    const val = String(fields[key] || '').trim();
+    let val = String(fields[key] || '').trim();
+    if (geoFieldMap[key] && authoredGeo) {
+      val = creatureResourceAuthoredGeoValue(pres, geoFieldMap[key]);
+      if (key === '出现大区' && !val) val = creatureResourceAuthoredGeoValue(pres, 'macroScopes');
+      if (!val) continue;
+    }
     if ((!val || val === '无') && key !== '时令' && key !== '出现地貌') continue;
     if (key === '时令') {
       const displayVal = creatureResourceFormatPublicSeason(val, entry, pres);
@@ -39448,17 +39456,23 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const displayTarget = revealed
     ? (resourceRow && (resourceRow.displayName || resourceRow.name) || entry && entry.name || info.displayTitle)
     : info.displayTitle;
-  const isGuaranteedHere = Boolean((pres && pres.guaranteedHere) || (resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed)));
-  const isEligibleHere = Boolean((pres && pres.activeHere) || (resourceRow && resourceRow.eligibleHere !== false));
+  const isGuaranteedHere = creatureResourceHasPresentationDto(pres) && typeof pres.guaranteedHere === 'boolean' ? pres.guaranteedHere : Boolean(resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed));
+  const isEligibleHere = creatureResourceHasPresentationDto(pres) && typeof pres.activeHere === 'boolean' ? pres.activeHere : Boolean(resourceRow && resourceRow.eligibleHere !== false);
   const admBadge = (pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生';
   const channel = creatureResourceChannelBadge(isPlant, pres, resourceRow, entry);
+  const reasonText = isPlant ? creatureResourceProbabilityReasonText(pres) : '';
+  const randomOdds = isPlant && pres && pres.randomPoolEligible === true && pres.probabilityReason !== 'impact_guaranteed'
+    ? ` · 野外触发 ${formatEncounterPercent(pres.wildAppearChance)} · 池内占比 ${formatEncounterPercent(pres.poolShare)}`
+    : '';
   const poolLine = isPlant
-    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}</div>`
+    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}${esc(randomOdds)}${reasonText ? ` · ${esc(reasonText)}` : ''}</div>`
     : (isGuaranteedHere
       ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
       : (isEligibleHere
         ? `<div class="aw-creature-pool-summary" data-aw-resource-status="eligible">${esc(admBadge)} · 当前地点与时令适配：${esc(displayTarget)}${resourceRow && resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境牵引 ×${esc(String(resourceRow.multiplier))}` : ''}</div>`
         : `<div class="aw-note-muted" style="margin-top:4px" data-aw-resource-status="inactive">${esc(admBadge)} · ${isPlant ? '当前所在地点或时令暂不满足该植物生长条件（对话提及关键词仍可按需唤醒）。' : '当前所在地点暂不满足该材料富集条件（对话提及关键词仍可按需唤醒）。'}</div>`));
+  const terrainText = isPlant ? creatureResourceTerrainAffinityText(pres) : '';
+  if (terrainText) metaRows.push(`<div><span class="aw-lore-chip">地貌软加权</span><span data-aw-terrain-affinity="1">${esc(terrainText)}</span></div>`);
   const raritySourceText = { authored: '作者设定', weight: '显式权重推导', inferred: '规则推导' };
   const rarityLabel = pres && pres.rarityLabel;
   const rarityRow = isPlant && revealed && rarityLabel
@@ -39534,12 +39548,49 @@ function creatureResourceCollectPlants(c, state) {
   return { plants, plantResourceRows, plantResourceMap, plantCount: plants.length };
 }
 
+function creatureResourceHasPresentationDto(presentation) {
+  if (!presentation) return false;
+  if (Object.prototype.hasOwnProperty.call(presentation, 'randomPoolEligible')
+    || Object.prototype.hasOwnProperty.call(presentation, 'poolShare')
+    || Object.prototype.hasOwnProperty.call(presentation, 'probabilityReason')
+    || Object.prototype.hasOwnProperty.call(presentation, 'terrainAffinity')) return true;
+  return Object.prototype.hasOwnProperty.call(presentation, 'probFrac') && presentation.displayName !== '???';
+}
+
 function creatureResourceProbability(resource, presentation) {
-  if (presentation && Object.prototype.hasOwnProperty.call(presentation, 'probFrac')) {
+  if (creatureResourceHasPresentationDto(presentation) && Object.prototype.hasOwnProperty.call(presentation, 'probFrac')) {
     return presentation.probFrac === null ? null : (Number.isFinite(Number(presentation.probFrac)) ? Number(presentation.probFrac) : 0);
   }
   const probability = Number(resource && resource.probability);
   return Number.isFinite(probability) ? probability : 0;
+}
+
+function creatureResourceAuthoredGeoValue(presentation, key) {
+  const geo = presentation && presentation.authoredGeo;
+  if (!geo || !Array.isArray(geo[key])) return '';
+  return geo[key].map(value => String(value || '').trim()).filter(Boolean).join('、');
+}
+
+function creatureResourceTerrainAffinityText(presentation) {
+  const affinity = presentation && presentation.terrainAffinity;
+  if (!affinity) return '';
+  const multiplier = Number.isFinite(Number(affinity.multiplier)) ? Number(affinity.multiplier) : 1;
+  if (Array.isArray(affinity.unresolved) && affinity.unresolved.length) {
+    return `待解析地貌：${affinity.unresolved.map(value => String(value)).join('、')}（按软加权 ×${multiplier}，不是硬门）`;
+  }
+  const requested = Array.isArray(affinity.requested) ? affinity.requested.join('、') : String(affinity.requested || '');
+  const required = Array.isArray(affinity.required) ? affinity.required.join('、') : String(affinity.required || '');
+  const matchText = affinity.matched === true ? '已命中' : '未命中';
+  return `${matchText} · 软加权 ×${multiplier}（不是硬门）${requested ? ` · 作者地貌 ${requested}` : ''}${required ? ` · 当前要求 ${required}` : ''}`;
+}
+
+function creatureResourceProbabilityReasonText(presentation) {
+  const reason = presentation && presentation.probabilityReason;
+  if (reason === 'impact_guaranteed') return '伴生必现';
+  if (reason === 'wild_gate_closed') return '野外触发未开启';
+  if (reason === 'not_in_random_pool') return '不进入随机池';
+  if (reason === 'wild_random') return '随机池内';
+  return '';
 }
 
 function creatureResourceChannelBadge(isPlant, presentation, resource, entry) {
@@ -39566,10 +39617,12 @@ function creatureResourceBuildSortMeta(entry, cfg, catalogIndex) {
   const admission = (presentation && presentation.admission) || (entry && entry.admission) || null;
   const codexOnly = Boolean(admission && (admission.channel === 'codex_only' || (admission.poolEligible === false && admission.channel !== 'impact_only')));
   const revealed = Boolean(c.known || c.browseAll || c.peeked);
+  const guaranteedHere = creatureResourceHasPresentationDto(presentation) && typeof presentation.guaranteedHere === 'boolean' ? presentation.guaranteedHere : Boolean(resource && resource.guaranteedEffective);
+  const activeHere = creatureResourceHasPresentationDto(presentation) && typeof presentation.activeHere === 'boolean' ? presentation.activeHere : Boolean(resource && resource.eligibleHere !== false);
   return {
-    pinTop: c.pinTop === undefined ? Boolean(resource && resource.guaranteedEffective) : Boolean(c.pinTop),
+    pinTop: c.pinTop === undefined ? guaranteedHere : Boolean(c.pinTop),
     codexOnly,
-    inHerePool: c.inHerePool === undefined ? Boolean(!codexOnly && resource && (probFrac > 0 || resource.guaranteedEffective)) : Boolean(c.inHerePool),
+    inHerePool: c.inHerePool === undefined ? Boolean(!codexOnly && (probFrac > 0 || guaranteedHere || activeHere)) : Boolean(c.inHerePool),
     probFrac,
     isRevealed: revealed,
     isCollected: Boolean(c.known),
@@ -40211,9 +40264,14 @@ function createMaterialCodexPage(ctx) {
 }
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
-  function creatureMonsterAdmission(entry, api) {
-    const pres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
-    return (pres && pres.admission) || entry.admission || null;
+  function creatureMonsterPresentation(entry, api) {
+    return resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
+  }
+  function creatureMonsterPoolSource(entry, api, presentation) {
+    const pres = presentation || creatureMonsterPresentation(entry, api);
+    if (pres && pres.poolSource) return pres.poolSource;
+    const admission = (pres && pres.admission) || entry.admission || null;
+    return creatureMonsterCodexOnly(admission) ? 'codex_only' : admission?.channel === 'companion' ? 'companion' : 'wild';
   }
   function creatureMonsterCodexOnly(admission) {
     return Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only'));
@@ -40222,14 +40280,32 @@ function createCreatureCodexPage(ctx) {
     if (!admission || admission.channel !== 'companion' || !Array.isArray(state?.companion?.rows)) return null;
     return state.companion.rows.find(row => row && [entry.codexId, entry.w3Id, entry.id, entry.name].includes(row.ref)) || null;
   }
-  function creatureMonsterProbability(entry, row, state, api) {
-    const admission = creatureMonsterAdmission(entry, api);
+  function creatureMonsterProbability(entry, row, state, api, presentation) {
+    const pres = presentation || creatureMonsterPresentation(entry, api);
+    if (pres && pres.poolSource && Object.prototype.hasOwnProperty.call(pres, 'probFrac')) {
+      return pres.probFrac === null ? 0 : (Number.isFinite(Number(pres.probFrac)) ? Number(pres.probFrac) : 0);
+    }
+    const admission = (pres && pres.admission) || entry.admission || null;
     if (creatureMonsterCodexOnly(admission)) return 0;
     const companion = creatureMonsterCompanionRow(entry, state, admission);
     if (companion && Number.isFinite(Number(companion.probability))) return Number(companion.probability);
     if (row && Number.isFinite(Number(row.probability))) return Number(row.probability);
-    const pres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
-    return pres && Number.isFinite(Number(pres.probFrac)) ? Number(pres.probFrac) : 0;
+    return 0;
+  }
+  function creatureMonsterGeoText(presentation) {
+    const geo = presentation && presentation.authoredGeo;
+    if (!geo) return '';
+    const pick = key => Array.isArray(geo[key]) ? geo[key].map(value => String(value || '').trim()).filter(Boolean) : [];
+    return [...pick('places'), ...pick('subRegions'), ...pick('regions'), ...pick('macroScopes')].slice(0, 6).join('、');
+  }
+  function creatureMonsterCompanionStatus(presentation, legacyCompanion = null) {
+    if (!presentation || presentation.poolSource !== 'companion') {
+      if (!legacyCompanion) return '';
+      return legacyCompanion.eligible === true ? '伴生轨门控通过' : '伴生轨门控未通过';
+    }
+    if (presentation.companionReason === 'not_evaluated' || presentation.activeHere == null) return '待演算 · 暂无本区伴生评估';
+    if (presentation.companionReason) return `伴生轨暂缓：${presentation.companionReason}`;
+    return presentation.activeHere === true ? '伴生轨门控通过' : '伴生轨门控未通过';
   }
   function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0, plantPoolSummary = null) {
     if (activeSubkind === 'plant') {
@@ -40248,11 +40324,31 @@ function createCreatureCodexPage(ctx) {
     if (poolGateMode === 'sanctuary') return `遭遇总概率 0% · 结界庇护（魔物不刷新）${plantSuffix}`;
     return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount ? '（以下按概率抽取）' : ''}${plantSuffix}`;
   }
-  function formatCreatureRadar(row, open, theme) {
-    if (!row) return '';
+  function formatCreatureRadar(row, open, theme, presentation) {
+    const poolSource = presentation && presentation.poolSource;
+    const geoText = creatureMonsterGeoText(presentation);
+    if (poolSource === 'companion') {
+      const probPct = formatEncounterPercent(creatureMonsterProbability(null, null, null, null, presentation));
+      const pending = presentation.companionReason === 'not_evaluated';
+      const status = creatureMonsterCompanionStatus(presentation);
+      const weight = Number.isFinite(Number(presentation.companionWeight)) ? Number(presentation.companionWeight) : 0;
+      const weightText = String(Number(weight.toFixed(4)));
+      return `<div class="aw-creature-pool-summary" data-aw-creature-radar-panel="1">
+        <button type="button" class="aw-cands-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open ? 'true' : 'false'}" style="width:100%">
+          <span class="aw-mod-name"><b>◎ 生物雷达</b> · 伴生轨${geoText ? ` · ${esc(geoText)}` : ''}</span>
+          <span class="aw-note-muted">${open ? '收起雷达 ▾' : '展开伴生评估 ▸'}</span>
+        </button>
+        ${open ? `<div data-aw-creature-radar-detail="1">${esc(status)} · 伴生权重 ${esc(weightText)} · ${pending ? '本区概率待演算' : `本区概率 ${esc(probPct)}`}</div>` : ''}
+      </div>`;
+    }
+    if (!row) return presentation && poolSource === 'codex_only'
+      ? `<div class="aw-creature-pool-summary" data-aw-creature-radar-panel="1">仅图鉴 · 不随机刷新${geoText ? ` · ${esc(geoText)}` : ''}</div>`
+      : '';
     const { tips, gates, poolGatePct, passCount } = row;
     const { regionName } = row.environment;
-    const probPct = formatEncounterPercent(row.probability);
+    const probPct = formatEncounterPercent(presentation && presentation.poolSource && Object.prototype.hasOwnProperty.call(presentation, 'probFrac')
+      ? creatureMonsterProbability(null, null, null, null, presentation)
+      : row.probability);
     const blockedGates = gates.filter(gate => !gate.ok).map(gate => gate.label);
     const reason = row.poolBlock || (blockedGates.length ? `${blockedGates.join('、')}未放行` : '当前环境安宁 · 本区静默');
     const formula = row.weight > 0 && row.totalWeight > 0
@@ -40277,7 +40373,7 @@ function createCreatureCodexPage(ctx) {
       toggle: {
         attr: 'data-aw-creature-radar-toggle="1"',
         expanded: Boolean(open),
-        labelHtml: `<b>◎ 生物雷达</b> · ${esc(regionName)} · 本项 ${esc(probPct)}`,
+        labelHtml: `<b>◎ 生物雷达</b> · ${esc(geoText || regionName)} · 本项 ${esc(probPct)}`,
         hintText: open ? '收起雷达 ▾' : '展开三维演算 ▸'
       },
       dimensions: [
@@ -40548,16 +40644,21 @@ function createCreatureCodexPage(ctx) {
         const entry = candidate.entry;
         if (candidate.kind === 'monster') {
           const row = rows.get(entry.codexId);
-          const admission = creatureMonsterAdmission(entry, c.api);
-          const codexOnly = creatureMonsterCodexOnly(admission);
-          const companion = creatureMonsterCompanionRow(entry, state, admission);
-          const probFrac = creatureMonsterProbability(entry, row, state, c.api);
+          const presentation = creatureMonsterPresentation(entry, c.api);
+          const admission = (presentation && presentation.admission) || entry.admission || null;
+          const poolSource = creatureMonsterPoolSource(entry, c.api, presentation);
+          const codexOnly = poolSource === 'codex_only' || creatureMonsterCodexOnly(admission);
+          const companion = poolSource === 'companion';
+          const probFrac = creatureMonsterProbability(entry, row, state, c.api, presentation);
+          const activeHere = presentation && presentation.poolSource && typeof presentation.activeHere === 'boolean' ? presentation.activeHere : Boolean(companion
+            ? creatureMonsterCompanionRow(entry, state, admission)?.eligible
+            : row && (row.eligibleHere || row.weight > 0));
           const peekView = resolveEntryPeekView(pageState, entry.codexId, candidate.known, view.browseAll);
           const revealed = peekView.isRevealed;
           return {
             pinTop: false,
             codexOnly,
-            inHerePool: !codexOnly && (probFrac > 0 || Boolean(companion && companion.eligible)),
+            inHerePool: !codexOnly && (probFrac > 0 || activeHere),
             probFrac,
             isRevealed: revealed,
             isCollected: candidate.known,
@@ -40650,13 +40751,16 @@ function createCreatureCodexPage(ctx) {
       const showDirTitle = !concealed || isMonsterPeeked;
       const idInfo = formatCodexEntryIdentity(entry, 'creature', showDirTitle);
       const catBadge = showDirTitle ? (badge(entry) || idInfo.macroCategory) : idInfo.macroCategory;
-      const monsterAdm = creatureMonsterAdmission(entry, api);
-      const isCompanionRow = Boolean(monsterAdm && monsterAdm.channel === 'companion');
-      const isCodexOnlyRow = creatureMonsterCodexOnly(monsterAdm);
-      const monsterProb = creatureMonsterProbability(entry, rows.get(entry.codexId), state, api);
+      const presentation = creatureMonsterPresentation(entry, api);
+      const monsterAdm = (presentation && presentation.admission) || entry.admission || null;
+      const poolSource = creatureMonsterPoolSource(entry, api, presentation);
+      const isCompanionRow = poolSource === 'companion';
+      const isCodexOnlyRow = poolSource === 'codex_only' || creatureMonsterCodexOnly(monsterAdm);
+      const monsterProb = creatureMonsterProbability(entry, rows.get(entry.codexId), state, api, presentation);
+      const monsterPending = isCompanionRow && presentation?.companionReason === 'not_evaluated';
       const monsterBadgeHtml = isCodexOnlyRow
-        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
-        : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">本区概率 ${esc(formatEncounterPercent(monsterProb))}</span>`;
+        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm?.badgeText || '仅图鉴 · 不随机刷新')}</span>`
+        : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">${monsterPending ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(monsterProb))}`}</span>`;
       return {
         id: cItem.pickKey,
         entryId: cItem.itemId,
@@ -40754,18 +40858,9 @@ function createCreatureCodexPage(ctx) {
       const isFullyLit = !concealed && baseImageUnlocked && allFrags.every(f => litKeysSet.has(f.key));
       const isFullPeekedNow = Boolean(concealed && peekView.target && (peekView.full || (allFrags.length > 0 && allFrags.every(f => peekView.fields.has(f.key)))));
       const canReveal = !view.browseAll;
-      const mScope = selected.v2GeoScope || selected.geoScope || null;
-      const mRegIds = (selected.geography?.regionIds && selected.geography.regionIds.length)
-        ? selected.geography.regionIds
-        : (Array.isArray(mScope && mScope.regionIds) ? mScope.regionIds : []);
-      const mPlaceNames = (Array.isArray(mScope && mScope.places) ? mScope.places : [])
-        .map(p => String((p && (p.term || p.raw || p.name)) || '').trim())
-        .filter(Boolean);
-      const regionHints = mRegIds.length >= 13
-        ? ['全大陆广域']
-        : (mRegIds.slice(0, 4).map(id => REGION_BY_ID[id]?.name).filter(Boolean).length
-          ? mRegIds.slice(0, 4).map(id => REGION_BY_ID[id]?.name).filter(Boolean)
-          : mPlaceNames.slice(0, 4));
+      const selectedMonsterPres = resolveCodexEntryPresentation(api, 'creature', selected, 'monster');
+      const mGeoText = creatureMonsterGeoText(selectedMonsterPres);
+      const regionHints = mGeoText ? [mGeoText] : [];
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
         <div>${regionHints.length ? `可在 ${esc(regionHints.join('、'))} 一带寻找。` : '暂无可确认的出没地貌。'}</div>
@@ -40792,11 +40887,12 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name
       });
 
-      const selectedMonsterPres = resolveCodexEntryPresentation(api, 'creature', selected, 'monster');
-      const selectedMonsterAdm = creatureMonsterAdmission(selected, api);
-      const isCompanionSel = Boolean(selectedMonsterAdm && selectedMonsterAdm.channel === 'companion');
-      const isCodexOnlySel = creatureMonsterCodexOnly(selectedMonsterAdm);
-      const compProbSel = creatureMonsterProbability(selected, row, state, api);
+      const selectedMonsterAdm = (selectedMonsterPres && selectedMonsterPres.admission) || selected.admission || null;
+      const selectedPoolSource = creatureMonsterPoolSource(selected, api, selectedMonsterPres);
+      const isCompanionSel = selectedPoolSource === 'companion';
+      const isCodexOnlySel = selectedPoolSource === 'codex_only' || creatureMonsterCodexOnly(selectedMonsterAdm);
+      const compProbSel = creatureMonsterProbability(selected, row, state, api, selectedMonsterPres);
+      const companionPendingSel = isCompanionSel && selectedMonsterPres?.companionReason === 'not_evaluated';
       creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
       const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1" data-aw-codex-share-story="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
@@ -40805,7 +40901,7 @@ function createCreatureCodexPage(ctx) {
       const admissionChannelPill = isCodexOnlySel
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
         : (isCompanionSel
-          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">本区概率 ${esc(formatEncounterPercent(compProbSel))}</span>`
+          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">${companionPendingSel ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</span>`
           : '');
       const tagPillsHtml = `<span class="aw-tag-pill">${esc((!concealed || isFullPeekedNow) ? (selected.classification || selected.category) : idInfo.macroCategory)}</span>`
         + `<span class="aw-tag-pill">${esc(tierLabel(selected))}</span>`
@@ -40813,8 +40909,8 @@ function createCreatureCodexPage(ctx) {
         + (normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : '')
         + admissionChannelPill;
 
-      const radarExpandedHtml = formatCreatureRadar(row, true, UI.codexTheme);
-      const radarHtml = view.radarOpen ? radarExpandedHtml : formatCreatureRadar(row, false, UI.codexTheme);
+      const radarExpandedHtml = formatCreatureRadar(row, true, UI.codexTheme, selectedMonsterPres);
+      const radarHtml = view.radarOpen ? radarExpandedHtml : formatCreatureRadar(row, false, UI.codexTheme, selectedMonsterPres);
       if (shell) {
         shell._awCreatureRadarExpandedHtml = radarExpandedHtml;
         shell._awCreatureRadarExpandedId = selected.codexId;
@@ -40822,7 +40918,7 @@ function createCreatureCodexPage(ctx) {
       const monsterSummaryBodyHtml = isCodexOnlySel
         ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>`
         : (isCompanionSel
-          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">本区概率 ${esc(formatEncounterPercent(compProbSel))}</div><div data-aw-creature-radar-host="1">${radarHtml}</div>`
+          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">${esc(creatureMonsterCompanionStatus(selectedMonsterPres, creatureMonsterCompanionRow(selected, state, selectedMonsterAdm)))} · ${companionPendingSel ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</div><div data-aw-creature-radar-host="1">${radarHtml}</div>`
           : `<div data-aw-creature-radar-host="1">${radarHtml}</div>`);
       detailHtml = renderCodexDetailCard({
         titleHtml,
@@ -41054,7 +41150,7 @@ function createCreatureCodexPage(ctx) {
             if (host) {
               host.innerHTML = view.radarOpen && shell._awCreatureRadarExpandedId === selected.codexId
                 ? shell._awCreatureRadarExpandedHtml
-                : formatCreatureRadar(radarRow, view.radarOpen, UI.codexTheme);
+                : formatCreatureRadar(radarRow, view.radarOpen, UI.codexTheme, resolveCodexEntryPresentation(api, 'creature', selected, 'monster'));
               bindRadarToggle();
               bodyDiv.querySelector('[data-aw-creature-radar-toggle]')?.focus?.({ preventScroll: true });
               if (bodyDiv.innerHTML.includes('data-aw-creature-radar-panel') !== view.radarOpen) triggerRender(true);
@@ -41376,7 +41472,7 @@ function createCreatureCodexPage(ctx) {
           afterMount: (readerDiv, shell, postDerived) => {
             if (shell && d.selectedKind === 'monster') {
               const row = d.rows.get(d.selected.codexId);
-              shell._awCreatureRadarExpandedHtml = formatCreatureRadar(row, true, d.UI.codexTheme);
+              shell._awCreatureRadarExpandedHtml = formatCreatureRadar(row, true, d.UI.codexTheme, resolveCodexEntryPresentation(d.api, 'creature', d.selected, 'monster'));
               shell._awCreatureRadarExpandedId = d.selected.codexId;
             }
             bindCreatureDetail(postDerived || d, shell, readerDiv, built);
@@ -41952,7 +42048,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (_storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -41999,6 +42095,8 @@ function createMasterControlCodexPage(ctx) {
     const UI = getUI();
     return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
   }
+  let _fallbackVersionState = null;
+  let _fallbackCheckStarted = false;
   function readVersionState() {
     const opts = getOpts();
     if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
@@ -42009,28 +42107,44 @@ function createMasterControlCodexPage(ctx) {
       const st = opts.getVersionState();
       if (st && typeof st === 'object') return st;
     }
-    return evaluateUpdateState({
+    if (!_fallbackCheckStarted && typeof opts.checkVersionUpdates === 'function') {
+      _fallbackCheckStarted = true;
+      triggerSilentVersionCheck(false);
+    }
+    if (_fallbackVersionState) return _fallbackVersionState;
+    const fallback = evaluateUpdateState({
       scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
+      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION,
+      ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
+      ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
     });
+    return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
   let activeShell = null;
   let _silentCheckAt = 0;
+  let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-    if (!checkFn) return;
+    if (!checkFn) return Promise.resolve(null);
+    if (_silentCheckPending) return _silentCheckPending;
     const now = Date.now();
-    if (!force && now - _silentCheckAt < 15000) return;
-    _silentCheckAt = now;
-    Promise.resolve(checkFn(Boolean(force))).then(() => {
+    if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
+    const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
       if (UI.codexOpen && UI.codexDomain === 'master') renderMaster(true);
-    }).catch(() => {});
+      return state;
+    }).catch(() => null).finally(() => {
+      _silentCheckAt = Date.now();
+      _silentCheckPending = null;
+    });
+    _silentCheckPending = request;
+    return request;
   }
 
   function readUiPoolPolicy() {
@@ -42049,6 +42163,7 @@ function createMasterControlCodexPage(ctx) {
     if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
     const UI = getUI();
     const opts = getOpts();
+    triggerSilentVersionCheck(false);
     const host = getHost();
     const mp = shell && shell.bodyDiv;
     if (!mp) return;
@@ -50312,6 +50427,8 @@ function createMapModulesAndSettings(ctx) {
     }
   }
 
+  let _fallbackVersionState = null;
+  let _fallbackCheckStarted = false;
   function readVersionState() {
     const opts = getOpts();
     if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
@@ -50322,27 +50439,43 @@ function createMapModulesAndSettings(ctx) {
       const st = opts.getVersionState();
       if (st && typeof st === 'object') return st;
     }
-    return evaluateUpdateState({
+    if (!_fallbackCheckStarted && typeof opts.checkVersionUpdates === 'function') {
+      _fallbackCheckStarted = true;
+      triggerSilentVersionCheck(false);
+    }
+    if (_fallbackVersionState) return _fallbackVersionState;
+    const fallback = evaluateUpdateState({
       scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
+      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION,
+      ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
+      ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
     });
+    return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
   let _silentCheckAt = 0;
+  let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-    if (!checkFn) return;
+    if (!checkFn) return Promise.resolve(null);
+    if (_silentCheckPending) return _silentCheckPending;
     const now = Date.now();
-    if (!force && now - _silentCheckAt < 15000) return;
-    _silentCheckAt = now;
-    Promise.resolve(checkFn(Boolean(force))).then(() => {
+    if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
+    const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       renderToolbar(true);
       if (UI.codexOpen && UI.codexDomain === 'master' && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
-    }).catch(() => {});
+      return state;
+    }).catch(() => null).finally(() => {
+      _silentCheckAt = Date.now();
+      _silentCheckPending = null;
+    });
+    _silentCheckPending = request;
+    return request;
   }
 
   function renderToolbar(force) {
@@ -50464,7 +50597,10 @@ function createMapModulesAndSettings(ctx) {
           renderAll();
         } else if (act === 'toggle-codex') {
           const nextOpen = !UI.codexOpen;
-          if (nextOpen) closeOtherPanels('codex');
+          if (nextOpen) {
+            closeOtherPanels('codex');
+            triggerSilentVersionCheck(false);
+          }
           UI.codexOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-subreg') {

@@ -6635,6 +6635,7 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
 
   // Expand toolbar -> 总控 shows red dot; open 总控 -> concise 3-line panel + quick-switch button
   rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
+  await new Promise(resolve => setImmediate(resolve));
   assert.ok(rdCtrl.UI.toolbar.innerHTML.includes('总控<span class="aw-red-dot"'), 'Expanded 总控 button shows red dot');
   assert.ok(silentChecks >= 1, 'Expanding toolbar triggers silent background update check');
 

@@ -247,9 +247,16 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
   const info = idInfo || formatCodexEntryIdentity(entry, isPlant ? 'plant' : 'material', revealed);
   const metaRows = [];
+  const authoredGeo = pres && pres.authoredGeo;
+  const geoFieldMap = { '出现大区': 'regions', '出现子区': 'subRegions', '出现城市/区域': 'places' };
   for (const key of creatureResourcePublicFields) {
     if (key === '时令' && !isPlant && !fields[key] && !(pres && pres.allowedMonths && pres.allowedMonths.length) && !(pres && pres.excludedMonths && pres.excludedMonths.length)) continue;
-    const val = String(fields[key] || '').trim();
+    let val = String(fields[key] || '').trim();
+    if (geoFieldMap[key] && authoredGeo) {
+      val = creatureResourceAuthoredGeoValue(pres, geoFieldMap[key]);
+      if (key === '出现大区' && !val) val = creatureResourceAuthoredGeoValue(pres, 'macroScopes');
+      if (!val) continue;
+    }
     if ((!val || val === '无') && key !== '时令' && key !== '出现地貌') continue;
     if (key === '时令') {
       const displayVal = creatureResourceFormatPublicSeason(val, entry, pres);
@@ -266,17 +273,23 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const displayTarget = revealed
     ? (resourceRow && (resourceRow.displayName || resourceRow.name) || entry && entry.name || info.displayTitle)
     : info.displayTitle;
-  const isGuaranteedHere = Boolean((pres && pres.guaranteedHere) || (resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed)));
-  const isEligibleHere = Boolean((pres && pres.activeHere) || (resourceRow && resourceRow.eligibleHere !== false));
+  const isGuaranteedHere = creatureResourceHasPresentationDto(pres) && typeof pres.guaranteedHere === 'boolean' ? pres.guaranteedHere : Boolean(resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed));
+  const isEligibleHere = creatureResourceHasPresentationDto(pres) && typeof pres.activeHere === 'boolean' ? pres.activeHere : Boolean(resourceRow && resourceRow.eligibleHere !== false);
   const admBadge = (pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生';
   const channel = creatureResourceChannelBadge(isPlant, pres, resourceRow, entry);
+  const reasonText = isPlant ? creatureResourceProbabilityReasonText(pres) : '';
+  const randomOdds = isPlant && pres && pres.randomPoolEligible === true && pres.probabilityReason !== 'impact_guaranteed'
+    ? ` · 野外触发 ${formatEncounterPercent(pres.wildAppearChance)} · 池内占比 ${formatEncounterPercent(pres.poolShare)}`
+    : '';
   const poolLine = isPlant
-    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}</div>`
+    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}${esc(randomOdds)}${reasonText ? ` · ${esc(reasonText)}` : ''}</div>`
     : (isGuaranteedHere
       ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
       : (isEligibleHere
         ? `<div class="aw-creature-pool-summary" data-aw-resource-status="eligible">${esc(admBadge)} · 当前地点与时令适配：${esc(displayTarget)}${resourceRow && resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境牵引 ×${esc(String(resourceRow.multiplier))}` : ''}</div>`
         : `<div class="aw-note-muted" style="margin-top:4px" data-aw-resource-status="inactive">${esc(admBadge)} · ${isPlant ? '当前所在地点或时令暂不满足该植物生长条件（对话提及关键词仍可按需唤醒）。' : '当前所在地点暂不满足该材料富集条件（对话提及关键词仍可按需唤醒）。'}</div>`));
+  const terrainText = isPlant ? creatureResourceTerrainAffinityText(pres) : '';
+  if (terrainText) metaRows.push(`<div><span class="aw-lore-chip">地貌软加权</span><span data-aw-terrain-affinity="1">${esc(terrainText)}</span></div>`);
   const raritySourceText = { authored: '作者设定', weight: '显式权重推导', inferred: '规则推导' };
   const rarityLabel = pres && pres.rarityLabel;
   const rarityRow = isPlant && revealed && rarityLabel
@@ -352,12 +365,49 @@ function creatureResourceCollectPlants(c, state) {
   return { plants, plantResourceRows, plantResourceMap, plantCount: plants.length };
 }
 
+function creatureResourceHasPresentationDto(presentation) {
+  if (!presentation) return false;
+  if (Object.prototype.hasOwnProperty.call(presentation, 'randomPoolEligible')
+    || Object.prototype.hasOwnProperty.call(presentation, 'poolShare')
+    || Object.prototype.hasOwnProperty.call(presentation, 'probabilityReason')
+    || Object.prototype.hasOwnProperty.call(presentation, 'terrainAffinity')) return true;
+  return Object.prototype.hasOwnProperty.call(presentation, 'probFrac') && presentation.displayName !== '???';
+}
+
 function creatureResourceProbability(resource, presentation) {
-  if (presentation && Object.prototype.hasOwnProperty.call(presentation, 'probFrac')) {
+  if (creatureResourceHasPresentationDto(presentation) && Object.prototype.hasOwnProperty.call(presentation, 'probFrac')) {
     return presentation.probFrac === null ? null : (Number.isFinite(Number(presentation.probFrac)) ? Number(presentation.probFrac) : 0);
   }
   const probability = Number(resource && resource.probability);
   return Number.isFinite(probability) ? probability : 0;
+}
+
+function creatureResourceAuthoredGeoValue(presentation, key) {
+  const geo = presentation && presentation.authoredGeo;
+  if (!geo || !Array.isArray(geo[key])) return '';
+  return geo[key].map(value => String(value || '').trim()).filter(Boolean).join('、');
+}
+
+function creatureResourceTerrainAffinityText(presentation) {
+  const affinity = presentation && presentation.terrainAffinity;
+  if (!affinity) return '';
+  const multiplier = Number.isFinite(Number(affinity.multiplier)) ? Number(affinity.multiplier) : 1;
+  if (Array.isArray(affinity.unresolved) && affinity.unresolved.length) {
+    return `待解析地貌：${affinity.unresolved.map(value => String(value)).join('、')}（按软加权 ×${multiplier}，不是硬门）`;
+  }
+  const requested = Array.isArray(affinity.requested) ? affinity.requested.join('、') : String(affinity.requested || '');
+  const required = Array.isArray(affinity.required) ? affinity.required.join('、') : String(affinity.required || '');
+  const matchText = affinity.matched === true ? '已命中' : '未命中';
+  return `${matchText} · 软加权 ×${multiplier}（不是硬门）${requested ? ` · 作者地貌 ${requested}` : ''}${required ? ` · 当前要求 ${required}` : ''}`;
+}
+
+function creatureResourceProbabilityReasonText(presentation) {
+  const reason = presentation && presentation.probabilityReason;
+  if (reason === 'impact_guaranteed') return '伴生必现';
+  if (reason === 'wild_gate_closed') return '野外触发未开启';
+  if (reason === 'not_in_random_pool') return '不进入随机池';
+  if (reason === 'wild_random') return '随机池内';
+  return '';
 }
 
 function creatureResourceChannelBadge(isPlant, presentation, resource, entry) {
@@ -384,10 +434,12 @@ function creatureResourceBuildSortMeta(entry, cfg, catalogIndex) {
   const admission = (presentation && presentation.admission) || (entry && entry.admission) || null;
   const codexOnly = Boolean(admission && (admission.channel === 'codex_only' || (admission.poolEligible === false && admission.channel !== 'impact_only')));
   const revealed = Boolean(c.known || c.browseAll || c.peeked);
+  const guaranteedHere = creatureResourceHasPresentationDto(presentation) && typeof presentation.guaranteedHere === 'boolean' ? presentation.guaranteedHere : Boolean(resource && resource.guaranteedEffective);
+  const activeHere = creatureResourceHasPresentationDto(presentation) && typeof presentation.activeHere === 'boolean' ? presentation.activeHere : Boolean(resource && resource.eligibleHere !== false);
   return {
-    pinTop: c.pinTop === undefined ? Boolean(resource && resource.guaranteedEffective) : Boolean(c.pinTop),
+    pinTop: c.pinTop === undefined ? guaranteedHere : Boolean(c.pinTop),
     codexOnly,
-    inHerePool: c.inHerePool === undefined ? Boolean(!codexOnly && resource && (probFrac > 0 || resource.guaranteedEffective)) : Boolean(c.inHerePool),
+    inHerePool: c.inHerePool === undefined ? Boolean(!codexOnly && (probFrac > 0 || guaranteedHere || activeHere)) : Boolean(c.inHerePool),
     probFrac,
     isRevealed: revealed,
     isCollected: Boolean(c.known),
@@ -1025,6 +1077,7 @@ module.exports = {
   creatureResourceExtractPlantLifeLevels,
   creatureResourceCollectPlants,
   creatureResourceProbability,
+  creatureResourceBuildPublicSummaryHtml,
   creatureResourceChannelBadge,
   creatureResourceBuildSortMeta,
   creatureResourceBuildDirectoryItem,

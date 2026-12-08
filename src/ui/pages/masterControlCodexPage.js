@@ -244,7 +244,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (_storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -291,6 +291,8 @@ function createMasterControlCodexPage(ctx) {
     const UI = getUI();
     return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
   }
+  let _fallbackVersionState = null;
+  let _fallbackCheckStarted = false;
   function readVersionState() {
     const opts = getOpts();
     if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
@@ -301,28 +303,44 @@ function createMasterControlCodexPage(ctx) {
       const st = opts.getVersionState();
       if (st && typeof st === 'object') return st;
     }
-    return evaluateUpdateState({
+    if (!_fallbackCheckStarted && typeof opts.checkVersionUpdates === 'function') {
+      _fallbackCheckStarted = true;
+      triggerSilentVersionCheck(false);
+    }
+    if (_fallbackVersionState) return _fallbackVersionState;
+    const fallback = evaluateUpdateState({
       scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
+      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION,
+      ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
+      ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
     });
+    return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
   let activeShell = null;
   let _silentCheckAt = 0;
+  let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-    if (!checkFn) return;
+    if (!checkFn) return Promise.resolve(null);
+    if (_silentCheckPending) return _silentCheckPending;
     const now = Date.now();
-    if (!force && now - _silentCheckAt < 15000) return;
-    _silentCheckAt = now;
-    Promise.resolve(checkFn(Boolean(force))).then(() => {
+    if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
+    const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
       if (UI.codexOpen && UI.codexDomain === 'master') renderMaster(true);
-    }).catch(() => {});
+      return state;
+    }).catch(() => null).finally(() => {
+      _silentCheckAt = Date.now();
+      _silentCheckPending = null;
+    });
+    _silentCheckPending = request;
+    return request;
   }
 
   function readUiPoolPolicy() {
@@ -341,6 +359,7 @@ function createMasterControlCodexPage(ctx) {
     if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
     const UI = getUI();
     const opts = getOpts();
+    triggerSilentVersionCheck(false);
     const host = getHost();
     const mp = shell && shell.bodyDiv;
     if (!mp) return;

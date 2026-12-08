@@ -6992,7 +6992,7 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   assert.strictEqual(getListItems()[0].getAttribute('data-aw-creature-pick'), 'm_drake', 'companion real probability participates in probability-first sorting');
   assert.strictEqual(getListItems()[3].getAttribute('data-aw-creature-pick'), 'm_wolf', 'codex-only monster stays last despite its wild-row probability');
   assert.ok(shell.bodyDiv.innerHTML.includes('data-aw-admission-channel="companion">本区概率 0.6%') && !shell.bodyDiv.innerHTML.includes('伴生日常轨'), 'companion directory badge uses the unified probability label');
-  assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-companion-summary="1">本区概率 0.6%'), 'companion detail summary uses the same real probability');
+  assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-companion-summary="1">伴生轨门控通过 · 本区概率 0.6%'), 'companion detail summary uses the same real probability');
 
   // Switch to 'plant' -> 2 items, only 'plant' active
   shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').onclick({ stopPropagation() {} });
@@ -7017,6 +7017,90 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   assert.strictEqual(getActiveSubtabs().length, 1);
   assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'all');
   assert.strictEqual(getListItems().length, 4);
+});
+
+runTest('W3 DTO bus :: companion directory, summary and radar share backend probability and authored geography', 'never falls back to wild-row odds, gates or tips when the companion rail is authoritative', () => {
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const monster = {
+    codexId: 'm_dto_companion', name: '星轨伴生兽', subdomain: 'monster', category: '亚龙', classification: '亚龙魔物',
+    lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍',
+    admission: { poolEligible: true, channel: 'companion' }, geography: { regionIds: ['parent'] }, fragments: []
+  };
+  const presentation = {
+    ref: { domain: 'creature', subkind: 'monster', entryId: monster.codexId },
+    isRevealed: false, displayName: '???', category: '亚龙', admission: monster.admission, scheduleKind: 'random',
+    poolSource: 'companion', probFrac: .0466, activeHere: true, guaranteedHere: false,
+    companionEligible: true, companionWeight: 2.5, companionProbability: .0466, companionReason: null,
+    authoredGeo: { regions: ['诺斯加德'], subRegions: ['白港旧城区'], places: ['白港'], macroScopes: [] },
+    rarityLabel: '奇珍', rarityLabelSource: 'weight', explicitRarityWeight: .08,
+    allowedMonths: [], excludedMonths: [], allowedPeriods: [], biomeIds: []
+  };
+  const doc = createMockDocument();
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = {
+    doc, codexModal: modal, codexTheme: 'journal', codexOpen: true, codexDomain: 'creature',
+    creatureCodex: { subkind: 'monster', category: 'all', level: 'all', status: 'all', rarity: 'all', search: '', selected: monster.codexId, browseAll: false, radarOpen: true, chatRevision: 1, peekEntry: '', peekFields: new Set() }
+  };
+  const wildRow = {
+    entry: monster, probability: 0, weight: 0, totalWeight: 10, poolGatePct: 34, passCount: 1, poolBlock: '野生池禁止',
+    axes: { safety: { current: 50, min: 0, max: 100, ok: false }, mana: { current: 50, min: 0, max: 100, ok: false }, intensity: { current: 50, min: 0, max: 100, ok: false } },
+    gates: [{ label: '野生门控失败', ok: false }], environment: { regionName: '错误父大区' }, tips: ['野生雷达提示不得出现']
+  };
+  const api = {
+    domains: {
+      getCatalog: () => ({ all: [monster], enabled: [monster] }),
+      getEvaluatedState: () => ({ enabled: true, entries: [monster], rows: [wildRow], companion: { rows: [] }, unlocked: {}, poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 } })
+    },
+    codex: {
+      getEntryPresentation: () => presentation,
+      getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} })
+    },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => page.render(ctx, shell, {}, { domainChanged: false }) };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createCreatureCodexPage(ctx);
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const html = shell.bodyDiv.innerHTML;
+  assert.ok(html.includes('data-aw-admission-channel="companion">本区概率 4.66%'), 'directory badge uses companion DTO probability');
+  assert.ok(html.includes('data-aw-companion-summary="1">伴生轨门控通过 · 本区概率 4.66%'), 'detail summary uses the same companion DTO probability');
+  assert.ok(html.includes('◎ 生物雷达</b> · 伴生轨') && html.includes('本区概率 4.66%'), 'radar uses the companion rail');
+  assert.ok(!html.includes('P = 0%') && !html.includes('野生雷达提示不得出现') && !html.includes('野生门控失败'), 'companion radar never leaks wild-row odds, gates or tips');
+  assert.ok(html.indexOf('白港旧城区') >= 0 && html.indexOf('白港旧城区') < html.indexOf('诺斯加德'), 'authored subregion/place is shown before the parent region');
+
+  presentation.companionReason = 'not_evaluated';
+  presentation.companionEligible = false;
+  presentation.companionWeight = 0;
+  presentation.companionProbability = 0;
+  presentation.probFrac = 0;
+  presentation.activeHere = false;
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const pendingHtml = shell.bodyDiv.innerHTML;
+  assert.ok(pendingHtml.includes('暂无本区伴生评估') && pendingHtml.includes('本区概率待演算'), 'missing companion row is pending, not a wild-pool zero');
+  assert.ok(!pendingHtml.includes('P = 0%') && !pendingHtml.includes('野生雷达提示不得出现'), 'pending companion never falls back to the wild radar');
+});
+
+runTest('W3 DTO bus :: plant summary prefers authored geography and explains soft terrain affinity', 'shows precise places/subregions and soft multiplier without claiming a hard gate', () => {
+  const { creatureResourceBuildPublicSummaryHtml } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const entry = { id: 'plant:dto', name: '霜港药草', subkind: 'plant', fields: { '出现大区': '错误父大区', '出现子区': '错误子区', '出现城市/区域': '错误城市', '出现地貌': '雪山' } };
+  const presentation = {
+    probFrac: .2493, guaranteedHere: false, activeHere: true, randomPoolEligible: true,
+    wildAppearChance: .34, poolShare: .7333, probabilityReason: 'wild_random',
+    admission: { channel: 'plant_pool', badgeText: '植物随机池' },
+    authoredGeo: { regions: [], subRegions: ['霜叶镇'], places: ['白港'], macroScopes: [] },
+    terrainAffinity: { matched: false, multiplier: .65, requested: ['雪山'], required: ['冰川'], unresolved: [] },
+    biomeIds: [], allowedMonths: [], excludedMonths: []
+  };
+  const html = creatureResourceBuildPublicSummaryHtml(entry, { name: entry.name, probability: .99 }, true, true, null, presentation, null);
+  assert.ok(html.includes('白港') && html.includes('霜叶镇'), 'authored place and subregion are displayed');
+  assert.ok(!html.includes('错误父大区') && !html.includes('错误子区') && !html.includes('错误城市'), 'parent/raw geography cannot overwrite authored precise tokens');
+  assert.ok(html.includes('未命中 · 软加权 ×0.65（不是硬门）'), 'terrain affinity is explicitly soft weighting');
+  assert.ok(html.includes('野外触发 34% · 池内占比 73.33%'), 'plant odds diagnostics come from the DTO');
+  assert.ok(html.includes('随机池内'), 'probability reason is surfaced');
 });
 
 runTest('W3 unification gate :: unrevealed category dropdown, directory rows, and detail tags strip hyphenated subtype spoilers', 'collapses hyphenated categories to pure macro-categories and reveals full classification only after unlock/peek', () => {
