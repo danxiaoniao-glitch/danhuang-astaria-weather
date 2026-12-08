@@ -8077,6 +8077,83 @@ runTest('Stage 5 :: region forecast drops legacy celestialHint', 'missing epheme
   assert.ok(!UI.detailCard.innerHTML.includes('data-aw-meteor-forecast'));
 });
 
+runTest('Stage 5 :: synced weather HUD source of truth', 'banner, current period and local surprise follow backend DTO only', () => {
+  const { createMapVeilAndFx } = require('../src/ui/map/mapVeilAndFx');
+  const doc = createMockDocument();
+  const astroBar = doc.createElement('div');
+  const animal = { name: '小动物打架', durationText: '', scopeText: '全大陆', summary: '轻微争斗', icon: 'magic' };
+  const tree = { name: '世界树盛放', durationText: '', scopeText: '', summary: '极端盛放', icon: 'magic' };
+  const phenology = { picked: animal, active: [tree], eligible: [tree], bannerItems: [], slots: {
+    heat: { value: 12 }, cold: { value: 0 }, drought: { value: 0 }, mana: { value: 3 }, imbalance: { value: 0 }
+  } };
+  const snapshot = { time: {}, celestial: null, globalPhenomena: [{ name: '测试全球天象', icon: 'celestial', summary: '全球极端天象' }], phenology };
+  const UI = { doc, astroBar, modMapView: true, forecastMode: true, iconMode: 'mono', snapshot };
+  const map = createMapVeilAndFx({ UI });
+  map.renderAstroBar();
+  assert.ok(!astroBar.innerHTML.includes('小动物打架'));
+  assert.ok(!astroBar.innerHTML.includes('世界树盛放'));
+  assert.ok(!astroBar.innerHTML.includes('广域显现'));
+  assert.ok(astroBar.innerHTML.includes('测试全球天象'));
+  assert.ok(astroBar.innerHTML.includes('12') && astroBar.innerHTML.includes('魔力蓄压 3'));
+  snapshot.phenology = { ...phenology, bannerItems: [tree] };
+  map.renderAstroBar();
+  assert.ok(astroBar.innerHTML.includes('data-aw-pheno-jump="世界树盛放"'));
+  assert.ok(!astroBar.innerHTML.includes('世界树盛放 · 广域'));
+  assert.ok(!astroBar.innerHTML.includes('小动物打架'));
+
+  const base = { label: '晴微风', icon: 'wind', kind: 'wind', localSurpriseName: '旅者的金风', localSurpriseTier: 'grace' };
+  const hit = { name: '旅者的金风', tier: 'grace', summary: '旅人感到和风随行。', icon: 'grace', overridesBase: false };
+  const periods = [{ periodLabel: '晨', label: '阴', icon: 'cloudy', type: 'cloudy', isCurrent: false },
+    { periodLabel: '午', label: base.label, icon: base.icon, type: base.kind, isCurrent: true },
+    { periodLabel: '暮', label: '小雨', icon: 'rain', type: 'rain', isCurrent: false }];
+  const candidates = [{ name: hit.name, channel: 'local', picked: true, probPct: 7, summary: hit.summary, tier: 'grace' },
+    { name: '远方雷暴', channel: 'macro', picked: false, probPct: 11 }];
+  const sub = { id: 'here', name: '当前子区', base, isHere: true };
+  const other = { id: 'other', name: '其他子区', base: { label: '晴朗', icon: 'clear', kind: 'clear' }, isHere: false };
+  const snap = { time: {}, location: { regionId: 'test', subRegionId: 'here' }, currentSubRegion: sub,
+    localSurprise: hit, regions: { test: { name: '测试大区', shortName: '测试', base: { label: '旧快照天色', icon: 'cloudy' },
+      activeSubRegionId: 'here', axes: {}, candidates: [{ name: '旧候选', probPct: 99 }], todayPeriods: [], forecast: [] } } };
+  let detailFor = sid => sid === 'other'
+    ? { subRegions: [sub, other], subRegion: other, base: other.base, localSurprise: null,
+      candidates: [{ name: '远方雷暴', channel: 'macro', picked: false, probPct: 11 }],
+      schedule: { todayPeriods: [{ periodLabel: '午', label: other.base.label, icon: 'clear', type: 'clear', isCurrent: true }], forecast: [], forecastNext: [] } }
+    : { subRegions: [sub, other], subRegion: sub, base, localSurprise: hit, candidates,
+      schedule: { todayPeriods: periods, forecast: [], forecastNext: [] } };
+  const mapUI = { doc, detailCard: doc.createElement('div'), detailSubRegionMap: {}, modMapView: true,
+    forecastMode: true, selectedRegionId: 'test', iconMode: 'mono', snapshot: snap };
+  const panels = createMapHudPanels({ UI: mapUI, opts: { api: { environment: {
+    getCurrentEphemeris: () => null, getRegionDetailView: (_rid, sid) => detailFor(sid || 'here')
+  } } } });
+  panels.renderDetailCard(true);
+  let html = mapUI.detailCard.innerHTML;
+  assert.ok(html.includes('实况：<b>晴微风</b>'));
+  assert.ok(html.includes('data-aw-local-surprise="旅者的金风"'));
+  assert.ok(html.includes('grace') && html.includes('旅人感到和风随行。'));
+  assert.ok(html.includes('未覆写基础天色'));
+  assert.ok(!html.includes('突发覆写'));
+  assert.ok(html.includes('旅者的金风 7% · 本轮命中'));
+  assert.ok(html.includes('data-aw-candidate-picked="1"'));
+  const currentCell = html.match(/<div class="aw-period-cell aw-period-cell--now">.*?<\/div>/)[0];
+  assert.ok(currentCell.includes('晴微风'));
+  assert.ok(!html.includes('旧快照天色') && !html.includes('旧候选'));
+  mapUI.detailSubRegionMap.test = 'other';
+  panels.renderDetailCard(true);
+  html = mapUI.detailCard.innerHTML;
+  assert.ok(html.includes('实况：<b>晴朗</b>'));
+  assert.ok(!html.includes('旅者的金风'));
+  assert.ok(!html.includes('本轮命中'));
+  mapUI.detailSubRegionMap.test = 'here';
+  detailFor = sid => { const overrideBase = { ...base, label: '金风覆写', kind: 'wind', icon: 'wind', overrideBy: '旅者的金风', overriddenFrom: '晴微风' };
+    return { subRegions: [sub, other], subRegion: { ...sub, base: overrideBase },
+      base: overrideBase, localSurprise: { ...hit, overridesBase: true }, candidates,
+      schedule: { todayPeriods: [{ ...periods[1], label: '金风覆写' }], forecast: [], forecastNext: [] } }; };
+  assert.equal(detailFor('here').base.label, '金风覆写');
+  panels.renderDetailCard(true);
+  html = mapUI.detailCard.innerHTML;
+  assert.ok(html.includes('实况：<b>金风覆写</b>'), html.slice(0, 700));
+  assert.ok(html.includes('突发覆写 · 原预报：晴微风'));
+});
+
 runTest('Stage 5 :: awaiting world time standby and recovery', 'map waits cleanly, codex still opens, real snapshot restores region weather', () => {
   const doc = createMockDocument();
   doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };

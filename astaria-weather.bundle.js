@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.1-player-c7ed0b8d';
+  const ASTARIA_BUILD_TOKEN = '2.1.1-player-87d1c7d7';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -210,7 +210,7 @@ ny:0.565,
 climateType:"temperate_plain",
 seasonal:[[50,48,50],[66,52,52],[48,46,50],[32,44,48]],
 tags:["plain","city","farmland","road","church","forge","battlefield"],
-keywords:["奥古斯提姆","艾瑟嘉德","艾瑟尼亚","辉光台地","维里迪斯","金谷城","红丘省","暮林城","风车镇","索莱尔","翠庭城","渡鸦港","驰原省","红叶镇","铁炉堡","熔铁城","帝国","奥古斯提姆帝国腹地","帝国腹地"],
+keywords:["奥古斯提姆","奥古斯提姆帝国","艾瑟嘉德","艾瑟尼亚","辉光台地","维里迪斯","金谷城","红丘省","暮林城","风车镇","索莱尔","翠庭城","渡鸦港","驰原省","红叶镇","铁炉堡","熔铁城","帝国","奥古斯提姆帝国腹地","帝国腹地"],
 notes:"四季分明的大陆中心平原，官道与农垦繁盛；沿海渡鸦港偶受海风影响。",
 subRegions:[
 {"id":"augustium_capital","name":"王都中部腹地","regionId":"augustium","axisDelta":{"temp":2,"moist":0,"magic":4},"tags":["city","church","plain"],"keywords":["艾瑟嘉德","艾瑟尼亚省","奥古斯提姆帝国","白石修道院","白石镇","金谷城","维里迪斯省","辉光台地"],"polygon":[[0.5126,0.5758],[0.4946,0.5547],[0.4916,0.5292],[0.4856,0.5152],[0.482,0.4895],[0.4929,0.4926],[0.5043,0.4743],[0.5227,0.4562],[0.5388,0.4586],[0.5506,0.4569],[0.5611,0.4651],[0.5666,0.4809],[0.5706,0.4904],[0.5716,0.5033],[0.5718,0.554],[0.5681,0.5761],[0.5422,0.5714]],"excludedMarkers":[],"excludedTextKeywords":[],"extraTextKeywords":["艾瑟尼亚","维里迪斯","奥古斯提姆","艾瑟加德","皇宫内院","圣殿内院"],"notes":"中心王都与台地城邦，气候平和繁华。","ringHiddenOverride":false,"whiteNightOverride":false,"legacyNames":["帝都辉光台地"]},
@@ -816,6 +816,15 @@ const FLORA_MATERIAL_PERIOD_ALIASES= Object.freeze(Object.fromEntries(Object.ent
 const xsmYamlLexicon=(()=>{
 const sections=Object.fromEntries(['环境条件','生态偏好','抽选调度','环境修正','伴生修正','跨槽余波'].map(k=>[k,k]));
 Object.assign(sections,{触发条件:'环境条件',出现门限:'环境条件'});
+const weatherDossier={
+header:/^(?:自然|元素|星穹|魔力|神恩|尊位|灾厄|微观)天象[-－—]\s*\S.*$/,
+geo:['出现大区','出现子区','出现城市/区域','排除大区','排除子区','排除城市/区域','排除地点'],
+fields:{
+天象层级:['tier'],气象层级:['tier'],气象图标:['icon'],图标:['icon'],
+出现地貌:['biomeIds'],时令:['time','months'],触发时段:['time','periods'],
+天色前提:['sky','groups'],三维约束:['axes']
+}
+};
 const fields={weather:{},creature:{},phenology:{},plant:{},material:{}},enums={};
 const add=(d,p,n,kind,target,extra={})=>{
 const [label,...aliases]=n.split('|');const spec={key:label,label,kind,target:target?target.split('.'):[],status:'active',...extra};
@@ -829,7 +838,7 @@ const reserved={status:'reserved'};
 const sharedRows=rows=>rows.map(({names,id})=>[names,id]);
 e('tier',sharedRows(WEATHER_TIER_ROWS));
 e('disaster',pairs('剧烈天象|L1|剧烈天象(L1)/自然天灾|L2|自然天灾(L2)/超常灾厄|L3|超常灾厄(L3)','L1 L2 L3'));
-e('icon',pairs('晴日|晴/晴夜/间晴/阴云/浓雾/风/雨/雷暴/降雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
+e('icon',pairs('晴日|晴|晴朗/晴夜/间晴/阴云/浓雾|雾岚/风|风系/雨|降雨/雷暴/降雪|冰雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
 const xsmPeriodAliases={morning:'morning|dawn|晨|清晨',noon:'noon|day|午|正午|白昼',dusk:'dusk|暮',night:'night|深夜|夜'};
 e('period',[...CALENDAR_PERIOD_TERMS.map(({id,label},i)=>[[label,PERIODS[i].label,xsmPeriodAliases[id]].filter(Boolean).join('|'),id]),['全天|不限|all',['all']],['白昼',['morning','noon','dusk']],['晨暮',['morning','dusk']]]);
 const xsmWeatherRows=sharedRows(SKY_WEATHER_ROWS.filter(row=>row.names));
@@ -930,7 +939,7 @@ if(d==='creature'&&!['habitatSafety','magic','intensity'].includes(k))ax(p,k,'',
 }
 }
 const freeze=o=>{if(o&&typeof o==='object'&&!Object.isFrozen(o)){Object.values(o).forEach(freeze);Object.freeze(o);}return o;};
-return freeze({version:1,sections,fields,enums,units:{celsius:['℃','°C'],index:['%','％'],duration:{时段:1,槽:1,天:4,日:4}},levels:{pulse:{微升:.08,中升:.16,强升:.28,微降:-.08,中降:-.16,强降:-.28},aftermath:{小幅抬升:6,明显抬升:12,剧烈抬升:20,小幅回落:-6,明显回落:-12,剧烈回落:-20},slot:{低谷:[0,18],低平稳定:[0,45],趋势渐浓:[45,88],积压爆发:[88]}}});
+return freeze({version:1,sections,fields,enums,weatherDossier,units:{celsius:['℃','°C'],index:['%','％'],duration:{时段:1,槽:1,天:4,日:4}},levels:{pulse:{微升:.08,中升:.16,强升:.28,微降:-.08,中降:-.16,强降:-.28},aftermath:{小幅抬升:6,明显抬升:12,剧烈抬升:20,小幅回落:-6,明显回落:-12,剧烈回落:-20},slot:{低谷:[0,18],低平稳定:[0,45],趋势渐浓:[45,88],积压爆发:[88]}}});
 })();
 const RULE_PREDICATE_OPERATORS= Object.freeze({equal:'==',notEqual:'!=',greater:'>',greaterOrEqual:'>=',less:'<',lessOrEqual:'<='});
 const DOMAIN_SIGNAL_PRESETS= Object.freeze({
@@ -3071,22 +3080,39 @@ const lineAt=i=>1+(raw.slice(0,i).match(/\n/g)||[]).length;
 const legacyBlocks=comments.filter(m=>new RegExp(`^<%#\\s*astaria-${xsmYamlProtocols[domain]}:v1\\b`).test(m[0])).map(m=>({key:xsmYamlProtocols[domain],start:m.index,end:m.index+m[0].length,line:lineAt(m.index),endLine:lineAt(m.index+m[0].length-1),indent:0,text:m[0]}));
 const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':row.text);
 const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)),firstHeader=xsmYamlHeader.exec(safe[first]||'');
-let indent=firstHeader?.[1].length??0;
-if(firstHeader&&!firstHeader[3].trim()&&!/^(?:能力|材料价值|景象|旅人手记|核心定义|生态与习性|外形|栖息地|技能|掉落)$/.test(firstHeader[2])&&!xsmYamlOwn(xsmYamlLexicon.sections,firstHeader[2])&&!xsmYamlNewEntity.has(firstHeader[2])){
+const weatherDossier=domain==='weather'?xsmYamlLexicon.weatherDossier:null;
+const next=first+1+safe.slice(first+1).findIndex(s=>s.trim()&&!/^\s*#/.test(s));
+const wrapper=[first,next].find(i=>{
+const m=xsmYamlHeader.exec(safe[i]||'');
+return weatherDossier&&m&&!m[3].trim()&&weatherDossier.header.test(m[2])&&m[1].length===(firstHeader?.[1].length??0);
+});
+let indent=firstHeader?.[1].length??0,wrapperEnd=wrapper;
+if(wrapper!==undefined){
+const outer=xsmYamlHeader.exec(safe[wrapper])[1].length;
+wrapperEnd=wrapper+1;
+while(wrapperEnd<lines.length&&(!safe[wrapperEnd].trim()||/^\s*#/.test(safe[wrapperEnd])||/^\s*/.exec(safe[wrapperEnd])[0].length>outer))wrapperEnd++;
+const children=safe.slice(wrapper+1,wrapperEnd).map(s=>xsmYamlHeader.exec(s)).filter(Boolean);
+if(children.length)indent=Math.min(...children.map(m=>m[1].length));
+}else if(firstHeader&&!firstHeader[3].trim()&&!/^(?:能力|材料价值|景象|旅人手记|核心定义|生态与习性|外形|栖息地|技能|掉落)$/.test(firstHeader[2])&&!xsmYamlOwn(xsmYamlLexicon.sections,firstHeader[2])&&!xsmYamlNewEntity.has(firstHeader[2])){
 const child=safe.slice(first+1).find(s=>s.trim()&&!/^\s*#/.test(s)),sub=xsmYamlHeader.exec(child||'');
 if(sub&&sub[1].length>indent)indent=sub[1].length;
 }
+const hasWeatherDossier=wrapper!==undefined&&safe.slice(wrapper+1,wrapperEnd).some(line=>{
+const m=xsmYamlHeader.exec(line);
+return m&&m[1].length===indent&&(weatherDossier.geo.includes(m[2])||['出现地貌','天色前提','三维约束'].includes(m[2]));
+});
 const sections=[],remove=[];let natural=false;
 for(let i=0;i<lines.length;i++){
 const m=xsmYamlHeader.exec(safe[i]);if(!m||m[1].length!==indent||m[2].startsWith('#'))continue;
 const key=m[2],section=xsmYamlOwn(xsmYamlLexicon.sections,key)?xsmYamlLexicon.sections[key]:undefined;
+const dossier=hasWeatherDossier&&i>wrapper&&i<wrapperEnd&&(weatherDossier.geo.includes(key)||xsmYamlOwn(weatherDossier.fields,key));
 const field=xsmYamlOwn(xsmYamlLexicon.fields[domain]?.[''],key)||xsmYamlOwn(xsmYamlFlat,key);
-if(!section&&!xsmYamlNewEntity.has(key)&&!field)continue;
-const ownNew=Boolean(section||xsmYamlNewEntity.has(key));
+if(!section&&!xsmYamlNewEntity.has(key)&&!field&&!dossier)continue;
+const ownNew=Boolean(section||xsmYamlNewEntity.has(key)||dossier);
 let end=i+1,last=i;
 while(end<lines.length){const s=safe[end];if(!s.trim()||/^\s*#/.test(s)){end++;continue;}if((/^\s*/.exec(s)[0].length)<=indent)break;last=end++;}
 const a=lines[i].start,b=lines[last].end;
-sections.push({key,start:a,end:b,line:i+1,endLine:last+1,indent,text:raw.slice(a,b)});
+sections.push({key,start:a,end:b,line:i+1,endLine:last+1,indent,text:raw.slice(a,b),...(dossier?{dossier:true}:{})});
 if(ownNew){remove.push([a,b]);natural=true;}
 i=last;
 }
@@ -3172,7 +3198,7 @@ return{kind:'map',line,entries};
 if(!rows.length)continue;
 const row=rows[at++],[key,text]=keyVal(row.text,row.line,sectionPath),value=valueOf(text,row,sectionPath,0);
 if(at!==rows.length)syntax(rows[at].line,sectionPath);
-ast.push({kind:'map',entries:[{key,line:row.line,value}],line:row.line});
+ast.push({kind:'map',entries:[{key,line:row.line,value,...(span.dossier?{dossier:true}:{})}],line:row.line});
 }catch(e){diagnostics.push(e.diag||xsmYamlDiagnostic('INVALID_YAML_SYNTAX',span.line,sectionPath,'无法解析规则节。','核对冒号、引号和缩进。'));}
 }
 return{ast,diagnostics:xsmYamlOrdered(diagnostics)};
@@ -3356,9 +3382,46 @@ function push(row,parent,fieldPath,fallback=false){
 const table=fields[parent],s=xsmYamlOwn(table,row.key)?table[row.key]:undefined;
 if(!s){if(!parent&&xsmYamlNewEntity.has(row.key))reserved(row,fieldPath);else if(parent)unknown(row,fieldPath,Object.keys(table||{}));return;}
 const v=read(row.value,fieldPath,s,parent);
-pending.push({space:spaces[parent],key:s.key,target:s.target,fieldPath,line:row.line,value:v??null,status:s.status==='reserved'?'reserved':v===undefined?'invalid':'valid',spec:s,fallback});
+pending.push({space:spaces[parent],key:s.key,target:s.target,fieldPath,line:row.line,value:v??null,status:s.status==='reserved'?'reserved':v===undefined?'invalid':'valid',spec:s,fallback,...(row.dossier?{dossier:true}:{})});
 }
+const dossierGeo={};
 for(const root of parsed.ast)for(const row of root.entries){
+if(row.dossier){
+const{geo,fields:specs}=xsmYamlLexicon.weatherDossier;
+const target=geo.includes(row.key)?['geo','dossierScope']:specs[row.key];
+const addDossier=(key,path,value,line=row.line)=>pending.push({space:path[0]==='tier'||path[0]==='icon'?'entity':'gate',
+key,target:path,fieldPath:line===row.line?row.key:`${row.key}.${key}`,line,value:value??null,status:value===undefined?'invalid':'valid',fallback:true,dossier:true});
+const text=words(row.value).join('、');
+if(target[1]==='dossierScope'){
+dossierGeo[row.key]=text;
+addDossier(row.key,[],text);
+}else if(target[0]==='tier'||target[0]==='icon'){
+push(row,'',row.key,true);
+}else if(row.key==='三维约束'){
+if(row.value.kind!=='map'){if(!/^(?:无|不限)?$/.test(text))badEnum(row,row.key);continue;}
+for(const child of row.value.entries){
+const spec=fields.环境条件?.[child.key];
+if(spec?.kind!=='interval'||spec.target[0]!=='axes'){unknown(child,`${row.key}.${child.key}`,['寒暑','水汽','魔力','摄氏度']);continue;}
+addDossier(spec.key,spec.target,readInterval(child.value,`${row.key}.${child.key}`,spec),child.line);
+}
+}else if(row.key==='时令'){
+const m=poolAdmMonths(text);
+if(!m.valid)badEnum(row,row.key,['全年皆可','3月','3~5月']);
+addDossier('适用月份',target,m.allowedMonths);
+addDossier('排除月份',['time','excludedMonths'],m.excludedMonths);
+addDossier('月份有效',['time','monthsValid'],m.valid);
+}else if(row.key==='触发时段'){
+const p=poolAdmPeriods(text);
+if(!p.valid)badEnum(row,row.key,['昼夜皆可','清晨','正午','黄昏','夜晚']);
+addDossier(row.key,target,p.allowedPeriods);
+addDossier('时段有效',['time','periodsValid'],p.valid);
+}else if(row.key==='天色前提'){
+addDossier(row.key,target,poolAdmParseSky(text));
+}else if(row.key==='出现地貌'){
+addDossier(row.key,target,[...new Set(words(row.value).map(biomeLexResolve).filter(Boolean))]);
+}
+continue;
+}
 const section=xsmYamlOwn(xsmYamlLexicon.sections,row.key)?xsmYamlLexicon.sections[row.key]:undefined;
 if(!section){
 if(xsmYamlOwn(xsmYamlFlat,row.key)){
@@ -3389,6 +3452,10 @@ if(!fields[section]){reserved(row,row.key);continue;}
 if(row.value.kind!=='map'){badEnum(row,row.key,Object.keys(fields[section]));continue;}
 for(const child of row.value.entries)push(child,section,`${row.key}.${child.key}`);
 }
+if(Object.keys(dossierGeo).length){
+const source=pending.find(i=>xsmYamlLexicon.weatherDossier.geo.includes(i.key));
+pending.push({...source,key:'天象地域并集',target:['geo','dossierScope'],value:poolAdmParseGeo(dossierGeo,effectiveGeo)});
+}
 const seen=new Map(),higher=new Set(pending.filter(i=>!i.fallback&&i.status==='valid').map(i=>`${i.space}/${i.key}`));
 for(const{spec,fallback,...i} of pending){
 if(fallback&&higher.has(`${i.space}/${i.key}`))continue;
@@ -3410,7 +3477,7 @@ const v=i.value,k=i.key;
 if((k==='全局显现'&&v==='always'||k==='抽选通道'&&v==='global_fixed')&&valid.some(j=>j.space==='gate'&&!['星穹条件','适用大区','全域大区','排除大区'].includes(j.key))){
 warn(i,'固定全陆广播不执行这些普通门控；已忽略固定广播请求。');continue;
 }
-if(d==='weather'&&(at('天象层级')?.value||ir.tier)==='disaster'&&i.space==='gate'&&!['适用大区','全域大区','适用子区','排除大区','排除子区'].includes(k)){warn(i,'宿主强制灾厄不执行常规概率门控。');continue;}
+if(d==='weather'&&!i.dossier&&(at('天象层级')?.value||ir.tier)==='disaster'&&i.space==='gate'&&!['适用大区','全域大区','适用子区','排除大区','排除子区'].includes(k)){warn(i,'宿主强制灾厄不执行常规概率门控。');continue;}
 if(k==='伴生修正'&&v&&(at('生态位阶')?.value||ir.authorityTier)!=='apex_sovereign'){warn(i,'仅霸主尊位能生产同轮伴生偏移。');continue;}
 if(!i.target.length)continue;
 if(v&&typeof v==='object'&&v.closure==='[]'){
@@ -6514,7 +6581,7 @@ const w3Entity=w3Classification?.domain==='weather'?w3ReadEntity(raw,w3Classific
 const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
 const hasNatural=natural.split.hasNatural,body=stripWorkshopMeta(natural.split.narrativeBody);
 const{publicBody:content,travelerNote,travelerNoteLabel,fields}=readLoreDossier(body,'weather',name,natural.split);
-const explicitTier=extractField(content,['天象层级','气象层级']);
+const explicitTier=w3Dossier.fields['天象层级']|| w3Dossier.fields['气象层级']|| extractField(content,['天象层级','气象层级']);
 const cardEffects=parseWeatherEffectFields(fields);
 const legacy=normalizeWeatherRule(readAstariaRuleBlock(raw.content,'rules'));
 const preset=weatherLegacyPresets[name];
@@ -6536,19 +6603,22 @@ const months= parseMonths(seasonText);
 const explicitPeriods= extractField(content,['出现时段','触发时段','活动时段']);
 const periodText= explicitPeriods|| collectFields(content,['时令倾向','出现条件','触发倾向']);
 const periods= /(?:全天|全日|不限)/.test(String(periodText|| ''))? null:parsePeriods(periodText);
-const explicitIcon= extractField(content,['气象图标','图标']);
+const explicitIcon= w3Dossier.fields['气象图标']|| w3Dossier.fields['图标']|| extractField(content,['气象图标','图标']);
 const iconKey= inferIconKey(name,tier,explicitIcon);
 const weatherCondition= inferWeatherCondition(name,content);
 const imageUrls= extractImageUrls(hasNatural?body:raw.content);
 const imageUrl= imageUrls[0]|| '';
 const defaults=tier==='disaster'?{effects:{disasterTier:'L2'}}:{};
 const inferred={schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}};
-const grounded=hasNatural?validateXsmIR({...natural.ir,tier}):natural;
+const grounded=hasNatural?validateXsmIR({...natural.ir,tier,items:natural.ir.items.filter(item=>!item.dossier)}):natural;
+const compiledDossier=natural.ir.items.some(item=>item.dossier)
+? validateXsmIR({...natural.ir,items:natural.ir.items.filter(item=>item.dossier)}).patch:null;
 const paths=hasNatural?Object.entries(grounded.patch).flatMap(([group,values])=>['geo','time'].includes(group)?Object.keys(values||{}).map(k=>`${group}.${k}`):[]):[];
 const legacyPaths=[['geo','allowedRegions','regionIds'],['time','allowedPeriods','periods']].filter(([g,a,c])=>Object.hasOwn(legacy[g]||{},a)&&!Object.hasOwn(legacy[g]||{},c)).map(([g,a])=>`${g}.${a}`);
 const authored=hasNatural?mergeThreeLayerRules({},normalizeWeatherRule(legacy,{naturalPaths:legacyPaths}),grounded):null;
 const declaration=authored?.rule||legacy;
-const dossier=w3Entity?.rule;
+const dossier=w3Entity&&{...w3Entity.rule,...(compiledDossier?.axes?{axes:compiledDossier.axes}:{}),
+...(compiledDossier?.sky?.groups?{skyGroups:compiledDossier.sky.groups}:{})};
 const flatMonths=explicitMonths&& poolAdmMonths(explicitMonths);
 const flatPeriods=explicitPeriods&& poolAdmPeriods(explicitPeriods);
 const dossierConstraints=flatMonths||flatPeriods?{...dossier,
@@ -6592,7 +6662,8 @@ if(hasNatural&&geoScope){
 if(grounded.geoDenied)Object.assign(geoScope,{restricted:true,wholeRegionIds:[],subRegionIds:[]});
 if(paths.some(p=>['geo.regionIds','geo.subRegionIds','geo.wholeRegionIds'].includes(p)))rule.geo.allowedRegions=geoScope.restricted?effGeoScopeParents(geoScope):null;
 }
-const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
+const dossierScope=compiledDossier?.geo?.dossierScope|| w3Entity?.geoScope;
+const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&dossierScope?.declared?dossierScope:null;
 const cadence= Object.fromEntries(loreScannerAdmissionFields.map(key=> [key,w3Entity?.fields?.[key]|| fields[key]|| extractField(body,[key])]));
 const admission=poolAdmResolve({name,body:content,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
 if (admission.poolEligible=== false){
@@ -8509,18 +8580,10 @@ return Object.freeze({replayed,slots,offsets:Object.freeze(offsets),projectedSlo
 function computePressureSlots(snapshot={},history,extensions,options){
 return replayPressure(snapshot,readSite(snapshot),history,extensions,options).slots;
 }
-function phenoBuildBannerItems(picked,active){
-const seen= new Set();
-return [picked,...active].flatMap(entry=>{
-if (!entry?.name|| entry.disabled|| seen.has(entry.name)) return [];
-const{name,durationText= '',scopeText= '',salienceText= '',summary= ''}= entry;
-const broad= /\b(?:region|continental|global)\b/i.test(scopeText)|| /大区|全大陆|全域/.test(scopeText);
-const prominent= /\b(?:severe|extreme)\b/i.test(salienceText)|| /显著|极端/.test(salienceText)
-|| ['severe','extreme'].includes(entry.rule?.severity);
-if (!broad&& !prominent) return [];
-seen.add(name);
+function phenoBuildBannerItems(picked){
+if (!picked?.name|| picked.disabled|| picked.rule?.severity !== 'extreme') return [];
+const{name,durationText= '',scopeText= '',salienceText= '',summary= ''}= picked;
 return [{name,durationText,scopeText,salienceText,summary,icon:'magic'}];
-});
 }
 function evaluatePhenology(snapshot={},history,extensions,catalog,options={}){
 const site= readSite(snapshot);
@@ -8628,7 +8691,7 @@ const crossTickEffects=(picked?.rule?.crossTickEffects|| []).map((effect,index)=
 sourceFloor:msgId,siteKey:site.safetySite.siteKey,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id}));
 const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}过后，附近环境仍有余波。`:'';
 const worldTags= [...new Set(active.flatMap(entry=> entry.worldTags|| []))];
-const bannerItems= phenoBuildBannerItems(picked,active);
+const bannerItems= phenoBuildBannerItems(picked);
 return{slots,entries,active,eligible,probabilities,picked,sampled,bannerItems,
 ...(auditDraw&&{auditDraw,auditPickedWeight:pickedRow?.weight}),releases,supercritical,cooldownRemainingSlots,regionGuardRemainingSlots,worldTags,crossTickEffects,aftermathCue,ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1),projection:projectPhenology(site,slots,options.projectionText?? catalog?.environmentText?.phenology)};
 }
@@ -8977,12 +9040,33 @@ const txt= parts.join(' ');
 return /天象|气象|风暴|呼风唤雨|御风|唤雷|德鲁伊|元素|司辰|星象|冰霜法|火法|水法|自然法|术士|魔导|祭司|巫师|风雪|观星|占星|塑能/.test(txt);
 }
 function weatherSyncCurrentSchedule(schedule,base,syncPeriod){
-const display={type:base.kind,label:base.label,icon:base.icon};
+const{kind,label,icon,overrideBy,overriddenFrom}= base;
+const display={type:kind,label,icon,
+...(overrideBy?{overrideBy,overriddenFrom}:{}),
+...(base.localSurpriseName?{localSurpriseName:base.localSurpriseName,localSurpriseTier:base.localSurpriseTier}:{})};
 return{
 forecast:schedule.forecast.map((row,i)=> i=== 0?{...row,...display,dayLabel:base.label}:row),
 todayPeriods:syncPeriod? schedule.todayPeriods.map(row=> row.isCurrent?{...row,...display}:row):schedule.todayPeriods,
 forecastNext:schedule.forecastNext
 };
+}
+function weatherProjectCurrentObservation(region,base,localSurprise,savedLocalCandidate){
+const currentWeather={...weatherSyncCurrentSchedule(region,base,true),base,
+moistLabel:resolveDisplayMoistLabel(base,region.axes),localSurprise};
+const subRegions= region.subRegions.map(sub=> sub.id=== region.activeSubRegionId?{...sub,...currentWeather}:sub);
+const candidates= region.candidates.map(candidate=>{
+if (candidate.channel !== 'local') return candidate;
+const{picked,effects,overridesBase,...unpicked}= candidate;
+return candidate.name=== localSurprise?.name
+?{...unpicked,picked:true,effects:localSurprise.effects,overridesBase:localSurprise.overridesBase}:unpicked;
+});
+if (localSurprise&& savedLocalCandidate?.name=== localSurprise.name){
+const index= candidates.findIndex(candidate=> candidate.channel=== 'local'&& candidate.name=== localSurprise.name);
+if (index < 0) candidates.push(savedLocalCandidate);
+else candidates[index]= savedLocalCandidate;
+sortWeatherCandidates(candidates);
+}
+return{...region,...currentWeather,subRegions,candidates};
 }
 function weatherProjectForecastSchedule(schedule,{seed,region,locInfo,localLocInfo= locInfo,eternalNight,loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,globalNames= []}){
 if (!schedule?.forecastNext?.length|| !locInfo|| locInfo.isolatedSky) return schedule;
@@ -9215,22 +9299,15 @@ forecastNext:schedule.forecastNext,
 forecast:schedule.forecast
 };
 }
-const curRegState= regions[locInfo.regionId];
-const localSurprise= executeWeatherPlan(currentLocalPlan,rand01(`${seed}|local|${locInfo.regionId}|${parsed.totalSlots}|surprise`),
+const currentRegion= regions[locInfo.regionId];
+const hit= executeWeatherPlan(currentLocalPlan,rand01(`${seed}|local|${locInfo.regionId}|${parsed.totalSlots}|surprise`),
 auditDraws,{channel:'local',regionId:locInfo.regionId,subRegionId:locInfo.subRegionId});
-if (localSurprise&& !locInfo.sanctuary&& !curRegState.hasDisaster){
-const localOverridden= resolvePhenomenonBaseOverride(localSurprise,curRegState.base,parsed,cel);
-if (localOverridden !== curRegState.base){
-curRegState.base= localOverridden;
-curRegState.moistLabel= resolveDisplayMoistLabel(curRegState.base,curRegState.axes);
-const schedule= weatherSyncCurrentSchedule(curRegState,localOverridden,true);
-Object.assign(curRegState,schedule);
-const hereRow= Array.isArray(curRegState.subRegions)&&(curRegState.subRegions.find(s=> s.isHere)|| curRegState.subRegions[0]);
-if (hereRow){
-Object.assign(hereRow,schedule,{base:localOverridden,moistLabel:curRegState.moistLabel});
-}
-}
-}
+const localBase= resolvePhenomenonBaseOverride(hit,currentRegion.base,parsed,cel);
+const localSurprise= hit&&{...hit,tier:hit.kind,effects:weatherEffectOf(hit),
+overridesBase:localBase !== currentRegion.base};
+const base= localSurprise?{...localBase,localSurpriseName:hit.name,localSurpriseTier:hit.kind}:localBase;
+const curRegState= regions[locInfo.regionId]= weatherProjectCurrentObservation(currentRegion,base,localSurprise);
+const currentSubRegion= curRegState.subRegions.find(s=> s.id=== curRegState.activeSubRegionId)|| null;
 const globalPhenomena= [];
 const addGlobalItem=(entry,fallbackName,fallbackIcon,tagLabel)=>{
 const nm=(entry&& entry.name)|| fallbackName;
@@ -9273,9 +9350,6 @@ sr.special= Object.assign({},sr.special,{isGlobalBanner:true});
 });
 }
 });
-const currentSubRegion=(curRegState&& Array.isArray(curRegState.subRegions))
-?(curRegState.subRegions.find(s=> s.isHere)|| curRegState.subRegions[0]|| null)
-:null;
 const hiddenLoreSet= new Set(Array.from(mutedSet));
 if (loreCatalog&& loreCatalog.byName){
 Object.values(loreCatalog.byName).forEach(e=>{
@@ -11317,6 +11391,7 @@ auditItems.push({domain:'base',name:ms.name,channel:'memo_share',text:lines.slic
 }
 }
 return{text:lines.join('\n'),fullDeliveredNames,...(auditItems&&{auditItems}),
+...(phenology=== opt.phenology?.picked&& phenomenonText?{phenomenonCue:phenomenonText}:{}),
 ...(!continued&& phenology?.rule&& phenomenonText?{phenomenonFull:[phenology.id]}:{})};
 }
 function buildPromptText(snapshot,extraOpts){
@@ -11449,8 +11524,12 @@ chasedNames:Array.isArray(snapshot.chasedNames)? snapshot.chasedNames:[],
 chasePins:Array.isArray(snapshot.chasePins)? snapshot.chasePins:[],
 localSurprise:snapshot.localSurprise?{
 kind:snapshot.localSurprise.kind,
+tier:snapshot.localSurprise.tier,
 name:snapshot.localSurprise.name,
-summary:snapshot.localSurprise.summary
+summary:snapshot.localSurprise.summary,
+icon:snapshot.localSurprise.icon,
+effects:snapshot.localSurprise.effects,
+overridesBase:snapshot.localSurprise.overridesBase
 }:null,
 regions:compactRegions
 };
@@ -11464,7 +11543,9 @@ if(environment.extraAxes)environment.extraAxes=Object.fromEntries(Object.entries
 const thin={thinVersion:2,msgId,snapshot:compact?{
 version:compact.version,time:compact.time,timeSource:compact.timeSource,timeProvisional:compact.timeProvisional,location:compact.location,environment,
 celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
-localSurprise:compact.localSurprise,seed:snapshot?.seed?? compact.environment?.seed
+currentBase:snapshot?.currentRegion?.base,localSurprise:compact.localSurprise,
+localCandidate:snapshot?.currentRegion?.candidates?.find(row=>row.channel==='local'&&row.picked),
+seed:snapshot?.seed?? compact.environment?.seed
 }:null};
 const sourceRegion=snapshot?.currentRegion|| snapshot?.regions?.[compact?.location?.regionId];
 const special=(snapshot?.currentSubRegion|| sourceRegion?.subRegions?.find(row=>row.id===compact?.location?.subRegionId)|| sourceRegion)?.special;
@@ -11560,7 +11641,8 @@ weather:{text:promptText,meta:{v:injectObj.v,at:injectObj.at}},
 creature:creatureText,
 material:evaluated?.outputs?.material||{promptText:''},
 floor:pendingFloor,
-weatherAuditItems:promptRes.auditItems
+weatherAuditItems:promptRes.auditItems,
+phenomenonCue:promptRes.phenomenonCue
 }):{
 [VAR_INJECT]:injectObj,
 ...(creature?{[VAR_CREATURE_INJECT]:{msgId,text:creatureText}}:{})
@@ -15088,17 +15170,6 @@ const raw= head.match(/^\/\/\s*@version[ \t]+(\S+)/im)?.[1]|| head.match(/SCRIPT
 return parseSemVer(raw)?.tag.slice(1)|| null;
 }
 // ---- turnCoordinator.js ----
-function turnProjectPhenologyBanners(snapshot,phenology){
-const banners= phenology?.bannerItems|| [];
-if (!banners.length) return snapshot;
-const globals= new Map((snapshot.globalPhenomena|| []).map(row=> [row.name,row]));
-for (const banner of banners){
-const existing= globals.get(banner.name);
-globals.set(banner.name,existing?{...existing,...banner,icon:existing.icon|| banner.icon}
-:{...banner,kind:'phenology'});
-}
-return{...snapshot,globalPhenomena:[...globals.values()]};
-}
 function turnAuditPromptBlocks(text,items){
 const ranges= [];
 for (const item of items){
@@ -15926,9 +15997,15 @@ const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,
 location:sameSite?thin.environment.location||live.environment?.location:live.environment.location,axes:thin.environment.axes||live.environment?.axes,
 ecology:sameSite?thin.environment.ecology||live.environment?.ecology:live.environment.ecology,weather:thin.environment.weather||live.environment?.weather,
 celestial:sameSite?thin.environment.celestial||live.environment?.celestial:live.environment.celestial}):live.environment;
+const localSurprise= thin.localSurprise?? null;
+const savedBase= thin.currentBase|| thin.environment?.weather;
+const base= savedBase?{...savedBase,...(localSurprise?{localSurpriseName:localSurprise.name,
+localSurpriseTier:localSurprise.tier?? localSurprise.kind}:{})}:live.currentRegion.base;
+const currentRegion={...weatherProjectCurrentObservation(live.currentRegion,base,localSurprise,thin.localCandidate),environment:restoredEnvironment};
+const currentSubRegion= currentRegion.subRegions.find(sub=> sub.id=== currentRegion.activeSubRegionId)|| null;
 return domainFrozenDto({...live,time:thin.time||live.time,location:sameSite?{...live.location,...thin.location}:live.location,environment:restoredEnvironment,
-currentRegion:{...live.currentRegion,environment:restoredEnvironment},
-celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
+regions:{...live.regions,[currentRegion.id]:currentRegion},currentRegion,currentSubRegion,
+celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise,seed:thin.seed||live.seed});
 }
 if(row?.snapshot){
 const saved=row.snapshot;
@@ -16309,8 +16386,12 @@ if (!row) return null;
 const subRegions= operations.getRegionSubRegions(regionId,snapOverride);
 const subRegion= subRegions.find(sub=> sub.id=== subRegionId)|| null;
 const site= subRegion|| row;
-return{...row,subRegions,subRegion,moistLabel:resolveDisplayMoistLabel(site.base,site.axes),
-schedule:{todayPeriods:row.todayPeriods|| [],forecast:row.forecast|| []}};
+const schedule= !subRegion|| subRegion.id=== row.activeSubRegionId? row:subRegion;
+const isCurrentSite= regionId=== snapOverride.location?.regionId&&(!subRegionId|| subRegion?.id=== row.activeSubRegionId);
+return{...row,subRegions,subRegion,base:site.base,moistLabel:resolveDisplayMoistLabel(site.base,site.axes),
+localSurprise:isCurrentSite? snapOverride.localSurprise?? null:null,
+candidates:isCurrentSite? row.candidates:(subRegion?.macroCandidates|| row.candidates?.filter(candidate=> !candidate.isLocalOnly)|| []),
+schedule:{todayPeriods:schedule.todayPeriods|| [],forecast:schedule.forecast|| [],forecastNext:schedule.forecastNext|| []}};
 },
 evaluateItemNDim(id,itemId,opts={}){
 const snapshot= STATE.lastSnapshot;
@@ -16700,17 +16781,18 @@ chat:readChatContext(msgId)|| [],recentUserTexts:readRecentUserMessages(msgId,2)
 syncMode:firstInvalidFloor != null? 'swipe_or_edit':skipCodex? 'pre_send':'normal'});
 let reduced;
 let renderReceipts= [];
-let resolvedPhenology;
+let deliveredPhenologyBanners= [];
 let deliveredEntries= [];
 let breakdown;
 let cueDeliveryIds= [];
-const saved= saveWeatherToChat(h,msgId,snap,null,phenology=>{nextPhenology= phenology;},null,{
+const saved= saveWeatherToChat(h,msgId,snap,null,phenology=>{
+if (phenology) nextPhenology={...phenology,bannerItems:deliveredPhenologyBanners};
+},null,{
 auditInjection,persistFloor:completedAssistant|| hostIsUserMessage(message)&& hostIsCompletedChatMessage(message),
 persistStory:collect|| alreadyGenerated,
 evaluate:(history,vars)=>{
 const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap);
 snap=evaluated.resolvedSnapshot;
-resolvedPhenology= evaluated.outputs.phenology;
 return evaluated;
 },
 reduce:(evaluated,vars)=>{
@@ -16738,8 +16820,9 @@ const cuesDelivered= renderReceipts.filter(row=> row.kind=== 'cue'
 && ['weather','phenology'].includes(row.ref?.domain));
 deliveredEntries= cuesDelivered.map(({ref})=>(catalogs[ref.domain]?.all|| [])
 .find(entry=> w3EntryRef(entry,ref.domain)?.entryId=== ref.entryId)).filter(Boolean);
-if (computed.patch.astaria_weather_inject?.text&& evaluated.outputs.phenology?.picked){
+if (prompts.phenomenonCue&& computed.patch.astaria_weather_inject?.text?.includes(prompts.phenomenonCue)){
 deliveredEntries.push(evaluated.outputs.phenology.picked);
+deliveredPhenologyBanners= evaluated.outputs.phenology.bannerItems|| [];
 }
 if (auditInjection) auditProjection={evaluated,prompts,rendered:computed};
 const floor= prompts.floor;
@@ -16800,7 +16883,7 @@ const hasActivePhenom= Boolean(
 if (hasNewGrant||(!isTurnAcked&& hasActivePhenom)) glow= true;
 else if (isTurnAcked) glow= false;
 }
-return{snap:turnProjectPhenologyBanners(snap,resolvedPhenology),stamp,reduced,breakdown,auditReport,preSendStamp};
+return{snap,stamp,reduced,breakdown,auditReport,preSendStamp};
 });
 } catch (e){
 for (const key of Object.keys(STATE.creature)){
@@ -17056,6 +17139,8 @@ return next;
 getRegionSubRegions:(rid,snapRef)=>{
 const s= snapRef|| STATE.lastSnapshot;
 if (!s) return [];
+const savedRows= s.regions?.[rid]?.subRegions;
+if (Array.isArray(savedRows)) return savedRows;
 const pins= loadChasePins(h);
 const chasedSet= new Set(s.chasedNames|| []);
 (pins.items|| []).forEach(p=>{
@@ -43488,7 +43573,7 @@ html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name
 });
 phenoBanners.forEach(pb=>{
 if (!pb|| !pb.name|| globalList.some(g=> g.name=== pb.name)) return;
-const durText= pb.durationText? ` · 持续：${pb.durationText}`:(pb.scopeText? ` · ${pb.scopeText}`:' · 广域显现');
+const durText= pb.durationText? ` · 持续：${pb.durationText}`:(pb.scopeText? ` · ${pb.scopeText}`:'');
 html += `<button type="button" class="aw-global-banner aw-global-banner--mana" data-aw-pheno-jump="${esc(pb.name)}" title="${esc(pb.summary|| pb.name)}（大型现象显现 · 点击查看图鉴）">${renderWeatherIcon(pb.icon|| 'magic',UI.iconMode,13)}<span>${esc(pb.name)}${esc(durText)}</span></button>`;
 });
 html += '</div>';
@@ -43501,11 +43586,11 @@ const slot= slotMap[id];
 if (!slot|| !Number.isFinite(slot.value)) return '';
 return `<span class="aw-pheno-hud-slot">${esc(slot.label|| fallbackLabel)} ${Math.round(slot.value)}${slot.released? '·宣泄':''}</span>`;
 }).filter(Boolean);
-const picked= phenology.picked;
+const visibleNames= [...globalList,...phenoBanners].map(item=> item&& item.name).filter(Boolean);
 const bodyHtml= slotChips.length
 ? slotChips.join('<span class="aw-pheno-hud-sep" aria-hidden="true">｜</span>')
 :esc(phenology.projection?.cue|| '暂无蓄压数据');
-html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${picked? `<span class="aw-pheno-hud-picked">｜ 显现：${esc(picked.name)}</span>`:''}</span></div>`;
+html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${visibleNames.length? `<span class="aw-pheno-hud-picked">｜ 显现：${esc([...new Set(visibleNames)].join('、'))}</span>`:''}</span></div>`;
 }
 if (ephemeris){
 const items= Array.isArray(ephemeris.items)? ephemeris.items:[];
@@ -45136,53 +45221,22 @@ const displaySubId= activeSubRow? activeSubRow.id:curSubId;
 const effT=(activeSubRow&& activeSubRow.axes&& activeSubRow.axes.effectiveTemp != null)? activeSubRow.axes.effectiveTemp:(ax.effectiveTemp != null? ax.effectiveTemp:50);
 const effW=(activeSubRow&& activeSubRow.axes&& activeSubRow.axes.effectiveMoist != null)? activeSubRow.axes.effectiveMoist:(ax.effectiveMoist != null? ax.effectiveMoist:50);
 const effM=(activeSubRow&& activeSubRow.axes&& activeSubRow.axes.effectiveMagic != null)? activeSubRow.axes.effectiveMagic:(ax.effectiveMagic != null? ax.effectiveMagic:50);
-const dispBase=(activeSubRow&& activeSubRow.base)|| reg.base;
+const dispBase=(detailView&& detailView.subRegion&& detailView.subRegion.base)||(detailView&& detailView.base)||(activeSubRow&& activeSubRow.base)|| reg.base;
 const dispTempLabel=(activeSubRow&& activeSubRow.tempLabel)|| reg.tempLabel;
 const dispMoistLabel=(activeSubRow&& activeSubRow.moistLabel)
 ||(detailView&& detailView.moistLabel)
 || resolveDisplayMoistLabel(dispBase,activeSubRow? activeSubRow.axes:ax);
 const dispMagicLabel=(activeSubRow&& activeSubRow.magicLabel)|| reg.magicLabel|| '平稳';
 const dispSpecial= isSanctuaryHere? null:((activeSubRow&& activeSubRow.special !== undefined)? activeSubRow.special:reg.special);
-let viewTodayPeriods=(detailView&& detailView.schedule&& detailView.schedule.todayPeriods)|| reg.todayPeriods|| [];
-let viewForecast=(detailView&& detailView.schedule&& detailView.schedule.forecast)|| reg.forecast|| [];
-const parsedTime=(snap&& snap.time&& snap.time.totalDays != null)? snap.time:null;
-if (activeSubRow&& activeSubRow.id&& activeSubRow.id !== reg.activeSubRegionId&& meta&& Array.isArray(meta.subRegions)&& parsedTime){
-const subMetaObj= meta.subRegions.find(s=> s.id=== activeSubRow.id);
-if (subMetaObj){
-const subDelta= subMetaObj.axisDelta||{};
-const subBias={
-temp:(isHere? curBias.temp:0) +(Number(subDelta.temp)|| 0),
-moist:(isHere? curBias.moist:0) +(Number(subDelta.moist)|| 0),
-magic:(isHere? curBias.magic:0) +(Number(subDelta.magic)|| 0)
-};
-const srLoc= typeof resolveLocation=== 'function'? resolveLocation(subMetaObj.name,meta.name):null;
-const eternalNight= Boolean(snap.eternalNight);
-const siteCelestial={
-isArctic:Boolean(srLoc?.isArcticSpot),
-eternalNight,
-...(srLoc?.whiteNightPossible != null?{whiteNightPossible:srLoc.whiteNightPossible}:{}),
-...(srLoc?.ringHidden != null?{ringHidden:srLoc.ringHidden}:{})
-};
-const subSched= buildRegionSchedule({
-seedScope:`${snap.seed|| 'astaria-default'}|${subMetaObj.id}`,
-region:typeof effGeoRegionForSite=== 'function'? effGeoRegionForSite(meta,srLoc?.subRegion|| subMetaObj):meta,
-parsed:parsedTime,
-eternalNight,
-axisBias:subBias,
-regSync:null,
-curBase:dispBase,
-curCel:snap.celestial||{},
-subWhiteNight:Boolean(srLoc&& srLoc.whiteNightPossible != null? srLoc.whiteNightPossible:(meta.whiteNightRegion|| meta.id=== 'nosgard')),
-isolatedSky:Boolean(srLoc?.isolatedSky),
-siteCelestial
-});
-viewTodayPeriods= subSched.todayPeriods;
-viewForecast= subSched.forecast;
-}
-}
+const viewSchedule=(detailView&& detailView.schedule)||{};
+const viewTodayPeriods= Array.isArray(viewSchedule.todayPeriods)? viewSchedule.todayPeriods:[];
+const viewForecast= Array.isArray(viewSchedule.forecast)? viewSchedule.forecast:[];
 const extraAxisDims= buildExtraAxisDimensions(snap);
 const extraAxisSig= extraAxisDims.map(d=> `${d.id}:${d.displayValue}`).join(',');
-const cardKey= `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial&& dispSpecial.name}|${isHere&& snap.localSurprise&& snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${resourceSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+const localSurprise=(detailView&& detailView.localSurprise)|| null;
+const localSurpriseSig= localSurprise? `${localSurprise.name}|${localSurprise.tier}|${localSurprise.summary}|${localSurprise.icon}|${localSurprise.overridesBase}`:'';
+const candidatesSig=((detailView&& detailView.candidates)|| []).map(cand=> `${cand.name}:${cand.probPct}:${Boolean(cand.picked)}`).join(',');
+const cardKey= `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispBase.icon}|${dispBase.overrideBy|| ''}|${dispBase.overriddenFrom|| ''}|${localSurpriseSig}|${candidatesSig}|${dispSpecial&& dispSpecial.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${resourceSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
 const wasVisible= dc.style.display=== 'flex'|| dc.style.display=== 'block';
 dc.style.display= 'flex';
 if (!forceRebuild&& wasVisible&& dc._awKey=== cardKey) return;
@@ -45201,8 +45255,9 @@ html += `<div class="aw-note-muted">实况：<b>结界内：恒温常润（庇�
 html += `<div class="aw-special-box" style="margin-top:6px"><b>结界庇护 · ${esc(snap.location.sanctuary.name)}</b><br>${esc(snap.location.sanctuary.desc)}</div>`;
 html += `<div class="aw-card-sec"><div class="aw-sanctuary-out-note">城外天候（已被结界隔绝）：${esc(dispBase.label)} ｜ 体感：${esc(dispTempLabel)} ｜ 湿风：${esc(dispMoistLabel)}${reg.special? ` ｜ 城外异象：${esc(reg.special.name)}（${esc(reg.special.stage|| reg.special.summary|| '隔离中')}）`:''}</div></div>`;
 } else{
-const overridePill= dispBase&& dispBase.overriddenFrom
-? ` <span class="aw-tag-pill" title="受突发强天象/灾厄影响已实时覆写天色">突发覆写 · 原预报：${esc(dispBase.overriddenFrom)}</span>`
+const overridePill= dispBase&& dispBase.overriddenFrom&& dispBase.overriddenFrom !== dispBase.label
+&&(localSurprise?.overridesBase=== true||(dispBase.overrideBy&& dispBase.overrideBy !== dispBase.label))
+? ` <span class="aw-tag-pill" data-aw-base-override="1" title="受突发强天象/灾厄影响已实时覆写天色">突发覆写 · 原预报：${esc(dispBase.overriddenFrom)}</span>`
 :'';
 html += `<div class="aw-note-muted">实况：<b>${esc(dispBase.label)}</b>${overridePill} ｜ 体感：${esc(dispTempLabel)} ｜ 湿风：${esc(dispMoistLabel)}${reg.droughtWarn? ' ｜ <span style="color:#b45309;font-weight:700">旱情积累警戒</span>':''}</div>`;
 }
@@ -45242,8 +45297,9 @@ html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster||
 if (globalListCard.length){
 html += `<div class="aw-card-sec"><div class="aw-special-box"><b>全大陆共鸣天象</b>：${globalListCard.map(g=> `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
 }
-if (!isSanctuaryHere&& isHere&& snap.localSurprise&&(!dispSpecial|| dispSpecial.name !== snap.localSurprise.name)){
-html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
+if (!isSanctuaryHere&& localSurprise){
+const tierText= localSurprise.tierLabel|| localSurprise.tier|| localSurprise.kind|| '';
+html += `<div class="aw-card-sec"><div class="aw-special-box" data-aw-local-surprise="${esc(localSurprise.name)}"><b>✧ 局部偶遇天象：${esc(localSurprise.name)}</b>${tierText? ` <span class="aw-tag-pill">${esc(tierText)}</span>`:''}${localSurprise.salienceText? ` <span class="aw-tag-pill">${esc(localSurprise.salienceText)}</span>`:''}<br>${esc(localSurprise.summary|| '')}${localSurprise.overridesBase=== false? '<div class="aw-note-muted">偶遇生效中 · 未覆写基础天色</div>':''}</div></div>`;
 }
 if (cardSubs.length > 0){
 html += `<div class="aw-card-sec"><div class="aw-sec-label">辖境各子区实况（点选切换下方预报视角）</div><div class="aw-card-subs-grid">`;
@@ -45260,7 +45316,7 @@ html += `<button type="button" class="aw-card-sub-chip ${isSel? 'aw-card-sub-chi
 });
 html += '</div></div>';
 }
-const cands= Array.isArray(reg.candidates)? reg.candidates:[];
+const cands= Array.isArray(detailView&& detailView.candidates)? detailView.candidates:[];
 const pinMapHere={};
 pinsHere.forEach(p=>{pinMapHere[p.name]= p;});
 if (cands.length > 0|| pinsHere.length > 0){
@@ -45288,11 +45344,12 @@ cands.slice(0,24).forEach(cand=>{
 const pin= pinMapHere[cand.name];
 const isPinned= Boolean(pin);
 const isChasedNow= Boolean(cand.isChased|| isPinned);
+const isPickedNow= cand.channel=== 'local'&& cand.picked=== true;
 const cls=(cand.tier=== 'disaster'? 'aw-cand-pill aw-cand-pill--disaster':(cand.isHighProb? 'aw-cand-pill aw-cand-pill--high':'aw-cand-pill')) +
-(isChasedNow? ' aw-cand-pill--chased':'');
-const mark= cand.tier=== 'disaster'? '◈':(cand.isHighProb? '◎':'◌');
+(isChasedNow? ' aw-cand-pill--chased':'') +(isPickedNow? ' aw-cand-pill--picked':'');
+const mark= isPickedNow? '◎':(cand.tier=== 'disaster'? '◈':(cand.isHighProb? '◎':'◌'));
 const tip= `${cand.summary|| cand.name}（点击在图鉴查看详情与权重开关）`;
-html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isChasedNow? ' ✦':''}</button>`;
+html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" data-aw-candidate-picked="${isPickedNow? '1':'0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow? ' · 本轮命中':''}${isChasedNow? ' ✦':''}</button>`;
 });
 html += '</div>';
 }
@@ -45465,6 +45522,8 @@ const subDetailView= api?.environment?.getRegionDetailView
 :null;
 const computedFallback=(subDetailView&& Array.isArray(subDetailView.subRegions)&& subDetailView.subRegions.length)
 ? subDetailView.subRegions
+:((regObj&& Array.isArray(regObj.subRegions)&& regObj.subRegions.length)
+? regObj.subRegions
 :(typeof opts.getRegionSubRegions=== 'function'
 ?(opts.getRegionSubRegions(targetRid,snap)|| [])
 :computeRegionSubRegions(targetRid,{
@@ -45477,29 +45536,18 @@ loreCatalog:api?.domains?.getCatalog
 :(typeof opts.getCatalog=== 'function'? opts.getCatalog():{enabled:[],byName:{},enabledByTier:{}}),
 locInfo:snap.location,
 globalNames:(snap.globalPhenomena|| []).map(g=> g.name)
-}));
-const fallbackById={};
-computedFallback.forEach(s=>{if (s&& s.id) fallbackById[s.id]= s;});
-const subRows=(regObj&& Array.isArray(regObj.subRegions)&& regObj.subRegions.length)
-? regObj.subRegions.map(sr=>{
-const fb= fallbackById[sr.id]||{};
-return Object.assign({},fb,sr,{
-notes:sr.notes|| fb.notes|| '',
-tempLabel:sr.tempLabel|| fb.tempLabel|| '',
-moistLabel:sr.moistLabel|| fb.moistLabel|| '',
-magicLabel:sr.magicLabel|| fb.magicLabel|| '平稳',
-axes:sr.axes|| fb.axes|| null
-});
-})
-:computedFallback;
-const headIconKey= regObj?((regObj.special&& !regObj.special.isGlobalBanner)? regObj.special.icon:(regObj.base? regObj.base.icon:'partly')):'partly';
+})));
+const subRows= computedFallback;
+const headBase=(subDetailView&& subDetailView.base)||(regObj&& regObj.base);
+const headIconKey= subDetailView?.localSurprise?.icon||(regObj&& regObj.special&& !regObj.special.isGlobalBanner? regObj.special.icon:(headBase? headBase.icon:'partly'));
 if (pop.style&& typeof pop.style.setProperty=== 'function'){
 pop.style.setProperty('--aw-sub-head-bg',SUBREG_CLIMATE_TINT[headIconKey]|| SUBREG_CLIMATE_TINT.partly);
 }
 const extraAxisDims= buildExtraAxisDimensions(snap);
 const extraAxisSig= extraAxisDims.map(d=> `${d.id}:${d.displayValue}`).join(',');
 const hlSig= `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId|| ''}:${Boolean(UI.activeHighlightRegionAll)}:${Boolean(UI.continentalMeshOn)}:${UI.activeLandmarksCount|| 0}`;
-const key= `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${hlSig}|${subRows.map(s=> `${s.id}:${s.base&& s.base.label}:${s.special&& s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
+const rowSurpriseSig= subDetailView&& subDetailView.localSurprise? `${subDetailView.localSurprise.name}:${subDetailView.localSurprise.tier}`:'';
+const key= `${targetRid}|${UI.msgId}|${UI.iconMode}|${rowSurpriseSig}|${extraAxisSig}|${hlSig}|${subRows.map(s=> `${s.id}:${s.base&& s.base.label}:${s.special&& s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
 if (!forceRebuild&& pop._awKey=== key) return;
 pop._awKey= key;
 const tabsHtml= REGIONS.map(r=>
@@ -45508,10 +45556,12 @@ const tabsHtml= REGIONS.map(r=>
 const markersList= Array.isArray(UI.mapMarkers)? UI.mapMarkers:[];
 const rowsHtml= subRows.length
 ? subRows.map(sr=>{
-const hasSp= sr.special&& !sr.special.isGlobalBanner;
-const iconKey= hasSp?(sr.special.icon||(sr.base? sr.base.icon:'partly')):(sr.base? sr.base.icon:'partly');
+const rowSurprise= sr.isHere&& subDetailView? subDetailView.localSurprise:null;
+const hasSp=(sr.special&& !sr.special.isGlobalBanner)|| rowSurprise;
+const specialName= rowSurprise?.name||(sr.special&& !sr.special.isGlobalBanner&& sr.special.name);
+const iconKey=(rowSurprise&& rowSurprise.icon)||(sr.special&& !sr.special.isGlobalBanner&& sr.special.icon)||(sr.base? sr.base.icon:'partly');
 const spPill= hasSp
-? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(sr.special.name)}" style="font-size:10px;padding:1px 6px">${esc(sr.special.name)}</button>`
+? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(specialName)}" style="font-size:10px;padding:1px 6px">${esc(specialName)}${rowSurprise? ' · 本轮偶遇':''}</button>`
 :'';
 const isRowHl= Boolean(UI.subRegHighlightOn&&(UI.activeHighlightSubId=== sr.id||(!UI.activeHighlightSubId&& UI.activeHighlightRegionAll)));
 const baseSrSpec= SUBREGION_BY_ID[sr.id]|| sr;
@@ -45540,6 +45590,7 @@ return `<div class="aw-subreg-row ${hasSp? 'aw-subreg-row--special':''} ${sr.isH
             <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${spPill}<span style="font-weight:700">${esc(sr.base? sr.base.label:'')}</span></span>
           </div>
           ${sr.notes? `<div class="aw-note-muted" style="font-size:10px;line-height:1.42">${esc(sr.notes)}</div>`:''}
+          ${rowSurprise? `<div class="aw-note-muted" data-aw-sr-surprise="${esc(rowSurprise.name)}" style="font-size:10px;line-height:1.42">局部偶遇：${esc(rowSurprise.name)}${rowSurprise.tier? ` · ${esc(rowSurprise.tier)}`:''}｜${esc(rowSurprise.summary|| '')}</div>`:''}
           ${barsHtml}
         </div>`;
 }).join('')

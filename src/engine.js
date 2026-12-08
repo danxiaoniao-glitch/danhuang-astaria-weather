@@ -375,12 +375,35 @@ function detectWeatherMageAffinity(statData) {
 }
 
 function weatherSyncCurrentSchedule(schedule, base, syncPeriod) {
-  const display = { type: base.kind, label: base.label, icon: base.icon };
+  const { kind, label, icon, overrideBy, overriddenFrom } = base;
+  const display = { type: kind, label, icon,
+    ...(overrideBy ? { overrideBy, overriddenFrom } : {}),
+    ...(base.localSurpriseName ? { localSurpriseName: base.localSurpriseName, localSurpriseTier: base.localSurpriseTier } : {}) };
   return {
     forecast: schedule.forecast.map((row, i) => i === 0 ? { ...row, ...display, dayLabel: base.label } : row),
     todayPeriods: syncPeriod ? schedule.todayPeriods.map(row => row.isCurrent ? { ...row, ...display } : row) : schedule.todayPeriods,
     forecastNext: schedule.forecastNext
   };
+}
+
+// Project a single site observation without rerolling weather or touching other sites.
+function weatherProjectCurrentObservation(region, base, localSurprise, savedLocalCandidate) {
+  const currentWeather = { ...weatherSyncCurrentSchedule(region, base, true), base,
+    moistLabel: resolveDisplayMoistLabel(base, region.axes), localSurprise };
+  const subRegions = region.subRegions.map(sub => sub.id === region.activeSubRegionId ? { ...sub, ...currentWeather } : sub);
+  const candidates = region.candidates.map(candidate => {
+    if (candidate.channel !== 'local') return candidate;
+    const { picked, effects, overridesBase, ...unpicked } = candidate;
+    return candidate.name === localSurprise?.name
+      ? { ...unpicked, picked: true, effects: localSurprise.effects, overridesBase: localSurprise.overridesBase } : unpicked;
+  });
+  if (localSurprise && savedLocalCandidate?.name === localSurprise.name) {
+    const index = candidates.findIndex(candidate => candidate.channel === 'local' && candidate.name === localSurprise.name);
+    if (index < 0) candidates.push(savedLocalCandidate);
+    else candidates[index] = savedLocalCandidate;
+    sortWeatherCandidates(candidates);
+  }
+  return { ...region, ...currentWeather, subRegions, candidates };
 }
 
 function weatherProjectForecastSchedule(schedule, { seed, region, locInfo, localLocInfo = locInfo, eternalNight, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, globalNames = [] }) {
@@ -636,22 +659,15 @@ function computeWorldWeather(params) {
   }
 
   // 2. Player's current local scene evaluation (including sanctuary & micro-phenomena)
-  const curRegState = regions[locInfo.regionId];
-  const localSurprise = executeWeatherPlan(currentLocalPlan, rand01(`${seed}|local|${locInfo.regionId}|${parsed.totalSlots}|surprise`),
+  const currentRegion = regions[locInfo.regionId];
+  const hit = executeWeatherPlan(currentLocalPlan, rand01(`${seed}|local|${locInfo.regionId}|${parsed.totalSlots}|surprise`),
     auditDraws, { channel: 'local', regionId: locInfo.regionId, subRegionId: locInfo.subRegionId });
-  if (localSurprise && !locInfo.sanctuary && !curRegState.hasDisaster) {
-    const localOverridden = resolvePhenomenonBaseOverride(localSurprise, curRegState.base, parsed, cel);
-    if (localOverridden !== curRegState.base) {
-      curRegState.base = localOverridden;
-      curRegState.moistLabel = resolveDisplayMoistLabel(curRegState.base, curRegState.axes);
-      const schedule = weatherSyncCurrentSchedule(curRegState, localOverridden, true);
-      Object.assign(curRegState, schedule);
-      const hereRow = Array.isArray(curRegState.subRegions) && (curRegState.subRegions.find(s => s.isHere) || curRegState.subRegions[0]);
-      if (hereRow) {
-        Object.assign(hereRow, schedule, { base: localOverridden, moistLabel: curRegState.moistLabel });
-      }
-    }
-  }
+  const localBase = resolvePhenomenonBaseOverride(hit, currentRegion.base, parsed, cel);
+  const localSurprise = hit && { ...hit, tier: hit.kind, effects: weatherEffectOf(hit),
+    overridesBase: localBase !== currentRegion.base };
+  const base = localSurprise ? { ...localBase, localSurpriseName: hit.name, localSurpriseTier: hit.kind } : localBase;
+  const curRegState = regions[locInfo.regionId] = weatherProjectCurrentObservation(currentRegion, base, localSurprise);
+  const currentSubRegion = curRegState.subRegions.find(s => s.id === curRegState.activeSubRegionId) || null;
 
   // 2.5 Fixed-cycle and widespread phenomena, shown in the global banner.
   const globalPhenomena = [];
@@ -696,10 +712,6 @@ function computeWorldWeather(params) {
       });
     }
   });
-
-  const currentSubRegion = (curRegState && Array.isArray(curRegState.subRegions))
-    ? (curRegState.subRegions.find(s => s.isHere) || curRegState.subRegions[0] || null)
-    : null;
 
   const hiddenLoreSet = new Set(Array.from(mutedSet));
   if (loreCatalog && loreCatalog.byName) {
@@ -1107,6 +1119,7 @@ module.exports = { createWeatherDomain, weatherFixedGlobalVisible, isWeatherGlob
   isManaResonanceConflict,
   buildRegionSchedule,
   computeRegionSubRegions,
+  weatherProjectCurrentObservation,
   computeWorldWeather,
   resolveEntryConditionEnvelope,
   buildRegionSpecialPlan,

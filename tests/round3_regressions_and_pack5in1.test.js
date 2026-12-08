@@ -114,7 +114,7 @@ test('Fiona display names and large phenomenon banners retain their structured f
   const row = { comment: '[俗名][阿斯塔利亚实时星历]', content: `<% /* 阿斯塔利亚全天体实时星历 */ %><阿斯塔利亚实时星历>\n【基准时刻】测试 | 观测地：白港 | 天幕：夜幕\n· 【银月】[银色]：可见\n· 【【赤月】】[红色]：可见\n</阿斯塔利亚实时星历>` };
   const eph = loreScannerEvaluateEphemeris([row], { 世界: { 时间: time } });
   assert.deepEqual(eph.items.map(item => item.name), ['银月', '赤月']);
-  const [entry] = parsePhenomenaEntries([{ comment: '[DLC][现象][广度测试]', content: '现象分类: 良性\n影响广度: 全大陆\n显著度: 极端\n持续时间: 3~7日\n安全度: [0, 100]\n景象: 全境有光。' }]);
+  const [entry] = parsePhenomenaEntries([{ comment: '[DLC][现象][广度测试]', content: '现象分类: 良性\n现象烈度: 极端剧烈\n影响广度: 全大陆\n显著度: 极端\n持续时间: 3~7日\n安全度: [0, 100]\n景象: 全境有光。' }]);
   assert.equal(entry.durationText, '3~7日');
   assert.equal(entry.scopeText, '全大陆');
   assert.equal(entry.salienceText, '极端');
@@ -209,7 +209,7 @@ test('read-only bag, exact aliases and custom brackets record discoveries withou
 
 test('runtime commits picked phenomenon, banner and held material and rewinds on deletion', async () => {
   const entries = [
-    { uid: 1, comment: '[DLC][现象][广度测试]', content: '现象分类: 良性\n影响广度: 全大陆\n显著度: 极端\n持续时间: 3~7日\n安全度: [0, 100]\n稀有权重: 999999\n景象: 全境有光。' },
+    { uid: 1, comment: '[DLC][现象][广度测试]', content: '现象分类: 良性\n现象烈度: 极端剧烈\n影响广度: 全大陆\n显著度: 极端\n持续时间: 3~7日\n安全度: [0, 100]\n稀有权重: 999999\n景象: 全境有光。' },
     { uid: 2, comment: '[DLC][材料][虹冠羽]', content: '材料分类: 生物材料\n出现大区: 全大陆\n外观特征: 七色尾羽。' }
   ];
   const chat = [{ role: 'user', message: '出发' }, { role: 'assistant', message: '<gametxt>继续前行。</gametxt>' }];
@@ -229,7 +229,9 @@ test('runtime commits picked phenomenon, banner and held material and rewinds on
     prefsStore: { get: () => false, snapshot: () => ({}), getWakeQuotaConfig: () => ({}) } });
   const snapshot = await runtime.syncLatest(true);
   assert.match(vars.astaria_weather_inject.text, /广度测试/u);
-  assert.equal(snapshot.globalPhenomena.find(item => item.name === '广度测试').durationText, '3~7日');
+  assert.equal(runtime.astariaApi.domains.getEvaluatedState('phenology').bannerItems.find(item => item.name === '广度测试').durationText, '3~7日');
+  assert.ok(!snapshot.globalPhenomena.some(item => item.name === '广度测试'));
+  assert.match(vars.astaria_weather_inject.text.split('</weather_current>')[0], /【现象】广度测试/u);
   assert.deepEqual(vars.astaria_weather_codex.unlocked.广度测试.storyFloors, [1]);
   const material = domains.getCatalog('material').all[0];
   const presentation = () => runtime.astariaApi.codex.getEntryPresentation({ domain: 'material', entryId: material.id });

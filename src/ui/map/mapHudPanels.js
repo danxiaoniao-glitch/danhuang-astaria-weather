@@ -5,9 +5,8 @@ const { esc, num } = require('../host/domUtils');
 const { bindUnifiedResizeGrip, renderResizeGripHtml } = require('../host/gestureKit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderWeatherIcon } = require('../../icons');
-const { computeRegionSubRegions, buildRegionSchedule, resolveDisplayMoistLabel } = require('../../engine');
-const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, resolveLocation } = require('../../regions');
-const { effGeoRegionForSite } = require('../../effectiveGeo');
+const { computeRegionSubRegions, resolveDisplayMoistLabel } = require('../../engine');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
 const { awGeoMatchSubRegionMarkers } = require('./mapSubRegionHighlight');
 const { BUILT_IN_CHANGELOG_V155, createMapChangelogModal } = require('./mapChangelogModal');
 const { createMapModulesAndSettings } = require('./mapModulesAndSettings');
@@ -181,7 +180,7 @@ function createMapHudPanels(ctx) {
     const effT = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveTemp != null) ? activeSubRow.axes.effectiveTemp : (ax.effectiveTemp != null ? ax.effectiveTemp : 50);
     const effW = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveMoist != null) ? activeSubRow.axes.effectiveMoist : (ax.effectiveMoist != null ? ax.effectiveMoist : 50);
     const effM = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveMagic != null) ? activeSubRow.axes.effectiveMagic : (ax.effectiveMagic != null ? ax.effectiveMagic : 50);
-    const dispBase = (activeSubRow && activeSubRow.base) || reg.base;
+    const dispBase = (detailView && detailView.subRegion && detailView.subRegion.base) || (detailView && detailView.base) || (activeSubRow && activeSubRow.base) || reg.base;
     const dispTempLabel = (activeSubRow && activeSubRow.tempLabel) || reg.tempLabel;
     const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel)
       || (detailView && detailView.moistLabel)
@@ -189,47 +188,16 @@ function createMapHudPanels(ctx) {
     const dispMagicLabel = (activeSubRow && activeSubRow.magicLabel) || reg.magicLabel || '平稳';
     const dispSpecial = isSanctuaryHere ? null : ((activeSubRow && activeSubRow.special !== undefined) ? activeSubRow.special : reg.special);
 
-    let viewTodayPeriods = (detailView && detailView.schedule && detailView.schedule.todayPeriods) || reg.todayPeriods || [];
-    let viewForecast = (detailView && detailView.schedule && detailView.schedule.forecast) || reg.forecast || [];
-    const parsedTime = (snap && snap.time && snap.time.totalDays != null) ? snap.time : null;
-    if (activeSubRow && activeSubRow.id && activeSubRow.id !== reg.activeSubRegionId && meta && Array.isArray(meta.subRegions) && parsedTime) {
-      const subMetaObj = meta.subRegions.find(s => s.id === activeSubRow.id);
-      if (subMetaObj) {
-        const subDelta = subMetaObj.axisDelta || {};
-        const subBias = {
-          temp: (isHere ? curBias.temp : 0) + (Number(subDelta.temp) || 0),
-          moist: (isHere ? curBias.moist : 0) + (Number(subDelta.moist) || 0),
-          magic: (isHere ? curBias.magic : 0) + (Number(subDelta.magic) || 0)
-        };
-        const srLoc = typeof resolveLocation === 'function' ? resolveLocation(subMetaObj.name, meta.name) : null;
-        const eternalNight = Boolean(snap.eternalNight);
-        const siteCelestial = {
-          isArctic: Boolean(srLoc?.isArcticSpot),
-          eternalNight,
-          ...(srLoc?.whiteNightPossible != null ? { whiteNightPossible: srLoc.whiteNightPossible } : {}),
-          ...(srLoc?.ringHidden != null ? { ringHidden: srLoc.ringHidden } : {})
-        };
-        const subSched = buildRegionSchedule({
-          seedScope: `${snap.seed || 'astaria-default'}|${subMetaObj.id}`,
-          region: typeof effGeoRegionForSite === 'function' ? effGeoRegionForSite(meta, srLoc?.subRegion || subMetaObj) : meta,
-          parsed: parsedTime,
-          eternalNight,
-          axisBias: subBias,
-          regSync: null,
-          curBase: dispBase,
-          curCel: snap.celestial || {},
-          subWhiteNight: Boolean(srLoc && srLoc.whiteNightPossible != null ? srLoc.whiteNightPossible : (meta.whiteNightRegion || meta.id === 'nosgard')),
-          isolatedSky: Boolean(srLoc?.isolatedSky),
-          siteCelestial
-        });
-        viewTodayPeriods = subSched.todayPeriods;
-        viewForecast = subSched.forecast;
-      }
-    }
+    const viewSchedule = (detailView && detailView.schedule) || {};
+    const viewTodayPeriods = Array.isArray(viewSchedule.todayPeriods) ? viewSchedule.todayPeriods : [];
+    const viewForecast = Array.isArray(viewSchedule.forecast) ? viewSchedule.forecast : [];
 
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
-    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${resourceSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const localSurprise = (detailView && detailView.localSurprise) || null;
+    const localSurpriseSig = localSurprise ? `${localSurprise.name}|${localSurprise.tier}|${localSurprise.summary}|${localSurprise.icon}|${localSurprise.overridesBase}` : '';
+    const candidatesSig = ((detailView && detailView.candidates) || []).map(cand => `${cand.name}:${cand.probPct}:${Boolean(cand.picked)}`).join(',');
+    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispBase.icon}|${dispBase.overrideBy || ''}|${dispBase.overriddenFrom || ''}|${localSurpriseSig}|${candidatesSig}|${dispSpecial && dispSpecial.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${resourceSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'flex' || dc.style.display === 'block';
     dc.style.display = 'flex';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
@@ -251,8 +219,9 @@ function createMapHudPanels(ctx) {
       html += `<div class="aw-special-box" style="margin-top:6px"><b>结界庇护 · ${esc(snap.location.sanctuary.name)}</b><br>${esc(snap.location.sanctuary.desc)}</div>`;
       html += `<div class="aw-card-sec"><div class="aw-sanctuary-out-note">城外天候（已被结界隔绝）：${esc(dispBase.label)} ｜ 体感：${esc(dispTempLabel)} ｜ 湿风：${esc(dispMoistLabel)}${reg.special ? ` ｜ 城外异象：${esc(reg.special.name)}（${esc(reg.special.stage || reg.special.summary || '隔离中')}）` : ''}</div></div>`;
     } else {
-      const overridePill = dispBase && dispBase.overriddenFrom
-        ? ` <span class="aw-tag-pill" title="受突发强天象/灾厄影响已实时覆写天色">突发覆写 · 原预报：${esc(dispBase.overriddenFrom)}</span>`
+      const overridePill = dispBase && dispBase.overriddenFrom && dispBase.overriddenFrom !== dispBase.label
+        && (localSurprise?.overridesBase === true || (dispBase.overrideBy && dispBase.overrideBy !== dispBase.label))
+        ? ` <span class="aw-tag-pill" data-aw-base-override="1" title="受突发强天象/灾厄影响已实时覆写天色">突发覆写 · 原预报：${esc(dispBase.overriddenFrom)}</span>`
         : '';
       html += `<div class="aw-note-muted">实况：<b>${esc(dispBase.label)}</b>${overridePill} ｜ 体感：${esc(dispTempLabel)} ｜ 湿风：${esc(dispMoistLabel)}${reg.droughtWarn ? ' ｜ <span style="color:#b45309;font-weight:700">旱情积累警戒</span>' : ''}</div>`;
     }
@@ -297,8 +266,9 @@ function createMapHudPanels(ctx) {
       html += `<div class="aw-card-sec"><div class="aw-special-box"><b>全大陆共鸣天象</b>：${globalListCard.map(g => `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
     }
 
-    if (!isSanctuaryHere && isHere && snap.localSurprise && (!dispSpecial || dispSpecial.name !== snap.localSurprise.name)) {
-      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
+    if (!isSanctuaryHere && localSurprise) {
+      const tierText = localSurprise.tierLabel || localSurprise.tier || localSurprise.kind || '';
+      html += `<div class="aw-card-sec"><div class="aw-special-box" data-aw-local-surprise="${esc(localSurprise.name)}"><b>✧ 局部偶遇天象：${esc(localSurprise.name)}</b>${tierText ? ` <span class="aw-tag-pill">${esc(tierText)}</span>` : ''}${localSurprise.salienceText ? ` <span class="aw-tag-pill">${esc(localSurprise.salienceText)}</span>` : ''}<br>${esc(localSurprise.summary || '')}${localSurprise.overridesBase === false ? '<div class="aw-note-muted">偶遇生效中 · 未覆写基础天色</div>' : ''}</div></div>`;
     }
 
     if (cardSubs.length > 0) {
@@ -317,7 +287,7 @@ function createMapHudPanels(ctx) {
       html += '</div></div>';
     }
 
-    const cands = Array.isArray(reg.candidates) ? reg.candidates : [];
+    const cands = Array.isArray(detailView && detailView.candidates) ? detailView.candidates : [];
     const pinMapHere = {};
     pinsHere.forEach(p => { pinMapHere[p.name] = p; });
     if (cands.length > 0 || pinsHere.length > 0) {
@@ -345,11 +315,12 @@ function createMapHudPanels(ctx) {
           const pin = pinMapHere[cand.name];
           const isPinned = Boolean(pin);
           const isChasedNow = Boolean(cand.isChased || isPinned);
+          const isPickedNow = cand.channel === 'local' && cand.picked === true;
           const cls = (cand.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
-            (isChasedNow ? ' aw-cand-pill--chased' : '');
-          const mark = cand.tier === 'disaster' ? '◈' : (cand.isHighProb ? '◎' : '◌');
+            (isChasedNow ? ' aw-cand-pill--chased' : '') + (isPickedNow ? ' aw-cand-pill--picked' : '');
+          const mark = isPickedNow ? '◎' : (cand.tier === 'disaster' ? '◈' : (cand.isHighProb ? '◎' : '◌'));
           const tip = `${cand.summary || cand.name}（点击在图鉴查看详情与权重开关）`;
-          html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isChasedNow ? ' ✦' : ''}</button>`;
+          html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" data-aw-candidate-picked="${isPickedNow ? '1' : '0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow ? ' · 本轮命中' : ''}${isChasedNow ? ' ✦' : ''}</button>`;
         });
         html += '</div>';
       }
@@ -527,7 +498,9 @@ function createMapHudPanels(ctx) {
       : null;
     const computedFallback = (subDetailView && Array.isArray(subDetailView.subRegions) && subDetailView.subRegions.length)
       ? subDetailView.subRegions
-      : (typeof opts.getRegionSubRegions === 'function'
+      : ((regObj && Array.isArray(regObj.subRegions) && regObj.subRegions.length)
+        ? regObj.subRegions
+        : (typeof opts.getRegionSubRegions === 'function'
         ? (opts.getRegionSubRegions(targetRid, snap) || [])
         : computeRegionSubRegions(targetRid, {
           seed: snap.seed || 'astaria-default',
@@ -539,24 +512,12 @@ function createMapHudPanels(ctx) {
             : (typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} }),
           locInfo: snap.location,
           globalNames: (snap.globalPhenomena || []).map(g => g.name)
-        }));
-    const fallbackById = {};
-    computedFallback.forEach(s => { if (s && s.id) fallbackById[s.id] = s; });
+        })));
 
-    const subRows = (regObj && Array.isArray(regObj.subRegions) && regObj.subRegions.length)
-      ? regObj.subRegions.map(sr => {
-        const fb = fallbackById[sr.id] || {};
-        return Object.assign({}, fb, sr, {
-          notes: sr.notes || fb.notes || '',
-          tempLabel: sr.tempLabel || fb.tempLabel || '',
-          moistLabel: sr.moistLabel || fb.moistLabel || '',
-          magicLabel: sr.magicLabel || fb.magicLabel || '平稳',
-          axes: sr.axes || fb.axes || null
-        });
-      })
-      : computedFallback;
+    const subRows = computedFallback;
 
-    const headIconKey = regObj ? ((regObj.special && !regObj.special.isGlobalBanner) ? regObj.special.icon : (regObj.base ? regObj.base.icon : 'partly')) : 'partly';
+    const headBase = (subDetailView && subDetailView.base) || (regObj && regObj.base);
+    const headIconKey = subDetailView?.localSurprise?.icon || (regObj && regObj.special && !regObj.special.isGlobalBanner ? regObj.special.icon : (headBase ? headBase.icon : 'partly'));
     if (pop.style && typeof pop.style.setProperty === 'function') {
       pop.style.setProperty('--aw-sub-head-bg', SUBREG_CLIMATE_TINT[headIconKey] || SUBREG_CLIMATE_TINT.partly);
     }
@@ -564,7 +525,8 @@ function createMapHudPanels(ctx) {
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
     const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}:${Boolean(UI.continentalMeshOn)}:${UI.activeLandmarksCount || 0}`;
-    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
+    const rowSurpriseSig = subDetailView && subDetailView.localSurprise ? `${subDetailView.localSurprise.name}:${subDetailView.localSurprise.tier}` : '';
+    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${rowSurpriseSig}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
 
@@ -575,10 +537,12 @@ function createMapHudPanels(ctx) {
     const markersList = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const rowsHtml = subRows.length
       ? subRows.map(sr => {
-        const hasSp = sr.special && !sr.special.isGlobalBanner;
-        const iconKey = hasSp ? (sr.special.icon || (sr.base ? sr.base.icon : 'partly')) : (sr.base ? sr.base.icon : 'partly');
+        const rowSurprise = sr.isHere && subDetailView ? subDetailView.localSurprise : null;
+        const hasSp = (sr.special && !sr.special.isGlobalBanner) || rowSurprise;
+        const specialName = rowSurprise?.name || (sr.special && !sr.special.isGlobalBanner && sr.special.name);
+        const iconKey = (rowSurprise && rowSurprise.icon) || (sr.special && !sr.special.isGlobalBanner && sr.special.icon) || (sr.base ? sr.base.icon : 'partly');
         const spPill = hasSp
-          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(sr.special.name)}" style="font-size:10px;padding:1px 6px">${esc(sr.special.name)}</button>`
+          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(specialName)}" style="font-size:10px;padding:1px 6px">${esc(specialName)}${rowSurprise ? ' · 本轮偶遇' : ''}</button>`
           : '';
         const isRowHl = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId === sr.id || (!UI.activeHighlightSubId && UI.activeHighlightRegionAll)));
         const baseSrSpec = SUBREGION_BY_ID[sr.id] || sr;
@@ -607,6 +571,7 @@ function createMapHudPanels(ctx) {
             <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${spPill}<span style="font-weight:700">${esc(sr.base ? sr.base.label : '')}</span></span>
           </div>
           ${sr.notes ? `<div class="aw-note-muted" style="font-size:10px;line-height:1.42">${esc(sr.notes)}</div>` : ''}
+          ${rowSurprise ? `<div class="aw-note-muted" data-aw-sr-surprise="${esc(rowSurprise.name)}" style="font-size:10px;line-height:1.42">局部偶遇：${esc(rowSurprise.name)}${rowSurprise.tier ? ` · ${esc(rowSurprise.tier)}` : ''}｜${esc(rowSurprise.summary || '')}</div>` : ''}
           ${barsHtml}
         </div>`;
       }).join('')

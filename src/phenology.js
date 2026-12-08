@@ -532,18 +532,10 @@ function computePressureSlots(snapshot = {}, history, extensions, options) {
   return replayPressure(snapshot, readSite(snapshot), history, extensions, options).slots;
 }
 
-function phenoBuildBannerItems(picked, active) {
-  const seen = new Set();
-  return [picked, ...active].flatMap(entry => {
-    if (!entry?.name || entry.disabled || seen.has(entry.name)) return [];
-    const { name, durationText = '', scopeText = '', salienceText = '', summary = '' } = entry;
-    const broad = /\b(?:region|continental|global)\b/i.test(scopeText) || /大区|全大陆|全域/.test(scopeText);
-    const prominent = /\b(?:severe|extreme)\b/i.test(salienceText) || /显著|极端/.test(salienceText)
-      || ['severe', 'extreme'].includes(entry.rule?.severity);
-    if (!broad && !prominent) return [];
-    seen.add(name);
-    return [{ name, durationText, scopeText, salienceText, summary, icon: 'magic' }];
-  });
+function phenoBuildBannerItems(picked) {
+  if (!picked?.name || picked.disabled || picked.rule?.severity !== 'extreme') return [];
+  const { name, durationText = '', scopeText = '', salienceText = '', summary = '' } = picked;
+  return [{ name, durationText, scopeText, salienceText, summary, icon: 'magic' }];
 }
 
 function evaluatePhenology(snapshot = {}, history, extensions, catalog, options = {}) {
@@ -656,7 +648,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     sourceFloor:msgId,siteKey:site.safetySite.siteKey,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id}));
   const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}过后，附近环境仍有余波。`:'';
   const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
-  const bannerItems = phenoBuildBannerItems(picked, active);
+  const bannerItems = phenoBuildBannerItems(picked);
   return { slots, entries, active, eligible, probabilities, picked, sampled, bannerItems,
     ...(auditDraw && { auditDraw, auditPickedWeight: pickedRow?.weight }), releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1), projection: projectPhenology(site, slots, options.projectionText ?? catalog?.environmentText?.phenology) };
 }

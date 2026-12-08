@@ -16,7 +16,7 @@ const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatu
 const { hashStr } = require('./poolKernel');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { parseWorldTime, resolveOpeningTime } = require('./calendar');
-const { computeWorldWeather, computeRegionSubRegions, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel, weatherFixedGlobalVisible } = require('./engine');
+const { computeWorldWeather, computeRegionSubRegions, weatherProjectCurrentObservation, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel, weatherFixedGlobalVisible } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
   loadMemoBook, ackMemoTurn, buildTurnKey, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
@@ -37,18 +37,6 @@ const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots 
 const { buildImpactIndex, collectImpactContributions } = require('./impactBridge');
 const { buildVirtualGreenLightIndex, buildWorldMaterialsPrompt, readNextTurnCues, prepareNextTurnCuesPatch,
   queueNextTurnCue, ackNextTurnCues, w3EntryRef, w3RefKey, w3NarrativeOnly, W3_CUE_VAR } = require('./virtualGreenLight');
-
-function turnProjectPhenologyBanners(snapshot, phenology) {
-  const banners = phenology?.bannerItems || [];
-  if (!banners.length) return snapshot;
-  const globals = new Map((snapshot.globalPhenomena || []).map(row => [row.name, row]));
-  for (const banner of banners) {
-    const existing = globals.get(banner.name);
-    globals.set(banner.name, existing ? { ...existing, ...banner, icon: existing.icon || banner.icon }
-      : { ...banner, kind: 'phenology' });
-  }
-  return { ...snapshot, globalPhenomena: [...globals.values()] };
-}
 
 function turnAuditPromptBlocks(text, items) {
   const ranges = [];
@@ -889,9 +877,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               location:sameSite?thin.environment.location||live.environment?.location:live.environment.location,axes:thin.environment.axes||live.environment?.axes,
               ecology:sameSite?thin.environment.ecology||live.environment?.ecology:live.environment.ecology,weather:thin.environment.weather||live.environment?.weather,
               celestial:sameSite?thin.environment.celestial||live.environment?.celestial:live.environment.celestial}):live.environment;
+            const localSurprise = thin.localSurprise ?? null;
+            const savedBase = thin.currentBase || thin.environment?.weather;
+            const base = savedBase ? { ...savedBase, ...(localSurprise ? {localSurpriseName:localSurprise.name,
+              localSurpriseTier:localSurprise.tier ?? localSurprise.kind} : {}) } : live.currentRegion.base;
+            const currentRegion = { ...weatherProjectCurrentObservation(live.currentRegion, base, localSurprise, thin.localCandidate), environment:restoredEnvironment };
+            const currentSubRegion = currentRegion.subRegions.find(sub => sub.id === currentRegion.activeSubRegionId) || null;
             return domainFrozenDto({...live,time:thin.time||live.time,location:sameSite?{...live.location,...thin.location}:live.location,environment:restoredEnvironment,
-              currentRegion:{...live.currentRegion,environment:restoredEnvironment},
-              celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
+              regions:{...live.regions,[currentRegion.id]:currentRegion},currentRegion,currentSubRegion,
+              celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise,seed:thin.seed||live.seed});
           }
           if(row?.snapshot){
             const saved=row.snapshot;
@@ -1272,8 +1266,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const subRegions = operations.getRegionSubRegions(regionId, snapOverride);
           const subRegion = subRegions.find(sub => sub.id === subRegionId) || null;
           const site = subRegion || row;
-          return { ...row, subRegions, subRegion, moistLabel: resolveDisplayMoistLabel(site.base, site.axes),
-            schedule: { todayPeriods: row.todayPeriods || [], forecast: row.forecast || [] } };
+          const schedule = !subRegion || subRegion.id === row.activeSubRegionId ? row : subRegion;
+          const isCurrentSite = regionId === snapOverride.location?.regionId && (!subRegionId || subRegion?.id === row.activeSubRegionId);
+          return { ...row, subRegions, subRegion, base: site.base, moistLabel: resolveDisplayMoistLabel(site.base, site.axes),
+            localSurprise: isCurrentSite ? snapOverride.localSurprise ?? null : null,
+            candidates: isCurrentSite ? row.candidates : (subRegion?.macroCandidates || row.candidates?.filter(candidate => !candidate.isLocalOnly) || []),
+            schedule: { todayPeriods: schedule.todayPeriods || [], forecast: schedule.forecast || [], forecastNext: schedule.forecastNext || [] } };
         },
         evaluateItemNDim(id, itemId, opts = {}) {
           const snapshot = STATE.lastSnapshot;
@@ -1678,17 +1676,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
           let reduced;
           let renderReceipts = [];
-          let resolvedPhenology;
+          let deliveredPhenologyBanners = [];
           let deliveredEntries = [];
           let breakdown;
           let cueDeliveryIds = [];
-          const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
+          const saved = saveWeatherToChat(h, msgId, snap, null, phenology => {
+            if (phenology) nextPhenology = { ...phenology, bannerItems: deliveredPhenologyBanners };
+          }, null, {
             auditInjection, persistFloor: completedAssistant || hostIsUserMessage(message) && hostIsCompletedChatMessage(message),
             persistStory: collect || alreadyGenerated,
             evaluate: (history, vars) => {
               const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap);
               snap=evaluated.resolvedSnapshot;
-              resolvedPhenology = evaluated.outputs.phenology;
               return evaluated;
             },
             reduce: (evaluated, vars) => {
@@ -1716,8 +1715,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
                 && ['weather', 'phenology'].includes(row.ref?.domain));
               deliveredEntries = cuesDelivered.map(({ ref }) => (catalogs[ref.domain]?.all || [])
                 .find(entry => w3EntryRef(entry, ref.domain)?.entryId === ref.entryId)).filter(Boolean);
-              if (computed.patch.astaria_weather_inject?.text && evaluated.outputs.phenology?.picked) {
+              if (prompts.phenomenonCue && computed.patch.astaria_weather_inject?.text?.includes(prompts.phenomenonCue)) {
                 deliveredEntries.push(evaluated.outputs.phenology.picked);
+                deliveredPhenologyBanners = evaluated.outputs.phenology.bannerItems || [];
               }
               if (auditInjection) auditProjection = { evaluated, prompts, rendered: computed };
               const floor = prompts.floor;
@@ -1778,8 +1778,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             if (hasNewGrant || (!isTurnAcked && hasActivePhenom)) glow = true;
             else if (isTurnAcked) glow = false;
           }
-          // Broad phenology rows are a display projection, not extra weather prompt lines or impacts.
-          return { snap: turnProjectPhenologyBanners(snap, resolvedPhenology), stamp, reduced, breakdown, auditReport, preSendStamp };
+          return { snap, stamp, reduced, breakdown, auditReport, preSendStamp };
         });
       } catch (e) {
         for (const key of Object.keys(STATE.creature)) {
@@ -2038,6 +2037,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getRegionSubRegions: (rid, snapRef) => {
         const s = snapRef || STATE.lastSnapshot;
         if (!s) return [];
+        const savedRows = s.regions?.[rid]?.subRegions;
+        if (Array.isArray(savedRows)) return savedRows;
         const pins = loadChasePins(h);
         const chasedSet = new Set(s.chasedNames || []);
         (pins.items || []).forEach(p => {

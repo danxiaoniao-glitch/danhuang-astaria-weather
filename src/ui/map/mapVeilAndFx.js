@@ -840,7 +840,7 @@ function createMapVeilAndFx(ctx) {
       });
       phenoBanners.forEach(pb => {
         if (!pb || !pb.name || globalList.some(g => g.name === pb.name)) return;
-        const durText = pb.durationText ? ` · 持续：${pb.durationText}` : (pb.scopeText ? ` · ${pb.scopeText}` : ' · 广域显现');
+        const durText = pb.durationText ? ` · 持续：${pb.durationText}` : (pb.scopeText ? ` · ${pb.scopeText}` : '');
         html += `<button type="button" class="aw-global-banner aw-global-banner--mana" data-aw-pheno-jump="${esc(pb.name)}" title="${esc(pb.summary || pb.name)}（大型现象显现 · 点击查看图鉴）">${renderWeatherIcon(pb.icon || 'magic', UI.iconMode, 13)}<span>${esc(pb.name)}${esc(durText)}</span></button>`;
       });
       html += '</div>';
@@ -854,11 +854,11 @@ function createMapVeilAndFx(ctx) {
         if (!slot || !Number.isFinite(slot.value)) return '';
         return `<span class="aw-pheno-hud-slot">${esc(slot.label || fallbackLabel)} ${Math.round(slot.value)}${slot.released ? '·宣泄' : ''}</span>`;
       }).filter(Boolean);
-      const picked = phenology.picked;
+      const visibleNames = [...globalList, ...phenoBanners].map(item => item && item.name).filter(Boolean);
       const bodyHtml = slotChips.length
         ? slotChips.join('<span class="aw-pheno-hud-sep" aria-hidden="true">｜</span>')
         : esc(phenology.projection?.cue || '暂无蓄压数据');
-      html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${picked ? `<span class="aw-pheno-hud-picked">｜ 显现：${esc(picked.name)}</span>` : ''}</span></div>`;
+      html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${visibleNames.length ? `<span class="aw-pheno-hud-picked">｜ 显现：${esc([...new Set(visibleNames)].join('、'))}</span>` : ''}</span></div>`;
     }
 
     if (ephemeris) {

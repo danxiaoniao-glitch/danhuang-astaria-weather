@@ -471,6 +471,7 @@ function buildPromptResult(snapshot, extraOpts) {
   }
 
   return { text: lines.join('\n'), fullDeliveredNames, ...(auditItems && { auditItems }),
+    ...(phenology === opt.phenology?.picked && phenomenonText ? {phenomenonCue: phenomenonText} : {}),
     ...(!continued && phenology?.rule && phenomenonText ? {phenomenonFull: [phenology.id]} : {}) };
 }
 
@@ -605,8 +606,12 @@ function buildCompactSnapshot(snapshot) {
     chasePins: Array.isArray(snapshot.chasePins) ? snapshot.chasePins : [],
     localSurprise: snapshot.localSurprise ? {
       kind: snapshot.localSurprise.kind,
+      tier: snapshot.localSurprise.tier,
       name: snapshot.localSurprise.name,
-      summary: snapshot.localSurprise.summary
+      summary: snapshot.localSurprise.summary,
+      icon: snapshot.localSurprise.icon,
+      effects: snapshot.localSurprise.effects,
+      overridesBase: snapshot.localSurprise.overridesBase
     } : null,
     regions: compactRegions
   };
@@ -621,7 +626,9 @@ function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked
   const thin={ thinVersion:2, msgId, snapshot:compact?{
     version:compact.version,time:compact.time,timeSource:compact.timeSource,timeProvisional:compact.timeProvisional,location:compact.location,environment,
     celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
-    localSurprise:compact.localSurprise,seed:snapshot?.seed ?? compact.environment?.seed
+    currentBase:snapshot?.currentRegion?.base,localSurprise:compact.localSurprise,
+    localCandidate:snapshot?.currentRegion?.candidates?.find(row=>row.channel==='local'&&row.picked),
+    seed:snapshot?.seed ?? compact.environment?.seed
   }:null };
   const sourceRegion=snapshot?.currentRegion || snapshot?.regions?.[compact?.location?.regionId];
   const special=(snapshot?.currentSubRegion || sourceRegion?.subRegions?.find(row=>row.id===compact?.location?.subRegionId) || sourceRegion)?.special;
@@ -726,7 +733,8 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       creature: creatureText,
       material: evaluated?.outputs?.material || { promptText: '' },
       floor:pendingFloor,
-      weatherAuditItems: promptRes.auditItems
+      weatherAuditItems: promptRes.auditItems,
+      phenomenonCue: promptRes.phenomenonCue
     }) : {
       [VAR_INJECT]: injectObj,
       ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})

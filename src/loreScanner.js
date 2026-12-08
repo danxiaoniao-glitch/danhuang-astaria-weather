@@ -715,7 +715,7 @@ function parseLoreEntries(rawEntries, opts) {
     const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
     const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody);
     const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
-    const explicitTier=extractField(content,['天象层级','气象层级']);
+    const explicitTier=w3Dossier.fields['天象层级'] || w3Dossier.fields['气象层级'] || extractField(content,['天象层级','气象层级']);
     const cardEffects=parseWeatherEffectFields(fields);
     const legacy=normalizeWeatherRule(readAstariaRuleBlock(raw.content,'rules'));
     const preset=weatherLegacyPresets[name];
@@ -742,7 +742,7 @@ function parseLoreEntries(rawEntries, opts) {
     const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向']);
     const periods = /(?:全天|全日|不限)/.test(String(periodText || '')) ? null : parsePeriods(periodText);
 
-    const explicitIcon = extractField(content, ['气象图标', '图标']);
+    const explicitIcon = w3Dossier.fields['气象图标'] || w3Dossier.fields['图标'] || extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);
     const weatherCondition = inferWeatherCondition(name, content);
     const imageUrls = extractImageUrls(hasNatural?body:raw.content);
@@ -750,12 +750,17 @@ function parseLoreEntries(rawEntries, opts) {
 
     const defaults=tier==='disaster'?{effects:{disasterTier:'L2'}}:{};
     const inferred={schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}};
-    const grounded=hasNatural?validateXsmIR({...natural.ir,tier}):natural;
+    // Wrapper fields are the W3 dossier layer, not explicit structured overrides.
+    // In particular its three geography levels form a union, not legacy geo gates.
+    const grounded=hasNatural?validateXsmIR({...natural.ir,tier,items:natural.ir.items.filter(item=>!item.dossier)}):natural;
+    const compiledDossier=natural.ir.items.some(item=>item.dossier)
+      ? validateXsmIR({...natural.ir,items:natural.ir.items.filter(item=>item.dossier)}).patch : null;
     const paths=hasNatural?Object.entries(grounded.patch).flatMap(([group,values])=>['geo','time'].includes(group)?Object.keys(values||{}).map(k=>`${group}.${k}`):[]):[];
     const legacyPaths=[['geo','allowedRegions','regionIds'],['time','allowedPeriods','periods']].filter(([g,a,c])=>Object.hasOwn(legacy[g]||{},a)&&!Object.hasOwn(legacy[g]||{},c)).map(([g,a])=>`${g}.${a}`);
     const authored=hasNatural?mergeThreeLayerRules({},normalizeWeatherRule(legacy,{naturalPaths:legacyPaths}),grounded):null;
     const declaration=authored?.rule||legacy;
-    const dossier=w3Entity?.rule;
+    const dossier=w3Entity && { ...w3Entity.rule, ...(compiledDossier?.axes ? {axes:compiledDossier.axes} : {}),
+      ...(compiledDossier?.sky?.groups ? {skyGroups:compiledDossier.sky.groups} : {}) };
     const flatMonths=explicitMonths && poolAdmMonths(explicitMonths);
     const flatPeriods=explicitPeriods && poolAdmPeriods(explicitPeriods);
     const dossierConstraints=flatMonths||flatPeriods?{...dossier,
@@ -801,7 +806,8 @@ function parseLoreEntries(rawEntries, opts) {
     }
     // Explicit legacy scope fields and W3 scope must not be intersected with a
     // previously derived 出现大区/常见地带 fallback.
-    const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
+    const dossierScope=compiledDossier?.geo?.dossierScope || w3Entity?.geoScope;
+    const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&dossierScope?.declared?dossierScope:null;
     const cadence = Object.fromEntries(loreScannerAdmissionFields.map(key => [key, w3Entity?.fields?.[key] || fields[key] || extractField(body, [key])]));
     const admission=poolAdmResolve({name,body:content,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
     if (admission.poolEligible === false) {

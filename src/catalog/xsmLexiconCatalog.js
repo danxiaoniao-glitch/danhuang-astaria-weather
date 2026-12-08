@@ -5,6 +5,15 @@ const { CREATURE_RARITIES } = require('./creatureEcologyCatalog');
 const xsmYamlLexicon = (() => {
   const sections=Object.fromEntries(['环境条件','生态偏好','抽选调度','环境修正','伴生修正','跨槽余波'].map(k=>[k,k]));
   Object.assign(sections,{触发条件:'环境条件',出现门限:'环境条件'});
+  const weatherDossier = {
+    header: /^(?:自然|元素|星穹|魔力|神恩|尊位|灾厄|微观)天象[-－—]\s*\S.*$/,
+    geo: ['出现大区','出现子区','出现城市/区域','排除大区','排除子区','排除城市/区域','排除地点'],
+    fields: {
+      天象层级: ['tier'], 气象层级: ['tier'], 气象图标: ['icon'], 图标: ['icon'],
+      出现地貌: ['biomeIds'], 时令: ['time','months'], 触发时段: ['time','periods'],
+      天色前提: ['sky','groups'], 三维约束: ['axes']
+    }
+  };
   const fields={weather:{},creature:{},phenology:{},plant:{},material:{}},enums={};
   const add=(d,p,n,kind,target,extra={})=>{
     const [label,...aliases]=n.split('|');const spec={key:label,label,kind,target:target?target.split('.'):[],status:'active',...extra};
@@ -18,7 +27,7 @@ const xsmYamlLexicon = (() => {
   const sharedRows=rows=>rows.map(({names,id})=>[names,id]);
   e('tier',sharedRows(WEATHER_TIER_ROWS));
   e('disaster',pairs('剧烈天象|L1|剧烈天象(L1)/自然天灾|L2|自然天灾(L2)/超常灾厄|L3|超常灾厄(L3)','L1 L2 L3'));
-  e('icon',pairs('晴日|晴/晴夜/间晴/阴云/浓雾/风/雨/雷暴/降雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
+  e('icon',pairs('晴日|晴|晴朗/晴夜/间晴/阴云/浓雾|雾岚/风|风系/雨|降雨/雷暴/降雪|冰雪/沙暴/星穹|极光|流星/魔力/神恩/尊位/灾厄','sun moon partly cloudy fog wind rain thunder snow sand_heat celestial mana grace sovereign disaster'));
   const xsmPeriodAliases={morning:'morning|dawn|晨|清晨',noon:'noon|day|午|正午|白昼',dusk:'dusk|暮',night:'night|深夜|夜'};
   e('period',[...CALENDAR_PERIOD_TERMS.map(({id,label},i)=>[[label,PERIODS[i].label,xsmPeriodAliases[id]].filter(Boolean).join('|'),id]),['全天|不限|all',['all']],['白昼',['morning','noon','dusk']],['晨暮',['morning','dusk']]]);
   const xsmWeatherRows=sharedRows(SKY_WEATHER_ROWS.filter(row=>row.names));
@@ -120,7 +129,7 @@ const xsmYamlLexicon = (() => {
     }
   }
   const freeze=o=>{if(o&&typeof o==='object'&&!Object.isFrozen(o)){Object.values(o).forEach(freeze);Object.freeze(o);}return o;};
-  return freeze({version:1,sections,fields,enums,units:{celsius:['℃','°C'],index:['%','％'],duration:{时段:1,槽:1,天:4,日:4}},levels:{pulse:{微升:.08,中升:.16,强升:.28,微降:-.08,中降:-.16,强降:-.28},aftermath:{小幅抬升:6,明显抬升:12,剧烈抬升:20,小幅回落:-6,明显回落:-12,剧烈回落:-20},slot:{低谷:[0,18],低平稳定:[0,45],趋势渐浓:[45,88],积压爆发:[88]}}});
+  return freeze({version:1,sections,fields,enums,weatherDossier,units:{celsius:['℃','°C'],index:['%','％'],duration:{时段:1,槽:1,天:4,日:4}},levels:{pulse:{微升:.08,中升:.16,强升:.28,微降:-.08,中降:-.16,强降:-.28},aftermath:{小幅抬升:6,明显抬升:12,剧烈抬升:20,小幅回落:-6,明显回落:-12,剧烈回落:-20},slot:{低谷:[0,18],低平稳定:[0,45],趋势渐浓:[45,88],积压爆发:[88]}}});
 })();
 const RULE_PREDICATE_OPERATORS = Object.freeze({ equal: '==', notEqual: '!=', greater: '>', greaterOrEqual: '>=', less: '<', lessOrEqual: '<=' });
 const DOMAIN_SIGNAL_PRESETS = Object.freeze({

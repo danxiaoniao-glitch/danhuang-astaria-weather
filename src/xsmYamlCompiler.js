@@ -2,7 +2,7 @@ const { xsmYamlLexicon } = require('./xsmYamlLexicon');
 const { PHENO_SLOT_DOSSIER_CODES, PHENO_SEVERITY_CODES, PHENO_VALENCE_CODES, SKY_DOSSIER_WEATHER_CODES, SKY_JUST_CLEARED_LABEL, WEATHER_TIER_CODES } = require('./catalog/domainSignalCatalog');
 const { FESTIVALS } = require('./calendar');
 const { biomeLexResolve } = require('./biomeLexicon');
-const { poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmResourceWeight } = require('./poolAdmission');
+const { poolAdmParseGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmResourceWeight } = require('./poolAdmission');
 
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
@@ -23,22 +23,41 @@ function splitEntrySections(rawContent,domain){
   const legacyBlocks=comments.filter(m=>new RegExp(`^<%#\\s*astaria-${xsmYamlProtocols[domain]}:v1\\b`).test(m[0])).map(m=>({key:xsmYamlProtocols[domain],start:m.index,end:m.index+m[0].length,line:lineAt(m.index),endLine:lineAt(m.index+m[0].length-1),indent:0,text:m[0]}));
   const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':row.text);
   const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)),firstHeader=xsmYamlHeader.exec(safe[first]||'');
-  let indent=firstHeader?.[1].length??0;
-  if(firstHeader&&!firstHeader[3].trim()&&!/^(?:能力|材料价值|景象|旅人手记|核心定义|生态与习性|外形|栖息地|技能|掉落)$/.test(firstHeader[2])&&!xsmYamlOwn(xsmYamlLexicon.sections,firstHeader[2])&&!xsmYamlNewEntity.has(firstHeader[2])){
+  const weatherDossier=domain==='weather'?xsmYamlLexicon.weatherDossier:null;
+  const next=first+1+safe.slice(first+1).findIndex(s=>s.trim()&&!/^\s*#/.test(s));
+  const wrapper=[first,next].find(i=>{
+    const m=xsmYamlHeader.exec(safe[i]||'');
+    return weatherDossier&&m&&!m[3].trim()&&weatherDossier.header.test(m[2])&&m[1].length===(firstHeader?.[1].length??0);
+  });
+  let indent=firstHeader?.[1].length??0, wrapperEnd=wrapper;
+  if(wrapper!==undefined){
+    const outer=xsmYamlHeader.exec(safe[wrapper])[1].length;
+    wrapperEnd=wrapper+1;
+    while(wrapperEnd<lines.length&&(!safe[wrapperEnd].trim()||/^\s*#/.test(safe[wrapperEnd])||/^\s*/.exec(safe[wrapperEnd])[0].length>outer))wrapperEnd++;
+    const children=safe.slice(wrapper+1,wrapperEnd).map(s=>xsmYamlHeader.exec(s)).filter(Boolean);
+    if(children.length)indent=Math.min(...children.map(m=>m[1].length));
+  }else if(firstHeader&&!firstHeader[3].trim()&&!/^(?:能力|材料价值|景象|旅人手记|核心定义|生态与习性|外形|栖息地|技能|掉落)$/.test(firstHeader[2])&&!xsmYamlOwn(xsmYamlLexicon.sections,firstHeader[2])&&!xsmYamlNewEntity.has(firstHeader[2])){
     const child=safe.slice(first+1).find(s=>s.trim()&&!/^\s*#/.test(s)),sub=xsmYamlHeader.exec(child||'');
     if(sub&&sub[1].length>indent)indent=sub[1].length;
   }
+  // A category heading and display-only tier/icon are also emitted by the legacy editor.
+  // Activate dossier YAML only when the wrapper actually contains a V2 rule field.
+  const hasWeatherDossier=wrapper!==undefined&&safe.slice(wrapper+1,wrapperEnd).some(line=>{
+    const m=xsmYamlHeader.exec(line);
+    return m&&m[1].length===indent&&(weatherDossier.geo.includes(m[2])||['出现地貌','天色前提','三维约束'].includes(m[2]));
+  });
   const sections=[],remove=[];let natural=false;
   for(let i=0;i<lines.length;i++){
     const m=xsmYamlHeader.exec(safe[i]);if(!m||m[1].length!==indent||m[2].startsWith('#'))continue;
     const key=m[2],section=xsmYamlOwn(xsmYamlLexicon.sections,key)?xsmYamlLexicon.sections[key]:undefined;
+    const dossier=hasWeatherDossier&&i>wrapper&&i<wrapperEnd&&(weatherDossier.geo.includes(key)||xsmYamlOwn(weatherDossier.fields,key));
     const field=xsmYamlOwn(xsmYamlLexicon.fields[domain]?.[''],key)||xsmYamlOwn(xsmYamlFlat,key);
-    if(!section&&!xsmYamlNewEntity.has(key)&&!field)continue;
-    const ownNew=Boolean(section||xsmYamlNewEntity.has(key));
+    if(!section&&!xsmYamlNewEntity.has(key)&&!field&&!dossier)continue;
+    const ownNew=Boolean(section||xsmYamlNewEntity.has(key)||dossier);
     let end=i+1,last=i;
     while(end<lines.length){const s=safe[end];if(!s.trim()||/^\s*#/.test(s)){end++;continue;}if((/^\s*/.exec(s)[0].length)<=indent)break;last=end++;}
     const a=lines[i].start,b=lines[last].end;
-    sections.push({key,start:a,end:b,line:i+1,endLine:last+1,indent,text:raw.slice(a,b)});
+    sections.push({key,start:a,end:b,line:i+1,endLine:last+1,indent,text:raw.slice(a,b),...(dossier?{dossier:true}:{})});
     if(ownNew){remove.push([a,b]);natural=true;}
     i=last;
   }
@@ -126,7 +145,7 @@ function parseSafeNaturalYaml(split){
       if(!rows.length)continue;
       const row=rows[at++],[key,text]=keyVal(row.text,row.line,sectionPath),value=valueOf(text,row,sectionPath,0);
       if(at!==rows.length)syntax(rows[at].line,sectionPath);
-      ast.push({kind:'map',entries:[{key,line:row.line,value}],line:row.line});
+      ast.push({kind:'map',entries:[{key,line:row.line,value,...(span.dossier?{dossier:true}:{})}],line:row.line});
     }catch(e){diagnostics.push(e.diag||xsmYamlDiagnostic('INVALID_YAML_SYNTAX',span.line,sectionPath,'无法解析规则节。','核对冒号、引号和缩进。'));}
   }
   return {ast,diagnostics:xsmYamlOrdered(diagnostics)};
@@ -312,9 +331,46 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     const table=fields[parent],s=xsmYamlOwn(table,row.key)?table[row.key]:undefined;
     if(!s){if(!parent&&xsmYamlNewEntity.has(row.key))reserved(row,fieldPath);else if(parent)unknown(row,fieldPath,Object.keys(table||{}));return;}
     const v=read(row.value,fieldPath,s,parent);
-    pending.push({space:spaces[parent],key:s.key,target:s.target,fieldPath,line:row.line,value:v??null,status:s.status==='reserved'?'reserved':v===undefined?'invalid':'valid',spec:s,fallback});
+    pending.push({space:spaces[parent],key:s.key,target:s.target,fieldPath,line:row.line,value:v??null,status:s.status==='reserved'?'reserved':v===undefined?'invalid':'valid',spec:s,fallback,...(row.dossier?{dossier:true}:{})});
   }
+  const dossierGeo={};
   for(const root of parsed.ast)for(const row of root.entries){
+    if(row.dossier){
+      const {geo,fields: specs}=xsmYamlLexicon.weatherDossier;
+      const target=geo.includes(row.key)?['geo','dossierScope']:specs[row.key];
+      const addDossier=(key,path,value,line=row.line)=>pending.push({space:path[0]==='tier'||path[0]==='icon'?'entity':'gate',
+        key,target:path,fieldPath:line===row.line?row.key:`${row.key}.${key}`,line,value:value??null,status:value===undefined?'invalid':'valid',fallback:true,dossier:true});
+      const text=words(row.value).join('、');
+      if(target[1]==='dossierScope'){
+        dossierGeo[row.key]=text;
+        addDossier(row.key,[],text);
+      }else if(target[0]==='tier'||target[0]==='icon'){
+        push(row,'',row.key,true);
+      }else if(row.key==='三维约束'){
+        if(row.value.kind!=='map'){if(!/^(?:无|不限)?$/.test(text))badEnum(row,row.key);continue;}
+        for(const child of row.value.entries){
+          const spec=fields.环境条件?.[child.key];
+          if(spec?.kind!=='interval'||spec.target[0]!=='axes'){unknown(child,`${row.key}.${child.key}`,['寒暑','水汽','魔力','摄氏度']);continue;}
+          addDossier(spec.key,spec.target,readInterval(child.value,`${row.key}.${child.key}`,spec),child.line);
+        }
+      }else if(row.key==='时令'){
+        const m=poolAdmMonths(text);
+        if(!m.valid)badEnum(row,row.key,['全年皆可','3月','3~5月']);
+        addDossier('适用月份',target,m.allowedMonths);
+        addDossier('排除月份',['time','excludedMonths'],m.excludedMonths);
+        addDossier('月份有效',['time','monthsValid'],m.valid);
+      }else if(row.key==='触发时段'){
+        const p=poolAdmPeriods(text);
+        if(!p.valid)badEnum(row,row.key,['昼夜皆可','清晨','正午','黄昏','夜晚']);
+        addDossier(row.key,target,p.allowedPeriods);
+        addDossier('时段有效',['time','periodsValid'],p.valid);
+      }else if(row.key==='天色前提'){
+        addDossier(row.key,target,poolAdmParseSky(text));
+      }else if(row.key==='出现地貌'){
+        addDossier(row.key,target,[...new Set(words(row.value).map(biomeLexResolve).filter(Boolean))]);
+      }
+      continue;
+    }
     const section=xsmYamlOwn(xsmYamlLexicon.sections,row.key)?xsmYamlLexicon.sections[row.key]:undefined;
     if(!section){
       if(xsmYamlOwn(xsmYamlFlat,row.key)){
@@ -345,6 +401,10 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     if(row.value.kind!=='map'){badEnum(row,row.key,Object.keys(fields[section]));continue;}
     for(const child of row.value.entries)push(child,section,`${row.key}.${child.key}`);
   }
+  if(Object.keys(dossierGeo).length){
+    const source=pending.find(i=>xsmYamlLexicon.weatherDossier.geo.includes(i.key));
+    pending.push({...source,key:'天象地域并集',target:['geo','dossierScope'],value:poolAdmParseGeo(dossierGeo,effectiveGeo)});
+  }
   const seen=new Map(),higher=new Set(pending.filter(i=>!i.fallback&&i.status==='valid').map(i=>`${i.space}/${i.key}`));
   for(const {spec,fallback,...i} of pending){
     if(fallback&&higher.has(`${i.space}/${i.key}`))continue;
@@ -367,7 +427,7 @@ function validateXsmIR(ir){
     if((k==='全局显现'&&v==='always'||k==='抽选通道'&&v==='global_fixed')&&valid.some(j=>j.space==='gate'&&!['星穹条件','适用大区','全域大区','排除大区'].includes(j.key))){
       warn(i,'固定全陆广播不执行这些普通门控；已忽略固定广播请求。');continue;
     }
-    if(d==='weather'&&(at('天象层级')?.value||ir.tier)==='disaster'&&i.space==='gate'&&!['适用大区','全域大区','适用子区','排除大区','排除子区'].includes(k)){warn(i,'宿主强制灾厄不执行常规概率门控。');continue;}
+    if(d==='weather'&&!i.dossier&&(at('天象层级')?.value||ir.tier)==='disaster'&&i.space==='gate'&&!['适用大区','全域大区','适用子区','排除大区','排除子区'].includes(k)){warn(i,'宿主强制灾厄不执行常规概率门控。');continue;}
     if(k==='伴生修正'&&v&&(at('生态位阶')?.value||ir.authorityTier)!=='apex_sovereign'){warn(i,'仅霸主尊位能生产同轮伴生偏移。');continue;}
     if(!i.target.length)continue;
     if(v&&typeof v==='object'&&v.closure==='[]'){
