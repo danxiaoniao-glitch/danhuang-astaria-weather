@@ -88,11 +88,12 @@ test('plant domains draw ordinary wild far candidates deterministically and let 
   const affinityAt = (view, editedFields = fields) => buildRegionalResources({ site: { environment: view }, catalogs: { plants: [{ ...entry, fields: editedFields }] } }).rows[0];
   assert.equal(gates(desert).terrain.hardGate, false);
   assert.equal(gates(desert).terrain.ok, true);
-  assert.deepEqual(affinityAt(desert).terrainAffinity, { matched: false, multiplier: .75, requested: ['森林'], required: ['forest'], unresolved: [] });
+  assert.deepEqual(affinityAt(desert).terrainAffinity, { matched: false, multiplier: .75, requested: ['森林'], required: ['forest'], requiredLabels: ['森林'], unresolved: [] });
   assert.equal(affinityAt(desert).weight, .2 * .75);
   assert.equal(affinityAt(envView).weight, .2 * 1.5);
   assert.equal(affinityAt(desert, { ...fields, 出现地貌: '无' }).weight, .2);
   assert.equal(affinityAt(desert, { ...fields, 出现地貌: undefined }).weight, .2);
+  assert.deepEqual(affinityAt(desert, { ...fields, 出现地貌: '战场、遗迹、沼泽' }).terrainAffinity.requiredLabels, ['战场', '遗迹', '沼泽']);
   assert.equal(gates({ ...envView, weather: { kind: 'clear' } }).sky.ok, false);
   assert.equal(gates({ ...envView, ecology: { habitatSafety: 51 } }).axes.ok, false);
   assert.equal(gates(envView, { ...fields, 出现时段: '夜晚、不存在的时段' }).period.valid, false);

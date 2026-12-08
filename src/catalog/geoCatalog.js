@@ -82,6 +82,8 @@ const GEO_SITE_TERRAIN_PATTERNS = Object.freeze({
   // Site context is stricter than a biome match: not every wilderness-style word
   // cancels a city's safety, nor does every coastal word imply usable water.
   naturalLeaf:/古战场|深沼|旷野|林间|森林|半岛$|海峡|外海|海面|航行|甲板|商船|冻海|破冰船|矿区|山道|天镜湖|云海|遗迹|大平原|河谷|内苍白海/,
+  outdoorsSuffix: /(?:郊区|郊外|镇外|城外|外围|周边|野外|荒野|草甸|林缘)$/,
+  outskirtsSuffix: /(?:郊区|郊外|镇外|城外|外围|周边)$/,
   water:/黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|海面|甲板|海船|船上|海底|海湾|外海|礁|湖|湿地|沼泽|深潭|河道|河床|暗河|温泉|热泉/,
   indoor:/室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/,
   alley:/小巷|窄巷|巷道|街巷/,

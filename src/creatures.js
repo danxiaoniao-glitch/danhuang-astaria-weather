@@ -1,7 +1,7 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
-  expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
+  expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
@@ -144,20 +144,15 @@ function parseSizeClass(name, text = '') {
 
 
 function classifyCreature(classification, sourceGroup, definition) {
-  const [kind, subtype = ''] = classification.split(/\s*[-－—]\s*/);
-  if (kind === '自然魔物') {
-    if (subtype.startsWith('亚龙类')) return '亚龙';
-    if (subtype.startsWith('传说级')) return '传说级';
-    return '自然';
-  }
-  const known = { 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' };
-  if (Object.hasOwn(known, kind)) return known[kind];
+  const category = loreCreatureMacroCategory(classification);
+  if (category) return category;
+  const [kind] = classification.split(/\s*[-－—]\s*/);
   if (/普通动物|家养|野兽|生态/.test(kind)) return '自然';
   if (kind) return kind;
   const expansionKind = /^(元素|死灵|异种|亚龙|神兽)拓展/.exec(sourceGroup)?.[1];
   if (expansionKind) return ({ 死灵: '不死', 神兽: '传说级' })[expansionKind] || expansionKind;
-  const inferredKind = /元素生物|不死生物|异种魔物/.exec(definition)?.[0];
-  return known[inferredKind] || '自然';
+  const inferredKind = /元素生物|不死生物|异种魔物|魔造生物|魔造使魔|人造造物/.exec(definition)?.[0];
+  return loreCreatureMacroCategory(inferredKind) || '自然';
 }
 
 const ALIAS_SEPARATOR = /[、，,；;／/|\n]+/;
@@ -471,7 +466,7 @@ function readEnvironment(context) {
   const season = SEASON_NAMES[time.seasonIndex] || SEASON_NAMES.find(name => String(time.season || '').includes(name));
   const site = readEcologySite({ location, subRegionId: location.explicitSubRegionId }, region, location.raw);
   return {
-    regionId, region, temperature: axes.temperature, moisture: axes.moisture, mana: axes.mana,
+    regionId, region, timePeriod: time.periodId, temperature: axes.temperature, moisture: axes.moisture, mana: axes.mana,
     safety: ecology.habitatSafety, intensity: ecology.habitatIntensity,
     hasWater: ecology.hasWater, maxSize: ecology.maxSize, period: ecology.effectivePeriod, season,
     weather: weather.label, activityBase: context.base || view.subRegionWeather?.[site.subRegionId] || weather,
@@ -487,8 +482,16 @@ function evaluateGates(creature, profile, env) {
   const inRange = creature.v2GeoScope ? poolAdmMatchGeo(creature.v2GeoScope,env.location) : creature.geography.regionIds.includes(env.regionId) && effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
   const sizeFits = SIZE_ORDER.indexOf(creature.sizeClass) <= SIZE_ORDER.indexOf(env.maxSize);
   const sleeping = profile.dormantSeasons.includes(env.season);
-  // Dawn and dusk can overlap both activity windows.
-  const wrongPeriod = (profile.schedule === 'night' && env.period === 'noon') || (profile.schedule === 'day' && env.period === 'night');
+  const periods = creature.rule?.periodSpec;
+  const currentPeriod = env.timePeriod ?? env.period;
+  const periodLimit = periods?.allowedPeriods || [];
+  const explicitPeriod = periods?.declared && (periods.valid === false || periodLimit.length > 0);
+  // Only inferred activity windows overlap at dawn/dusk; an authored whitelist is exact.
+  const wrongPeriod = explicitPeriod ? periods.valid === false || !periodLimit.includes(currentPeriod)
+    : (profile.schedule === 'night' && env.period === 'noon') || (profile.schedule === 'day' && env.period === 'night');
+  const periodReason = periods?.valid === false ? '世界书出现时段无法解析'
+    : explicitPeriod ? `仅在${periodLimit.map(id => PERIOD_TIP_LABELS[id] || id).join('、')}出现，当前为${PERIOD_TIP_LABELS[currentPeriod] || '未明时段'}`
+      : profile.schedule === 'night' ? '当前为白昼，夜行生物未活动' : '当前为夜间，昼行生物未活动';
   let climateBlock = '';
   if (profile.extremeCold && env.temperature >= 77 && (env.moisture <= 35 || env.temperature >= 88)) climateBlock = '炎热环境与极寒生境冲突';
   else if (profile.extremeHeat && env.temperature <= 16) climateBlock = '极寒环境无法维持高温生境';
@@ -499,7 +502,7 @@ function evaluateGates(creature, profile, env) {
   return [
     gate('地貌大区', inRange, '世界书记载此大区有分布', '世界书未记载此大区有分布'),
     gate('体型空间', sizeFits, `空间可容纳${SIZE_LABELS[creature.sizeClass]}生物`, `当地空间最多容纳${SIZE_LABELS[env.maxSize]}生物`),
-    gate('时段休眠', !sleeping && !wrongPeriod, '当前时段与季节允许活动', sleeping ? `${env.season}季休眠` : profile.schedule === 'night' ? '当前为白昼，夜行生物未活动' : '当前为夜间，昼行生物未活动'),
+    gate('时段休眠', !sleeping && !wrongPeriod, '当前时段与季节允许活动', sleeping ? `${env.season}季休眠` : periodReason),
     gate('冷暖生境', !climateBlock, '气候与水域条件通过底限', climateBlock)
   ];
 }

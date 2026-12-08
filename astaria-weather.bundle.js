@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-e97a1c1a';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-b3289347';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -141,6 +141,8 @@ const GEO_ECOLOGY_TERRAIN_ALIASES= Object.freeze({rainforest:'forest',port:'coas
 const GEO_SITE_LABELS= Object.freeze({coast:GEO_BIOME_LABELS.coast,forest:GEO_BIOME_LABELS.forest,cold:'高寒',desert:'荒漠',swamp:GEO_BIOME_LABELS.swamp,volcanic:GEO_BIOME_LABELS.volcano,citySquare:GEO_BIOME_LABELS.town,indoor:'室内',sanctuary:'结界庇护'});
 const GEO_SITE_TERRAIN_PATTERNS= Object.freeze({
 naturalLeaf:/古战场|深沼|旷野|林间|森林|半岛$|海峡|外海|海面|航行|甲板|商船|冻海|破冰船|矿区|山道|天镜湖|云海|遗迹|大平原|河谷|内苍白海/,
+outdoorsSuffix:/(?:郊区|郊外|镇外|城外|外围|周边|野外|荒野|草甸|林缘)$/,
+outskirtsSuffix:/(?:郊区|郊外|镇外|城外|外围|周边)$/,
 water:/黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|海面|甲板|海船|船上|海底|海湾|外海|礁|湖|湿地|沼泽|深潭|河道|河床|暗河|温泉|热泉/,
 indoor:/室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/,
 alley:/小巷|窄巷|巷道|街巷/,
@@ -2996,8 +2998,13 @@ if(!scope)return true;
 const rid=site.regionId,sid=site.geoScopeSubRegionId===undefined?site.subRegionId:site.geoScopeSubRegionId;
 const raw=site.raw||site.siteName||'';
 const terms=poolAdmList([...(site.landmarkTerms||[]),site.landmark?.name||'',raw]);
-const leaf=poolAdmText(raw).split(/[·>＞/／]+/).at(-1)?.trim();
-const hasTerm=term=>terms.includes(term)||leaf===term;
+const parts=poolAdmText(raw).split(/[-－—·>＞/／\s]+/).filter(Boolean);
+const leaf=parts.at(-1)||'';
+const suffix=GEO_SITE_TERRAIN_PATTERNS.outskirtsSuffix;
+const base=suffix.test(leaf)? leaf.replace(suffix,''):'';
+const settlementBase=leaf.replace(/(?<=[镇城])(?:内|外)$/,'');
+const adjacentPlace=!base&& suffix.test(leaf)? parts.at(-2):'';
+const hasTerm=term=>terms.includes(term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
 if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
 if(scope.excludedPlaces?.some(hasTerm))return false;
 if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;
@@ -4796,7 +4803,9 @@ const selectedSub= sub&& sub.regionId=== region?.id&&(location.explicitSubRegion
 const localParts= parts.filter(part=>!macroNames.includes(part)|| royalAlias);
 const leaf= localParts.at(-1)|| '';
 const finalTerrain= LOCALITY_INDOOR.test(leaf)&& !SAFETY_NATURAL_LEAF.test(leaf)? localParts.at(-2)|| leaf:leaf;
-const natural= SAFETY_NATURAL_LEAF.test(finalTerrain)||(/湖(?:畔|面)?$/.test(finalTerrain)&& !/城|京|镇/.test(finalTerrain));
+const explicitOutdoors= GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leaf)
+&& location.isOutdoor !== false&& !LOCALITY_INDOOR.test(leaf);
+const natural= explicitOutdoors|| SAFETY_NATURAL_LEAF.test(finalTerrain)||(/湖(?:畔|面)?$/.test(finalTerrain)&& !/城|京|镇/.test(finalTerrain));
 const tags= new Set([...(selectedSub?.tags|| []),...(location.tags|| [])]);
 const biomes= [...new Set([
 ...biomeLexScan(raw,[...tags]),
@@ -6236,6 +6245,12 @@ return fallbackLabel;
 }
 return prefix|| fallbackLabel;
 }
+function loreCreatureMacroCategory(classification){
+const [kind,subtype= '']= String(classification|| '').trim().split(/\s*[-－—·]\s*/);
+if (/^自然/.test(kind)) return /^(亚龙|传说级)/.exec(subtype)?.[1]|| '自然';
+if (/^人造造物/.test(kind)) return '魔造';
+return /^(亚龙|元素|不死|异种|魔造|传说级)/.exec(kind)?.[1]|| null;
+}
 function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3ReadDossier(raw)){
 if(!classification||!dossier.w3&&classification.role==='entry')return null;
 const{domain,subkind,role,name,sourceKey}=classification,fields=dossier.fields;
@@ -6258,7 +6273,9 @@ ecologyFamily:(()=>{const value= String(fields['生态族']|| '').trim();return 
 disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
 body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
 impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
-...(resourceFallback?{classification:rawCategory,category:normalizeMacroCategory(rawCategory,name,resourceFallback)}:{category:rawCategory}),
+...(resourceFallback?{classification:rawCategory,category:normalizeMacroCategory(rawCategory,name,resourceFallback)}
+:domain=== 'creature'&& role=== 'entry'?{classification:rawCategory,category:loreCreatureMacroCategory(rawCategory)|| rawCategory}
+:{category:rawCategory}),
 allowedMonths:compiled?.patch.monthSpec?.allowedMonths||[],excludedMonths:compiled?.patch.monthSpec?.excludedMonths||[],
 allowedPeriods:compiled?.patch.periodSpec?.allowedPeriods||[],biomeIds:compiled?.patch.biomeIds||[],
 occultProperty:fields['性质与神秘学定性']||null,
@@ -7129,20 +7146,15 @@ if (typical >= 1.2) return 'medium';
 return typical > 0? 'tiny':'medium';
 }
 function classifyCreature(classification,sourceGroup,definition){
-const [kind,subtype= '']= classification.split(/\s*[-－—]\s*/);
-if (kind=== '自然魔物'){
-if (subtype.startsWith('亚龙类')) return '亚龙';
-if (subtype.startsWith('传说级')) return '传说级';
-return '自然';
-}
-const known={元素生物:'元素',不死生物:'不死',异种魔物:'异种'};
-if (Object.hasOwn(known,kind)) return known[kind];
+const category= loreCreatureMacroCategory(classification);
+if (category) return category;
+const [kind]= classification.split(/\s*[-－—]\s*/);
 if (/普通动物|家养|野兽|生态/.test(kind)) return '自然';
 if (kind) return kind;
 const expansionKind= /^(元素|死灵|异种|亚龙|神兽)拓展/.exec(sourceGroup)?.[1];
 if (expansionKind) return ({死灵:'不死',神兽:'传说级'})[expansionKind]|| expansionKind;
-const inferredKind= /元素生物|不死生物|异种魔物/.exec(definition)?.[0];
-return known[inferredKind]|| '自然';
+const inferredKind= /元素生物|不死生物|异种魔物|魔造生物|魔造使魔|人造造物/.exec(definition)?.[0];
+return loreCreatureMacroCategory(inferredKind)|| '自然';
 }
 const ALIAS_SEPARATOR= /[、，,；;／/|\n]+/;
 const APPEARANCE_CUE= /身|体|翼|翅|羽|鳞|毛|皮|尾|角|眼|瞳|牙|喙|爪|肢|壳|甲|蹄|须|颈|背|胸|骨|轮廓|质地|透明|光球|光晕|球形|雾团|火团|晶核|颜色/;
@@ -7430,7 +7442,7 @@ const region= REGION_BY_ID[regionId];
 const season= SEASON_NAMES[time.seasonIndex]|| SEASON_NAMES.find(name=> String(time.season|| '').includes(name));
 const site= readEcologySite({location,subRegionId:location.explicitSubRegionId},region,location.raw);
 return{
-regionId,region,temperature:axes.temperature,moisture:axes.moisture,mana:axes.mana,
+regionId,region,timePeriod:time.periodId,temperature:axes.temperature,moisture:axes.moisture,mana:axes.mana,
 safety:ecology.habitatSafety,intensity:ecology.habitatIntensity,
 hasWater:ecology.hasWater,maxSize:ecology.maxSize,period:ecology.effectivePeriod,season,
 weather:weather.label,activityBase:context.base|| view.subRegionWeather?.[site.subRegionId]|| weather,
@@ -7444,7 +7456,15 @@ function evaluateGates(creature,profile,env){
 const inRange= creature.v2GeoScope? poolAdmMatchGeo(creature.v2GeoScope,env.location):creature.geography.regionIds.includes(env.regionId)&& effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
 const sizeFits= SIZE_ORDER.indexOf(creature.sizeClass) <= SIZE_ORDER.indexOf(env.maxSize);
 const sleeping= profile.dormantSeasons.includes(env.season);
-const wrongPeriod=(profile.schedule=== 'night'&& env.period=== 'noon')||(profile.schedule=== 'day'&& env.period=== 'night');
+const periods= creature.rule?.periodSpec;
+const currentPeriod= env.timePeriod?? env.period;
+const periodLimit= periods?.allowedPeriods|| [];
+const explicitPeriod= periods?.declared&&(periods.valid=== false|| periodLimit.length > 0);
+const wrongPeriod= explicitPeriod? periods.valid=== false|| !periodLimit.includes(currentPeriod)
+:(profile.schedule=== 'night'&& env.period=== 'noon')||(profile.schedule=== 'day'&& env.period=== 'night');
+const periodReason= periods?.valid=== false? '世界书出现时段无法解析'
+:explicitPeriod? `仅在${periodLimit.map(id=> PERIOD_TIP_LABELS[id]|| id).join('、')}出现，当前为${PERIOD_TIP_LABELS[currentPeriod]|| '未明时段'}`
+:profile.schedule=== 'night'? '当前为白昼，夜行生物未活动':'当前为夜间，昼行生物未活动';
 let climateBlock= '';
 if (profile.extremeCold&& env.temperature >= 77&&(env.moisture <= 35|| env.temperature >= 88)) climateBlock= '炎热环境与极寒生境冲突';
 else if (profile.extremeHeat&& env.temperature <= 16) climateBlock= '极寒环境无法维持高温生境';
@@ -7455,7 +7475,7 @@ else if (!creature.w3&& profile.dryHabitat&& !profile.aquatic&& env.moisture >= 
 return [
 gate('地貌大区',inRange,'世界书记载此大区有分布','世界书未记载此大区有分布'),
 gate('体型空间',sizeFits,`空间可容纳${SIZE_LABELS[creature.sizeClass]}生物`,`当地空间最多容纳${SIZE_LABELS[env.maxSize]}生物`),
-gate('时段休眠',!sleeping&& !wrongPeriod,'当前时段与季节允许活动',sleeping? `${env.season}季休眠`:profile.schedule=== 'night'? '当前为白昼，夜行生物未活动':'当前为夜间，昼行生物未活动'),
+gate('时段休眠',!sleeping&& !wrongPeriod,'当前时段与季节允许活动',sleeping? `${env.season}季休眠`:periodReason),
 gate('冷暖生境',!climateBlock,'气候与水域条件通过底限',climateBlock)
 ];
 }
@@ -12042,9 +12062,11 @@ pinned:explicit
 const recent= new Set(scanPriorWindow(history,msgId,3).flatMap(item=> Array.isArray(item.creaturePicked)? item.creaturePicked.filter(Boolean).map(String):[]));
 const poolGateMode= getCreaturePoolGateMode(snapshot||{});
 const{limit,label}= CREATURE_POOL_GATES[poolGateMode];
+const radarContext= creatureRadarContext(snapshot);
 let total= 0;
 const rows= entries.map(entry=>{
 const assessment= evaluateCreature(entry,snapshot||{});
+const radarReadings= creatureRadarReadings(entry,radarContext,assessment.gates);
 const ecologyMultiplier=computeEcologyMultiplier(entry,normalizedBlackboard);
 const{codexId}= entry;
 const admission= entry.admission||(entry.fields?.['刷新模式']=== '仅图鉴'
@@ -12070,7 +12092,7 @@ const matchedImpacts= impacts.filter(row=> row?.domain=== 'creature'&&(row.subki
 const impact= combineImpactWeights(matchedImpacts,{baseWeight:assessment.weight * poolMultiplier,localGatePassed:!poolBlock&& assessment.weight > 0});
 const weight= impact.weight;
 total += weight;
-return{...assessment,entry,weight,preFamilyWeight:weight,ecologyFamily:entry.ecologyFamily|| null,
+return{...assessment,radarReadings,entry,weight,preFamilyWeight:weight,ecologyFamily:entry.ecologyFamily|| null,
 impactMultiplier:impact.multiplier,guaranteed:impact.guaranteed,guaranteedEffective:impact.guaranteed&& !poolBlock&& assessment.weight > 0,
 guaranteedSources:matchedImpacts.filter(row=> row.guaranteed).map(row=> row.sourceId).filter(Boolean),
 ecologyMultiplier,poolBlock,poolMode,basePoolMode,poolMultiplier,policyMultiplier,historyMultiplier};
@@ -12113,10 +12135,17 @@ const rollKey= `creature:${key}:${cycle}`;
 const canRoll= chance > 0&& key&& !locked;
 const gateRoll= canRoll? rand01(`${rollKey}:gate`):null;
 const gatePassed= canRoll&& gateRoll < chance;
+const guaranteedWeight= guaranteedRows.reduce((sum,row)=> sum + row.weight,0);
 const guaranteedRoll= !locked&& guaranteedRows.length? rand01(`${rollKey}:guaranteed`):null;
+for (const row of rows){
+row.radarProbability= !radarContext? null:locked? 0:guaranteedWeight > 0
+?(row.guaranteedEffective? row.weight / guaranteedWeight:0):canRoll? row.probability:0;
+row.radarProbabilityReason= row.poolBlock||(locked? '场景冷却，不重抽'
+:guaranteedWeight > 0? '本轮从必现候选中抽选':!key? '场景待确认':row.weight <= 0? '未进入本轮随机池':null);
+}
 const roll= gatePassed? rand01(`${rollKey}:pick`):null;
 const selected= !locked&& guaranteedRows.length
-? pickPoolRow(guaranteedRows,guaranteedRoll,guaranteedRows.reduce((sum,row)=> sum + row.weight,0))?.entry|| null
+? pickPoolRow(guaranteedRows,guaranteedRoll,guaranteedWeight)?.entry|| null
 :gatePassed? pickPoolRow(rows,roll,total)?.entry|| null:null;
 let auditDraw;
 if (audit){
@@ -12156,36 +12185,155 @@ if ((companion.refs|| companion.pickedRefs|| []).includes(entryId)) remaining= M
 }
 return remaining;
 }
+function creatureCompanionSite(snapshot){
+const view= snapshot?.environment|| snapshot||{};
+const location= view.location||{},biomes= location.biomes|| [];
+const human= ['city','sanctuary'].includes(view.ecology?.gateMode)|| location.isOutdoor=== false
+|| biomes.some(tag=> ['workshop','sanctum','farmland'].includes(tag));
+const raw= location.raw|| location.siteName|| '';
+const road= /道路|林缘|山道/.test(location.raw|| '')|| location.siteTags?.includes('road');
+const extreme= !human&&(/深海|海沟|熔岩带/.test(location.raw|| '')|| view.axes?.temperature <= 8);
+const outskirts= GEO_SITE_TERRAIN_PATTERNS.outskirtsSuffix.test(raw.normalize('NFKC').trim());
+return{location,biomes,human,road,extreme,outskirts};
+}
+function creatureCompanionGates(entry,site,env){
+const{location,human,road,extreme,outskirts}= site;
+const scope= entry.v2GeoScope;
+const named= Boolean(scope?.places?.length&& poolAdmMatchGeo({...scope,unrestricted:false,wholeRegionIds:[],subRegionIds:[]},location));
+const gates= entry.ecologicalProfile&& env? evaluateGates(entry,entry.ecologicalProfile,env):[];
+const geoMatched= scope? poolAdmMatchGeo(scope,location):gates[0]?.ok?? true;
+const siteFits= !extreme&& Boolean(human|| road||(outskirts&& named));
+const siteDetail= extreme? '当前是极端环境，不开放伴生轨':human? '聚落或庇护场所开放伴生轨'
+:road? '道路或林缘开放伴生轨':outskirts&& named? '命中明确记载地点的郊区，按野外伴生率抽选'
+:'此处不属于伴生轨的聚落、道路或记载地点的郊区';
+return{named,geoMatched,siteFits,siteDetail,gates};
+}
+function creatureRadarContext(snapshot){
+if (!snapshot|| snapshot.awaitingWorldTime) return null;
+const view= snapshot.environment|| snapshot.currentRegion?.environment|| snapshot;
+const location= view.location|| snapshot.location;
+const time= view.time|| snapshot.time;
+const local= snapshot.currentSubRegion|| snapshot.currentRegion;
+const axes= view.axes|| local?.axes|| view;
+const ecology= view.ecology||{};
+const hasLocation= Boolean(location?.regionId|| location?.raw|| location?.siteName);
+const weather= view.base|| view.weather|| local?.base;
+const hasWeather= Boolean(typeof weather=== 'string'? weather:weather?.kind);
+const hasTemperature= Number.isFinite(axes.effectiveTemp?? axes.temperature?? axes.temp);
+const hasMoisture= Number.isFinite(axes.effectiveMoist?? axes.moisture?? axes.moist);
+const hasMana= Number.isFinite(axes.effectiveMagic?? axes.mana?? axes.magic);
+const hasSite= hasLocation|| Boolean(ecology.gateMode);
+if (!hasSite&& !time?.periodId&& !ecology.effectivePeriod&& !hasWeather&& !hasTemperature&& !hasMoisture&& !hasMana
+&& !Number.isFinite(ecology.habitatSafety)&& !Number.isFinite(ecology.habitatIntensity)) return null;
+const env= readEnvironment(snapshot);
+return{env,location,hasLocation,hasSite,hasTemperature,hasMoisture,
+hasWater:typeof ecology.hasWater=== 'boolean'|| hasLocation,
+hasSize:Boolean(ecology.maxSize)|| hasLocation,
+readings:{safety:Number.isFinite(ecology.habitatSafety)|| hasLocation&& hasWeather,
+mana:hasMana,intensity:Number.isFinite(ecology.habitatIntensity)|| hasWeather&& hasTemperature&& hasMoisture}};
+}
+function creatureRadarReadings(entry,context,gates,companion){
+const profile= entry.ecologicalProfile;
+const env= context?.env;
+const axes= Object.fromEntries(['safety','mana','intensity'].map(key=>{
+const range= profile?.preferences?.[key];
+const [min,max]= Array.isArray(range)&& range.length=== 2&& range.every(Number.isFinite)? range:[null,null];
+const current= context?.readings[key]&& Number.isFinite(env[key])? env[key]:null;
+return [key,{current,min,max,ok:current== null|| min== null? null:current >= min&& current <= max}];
+}));
+const [geography,size,period,climate]= gates;
+const geographyKnown= context?.hasLocation&&(companion|| geography);
+const climateKnown= profile&& context
+&&(!(profile.extremeCold|| profile.extremeHeat|| !entry.w3&& profile.dryHabitat)|| context.hasTemperature)
+&&(!(profile.extremeCold|| !entry.w3&&(profile.aquatic|| profile.dryHabitat))|| context.hasMoisture)
+&&(!(profile.deepWater|| !entry.w3&&(profile.marine|| profile.aquatic))|| context.hasWater);
+const siteOk= companion&& context?.hasSite? companion.siteFits:null;
+const climateOk= climateKnown&& climate? climate.ok:null;
+const siteClimateOk= siteOk=== false|| climateOk=== false? false
+:climateOk=== true&&(!companion|| siteOk=== true)? true:null;
+const sizeOk= context?.hasSize&& size? size.ok:null;
+const periodKnown= Object.hasOwn(PERIOD_LABELS,env?.timePeriod?? env?.period);
+const periodOk= periodKnown&& period&&(env.season|| !profile.dormantSeasons.length|| period.ok=== false)? period.ok:null;
+const gateViews= [
+{id:'geography',label:'地理',ok:geographyKnown? companion?.geoMatched?? geography.ok:null,
+detail:!geographyKnown? null:!companion? geography.reason:companion.geoMatched
+?(companion.named? '命中世界书明确记载的地点':'当前地点在世界书记载的分布范围内'):'当前地点不在世界书记载的分布范围内'},
+{id:'site',label:'站点／生境',ok:siteClimateOk,
+detail:[siteOk !== null&& companion.siteDetail,climateOk !== null&& climate.reason].filter(Boolean).join('；')|| null},
+{id:'size',label:'体型空间',ok:sizeOk,detail:sizeOk=== null? null:size.reason},
+{id:'period',label:'时段休眠',ok:periodOk,detail:periodOk=== null? null:period.reason}
+];
+const location= context?.location;
+const regionName= location?.raw|| location?.siteName|| location?.landmark?.name|| env?.region?.name|| null;
+return{axes,gates:gateViews,regionName};
+}
+const CREATURE_COMPANION_RADAR_REASONS={
+disabled:'伴生轨关闭、无名额或条目停用',occupied:'本轮已由其他披露轨占用',
+site:'站点未放行',geography:'地理未匹配',physical:'生态门控未放行',muted:'已暂退伴生轨',
+cooldown:'伴生冷却',zero_weight:'权重为零'
+};
+function buildCreatureRadarView(entry,{snapshot,authoredGeo,poolSource,row}={}){
+const companion= poolSource=== 'companion';
+const context= row?.radarReadings? null:creatureRadarContext(snapshot);
+const env= context?.env;
+const profile= entry.ecologicalProfile;
+const assessment= companion&& context? creatureCompanionGates(entry,creatureCompanionSite(snapshot),env):null;
+const gates= assessment?.gates??(env&& profile? evaluateGates(entry,profile,env):[]);
+const readings= row?.radarReadings?? creatureRadarReadings(entry,context,gates,assessment);
+const places= [...new Set(['places','subRegions','regions','macroScopes'].flatMap(key=> authoredGeo?.[key]|| []))];
+const tips= places.length? [`记载分布：${places.join('、')}。`]:[];
+const authoredPeriods= entry.rule?.periodSpec?.allowedPeriods?.map(period=> PERIOD_LABELS[period]).filter(Boolean);
+if (authoredPeriods?.length) tips.push(`在记载时段寻找：${authoredPeriods.join('、')}。`);
+else if (profile?.schedule=== 'night'|| profile?.schedule=== 'day') tips.push(profile.schedule=== 'night'
+? '优先在夜间寻找，避开白昼。':'优先在白天寻找，避开夜间。');
+else{
+const periods=(profile?.activePeriods|| []).map(period=> PERIOD_LABELS[period]).filter(Boolean);
+if (periods.length) tips.push(`优先在${periods.join('或')}寻找。`);
+}
+if (profile?.dormantSeasons?.length) tips.push(`避开${profile.dormantSeasons.join('、')}季休眠期。`);
+if (companion) tips.push(places.length? '可在记载范围内的聚落或道路寻找；郊区须命中明确记载的地点。':'优先在聚落、庇护场所或道路寻找。');
+if (readings.gates.find(gate=> gate.id=== 'size')?.ok=== false) tips.push('尝试空间更开阔的地点。');
+if (!companion&& readings.gates.find(gate=> gate.id=== 'site')?.ok=== false) tips.push('寻找满足当前气候及水域门控的地点。');
+if (poolSource=== 'codex_only') tips.push('此档案不参与随机刷新。');
+const probability= poolSource=== 'codex_only'? null:companion? row?.radarProbabilityKnown=== false? null:row?.probability
+:row&&(Object.hasOwn(row,'radarProbability')? row.radarProbability:row.probability);
+const reason= companion? CREATURE_COMPANION_RADAR_REASONS[row?.reason]:row?.radarProbabilityReason;
+const failedGates= readings.gates.filter(gate=> gate.ok=== false).map(gate=> gate.detail).filter(Boolean);
+const trackLabel= companion? '伴生轨':'遭遇轨';
+const formatPct= value=> Number((value * 100).toFixed(2))||(value > 0?(value * 100).toPrecision(2):0);
+const formula= poolSource=== 'codex_only'? 'P = —（仅图鉴，不随机刷新）'
+:!Number.isFinite(probability)? `P = —（${trackLabel} · 本轮未评估概率）`
+:`P = ${formatPct(probability)}%（${[trackLabel,...(probability=== 0? failedGates:[]),reason].filter(Boolean).join(' · ')}）`;
+return{...readings,regionName:places[0]|| readings.regionName,tips,formula};
+}
 function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
-const view=snapshot?.environment||snapshot,location=view.location||{},ecology=view.ecology||{};
+const view=snapshot?.environment||snapshot;
 const sceneKey=creatureCompanionSceneKey(snapshot),turnValue=Number.isFinite(turnIndex)?turnIndex:Number(msgId)||0;
 const cap=Math.max(0,Math.min(3,Number.isInteger(config.companionMaxPerTurn)?config.companionMaxPerTurn:2));
-const gateMode=ecology.gateMode||'wild';
-const biomes=location.biomes||[];
-const human=['city','sanctuary'].includes(gateMode)||location.isOutdoor===false||biomes.some(x=>['workshop','sanctum','farmland'].includes(x));
-const road=/道路|林缘|山道/.test(location.raw||'')||location.siteTags?.includes('road');
-const extreme=!human&&(/深海|海沟|熔岩带/.test(location.raw||'')||view.axes?.temperature<=8);
+const site= creatureCompanionSite(snapshot);
+const{human,road,outskirts,biomes}= site;
+const radarContext= creatureRadarContext(snapshot);
+const env= radarContext?.env?? readEnvironment(snapshot||{});
 const rows=entries.filter(e=>e&&e.admission?.channel==='companion').map(entry=>{
 const ref=entry.codexId||entry.w3Id||entry.id||entry.name;
-const scope=entry.v2GeoScope;
-const named=Boolean(scope?.places?.length&&poolAdmMatchGeo({...scope,unrestricted:false,wholeRegionIds:[],subRegionIds:[]},location));
-const gates=entry.ecologicalProfile?evaluateGates(entry,entry.ecologicalProfile,readEnvironment(snapshot)):[];
-const geoMatched=scope? poolAdmMatchGeo(scope,location):gates[0]?.ok?? true;
+const assessment= creatureCompanionGates(entry,site,env);
+const{named,geoMatched,siteFits,gates}= assessment;
 const locationFactor=geoMatched?(named?2.5:1):0;
 const blocked= entry.disabled|| !enabled|| !cap? 'disabled':occupied?.has(entry)? 'occupied'
-:extreme|| !human&& !road? 'site':!geoMatched? 'geography'
+:!siteFits? 'site':!geoMatched? 'geography'
 :gates.slice(1).some(gate=> !gate.ok)? 'physical':policy.mutedIds?.includes(ref)|| policy.modes?.[ref]=== 'mute'? 'muted':null;
 const cooldownRemaining= blocked? 0:creatureCompanionCooldown(history,sceneKey,turnValue,ref);
 const rarity=resolveEcologyRarityWeight(entry);
 const reason= blocked||(cooldownRemaining > 0? 'cooldown':rarity <= 0? 'zero_weight':null);
 const policyFactor={up:4,down:.04}[policy.modes?.[ref]]||1;
 return{ref,entry,named,eligible:!reason,reason,probability:0,
+radarReadings:creatureRadarReadings(entry,radarContext,gates,assessment),radarProbabilityKnown:Boolean(radarContext?.hasSite),
 ...(audit&& cooldownRemaining > 0&&{cooldownRemaining}),
 weight:reason?0:rarity*(human?2:1)*locationFactor*biomeLexAffinity(entry.biomeIds,biomes)*policyFactor};
 });
 const eligible=rows.filter(row=>row.eligible);
 const onSite=eligible.some(row=>row.named);
-const p1=human?(onSite?.24:.16):road?.05:0;
+const p1= human?(onSite? .24:.16):(road|| outskirts&& onSite)? .05:0;
 const p2=p1*(human?(onSite?.60:.45):0);
 const chances=[p1,p2,p2*.30].slice(0,cap);
 const marginal=(remaining,depth,pathChance)=>{
@@ -13752,7 +13900,8 @@ const policyMultiplier= floraMaterialPolicyValue(policy,entry,domain) * modeMult
 const localGatePassed= entry.admission?.channel !== 'codex_only'&& gate.ok&& !sourceBlocked&& !muted&& !exclusiveBlocked&& policyMultiplier > 0;
 const impact= floraMaterialCombineImpactWeights(impactRows,{baseWeight:base,localGatePassed});
 const{requested= [],required= [],unresolved= [],affinityMatched:matched,hardGate}= gate.terrain;
-const terrainAffinity={matched,requested,required,unresolved,
+const requiredLabels= [...new Set(required.map(tag=> GEO_BIOME_LABELS[biomeLexResolve(tag)]).filter(Boolean))];
+const terrainAffinity={matched,requested,required,requiredLabels,unresolved,
 multiplier:hardGate|| !requested.length? 1:matched? 1.5:.75};
 const weight= localGatePassed? impact.weight * policyMultiplier * terrainAffinity.multiplier:0;
 const sources= impactRows.filter(row=> row.guaranteed&& row.sourceName&& row.sourceId)
@@ -16300,7 +16449,7 @@ const companion= poolSource=== 'companion'? state?.companion?.rows?.find(item=>i
 const companionStatus= poolSource=== 'companion'?{
 companionEligible:companion?.eligible=== true,
 companionWeight:companion?.weight?? 0,
-companionProbability:companion?.probability?? 0,
+companionProbability:companion?.radarProbabilityKnown=== false? null:companion?.probability?? 0,
 companionReason:companion?(companion.reason?? null):'not_evaluated'
 }:{};
 const authoredGeo=(monster|| plant)? entry.v2GeoScope?.authoredGeo?? entry.geoScope?.authoredGeo
@@ -16332,9 +16481,10 @@ const sources={story:Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.stor
 manual:manualUnlocked,memo:Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.memo|| runtime.codex.unlocked?.[entry.name]?.syncedFromMemo)};
 const naturalUnlocked= sources.story|| Boolean(row?.unlocked|| state?.unlocked?.[id]|| revealed&& !manualUnlocked);
 const occultAccess= occultEnabled()&& revealed
-&&(!monster|| creatureLitKeys(state.fragmentLights?.[entry.codexId]).includes('occultProperty'));
+&&(!monster|| creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
 const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
-poolSource==='companion'?companionStatus.companionProbability:row?.probability??
+poolSource==='companion'?companionStatus.companionProbability:
+monster&&row&&Object.hasOwn(row,'radarProbability')?row.radarProbability:row?.probability??
 (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
 const activeHere= poolSource=== 'companion'? companionStatus.companionEligible
 :poolSource !== 'codex_only'&& Boolean(row?.eligibleHere|| row?.weight > 0|| pheno?.active|| radar?.inCandidatePool);
@@ -16344,7 +16494,9 @@ displayName:revealed?entry.name:'???',category:normalizeMacroCategory(entry.cate
 admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
 ...((monster||plant)?{rarityLabel:entry.rarityLabel??null,rarityLabelSource:entry.rarityLabelSource??null,
 explicitRarityWeight:entry.explicitRarityWeight??null,authoredGeo}:{}),
-...(monster?{poolSource,...companionStatus}:{}),
+...(monster?{poolSource,...companionStatus,radarView:buildCreatureRadarView(entry,{
+snapshot:STATE.lastSnapshot,authoredGeo,poolSource,row:poolSource==='companion'?companion:row
+})}:{}),
 ...(plant?{poolShare:row?.poolShare??0,wildAppearChance:row?.wildAppearChance??state?.plantPoolSummary?.wildAppearChance??0,
 randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool',
 terrainAffinity:row?.terrainAffinity??null}:{}),

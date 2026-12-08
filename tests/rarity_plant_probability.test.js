@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { inferRarityLabelFromWeight, RARITY_WEIGHT_RANGES } = require('../src/catalog/creatureEcologyCatalog');
-const { parseCreatureEntries } = require('../src/creatures');
-const { evaluateCompanionRail } = require('../src/creaturePool');
+const { parseCreatureEntries, readEnvironment, evaluateGates } = require('../src/creatures');
+const { computeCreaturePool, evaluateCompanionRail } = require('../src/creaturePool');
 const { parseW3ResourceEntries, buildRegionalResources, createMaterialDomain } = require('../src/floraMaterialPool');
 const { compileXsmNaturalYaml } = require('../src/xsmYamlCompiler');
 const { impactSiteKey } = require('../src/impactBridge');
@@ -106,8 +106,8 @@ test('single denominator follows actual wild draw and excludes material, guarant
   assert.deepEqual(closed.plantPoolSummary, {randomPoolCount:0, totalWeight:0, wildAppearChance:0, eligibleCount:0, guaranteedCount:0});
 });
 
-function presentationApi(catalogs, creature, materialView) {
-  return createTurnRuntime({ h: {}, STATE: { creature }, chatVars: { getSnapshot: () => ({}) },
+function presentationApi(catalogs, creature, materialView, lastSnapshot) {
+  return createTurnRuntime({ h: {}, STATE: { creature, lastSnapshot }, chatVars: { getSnapshot: () => ({}) },
     domains: { getCatalog: id => catalogs[id], getEvaluatedState: id => id === 'material' ? materialView : null },
     pools: { readJournal: () => [], replay: () => ({ seen: [] }) }, prefsStore: { get: () => false },
     readers: { getLatestMessageId: () => 0 }, environmentExtensions: {}, phenologyExtensions: {}, injection: {},
@@ -161,6 +161,123 @@ test('monster presentation uses only its admitted rail for probability and activ
   assert.equal(get(codexOnly).poolSource, 'codex_only');
   assert.equal(get(codexOnly).probFrac, null);
   assert.deepEqual(get(codexOnly).authoredGeo, { regions: [], subRegions: [], places: [], macroScopes: ['全大陆'] });
+});
+
+const radarGateIds = ['geography', 'site', 'size', 'period'];
+function radarSnapshot(raw, period, gateMode) {
+  return { environment: { schemaVersion: 1, ...envView,
+    location: { ...envView.location, raw, subRegionId: 'augustium_forge', isOutdoor: true },
+    time: { ...envView.time, periodId: period, seasonIndex: 1 },
+    ecology: { gateMode, habitatSafety: 67, habitatIntensity: 19, maxSize: 'medium', effectivePeriod: period, hasWater: false },
+    axes: { safety: 93, intensity: 6, mana: 46, temperature: 50, moisture: 52 }, weather: { kind: 'clear' } } };
+}
+
+function radarPresentation(entry, snapshot, state = {}) {
+  return presentationApi({ creature: { all: [entry] } }, state, null, snapshot)
+    .codex.getEntryPresentation({ domain: 'creature', entryId: entry.codexId });
+}
+
+test('companion radar presents the real rail checks and odds, including only named outskirts', () => {
+  // Synthetic nocturnal companion; not the historical 枕边小貘 dossier.
+  const [pet, roam, excluded] = parseCreatureEntries([
+    monster('刷新模式: 伴生\n出现城市/区域: 红叶镇\n作息偏好: 夜行\n性质与神秘学定性: 未揭露密文', 1),
+    monster('刷新模式: 伴生\n出现大区: 全大陆\n作息偏好: 夜行', 2),
+    monster('刷新模式: 伴生\n出现城市/区域: 红叶镇\n排除地点: 红叶镇郊区\n作息偏好: 夜行', 3)
+  ]);
+  for (const [raw, gateMode, probability] of [['红叶镇', 'city', .24], ['红叶镇郊区', 'wild', .05], ['帝国西部行省-红叶镇郊外', 'wild', .05]]) {
+    for (const period of ['night', 'noon']) {
+      const snap = radarSnapshot(raw, period, gateMode);
+      const companion = evaluateCompanionRail({ entries: [pet], snapshot: snap, roll: () => 0 });
+      const [row] = companion.rows;
+      const view = radarPresentation(pet, snap, { companion });
+      assert.equal(row.probability, period === 'night' ? probability : 0, `${raw}: ${period}`);
+      assert.equal(view.probFrac, row.probability);
+      assert.deepEqual(view.radarView.gates.map(gate => gate.id), radarGateIds);
+      assert.deepEqual(view.radarView.gates.map(gate => gate.ok), [true, true, true, period === 'night']);
+      assert.match(view.radarView.formula, period === 'night' ? new RegExp(`^P = ${probability * 100}%`) : /P = 0%.*当前为白昼/);
+      assert.equal(view.radarView.regionName, '红叶镇');
+      assert.match(view.radarView.tips.join(' '), /红叶镇.*夜间/);
+      assert.deepEqual(Object.values(view.radarView.axes).map(axis => axis.current), [67, 46, 19]);
+      for (const [key, axis] of Object.entries(view.radarView.axes)) {
+        assert.deepEqual([axis.min, axis.max], pet.ecologicalProfile.preferences[key]);
+      }
+      assert.ok(Object.isFrozen(view.radarView) && Object.isFrozen(view.radarView.axes.mana)
+        && Object.isFrozen(view.radarView.gates) && Object.isFrozen(view.radarView.gates[0]) && Object.isFrozen(view.radarView.tips));
+      assert.equal(view.displayName, '???');
+      assert.equal(view.occultProperty, null);
+      assert.doesNotMatch(JSON.stringify(view.radarView), /未揭露密文|测试兽1|身覆浅毛/);
+    }
+  }
+  for (const [entry, raw] of [[pet, '其他镇郊区'], [pet, '红叶镇旁的其他镇郊区'], [roam, '红叶镇郊区'], [excluded, '红叶镇郊区']]) {
+    const snap = radarSnapshot(raw, 'night', 'wild');
+    const { rows: [row] } = evaluateCompanionRail({ entries: [entry], snapshot: snap, roll: () => 0 });
+    assert.equal(row.reason, 'site', `${entry.codexId}: ${raw}`);
+    assert.equal(row.probability, 0);
+  }
+  const snap = radarSnapshot('红叶镇', 'night', 'city');
+  const occupied = evaluateCompanionRail({ entries: [pet], snapshot: snap, occupied: new Set([pet]), roll: () => 0 });
+  const radar = radarPresentation(pet, snap, { companion: occupied }).radarView;
+  assert.ok(radar.gates.every(gate => gate.ok));
+  assert.match(radar.formula, /0%.*占用/);
+});
+
+test('all monster rails retain a radar without rows, with unknown readings and no invented odds', () => {
+  const entries = parseCreatureEntries([
+    monster('刷新模式: 伴生\n出现城市/区域: 红叶镇\n作息偏好: 昼行', 1),
+    monster('出现大区: 全大陆\n作息偏好: 昼行', 2),
+    monster('刷新模式: 仅图鉴\n出现大区: 全大陆\n作息偏好: 昼行', 3)
+  ]);
+  const snap = radarSnapshot('红叶镇', 'night', 'city');
+  for (const entry of entries) {
+    for (const missing of [undefined, {}, { ...snap, awaitingWorldTime: true }]) {
+      const { radarView } = radarPresentation(entry, missing);
+      assert.deepEqual(radarView.gates.map(gate => gate.id), radarGateIds);
+      assert.ok(radarView.gates.every(gate => gate.ok === null && gate.detail === null));
+      assert.ok(Object.values(radarView.axes).every(axis => axis.current === null && axis.ok === null && Number.isFinite(axis.min)));
+      assert.match(radarView.formula, /^P = —/);
+    }
+    const { radarView } = radarPresentation(entry, snap);
+    assert.ok(Object.values(radarView.axes).every(axis => Number.isFinite(axis.current)));
+    assert.equal(radarView.gates[3].ok, false);
+    assert.match(radarView.gates[3].detail, /昼行/);
+    assert.match(radarView.formula, /^P = —/);
+  }
+  const partial = radarPresentation(entries[1], { environment: { time: snap.environment.time } }).radarView;
+  assert.deepEqual(partial.gates.map(gate => gate.ok), [null, true, null, false]);
+  assert.ok(Object.values(partial.axes).every(axis => axis.current === null));
+  const bounds = { ...entries[1], ecologicalProfile: { ...entries[1].ecologicalProfile, preferences: { safety: [0, 100], mana: [30, 95] } } };
+  const edge = { environment: { ...snap.environment, axes: { ...snap.environment.axes, mana: 95.4 } } };
+  assert.deepEqual(radarPresentation(bounds, edge).radarView.axes, {
+    safety: { current: 67, min: 0, max: 100, ok: true },
+    mana: { current: 95.4, min: 30, max: 95, ok: false },
+    intensity: { current: 19, min: null, max: null, ok: null }
+  });
+  const [authoredNight] = parseCreatureEntries([monster('出现时段: 夜晚\n出现大区: 全大陆')]);
+  const whiteNight = { environment: { ...snap.environment, ecology: { ...snap.environment.ecology, effectivePeriod: 'noon' } } };
+  assert.equal(radarPresentation(authoredNight, whiteNight).radarView.gates[3].ok, true);
+});
+
+test('wild radar mirrors the evaluator and the actual draw, including cooldown and guarantees', () => {
+  const [entry, other] = parseCreatureEntries([monster('出现大区: 全大陆', 1), monster('出现大区: 全大陆', 2)]);
+  const snap = radarSnapshot('试验地点', 'noon', 'wild');
+  const build = (extra = {}) => computeCreaturePool([entry, other], snap, { enabled: true, msgId: 10, ...extra });
+  const pool = build();
+  const { radarView, probFrac } = radarPresentation(entry, snap, pool);
+  const [geo, size, period, climate] = evaluateGates(entry, entry.ecologicalProfile, readEnvironment(snap));
+  assert.deepEqual(radarView.gates.map(gate => gate.detail), [geo.reason, climate.reason, size.reason, period.reason]);
+  approx(probFrac, .17);
+  assert.match(radarView.formula, /^P = 17%/);
+  const locked = build({ msgId: 11, history: [{ msgId: 10, creatureScene: { ...pool.scene, id: entry.codexId } }] });
+  const cooldownView = radarPresentation(entry, snap, locked);
+  assert.equal(cooldownView.probFrac, 0);
+  assert.match(cooldownView.radarView.formula, /^P = 0%.*冷却/);
+  const forced = build({ impacts: [{ domain: 'creature', entryId: other.codexId, guaranteed: true, multiplier: 1 }] });
+  assert.equal(forced.selected, other);
+  const winner = radarPresentation(other, snap, forced), bypassed = radarPresentation(entry, snap, forced);
+  assert.equal(winner.probFrac, 1);
+  assert.match(winner.radarView.formula, /^P = 100%.*必现/);
+  assert.equal(bypassed.probFrac, 0);
+  assert.match(bypassed.radarView.formula, /^P = 0%.*必现/);
 });
 
 test('plant presentation projects frozen terrain affinity and authored geo labels without expanding parents', () => {

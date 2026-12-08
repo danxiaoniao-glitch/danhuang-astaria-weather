@@ -8,6 +8,7 @@ const { hostIsCompletedAssistant } = require('./chatMessageState');
 
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
 const { REGIONS } = require('./regions');
+const { GEO_BIOME_LABELS, biomeLexResolve } = require('./catalog/geoCatalog');
 const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
 const { rand01, pickPoolRow } = require('./poolKernel');
@@ -471,7 +472,8 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const impact = floraMaterialCombineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
       const { requested = [], required = [], unresolved = [], affinityMatched: matched, hardGate } = gate.terrain;
       // Same weights as biomeLexAffinity, using the resource terrain matcher (which also knows resource-only tags).
-      const terrainAffinity = { matched, requested, required, unresolved,
+      const requiredLabels = [...new Set(required.map(tag => GEO_BIOME_LABELS[biomeLexResolve(tag)]).filter(Boolean))];
+      const terrainAffinity = { matched, requested, required, requiredLabels, unresolved,
         multiplier: hardGate || !requested.length ? 1 : matched ? 1.5 : .75 };
       const weight = localGatePassed ? impact.weight * policyMultiplier * terrainAffinity.multiplier : 0;
       const sources = impactRows.filter(row => row.guaranteed && row.sourceName && row.sourceId)

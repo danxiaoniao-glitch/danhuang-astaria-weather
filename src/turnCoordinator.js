@@ -11,7 +11,7 @@ const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoP
 const { evaluateCreature } = require('./creatures');
 const { biomeLexTable } = require('./biomeLexicon');
 const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
-  appendCreatureDisclosureRule, buildCreatureNearEvent, buildWorldAppearPrompt } = require('./creaturePool');
+  appendCreatureDisclosureRule, buildCreatureNearEvent, buildWorldAppearPrompt, buildCreatureRadarView } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr } = require('./poolKernel');
 const { poolAdmMatchGeo, poolAdmParseGeo } = require('./poolAdmission');
@@ -1107,7 +1107,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const companionStatus = poolSource === 'companion' ? {
             companionEligible: companion?.eligible === true,
             companionWeight: companion?.weight ?? 0,
-            companionProbability: companion?.probability ?? 0,
+            companionProbability: companion?.radarProbabilityKnown === false ? null : companion?.probability ?? 0,
             companionReason: companion ? (companion.reason ?? null) : 'not_evaluated'
           } : {};
           const authoredGeo = (monster || plant) ? entry.v2GeoScope?.authoredGeo ?? entry.geoScope?.authoredGeo
@@ -1139,9 +1139,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             manual: manualUnlocked, memo: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.memo || runtime.codex.unlocked?.[entry.name]?.syncedFromMemo) };
           const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
           const occultAccess = occultEnabled() && revealed
-            && (!monster || creatureLitKeys(state.fragmentLights?.[entry.codexId]).includes('occultProperty'));
+            && (!monster || creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
           const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
-            poolSource==='companion'?companionStatus.companionProbability:row?.probability??
+            poolSource==='companion'?companionStatus.companionProbability:
+            monster&&row&&Object.hasOwn(row,'radarProbability')?row.radarProbability:row?.probability??
             (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
           const activeHere = poolSource === 'companion' ? companionStatus.companionEligible
             : poolSource !== 'codex_only' && Boolean(row?.eligibleHere || row?.weight > 0 || pheno?.active || radar?.inCandidatePool);
@@ -1151,7 +1152,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
             ...((monster||plant) ? {rarityLabel:entry.rarityLabel??null,rarityLabelSource:entry.rarityLabelSource??null,
               explicitRarityWeight:entry.explicitRarityWeight??null,authoredGeo} : {}),
-            ...(monster ? {poolSource,...companionStatus} : {}),
+            ...(monster ? {poolSource,...companionStatus,radarView:buildCreatureRadarView(entry, {
+              snapshot:STATE.lastSnapshot,authoredGeo,poolSource,row:poolSource==='companion'?companion:row
+            })} : {}),
             ...(plant ? {poolShare:row?.poolShare??0,wildAppearChance:row?.wildAppearChance??state?.plantPoolSummary?.wildAppearChance??0,
               randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool',
               terrainAffinity:row?.terrainAffinity??null} : {}),

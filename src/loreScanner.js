@@ -300,6 +300,13 @@ function normalizeMacroCategory(rawCategory, entryName = '', fallbackLabel = '�
   return prefix || fallbackLabel;
 }
 
+function loreCreatureMacroCategory(classification) {
+  const [kind, subtype = ''] = String(classification || '').trim().split(/\s*[-－—·]\s*/);
+  if (/^自然/.test(kind)) return /^(亚龙|传说级)/.exec(subtype)?.[1] || '自然';
+  if (/^人造造物/.test(kind)) return '魔造';
+  return /^(亚龙|元素|不死|异种|魔造|传说级)/.exec(kind)?.[1] || null;
+}
+
 function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3ReadDossier(raw)) {
   if(!classification||!dossier.w3&&classification.role==='entry')return null;
   const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
@@ -322,7 +329,9 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
     impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
-    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) } : { category: rawCategory }),
+    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) }
+      : domain === 'creature' && role === 'entry' ? { classification: rawCategory, category: loreCreatureMacroCategory(rawCategory) || rawCategory }
+        : { category: rawCategory }),
     allowedMonths:compiled?.patch.monthSpec?.allowedMonths||[],excludedMonths:compiled?.patch.monthSpec?.excludedMonths||[],
     allowedPeriods:compiled?.patch.periodSpec?.allowedPeriods||[],biomeIds:compiled?.patch.biomeIds||[],
     occultProperty:fields['性质与神秘学定性']||null,
@@ -1043,7 +1052,7 @@ module.exports = {
   DEFAULT_WEATHER_BRACKET,
   extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
   rememberLoreAuthorSource,getLoreAuthorSource,
-  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory,
+  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, loreCreatureMacroCategory,
   parseLoreEntries, expandWorldbookPackRows, loreScannerAliases,
   scanActiveWorldbooks,
   findBracketedLoreTerms, findWinningLoreTerms,

@@ -2,6 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { resolve } = require('node:path');
 const { parseLoreEntries, w3ReadEntity, extractImageUrls, scanActiveWorldbooks } = require('../src/loreScanner');
 const { createDomainRegistry } = require('../src/domainRegistry');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
@@ -11,7 +13,7 @@ const { buildImpactIndex, resolveImpacts, parseImpactDirectives } = require('../
 const { readSite, createPhenologyDomain, createPhenologyExtensions } = require('../src/phenology');
 const { resolveLocation } = require('../src/regions');
 const { computeWorldWeather, evaluateEntryRadar, extractChasedPhenomena, matchEntryCondition, createWeatherDomain } = require('../src/engine');
-const { creatureSelectRemoteHook, evaluateCompanionRail, createCreatureDomain } = require('../src/creaturePool');
+const { creatureSelectRemoteHook, evaluateCompanionRail, createCreatureDomain, buildCreatureRadarView } = require('../src/creaturePool');
 
 function readBook(file) {
   const bytes=fs.readFileSync(file);
@@ -119,6 +121,31 @@ test('real W/50 and W/54 respect companion and wild geographic channels',()=>{
   assert.equal(rail('迷雾村').named,false);
   assert.ok(rail('白石镇').weight>0);
   assert.deepEqual([rail('迷雾村').reason, rail('迷雾村').weight, rail('迷雾村').probability], ['geography', 0, 0]);
+});
+
+test('archived 枕边小貘 uses its exact named city and night gate in town and its outskirts', () => {
+  // Original unmodified 2.1.0 pack: 83c09c2:worldbooks/世界的世界书.json, creature pack UID 3.
+  const raw = execFileSync('git', ['cat-file', 'blob', 'c1babd85dbdea1e90042d2e07305c14b76181543'], { cwd: resolve(__dirname, '..') });
+  const entry = parseCreatureEntries(Object.values(JSON.parse(raw).entries)).find(row => row.name === '枕边小貘');
+  assert.equal(entry.classification, '魔造使魔-梦境魔宠');
+  assert.equal(entry.category, '魔造');
+  assert.equal(entry.admission.channel, 'companion');
+  assert.deepEqual(entry.rule.periodSpec.allowedPeriods, ['night']);
+  for (const [location, gateMode, nightChance] of [['红叶镇', 'city', .24], ['红叶镇郊区', 'wild', .05]]) {
+    for (const [time, probability] of [['12:00', 0], ['22:00', nightChance]]) {
+      const snapshot = world(location, `489年5月5日 ${time}`);
+      const { rows: [row], pickedRefs } = evaluateCompanionRail({ entries: [entry], snapshot, roll: () => 0 });
+      assert.equal(snapshot.environment.ecology.gateMode, gateMode);
+      assert.equal(row.named, true);
+      assert.equal(row.probability, probability, `${location} ${time}`);
+      assert.equal(row.eligible, probability > 0);
+      assert.equal(pickedRefs.includes(entry.codexId), probability > 0);
+      const radar = buildCreatureRadarView(entry, { snapshot, poolSource: 'companion', row, authoredGeo: entry.v2GeoScope.authoredGeo });
+      assert.deepEqual(radar.gates.map(({ ok }) => ok), [true, true, true, probability > 0]);
+      if (!probability) assert.match(radar.formula, /仅在夜晚出现，当前为白昼/);
+      assert.deepEqual([radar.axes.safety.min, radar.axes.mana.min, radar.axes.intensity.max], [50, 30, 35]);
+    }
+  }
 });
 
 test('real W/65 uses inclusive two-slot gates and all four extreme cards preserve aftereffects',()=>{

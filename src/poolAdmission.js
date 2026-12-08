@@ -1,4 +1,5 @@
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
+const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
 
 // W3 V2.1 shared pool admission and declaration parsers. Pure: no IO, random state, or domain imports.
 const poolAdmOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);
@@ -51,8 +52,13 @@ function poolAdmMatchGeo(scope,site={}){
   const rid=site.regionId,sid=site.geoScopeSubRegionId===undefined?site.subRegionId:site.geoScopeSubRegionId;
   const raw=site.raw||site.siteName||'';
   const terms=poolAdmList([...(site.landmarkTerms||[]),site.landmark?.name||'',raw]);
-  const leaf=poolAdmText(raw).split(/[·>＞/／]+/).at(-1)?.trim();
-  const hasTerm=term=>terms.includes(term)||leaf===term;
+  const parts=poolAdmText(raw).split(/[-－—·>＞/／\s]+/).filter(Boolean);
+  const leaf=parts.at(-1)||'';
+  const suffix=GEO_SITE_TERRAIN_PATTERNS.outskirtsSuffix;
+  const base=suffix.test(leaf) ? leaf.replace(suffix,'') : '';
+  const settlementBase=leaf.replace(/(?<=[镇城])(?:内|外)$/,'');
+  const adjacentPlace=!base && suffix.test(leaf) ? parts.at(-2) : '';
+  const hasTerm=term=>terms.includes(term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
   if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
   if(scope.excludedPlaces?.some(hasTerm))return false;
   if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;
