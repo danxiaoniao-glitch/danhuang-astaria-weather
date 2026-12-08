@@ -8686,17 +8686,21 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
       getDomainCodex: d => (d === 'creature' ? { unlocked: {}, fragmentLights: {}, imageUnmasked: {} } : { unlocked: {} })
     }
   };
+  const hostEvents = new Map();
   const host = {
     document: doc,
     frames: [],
     localStorage: { getItem: () => null, setItem: () => {} },
+    tavern_events: { GENERATION_STARTED: 'generation_started', STREAM_TOKEN_RECEIVED: 'stream_token', GENERATION_ENDED: 'generation_ended', CHARACTER_MESSAGE_RENDERED: 'message_rendered', MESSAGE_RECEIVED: 'message_received' },
+    eventOn: (event, callback) => { hostEvents.set(event, callback); return () => hostEvents.delete(event); },
+    eventOff: event => hostEvents.delete(event),
     SillyTavern: { getContext: () => ({ chat: rawChat }) }
   };
   host.top = host;
   host.parent = host;
-  const ctrl = createTextFloatController(host, { api });
+  const ctrl = createTextFloatController(host, { api, streamSettleMs: 500 });
   try {
-    ctrl.scanNow('dompurify-step-1');
+    ctrl.start();
     const firstCard = mesText.querySelector('.aw-world-appear-card');
     assert.ok(firstCard, 'renders world_appear card from raw chat[].mes');
     assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 1, 'renders 3-part books_info banner from raw chat[].mes');
@@ -8729,6 +8733,39 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
     rawChat[0].mes = '林荫雾气里走出一只余烬跳火，抖落火星。';
     ctrl.scanNow('dompurify-step-3');
     assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'retracts old world_appear card when tag edited out');
+
+    // Streaming chunks must never inject cards or wrap terms, even when a closed tag is already visible.
+    hostEvents.get('generation_started')?.();
+    rawChat[0].complete = false;
+    rawChat[0].mes = '林荫雾气里『余烬跳火』掠过。<world_appear>余烬跳火</world_appear><books_info>魔物|余烬跳火|外观特征';
+    setSanitizedLines(['林荫雾气里『余烬跳火』掠过。', '魔物|余烬跳火|外观特征']);
+    ctrl.scanNow('stream-chunk-1');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'streaming chunk never injects a partial card');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 0, 'streaming chunk never injects a partial banner');
+    assert.strictEqual(mesText.querySelectorAll('.aw-lore-term').length, 0, 'streaming chunk never wraps highlighted terms');
+    for (let chunk = 2; chunk <= 4; chunk++) {
+      hostEvents.get('stream_token')?.();
+      rawChat[0].mes += `，第${chunk}段`;
+      setSanitizedLines([`林荫雾气里『余烬跳火』掠过，第${chunk}段。`, '魔物|余烬跳火|外观特征']);
+      ctrl.scanNow(`stream-chunk-${chunk}`);
+      assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, `streaming chunk ${chunk} stays card-free`);
+      assert.strictEqual(mesText.querySelectorAll('.aw-lore-term').length, 0, `streaming chunk ${chunk} stays highlight-free`);
+    }
+    assert.ok(ctrl.TF.streaming.active && ctrl.TF.streaming.pending, 'generation events keep the controller in streaming state');
+
+    rawChat[0].mes = '林荫雾气里『余烬跳火』掠过。<world_appear>余烬跳火</world_appear><books_info>魔物|余烬跳火|外观特征</books_info>';
+    rawChat[0].complete = true;
+    setSanitizedLines(['林荫雾气里『余烬跳火』掠过。', '魔物|余烬跳火|外观特征']);
+    hostEvents.get('generation_ended')?.();
+    ctrl.scanNow('generation-ended-before-settle');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'final render waits for the settlement delay');
+    assert.ok(ctrl.TF.settleTimer, 'generation end arms the stable recovery timer');
+    clearTimeout(ctrl.TF.settleTimer); ctrl.TF.settleTimer = null;
+    ctrl.TF.streaming.active = false; ctrl.TF.streaming.pending = false;
+    ctrl.scanNow('stream-settled-final');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 1, 'settled stream renders exactly one final card');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 1, 'settled stream renders exactly one final banner');
+    assert.strictEqual(mesText.querySelectorAll('.aw-lore-term').length, 1, 'settled stream highlights the final term once');
   } finally {
     ctrl.destroy();
   }
