@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.1-player-87d1c7d7';
+  const ASTARIA_BUILD_TOKEN = '2.1.1-player-2288257f';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -945,7 +945,7 @@ const RULE_PREDICATE_OPERATORS= Object.freeze({equal:'==',notEqual:'!=',greater:
 const DOMAIN_SIGNAL_PRESETS= Object.freeze({
 '极简地域时令':Object.freeze(['geo.regions','time.seasons']),
 '气候三轴与晴雨':Object.freeze(['geo.regions','sky.weatherKinds','axis.temperature','axis.moisture','axis.mana']),
-'五槽物候与跨系统伴生':Object.freeze([...PHENO_SLOT_IDS.map(id=>`slot.${id}`),'upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
+'五槽现象与跨系统伴生':Object.freeze([...PHENO_SLOT_IDS.map(id=>`slot.${id}`),'upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
 });
 // ---- catalog/authoringCatalog.js ----
 const catalogAuthoringOptions= rows=> Object.freeze(rows.map(Object.freeze));
@@ -996,8 +996,8 @@ const SANCTUARIES= Object.freeze([
 ].map(Object.freeze));
 const SANCTUARY_TEXT_DEFAULTS= Object.freeze({
 weatherPrompt:'结界内: 恒温常润({name}庇护生效中; 城外:{outside})',
-phenologyCalmPrompt:'物候监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。',
-phenologyActivePrompt:'物候监测：[结界隔绝 · 外域{outside}] {cue}。',
+phenologyCalmPrompt:'现象监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。',
+phenologyActivePrompt:'现象监测：[结界隔绝 · 外域{outside}] {cue}。',
 securityCue:'结界内平静'
 });
 const PHENOLOGY_SANCTUARY_PROJECTION_CUE= '结界外{cue}，帷幕内仍维持恒温静谧';
@@ -3956,10 +3956,10 @@ return floor== null|| msgId== null|| Number(floor) <= msgId;
 }
 // ---- environmentTextConfig.js ----
 const environmentTextSanctuaryFields= Object.freeze({weatherPrompt:'weatherPrompt',天气提示:'weatherPrompt',庇护规则:'weatherPrompt',
-phenologyCalmPrompt:'phenologyCalmPrompt',平稳物候提示:'phenologyCalmPrompt',
-phenologyActivePrompt:'phenologyActivePrompt',活跃物候提示:'phenologyActivePrompt',securityCue:'securityCue',安全提示:'securityCue'});
+phenologyCalmPrompt:'phenologyCalmPrompt',平稳现象提示:'phenologyCalmPrompt',平稳物候提示:'phenologyCalmPrompt',
+phenologyActivePrompt:'phenologyActivePrompt',活跃现象提示:'phenologyActivePrompt',活跃物候提示:'phenologyActivePrompt',securityCue:'securityCue',安全提示:'securityCue'});
 const environmentTextBlockedKey= /^(?:__proto__|prototype|constructor)$/;
-const environmentTextConfigTitle= /\[配置\]\[(结界与庇护|物候景象词典)\]\s*(?:v\d+(?:\.\d+)*)?$/iu;
+const environmentTextConfigTitle= /\[配置\]\[(结界与庇护|现象景象词典|物候景象词典)\]\s*(?:v\d+(?:\.\d+)*)?$/iu;
 function environmentTextObject(value){return value&& typeof value=== 'object'&& !Array.isArray(value)? value:{};}
 function environmentTextString(value){return typeof value=== 'string'? value.trim():'';}
 function environmentTextOwn(value,key){return Object.hasOwn(environmentTextObject(value),key)? value[key]:undefined;}
@@ -4060,7 +4060,8 @@ let sanctuary= normalizeSanctuaryTextPatch(),phenology= normalizePhenologyTextPa
 for (const row of rows){
 if (!row|| row.enabled=== false|| row.disable=== true|| row.disabled=== true) continue;
 const title= String(row.comment|| row.name|| '').trim();
-const kind= environmentTextConfigTitle.exec(title)?.[1];
+const rawKind= environmentTextConfigTitle.exec(title)?.[1];
+const kind= rawKind=== '物候景象词典'? '现象景象词典':rawKind;
 const overview= /(?:总览|概览)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.test(title)|| /\[总览\]/u.test(title);
 const name= /(?:^|\])\[([^\[\]]+)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.exec(title)?.[1]|| title;
 if (!kind&& !overview&& !/(?:结界说明|庇护规则)\s*[:：]/u.test(row.content|| '')) continue;
@@ -4070,9 +4071,9 @@ if (kind=== '结界与庇护'|| overview){
 const block= environmentTextPick(body,'结界与庇护','sanctuaryConfig');
 if (block|| kind=== '结界与庇护') sanctuary= mergeEnvironmentTextPatches(sanctuary,environmentTextReadSanctuary(block|| body));
 }
-if (kind=== '物候景象词典'|| overview){
-const block= environmentTextPick(body,'物候景象词典','phenologyProjection');
-if (block|| kind=== '物候景象词典') phenology= mergeEnvironmentTextPatches(phenology,environmentTextReadProjection(block|| body));
+if (kind=== '现象景象词典'|| overview){
+const block= environmentTextPick(body,'现象景象词典','物候景象词典','phenologyProjection');
+if (block|| kind=== '现象景象词典') phenology= mergeEnvironmentTextPatches(phenology,environmentTextReadProjection(block|| body));
 }
 if (!kind&& !overview){
 const desc= environmentTextPick(body,'结界说明');
@@ -5694,7 +5695,7 @@ domainSignalRange(`axis.${id}`,label,0,100,ctx=> domainSignalEnv(ctx).axes?.[id]
 }
 domainSignalRange('axis.celsius','体感摄氏度',-40,50,ctx=> domainSignalEnv(ctx).axes?.celsius);
 domainSignalRange('ecology.habitatSafety','魔物有效生境安全度',0,100,ctx=> domainSignalEnv(ctx).ecology?.habitatSafety);
-for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRange(`slot.${key}`,`物候槽·${label}`,0,155,ctx=>{
+for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRange(`slot.${key}`,`现象槽·${label}`,0,155,ctx=>{
 const slot= domainSignalPhenology(ctx)?.slots?.[key];
 return typeof slot=== 'number'? slot:slot?.value?? ctx.blackboard?.base?.pressure?.[key];
 });
@@ -11088,13 +11089,13 @@ return bridgeSanctuaryText(sanctuary,'phenologyActivePrompt',{outside,cue});
 }
 if (!elevated.length){
 const [peak]= slots;
-return `物候监测：[诸槽平缓 · 峰值${labels[peak.id]} ${reading(peak)}] ${phenology.projection.tier=== 'calm'? cue?? CALM_PROJECTION_CUE:CALM_PROJECTION_CUE}。`;
+return `现象监测：[诸槽平缓 · 峰值${labels[peak.id]} ${reading(peak)}] ${phenology.projection.tier=== 'calm'? cue?? CALM_PROJECTION_CUE:CALM_PROJECTION_CUE}。`;
 }
 const top= elevated.slice(0,3).map(slot=>{
 const band= slot.released||(slot.cooldown > 0&& slot.value >= 65)? '宣泄回落':slot.value >= 75? '盈极':'蓄势';
 return `${labels[slot.id]}${reading(slot)}·${band}`;
 });
-return `物候监测：[${top.join(' | ')}] ${cue}。`;
+return `现象监测：[${top.join(' | ')}] ${cue}。`;
 }
 function bridgeTimeMode(snapshot){
 if(snapshot.timeProvisional===true||snapshot.timeSource==='seed-fallback')return 'provisional';
@@ -11133,7 +11134,7 @@ const phenology= phenologyInput|| evaluatePhenology(snapshot,undefined,undefined
 const phenologyMonitorLine= formatPureChassisPhenologyLine(phenology,loc,sanctuary);
 const provisional=bridgeTimeMode(snapshot)==='provisional';
 const date=bridgeTimeLine(snapshot,`${t.era|| '当前'}纪元${t.year|| ''}年${t.month|| ''}月${t.day|| ''}日，${t.periodLabel|| ''}`,'时空：');
-return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name|| '所在大区'}${sub.name? ` · ${sub.name}`:''}。\n${provisional?'参考':''}底色：${weather.label|| '基础天色'}，${reg.tempLabel|| '冷暖适中'}，${reg.moistLabel|| '湿风平缓'}，${sky}。\n${landmarkLine? `${landmarkLine}\n`:''}环境感官：${security}，${pulse}，${intensity >= 70? '风暴烈势':intensity >= 40? '气候起伏':'气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name|| '所在大区'}${sub.name? ` · ${sub.name}`:''}。\n${provisional?'参考':''}底色：${weather.label|| '基础天色'}，${reg.tempLabel|| '冷暖适中'}，${reg.moistLabel|| '湿风平缓'}，${sky}。\n${landmarkLine? `${landmarkLine}\n`:''}环境感官：${security}，${pulse}，${intensity >= 70? '风暴烈势':intensity >= 40? '气候起伏':'气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与现象蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
 }
 function estimateTextTokens(text){
 const s= String(text|| '');
@@ -11168,7 +11169,7 @@ if (value=== STORY_YIELD_RULE) inPhenomenon= false;
 else if (section=== 'atmosBase'&& /^(?:【现象】|续效：【现象】)/.test(value)) inPhenomenon= true;
 let key= section;
 if (section=== 'atmosBase'){
-if (inPhenomenon|| value=== PHENOMENON_DIRECTOR_BOUNDARY|| value.startsWith('物候监测：')|| value=== prototypeSummary) key= 'phenology';
+if (inPhenomenon|| value=== PHENOMENON_DIRECTOR_BOUNDARY|| value.startsWith('现象监测：')|| value.startsWith('物候监测：')|| value=== prototypeSummary) key= 'phenology';
 else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key= 'brief';
 }
 chunks[key] += line;
@@ -15225,7 +15226,7 @@ const virtual= material?.virtualGreenLight?.audit;
 const addSkip=(domain,name,reason)=> skipped.push({domain,name,reason});
 const reasons={
 fixed_cycle:'星历周期规律在场',regional_brief:'作为周边或全大陆天象参考',disaster_stage:'宿主灾厄调度进入当前阶段',
-phenology_context:'当前环境存在物候变化',companion_rail:'伴生日常微池抽中',encounter_continuation:'沿用当前场景的生灵遭遇',
+phenology_context:'当前环境存在现象变化',companion_rail:'伴生日常微池抽中',encounter_continuation:'沿用当前场景的生灵遭遇',
 directory:'玩家查询本地生物名录',green_light:'近期正文点名已收录生灵',manual_cue:'玩家主动投递',memo_share:'玩家主动分享手账页面'
 };
 const addItems=(items,slotId,text,matched)=>{
@@ -28351,10 +28352,10 @@ if (allSlots){
 return{
 renderer:'vertical-gauges',
 panelAttrs:'data-aw-cd-ndim="vertical-gauges"',
-title:`◎ ${(meta&& meta.label)|| '自定义域'} · 物候槽位门限`,
+title:`◎ ${(meta&& meta.label)|| '自定义域'} · 现象槽位门限`,
 dimensions:dims.map(d=>({
 id:d.id,
-label:d.label.replace(/^物候槽·/,''),
+label:d.label.replace(/^(?:现象|物候)槽·/,''),
 value:d.value,
 threshold:88,
 focused:true,

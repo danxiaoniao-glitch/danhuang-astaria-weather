@@ -144,7 +144,7 @@ for (const [id, label, alias] of [['temperature','寒暑轴','temp'],['moisture'
 }
 domainSignalRange('axis.celsius','体感摄氏度',-40,50,ctx => domainSignalEnv(ctx).axes?.celsius);
 domainSignalRange('ecology.habitatSafety','魔物有效生境安全度',0,100,ctx => domainSignalEnv(ctx).ecology?.habitatSafety);
-for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRange(`slot.${key}`,`物候槽·${label}`,0,155,ctx => {
+for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRange(`slot.${key}`,`现象槽·${label}`,0,155,ctx => {
   const slot = domainSignalPhenology(ctx)?.slots?.[key];
   return typeof slot === 'number' ? slot : slot?.value ?? ctx.blackboard?.base?.pressure?.[key];
 });

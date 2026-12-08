@@ -1269,10 +1269,10 @@ function createCodexPageRegistry(ctx) {
       return {
         renderer: 'vertical-gauges',
         panelAttrs: 'data-aw-cd-ndim="vertical-gauges"',
-        title: `◎ ${(meta && meta.label) || '自定义域'} · 物候槽位门限`,
+        title: `◎ ${(meta && meta.label) || '自定义域'} · 现象槽位门限`,
         dimensions: dims.map(d => ({
           id: d.id,
-          label: d.label.replace(/^物候槽·/, ''),
+          label: d.label.replace(/^(?:现象|物候)槽·/, ''),
           value: d.value,
           threshold: 88,
           focused: true,

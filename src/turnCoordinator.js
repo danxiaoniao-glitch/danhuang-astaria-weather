@@ -94,7 +94,7 @@ function turnAuditReport({ turnCtx, snapshot, evaluated, prompts, rendered, patc
   const addSkip = (domain, name, reason) => skipped.push({ domain, name, reason });
   const reasons = {
     fixed_cycle: '星历周期规律在场', regional_brief: '作为周边或全大陆天象参考', disaster_stage: '宿主灾厄调度进入当前阶段',
-    phenology_context: '当前环境存在物候变化', companion_rail: '伴生日常微池抽中', encounter_continuation: '沿用当前场景的生灵遭遇',
+    phenology_context: '当前环境存在现象变化', companion_rail: '伴生日常微池抽中', encounter_continuation: '沿用当前场景的生灵遭遇',
     directory: '玩家查询本地生物名录', green_light: '近期正文点名已收录生灵', manual_cue: '玩家主动投递', memo_share: '玩家主动分享手账页面'
   };
   const addItems = (items, slotId, text, matched) => {

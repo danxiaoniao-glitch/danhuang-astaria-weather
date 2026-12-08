@@ -10,8 +10,8 @@ const SANCTUARIES = Object.freeze([
 
 const SANCTUARY_TEXT_DEFAULTS = Object.freeze({
   weatherPrompt: '结界内: 恒温常润({name}庇护生效中; 城外:{outside})',
-  phenologyCalmPrompt: '物候监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。',
-  phenologyActivePrompt: '物候监测：[结界隔绝 · 外域{outside}] {cue}。',
+  phenologyCalmPrompt: '现象监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。',
+  phenologyActivePrompt: '现象监测：[结界隔绝 · 外域{outside}] {cue}。',
   securityCue: '结界内平静'
 });
 const PHENOLOGY_SANCTUARY_PROJECTION_CUE = '结界外{cue}，帷幕内仍维持恒温静谧';

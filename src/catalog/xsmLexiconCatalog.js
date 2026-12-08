@@ -135,7 +135,7 @@ const RULE_PREDICATE_OPERATORS = Object.freeze({ equal: '==', notEqual: '!=', gr
 const DOMAIN_SIGNAL_PRESETS = Object.freeze({
   '极简地域时令': Object.freeze(['geo.regions','time.seasons']),
   '气候三轴与晴雨': Object.freeze(['geo.regions','sky.weatherKinds','axis.temperature','axis.moisture','axis.mana']),
-  '五槽物候与跨系统伴生': Object.freeze([...PHENO_SLOT_IDS.map(id=>`slot.${id}`),'upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
+  '五槽现象与跨系统伴生': Object.freeze([...PHENO_SLOT_IDS.map(id=>`slot.${id}`),'upstream.weatherNames','upstream.phenomenaNames','context.chatKeywords'])
 });
 module.exports={xsmYamlLexicon, RULE_PREDICATE_OPERATORS, DOMAIN_SIGNAL_PRESETS};
 

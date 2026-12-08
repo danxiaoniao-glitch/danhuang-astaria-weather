@@ -3333,7 +3333,7 @@ runTest('Batch E3 :: Stage 2C Studio Signal Selector, Presets, Custom Rules & Li
   devCtrl.renderDevStudioPane({ bodyDiv });
 
   // 1. __manifest__ signal preset button + slot selector + layout config + preview mode switcher
-  const presetBtn = bodyDiv.querySelector('[data-aw-dev-m-preset="五槽物候与跨系统伴生"]');
+  const presetBtn = bodyDiv.querySelector('[data-aw-dev-m-preset="五槽现象与跨系统伴生"]');
   assert.ok(presetBtn, 'renders DOMAIN_SIGNAL_PRESETS one-click buttons');
   presetBtn.onclick({ stopPropagation() {} });
   assert.ok(UI.devManifestForm.enabledSignals.includes('slot.mana') && UI.devManifestForm.enabledSignals.includes('context.chatKeywords'), 'clicking preset populates enabledSignals');
@@ -6324,11 +6324,11 @@ runTest('W3 step-5b :: hero motion contract is complete and red-theme variables 
   assert.ok(!/#8b3a2b|red|crimson/i.test(heroCss));
 });
 
-runTest('W3 step-5b :: settings remove the phenology placeholder and material empty state is safe', 'no 物候现象 / 不可关闭 row; empty material catalog and empty filter render without null dereference', () => {
+runTest('W3 step-5b :: settings remove the phenology placeholder and material empty state is safe', 'no 现象现象 / 不可关闭 row; empty material catalog and empty filter render without null dereference', () => {
   const fs = require('fs');
   const path = require('path');
   const settings = fs.readFileSync(path.join(__dirname, '../src/ui/pages/masterControlCodexPage.js'), 'utf8');
-  assert.ok(!settings.includes('物候现象') && !settings.includes('moduleState.phenomenon'));
+  assert.ok(!settings.includes('现象现象') && !settings.includes('moduleState.phenomenon'));
   assert.ok(settings.includes("rows.push(['material'"));
 
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');

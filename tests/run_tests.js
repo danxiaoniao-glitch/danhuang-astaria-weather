@@ -5327,7 +5327,7 @@ test('Pure chassis mode keeps only sensory environment and silences lore and cre
   const snapshot = computeWorldWeather({ seed: 'pure-v8', worldTime: '复兴纪元488年-4月-15日-星期一-14:00', worldLocation: '奥古斯提姆帝国-艾瑟嘉德', loreCatalog: parseLoreEntries([]) });
   const pure = buildPromptResult(snapshot, { pureChassisMode: true, continentBrief: true, creatureText: '<creature_ecology>should disappear</creature_ecology>' }).text;
   assert.match(pure, /\[纯底盘留白模式\]/);
-  assert.match(pure, /^物候监测：\[/m);
+  assert.match(pure, /^现象监测：\[/m);
   assert.doesNotMatch(pure, /<weather_lore>|大区天象:|局部天象:|全大陆共鸣:|<creature_ecology>|安全度|气候烈度|\d+\/100/);
   assert.doesNotMatch(pure, /不落黄昏|魔力涨潮|彩影之夜/);
   const off = buildPromptResult(snapshot, { pureChassisMode: false, continentBrief: false });
@@ -5456,7 +5456,7 @@ test('Chat bridge keeps objective monitoring but excludes fixed phenology entrie
   assert.ok(saveWeatherToChat(host, 8, hot, prepareCreature, result => { phenology = result; }));
   assert.ok(phenology.active.some(entry => entry.id === 'glacier_thaw'));
   assert.match(vars.astaria_weather_inject.text, /\[纯底盘留白模式\]/);
-  assert.match(vars.astaria_weather_inject.text, /^物候监测：\[/m);
+  assert.match(vars.astaria_weather_inject.text, /^现象监测：\[/m);
   assert.ok(vars.astaria_weather_inject.text.includes(phenology.projection.cue));
   assert.deepEqual(Object.keys(phenology.slots), ['heat', 'cold', 'drought', 'mana', 'imbalance']);
   assert.doesNotMatch(vars.astaria_weather_inject.text, /<weather_lore>|<creature_ecology>|大区天象:|局部天象:|全大陆共鸣:|\[自由让步\]|安全度|气候烈度|\d+\/100/);
@@ -5611,14 +5611,14 @@ test('Pure chassis monitor renders exact calm, sanctuary, ranked and venting syn
     const snapshot = { ...snap, environment: { ...snap.environment, location: { ...snap.environment.location, sanctuary } } };
     const slots = Object.fromEntries(readings.map(([id, value, trend, extra]) => [id, { id, value, trend, ...extra }]));
     return buildPromptResult(snapshot, { ...options, phenology: { slots, projection: { cue: sanctuary ? '结界外风沙涌动，帷幕内仍维持恒温静谧' : '风沙涌动' } } })
-      .text.split('\n').find(line => line.startsWith('物候监测：'));
+      .text.split('\n').find(line => line.startsWith('现象监测：'));
   };
   const readings = [['heat', 76.2, 'rising'], ['cold', 18, 'steady'], ['mana', 65, 'falling', { cooldown: 1 }], ['drought', 84, 'rising'], ['imbalance', 61, 'steady']];
   const calm = readings.map(([id], index) => [id, 28 - index, 'steady']);
-  assert.equal(monitor(readings, false), '物候监测：[旱燥84%↑·盈极 | 炽暖76%↑·盈极 | 魔力65%↓·宣泄回落] 风沙涌动。');
-  assert.equal(monitor(calm, false), '物候监测：[诸槽平缓 · 峰值炽暖 28%→] 当地自然节律平稳，暂未出现明显变化。');
-  assert.equal(monitor(readings, true), '物候监测：[结界隔绝 · 外域旱燥 84%↑ | 炽暖 76%↑] 结界外风沙涌动，帷幕内仍维持恒温静谧。');
-  assert.equal(monitor(calm, true), '物候监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。');
+  assert.equal(monitor(readings, false), '现象监测：[旱燥84%↑·盈极 | 炽暖76%↑·盈极 | 魔力65%↓·宣泄回落] 风沙涌动。');
+  assert.equal(monitor(calm, false), '现象监测：[诸槽平缓 · 峰值炽暖 28%→] 当地自然节律平稳，暂未出现明显变化。');
+  assert.equal(monitor(readings, true), '现象监测：[结界隔绝 · 外域旱燥 84%↑ | 炽暖 76%↑] 结界外风沙涌动，帷幕内仍维持恒温静谧。');
+  assert.equal(monitor(calm, true), '现象监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。');
   const { buildCompactSnapshot } = require('../src/bridge');
   const live = { ...snap, environment: { ...snap.environment, weather: { ...snap.environment.weather, kind: 'wind' }, forecastNext: [{ weather: { kind: 'snow' } }] } };
   const compact = buildCompactSnapshot(live);
@@ -5626,7 +5626,31 @@ test('Pure chassis monitor renders exact calm, sanctuary, ranked and venting syn
   const prompt = buildPromptResult(live, options).text;
   assert.match(prompt, /；寒意将深。/);
   assert.equal(buildPromptResult(compact, options).text, prompt);
-  assert.ok(prompt.endsWith('[纯底盘留白模式] 仅提供客观时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>'));
+  assert.ok(prompt.endsWith('[纯底盘留白模式] 仅提供客观时令、天色与现象蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>'));
+});
+
+test('Phenomenon terminology keeps legacy worldbook labels and config aliases readable', () => {
+  const { classifyWorldbookEntry } = require('../src/loreScanner');
+  for (const label of ['现象', '物候']) {
+    const row = { uid: label, comment: `[DLC][${label}][旧称谓兼容条目]`, content: '现象分类: 良性\n景象: 兼容读取。' };
+    const classification = classifyWorldbookEntry(row);
+    assert.equal(classification?.domain, 'phenology', `${label} tag parses`);
+    assert.equal(classification?.name, '旧称谓兼容条目', `${label} entry name parses`);
+  }
+  const { readWorldbookEnvironmentText } = require('../src/environmentTextConfig');
+  for (const label of ['现象', '物候']) {
+    const parsed = readWorldbookEnvironmentText([{ comment: `[配置][${label}景象词典]`,
+      content: '气候族:\n  temperate_open:\n    heat:\n      蓄势: 新热兆\n      盈极: 新烈兆\n复合:\n  heat+drought: 新复合兆\n平稳: 新平缓兆' }]);
+    assert.equal(parsed.phenology.climate.temperate_open.heat.elevated, '新热兆', `${label} config climate alias`);
+    assert.equal(parsed.phenology.climate.temperate_open.heat.critical, '新烈兆', `${label} config critical alias`);
+    assert.equal(parsed.phenology.compound['drought+heat'], '新复合兆', `${label} config compound alias`);
+    assert.equal(parsed.phenology.calm, '新平缓兆', `${label} config calm alias`);
+  }
+  for (const promptKey of ['平稳现象提示', '平稳物候提示', '活跃现象提示', '活跃物候提示']) {
+    const parsed = readWorldbookEnvironmentText([{ comment: '[配置][结界与庇护]', content: `话术:\n  ${promptKey}: 兼容话术` }]);
+    const key = promptKey.startsWith('平稳') ? 'phenologyCalmPrompt' : 'phenologyActivePrompt';
+    assert.equal(parsed.sanctuary.prompts[key], '兼容话术', `${promptKey} prompt alias`);
+  }
 });
 
 test('Physical reference temperature respects inertia, freezing and seasonal anchor points', () => {
@@ -5940,7 +5964,7 @@ test('Granular per-engine Token stats breakdown and creature title/batch journal
     realismMode: 'realism',
     continentBrief: true,
     subRegionBrief: true,
-    phenology: { active: [{ summary: '物候监测：[诸槽平缓 · 峰值炽暖 12/100] 风物安然。' }] },
+    phenology: { active: [{ summary: '现象监测：[诸槽平缓 · 峰值炽暖 12/100] 风物安然。' }] },
     creatureText
   });
   assert.ok(stats.atmosBaseChars > 0 && stats.atmosBaseTokens > 0, 'atmosBase stats populated');
@@ -6123,7 +6147,7 @@ test('B2 pure chassis clears previous creature injection and commits phenology w
   const write = await emit('MESSAGE_UPDATED', 1);
   assert.strictEqual(write.patch.astaria_creature_inject.text, '');
   assert.strictEqual(a.astaria_creature_inject.text, '');
-  assert.match(a.astaria_weather_inject.text, /物候监测/);
+  assert.match(a.astaria_weather_inject.text, /现象监测/);
   assert.ok(state.phenology?.slots);
   assert.strictEqual(JSON.stringify(a.astaria_creature_journal), priorEvents);
 }));

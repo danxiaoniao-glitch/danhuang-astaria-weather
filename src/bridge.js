@@ -142,13 +142,13 @@ function formatPureChassisPhenologyLine(phenology, location, sanctuary) {
   }
   if (!elevated.length) {
     const [peak] = slots;
-    return `物候监测：[诸槽平缓 · 峰值${labels[peak.id]} ${reading(peak)}] ${phenology.projection.tier === 'calm' ? cue ?? CALM_PROJECTION_CUE : CALM_PROJECTION_CUE}。`;
+    return `现象监测：[诸槽平缓 · 峰值${labels[peak.id]} ${reading(peak)}] ${phenology.projection.tier === 'calm' ? cue ?? CALM_PROJECTION_CUE : CALM_PROJECTION_CUE}。`;
   }
   const top = elevated.slice(0, 3).map(slot => {
     const band = slot.released || (slot.cooldown > 0 && slot.value >= 65) ? '宣泄回落' : slot.value >= 75 ? '盈极' : '蓄势';
     return `${labels[slot.id]}${reading(slot)}·${band}`;
   });
-  return `物候监测：[${top.join(' | ')}] ${cue}。`;
+  return `现象监测：[${top.join(' | ')}] ${cue}。`;
 }
 
 function bridgeTimeMode(snapshot) {
@@ -190,7 +190,7 @@ function buildPureChassisPrompt(snapshot, phenologyInput, projectionText) {
   const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc, sanctuary);
   const provisional=bridgeTimeMode(snapshot)==='provisional';
   const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
-  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与现象蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
 }
 
 function estimateTextTokens(text) {
@@ -228,7 +228,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
     else if (section === 'atmosBase' && /^(?:【现象】|续效：【现象】)/.test(value)) inPhenomenon = true;
     let key = section;
     if (section === 'atmosBase') {
-      if (inPhenomenon || value === PHENOMENON_DIRECTOR_BOUNDARY || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
+      if (inPhenomenon || value === PHENOMENON_DIRECTOR_BOUNDARY || value.startsWith('现象监测：') || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
       else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
     }
     chunks[key] += line;

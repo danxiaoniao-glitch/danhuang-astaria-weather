@@ -2,10 +2,10 @@ const { stripWorkshopMeta } = require('./dossierParser');
 const { CLIMATE_PROJECTION_MATRIX, SANCTUARY_TEXT_DEFAULTS } = require('./catalog/environmentTextCatalog');
 
 const environmentTextSanctuaryFields = Object.freeze({ weatherPrompt: 'weatherPrompt', 天气提示: 'weatherPrompt', 庇护规则: 'weatherPrompt',
-  phenologyCalmPrompt: 'phenologyCalmPrompt', 平稳物候提示: 'phenologyCalmPrompt',
-  phenologyActivePrompt: 'phenologyActivePrompt', 活跃物候提示: 'phenologyActivePrompt', securityCue: 'securityCue', 安全提示: 'securityCue' });
+  phenologyCalmPrompt: 'phenologyCalmPrompt', 平稳现象提示: 'phenologyCalmPrompt', 平稳物候提示: 'phenologyCalmPrompt',
+  phenologyActivePrompt: 'phenologyActivePrompt', 活跃现象提示: 'phenologyActivePrompt', 活跃物候提示: 'phenologyActivePrompt', securityCue: 'securityCue', 安全提示: 'securityCue' });
 const environmentTextBlockedKey = /^(?:__proto__|prototype|constructor)$/;
-const environmentTextConfigTitle = /\[配置\]\[(结界与庇护|物候景象词典)\]\s*(?:v\d+(?:\.\d+)*)?$/iu;
+const environmentTextConfigTitle = /\[配置\]\[(结界与庇护|现象景象词典|物候景象词典)\]\s*(?:v\d+(?:\.\d+)*)?$/iu;
 
 function environmentTextObject(value) { return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
 function environmentTextString(value) { return typeof value === 'string' ? value.trim() : ''; }
@@ -117,7 +117,8 @@ function readWorldbookEnvironmentText(rows = []) {
   for (const row of rows) {
     if (!row || row.enabled === false || row.disable === true || row.disabled === true) continue;
     const title = String(row.comment || row.name || '').trim();
-    const kind = environmentTextConfigTitle.exec(title)?.[1];
+    const rawKind = environmentTextConfigTitle.exec(title)?.[1];
+    const kind = rawKind === '物候景象词典' ? '现象景象词典' : rawKind;
     const overview = /(?:总览|概览)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.test(title) || /\[总览\]/u.test(title);
     const name = /(?:^|\])\[([^\[\]]+)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.exec(title)?.[1] || title;
     if (!kind && !overview && !/(?:结界说明|庇护规则)\s*[:：]/u.test(row.content || '')) continue;
@@ -127,9 +128,9 @@ function readWorldbookEnvironmentText(rows = []) {
       const block = environmentTextPick(body, '结界与庇护', 'sanctuaryConfig');
       if (block || kind === '结界与庇护') sanctuary = mergeEnvironmentTextPatches(sanctuary, environmentTextReadSanctuary(block || body));
     }
-    if (kind === '物候景象词典' || overview) {
-      const block = environmentTextPick(body, '物候景象词典', 'phenologyProjection');
-      if (block || kind === '物候景象词典') phenology = mergeEnvironmentTextPatches(phenology, environmentTextReadProjection(block || body));
+    if (kind === '现象景象词典' || overview) {
+      const block = environmentTextPick(body, '现象景象词典', '物候景象词典', 'phenologyProjection');
+      if (block || kind === '现象景象词典') phenology = mergeEnvironmentTextPatches(phenology, environmentTextReadProjection(block || body));
     }
     if (!kind && !overview) {
       const desc = environmentTextPick(body, '结界说明');
