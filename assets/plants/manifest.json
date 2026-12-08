@@ -5,338 +5,338 @@
     {
       "id": "001",
       "name": "丰收祝圣金麦",
-      "sourceFilename": "001_丰收祝圣金麦.png",
-      "file": "001.png",
+      "sourceFilename": "001_丰收祝圣金麦.webp",
+      "file": "001.webp",
       "bytes": 1294713,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/001.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/001.webp"
     },
     {
       "id": "002",
       "name": "腐败诅咒黑麦",
-      "sourceFilename": "002_腐败诅咒黑麦.png",
-      "file": "002.png",
+      "sourceFilename": "002_腐败诅咒黑麦.webp",
+      "file": "002.webp",
       "bytes": 1286265,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/002.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/002.webp"
     },
     {
       "id": "003",
       "name": "为夜绽放",
-      "sourceFilename": "003_为夜绽放.png",
-      "file": "003.png",
+      "sourceFilename": "003_为夜绽放.webp",
+      "file": "003.webp",
       "bytes": 939500,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/003.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/003.webp"
     },
     {
       "id": "004",
       "name": "亮闪闪幻菌",
-      "sourceFilename": "004_亮闪闪幻菌.png",
-      "file": "004.png",
+      "sourceFilename": "004_亮闪闪幻菌.webp",
+      "file": "004.webp",
       "bytes": 1248323,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/004.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/004.webp"
     },
     {
       "id": "005",
       "name": "脉光银叶树",
-      "sourceFilename": "005_脉光银叶树.png",
-      "file": "005.png",
+      "sourceFilename": "005_脉光银叶树.webp",
+      "file": "005.webp",
       "bytes": 1087921,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/005.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/005.webp"
     },
     {
       "id": "006",
       "name": "大蒲公英",
-      "sourceFilename": "006_大蒲公英.png",
-      "file": "006.png",
+      "sourceFilename": "006_大蒲公英.webp",
+      "file": "006.webp",
       "bytes": 749847,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/006.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/006.webp"
     },
     {
       "id": "007",
       "name": "翠蕾白花",
-      "sourceFilename": "007_翠蕾白花.png",
-      "file": "007.png",
+      "sourceFilename": "007_翠蕾白花.webp",
+      "file": "007.webp",
       "bytes": 1244225,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/007.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/007.webp"
     },
     {
       "id": "008",
       "name": "爱梅斯薰衣梦草",
-      "sourceFilename": "008_爱梅斯薰衣梦草.png",
-      "file": "008.png",
+      "sourceFilename": "008_爱梅斯薰衣梦草.webp",
+      "file": "008.webp",
       "bytes": 1277140,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/008.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/008.webp"
     },
     {
       "id": "009",
       "name": "曼德拉草",
-      "sourceFilename": "009_曼德拉草.png",
-      "file": "009.png",
+      "sourceFilename": "009_曼德拉草.webp",
+      "file": "009.webp",
       "bytes": 756866,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/009.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/009.webp"
     },
     {
       "id": "010",
       "name": "暗影颠茄",
-      "sourceFilename": "010_暗影颠茄.png",
-      "file": "010.png",
+      "sourceFilename": "010_暗影颠茄.webp",
+      "file": "010.webp",
       "bytes": 840600,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/010.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/010.webp"
     },
     {
       "id": "011",
       "name": "斑点毒参",
-      "sourceFilename": "011_斑点毒参.png",
-      "file": "011.png",
+      "sourceFilename": "011_斑点毒参.webp",
+      "file": "011.webp",
       "bytes": 962156,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/011.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/011.webp"
     },
     {
       "id": "012",
       "name": "狼毒乌头",
-      "sourceFilename": "012_狼毒乌头.png",
-      "file": "012.png",
+      "sourceFilename": "012_狼毒乌头.webp",
+      "file": "012.webp",
       "bytes": 1110766,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/012.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/012.webp"
     },
     {
       "id": "013",
       "name": "槲寄生",
-      "sourceFilename": "013_槲寄生.png",
-      "file": "013.png",
+      "sourceFilename": "013_槲寄生.webp",
+      "file": "013.webp",
       "bytes": 792514,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/013.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/013.webp"
     },
     {
       "id": "014",
       "name": "龙血树",
-      "sourceFilename": "014_龙血树.png",
-      "file": "014.png",
+      "sourceFilename": "014_龙血树.webp",
+      "file": "014.webp",
       "bytes": 1316878,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/014.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/014.webp"
     },
     {
       "id": "015",
       "name": "白曼陀罗",
-      "sourceFilename": "015_白曼陀罗.png",
-      "file": "015.png",
+      "sourceFilename": "015_白曼陀罗.webp",
+      "file": "015.webp",
       "bytes": 515592,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/015.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/015.webp"
     },
     {
       "id": "016",
       "name": "黑曼陀罗",
-      "sourceFilename": "016_黑曼陀罗.png",
-      "file": "016.png",
+      "sourceFilename": "016_黑曼陀罗.webp",
+      "file": "016.webp",
       "bytes": 790584,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/016.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/016.webp"
     },
     {
       "id": "017",
       "name": "苦艾",
-      "sourceFilename": "017_苦艾.png",
-      "file": "017.png",
+      "sourceFilename": "017_苦艾.webp",
+      "file": "017.webp",
       "bytes": 1238300,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/017.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/017.webp"
     },
     {
       "id": "018",
       "name": "小太阳草",
-      "sourceFilename": "018_小太阳草.png",
-      "file": "018.png",
+      "sourceFilename": "018_小太阳草.webp",
+      "file": "018.webp",
       "bytes": 1356162,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/018.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/018.webp"
     },
     {
       "id": "019",
       "name": "迷迭香",
-      "sourceFilename": "019_迷迭香.png",
-      "file": "019.png",
+      "sourceFilename": "019_迷迭香.webp",
+      "file": "019.webp",
       "bytes": 1672891,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/019.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/019.webp"
     },
     {
       "id": "020",
       "name": "黑莨菪",
-      "sourceFilename": "020_黑莨菪.png",
-      "file": "020.png",
+      "sourceFilename": "020_黑莨菪.webp",
+      "file": "020.webp",
       "bytes": 960600,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/020.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/020.webp"
     },
     {
       "id": "021",
       "name": "银蕨",
-      "sourceFilename": "021_银蕨.png",
-      "file": "021.png",
+      "sourceFilename": "021_银蕨.webp",
+      "file": "021.webp",
       "bytes": 1024095,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/021.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/021.webp"
     },
     {
       "id": "022",
       "name": "野蔷薇血果",
-      "sourceFilename": "022_野蔷薇血果.png",
-      "file": "022.png",
+      "sourceFilename": "022_野蔷薇血果.webp",
+      "file": "022.webp",
       "bytes": 635599,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/022.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/022.webp"
     },
     {
       "id": "023",
       "name": "曼陀罗",
-      "sourceFilename": "023_曼陀罗.png",
-      "file": "023.png",
+      "sourceFilename": "023_曼陀罗.webp",
+      "file": "023.webp",
       "bytes": 739193,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/023.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/023.webp"
     },
     {
       "id": "024",
       "name": "绞架苔",
-      "sourceFilename": "024_绞架苔.png",
-      "file": "024.png",
+      "sourceFilename": "024_绞架苔.webp",
+      "file": "024.webp",
       "bytes": 1106407,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/024.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/024.webp"
     },
     {
       "id": "025",
       "name": "忘却之果",
-      "sourceFilename": "025_忘却之果.png",
-      "file": "025.png",
+      "sourceFilename": "025_忘却之果.webp",
+      "file": "025.webp",
       "bytes": 1099752,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/025.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/025.webp"
     },
     {
       "id": "026",
       "name": "血根草",
-      "sourceFilename": "026_血根草.png",
-      "file": "026.png",
+      "sourceFilename": "026_血根草.webp",
+      "file": "026.webp",
       "bytes": 503415,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/026.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/026.webp"
     },
     {
       "id": "027",
       "name": "灰沼亚麻",
-      "sourceFilename": "027_灰沼亚麻.png",
-      "file": "027.png",
+      "sourceFilename": "027_灰沼亚麻.webp",
+      "file": "027.webp",
       "bytes": 1047249,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/027.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/027.webp"
     },
     {
       "id": "028",
       "name": "铁线蕨",
-      "sourceFilename": "028_铁线蕨.png",
-      "file": "028.png",
+      "sourceFilename": "028_铁线蕨.webp",
+      "file": "028.webp",
       "bytes": 1184765,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/028.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/028.webp"
     },
     {
       "id": "029",
       "name": "葬礼香棘",
-      "sourceFilename": "029_葬礼香棘.png",
-      "file": "029.png",
+      "sourceFilename": "029_葬礼香棘.webp",
+      "file": "029.webp",
       "bytes": 1106864,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/029.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/029.webp"
     },
     {
       "id": "030",
       "name": "太阳泪木",
-      "sourceFilename": "030_太阳泪木.png",
-      "file": "030.png",
+      "sourceFilename": "030_太阳泪木.webp",
+      "file": "030.webp",
       "bytes": 1226125,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/030.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/030.webp"
     },
     {
       "id": "031",
       "name": "眩晕草",
-      "sourceFilename": "031_眩晕草.png",
-      "file": "031.png",
+      "sourceFilename": "031_眩晕草.webp",
+      "file": "031.webp",
       "bytes": 866248,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/031.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/031.webp"
     },
     {
       "id": "032",
       "name": "捕蝇魔毡",
-      "sourceFilename": "032_捕蝇魔毡.png",
-      "file": "032.png",
+      "sourceFilename": "032_捕蝇魔毡.webp",
+      "file": "032.webp",
       "bytes": 1128217,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/032.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/032.webp"
     },
     {
       "id": "033",
       "name": "墓地幽兰",
-      "sourceFilename": "033_墓地幽兰.png",
-      "file": "033.png",
+      "sourceFilename": "033_墓地幽兰.webp",
+      "file": "033.webp",
       "bytes": 672995,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/033.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/033.webp"
     },
     {
       "id": "034",
       "name": "眠蒲",
-      "sourceFilename": "034_眠蒲.png",
-      "file": "034.png",
+      "sourceFilename": "034_眠蒲.webp",
+      "file": "034.webp",
       "bytes": 752183,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/034.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/034.webp"
     },
     {
       "id": "035",
       "name": "荆棘冠",
-      "sourceFilename": "035_荆棘冠.png",
-      "file": "035.png",
+      "sourceFilename": "035_荆棘冠.webp",
+      "file": "035.webp",
       "bytes": 821665,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/035.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/035.webp"
     },
     {
       "id": "036",
       "name": "夜莺草",
-      "sourceFilename": "036_夜莺草.png",
-      "file": "036.png",
+      "sourceFilename": "036_夜莺草.webp",
+      "file": "036.webp",
       "bytes": 793652,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/036.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/036.webp"
     },
     {
       "id": "037",
       "name": "灰百合",
-      "sourceFilename": "037_灰百合.png",
-      "file": "037.png",
+      "sourceFilename": "037_灰百合.webp",
+      "file": "037.webp",
       "bytes": 677163,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/037.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/037.webp"
     },
     {
       "id": "038",
       "name": "钟摆草",
-      "sourceFilename": "038_钟摆草.png",
-      "file": "038.png",
+      "sourceFilename": "038_钟摆草.webp",
+      "file": "038.webp",
       "bytes": 1078391,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/038.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/038.webp"
     },
     {
       "id": "039",
       "name": "望他莲",
-      "sourceFilename": "039_望他莲.png",
-      "file": "039.png",
+      "sourceFilename": "039_望他莲.webp",
+      "file": "039.webp",
       "bytes": 1134126,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/039.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/039.webp"
     },
     {
       "id": "040",
       "name": "矮人橡果",
-      "sourceFilename": "040_矮人橡果.png",
-      "file": "040.png",
+      "sourceFilename": "040_矮人橡果.webp",
+      "file": "040.webp",
       "bytes": 823522,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/040.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/040.webp"
     },
     {
       "id": "041",
       "name": "吃雾花",
-      "sourceFilename": "041_吃雾花.png",
-      "file": "041.png",
+      "sourceFilename": "041_吃雾花.webp",
+      "file": "041.webp",
       "bytes": 1382366,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/041.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/041.webp"
     },
     {
       "id": "042",
       "name": "勿忘我",
-      "sourceFilename": "042_勿忘我.png",
-      "file": "042.png",
+      "sourceFilename": "042_勿忘我.webp",
+      "file": "042.webp",
       "bytes": 752861,
-      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/042.png"
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/042.webp"
     }
   ]
 }
