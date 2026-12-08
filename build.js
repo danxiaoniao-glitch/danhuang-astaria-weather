@@ -335,12 +335,19 @@ function scanTopLevelDeclarations(code) {
 }
 
 function compactCssChunk(chunk) {
-  return String(chunk || '')
+  const raw = String(chunk || '');
+  // Whitespace adjacent to a template interpolation can be semantically required
+  // (for example `${scope} .child` is a descendant selector, not a compound class).
+  // Preserve one boundary space while still compacting indentation inside the chunk.
+  const leading = /^\s/.test(raw) ? ' ' : '';
+  const trailing = /\s$/.test(raw) ? ' ' : '';
+  const compact = raw
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .split('\n')
     .map(line => line.trim())
     .filter(Boolean)
     .join('\n');
+  return leading + compact + trailing;
 }
 
 function compactBundleModule(code, relPath) {
@@ -410,7 +417,7 @@ function compactBundleModule(code, relPath) {
     if (ch === ' ' || ch === '\t') {
       while (i < len && (src[i] === ' ' || src[i] === '\t')) i++;
       const lastOut = out.length ? out[out.length - 1] : '\n';
-      if (lastOut !== '\n' && lastOut !== ' ' && !',;:({[!'.includes(lastOut)) out.push(' ');
+      if (lastOut !== '\n' && lastOut !== ' ' && lastOut !== '${' && !',;:({[!'.includes(lastOut)) out.push(' ');
       continue;
     }
 

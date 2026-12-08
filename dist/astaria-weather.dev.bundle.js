@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.1-dev-a594473f';
+  const ASTARIA_BUILD_TOKEN = '2.1.1-dev-abab206d';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -23898,7 +23898,7 @@ function codexEnforceFullscreen(codexModal) {
   if (!rect || (rect.width === 0 && rect.height === 0)) return false;
   const right = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width;
   const bottom = Number.isFinite(rect.bottom) ? rect.bottom : rect.top + rect.height;
-  const covers = rect.left <= 1 && rect.top <= 1 && right >= width - 1 && bottom >= height - 1;
+  const covers = rect.left <= 1 && rect.top <= 1 && right >= width - 1 && right <= width + 1 && bottom >= height - 1 && bottom <= height + 1;
   const style = codexModal.style;
   const setVar = (key, value) => {
     if (style && typeof style.setProperty === 'function') style.setProperty(key, value);

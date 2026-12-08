@@ -34,6 +34,23 @@ test('codex style modules keep balanced braces after concatenation', () => {
   }
 });
 
+test('build compaction preserves descendant whitespace around CSS template interpolations', () => {
+  const buildSource = read('build.js');
+  const start = buildSource.indexOf('function compactCssChunk(');
+  const end = buildSource.indexOf('function assertNoTopLevelCollisions(', start);
+  assert.ok(start >= 0 && end > start, 'compaction helpers are locatable');
+  const compactBundleModule = require('node:vm').runInNewContext(
+    `${buildSource.slice(start, end)}\ncompactBundleModule;`
+  );
+  const compacted = compactBundleModule('function css(scope) { return `\n  ${scope} .child { color: red; }\n  ${scope}::before { content: "x"; }\n`; }', 'ui/styles/sample.js');
+  assert.match(compacted, /\$\{scope\} \.child/);
+  assert.doesNotMatch(compacted, /\$\{scope\}\.child/);
+  assert.match(compacted, /\$\{scope\}::before/);
+  const bundledCss = read('dist/astaria-weather.bundle.js');
+  assert.ok(bundledCss.includes('${S} .aw-book-case { grid-column: 1; grid-row: 2;'), 'built narrow case selector keeps its descendant combinator');
+  assert.ok(!bundledCss.includes('${S}.aw-book-case { grid-column: 1; grid-row: 2;'), 'built bundle must not compound the modal and case selectors');
+});
+
 test('codex render cache deduplicates domain, presentation, and policy reads', () => {
   const {
     awLoreCreateCodexCache,
@@ -315,6 +332,13 @@ test('narrow viewports drop every stale desktop pixel override and repair a defe
   assert.equal(pushed.props.get('--aw-fs-top'), '0px', 'repair pins the frame to the visual viewport top');
   assert.equal(pushed.props.get('--aw-fs-w'), '390px', 'repair sizes the frame to the visual viewport width');
   assert.equal(pushed.props.get('--aw-fs-h'), '844px', 'repair sizes the frame to the visual viewport height');
+
+  const visualViewport = makeModal(390, 844, { left: 0, top: 0, width: 390, height: 844 });
+  visualViewport.modal.ownerDocument.defaultView.visualViewport = { width: 390, height: 820, offsetLeft: 0, offsetTop: 24, pageLeft: 0, pageTop: 24 };
+  codexEnforceFullscreen(visualViewport.modal);
+  assert.equal(visualViewport.attrs.get('data-aw-fs-fallback'), '1', 'a frame taller than the visual viewport is repaired, not mistaken for an exact cover');
+  assert.equal(visualViewport.props.get('--aw-fs-top'), '24px', 'repair respects the visual viewport offset');
+  assert.equal(visualViewport.props.get('--aw-fs-h'), '820px', 'repair uses the visible visual viewport height');
 
   const fit = makeModal(390, 844, { left: 0, top: 0, width: 390, height: 844 });
   codexEnforceFullscreen(fit.modal);

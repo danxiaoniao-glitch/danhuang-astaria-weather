@@ -464,7 +464,7 @@ function codexEnforceFullscreen(codexModal) {
   if (!rect || (rect.width === 0 && rect.height === 0)) return false;
   const right = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width;
   const bottom = Number.isFinite(rect.bottom) ? rect.bottom : rect.top + rect.height;
-  const covers = rect.left <= 1 && rect.top <= 1 && right >= width - 1 && bottom >= height - 1;
+  const covers = rect.left <= 1 && rect.top <= 1 && right >= width - 1 && right <= width + 1 && bottom >= height - 1 && bottom <= height + 1;
   const style = codexModal.style;
   const setVar = (key, value) => {
     if (style && typeof style.setProperty === 'function') style.setProperty(key, value);
