@@ -227,7 +227,8 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   say('assistant', '<analysis><gametxt>苍白寻狩虎</gametxt></analysis><gametxt>他提起亮闪闪幻菌。</gametxt>');
   say('user', '听说过河鳄吗？');
   await runtime.syncLatest(false, { skipCodex: true });
-  assert.match(creatureText(), /深水河鳄（传闻局部认知）/);
+  assert.match(creatureText(), /深水河鳄（传闻局部认知/);
+  assert.match(creatureText(), /解锁:名未\/貌未/);
   assert.doesNotMatch(creatureText(), /苍白寻狩虎/);
   assert.equal(card(), undefined, 'pre-send does not commit discovery');
   const creatureTitles = lockedTitles(creatureText());
@@ -235,6 +236,7 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   assert.equal(creatureTitles.length, creature.fragments.length);
   assert.equal(plantTitles.length, plant.fragments.length);
   assert.ok(creatureTitles.includes('外观特征'));
+  assert.match(plantText(), /解锁:名未\/貌(?:已|未)/);
   const disclosure = (entry, titles) => `<books_info>${entry.name}|${titles.join('|')}</books_info>`;
   assert.deepEqual(parseWorldAppearAndBooksInfoTags(disclosure(creature, creatureTitles), [creature]).booksInfo.map(row => row.key),
     creature.fragments.map(fragment => fragment.key));
@@ -396,9 +398,10 @@ test('a real ordinary plant gets a dedicated far slot without a name mention, ca
   messages.push({ role: 'assistant', message: '只听见风声。' });
   await runtime.syncLatest(false);
   const farText = vars.astaria_inject_material.text;
-  const name = farText.match(/^.*?\|([^|\n]+)\|[^|\n]+\|尚未解锁$/m)?.[1];
+  const name = farText.match(/^.*?\|([^|\n]+)\|[^|\n]+\|尚未解锁(?:\|解锁:[^\n]*)?$/m)?.[1];
   assert.ok(name, farText);
   assert.match(farText, /生态远景候选/);
+  assert.match(farText, /解锁:名未\/貌未/);
   const plant = api.domains.getCatalog('material').plants.find(row => row.name === name);
   assert.equal(api.codex.getDomainCodex('plant').unlocked[plant.id], undefined);
   const resourceState = api.domains.getEvaluatedState('material');
@@ -414,6 +417,7 @@ test('a real ordinary plant gets a dedicated far slot without a name mention, ca
   messages[0].message = `听说过${name}吗？`;
   await runtime.syncLatest(false);
   assert.match(vars.astaria_inject_material.text, /生态远景候选/);
+  assert.match(vars.astaria_inject_material.text, /解锁:名未\/貌未/);
   assert.ok(!vars.astaria_weather_history.at(-1).domains.material.wake.passiveKeys.includes(w3RefKey(w3EntryRef(plant, 'creature', 'plant'))));
   messages.push({ role: 'assistant', message: `<world_appear>${name}</world_appear>` });
   await runtime.syncLatest(false);

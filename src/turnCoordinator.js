@@ -404,7 +404,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           }
           if (creature.worldAppearEntry) {
             const entry = creature.worldAppearEntry;
-            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]) }]);
+            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
+              nameUnlocked: Boolean(creature.unlocked?.[entry.codexId]),
+              appearanceUnlocked: creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance') }]);
             promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
           }
         }
@@ -441,7 +443,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           ? { unlocked: journalState.seen?.includes(ref.entryId), litKeys: Object.keys(outputs.material.sectionFloors?.[ref.entryId] || {}) }
           : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
         const plantFar = outputs.material.plantFar;
-        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar }], hookCtx) : '';
+        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, unlocked: false,
+          nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
         const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
           plantNear: outputs.material.plantNear, plantFar: plantFarText,
           renderCreatureSlot: lines => {

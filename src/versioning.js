@@ -68,7 +68,8 @@ function resolveRemoteVersionsFromTags(tagNames, currentWbVer, remoteManifest) {
 
   let compatibleFrontend = null;
   if (curWb) {
-    if (latestFrontend && manifestMinWb && compareSemVer(curWb, manifestMinWb) >= 0 && (!latestWorldbook || compareSemVer(curWb, latestWorldbook) <= 0)) {
+    const requiredWb = manifestMinWb || parseSemVer(MIN_WORLDBOOK_VERSION);
+    if (latestFrontend && requiredWb && compareSemVer(curWb, requiredWb) >= 0) {
       compatibleFrontend = latestFrontend;
     } else {
       compatibleFrontend = sorted.find(v => v.major === curWb.major && v.minor === curWb.minor) || null;
@@ -249,10 +250,6 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
         status = 'wb_outdated';
         statusLabel = '世界书过旧';
         detailMessage = `世界书过旧（${installedWbSem.tag} < ${minWbSem.tag}），建议更新世界书至 ${expectedWbSem.tag}。`;
-      } else if (compareSemVer(installedWbSem, expectedWbSem) > 0) {
-        status = 'script_outdated';
-        statusLabel = '脚本偏低';
-        detailMessage = `脚本版本偏低（当前世界书 ${installedWbSem.tag} > 脚本配套 ${expectedWbSem.tag}），请更新/切换脚本（无需改动世界书）。`;
       } else {
         status = 'matched';
         statusLabel = '与脚本匹配';
@@ -490,9 +487,11 @@ function evaluateUpdateState(params) {
   else if (hasFrontendUpdate) reasons.push(`最新前端 ${latestFrontend.tag}`);
   if (hasWorldbookUpdate && latestWorldbook) reasons.push(`最新世界书 ${latestWorldbook.tag}`);
 
-  const latestWbDisplay = latestWorldbook ? latestWorldbook.tag : expectedWbSem.tag;
+  const latestWbDisplay = latestWorldbook
+    ? (installedWbSem && compareSemVer(installedWbSem, latestWorldbook) > 0 ? `${latestWorldbook.tag}（本地更高，兼容）` : latestWorldbook.tag)
+    : expectedWbSem.tag;
   const latestFeDisplay = latestFrontend ? latestFrontend.tag : scriptSem.tag;
-  const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（最新：${latestWbDisplay}）`;
+  const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（远端版本：${latestWbDisplay}）`;
 
   let compatLine = '';
   if (wbReport.status === 'wb_outdated' && compatibleFrontend) {

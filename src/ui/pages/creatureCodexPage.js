@@ -69,9 +69,25 @@ function createMaterialCodexPage(ctx) {
 }
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
-  function creatureProbabilityLabel(row) {
-    if (!Number.isFinite(row?.probability)) return '本区概率待演算';
-    return `本区概率 ${formatEncounterPercent(row.probability)}`;
+  function creatureMonsterAdmission(entry, api) {
+    const pres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
+    return (pres && pres.admission) || entry.admission || null;
+  }
+  function creatureMonsterCodexOnly(admission) {
+    return Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only'));
+  }
+  function creatureMonsterCompanionRow(entry, state, admission) {
+    if (!admission || admission.channel !== 'companion' || !Array.isArray(state?.companion?.rows)) return null;
+    return state.companion.rows.find(row => row && [entry.codexId, entry.w3Id, entry.id, entry.name].includes(row.ref)) || null;
+  }
+  function creatureMonsterProbability(entry, row, state, api) {
+    const admission = creatureMonsterAdmission(entry, api);
+    if (creatureMonsterCodexOnly(admission)) return 0;
+    const companion = creatureMonsterCompanionRow(entry, state, admission);
+    if (companion && Number.isFinite(Number(companion.probability))) return Number(companion.probability);
+    if (row && Number.isFinite(Number(row.probability))) return Number(row.probability);
+    const pres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
+    return pres && Number.isFinite(Number(pres.probFrac)) ? Number(pres.probFrac) : 0;
   }
   function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0, plantPoolSummary = null) {
     if (activeSubkind === 'plant') {
@@ -80,7 +96,7 @@ function createCreatureCodexPage(ctx) {
       const wildChance = Number(plantPoolSummary?.wildAppearChance) || 0;
       const eligibleCount = Number(plantPoolSummary?.eligibleCount ?? plantResourcesCount) || 0;
       const guaranteedCount = Number(plantPoolSummary?.guaranteedCount ?? guaranteedPlantCount) || 0;
-      return `野外随机显现 ${formatEncounterPercent(wildChance)} · 随机池植物: ${randomCount} · 本区适配植物: ${eligibleCount} · 伴生必现: ${guaranteedCount}`;
+      return `本区概率 ${formatEncounterPercent(wildChance)} · 随机池植物: ${randomCount} · 本区适配植物: ${eligibleCount} · 伴生必现: ${guaranteedCount}`;
     }
     if (hasEntries === false && !plantEntriesCount) return '未检测到《魔物世界书》 · 随机池数量: 0';
     if (!enabled) return '生物生态暂未开启 · 随机池数量: 0';
@@ -390,12 +406,16 @@ function createCreatureCodexPage(ctx) {
         const entry = candidate.entry;
         if (candidate.kind === 'monster') {
           const row = rows.get(entry.codexId);
-          const probFrac = Number(row?.probability) || 0;
+          const admission = creatureMonsterAdmission(entry, c.api);
+          const codexOnly = creatureMonsterCodexOnly(admission);
+          const companion = creatureMonsterCompanionRow(entry, state, admission);
+          const probFrac = creatureMonsterProbability(entry, row, state, c.api);
           const peekView = resolveEntryPeekView(pageState, entry.codexId, candidate.known, view.browseAll);
           const revealed = peekView.isRevealed;
           return {
             pinTop: false,
-            inHerePool: probFrac > 0,
+            codexOnly,
+            inHerePool: !codexOnly && (probFrac > 0 || Boolean(companion && companion.eligible)),
             probFrac,
             isRevealed: revealed,
             isCollected: candidate.known,
@@ -488,19 +508,13 @@ function createCreatureCodexPage(ctx) {
       const showDirTitle = !concealed || isMonsterPeeked;
       const idInfo = formatCodexEntryIdentity(entry, 'creature', showDirTitle);
       const catBadge = showDirTitle ? (badge(entry) || idInfo.macroCategory) : idInfo.macroCategory;
-      const monsterPres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
-      const monsterAdm = (monsterPres && monsterPres.admission) || entry.admission || null;
+      const monsterAdm = creatureMonsterAdmission(entry, api);
       const isCompanionRow = Boolean(monsterAdm && monsterAdm.channel === 'companion');
-      const isCodexOnlyRow = Boolean(monsterAdm && monsterAdm.poolEligible === false);
-      const compRow = isCompanionRow && Array.isArray(state?.companion?.rows)
-        ? state.companion.rows.find(r => r && r.ref === entry.codexId)
-        : null;
-      const compProb = compRow ? compRow.probability : (monsterPres && Number.isFinite(monsterPres.probFrac) ? monsterPres.probFrac : 0);
+      const isCodexOnlyRow = creatureMonsterCodexOnly(monsterAdm);
+      const monsterProb = creatureMonsterProbability(entry, rows.get(entry.codexId), state, api);
       const monsterBadgeHtml = isCodexOnlyRow
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
-        : (isCompanionRow
-          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">伴生日常轨 · ${esc(formatEncounterPercent(compProb || 0))}</span>`
-          : `<span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>`);
+        : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">本区概率 ${esc(formatEncounterPercent(monsterProb))}</span>`;
       return {
         id: cItem.pickKey,
         entryId: cItem.itemId,
@@ -637,13 +651,10 @@ function createCreatureCodexPage(ctx) {
       });
 
       const selectedMonsterPres = resolveCodexEntryPresentation(api, 'creature', selected, 'monster');
-      const selectedMonsterAdm = (selectedMonsterPres && selectedMonsterPres.admission) || selected.admission || null;
+      const selectedMonsterAdm = creatureMonsterAdmission(selected, api);
       const isCompanionSel = Boolean(selectedMonsterAdm && selectedMonsterAdm.channel === 'companion');
-      const isCodexOnlySel = Boolean(selectedMonsterAdm && selectedMonsterAdm.poolEligible === false);
-      const compRowSel = isCompanionSel && Array.isArray(state?.companion?.rows)
-        ? state.companion.rows.find(r => r && r.ref === selected.codexId)
-        : null;
-      const compProbSel = compRowSel ? compRowSel.probability : (selectedMonsterPres && Number.isFinite(selectedMonsterPres.probFrac) ? selectedMonsterPres.probFrac : 0);
+      const isCodexOnlySel = creatureMonsterCodexOnly(selectedMonsterAdm);
+      const compProbSel = creatureMonsterProbability(selected, row, state, api);
       creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
       const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1" data-aw-codex-share-story="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
@@ -652,7 +663,7 @@ function createCreatureCodexPage(ctx) {
       const admissionChannelPill = isCodexOnlySel
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
         : (isCompanionSel
-          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">伴生日常轨</span>`
+          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">本区概率 ${esc(formatEncounterPercent(compProbSel))}</span>`
           : '');
       const tagPillsHtml = `<span class="aw-tag-pill">${esc((!concealed || isFullPeekedNow) ? (selected.classification || selected.category) : idInfo.macroCategory)}</span>`
         + `<span class="aw-tag-pill">${esc(tierLabel(selected))}</span>`
@@ -669,7 +680,7 @@ function createCreatureCodexPage(ctx) {
       const monsterSummaryBodyHtml = isCodexOnlySel
         ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>`
         : (isCompanionSel
-          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">伴生日常轨 · 本回合入镜边际概率 ${esc(formatEncounterPercent(compProbSel || 0))}（不占用荒野遭遇池、不扣减环境安全度）</div><div data-aw-creature-radar-host="1">${radarHtml}</div>`
+          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">本区概率 ${esc(formatEncounterPercent(compProbSel))}</div><div data-aw-creature-radar-host="1">${radarHtml}</div>`
           : `<div data-aw-creature-radar-host="1">${radarHtml}</div>`);
       detailHtml = renderCodexDetailCard({
         titleHtml,

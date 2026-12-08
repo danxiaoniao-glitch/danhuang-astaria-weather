@@ -27,9 +27,13 @@ test('far prompt uses only the shared safe weather/event resolution', () => {
   const row = { ...monster, distantHook: '  ', remoteHook: '在雷暴：响起猛烈的震响；弱点：不可泄漏；在清泉涌现：碎石轻响' };
   const clear = { weatherLabel: '晴朗' };
   assert.equal(creatureSelectRemoteHook(row, clear).text, '模糊剪影');
+  assert.match(buildWorldAppearPrompt([{ entry: row }], clear), /雾甲兽\|模糊剪影\|尚未解锁\|解锁:名未\/貌未/);
+  assert.match(buildWorldAppearPrompt([{ entry: row }], clear), /解锁:名未\/貌未/);
   assert.doesNotMatch(buildWorldAppearPrompt([{ entry: row }], clear), /在雷暴|猛烈|不可泄漏|碎石轻响/);
   const active = { ...clear, weatherLabel: '雷暴', localEventNames: ['清泉涌现'] };
   assert.match(buildWorldAppearPrompt([{ entry: row }], active), /碎石轻响/);
+  assert.match(buildWorldAppearPrompt([{ entry: row, unlocked: true }], active), /雾甲兽\|碎石轻响\|已解锁\|解锁:名已\/貌已/);
+  assert.match(buildWorldAppearPrompt([{ entry: row, unlocked: true }], active), /解锁:名已\/貌已/);
 });
 
 test('blue admission uses final two-slot delta and a single disclosure rule; occupied far/near ids cannot turn blue', () => {

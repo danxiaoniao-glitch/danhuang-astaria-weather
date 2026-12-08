@@ -90,7 +90,7 @@ test('unified overview accepts plain and bracketed titles, and content markers t
     assert.equal(current.installedWorldbook, '2.0.0', overview.comment);
     assert.equal(current.status, 'matched', overview.comment);
     const legacy = { scriptVersion: '1.9.9', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' };
-    assert.equal(inspectWorldbookCompatibility(rows, legacy).status, 'script_outdated', overview.comment);
+    assert.equal(inspectWorldbookCompatibility(rows, legacy).status, 'matched', overview.comment);
   }
 });
 
@@ -112,7 +112,7 @@ test('every supported DLC domain contributes title and content versions while di
   assert.equal(conflict.installedWorldbook, '2.1.0');
 });
 
-test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade', () => {
+test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade and newer books remain compatible', () => {
   const overview = worldbook.find(row => row.uid === 125);
   assert.equal(overview.comment, '[DLC][天气][世界天象总览] v2.0.0');
   assert.equal(overview.content.split(/\r?\n/, 1)[0], '// @version v2.0.0');
@@ -125,6 +125,14 @@ test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade', (
   assert.equal(inspectWorldbookCompatibility(oldRows, {
     scriptVersion: '1.9.9', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0'
   }).status, 'matched');
+  for (const version of ['2.1.0', '2.2.0', '3.0.0']) {
+    const newer = [entry(`[DLC][天气][世界天象总览] v${version}`, `// @version v${version}\n总览`),
+      entry(`[DLC][天气][流星雨] v${version}`), entry('前端天象同步注入', '', { _world: '阿斯塔利亚天象同步' })];
+    const report = inspectWorldbookCompatibility(newer, { scriptVersion: '2.1.2', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
+    assert.equal(report.status, 'matched', version);
+    assert.equal(report.statusLabel, '与脚本匹配', version);
+    assert.equal(report.detailMessage, '', version);
+  }
 });
 
 test('mutable CDN refs try current and legacy JSON; fixed refs never probe mutable JSON', async () => {

@@ -784,6 +784,7 @@ function createCodexPageRegistry(ctx) {
       const probFrac = Number(meta.probFrac !== undefined ? meta.probFrac : (item && item.probFrac));
       return {
         pinTop: Boolean(meta.pinTop !== undefined ? meta.pinTop : item && item.pinTop),
+        codexOnly: Boolean(meta.codexOnly !== undefined ? meta.codexOnly : item && item.codexOnly),
         inHerePool: meta.inHerePool !== undefined ? Boolean(meta.inHerePool) : Number.isFinite(probFrac) && probFrac > 0,
         probFrac: Number.isFinite(probFrac) ? probFrac : 0,
         isRevealed,
@@ -1441,6 +1442,7 @@ function createCodexPageRegistry(ctx) {
             const grpVal = (d.layout.groupByField && it.fields)
               ? (String(it.fields[d.layout.groupByField] || '').trim() || '未分类')
               : '';
+            const admission = it.admission || null;
             return {
               id: it.id,
               groupId: grpVal || undefined,
@@ -1452,6 +1454,7 @@ function createCodexPageRegistry(ctx) {
               subtitle: subVal,
               sortMeta: {
                 pinTop: d.picked.has(it.id),
+                codexOnly: Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only')),
                 isRevealed,
                 publicTitle: isRevealed ? String(it.name || '') : '',
                 macroCategory: grpVal,

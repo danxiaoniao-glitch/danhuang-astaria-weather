@@ -354,7 +354,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
           title: revealed ? entry.name : `??? · 未知${tier}`, subtitle: `[${tier}]`,
           badgeHtml: `<span class="aw-tag-pill"${status.isCodexOnly ? ' data-aw-admission-badge="codex_only"' : status.isFixedCycle ? ' data-aw-schedule-kind="fixed_cycle"' : ''}>${esc(status.badgeText)}</span>`,
           sortMeta: {
-            pinTop: status.isGlobalActive, inHerePool: status.inHerePool, probFrac: status.probFrac,
+            pinTop: status.isGlobalActive, codexOnly: status.isCodexOnly, inHerePool: status.inHerePool, probFrac: status.probFrac,
             isRevealed: revealed, isCollected: isUnl, publicTitle: revealed ? entry.name : '',
             macroCategory: weatherCodexAdapterTierNames[entry.tier] || entry.tier || '',
             catalogIndex: d.entries.indexOf(entry)

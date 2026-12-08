@@ -6226,7 +6226,7 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
   }
 });
 
-runTest('plant probability frontend :: backend fractions and channel badges are authoritative', 'no weight recomputation; guaranteed is not 100 percent; materials never show random probability', () => {
+runTest('plant probability frontend :: backend fractions use the unified 本区概率 label', 'no weight recomputation or channel jargon; materials never show random probability', () => {
   const { creatureResourceProbability, creatureResourceChannelBadge, creatureResourceBuildDirectoryItem } = require('../src/ui/pages/creatureResourceCodexUnit');
   const resource = { weight: .22, totalWeight: .3, probability: .2493, wildAppearChance: .34, poolShare: .7333, randomPoolEligible: true };
   const presentation = { probFrac: .2493, guaranteedHere: false, probabilityReason: 'wild_random', admission: { channel: 'plant_pool' }, rarityLabel: '奇珍', rarityLabelSource: 'weight' };
@@ -6236,15 +6236,17 @@ runTest('plant probability frontend :: backend fractions and channel badges are 
   assert.strictEqual(creatureResourceProbability(resource, { probFrac: null }), null, 'null stays non-random');
   const plantEntry = { id: 'plant:test', name: '测试植物', subkind: 'plant', fields: {} };
   const item = creatureResourceBuildDirectoryItem({ kind: 'plant', entry: plantEntry, known: true, resource, presentation });
-  assert.ok(item.badgeHtml.includes('野外随机显现') && item.badgeHtml.includes('24.93%'), 'directory shows the real single-plant wild probability');
-  const guaranteed = creatureResourceChannelBadge(true, { ...presentation, probFrac: 0, guaranteedHere: true, probabilityReason: 'impact_guaranteed' }, resource, plantEntry);
-  assert.strictEqual(guaranteed.label, '伴生显现', 'impact guaranteed uses companion wording');
-  assert.ok(!guaranteed.label.includes('100%'), 'guaranteed must not be rendered as random 100 percent');
+  assert.ok(item.badgeHtml.includes('本区概率 24.93%') && !item.badgeHtml.includes('野外随机显现'), 'directory shows only the unified real probability label');
+  const guaranteed = creatureResourceChannelBadge(true, { ...presentation, probFrac: 1, guaranteedHere: true, probabilityReason: 'impact_guaranteed' }, resource, plantEntry);
+  assert.strictEqual(guaranteed.label, '本区概率 100%', 'impact guaranteed keeps the unified backend probability label');
+  assert.ok(!guaranteed.label.includes('伴生'), 'guaranteed channel jargon is removed');
   const zero = creatureResourceChannelBadge(true, { ...presentation, probFrac: 0, probabilityReason: 'wild_gate_closed' }, resource, plantEntry);
-  assert.ok(zero.label.includes('本轮无随机显现') && zero.label.includes('0%'), 'zero probability is explicit rather than on-demand wake');
+  assert.strictEqual(zero.label, '本区概率 0%', 'zero probability uses the same clean label');
+  const pending = creatureResourceChannelBadge(true, { ...presentation, probFrac: null }, resource, plantEntry);
+  assert.strictEqual(pending.label, '本区概率待演算', 'null probability uses the shared placeholder');
   const codexOnly = creatureResourceChannelBadge(true, { ...presentation, admission: { channel: 'codex_only' } }, resource, plantEntry);
   assert.strictEqual(codexOnly.label, '仅图鉴 · 不随机刷新');
-  const material = creatureResourceChannelBadge(false, { probFrac: .9, guaranteedHere: true, probabilityReason: 'impact_guaranteed', admission: { channel: 'impact_only' } }, { probability: .9 }, { id: 'material:test', name: '测试材料' });
+  const material = creatureResourceChannelBadge(false, { probFrac: .9, guaranteedHere: true, probabilityReason: 'impact_guaranteed', admission: { channel: 'impact_only', poolEligible: false } }, { probability: .9 }, { id: 'material:test', name: '测试材料' });
   assert.strictEqual(material.label, '按需唤醒 · 天象伴生', 'material keeps on-demand wording');
   assert.ok(!material.label.includes('%'), 'material never shows random probability');
 });
@@ -6921,8 +6923,8 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   const { w3ReadEntity } = require('../src/loreScanner');
 
   const monsters = [
-    { codexId: 'm_wolf', name: '霜脊冬狼', subdomain: 'monster', category: '自然', classification: '自然魔物-冬狼', lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '常见', geography: { regionIds: [] }, fragments: [] },
-    { codexId: 'm_drake', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '亚龙魔物-晶龙', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍', geography: { regionIds: [] }, fragments: [] }
+    { codexId: 'm_wolf', name: '霜脊冬狼', subdomain: 'monster', category: '自然', classification: '自然魔物-冬狼', lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '常见', admission: { poolEligible: false, channel: 'codex_only', badgeText: '仅图鉴 · 不随机刷新' }, geography: { regionIds: [] }, fragments: [] },
+    { codexId: 'm_drake', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '亚龙魔物-晶龙', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍', admission: { poolEligible: true, channel: 'companion' }, geography: { regionIds: [] }, fragments: [] }
   ];
   const plants = [
     w3ReadEntity({ uid: 901, comment: '[DLC][植物][爱梅斯薰衣梦草]', content: '植物-爱梅斯薰衣梦草:\n  植物分类: 超凡魔法植物-梦境安神香草\n  品质与层级: 优良（对应第二层级）\n  出现大区: 艾琉德雷姆\n  核心定义: 安神香草。' }),
@@ -6953,10 +6955,11 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
         entries: monsters,
         plants,
         rows: monsters.map(m => ({
-          entry: m, probability: 0.1, weight: 1, totalWeight: 2, poolGatePct: 34, passCount: 2,
+          entry: m, probability: m.codexId === 'm_wolf' ? .9 : 0, weight: 1, totalWeight: 2, poolGatePct: 34, passCount: 2,
           axes: { safety: { current: 50, min: 0, max: 100, ok: true }, mana: { current: 50, min: 0, max: 100, ok: true }, intensity: { current: 50, min: 0, max: 100, ok: true } },
           gates: [], environment: { regionName: '诺斯加德' }, tips: []
         })),
+        companion: { rows: [{ ref: 'm_drake', entry: monsters[1], eligible: true, probability: .006 }] },
         unlocked: { m_wolf: true, m_drake: true },
         poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 2 }
       })
@@ -6986,6 +6989,10 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   assert.strictEqual(getActiveSubtabs().length, 1);
   assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'all');
   assert.strictEqual(getListItems().length, 4);
+  assert.strictEqual(getListItems()[0].getAttribute('data-aw-creature-pick'), 'm_drake', 'companion real probability participates in probability-first sorting');
+  assert.strictEqual(getListItems()[3].getAttribute('data-aw-creature-pick'), 'm_wolf', 'codex-only monster stays last despite its wild-row probability');
+  assert.ok(shell.bodyDiv.innerHTML.includes('data-aw-admission-channel="companion">本区概率 0.6%') && !shell.bodyDiv.innerHTML.includes('伴生日常轨'), 'companion directory badge uses the unified probability label');
+  assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-companion-summary="1">本区概率 0.6%'), 'companion detail summary uses the same real probability');
 
   // Switch to 'plant' -> 2 items, only 'plant' active
   shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').onclick({ stopPropagation() {} });
@@ -7465,6 +7472,22 @@ runTest('W3 R3.5 sort unit :: masked name sorting never leaks hidden titles', 'U
   assert.deepStrictEqual(entries.map(entry => entry.id), ['z', 'a', 'm', 'r'], 'sorting never mutates the source array');
   assert.deepStrictEqual(CODEX_SORT_OPTIONS.map(([mode]) => mode), ['prob_desc', 'name_asc', 'name_desc', 'collected_first', 'source_order']);
   assert.strictEqual(normalizeCodexSortMode('invalid'), CODEX_SORT_DEFAULT);
+});
+
+runTest('W3 R3.5 sort unit :: codex-only entries stay last in every sort mode', 'codex-only outranks pinTop, collected, name and source order without mutating the catalog', () => {
+  const entries = [
+    { id: 'codex_pinned', title: 'AAA', codexOnly: true, pinTop: true, collected: true, probFrac: .99, catalogIndex: 0 },
+    { id: 'zero', title: 'BBB', probFrac: 0, catalogIndex: 1 },
+    { id: 'wild', title: 'CCC', probFrac: .2, catalogIndex: 2 },
+    { id: 'codex_other', title: 'ZZZ', codexOnly: true, probFrac: .5, catalogIndex: 3 }
+  ];
+  const extractMeta = item => ({ codexOnly: item.codexOnly, pinTop: item.pinTop, isCollected: item.collected, isRevealed: true, publicTitle: item.title, probFrac: item.probFrac, inHerePool: item.probFrac > 0, catalogIndex: item.catalogIndex });
+  for (const mode of ['prob_desc', 'name_asc', 'name_desc', 'collected_first', 'source_order']) {
+    const sorted = sortCodexDirectoryEntries(entries, { mode, extractMeta });
+    assert.deepStrictEqual(new Set(sorted.slice(-2).map(item => item.id)), new Set(['codex_pinned', 'codex_other']), mode + ' keeps codex-only entries at the end');
+    assert.deepStrictEqual(entries.map(item => item.id), ['codex_pinned', 'zero', 'wild', 'codex_other'], mode + ' does not mutate source order');
+  }
+  assert.deepStrictEqual(sortCodexDirectoryEntries(entries, { mode: 'prob_desc', extractMeta }).slice(0, 2).map(item => item.id), ['wild', 'zero']);
 });
 
 runTest('W3 R3.5 sort unit :: grouped trees preserve group shell and membership', 'Only items inside each group are sorted; group order, counts, and identities remain stable', () => {
@@ -9098,8 +9121,8 @@ runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouett
 
   page.render(ctx, shell, pageState, { domainChanged: true });
   assert.ok(readerHtml().includes(plant.name), 'known plant shows its real title');
-  assert.ok(shell.bodyDiv.innerHTML.includes('野外随机显现 34%') && shell.bodyDiv.innerHTML.includes('随机池植物: 1') && shell.bodyDiv.innerHTML.includes('本区适配植物: 1'), 'plant summary shows the backend random-pool statistics');
-  assert.ok(shell.bodyDiv.innerHTML.includes('野外随机显现') && shell.bodyDiv.innerHTML.includes('24.93%'), 'plant directory and detail show the backend single-entry wild probability');
+  assert.ok(shell.bodyDiv.innerHTML.includes('本区概率 34%') && shell.bodyDiv.innerHTML.includes('随机池植物: 1') && shell.bodyDiv.innerHTML.includes('本区适配植物: 1'), 'plant summary shows the backend random-pool statistics');
+  assert.ok(shell.bodyDiv.innerHTML.includes('本区概率') && shell.bodyDiv.innerHTML.includes('24.93%') && !shell.bodyDiv.innerHTML.includes('野外随机显现'), 'plant directory and detail show only the unified backend probability');
   assert.ok(readerHtml().includes('data-aw-rarity-source="weight"') && readerHtml().includes('显式权重推导'), 'revealed detail shows the backend rarity source without backfilling it');
   assert.strictEqual(fragState('definition'), 'encounter', '核心定义 lit by sectionFloors renders as encounter');
   assert.strictEqual(fragState('appearance'), 'hidden', '外观特征 stays masked without sectionFloors appearance');

@@ -361,21 +361,17 @@ function creatureResourceProbability(resource, presentation) {
 }
 
 function creatureResourceChannelBadge(isPlant, presentation, resource, entry) {
-  const channel = (presentation && presentation.admission && presentation.admission.channel)
-    || (entry && entry.admission && entry.admission.channel)
-    || (isPlant ? 'plant_pool' : 'impact_only');
-  if (channel === 'codex_only') return { kind: 'codex_only', label: '仅图鉴 · 不随机刷新' };
-  if (!isPlant || channel === 'impact_only') return { kind: 'impact_only', label: '按需唤醒 · 天象伴生' };
-  const impactGuaranteed = Boolean(
-    (presentation && presentation.guaranteedHere && presentation.probabilityReason === 'impact_guaranteed')
-    || (resource && resource.guaranteedEffective && resource.probabilityReason === 'impact_guaranteed')
-  );
-  if (impactGuaranteed) return { kind: 'guaranteed', label: '伴生显现' };
+  const admission = (presentation && presentation.admission) || (entry && entry.admission) || null;
+  const channel = (admission && admission.channel) || (isPlant ? 'plant_pool' : 'impact_only');
+  if (channel === 'codex_only') {
+    return { kind: 'codex_only', label: '仅图鉴 · 不随机刷新' };
+  }
+  if (!isPlant) return { kind: 'impact_only', label: '按需唤醒 · 天象伴生' };
+  if (admission && admission.poolEligible === false) return { kind: 'codex_only', label: '仅图鉴 · 不随机刷新' };
   const probability = creatureResourceProbability(resource, presentation);
-  if (probability === null) return { kind: 'plant_pool', label: '野外随机显现 · 暂不进入随机池' };
   return {
-    kind: 'plant_pool',
-    label: probability === 0 ? '野外随机显现 · 本轮无随机显现（0%）' : `野外随机显现 · P = ${formatEncounterPercent(probability)}`
+    kind: channel === 'impact_only' ? 'impact_only' : 'plant_pool',
+    label: probability === null ? '本区概率待演算' : `本区概率 ${formatEncounterPercent(probability)}`
   };
 }
 
@@ -385,10 +381,13 @@ function creatureResourceBuildSortMeta(entry, cfg, catalogIndex) {
   const resource = c.resource || null;
   const presentation = c.presentation || resolveCodexEntryPresentation(c.api, spec.domain, entry, spec.cueSubkind);
   const probFrac = creatureResourceProbability(resource, presentation) ?? 0;
+  const admission = (presentation && presentation.admission) || (entry && entry.admission) || null;
+  const codexOnly = Boolean(admission && (admission.channel === 'codex_only' || (admission.poolEligible === false && admission.channel !== 'impact_only')));
   const revealed = Boolean(c.known || c.browseAll || c.peeked);
   return {
     pinTop: c.pinTop === undefined ? Boolean(resource && resource.guaranteedEffective) : Boolean(c.pinTop),
-    inHerePool: c.inHerePool === undefined ? Boolean(resource && (probFrac > 0 || resource.guaranteedEffective)) : Boolean(c.inHerePool),
+    codexOnly,
+    inHerePool: c.inHerePool === undefined ? Boolean(!codexOnly && resource && (probFrac > 0 || resource.guaranteedEffective)) : Boolean(c.inHerePool),
     probFrac,
     isRevealed: revealed,
     isCollected: Boolean(c.known),

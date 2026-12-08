@@ -36,6 +36,7 @@ function dirSortNormalizeMeta(raw, catalogIndex) {
   const meta = raw && typeof raw === 'object' ? raw : {};
   return {
     pinTop: dirSortBool(meta.pinTop),
+    codexOnly: dirSortBool(meta.codexOnly),
     inHerePool: dirSortBool(meta.inHerePool),
     probFrac: Math.max(0, Math.min(1, dirSortNum(meta.probFrac))),
     isRevealed: dirSortBool(meta.isRevealed),
@@ -85,27 +86,32 @@ function setCodexDomainSortMode(UI, domainId, nextMode, pageState) {
   return mode;
 }
 
+function dirSortCompareNormalized(sortMode, left, right) {
+  if (left.codexOnly !== right.codexOnly) return left.codexOnly ? 1 : -1;
+  if (sortMode === 'source_order') return dirSortCompareSource(left, right);
+  if (sortMode === 'name_asc' || sortMode === 'name_desc') {
+    if (left.isRevealed !== right.isRevealed) return left.isRevealed ? -1 : 1;
+    if (left.isRevealed && right.isRevealed) {
+      const byTitle = dirSortCompareText(left.publicTitle, right.publicTitle);
+      if (byTitle) return sortMode === 'name_asc' ? byTitle : -byTitle;
+      return dirSortCompareSource(left, right);
+    }
+    const byCategory = dirSortCompareText(left.macroCategory, right.macroCategory);
+    return byCategory || dirSortCompareSource(left, right);
+  }
+  if (sortMode === 'collected_first' && left.isCollected !== right.isCollected) {
+    return left.isCollected ? -1 : 1;
+  }
+  return dirSortCompareProb(left, right);
+}
+
 function createCodexSortComparator(mode, extractMeta) {
   const sortMode = normalizeCodexSortMode(mode);
   const extractor = typeof extractMeta === 'function' ? extractMeta : () => ({});
   return (leftItem, rightItem) => {
     const left = dirSortNormalizeMeta(extractor(leftItem, leftItem && leftItem.__dirSortIndex), 0);
     const right = dirSortNormalizeMeta(extractor(rightItem, rightItem && rightItem.__dirSortIndex), 0);
-    if (sortMode === 'source_order') return dirSortCompareSource(left, right);
-    if (sortMode === 'name_asc' || sortMode === 'name_desc') {
-      if (left.isRevealed !== right.isRevealed) return left.isRevealed ? -1 : 1;
-      if (left.isRevealed && right.isRevealed) {
-        const byTitle = dirSortCompareText(left.publicTitle, right.publicTitle);
-        if (byTitle) return sortMode === 'name_asc' ? byTitle : -byTitle;
-        return dirSortCompareSource(left, right);
-      }
-      const byCategory = dirSortCompareText(left.macroCategory, right.macroCategory);
-      return byCategory || dirSortCompareSource(left, right);
-    }
-    if (sortMode === 'collected_first' && left.isCollected !== right.isCollected) {
-      return left.isCollected ? -1 : 1;
-    }
-    return dirSortCompareProb(left, right);
+    return dirSortCompareNormalized(sortMode, left, right);
   };
 }
 
@@ -113,24 +119,10 @@ function sortCodexDirectoryEntries(entries, options) {
   const source = Array.isArray(entries) ? entries : [];
   const opts = options || {};
   const extractor = typeof opts.extractMeta === 'function' ? opts.extractMeta : () => ({});
-  const comparator = createCodexSortComparator(opts.mode, extractor);
+  const sortMode = normalizeCodexSortMode(opts.mode);
   return source
     .map((entry, catalogIndex) => ({ entry, catalogIndex, meta: dirSortNormalizeMeta(extractor(entry, catalogIndex), catalogIndex) }))
-    .sort((a, b) => {
-      if (opts.mode === 'source_order') return dirSortCompareSource(a.meta, b.meta);
-      if (opts.mode === 'name_asc' || opts.mode === 'name_desc') {
-        if (a.meta.isRevealed !== b.meta.isRevealed) return a.meta.isRevealed ? -1 : 1;
-        if (a.meta.isRevealed && b.meta.isRevealed) {
-          const byTitle = dirSortCompareText(a.meta.publicTitle, b.meta.publicTitle);
-          if (byTitle) return opts.mode === 'name_asc' ? byTitle : -byTitle;
-          return dirSortCompareSource(a.meta, b.meta);
-        }
-        const byCategory = dirSortCompareText(a.meta.macroCategory, b.meta.macroCategory);
-        return byCategory || dirSortCompareSource(a.meta, b.meta);
-      }
-      if (opts.mode === 'collected_first' && a.meta.isCollected !== b.meta.isCollected) return a.meta.isCollected ? -1 : 1;
-      return dirSortCompareProb(a.meta, b.meta);
-    })
+    .sort((a, b) => dirSortCompareNormalized(sortMode, a.meta, b.meta))
     .map(row => row.entry);
 }
 

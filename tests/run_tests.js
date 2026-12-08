@@ -17,7 +17,7 @@ const { build } = require('../build');
 const { readHistoricalWorldbook, withHistoricalEngine } = require('./historical-worldbooks');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt, COOLDOWN_TURNS } = require('../src/creaturePool');
-const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, deriveWorldbookVersion, REMOTE_TAGS_CACHE_TTL_MS, compareSemVer, inspectWorldbookCompatibility, resolveRemoteVersionsFromTags, fetchRemoteVersionTags, evaluateUpdateState } = require('../src/versioning');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, deriveWorldbookVersion, REMOTE_TAGS_CACHE_TTL_MS, compareSemVer, inspectWorldbookCompatibility, resolveRemoteVersionsFromTags, fetchRemoteVersionTags, evaluateUpdateState, getVersionState } = require('../src/versioning');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
 const { computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf, readPhenologySiteTags,
   PHENOLOGY_PROTOTYPES, CLIMATE_FAMILY_BY_TYPE, CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES } = require('../src/phenology');
@@ -6386,6 +6386,14 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.strictEqual(resolvedDecoupled.latestFrontend.tag, 'v1.7.0');
   assert.strictEqual(resolvedDecoupled.latestWorldbook.tag, 'v1.6.0', 'Remote worldbook stays v1.6.0 when script bumps to v1.7.0 alone');
   assert.strictEqual(resolvedDecoupled.compatibleFrontend.tag, 'v1.7.0', 'v1.7.0 script is recognized as compatible with v1.6.0 worldbook');
+  for (const highWorldbook of ['2.1.0', '2.2.0', '3.0.0']) {
+    const resolvedHigh = resolveRemoteVersionsFromTags(['v2.1.2', 'v2.2.0', 'v3.0.0'], highWorldbook,
+      { scriptVersion: '2.1.2', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
+    assert.strictEqual(resolvedHigh.compatibleFrontend.tag, 'v3.0.0', `${highWorldbook} must track latest frontend above the manifest baseline`);
+  }
+  const resolvedNoMinimum = resolveRemoteVersionsFromTags(['v2.1.2', 'v2.2.0'], '3.0.0',
+    { scriptVersion: '2.2.0', worldbookVersion: '2.0.0' });
+  assert.strictEqual(resolvedNoMinimum.compatibleFrontend.tag, 'v2.2.0', 'high worldbook without manifest minimum falls back to the global minimum');
 
   // 2. The real unified release book and current script match without overrides.
   assert.match(unifiedWorldbook.entries[125].comment, /\bv2\.0\.0\b/);
@@ -6421,10 +6429,31 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.strictEqual(decoupledState.hasCompatibleUpdate, true);
   assert.strictEqual(decoupledState.compatibleFrontend.tag, 'v1.7.0');
 
-  // 3. Version mismatch directions & anomalies
+  // 2d. High local worldbook remains matched and does not create a false update/red dot or stop latest frontend tracking.
   const mkOv = (comment, content, disable = false) => ({ comment, content, disable });
   const mkLore = (name = '流星雨', disable = false) => ({ comment: `[DLC][天气][${name}]`, content: '自然天象-流星雨:\n  景象: 星落。', disable });
   const mkBridge = (disable = false) => ({ comment: '前端天象同步注入', _world: '阿斯塔利亚天象同步', content: '<%- "" _%>', disable });
+  const highWb = inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v2.1.0', '// @version v2.1.0\n总览'),
+    mkLore('流星雨 v2.1.0'), mkBridge()
+  ], { scriptVersion: '2.1.2', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
+  const highState = evaluateUpdateState({
+    scriptVersion: '2.1.2', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0', wbReport: highWb,
+    remoteReport: { ok: true, tags: ['v2.1.2', 'v2.2.0'], manifest: { scriptVersion: '2.2.0', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' } }
+  });
+  assert.strictEqual(highState.wbReport.status, 'matched');
+  assert.strictEqual(highState.wbAnomaly, false);
+  assert.strictEqual(highState.hasWorldbookUpdate, false);
+  assert.strictEqual(highState.showRedDot, true, 'red dot is due to a compatible frontend update, not the higher worldbook');
+  assert.strictEqual(highState.compatibleFrontend.tag, 'v2.2.0');
+  assert.match(highState.wbLine, /本地更高，兼容/);
+  const currentHighState = evaluateUpdateState({ scriptVersion: '2.1.2', wbReport: highWb });
+  assert.strictEqual(currentHighState.showRedDot, false);
+  assert.strictEqual(currentHighState.hasWorldbookUpdate, false);
+  assert.match(currentHighState.wbLine, /v2.1.0/);
+  assert.strictEqual(getVersionState({ wbReport: highWb }).compatible, true);
+
+  // 3. Version mismatch directions & anomalies
 
   // 3a. Worldbook < Script (v1.5.0 vs v1.6.0)
   const wbOld = inspectWorldbookCompatibility([
@@ -6441,8 +6470,9 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
     mkLore(),
     mkBridge()
   ], { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
-  assert.strictEqual(wbNew.status, 'script_outdated');
-  assert.ok(wbNew.detailMessage.includes('脚本版本偏低') && !wbNew.detailMessage.includes('降级'));
+  assert.strictEqual(wbNew.status, 'matched');
+  assert.strictEqual(wbNew.statusLabel, '与脚本匹配');
+  assert.strictEqual(wbNew.detailMessage, '');
 
   // 3c. Missing / Disabled / Partial / Conflict
   assert.strictEqual(inspectWorldbookCompatibility([]).status, 'wb_missing');
@@ -6611,7 +6641,7 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
   const rdMaster = rdCtrl.UI.codexModal._awShell.bodyDiv;
   const rdHtml = masterCodexHtml(rdCtrl);
-  assert.ok(rdHtml.includes('当前世界书：v1.6.0（最新：v1.6.0）') && rdHtml.includes('✓ 与脚本匹配'));
+  assert.ok(rdHtml.includes('当前世界书：v1.6.0（远端版本：v1.6.0）') && rdHtml.includes('✓ 与脚本匹配'));
   assert.ok(rdHtml.includes('适配当前最新前端：v1.6.2（可更新）'));
   assert.ok(rdHtml.includes('当前脚本：v1.6.1 ｜ 最新前端：v1.6.2'));
   const qSwitch = rdMaster.querySelector('[data-aw-cdn-quick]');
