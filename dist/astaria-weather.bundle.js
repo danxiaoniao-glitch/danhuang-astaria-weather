@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-b3289347';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-79fcb843';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -23979,7 +23979,8 @@ const y= Number((cy + Math.sin(angles[index]) * r).toFixed(1));
 return{x,y,str:`${x.toFixed(1)},${y.toFixed(1)}`};
 };
 const vertices= orderedDims.map((dim,i)=>{
-const current= ndimClamp(dim&&(dim.current != null? dim.current:dim.value),0,100);
+const rawCurrent= dim&&(dim.plotValue != null? dim.plotValue:dim.current != null? dim.current:dim.value);
+const current= ndimClamp(rawCurrent== null? 50:rawCurrent,0,100);
 const targetMid= dim&& dim.reference != null
 ? ndimClamp(dim.reference,0,100)
 :(dim&& dim.min != null&& dim.max != null? ndimClamp((Number(dim.min) + Number(dim.max)) / 2,0,100):50);
@@ -24066,7 +24067,7 @@ classicTriLabels:model.classicTriLabels,
 labelCoords:model.labelCoords,
 labelRadius:model.labelRadius
 });
-const statusColor= ok=>(ok=== false? '#b45309':'#2f6f4e');
+const statusColor= ok=>(ok=== false? '#b45309':ok=== true? '#2f6f4e':'#6b7280');
 const ringsSvg= geom.ringPolygons.map(r=>
 `<polygon points="${r.points}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-dasharray="${r.dashed? '2,2':''}" stroke-width="1"/>`
 ).join('');
@@ -24085,7 +24086,8 @@ const dotsSvg= geom.vertices.map(v=>
 const captionsSvg= geom.vertices.map((v,i)=>{
 const pos= geom.labelPositions[i]||{x:geom.cx,y:geom.cy,anchor:'middle'};
 const lbl= v.dim&& v.dim.label? v.dim.label:'';
-return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" font-size="9" fill="currentColor">${esc(lbl)} ${v.current}</text>`;
+const currentText= v.dim&& v.dim.displayValue != null? v.dim.displayValue:v.current;
+return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" font-size="9" fill="currentColor">${esc(lbl)} ${esc(currentText)}</text>`;
 }).join('');
 const viewSize= Number.isFinite(model.viewSize)? model.viewSize:124;
 const svgSize= Number.isFinite(model.svgSize)? model.svgSize:120;
@@ -24097,15 +24099,24 @@ const rowIndices= Array.isArray(model.rowOrder)&& model.rowOrder.length=== dims.
 const rowsHtml= rowIndices.map(idx=>{
 const d= dims[idx];
 if (!d) return '';
-const val= ndimClamp(d.current != null? d.current:d.value,0,100);
+const rawVal= d.plotValue != null? d.plotValue:d.current != null? d.current:d.value;
+const val= ndimClamp(rawVal== null? 50:rawVal,0,100);
+const valueText= d.displayValue != null? d.displayValue:val;
+const hasRange= d.min != null&& d.max != null;
 const statusText= d.status != null
 ? d.status
-:(d.targetText != null? `${d.targetText} ${d.ok=== false? '△':'✓'}`:`${d.min?? 0}–${d.max?? 100} ${d.ok=== false? '△':'✓'}`);
-return `<div class="aw-radar-ax"><span>${esc(d.label)}</span><div class="aw-axis-track"><div class="aw-axis-fill" style="width:${val}%;background:${statusColor(d.ok)}"></div></div><span class="aw-note-muted">${val} / ${esc(statusText)}</span></div>`;
+:(d.targetText != null? `${d.targetText} ${d.ok=== false? '△':d.ok=== null? '待定':'✓'}`:`${hasRange? `${d.min}–${d.max}`:'不限'} ${d.ok=== false? '△':d.ok=== null? '待定':'✓'}`);
+return `<div class="aw-radar-ax"><span>${esc(d.label)}</span><div class="aw-axis-track"><div class="aw-axis-fill" style="width:${val}%;background:${statusColor(d.ok)}"></div></div><span class="aw-note-muted">${esc(valueText)} / ${esc(statusText)}</span></div>`;
 }).join('');
 const gates= Array.isArray(model.gates)? model.gates:[];
 const gatesHtml= gates.length
-? `<div>${gates.map(g=> `<span class="aw-lore-chip" style="opacity:${g.ok? '1':'0.55'}${model.colorGates? `;color:${statusColor(g.ok)}`:''}">${g.ok? '✓':'✕'} ${esc(g.label)}</span>`).join('')}</div>`
+? `<div>${gates.map(g=>{
+const state= g.ok=== true? 'pass':g.ok=== false? 'fail':'pending';
+const mark= g.ok=== true? '✓':g.ok=== false? '✕':'—';
+const opacity= g.ok=== false? '0.55':g.ok=== null? '0.68':'1';
+const detailAttr= g.detail? ` title="${esc(g.detail)}" aria-label="${esc(`${g.label}：${g.detail}`)}"`:'';
+return `<span class="aw-lore-chip" data-aw-gate-state="${state}" style="opacity:${opacity}${model.colorGates? `;color:${statusColor(g.ok)}`:''}"${detailAttr}>${mark} ${esc(g.label)}</span>`;
+}).join('')}</div>`
 :'';
 const formulaBlock= model.formulaHtml
 ? `<div class="aw-radar-formula">${model.formulaHtml}</div>`
@@ -25302,9 +25313,12 @@ e.category
 || ''
 ).trim();
 const entryName= String(e.name|| e.displayName|| e.title|| '').trim();
-const rawMacro= typeof normalizeMacroCategory=== 'function'
+const creatureMacro= dom=== 'creature'&& typeof loreCreatureMacroCategory=== 'function'
+? loreCreatureMacroCategory(rawCategory)
+:null;
+const rawMacro= creatureMacro||(typeof normalizeMacroCategory=== 'function'
 ? normalizeMacroCategory(rawCategory,entryName,fallbackLabel)
-:(rawCategory.replace(/[（(][^）)]*[）)]/g,'').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim()|| fallbackLabel);
+:(rawCategory.replace(/[（(][^）)]*[）)]/g,'').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim()|| fallbackLabel));
 const macroCategory= String(rawMacro|| fallbackLabel)
 .replace(/[（(][^）)]*[）)]/g,'')
 .split(/\s*[-－—~～·/／|｜]\s*/)[0]
@@ -37273,17 +37287,24 @@ const geo= presentation&& presentation.authoredGeo;
 if (!geo|| !Array.isArray(geo[key])) return '';
 return geo[key].map(value=> String(value|| '').trim()).filter(Boolean).join('、');
 }
+function creatureResourceChineseTerrainLabels(values){
+if (!Array.isArray(values)) return [];
+return [...new Set(values.map(value=> String(value|| '').replace(/[A-Za-z0-9_]+/g,'').trim())
+.filter(Boolean).filter(value=> /[\u3400-\u9fff]/.test(value)))];
+}
 function creatureResourceTerrainAffinityText(presentation){
 const affinity= presentation&& presentation.terrainAffinity;
 if (!affinity) return '';
 const multiplier= Number.isFinite(Number(affinity.multiplier))? Number(affinity.multiplier):1;
-if (Array.isArray(affinity.unresolved)&& affinity.unresolved.length){
-return `待解析地貌：${affinity.unresolved.map(value=> String(value)).join('、')}（按软加权 ×${multiplier}，不是硬门）`;
-}
-const requested= Array.isArray(affinity.requested)? affinity.requested.join('、'):String(affinity.requested|| '');
-const required= Array.isArray(affinity.required)? affinity.required.join('、'):String(affinity.required|| '');
-const matchText= affinity.matched=== true? '已命中':'未命中';
-return `${matchText} · 软加权 ×${multiplier}（不是硬门）${requested? ` · 作者地貌 ${requested}`:''}${required? ` · 当前要求 ${required}`:''}`;
+const requiredLabels= creatureResourceChineseTerrainLabels(affinity.requiredLabels);
+const requested= creatureResourceChineseTerrainLabels(affinity.requested);
+const labels= [...new Set([...requiredLabels,...requested])];
+const unresolved= creatureResourceChineseTerrainLabels(affinity.unresolved);
+const unresolvedText= unresolved.length
+? `待解析地貌：${unresolved.join('、')} · `
+:(Array.isArray(affinity.unresolved)&& affinity.unresolved.length? '部分地貌标签待解析 · ':'');
+const matchText= affinity.matched=== true? '已命中':affinity.matched=== false? '未命中':'待定';
+return `${unresolvedText}${matchText} · 软加权 ×${multiplier}（不是硬门）${labels.length? ` · 作者地貌：${labels.join('、')}`:''}`;
 }
 function creatureResourceProbabilityReasonText(presentation){
 const reason= presentation&& presentation.probabilityReason;
@@ -38001,45 +38022,60 @@ if (poolGateMode=== 'sanctuary') return `遭遇总概率 0% · 结界庇护（�
 return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount? '（以下按概率抽取）':''}${plantSuffix}`;
 }
 function formatCreatureRadar(row,open,theme,presentation){
-const poolSource= presentation&& presentation.poolSource;
 const geoText= creatureMonsterGeoText(presentation);
-if (poolSource=== 'companion'){
-const probPct= formatEncounterPercent(creatureMonsterProbability(null,null,null,null,presentation));
-const pending= presentation.companionReason=== 'not_evaluated';
-const status= creatureMonsterCompanionStatus(presentation);
-const weight= Number.isFinite(Number(presentation.companionWeight))? Number(presentation.companionWeight):0;
-const weightText= String(Number(weight.toFixed(4)));
-return `<div class="aw-creature-pool-summary" data-aw-creature-radar-panel="1">
-        <button type="button" class="aw-cands-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open? 'true':'false'}" style="width:100%">
-          <span class="aw-mod-name"><b>◎ 生物雷达</b> · 伴生轨${geoText? ` · ${esc(geoText)}`:''}</span>
-          <span class="aw-note-muted">${open? '收起雷达 ▾':'展开伴生评估 ▸'}</span>
-        </button>
-        ${open? `<div data-aw-creature-radar-detail="1">${esc(status)} · 伴生权重 ${esc(weightText)} · ${pending? '本区概率待演算':`本区概率 ${esc(probPct)}`}</div>`:''}
-      </div>`;
+const radar= presentation&& presentation.radarView&& typeof presentation.radarView=== 'object'
+? presentation.radarView
+:null;
+const axesSource=(radar&& radar.axes)||(row&& row.axes)||{};
+const neutralGates= [
+{id:'geography',label:'地理',ok:null,detail:'本轮尚未取得地理评估'},
+{id:'site',label:'站点／生境',ok:null,detail:'本轮尚未取得站点与生境评估'},
+{id:'size',label:'体型空间',ok:null,detail:'本轮尚未取得体型空间评估'},
+{id:'period',label:'时段休眠',ok:null,detail:'本轮尚未取得时段休眠评估'}
+];
+const gates= radar&& Array.isArray(radar.gates)
+? radar.gates
+:(row&& Array.isArray(row.gates)&& row.gates.length? row.gates:neutralGates);
+const hasDtoProbability= presentation&&(presentation.radarView|| presentation.poolSource)&& Object.prototype.hasOwnProperty.call(presentation,'probFrac');
+const rawProbability= hasDtoProbability? presentation.probFrac:(row&&(row.radarProbability?? row.probability));
+const probability= rawProbability=== null|| rawProbability=== undefined? null:Number(rawProbability);
+const probPct= Number.isFinite(probability)? formatEncounterPercent(probability):'—';
+let formula= radar&& radar.formula;
+if (!formula){
+if (presentation&& presentation.poolSource=== 'codex_only') formula= 'P = —（仅图鉴，不随机刷新）';
+else if (!Number.isFinite(probability)) formula= 'P = —（本轮未评估概率）';
+else if (row&& Number(row.weight) > 0&& Number(row.totalWeight) > 0){
+formula= `P = ${probPct}（遭遇总概率 ${row.poolGatePct}% · 随机池数量: ${row.passCount}）`;
+} else{
+const blocked= row&& row.poolBlock;
+formula= `P = ${probPct}（${blocked|| '遭遇轨'}）`;
 }
-if (!row) return presentation&& poolSource=== 'codex_only'
-? `<div class="aw-creature-pool-summary" data-aw-creature-radar-panel="1">仅图鉴 · 不随机刷新${geoText? ` · ${esc(geoText)}`:''}</div>`
-:'';
-const{tips,gates,poolGatePct,passCount}= row;
-const{regionName}= row.environment;
-const probPct= formatEncounterPercent(presentation&& presentation.poolSource&& Object.prototype.hasOwnProperty.call(presentation,'probFrac')
-? creatureMonsterProbability(null,null,null,null,presentation)
-:row.probability);
-const blockedGates= gates.filter(gate=> !gate.ok).map(gate=> gate.label);
-const reason= row.poolBlock||(blockedGates.length? `${blockedGates.join('、')}未放行`:'当前环境安宁 · 本区静默');
-const formula= row.weight > 0&& row.totalWeight > 0
-? `P = ${probPct}（遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}）`
-:`P = 0%（${reason}）`;
+}
+const fallbackTips= row&& Array.isArray(row.tips)? row.tips:[];
+const tips= radar&& Array.isArray(radar.tips)
+? radar.tips
+:(geoText? [`记载分布：${geoText}。`,...fallbackTips]:fallbackTips);
+const regionName=(radar&& radar.regionName)|| geoText||(row&& row.environment&& row.environment.regionName)|| '当前区域';
 const buildDim=(key,label)=>{
-const{current,min,max,ok}= row.axes[key];
+const axis= axesSource[key]||{};
+const current= axis.current !== null&& axis.current !== undefined&& Number.isFinite(Number(axis.current))? Number(axis.current):null;
+const min= axis.min !== null&& axis.min !== undefined&& Number.isFinite(Number(axis.min))? Number(axis.min):null;
+const max= axis.max !== null&& axis.max !== undefined&& Number.isFinite(Number(axis.max))? Number(axis.max):null;
+const ok= axis.ok=== true? true:axis.ok=== false? false:null;
+const hasRange= min !== null&& max !== null;
+const status= hasRange
+? `${min}–${max} ${ok=== null? '待定':ok? '✓':'△'}`
+:`不限 ${ok=== null? '待定':ok? '✓':'△'}`;
 return{
 label,
-current,
+current:current=== null? 50:current,
+plotValue:current=== null? 50:current,
+displayValue:current=== null? '—':current,
 min,
 max,
-reference:(min + max) / 2,
+reference:hasRange?(min + max) / 2:50,
 ok,
-status:`${min}–${max} ${ok? '✓':'△'}`
+status
 };
 };
 return renderNDimViewHtml({
@@ -38336,7 +38372,7 @@ probFrac,
 isRevealed:revealed,
 isCollected:candidate.known,
 publicTitle:revealed? String(entry.name|| entry.codexId|| ''):'',
-macroCategory:entry.category|| formatCodexEntryIdentity(entry,'creature',false).macroCategory,
+macroCategory:formatCodexEntryIdentity(entry,'creature',false).macroCategory,
 subkindRank:0,
 catalogIndex
 };
@@ -38390,7 +38426,6 @@ selectedWrapper,selected,selectedKind,selectedId,setupKey
 }
 function buildCreatureDirectoryItems(d){
 const{UI,pageState,api,state,view,rows,plantResourceMap,hiddenMonster,unifiedCandidates,selectedWrapper}= d;
-const badge= entry=>({传说级:'传说',事件总纲:'总纲'})[entry.category]|| entry.category;
 const tierLabel= entry=>{
 const{min,max}= entry.lifeLevel||{};
 return min== null? '层级未标注':min=== max? `第${min}层级`:`第${min}–${max}层级`;
@@ -38419,7 +38454,7 @@ const peekView= resolveEntryPeekView(pageState,entry.codexId,!concealed,view.bro
 const isMonsterPeeked= Boolean(concealed&& cItem=== selectedWrapper&&(peekView.title|| peekView.full));
 const showDirTitle= !concealed|| isMonsterPeeked;
 const idInfo= formatCodexEntryIdentity(entry,'creature',showDirTitle);
-const catBadge= showDirTitle?(badge(entry)|| idInfo.macroCategory):idInfo.macroCategory;
+const catBadge=({传说级:'传说',事件总纲:'总纲'})[idInfo.macroCategory]|| idInfo.macroCategory;
 const presentation= creatureMonsterPresentation(entry,api);
 const monsterAdm=(presentation&& presentation.admission)|| entry.admission|| null;
 const poolSource= creatureMonsterPoolSource(entry,api,presentation);
@@ -38577,11 +38612,12 @@ if (shell){
 shell._awCreatureRadarExpandedHtml= radarExpandedHtml;
 shell._awCreatureRadarExpandedId= selected.codexId;
 }
+const radarHostHtml= `<div data-aw-creature-radar-host="1">${radarHtml}</div>`;
 const monsterSummaryBodyHtml= isCodexOnlySel
-? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText|| '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>`
+? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText|| '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>${radarHostHtml}`
 :(isCompanionSel
-? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">${esc(creatureMonsterCompanionStatus(selectedMonsterPres,creatureMonsterCompanionRow(selected,state,selectedMonsterAdm)))} · ${companionPendingSel? '本区概率待演算':`本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</div><div data-aw-creature-radar-host="1">${radarHtml}</div>`
-:`<div data-aw-creature-radar-host="1">${radarHtml}</div>`);
+? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">${esc(creatureMonsterCompanionStatus(selectedMonsterPres,creatureMonsterCompanionRow(selected,state,selectedMonsterAdm)))} · ${companionPendingSel? '本区概率待演算':`本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</div>${radarHostHtml}`
+:radarHostHtml);
 detailHtml= renderCodexDetailCard({
 titleHtml,
 editBtnHtml,

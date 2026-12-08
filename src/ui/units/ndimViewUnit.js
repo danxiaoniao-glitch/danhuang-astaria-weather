@@ -46,7 +46,8 @@ function computePolygonRadarGeometry(dimensions, opts = {}) {
   };
 
   const vertices = orderedDims.map((dim, i) => {
-    const current = ndimClamp(dim && (dim.current != null ? dim.current : dim.value), 0, 100);
+    const rawCurrent = dim && (dim.plotValue != null ? dim.plotValue : dim.current != null ? dim.current : dim.value);
+    const current = ndimClamp(rawCurrent == null ? 50 : rawCurrent, 0, 100);
     const targetMid = dim && dim.reference != null
       ? ndimClamp(dim.reference, 0, 100)
       : (dim && dim.min != null && dim.max != null ? ndimClamp((Number(dim.min) + Number(dim.max)) / 2, 0, 100) : 50);
@@ -140,7 +141,7 @@ function ndimRenderPolygonRadar(model) {
     labelRadius: model.labelRadius
   });
 
-  const statusColor = ok => (ok === false ? '#b45309' : '#2f6f4e');
+  const statusColor = ok => (ok === false ? '#b45309' : ok === true ? '#2f6f4e' : '#6b7280');
   const ringsSvg = geom.ringPolygons.map(r =>
     `<polygon points="${r.points}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-dasharray="${r.dashed ? '2,2' : ''}" stroke-width="1"/>`
   ).join('');
@@ -159,7 +160,8 @@ function ndimRenderPolygonRadar(model) {
   const captionsSvg = geom.vertices.map((v, i) => {
     const pos = geom.labelPositions[i] || { x: geom.cx, y: geom.cy, anchor: 'middle' };
     const lbl = v.dim && v.dim.label ? v.dim.label : '';
-    return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" font-size="9" fill="currentColor">${esc(lbl)} ${v.current}</text>`;
+    const currentText = v.dim && v.dim.displayValue != null ? v.dim.displayValue : v.current;
+    return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" font-size="9" fill="currentColor">${esc(lbl)} ${esc(currentText)}</text>`;
   }).join('');
 
   const viewSize = Number.isFinite(model.viewSize) ? model.viewSize : 124;
@@ -173,16 +175,25 @@ function ndimRenderPolygonRadar(model) {
   const rowsHtml = rowIndices.map(idx => {
     const d = dims[idx];
     if (!d) return '';
-    const val = ndimClamp(d.current != null ? d.current : d.value, 0, 100);
+    const rawVal = d.plotValue != null ? d.plotValue : d.current != null ? d.current : d.value;
+    const val = ndimClamp(rawVal == null ? 50 : rawVal, 0, 100);
+    const valueText = d.displayValue != null ? d.displayValue : val;
+    const hasRange = d.min != null && d.max != null;
     const statusText = d.status != null
       ? d.status
-      : (d.targetText != null ? `${d.targetText} ${d.ok === false ? '△' : '✓'}` : `${d.min ?? 0}–${d.max ?? 100} ${d.ok === false ? '△' : '✓'}`);
-    return `<div class="aw-radar-ax"><span>${esc(d.label)}</span><div class="aw-axis-track"><div class="aw-axis-fill" style="width:${val}%;background:${statusColor(d.ok)}"></div></div><span class="aw-note-muted">${val} / ${esc(statusText)}</span></div>`;
+      : (d.targetText != null ? `${d.targetText} ${d.ok === false ? '△' : d.ok === null ? '待定' : '✓'}` : `${hasRange ? `${d.min}–${d.max}` : '不限'} ${d.ok === false ? '△' : d.ok === null ? '待定' : '✓'}`);
+    return `<div class="aw-radar-ax"><span>${esc(d.label)}</span><div class="aw-axis-track"><div class="aw-axis-fill" style="width:${val}%;background:${statusColor(d.ok)}"></div></div><span class="aw-note-muted">${esc(valueText)} / ${esc(statusText)}</span></div>`;
   }).join('');
 
   const gates = Array.isArray(model.gates) ? model.gates : [];
   const gatesHtml = gates.length
-    ? `<div>${gates.map(g => `<span class="aw-lore-chip" style="opacity:${g.ok ? '1' : '0.55'}${model.colorGates ? `;color:${statusColor(g.ok)}` : ''}">${g.ok ? '✓' : '✕'} ${esc(g.label)}</span>`).join('')}</div>`
+    ? `<div>${gates.map(g => {
+      const state = g.ok === true ? 'pass' : g.ok === false ? 'fail' : 'pending';
+      const mark = g.ok === true ? '✓' : g.ok === false ? '✕' : '—';
+      const opacity = g.ok === false ? '0.55' : g.ok === null ? '0.68' : '1';
+      const detailAttr = g.detail ? ` title="${esc(g.detail)}" aria-label="${esc(`${g.label}：${g.detail}`)}"` : '';
+      return `<span class="aw-lore-chip" data-aw-gate-state="${state}" style="opacity:${opacity}${model.colorGates ? `;color:${statusColor(g.ok)}` : ''}"${detailAttr}>${mark} ${esc(g.label)}</span>`;
+    }).join('')}</div>`
     : '';
 
   const formulaBlock = model.formulaHtml

@@ -641,6 +641,30 @@ runTest('NDimViewUnit', 'computePolygonRadarGeometry handles n = 3, 4, 5, 6, 8 w
   assert.strictEqual(tiny.valuePolygon, '');
 });
 
+runTest('NDimViewUnit :: null axes and pending gates stay neutral without NaN or null ranges', 'unknown readings keep the SVG shape and render pending gates with detail tooltips', () => {
+  const html = renderNDimViewHtml({
+    renderer: 'polygon-radar',
+    theme: 'journal',
+    formula: 'P = —（伴生轨 · 本轮未评估概率）',
+    dimensions: [
+      { label: '环境安全', current: null, min: null, max: null, ok: null, displayValue: '—', status: '不限 待定' },
+      { label: '魔力浓度', current: 42, min: 0, max: 100, ok: true },
+      { label: '气候烈度', current: null, min: null, max: null, ok: null, displayValue: '—', status: '不限 待定' }
+    ],
+    gates: [
+      { id: 'geography', label: '地理', ok: true, detail: '命中世界书记载的地点' },
+      { id: 'site', label: '站点／生境', ok: null, detail: '本轮尚未取得站点评估' },
+      { id: 'size', label: '体型空间', ok: false, detail: '空间不足' },
+      { id: 'period', label: '时段休眠', ok: null, detail: '时段待确认' }
+    ],
+    tips: ['记载分布：白港。']
+  });
+  assert.ok(html.includes('<svg') && html.includes('aw-radar-panel'), 'null readings still render the full radar');
+  assert.ok(html.includes('— / 不限 待定'), 'null ranges render a neutral unlimited status');
+  assert.ok(html.includes('data-aw-gate-state="pending"') && html.includes('title="本轮尚未取得站点评估"'), 'pending gates are neutral and expose detail');
+  assert.ok(!html.includes('NaN') && !html.includes('null–null'), 'null readings never leak NaN or null ranges');
+});
+
 runTest('NDimViewUnit', 'renderNDimViewHtml renders polygon-radar, vertical-gauges, horizontal-tracks, and matrix-grid', () => {
   // 1. polygon-radar
   const radarHtml = renderNDimViewHtml({
@@ -7019,7 +7043,7 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   assert.strictEqual(getListItems().length, 4);
 });
 
-runTest('W3 DTO bus :: companion directory, summary and radar share backend probability and authored geography', 'never falls back to wild-row odds, gates or tips when the companion rail is authoritative', () => {
+runTest('W3 DTO bus :: companion directory, summary and unified ndim radar share backend probability and authored geography', 'all monster rails render the same full radar and never fall back to wild-row odds, gates or tips', () => {
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
   const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
   const monster = {
@@ -7033,6 +7057,22 @@ runTest('W3 DTO bus :: companion directory, summary and radar share backend prob
     poolSource: 'companion', probFrac: .0466, activeHere: true, guaranteedHere: false,
     companionEligible: true, companionWeight: 2.5, companionProbability: .0466, companionReason: null,
     authoredGeo: { regions: ['诺斯加德'], subRegions: ['白港旧城区'], places: ['白港'], macroScopes: [] },
+    radarView: {
+      regionName: '白港',
+      axes: {
+        safety: { current: null, min: null, max: null, ok: null },
+        mana: { current: 42, min: 0, max: 100, ok: true },
+        intensity: { current: null, min: null, max: null, ok: null }
+      },
+      gates: [
+        { id: 'geography', label: '地理', ok: true, detail: '命中世界书记载的地点' },
+        { id: 'site', label: '站点／生境', ok: null, detail: '本轮尚未取得站点评估' },
+        { id: 'size', label: '体型空间', ok: true, detail: '空间充足' },
+        { id: 'period', label: '时段休眠', ok: false, detail: '当前时段处于休眠' }
+      ],
+      formula: 'P = 4.66%（伴生轨 · 地理匹配）',
+      tips: ['记载分布：白港、白港旧城区、诺斯加德。', '优先在夜间寻找。']
+    },
     rarityLabel: '奇珍', rarityLabelSource: 'weight', explicitRarityWeight: .08,
     allowedMonths: [], excludedMonths: [], allowedPeriods: [], biomeIds: []
   };
@@ -7048,10 +7088,11 @@ runTest('W3 DTO bus :: companion directory, summary and radar share backend prob
     axes: { safety: { current: 50, min: 0, max: 100, ok: false }, mana: { current: 50, min: 0, max: 100, ok: false }, intensity: { current: 50, min: 0, max: 100, ok: false } },
     gates: [{ label: '野生门控失败', ok: false }], environment: { regionName: '错误父大区' }, tips: ['野生雷达提示不得出现']
   };
+  let evaluatedRows = [wildRow];
   const api = {
     domains: {
       getCatalog: () => ({ all: [monster], enabled: [monster] }),
-      getEvaluatedState: () => ({ enabled: true, entries: [monster], rows: [wildRow], companion: { rows: [] }, unlocked: {}, poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 } })
+      getEvaluatedState: () => ({ enabled: true, entries: [monster], rows: evaluatedRows, companion: { rows: [] }, unlocked: {}, poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 } })
     },
     codex: {
       getEntryPresentation: () => presentation,
@@ -7068,20 +7109,38 @@ runTest('W3 DTO bus :: companion directory, summary and radar share backend prob
   const html = shell.bodyDiv.innerHTML;
   assert.ok(html.includes('data-aw-admission-channel="companion">本区概率 4.66%'), 'directory badge uses companion DTO probability');
   assert.ok(html.includes('data-aw-companion-summary="1">伴生轨门控通过 · 本区概率 4.66%'), 'detail summary uses the same companion DTO probability');
-  assert.ok(html.includes('◎ 生物雷达</b> · 伴生轨') && html.includes('本区概率 4.66%'), 'radar uses the companion rail');
+  assert.ok(html.includes('◎ 生物雷达</b> · 白港、白港旧城区、诺斯加德 · 本项 4.66%'), 'radar toggle uses the same DTO probability and authored geography');
+  assert.ok(html.includes('<svg') && html.includes('P = 4.66%（伴生轨 · 地理匹配）'), 'companion renders the full backend ndim radar and formula');
+  assert.strictEqual((html.match(/data-aw-gate-state=/g) || []).length, 4, 'companion radar keeps all four gates');
+  assert.ok(html.includes('data-aw-gate-state="pending"') && html.includes('— / 不限 待定'), 'null companion axes and gates render neutrally');
+  assert.ok(!html.includes('NaN') && !html.includes('null–null'), 'companion null readings never leak invalid numbers');
   assert.ok(!html.includes('P = 0%') && !html.includes('野生雷达提示不得出现') && !html.includes('野生门控失败'), 'companion radar never leaks wild-row odds, gates or tips');
   assert.ok(html.indexOf('白港旧城区') >= 0 && html.indexOf('白港旧城区') < html.indexOf('诺斯加德'), 'authored subregion/place is shown before the parent region');
 
   presentation.companionReason = 'not_evaluated';
   presentation.companionEligible = false;
   presentation.companionWeight = 0;
-  presentation.companionProbability = 0;
-  presentation.probFrac = 0;
+  presentation.companionProbability = null;
+  presentation.probFrac = null;
   presentation.activeHere = false;
+  presentation.radarView.formula = 'P = —（伴生轨 · 本轮未评估概率）';
   page.render(ctx, shell, {}, { domainChanged: true });
   const pendingHtml = shell.bodyDiv.innerHTML;
   assert.ok(pendingHtml.includes('暂无本区伴生评估') && pendingHtml.includes('本区概率待演算'), 'missing companion row is pending, not a wild-pool zero');
+  assert.ok(pendingHtml.includes('<svg') && pendingHtml.includes('P = —（伴生轨 · 本轮未评估概率）'), 'pending companion still renders the full unified radar');
+  assert.strictEqual((pendingHtml.match(/data-aw-gate-state=/g) || []).length, 4, 'pending companion keeps all four gates');
   assert.ok(!pendingHtml.includes('P = 0%') && !pendingHtml.includes('野生雷达提示不得出现'), 'pending companion never falls back to the wild radar');
+
+  evaluatedRows = [];
+  presentation.poolSource = 'codex_only';
+  presentation.admission = { poolEligible: false, channel: 'codex_only', badgeText: '仅图鉴 · 不随机刷新' };
+  presentation.radarView.formula = 'P = —（仅图鉴，不随机刷新）';
+  presentation.radarView.tips = ['记载分布：白港。', '此档案不参与随机刷新。'];
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const codexOnlyHtml = shell.bodyDiv.innerHTML;
+  assert.ok(codexOnlyHtml.includes('data-aw-admission-banner="codex_only"'), 'codex-only banner remains visible');
+  assert.ok(codexOnlyHtml.includes('<svg') && codexOnlyHtml.includes('P = —（仅图鉴，不随机刷新）'), 'codex-only monster with no row still renders the full radar');
+  assert.strictEqual((codexOnlyHtml.match(/data-aw-gate-state=/g) || []).length, 4, 'codex-only radar keeps all four gates');
 });
 
 runTest('W3 DTO bus :: plant summary prefers authored geography and explains soft terrain affinity', 'shows precise places/subregions and soft multiplier without claiming a hard gate', () => {
@@ -7092,15 +7151,64 @@ runTest('W3 DTO bus :: plant summary prefers authored geography and explains sof
     wildAppearChance: .34, poolShare: .7333, probabilityReason: 'wild_random',
     admission: { channel: 'plant_pool', badgeText: '植物随机池' },
     authoredGeo: { regions: [], subRegions: ['霜叶镇'], places: ['白港'], macroScopes: [] },
-    terrainAffinity: { matched: false, multiplier: .65, requested: ['雪山'], required: ['冰川'], unresolved: [] },
+    terrainAffinity: { matched: false, multiplier: .65, requested: ['森林', '山地', '河湖', '洞穴'], required: ['forest', 'mountain', 'river', 'lake', 'cave'], requiredLabels: ['森林', '山地', '河湖', '洞穴'], unresolved: ['battlefield'] },
     biomeIds: [], allowedMonths: [], excludedMonths: []
   };
   const html = creatureResourceBuildPublicSummaryHtml(entry, { name: entry.name, probability: .99 }, true, true, null, presentation, null);
   assert.ok(html.includes('白港') && html.includes('霜叶镇'), 'authored place and subregion are displayed');
   assert.ok(!html.includes('错误父大区') && !html.includes('错误子区') && !html.includes('错误城市'), 'parent/raw geography cannot overwrite authored precise tokens');
   assert.ok(html.includes('未命中 · 软加权 ×0.65（不是硬门）'), 'terrain affinity is explicitly soft weighting');
+  assert.ok(html.includes('作者地貌：森林、山地、河湖、洞穴'), 'requiredLabels and requested Chinese labels are deduplicated');
+  assert.ok(html.includes('部分地貌标签待解析') && html.includes('作者地貌：森林、山地、河湖、洞穴'), 'English-only unresolved tags are summarized without suppressing Chinese labels');
+  assert.strictEqual((html.match(/森林、山地、河湖、洞穴/g) || []).length, 1, 'duplicate Chinese terrain labels render once');
+  assert.ok(!/forest|mountain|river|lake|cave|battlefield|swamp|ruin/i.test(html), 'English internal terrain keys never reach plant markup');
+  const visibleText = html.replace(/<[^>]+>/g, ' ');
+  assert.ok(!/[A-Za-z]/.test(visibleText), 'plant summary visible text contains zero ASCII internal keys');
   assert.ok(html.includes('野外触发 34% · 池内占比 73.33%'), 'plant odds diagnostics come from the DTO');
   assert.ok(html.includes('随机池内'), 'probability reason is surfaced');
+});
+
+runTest('W3 category bus :: 魔造使魔, 魔造生物 and 人造造物 normalize to 魔造 in identity and filtering', 'legacy unpreprocessed entries keep full classification but match the 魔造 macro filter', () => {
+  const { formatCodexEntryIdentity } = require('../src/ui/units/loreArticleUnit');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const classifications = ['魔造使魔-梦境魔宠', '魔造生物-发条巡林偶', '人造造物-星轨傀儡'];
+  for (const classification of classifications) {
+    const identity = formatCodexEntryIdentity({ category: classification, classification, name: '枕边小貘' }, 'creature', true);
+    assert.strictEqual(identity.macroCategory, '魔造', `${classification} maps to 魔造`);
+    assert.strictEqual(identity.fullClassification, classification, `${classification} remains available as full classification`);
+  }
+  const monsters = classifications.map((classification, index) => ({
+    codexId: `m_magic_${index}`, name: ['枕边小貘', '发条巡林偶', '星轨傀儡'][index],
+    subdomain: 'monster', category: classification, classification,
+    lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '偶见',
+    admission: { poolEligible: true, channel: 'wild' }, fragments: []
+  }));
+  const doc = createMockDocument();
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = {
+    doc, codexModal: modal, codexTheme: 'journal', codexOpen: true, codexDomain: 'creature',
+    creatureCodex: { subkind: 'monster', category: '魔造', level: 'all', status: 'all', rarity: 'all', search: '', selected: monsters[0].codexId, browseAll: true, radarOpen: false, chatRevision: 1, peekEntry: '', peekFields: new Set() }
+  };
+  const api = {
+    domains: {
+      getCatalog: () => ({ all: monsters, enabled: monsters }),
+      getEvaluatedState: () => ({ enabled: true, entries: monsters, rows: [], companion: { rows: [] }, unlocked: {}, poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 0 } })
+    },
+    codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }) },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createCreatureCodexPage(ctx);
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const rows = Array.from(shell.bodyDiv.querySelectorAll('[data-aw-creature-pick]'));
+  assert.strictEqual(rows.length, 3, '魔造 filter matches all three legacy macro variants');
+  assert.ok(rows.every(row => row.innerHTML.includes('[魔造]')), 'directory badges use the normalized macro category');
+  assert.ok(shell.bodyDiv.innerHTML.includes('枕边小貘') && shell.bodyDiv.innerHTML.includes('发条巡林偶') && shell.bodyDiv.innerHTML.includes('星轨傀儡'), 'all 魔造 entries remain visible');
 });
 
 runTest('W3 unification gate :: unrevealed category dropdown, directory rows, and detail tags strip hyphenated subtype spoilers', 'collapses hyphenated categories to pure macro-categories and reveals full classification only after unlock/peek', () => {

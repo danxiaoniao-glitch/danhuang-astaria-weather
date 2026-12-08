@@ -4,7 +4,7 @@ const {
   unlockAndShareCodexEntry, toggleStoryShareForUnlockedEntry,
   askCodexInStory, openCodexConfirmDialog, readPureChassisGuard, awOverlayWithCodexCache
 } = require('../host/overlayManager');
-const { readLoreDossier, normalizeMacroCategory } = require('../../loreScanner');
+const { readLoreDossier, normalizeMacroCategory, loreCreatureMacroCategory } = require('../../loreScanner');
 const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
 
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
@@ -905,9 +905,12 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
     || ''
   ).trim();
   const entryName = String(e.name || e.displayName || e.title || '').trim();
-  const rawMacro = typeof normalizeMacroCategory === 'function'
+  const creatureMacro = dom === 'creature' && typeof loreCreatureMacroCategory === 'function'
+    ? loreCreatureMacroCategory(rawCategory)
+    : null;
+  const rawMacro = creatureMacro || (typeof normalizeMacroCategory === 'function'
     ? normalizeMacroCategory(rawCategory, entryName, fallbackLabel)
-    : (rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel);
+    : (rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel));
   const macroCategory = String(rawMacro || fallbackLabel)
     .replace(/[（(][^）)]*[）)]/g, '')
     .split(/\s*[-－—~～·/／|｜]\s*/)[0]

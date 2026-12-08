@@ -388,17 +388,25 @@ function creatureResourceAuthoredGeoValue(presentation, key) {
   return geo[key].map(value => String(value || '').trim()).filter(Boolean).join('、');
 }
 
+function creatureResourceChineseTerrainLabels(values) {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values.map(value => String(value || '').replace(/[A-Za-z0-9_]+/g, '').trim())
+    .filter(Boolean).filter(value => /[\u3400-\u9fff]/.test(value)))];
+}
+
 function creatureResourceTerrainAffinityText(presentation) {
   const affinity = presentation && presentation.terrainAffinity;
   if (!affinity) return '';
   const multiplier = Number.isFinite(Number(affinity.multiplier)) ? Number(affinity.multiplier) : 1;
-  if (Array.isArray(affinity.unresolved) && affinity.unresolved.length) {
-    return `待解析地貌：${affinity.unresolved.map(value => String(value)).join('、')}（按软加权 ×${multiplier}，不是硬门）`;
-  }
-  const requested = Array.isArray(affinity.requested) ? affinity.requested.join('、') : String(affinity.requested || '');
-  const required = Array.isArray(affinity.required) ? affinity.required.join('、') : String(affinity.required || '');
-  const matchText = affinity.matched === true ? '已命中' : '未命中';
-  return `${matchText} · 软加权 ×${multiplier}（不是硬门）${requested ? ` · 作者地貌 ${requested}` : ''}${required ? ` · 当前要求 ${required}` : ''}`;
+  const requiredLabels = creatureResourceChineseTerrainLabels(affinity.requiredLabels);
+  const requested = creatureResourceChineseTerrainLabels(affinity.requested);
+  const labels = [...new Set([...requiredLabels, ...requested])];
+  const unresolved = creatureResourceChineseTerrainLabels(affinity.unresolved);
+  const unresolvedText = unresolved.length
+    ? `待解析地貌：${unresolved.join('、')} · `
+    : (Array.isArray(affinity.unresolved) && affinity.unresolved.length ? '部分地貌标签待解析 · ' : '');
+  const matchText = affinity.matched === true ? '已命中' : affinity.matched === false ? '未命中' : '待定';
+  return `${unresolvedText}${matchText} · 软加权 ×${multiplier}（不是硬门）${labels.length ? ` · 作者地貌：${labels.join('、')}` : ''}`;
 }
 
 function creatureResourceProbabilityReasonText(presentation) {
