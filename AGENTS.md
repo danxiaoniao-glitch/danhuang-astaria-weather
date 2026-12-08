@@ -84,3 +84,104 @@
 4. **Git 提交红线**：
    - 默认只做干净的本地 `git commit`（不含 `roming/` 临时文件）；
    - **严禁未经用户明确指令执行 `git push`、强制推送或打 `git tag`**。
+
+---
+
+## 前端导航与施工速查（新增索引）
+
+> 本节按改动主题指向可执行代码入口，不替代架构手册；定位后从入口追调用者及其 `module.exports`，避免只改渲染结果而漏掉状态、样式或事件绑定。行号为本次核实基线，代码变动后以符号名为准。
+
+### 5.1 主题 → 文件与关键入口
+
+| 主题 | 首要文件 / 入口 | 路由提示 |
+|---|---|---|
+| UI 生命周期、刷新与公开扩展 API | `src/ui.js:27` `createMapUiController`；`src/ui.js:124` store 订阅；`src/ui.js:160-178` SDK 与导出 | 门面编排 page/HUD registries、地图与图鉴；具体页面行为在 `src/ui/pages/`，不要把页面实现塞回门面。 |
+| 图鉴弹窗、跨 iframe/顶层浮层 | `src/ui/host/docBridge.js:370-422` `Z_LAYER` / `mountOverlayPortal`；`src/ui.js:48-97` 打开、关闭及渲染 | DOM 宿主解析与浮层挂载先查 `docBridge`；交互遮罩、偷看和灯箱查 `src/ui/host/overlayManager.js`。 |
+| 图鉴页面注册、切页与扩展页 | `src/ui/registry/codexPageRegistry.js` `createCodexPageRegistry`；`src/ui.js:34-45` 装配 | 内置页面在 `src/ui/pages/`；动态挂件/聊天入口则是 `src/ui/registry/hudAppletRegistry.js`。 |
+| 图鉴详情卡、目录/书壳、样式 | `src/ui/units/loreArticleUnit.js:1447` `renderCodexDetailCard`；`src/ui/units/splitShellUnit.js`；`src/ui/units/directoryTreeUnit.js`；`src/ui/styles/codexStyles.js` | 五域共用卡片结构从 unit 改，域数据/动作去对应 page；主题汇总入口是 `src/ui/styles/uiStyles.js`。 |
+| 魔物/植物/材料详情与防剧透 | `src/ui/pages/creatureCodexPage.js`；`src/ui/pages/creatureResourceCodexUnit.js:163,405-443` | 植物按 gate keys 查询 `sectionFloors` / `imageUnmasked`；逐节策略入口 `creatureResourcePlantSectionUnlocked`，门控不能只改 CSS 或卡片标题。 |
+| 正文远景卡、点亮条、随文词条 | `src/textFloat.js:1050` `readRawFloorMessage`；`:1085` `renderDisclosureCardsInMesText`；`:1427` `appendBeforeProtectedTail`；`:1782` `highlightMesText` | 原文读取、标签解析、节点插入/撤回、高亮均在此文件；定位 `<world_appear>` / `<books_info>` 协议改动须同时追踪解析与渲染。 |
+| HUD 地图/星历/设置/公告 | `src/ui/map/mapHudPanels.js`、`mapVeilAndFx.js`、`mapModulesAndSettings.js`、`mapChangelogModal.js` | 地图几何高亮在 `mapSubRegionHighlight.js`；套索 `mapDevLassoTool.js` 是开发版模块，先确认 `build.js` edition 顺序。 |
+| 制作台表单与域插件 | `src/ui/pages/devStudioSubview.js`；`src/ui/units/schemaFormUnit.js`；`src/ui/studio/*StudioPlugin.js` | 公共校验/条目构建查 `studioShared.js`，域专属表单查 authoring adapter/preview/plugin 配套文件。 |
+| 手账、图标、宿主偏好及手势 | `src/memoBook.js`；`src/icons.js`；`src/ui/host/domUtils.js`；`src/ui/host/gestureKit.js` | SVG 图标复用 `renderUiIcon` / `renderWeatherIcon`；跨窗样式/文档另查 `docBridge.js`。 |
+
+### 5.2 不可破坏契约及原因
+
+- **构建是平铺作用域**：`build.js:72-131,567-595` 按 `ORDER_PLAYER` / `ORDER_DEV` 展开 CommonJS；仅用解构 `require` 与单一末尾导出，顶层私有符号须唯一/带模块前缀。否则可能撞名或在浏览器留下 `require`。新增 UI 文件还需纳入正确构建序列；开发工具不得无保护地被正式版引用。
+- **跨 iframe 浮层统一 Top-Portal + `Z_LAYER`**（`docBridge.js:370-422`）：避免 UI 被消息 iframe 裁切、层级互相覆盖；不要私设 z-index 或把顶层控件绑死在地图 iframe 生命周期。
+- **图鉴开关行内 `display:flex` 不可“修正”**：`src/ui.js` 打开弹窗处设置，CSS `display:grid !important` 负责真实双页布局；保持既有 DOM/API 兼容。不要用删除行内值的方式调整 Grid。
+- **正文 `.mes_text` 仅做局部 DOM 操作**：`textFloat.js:29-37,56-65,1085-1122,1427` 跳过 `.TH-render`、折叠按钮、iframe/代码及现存卡片；整块 `innerHTML` 重写会销毁酒馆助手 iframe 和状态。插入兜底必须在受保护尾部之前，更新/撤回保留宿主节点。
+- **真实消息文本优先且跳过不完整楼层**：`textFloat.js:1050-1082` 依次读取 TavernHelper 与 SillyTavern chat，排除用户/系统/流式消息；不能退回依赖酒馆正则脚本，也不可把未完成生成内容当成稳定披露。
+- **披露唯一由后端状态决定**：魔物/植物的 `sectionFloors`（魔物含 `fragmentLights`）及 `imageUnmasked` 决定正文、图鉴、图片可见性；未解盲图必须剪影，未解锁段落保留标题并遮罩。`browseAll` / `peek` 是关闭或切页清理的内存态例外，不写持久化、不回流 Prompt。
+- **单一渲染/缓存职责**：`renderCodexDetailCard` 统一详情结构，页面通过 registry 声明式注册；避免在多个域复制卡片模板或让通用 `units/` 反向依赖 `pages/`。修改节点顺序时同步校验七槽与末尾 hook。
+- **图标与主题边界**：全前端无彩色 Emoji，使用 `src/icons.js` 单色 SVG；不要恢复暗红棕 `--theme-primary-bg`。遮罩不能通过隐藏节点本身而丢失解锁提示/动作。
+
+### 5.3 边界、常见陷阱与验收路由
+
+- **依赖边界**：页面、地图、制作台、`textFloat`、`memoBook` 可消费 `opts.api` 冻结 DTO 与桥接回调；前端不写后端内部状态、不读写裸聊天变量。通用 unit 不 require 具体 page；样式只管呈现，不承担权限/披露判定。
+- **常见陷阱**：同 HTML 周期刷新会重建 DOM、重置滚动或事件；检查 `directoryTreeUnit` 同内容跳过覆写及 `ui.js` 缓存签名/850ms 刷新路径。跨窗节点用 `ownerDocument`/portal，不假设 `window.document` 即宿主文档。别名键缺失时按资源单元实际回退逻辑处理，不自行另造门控。
+- **回归测试路由**：通用 UI/页面/样式/门控与 `.TH-render`：`node tests/ui_units_registry.test.js`（其中 `V2.1 TH-render isolation` 断言保留 iframe 对象）；`node tests/run_tests.js` 覆盖弹窗行内 `flex` 等集成契约；Top-Portal / z-index：`node --test tests/unification_anti_split_frontend.test.js`；全套：`node --test tests/*.test.js` 与项目规定的其余 Node 测试。
+- **真实浏览器验收**：改动图鉴、浮窗、样式或卡片时，以 `AW_PLAYWRIGHT` 指向本机 Playwright，运行真实 `dist/` 包的无头 Chrome；桌面 `1280×800`、手机 `390×844` 检查布局/滚动、剪影遮罩及 `.TH-render` iframe 身份，必须 0 Page Error / 0 Console Error。源码变更再按第 4 节构建、逐字节校验正式镜像；仅编辑本速查文档不触发构建。
+
+---
+
+## 5. 后端按需路由、契约速查与排障（改后端先看这里）
+
+### 5.1 后端主题 → 真实入口 → 权威文档
+
+不要为一个小改动通读全部引擎代码。先按主题定位入口，再阅读 `docs/ENGINE_REFERENCE.md` 对应章节并核对源码：
+
+| 主题 | 先看源码 | 主要契约 / 权威文档 | 修改后重点验证 |
+|---|---|---|---|
+| 世界书扫描、总集展开、自然 YAML | `src/lorePack.js`、`src/loreScanner.js`、`src/xsmYamlCompiler.js`、`src/dossierParser.js` | `ENGINE_REFERENCE.md` §1、§2.2、§3；`docs/世界书写作规范.txt` | `tests/xsm_natural_yaml.test.js`、`tests/w3_books_and_rules.test.js`、真实世界书夹具 |
+| 地理、地貌同义词、有效地理 | `src/regions.js`、`src/catalog/geoCatalog.js`、`src/effectiveGeo.js`、`src/poolAdmission.js` | `ENGINE_REFERENCE.md` §2.1、§3.1；先核对真实世界书地标值域 | `tests/formal_geography.test.js`、`tests/m1_m2_effective_geo_landmarks.test.js`、`tests/w3_v21_geo_biome_rules.test.js` |
+| 环境核、天气与候选公示 | `src/envKernel.js`、`src/engine.js`、`src/weatherRuleEngine.js` | `ENGINE_REFERENCE.md` §1、§3.1；环境安全与生境危度必须正交 | `tests/engine_weather_authority.test.js`、`tests/weather_disaster_tiering.test.js`、`tests/forecast_celestial_sites.test.js` |
+| 魔物池、四门控、双线披露 | `src/creatures.js`、`src/creaturePool.js`、`src/creatureJournal.js`、`src/catalog/creatureEcologyCatalog.js` | `ENGINE_REFERENCE.md` §3.2；四门控全失败必须空池/0 token | `tests/w3_v21_pool_admission.test.js`、`tests/creature-fragment-prompts.js`、真实世界书验收 |
+| 现象、冲击与跨域影响 | `src/phenology.js`、`src/phenologyRuleEngine.js`、`src/impactLinker.js`、`src/impactBridge.js` | `ENGINE_REFERENCE.md` §1、§3.1；现象不得反写当楼天气/生物抽样 | `tests/phenology_r1_contracts.test.js`、`tests/phenology-backend-bugs.test.js`、`tests/w3_impact_resources.test.js` |
+| 植物、材料、虚拟蓝灯 | `src/floraMaterialPool.js`、`src/virtualGreenLight.js`、`src/poolKernel.js` | `ENGINE_REFERENCE.md` §3.2；`greenLightMaxTotal` 与分域配额不能旁路 | `tests/w3_v21_wake_delivery.test.js`、`tests/w3_impact_resources.test.js`、`tests/throttle_calibration.test.js` |
+| 存储、账本、楼层截短/删楼/重骰 | `src/storageAdapter.js`、`src/memoStorage.js`、`src/saveMigration.js` | `ENGINE_REFERENCE.md` §3.4；所有重放按 `floor <= cutoff`，`stat_data` 只读 | `tests/codex_floor_rollback.test.js`、`tests/w3_v21_dossier_versioning.test.js`、`tests/w3_turn_contracts.test.js` |
+| 注入、回合编排、对外 API | `src/turnCoordinator.js`、`src/injectionRegistry.js`、`src/domainRegistry.js`、`src/main.js` | `ENGINE_REFERENCE.md` §1、§3.3、§4；先核对实际 API 命名空间，不凭旧文档猜 | `tests/w3_turn_contracts.test.js`、`tests/w3_v21_debug_audit.test.js`、`tests/w3_v21_wake_delivery.test.js` |
+| 热更新、启动与版本 | `src/main.js`、`src/cdnUpdater.js`、`src/versioning.js` | `ENGINE_REFERENCE.md` §3.5；staged-v1 必须先新后旧且固定版本不可回退 `main` | `tests/v21_unification_and_hotupdate.test.js`、`tests/ephemeris_and_standby.test.js` |
+| 制作台/作者扩展/域注册 | `src/authoringRegistry.js`、`src/devEditor.js`、`src/domainRegistry.js`、`src/catalog/authoringCatalog.js` | `ENGINE_REFERENCE.md` §2.1、§4；扩展走注册表，不能复制内核 | `tests/w3_domain_extensions.test.js`、`tests/studio_w3_image_roundtrip.test.js` |
+
+### 5.2 后端不可破坏的高频数据契约
+
+- **入站**：宿主 `stat_data` 只被动读取 `世界.时间`、`世界.地点`、`事件`、`主角`；缺失时走安全回退，插件不得写回。
+- **域链**：`envKernel → engine → creatures/creaturePool → phenology → floraMaterialPool/virtualGreenLight → turnCoordinator/injectionRegistry/storageAdapter`。后端模块不得建立横向反向依赖；尤其 `engine.js` 不得反向依赖 `phenology.js`。
+- **池门控**：魔物四门控是硬门，不是权重建议；门控全失败或候选全暂退返回空池，注入 token 必须为 0。不得跨区硬捞、不得用旧的软兜底概率复活候选。
+- **披露账本**：`sectionFloors`、魔物 `fragmentLights`、`imageUnmasked` 是解锁事实；`world_appear` 只记录远景，不自动解盲；`near` 才按协议建卡/点亮。任何回滚都必须以 `floor <= cutoff` 重放。
+- **规则编译**：自然 YAML 和显式规则块必须经过 `parseSafeNaturalYaml → normalizeToXsmIR → validateXsmIR → mergeThreeLayerRules`；正文输出前剥离规则段。禁止在域模块中另写 YAML 解析器。
+- **虚拟蓝灯**：默认 `greenLightMaxTotal = 4`，并受 `capPlant / capMaterial / capMonsterBlue / capWeatherPheno`、冷却与 token 预算共同约束；新增投递必须进入统一配额核。
+- **持久化**：聊天变量事务通过 `ChatVarVault`，共享偏好通过 `SharedPrefsStore`，布局态通过 `UiLayoutVault`；宿主深合并场景下不能简单删键，需遵守墓碑化兼容策略。
+- **API**：对外门面由 `src/turnCoordinator.js` 构造、深度冻结 DTO 后经 `src/main.js` 挂载。新增查询先扩展既有命名空间与注册表，不让前端读后端裸状态；当前真实版本还包含 `debug` 与 `cdn`，不要只按旧的七命名空间记忆实现。
+
+### 5.3 后端施工与验收 SOP
+
+1. 修改后端前：先确认当前分支和工作树；按上表定位源码、文档章节与回归测试，必要时先用真实世界书字段核对 `src/regions.js`、`src/catalog/*` 和 `worldbooks/`。
+2. 新增模块：在 `build.js` 的 `ORDER_PLAYER` 拓扑位置插入；开发版专属模块只进 `ORDER_DEV`。模块只能使用可剥离的解构 `require` 与末尾单一 `module.exports`，顶层私有符号必须模块前缀化。
+3. 先跑后端回归，再构建：
+   ```bash
+   node tests/run_tests.js
+   node tests/creature-fragment-prompts.js
+   node tests/ui_units_registry.test.js
+   node --test tests/*.test.js
+   npm run build
+   ```
+4. 构建后执行发布镜像清理与逐字节校验：
+   ```bash
+   rm -f "astaria-weather.dev.bundle.js" "阿斯塔利亚 · 世界 [开发版].json" "阿斯塔利亚 · 世界 [云端热更加载器].json"
+   cmp -s astaria-weather.bundle.js dist/astaria-weather.bundle.js
+   cmp -s "阿斯塔利亚 · 世界.json" "dist/阿斯塔利亚 · 世界.json"
+   cmp -s version.json dist/version.json
+   ```
+5. 涉及回合管线、世界书、池、披露、存储、启动或 API 时，必须在最新 `dist/` 产物上跑真实世界书/真实宿主数据验收；不能用孤立单测替代生产 wiring。失败时保留失败现场并写明 `BLOCKED: <reason>`，不得降阈值或伪造通过。
+6. 若改动前端或前后端契约，必须同时更新 `docs/ENGINE_REFERENCE.md` 与 `docs/FRONTEND_ARCHITECTURE.md`；临时分析只写 `roming/<任务目录>/`，不得污染 `docs/`。
+
+### 5.4 后端常见假象与排障顺序
+
+- **生物池突然为空**：先查 `src/catalog/geoCatalog.js` / `src/regions.js` 的地标同义词映射，再查四门控结果；不要先加跨区兜底。
+- **候选公示与实际抽取不一致**：检查是否绕过 `engine.js:buildRegionSpecialPlan`，实抽与公示必须共用同一计划和种子。
+- **楼层回滚后旧解锁复活**：检查 `storageAdapter.rollbackAfterFloor`、账本 `storyFloors` 墓碑化与宿主深合并，不要只清当前内存快照。
+- **提示词泄露未解锁内容**：检查 `creatures.js` 的标签规则、`creatureJournal` 的 `floor <= cutoff` 重放和统一注入槽位，不要在前端加遮罩掩盖后端已泄露文本。
+- **热更新替换后旧实例消失**：检查 staged-v1 标记、`stage.register`、版本核验和 `activate` 回调是否全部成功；任何一步失败都应保留旧实例。
+- **新增字段无效**：先查 `lorePack/loreScanner → xsmYamlCompiler → domain parser → domain registry → turnCoordinator` 调用链，确认字段没有被正文剥离、IR 校验拒绝或 DTO 冻结时丢弃。
