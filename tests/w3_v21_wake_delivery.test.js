@@ -4,7 +4,7 @@ const { W3_CUE_VAR, w3EntryRef, w3RefKey, w3NarrativeOnly, readNextTurnCues, que
 const { W3_WAKE_QUOTA_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault } = require('../src/storageAdapter');
 const { createHostReaders } = require('../src/hostResolver');
 const { createWeatherDomain } = require('../src/engine');
-const { createCreatureDomain } = require('../src/creaturePool');
+const { createCreatureDomain, computeCreaturePool } = require('../src/creaturePool');
 const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, parseWorldAppearAndBooksInfoTags } = require('../src/creatures');
 const { createPhenologyDomain, createPhenologyExtensions } = require('../src/phenology');
 const { createMaterialDomain } = require('../src/floraMaterialPool');
@@ -447,28 +447,20 @@ test('native top-context history keeps absolute floors without annotating source
   assert.equal(Object.hasOwn(chat[6], 'message_id'), false);
 });
 
-test('codex_only is not passively delivered and a real near click reaches the next creature projection', async () => {
+test('codex_only creature remains out of the random encounter pool', async () => {
   const rows = worldbook.map(row => row.comment.includes('深水河鳄')
     ? { ...row, content: row.content.replace(/^(\s*生物分类:)/m, '  刷新模式: 仅图鉴\n$1') } : row);
-  const { runtime, vars, messages } = wakeRuntimeFixture({ rows });
+  const { runtime } = wakeRuntimeFixture({ rows });
   const api = runtime.astariaApi;
   const creatures = api.domains.getCatalog('creature').all;
   const blocked = creatures.find(entry => entry.name === '深水河鳄');
-  const near = creatures.find(entry => entry.name === '大嘴水鸟');
   assert.equal(blocked.admission.reason, 'explicit_codex_only');
-  messages.push({ role: 'assistant', message: '听说过河鳄。' }, { role: 'assistant', message: '继续。' });
-  await runtime.syncLatest(false);
-  assert.doesNotMatch(vars.astaria_creature_inject.text, /深水河鳄/);
-  assert.equal(vars.astaria_creature_codex[blocked.codexId], undefined);
+  assert.equal(blocked.admission.poolEligible, false);
+  const poolSnapshot = { seed: 'codex-only-pool', poolGateMode: 'wild', location: { regionId: 'kemosh', siteName: '灼脊火山带' }, time: { totalSlots: 10 }, environment: { location: { regionId: 'kemosh', siteName: '灼脊火山带' }, ecology: { gateMode: 'wild' } } };
+  const poolRows = computeCreaturePool([blocked], poolSnapshot, { enabled: true, msgId: 10, turnIndex: 10, history: [], unlocked: {}, poolModes: {}, mutedIds: [], unlockedMode: 'all' }).rows;
+  assert.equal(poolRows[0].weight, 0);
+  assert.match(poolRows[0].poolBlock, /仅图鉴/);
 
-  await runtime.operations.triggerNearInspection(near.name, 2);
-  assert.equal(vars.astaria_creature_codex[near.codexId].imageUnmasked, true);
-  messages.push({ role: 'user', message: '察看。' });
-  await runtime.syncLatest(false, { skipCodex: true });
-  assert.match(vars.astaria_creature_inject.text, /大嘴水鸟.*近距遭遇/);
-  assert.ok(vars.astaria_creature_inject.text.includes(BOOKS_INFO_RULE_TEXT));
-  assert.ok(vars.astaria_creature_inject.text.includes(`生态与习性：${BOOKS_INFO_LOCKED_SECTION_TEXT}`));
-  assert.match(vars.astaria_creature_inject.text, /外观特征：(?!尚未解锁)/);
 });
 
 test('a 清泉涌现 pick cannot deliver an explicitly codex-only target', async () => {

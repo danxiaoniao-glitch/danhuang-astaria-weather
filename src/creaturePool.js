@@ -1,7 +1,7 @@
 const { extractNarrativeBodyForCodex } = require('./bridge');
 const { readVisibleDossierText } = require('./dossierParser');
 const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
-const { poolAdmMatchGeo } = require('./poolAdmission');
+const { poolAdmMatchGeo, poolAdmResolve } = require('./poolAdmission');
 const { biomeLexAffinity } = require('./biomeLexicon');
 const { resolveEcologyRarityWeight } = require('./catalog/creatureEcologyCatalog');
 const { parseCreatureEntries, readEnvironment, evaluateGates, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
@@ -97,6 +97,8 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     const assessment = evaluateCreature(entry, snapshot || {});
     const ecologyMultiplier=computeEcologyMultiplier(entry,normalizedBlackboard);
     const { codexId } = entry;
+    const admission = entry.admission || (entry.fields?.['刷新模式'] === '仅图鉴'
+      ? poolAdmResolve(entry, { id: 'creature' }) : { poolEligible: true, channel: 'wild_encounter' });
     const isMuted = mutedSet.has(codexId);
     const isRecent = recent.has(codexId);
     const basePoolMode = blacklistSet.has(codexId) ? 'down' : boosted.has(codexId) ? 'up' : 'normal';
@@ -106,10 +108,10 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
         : poolGateMode === 'sanctuary' ? '结界庇护总率 0%'
           : entry.disabled ? '原世界书已停用'
             : isMuted ? '已暂退随机池'
-              : ['codex_only', 'companion'].includes(entry.admission?.channel) ? '仅图鉴/伴生条目不可进入遭遇池' : '';
+              : ['codex_only', 'companion'].includes(admission.channel) ? '仅图鉴/伴生条目不可进入遭遇池' : '';
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
-    const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
+    const poolMultiplier = poolBlock || !admission.poolEligible ? 0 : policyMultiplier * historyMultiplier;
     const ids = new Set([entry.codexId, entry.id, entry.w3Id, entry.name].filter(Boolean));
     const matchedImpacts = impacts.filter(row => row?.domain === 'creature' && (row.subkind || 'monster') === 'monster'
       && ids.has(row.entryId ?? row.targetName)
@@ -617,7 +619,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const companion = evaluateCompanionRail({entries:state.entries.filter(entry => !occupied.has(entry)),snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
-      && !occupied.has(entry) && !companion.template.includes(entry) && entry.admission?.channel !== 'codex_only' && entry.fields?.['刷新模式'] !== '仅图鉴'
+      && !occupied.has(entry) && !companion.template.includes(entry)
       && [entry.name, ...(entry.aliases || [])].some(name => name && (userText.includes(name) || prose.includes(name))))
       .map(entry => ({ entry, litKeys: lit(entry), unlocked: Boolean(journal.unlocked[entry.codexId]) })) : [];
     const asc = snapshot.ascension;

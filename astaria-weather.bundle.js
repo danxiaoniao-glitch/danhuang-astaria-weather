@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.2-player-3cd23c64';
+  const ASTARIA_BUILD_TOKEN = '2.1.2-player-aaa18472';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -12043,6 +12043,8 @@ const rows= entries.map(entry=>{
 const assessment= evaluateCreature(entry,snapshot||{});
 const ecologyMultiplier=computeEcologyMultiplier(entry,normalizedBlackboard);
 const{codexId}= entry;
+const admission= entry.admission||(entry.fields?.['刷新模式']=== '仅图鉴'
+? poolAdmResolve(entry,{id:'creature'}):{poolEligible:true,channel:'wild_encounter'});
 const isMuted= mutedSet.has(codexId);
 const isRecent= recent.has(codexId);
 const basePoolMode= blacklistSet.has(codexId)? 'down':boosted.has(codexId)? 'up':'normal';
@@ -12052,10 +12054,10 @@ const poolBlock= !enabled? '生物 Demo 已关闭'
 :poolGateMode=== 'sanctuary'? '结界庇护总率 0%'
 :entry.disabled? '原世界书已停用'
 :isMuted? '已暂退随机池'
-:['codex_only','companion'].includes(entry.admission?.channel)? '仅图鉴/伴生条目不可进入遭遇池':'';
+:['codex_only','companion'].includes(admission.channel)? '仅图鉴/伴生条目不可进入遭遇池':'';
 const policyMultiplier= getCandidateWeight(codexId,boosted,blacklistSet);
 const historyMultiplier= isRecent? CREATURE_RECENT_WEIGHT:1;
-const poolMultiplier= poolBlock? 0:policyMultiplier * historyMultiplier;
+const poolMultiplier= poolBlock|| !admission.poolEligible? 0:policyMultiplier * historyMultiplier;
 const ids= new Set([entry.codexId,entry.id,entry.w3Id,entry.name].filter(Boolean));
 const matchedImpacts= impacts.filter(row=> row?.domain=== 'creature'&&(row.subkind|| 'monster')=== 'monster'
 && ids.has(row.entryId?? row.targetName)
@@ -12545,7 +12547,7 @@ const occupied= new Set([foreground,...revealedEntries]);
 const companion= evaluateCompanionRail({entries:state.entries.filter(entry=> !occupied.has(entry)),snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
 const lit= entry=> creatureLitKeys(journal.fragmentLights[entry?.codexId]);
 const mentions= state.enabled&& !turnCtx.wakeConfig? state.entries.filter(entry=> !entry.disabled&& journal.unlocked[entry.codexId]
-&& !occupied.has(entry)&& !companion.template.includes(entry)&& entry.admission?.channel !== 'codex_only'&& entry.fields?.['刷新模式'] !== '仅图鉴'
+&& !occupied.has(entry)&& !companion.template.includes(entry)
 && [entry.name,...(entry.aliases|| [])].some(name=> name&&(userText.includes(name)|| prose.includes(name))))
 .map(entry=>({entry,litKeys:lit(entry),unlocked:Boolean(journal.unlocked[entry.codexId])})):[];
 const asc= snapshot.ascension;
@@ -13856,8 +13858,9 @@ const plain= String(value?? '').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f\
 return w3Scalar(plain,undefined,true).trim();
 }
 function w3EntryUsable(entry,occultEnabled= false){
-return !!entry&& !entry.disabled&& entry.enabled !== false&&(!entry.role|| entry.role=== 'entry')
-&& !entry.event&&(occultEnabled|| !w3OccultExclusive(entry));
+return !!entry&& !entry.disabled&& entry.enabled !== false&& entry.admission?.reason !== 'disabled'
+&& entry.admission?.wikiEligible !== false&& entry.admission?.reason !== 'invalid_record'
+&&(!entry.role|| entry.role=== 'entry')&& !entry.event&&(occultEnabled|| !w3OccultExclusive(entry));
 }
 function w3OccultExclusive(entry){return entry?.occultExclusive=== true|| entry?.w3?.occultExclusive=== true;}
 function w3NarrativeOnly(value,preferGameText= true){
@@ -14281,7 +14284,8 @@ if (!observed) break;
 block('达到总上限');continue;
 }
 if (['weather','phenology'].includes(hit.ref.domain)){block('被动通道剔除 weather/phenology');continue;}
-if (hit.entry?.admission?.channel=== 'codex_only'|| hit.entry?.admission?.reason=== 'explicit_codex_only'|| hit.entry?.fields?.['刷新模式']=== '仅图鉴'){block('codex_only：被动蓝灯禁止投递');continue;}
+if (hit.entry?.disabled=== true|| hit.entry?.admission?.reason=== 'disabled'){block('条目已停用');continue;}
+if (hit.entry?.admission?.wikiEligible=== false|| hit.entry?.admission?.reason=== 'invalid_record'){block('无效档案不可被动投递');continue;}
 if (used.has(hit.key)){block('已由其他通道投递');continue;}
 if (cooled.has(hit.key)){block(`冷却中（剩余${cooldownRemaining[hit.key]?? quota.greenLightCooldownTurns?? 2}轮）`);continue;}
 if (!hasRoom(hit.ref)){block('达到分域上限');continue;}

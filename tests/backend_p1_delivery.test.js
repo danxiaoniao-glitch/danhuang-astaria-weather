@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const { buildWorldAppearPrompt, creatureSelectRemoteHook, appendCreatureBlueLines, appendCreatureDisclosureRule, buildCreatureBluePrompt } = require('../src/creaturePool');
+const { buildWorldAppearPrompt, creatureSelectRemoteHook, appendCreatureBlueLines, appendCreatureDisclosureRule, buildCreatureBluePrompt, buildCreaturePrompt } = require('../src/creaturePool');
 const { BOOKS_INFO_RULE_TEXT, parseWorldAppearAndBooksInfoTags } = require('../src/creatures');
 const { createMaterialDomain, buildRegionalResources } = require('../src/floraMaterialPool');
 const { impactSiteKey } = require('../src/impactBridge');
@@ -55,6 +55,13 @@ test('blue admission uses final two-slot delta and a single disclosure rule; occ
   assert.equal(`${mixed.creatureText}${mixed.text}`.split(BOOKS_INFO_RULE_TEXT).length, 2);
   assert.equal(mixed.tokens, estimateTextTokens(mixed.text));
   assert.equal(build(`${monster.name}和${plant.name}`, 4000, [w3EntryRef(monster, 'creature'), w3EntryRef(plant, 'creature', 'plant')]).receipts.length, 0);
+});
+
+test('already-unlocked codex-only creature mentions remain available to the creature blue prompt', () => {
+  const codexOnly = { ...monster, fields: { 刷新模式: '仅图鉴' }, admission: { channel: 'codex_only', poolEligible: false } };
+  const prompt = buildCreaturePrompt(null, undefined, { mentions: [{ entry: codexOnly, litKeys: ['appearance'], unlocked: true }] });
+  assert.match(prompt, /雾甲兽/);
+  assert.match(prompt, /解锁:名已/);
 });
 
 test('plant domains draw ordinary wild far candidates deterministically and let checked near take precedence', () => {

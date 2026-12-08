@@ -65,8 +65,9 @@ function w3SafeCueText(value) {
   return w3Scalar(plain, undefined, true).trim();
 }
 function w3EntryUsable(entry, occultEnabled = false) {
-  return !!entry && !entry.disabled && entry.enabled !== false && (!entry.role || entry.role === 'entry')
-    && !entry.event && (occultEnabled || !w3OccultExclusive(entry));
+  return !!entry && !entry.disabled && entry.enabled !== false && entry.admission?.reason !== 'disabled'
+    && entry.admission?.wikiEligible !== false && entry.admission?.reason !== 'invalid_record'
+    && (!entry.role || entry.role === 'entry') && !entry.event && (occultEnabled || !w3OccultExclusive(entry));
 }
 function w3OccultExclusive(entry) { return entry?.occultExclusive === true || entry?.w3?.occultExclusive === true; }
 
@@ -504,7 +505,8 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       block('达到总上限'); continue;
     }
     if (['weather', 'phenology'].includes(hit.ref.domain)) { block('被动通道剔除 weather/phenology'); continue; }
-    if (hit.entry?.admission?.channel === 'codex_only' || hit.entry?.admission?.reason === 'explicit_codex_only' || hit.entry?.fields?.['刷新模式'] === '仅图鉴') { block('codex_only：被动蓝灯禁止投递'); continue; }
+    if (hit.entry?.disabled === true || hit.entry?.admission?.reason === 'disabled') { block('条目已停用'); continue; }
+    if (hit.entry?.admission?.wikiEligible === false || hit.entry?.admission?.reason === 'invalid_record') { block('无效档案不可被动投递'); continue; }
     if (used.has(hit.key)) { block('已由其他通道投递'); continue; }
     if (cooled.has(hit.key)) { block(`冷却中（剩余${cooldownRemaining[hit.key] ?? quota.greenLightCooldownTurns ?? 2}轮）`); continue; }
     if (!hasRoom(hit.ref)) { block('达到分域上限'); continue; }
