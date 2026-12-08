@@ -7,6 +7,7 @@ const { parseW3ResourceEntries, buildRegionalResources, createMaterialDomain } =
 const { compileXsmNaturalYaml } = require('../src/xsmYamlCompiler');
 const { impactSiteKey } = require('../src/impactBridge');
 const { rand01, pickPoolRow } = require('../src/poolKernel');
+const { createTurnRuntime } = require('../src/turnCoordinator');
 
 const cases = [[1,'常见'], [.5,'偶见'], [.22,'罕见'], [.08,'奇珍'], [.07,'奇珍'], [.03,'传说'], [.01,'传说']];
 const monster = (content, uid = 1) => ({ uid, comment: `[魔物]测试兽${uid}`, content: `真名: 测试兽${uid}\n生物分类: 自然魔物\n生命层级: 第一层级\n外观特征: 身覆浅毛。\n${content}` });
@@ -38,7 +39,7 @@ test('shared rarity intervals use strict lower and inclusive upper boundaries in
 test('authored alias wins display while natural/legacy numeric weights retain their exact draw weight', () => {
   const natural = '生态频率: 少见\n抽选调度:\n  基础权重: 0.01';
   assert.equal(compileXsmNaturalYaml(natural, 'creature').patch.baseWeight, .01);
-  const authored = parseCreatureEntries([monster(natural)])[0];
+  const authored = parseCreatureEntries([monster(`出现大区: 全大陆\n${natural}`)])[0];
   const legacy = parseCreatureEntries([monster('<%# astaria-creature-rules:v1\n{"baseWeight":0.07}\n%>')])[0];
   assert.deepEqual([authored.rarityLabel, authored.rarityLabelSource, authored.rarityBase], ['偶见','authored',.01]);
   assert.deepEqual([legacy.rarityLabel, legacy.rarityLabelSource, legacy.rarityBase], ['奇珍','weight',.07]);
@@ -103,4 +104,87 @@ test('single denominator follows actual wild draw and excludes material, guarant
   assert.equal(city.plantPoolSummary.wildAppearChance, 0);
   const closed = buildRegionalResources({ catalogs: catalog, site, policy: {enabled:false} });
   assert.deepEqual(closed.plantPoolSummary, {randomPoolCount:0, totalWeight:0, wildAppearChance:0, eligibleCount:0, guaranteedCount:0});
+});
+
+function presentationApi(catalogs, creature, materialView) {
+  return createTurnRuntime({ h: {}, STATE: { creature }, chatVars: { getSnapshot: () => ({}) },
+    domains: { getCatalog: id => catalogs[id], getEvaluatedState: id => id === 'material' ? materialView : null },
+    pools: { readJournal: () => [], replay: () => ({ seen: [] }) }, prefsStore: { get: () => false },
+    readers: { getLatestMessageId: () => 0 }, environmentExtensions: {}, phenologyExtensions: {}, injection: {},
+    isActive: () => true, deferRuntimeAttachment: true }).astariaApi;
+}
+
+test('monster presentation uses only its admitted rail for probability and active status', () => {
+  const petFields = '刷新模式: 伴生\n出现城市/区域: 红叶镇';
+  const [pet, zero, absent, wild, codexOnly] = parseCreatureEntries([
+    monster(petFields, 1), monster(`${petFields}\n稀有权重: 0`, 2), monster(petFields, 3),
+    monster('出现子区: 炽岭', 4), monster('刷新模式: 仅图鉴\n出现大区: 全大陆', 5)
+  ]);
+  const city = raw => ({ ...envView, location: { ...envView.location, raw, subRegionId: 'augustium_forge' }, ecology: { gateMode: 'city' } });
+  const encountered = { rows: [pet, zero, absent, wild, codexOnly].map(entry => ({ entry, probability: .17, weight: 1, eligibleHere: true })) };
+  const evaluate = raw => evaluateCompanionRail({ entries: [pet, zero], snapshot: city(raw), roll: () => 1 });
+  encountered.companion = evaluate('红叶镇');
+  const api = presentationApi({ creature: { all: [pet, zero, absent, wild, codexOnly] } }, encountered);
+  const get = entry => api.codex.getEntryPresentation({ domain: 'creature', entryId: entry.codexId });
+  const expected = encountered.companion.rows.find(row => row.ref === pet.codexId);
+  assert.ok(expected.probability > 0);
+  const view = get(pet);
+  assert.equal(view.poolSource, 'companion');
+  assert.equal(view.probFrac, expected.probability);
+  assert.equal(view.companionProbability, view.probFrac);
+  assert.equal(view.companionWeight, expected.weight);
+  assert.equal(view.companionEligible, true);
+  assert.equal(view.companionReason, null);
+  assert.equal(view.activeHere, true);
+  assert.equal(view.displayName, '???');
+  assert.deepEqual(view.authoredGeo, { regions: [], subRegions: [], places: ['红叶镇'], macroScopes: [] });
+  assert.ok(Object.isFrozen(view.authoredGeo) && Object.isFrozen(view.authoredGeo.places));
+  for (const [entry, reason] of [[zero, 'zero_weight'], [absent, 'not_evaluated']]) {
+    const blocked = get(entry);
+    assert.equal(blocked.companionReason, reason);
+    assert.equal(blocked.probFrac, 0);
+    assert.equal(blocked.companionWeight, 0);
+    assert.equal(blocked.companionEligible, false);
+    assert.equal(blocked.activeHere, false);
+  }
+  encountered.companion = evaluate('其他城镇');
+  assert.equal(get(pet).companionReason, 'geography');
+  assert.equal(get(pet).probFrac, 0);
+  encountered.companion = evaluateCompanionRail({ entries: [pet, zero, absent], snapshot: city('红叶镇'),
+    occupied: new Set([absent]), roll: () => 0 });
+  assert.ok(!encountered.companion.pickedRefs.includes(absent.codexId));
+  assert.equal(get(absent).companionReason, 'occupied');
+  assert.equal(get(absent).activeHere, false);
+  assert.equal(get(wild).poolSource, 'wild');
+  assert.equal(get(wild).probFrac, .17);
+  assert.deepEqual(get(wild).authoredGeo.subRegions, ['炽岭']);
+  assert.equal(get(codexOnly).poolSource, 'codex_only');
+  assert.equal(get(codexOnly).probFrac, null);
+  assert.deepEqual(get(codexOnly).authoredGeo, { regions: [], subRegions: [], places: [], macroScopes: ['全大陆'] });
+});
+
+test('plant presentation projects frozen terrain affinity and authored geo labels without expanding parents', () => {
+  const raw = plant(1, '  出现子区: 炽岭\n  出现城市/区域: 红叶镇\n  出现地貌: 森林');
+  raw.content = raw.content.replace('全大陆', '奥古斯提姆');
+  const catalog = parseW3ResourceEntries([raw]);
+  const [entry] = catalog.plants;
+  const materialView = buildRegionalResources({ catalogs: catalog, site });
+  const [row] = materialView.plants;
+  const ref = { domain: 'creature', subkind: 'plant', entryId: entry.id };
+  const view = presentationApi({ material: catalog }, {}, materialView).codex.getEntryPresentation(ref);
+  assert.deepEqual(view.authoredGeo, { regions: ['奥古斯提姆'], subRegions: ['炽岭'], places: ['红叶镇'], macroScopes: [] });
+  assert.deepEqual(view.terrainAffinity, row.terrainAffinity);
+  assert.equal(view.terrainAffinity.matched, false);
+  assert.equal(view.terrainAffinity.multiplier, .75);
+  assert.ok(Object.isFrozen(view) && Object.isFrozen(view.terrainAffinity));
+  for (const list of ['requested', 'required', 'unresolved']) assert.ok(Object.isFrozen(view.terrainAffinity[list]));
+  assert.equal(view.probFrac, row.probability);
+  assert.equal(view.poolShare, row.poolShare);
+  assert.equal(view.wildAppearChance, row.wildAppearChance);
+  assert.equal(view.randomPoolEligible, row.randomPoolEligible);
+  assert.equal(view.probabilityReason, row.probabilityReason);
+  assert.ok(view.probFrac > 0);
+  const beforeEvaluation = presentationApi({ material: catalog }, {}).codex.getEntryPresentation(ref);
+  assert.deepEqual(beforeEvaluation.authoredGeo, view.authoredGeo);
+  assert.equal(beforeEvaluation.terrainAffinity, null);
 });

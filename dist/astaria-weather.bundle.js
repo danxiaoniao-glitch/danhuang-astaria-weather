@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-7cb66afb';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-1469a1a9';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -2985,7 +2985,11 @@ const regionIds=poolAdmUnique([...wholeRegionIds,...subs.map(x=>effectiveGeo.sub
 const subRegionIds=poolAdmUnique(subs.map(x=>x.id).filter(Boolean));
 const excludedRegionIds=poolAdmList(fields['排除大区']).map(x=>poolAdmResolveToken(x,'region',effectiveGeo)).filter(Boolean);
 const excludedSubRegionIds=poolAdmList(fields['排除子区']).map(x=>poolAdmResolveToken(x,'subregion',effectiveGeo)).filter(Boolean);
-return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved)});
+const regionTokens=regions.map(x=>x.token),subRegionTokens=subs.map(x=>x.token),placeTokens=places.map(x=>x.term);
+const localLabels=tokens=>Object.freeze(poolAdmUnique(tokens.filter(token=>token!=='全大陆')));
+const authoredGeo=Object.freeze({regions:localLabels(regionTokens),subRegions:localLabels(subRegionTokens),places:localLabels(placeTokens),
+macroScopes:Object.freeze([...regionTokens,...subRegionTokens,...placeTokens].includes('全大陆')?['全大陆']:[])});
+return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved),authoredGeo});
 }
 function poolAdmMatchGeo(scope,site={}){
 if(!scope)return true;
@@ -4486,7 +4490,7 @@ const raw= storage.getItem(REMOTE_TAGS_CACHE_KEY);
 if (!raw) return null;
 const obj= JSON.parse(raw);
 if (!obj|| typeof obj !== 'object'|| !Array.isArray(obj.tags)) return null;
-if (repo&& obj.repo&& obj.repo !== repo) return null;
+if (repo&& obj.repo !== repo) return null;
 const age=(nowMs|| Date.now()) - Number(obj.checkedAt|| 0);
 if (!Number.isFinite(age)|| age < 0|| age > REMOTE_TAGS_CACHE_TTL_MS) return null;
 return obj;
@@ -12152,7 +12156,7 @@ if ((companion.refs|| companion.pickedRefs|| []).includes(entryId)) remaining= M
 }
 return remaining;
 }
-function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,roll=key=>rand01(key),audit=false}={}){
+function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
 const view=snapshot?.environment||snapshot,location=view.location||{},ecology=view.ecology||{};
 const sceneKey=creatureCompanionSceneKey(snapshot),turnValue=Number.isFinite(turnIndex)?turnIndex:Number(msgId)||0;
 const cap=Math.max(0,Math.min(3,Number.isInteger(config.companionMaxPerTurn)?config.companionMaxPerTurn:2));
@@ -12161,19 +12165,19 @@ const biomes=location.biomes||[];
 const human=['city','sanctuary'].includes(gateMode)||location.isOutdoor===false||biomes.some(x=>['workshop','sanctum','farmland'].includes(x));
 const road=/道路|林缘|山道/.test(location.raw||'')||location.siteTags?.includes('road');
 const extreme=!human&&(/深海|海沟|熔岩带/.test(location.raw||'')||view.axes?.temperature<=8);
-const rows=entries.filter(e=>e&&!e.disabled&&e.admission?.channel==='companion').map(entry=>{
+const rows=entries.filter(e=>e&&e.admission?.channel==='companion').map(entry=>{
 const ref=entry.codexId||entry.w3Id||entry.id||entry.name;
 const scope=entry.v2GeoScope;
 const named=Boolean(scope?.places?.length&&poolAdmMatchGeo({...scope,unrestricted:false,wholeRegionIds:[],subRegionIds:[]},location));
-const excluded=Boolean(scope&&!poolAdmMatchGeo({...scope,unrestricted:true},location));
-const roam=!excluded&&human&&scope?.places.some(place=>place.parents.some(parent=>parent.regionId===location.regionId));
-const locationFactor=!scope||poolAdmMatchGeo(scope,location)?(named?2.5:1):roam?.25:0;
-const gates=entry.ecologicalProfile?evaluateGates(entry,entry.ecologicalProfile,readEnvironment(snapshot)).slice(1):[];
-const blocked= !enabled|| !cap? 'disabled':extreme|| !human&& !road? 'site':!locationFactor? 'geography'
-:gates.some(gate=> !gate.ok)? 'physical':policy.mutedIds?.includes(ref)|| policy.modes?.[ref]=== 'mute'? 'muted':null;
+const gates=entry.ecologicalProfile?evaluateGates(entry,entry.ecologicalProfile,readEnvironment(snapshot)):[];
+const geoMatched=scope? poolAdmMatchGeo(scope,location):gates[0]?.ok?? true;
+const locationFactor=geoMatched?(named?2.5:1):0;
+const blocked= entry.disabled|| !enabled|| !cap? 'disabled':occupied?.has(entry)? 'occupied'
+:extreme|| !human&& !road? 'site':!geoMatched? 'geography'
+:gates.slice(1).some(gate=> !gate.ok)? 'physical':policy.mutedIds?.includes(ref)|| policy.modes?.[ref]=== 'mute'? 'muted':null;
 const cooldownRemaining= blocked? 0:creatureCompanionCooldown(history,sceneKey,turnValue,ref);
-const reason= blocked||(cooldownRemaining > 0? 'cooldown':null);
 const rarity=resolveEcologyRarityWeight(entry);
+const reason= blocked||(cooldownRemaining > 0? 'cooldown':rarity <= 0? 'zero_weight':null);
 const policyFactor={up:4,down:.04}[policy.modes?.[ref]]||1;
 return{ref,entry,named,eligible:!reason,reason,probability:0,
 ...(audit&& cooldownRemaining > 0&&{cooldownRemaining}),
@@ -12544,7 +12548,7 @@ const near= nearEntries[0];
 const foreground= near||(reveal? resident:distant);
 const revealedEntries= [...new Set([...nearEntries,...(reveal? [resident]:[])])];
 const occupied= new Set([foreground,...revealedEntries]);
-const companion= evaluateCompanionRail({entries:state.entries.filter(entry=> !occupied.has(entry)),snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
+const companion= evaluateCompanionRail({entries:state.entries,occupied,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
 const lit= entry=> creatureLitKeys(journal.fragmentLights[entry?.codexId]);
 const mentions= state.enabled&& !turnCtx.wakeConfig? state.entries.filter(entry=> !entry.disabled&& journal.unlocked[entry.codexId]
 && !occupied.has(entry)&& !companion.template.includes(entry)
@@ -13521,8 +13525,8 @@ const periodSpec= authored.periodSpec?.declared? authored.periodSpec:typeof peri
 const periodGate=(plant||v2)&&periodSpec?{restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid}:floraMaterialParsePeriods(periodValue);
 if (plant&& Array.isArray(periodValue)) periodGate.valid= periodValue.every(id=> poolAdmPeriods(id).valid);
 const rawTerrain= floraMaterialTerrainGate(entry,normalizedSite);
-const terrain={...rawTerrain,ok:plant|| !v2? rawTerrain.ok:true,
-affinityMatched:rawTerrain.ok,hardGate:plant|| !v2};
+const softTerrain= plant|| v2;
+const terrain={...rawTerrain,ok:softTerrain|| rawTerrain.ok,affinityMatched:rawTerrain.ok,hardGate:!softTerrain};
 const skyOk= !authored.skyGroups?.length|| poolAdmMatchSky(authored.skyGroups,{base:normalizedSite.weather,
 periodId:normalizedSite.periodId,localNames});
 const axesOk= authored.plantAxisGate?.valid !== false&& Object.entries(authored.plantAxisGate?.axes||{}).every(([axis,[min,max]])=>{
@@ -13747,7 +13751,10 @@ const modeMultiplier= mode=== 'up'? 4:mode=== 'down'? .04:1;
 const policyMultiplier= floraMaterialPolicyValue(policy,entry,domain) * modeMultiplier;
 const localGatePassed= entry.admission?.channel !== 'codex_only'&& gate.ok&& !sourceBlocked&& !muted&& !exclusiveBlocked&& policyMultiplier > 0;
 const impact= floraMaterialCombineImpactWeights(impactRows,{baseWeight:base,localGatePassed});
-const weight= localGatePassed? impact.weight * policyMultiplier:0;
+const{requested= [],required= [],unresolved= [],affinityMatched:matched,hardGate}= gate.terrain;
+const terrainAffinity={matched,requested,required,unresolved,
+multiplier:hardGate|| !requested.length? 1:matched? 1.5:.75};
+const weight= localGatePassed? impact.weight * policyMultiplier * terrainAffinity.multiplier:0;
 const sources= impactRows.filter(row=> row.guaranteed&& row.sourceName&& row.sourceId)
 .map(({sourceName,sourceId})=>({sourceName,sourceId}));
 const channel= entry.admission?.channel??(plant? 'plant_pool':'impact_only');
@@ -13763,7 +13770,7 @@ entryId:id,displayName:name,name,entry,classification,
 category:normalizeMacroCategory(classification,name,domain=== 'plant'? '奇异植物':'超凡材料'),
 grade:(entry.grade?? floraMaterialField(entry,'品质与层级'))|| null,
 sourceCreature:source.name,source:source.entry?{found:true,entryId:floraMaterialEntryId(source.entry,'creature'),displayName:source.name}:source.name?{found:false,displayName:source.name}:null,
-baseWeight:base,policyMultiplier,multiplier:impact.multiplier,tier:impact.tier,ref,sources,
+baseWeight:base,policyMultiplier,terrainAffinity,multiplier:impact.multiplier,tier:impact.tier,ref,sources,
 distantHook:[entry.distantHook,floraMaterialField(entry,'远景钩子')].map(floraMaterialDisplayText).find(Boolean)|| '',
 weight,siteMatched:gate.geography.scopeOk,seasonMatched:gate.month.ok&&gate.period.ok,eligibleHere:localGatePassed,
 ...rarity,
@@ -15112,7 +15119,14 @@ function getVersionState(){
 const cfg= loadCdnConfig(host);
 const repo= cfg.repo|| DEFAULT_CDN_REPO;
 const isLoopback= Boolean(readLocalCdnUrl(repo));
-const remote= !isLoopback&& cachedRepo=== repo? remoteReport:null;
+let remote= null;
+if (!isLoopback){
+if (cachedRepo=== repo&& remoteReport) remote= remoteReport;
+else{
+const cached= readRemoteTagsCache(getStorageSafe(host),repo,Date.now());
+if (cached) remote={...cached,ok:true,source:'cache',originSource:cached.source|| 'github',fromCache:true};
+}
+}
 const state= evaluateUpdateState({wbReport:getWorldbookReport(),remoteReport:remote});
 return{...state,localVersion:SCRIPT_VERSION,targetVersion:cfg.targetVersion,isLoopback,
 sameVersion:normalizeCdnRef(cfg.targetVersion)=== normalizeCdnRef(SCRIPT_VERSION),
@@ -16280,7 +16294,17 @@ const monster=domain==='creature'&&!plant;
 const state=monster?STATE.creature:domains.getEvaluatedState(catalogDomain);
 const id=entry.entryId??entry.id??entry.codexId;
 const row=state?.rows?.find(item=>monster?item.entry?.codexId===entry.codexId:item.entryId===id);
-const companion=state?.companion?.rows?.find(item=>item.ref===entry.codexId);
+const poolSource= monster?(entry.admission?.poolEligible=== false|| entry.admission?.channel=== 'codex_only'
+? 'codex_only':entry.admission?.channel=== 'companion'? 'companion':'wild'):null;
+const companion= poolSource=== 'companion'? state?.companion?.rows?.find(item=>item.ref===entry.codexId):null;
+const companionStatus= poolSource=== 'companion'?{
+companionEligible:companion?.eligible=== true,
+companionWeight:companion?.weight?? 0,
+companionProbability:companion?.probability?? 0,
+companionReason:companion?(companion.reason?? null):'not_evaluated'
+}:{};
+const authoredGeo=(monster|| plant)? entry.v2GeoScope?.authoredGeo?? entry.geoScope?.authoredGeo
+?? poolAdmParseGeo(entry.fields,getEffectiveGeo()).authoredGeo:null;
 const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
 const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
 const runtime= runtimeReads();
@@ -16309,18 +16333,23 @@ manual:manualUnlocked,memo:Boolean(runtime.codex.unlocked?.[entry.name]?.sources
 const naturalUnlocked= sources.story|| Boolean(row?.unlocked|| state?.unlocked?.[id]|| revealed&& !manualUnlocked);
 const occultAccess= occultEnabled()&& revealed
 &&(!monster|| creatureLitKeys(state.fragmentLights?.[entry.codexId]).includes('occultProperty'));
-const probFrac=entry.admission?.poolEligible===false?null:companion?.probability??row?.probability??
+const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
+poolSource==='companion'?companionStatus.companionProbability:row?.probability??
 (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
+const activeHere= poolSource=== 'companion'? companionStatus.companionEligible
+:poolSource !== 'codex_only'&& Boolean(row?.eligibleHere|| row?.weight > 0|| pheno?.active|| radar?.inCandidatePool);
 return domainFrozenDto({ref:w3EntryRef(entry,domain,ref.subkind)||{domain,entryId:id},catalogIndex:entries.indexOf(entry),
 isRevealed:revealed,naturalUnlocked,manualUnlocked,memoUnlocked:sources.memo,sources,
 displayName:revealed?entry.name:'???',category:normalizeMacroCategory(entry.category,entry.name,'未明'),
 admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
 ...((monster||plant)?{rarityLabel:entry.rarityLabel??null,rarityLabelSource:entry.rarityLabelSource??null,
-explicitRarityWeight:entry.explicitRarityWeight??null}:{}),
+explicitRarityWeight:entry.explicitRarityWeight??null,authoredGeo}:{}),
+...(monster?{poolSource,...companionStatus}:{}),
 ...(plant?{poolShare:row?.poolShare??0,wildAppearChance:row?.wildAppearChance??state?.plantPoolSummary?.wildAppearChance??0,
-randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool'}:{}),
-activeHere:Boolean(companion?.eligible||row?.eligibleHere||row?.weight>0||pheno?.active||radar?.inCandidatePool),
-guaranteedHere:Boolean(row?.guaranteedEffective),occultProperty:occultAccess?entry.occultProperty||null:null,
+randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool',
+terrainAffinity:row?.terrainAffinity??null}:{}),
+activeHere,guaranteedHere:poolSource!=='companion'&&Boolean(row?.guaranteedEffective),
+occultProperty:occultAccess?entry.occultProperty||null:null,
 allowedMonths:entry.allowedMonths||entry.rule?.time?.months||[],excludedMonths:entry.excludedMonths||[],
 allowedPeriods:entry.allowedPeriods||entry.rule?.time?.allowedPeriods||entry.rule?.time?.periods||[],biomeIds:entry.biomeIds||[]});
 },
@@ -16964,7 +16993,7 @@ if (turn.standbySnap){
 firstInvalidFloor= null;
 clearShareOnSync= false;
 STATE.lastSnapshot= turn.standbySnap;
-STATE.creature={...STATE.creature,entries:STATE.creature.entries|| [],rows:[],candidates:[],pickedId:null,encountered:new Set(),unlocked:{},woken:[],fragmentLights:{},promptText:''};
+STATE.creature={...STATE.creature,entries:STATE.creature.entries|| [],rows:[],companion:null,candidates:[],pickedId:null,encountered:new Set(),unlocked:{},woken:[],fragmentLights:{},promptText:''};
 STATE.phenology= null;
 injection.publishBreakdown({slots:[],totalTokens:0});
 publishApi(['snapshot','catalog','pool','codex','tokenBudget']);
@@ -50685,6 +50714,7 @@ logTextFloatDebug('CDN',report);
 }
 let teardownDone= false;
 let frameWatchTimer= null;
+let startupVersionCheckTimer= null;
 const hostEventDisposers= [];
 const hadInitialFrameEl= Boolean(executionWindow&& executionWindow !== TOP&& readHostProp(executionWindow,'frameElement'));
 const unloadTargets= [executionWindow,rawHost !== TOP&& rawHost !== executionWindow? rawHost:null].filter(Boolean);
@@ -50761,6 +50791,10 @@ if (el&& typeof el.remove=== 'function') el.remove();
 const instanceTeardown=()=>{
 if (teardownDone) return;
 teardownDone= true;
+if (startupVersionCheckTimer !== null){
+clearTimeout(startupVersionCheckTimer);
+startupVersionCheckTimer= null;
+}
 if (frameWatchTimer){
 clearInterval(frameWatchTimer);
 frameWatchTimer= null;
@@ -50937,6 +50971,11 @@ logTextFloatDebug('textFloatCtrl.start',{status:textFloatStartStatus,error:e?.me
 log('初始化 textFloatCtrl.start 失败：',e);
 }
 STATE.booted= true;
+startupVersionCheckTimer= setTimeout(()=>{
+startupVersionCheckTimer= null;
+if (TOP.__astariaActiveToken !== instanceToken) return;
+void astariaApi.cdn.checkUpdates(false).catch(()=>{});
+},1200);
 sdk._finishReady();
 const editionLabel=(typeof ASTARIA_EDITION !== 'undefined'&& ASTARIA_EDITION=== 'dev')? ' [开发版]':'';
 log(`阿斯塔利亚世界${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);

@@ -117,7 +117,8 @@ test('real W/50 and W/54 respect companion and wild geographic channels',()=>{
   const rail=place=>evaluateCompanionRail({entries:[pet],snapshot:world(place),roll:()=>0}).rows[0];
   assert.equal(rail('白石镇').named,true);
   assert.equal(rail('迷雾村').named,false);
-  assert.ok(rail('白石镇').weight>rail('迷雾村').weight);
+  assert.ok(rail('白石镇').weight>0);
+  assert.deepEqual([rail('迷雾村').reason, rail('迷雾村').weight, rail('迷雾村').probability], ['geography', 0, 0]);
 });
 
 test('real W/65 uses inclusive two-slot gates and all four extreme cards preserve aftereffects',()=>{
@@ -141,9 +142,11 @@ test('W/61 and W/59 preserve the authored season and three geographic branches',
   for(const plant of resources.plants)assert.deepEqual(plant.allowedPeriods,[],plant.name);
   for(const periodId of ['morning','noon','dusk','night'])assert.equal(floraMaterialEntryGate(bloom,local('卢泰西亚王庭与平原',5,periodId)).ok,true);
   assert.equal(floraMaterialEntryGate(bloom,local('卢泰西亚王庭与平原',10)).ok,false);
-  assert.equal(floraMaterialEntryGate(bloom,local('翠庭城')).terrain.ok,false);
+  assert.equal(floraMaterialEntryGate(bloom,local('翠庭城')).terrain.affinityMatched,false);
+  assert.equal(floraMaterialEntryGate(bloom,local('翠庭城')).terrain.ok,true);
   for(const name of ['悲鸣沼泽','无尽树海北部','帝国西南行省地区·迷雾村'])assert.equal(floraMaterialEntryGate(fungus,local(name)).geography.scopeOk,true,name);
-  assert.equal(floraMaterialEntryGate(fungus,local('帝国西南行省地区·迷雾村')).terrain.ok,false);
+  assert.equal(floraMaterialEntryGate(fungus,local('帝国西南行省地区·迷雾村')).terrain.affinityMatched,false);
+  assert.equal(floraMaterialEntryGate(fungus,local('帝国西南行省地区·迷雾村')).terrain.ok,true);
   assert.equal(floraMaterialEntryGate(fungus,local('白石镇')).ok,false);
 });
 

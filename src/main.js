@@ -141,6 +141,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
 
   let teardownDone = false;
   let frameWatchTimer = null;
+  let startupVersionCheckTimer = null;
   const hostEventDisposers = [];
   const hadInitialFrameEl = Boolean(executionWindow && executionWindow !== TOP && readHostProp(executionWindow, 'frameElement'));
   const unloadTargets = [executionWindow, rawHost !== TOP && rawHost !== executionWindow ? rawHost : null].filter(Boolean);
@@ -219,6 +220,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const instanceTeardown = () => {
     if (teardownDone) return;
     teardownDone = true;
+    if (startupVersionCheckTimer !== null) {
+      clearTimeout(startupVersionCheckTimer);
+      startupVersionCheckTimer = null;
+    }
     if (frameWatchTimer) {
       clearInterval(frameWatchTimer);
       frameWatchTimer = null;
@@ -403,11 +408,16 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       log('初始化 textFloatCtrl.start 失败：', e);
     }
     STATE.booted = true;
+    // Check version metadata only; downloading and activating a bundle requires a user action.
+    startupVersionCheckTimer = setTimeout(() => {
+      startupVersionCheckTimer = null;
+      if (TOP.__astariaActiveToken !== instanceToken) return;
+      void astariaApi.cdn.checkUpdates(false).catch(() => {});
+    }, 1200);
     sdk._finishReady();
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚世界${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
-    // Startup remains read-only; updates are explicit user actions.
   }
 
   function startMap() {

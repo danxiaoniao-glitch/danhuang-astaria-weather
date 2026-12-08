@@ -207,7 +207,7 @@ function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
   }
   return remaining;
 }
-function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,roll=key=>rand01(key),audit=false}={}){
+function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
   const view=snapshot?.environment||snapshot, location=view.location||{}, ecology=view.ecology||{};
   const sceneKey=creatureCompanionSceneKey(snapshot), turnValue=Number.isFinite(turnIndex)?turnIndex:Number(msgId)||0;
   const cap=Math.max(0,Math.min(3,Number.isInteger(config.companionMaxPerTurn)?config.companionMaxPerTurn:2));
@@ -216,19 +216,19 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
   const human=['city','sanctuary'].includes(gateMode)||location.isOutdoor===false||biomes.some(x=>['workshop','sanctum','farmland'].includes(x));
   const road=/道路|林缘|山道/.test(location.raw||'')||location.siteTags?.includes('road');
   const extreme=!human&&(/深海|海沟|熔岩带/.test(location.raw||'')||view.axes?.temperature<=8);
-  const rows=entries.filter(e=>e&&!e.disabled&&e.admission?.channel==='companion').map(entry=>{
+  const rows=entries.filter(e=>e&&e.admission?.channel==='companion').map(entry=>{
     const ref=entry.codexId||entry.w3Id||entry.id||entry.name;
     const scope=entry.v2GeoScope;
     const named=Boolean(scope?.places?.length&&poolAdmMatchGeo({...scope,unrestricted:false,wholeRegionIds:[],subRegionIds:[]},location));
-    const excluded=Boolean(scope&&!poolAdmMatchGeo({...scope,unrestricted:true},location));
-    const roam=!excluded&&human&&scope?.places.some(place=>place.parents.some(parent=>parent.regionId===location.regionId));
-    const locationFactor=!scope||poolAdmMatchGeo(scope,location)?(named?2.5:1):roam?.25:0;
-    const gates=entry.ecologicalProfile?evaluateGates(entry,entry.ecologicalProfile,readEnvironment(snapshot)).slice(1):[];
-    const blocked = !enabled || !cap ? 'disabled' : extreme || !human && !road ? 'site' : !locationFactor ? 'geography'
-      : gates.some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
+    const gates=entry.ecologicalProfile?evaluateGates(entry,entry.ecologicalProfile,readEnvironment(snapshot)):[];
+    const geoMatched=scope ? poolAdmMatchGeo(scope,location) : gates[0]?.ok ?? true;
+    const locationFactor=geoMatched?(named?2.5:1):0;
+    const blocked = entry.disabled || !enabled || !cap ? 'disabled' : occupied?.has(entry) ? 'occupied'
+      : extreme || !human && !road ? 'site' : !geoMatched ? 'geography'
+      : gates.slice(1).some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
     const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);
-    const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : null);
     const rarity=resolveEcologyRarityWeight(entry);
+    const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : rarity <= 0 ? 'zero_weight' : null);
     const policyFactor={up:4,down:.04}[policy.modes?.[ref]]||1;
     return {ref,entry,named,eligible:!reason,reason,probability:0,
       ...(audit && cooldownRemaining > 0 && { cooldownRemaining }),
@@ -616,7 +616,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const revealedEntries = [...new Set([...nearEntries, ...(reveal ? [resident] : [])])];
     // Near > wild sighting > companions > blue lights; the coordinator reserves these same IDs.
     const occupied = new Set([foreground, ...revealedEntries]);
-    const companion = evaluateCompanionRail({entries:state.entries.filter(entry => !occupied.has(entry)),snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
+    const companion = evaluateCompanionRail({entries:state.entries,occupied,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
       && !occupied.has(entry) && !companion.template.includes(entry)

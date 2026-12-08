@@ -18,6 +18,20 @@ test('companion rail is isolated, deterministic, and supports two non-repeating 
   assert.equal(result.rows.length,2);
 });
 
+test('companion geography honors exact places and subregions without granting their parent', () => {
+  const scope = { places: [{ term: '迷雾村', parents: [{ regionId: 'augustium', subRegionId: 'trees_valencia' }] }] };
+  const exact = { ...entries[0], v2GeoScope: scope };
+  const run = (entry, location) => evaluateCompanionRail({ entries: [entry], snapshot: { ...snapshot,
+    environment: { ...snapshot.environment, location: { ...snapshot.environment.location, ...location } } }, roll: always });
+  assert.equal(run(exact, { raw: '帝国西南行省地区·迷雾村' }).rows[0].probability, .24);
+  const elsewhere = { raw: '白石镇', landmarkName: '白石镇', subRegionId: 'augustium_capital' };
+  const miss = run(exact, elsewhere);
+  assert.deepEqual(miss.pickedRefs, []);
+  assert.deepEqual([miss.rows[0].eligible, miss.rows[0].weight, miss.rows[0].probability, miss.rows[0].reason], [false, 0, 0, 'geography']);
+  assert.equal(run({ ...exact, v2GeoScope: { subRegionIds: ['trees_valencia'] } }, elsewhere).rows[0].reason, 'geography');
+  assert.equal(run({ ...exact, v2GeoScope: { unrestricted: true } }, elsewhere).rows[0].probability, .16);
+});
+
 test('companion cap and failed first gate stop subsequent draws', () => {
   assert.equal(evaluateCompanionRail({entries,snapshot,turnIndex:10,config:{companionMaxPerTurn:0},roll:always}).pickedRefs.length,0);
   assert.equal(evaluateCompanionRail({entries,snapshot,turnIndex:10,config:{companionMaxPerTurn:2},roll:never}).pickedRefs.length,0);

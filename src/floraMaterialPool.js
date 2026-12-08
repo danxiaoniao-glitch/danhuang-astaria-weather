@@ -234,8 +234,8 @@ function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant'
   const periodGate = (plant||v2)&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
   if (plant && Array.isArray(periodValue)) periodGate.valid = periodValue.every(id => poolAdmPeriods(id).valid);
   const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
-  const terrain = { ...rawTerrain, ok: plant || !v2 ? rawTerrain.ok : true,
-    affinityMatched: rawTerrain.ok, hardGate: plant || !v2 };
+  const softTerrain = plant || v2;
+  const terrain = { ...rawTerrain, ok: softTerrain || rawTerrain.ok, affinityMatched: rawTerrain.ok, hardGate: !softTerrain };
   const skyOk = !authored.skyGroups?.length || poolAdmMatchSky(authored.skyGroups, { base: normalizedSite.weather,
     periodId: normalizedSite.periodId, localNames });
   const axesOk = authored.plantAxisGate?.valid !== false && Object.entries(authored.plantAxisGate?.axes || {}).every(([axis,[min,max]]) => {
@@ -469,7 +469,11 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
       const localGatePassed = entry.admission?.channel !== 'codex_only' && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
       const impact = floraMaterialCombineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
-      const weight = localGatePassed ? impact.weight * policyMultiplier : 0;
+      const { requested = [], required = [], unresolved = [], affinityMatched: matched, hardGate } = gate.terrain;
+      // Same weights as biomeLexAffinity, using the resource terrain matcher (which also knows resource-only tags).
+      const terrainAffinity = { matched, requested, required, unresolved,
+        multiplier: hardGate || !requested.length ? 1 : matched ? 1.5 : .75 };
+      const weight = localGatePassed ? impact.weight * policyMultiplier * terrainAffinity.multiplier : 0;
       const sources = impactRows.filter(row => row.guaranteed && row.sourceName && row.sourceId)
         .map(({sourceName,sourceId})=>({sourceName,sourceId}));
       const channel = entry.admission?.channel ?? (plant ? 'plant_pool' : 'impact_only');
@@ -485,7 +489,7 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         category: normalizeMacroCategory(classification, name, domain === 'plant' ? '奇异植物' : '超凡材料'),
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
-        baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
+        baseWeight: base, policyMultiplier, terrainAffinity, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
         distantHook: [entry.distantHook, floraMaterialField(entry, '远景钩子')].map(floraMaterialDisplayText).find(Boolean) || '',
         weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         ...rarity,

@@ -2,8 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { persistVersionToHostScriptTree, cleanStaleOverrideOnBoot, compareSemver, extractBundleHeaderVersion, SCRIPT_REF_KEY, SCRIPT_VERSION, fetchAndRunCdnBundle } = require('../src/cdnUpdater');
-const { evaluateUpdateState } = require('../src/versioning');
+const { persistVersionToHostScriptTree, cleanStaleOverrideOnBoot, compareSemver, extractBundleHeaderVersion, SCRIPT_REF_KEY, SCRIPT_VERSION, fetchAndRunCdnBundle, createCdnVersionChecker, saveCdnConfig } = require('../src/cdnUpdater');
+const { evaluateUpdateState, REMOTE_TAGS_CACHE_KEY, REMOTE_TAGS_CACHE_TTL_MS } = require('../src/versioning');
 const { bootAstariaWeather } = require('../src/main');
 const { parseWorldAppearAndBooksInfoTags, parseCreatureEntries } = require('../src/creatures');
 const { readVisibleDossierText } = require('../src/dossierParser');
@@ -65,6 +65,85 @@ test('boot runtime only reads the host script tree and clears an older override'
     assert.deepEqual(cleanStaleOverrideOnBoot({ localStorage: host.localStorage }), { cleaned: false, ref: null });
     values.set(SCRIPT_REF_KEY, '1.0.0');
     assert.deepEqual(cleanStaleOverrideOnBoot({ localStorage: host.localStorage }), { cleaned: true, ref: 'v' + SCRIPT_VERSION });
+  } finally { host.__astariaWeatherTeardown(); }
+});
+
+test('version state immediately projects a fresh persisted cache for the selected repo', () => {
+  const repo = 'example/astaria';
+  const checkedAt = Date.now();
+  const cache = { repo, checkedAt, source: 'jsdelivr', tags: ['v99.0.0'],
+    manifest: { worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' } };
+  const values = new Map([[REMOTE_TAGS_CACHE_KEY, JSON.stringify(cache)]]);
+  const host = { localStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) } };
+  saveCdnConfig(host, { repo });
+  const checker = createCdnVersionChecker(host, () => ({ status: 'matched', installedWorldbook: '2.0.0' }),
+    () => assert.fail('cache projection must not publish an update'), () => assert.fail('cache projection must not fetch'));
+
+  const state = checker.getVersionState();
+  assert.equal(state.latestFrontend.tag, 'v99.0.0');
+  assert.equal(state.showRedDot, true);
+  assert.equal(state.fromCache, true);
+  assert.equal(state.remoteSource, 'jsdelivr');
+  assert.equal(state.checkedAt, checkedAt);
+  assert.equal(values.get(REMOTE_TAGS_CACHE_KEY), JSON.stringify(cache));
+
+  saveCdnConfig(host, { repo: 'example/other' });
+  assert.equal(checker.getVersionState().remoteOk, false, 'ignore a different repo’s cache');
+  saveCdnConfig(host, { repo });
+  values.set(REMOTE_TAGS_CACHE_KEY, JSON.stringify({ ...cache, repo: undefined }));
+  assert.equal(checker.getVersionState().remoteOk, false, 'a cache without a repo cannot light up the selected repo');
+  values.set(REMOTE_TAGS_CACHE_KEY, JSON.stringify({ ...cache, checkedAt: checkedAt - REMOTE_TAGS_CACHE_TTL_MS - 1000 }));
+  assert.equal(checker.getVersionState().remoteOk, false, 'ignore an expired cache');
+});
+
+test('startup checks only version metadata once after readiness, and only from the active instance', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const values = new Map();
+  const fetches = [];
+  const writes = [];
+  const repo = 'example/astaria';
+  const tagsUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
+  const manifestUrl = `https://cdn.jsdelivr.net/gh/${repo}@v99.0.0/version.json`;
+  const host = {
+    localStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) },
+    getVariables: () => ({}),
+    updateScriptTreesWith: () => writes.push('script tree'),
+    createOrReplaceWorldbook: () => writes.push('worldbook'),
+    fetch: async url => {
+      fetches.push(url);
+      if (url === tagsUrl) return { ok: true, json: async () => [{ name: 'v99.0.0' }] };
+      if (url === manifestUrl) return { ok: true, json: async () => ({ scriptVersion: '99.0.0', worldbookVersion: '2.0.0' }) };
+      return { ok: false, status: 404 };
+    }
+  };
+  saveCdnConfig(host, { repo, enabled: true, targetVersion: '99.0.0' });
+  bootAstariaWeather(host);
+  try {
+    const { api: oldApi } = await host.AstariaWeather.ready;
+    const activate = bootAstariaWeather(host, { deferActivation: true });
+    t.mock.timers.tick(600);
+    assert.deepEqual(fetches, []);
+    assert.equal(host.AstariaWeather.api, oldApi);
+
+    activate();
+    const { api } = await host.AstariaWeather.ready;
+    const token = host.__astariaActiveToken;
+    const events = [];
+    api.store.subscribe(['version'], topics => events.push(topics));
+    t.mock.timers.tick(600);
+    assert.deepEqual(fetches, [], 'the previous instance must not check at its original deadline');
+    t.mock.timers.tick(600);
+    assert.deepEqual(fetches, [tagsUrl], 'the active instance starts the check after its own delay');
+    const state = await api.cdn.checkUpdates(false); // Join the in-flight startup check.
+    assert.equal(state.latestFrontend.tag, 'v99.0.0');
+    assert.deepEqual(events, [['version']]);
+    t.mock.timers.tick(2400);
+    assert.deepEqual(fetches, [tagsUrl, manifestUrl]);
+    assert.deepEqual(writes, []);
+    assert.equal(host.__astariaActiveToken, token);
+    assert.equal(host.__ASTARIA_CDN_BOOT_GUARD__, undefined);
+    assert.equal(values.has(SCRIPT_REF_KEY), false);
+    assert.equal(host.AstariaWeather.api, api);
   } finally { host.__astariaWeatherTeardown(); }
 });
 

@@ -308,7 +308,7 @@ function readRemoteTagsCache(storage, repo, nowMs) {
     if (!raw) return null;
     const obj = JSON.parse(raw);
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.tags)) return null;
-    if (repo && obj.repo && obj.repo !== repo) return null;
+    if (repo && obj.repo !== repo) return null;
     const age = (nowMs || Date.now()) - Number(obj.checkedAt || 0);
     if (!Number.isFinite(age) || age < 0 || age > REMOTE_TAGS_CACHE_TTL_MS) return null;
     return obj;

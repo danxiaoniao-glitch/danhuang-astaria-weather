@@ -14,7 +14,7 @@ const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, 
   appendCreatureDisclosureRule, buildCreatureNearEvent, buildWorldAppearPrompt } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr } = require('./poolKernel');
-const { poolAdmMatchGeo } = require('./poolAdmission');
+const { poolAdmMatchGeo, poolAdmParseGeo } = require('./poolAdmission');
 const { parseWorldTime, resolveOpeningTime } = require('./calendar');
 const { computeWorldWeather, computeRegionSubRegions, weatherProjectCurrentObservation, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel, weatherFixedGlobalVisible } = require('./engine');
 const {
@@ -1100,7 +1100,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const state=monster?STATE.creature:domains.getEvaluatedState(catalogDomain);
           const id=entry.entryId??entry.id??entry.codexId;
           const row=state?.rows?.find(item=>monster?item.entry?.codexId===entry.codexId:item.entryId===id);
-          const companion=state?.companion?.rows?.find(item=>item.ref===entry.codexId);
+          const poolSource = monster ? (entry.admission?.poolEligible === false || entry.admission?.channel === 'codex_only'
+            ? 'codex_only' : entry.admission?.channel === 'companion' ? 'companion' : 'wild') : null;
+          // Never substitute main-pool odds or gates for a companion, even if its rail has no row this turn.
+          const companion = poolSource === 'companion' ? state?.companion?.rows?.find(item=>item.ref===entry.codexId) : null;
+          const companionStatus = poolSource === 'companion' ? {
+            companionEligible: companion?.eligible === true,
+            companionWeight: companion?.weight ?? 0,
+            companionProbability: companion?.probability ?? 0,
+            companionReason: companion ? (companion.reason ?? null) : 'not_evaluated'
+          } : {};
+          const authoredGeo = (monster || plant) ? entry.v2GeoScope?.authoredGeo ?? entry.geoScope?.authoredGeo
+            ?? poolAdmParseGeo(entry.fields, getEffectiveGeo()).authoredGeo : null;
           const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
           const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
           const runtime = runtimeReads();
@@ -1129,18 +1140,23 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
           const occultAccess = occultEnabled() && revealed
             && (!monster || creatureLitKeys(state.fragmentLights?.[entry.codexId]).includes('occultProperty'));
-          const probFrac=entry.admission?.poolEligible===false?null:companion?.probability??row?.probability??
+          const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
+            poolSource==='companion'?companionStatus.companionProbability:row?.probability??
             (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
+          const activeHere = poolSource === 'companion' ? companionStatus.companionEligible
+            : poolSource !== 'codex_only' && Boolean(row?.eligibleHere || row?.weight > 0 || pheno?.active || radar?.inCandidatePool);
           return domainFrozenDto({ref:w3EntryRef(entry,domain,ref.subkind)||{domain,entryId:id},catalogIndex:entries.indexOf(entry),
             isRevealed:revealed,naturalUnlocked,manualUnlocked,memoUnlocked:sources.memo,sources,
             displayName:revealed?entry.name:'???',category:normalizeMacroCategory(entry.category, entry.name, '未明'),
             admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
             ...((monster||plant) ? {rarityLabel:entry.rarityLabel??null,rarityLabelSource:entry.rarityLabelSource??null,
-              explicitRarityWeight:entry.explicitRarityWeight??null} : {}),
+              explicitRarityWeight:entry.explicitRarityWeight??null,authoredGeo} : {}),
+            ...(monster ? {poolSource,...companionStatus} : {}),
             ...(plant ? {poolShare:row?.poolShare??0,wildAppearChance:row?.wildAppearChance??state?.plantPoolSummary?.wildAppearChance??0,
-              randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool'} : {}),
-            activeHere:Boolean(companion?.eligible||row?.eligibleHere||row?.weight>0||pheno?.active||radar?.inCandidatePool),
-            guaranteedHere:Boolean(row?.guaranteedEffective),occultProperty:occultAccess?entry.occultProperty||null:null,
+              randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool',
+              terrainAffinity:row?.terrainAffinity??null} : {}),
+            activeHere,guaranteedHere:poolSource!=='companion'&&Boolean(row?.guaranteedEffective),
+            occultProperty:occultAccess?entry.occultProperty||null:null,
             allowedMonths:entry.allowedMonths||entry.rule?.time?.months||[],excludedMonths:entry.excludedMonths||[],
             allowedPeriods:entry.allowedPeriods||entry.rule?.time?.allowedPeriods||entry.rule?.time?.periods||[],biomeIds:entry.biomeIds||[]});
         },
@@ -1799,7 +1815,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         firstInvalidFloor = null;
         clearShareOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
-        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
         publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget']);

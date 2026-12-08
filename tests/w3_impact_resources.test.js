@@ -50,7 +50,7 @@ test('real W3 plant/material catalogs produce stable, non-injecting resource sna
   assert.deepEqual(first.deliveredRefs,[]);
 });
 
-test('plant geography, season and declared terrain are hard gates', () => {
+test('plant geography and season stay hard while declared terrain is soft', () => {
   const nightBloom = resource('为夜绽放');
   assert.ok(nightBloom);
   const pass = floraMaterialEntryGate(nightBloom, site());
@@ -60,7 +60,9 @@ test('plant geography, season and declared terrain are hard gates', () => {
   assert.equal(floraMaterialEntryGate(nightBloom, site({ periodId: 'noon' })).ok, true);
   assert.equal(floraMaterialEntryGate(nightBloom, site({ subRegionId: 'elven_capital', siteName: '霜叶之森' })).ok, true);
   assert.equal(floraMaterialEntryGate(nightBloom, site({ subRegionId: 'augustium_raven', regionId: 'augustium' })).ok, false);
-  assert.equal(floraMaterialEntryGate(nightBloom, site({ siteTags: ['desert'] })).ok, false);
+  const mismatch = floraMaterialEntryGate(nightBloom, site({ siteTags: ['desert'] }));
+  assert.equal(mismatch.ok, true);
+  assert.equal(mismatch.terrain.affinityMatched, false);
 
   const crystal = resource('沙之魔晶');
   const crystalSite = { regionId: 'sahra', subRegionId: 'sahra_dunes', siteName: '晶脉荒丘', siteTags: ['desert'], month: 8, periodId: 'noon', isOutdoor: true };
