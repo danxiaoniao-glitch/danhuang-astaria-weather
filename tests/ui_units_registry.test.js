@@ -2022,6 +2022,11 @@ runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__m
   assert.ok(hm, 'weather mode renders 15x4 seasonal heatmap');
   assert.strictEqual(hm.querySelectorAll('.aw-hm-cell').length, 60, '15x4 heatmap renders 60 seasonal cells');
   assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-live-radar="weather"]'), 'weather mode renders live radar');
+  assert.deepStrictEqual(
+    Array.from(shell.bodyDiv.querySelectorAll('[data-aw-dev-domain]')).map(el => el.getAttribute('data-aw-dev-domain')),
+    ['weather', 'creature', 'phenology', 'plant', 'material', '__manifest__'],
+    'builtin authoring domains are not rediscovered as duplicate custom studio tabs'
+  );
 
   // Export JSON & Import JSON round-trip
   UI.devForm.name = '星辉回廊';
@@ -7452,6 +7457,7 @@ runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile d
   assert.ok(shellCss.includes('--theme-primary-bg: var(--aw-book-brass)'), 'legacy primary token is remapped from dark red to book brass');
   assert.ok(shellCss.includes('@keyframes awBookSpreadOpen') && shellCss.includes('@keyframes awBookPageTurnFade'), 'open and page-turn animations exist');
   assert.ok(css.includes('prefers-reduced-motion: reduce') && css.includes('#__aw_codex_modal__, .aw-book-spine-line'), 'reduced-motion protection covers the book shell');
+  assert.ok(css.includes('.aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }'), 'collapsed token breakdown cannot protrude over the book spread');
   const newShellCss = css.slice(css.indexOf('#__aw_codex_modal__[data-aw-book-theme="journal"]'), css.indexOf('.aw-codex-item {'));
   assert.ok(!newShellCss.includes('--theme-primary-bg, #8b3a2b'), 'new book shell has no dark-red primary fallback');
 });

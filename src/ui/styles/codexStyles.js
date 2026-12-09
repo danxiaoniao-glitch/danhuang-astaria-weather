@@ -368,6 +368,7 @@ function getAwCodexCss() {
         color: var(--aw-book-brass); opacity: .38; font-size: 10px; pointer-events: none;
       }
       .aw-codex-token-bar { padding: 3px 12px 2px; border-bottom: 1px dashed color-mix(in srgb, var(--aw-book-line) 62%, transparent); background: var(--aw-book-page-bg); }
+      .aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }
       .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: 10px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs {
         grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;

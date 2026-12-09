@@ -207,7 +207,7 @@ function createDevStudioController(ctx) {
     const rawBooks = Array.isArray(UI._devBooksCache) ? UI._devBooksCache : [];
     const books = rawBooks.filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
 
-    const customDomains = studioAuthoringDomainList(opts);
+    const customDomains = studioAuthoringDomainList(opts).filter(domain => !studioRegistry.getPlugin(domain.id));
     const builtinTabs = studioRegistry.list({ tabVisible: true });
     const activeDefinition = resolveStudioPlugin(getActiveDomain());
     let activeDomain = getActiveDomain();

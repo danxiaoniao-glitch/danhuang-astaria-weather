@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-27c78104';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-b81e66b6';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -21666,6 +21666,7 @@ content: '✦'; position: absolute; left: 50%; top: 50%; transform: translate(-5
 color: var(--aw-book-brass); opacity: .38; font-size: 10px; pointer-events: none;
 }
 .aw-codex-token-bar { padding: 3px 12px 2px; border-bottom: 1px dashed color-mix(in srgb, var(--aw-book-line) 62%, transparent); background: var(--aw-book-page-bg); }
+.aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }
 .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: 10px; }
 #__aw_codex_modal__ .aw-codex-domain-tabs {
 grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
@@ -35653,7 +35654,7 @@ const host= getHost();
 const opts= getOpts();
 const rawBooks= Array.isArray(UI._devBooksCache)? UI._devBooksCache:[];
 const books= rawBooks.filter(b=> typeof b=== 'string'&& b&& !b.includes('[object Promise]'));
-const customDomains= studioAuthoringDomainList(opts);
+const customDomains= studioAuthoringDomainList(opts).filter(domain=> !studioRegistry.getPlugin(domain.id));
 const builtinTabs= studioRegistry.list({tabVisible:true});
 const activeDefinition= resolveStudioPlugin(getActiveDomain());
 let activeDomain= getActiveDomain();
