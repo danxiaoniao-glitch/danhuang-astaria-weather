@@ -1,5 +1,5 @@
 const {
-  studioClampNum, parseStudioYamlFields, studioInspectEntry,
+  studioClampNum, studioReadEntryFields, studioInspectEntry,
   studioResetAuthoringState, studioMarkDirtyPath,
   studioPruneUndefinedRuleLeaves, studioComposeContentWithSourceRules,
   normalizeStudioSubRegionIds, resolveSubRegionNamesList,
@@ -302,10 +302,8 @@ function createWeatherAuthoringAdapter(deps) {
     f.travelerNoteLabel = ''; f.weatherCategoryField = ''; f.hookLabel = ''; f.source = ''; f.quote = ''; f.scene = ''; f.hook = ''; f.subRegionIds = []; f._parsedSubRegionText = '';
     const narrativeSource = inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent ? inspected.narrativeContent : (entry.body || entry.content || '');
     if (narrativeSource || entry.travelerNote != null || entry.travelerNoteLabel != null || effEntry.travelerNote != null) {
-      const dossier = narrativeSource && opts?.api?.authoring?.getEntryDossier
-        ? opts.api.authoring.getEntryDossier('weather', { name: f.name, content: narrativeSource })
-        : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-      const parsed = parseStudioYamlFields(narrativeSource, 'weather');
+      const parsed = studioReadEntryFields(opts?.api, 'weather', narrativeSource, f.name);
+      const dossier = parsed.dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '' };
       const fd = Object.assign({}, parsed.fields, dossier.fields || {});
       if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
       if (fd['预报简介']) f.summary = fd['预报简介'];

@@ -5,7 +5,7 @@ const {
   studioNormalizeImageUrlInput,
   studioValidateHttpImageUrl,
   studioRenderImagePreviewHtml,
-  parseStudioYamlFields,
+  studioReadEntryFields,
   studioMarkDirtyPath,
   studioResetAuthoringState,
   studioInspectEntry,
@@ -21,7 +21,7 @@ const {
   renderStudioWorldbookSection,
   bindStudioWorldbookEvents,
   runStudioSaveTransaction,
-  resolveStudioRegionOptions,
+  resolveStudioBiomeOptions,
   resolveStudioSubRegionOptions,
   resolveSubRegionNamesList,
   parseSubRegionTextToIds,
@@ -31,7 +31,6 @@ const {
   xsmYamlEqual
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
-const { GEO_BIOME_LABELS, GEO_BIOME_OPTIONS, biomeLexResolve, biomeLexScan } = require('../../catalog/geoCatalog');
 const { CALENDAR_PERIOD_OPTIONS } = require('../../catalog/calendarCatalog');
 const { RESOURCE_AUTHORING_REFRESH_OPTIONS, AUTHORING_ALL_REGIONS_LABEL } = require('../../catalog/authoringCatalog');
 
@@ -54,13 +53,13 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   function resourceStudioResolveBiome(value, opts) {
     const fn = opts?.api?.environment?.biomeLexResolve;
     if (typeof fn === 'function' && typeof value === 'string') return fn(value);
-    return biomeLexResolve(value);
+    return null;
   }
 
   function resourceStudioScanBiomes(value, opts) {
     const fn = opts?.api?.environment?.biomeLexScan;
     if (typeof fn === 'function' && typeof value === 'string') return fn(value);
-    return biomeLexScan(value);
+    return [];
   }
 
   function resourceStudioParsePeriods(value) {
@@ -219,7 +218,8 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fields['出现大区'] = form.allRegions ? '全大陆' : (regionNames.length ? regionNames.join('、') : '无');
     if (subNames) fields['出现子区'] = subNames;
     if (String(form.citiesText || '').trim()) fields['出现城市-区域'] = String(form.citiesText).trim();
-    const terrainText = (form.terrains || []).map(t => GEO_BIOME_LABELS[t] || t).join('、');
+    const terrainLabelById = Object.fromEntries(resolveStudioBiomeOptions(opts));
+    const terrainText = (form.terrains || []).map(t => terrainLabelById[t] || t).join('、');
     if (terrainText) fields['出现地貌'] = terrainText;
     if (String(form.seasonText || '').trim()) fields['时令'] = String(form.seasonText).trim();
     if (String(form.periodsText || '').trim()) fields['出现时段'] = String(form.periodsText).trim();
@@ -264,7 +264,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       ? studioInspectEntry(domainId, { ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name, content: sourceContent }, opts)
       : null;
     const eff = inspected?.entry || entry;
-    const parsed = parseStudioYamlFields(resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || ''));
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, sourceContent, entry.name || eff.name || '', { fallbackText: resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || '') });
     const fd = Object.assign({}, parsed.fields, entry.fields || {}, eff.fields || {});
     const isPlant = domainId === 'plant';
     const fresh = resourceStudioDefaultForm(domainId, form);
@@ -355,7 +355,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         { key: 'subRegionIds', type: 'multiselect', label: '出现子区', options: resolveStudioSubRegionOptions(opts), rowClass: 'aw-dev-row' },
         { key: 'subRegionsText', type: 'text', label: '子区文本补充', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'citiesText', type: 'text', label: '出现城市/区域', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
-        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: GEO_BIOME_OPTIONS, rowClass: 'aw-dev-row' },
+        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: resolveStudioBiomeOptions(opts), rowClass: 'aw-dev-row' },
         { key: 'seasonText', type: 'text', label: '时令', placeholder: '全年皆可 / -3月、-4月', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'periodsText', type: 'text', label: '触发时段', placeholder: CALENDAR_PERIOD_OPTIONS.map(([,label])=>label).join('、'), rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'skyText', type: 'text', label: 'XSM 天色前提', placeholder: '如：雨后 / 任意', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },

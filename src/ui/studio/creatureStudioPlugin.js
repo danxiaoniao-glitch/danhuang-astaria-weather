@@ -8,14 +8,14 @@ const {
   bindStudioWorldbookEvents,
   runStudioSaveTransaction,
   resolveStudioRegionOptions,
-  resolveStudioSubRegionOptions
+  resolveStudioSubRegionOptions,
+  resolveStudioBiomeOptions
 } = require('./studioShared');
 const {
   CREATURE_STUDIO_CATEGORIES,
   CREATURE_STUDIO_LIFE_LEVELS,
   CREATURE_STUDIO_RARITIES,
   CREATURE_STUDIO_SIZE_CLASSES,
-  CREATURE_STUDIO_TERRAINS,
   CREATURE_STUDIO_TEXT_KEYS,
   creatureAuthoringCreateDefaultForm,
   creatureAuthoringBuildPayload,
@@ -88,7 +88,7 @@ function createCreatureStudioPlugin(deps) {
         rowClass: 'aw-dev-row',
         chipAttr: 'data-aw-dev-c-subreg'
       },
-      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
+      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: resolveStudioBiomeOptions(opts).map(([, label]) => label), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
       {
         type: 'rule-box',
         summary: '生态三轴偏好（按所选格式同步写入自然 YAML 或 <%# astaria-creature-rules:v1 %>）',

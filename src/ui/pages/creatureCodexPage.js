@@ -60,7 +60,7 @@ const {
   resolveEntryPeekView,
   bindDeclarativePageRender
 } = require('../registry/codexPageRegistry');
-const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../catalog/creatureEcologyCatalog');
+const { CREATURE_RARITIES, CREATURE_RARITY_ALIASES } = require('../../catalog/creatureEcologyCatalog');
 function createMaterialCodexPage(ctx) {
   return creatureResourceCreateMaterialCodexPage(ctx, (c, selectedId, selected) =>
     renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected })
@@ -69,7 +69,8 @@ function createMaterialCodexPage(ctx) {
 function creatureCodexNormalizeRarity(value, api) {
   const fn = api?.authoring?.normalizeCreatureRarity;
   if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
-  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+  const label = String(value || '').trim();
+  return CREATURE_RARITIES.includes(label) ? label : (CREATURE_RARITY_ALIASES[label] || value);
 }
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};

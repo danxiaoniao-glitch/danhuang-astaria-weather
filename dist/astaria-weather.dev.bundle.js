@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-495350f3';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-d4c1a88a';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -32837,6 +32837,37 @@ function parseStudioYamlFields(text, domain = 'weather') {
   return { fields: out, nested };
 }
 
+function studioReadEntryFields(api, domain, text, name = '', options = {}) {
+  const authoring = api && api.authoring;
+  const fallback = parseStudioYamlFields(options.fallbackText ?? text, domain);
+  if (typeof authoring?.getEntryDossier === 'function' && String(text || '').trim()) {
+    try {
+      const dossier = authoring.getEntryDossier(domain, { name, content: String(options.apiContent ?? text) });
+      const fields = Object.assign({}, fallback.fields, dossier?.fields || {});
+      const nested = Object.assign({}, fallback.nested);
+      for (const section of ['能力', '材料价值']) {
+        if (!Object.prototype.hasOwnProperty.call(dossier?.fields || {}, section)) continue;
+        const raw = dossier.fields[section];
+        delete fields[section];
+        nested[section] = String(raw || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+          const match = /^([^:：]+?)\s*[:：]\s*(.*)$/.exec(line);
+          return match ? { name: match[1].trim(), desc: match[2].trim() } : { name: line, desc: '' };
+        });
+      }
+      return { fields, nested, dossier: dossier || null };
+    } catch (e) { /* isolated tests and older hosts may not expose dossier parsing */ }
+  }
+  return { fields: fallback.fields, nested: fallback.nested, dossier: null };
+}
+
+function resolveStudioBiomeOptions(opts) {
+  const rows = opts?.api?.environment?.getBiomeLexicon?.();
+  if (Array.isArray(rows) && rows.length) {
+    return rows.map(row => [row.id, row.label || row.id]).filter(([id, label]) => id && label);
+  }
+  return GEO_BIOME_OPTIONS;
+}
+
 const STUDIO_RAW_SOURCE_CACHE = new Map();
 
 function studiocleanRawHostEntry(raw) {
@@ -33094,7 +33125,7 @@ function studioBindFormatBarEvents(containerEl, form, onFormatChange) {
 function studioBuildLexiconHintText(domain, api) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
   const lexicon = api?.authoring?.getRuleLexicon?.(id) || {};
-  const domFields = (lexicon.fields && lexicon.fields[id]) || {};
+  const domFields = (lexicon.fields && lexicon.fields[id]) || lexicon.fields || {};
   const lines = [];
   for (const [sec, map] of Object.entries(domFields)) {
     const labels = [...new Set(
@@ -33106,8 +33137,6 @@ function studioBuildLexiconHintText(domain, api) {
     const secTitle = sec || '顶层属性';
     lines.push(`${secTitle}：${labels.join('、')}`);
   }
-  if (id === 'creature') lines.push('伴生修正：- { 目标: 寒暑|水汽|魔力|安全度|气候烈度, 偏移: -20..+20 }（仅霸主尊位）');
-  if (id === 'phenology') lines.push('跨槽余波：- { 目标: 安全度|炽暖槽|严寒槽|旱燥槽|魔力槽|失衡槽, 偏移: -100..+100, 持续: 1..32时段 }');
   return lines.join(' ｜ ');
 }
 
@@ -33906,10 +33935,8 @@ function createWeatherAuthoringAdapter(deps) {
     f.travelerNoteLabel = ''; f.weatherCategoryField = ''; f.hookLabel = ''; f.source = ''; f.quote = ''; f.scene = ''; f.hook = ''; f.subRegionIds = []; f._parsedSubRegionText = '';
     const narrativeSource = inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent ? inspected.narrativeContent : (entry.body || entry.content || '');
     if (narrativeSource || entry.travelerNote != null || entry.travelerNoteLabel != null || effEntry.travelerNote != null) {
-      const dossier = narrativeSource && opts?.api?.authoring?.getEntryDossier
-        ? opts.api.authoring.getEntryDossier('weather', { name: f.name, content: narrativeSource })
-        : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-      const parsed = parseStudioYamlFields(narrativeSource, 'weather');
+      const parsed = studioReadEntryFields(opts?.api, 'weather', narrativeSource, f.name);
+      const dossier = parsed.dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '' };
       const fd = Object.assign({}, parsed.fields, dossier.fields || {});
       if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
       if (fd['预报简介']) f.summary = fd['预报简介'];
@@ -34282,7 +34309,6 @@ function createWeatherStudioPlugin(deps) {
 }
 
 // ---- ui/studio/creatureAuthoringAdapter.js ----
-const creatureAuthoringTerrains = Object.values(GEO_BIOME_LABELS);
 const creatureAuthoringTextKeys = CREATURE_FRAGMENT_FIELDS.filter(([key])=>key!=='occultProperty').map(([,label])=>label);
 
 function creatureAuthoringCreateDefaultForm(baseBook) {
@@ -34353,13 +34379,14 @@ function creatureAuthoringTakeSnapshot(cf, opts) {
 function creatureAuthoringNormalizeRarity(value, opts) {
   const fn = opts?.api?.authoring?.normalizeCreatureRarity;
   if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
-  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+  const label = String(value || '').trim();
+  return CREATURE_RARITIES.includes(label) ? label : (CREATURE_RARITY_ALIASES[label] || value);
 }
 
 function creatureAuthoringResolveBiome(value, opts) {
   const fn = opts?.api?.environment?.biomeLexResolve;
   if (typeof fn === 'function' && typeof value === 'string') return fn(value);
-  return biomeLexResolve(value);
+  return null;
 }
 
 function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
@@ -34602,7 +34629,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
     ? inspected.narrativeContent
     : (entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || '');
-  const parsed = parseStudioYamlFields(narrativeSource, 'creature');
+  const parsed = studioReadEntryFields(opts?.api, 'creature', narrativeSource, cf.name);
   const fd = Object.assign({}, parsed.fields, effEntry.fields || {}, entry.fields || {});
 
   if (effEntry.classification || effEntry.category || entry.classification || entry.category || fd['生物分类']) {
@@ -34681,9 +34708,12 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       : (entry.ecologicalProfile || {}));
   cf.schedule = ep.schedule === 'day' ? '昼行' : (ep.schedule === 'night' ? '夜行' : '全天');
   if (Array.isArray(ep.habitatTerrain) && ep.habitatTerrain.length) {
-    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[creatureAuthoringResolveBiome(t, opts)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
+    const biomeOptions = resolveStudioBiomeOptions(opts);
+    const biomeLabelById = Object.fromEntries(biomeOptions);
+    const biomeLabels = biomeOptions.map(([, label]) => label);
+    cf.terrains = [...new Set(ep.habitatTerrain.map(t => biomeLabelById[creatureAuthoringResolveBiome(t, opts)] || t).filter(t => biomeLabels.includes(t)))];
   } else if (cf.fields['出现地貌']) {
-    cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['出现地貌'].includes(t));
+    cf.terrains = resolveStudioBiomeOptions(opts).map(([, label]) => label).filter(t => cf.fields['出现地貌'].includes(t));
   }
 
   const nestedPrefs = (explicitRule.ecologicalProfile && explicitRule.ecologicalProfile.preferences)
@@ -34715,7 +34745,6 @@ const CREATURE_STUDIO_CATEGORIES = CREATURE_AUTHORING_CATEGORIES;
 const CREATURE_STUDIO_LIFE_LEVELS = CREATURE_AUTHORING_LIFE_LEVELS;
 const CREATURE_STUDIO_RARITIES = CREATURE_RARITIES;
 const CREATURE_STUDIO_SIZE_CLASSES = CREATURE_AUTHORING_SIZE_OPTIONS;
-const CREATURE_STUDIO_TERRAINS = creatureAuthoringTerrains;
 const CREATURE_STUDIO_TEXT_KEYS = creatureAuthoringTextKeys;
 
 // ---- ui/studio/creaturePreviewUnit.js ----
@@ -34789,9 +34818,11 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
       : `<li><b>${esc(d.name || `材料${i + 1}`)}</b>：${esc(d.desc || '')}</li>`
   ).join('');
   const normalizeRarity = opts?.api?.authoring?.normalizeCreatureRarity;
+  const rarityLabel = String(cf.rarity || '').trim();
+  const fallbackRarity = CREATURE_RARITIES.includes(rarityLabel) ? rarityLabel : (CREATURE_RARITY_ALIASES[rarityLabel] || cf.rarity);
   const rarity = (typeof normalizeRarity === 'function' && typeof cf.rarity === 'string'
     ? normalizeRarity(cf.rarity)
-    : normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+    : fallbackRarity) || cf.rarity || '偶见';
 
   previewEl.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -34925,7 +34956,7 @@ function createCreatureStudioPlugin(deps) {
         rowClass: 'aw-dev-row',
         chipAttr: 'data-aw-dev-c-subreg'
       },
-      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
+      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: resolveStudioBiomeOptions(opts).map(([, label]) => label), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
       {
         type: 'rule-box',
         summary: '生态三轴偏好（按所选格式同步写入自然 YAML 或 <%# astaria-creature-rules:v1 %>）',
@@ -35756,10 +35787,8 @@ function phenologyAuthoringCreateAdapter(deps) {
     const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
       ? inspected.narrativeContent
       : (entry.body || entry.content || '');
-    const dossier = narrativeSource && opts?.api?.authoring?.getEntryDossier
-      ? opts.api.authoring.getEntryDossier('phenology', { name: pf.name, content: narrativeSource })
-      : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-    const parsed = parseStudioYamlFields(phenologyAuthoringStripEntryHeader(narrativeSource, pf.name), 'phenology');
+    const parsed = studioReadEntryFields(opts?.api, 'phenology', narrativeSource, pf.name, { fallbackText: phenologyAuthoringStripEntryHeader(narrativeSource, pf.name) });
+    const dossier = parsed.dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '' };
     const fd = Object.assign({}, parsed.fields, dossier.fields || {}, effEntry.fields || {}, entry.fields || {});
     delete fd[pf.name];
     pf.imageUrl = studioNormalizeImageUrlInput(effEntry?.imageUrl || entry?.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');
@@ -36505,13 +36534,13 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   function resourceStudioResolveBiome(value, opts) {
     const fn = opts?.api?.environment?.biomeLexResolve;
     if (typeof fn === 'function' && typeof value === 'string') return fn(value);
-    return biomeLexResolve(value);
+    return null;
   }
 
   function resourceStudioScanBiomes(value, opts) {
     const fn = opts?.api?.environment?.biomeLexScan;
     if (typeof fn === 'function' && typeof value === 'string') return fn(value);
-    return biomeLexScan(value);
+    return [];
   }
 
   function resourceStudioParsePeriods(value) {
@@ -36670,7 +36699,8 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fields['出现大区'] = form.allRegions ? '全大陆' : (regionNames.length ? regionNames.join('、') : '无');
     if (subNames) fields['出现子区'] = subNames;
     if (String(form.citiesText || '').trim()) fields['出现城市-区域'] = String(form.citiesText).trim();
-    const terrainText = (form.terrains || []).map(t => GEO_BIOME_LABELS[t] || t).join('、');
+    const terrainLabelById = Object.fromEntries(resolveStudioBiomeOptions(opts));
+    const terrainText = (form.terrains || []).map(t => terrainLabelById[t] || t).join('、');
     if (terrainText) fields['出现地貌'] = terrainText;
     if (String(form.seasonText || '').trim()) fields['时令'] = String(form.seasonText).trim();
     if (String(form.periodsText || '').trim()) fields['出现时段'] = String(form.periodsText).trim();
@@ -36715,7 +36745,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       ? studioInspectEntry(domainId, { ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name, content: sourceContent }, opts)
       : null;
     const eff = inspected?.entry || entry;
-    const parsed = parseStudioYamlFields(resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || ''));
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, sourceContent, entry.name || eff.name || '', { fallbackText: resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || '') });
     const fd = Object.assign({}, parsed.fields, entry.fields || {}, eff.fields || {});
     const isPlant = domainId === 'plant';
     const fresh = resourceStudioDefaultForm(domainId, form);
@@ -36806,7 +36836,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         { key: 'subRegionIds', type: 'multiselect', label: '出现子区', options: resolveStudioSubRegionOptions(opts), rowClass: 'aw-dev-row' },
         { key: 'subRegionsText', type: 'text', label: '子区文本补充', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'citiesText', type: 'text', label: '出现城市/区域', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
-        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: GEO_BIOME_OPTIONS, rowClass: 'aw-dev-row' },
+        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: resolveStudioBiomeOptions(opts), rowClass: 'aw-dev-row' },
         { key: 'seasonText', type: 'text', label: '时令', placeholder: '全年皆可 / -3月、-4月', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'periodsText', type: 'text', label: '触发时段', placeholder: CALENDAR_PERIOD_OPTIONS.map(([,label])=>label).join('、'), rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'skyText', type: 'text', label: 'XSM 天色前提', placeholder: '如：雨后 / 任意', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
@@ -37324,7 +37354,7 @@ function createManifestAndCustomPlugin(deps) {
     if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
     const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || entry.sourceContent || '';
-    const parsed = parseStudioYamlFields(rawBody);
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, rawBody, entry.name || '');
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
     xf.sourceContent = rawBody;
     xf.sourceEntry = entry.rawEntry || entry.sourceEntry || (rawBody ? { comment: entry.comment || entry.title, content: rawBody } : undefined);
@@ -41434,7 +41464,8 @@ function createMaterialCodexPage(ctx) {
 function creatureCodexNormalizeRarity(value, api) {
   const fn = api?.authoring?.normalizeCreatureRarity;
   if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
-  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+  const label = String(value || '').trim();
+  return CREATURE_RARITIES.includes(label) ? label : (CREATURE_RARITY_ALIASES[label] || value);
 }
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};

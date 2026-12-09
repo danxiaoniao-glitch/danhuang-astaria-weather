@@ -1,11 +1,12 @@
 const {
   studioClampNum,
-  parseStudioYamlFields,
+  studioReadEntryFields,
   studioInspectEntry,
   studioResetAuthoringState,
   studioMarkDirtyPath,
   studioPruneUndefinedRuleLeaves,
   studioComposeContentWithSourceRules,
+  resolveStudioBiomeOptions,
   normalizeStudioSubRegionIds,
   resolveSubRegionNamesList,
   xsmYamlMerge,
@@ -14,10 +15,7 @@ const {
   xsmYamlEqual
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
-const { CREATURE_RARITIES, CREATURE_FRAGMENT_FIELDS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, normalizeCreatureRarity } = require('../../catalog/creatureEcologyCatalog');
-const { GEO_BIOME_LABELS, biomeLexResolve } = require('../../catalog/geoCatalog');
-
-const creatureAuthoringTerrains = Object.values(GEO_BIOME_LABELS);
+const { CREATURE_RARITIES, CREATURE_RARITY_ALIASES, CREATURE_FRAGMENT_FIELDS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS } = require('../../catalog/creatureEcologyCatalog');
 const creatureAuthoringTextKeys = CREATURE_FRAGMENT_FIELDS.filter(([key])=>key!=='occultProperty').map(([,label])=>label);
 
 function creatureAuthoringCreateDefaultForm(baseBook) {
@@ -88,13 +86,14 @@ function creatureAuthoringTakeSnapshot(cf, opts) {
 function creatureAuthoringNormalizeRarity(value, opts) {
   const fn = opts?.api?.authoring?.normalizeCreatureRarity;
   if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
-  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+  const label = String(value || '').trim();
+  return CREATURE_RARITIES.includes(label) ? label : (CREATURE_RARITY_ALIASES[label] || value);
 }
 
 function creatureAuthoringResolveBiome(value, opts) {
   const fn = opts?.api?.environment?.biomeLexResolve;
   if (typeof fn === 'function' && typeof value === 'string') return fn(value);
-  return biomeLexResolve(value);
+  return null;
 }
 
 function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
@@ -337,7 +336,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
     ? inspected.narrativeContent
     : (entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || '');
-  const parsed = parseStudioYamlFields(narrativeSource, 'creature');
+  const parsed = studioReadEntryFields(opts?.api, 'creature', narrativeSource, cf.name);
   const fd = Object.assign({}, parsed.fields, effEntry.fields || {}, entry.fields || {});
 
   if (effEntry.classification || effEntry.category || entry.classification || entry.category || fd['生物分类']) {
@@ -416,9 +415,12 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       : (entry.ecologicalProfile || {}));
   cf.schedule = ep.schedule === 'day' ? '昼行' : (ep.schedule === 'night' ? '夜行' : '全天');
   if (Array.isArray(ep.habitatTerrain) && ep.habitatTerrain.length) {
-    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[creatureAuthoringResolveBiome(t, opts)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
+    const biomeOptions = resolveStudioBiomeOptions(opts);
+    const biomeLabelById = Object.fromEntries(biomeOptions);
+    const biomeLabels = biomeOptions.map(([, label]) => label);
+    cf.terrains = [...new Set(ep.habitatTerrain.map(t => biomeLabelById[creatureAuthoringResolveBiome(t, opts)] || t).filter(t => biomeLabels.includes(t)))];
   } else if (cf.fields['出现地貌']) {
-    cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['出现地貌'].includes(t));
+    cf.terrains = resolveStudioBiomeOptions(opts).map(([, label]) => label).filter(t => cf.fields['出现地貌'].includes(t));
   }
 
   const nestedPrefs = (explicitRule.ecologicalProfile && explicitRule.ecologicalProfile.preferences)
@@ -450,7 +452,6 @@ const CREATURE_STUDIO_CATEGORIES = CREATURE_AUTHORING_CATEGORIES;
 const CREATURE_STUDIO_LIFE_LEVELS = CREATURE_AUTHORING_LIFE_LEVELS;
 const CREATURE_STUDIO_RARITIES = CREATURE_RARITIES;
 const CREATURE_STUDIO_SIZE_CLASSES = CREATURE_AUTHORING_SIZE_OPTIONS;
-const CREATURE_STUDIO_TERRAINS = creatureAuthoringTerrains;
 const CREATURE_STUDIO_TEXT_KEYS = creatureAuthoringTextKeys;
 
 module.exports = {
@@ -458,7 +459,6 @@ module.exports = {
   CREATURE_STUDIO_LIFE_LEVELS,
   CREATURE_STUDIO_RARITIES,
   CREATURE_STUDIO_SIZE_CLASSES,
-  CREATURE_STUDIO_TERRAINS,
   CREATURE_STUDIO_TEXT_KEYS,
   creatureAuthoringCreateDefaultForm,
   creatureAuthoringTakeSnapshot,

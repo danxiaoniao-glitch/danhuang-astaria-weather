@@ -247,6 +247,36 @@ test('plant studio structured XSM controls preview and round-trip the complete r
   assert.match(hydratedPayload.content, /出现子区:\s*新子区/, 'hydrated resource subregion text edits are not discarded when parsed ids stay unchanged');
 });
 
+test('studio field hydration and lexicon hints prefer authoring API DTOs', () => {
+  const { studioReadEntryFields, resolveStudioBiomeOptions, studioRenderRawAndDiagnosticsHtml } = require('../src/ui/studio/studioShared');
+  let dossierCalls = 0;
+  const api = { authoring: {
+    getEntryDossier(domain, entry) {
+      dossierCalls += 1;
+      assert.equal(domain, 'creature');
+      assert.equal(entry.name, '探针魔物');
+      return { fields: { '生态频率': '罕见', '能力': '幽影突袭: 无声扑击\n雾行: 隐藏身形' }, travelerNoteLabel: '旅人手记', travelerNote: '接口手记' };
+    },
+    getRuleLexicon(domain) {
+      return { fields: { 顶层: { baseWeight: { status: 'active', label: '稀有权重' } } }, sections: {} };
+    }
+  }, environment: {
+    getBiomeLexicon() { return [{ id: 'forest', label: '森林' }, { id: 'mountain', label: '山地' }]; }
+  } };
+  const parsed = studioReadEntryFields(api, 'creature', '本地解析器不应覆盖接口字段', '探针魔物');
+  assert.equal(dossierCalls, 1);
+  assert.equal(parsed.fields['生态频率'], '罕见');
+  assert.deepEqual(parsed.nested['能力'], [
+    { name: '幽影突袭', desc: '无声扑击' },
+    { name: '雾行', desc: '隐藏身形' }
+  ]);
+  assert.equal(parsed.dossier.travelerNote, '接口手记');
+  assert.deepEqual(resolveStudioBiomeOptions({ api }), [['forest', '森林'], ['mountain', '山地']]);
+  const html = studioRenderRawAndDiagnosticsHtml('探针', '原文', 'creature', api);
+  assert.match(html, /稀有权重/, 'lexicon hint accepts the API direct fields shape');
+  assert.doesNotMatch(html, /伴生修正|跨槽余波/, 'hardcoded domain hint drift is removed');
+});
+
 test('material studio structured XSM controls and raw override stay on the shared rule DTO path', () => {
   const { plugin, authoring, opts } = createResourceStudioHarness('material');
   const form = plugin.ensureDraft();

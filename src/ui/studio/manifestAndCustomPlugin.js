@@ -11,7 +11,7 @@ const {
 const {
   studioClampNum,
   studioNormalizeImageUrlInput,
-  parseStudioYamlFields,
+  studioReadEntryFields,
   triggerStudioJsonDownload,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
@@ -247,7 +247,7 @@ function createManifestAndCustomPlugin(deps) {
     if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
     const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || entry.sourceContent || '';
-    const parsed = parseStudioYamlFields(rawBody);
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, rawBody, entry.name || '');
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
     xf.sourceContent = rawBody;
     xf.sourceEntry = entry.rawEntry || entry.sourceEntry || (rawBody ? { comment: entry.comment || entry.title, content: rawBody } : undefined);

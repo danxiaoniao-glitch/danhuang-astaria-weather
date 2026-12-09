@@ -5,7 +5,7 @@ const {
   studioNormalizeImageUrlInput,
   studioValidateHttpImageUrl,
   studioRenderImagePreviewHtml,
-  parseStudioYamlFields,
+  studioReadEntryFields,
   studioInspectEntry,
   studioResetAuthoringState,
   studioMarkDirtyPath,
@@ -728,10 +728,8 @@ function phenologyAuthoringCreateAdapter(deps) {
     const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
       ? inspected.narrativeContent
       : (entry.body || entry.content || '');
-    const dossier = narrativeSource && opts?.api?.authoring?.getEntryDossier
-      ? opts.api.authoring.getEntryDossier('phenology', { name: pf.name, content: narrativeSource })
-      : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-    const parsed = parseStudioYamlFields(phenologyAuthoringStripEntryHeader(narrativeSource, pf.name), 'phenology');
+    const parsed = studioReadEntryFields(opts?.api, 'phenology', narrativeSource, pf.name, { fallbackText: phenologyAuthoringStripEntryHeader(narrativeSource, pf.name) });
+    const dossier = parsed.dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '' };
     const fd = Object.assign({}, parsed.fields, dossier.fields || {}, effEntry.fields || {}, entry.fields || {});
     delete fd[pf.name];
     pf.imageUrl = studioNormalizeImageUrlInput(effEntry?.imageUrl || entry?.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');

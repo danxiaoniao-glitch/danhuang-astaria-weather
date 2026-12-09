@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { GEO_BIOME_OPTIONS } = require('../../catalog/geoCatalog');
 const { xsmRuleDtoMerge: xsmYamlMerge, xsmRuleDtoGet: xsmYamlGet, xsmRuleDtoSet: xsmYamlSet, xsmRuleDtoEqual: xsmYamlEqual } = require('./xsmRuleDtoUnit');
 
 function resolveStudioEffectiveGeo(opts) {
@@ -223,6 +224,37 @@ function parseStudioYamlFields(text, domain = 'weather') {
     }
   }
   return { fields: out, nested };
+}
+
+function studioReadEntryFields(api, domain, text, name = '', options = {}) {
+  const authoring = api && api.authoring;
+  const fallback = parseStudioYamlFields(options.fallbackText ?? text, domain);
+  if (typeof authoring?.getEntryDossier === 'function' && String(text || '').trim()) {
+    try {
+      const dossier = authoring.getEntryDossier(domain, { name, content: String(options.apiContent ?? text) });
+      const fields = Object.assign({}, fallback.fields, dossier?.fields || {});
+      const nested = Object.assign({}, fallback.nested);
+      for (const section of ['能力', '材料价值']) {
+        if (!Object.prototype.hasOwnProperty.call(dossier?.fields || {}, section)) continue;
+        const raw = dossier.fields[section];
+        delete fields[section];
+        nested[section] = String(raw || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+          const match = /^([^:：]+?)\s*[:：]\s*(.*)$/.exec(line);
+          return match ? { name: match[1].trim(), desc: match[2].trim() } : { name: line, desc: '' };
+        });
+      }
+      return { fields, nested, dossier: dossier || null };
+    } catch (e) { /* isolated tests and older hosts may not expose dossier parsing */ }
+  }
+  return { fields: fallback.fields, nested: fallback.nested, dossier: null };
+}
+
+function resolveStudioBiomeOptions(opts) {
+  const rows = opts?.api?.environment?.getBiomeLexicon?.();
+  if (Array.isArray(rows) && rows.length) {
+    return rows.map(row => [row.id, row.label || row.id]).filter(([id, label]) => id && label);
+  }
+  return GEO_BIOME_OPTIONS;
 }
 
 const STUDIO_RAW_SOURCE_CACHE = new Map();
@@ -482,7 +514,7 @@ function studioBindFormatBarEvents(containerEl, form, onFormatChange) {
 function studioBuildLexiconHintText(domain, api) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
   const lexicon = api?.authoring?.getRuleLexicon?.(id) || {};
-  const domFields = (lexicon.fields && lexicon.fields[id]) || {};
+  const domFields = (lexicon.fields && lexicon.fields[id]) || lexicon.fields || {};
   const lines = [];
   for (const [sec, map] of Object.entries(domFields)) {
     const labels = [...new Set(
@@ -494,8 +526,6 @@ function studioBuildLexiconHintText(domain, api) {
     const secTitle = sec || '顶层属性';
     lines.push(`${secTitle}：${labels.join('、')}`);
   }
-  if (id === 'creature') lines.push('伴生修正：- { 目标: 寒暑|水汽|魔力|安全度|气候烈度, 偏移: -20..+20 }（仅霸主尊位）');
-  if (id === 'phenology') lines.push('跨槽余波：- { 目标: 安全度|炽暖槽|严寒槽|旱燥槽|魔力槽|失衡槽, 偏移: -100..+100, 持续: 1..32时段 }');
   return lines.join(' ｜ ');
 }
 
@@ -826,6 +856,8 @@ module.exports = {
   studioValidateHttpImageUrl,
   studioRenderImagePreviewHtml,
   parseStudioYamlFields,
+  studioReadEntryFields,
+  resolveStudioBiomeOptions,
   studioWarmupAuthorSources,
   studioBindCatalogAuthorSources,
   studioResolveRawAuthorEntry,
