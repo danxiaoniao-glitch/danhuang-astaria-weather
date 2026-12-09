@@ -2668,6 +2668,7 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
     opts: {
       api: {
         domains: { list: () => [] },
+        environment: createTestEnvironmentApi(),
         authoring: {
           ...createTestAuthoringApi(),
           previewEntry: (_dom, p) => ({
@@ -2731,6 +2732,9 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
   assert.ok(noteTa, 'phenology studio form renders [data-aw-dev-p-ta="note"] textarea');
   assert.ok(hookTa, 'phenology studio form renders [data-aw-dev-p-ta="hook"] textarea');
   assert.ok(subRegInp, 'phenology studio form renders [data-aw-dev-p-inp="subRegionsText"] input');
+  const subRegChip = bodyDiv.querySelector('[data-aw-dev-p-subreg]');
+  assert.ok(subRegChip, 'phenology studio renders structured subregion chips');
+  assert.doesNotThrow(() => subRegChip.onclick({ stopPropagation() {} }), 'structured subregion changes resolve parents from effective geo without stale bindings');
   assert.ok(stableTrendBtn, 'phenology studio form renders secondaryTrend chip');
   assert.ok(bodyDiv.innerHTML.includes('旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）'), 'renders explicit 旅人手记 label');
   assert.ok(bodyDiv.innerHTML.includes('叙事钩子'), 'renders 叙事钩子 label');
@@ -9578,6 +9582,188 @@ runTest('V2.1 plant explicit contract :: textFloat plant rows and world_appear c
   } finally {
     ctrl.destroy();
   }
+});
+
+
+runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK handles flat', () => {
+  const doc = createMockDocument();
+  const host = { document: doc, localStorage: { getItem: () => null, setItem() {} } };
+  let activeSubscriptions = 0;
+  let totalSubscriptions = 0;
+  let totalUnsubscriptions = 0;
+  const api = {
+    store: {
+      getPrefs: () => ({}),
+      getSnapshot: () => null,
+      subscribe() {
+        activeSubscriptions += 1;
+        totalSubscriptions += 1;
+        return () => { activeSubscriptions -= 1; totalUnsubscriptions += 1; };
+      }
+    },
+    domains: { list: () => [] },
+    codex: { getDisclosureBracket: () => ({ raw: '《》', open: '《', close: '》' }) }
+  };
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    const ctrl = createMapUiController(host, { api });
+    assert.strictEqual(activeSubscriptions, 1, `cycle ${cycle} has exactly one live UI store subscription`);
+    const sdk = host.AstariaWeather.ui;
+    let disposed = 0;
+    sdk.registerStudioPlugin({ id: 'custom_teardown_probe', plugin: { mountPane() {}, dispose() { disposed += 1; } } });
+    assert.strictEqual(sdk.unregisterStudioPlugin('custom_teardown_probe'), true, 'public studio plugin unregister succeeds');
+    assert.strictEqual(disposed, 1, 'unregister invokes plugin dispose exactly once');
+    let pageDisposed = 0;
+    let pageSecondaryDisposed = 0;
+    sdk.registerCodexPage({ id: 'custom_teardown_page', label: '清理探针', order: 999, capabilities: [], render() {}, destroy() { pageDisposed += 1; }, dispose() { pageSecondaryDisposed += 1; } });
+    assert.strictEqual(sdk.unregisterCodexPage('custom_teardown_page'), true, 'public codex page unregister succeeds');
+    assert.strictEqual(pageDisposed, 1, 'unregister invokes page destroy exactly once');
+    assert.strictEqual(pageSecondaryDisposed, 0, 'registry prefers destroy and does not double-dispose');
+    ctrl.destroy();
+    ctrl.destroy();
+    assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases the UI store subscription`);
+    assert.strictEqual(host.AstariaWeather && host.AstariaWeather.ui, undefined, `cycle ${cycle} removes the owned SDK handle`);
+  }
+  assert.strictEqual(totalSubscriptions, 3);
+  assert.strictEqual(totalUnsubscriptions, 3);
+});
+
+runTest('Frontend teardown closure', 'master page unsubscribes and ignores late store callbacks', () => {
+  const { createInitialUiState } = require('../src/ui/host/domUtils');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem() {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  let liveSubscriptions = 0;
+  let unsubscriptions = 0;
+  let lateCallback = null;
+  const ctx = {
+    UI: Object.assign(createInitialUiState('『』'), { doc, codexModal: modal, codexOpen: true, codexDomain: 'master' }),
+    opts: { api: { store: {
+      getPrefs: () => ({}),
+      getSnapshot: () => null,
+      subscribe(_topics, callback) {
+        liveSubscriptions += 1;
+        lateCallback = callback;
+        return () => { liveSubscriptions -= 1; unsubscriptions += 1; };
+      }
+    } } }
+  };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createMasterControlCodexPage(ctx);
+  page.render(ctx, shell, {}, { domainChanged: true });
+  assert.strictEqual(liveSubscriptions, 1, 'master render opens one store subscription');
+  page.destroy();
+  page.destroy();
+  assert.strictEqual(liveSubscriptions, 0, 'master destroy releases the subscription once');
+  assert.strictEqual(unsubscriptions, 1, 'double destroy does not double-unsubscribe');
+  shell.bodyDiv.innerHTML = 'destroyed-sentinel';
+  assert.doesNotThrow(() => lateCallback && lateCallback(['prefs']), 'late store callback is safe after destroy');
+  assert.strictEqual(shell.bodyDiv.innerHTML, 'destroyed-sentinel', 'late store callback cannot rerender a destroyed master page');
+});
+
+runTest('Frontend teardown closure', 'MemoBook and TextFloat remount without listener or timer accumulation', () => {
+  const doc = createMockDocument();
+  doc.head = doc.createElement('head');
+  doc.documentElement = doc.body;
+  let docAdds = 0;
+  let docRemoves = 0;
+  doc.addEventListener = () => { docAdds += 1; };
+  doc.removeEventListener = () => { docRemoves += 1; };
+  const chatRoot = doc.createElement('div');
+  chatRoot.id = 'chat';
+  doc.body.appendChild(chatRoot);
+  let hostAdds = 0;
+  let hostRemoves = 0;
+  const host = {
+    document: doc,
+    localStorage: { getItem: () => null, setItem() {} },
+    addEventListener() { hostAdds += 1; },
+    removeEventListener() { hostRemoves += 1; }
+  };
+  let activeSubscriptions = 0;
+  let totalUnsubscriptions = 0;
+  const mockApi = {
+    store: {
+      getSnapshot: () => null,
+      getPrefs: () => ({ modTextFloat: true, modMemoBook: true, textFloatFontSize: 16, iconMode: 'svg', codexTheme: 'archive', weatherBracket: '「」', memoWidthPct: 84, memoHeightPct: 80 }),
+      subscribe() {
+        activeSubscriptions += 1;
+        return () => { activeSubscriptions -= 1; totalUnsubscriptions += 1; };
+      }
+    },
+    domains: {
+      getCatalog: () => ({ all: [], enabled: [], byName: {} }),
+      getEvaluatedState: () => ({ enabled: false, entries: [], rows: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex: () => ({ unlocked: {} }),
+      memo: {
+        loadMemoBook: () => ({ order: [], entries: {}, groups: {}, stickers: [], inbox: [], torn: {} }),
+        loadMemoShare: () => null,
+        loadFavoriteMemes: () => [],
+        listMemoVaultSnapshots: () => [],
+        getTurnKey: () => 'turn-1',
+        acknowledgeTurn() {}
+      }
+    }
+  };
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    const tfCtrl = createTextFloatController(host, { api: mockApi });
+    const memoCtrl = createMemoBookController(host, { api: mockApi });
+    tfCtrl.start();
+    memoCtrl.start();
+    memoCtrl.MB.doc = doc;
+    memoCtrl.openBook();
+    assert.strictEqual(activeSubscriptions, 2, `cycle ${cycle} has one TextFloat and one MemoBook subscription`);
+    tfCtrl.destroy();
+    memoCtrl.destroy();
+    assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases both subscriptions`);
+    assert.strictEqual(tfCtrl.TF.docEventDisposers.size, 0, `cycle ${cycle} clears document listener disposers`);
+    assert.strictEqual(tfCtrl.TF.styleDocs.size, 0, `cycle ${cycle} clears visited style documents`);
+    assert.strictEqual(memoCtrl.MB._eventRoot, null, `cycle ${cycle} clears the MemoBook event root`);
+    assert.strictEqual(memoCtrl.MB._hudUnlockListener, null, `cycle ${cycle} clears the MemoBook listener handle`);
+    assert.strictEqual(memoCtrl.MB._timers.size, 0, `cycle ${cycle} clears tracked MemoBook timers`);
+    assert.strictEqual(memoCtrl.MB._pointerDisposers.size, 0, `cycle ${cycle} clears MemoBook drag disposers`);
+  }
+  assert.strictEqual(totalUnsubscriptions, 6);
+  assert.strictEqual(hostAdds, hostRemoves, 'every host-level MemoBook listener is removed');
+  assert.ok(docAdds >= 3 && docRemoves >= 3, 'document listeners are repeatedly bound and removed');
+});
+
+runTest('Catalog API boundary', 'creature rarity and resource biome normalization prefer astariaApi wrappers', () => {
+  const { creaturePreviewRender } = require('../src/ui/studio/creaturePreviewUnit');
+  const { createW3ResourceStudioPlugin } = require('../src/ui/studio/resourceStudioPlugin');
+  let rarityCalls = 0;
+  let resolveCalls = 0;
+  let scanCalls = 0;
+  const opts = { api: {
+    authoring: {
+      normalizeCreatureRarity(value) { rarityCalls += 1; return value === '少见' ? '接口稀有档' : value; },
+      previewEntry(_domain, payload) { return { title: payload.comment, content: payload.content, diagnostics: [], canSave: true }; }
+    },
+    environment: {
+      biomeLexResolve(value) { resolveCalls += 1; return `api_${value}`; },
+      biomeLexScan(value) { scanCalls += 1; return value === '森林' ? ['api_scan_forest'] : []; }
+    }
+  } };
+  const previewEl = createMockDocument().createElement('div');
+  const form = { name: '接口归一兽', category: '自然', lifeLevel: '第二层级', rarity: '少见', abilities: [], drops: [], materials: [], fragments: [], fields: { '外形': '测试外形' } };
+  creaturePreviewRender(previewEl, form, { codexTheme: 'journal', devCreatureMaskPreview: false }, opts, () => ({ comment: '接口归一兽', content: '接口归一兽' }), () => {});
+  assert.strictEqual(rarityCalls, 1, 'creature preview calls the public rarity wrapper');
+  assert.ok(previewEl.innerHTML.includes('接口稀有档') && !previewEl.innerHTML.includes('data-aw-rarity-tier="偶见"'), 'preview renders the API-normalized rarity instead of the backend fallback');
+
+  const UI = {};
+  const deps = { getUI: () => UI, getOpts: () => opts, getHost: () => ({}), syncSavedEntryToCodex() {}, setActiveStatus() {}, triggerRender() {} };
+  const resolvePlugin = createW3ResourceStudioPlugin('plant', deps);
+  resolvePlugin.applyEntryToDraft({ name: '解析地貌草', fields: { '出现地貌': '森林' }, biomeIds: ['forest'] });
+  assert.deepStrictEqual(resolvePlugin.ensureDraft().terrains, ['api_forest'], 'resource hydration uses biomeLexResolve through the API');
+  const scanPlugin = createW3ResourceStudioPlugin('material', deps);
+  scanPlugin.applyEntryToDraft({ name: '扫描地貌晶', fields: { '出现地貌': '森林' }, biomeIds: [] });
+  assert.deepStrictEqual(scanPlugin.ensureDraft().terrains, ['api_scan_forest'], 'resource fallback uses biomeLexScan through the API');
+  assert.strictEqual(resolveCalls, 1);
+  assert.strictEqual(scanCalls, 1);
 });
 
 // ---------------------------------------------------------------------------

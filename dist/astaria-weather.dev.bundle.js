@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-34cbce64';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-2c6cfb2b';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -29991,14 +29991,30 @@ function createStudioPluginRegistry() {
     });
   }
 
+  function disposePlugin(definition) {
+    if (!definition || !definition.plugin) return;
+    const fn = definition.plugin.dispose || definition.plugin.destroy || definition.dispose || definition.destroy;
+    if (typeof fn === 'function') { try { fn.call(definition.plugin); } catch (e) { /* best-effort plugin cleanup */ } }
+  }
+
   function registerPlugin(definition) {
     const normalized = normalizeDefinition(definition);
+    const previous = plugins.get(normalized.id);
+    if (previous && previous !== normalized) disposePlugin(previous);
     plugins.set(normalized.id, normalized);
-    return () => plugins.get(normalized.id) === normalized && plugins.delete(normalized.id);
+    return () => {
+      if (plugins.get(normalized.id) !== normalized) return false;
+      disposePlugin(normalized);
+      return plugins.delete(normalized.id);
+    };
   }
 
   function unregisterPlugin(id) {
-    return plugins.delete(String(id || ''));
+    const key = String(id || '');
+    const definition = plugins.get(key);
+    if (!definition) return false;
+    disposePlugin(definition);
+    return plugins.delete(key);
   }
 
   function getPlugin(id) {
@@ -30023,6 +30039,7 @@ function createStudioPluginRegistry() {
   }
 
   function clear() {
+    for (const definition of plugins.values()) disposePlugin(definition);
     plugins.clear();
   }
 
@@ -30436,15 +30453,25 @@ function createCodexPageRegistry(ctx) {
     return st;
   }
 
+  function disposePageDefinition(pageDef) {
+    if (!pageDef) return;
+    const hook = typeof pageDef.destroy === 'function' ? 'destroy' : (typeof pageDef.dispose === 'function' ? 'dispose' : null);
+    if (hook) { try { pageDef[hook](); } catch (e) { /* best-effort page cleanup */ } }
+  }
+
   function registerPage(pageDef) {
     if (!pageDef || !pageDef.id) return false;
     const id = String(pageDef.id);
+    const previous = pages.get(id);
+    if (previous && previous !== pageDef) disposePageDefinition(previous);
     pages.set(id, Object.assign({ order: 50 }, pageDef, { id }));
     return true;
   }
 
   function unregisterPage(pageId) {
     const id = String(pageId || '');
+    const page = pages.get(id);
+    disposePageDefinition(page);
     const deleted = pages.delete(id);
     pageStates.delete(id);
     if (liveCtx.UI && liveCtx.UI.codexDomain === id) {
@@ -31645,8 +31672,7 @@ function createCodexPageRegistry(ctx) {
     syncActiveShell,
     syncManifestPages,
     destroy() {
-      runLifecycleHook('destroy');
-      runLifecycleHook('dispose');
+      for (const page of pages.values()) disposePageDefinition(page);
       pages.clear();
       pageStates.clear();
       if (awActiveCodexRegistryInstance === registry) {
@@ -32446,9 +32472,6 @@ function xsmRuleDtoPath(path) {
 }
 
 // ---- ui/studio/studioShared.js ----
-let studioAuthoringApi = null;
-function configureStudioAuthoringApi(opts) { studioAuthoringApi = opts?.api || null; }
-
 function resolveStudioEffectiveGeo(opts) {
   try { return opts?.api?.environment?.getEffectiveGeo?.() || {}; } catch (e) { return {}; }
 }
@@ -32752,6 +32775,8 @@ function studioResolveRawAuthorEntry(domain, entryOrRaw, opts) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
   if (entryOrRaw.sourceEntry && typeof entryOrRaw.sourceEntry.content === 'string' && !entryOrRaw.sourceEntry.rule) return entryOrRaw.sourceEntry;
   if (entryOrRaw.rawEntry && typeof entryOrRaw.rawEntry.content === 'string' && !entryOrRaw.rawEntry.rule) return entryOrRaw.rawEntry;
+  const isParsedCatalogDto = Boolean(entryOrRaw.rule || entryOrRaw.ecologicalProfile || entryOrRaw.fragments || entryOrRaw.explicitRule || entryOrRaw.codexId || String(entryOrRaw.id || '').startsWith('phenology:'));
+  if (!isParsedCatalogDto && typeof entryOrRaw.content === 'string') return entryOrRaw;
   studioBindCatalogAuthorSources(opts);
   const cached = (entryOrRaw.title && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.title}`))
     || (entryOrRaw.comment && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.comment}`))
@@ -32765,8 +32790,6 @@ function studioResolveRawAuthorEntry(domain, entryOrRaw, opts) {
       if (raw && typeof raw.content === 'string') return studiocleanRawHostEntry(raw);
     } catch (e) { /* unresolved */ }
   }
-  const isParsedCatalogDto = Boolean(entryOrRaw.rule || entryOrRaw.ecologicalProfile || entryOrRaw.fragments || entryOrRaw.explicitRule || entryOrRaw.codexId || String(entryOrRaw.id || '').startsWith('phenology:'));
-  if (!isParsedCatalogDto && typeof entryOrRaw.content === 'string') return entryOrRaw;
   return undefined;
 }
 
@@ -32862,7 +32885,7 @@ function studioPruneUndefinedRuleLeaves(obj) {
 function studioComposeContentWithSourceRules(domain, sourceContent, newPureNarrative, hasNarrativeDirty, api) {
   if (typeof sourceContent !== 'string') return newPureNarrative;
   if (!hasNarrativeDirty) return sourceContent;
-  const authoring = api?.authoring || studioAuthoringApi?.authoring;
+  const authoring = api?.authoring;
   if (typeof authoring?.preserveSourceRuleSections !== 'function') throw new Error('当前环境缺少 authoring.preserveSourceRuleSections 接口');
   return authoring.preserveSourceRuleSections(domain, sourceContent, newPureNarrative);
 }
@@ -32927,9 +32950,9 @@ function studioBindFormatBarEvents(containerEl, form, onFormatChange) {
   }
 }
 
-function studioBuildLexiconHintText(domain) {
+function studioBuildLexiconHintText(domain, api) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
-  const lexicon = studioAuthoringApi?.authoring?.getRuleLexicon?.(id) || {};
+  const lexicon = api?.authoring?.getRuleLexicon?.(id) || {};
   const domFields = (lexicon.fields && lexicon.fields[id]) || {};
   const lines = [];
   for (const [sec, map] of Object.entries(domFields)) {
@@ -32947,8 +32970,8 @@ function studioBuildLexiconHintText(domain) {
   return lines.join(' ｜ ');
 }
 
-function studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, domain) {
-  const hintText = studioBuildLexiconHintText(domain);
+function studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, domain, api) {
+  const hintText = studioBuildLexiconHintText(domain, api);
   return `
     <div class="aw-dev-diag-wrap" data-aw-dev-diag-wrap="1">
       <div class="aw-dev-diag-box" data-aw-dev-diagnostics="1"></div>
@@ -33864,7 +33887,7 @@ function createWeatherPreviewUnit(deps) {
       ${previewImgHtml}
       ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme, 'weather')}
     </div>`;
-    html += studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'weather');
+    html += studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'weather', getOpts().api);
     html += renderStudioExportedJsonBlock(UI);
     previewEl.innerHTML = html;
     const prevImg = previewEl.querySelector('.aw-codex-img');
@@ -34186,6 +34209,18 @@ function creatureAuthoringTakeSnapshot(cf, opts) {
   };
 }
 
+function creatureAuthoringNormalizeRarity(value, opts) {
+  const fn = opts?.api?.authoring?.normalizeCreatureRarity;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
+  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+}
+
+function creatureAuthoringResolveBiome(value, opts) {
+  const fn = opts?.api?.environment?.biomeLexResolve;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value);
+  return biomeLexResolve(value);
+}
+
 function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   const regionNames = (cf.regionIds || [])
     .map(id => REGIONS.find(r => r.id === id))
@@ -34207,7 +34242,7 @@ function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   const lines = [`${cleanName || '未命名魔物'}:`];
   lines.push(`  生物分类: ${cf.category || '自然魔物'}`);
   lines.push(`  生命层级: ${cf.lifeLevel || '第二层级'}`);
-  const normRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+  const normRarity = creatureAuthoringNormalizeRarity(cf.rarity, opts) || cf.rarity || '偶见';
   if (cf.rarity) lines.push(`  生态频度: ${normRarity}`);
   if (cf._explicitRarityWeight !== undefined && cf._explicitRarityWeight !== null && cf._explicitRarityWeight !== '') {
     lines.push(`  稀有权重: ${cf._explicitRarityWeight}`);
@@ -34317,7 +34352,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     delete merged.preferences;
     const dirtyRules = (cf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
     const schedInternal = cf.schedule === '昼行' ? 'day' : (cf.schedule === '夜行' ? 'night' : null);
-    const terrainInternal = (cf.terrains || []).map(biomeLexResolve).filter(Boolean);
+    const terrainInternal = (cf.terrains || []).map(value => creatureAuthoringResolveBiome(value, opts)).filter(Boolean);
     const candidatePatch = {
       sizeClass: cf.sizeClass || 'medium',
       regionIds: (Array.isArray(cf.regionIds) && cf.regionIds.length > 0) ? cf.regionIds.slice() : undefined,
@@ -34447,7 +34482,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   cf.rarityLabelSource = rarityLabelSource;
   cf.rarityPreview = rarityLabelSource === 'authored' ? '' : (effEntry.rarityLabel || entry.rarityLabel || '');
   cf.rarity = rawRarity
-    ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(rawRarity)) || rawRarity)
+    ? (creatureAuthoringNormalizeRarity(rawRarity, opts) || rawRarity)
     : '';
   cf._explicitRarityWeight = effEntry.explicitRarityWeight ?? entry.explicitRarityWeight
     ?? explicitRule.baseWeight ?? fd['稀有权重'] ?? fd['基础权重'] ?? fd['权重'];
@@ -34505,7 +34540,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       : (entry.ecologicalProfile || {}));
   cf.schedule = ep.schedule === 'day' ? '昼行' : (ep.schedule === 'night' ? '夜行' : '全天');
   if (Array.isArray(ep.habitatTerrain) && ep.habitatTerrain.length) {
-    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[biomeLexResolve(t)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
+    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[creatureAuthoringResolveBiome(t, opts)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
   } else if (cf.fields['出现地貌']) {
     cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['出现地貌'].includes(t));
   }
@@ -34612,7 +34647,10 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
       ? `<li><span class="aw-dev-masked">drop_${i}: ???</span></li>`
       : `<li><b>${esc(d.name || `材料${i + 1}`)}</b>：${esc(d.desc || '')}</li>`
   ).join('');
-  const rarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+  const normalizeRarity = opts?.api?.authoring?.normalizeCreatureRarity;
+  const rarity = (typeof normalizeRarity === 'function' && typeof cf.rarity === 'string'
+    ? normalizeRarity(cf.rarity)
+    : normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
 
   previewEl.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -34635,7 +34673,7 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
         ${drHtml ? `<div><b>材料价值：</b><ul class="aw-dev-mini-ul">${drHtml}</ul></div>` : ''}
       </div>
     </div>
-    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature')}
+    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature', opts.api)}
     ${renderStudioExportedJsonBlock(UI)}
   `;
 
@@ -36197,7 +36235,7 @@ function phenologyPreviewCreateRenderer({ getUI, getOpts, adapter }) {
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
         <div style="margin-top:4px;white-space:pre-wrap"><b>提示词预览：</b>${esc(live.cue || '')}</div>
       </div>` : ''}
-      ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'phenology')}
+      ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'phenology', getOpts().api)}
       ${renderStudioExportedJsonBlock(UI)}
     `;
 
@@ -36316,6 +36354,120 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   const { getUI, getOpts, syncSavedEntryToCodex, setActiveStatus } = deps;
   const RESOURCE_STUDIO_IMAGE_ALIASES = ['图鉴配图', '配图', '插图', '图片'];
 
+  function resourceStudioEnsureRuleUi(form) {
+    const r = form._ruleUi || (form._ruleUi = {});
+    const defaults = { tempMin: 0, tempMax: 100, moistMin: 0, moistMax: 100, manaMin: 0, manaMax: 100 };
+    for (const [key, value] of Object.entries(defaults)) if (!Number.isFinite(Number(r[key]))) r[key] = value;
+    return r;
+  }
+
+  function resourceStudioResolveBiome(value, opts) {
+    const fn = opts?.api?.environment?.biomeLexResolve;
+    if (typeof fn === 'function' && typeof value === 'string') return fn(value);
+    return biomeLexResolve(value);
+  }
+
+  function resourceStudioScanBiomes(value, opts) {
+    const fn = opts?.api?.environment?.biomeLexScan;
+    if (typeof fn === 'function' && typeof value === 'string') return fn(value);
+    return biomeLexScan(value);
+  }
+
+  function resourceStudioParsePeriods(value) {
+    const raw = String(value || '').trim();
+    if (!raw || /(?:全天|全日|不限)/.test(raw)) return null;
+    const aliases = { 清晨: 'morning', 早晨: 'morning', 正午: 'noon', 中午: 'noon', 黄昏: 'dusk', 傍晚: 'dusk', 夜晚: 'night', 夜间: 'night' };
+    const ids = CALENDAR_PERIOD_OPTIONS.filter(([id, label]) => raw.includes(id) || raw.includes(label)).map(([id]) => id);
+    for (const [label, id] of Object.entries(aliases)) if (raw.includes(label)) ids.push(id);
+    return ids.length ? [...new Set(ids)] : null;
+  }
+
+  function resourceStudioHydrateRuleUi(form, rule) {
+    const r = resourceStudioEnsureRuleUi(form);
+    const axes = rule && rule.plantAxisGate && rule.plantAxisGate.axes || {};
+    const ranges = { tempMin: axes.temperature?.[0], tempMax: axes.temperature?.[1], moistMin: axes.moisture?.[0], moistMax: axes.moisture?.[1], manaMin: axes.mana?.[0], manaMax: axes.mana?.[1] };
+    for (const [key, value] of Object.entries(ranges)) if (Number.isFinite(Number(value))) r[key] = Number(value);
+    return r;
+  }
+
+  function resourceStudioBuildRulePatch(domainId, form, opts) {
+    const isPlant = domainId === 'plant';
+    const r = resourceStudioEnsureRuleUi(form);
+    const rule = {};
+    if (String(form.category || '').trim()) rule.category = String(form.category).trim();
+    if (String(form.grade || '').trim()) rule.grade = String(form.grade).trim();
+    if (!isPlant && String(form.sourceCreature || '').trim()) rule.sourceCreature = String(form.sourceCreature).trim();
+    if (String(form.impactText || '').trim()) rule.impactText = String(form.impactText).trim();
+    if (isPlant && String(form.rarityLabel || '').trim()) rule.rarityLabel = String(form.rarityLabel).trim();
+    if (String(form.baseWeight || '').trim()) rule.baseWeight = Number(form.baseWeight);
+    rule.months = opts?.api?.authoring?.parseMonths?.(form.seasonText) || null;
+    rule.periods = resourceStudioParsePeriods(form.periodsText);
+    if (String(form.skyText || '').trim()) rule.skyText = String(form.skyText).trim();
+    rule.regionIds = !form.allRegions && Array.isArray(form.regionIds) && form.regionIds.length ? form.regionIds.slice() : null;
+    rule.subRegionIds = Array.isArray(form.subRegionIds) && form.subRegionIds.length ? form.subRegionIds.slice() : null;
+    rule.locationInRegion = String(form.citiesText || '').trim() || null;
+    rule.terrainTags = Array.isArray(form.terrains) && form.terrains.length ? form.terrains.slice() : null;
+    const axes = {};
+    for (const [key, path, minKey, maxKey] of [
+      ['temperature', 'plantAxisGate.axes.temperature', 'tempMin', 'tempMax'],
+      ['moisture', 'plantAxisGate.axes.moisture', 'moistMin', 'moistMax'],
+      ['mana', 'plantAxisGate.axes.mana', 'manaMin', 'manaMax']
+    ]) {
+      const min = Number(r[minKey]), max = Number(r[maxKey]);
+      if ((min > 0 || max < 100) || form._sources?.[path]) axes[key] = [min, max];
+      else if (form._sources?.[path]) axes[key] = null;
+    }
+    if (Object.keys(axes).length) rule.plantAxisGate = { axes };
+    return rule;
+  }
+
+  function resourceStudioSyncFormRule(domainId, form) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    resourceStudioEnsureRuleUi(form);
+    if (typeof form._rawOverrideContent === 'string') {
+      const inspected = studioInspectEntry(domainId, { name: form.name, comment: form.sourceEntry?.comment, content: form._rawOverrideContent }, opts);
+      form.rule = inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null;
+      return form.rule;
+    }
+    const snap = form._hydratedSnapshot;
+    const candidate = resourceStudioBuildRulePatch(domainId, form, opts);
+    if (!snap) {
+      const clean = xsmYamlMerge(candidate);
+      studioPruneUndefinedRuleLeaves(clean);
+      for (const key of Object.keys(clean)) if (clean[key] === null) delete clean[key];
+      if (clean.plantAxisGate) {
+        for (const key of Object.keys(clean.plantAxisGate.axes || {})) {
+          const range = clean.plantAxisGate.axes[key];
+          if (Array.isArray(range) && range[0] <= 0 && range[1] >= 100) delete clean.plantAxisGate.axes[key];
+        }
+        if (!Object.keys(clean.plantAxisGate.axes || {}).length) delete clean.plantAxisGate;
+      }
+      form.rule = Object.keys(clean).length ? clean : null;
+      return form.rule;
+    }
+    const changed = (a, b) => !xsmYamlEqual(a, b);
+    const pairs = [
+      ['category', 'category'], ['grade', 'grade'], ['sourceCreature', 'sourceCreature'], ['impactText', 'impactText'],
+      ['rarityLabel', 'rarityLabel'], ['baseWeight', 'baseWeight'], ['seasonText', 'months'], ['periodsText', 'periods'],
+      ['skyText', 'skyText'], ['citiesText', 'locationInRegion']
+    ];
+    for (const [key, path] of pairs) if (changed(form[key] || '', snap[key] || '')) studioMarkDirtyPath(form, path);
+    if (Boolean(form.allRegions) !== snap.allRegions || changed(form.regionIds || [], snap.regionIds || [])) studioMarkDirtyPath(form, 'regionIds');
+    if (changed(form.subRegionIds || [], snap.subRegionIds || [])) studioMarkDirtyPath(form, 'subRegionIds');
+    if (changed(form.terrains || [], snap.terrains || [])) studioMarkDirtyPath(form, 'terrainTags');
+    const ru = resourceStudioEnsureRuleUi(snap), r = resourceStudioEnsureRuleUi(form);
+    for (const [key, path] of [['tempMin', 'plantAxisGate.axes.temperature'], ['tempMax', 'plantAxisGate.axes.temperature'], ['moistMin', 'plantAxisGate.axes.moisture'], ['moistMax', 'plantAxisGate.axes.moisture'], ['manaMin', 'plantAxisGate.axes.mana'], ['manaMax', 'plantAxisGate.axes.mana']]) {
+      if (Number(r[key]) !== Number(ru[key])) studioMarkDirtyPath(form, path);
+    }
+    const merged = xsmYamlMerge(form._baselineExplicitRule || {});
+    for (const path of (form.dirtyPaths || []).filter(p => !p.startsWith('fields.'))) {
+      xsmYamlSet(merged, path.split('.'), xsmYamlGet(candidate, path.split('.')));
+    }
+    studioPruneUndefinedRuleLeaves(merged);
+    form.rule = Object.keys(merged).length ? merged : null;
+    return form.rule;
+  }
+
   function resourceStudioDefaultForm(domainId, baseBook) {
     const isPlant = domainId === 'plant';
     return {
@@ -36325,15 +36477,19 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       bindGlobal: false, ruleFormat: 'preserve', dirtyPaths: [], name: '', imageUrl: '',
       category: '', grade: '', refreshMode: '', sourceCreature: '', allRegions: true, regionIds: [],
       subRegionIds: [], subRegionsText: '', citiesText: '', terrains: [], seasonText: '全年皆可', periodsText: '',
+      baseWeight: '', rarityLabel: '', impactText: '', skyText: '',
       noteLabel: '', note: '', appearance: '', physicalTraits: '', acquisition: '', usage: '', statusMsg: '',
+      _ruleUi: {}, _baselineExplicitRule: {}, _sources: {}, _sourceDiagnostics: [],
       _preservedExtraFields: {}, _preservedExtraLines: [], _topStoryHeader: '', _hydratedSnapshot: null
     };
   }
 
   function resourceStudioSnapshot(form) {
+    const clone = value => Array.isArray(value) ? value.slice() : (value && typeof value === 'object' ? xsmYamlMerge(value) : (typeof value === 'boolean' ? value : String(value == null ? '' : value)));
     return Object.fromEntries(['name', 'imageUrl', 'category', 'grade', 'refreshMode', 'sourceCreature', 'allRegions', 'regionIds', 'terrains',
-      'subRegionsText', 'citiesText', 'seasonText', 'periodsText', 'noteLabel', 'note', 'appearance', 'physicalTraits', 'acquisition', 'usage']
-      .map(key => [key, Array.isArray(form[key]) ? form[key].slice() : (typeof form[key] === 'boolean' ? form[key] : String(form[key] == null ? '' : form[key]))]));
+      'subRegionsText', 'subRegionIds', 'citiesText', 'seasonText', 'periodsText', 'baseWeight', 'rarityLabel', 'impactText', 'skyText',
+      'noteLabel', 'note', 'appearance', 'physicalTraits', 'acquisition', 'usage', '_ruleUi']
+      .map(key => [key, clone(form[key])]));
   }
 
   function resourceStudioSource(domainId, entry) {
@@ -36346,17 +36502,21 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   function resourceStudioBuildPayload(domainId, form, forEval) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
     const isPlant = domainId === 'plant';
+    resourceStudioSyncFormRule(domainId, form);
     const cleanName = String(form.name || '').trim() || (forEval ? `示例${isPlant ? '植物' : '材料'}` : '');
     const prefix = isPlant ? '[DLC][植物]' : '[DLC][材料]';
     const comment = form.sourceEntry?.comment && (!cleanName || form.sourceEntry.comment.includes(cleanName))
       ? form.sourceEntry.comment : `${prefix}[${cleanName || '未命名'}]`;
     if (typeof form._rawOverrideContent === 'string') {
+      const inspected = studioInspectEntry(domainId, { name: cleanName, comment, content: form._rawOverrideContent }, opts);
       return { ...form, _rawOverrideContent: undefined, name: cleanName, comment, content: form._rawOverrideContent,
-        sourceContent: form._rawOverrideContent, fields: {}, sourceEntry: form.sourceEntry };
+        sourceContent: form._rawOverrideContent, fields: {}, sourceEntry: form.sourceEntry,
+        rule: inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null,
+        ruleFormat: form.ruleFormat || 'preserve', dirtyPaths: (form.dirtyPaths || []).slice() };
     }
     const snap = form._hydratedSnapshot;
     const managed = ['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区',
-      '出现子区', '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '背后的故事', '旅人手记', form.noteLabel,
+      '出现子区', '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '触发时段', '活动时段', '天色前提', '影响', '稀有权重', '基础权重', '生态频率', '生态频度', '背后的故事', '旅人手记', form.noteLabel,
       '外观特征', '物理性状', isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...RESOURCE_STUDIO_IMAGE_ALIASES];
     const fields = Object.assign({}, form._preservedExtraFields || {});
     const regionNames = (!form.allRegions && Array.isArray(form.regionIds) && form.regionIds.length
@@ -36373,6 +36533,10 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     if (terrainText) fields['出现地貌'] = terrainText;
     if (String(form.seasonText || '').trim()) fields['时令'] = String(form.seasonText).trim();
     if (String(form.periodsText || '').trim()) fields['出现时段'] = String(form.periodsText).trim();
+    if (String(form.skyText || '').trim()) fields['天色前提'] = String(form.skyText).trim();
+    if (String(form.impactText || '').trim()) fields['影响'] = String(form.impactText).trim();
+    if (String(form.baseWeight || '').trim()) fields['稀有权重'] = String(form.baseWeight).trim();
+    if (isPlant && String(form.rarityLabel || '').trim()) fields['生态频率'] = String(form.rarityLabel).trim();
     const hasTopStory = Boolean(form._topStoryHeader);
     const cleanNote = String(form.note || '').trim().replace(/^["“]|["”]$/g, '');
     if (cleanNote && !hasTopStory) fields[String(form.noteLabel || '旅人手记')] = cleanNote;
@@ -36384,21 +36548,21 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     else delete fields['图鉴配图'];
     Object.keys(fields).forEach(key => { if (fields[key] == null || !String(fields[key]).trim()) delete fields[key]; });
     if (snap) {
-      const pairs = { name: '名称', imageUrl: '图鉴配图', category: isPlant ? '植物分类' : '材料分类', grade: '品质与层级',
-        refreshMode: '刷新模式', sourceCreature: '来源生物', subRegionsText: '出现子区', citiesText: '出现城市/区域',
-        seasonText: '时令', periodsText: '触发时段', note: form.noteLabel || '旅人手记', appearance: '外观特征',
+      const pairs = { name: '名称', imageUrl: '图鉴配图', refreshMode: '刷新模式', subRegionsText: '出现子区', note: form.noteLabel || '旅人手记', appearance: '外观特征',
         physicalTraits: '物理性状', acquisition: isPlant ? '获取与生长环境' : '获取与保存方式', usage: '特性与用途' };
       Object.entries(pairs).forEach(([key, field]) => { if (!xsmYamlEqual(form[key] || '', snap[key] || '')) studioMarkDirtyPath(form, `fields.${field}`); });
-      if (Boolean(form.allRegions) !== snap.allRegions || !xsmYamlEqual(form.regionIds || [], snap.regionIds || [])) studioMarkDirtyPath(form, 'fields.出现大区');
-      if (!xsmYamlEqual(form.terrains || [], snap.terrains || [])) studioMarkDirtyPath(form, 'fields.出现地貌');
       if (String(form.noteLabel || '') !== snap.noteLabel) studioMarkDirtyPath(form, `fields.${form.noteLabel || '旅人手记'}`);
     }
     const topHeaderLine = hasTopStory ? (cleanNote ? `背后的故事：“${cleanNote}”` : '') : '';
     const lines = [topHeaderLine, `${cleanName || '未命名'}:`, ...Object.entries(fields).map(([key, value]) => `  ${key}: ${value}`)];
-    const content = lines.filter(line => line !== '').join('\n');
-    const hasDirty = Boolean((form.dirtyPaths || []).length);
-    return { ...form, name: cleanName, comment, content: hasDirty ? content : (form.sourceContent ?? content),
-      sourceContent: form.sourceContent, sourceEntry: form.sourceEntry, fields, dirtyPaths: (form.dirtyPaths || []).slice() };
+    const pureContent = lines.filter(line => line !== '').join('\n');
+    const hasNarrativeDirty = (form.dirtyPaths || []).some(path => path.startsWith('fields.'));
+    const content = hasNarrativeDirty && typeof form.sourceContent === 'string'
+      ? studioComposeContentWithSourceRules(domainId, form.sourceContent, pureContent, true, opts?.api)
+      : (form.sourceContent ?? pureContent);
+    return { ...form, name: cleanName, comment, content,
+      sourceContent: form.sourceContent, sourceEntry: form.sourceEntry, fields, rule: form.rule || null,
+      ruleFormat: form.ruleFormat || 'preserve', dirtyPaths: (form.dirtyPaths || []).slice() };
   }
 
   function resourceStudioApplyEntry(domainId, form, entry) {
@@ -36406,7 +36570,9 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
     const raw = resourceStudioSource(domainId, entry);
     const sourceContent = typeof raw?.content === 'string' ? raw.content : (entry.sourceContent || entry.body || '');
-    const inspected = opts?.api?.authoring?.inspectEntry?.(domainId, { ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name, content: sourceContent });
+    const inspected = opts?.api?.authoring?.inspectEntry
+      ? studioInspectEntry(domainId, { ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name, content: sourceContent }, opts)
+      : null;
     const eff = inspected?.entry || entry;
     const parsed = parseStudioYamlFields(resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || ''));
     const fd = Object.assign({}, parsed.fields, entry.fields || {}, eff.fields || {});
@@ -36420,6 +36586,10 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.imageUrl = studioNormalizeImageUrlInput(eff.imageUrl || entry.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');
     fresh.category = fd[isPlant ? '植物分类' : '材料分类'] || eff.classification || entry.category || '';
     fresh.grade = fd['品质与层级'] || eff.grade || entry.grade || '';
+    fresh.baseWeight = inspected?.explicitRule?.baseWeight ?? fd['稀有权重'] ?? fd['基础权重'] ?? eff.baseWeight ?? '';
+    fresh.rarityLabel = inspected?.explicitRule?.rarityLabel || fd['生态频率'] || fd['生态频度'] || eff.rarityLabel || '';
+    fresh.impactText = inspected?.explicitRule?.impactText || fd['影响'] || eff.impactText || '';
+    fresh.skyText = inspected?.explicitRule?.skyText || fd['天色前提'] || eff.skyText || '';
     fresh.refreshMode = fd['刷新模式'] || '';
     fresh.sourceCreature = fd['来源生物'] || eff.sourceCreature || '';
     const rawRegionField = String(fd['出现大区'] || '').trim();
@@ -36428,7 +36598,9 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.subRegionIds = Array.isArray(eff.subRegionIds) ? eff.subRegionIds.slice() : parseSubRegionTextToIds(fd['出现子区'], opts);
     fresh.subRegionsText = fd['出现子区'] || '';
     fresh.citiesText = fd['出现城市-区域'] || fd['出现城市/区域'] || ''; 
-    fresh.terrains = Array.isArray(eff.biomeIds) && eff.biomeIds.length ? eff.biomeIds.map(id => biomeLexResolve(id) || id) : biomeLexScan(fd['出现地貌']);
+    fresh.terrains = Array.isArray(eff.biomeIds) && eff.biomeIds.length
+      ? eff.biomeIds.map(id => resourceStudioResolveBiome(id, opts) || id)
+      : resourceStudioScanBiomes(fd['出现地貌'], opts);
     fresh.seasonText = fd['时令'] || '全年皆可';
     fresh.periodsText = fd['出现时段'] || fd['触发时段'] || fd['活动时段'] || '';
     fresh.note = fd['旅人手记'] || fd['背后的故事'] || eff.travelerNote || entry.travelerNote || '';
@@ -36439,9 +36611,17 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.usage = fd['特性与用途'] || '';
     fresh._topStoryHeader = (/^背后的故事\s*[：:].*$/m.exec(sourceContent) || [''])[0];
     const managed = new Set(['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区', '出现子区',
-      '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '触发时段', '活动时段', '背后的故事', '旅人手记', fresh.noteLabel, '外观特征', '物理性状',
+      '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '触发时段', '活动时段', '天色前提', '影响', '稀有权重', '基础权重', '生态频率', '生态频度', '背后的故事', '旅人手记', fresh.noteLabel, '外观特征', '物理性状',
       isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...RESOURCE_STUDIO_IMAGE_ALIASES]);
     fresh._preservedExtraFields = Object.fromEntries(Object.entries(fd).filter(([key, value]) => !managed.has(key) && value != null && String(value).trim()));
+    if (inspected) studioResetAuthoringState(fresh, inspected, raw || entry, opts);
+    else {
+      fresh._baselineExplicitRule = {};
+      fresh._sources = {};
+      fresh._sourceDiagnostics = [];
+      fresh._sourceFormat = 'plain';
+    }
+    resourceStudioHydrateRuleUi(fresh, inspected?.explicitRule || eff.rule || entry.rule || {});
     fresh._hydratedSnapshot = resourceStudioSnapshot(fresh);
     Object.assign(form, fresh);
     return form;
@@ -36464,6 +36644,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     function ensureDraft() {
       const UI = getUI();
       if (!UI[draftKey]) UI[draftKey] = resourceStudioDefaultForm(domainId, UI.devForm);
+      resourceStudioEnsureRuleUi(UI[draftKey]);
       return UI[draftKey];
     }
     function buildPayload(form, forEval) { return resourceStudioBuildPayload(domainId, form || ensureDraft(), forEval); }
@@ -36474,6 +36655,9 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         { key: 'name', type: 'text', label: `${label}名称`, rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: `data-aw-dev-${isPlant ? 'pl' : 'mat'}-inp="name"` },
         { key: 'category', type: 'text', label: isPlant ? '植物分类' : '材料分类', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'grade', type: 'text', label: '品质与层级', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'baseWeight', type: 'number', min: 0, step: 'any', label: 'XSM 稀有权重', placeholder: '留空保留原规则', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-w3res-weight="1"' },
+        ...(isPlant ? [{ key: 'rarityLabel', type: 'text', label: 'XSM 生态频率', placeholder: '如：偶见 / 罕见', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' }] : []),
+        { key: 'impactText', type: 'text', label: 'XSM 影响', placeholder: '如：魔力回升', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'imageUrl', type: 'text', label: '图鉴配图外链', placeholder: 'https://…（直链 URL，留空则无配图）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'refreshMode', type: 'select', label: '刷新模式', options: RESOURCE_AUTHORING_REFRESH_OPTIONS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel' },
         ...(!isPlant ? [{ key: 'sourceCreature', type: 'text', label: '来源生物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' }] : []),
@@ -36484,6 +36668,19 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: GEO_BIOME_OPTIONS, rowClass: 'aw-dev-row' },
         { key: 'seasonText', type: 'text', label: '时令', placeholder: '全年皆可 / -3月、-4月', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'periodsText', type: 'text', label: '触发时段', placeholder: CALENDAR_PERIOD_OPTIONS.map(([,label])=>label).join('、'), rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'skyText', type: 'text', label: 'XSM 天色前提', placeholder: '如：雨后 / 任意', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        {
+          type: 'details-group', open: true,
+          summary: 'XSM 植物轴门控（与气象/生物/现象共用结构化规则协议）',
+          fields: [{
+            type: 'gated-range-group', key: 'w3res_ranges', rowClass: '',
+            items: [
+              { key: 'w3res_temp', label: '寒暑轴', minKey: '_ruleUi.tempMin', maxKey: '_ruleUi.tempMax', min: 0, max: 100, minAttrs: 'data-aw-dev-w3res-rule-min="temperature"', maxAttrs: 'data-aw-dev-w3res-rule-max="temperature"' },
+              { key: 'w3res_moist', label: '水汽轴', minKey: '_ruleUi.moistMin', maxKey: '_ruleUi.moistMax', min: 0, max: 100, minAttrs: 'data-aw-dev-w3res-rule-min="moisture"', maxAttrs: 'data-aw-dev-w3res-rule-max="moisture"' },
+              { key: 'w3res_mana', label: '魔力轴', minKey: '_ruleUi.manaMin', maxKey: '_ruleUi.manaMax', min: 0, max: 100, minAttrs: 'data-aw-dev-w3res-rule-min="mana"', maxAttrs: 'data-aw-dev-w3res-rule-max="mana"' }
+            ]
+          }]
+        },
         { key: 'note', type: 'textarea', label: '背后的故事 / 旅人手记', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
         { key: 'appearance', type: 'textarea', label: '外观特征', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
         ...(!isPlant ? [{ key: 'physicalTraits', type: 'textarea', label: '物理性状', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' }] : []),
@@ -36536,27 +36733,48 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
           <span class="aw-tag-pill">${esc(isPlant ? '植物二创' : '材料二创')}</span>
         </div>
         ${cardHtml}
-        ${studioRenderRawAndDiagnosticsHtml(preview.title || payload.comment, preview.content || payload.content || '', domainId)}
+        ${studioRenderRawAndDiagnosticsHtml(preview.title || payload.comment, preview.content || payload.content || '', domainId, opts.api)}
         ${renderStudioExportedJsonBlock(UI)}`;
       if (onlyDynamic && previewEl.querySelector('[data-aw-w3res-preview="1"]')) previewEl.querySelector('[data-aw-w3res-preview="1"]').innerHTML = html;
       else previewEl.innerHTML = `<div data-aw-w3res-preview="1">${html}</div>`;
       studioBindRawEditorAndDiagnostics({ previewEl, formDiv: previewEl.parentElement, form: rf, domain: domainId, diagnostics, canSave,
-        onRawChange: raw => { rf._rawOverrideContent = raw; } });
+        onRawChange: raw => {
+          rf._rawOverrideContent = raw;
+          const reInspected = studioInspectEntry(domainId, { name: rf.name, comment: payload.comment, content: raw }, opts);
+          if (reInspected) {
+            rf._baselineExplicitRule = xsmYamlMerge(reInspected.explicitRule || {});
+            rf._sourceFormat = reInspected.sourceFormat || 'plain';
+            rf._sources = reInspected.sources || {};
+            rf._sourceDiagnostics = reInspected.diagnostics || [];
+          }
+          const nextPreview = opts.api?.authoring?.previewEntry
+            ? opts.api.authoring.previewEntry(domainId, buildPayload(rf, true))
+            : { content: raw, diagnostics: reInspected?.diagnostics || [], canSave: !(reInspected?.diagnostics || []).some(d => d.severity === 'error') };
+          const rawDiv = previewEl.querySelector('[data-aw-dev-raw="1"]');
+          if (rawDiv) rawDiv.textContent = nextPreview.content || raw;
+          const diagBox = previewEl.querySelector('[data-aw-dev-diagnostics="1"]');
+          if (diagBox) studioMountDiagnosticsDom(diagBox, nextPreview.diagnostics || [], line => studioFocusRawLine(previewEl, line));
+          rf._lastDiagnostics = nextPreview.diagnostics || [];
+          rf._lastCanSave = nextPreview.canSave !== false;
+        } });
     }
     function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
       const rf = ensureDraft(), opts = getOpts();
       if (!rf.targetBook && books.length) rf.targetBook = books[0];
       const schema = buildSchema();
-      formDiv.innerHTML = `${renderStudioWorldbookSection(rf, books)}${renderSchemaFormHtml(schema, rf)}<div>
+      formDiv.innerHTML = `${renderStudioWorldbookSection(rf, books)}${studioRenderFormatBarHtml(rf)}${renderSchemaFormHtml(schema, rf)}<div>
         <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-w3res-save="1">保存${label}到所选世界书</button>
         <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-w3res-reset="1">清空表单</button>
         <span class="aw-note-muted" data-aw-dev-status="1">${esc(rf.statusMsg || '')}</span></div>`;
       renderPreview(previewDiv, rf);
       syncBooksAsync(rf);
       bindStudioWorldbookEvents(formDiv, rf, rebuildStudio);
+      studioBindFormatBarEvents(formDiv, rf, () => renderPreview(previewDiv, rf));
       bindSchemaFormEvents(formDiv, schema, rf, (_values, changedKey) => {
+        rf._rawOverrideContent = null;
         if (changedKey === 'imageUrl') { rf.imageUrl = studioNormalizeImageUrlInput(rf.imageUrl); studioMarkDirtyPath(rf, 'fields.图鉴配图'); }
         if (changedKey === 'subRegionsText') rf.subRegionIds = parseSubRegionTextToIds(rf.subRegionsText, opts);
+        resourceStudioSyncFormRule(domainId, rf);
         renderPreview(previewDiv, rf, true);
       });
       const reset = formDiv.querySelector('[data-aw-dev-w3res-reset="1"]');
@@ -36572,6 +36790,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
           payload,
           formDiv,
           previewDiv,
+          renderPreview: (pDiv, formObj) => renderPreview(pDiv, formObj),
           setActiveStatus,
           syncSavedEntryToCodex,
           diagnostics,
@@ -36660,7 +36879,7 @@ function createPhenologyStudioPlugin(deps) {
         const exclClause = exclMatch ? exclMatch[1] : '';
         const names = resolveSubRegionNamesList(pf.subRegionIds || [], opts);
         const geo = resolveStudioEffectiveGeo(opts);
-        const subParents = new Set((pf.subRegionIds || []).map(sid => subById[sid] && subById[sid].regionId).filter(Boolean));
+        const subParents = new Set((pf.subRegionIds || []).map(sid => geo.subRegionById?.[sid]?.regionId).filter(Boolean));
         const hasWholeMacro = !pf.allRegions && Array.isArray(pf.regionIds) && pf.regionIds.some(rid => !subParents.has(rid));
         let nextTxt = '';
         if (names.length > 0) {
@@ -38203,7 +38422,6 @@ function createDevStudioController(ctx) {
   const getUI = () => c.UI || {};
   const getHost = () => c.host;
   const getOpts = () => c.opts || {};
-  configureStudioAuthoringApi(getOpts());
   const getCtx = () => c;
 
   function triggerRender(force = true) {
@@ -41072,6 +41290,11 @@ function createMaterialCodexPage(ctx) {
     renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected })
   );
 }
+function creatureCodexNormalizeRarity(value, api) {
+  const fn = api?.authoring?.normalizeCreatureRarity;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
+  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+}
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
   function creatureMonsterPresentation(entry, api) {
@@ -41305,6 +41528,7 @@ function createCreatureCodexPage(ctx) {
 
     const opts = c.opts || {};
     const api = opts.api;
+    const normalizeRarity = value => creatureCodexNormalizeRarity(value, api);
     const readCreatureState = () => awLoreCachedDomainState(api, 'creature',
       (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null)) || {};
     const state = (extraOpts && extraOpts.creatureState && Object.keys(extraOpts.creatureState).length)
@@ -41405,7 +41629,7 @@ function createCreatureCodexPage(ctx) {
         if (view.level !== 'all' && !(entry.lifeLevels || []).includes(Number(view.level))) continue;
         if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) continue;
         if (curRarityFilter !== 'all') {
-          const entryRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(entry.rarityLabel)) || entry.rarityLabel || '';
+          const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
         if (terms.length) {
@@ -41443,7 +41667,7 @@ function createCreatureCodexPage(ctx) {
         }
         if (view.status !== 'all' && known !== (view.status === 'unlocked')) continue;
         if (curRarityFilter !== 'all' && activeSubkind !== 'plant') {
-          const entryRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(entry.rarityLabel)) || entry.rarityLabel || '';
+          const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
         if (terms.length) {
@@ -41720,7 +41944,7 @@ function createCreatureCodexPage(ctx) {
       creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
       const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1" data-aw-codex-share-story="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
-        ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(selected.rarityLabel)) || selected.rarityLabel)
+        ? (creatureCodexNormalizeRarity(selected.rarityLabel, api) || selected.rarityLabel)
         : '';
       const admissionChannelPill = isCodexOnlySel
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
@@ -42847,8 +43071,10 @@ function createMasterControlCodexPage(ctx) {
   }
 
   let _storeUnsubscribe = null;
+  let destroyed = false;
+  const isActive = shell => !destroyed && activeShell === shell;
   function ensureMasterStoreSubscription(store) {
-    if (_storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
+    if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
       _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo', 'version'], () => {
         const UI = getUI();
@@ -42884,7 +43110,7 @@ function createMasterControlCodexPage(ctx) {
   function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }
   function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
   function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
-  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
+  function renderAll(force) { if (destroyed) return; if (typeof c.renderAll === 'function') c.renderAll(force); }
   function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
   function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
   function renderChangelogModal() { if (typeof c.renderChangelogModal === 'function') c.renderChangelogModal(); }
@@ -42928,6 +43154,7 @@ function createMasterControlCodexPage(ctx) {
   let _silentCheckAt = 0;
   let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
+    if (destroyed) return Promise.resolve(null);
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
@@ -42937,6 +43164,7 @@ function createMasterControlCodexPage(ctx) {
     const now = Date.now();
     if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
     const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (destroyed) return state;
       if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
@@ -42963,6 +43191,8 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMasterPage(shell, forceRebuild) {
+    if (!isActive(shell)) return;
+    const isActiveContinuation = () => isActive(shell);
     if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
     const UI = getUI();
     const opts = getOpts();
@@ -43530,6 +43760,7 @@ function createMasterControlCodexPage(ctx) {
         if (checkUpdatesFn) {
           try {
             const st = await checkUpdatesFn(true);
+            if (!isActiveContinuation()) return;
             if (st && st.remoteOk) {
               UI.cdnNetworkError = '';
               UI.cdnStatusMsg = `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`;
@@ -43538,6 +43769,7 @@ function createMasterControlCodexPage(ctx) {
               UI.cdnStatusMsg = `版本检查未连接（${UI.cdnNetworkError}），已保留本地世界书检测`;
             }
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnNetworkError = e && e.message ? e.message : '网络异常';
             UI.cdnStatusMsg = '版本检查失败：' + UI.cdnNetworkError;
           }
@@ -43562,11 +43794,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '切换失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -43593,11 +43828,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '拉取失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -43711,11 +43949,13 @@ function createMasterControlCodexPage(ctx) {
             fd.append('message', formatFeedbackMarkdown(curVer));
             const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
             const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         };
       }
     }
@@ -43873,25 +44113,25 @@ function createMasterControlCodexPage(ctx) {
     if (occultBtn) occultBtn.onclick = async ev => {
       ev.stopPropagation();
       occultBtn.disabled = true;
-      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); renderAll(true); }
-      catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { occultBtn.disabled = false; }
+      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); if (isActiveContinuation()) renderAll(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) occultBtn.disabled = false; }
     };
     mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
       btn.onclick = async ev => {
         ev.stopPropagation();
         btn.disabled = true;
-        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); renderMaster(true); }
-        catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-        finally { btn.disabled = false; }
+        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); if (isActiveContinuation()) renderMaster(true); }
+        catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+        finally { if (isActiveContinuation()) btn.disabled = false; }
       };
     });
     const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
     if (frequencyReset) frequencyReset.onclick = async ev => {
       ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); renderMaster(true); }
-      catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { frequencyReset.disabled = false; }
+      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); if (isActiveContinuation()) renderMaster(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) frequencyReset.disabled = false; }
     };
 
     const wakeDetails = mp.querySelector('[data-aw-wake-quota-details="1"]');
@@ -43914,6 +44154,7 @@ function createMasterControlCodexPage(ctx) {
         const res = isReset
           ? await store.resetWakeQuotaConfig({ expectedRevision })
           : await store.setWakeQuotaConfig(patchObj, { expectedRevision });
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         UI.wakeQuotaStatusErr = false;
         UI.wakeQuotaStatusMsg = isReset
@@ -43922,6 +44163,7 @@ function createMasterControlCodexPage(ctx) {
         renderAll(true);
         renderMaster(true);
       } catch (err) {
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         const code = err && err.code ? `[${err.code}] ` : '';
         UI.wakeQuotaStatusErr = true;
@@ -44015,12 +44257,13 @@ function createMasterControlCodexPage(ctx) {
           if (typeof store.patchPrefs === 'function') {
             await store.patchPrefs({ debugInjectionLog: next });
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         } catch (err) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `开关保存失败：${err && err.message ? err.message : String(err)}`;
           renderMaster(true);
         } finally {
-          debugToggleBtn.disabled = false;
+          if (isActiveContinuation()) debugToggleBtn.disabled = false;
         }
       };
     }
@@ -44041,14 +44284,16 @@ function createMasterControlCodexPage(ctx) {
           const nav = (ownerDoc && ownerDoc.defaultView && ownerDoc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
             await nav.clipboard.writeText(jsonText);
+            if (!isActiveContinuation()) return;
             UI.debugCopyStatusMsg = `已复制本轮调试报告（修订 #${latestRep.revision ?? 0} · 楼层 #${latestRep.floor ?? '-'}）`;
           } else {
             UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
           }
         } catch (e) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
         }
-        renderMaster(true);
+        if (isActiveContinuation()) renderMaster(true);
       };
     }
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
@@ -44062,8 +44307,8 @@ function createMasterControlCodexPage(ctx) {
           const setDomainP = opts.api?.pool?.setDomainEnabled
             ? opts.api.pool.setDomainEnabled(domain, next)
             : opts.setCreatureEnabled(next);
-          Promise.resolve(setDomainP).then(() => renderAll(true)).catch(() => {}).finally(() => {
-            btn.disabled = false;
+          Promise.resolve(setDomainP).then(() => { if (isActiveContinuation()) renderAll(true); }).catch(() => {}).finally(() => {
+            if (isActiveContinuation()) btn.disabled = false;
           });
           return;
         }
@@ -44105,15 +44350,25 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMaster(forceRebuild) {
-    if (activeShell) renderMasterPage(activeShell, forceRebuild);
+    if (!destroyed && activeShell) renderMasterPage(activeShell, forceRebuild);
   }
 
+  function destroyMaster() {
+    if (destroyed) return;
+    destroyed = true;
+    activeShell = null;
+    _silentCheckPending = null;
+    if (typeof _storeUnsubscribe === 'function') { try { _storeUnsubscribe(); } catch (e) { /* ignore */ } }
+    _storeUnsubscribe = null;
+  }
   return {
     id: 'master', label: '总控', order: 90, alignEnd: true,
-    hasRedDot: () => Boolean(readVersionState().showRedDot),
+    hasRedDot: () => !destroyed && Boolean(readVersionState().showRedDot),
     initialState: () => ({}),
-    render(liveCtx, shell) { activeShell = shell; renderMasterPage(shell, true); },
-    triggerSilentVersionCheck
+    render(liveCtx, shell) { if (destroyed) return; activeShell = shell; renderMasterPage(shell, true); },
+    triggerSilentVersionCheck,
+    destroy: destroyMaster,
+    dispose: destroyMaster
   };
 }
 
@@ -45425,6 +45680,11 @@ function createMapDevLassoTool(ctx) {
   const MAP_IMG_H = Number.isFinite(c.imgH) ? c.imgH : 2774;
   const getUI = () => c.UI || {};
   const getHost = () => c.host || (typeof window !== 'undefined' ? window : null);
+  const scheduledFrames = new Set();
+  const scheduledTimeouts = new Set();
+  const dockDragDisposers = new Set();
+  let boundAnchor = null;
+  let boundDoc = null;
 
   let draftsMap = awGeoLoadDraftsMap(getUiStorage(getHost()));
   const state = {
@@ -46377,6 +46637,9 @@ function createMapDevLassoTool(ctx) {
   function ensureLayers(canvas, anchor, doc) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
+    if (boundAnchor !== anchor && typeof boundAnchor?._awLassoCleanup === 'function') boundAnchor._awLassoCleanup();
+    if (boundDoc !== doc && typeof boundDoc?._awLassoKeyCleanup === 'function') boundDoc._awLassoKeyCleanup();
+    boundAnchor = anchor; boundDoc = doc;
 
     // Mount #__aw_lasso_hit__ inside anchor with pointer-events: none (only child SVG handle circles have pointer-events: all)
     if (!UI.lassoHitLayer || UI.lassoHitLayer.parentElement !== anchor) {
@@ -46403,8 +46666,13 @@ function createMapDevLassoTool(ctx) {
 
       const scheduleSync = () => {
         const Win = (doc && doc.defaultView) || getHost();
-        const raf = (Win && typeof Win.requestAnimationFrame === 'function') ? Win.requestAnimationFrame : (fn => setTimeout(fn, 16));
-        raf(() => { if (typeof c.syncNow === 'function') c.syncNow(); });
+        if (Win && typeof Win.requestAnimationFrame === 'function') {
+          const id = Win.requestAnimationFrame(() => { scheduledFrames.delete(id); if (typeof c.syncNow === 'function') c.syncNow(); });
+          scheduledFrames.add(id);
+        } else {
+          const id = setTimeout(() => { scheduledTimeouts.delete(id); if (typeof c.syncNow === 'function') c.syncNow(); }, 16);
+          scheduledTimeouts.add(id);
+        }
       };
 
       const stopEvent = ev => {
@@ -46650,30 +46918,28 @@ function createMapDevLassoTool(ctx) {
       const bindTargetEvents = targetEl => {
         if (!targetEl || typeof targetEl.addEventListener !== 'function' || targetEl._awLassoTargetBound) return;
         targetEl._awLassoTargetBound = true;
-        targetEl.addEventListener('pointerdown', ev => {
+        const onDown = ev => {
           lastPointerDownTs = Date.now();
           handleDown(ev);
-        }, { capture: true });
-        targetEl.addEventListener('mousedown', ev => {
+        };
+        const onMouseDown = ev => {
           if (Date.now() - lastPointerDownTs > 50) handleDown(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointermove', ev => {
+        };
+        const onMove = ev => {
           lastPointerMoveTs = Date.now();
           handleMove(ev);
-        }, { capture: true });
-        targetEl.addEventListener('mousemove', ev => {
+        };
+        const onMouseMove = ev => {
           if (Date.now() - lastPointerMoveTs > 50) handleMove(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointerup', ev => {
+        };
+        const onUp = ev => {
           lastPointerUpTs = Date.now();
           handleUp(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointercancel', handleUp, { capture: true });
-        targetEl.addEventListener('mouseup', ev => {
+        };
+        const onMouseUp = ev => {
           if (Date.now() - lastPointerUpTs > 50) handleUp(ev);
-        }, { capture: true });
-        targetEl.addEventListener('wheel', handleWheel, { passive: true, capture: true });
-        targetEl.addEventListener('dblclick', ev => {
+        };
+        const onDblClick = ev => {
           if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
           if (isTargetInsideHudPanel(ev.target)) return;
           if (!state.closed && state.vertices.length >= 3) {
@@ -46685,12 +46951,47 @@ function createMapDevLassoTool(ctx) {
             refreshOverlayAndFade();
             renderDock(true);
           }
-        }, { capture: true });
-        targetEl.addEventListener('contextmenu', ev => {
+        };
+        const onContextMenu = ev => {
           if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
           if (isTargetInsideHudPanel(ev.target)) return;
           if (ev.preventDefault) ev.preventDefault();
-        }, { capture: true });
+        };
+        const captureOptions = { capture: true };
+        targetEl.addEventListener('pointerdown', onDown, captureOptions);
+        targetEl.addEventListener('mousedown', onMouseDown, captureOptions);
+        targetEl.addEventListener('pointermove', onMove, captureOptions);
+        targetEl.addEventListener('mousemove', onMouseMove, captureOptions);
+        targetEl.addEventListener('pointerup', onUp, captureOptions);
+        targetEl.addEventListener('pointercancel', handleUp, captureOptions);
+        targetEl.addEventListener('mouseup', onMouseUp, captureOptions);
+        targetEl.addEventListener('wheel', handleWheel, { passive: true, capture: true });
+        targetEl.addEventListener('dblclick', onDblClick, captureOptions);
+        targetEl.addEventListener('contextmenu', onContextMenu, captureOptions);
+        targetEl._awLassoTargetCleanup = () => {
+          if (typeof targetEl.removeEventListener === 'function') {
+            targetEl.removeEventListener('pointerdown', onDown, captureOptions);
+            targetEl.removeEventListener('mousedown', onMouseDown, captureOptions);
+            targetEl.removeEventListener('pointermove', onMove, captureOptions);
+            targetEl.removeEventListener('mousemove', onMouseMove, captureOptions);
+            targetEl.removeEventListener('pointerup', onUp, captureOptions);
+            targetEl.removeEventListener('pointercancel', handleUp, captureOptions);
+            targetEl.removeEventListener('mouseup', onMouseUp, captureOptions);
+            targetEl.removeEventListener('wheel', handleWheel, { capture: true });
+            targetEl.removeEventListener('dblclick', onDblClick, captureOptions);
+            targetEl.removeEventListener('contextmenu', onContextMenu, captureOptions);
+          }
+          targetEl._awLassoTargetBound = false;
+          targetEl._awLassoTargetCleanup = null;
+        };
+      };
+
+      anchor._awLassoCleanup = () => {
+        for (const targetEl of [anchor, UI.lassoHitLayer]) {
+          if (typeof targetEl?._awLassoTargetCleanup === 'function') targetEl._awLassoTargetCleanup();
+        }
+        anchor._awLassoBindTarget = null;
+        anchor._awLassoEventsBound = false;
       };
 
       bindTargetEvents(anchor);
@@ -46712,7 +47013,7 @@ function createMapDevLassoTool(ctx) {
 
     if (!doc._awLassoKeyBound && typeof doc.addEventListener === 'function') {
       doc._awLassoKeyBound = true;
-      doc.addEventListener('keydown', ev => {
+      const onKeydown = ev => {
         if (!UI.lassoOpen || !UI.lassoMode) return;
         const tag = String((ev.target && ev.target.tagName) || '').toLowerCase();
         if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -46732,13 +47033,23 @@ function createMapDevLassoTool(ctx) {
           refreshOverlayAndFade();
           renderDock(true);
         }
-      });
-      doc.addEventListener('keyup', ev => {
+      };
+      const onKeyup = ev => {
         if (ev.code === 'Space' && UI.lassoSpaceHeld) {
           UI.lassoSpaceHeld = false;
           syncHitLayerInteractivity();
         }
-      });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc.addEventListener('keyup', onKeyup);
+      doc._awLassoKeyCleanup = () => {
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('keydown', onKeydown);
+          doc.removeEventListener('keyup', onKeyup);
+        }
+        doc._awLassoKeyBound = false;
+        doc._awLassoKeyCleanup = null;
+      };
     }
 
     syncHitLayerInteractivity();
@@ -46817,7 +47128,8 @@ function createMapDevLassoTool(ctx) {
     const Win = doc.defaultView || getHost();
     const headEl = dock.querySelector ? dock.querySelector('.aw-subreg-head') : null;
 
-    bindPointerDragSession(headEl || dock, dock, {
+    if (typeof dock._awDockDragDisposer === 'function') dock._awDockDragDisposer();
+    const disposeDockDrag = bindPointerDragSession(headEl || dock, dock, {
       doc,
       host: Win,
       dragCleanupTarget: UI,
@@ -46855,6 +47167,14 @@ function createMapDevLassoTool(ctx) {
       onEnd: persistUiPrefs,
       onCancel: persistUiPrefs
     });
+    let trackedDockDrag = null;
+    trackedDockDrag = () => {
+      disposeDockDrag();
+      dockDragDisposers.delete(trackedDockDrag);
+      if (dock._awDockDragDisposer === trackedDockDrag) dock._awDockDragDisposer = null;
+    };
+    dock._awDockDragDisposer = trackedDockDrag;
+    dockDragDisposers.add(trackedDockDrag);
 
     const resolveContainerMetrics = () => {
       const anchor = dock.parentElement || (UI.canvas && UI.canvas.parentElement) || UI.canvas;
@@ -46895,10 +47215,16 @@ function createMapDevLassoTool(ctx) {
     if (!dock._awDockDragDelegated && typeof dock.addEventListener === 'function') {
       dock._awDockDragDelegated = true;
       dock.addEventListener('dblclick', handleDblClick, false);
+      dock._awDockDblClickCleanup = () => {
+        dock.removeEventListener('dblclick', handleDblClick, false);
+        dock._awDockDblClickCleanup = null;
+        dock._awDockDragDelegated = false;
+      };
     }
     if (headEl && !headEl._awHeadDragBound) {
       headEl._awHeadDragBound = true;
       headEl.ondblclick = handleDblClick;
+      headEl._awHeadDragBoundCleanup = () => { headEl.ondblclick = null; headEl._awHeadDragBound = false; headEl._awHeadDragBoundCleanup = null; };
     }
   }
 
@@ -47568,6 +47894,25 @@ function createMapDevLassoTool(ctx) {
 
   function unmount(canvas) {
     const UI = getUI();
+    const anchor = canvas?.parentElement || UI.lassoDock?.parentElement || UI.lassoHitLayer?.parentElement;
+    if (typeof anchor?._awLassoCleanup === 'function') anchor._awLassoCleanup();
+    if (typeof boundAnchor?._awLassoCleanup === 'function') boundAnchor._awLassoCleanup();
+    if (typeof boundDoc?._awLassoKeyCleanup === 'function') boundDoc._awLassoKeyCleanup();
+    boundAnchor = null; boundDoc = null;
+    const doc = UI.doc || (typeof document !== 'undefined' ? document : null);
+    if (typeof doc?._awLassoKeyCleanup === 'function') doc._awLassoKeyCleanup();
+    const dock = UI.lassoDock;
+    if (typeof dock?._awDockDblClickCleanup === 'function') dock._awDockDblClickCleanup();
+    if (dock) dock.querySelectorAll?.('.aw-subreg-head').forEach(headEl => { if (typeof headEl?._awHeadDragBoundCleanup === 'function') headEl._awHeadDragBoundCleanup(); });
+    for (const dispose of dockDragDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    dockDragDisposers.clear();
+    if (UI.dragCleanup) { try { UI.dragCleanup(); } catch (e) { /* ignore */ } UI.dragCleanup = null; }
+    const cancelWin = doc?.defaultView || getHost();
+    for (const id of scheduledFrames) { try { cancelWin?.cancelAnimationFrame?.(id); } catch (e) { /* ignore */ } }
+    scheduledFrames.clear();
+    for (const id of scheduledTimeouts) clearTimeout(id);
+    scheduledTimeouts.clear();
+    state.dragVtxIdx = -1; state.dragSharedPeers = []; state.passiveDown = null; UI.lassoSpaceHeld = false;
     try {
       canvas?.querySelectorAll('#__aw_lasso_hit__').forEach(el => el.remove());
       canvas?.parentElement?.querySelectorAll('#__aw_lasso_hit__, #__aw_lasso_dock__').forEach(el => el.remove());
@@ -47697,6 +48042,7 @@ function createMapCustomLandmarks(ctx) {
   let mountedDoc = null;
   let storeUnsub = null;
   let rafId = null;
+  const pinDragDisposers = new Set();
   let lastKnownFloor = undefined;
   let lastKnownChatSig = '';
   let cachedItems = [];
@@ -47983,6 +48329,7 @@ function createMapCustomLandmarks(ctx) {
 
     for (const [oldId, el] of pinElById.entries()) {
       if (!nextIds.has(oldId)) {
+        try { if (typeof el._awLmPinDragCleanup === 'function') el._awLmPinDragCleanup(); } catch (e) { /* ignore */ }
         try { if (typeof el.remove === 'function') el.remove(); } catch (e) { /* ignore */ }
         pinElById.delete(oldId);
       }
@@ -48046,7 +48393,7 @@ function createMapCustomLandmarks(ctx) {
 
   function bindPinEvents(pinEl, lmId) {
     let suppressClickUntil = 0;
-    bindPointerDragSession(pinEl, pinEl, {
+    const disposeDrag = bindPointerDragSession(pinEl, pinEl, {
       enabled: () => {
         const UI = getUI();
         return !(UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) && UI.landmarkDraggingId === lmId;
@@ -48076,6 +48423,14 @@ function createMapCustomLandmarks(ctx) {
         renderPop(true);
       }
     });
+    let trackedDispose = null;
+    trackedDispose = () => {
+      disposeDrag();
+      pinDragDisposers.delete(trackedDispose);
+      if (pinEl._awLmPinDragCleanup === trackedDispose) pinEl._awLmPinDragCleanup = null;
+    };
+    pinEl._awLmPinDragCleanup = trackedDispose;
+    pinDragDisposers.add(trackedDispose);
     pinEl.onclick = ev => {
       const UI = getUI();
       if (UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) return;
@@ -49023,6 +49378,8 @@ function createMapCustomLandmarks(ctx) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
     mountedCanvas = canvas;
+    if (mountedAnchor && mountedAnchor !== anchor && typeof mountedAnchor._awLmCleanup === 'function') mountedAnchor._awLmCleanup();
+    if (mountedDoc && mountedDoc !== doc && typeof mountedDoc._awLmKeyCleanup === 'function') mountedDoc._awLmKeyCleanup();
     mountedAnchor = anchor;
     mountedDoc = doc;
 
@@ -49127,23 +49484,36 @@ function createMapCustomLandmarks(ctx) {
         state.placementDown = null;
       };
 
-      anchor.addEventListener('pointerdown', ev => {
+      const onAnchorDown = ev => {
         lastDownTs = Date.now();
         onPassiveDown(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('mousedown', ev => {
+      };
+      const onAnchorMouseDown = ev => {
         if (Date.now() - lastDownTs > 50) onPassiveDown(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('pointerup', ev => {
+      };
+      const onAnchorUp = ev => {
         lastUpTs = Date.now();
         onPassiveUp(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('mouseup', ev => {
+      };
+      const onAnchorMouseUp = ev => {
         if (Date.now() - lastUpTs > 50) onPassiveUp(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('pointercancel', onPassiveCancel, { capture: true, passive: true });
+      };
+      const passiveOptions = { capture: true, passive: true };
+      anchor.addEventListener('pointerdown', onAnchorDown, passiveOptions);
+      anchor.addEventListener('mousedown', onAnchorMouseDown, passiveOptions);
+      anchor.addEventListener('pointerup', onAnchorUp, passiveOptions);
+      anchor.addEventListener('mouseup', onAnchorMouseUp, passiveOptions);
+      anchor.addEventListener('pointercancel', onPassiveCancel, passiveOptions);
 
       anchor._awLmCleanup = () => {
+        if (typeof anchor.removeEventListener === 'function') {
+          anchor.removeEventListener('pointerdown', onAnchorDown, passiveOptions);
+          anchor.removeEventListener('mousedown', onAnchorMouseDown, passiveOptions);
+          anchor.removeEventListener('pointerup', onAnchorUp, passiveOptions);
+          anchor.removeEventListener('mouseup', onAnchorMouseUp, passiveOptions);
+          anchor.removeEventListener('pointercancel', onPassiveCancel, passiveOptions);
+        }
+        if (anchor._awLmCleanup) anchor._awLmCleanup = null;
         anchor._awLmAnchorBound = false;
       };
     }
@@ -49151,11 +49521,17 @@ function createMapCustomLandmarks(ctx) {
     // 5. Bind Esc key on doc to cancel placement
     if (!doc._awLmKeyBound && typeof doc.addEventListener === 'function') {
       doc._awLmKeyBound = true;
-      doc.addEventListener('keydown', ev => {
+      const onKeydown = ev => {
         if (ev && ev.key === 'Escape' && UI.landmarkPlacementActive) {
           cancelPlacement();
         }
-      });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc._awLmKeyCleanup = () => {
+        if (typeof doc.removeEventListener === 'function') doc.removeEventListener('keydown', onKeydown);
+        doc._awLmKeyBound = false;
+        doc._awLmKeyCleanup = null;
+      };
     }
 
     // 6. Subscribe to store ['geo', 'landmarks', 'snapshot'] at most once
@@ -49190,6 +49566,10 @@ function createMapCustomLandmarks(ctx) {
       }
       rafId = null;
     }
+    for (const dispose of pinDragDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    pinDragDisposers.clear();
+    if (mountedAnchor && typeof mountedAnchor._awLmCleanup === 'function') mountedAnchor._awLmCleanup();
+    if (mountedDoc && typeof mountedDoc._awLmKeyCleanup === 'function') mountedDoc._awLmKeyCleanup();
     try {
       if (mountedAnchor && typeof mountedAnchor.querySelectorAll === 'function') {
         mountedAnchor.querySelectorAll('#__aw_custom_pins__, #__aw_landmark_pop__, #__aw_landmark_banner__').forEach(el => el.remove());
@@ -52868,7 +53248,11 @@ function createMemoBookController(host, options) {
     lastShareBlob: null,
     saveTimer: null,
     destroyed: false,
-    pollTimer: null
+    pollTimer: null,
+    _timers: new Set(),
+    _pointerDisposers: new Set(),
+    _eventRoot: null,
+    _hudUnlockListener: null
   }; function estimateShareTextStats(noteText, name, stamp) {
     const body = String(noteText || '').trim(); const visible = body.replace(/\s+/g, ''); const charCount = Array.from(visible).length; const headerSample = `${String(name || '')}${String(stamp || '')}${body}`; let cjk = 0; let other = 0; for (const ch of Array.from(headerSample)) {
       if (/[\u3000-\u9fff\uff00-\uffef]/.test(ch)) cjk += 1; else if (!/\s/.test(ch)) other += 1;
@@ -53530,10 +53914,42 @@ function createMemoBookController(host, options) {
     }
     return out;
   }
+  function trackTimer(fn, delay) {
+    let timer = null;
+    timer = setTimeout(() => { MB._timers.delete(timer); fn(); }, delay);
+    MB._timers.add(timer);
+    return timer;
+  }
+  function clearTrackedTimers() {
+    for (const timer of MB._timers) clearTimeout(timer);
+    MB._timers.clear();
+  }
+  function clearPointerDrags() {
+    for (const dispose of MB._pointerDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    MB._pointerDisposers.clear();
+  }
+  function bindTrackedPointerDrag(handle, target, cfg) {
+    const dispose = bindPointerDragSession(handle, target, cfg);
+    let tracked = null;
+    tracked = () => { dispose(); MB._pointerDisposers.delete(tracked); };
+    MB._pointerDisposers.add(tracked);
+    return tracked;
+  }
+  function bindHudUnlockListener() {
+    const eventRoot = (MB.doc && MB.doc.defaultView) || host;
+    if (eventRoot === MB._eventRoot) return;
+    if (MB._eventRoot && typeof MB._eventRoot.removeEventListener === 'function' && MB._hudUnlockListener) {
+      MB._eventRoot.removeEventListener('astaria:hud-applet-unlocked', MB._hudUnlockListener);
+    }
+    MB._eventRoot = eventRoot;
+    MB._hudUnlockListener = eventRoot && typeof eventRoot.addEventListener === 'function'
+      ? ev => notifyHudAppletUnlocked(ev && ev.detail) : null;
+    if (MB._hudUnlockListener) eventRoot.addEventListener('astaria:hud-applet-unlocked', MB._hudUnlockListener);
+  }
   function loadCanvasStickerImage(doc, src) {
     return new Promise(resolve => {
       const Win = (doc && doc.defaultView) || host; const ImgCtor = (Win && Win.Image) || (typeof Image !== 'undefined' ? Image : null); if (!src || !ImgCtor) { resolve(null); return; }
-      let done = false; const finish = val => { if (!done) { done = true; resolve(val || null); } }; const timer = setTimeout(() => finish(null), 1800); try {
+      let done = false; const finish = val => { if (!done) { done = true; clearTimeout(timer); MB._timers.delete(timer); resolve(val || null); } }; const timer = trackTimer(() => finish(null), 1800); try {
         const img = new ImgCtor(); if (!/^data:/i.test(src)) img.crossOrigin = 'anonymous'; img.onload = () => { clearTimeout(timer); finish(img); }; img.onerror = () => { clearTimeout(timer); finish(null); }; img.src = src;
       } catch (e) {
         clearTimeout(timer); finish(null);
@@ -53749,7 +54165,7 @@ function createMemoBookController(host, options) {
     // 1. Free 360° Rotation Handle (supports upside-down -180°..180°; syncs real sticker + floating control frame)
     modal.querySelectorAll('[data-aw-mb-stkrot]').forEach(knob => {
       let latestRot = 0;
-      bindPointerDragSession(knob, knob, { doc, threshold: 2,
+      bindTrackedPointerDrag(knob, knob, { doc, threshold: 2,
         onStart: () => {
           const stId = knob.getAttribute('data-aw-mb-stkrot');
           const found = findSticker(stId); latestRot = found?.rot || 0;
@@ -53768,7 +54184,7 @@ function createMemoBookController(host, options) {
     });
     // 2. Unified Single Corner Resize Handle (↘): stretches width (dx), height (dy), or diagonal scale together
     modal.querySelectorAll('[data-aw-mb-stksize]').forEach(grip => {
-      bindPointerDragSession(grip, grip, { doc, threshold: 2,
+      bindTrackedPointerDrag(grip, grip, { doc, threshold: 2,
         onStart: () => {
           const stId = grip.getAttribute('data-aw-mb-stksize'), found = findSticker(stId);
           const stEl = findStEl(stId), rect = stEl?.getBoundingClientRect?.();
@@ -53875,7 +54291,7 @@ function createMemoBookController(host, options) {
     });
     // 4. Body drag repositioning (delta-based so edges NEVER teleport/snap back) & click selection
     modal.querySelectorAll('[data-aw-mb-stkid]').forEach(stEl => {
-      bindPointerDragSession(stEl, stEl, { doc, threshold: 4,
+      bindTrackedPointerDrag(stEl, stEl, { doc, threshold: 4,
         enabled: ev => !(ev?.target?.closest?.('[data-aw-mb-stkbar]') || ['data-aw-mb-stkrot', 'data-aw-mb-stksize', 'data-aw-mb-stkdel'].some(key => ev?.target?.getAttribute?.(key))),
         onStart: () => {
           const stId = stEl.getAttribute('data-aw-mb-stkid'), hostBox = stEl.parentElement?.parentElement, rect = hostBox?.getBoundingClientRect?.();
@@ -53917,7 +54333,7 @@ function createMemoBookController(host, options) {
         }
       }); return best;
     }; const wireDrawerPointerDrag = (btn, kind) => {
-      bindPointerDragSession(btn, btn, { doc, threshold: 5, enabled: ev => !ev?.target?.getAttribute?.('data-aw-mb-delfav'),
+      bindTrackedPointerDrag(btn, btn, { doc, threshold: 5, enabled: ev => !ev?.target?.getAttribute?.('data-aw-mb-delfav'),
         onStart: () => { btn._awDrawer = { moved: false, proxy: null, x: 0, y: 0 }; },
         onMove: pt => {
           const s = btn._awDrawer; s.x = pt.x; s.y = pt.y;
@@ -54169,7 +54585,7 @@ function createMemoBookController(host, options) {
           const file = inp.files && inp.files[0]; if (!file || typeof FileReader === 'undefined') return; const fr = new FileReader(); fr.onload = () => {
             const dataUrl = String(fr.result || ''); if (!dataUrl) return; const fam = (file.name ? file.name.replace(/\.[^.]+$/, '') : 'ImportedFont').slice(0, 40) || 'ImportedFont'; updateScopedStyle({ customFontName: fam, customFontSrc: dataUrl });
           }; fr.readAsDataURL(file);
-        }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); trackTimer(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
       };
     }
     const clearCfontBtn = modal.querySelector('[data-aw-mb-act="clear-cfont"]'); if (clearCfontBtn) {
@@ -54191,7 +54607,7 @@ function createMemoBookController(host, options) {
         if (cleaned) return; cleaned = true; try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ }
       }; inp.onchange = () => {
         const file = inp.files && inp.files[0]; cleanup(); if (file && typeof onFile === 'function') onFile(file);
-      }; inp.oncancel = cleanup; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); setTimeout(cleanup, 120000);
+      }; inp.oncancel = cleanup; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); trackTimer(cleanup, 120000);
     }; const pickCbgBtn = modal.querySelector('[data-aw-mb-act="pick-cbg-file"]'); if (pickCbgBtn) {
       pickCbgBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation(); openImageAlbumPicker(file => {
@@ -54334,7 +54750,7 @@ function createMemoBookController(host, options) {
             const file = inp.files && inp.files[0]; if (!file || typeof FileReader === 'undefined') return; const fr = new FileReader(); fr.onload = () => {
               if (impArea) impArea.value = String(fr.result || ''); runImp(String(fr.result || ''));
             }; fr.readAsText(file, 'utf-8');
-          }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1000);
+          }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); trackTimer(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1000);
         };
       }
       return;
@@ -54518,7 +54934,7 @@ function createMemoBookController(host, options) {
     const name = String(termName || '').trim(); if (!name) return; MB.archiveMode = false; MB.focusTermName = name; const data = getBookPages(); const pos = data.allPages.findIndex(p => p.name === name); const flatIdx = pos >= 0 ? pos + 1 : 0; MB.spreadIdx = Math.floor(flatIdx / 2); MB.mobilePageOffset = flatIdx % 2; renderBook();
   }
   function openBook(termName, optsOpen) {
-    if (!isEnabled()) return false; MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return false; if (!MB.open && typeof opts.onOpen === 'function') opts.onOpen(); MB.open = true; MB.archiveMode = Boolean(optsOpen && optsOpen.archiveMode); MB.archiveMsg = ''; const cleanName = String(termName || '').trim(); MB.hasPurpleGlow = false; syncChatBarShareBadge(MB.chatBtn); mb.acknowledgeTurn(); if (cleanName) {
+    if (!isEnabled()) return false; MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return false; bindHudUnlockListener(); if (!MB.open && typeof opts.onOpen === 'function') opts.onOpen(); MB.open = true; MB.archiveMode = Boolean(optsOpen && optsOpen.archiveMode); MB.archiveMsg = ''; const cleanName = String(termName || '').trim(); MB.hasPurpleGlow = false; syncChatBarShareBadge(MB.chatBtn); mb.acknowledgeTurn(); if (cleanName) {
       const cat = getWeatherCatalog(); const catEntry = cat && cat.byName && cat.byName[cleanName]; const snap = getSnapshot(); const memo = mb.loadMemoBook(); if (!memo.entries[cleanName]) {
         mb.saveMemoNote(cleanName, '', {
           tier: (catEntry && catEntry.tier) || '',
@@ -54534,6 +54950,8 @@ function createMemoBookController(host, options) {
     return true;
   }
   function closeBook() {
+    if (MB._clearGhostCleanup) { try { MB._clearGhostCleanup(); } catch (e) { /* ignore */ } MB._clearGhostCleanup = null; }
+    clearPointerDrags();
     flushPendingSaves(); MB.open = false; MB.panelOpen = false; MB.archiveMode = false; MB.selectedStickerId = ''; MB.shareMenuTerm = ''; if (MB.bookModal) MB.bookModal.style.display = 'none';
   }
   function getBookViewportBox(doc) {
@@ -54587,7 +55005,7 @@ function createMemoBookController(host, options) {
   }
   function wireBookDeskDrag(deskEl, ribbonEl, jacketEl, doc) {
     if (!deskEl || !doc) return; const wireDeskHandle = (handle, requireRimHit) => {
-      if (!handle) return; if (typeof handle._awMbDeskDragCleanup === 'function') handle._awMbDeskDragCleanup(); let startOffset = { dx: 0, dy: 0 }; let rect0 = null; let latest = { dx: 0, dy: 0 }; handle._awMbDeskDragCleanup = bindPointerDragSession(handle, deskEl, {
+      if (!handle) return; if (typeof handle._awMbDeskDragCleanup === 'function') handle._awMbDeskDragCleanup(); let startOffset = { dx: 0, dy: 0 }; let rect0 = null; let latest = { dx: 0, dy: 0 }; handle._awMbDeskDragCleanup = bindTrackedPointerDrag(handle, deskEl, {
         doc,
         host: doc.defaultView || host,
         threshold: 3,
@@ -54624,7 +55042,7 @@ function createMemoBookController(host, options) {
     } catch (e) { /* ignore */ }
   }
   function wireToastDrag(toast, handle, doc) {
-    if (!toast || !handle || !doc) return; if (typeof handle._awMbToastDragCleanup === 'function') handle._awMbToastDragCleanup(); let geometry = null; handle._awMbToastDragCleanup = bindPointerDragSession(handle, toast, {
+    if (!toast || !handle || !doc) return; if (typeof handle._awMbToastDragCleanup === 'function') handle._awMbToastDragCleanup(); let geometry = null; handle._awMbToastDragCleanup = bindTrackedPointerDrag(handle, toast, {
       doc,
       host: doc.defaultView || host,
       enabled: ev => !(ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('button')),
@@ -54744,7 +55162,7 @@ function createMemoBookController(host, options) {
       MB.pollTimer = null;
       if (MB.destroyed || !isEnabled()) return;
       if (!MB.chatBtn || !MB.chatBtn.isConnected) {
-        MB.doc = findHostDoc(); ensureChatBarBtn();
+        MB.doc = findHostDoc(); ensureChatBarBtn(); bindHudUnlockListener();
       }
       scheduleMemoPoll();
     };
@@ -54768,13 +55186,10 @@ function createMemoBookController(host, options) {
       if (MB.chatBtn && MB.chatBtn.style) MB.chatBtn.style.display = 'none'; MB.toastKind = ''; MB._disabledCleaned = true; return;
     }
     MB._disabledCleaned = false;
-    MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return; ensureMemoBookStyles(MB.doc); ensureChatBarBtn(); syncShareToast(); if (MB.open) renderBook();
+    MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return; bindHudUnlockListener(); ensureMemoBookStyles(MB.doc); ensureChatBarBtn(); syncShareToast(); if (MB.open) renderBook();
     scheduleMemoPoll();
   }
   let unsubStore = null; function start() {
-    const eventRoot = (MB.doc && MB.doc.defaultView) || host; if (eventRoot && typeof eventRoot.addEventListener === 'function') {
-      eventRoot.addEventListener('astaria:hud-applet-unlocked', ev => notifyHudAppletUnlocked(ev && ev.detail));
-    }
     if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
       unsubStore = opts.api.store.subscribe(['prefs', 'memo', 'codex', 'snapshot'], changed => {
         if (MB.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('prefs') || selfMemoWriteDepth === 0) {
@@ -54789,6 +55204,11 @@ function createMemoBookController(host, options) {
       try { unsubStore(); } catch (e) { /* ignore */ }
       unsubStore = null;
     }
+    clearTrackedTimers();
+    if (MB._eventRoot && typeof MB._eventRoot.removeEventListener === 'function' && MB._hudUnlockListener) {
+      MB._eventRoot.removeEventListener('astaria:hud-applet-unlocked', MB._hudUnlockListener);
+    }
+    MB._eventRoot = null; MB._hudUnlockListener = null;
     if (MB.pollTimer) clearTimeout(MB.pollTimer); if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer); if (MB.toastTimer) clearTimeout(MB.toastTimer); closeBook(); if (MB.bookModal && typeof MB.bookModal.remove === 'function') {
       try { MB.bookModal.remove(); } catch (e) { /* ignore */ }
       MB.bookModal = null;
@@ -54802,7 +55222,7 @@ function createMemoBookController(host, options) {
       MB.chatBtn = null;
     }
     if (MB.doc && typeof MB.doc.getElementById === 'function') {
-      ['__aw_hud_unlock_toast__', '__aw_mb_drag_proxy__', '__aw_memo_book__', '__aw_memo_toast__', '__aw_chat_memo_btn__', '__aw_ext_memo_btn__', '__astaria_memo_book_css__'].forEach(id => {
+      ['__aw_hud_unlock_toast__', '__aw_mb_drag_proxy__', '__aw_memo_book__', '__aw_memo_toast__', '__aw_chat_memo_btn__', '__aw_ext_memo_btn__', '__astaria_memo_book_css__', '__aw_mb_custom_font__', '__aw_mb_custom_font_css__'].forEach(id => {
         try {
           const el = MB.doc.getElementById(id); if (el && typeof el.remove === 'function') el.remove();
         } catch (e) { /* ignore */ }
@@ -55377,6 +55797,8 @@ function createTextFloatController(host, options) {
     settleTimer: null,
     pollTimer: null,
     eventDisposers: [],
+    docEventDisposers: new Map(),
+    styleDocs: new Set(),
     streaming: { active: false, pending: false, reason: '', lastActivityAt: 0, endedAt: 0 },
     mutating: false,
     resizing: false,
@@ -55424,7 +55846,7 @@ function createTextFloatController(host, options) {
     const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; const fromApi = opts.api?.codex?.getDisclosureBracket?.(); if (fromApi) return fromApi.raw; return typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || TF_DEFAULT_BRACKET.raw) : TF_DEFAULT_BRACKET.raw;
   }
   function ensureStyle(targetChanged = false) {
-    const doc = TF.doc; const action = ensureTextFloatStyles(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
+    const doc = TF.doc; const action = ensureTextFloatStyles(doc); if (doc) TF.styleDocs.add(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
       id: TF_STYLE_ID,
       version: TF_STYLE_VER,
       href: debugDocHref(doc),
@@ -56858,7 +57280,8 @@ function createTextFloatController(host, options) {
     };
   }
   function bindDocListeners(doc) {
-    if (!doc || TF.docBound) return; TF.docBound = true; doc.addEventListener('click', ev => {
+    if (!doc || TF.docEventDisposers.has(doc)) return;
+    const onClick = ev => {
       const tgt = ev && ev.target;
       if (tgt && typeof tgt.closest === 'function' && !(ev && ev._awDisclosureHandled)) {
         const inspectBtn = tgt.closest('[data-aw-near-inspect]');
@@ -56886,11 +57309,29 @@ function createTextFloatController(host, options) {
       if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {
         hidePopover(true);
       }
-    }); doc.addEventListener('keydown', ev => {
+    };
+    const onKeydown = ev => {
       if (ev && ev.key === 'Escape') {
         closeMiniCodex(); hidePopover(true); const lb = doc.getElementById('__aw_lightbox__'); if (lb && lb.style.display !== 'none') lb.style.display = 'none';
       }
+    };
+    doc.addEventListener('click', onClick);
+    doc.addEventListener('keydown', onKeydown);
+    TF.docEventDisposers.set(doc, () => {
+      doc.removeEventListener('click', onClick);
+      doc.removeEventListener('keydown', onKeydown);
     });
+    TF.docBound = true;
+  }
+  function disposeDocListeners(doc) {
+    const dispose = TF.docEventDisposers.get(doc);
+    if (dispose) { try { dispose(); } catch (e) { /* ignore */ } TF.docEventDisposers.delete(doc); }
+    if (TF.doc === doc) TF.docBound = false;
+  }
+  function disposeDocStyles(doc) {
+    if (!doc) return;
+    try { doc.getElementById(TF_STYLE_ID)?.remove?.(); } catch (e) { /* ignore */ }
+    TF.styleDocs.delete(doc);
   }
   function attachObserver() {
     if (TF.observer) {
@@ -56941,7 +57382,8 @@ function createTextFloatController(host, options) {
       return;
     }
     TF._disabledCleaned = false; const found = findChatDoc(); const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root)); revalidateCreaturePopover({ close: !found || targetChanged }); if (targetChanged) {
-      TF.doc = found.doc; TF.chatRoot = found.root; TF.docBound = false; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
+      if (TF.doc && TF.doc !== found.doc) { disposeDocListeners(TF.doc); disposeDocStyles(TF.doc); }
+      TF.doc = found.doc; TF.chatRoot = found.root; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
     } else if (found) {
       ensureStyle();
     }
@@ -57017,8 +57459,12 @@ function createTextFloatController(host, options) {
       try { TF.miniCodex.remove(); } catch (e) { /* ignore */ }
       TF.miniCodex = null;
     }
+    for (const dispose of TF.docEventDisposers.values()) { try { dispose(); } catch (e) { /* ignore */ } }
+    TF.docEventDisposers.clear(); TF.docBound = false;
+    for (const doc of TF.styleDocs) disposeDocStyles(doc);
+    TF.styleDocs.clear();
     if (TF.doc && typeof TF.doc.getElementById === 'function') {
-      ['__aw_text_popover__', '__aw_mini_codex__', '__astaria_text_float_css__'].forEach(id => {
+      ['__aw_text_popover__', '__aw_mini_codex__'].forEach(id => {
         try {
           const el = TF.doc.getElementById(id); if (el && typeof el.remove === 'function') el.remove();
         } catch (e) { /* ignore */ }
@@ -57127,27 +57573,24 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   function syncNow() {
     if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
   }
+  function disconnectMapObserver() { if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } }
   function attachObserver() {
-    if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
+    disconnectMapObserver();
     const ov = UI.overlayHost, Win = UI.doc?.defaultView; if (!ov || !Win?.MutationObserver) return;
     UI.observer = new Win.MutationObserver(() => syncNow());
     for (const r of UI.refEls) { try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } }
     try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
-  }
-  function resetMap() {
-    veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } veilAndFx.unmountFrom(UI.canvas);
+  } function resetMap() {
+    veilAndFx.stopFxLoop(); disconnectMapObserver(); veilAndFx.unmountFrom(UI.canvas);
     const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex) UI.codexModal?.remove?.(); Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
-  }
-  const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
+  } const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
     UI.msgId = detectMessageId(UI.doc) ?? UI.snapshot?.msgId ?? host.getLastMessageId?.() ?? null; const api = opts.api;
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; } if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
-  };
-  function syncSharedPrefsFromApi() {
+  }; function syncSharedPrefsFromApi() {
     const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
-  }
-  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
+  } let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     UI._tickRevision = (UI._tickRevision || 0) + 1;
     if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
@@ -57168,6 +57611,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       if (mapLost) resetMap();
       const cur = findMap();
       if (cur && (!UI.canvas || !UI.toolbar || cur.doc !== UI.doc || cur.canvas !== UI.canvas || cur.overlayHost !== UI.overlayHost)) {
+        disconnectMapObserver();
         if (cur.doc !== UI.doc || cur.canvas !== UI.canvas) { const keepTopCodex = Boolean(UI.codexModal && (UI.codexModal.getAttribute?.('data-aw-top-portal') === '1' || cur.doc === UI.doc)); veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
         else if (cur.overlayHost !== UI.overlayHost) UI.refEls = [];
         UI.doc = cur.doc; UI.canvas = cur.canvas; UI.overlayHost = cur.overlayHost; refreshSnapshot();
@@ -57182,23 +57626,24 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       } else if (UI.codexOpen) renderCodexModal(false);
     } catch (e) { opts.onWarn?.(e); }
     schedule();
-  }
-  const globalRoot = host || (typeof window !== 'undefined' ? window : globalThis);
-  globalRoot.AstariaWeather = globalRoot.AstariaWeather || {};
-  globalRoot.AstariaWeather.ui = {
-    registerCodexPage: def => { registerGlobalCodexPage(def); pageRegistry.registerPage(def); if (UI.codexOpen) renderCodexModal(true); },
-    unregisterCodexPage: id => { unregisterGlobalCodexPage(id); pageRegistry.unregisterPage(id); if (UI.codexOpen) renderCodexModal(true); },
+  } const globalRoot = host || (typeof window !== 'undefined' ? window : globalThis);
+  const hadAstariaWeather = globalRoot.AstariaWeather !== undefined; globalRoot.AstariaWeather = globalRoot.AstariaWeather || {};
+  const previousAstariaWeather = globalRoot.AstariaWeather; const previousUiSdk = previousAstariaWeather.ui;
+  const uiSdk = {
+    registerCodexPage: def => { const registered = registerGlobalCodexPage(def); if (registered && UI.codexOpen) renderCodexModal(true); return registered; },
+    unregisterCodexPage: id => { const removed = unregisterGlobalCodexPage(id); if (removed && UI.codexOpen) renderCodexModal(true); return removed; },
     registerHudApplet: def => { registerGlobalHudApplet(def); hudRegistry.registerApplet(def); },
     unregisterHudApplet: id => { unregisterGlobalHudApplet(id); const ok = hudRegistry.unregisterApplet(id, UI.doc); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
     registerChatPortal: def => { registerGlobalChatPortal(def); hudRegistry.registerChatPortal(def); },
-    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); },
+    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); }, registerStudioPlugin: def => ctx.devStudio.getStudioRegistry().registerPlugin(def), unregisterStudioPlugin: id => ctx.devStudio.getStudioRegistry().unregisterPlugin(id),
     units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, sortCodexDirectoryEntries, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
   };
+  globalRoot.AstariaWeather.ui = uiSdk;
   return {
     UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
     notifyUpdated() { refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
     renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)), closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
-    destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); UI.codexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); },
+    destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); UI.codexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
     findMap, detectMessageId };
 }
 

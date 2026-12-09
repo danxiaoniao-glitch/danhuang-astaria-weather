@@ -17,14 +17,30 @@ function createStudioPluginRegistry() {
     });
   }
 
+  function disposePlugin(definition) {
+    if (!definition || !definition.plugin) return;
+    const fn = definition.plugin.dispose || definition.plugin.destroy || definition.dispose || definition.destroy;
+    if (typeof fn === 'function') { try { fn.call(definition.plugin); } catch (e) { /* best-effort plugin cleanup */ } }
+  }
+
   function registerPlugin(definition) {
     const normalized = normalizeDefinition(definition);
+    const previous = plugins.get(normalized.id);
+    if (previous && previous !== normalized) disposePlugin(previous);
     plugins.set(normalized.id, normalized);
-    return () => plugins.get(normalized.id) === normalized && plugins.delete(normalized.id);
+    return () => {
+      if (plugins.get(normalized.id) !== normalized) return false;
+      disposePlugin(normalized);
+      return plugins.delete(normalized.id);
+    };
   }
 
   function unregisterPlugin(id) {
-    return plugins.delete(String(id || ''));
+    const key = String(id || '');
+    const definition = plugins.get(key);
+    if (!definition) return false;
+    disposePlugin(definition);
+    return plugins.delete(key);
   }
 
   function getPlugin(id) {
@@ -49,6 +65,7 @@ function createStudioPluginRegistry() {
   }
 
   function clear() {
+    for (const definition of plugins.values()) disposePlugin(definition);
     plugins.clear();
   }
 

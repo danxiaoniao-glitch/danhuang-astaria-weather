@@ -85,6 +85,18 @@ function creatureAuthoringTakeSnapshot(cf, opts) {
   };
 }
 
+function creatureAuthoringNormalizeRarity(value, opts) {
+  const fn = opts?.api?.authoring?.normalizeCreatureRarity;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
+  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+}
+
+function creatureAuthoringResolveBiome(value, opts) {
+  const fn = opts?.api?.environment?.biomeLexResolve;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value);
+  return biomeLexResolve(value);
+}
+
 function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   const regionNames = (cf.regionIds || [])
     .map(id => REGIONS.find(r => r.id === id))
@@ -106,7 +118,7 @@ function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   const lines = [`${cleanName || '未命名魔物'}:`];
   lines.push(`  生物分类: ${cf.category || '自然魔物'}`);
   lines.push(`  生命层级: ${cf.lifeLevel || '第二层级'}`);
-  const normRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+  const normRarity = creatureAuthoringNormalizeRarity(cf.rarity, opts) || cf.rarity || '偶见';
   if (cf.rarity) lines.push(`  生态频度: ${normRarity}`);
   if (cf._explicitRarityWeight !== undefined && cf._explicitRarityWeight !== null && cf._explicitRarityWeight !== '') {
     lines.push(`  稀有权重: ${cf._explicitRarityWeight}`);
@@ -216,7 +228,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     delete merged.preferences;
     const dirtyRules = (cf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
     const schedInternal = cf.schedule === '昼行' ? 'day' : (cf.schedule === '夜行' ? 'night' : null);
-    const terrainInternal = (cf.terrains || []).map(biomeLexResolve).filter(Boolean);
+    const terrainInternal = (cf.terrains || []).map(value => creatureAuthoringResolveBiome(value, opts)).filter(Boolean);
     const candidatePatch = {
       sizeClass: cf.sizeClass || 'medium',
       regionIds: (Array.isArray(cf.regionIds) && cf.regionIds.length > 0) ? cf.regionIds.slice() : undefined,
@@ -346,7 +358,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   cf.rarityLabelSource = rarityLabelSource;
   cf.rarityPreview = rarityLabelSource === 'authored' ? '' : (effEntry.rarityLabel || entry.rarityLabel || '');
   cf.rarity = rawRarity
-    ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(rawRarity)) || rawRarity)
+    ? (creatureAuthoringNormalizeRarity(rawRarity, opts) || rawRarity)
     : '';
   cf._explicitRarityWeight = effEntry.explicitRarityWeight ?? entry.explicitRarityWeight
     ?? explicitRule.baseWeight ?? fd['稀有权重'] ?? fd['基础权重'] ?? fd['权重'];
@@ -404,7 +416,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       : (entry.ecologicalProfile || {}));
   cf.schedule = ep.schedule === 'day' ? '昼行' : (ep.schedule === 'night' ? '夜行' : '全天');
   if (Array.isArray(ep.habitatTerrain) && ep.habitatTerrain.length) {
-    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[biomeLexResolve(t)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
+    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[creatureAuthoringResolveBiome(t, opts)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
   } else if (cf.fields['出现地貌']) {
     cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['出现地貌'].includes(t));
   }

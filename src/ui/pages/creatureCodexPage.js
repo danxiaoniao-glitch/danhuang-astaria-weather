@@ -66,6 +66,11 @@ function createMaterialCodexPage(ctx) {
     renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected })
   );
 }
+function creatureCodexNormalizeRarity(value, api) {
+  const fn = api?.authoring?.normalizeCreatureRarity;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
+  return (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(value)) || value;
+}
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
   function creatureMonsterPresentation(entry, api) {
@@ -299,6 +304,7 @@ function createCreatureCodexPage(ctx) {
 
     const opts = c.opts || {};
     const api = opts.api;
+    const normalizeRarity = value => creatureCodexNormalizeRarity(value, api);
     const readCreatureState = () => awLoreCachedDomainState(api, 'creature',
       (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null)) || {};
     const state = (extraOpts && extraOpts.creatureState && Object.keys(extraOpts.creatureState).length)
@@ -399,7 +405,7 @@ function createCreatureCodexPage(ctx) {
         if (view.level !== 'all' && !(entry.lifeLevels || []).includes(Number(view.level))) continue;
         if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) continue;
         if (curRarityFilter !== 'all') {
-          const entryRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(entry.rarityLabel)) || entry.rarityLabel || '';
+          const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
         if (terms.length) {
@@ -437,7 +443,7 @@ function createCreatureCodexPage(ctx) {
         }
         if (view.status !== 'all' && known !== (view.status === 'unlocked')) continue;
         if (curRarityFilter !== 'all' && activeSubkind !== 'plant') {
-          const entryRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(entry.rarityLabel)) || entry.rarityLabel || '';
+          const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
         if (terms.length) {
@@ -714,7 +720,7 @@ function createCreatureCodexPage(ctx) {
       creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
       const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1" data-aw-codex-share-story="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
-        ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(selected.rarityLabel)) || selected.rarityLabel)
+        ? (creatureCodexNormalizeRarity(selected.rarityLabel, api) || selected.rarityLabel)
         : '';
       const admissionChannelPill = isCodexOnlySel
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`

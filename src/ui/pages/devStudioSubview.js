@@ -1,6 +1,6 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
-const { triggerStudioJsonDownload, resolveStudioGeoRevision, configureStudioAuthoringApi } = require('../studio/studioShared');
+const { triggerStudioJsonDownload, resolveStudioGeoRevision } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
 const { createStudioPluginRegistry } = require('../registry/studioPluginRegistry');
 const { registerBuiltinStudioPlugins, studioAuthoringDomainList } = require('../studio/studioBuiltinPlugins');
@@ -49,7 +49,6 @@ function createDevStudioController(ctx) {
   const getUI = () => c.UI || {};
   const getHost = () => c.host;
   const getOpts = () => c.opts || {};
-  configureStudioAuthoringApi(getOpts());
   const getCtx = () => c;
 
   function triggerRender(force = true) {

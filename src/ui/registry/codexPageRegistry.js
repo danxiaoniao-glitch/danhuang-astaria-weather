@@ -447,15 +447,25 @@ function createCodexPageRegistry(ctx) {
     return st;
   }
 
+  function disposePageDefinition(pageDef) {
+    if (!pageDef) return;
+    const hook = typeof pageDef.destroy === 'function' ? 'destroy' : (typeof pageDef.dispose === 'function' ? 'dispose' : null);
+    if (hook) { try { pageDef[hook](); } catch (e) { /* best-effort page cleanup */ } }
+  }
+
   function registerPage(pageDef) {
     if (!pageDef || !pageDef.id) return false;
     const id = String(pageDef.id);
+    const previous = pages.get(id);
+    if (previous && previous !== pageDef) disposePageDefinition(previous);
     pages.set(id, Object.assign({ order: 50 }, pageDef, { id }));
     return true;
   }
 
   function unregisterPage(pageId) {
     const id = String(pageId || '');
+    const page = pages.get(id);
+    disposePageDefinition(page);
     const deleted = pages.delete(id);
     pageStates.delete(id);
     if (liveCtx.UI && liveCtx.UI.codexDomain === id) {
@@ -1656,8 +1666,7 @@ function createCodexPageRegistry(ctx) {
     syncActiveShell,
     syncManifestPages,
     destroy() {
-      runLifecycleHook('destroy');
-      runLifecycleHook('dispose');
+      for (const page of pages.values()) disposePageDefinition(page);
       pages.clear();
       pageStates.clear();
       if (awActiveCodexRegistryInstance === registry) {

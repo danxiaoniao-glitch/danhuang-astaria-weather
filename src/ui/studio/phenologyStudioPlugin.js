@@ -87,7 +87,7 @@ function createPhenologyStudioPlugin(deps) {
         const exclClause = exclMatch ? exclMatch[1] : '';
         const names = resolveSubRegionNamesList(pf.subRegionIds || [], opts);
         const geo = resolveStudioEffectiveGeo(opts);
-        const subParents = new Set((pf.subRegionIds || []).map(sid => subById[sid] && subById[sid].regionId).filter(Boolean));
+        const subParents = new Set((pf.subRegionIds || []).map(sid => geo.subRegionById?.[sid]?.regionId).filter(Boolean));
         const hasWholeMacro = !pf.allRegions && Array.isArray(pf.regionIds) && pf.regionIds.some(rid => !subParents.has(rid));
         let nextTxt = '';
         if (names.length > 0) {

@@ -80,7 +80,10 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
       ? `<li><span class="aw-dev-masked">drop_${i}: ???</span></li>`
       : `<li><b>${esc(d.name || `材料${i + 1}`)}</b>：${esc(d.desc || '')}</li>`
   ).join('');
-  const rarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+  const normalizeRarity = opts?.api?.authoring?.normalizeCreatureRarity;
+  const rarity = (typeof normalizeRarity === 'function' && typeof cf.rarity === 'string'
+    ? normalizeRarity(cf.rarity)
+    : normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
 
   previewEl.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -103,7 +106,7 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
         ${drHtml ? `<div><b>材料价值：</b><ul class="aw-dev-mini-ul">${drHtml}</ul></div>` : ''}
       </div>
     </div>
-    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature')}
+    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature', opts.api)}
     ${renderStudioExportedJsonBlock(UI)}
   `;
 

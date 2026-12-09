@@ -214,8 +214,10 @@ function createMasterControlCodexPage(ctx) {
   }
 
   let _storeUnsubscribe = null;
+  let destroyed = false;
+  const isActive = shell => !destroyed && activeShell === shell;
   function ensureMasterStoreSubscription(store) {
-    if (_storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
+    if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
       _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo', 'version'], () => {
         const UI = getUI();
@@ -251,7 +253,7 @@ function createMasterControlCodexPage(ctx) {
   function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }
   function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
   function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
-  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
+  function renderAll(force) { if (destroyed) return; if (typeof c.renderAll === 'function') c.renderAll(force); }
   function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
   function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
   function renderChangelogModal() { if (typeof c.renderChangelogModal === 'function') c.renderChangelogModal(); }
@@ -295,6 +297,7 @@ function createMasterControlCodexPage(ctx) {
   let _silentCheckAt = 0;
   let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
+    if (destroyed) return Promise.resolve(null);
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
@@ -304,6 +307,7 @@ function createMasterControlCodexPage(ctx) {
     const now = Date.now();
     if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
     const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (destroyed) return state;
       if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
@@ -330,6 +334,8 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMasterPage(shell, forceRebuild) {
+    if (!isActive(shell)) return;
+    const isActiveContinuation = () => isActive(shell);
     if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
     const UI = getUI();
     const opts = getOpts();
@@ -897,6 +903,7 @@ function createMasterControlCodexPage(ctx) {
         if (checkUpdatesFn) {
           try {
             const st = await checkUpdatesFn(true);
+            if (!isActiveContinuation()) return;
             if (st && st.remoteOk) {
               UI.cdnNetworkError = '';
               UI.cdnStatusMsg = `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`;
@@ -905,6 +912,7 @@ function createMasterControlCodexPage(ctx) {
               UI.cdnStatusMsg = `版本检查未连接（${UI.cdnNetworkError}），已保留本地世界书检测`;
             }
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnNetworkError = e && e.message ? e.message : '网络异常';
             UI.cdnStatusMsg = '版本检查失败：' + UI.cdnNetworkError;
           }
@@ -929,11 +937,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '切换失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -960,11 +971,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '拉取失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -1078,11 +1092,13 @@ function createMasterControlCodexPage(ctx) {
             fd.append('message', formatFeedbackMarkdown(curVer));
             const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
             const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         };
       }
     }
@@ -1240,25 +1256,25 @@ function createMasterControlCodexPage(ctx) {
     if (occultBtn) occultBtn.onclick = async ev => {
       ev.stopPropagation();
       occultBtn.disabled = true;
-      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); renderAll(true); }
-      catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { occultBtn.disabled = false; }
+      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); if (isActiveContinuation()) renderAll(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) occultBtn.disabled = false; }
     };
     mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
       btn.onclick = async ev => {
         ev.stopPropagation();
         btn.disabled = true;
-        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); renderMaster(true); }
-        catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-        finally { btn.disabled = false; }
+        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); if (isActiveContinuation()) renderMaster(true); }
+        catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+        finally { if (isActiveContinuation()) btn.disabled = false; }
       };
     });
     const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
     if (frequencyReset) frequencyReset.onclick = async ev => {
       ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); renderMaster(true); }
-      catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { frequencyReset.disabled = false; }
+      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); if (isActiveContinuation()) renderMaster(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) frequencyReset.disabled = false; }
     };
 
     const wakeDetails = mp.querySelector('[data-aw-wake-quota-details="1"]');
@@ -1281,6 +1297,7 @@ function createMasterControlCodexPage(ctx) {
         const res = isReset
           ? await store.resetWakeQuotaConfig({ expectedRevision })
           : await store.setWakeQuotaConfig(patchObj, { expectedRevision });
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         UI.wakeQuotaStatusErr = false;
         UI.wakeQuotaStatusMsg = isReset
@@ -1289,6 +1306,7 @@ function createMasterControlCodexPage(ctx) {
         renderAll(true);
         renderMaster(true);
       } catch (err) {
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         const code = err && err.code ? `[${err.code}] ` : '';
         UI.wakeQuotaStatusErr = true;
@@ -1382,12 +1400,13 @@ function createMasterControlCodexPage(ctx) {
           if (typeof store.patchPrefs === 'function') {
             await store.patchPrefs({ debugInjectionLog: next });
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         } catch (err) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `开关保存失败：${err && err.message ? err.message : String(err)}`;
           renderMaster(true);
         } finally {
-          debugToggleBtn.disabled = false;
+          if (isActiveContinuation()) debugToggleBtn.disabled = false;
         }
       };
     }
@@ -1408,14 +1427,16 @@ function createMasterControlCodexPage(ctx) {
           const nav = (ownerDoc && ownerDoc.defaultView && ownerDoc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
             await nav.clipboard.writeText(jsonText);
+            if (!isActiveContinuation()) return;
             UI.debugCopyStatusMsg = `已复制本轮调试报告（修订 #${latestRep.revision ?? 0} · 楼层 #${latestRep.floor ?? '-'}）`;
           } else {
             UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
           }
         } catch (e) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
         }
-        renderMaster(true);
+        if (isActiveContinuation()) renderMaster(true);
       };
     }
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
@@ -1429,8 +1450,8 @@ function createMasterControlCodexPage(ctx) {
           const setDomainP = opts.api?.pool?.setDomainEnabled
             ? opts.api.pool.setDomainEnabled(domain, next)
             : opts.setCreatureEnabled(next);
-          Promise.resolve(setDomainP).then(() => renderAll(true)).catch(() => {}).finally(() => {
-            btn.disabled = false;
+          Promise.resolve(setDomainP).then(() => { if (isActiveContinuation()) renderAll(true); }).catch(() => {}).finally(() => {
+            if (isActiveContinuation()) btn.disabled = false;
           });
           return;
         }
@@ -1472,15 +1493,25 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMaster(forceRebuild) {
-    if (activeShell) renderMasterPage(activeShell, forceRebuild);
+    if (!destroyed && activeShell) renderMasterPage(activeShell, forceRebuild);
   }
 
+  function destroyMaster() {
+    if (destroyed) return;
+    destroyed = true;
+    activeShell = null;
+    _silentCheckPending = null;
+    if (typeof _storeUnsubscribe === 'function') { try { _storeUnsubscribe(); } catch (e) { /* ignore */ } }
+    _storeUnsubscribe = null;
+  }
   return {
     id: 'master', label: '总控', order: 90, alignEnd: true,
-    hasRedDot: () => Boolean(readVersionState().showRedDot),
+    hasRedDot: () => !destroyed && Boolean(readVersionState().showRedDot),
     initialState: () => ({}),
-    render(liveCtx, shell) { activeShell = shell; renderMasterPage(shell, true); },
-    triggerSilentVersionCheck
+    render(liveCtx, shell) { if (destroyed) return; activeShell = shell; renderMasterPage(shell, true); },
+    triggerSilentVersionCheck,
+    destroy: destroyMaster,
+    dispose: destroyMaster
   };
 }
 

@@ -561,6 +561,8 @@ function createTextFloatController(host, options) {
     settleTimer: null,
     pollTimer: null,
     eventDisposers: [],
+    docEventDisposers: new Map(),
+    styleDocs: new Set(),
     streaming: { active: false, pending: false, reason: '', lastActivityAt: 0, endedAt: 0 },
     mutating: false,
     resizing: false,
@@ -608,7 +610,7 @@ function createTextFloatController(host, options) {
     const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; const fromApi = opts.api?.codex?.getDisclosureBracket?.(); if (fromApi) return fromApi.raw; return typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || TF_DEFAULT_BRACKET.raw) : TF_DEFAULT_BRACKET.raw;
   }
   function ensureStyle(targetChanged = false) {
-    const doc = TF.doc; const action = ensureTextFloatStyles(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
+    const doc = TF.doc; const action = ensureTextFloatStyles(doc); if (doc) TF.styleDocs.add(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
       id: TF_STYLE_ID,
       version: TF_STYLE_VER,
       href: debugDocHref(doc),
@@ -2042,7 +2044,8 @@ function createTextFloatController(host, options) {
     };
   }
   function bindDocListeners(doc) {
-    if (!doc || TF.docBound) return; TF.docBound = true; doc.addEventListener('click', ev => {
+    if (!doc || TF.docEventDisposers.has(doc)) return;
+    const onClick = ev => {
       const tgt = ev && ev.target;
       if (tgt && typeof tgt.closest === 'function' && !(ev && ev._awDisclosureHandled)) {
         const inspectBtn = tgt.closest('[data-aw-near-inspect]');
@@ -2070,11 +2073,29 @@ function createTextFloatController(host, options) {
       if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {
         hidePopover(true);
       }
-    }); doc.addEventListener('keydown', ev => {
+    };
+    const onKeydown = ev => {
       if (ev && ev.key === 'Escape') {
         closeMiniCodex(); hidePopover(true); const lb = doc.getElementById('__aw_lightbox__'); if (lb && lb.style.display !== 'none') lb.style.display = 'none';
       }
+    };
+    doc.addEventListener('click', onClick);
+    doc.addEventListener('keydown', onKeydown);
+    TF.docEventDisposers.set(doc, () => {
+      doc.removeEventListener('click', onClick);
+      doc.removeEventListener('keydown', onKeydown);
     });
+    TF.docBound = true;
+  }
+  function disposeDocListeners(doc) {
+    const dispose = TF.docEventDisposers.get(doc);
+    if (dispose) { try { dispose(); } catch (e) { /* ignore */ } TF.docEventDisposers.delete(doc); }
+    if (TF.doc === doc) TF.docBound = false;
+  }
+  function disposeDocStyles(doc) {
+    if (!doc) return;
+    try { doc.getElementById(TF_STYLE_ID)?.remove?.(); } catch (e) { /* ignore */ }
+    TF.styleDocs.delete(doc);
   }
   function attachObserver() {
     if (TF.observer) {
@@ -2125,7 +2146,8 @@ function createTextFloatController(host, options) {
       return;
     }
     TF._disabledCleaned = false; const found = findChatDoc(); const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root)); revalidateCreaturePopover({ close: !found || targetChanged }); if (targetChanged) {
-      TF.doc = found.doc; TF.chatRoot = found.root; TF.docBound = false; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
+      if (TF.doc && TF.doc !== found.doc) { disposeDocListeners(TF.doc); disposeDocStyles(TF.doc); }
+      TF.doc = found.doc; TF.chatRoot = found.root; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
     } else if (found) {
       ensureStyle();
     }
@@ -2201,8 +2223,12 @@ function createTextFloatController(host, options) {
       try { TF.miniCodex.remove(); } catch (e) { /* ignore */ }
       TF.miniCodex = null;
     }
+    for (const dispose of TF.docEventDisposers.values()) { try { dispose(); } catch (e) { /* ignore */ } }
+    TF.docEventDisposers.clear(); TF.docBound = false;
+    for (const doc of TF.styleDocs) disposeDocStyles(doc);
+    TF.styleDocs.clear();
     if (TF.doc && typeof TF.doc.getElementById === 'function') {
-      ['__aw_text_popover__', '__aw_mini_codex__', '__astaria_text_float_css__'].forEach(id => {
+      ['__aw_text_popover__', '__aw_mini_codex__'].forEach(id => {
         try {
           const el = TF.doc.getElementById(id); if (el && typeof el.remove === 'function') el.remove();
         } catch (e) { /* ignore */ }

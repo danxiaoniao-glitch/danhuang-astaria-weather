@@ -101,7 +101,7 @@ function createWeatherPreviewUnit(deps) {
       ${previewImgHtml}
       ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme, 'weather')}
     </div>`;
-    html += studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'weather');
+    html += studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'weather', getOpts().api);
     html += renderStudioExportedJsonBlock(UI);
     previewEl.innerHTML = html;
     const prevImg = previewEl.querySelector('.aw-codex-img');
