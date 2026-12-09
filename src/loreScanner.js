@@ -253,14 +253,15 @@ function w3ReadDossier(raw) {
     const directChildren=children.filter(c=>c.indent===childIndent);
     return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine))};
   }
-  const records=Object.create(null),fields=Object.create(null);
+  const records=Object.create(null),fields=Object.create(null),recordList=[];
   for(const [i,r] of direct.entries()){
     const record = readRecord(r === child && recoveredFirstField ? { ...r, indent } : r, direct[i + 1]?.line ?? lines.length + 1);
     records[r.key]=record;fields[r.key]=record.text;
+    recordList.push({...record,rawText:lines.slice(record.line-1,record.endLine).join('\n').trimEnd()});
   }
   const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
   const w3=['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  const result={w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings};
   if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
   return result;
 }
@@ -324,7 +325,7 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
     return Boolean(fields['天象层级']||fields['气象层级']||fields['现象分类']||fields['现象归卷']);
   }}):null;
   if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
-  const geoScope = role==='entry' ? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
+  const geoScope = role==='entry' ? compiled.geoScope ?? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,

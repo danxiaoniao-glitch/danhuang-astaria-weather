@@ -1,7 +1,8 @@
 const { domainFrozenDto } = require('./domainRegistry');
 const { hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety, isEnvironmentCrossTickAxis } = require('./envKernel');
-const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION } = require('./versioning');
+const { DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluateUpdateState, compareSemVer } = require('./versioning');
 const { evaluatePhenology, createPhenologyDomain } = require('./phenology');
 const { isEnvironmentTextConfigRow, readWorldbookEnvironmentText } = require('./environmentTextConfig');
@@ -366,25 +367,32 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     history = (history || []).filter(row=>row && (!Number.isSafeInteger(turnCtx.msgId) || row.msgId == null || Number(row.msgId)<turnCtx.msgId));
     let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
     let currentEnvView = blackboard.base.environment;
-    let pressureReady = false;
-    let preparedReplay;
-    const ensurePressureReplay = () => {
-      if (preparedReplay !== undefined || !pressureProvider) return preparedReplay;
+    const preparedPressure = new Map();
+    // Pressure is a declared capability, not a singleton phenology role. Keep the
+    // legacy `preparedReplay` DTO for each provider while merging their exported
+    // slot readings into the shared blackboard without changing existing DTOs.
+    const ensurePressureReplay = provider => {
+      if (!provider) return null;
+      if (preparedPressure.has(provider.id)) return preparedPressure.get(provider.id);
       const phaseSnapshot = Object.freeze({ ...frozenSnapshot, environment: currentEnvView });
-      const catalog = catalogs[pressureProvider.id];
-      const replayHook = pressureProvider.preparePressureReplay || pressureProvider.prepareReplay;
-      preparedReplay = typeof replayHook === 'function'
+      const catalog = catalogs[provider.id];
+      const replayHook = provider.preparePressureReplay || provider.prepareReplay;
+      const replay = typeof replayHook === 'function'
         ? replayHook({ snapshot: phaseSnapshot, history, catalog, blackboard, turnCtx, extensions: phenologyExtensions }) ?? null
         : null;
-      return preparedReplay;
+      preparedPressure.set(provider.id, replay);
+      return replay;
     };
     const ensurePressure = () => {
-      if (pressureReady) return;
-      const slots = ensurePressureReplay()?.slots;
-      if (!slots) return;
-      const pressure = Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
-      blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
-      pressureReady = true;
+      const pressure = { ...(blackboard.base.pressure || {}) };
+      let found = false;
+      for (const provider of pressureProviders) {
+        const slots = ensurePressureReplay(provider)?.slots;
+        if (!slots) continue;
+        found = true;
+        for (const [key, value] of Object.entries(slots)) pressure[key] = value?.value ?? value;
+      }
+      if (found) blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
     };
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
@@ -393,6 +401,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const policies = new Map(specs.map(spec => [spec.id, pools.getPoolPolicy(spec.id)]));
     const canEvaluate = spec => policies.get(spec.id).enabled && !(turnCtx.pureChassisMode && spec.skipSamplingInPureChassis);
     const active = domains.activeDomains?.(canEvaluate) ?? specs.filter(canEvaluate);
+    const pressureProviders = active.filter(spec => spec.preparePressureReplay || spec.prepareReplay || has(spec, 'pressureProvider'));
     const activeSet = new Set(active);
     const catalogs = Object.fromEntries(active.map(spec => [spec.id, domains.getCatalog(spec.id)]));
     const impactRegistry = createImpactRegistry({defaults:false});
@@ -400,7 +409,6 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       impactRegistry.registerDescriptor(spec);
     }
     const impactIndex = buildImpactIndex(catalogs, impactRegistry);
-    const pressureProvider = active.find(spec => spec.preparePressureReplay || spec.prepareReplay || has(spec, 'pressureProvider'));
     const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
     const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
     const monsterId = active.find(spec => has(spec, 'monsterDisclosure'))?.id;
@@ -416,10 +424,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
       const silent = !activeSet.has(spec);
-      if (pressureProvider && !silent && !pressureReady && (has(spec, 'pressureConsumer') || spec.manifest)) ensurePressure();
+      if (pressureProviders.length && !silent && (has(spec, 'pressureConsumer') || spec.manifest)) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
-        ...(spec === pressureProvider ? { preparedReplay: ensurePressureReplay() } : {}),
+        ...(pressureProviders.includes(spec) ? { preparedReplay: ensurePressureReplay(spec) } : {}),
         upstream: domainFrozenDto(Object.fromEntries([...(spec.consumes || []),...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
       const signals = {};
@@ -451,10 +459,11 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const blocked = canEvaluate(spec) && silent;
       const result = blocked ? undefined : silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
-      if (spec === pressureProvider && result?.slots) {
-        const pressure = Object.fromEntries(Object.entries(result.slots).map(([key, value]) => [key, value.value]));
+      if (pressureProviders.includes(spec) && result?.slots) {
+        const pressure = { ...(blackboard.base.pressure || {}) };
+        for (const [key, value] of Object.entries(result.slots)) pressure[key] = value?.value ?? value;
         blackboard = Object.freeze({ ...blackboard, base: Object.freeze({ ...blackboard.base, pressure: Object.freeze(pressure) }) });
-        pressureReady = true;
+        preparedPressure.set(spec.id, { ...(preparedPressure.get(spec.id) || {}), ...result });
       }
       if (policy.enabled && !silent) {
         signalExports[spec.id] = Object.fromEntries(Object.entries(spec.signalExports || {}).map(([name, select]) => {
@@ -781,12 +790,24 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   }
   const policyFor = pools.getPoolPolicy;
   const syncInjectionBridge = () => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled);
-  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,()=>({
-    upstream: Object.fromEntries(['weather','creature','phenology'].map(id=>[id,domains.getEvaluatedState(id)])),
-    creatureCatalog: domains.getCatalog('creature'), recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId())
-  }), id => !domains.getDescriptor || Boolean(domains.getDescriptor(id === 'plant' ? 'material' : id)));
+  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,id=>{
+    const spec = domains.getDescriptor?.(id === 'plant' ? 'material' : id);
+    const active = domains.activeDomains?.(provider => policyFor(provider.id).enabled) || [];
+    const dependencies = new Set([...(spec?.consumes || []), ...(spec?.optionalConsumes || [])]);
+    const upstream = Object.fromEntries(active.filter(provider => dependencies.has(provider.id))
+      .map(provider => [provider.id, domains.getEvaluatedState(provider.id)]).filter(([, output]) => output != null));
+    const exports = Object.fromEntries(active.filter(provider => Object.hasOwn(upstream, provider.id))
+      .flatMap(provider => Object.entries(provider.signalExports || {}).map(([name, select]) =>
+        [name, select({ output: upstream[provider.id], catalog: domains.getCatalog(provider.id) })])));
+    return domainFrozenDto({ ...exports, upstream, recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId()) });
+  }, id => !domains.getDescriptor || Boolean(domains.getDescriptor(id === 'plant' ? 'material' : id)));
   const registrations = new Map(), manifestIds = new Map();
   let manifestCount = 0, removeSummarySlot;
+  function clearCreatureProjection({ clearCatalog = false } = {}) {
+    Object.assign(STATE.creature, { enabled: false, ...(clearCatalog && { entries: [] }), rows: [], companion: null,
+      candidates: [], pickedId: null, revealedId: null, revealedIds: [], encountered: new Set(), unlocked: {},
+      woken: [], fragmentLights: {}, promptText: '', poolSummary: null, cooldownActive: false });
+  }
   // Attach side effects only after graph validation; a rejected removal keeps them intact.
   domains.bindLifecycle?.(spec => {
     const cleanups = [];
@@ -799,7 +820,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         manifestCount++;
         cleanups.push(() => { if (--manifestCount === 0) { removeSummarySlot(); removeSummarySlot = null; } });
       }
-      return dispose;
+      return () => {
+        dispose();
+        if (spec.id === 'creature') clearCreatureProjection({ clearCatalog: true });
+      };
     } catch (error) { dispose(); throw error; }
   });
   let extensionReady = Boolean(h.AstariaWeather?.isReady);
@@ -2023,7 +2047,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       STATE.lastSnapshot = turn.snap;
       STATE.phenology = nextPhenology;
       const creatureView = turn.reduced.views.creature?.view;
-      if (creatureView) Object.assign(STATE.creature, creatureView, { encountered: new Set(creatureView.encountered) });
+      if (creatureView && policyFor('creature').enabled) Object.assign(STATE.creature, creatureView, { enabled: true, encountered: new Set(creatureView.encountered) });
+      else if (!policyFor('creature').enabled || (domains.getDescriptor && !domains.getDescriptor('creature'))) {
+        clearCreatureProjection({ clearCatalog: !domains.getDescriptor?.('creature') });
+      }
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
       if (turn.auditReport) {
         lastTurnDebugReport = turn.auditReport;
@@ -2136,6 +2163,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         ? [{ op: 'tier', value: value == null ? null : Number(value) }] : []),
       setCreatureEnabled: async (enabled) => {
         pools.patchPolicy('creature', { enabled: enabled === true });
+        if (enabled !== true) clearCreatureProjection();
         STATE.textFloatCtrl?.refresh();
         await syncLatest(false, { skipCodex: true });
         return STATE.creature.enabled;

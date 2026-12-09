@@ -42,8 +42,14 @@ function authoringManifestPersistence(manifest) {
 }
 function authoringManifestSpec(m) {
   const enabledSignals = Array.isArray(m.enabledSignals) ? [...new Set(m.enabledSignals.filter(id=>typeof id==='string'))] : [...authoringDefaultSignals];
-  const dependencies = id => id.startsWith('slot.') || id.startsWith('upstream.phenomena') ? ['phenology']
-    : id.startsWith('upstream.weather') ? ['weather'] : id.startsWith('upstream.creature') ? ['creature'] : getDomainSignal(id)?.dependsOnDomains || [];
+  const dependencies = id => {
+    const declared = getDomainSignal(id)?.dependsOnDomains || [];
+    if (declared.length) return declared;
+    const match = /^upstream\.([a-z][a-z0-9_]*)/.exec(id);
+    if (match) return [match[1] === 'phenomena' ? 'phenology' : match[1]];
+    if (id.startsWith('slot.')) return ['phenology'];
+    return [];
+  };
   const dependsOnDomains = [...new Set(Array.isArray(m.dependsOnDomains) ? m.dependsOnDomains.filter(id=>typeof id==='string').map(id=>id==='phenomena'?'phenology':id)
     : enabledSignals.flatMap(dependencies))];
   const { layout, ...rest } = m;
@@ -337,7 +343,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots,diagnostics} : {active:false,siteMatches:false,requirements:[],slots,diagnostics};
     }
     if(id!=='weather'){
-      const defaults = !opt.snapshot ? getSignalContext?.() : undefined;
+      const defaults = !opt.snapshot ? getSignalContext?.(id) : undefined;
       const signalCtx={...defaults,snapshot:snap,envView:view,...opt,...opt.signalCtx};
       if (opt.signalCtx?.chatHistory != null || opt.chatHistory != null) {
         signalCtx.recentChatText = opt.signalCtx?.recentChatText ?? opt.recentChatText;
@@ -397,7 +403,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     normalizeCustomRuleValue:normalizeCustomRule,
     evaluateCustomRule:(id,entry,opt={})=>{
       const rule=entry?.rules||entry?.rule||authoringReadCustomRule(entry?.content||'');
-      const defaults=getSignalContext?.()||{};
+      const defaults=getSignalContext?.(id)||{};
       return evaluateCustomDomainRule(rule,{...defaults,...opt,snapshot:opt.snapshot||getSnap(),envView:opt.envView||getSnap()?.environment},opt);
     },
     readSignalValue,

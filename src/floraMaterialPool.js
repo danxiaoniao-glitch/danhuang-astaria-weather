@@ -415,7 +415,7 @@ function floraMaterialCreateDomain() {
         ...(evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }])];
     },
-    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [] }) {
+    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [], upstream = {} }) {
       const site = { environment: envView, regionId: envView.location?.regionId, subRegionId: envView.location?.subRegionId,
         siteName: envView.location?.landmark?.name || envView.location?.raw, siteTags: envView.location?.siteTags || envView.location?.tags,
         isOutdoor: envView.location?.isOutdoor, month: envView.time?.month, periodId: envView.time?.periodId,
@@ -424,9 +424,17 @@ function floraMaterialCreateDomain() {
       const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
       const nearIds = new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
         row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId));
-      const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site,
+      const creatureOutput = upstream.creature || {};
+      const creatureCatalog = floraMaterialRows(upstream.creature?.catalog || signalCtx?.creatureCatalog || catalog?.creatures);
+      const pickedCreatureIds = [creatureOutput.pickedId, creatureOutput.revealedId, ...(creatureOutput.revealedIds || []), ...(signalCtx?.creaturePickedIds || [])].filter(Boolean);
+      const upstreamKnown = pickedCreatureIds.flatMap(id => {
+        const row = creatureCatalog.find(entry => entry.codexId === id || entry.id === id || entry.name === id);
+        return row ? [floraMaterialEntryId(row, 'creature'), floraMaterialEntryName(row)] : [String(id)];
+      });
+      const resources = floraMaterialBuildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
         resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
-        totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy,
+        totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [],
+        policy: { ...poolPolicy, satisfiedSourceCreatures: [...floraMaterialPolicySet(poolPolicy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures'), ...upstreamKnown] },
         localNames: [envView.weather?.specialName, signalCtx?.signals?.phenomenon?.name,
           ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
       const regionalMaterialCapsule = floraMaterialBuildRegionalMaterialCapsule(catalog, site);

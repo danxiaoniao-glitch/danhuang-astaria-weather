@@ -238,7 +238,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     unsubscribeWakeQuota?.();
     TOP.removeEventListener?.('storage', onWakeQuotaStorage);
     const isStillActive = TOP.__astariaActiveToken === instanceToken;
-    if (isStillActive) backend.releaseGeo();
+    if (isStillActive) {
+      backend.releaseGeo();
+      Object.assign(STATE.creature, { rows: [], companion: null, candidates: [], pickedId: null, revealedId: null,
+        revealedIds: [], encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', poolSummary: null });
+    }
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (sdk.bridge === bridgeDiagnostics) delete sdk.bridge;
     if (isStillActive) TOP.__astariaActiveToken = null;

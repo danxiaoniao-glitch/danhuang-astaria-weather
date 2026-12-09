@@ -792,7 +792,7 @@ function createCreatureDomain() {
   return { id: 'creature', label: '生物', version: 1, optionalConsumes: ['weather'], capabilities: ['wakeCatalog','monsterDisclosure','impactConsumer'], skipSamplingInPureChassis: true,
     codexViews: [{ id: 'creature', domain: 'creature', label: '魔物', kind: 'creature', capabilities: ['codex','search','prewarm'] }],
     impactTargets: [{ label: '生物', domain: 'creature', subkind: 'monster', getEntries: catalogs => catalogs.creature }],
-    signalExports: { creatureCatalog: ({ catalog }) => catalog },
+    signalExports: { creatureCatalog: ({ catalog }) => catalog, creaturePickedIds: ({ output }) => [output?.pickedId, output?.revealedId, ...(output?.revealedIds || [])].filter(Boolean) },
     signalAliases: { activeImpacts: '$impacts' },
     worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
     evaluate: evaluateCreatureTurn,

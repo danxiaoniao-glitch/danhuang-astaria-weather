@@ -62,6 +62,49 @@ test('stripCommonJs rejects leftover require and export forms with module contex
   assert.doesNotThrow(() => build.stripCommonJs("const { value } = require('./local');\nmodule.exports = { value };", 'fixture.js'));
 });
 
+test('import contract rejects missing local exports and missing build targets', () => {
+  assert.throws(
+    () => build.assertImportedSymbolsExist([
+      { relPath: 'a.js', rawCode: "const { missing } = require('./b');\nmodule.exports = { value };" },
+      { relPath: 'b.js', rawCode: 'const value = 1;\nmodule.exports = { value };' }
+    ]),
+    /Missing imported symbol: a\.js imports "missing" from b\.js, which does not export "missing"/
+  );
+  assert.throws(
+    () => build.assertImportedSymbolsExist([
+      { relPath: 'a.js', rawCode: "const { value } = require('./missing');\nmodule.exports = { value };" }
+    ]),
+    /Local import target missing from build order: a\.js -> missing\.js/
+  );
+});
+
+test('import contract rejects an aliased binding when the target export is missing', () => {
+  assert.throws(
+    () => build.assertImportedSymbolsExist([
+      { relPath: 'nested/a.js', rawCode: "const { value: localValue } = require('../b');\nmodule.exports = { localValue };" },
+      { relPath: 'b.js', rawCode: 'const value = 1;\nmodule.exports = { other: value };' }
+    ]),
+    /Missing imported symbol: nested\/a\.js imports "value" from b\.js, which does not export "value"/
+  );
+});
+
+
+test('top-level collision scanner rejects const, destructured, class, and function collisions', () => {
+  for (const [left, right, symbol] of [
+    ['const duplicate = 1;', 'let duplicate = 2;', 'duplicate'],
+    ['const { duplicate } = source;', 'const duplicate = 2;', 'duplicate'],
+    ['class Duplicate {}', 'function Duplicate() {}', 'Duplicate']
+  ]) {
+    assert.throws(
+      () => build.assertNoTopLevelCollisions([
+        { relPath: 'left.js', strippedCode: `${left}\n` },
+        { relPath: 'right.js', strippedCode: `${right}\n` }
+      ]),
+      new RegExp(`Top-level symbol collision: "${symbol}" declared in both left\\.js and right\\.js`)
+    );
+  }
+});
+
 test('all configured modules strip CommonJS without leaving runtime references', () => {
   for (const relPath of new Set([...build.ORDER_PLAYER, ...build.ORDER_DEV])) {
     const source = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
