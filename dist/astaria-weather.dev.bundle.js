@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-ed59e004';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-820c326c';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -22959,6 +22959,7 @@ function getAwCodexCss() {
       }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
       .aw-codex-foot {
+        position: relative; z-index: 6;
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: flex-end; gap: 8px;
         padding: 3px 7px 4px;

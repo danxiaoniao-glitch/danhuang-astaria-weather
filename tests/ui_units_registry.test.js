@@ -7458,6 +7458,7 @@ runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile d
   assert.ok(shellCss.includes('@keyframes awBookSpreadOpen') && shellCss.includes('@keyframes awBookPageTurnFade'), 'open and page-turn animations exist');
   assert.ok(css.includes('prefers-reduced-motion: reduce') && css.includes('#__aw_codex_modal__, .aw-book-spine-line'), 'reduced-motion protection covers the book shell');
   assert.ok(css.includes('.aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }'), 'collapsed token breakdown cannot protrude over the book spread');
+  assert.ok(css.includes('.aw-codex-foot {\n        position: relative; z-index: 6;'), 'book footer paints above spread page-edge shadows instead of being covered by a protruding block');
   const newShellCss = css.slice(css.indexOf('#__aw_codex_modal__[data-aw-book-theme="journal"]'), css.indexOf('.aw-codex-item {'));
   assert.ok(!newShellCss.includes('--theme-primary-bg, #8b3a2b'), 'new book shell has no dark-red primary fallback');
 });

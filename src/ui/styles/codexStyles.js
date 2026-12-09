@@ -211,6 +211,7 @@ function getAwCodexCss() {
       }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
       .aw-codex-foot {
+        position: relative; z-index: 6;
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: flex-end; gap: 8px;
         padding: 3px 7px 4px;

@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-b81e66b6';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-b7147281';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -21511,6 +21511,7 @@ animation: awBookSpreadOpen 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
 .aw-codex-foot {
+position: relative; z-index: 6;
 flex-shrink: 0;
 display: flex; align-items: center; justify-content: flex-end; gap: 8px;
 padding: 3px 7px 4px;
