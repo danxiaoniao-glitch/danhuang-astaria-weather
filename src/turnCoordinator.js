@@ -3,7 +3,7 @@ const { hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, ho
 const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety, isEnvironmentCrossTickAxis } = require('./envKernel');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluateUpdateState, compareSemVer } = require('./versioning');
-const { evaluatePhenology, preparePhenologyReplay } = require('./phenology');
+const { evaluatePhenology, createPhenologyDomain } = require('./phenology');
 const { isEnvironmentTextConfigRow, readWorldbookEnvironmentText } = require('./environmentTextConfig');
 const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource, loreScannerEvaluateEphemeris,
   findBracketedLoreTerms, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
@@ -11,14 +11,16 @@ const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, BASE_REGIONS, resolveLocation } 
 const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoPatchPayload, locateNormalizedPoint, getSubRegionShape,
   getActiveCustomLandmarks, setGeoLandmarkProvider, effGeoLandmarkBinding, effGeoLandmarkRecord, effGeoCleanLandmark, effGeoCanonical, effGeoName, effGeoError, CUSTOM_LANDMARK_KEY } = require('./effectiveGeo');
 const { evaluateCreature } = require('./creatures');
-const { biomeLexTable } = require('./biomeLexicon');
-const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
+const { biomeLexTable, biomeLexResolve, biomeLexScan } = require('./biomeLexicon');
+const { normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
+const { createMaterialDomain } = require('./floraMaterialPool');
+const { createCreatureDomain, CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
   appendCreatureDisclosureRule, buildCreatureNearEvent, buildWorldAppearPrompt, buildCreatureRadarView } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr, poolModeMultiplier } = require('./poolKernel');
 const { poolAdmMatchGeo, poolAdmParseGeo } = require('./poolAdmission');
 const { parseWorldTime, resolveOpeningTime } = require('./calendar');
-const { computeWorldWeather, computeRegionSubRegions, weatherProjectCurrentObservation, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel, weatherFixedGlobalVisible } = require('./engine');
+const { computeWorldWeather, computeRegionSubRegions, weatherProjectCurrentObservation, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel, createWeatherDomain } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
   loadMemoBook, ackMemoTurn, buildTurnKey, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
@@ -37,8 +39,22 @@ const {
 const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = require('./authoringRegistry');
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { createImpactRegistry, buildImpactIndex, collectImpactContributions } = require('./impactBridge');
-const { runVirtualGreenLightTurn, readNextTurnCues, prepareNextTurnCuesPatch,
+const { createVglRegistry, runVirtualGreenLightTurn, readNextTurnCues, prepareNextTurnCuesPatch,
   queueNextTurnCue, ackNextTurnCues, w3EntryRef, w3RefKey, w3NarrativeOnly, W3_CUE_VAR } = require('./virtualGreenLight');
+
+function turnApiNormalizeCreatureRarity(value) {
+  if (typeof value !== 'string') throw new TypeError('Invalid creature rarity');
+  return normalizeCreatureRarity(value);
+}
+function turnApiBiomeLexResolve(value) {
+  if (typeof value !== 'string') throw new TypeError('Invalid biome');
+  return biomeLexResolve(value);
+}
+function turnApiBiomeLexScan(raw, tags = []) {
+  if (typeof raw !== 'string' || (typeof tags !== 'string' && !Array.isArray(tags))
+    || (Array.isArray(tags) && tags.some(tag => typeof tag !== 'string'))) throw new TypeError('Invalid biome scan arguments');
+  return biomeLexScan(raw, tags);
+}
 
 function turnAuditPromptBlocks(text, items) {
   const ranges = [];
@@ -311,12 +327,22 @@ function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, tu
   return {envView,blackboard,effects};
 }
 
+function turnVglMetadata(descriptors) {
+  return Object.fromEntries(descriptors.filter(spec => spec.vglDomain).map(spec => [spec.id, spec.vglDomain]));
+}
+
 function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {
-  // Unnormalized pre-registry adapters are supported for older embedders. An explicit
-  // capability list, including [], always wins over the legacy builtin defaults.
-  const legacyCaps = { weather:['wakeCatalog','weatherImpactSource'], creature:['wakeCatalog','monsterDisclosure','impactConsumer'],
-    phenology:['wakeCatalog','pressureProvider','phenologyImpactSource'], material:['wakeCatalog','resourceDisclosure','impactConsumer'] };
-  const has = (spec, cap) => (spec.capabilities ?? legacyCaps[spec.id] ?? []).includes(cap);
+  // Pre-registry embedders supplied bare built-in evaluators. Borrow only their
+  // coordination contract, never sampling, persistence, or lifecycle methods.
+  const legacyFactories = new Map([[ 'weather', createWeatherDomain ], [ 'creature', createCreatureDomain ],
+    [ 'material', createMaterialDomain ], [ 'phenology', createPhenologyDomain ]]);
+  const orderedSpecs = () => domains.ordered().map(spec => {
+    if (domains.activeDomains || spec.capabilities != null || !legacyFactories.has(spec.id)) return spec;
+    const builtin = legacyFactories.get(spec.id)();
+    const keys = ['capabilities','impactSources','impactTargets','applyModifiers','preparePressureReplay','signalExports','signalAliases','signalMappings'];
+    return { ...Object.fromEntries(keys.filter(key => key in builtin).map(key => [key, builtin[key]])), ...spec };
+  });
+  const has = (spec, cap) => (spec.capabilities || []).includes(cap);
   function turnW3CollectCurrentImpacts(snapshot, outputs, active, catalogs, impactIndex) {
     const sourceRows = [];
     const addPickedSource = (entry, sourceDomain) => {
@@ -326,22 +352,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     for (const spec of active) {
       const catalog = catalogs[spec.id], output = outputs[spec.id];
       if (!output) continue;
-      if (spec.impactSources) {
-        for (const entry of spec.impactSources({catalog, snapshot, output}) || []) addPickedSource(entry, spec.id);
-        continue;
-      }
-      if (has(spec, 'phenologyImpactSource')) {
-        const picked = output.picked;
-        if (picked) addPickedSource(catalog?.all?.find(row => row.id === (picked.id || picked.codexId) || row.name === picked.name), spec.id);
-      }
-      if (!has(spec, 'weatherImpactSource')) continue;
-      const weatherCatalog = catalog;
-    const localHits = [(snapshot.currentSubRegion || snapshot.currentRegion)?.special, snapshot.localSurprise];
-    const fixedHits = (snapshot.globalPhenomena || []).filter(hit => hit.entry && weatherFixedGlobalVisible(hit.entry, snapshot.celestial));
-    for (const hit of [...localHits, ...fixedHits]) {
-      if (!hit?.name || (hit.kind === 'disaster' && hit.stage === '平息')) continue;
-      addPickedSource(weatherCatalog?.byName?.[hit.name], spec.id);
-    }
+      for (const entry of spec.impactSources?.({catalog, snapshot, output}) || []) addPickedSource(entry, spec.id);
     }
     return collectImpactContributions(sourceRows, impactIndex, { location: snapshot.location, appliesAtSlot: snapshot.time?.totalSlots }).contributions;
   }
@@ -361,11 +372,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       if (preparedReplay !== undefined || !pressureProvider) return preparedReplay;
       const phaseSnapshot = Object.freeze({ ...frozenSnapshot, environment: currentEnvView });
       const catalog = catalogs[pressureProvider.id];
-      preparedReplay = pressureProvider.preparePressureReplay
-        ? pressureProvider.preparePressureReplay({ snapshot: phaseSnapshot, history, catalog, blackboard, turnCtx }) ?? null
-        : has(pressureProvider, 'phenologyImpactSource') ? preparePhenologyReplay(phaseSnapshot, history, phenologyExtensions, {
-          msgId: turnCtx.msgId, pickedEntries: catalog?.all || [], blackboard
-        }) : null;
+      const replayHook = pressureProvider.preparePressureReplay || pressureProvider.prepareReplay;
+      preparedReplay = typeof replayHook === 'function'
+        ? replayHook({ snapshot: phaseSnapshot, history, catalog, blackboard, turnCtx, extensions: phenologyExtensions }) ?? null
+        : null;
       return preparedReplay;
     };
     const ensurePressure = () => {
@@ -378,7 +388,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     };
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
-    const specs = domains.ordered();
+    const specs = orderedSpecs();
+    const signalExports = {};
     const policies = new Map(specs.map(spec => [spec.id, pools.getPoolPolicy(spec.id)]));
     const canEvaluate = spec => policies.get(spec.id).enabled && !(turnCtx.pureChassisMode && spec.skipSamplingInPureChassis);
     const active = domains.activeDomains?.(canEvaluate) ?? specs.filter(canEvaluate);
@@ -386,19 +397,16 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const catalogs = Object.fromEntries(active.map(spec => [spec.id, domains.getCatalog(spec.id)]));
     const impactRegistry = createImpactRegistry({defaults:false});
     for (const spec of active) {
-      if (spec.impactSources || has(spec,'weatherImpactSource') || has(spec,'phenologyImpactSource')) impactRegistry.registerSource(spec.id);
-      const defaults = has(spec,'monsterDisclosure') ? [{label:'生物',domain:'creature',subkind:'monster',getEntries:c=>c[spec.id]}]
-        : has(spec,'resourceDisclosure') ? [{label:'植物',domain:'creature',subkind:'plant',getEntries:c=>c[spec.id]?.plants},
-          {label:'材料',domain:'material',getEntries:c=>c[spec.id]}] : [];
-      for (const target of spec.impactTargets ?? defaults) impactRegistry.registerTarget(target);
+      impactRegistry.registerDescriptor(spec);
     }
     const impactIndex = buildImpactIndex(catalogs, impactRegistry);
-    const pressureProvider = active.find(spec => has(spec, 'pressureProvider'));
+    const pressureProvider = active.find(spec => spec.preparePressureReplay || spec.prepareReplay || has(spec, 'pressureProvider'));
     const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
     const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
     const monsterId = active.find(spec => has(spec, 'monsterDisclosure'))?.id;
     const resourceId = active.find(spec => has(spec, 'resourceDisclosure'))?.id;
-    const nextTurnCues = domainFrozenDto(turnCtx.preparedCues ?? readNextTurnCues(vars, catalogs));
+    const metadata = turnVglMetadata(active);
+    const nextTurnCues = domainFrozenDto(turnCtx.preparedCues ?? readNextTurnCues(vars, catalogs, createVglRegistry({ metadata })));
     for (const spec of specs) {
       const catalog = domains.getCatalog(spec.id);
       const policy = policies.get(spec.id);
@@ -412,11 +420,30 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         ...(spec === pressureProvider ? { preparedReplay: ensurePressureReplay() } : {}),
-        upstream: domainFrozenDto(Object.fromEntries([...spec.consumes,...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
+        upstream: domainFrozenDto(Object.fromEntries([...(spec.consumes || []),...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
-      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot, upstream:args.upstream, phenologyState:args.upstream[phenomenonId],
-        creatureCatalog:catalogs[monsterId], prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
-        recentChatText:Object.freeze(recentChatText), activeImpacts:Object.freeze(activeImpacts),
+      const signals = {};
+      const aliases = {};
+      const impacts = domainFrozenDto(activeImpacts);
+      const readPath = path => path.split('.').reduce((value, key) => value?.[key], args.upstream);
+      for (const [name, path] of Object.entries(spec.signalMappings || {})) {
+        if (typeof path === 'string') {
+          const value = readPath(path);
+          if (value !== undefined) signals[name] = value;
+        } else if (typeof path === 'function') {
+          const value = path({ upstream:args.upstream, blackboard, impacts });
+          if (value !== undefined) signals[name] = value;
+        }
+      }
+      for (const [alias, source] of Object.entries(spec.signalAliases || {})) {
+        const value = source === '$impacts' ? impacts : readPath(source);
+        if (value !== undefined) aliases[alias] = value;
+      }
+      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot,
+        ...Object.assign({}, ...Object.keys(args.upstream).map(id => signalExports[id])), ...aliases,
+        signals:domainFrozenDto(signals), impacts, upstreamContext:args.upstream, upstream:args.upstream,
+        prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
+        recentChatText:Object.freeze(recentChatText),
         occultSystemEnabled: typeof vars?.astaria_occult_system_enabled === 'boolean' ? vars.astaria_occult_system_enabled
           : turnCtx.occultSystemEnabled === true,
         nextTurnCues });
@@ -430,8 +457,11 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         pressureReady = true;
       }
       if (policy.enabled && !silent) {
-        const modifiers = spec.applyModifiers?.(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}))
-          ?? (!spec.applyModifiers && has(spec,'monsterDisclosure') ? {environmentPatch:result?.environmentModifier, ecologyMultiplier:result?.ecologyMultiplier} : null);
+        signalExports[spec.id] = Object.fromEntries(Object.entries(spec.signalExports || {}).map(([name, select]) => {
+          const value = select({ output: outputs[spec.id], catalog });
+          return [name, value === catalog || value === outputs[spec.id] ? value : domainFrozenDto(value)];
+        }));
+        const modifiers = spec.applyModifiers?.(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}));
         const applied = turnW3ApplyModifiers(spec,modifiers,currentEnvView,blackboard,snapshot,turnCtx);
         currentEnvView = applied.envView;
         blackboard = applied.blackboard;
@@ -472,7 +502,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const catalogRows = active.flatMap(spec => {
           const catalog = catalogs[spec.id];
           if (spec.wakeCatalogRows) return spec.wakeCatalogRows({catalog, output:outputs[spec.id]}) || [];
-          if (!has(spec,'wakeCatalog')) return [];
+          if (!spec.vglDomain && !has(spec,'wakeCatalog')) return [];
           return (catalog?.all || []).map(entry => ({ entry,
             domain: entry.subkind === 'plant' ? 'creature' : spec.id,
             subkind: entry.subkind || (has(spec,'monsterDisclosure') ? 'monster' : undefined) }));
@@ -496,7 +526,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const plantFar = resources.plantFar;
         const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, unlocked: false,
           nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
-        const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,cues:nextTurnCues,occupied,
+        const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
           plantNear: resources.plantNear, plantFar: plantFarText,
           renderCreatureSlot: lines => {
             const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
@@ -533,7 +563,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const patch = {};
     const views = {};
     const floors = {};
-    for (const spec of domains.ordered()) {
+    for (const spec of orderedSpecs()) {
       let result = evaluated.outputs[spec.id];
       const { state, policy, silent } = evaluated.journals[spec.id];
       const catalog = domains.getCatalog(spec.id);
@@ -688,8 +718,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   }
   const varsNow = () => runtimeReads().vars;
   const occultEnabled = () => typeof varsNow().astaria_occult_system_enabled === 'boolean' ? varsNow().astaria_occult_system_enabled : prefsStore.get('occultSystemEnabled') === true;
-  const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
-    creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
+  const w3CatalogMap = () => Object.fromEntries(domains.ordered().map(spec => [spec.id, domains.getCatalog(spec.id)]));
+  const cueRegistry = () => createVglRegistry({ metadata: turnVglMetadata(domains.ordered()) });
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
   function normalizeCodexRef(refOrDomain, maybeEntryId, maybeSubkind) {
     const ref = refOrDomain && typeof refOrDomain === 'object' ? refOrDomain
@@ -721,19 +751,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     chatVars.invalidate?.(); runtimeReadCache = null;
     return normalized;
   }
-  function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap())); }
+  function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap(), cueRegistry())); }
   function queueNextTurnCueRuntime(cue) {
     let result;
     chatVars.run(() => {
       const vars = varsNow();
-      result = queueNextTurnCue(vars, cue, w3CatalogMap());
+      result = queueNextTurnCue(vars, cue, w3CatalogMap(), cueRegistry());
       if (result.changed) h.insertOrAssignVariables(result.patch, { type: 'chat' });
     });
     if (result?.changed) publishApi?.(['cues']);
     return domainFrozenDto(result);
   }
   function prepareNextTurnCuesPatchRuntime(identity = {}) {
-    return prepareNextTurnCuesPatch(varsNow(), w3CatalogMap(), identity);
+    return prepareNextTurnCuesPatch(varsNow(), w3CatalogMap(), identity, cueRegistry());
   }
   function prepareNextTurnCuesRuntime(identity = {}) {
     const result = prepareNextTurnCuesPatchRuntime(identity);
@@ -1436,6 +1466,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         listLandmarks, getLandmark, previewLandmark, createLandmark, updateLandmark, removeLandmark, exportLandmarks, importLandmarks,
         landmarks: {list:listLandmarks,get:getLandmark,preview:previewLandmark,create:createLandmark,update:updateLandmark,remove:removeLandmark,exportJSON:exportLandmarks,importJSON:importLandmarks},
         getCurrentView: () => STATE.lastSnapshot?.environment || null,
+        biomeLexResolve: turnApiBiomeLexResolve,
+        biomeLexScan: turnApiBiomeLexScan,
         getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
           const row = snapOverride?.regions?.[regionId];
           if (!row) return null;
@@ -1474,11 +1506,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig
       },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
-      injection: { registerSlot: injection.registerOwnedSlot || injection.registerSlot, previewTokenStats: previewTurnTokenStats,
+      injection: { registerSlot: injection.registerOwnedSlot || injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
       authoring: { ...Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
+         normalizeCreatureRarity: turnApiNormalizeCreatureRarity,
          registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig, registerPhenologyProjection: environmentExtensions.registerPhenologyProjection },
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,

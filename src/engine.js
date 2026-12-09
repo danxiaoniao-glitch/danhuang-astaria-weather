@@ -1097,6 +1097,13 @@ function getEntryAxisTarget(entry, reg, cel, dt) {
 function createWeatherDomain() {
   return { id: 'weather', label: '气象', version: 1, capabilities: ['wakeCatalog','weatherImpactSource'],
     codexViews: [{ id: 'weather', domain: 'weather', label: '天象', kind: 'weather', capabilities: ['codex','search','prewarm'] }],
+    impactSources({ snapshot, catalog }) {
+      const local = snapshot.currentSubRegion || snapshot.currentRegion;
+      const fixed = (snapshot.globalPhenomena || []).filter(hit => hit.entry && weatherFixedGlobalVisible(hit.entry, snapshot.celestial));
+      return [local?.special, snapshot.localSurprise, ...fixed]
+        .filter(hit => hit?.name && !(hit.kind === 'disaster' && hit.stage === '平息'))
+        .map(hit => catalog?.byName?.[hit.name]).filter(Boolean);
+    },
     worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
     evaluate: ({ envView }) => ({ environment: envView }) };
 }

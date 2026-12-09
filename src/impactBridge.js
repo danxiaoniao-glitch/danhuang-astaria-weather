@@ -19,13 +19,21 @@ function createImpactRegistry({ defaults = true } = {}) {
     if (!domain || typeof getEntries !== 'function') throw new TypeError('Impact target requires domain and getEntries');
     return add(targets, impactName(label), Object.freeze({ domain, subkind, getEntries }));
   }
+  function registerDescriptor(spec) {
+    const undo = [];
+    try {
+      if (spec.impactSources) undo.push(registerSource(spec.id));
+      for (const target of spec.impactTargets || []) undo.push(registerTarget(target));
+    } catch (error) { for (const dispose of undo.reverse()) dispose(); throw error; }
+    return () => { for (const dispose of undo.splice(0).reverse()) dispose(); };
+  }
   if (defaults) {
     registerSource('weather'); registerSource('phenology');
     registerTarget({ label: '生物', domain: 'creature', subkind: 'monster', getEntries: c => c.creature });
     registerTarget({ label: '植物', domain: 'creature', subkind: 'plant', getEntries: c => c.plants ?? c.material?.plants });
     registerTarget({ label: '材料', domain: 'material', getEntries: c => c.material });
   }
-  return Object.freeze({ registerSource, registerTarget, hasSource: domain => sources.has(impactName(domain)),
+  return Object.freeze({ registerSource, registerTarget, registerDescriptor, hasSource: domain => sources.has(impactName(domain)),
     resolveLabel: label => targets.get(impactName(label)), listTargets: () => [...targets.values()] });
 }
 

@@ -12,7 +12,7 @@ const { GEO_BIOME_LABELS, biomeLexResolve } = require('./catalog/geoCatalog');
 const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
 const { rand01, pickPoolRow, poolModeMultiplier } = require('./poolKernel');
-const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
+const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { readAstariaRuleBlock } = require('./weatherRuleEngine');
 const { getEffectiveGeo } = require('./effectiveGeo');
 const FLORA_MATERIAL_WILD_APPEAR_CHANCE = .34;
@@ -328,7 +328,8 @@ function floraMaterialParseW3ResourceEntries(rows) {
     const rule = authored.rule;
     entry.rule = rule;
     entry.diagnostics.push(...authored.diagnostics);
-    entry.geoDenied = natural.geoDenied;
+    entry.geoDenied = natural.geoDenied || entry.geoDenied || entry.xsm?.geoDenied;
+    if(natural.hasErrors||entry.xsm?.hasErrors||entry.geoDenied)entry.admission=xsmFailClosedAdmission(entry.admission);
     const geoFields = { ...entry.fields };
     // Authored include tiers form one union; an inferred W3 全大陆 must not swallow an explicit leaf.
     if (['regionIds','wholeRegionIds','subRegionIds','locationInRegion'].some(key => Object.hasOwn(rule,key))) {
@@ -380,6 +381,12 @@ function floraMaterialCreateDomain() {
     return { ...seen, sectionFloors: { ...state.sectionFloors, [event.entryId]: sections } };
   };
   return { id: 'material', label: '植物与材料', version: 1, optionalConsumes: ['weather','creature','phenology'], capabilities: ['wakeCatalog','resourceDisclosure','impactConsumer'],
+    signalMappings: { phenomenon: 'phenology.picked' },
+    signalAliases: { activeImpacts: '$impacts' },
+    impactTargets: [
+      { label: '植物', domain: 'creature', subkind: 'plant', getEntries: catalogs => catalogs.material?.plants },
+      { label: '材料', domain: 'material', getEntries: catalogs => catalogs.material }
+    ],
     codexViews: [
       { id: 'plant', pageId: 'creature', domain: 'material', subkind: 'plant', label: '植物', kind: 'plant', capabilities: ['codex','search','prewarm'] },
       { id: 'material', domain: 'material', label: '材料', kind: 'material', capabilities: ['codex','search','prewarm'] }
@@ -408,7 +415,7 @@ function floraMaterialCreateDomain() {
         ...(evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }])];
     },
-    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [], upstream = {} }) {
+    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [] }) {
       const site = { environment: envView, regionId: envView.location?.regionId, subRegionId: envView.location?.subRegionId,
         siteName: envView.location?.landmark?.name || envView.location?.raw, siteTags: envView.location?.siteTags || envView.location?.tags,
         isOutdoor: envView.location?.isOutdoor, month: envView.time?.month, periodId: envView.time?.periodId,
@@ -420,7 +427,8 @@ function floraMaterialCreateDomain() {
       const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site,
         resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy,
-        localNames: [envView.weather?.specialName, upstream.phenology?.picked?.name, ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
+        localNames: [envView.weather?.specialName, signalCtx?.signals?.phenomenon?.name,
+          ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
       const regionalMaterialCapsule = floraMaterialBuildRegionalMaterialCapsule(catalog, site);
       // Materials are static encyclopedia entries in 2.1 unless explicitly linked via guaranteed `影响：` hyperlinks.
       resources.materials = (resources.materials || []).filter(row => row.guaranteedEffective);
@@ -494,7 +502,8 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         ?? averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
       const modeMultiplier = poolModeMultiplier(mode);
       const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
-      const localGatePassed = entry.admission?.channel !== 'codex_only' && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
+      const localGatePassed = entry.admission?.channel !== 'codex_only' && entry.admission?.reason !== 'xsm_rule_error'
+        && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
       const impact = combineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
       const { requested = [], required = [], unresolved = [], affinityMatched: matched, hardGate } = gate.terrain;
       // Same weights as biomeLexAffinity, using the resource terrain matcher (which also knows resource-only tags).

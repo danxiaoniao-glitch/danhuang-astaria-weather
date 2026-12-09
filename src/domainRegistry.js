@@ -107,12 +107,26 @@ function createDomainRegistry() {
       }
       return [...new Set(value)];
     };
+    for (const hook of ['impactSources','preparePressureReplay','prepareReplay']) {
+      if (spec[hook] != null && typeof spec[hook] !== 'function') throw new TypeError(`Invalid ${hook} for ${spec.id}`);
+    }
+    for (const field of ['signalExports','signalMappings','signalAliases']) {
+      const map = spec[field];
+      if (map == null) continue;
+      if (typeof map !== 'object' || Array.isArray(map) || Object.values(map).some(value =>
+        !(field !== 'signalAliases' && typeof value === 'function') && !(field !== 'signalExports' && typeof value === 'string' && value.length))) {
+        throw new TypeError(`Invalid ${field} for ${spec.id}`);
+      }
+    }
+    if (spec.vglDomain != null && (typeof spec.vglDomain !== 'object' || Array.isArray(spec.vglDomain))) {
+      throw new TypeError(`Invalid vglDomain for ${spec.id}`);
+    }
     if (spec.order != null && !Number.isFinite(spec.order)) throw new TypeError(`Invalid order for ${spec.id}`);
     return domainFrozenDto({ ...spec, capabilities: names(spec.capabilities, 'capabilities'),
       requiredCapabilities: names(spec.requiredCapabilities, 'requiredCapabilities'),
       optional: spec.optional !== false, defaultEnabled: spec.defaultEnabled !== false,
       order: spec.order ?? 0, optionalConsumes: names(spec.optionalConsumes, 'optionalConsumes'),
-      catalogKind: spec.catalogKind || spec.id,
+      catalogKind: spec.catalogKind || spec.id, vglDomain: spec.vglDomain ?? null,
       subkind: spec.subkind ?? null, promptSlot: spec.promptSlot ?? null,
       journal: spec.journal ?? null, codex: spec.codex ?? null, pool: spec.pool ?? null,
       persistence: createDescriptorPersistence(spec.persistence),

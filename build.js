@@ -124,13 +124,18 @@ const ORDER_PLAYER = [
   'main.js'
 ];
 
-const ORDER_DEV = (() => {
-  const idx = ORDER_PLAYER.indexOf('ui/map/mapSubRegionHighlight.js');
-  if (idx < 0) return [...ORDER_PLAYER, 'ui/map/mapDevLassoTool.js'];
-  const copy = ORDER_PLAYER.slice();
+function createDevOrder(playerOrder) {
+  const marker = 'ui/map/mapSubRegionHighlight.js';
+  const idx = playerOrder.indexOf(marker);
+  if (idx < 0) {
+    throw new Error(`[build.js] ORDER_DEV cannot be constructed: required insertion marker "${marker}" is missing from ORDER_PLAYER`);
+  }
+  const copy = playerOrder.slice();
   copy.splice(idx + 1, 0, 'ui/map/mapDevLassoTool.js');
   return copy;
-})();
+}
+
+const ORDER_DEV = createDevOrder(ORDER_PLAYER);
 
 function stripCommonJs(code, filename) {
   // Keep generated bundles stable regardless of the checkout's working-tree EOL.
@@ -139,6 +144,13 @@ function stripCommonJs(code, filename) {
   let out = code.replace(/^\s*const\s+\{[^{}]*\}\s*=\s*require\(['"](?:\.\.?\/)+[^'"]+['"]\);\s*\r?\n?/gm, '');
   // Remove trailing module.exports = { ... }; (including pure re-export files where require was stripped above)
   out = out.replace(/(?:^|\r?\n)\s*module\.exports\s*=\s*\{[\s\S]*?\};\s*$/m, '\n');
+  const residue = [];
+  if (/\brequire\s*\(/.test(out)) residue.push('require(');
+  if (/\bmodule\s*\.\s*exports\b/.test(out)) residue.push('module.exports');
+  if (/\bexports\s*\./.test(out)) residue.push('exports.');
+  if (residue.length) {
+    throw new Error(`[build.js] CommonJS residue after stripCommonJs in ${filename}: ${residue.join(', ')}`);
+  }
   return `// ---- ${filename} ----\n${out.trim()}\n`;
 }
 
@@ -594,6 +606,12 @@ function buildEdition(opts) {
   const isDev = Boolean(opts && opts.isDev);
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   const order = isDev ? ORDER_DEV : ORDER_PLAYER;
+  for (const relPath of order) {
+    const absolutePath = path.join(SRC, relPath);
+    if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
+      throw new Error(`[build.js] Build order references missing module: ${relPath}`);
+    }
+  }
   if (!order.includes('ui/map/mapCustomLandmarks.js') && /require\(['"]\.\/mapCustomLandmarks['"]\)/.test(fs.readFileSync(path.join(SRC, 'ui/map/mapVeilAndFx.js'), 'utf8'))) {
     throw new Error('mapVeilAndFx requires missing ui/map/mapCustomLandmarks.js');
   }
@@ -784,6 +802,6 @@ function build(opts) {
   return { player, dev, loader, manifest, outputDir };
 }
 
-module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, stripCommonJs, assertNoTopLevelCollisions, UI_MODULES };
+module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, stripCommonJs, assertNoTopLevelCollisions, UI_MODULES, CATALOG_MODULES, ORDER_PLAYER, ORDER_DEV, createDevOrder };
 
 if (require.main === module) build();

@@ -507,14 +507,19 @@ function mergeThreeLayerRules(inferred,legacy,validated){
 }
 function compileXsmNaturalYaml(rawContent,domain,effectiveGeo,context){
   const split=splitEntrySections(rawContent,domain),ir=normalizeToXsmIR(parseSafeNaturalYaml(split),domain,effectiveGeo);
-  return {split,...validateXsmIR({...ir,...context})};
+  const validated=validateXsmIR({...ir,...context});
+  const diagnostics=xsmYamlOrdered(validated.diagnostics);
+  return {split,...validated,diagnostics,hasErrors:diagnostics.some(d=>d.severity==='error'),sourceMap:xsmYamlLeafRecords(validated)};
 }
 
 // V2 worldbooks keep their rule fields as ordinary dossier lines rather than an
 // XSM rule section. Compile one canonical W3 dossier path for every static domain;
 // the raw dossier remains the source of truth and unknown prose is never guessed.
 function w3CompileRules(dossier,domain,effectiveGeo){
-  const fields=dossier?.fields||{}, patch={}, diagnostics=[];
+  const fields=dossier?.fields||{}, patch={}, diagnostics=[], sourceMap={}, items=[];
+  const recordFor=(...keys)=>keys.map(key=>dossier?.records?.[key]).find(Boolean);
+  const source=(path,...keys)=>{const record=recordFor(...keys);if(record)sourceMap[path]={layer:1,line:record.line,fieldPath:record.key};return record;};
+  const issue=(code,field,message,suggestion,record)=>diagnostics.push(xsmYamlDiagnostic(code,record?.line??1,field,message,suggestion));
   const text=(...keys)=>keys.map(key=>String(fields[key]??'').trim()).find(Boolean)||'';
   const words=value=>String(value||'').split(/[、，,；;\/／+和及]/).map(x=>x.trim()).filter(Boolean);
   const enumMap=(value,map)=>map[words(value)[0]];
@@ -571,7 +576,7 @@ function w3CompileRules(dossier,domain,effectiveGeo){
       if(!axis)continue;
       const range=interval(match[2].replace(/℃|°C/gi,''));
       if(range&&(axis==='celsius'||range[0]>=0&&range[1]<=100))axes[axis]=range;
-      else diagnostics.push({code:'INVALID_AXIS_RANGE',field:match[1].trim()});
+      else issue('INVALID_AXIS_RANGE',`三维约束.${match[1].trim()}`,'轴区间无效或超出允许范围。','使用合法的闭区间；寒暑、水汽、魔力范围为 0~100。',recordFor('三维约束'));
     }
     if(Object.keys(axes).length)patch.axes=axes;
   } else if(domain==='plant' || domain==='material'){
@@ -595,7 +600,8 @@ function w3CompileRules(dossier,domain,effectiveGeo){
           const range=parts && interval(parts[2].replace(/℃|°C/gi,''));
           if(!axis||!range||(axis!=='celsius'&&(range[0]<0||range[1]>100))) {
             valid=false;
-            diagnostics.push({code:'INVALID_AXIS_RANGE',field:key||line});
+            const sourceKey=[...(key?['三维约束','三维偏好']:[])].find(candidate=>recordFor(candidate));
+            issue('INVALID_AXIS_RANGE',`${sourceKey||'三维约束'}.${key||line}`,'三维约束中的轴区间无效或超出允许范围。','补全有效区间，并确保寒暑、水汽、魔力范围在 0~100 内。',recordFor(sourceKey||'三维约束','三维约束','三维偏好'));
           } else axes[axis]=axes[axis] ? [Math.max(axes[axis][0],range[0]),Math.min(axes[axis][1],range[1])] : range;
         }
       }
@@ -618,7 +624,32 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     const category=text(domain==='plant'?'植物分类':'材料分类');if(category)patch.category=category;
     const grade=text('品质与层级');if(grade)patch.grade=grade;
   }
-  return {ir:{domain,protocol:xsmYamlProtocols[domain]||'custom-rules',fields},patch,diagnostics};
+  const sourceFields={
+    biomeIds:['出现地貌','栖息地貌','栖息地','常见地带'],monthSpec:['时令','适用月份','适用月份范围'],periodSpec:['出现时段','触发时段','活动时段','显现时机','时段'],
+    skyGroups:['天色前提'],valence:['现象分类','现象性质'],severity:['现象烈度'],volume:['现象归卷'],slotGates:['关联趋势'],
+    ecologicalProfile:['作息偏好','三维偏好','栖息地貌','出现地貌'],plantAxisGate:['三维约束','三维偏好'],sizeClass:['体型档位'],trophicRole:['食性角色'],sociality:['社会习性'],
+    tier:['天象层级','气象层级'],iconLabel:['气象图标','图标'],axes:['三维约束','三维偏好'],monthsText:['时令','适用月份','适用月份范围'],
+    periodsText:['触发时段','时段'],terrainText:['出现地貌','栖息地貌'],geoText:['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带'],
+    baseWeight:['稀有权重','基础权重','权重'],sourceCreature:['来源生物','关联来源'],impactText:['影响'],category:[domain==='plant'?'植物分类':'材料分类'],grade:['品质与层级']
+  };
+  const walk=(value,path)=>{
+    if(value&&typeof value==='object'&&!Array.isArray(value)){for(const [key,child] of Object.entries(value))walk(child,path?`${path}.${key}`:key);return;}
+    const root=path.split('.')[0],record=source(path,...(sourceFields[root]||[]));
+    items.push({space:'entity',key:path.split('.').at(-1),target:path.split('.'),fieldPath:record?.key||path,line:record?.line??1,value,status:'valid'});
+  };
+  for(const [key,value] of Object.entries(patch))walk(value,key);
+  const ordered=xsmYamlOrdered(diagnostics),geo=poolAdmParseGeo(fields,effectiveGeo);
+  const geoDeclared=['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带'].some(key=>String(fields[key]??'').trim());
+  const geoDenied=Boolean(geoDeclared&&geo.unresolved.length&&!geo.regionIds.length&&!geo.subRegionIds.length&&!geo.places.some(place=>place.parents.length));
+  if(geoDenied){const record=source('geoScope','出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带');
+    issue('UNKNOWN_GEO_NAME','地理范围',`地理范围无法解析：${geo.unresolved.join('、')}。`,'改用唯一有效的大区、子区或地标名称。',record);}
+  const finalDiagnostics=xsmYamlOrdered(diagnostics);
+  const ir={version:1,domain,protocol:xsmYamlProtocols[domain]||'custom-rules',items,diagnostics:finalDiagnostics};
+  return {ir,patch,diagnostics:finalDiagnostics,sourceMap,geoDenied,hasErrors:finalDiagnostics.some(d=>d.severity==='error')};
+}
+function xsmFailClosedAdmission(admission,reason='xsm_rule_error'){
+  if(!admission)return admission;
+  return Object.freeze({...admission,poolEligible:false,reason,badgeText:'规则错误 · 不进入随机池'});
 }
 function stripXsmRuleSectionsForProse(rawContent,domain){
   return splitEntrySections(rawContent,domain).narrativeBody.replace(/<%#[\s\S]*?%>/g,'');
@@ -780,4 +811,4 @@ function serializeXsmNaturalYaml(domain,form){
 }
 
 module.exports={w3CompileRules,splitEntrySections,parseSafeNaturalYaml,normalizeToXsmIR,validateXsmIR,mergeThreeLayerRules,compileXsmNaturalYaml,stripXsmRuleSectionsForProse,serializeXsmNaturalYaml,
-  xsmYamlLeafRecords,xsmYamlComparable,xsmYamlEditNatural,xsmYamlStripSpans,xsmYamlConversionError,xsmYamlEqual,xsmYamlMerge,xsmYamlGet,xsmYamlSet,w3CompileRules};
+  xsmYamlLeafRecords,xsmYamlComparable,xsmYamlEditNatural,xsmYamlStripSpans,xsmYamlConversionError,xsmYamlEqual,xsmYamlMerge,xsmYamlGet,xsmYamlSet,xsmFailClosedAdmission,w3CompileRules};

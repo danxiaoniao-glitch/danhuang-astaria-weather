@@ -1,11 +1,28 @@
-const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY } = require('./storageAdapter');
+const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY, registerDomainStorage, domainStorageJournalKeys } = require('./storageAdapter');
 const { loadChasePins, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy } = require('./bridge');
 const { loadCreatureJournal, replayCreatureJournal } = require('./creatureJournal');
 const { domainFrozenDto } = require('./domainRegistry');
 
 function createPoolCodexService(domains, storage, legacy = {}) {
-  const journalKey = id => `astaria_domain_${id}_journal`;
+  const defaultJournalKey = id => `astaria_domain_${id}_journal`;
   const poolKey = id => `__astaria_domain_${id}_pool__`;
+  const registeredStorage = new Map();
+  const storageKey = (id, descriptor = domains.getDescriptor?.(id)) =>
+    id === 'creature' ? 'astaria_creature_journal' : descriptor?.persistence?.journalKey || defaultJournalKey(id);
+  const registerStorageFor = (id, descriptor = domains.getDescriptor?.(id)) => {
+    const persistence = descriptor?.persistence;
+    const namespaced = persistence?.storageMode === 'namespaced';
+    if (!namespaced && id !== 'creature') return;
+    const key = storageKey(id, descriptor);
+    const prior = registeredStorage.get(id);
+    if (prior?.key === key) return;
+    prior?.remove?.();
+    const remove = registerDomainStorage({ id, journalKey: key,
+      storageMode: persistence?.storageMode || (id === 'creature' ? 'legacy-adapter' : 'namespaced'),
+      descriptorId: id });
+    registeredStorage.set(id, { key, remove });
+  };
+  for (const spec of domains.ordered?.() || []) registerStorageFor(spec.id, spec);
   function getPoolPolicy(id) {
     if (legacy[id]) return domainFrozenDto(legacy[id].read());
     let saved;
@@ -21,7 +38,8 @@ function createPoolCodexService(domains, storage, legacy = {}) {
   function readJournal(id, vars, cutoff = Infinity) {
     if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff);
     if (id === 'creature') return loadCreatureJournal(vars, cutoff);
-    return (Array.isArray(vars[journalKey(id)]) ? vars[journalKey(id)] : []).filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
+    const key = storageKey(id);
+    return (Array.isArray(vars[key]) ? vars[key] : []).filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
   }
   function replay(id, events) {
     if (legacy[id]?.replay) return legacy[id].replay(events);
@@ -40,10 +58,16 @@ function createPoolCodexService(domains, storage, legacy = {}) {
       const next = { ...event, floor };
       if (!events.some(existing => JSON.stringify(existing) === JSON.stringify(next))) events.push(next);
     }
-    return { state: replay(id, events), patch: { [journalKey(id)]: events } };
+    return { state: replay(id, events), patch: { [storageKey(id)]: events } };
   }
   return Object.freeze({ getPoolPolicy, patchPolicy, readJournal, replay, stageEvents,
-    journalKeys: () => ['astaria_creature_journal', ...domains.ordered().filter(spec => spec.persistence?.storageMode === 'namespaced').map(spec => journalKey(spec.id))] });
+    registerDomainStorage: registerStorageFor,
+    journalKeys: () => {
+      const specs = domains.ordered();
+      for (const spec of specs) registerStorageFor(spec.id, spec);
+      return [...new Set(['astaria_creature_journal', ...domainStorageJournalKeys(),
+        ...specs.filter(spec => spec.persistence?.storageMode === 'namespaced').map(spec => storageKey(spec.id, spec))])];
+    } });
 }
 
 function createLegacyPoolAdapters(host, creature, prefs, writePreference) {

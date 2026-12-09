@@ -1,6 +1,6 @@
 const { weatherLegacyPresets, META_SKIP_NAMES, MICRO_NAMES, SOVEREIGN_NAMES, GRACE_NAMES, CELESTIAL_NAMES, MANA_NAMES, EXAMPLE_PAREN_RE, RHETORICAL_EXAMPLE_RE, MACRO_BROAD_ALIASES, DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, weatherPrunePresetConstraints, weatherMergeDossierRule, parseWeatherEffectFields } = require('./weatherRuleEngine');
-const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR, w3CompileRules } = require('./xsmYamlCompiler');
+const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR, w3CompileRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 const { readWorldbookEnvironmentText } = require('./environmentTextConfig');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
@@ -317,16 +317,18 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   const rawCategory = resourceFallback
     ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
     : fields['植物分类'] || fields['材料分类'] || fields['生物分类'] || '';
-  const admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,subkind,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,hasPoolPrerequisites:()=>{
+  let admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,subkind,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,hasPoolPrerequisites:()=>{
     if(subkind==='plant') return true; // The regional resource gates decide local eligibility.
     if(domain==='creature') return Number.isFinite(Number(fields['生命层级']))||Boolean(fields['三维偏好']||fields['三维约束']);
     if(domain==='phenology') return Boolean(compiled?.patch?.slotGates?.length||fields['安全度']||fields['安全']);
     return Boolean(fields['天象层级']||fields['气象层级']||fields['现象分类']||fields['现象归卷']);
   }}):null;
+  if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
   const geoScope = role==='entry' ? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
+    ...(compiled?{xsm:compiled,geoDenied:compiled.geoDenied,diagnostics:compiled.diagnostics}:{}),
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
     impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
     ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) }
@@ -819,7 +821,8 @@ function parseLoreEntries(rawEntries, opts) {
     const dossierScope=compiledDossier?.geo?.dossierScope || w3Entity?.geoScope;
     const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&dossierScope?.declared?dossierScope:null;
     const cadence = Object.fromEntries(loreScannerAdmissionFields.map(key => [key, w3Entity?.fields?.[key] || fields[key] || extractField(body, [key])]));
-    const admission=poolAdmResolve({name,body:content,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
+    let admission=poolAdmResolve({name,body,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
+    if((hasNatural&&natural.hasErrors)||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     if (admission.poolEligible === false) {
       rule.pool = { ...rule.pool, randomEligible: false };
       delete rule.pool.priorityStep;

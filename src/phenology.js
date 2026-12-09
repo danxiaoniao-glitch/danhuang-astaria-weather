@@ -697,6 +697,14 @@ function createPhenologyExtensions() {
 function createPhenologyDomain(extensions, environmentExtensions) {
   return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
     codexViews: [{ id: 'phenology', domain: 'phenology', label: '现象', kind: 'phenology', capabilities: ['codex','search','prewarm'] }],
+    preparePressureReplay({ snapshot, history, catalog, blackboard, turnCtx, extensions: fallback }) {
+      return preparePhenologyReplay(snapshot, history, extensions ?? fallback, { msgId: turnCtx.msgId, pickedEntries: catalog?.all || [], blackboard });
+    },
+    impactSources({ output, catalog }) {
+      const hit = output.picked;
+      const row = hit && catalog?.all?.find(entry => (hit.id != null && entry.id === hit.id) || (hit.codexId != null && entry.id === hit.codexId) || entry.name === hit.name);
+      return row ? [row] : [];
+    },
     evaluate: args => evaluateDomainPhenology(args, extensions, false, environmentExtensions?.getEnvironmentText().phenology),
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true, environmentExtensions?.getEnvironmentText().phenology) };
 }

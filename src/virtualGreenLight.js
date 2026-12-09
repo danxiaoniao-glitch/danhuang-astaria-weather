@@ -8,6 +8,36 @@ const W3_OCCULT_ANCHOR = '[超凡材料体系准则] 神秘学材料须遵循灵
 const W3_PASSIVE_BOUNDARY = '引用边界: 以上词条因对话/环境提及而唤醒以保证设定一致；若非主角身处对应产地且具备获取条件，仅作谈资、见闻或既有库存描写，严禁违背时令地貌凭空刷新在脚下。';
 const W3_STORY_DIRECTIVE = '[玩家指定本轮引入线索] 请在本轮叙事中顺畅自然地让上述词条（或其直接线索/实物/见闻）切入当前场景，贴合上下文逻辑，不生硬报菜名。';
 const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' });
+const VGL_DEFAULT_DOMAINS = Object.freeze({
+  weather: Object.freeze({ label: '天象', passive: false, quotaBucket: 'weatherPheno', capKey: 'capWeatherPheno', cap: 1, receiptSlot: 'material' }),
+  phenology: Object.freeze({ label: '现象', passive: false, quotaBucket: 'weatherPheno', capKey: 'capWeatherPheno', cap: 1, receiptSlot: 'material' }),
+  creature: Object.freeze({ label: '生物', passive: true, quotaBucket: 'monster', capKey: 'capMonsterBlue', cap: 2, receiptSlot: 'creature' }),
+  'creature:monster': Object.freeze({ label: '魔物', passive: true, quotaBucket: 'monster', capKey: 'capMonsterBlue', cap: 2, receiptSlot: 'creature', renderer: 'monster' }),
+  'creature:plant': Object.freeze({ resource: true, label: '植物', passive: true, quotaBucket: 'plant', capKey: 'capPlant', cap: 2, receiptSlot: 'material' }),
+  material: Object.freeze({ resource: true, label: '材料', passive: true, quotaBucket: 'material', capKey: 'capMaterial', cap: 2, receiptSlot: 'material' })
+});
+function w3DomainKey(domain, subkind) { return domain === 'creature' && subkind ? `creature:${subkind}` : String(domain || ''); }
+function createVglRegistry({ defaults = true, metadata = {} } = {}) {
+  const domains = new Map();
+  if (defaults) for (const [key, value] of Object.entries(VGL_DEFAULT_DOMAINS)) domains.set(key, value);
+  const registerVglDomain = (domain, descriptor = {}) => {
+    const key = String(domain || '').trim();
+    if (!/^(?:[a-z][a-z0-9_]*|creature:[a-z][a-z0-9_]*)$/.test(key)) throw new TypeError('Invalid VGL domain id');
+    const policy = Object.freeze({ passive: true, quotaBucket: key, cap: Infinity, receiptSlot: 'material', ...domains.get(key), ...descriptor });
+    if (typeof policy.receiptSlot !== 'string' || !/^[a-z][a-z0-9_]*$/.test(policy.receiptSlot)
+      || (policy.cueSlot != null && (typeof policy.cueSlot !== 'string' || !/^[a-z][a-z0-9_]*$/.test(policy.cueSlot)))) throw new TypeError('Invalid VGL receipt slot');
+    domains.set(key, policy);
+    return () => domains.get(key) === policy && domains.delete(key);
+  };
+  const unregisterVglDomain = domain => domains.delete(String(domain || '').trim());
+  for (const [key, value] of Object.entries(metadata || {})) registerVglDomain(key, value);
+  const getVglDomain = (domain, subkind) => domains.get(w3DomainKey(domain, subkind)) || null;
+  return { registerVglDomain, unregisterVglDomain, listVglDomains: () => [...domains].map(([domain, descriptor]) => Object.freeze({ domain, ...descriptor })), getVglDomain };
+}
+function registerVglDomain(registry, domain, descriptor) { return registry?.registerVglDomain?.(domain, descriptor) || (() => false); }
+function unregisterVglDomain(registry, domain) { return registry?.unregisterVglDomain?.(domain) || false; }
+function listVglDomains(registry) { return registry?.listVglDomains?.() || []; }
+function w3DomainMetadata(registry, domain, subkind) { const key = w3DomainKey(domain, subkind); return registry ? registry.getVglDomain(domain, subkind) : Object.hasOwn(VGL_DEFAULT_DOMAINS, key) ? VGL_DEFAULT_DOMAINS[key] : null; }
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
 const W3_OCCULT_LABEL = /神秘学|超凡特性|灵性(?:反应|活性|提纯)|调配禁忌|仪式(?:用途|效果)|星曜|相性共鸣|魔药(?:用途|配方)/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
@@ -35,16 +65,16 @@ function w3Freeze(value) {
 function w3Cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 function w3IsFloor(floor) { return Number.isSafeInteger(floor) && floor >= 0; }
 
-function w3EntryRef(entry, domain, subkind) {
+function w3EntryRef(entry, domain, subkind, registry) {
   if (!entry || typeof entry !== 'object') return null;
   const d = domain ?? entry.domain;
   const k = subkind ?? entry.subkind ?? entry.subdomain ?? (d === 'creature' ? 'monster' : undefined);
   const id = entry.entryId ?? (d === 'creature' && k === 'monster' ? entry.codexId : undefined) ?? entry.id ?? entry.codexId ?? entry.w3Id ?? entry.name;
-  if (!['weather', 'phenology', 'creature', 'material'].includes(d) || (d === 'creature' && !['monster', 'plant'].includes(k)) || typeof id !== 'string' || !id.trim()) return null;
+  if (typeof d !== 'string' || !/^[a-z][a-z0-9_]*$/.test(d) || !w3DomainMetadata(registry, d, k) || typeof id !== 'string' || !id.trim()) return null;
   return { domain: d, ...(d === 'creature' ? { subkind: k } : {}), entryId: id };
 }
-function w3RefKey(ref) {
-  const r = w3EntryRef(ref);
+function w3RefKey(ref, registry) {
+  const r = w3EntryRef(ref, undefined, undefined, registry);
   return r ? `${r.domain}${r.subkind ? `:${r.subkind}` : ''}:${r.entryId}` : '';
 }
 function w3CueIdentifiers(value) {
@@ -52,11 +82,11 @@ function w3CueIdentifiers(value) {
   return [...new Set([value.entryId, value.id, value.codexId, value.w3Id, value.name]
     .filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()))];
 }
-function w3CueRowMatches(row, cue, domain, subkind) {
+function w3CueRowMatches(row, cue, domain, subkind, registry) {
   const wanted = new Set(w3CueIdentifiers(cue));
   if (!wanted.size) return false;
   const rowIds = w3CueIdentifiers(row);
-  const canonical = w3EntryRef(row, domain, subkind);
+  const canonical = w3EntryRef(row, domain, subkind, registry);
   if (canonical?.entryId) rowIds.push(canonical.entryId);
   return rowIds.some(id => wanted.has(id));
 }
@@ -108,10 +138,12 @@ function w3TermAllowed(term) {
   return w3Glyphs(term).length >= 2 && !W3_GENERIC_NAMES.has(term) && !/[<>\[\]{}「」『』【】\r\n]/.test(term)
     && !/^(?:无|未知|all|none|true|false|\d+)$/i.test(term);
 }
-function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliases, allowAliases = true } = {}) {
+function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliases, allowAliases = true, registry, metadata } = {}) {
+  const policies = registry ? new Map(registry.listVglDomains().map(row => [row.domain, row])) : null;
+  registry = policies ? Object.freeze({ getVglDomain: (d, k) => policies.get(w3DomainKey(d, k)) || null }) : createVglRegistry({ metadata });
   const members = new Map(), terms = new Map();
   const sourceRows = Array.isArray(rows) ? rows : Object.entries(rows || {}).flatMap(([domain, entries]) =>
-    w3Array(entries?.all ?? entries?.entries ?? entries).map(entry => ({ domain, entry })));
+    w3Array(Array.isArray(entries) ? entries : entries?.all ?? entries?.entries).map(entry => ({ domain, entry })));
   const add = (term, member, exact) => {
     if (!w3TermAllowed(term)) return;
     const hits = terms.get(term) || [];
@@ -120,10 +152,10 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
   };
   for (const row of sourceRows) {
     const entry = row?.entry ?? row;
-    const ref = w3EntryRef(entry, row?.domain, row?.subkind);
+    const ref = w3EntryRef(entry, row?.domain, row?.subkind, registry);
     const name = w3Word(entry?.name);
     if (!ref || !name || !w3EntryUsable(entry, true)) continue;
-    const key = w3RefKey(ref);
+    const key = w3RefKey(ref, registry);
     if (members.has(key)) continue;
     const member = Object.freeze({ key, ref: Object.freeze(ref), entry });
     members.set(key, member);
@@ -137,7 +169,8 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     else Object.freeze(hits);
   }
   const ordered = Object.freeze([...terms.keys()].sort((a, b) => b.length - a.length || w3Cmp(a, b)));
-  return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref)) || null });
+  return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref, registry)) || null,
+    getDomainMetadata: (domain, subkind) => w3DomainMetadata(registry, domain, subkind) });
 }
 function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled = false } = {}) {
   const hits = (index?.getTerm(term) || []).filter(hit => (!domain || hit.ref.domain === domain) && (!subkind || hit.ref.subkind === subkind) && w3EntryUsable(hit.entry, occultEnabled));
@@ -174,7 +207,7 @@ function matchVirtualGreenLight(index, options = {}) {
   const { occultEnabled = false, occupied = [], limit = 3 } = options;
   const { userText, previousAssistantText } = w3NarrativeWindow(options);
   const texts = options.wakeMessages ? options.wakeMessages.map(row=>[row.role,row.text,row.floor]) : [['user',userText],['assistant',previousAssistantText]];
-  const seen = new Set([...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref)).filter(Boolean));
+  const seen = new Set([...occupied].map(ref => typeof ref === 'string' ? ref : index?.getEntry(ref)?.key).filter(Boolean));
   const hits = [], max = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number.isFinite(limit) ? Math.floor(limit) : 3));
   for (const [source, text, floor] of texts) {
     for (const hit of w3GreenLightHits(index, text, occultEnabled)) {
@@ -244,8 +277,8 @@ function w3ExtractFallbackProse(entry) {
   }).join('\n');
   return w3PublicProse(prose, undefined, false);
 }
-function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false } = {}) {
-  const ref = w3EntryRef(entry, domain, subkind);
+function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false, registry } = {}) {
+  const ref = w3EntryRef(entry, domain, subkind, registry);
   if (!ref || !w3EntryUsable(entry, occultEnabled)) return null;
   const name = w3Scalar(entry.name, undefined, true);
   if (!name) return null;
@@ -259,8 +292,8 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unl
   const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, undefined)
     : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, undefined, occultEnabled) || w3Geometry(entry, occultEnabled)
       : w3Geometry(entry, occultEnabled);
-  const domainLabel = (ref.domain === 'weather' && entry.subkind === 'disaster' ? '灾厄' : W3_DOMAIN_LABELS[kind]);
-  const base = { ref, key: w3RefKey(ref), domainLabel, name, nameUnlocked: Boolean(unlocked), grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
+  const domainLabel = (ref.domain === 'weather' && entry.subkind === 'disaster' ? '灾厄' : w3DomainMetadata(registry, ref.domain, ref.subkind).label || W3_DOMAIN_LABELS[kind] || ref.domain);
+  const base = { ref, key: w3RefKey(ref, registry), domainLabel, name, nameUnlocked: Boolean(unlocked), grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
     category: monster && unlocked && !lit.has('classification') ? '未明' : category, geoBrief: geo || '未明', season: !monster||unlocked?w3SeasonBrief(entry):'' };
   if (monster) {
     const appearance = unlocked ? w3FragmentText(entry, lit, 'appearance', occultEnabled, undefined) : '';
@@ -310,52 +343,53 @@ function w3CueCatalog(catalogs, domain) {
   const catalog = catalogs?.[domain];
   return Array.isArray(catalog) ? catalog : catalog?.all || [];
 }
-function w3FindCueEntry(catalogs, cue) {
+function w3FindCueEntry(catalogs, cue, registry) {
   const domain = cue?.domain, subkind = cue?.subkind;
   const rows=domain==='creature'&&subkind==='plant' ? w3CueCatalog(catalogs,'material').filter(row=>row.subkind==='plant') : w3CueCatalog(catalogs,domain);
-  return rows.find(row => w3CueRowMatches(row, cue, domain, subkind)) || null;
+  return rows.find(row => w3CueRowMatches(row, cue, domain, subkind, registry)) || null;
 }
-function readNextTurnCues(vars, catalogs = {}) {
+function readNextTurnCues(vars, catalogs = {}, registry) {
   const rows = Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR] : [];
-  return rows.filter(row => row?.status !== 'consumed' && w3FindCueEntry(catalogs, row)).map(row => {
-    const entry = w3FindCueEntry(catalogs, row);
-    const ref = w3EntryRef(entry, row.domain, row.subkind);
-    return Object.freeze({ ...ref, key: w3RefKey(ref), deliveryId: row.deliveryId || null,
+  return rows.filter(row => row && row.status !== 'consumed').map(row => {
+    const entry = w3FindCueEntry(catalogs, row, registry);
+    const ref = w3EntryRef(entry, row.domain, row.subkind, registry);
+    if (!ref) return null;
+    return Object.freeze({ ...ref, key: w3RefKey(ref, registry), deliveryId: row.deliveryId || null,
       queuedAt: row.queuedAt ?? null, question: row.question || null, directive: row.directive || null });
-  });
+  }).filter(Boolean);
 }
-function queueNextTurnCue(vars, cue, catalogs = {}) {
+function queueNextTurnCue(vars, cue, catalogs = {}, registry) {
   const entry = cue?.entry || cue;
-  const refHint = w3EntryRef(entry, cue?.domain, cue?.subkind);
+  const refHint = w3EntryRef(entry, cue?.domain, cue?.subkind, registry);
   if (!refHint) return { ok: false, reason: 'invalid_entry' };
-  const authorized = w3FindCueEntry(catalogs, { ...cue, ...refHint });
+  const authorized = w3FindCueEntry(catalogs, { ...cue, ...refHint }, registry);
   if (!authorized) return { ok: false, reason: 'unknown_entry' };
-  const ref = w3EntryRef(authorized, refHint.domain, refHint.subkind);
-  const key = w3RefKey(ref), current = Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR] : [];
-  if (current.some(row => w3RefKey(row) === key && row.status !== 'consumed')) return { ok: true, changed: false, key };
+  const ref = w3EntryRef(authorized, refHint.domain, refHint.subkind, registry);
+  const key = w3RefKey(ref, registry), current = Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR] : [];
+  if (current.some(row => w3RefKey(row, registry) === key && row.status !== 'consumed')) return { ok: true, changed: false, key };
   const question = w3SafeCueText(cue?.question), directive = w3SafeCueText(cue?.directive);
   const next = [...current, { ...ref, key, status: 'queued', queuedAt: Number.isSafeInteger(cue?.queuedAt) ? cue.queuedAt : null,
     ...(question ? { question } : {}), ...(directive ? { directive } : {}) }];
   return { ok: true, changed: true, key, patch: { [W3_CUE_VAR]: next } };
 }
-function prepareNextTurnCues(vars, catalogMap, identity = {}) {
-  const rows = readNextTurnCues(vars, catalogMap);
+function prepareNextTurnCues(vars, catalogMap, identity = {}, registry) {
+  const rows = readNextTurnCues(vars, catalogMap, registry);
   const generation = String(identity.generation ?? identity.messageHash ?? 'default');
   const prepared = rows.map(row => Object.freeze({ ...row, status: 'prepared', deliveryId: row.deliveryId || `${generation}:${row.key}` }));
   if (vars && Array.isArray(vars[W3_CUE_VAR])) {
     const byKey = new Map(prepared.map(row => [row.key, row]));
     vars[W3_CUE_VAR] = vars[W3_CUE_VAR].map(row => {
       if (!row || row.status === 'consumed') return row;
-      const entry = w3FindCueEntry(catalogMap, row);
-      const next = entry && byKey.get(w3RefKey(w3EntryRef(entry, row.domain, row.subkind)));
+      const entry = w3FindCueEntry(catalogMap, row, registry);
+      const next = entry && byKey.get(w3RefKey(w3EntryRef(entry, row.domain, row.subkind, registry), registry));
       return next ? { ...row, status: 'prepared', deliveryId: next.deliveryId } : row;
     });
   }
   return prepared;
 }
-function prepareNextTurnCuesPatch(vars, catalogMap, identity = {}) {
+function prepareNextTurnCuesPatch(vars, catalogMap, identity = {}, registry) {
   const copy = { ...(vars || {}), [W3_CUE_VAR]: Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR].map(row => ({ ...row })) : [] };
-  const prepared = prepareNextTurnCues(copy, catalogMap, identity);
+  const prepared = prepareNextTurnCues(copy, catalogMap, identity, registry);
   return { prepared, patch: { [W3_CUE_VAR]: copy[W3_CUE_VAR] } };
 }
 function ackNextTurnCues(vars, deliveryIds, msgId) {
@@ -373,9 +407,12 @@ function w3CausalLine(card, source) {
 function w3ResourceLines(resources, options, occupied, skip) {
   const rows = [];
   for (const item of w3Array(resources)) {
-    const card = projectW3Narrative(item?.entry ?? item, { ...options, domain: item?.domain, subkind: item?.subkind });
-    if (!card || occupied.has(card.key) || !['plant', 'material'].includes(card.ref.subkind || card.ref.domain)) {
-      const entry = item?.entry ?? item;
+    const entry = item?.entry ?? item;
+    // The resource provider owns pool admission. Static resources can be
+    // guaranteed-effective without being eligible for random sampling.
+    const admitted = item?.active !== false && item?.eligibleHere !== false && item?.localGatePassed !== false;
+    const card = admitted && projectW3Narrative(entry, { ...options, domain: item?.domain, subkind: item?.subkind });
+    if (!card || occupied.has(card.key) || w3DomainMetadata(options.registry, card.ref.domain, card.ref.subkind)?.resource !== true) {
       if (item?.guaranteedEffective) skip?.(entry, item, !options.occultEnabled && w3OccultExclusive(entry) ? '神秘学开关关闭' : '条目不可投递或已由其他通道占用');
       continue;
     }
@@ -390,23 +427,25 @@ function w3ResourceLines(resources, options, occupied, skip) {
 // Inputs are pre-approved catalog references/entries, not caller-authored summaries.
 // Coordinator owns which historical messages, main-pool identities and resource candidates count.
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
-  occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
+  registry, occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
   renderCreatureSlot, plantNear = [], plantFar = '',
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
     breakdown: Object.fromEntries(['greenLight', 'resources', 'occultAnchor', 'requestedCue'].map(k => [k, { chars: 0, tokens: 0 }])) });
   if (pureChassis || typeof estimateTokens !== 'function') return empty();
-  const normOccupied = [...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref));
+  if (index?.getDomainMetadata) registry = { getVglDomain: index.getDomainMetadata };
+  const normOccupied = [...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref, registry));
   const used = new Set(normOccupied);
   const cooled = new Set(cooldownKeys);
-  const counts = {plant:0,material:0,monster:0,weatherPheno:0};
-  const caps = {plant:quota.capPlant??2,material:quota.capMaterial??2,monster:quota.capMonsterBlue??2,weatherPheno:quota.capWeatherPheno??1};
-  const category = ref=>ref.subkind||(['weather','phenology'].includes(ref.domain)?'weatherPheno':ref.domain);
-  const hasRoom = ref=>!Object.hasOwn(caps,category(ref))||counts[category(ref)]<caps[category(ref)];
-  const charge = ref=>{if(Object.hasOwn(counts,category(ref)))counts[category(ref)]++;};
+  const counts = Object.create(null);
+  const domainPolicy = ref => w3DomainMetadata(registry, ref.domain, ref.subkind);
+  const category = ref => domainPolicy(ref).quotaBucket || ref.domain;
+  const capFor = ref => { const policy = domainPolicy(ref); return quota[policy.capKey] ?? policy.cap ?? Infinity; };
+  const hasRoom = ref => (counts[category(ref)] || 0) < capFor(ref);
+  const charge = ref => { const key = category(ref); counts[key] = (counts[key] || 0) + 1; };
   const project = member => member && projectW3Narrative(member.entry, { ...resolveNarrativeAccess?.(member.entry, member.ref),
-    ...member.ref, occultEnabled });
+    ...member.ref, registry, occultEnabled });
   const current = w3NarrativeWindow(window);
   const intent = occultEnabled && (occultRelevant || W3_OCCULT_INTENT.test(window.wakeMessages?.find(row=>row.role==='user')?.text ?? current.userText));
   const receipts=[], creatureLines=[], guaranteedKeys=[];
@@ -426,17 +465,25 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     return card ? [`[植物近距观察 · 已观察外观与生长形态]\n${w3CardLines(plantDisclosure(entry, ref, card))}`] : [];
   })].filter(Boolean);
   const creatureSlot = renderCreatureSlot || (lines => [...lines, ...(lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : [])].join('\n'));
-  const render = (list, nextAnchor, lines) => {
-    const creatureText = creatureSlot(lines);
+  // Keep each card and its protocol scaffolding on the wire named by its receipt.
+  const routed = (text, slotId) => slotId === 'material' ? text : { text, slotId };
+  const render = (list, nextAnchor, lines, ecologyRows = ecology, creatureText = creatureSlot(lines)) => {
     const sharedRule = !creatureText.includes(BOOKS_INFO_RULE_TEXT);
-    return { creatureText, sharedRule, text: w3PromptText({ ...list, anchor: nextAnchor, ecology, sharedRule }) };
+    const groups = new Map([['material', { active: [], passive: [], resources: [] }]]);
+    for (const [kind, rows] of Object.entries(list)) for (const row of rows) {
+      const id = row.slotId || 'material';
+      if (!groups.has(id)) groups.set(id, { active: [], passive: [], resources: [] });
+      groups.get(id)[kind].push(row.text ?? row);
+    }
+    const material = groups.get('material');
+    const slotTexts = Object.fromEntries([...groups].filter(([id]) => id !== 'material').map(([id, parts]) =>
+      [id, w3PromptText({ ...parts, anchor: nextAnchor })]));
+    const text = w3PromptText({ ...material, anchor: nextAnchor && (groups.size === 1 || Object.values(material).some(rows => rows.length)), ecology: ecologyRows, sharedRule });
+    return { creatureText, sharedRule, material, text, slotTexts };
   };
   let anchor = false;
-  const cost = (list, nextAnchor) => estimateTokens(w3PromptText({ ...list, anchor: nextAnchor }));
-  const fit = (card, list, type, limit, nextAnchor) => {
-    const line = w3CardLines(card);
-    return cost({ ...list, [type]: [...list[type], line] }, nextAnchor) <= limit ? line : undefined;
-  };
+  const slotCost = ({ text, creatureText, slotTexts }) => [text, creatureText, ...Object.values(slotTexts)].reduce((n, s) => n + (s ? estimateTokens(s) : 0), 0);
+  const cost = (list, nextAnchor) => slotCost(render(list, nextAnchor, [], [], ''));
   for (const cue of w3Array(cues)) {
     const member = index?.getEntry(cue);
     const card = project(member);
@@ -451,42 +498,44 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       skip?.(member?.entry, member?.ref || cue, '无有效正文描述');
       continue;
     }
-    const line = fit(card, { active, passive: [], resources: [] }, 'active', activeBudget, nextAnchor);
-    if (!line) { skip?.(card, card.ref, '主动投递 Token预算截断'); continue; }
+    const line = w3CardLines(card);
+    const policy = domainPolicy(card.ref);
+    const cueSlot = policy.cueSlot || (policy.renderer === 'monster' ? 'material' : policy.receiptSlot);
     const question = w3SafeCueText(cue.question), directive = w3SafeCueText(cue.directive);
     const questionLine = question || directive
       ? `【玩家本轮询问线索（防剧透边界）】${question ? `玩家询问：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''} 仅依据上方已授权条目回答；不得扩写未解锁能力、弱点、材料或规则。`
       : '';
     const combined = questionLine ? `${line}\n${questionLine}` : line;
-    if (estimateTokens(w3PromptText({ active:[...active,combined], passive:[], resources:[], anchor:nextAnchor })) > activeBudget) {
+    if (cost({ active:[...active,routed(combined, cueSlot)], passive:[], resources:[] }, nextAnchor) > activeBudget) {
       skip?.(card, card.ref, '主动投递 Token预算截断');
       continue;
     }
     deliver?.(card, card.ref, questionLine ? 'silent_ask' : 'manual_cue',
-      questionLine ? '玩家「问正文」静默提问排入' : '玩家「告诉正文」主动排入', combined);
-    active.push(combined); used.add(card.key); anchor = nextAnchor;
+      questionLine ? '玩家「问正文」静默提问排入' : '玩家「告诉正文」主动排入', combined, cueSlot);
+    active.push(routed(combined, cueSlot)); used.add(card.key); anchor = nextAnchor;
     deliveredCueKeys.push(cue.key || card.key); deliveredCueRefs.push(card.key);
-    receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:'material',deliveryId:cue.deliveryId});
+    receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:cueSlot,deliveryId:cue.deliveryId});
   }
-  const slotCost = ({ text, creatureText }) => (text ? estimateTokens(text) : 0) + (creatureText ? estimateTokens(creatureText) : 0);
   const baseline = slotCost(render({ active, passive: [], resources: [] }, anchor, []));
   const passiveCost = (list, nextAnchor, lines = creatureLines) => slotCost(render({ ...list, active }, anchor || nextAnchor, lines)) - baseline;
   let passiveAnchor = intent && passiveCost({ passive, resources: resourceLines }, true) <= passiveBudget;
-  for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled,estimateTokens }, used, skip)) {
+  for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled, registry }, used, skip)) {
     if (!guaranteed && !resourceIntent) continue;
     if (used.has(card.key)) continue;
     if (!hasRoom(card.ref)) { skip?.(card, card.ref, '达到分域上限'); continue; }
     const heading=guaranteed&&!guaranteedKeys.length?['[天象/现象伴生风物 · 环境实景显现]']:[];
-    const next=[...resourceLines,...heading,line];
+    const slotId = domainPolicy(card.ref).receiptSlot;
+    const addition = [...heading, line].map(part => routed(part, slotId));
+    const next=[...resourceLines,...addition];
     if (passiveCost({ active: [], passive, resources: next }, passiveAnchor) > passiveBudget) {
       skip?.(card, card.ref, 'Token预算截断');
       continue;
     }
     deliver?.(card, card.ref, guaranteed ? 'impact_guaranteed' : 'resource_intent',
-      guaranteed ? `天象/现象「${sourceName}」[必现] 因果牵引` : '玩家发起采集或查找风物，地点与时令匹配', [...heading, line].join('\n'));
-    resourceLines.push(...heading,line); used.add(card.key); charge(card.ref); resourceKeys.push(card.key);
+      guaranteed ? `天象/现象「${sourceName}」[必现] 因果牵引` : '玩家发起采集或查找风物，地点与时令匹配', [...heading, line].join('\n'), slotId);
+    resourceLines.push(...addition); used.add(card.key); charge(card.ref); resourceKeys.push(card.key);
     if(guaranteed)guaranteedKeys.push(card.key);
-    receipts.push({key:card.key,ref:card.ref,kind:guaranteed?'guaranteed':'resource',slotId:'material'});
+    receipts.push({key:card.key,ref:card.ref,kind:guaranteed?'guaranteed':'resource',slotId});
   }
   const hits = matchVirtualGreenLight(index, { ...window, occultEnabled, occupied: audit ? [] : used, audit, limit: Number.MAX_SAFE_INTEGER });
   if (observed && !occultEnabled) {
@@ -504,45 +553,49 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       if (!observed) break;
       block('达到总上限'); continue;
     }
-    if (['weather', 'phenology'].includes(hit.ref.domain)) { block('被动通道剔除 weather/phenology'); continue; }
+    const policy = domainPolicy(hit.ref);
+    if (policy.passive === false) { block(policy.passiveReason || '被动通道剔除 weather/phenology'); continue; }
     if (hit.entry?.disabled === true || hit.entry?.admission?.reason === 'disabled') { block('条目已停用'); continue; }
     if (hit.entry?.admission?.wikiEligible === false || hit.entry?.admission?.reason === 'invalid_record') { block('无效档案不可被动投递'); continue; }
     if (used.has(hit.key)) { block('已由其他通道投递'); continue; }
     if (cooled.has(hit.key)) { block(`冷却中（剩余${cooldownRemaining[hit.key] ?? quota.greenLightCooldownTurns ?? 2}轮）`); continue; }
     if (!hasRoom(hit.ref)) { block('达到分域上限'); continue; }
     const reason = observed ? `虚拟蓝灯扫描${hit.floor == null ? '近期消息' : `第${hit.floor}楼`}命中「${hit.term}」` : '';
-    if(hit.ref.subkind==='monster'&&typeof renderMonster==='function'){
-      const line=renderMonster(hit.entry);
+    const monsterRenderer = renderMonster || (typeof policy.render === 'function' ? policy.render : null);
+    if (policy.renderer === 'monster' && monsterRenderer && policy.receiptSlot === 'creature') {
+      const line=monsterRenderer(hit.entry, hit.ref);
       if (!line) { block('魔物条目未生成可投递文本'); continue; }
       if (passiveCost({ active: [], passive, resources: resourceLines }, passiveAnchor, [...creatureLines, line]) > passiveBudget) {
         block('Token预算截断'); continue;
       }
-      deliver?.(hit.entry, hit.ref, 'green_light', reason, line, 'creature');
+      deliver?.(hit.entry, hit.ref, 'green_light', reason, line, policy.receiptSlot || 'creature');
       creatureLines.push(line); used.add(hit.key); charge(hit.ref); greenLightKeys.push(hit.key);
-      receipts.push({key:hit.key,ref:hit.ref,kind:'passive',slotId:'creature'});
+      receipts.push({key:hit.key,ref:hit.ref,kind:'passive',slotId:policy.receiptSlot || 'creature'});
       continue;
     }
     const projected = project(hit);
     if (!projected) { block('条目不可投递'); continue; }
     const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected) : projected;
     const nextAnchor = passiveAnchor || card.occultRelevant;
-    const line = w3CardLines(card);
+    const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
+    const line = routed(w3CardLines(card), slotId);
     if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }
-    deliver?.(card, card.ref, 'green_light', reason, line);
+    deliver?.(card, card.ref, 'green_light', reason, line.text ?? line, slotId);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
-    receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId:'material'});
+    receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
   }
   anchor ||= passiveAnchor;
-  const { text, creatureText, sharedRule } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
+  const { text, creatureText, sharedRule, slotTexts, material } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
   const auditResult = observed ? { audit: observed } : {};
-  if (!text) return w3Freeze({ ...empty(), receipts, greenLightKeys, creatureLines, creatureText, ...auditResult });
+  if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, slotTexts, ...auditResult });
+  // The legacy breakdown describes the material wire only.
+  const materialActive = material.active, materialPassive = material.passive, materialResources = material.resources;
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
-  const parts = { greenLight: passive.join('\n'), resources: [...ecology, ...resourceLines].join('\n'), occultAnchor: anchor ? W3_OCCULT_ANCHOR : '', requestedCue: active.join('\n') };
-  if (sharedRule && [...ecology, ...passive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
-  if (active.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
-  const hasPassiveBoundary = passive.length || resourceLines.length || (anchor && !active.length);
-  if (hasPassiveBoundary) parts[passive.length ? 'greenLight' : resourceLines.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
-  const overheadOwner = passive.length ? 'greenLight' : (resourceLines.length || ecology.length) ? 'resources' : active.length ? 'requestedCue' : 'occultAnchor';
+  const parts = { greenLight: materialPassive.join('\n'), resources: [...ecology, ...materialResources].join('\n'), occultAnchor: text.includes(W3_OCCULT_ANCHOR) ? W3_OCCULT_ANCHOR : '', requestedCue: materialActive.join('\n') };
+  if (sharedRule && [...ecology, ...materialPassive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
+  if (materialActive.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
+  if (text.includes(W3_PASSIVE_BOUNDARY)) parts[materialPassive.length ? 'greenLight' : materialResources.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
+  const overheadOwner = materialPassive.length ? 'greenLight' : (materialResources.length || ecology.length) ? 'resources' : materialActive.length ? 'requestedCue' : 'occultAnchor';
   parts[overheadOwner] += `\n<world_materials>\n${W3_MATERIALS_HEADER}\n</world_materials>`;
   const tokens = estimateTokens(text);
   let accountedText = '', accountedChars = 0, accountedTokens = 0;
@@ -557,24 +610,26 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     breakdown[key] = { chars, tokens: nextTokens - accountedTokens };
     accountedChars += chars; accountedTokens = nextTokens;
   }
-  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, breakdown, ...auditResult });
+  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, slotTexts, breakdown, ...auditResult });
 }
 
 // Resolve membership and cooldown at the turn boundary; absent/disabled providers
 // cannot authorize cues, even if a prepared queue or an old floor mentions them.
-function runVirtualGreenLightTurn({ catalogRows, history, config = {}, ...args }) {
+function runVirtualGreenLightTurn({ catalogRows, history = [], config = {}, registry, metadata, ...args }) {
   const turns = config.greenLightCooldownTurns ?? 2;
   const recent = turns > 0 ? history.filter(row => row.generated !== false).slice(-turns) : [];
-  const cooldown = recent.flatMap((row, index) =>
-    (row.wake?.passiveKeys ?? row.domains?.material?.wake?.passiveKeys ?? [])
-      .map(key => [key, turns - (recent.length - 1 - index)]));
-  return buildWorldMaterialsPrompt({ ...args,
-    index: buildVirtualGreenLightIndex(catalogRows, { allowAliases: config.greenLightAllowAliases }),
+  const cooldown = recent.flatMap((row, index) => {
+    const keys = [...(row.wake?.passiveKeys || []), ...Object.values(row.domains || {}).flatMap(domain => domain?.wake?.passiveKeys || [])];
+    return [...new Set(keys)].map(key => [key, turns - (recent.length - 1 - index)]);
+  });
+  return buildWorldMaterialsPrompt({ ...args, registry,
+    index: buildVirtualGreenLightIndex(catalogRows, { allowAliases: config.greenLightAllowAliases, registry, metadata }),
     quota: config, cooldownKeys: cooldown.map(([key]) => key),
     cooldownRemaining: args.audit ? Object.fromEntries(cooldown) : {},
     passiveBudget: config.greenLightTokenBudget ?? 800, activeBudget: Math.max(600, config.greenLightTokenBudget ?? 800) });
 }
 
 module.exports = { runVirtualGreenLightTurn, buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
+  createVglRegistry, registerVglDomain, unregisterVglDomain, listVglDomains,
   projectW3Narrative, w3NarrativeOnly, w3EntryRef, w3RefKey, w3NarrativeWindow, W3_CUE_VAR,
   readNextTurnCues, queueNextTurnCue, prepareNextTurnCues, prepareNextTurnCuesPatch, ackNextTurnCues };

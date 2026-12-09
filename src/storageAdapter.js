@@ -8,6 +8,68 @@ function vaultRecord(value) {
   return value != null && typeof value === 'object' && !Array.isArray(value);
 }
 
+// Storage declarations are the single registration boundary for domain journals
+// and preference schemas. Existing physical keys remain the compatibility layer;
+// declarations only supply their authoritative key/schema metadata.
+const vaultDomainStorageRegistry = new Map();
+const vaultStorageSchemaRegistry = new Map();
+
+function vaultStorageDescriptorKey(descriptor) {
+  return descriptor?.journalKey || descriptor?.journal?.key || descriptor?.persistence?.journalKey
+    || (descriptor?.id ? `astaria_domain_${descriptor.id}_journal` : '');
+}
+
+function registerDomainStorage(descriptor) {
+  if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
+    throw new TypeError('Invalid domain storage descriptor');
+  }
+  const id = String(descriptor.id || '').trim();
+  const journalKey = String(vaultStorageDescriptorKey(descriptor) || '').trim();
+  if (!/^[a-z][a-z0-9_]*$/.test(id)) throw new TypeError('Invalid domain storage id');
+  if (!journalKey) throw new TypeError(`Missing journal key for ${id}`);
+  const normalized = Object.freeze({ ...descriptor, id, journalKey,
+    storageMode: descriptor.storageMode || descriptor.persistence?.storageMode || 'namespaced' });
+  const prior = vaultDomainStorageRegistry.get(id);
+  if (prior?.journalKey === journalKey && prior?.storageMode === normalized.storageMode) return () => false;
+  vaultDomainStorageRegistry.set(id, normalized);
+  return () => {
+    if (vaultDomainStorageRegistry.get(id) === normalized) {
+      if (prior) vaultDomainStorageRegistry.set(id, prior);
+      else vaultDomainStorageRegistry.delete(id);
+      return true;
+    }
+    return false;
+  };
+}
+
+function listDomainStorageDescriptors() {
+  return Object.freeze([...vaultDomainStorageRegistry.values()]);
+}
+
+function domainStorageJournalKeys() {
+  return [...new Set(listDomainStorageDescriptors().map(descriptor => descriptor.journalKey))];
+}
+
+function vaultFreezeStorageSchema(value) {
+  if (!value || typeof value !== 'object') return value;
+  for (const child of Object.values(value)) vaultFreezeStorageSchema(child);
+  return Object.isFrozen(value) ? value : Object.freeze(value);
+}
+
+function registerStorageSchema(kind, schema) {
+  const name = String(kind || '').trim();
+  if (!name || !schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    throw new TypeError('Invalid storage schema');
+  }
+  const normalized = vaultFreezeStorageSchema({ ...schema, kind: name });
+  vaultStorageSchemaRegistry.set(name, normalized);
+  return normalized;
+}
+
+function getStorageSchema(kind) {
+  return vaultStorageSchemaRegistry.get(String(kind || '').trim()) || null;
+}
+
 function vaultDropsKeys(previous, next) {
   return vaultRecord(previous) && vaultRecord(next) && Object.keys(previous).some(key =>
     !Object.hasOwn(next, key) || vaultDropsKeys(previous[key], next[key]));
@@ -154,7 +216,10 @@ function createChatVarVault(host) {
   }
 
   function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal'], options = {}) {
-    if(!Array.isArray(journalKeys)){options=journalKeys||{};journalKeys=['astaria_creature_journal'];}
+    if(!Array.isArray(journalKeys)){
+      options=journalKeys||{};
+      journalKeys=['astaria_creature_journal'];
+    }
     const {creatureEntries=[],replayCreature}=options;
     if (!active) throw new Error('Floor rollback requires a chat transaction');
     const vars = chatHost.getVariables(scope);
@@ -350,14 +415,20 @@ function createUiLayoutVault(storage) {
   };
 }
 
-const W3_WAKE_QUOTA_KEY = 'aw_wake_quota_v1';
-const W3_WAKE_QUOTA_FIELDS = Object.freeze({
-  greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
-  greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 4000],
-  capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
+const W3_WAKE_QUOTA_SCHEMA = registerStorageSchema('wakeQuota', {
+  key: 'aw_wake_quota_v1', version: 1,
+  fields: Object.freeze({
+    greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
+    greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 4000],
+    capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
+  }),
+  defaults: Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1}),
+  aliases: Object.freeze({scanFloors:'greenLightScanFloors',scanCharsPerFloor:'greenLightScanCharsPerFloor',cooldownTurns:'greenLightCooldownTurns',allowAliases:'greenLightAllowAliases',maxTotalItems:'greenLightMaxTotal',tokenBudget:'greenLightTokenBudget'})
 });
-const W3_WAKE_QUOTA_DEFAULT = Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1});
-const W3_WAKE_QUOTA_ALIASES = Object.freeze({scanFloors:'greenLightScanFloors',scanCharsPerFloor:'greenLightScanCharsPerFloor',cooldownTurns:'greenLightCooldownTurns',allowAliases:'greenLightAllowAliases',maxTotalItems:'greenLightMaxTotal',tokenBudget:'greenLightTokenBudget'});
+const W3_WAKE_QUOTA_KEY = W3_WAKE_QUOTA_SCHEMA.key;
+const W3_WAKE_QUOTA_FIELDS = W3_WAKE_QUOTA_SCHEMA.fields;
+const W3_WAKE_QUOTA_DEFAULT = W3_WAKE_QUOTA_SCHEMA.defaults;
+const W3_WAKE_QUOTA_ALIASES = W3_WAKE_QUOTA_SCHEMA.aliases;
 let w3WakeWriteQueue = Promise.resolve();
 function w3WakeQuotaValid(key, value) {
   if (key === 'greenLightAllowAliases') return typeof value === 'boolean';
@@ -384,9 +455,15 @@ function w3WakeQuotaNormalize(raw) {
   return Object.freeze(out);
 }
 
-const W3_FREQUENCY_KEY = 'aw_freq_regulator_v1';
-const W3_FREQUENCY_FIELDS = Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']);
-const W3_FREQUENCY_PRESETS = Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8});
+const W3_FREQUENCY_SCHEMA = registerStorageSchema('frequency', {
+  key: 'aw_freq_regulator_v1', version: 1,
+  fields: Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']),
+  min: 0, max: 2, precision: 1,
+  presets: Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8})
+});
+const W3_FREQUENCY_KEY = W3_FREQUENCY_SCHEMA.key;
+const W3_FREQUENCY_FIELDS = W3_FREQUENCY_SCHEMA.fields;
+const W3_FREQUENCY_PRESETS = W3_FREQUENCY_SCHEMA.presets;
 
 function vaultFrequencyPreset(preset = 'balanced') {
   return {version:1,preset,...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,W3_FREQUENCY_PRESETS[preset]]))};
@@ -497,23 +574,23 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
   function resetWakeQuotaConfig(opts={}) { const patch=Object.fromEntries(Object.keys(W3_WAKE_QUOTA_FIELDS).map(key=>[key,W3_WAKE_QUOTA_DEFAULT[key]])); patch.greenLightAllowAliases=true; return setWakeQuotaConfig(patch,opts); }
   try {
     const saved = JSON.parse(layout.getItem(W3_FREQUENCY_KEY) || 'null');
-    if (saved?.version === 1 && W3_FREQUENCY_FIELDS.every(key=>typeof saved[key] === 'number' && Number.isFinite(saved[key]) && saved[key]>=0 && saved[key]<=2)) {
+    if (saved?.version === W3_FREQUENCY_SCHEMA.version && W3_FREQUENCY_FIELDS.every(key=>typeof saved[key] === 'number' && Number.isFinite(saved[key]) && saved[key]>=W3_FREQUENCY_SCHEMA.min && saved[key]<=W3_FREQUENCY_SCHEMA.max)) {
       triggerFrequency = Object.freeze(Object.hasOwn(W3_FREQUENCY_PRESETS,saved.preset) ? vaultFrequencyPreset(saved.preset) :
         {version:1,preset:'custom',...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,saved[key]]))});
     }
   } catch { /* damaged/missing preferences use the balanced preset */ }
   function setTriggerFrequencyConfig(partial) {
     if (!vaultRecord(partial)) throw new TypeError('Expected a frequency settings object');
-    if (partial.version !== undefined && partial.version !== 1) throw new RangeError('Unsupported frequency settings version');
+    if (partial.version !== undefined && partial.version !== W3_FREQUENCY_SCHEMA.version) throw new RangeError('Unsupported frequency settings version');
     const preset = partial.preset;
     if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(W3_FREQUENCY_PRESETS,preset)) throw new RangeError('Unknown frequency preset');
     const next = preset && preset !== 'custom' ? vaultFrequencyPreset(preset) : {...triggerFrequency};
     for (const key of W3_FREQUENCY_FIELDS) {
       if (!Object.hasOwn(partial,key)) continue;
       const value = partial[key];
-      if (!Number.isFinite(value) || value<0 || value>2) throw new RangeError(`Invalid frequency: ${key}`);
+      if (!Number.isFinite(value) || value<W3_FREQUENCY_SCHEMA.min || value>W3_FREQUENCY_SCHEMA.max) throw new RangeError(`Invalid frequency: ${key}`);
       if (preset && preset !== 'custom' && value === next[key]) continue;
-      next[key] = Math.round(value*10)/10;
+      next[key] = Math.round(value * (10 ** W3_FREQUENCY_SCHEMA.precision)) / (10 ** W3_FREQUENCY_SCHEMA.precision);
       next.preset = 'custom';
     }
     if (preset === 'custom') next.preset = 'custom';
@@ -597,4 +674,4 @@ function clearMutedPool(host) { return saveMutedPool(host, []); }
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
