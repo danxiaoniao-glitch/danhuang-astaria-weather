@@ -615,7 +615,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const prompt = spec?.composePrompt ? spec.composePrompt({ result, prompts, turnCtx, delivery }) : prompts[id] ?? result.prompt;
       return [id, {...result,prompt}];
     })));
-    const rendered = injection.renderAll(turnCtx, envView, outputs, estimateTokens, delivery);
+    const rendered = injection.renderAll(turnCtx, envView, outputs, estimateTokens, delivery, id => pools.getPoolPolicy(id).enabled);
     return {receipts:[], ...rendered};
   }
   return Object.freeze({ evaluateDomains, reduceJournals, projectPrompts,
@@ -780,6 +780,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return domainFrozenDto(result);
   }
   const policyFor = pools.getPoolPolicy;
+  const syncInjectionBridge = () => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled);
   const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,()=>({
     upstream: Object.fromEntries(['weather','creature','phenology'].map(id=>[id,domains.getEvaluatedState(id)])),
     creatureCatalog: domains.getCatalog('creature'), recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId())
@@ -793,7 +794,6 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     try {
       if (spec.environmentModifier) cleanups.push(environmentExtensions.registerEnvironmentModifier({ ...spec.environmentModifier, id: spec.id }));
       if (spec.authoring || spec.manifest) cleanups.push(authoring.registerAdapter(spec.id, spec.authoring || spec.manifest));
-      if (spec.injectionSlot) cleanups.push(injection.registerSlot({ ...spec.injectionSlot, domainId: spec.id }));
       if (spec.manifest) {
         if (!manifestCount) removeSummarySlot = injection.registerSummarySlot();
         manifestCount++;
@@ -1506,7 +1506,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig
       },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
-      injection: { registerSlot: injection.registerOwnedSlot || injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
+      injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
@@ -1949,7 +1949,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
                 if (evaluated.journals.material?.policy.enabled) floor.domains.material = {...floor.domains.material,wake:floor.wake};
               }
               if (commitDelivery) cueDeliveryIds = computed.receipts.filter(row => row.kind === 'cue').map(row => row.deliveryId).filter(Boolean);
-              const fields = getRealismTokenStats(snap, { weatherText: prompts.weather.text, creatureText: prompts.creature,
+              const fields = getRealismTokenStats(snap, { weatherText: computed.patch.astaria_weather_inject?.text ?? '',
+                creatureText: computed.patch.astaria_creature_inject?.text ?? '',
                 phenology: evaluated.outputs.phenology, customTexts: Object.entries(computed.patch)
                   .filter(([key]) => !['astaria_weather_inject', 'astaria_creature_inject'].includes(key)).map(([, slot]) => slot.text) });
               breakdown = { ...computed.breakdown, ...fields };
@@ -2010,7 +2011,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
-        const bridgeResult = await injection.ensureBridgeWorldbookSlots(h);
+        const bridgeResult = await syncInjectionBridge();
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
         STATE.bridgeResult = bridgeResult;
         publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget']);
@@ -2030,7 +2031,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (turn.preSendStamp) lastPreSendAudit = turn.preSendStamp;
         try { turnLogAudit(turn.auditReport); } catch { /* Console diagnostics do not affect a committed turn. */ }
       }
-      const bridgeResult = await injection.ensureBridgeWorldbookSlots(h);
+      const bridgeResult = await syncInjectionBridge();
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       const previousBridge = STATE.bridgeResult;
       STATE.bridgeResult = bridgeResult;

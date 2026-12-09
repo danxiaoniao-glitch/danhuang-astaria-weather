@@ -1,4 +1,5 @@
 const { getLoreAuthorSource, rememberLoreAuthorSource } = require('./loreScanner');
+const { resolveDomainJournalKey, assertDomainJournalKeyOwner } = require('./storageAdapter');
 
 function domainFrozenDto(value) {
   if (!value || typeof value !== 'object') return value;
@@ -18,7 +19,7 @@ function domainFrozenDto(value) {
 // Persistence is deliberately a descriptor contract, not an arbitrary manifest payload.
 // Legacy adapters remain valid; namespaced journals must be replayable so rollback cannot
 // silently publish a journal whose state cannot be reconstructed.
-function createDescriptorPersistence(persistence) {
+function createDescriptorPersistence(persistence, id) {
   if (persistence == null) return undefined;
   if (!persistence || typeof persistence !== 'object' || Array.isArray(persistence)) {
     throw new TypeError('Invalid domain persistence descriptor');
@@ -36,7 +37,9 @@ function createDescriptorPersistence(persistence) {
       throw new TypeError('Invalid domain persistence initialState');
     }
   }
-  return { ...persistence, storageMode };
+  const normalized = { ...persistence, storageMode };
+  resolveDomainJournalKey(id, normalized);
+  return normalized;
 }
 
 function createDomainRegistry() {
@@ -47,6 +50,13 @@ function createDomainRegistry() {
   let parseOptions;
   const bindings = new Set();
   let transitioning = false;
+  function validateJournalOwnership(table) {
+    const owners = new Map();
+    for (const spec of table.values()) {
+      const key = resolveDomainJournalKey(spec.id, spec.persistence);
+      if (key !== undefined) assertDomainJournalKeyOwner(owners, key, spec.id);
+    }
+  }
   function ordered(table = descriptors) {
     const pending = [...table.values()].sort((a, b) => a.order - b.order);
     const result = [], ready = new Set();
@@ -129,7 +139,7 @@ function createDomainRegistry() {
       catalogKind: spec.catalogKind || spec.id, vglDomain: spec.vglDomain ?? null,
       subkind: spec.subkind ?? null, promptSlot: spec.promptSlot ?? null,
       journal: spec.journal ?? null, codex: spec.codex ?? null, pool: spec.pool ?? null,
-      persistence: createDescriptorPersistence(spec.persistence),
+      persistence: createDescriptorPersistence(spec.persistence, spec.id),
       consumes: names(spec.consumes ?? spec.dependsOnDomains, 'consumes') });
   }
   // Bind synchronous derived resources (slots, adapters, modifiers) to descriptor identity.
@@ -188,6 +198,7 @@ function createDomainRegistry() {
   function registerDomain(spec) {
     const descriptor = makeDescriptor(spec);
     const next = new Map(descriptors).set(spec.id, descriptor);
+    validateJournalOwnership(next);
     const plan = ordered(next);
     const catalog = parse(descriptor, rawEntries, parseOptions);
     commit(next, plan);
@@ -211,6 +222,7 @@ function createDomainRegistry() {
     for (const id of remove) if (!table.has(id) && descriptors.get(id)?.optional === false) {
       throw Error(`Required domain ${id} cannot be removed`);
     }
+    validateJournalOwnership(table);
     const plan = ordered(table);
     const next = plan.map(spec => [spec.id, parse(spec, entries, options)]);
     commit(table, plan);

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { evaluateCompanionRail, creatureSelectRemoteHook } = require('../src/creaturePool');
+const { evaluateCompanionRail, creatureSelectRemoteHook, createCreatureDomain } = require('../src/creaturePool');
+const { parseCreatureEntries } = require('../src/creatures');
 const entries = [
   { codexId:'test-addon:mouse', name:'仙子小鼠', admission:{channel:'companion'}, rarityLabel:'常见' },
   { codexId:'test-addon:cat', name:'黑帽星杖猫', admission:{channel:'companion'}, rarityLabel:'奇珍' },
@@ -16,6 +17,24 @@ test('companion rail is isolated, deterministic, and supports two non-repeating 
   assert.deepEqual(new Set(result.pickedRefs),new Set(['test-addon:mouse','test-addon:cat']));
   assert.equal(result.sceneKey,'augustium/trees_valencia/迷雾村');
   assert.equal(result.rows.length,2);
+});
+
+test('malformed natural YAML cannot enter companion draws or the production prompt', () => {
+  const parse = band => parseCreatureEntries([{ comment: '[DLC][魔物][测试伴生兽]',
+    content: `真名: 测试伴生兽\n生物分类: 魔造魔宠\n刷新模式: 伴生\n体型: 小型\n外形: 白色。\n栖息地: 奥古斯提姆帝国腹地\n生态偏好:\n  魔力浓度: ${band}` }])[0];
+  const invalid = parse('[80, 20');
+  assert.equal(invalid.admission.channel, 'companion');
+  assert.equal(invalid.admission.reason, 'xsm_rule_error');
+  const rail = evaluateCompanionRail({ entries: [invalid], snapshot, roll: always });
+  assert.deepEqual(rail.pickedRefs, []);
+  assert.deepEqual(rail.rows.map(({ weight, probability, reason }) => [weight, probability, reason]), [[0, 0, 'xsm_rule_error']]);
+  const run = (entry, msgId) => createCreatureDomain().evaluate({ snapshot, turnCtx: { msgId, wakeConfig: {} }, history: [],
+    catalog: { all: [entry] }, poolPolicy: { enabled: true, global: {} }, journalEvents: [] });
+  const valid = parse('20~80');
+  const floor = Array.from({ length: 100 }, (_, i) => i + 1).find(i => run(valid, i).view.companion.pickedRefs.length);
+  assert.ok(floor, 'same site and otherwise identical valid dossier must produce a companion');
+  assert.match(run(valid, floor).promptText, /测试伴生兽/);
+  assert.equal(run(invalid, floor).promptText, '');
 });
 
 test('companion geography honors exact places and subregions without granting their parent', () => {

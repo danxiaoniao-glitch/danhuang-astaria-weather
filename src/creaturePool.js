@@ -359,7 +359,9 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
     const assessment = creatureCompanionGates(entry, site, env);
     const { named, geoMatched, siteFits, gates } = assessment;
     const locationFactor=geoMatched?(named?2.5:1):0;
-    const blocked = entry.disabled || !enabled || !cap ? 'disabled' : occupied?.has(entry) ? 'occupied'
+    const blocked = entry.disabled || !enabled || !cap ? 'disabled'
+      : entry.xsmRuleError || entry.admission.reason === 'xsm_rule_error' ? 'xsm_rule_error'
+      : entry.admission.poolEligible === false ? (entry.admission.reason || 'admission') : occupied?.has(entry) ? 'occupied'
       : !siteFits ? 'site' : !geoMatched ? 'geography'
       : gates.slice(1).some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
     const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);

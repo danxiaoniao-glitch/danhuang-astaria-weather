@@ -52,7 +52,6 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const environmentExtensions = createEnvironmentExtensionRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   const domains = createDomainRegistry();
-  const injection = createInjectionRegistry(domains);
   const executionWindow = typeof window === 'undefined' ? rawHost : window;
   const executionTop = readHostProp(executionWindow, 'top');
   logTextFloatDebug('bootAstariaWeather', {
@@ -107,6 +106,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   domains.ingest([], undefined, { upsert: [createWeatherDomain(), createCreatureDomain(),
     createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain()] });
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
+  const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,

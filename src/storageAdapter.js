@@ -14,9 +14,51 @@ function vaultRecord(value) {
 const vaultDomainStorageRegistry = new Map();
 const vaultStorageSchemaRegistry = new Map();
 
-function vaultStorageDescriptorKey(descriptor) {
-  return descriptor?.journalKey || descriptor?.journal?.key || descriptor?.persistence?.journalKey
-    || (descriptor?.id ? `astaria_domain_${descriptor.id}_journal` : '');
+const vaultCreatureJournalKey = 'astaria_creature_journal';
+const vaultReservedJournalKeys = new Set([
+  ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
+  'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables',
+  'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
+  'astaria_custom_landmarks', 'astaria_material_inject', 'astaria_next_turn_cues_v1',
+  'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_chase_pins',
+  'astaria_weather_codex', 'astaria_weather_eternal_mode', 'astaria_weather_history',
+  'astaria_weather_inject', 'astaria_weather_mage_bias', 'astaria_weather_memo',
+  'astaria_weather_memo_share', 'astaria_weather_seed', 'astaria_weather_state'
+]);
+
+function validateDomainJournalKey(key, id) {
+  // Accept only a flat, literal key. Do not coerce or normalize the stored spelling.
+  if (typeof key !== 'string' || !/^[a-z0-9_-]+$/i.test(key) || key !== key.trim()) {
+    throw new TypeError('Invalid journal key: expected a flat, non-empty string key');
+  }
+  const name = key.toLowerCase();
+  if (vaultReservedJournalKeys.has(name) || /^(?:__astaria|__aw_|aw_|astaria_inject_)/.test(name)
+      || (name === vaultCreatureJournalKey && !(id === 'creature' && key === vaultCreatureJournalKey))) {
+    throw new TypeError(`Reserved journal key: ${key}`);
+  }
+  return key;
+}
+
+function resolveDomainJournalKey(id, persistence) {
+  const declared = persistence?.journalKey;
+  if (declared !== undefined) validateDomainJournalKey(declared, id);
+  if (id === 'creature') {
+    if (declared !== undefined && declared !== vaultCreatureJournalKey) {
+      throw new TypeError(`Creature journal key must be ${vaultCreatureJournalKey}`);
+    }
+    return vaultCreatureJournalKey;
+  }
+  return declared ?? (persistence?.storageMode === 'namespaced'
+    ? validateDomainJournalKey(`astaria_domain_${id}_journal`, id) : undefined);
+}
+
+function assertDomainJournalKeyOwner(owners, key, id) {
+  const name = key.toLowerCase();
+  const owner = owners.get(name);
+  if (owner !== undefined && owner !== id) {
+    throw new Error(`Duplicate journal key ${key}: owned by ${owner}, not ${id}`);
+  }
+  owners.set(name, id);
 }
 
 function registerDomainStorage(descriptor) {
@@ -24,26 +66,36 @@ function registerDomainStorage(descriptor) {
     throw new TypeError('Invalid domain storage descriptor');
   }
   const id = String(descriptor.id || '').trim();
-  const journalKey = String(vaultStorageDescriptorKey(descriptor) || '').trim();
   if (!/^[a-z][a-z0-9_]*$/.test(id)) throw new TypeError('Invalid domain storage id');
-  if (!journalKey) throw new TypeError(`Missing journal key for ${id}`);
-  const normalized = Object.freeze({ ...descriptor, id, journalKey,
-    storageMode: descriptor.storageMode || descriptor.persistence?.storageMode || 'namespaced' });
-  const prior = vaultDomainStorageRegistry.get(id);
-  if (prior?.journalKey === journalKey && prior?.storageMode === normalized.storageMode) return () => false;
-  vaultDomainStorageRegistry.set(id, normalized);
-  return () => {
-    if (vaultDomainStorageRegistry.get(id) === normalized) {
-      if (prior) vaultDomainStorageRegistry.set(id, prior);
-      else vaultDomainStorageRegistry.delete(id);
-      return true;
+  const storageMode = descriptor.storageMode || descriptor.persistence?.storageMode || 'namespaced';
+  const journalKey = [descriptor.journalKey, descriptor.journal?.key, descriptor.persistence?.journalKey]
+    .find(key => key !== undefined);
+  const key = resolveDomainJournalKey(id, { storageMode: 'namespaced', journalKey });
+  // Keep prior, restorable registrations reserved as well as the active ones.
+  const owners = new Map();
+  for (const registrations of vaultDomainStorageRegistry.values()) {
+    for (const entry of registrations) {
+      if (entry.journalKey.toLowerCase() === key.toLowerCase()) {
+        assertDomainJournalKeyOwner(owners, entry.journalKey, entry.id);
+      }
     }
-    return false;
+  }
+  assertDomainJournalKeyOwner(owners, key, id);
+  const normalized = Object.freeze({ ...descriptor, id, journalKey: key, storageMode });
+  const registrations = vaultDomainStorageRegistry.get(id) || [];
+  registrations.push(normalized);
+  vaultDomainStorageRegistry.set(id, registrations);
+  return () => {
+    const index = registrations.indexOf(normalized);
+    if (index < 0) return false;
+    registrations.splice(index, 1);
+    if (!registrations.length) vaultDomainStorageRegistry.delete(id);
+    return true;
   };
 }
 
 function listDomainStorageDescriptors() {
-  return Object.freeze([...vaultDomainStorageRegistry.values()]);
+  return Object.freeze([...vaultDomainStorageRegistry.values()].map(registrations => registrations.at(-1)));
 }
 
 function domainStorageJournalKeys() {
@@ -222,6 +274,7 @@ function createChatVarVault(host) {
     }
     const {creatureEntries=[],replayCreature}=options;
     if (!active) throw new Error('Floor rollback requires a chat transaction');
+    for (const key of journalKeys) validateDomainJournalKey(key, key === vaultCreatureJournalKey ? 'creature' : undefined);
     const vars = chatHost.getVariables(scope);
     const raw = vars.astaria_weather_history;
     const history = Array.isArray(raw) ? raw : Object.entries(raw || {}).map(([id, snapshot]) => ({ msgId: Number(id), snapshot }));
@@ -674,4 +727,4 @@ function clearMutedPool(host) { return saveMutedPool(host, []); }
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
