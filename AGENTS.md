@@ -1,12 +1,12 @@
 # AGENTS.md — 《阿斯塔利亚 · 世界》仓库开发宪法
 
-## 1. 项目定位与当前基线（`v2.1.3`）
+## 1. 项目定位与当前基线（`v2.1.4`）
 
 - **项目名称**：阿斯塔利亚 · 世界（SillyTavern / TavernHelper 确定性世界推演、双线生态披露与交互图鉴系统）
-- **当前基线**：脚本 `2.1.3`（`src/versioning.js`）、配套世界书 `2.0.0`、最低兼容世界书 `2.0.0`
+- **当前基线**：脚本 `2.1.4`（`src/versioning.js`）、配套世界书 `2.0.0`、最低兼容世界书 `2.0.0`
 - **工作分支**：仅在当前工作分支（如 `feat/unification-anti-split`）上开发与提交，严禁自行切回/修改 `main` 或切换其他旧分支。
 - **核心目录地图**：
-  - `src/`（102 个 `.js` 源文件 = **50 个后端模块** + **52 个前端模块**）：
+  - `src/`（106 个 `.js` 源文件 = **50 个后端模块** + **56 个前端模块**）：
     - 后端：`src/catalog/*.js`（8 个 SSOT 静态目录）+ 42 个非 UI 引擎/池/规则/编译/存储/热更/协调器模块（详见 `docs/ENGINE_REFERENCE.md`）
     - 前端：`src/ui.js`（薄门面）、`src/icons.js`、`src/textFloat.js`、`src/memoBook.js` 与 `src/ui/{host,styles,units,registry,pages,studio,map}/`（详见 `docs/FRONTEND_ARCHITECTURE.md`）
   - `build.js`：将 `ORDER_PLAYER` / `ORDER_DEV` 平铺拼装进单文件 IIFE 并执行 `assertNoTopLevelCollisions` 顶层符号冲突检查。模块只允许解构 `require` 与末尾单一 `module.exports = { ... };`，顶层私有符号必须带模块前缀。

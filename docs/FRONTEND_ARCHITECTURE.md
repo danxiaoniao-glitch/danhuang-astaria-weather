@@ -1,7 +1,7 @@
 # 阿斯塔利亚前端设计架构工程书
 
 文档版本：2.1
-适用发布基线：`2.1.3`（`feat/unification-anti-split`，HEAD `ef6b57b`；品牌「阿斯塔利亚 · 世界」）
+适用发布基线：`2.1.4`（`feat/unification-anti-split`，HEAD `4ab2bec`；品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:5-7`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）与 `build.js` 生成的 `version.json`，不从公告标题推导。
 适用对象：所有参与前端设计、开发、重构与验收的工程师与模型。
 
@@ -66,7 +66,7 @@
 | | `src/ui/map/mapDevLassoTool.js` | 2613 | 开发版专属：多边形套索标注与地理审计工具（仅编入 `ORDER_DEV`） |
 | | `src/ui/map/mapVeilAndFx.js` | 1066 | 地图迷雾/天色动态特效（30fps 上限）、左下角**菲欧娜实时星历只读展示 + 经典星象历兜底**与 5 槽现象条 |
 | | `src/ui/map/mapHudLayoutEditor.js` | 541 | HUD 拖拽排版、窗口缩放钳制与布局重置 |
-| | `src/ui/map/mapChangelogModal.js` | 345 | 更新日志与反馈弹窗（内置 `v2.1.3` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
+| | `src/ui/map/mapChangelogModal.js` | 345 | 更新日志与反馈弹窗（内置 `v2.1.4` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
 | | `src/ui/map/mapModulesAndSettings.js` | 499 | 地图模块开关与设置弹出层 |
 | | `src/ui/map/mapHudPanels.js` | 763 | 地图顶栏工具条、大区徽标气泡、子区详情抽屉与图鉴/总控跳转 |
 | **正文浮窗与手账本** | `src/textFloat.js` | 2021 | 酒馆正文**方案二直读原生消息**双卡片渲染（`.aw-world-appear-card` 3D 翻面远景卡 / `.aw-books-info-banner` 图鉴点亮条）、局部 DOM 原位更新与 `.TH-render` 零覆写隔离、TreeWalker 书名号词条高亮、即时浮窗与迷你图鉴 |
@@ -226,7 +226,7 @@
 ### 6.2 `[总控]` 筒子页（`masterControlCodexPage.js`）
 - 采用双列独立书页栈 `.aw-master-col`（左：模块与推演 + 高级偏好；右：入口与界面 + 版本与热更 + 问题反馈），`.aw-master-workbench` 为唯一滚动层。
 - **神秘学开关**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。
-- **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`（`2.1.3`），支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
+- **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`（`2.1.4`），支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
 - **静默版本检查与红点**：打开图鉴、展开工具栏或切入总控均触发非强制 `checkUpdates(false)`；HUD 与总控各自维护 inflight 去重，时间戳只在 Promise `finally` 落笔，同步抛错与失败均不会永久上锁。缺少 `api.cdn` 时优先保留旧式 `checkVersionUpdates` 返回的已缓存版本状态；彻底无版本桥接时明确标记 `remoteOk:false`，不得伪装成“已确认最新”。总控订阅 `version` topic，后端广播后即时刷新版本卡、页签与工具栏红点。
 - **红点可见性**：`#__aw_toolbar__` 明确 `overflow: visible`，`.aw-red-dot` 不接收指针事件；折叠态、横排/竖排与手机端均不得被上级裁切。
 - **扩展投递槽**：域注册后可通过 `opts.api.injection.registerDeliverySlot` 绑定其 `vglDomain.receiptSlot` 对应的 `delivery.slotTexts`；未实际渲染的内容不计入回执。页面仍只消费 API，无需访问聊天变量。
@@ -243,7 +243,7 @@
   - 今日四时段当前格只由 DTO 的 `isCurrent` 标识，其 `type` / 图标 / 文案与该地点 `base` 同源；前端不再调用 `buildRegionSchedule` 或独立重算其他子区日程。手动浏览非当前子区时展示该子区 DTO，不套用玩家当前地点实况。
   - 局部偶遇只读所选 `detail.localSurprise`，即使 `overridesBase === false` 也展示名称、层级与简述，并标注未覆写基础天色；绝不回退读取全局 `snapshot.localSurprise`。只有实际覆写（`overridesBase === true` 或 `overrideBy + overriddenFrom` 且原底色不同）才显示「突发覆写 · 原预报」胶囊。
   - 可遇候选只读 `detail.candidates`，保持后端 `probPct` 不变；`channel === 'local' && picked === true` 明确标记「本轮命中」。子区抽屉同样以 DTO 的 `subRegions` / `base` 为准，当前子区可显示本轮局部偶遇。
-- **更新日志弹窗**（`mapChangelogModal.js`）：内置 `v2.1.3` 公告，经 `mountOverlayPortal(..., { zLayer: 'CHANGELOG_MODAL' })` 挂载，版本切换时仅备份旧自定义覆盖稿而不强覆盖未变版本，受限 Markdown 先 `esc` 再解析。
+- **更新日志弹窗**（`mapChangelogModal.js`）：内置 `v2.1.4` 公告，经 `mountOverlayPortal(..., { zLayer: 'CHANGELOG_MODAL' })` 挂载，版本切换时仅备份旧自定义覆盖稿而不强覆盖未变版本，受限 Markdown 先 `esc` 再解析。
 
 ---
 

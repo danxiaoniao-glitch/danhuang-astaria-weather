@@ -76,7 +76,7 @@ const v2 = { scriptVersion: '2.0.0', worldbookVersion: '2.0.0', minWorldbookVers
 const entry = (comment, content = '', extra) => ({ comment, content, ...extra });
 
 test('unified overview accepts plain and bracketed titles, and content markers take priority over title suffixes', () => {
-  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.1.3', '2.0.0', '2.0.0']);
+  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.1.4', '2.0.0', '2.0.0']);
   for (const overview of [
     entry('世界总览 v2.0.0'),
     entry('[DLC][世界][世界总览] v2.0.0'),
@@ -128,7 +128,7 @@ test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade and
   for (const version of ['2.1.0', '2.2.0', '3.0.0']) {
     const newer = [entry(`[DLC][天气][世界天象总览] v${version}`, `// @version v${version}\n总览`),
       entry(`[DLC][天气][流星雨] v${version}`), entry('前端天象同步注入', '', { _world: '阿斯塔利亚天象同步' })];
-    const report = inspectWorldbookCompatibility(newer, { scriptVersion: '2.1.3', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
+    const report = inspectWorldbookCompatibility(newer, { scriptVersion: '2.1.4', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
     assert.equal(report.status, 'matched', version);
     assert.equal(report.statusLabel, '与脚本匹配', version);
     assert.equal(report.detailMessage, '', version);

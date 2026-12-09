@@ -3,7 +3,7 @@
 ══════════════════════════════════════════════════════════════════════
 
 版本与源码对齐口径：
-· 引擎脚本基准：v2.1.3（src/versioning.js）
+· 引擎脚本基准：v2.1.4（src/versioning.js）
 · 世界书写法口径：v2.2（兼容基准 worldbookVersion = 2.0.0，minWorldbookVersion = 2.0.0）
 · 核查范围声明：本规范 100% 对齐当前仓库真实运行后端源码（lorePack / loreScanner / xsmYamlCompiler / dossierParser / authoringRegistry / regions / geoCatalog / effectiveGeo / poolAdmission / poolKernel / envKernel / engine / weatherRuleEngine / creatures / creaturePool / creatureJournal / creatureEcologyCatalog / phenology / phenologyRuleEngine / impactLinker / impactBridge / floraMaterialPool / virtualGreenLight）。
 · 严肃写卡原则：只收录后端真实解析、确实在世界书里生效（或明确标注仅作图鉴展示）的字段与语法；所有枚举值均为源码完整穷举；解析器的兼容宽容度不等于推荐写法，正式写卡一律以本规范推荐主词为准。
@@ -26,7 +26,7 @@
      `// @version v2.2.0`
    · 其余普通词条严禁写 `@version`！若同一环境中启用了多个不同版本号的总览或词条，版本核验器（`src/versioning.js:178-208`）会判定 `wb_conflict`（版本冲突）；也严禁同时启用两份《世界天象总览》。
    · 格式硬要求：源码 `extractEntryVersion`（`versioning.js:88-99`）严格要求三段数字 `vX.Y.Z`（如 `v2.2.0`，支持 `//`、`<%#`、`*`、`<!--` 注释前缀），不写两段式 `v2.2`。
-   · 兼容规则：引擎只做最低版本下限校验（当前要求 `>= 2.0.0`），不锁死上限，世界书升至 `v2.2.0` 与脚本 `2.1.3+` 完全兼容。
+   · 兼容规则：引擎只做最低版本下限校验（当前要求 `>= 2.0.0`），不锁死上限，世界书升至 `v2.2.0` 与脚本 `2.1.4+` 完全兼容。
 
 2. 单条世界书条目标准标题（`comment` / 条目名）与路由红线
    · 标准格式：`[DLC][域标签][词条正式名]`
