@@ -973,6 +973,8 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
 
   let registry = null;
   let shell = null;
+  let renderAllCalls = 0;
+  let renderCodexCalls = 0;
 
   const renderCodex = () => {
     shell = ensureWorkbenchShell(codexModal, {
@@ -996,7 +998,8 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
   registry = createCodexPageRegistry({
     UI,
     requestRender: () => renderCodex(),
-    renderAll: () => renderCodex()
+    renderCodexModal: () => { renderCodexCalls += 1; renderCodex(); },
+    renderAll: () => { renderAllCalls += 1; renderCodex(); }
   });
 
   // Register 3 built-in mock pages
@@ -1132,7 +1135,11 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
     assert.ok(herbTab && herbTab.textContent.includes('灵草'), '4th tab is alchemy_herbs (灵草)');
 
     // Cross-page direct jump: openCodexForTerm('月光草', 'alchemy_herbs')
+    const renderAllBeforeJump = renderAllCalls;
+    const renderCodexBeforeJump = renderCodexCalls;
     registry.openCodexForTerm('月光草', 'alchemy_herbs');
+    assert.strictEqual(renderAllCalls, renderAllBeforeJump, 'term jump does not redraw the entire map/HUD');
+    assert.strictEqual(renderCodexCalls, renderCodexBeforeJump + 1, 'term jump uses the codex-only light render path');
     assert.strictEqual(UI.codexDomain, 'alchemy_herbs', 'switches active domain to alchemy_herbs');
     assert.strictEqual(registry.getPageState('alchemy_herbs').selectedId, '月光草', 'selects 月光草');
     assert.ok(shell.bodyDiv.innerHTML.includes('银白色叶片在弦月下泛起微芒'), 'renders 月光草 article content');
@@ -8916,6 +8923,11 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
   setSanitizedLines(['余烬跳火', '魔物|余烬跳火|外观特征']);
   mes.appendChild(mesText);
   chat.appendChild(mes);
+  doc.defaultView = { Event: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } }, InputEvent: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } } };
+  const sendInput = doc.createElement('textarea');
+  sendInput.id = 'send_textarea';
+  sendInput.value = '玩家自己写的原文';
+  doc.body.appendChild(sendInput);
 
   const rawChat = [{
     mes: '<world_appear>\n余烬跳火\n</world_appear>\n<books_info>\n魔物|余烬跳火|外观特征\n</books_info>',
@@ -8934,20 +8946,29 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
     content: '外观特征: 形如拳头大小的跳动火球。'
   };
   const nearCalls = [];
+  const revokeCalls = [];
+  let nearPending = false;
+  let storeCallback = null;
+  let remoteAppearance = { matched: true, text: monsterEntry.remoteHook };
+  let remoteCalls = 0;
+  let catalogCalls = 0;
+  const codexJumps = [];
   const api = {
     store: {
       getPrefs: () => ({ modTextFloat: true, modCreature: true, weatherBracket: '『』' }),
       getSnapshot: () => ({ currentSubRegion: { base: { label: '小雨' } } }),
-      subscribe: () => () => {}
+      subscribe: (_topics, callback) => { storeCallback = callback; return () => {}; }
     },
     domains: {
-      getCatalog: d => (d === 'creature' ? { all: [monsterEntry], enabled: [monsterEntry], byName: { '余烬跳火': monsterEntry } } : { all: [], enabled: [], byName: {} }),
+      getCatalog: d => { catalogCalls += 1; return d === 'creature' ? { all: [monsterEntry], enabled: [monsterEntry], byName: { '余烬跳火': monsterEntry } } : { all: [], enabled: [], byName: {} }; },
       getEvaluatedState: d => (d === 'creature' ? { enabled: true, all: [monsterEntry], candidates: [], pickedIds: [], unlocked: {} } : { enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} }),
-      triggerNearInspection: (name, fl) => nearCalls.push({ name, fl })
+      isNearInspectionPending: () => nearPending,
+      triggerNearInspection: (name, fl) => { nearCalls.push({ name, fl }); nearPending = true; return { domain: 'monster', entryId: monsterEntry.codexId, name, originFloor: fl, requestedAtFloor: fl, status: 'pendingNear' }; },
+      revokeNearInspection: (name, fl) => { revokeCalls.push({ name, fl }); nearPending = false; return true; }
     },
     codex: {
       getDomainCodex: d => (d === 'creature' ? { unlocked: {}, fragmentLights: {}, imageUnmasked: {} } : { unlocked: {} }),
-      getRemoteAppearance: () => ({ matched: true, text: monsterEntry.remoteHook })
+      getRemoteAppearance: () => { remoteCalls += 1; return remoteAppearance; }
     }
   };
   const hostEvents = new Map();
@@ -8962,7 +8983,7 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
   };
   host.top = host;
   host.parent = host;
-  const ctrl = createTextFloatController(host, { api, streamSettleMs: 500 });
+  const ctrl = createTextFloatController(host, { api, streamSettleMs: 500, onOpenCodex: (name, domain) => codexJumps.push({ name, domain }) });
   try {
     ctrl.start();
     const firstCard = mesText.querySelector('.aw-world-appear-card');
@@ -8975,13 +8996,65 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
     const flipper = firstCard.querySelector('[data-aw-appear-flip="1"]');
     assert.ok(flipper, 'card with image renders 3D flipper');
     assert.strictEqual(firstCard.getAttribute('data-aw-flipped'), '0');
+    remoteAppearance = { matched: false, text: '天气变化后的最新远景钩子。' };
     flipper.onclick({ stopPropagation() {} });
     assert.strictEqual(firstCard.getAttribute('data-aw-flipped'), '1', 'clicking flipper rotates 3D card to back face');
     assert.ok(firstCard.classList.contains('is-flipped'), 'card toggles is-flipped class for 3D rotateY(180deg)');
+    assert.strictEqual(firstCard.querySelector('.aw-appear-hook-prose').textContent, '天气变化后的最新远景钩子。', 'flip refreshes remote appearance from the current snapshot');
+    assert.ok(remoteCalls >= 2, 'flip calls getRemoteAppearance again');
     const inspectBtn = firstCard.querySelector('[data-aw-near-inspect]');
+    assert.strictEqual(firstCard.getAttribute('data-aw-image-unmasked'), '0');
     inspectBtn.onclick({ stopPropagation() {} });
     assert.strictEqual(nearCalls.length, 1, 'clicking near-inspect invokes api.domains.triggerNearInspection');
     assert.strictEqual(nearCalls[0].name, '余烬跳火');
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '1', 'near inspection becomes a revocable pending toggle');
+    assert.strictEqual(inspectBtn.disabled, false, 'pending near inspection remains clickable for revoke');
+    assert.strictEqual(firstCard.getAttribute('data-aw-image-unmasked'), '0', 'near inspection never unmasks the remote card early');
+    assert.ok(sendInput.value.includes('玩家自己写的原文'), 'near prompt preserves player-authored input');
+    assert.ok(sendInput.value.includes('循迹靠近查看远处那道元素魔物的身影'), 'locked card writes a safe category-only near prompt');
+    assert.ok(!sendInput.value.includes('余烬跳火'), 'locked card never writes the hidden true name into the tavern input');
+    inspectBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(revokeCalls.length, 1, 'second click revokes the pending near inspection');
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '0', 'revoke restores the unpressed button state');
+    assert.strictEqual(sendInput.value, '玩家自己写的原文', 'revoke removes only the exact injected prompt');
+    assert.strictEqual(firstCard.getAttribute('data-aw-image-unmasked'), '0', 'revoke also leaves the image truth gate untouched');
+    nearPending = true;
+    storeCallback?.(['pendingNear']);
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '1', 'pendingNear store updates refresh existing card buttons in place');
+    nearPending = false;
+    storeCallback?.(['pendingNear']);
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '0', 'pendingNear rollback updates refresh existing card buttons in place');
+    const preexistingPrompt = '循迹靠近查看远处那道元素魔物的身影';
+    sendInput.value = `玩家自己写的原文\n${preexistingPrompt}`;
+    inspectBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '1', 'pre-existing identical prompt still allows pending state');
+    assert.strictEqual(sendInput.value, `玩家自己写的原文\n${preexistingPrompt}`, 'controller does not duplicate a pre-existing identical prompt');
+    inspectBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(sendInput.value, `玩家自己写的原文\n${preexistingPrompt}`, 'revoke never deletes a pre-existing player-authored identical prompt');
+    sendInput.value = '玩家自己写的原文';
+    const banner = mesText.querySelector('.aw-books-info-banner');
+    assert.ok(banner, 'books_info banner exists');
+    assert.strictEqual(banner.onclick, null, 'books_info banner has no DOM0 onclick handler');
+    assert.strictEqual(banner.getAttribute('data-aw-books-domain'), 'monster', 'books_info banner stores its resolved domain');
+    const callsBeforeJump = catalogCalls;
+    const clickListeners = ctrl.TF.doc?._listeners.click || doc._listeners.click || [];
+    const jumpEvent = { target: { closest: selector => selector === '[data-aw-books-info]' ? banner : null } };
+    clickListeners.forEach(fn => fn(jumpEvent));
+    clickListeners.forEach(fn => fn(jumpEvent));
+    assert.ok(clickListeners.length > 0, `document click delegation is bound: sameDoc=${ctrl.TF.doc === doc} keys=${JSON.stringify(Object.keys(ctrl.TF.doc?._listeners || doc._listeners || {}))}`);
+    assert.deepEqual(codexJumps[0], { name: '余烬跳火', domain: 'creature' });
+    assert.strictEqual(catalogCalls, callsBeforeJump, 'books_info jump does not rebuild the catalog matcher');
+    remoteAppearance = { matched: false, text: { invalid: true } };
+    monsterEntry.fields = { '外观特征': { invalid: true } };
+    monsterEntry.hook = { invalid: true };
+    monsterEntry.silhouette = { invalid: true };
+    rawChat[0].mes = '林荫雾气里走出一只<world_appear>余烬跳火</world_appear>，抖落火星。';
+    setSanitizedLines(['林荫雾气里走出一只余烬跳火，抖落火星。']);
+    ctrl.scanNow('object-fallback-guard');
+    const fallbackCard = mesText.querySelector('.aw-world-appear-card');
+    assert.ok(fallbackCard, 'fallback probe card renders');
+    assert.ok(!fallbackCard.innerHTML.includes('[object Object]'), 'non-string remote and fallback objects never stringify to [object Object]');
+    assert.strictEqual(fallbackCard.querySelector('.aw-appear-hook-prose').textContent, '远方隐约浮现未知的生态踪迹。', 'invalid object fallbacks use the safe default prose');
     const styleEl = doc.getElementById('__astaria_text_float_css__');
     assert.ok(styleEl && styleEl.textContent.includes('object-fit: contain') && styleEl.textContent.includes('preserve-3d'), 'injects contain aspect & 3D flip styles');
 

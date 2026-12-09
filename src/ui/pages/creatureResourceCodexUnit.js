@@ -336,6 +336,10 @@ function creatureResourceCollectPlants(c, state) {
   const creatureCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('creature')) || {};
   const materialCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('material')) || {};
   const materialState = awLoreCachedEvaluatedState(api, 'material', null) || {};
+  const cached = c && c._awPlantCollectCache;
+  if (cached && cached.state === state && cached.creatureCat === creatureCat && cached.materialCat === materialCat && cached.materialState === materialState) {
+    return cached.value;
+  }
   const rawPlants = [
     ...(Array.isArray(creatureCat.all) ? creatureCat.all : []),
     ...(Array.isArray(creatureCat.plants) ? creatureCat.plants : []),
@@ -362,7 +366,9 @@ function creatureResourceCollectPlants(c, state) {
     ...(Array.isArray(state.rows) ? state.rows.filter(r => r && (r.subkind === 'plant' || r.domain === 'plant')) : [])
   ].filter(r => r && (r.entry || r.multiplier != null || r.weight != null || r.guaranteed != null));
   const plantResourceMap = new Map(plantResourceRows.map(r => [r.name || r.displayName || r.entry && r.entry.name || r.entryId || r.id, r]));
-  return { plants, plantResourceRows, plantResourceMap, plantCount: plants.length };
+  const value = { plants, plantResourceRows, plantResourceMap, plantCount: plants.length };
+  if (c && typeof c === 'object') c._awPlantCollectCache = { state, creatureCat, materialCat, materialState, value };
+  return value;
 }
 
 function creatureResourceHasPresentationDto(presentation) {

@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-4da42091';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-79edb4f6';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -29091,7 +29091,12 @@ selected:name
 liveCtx.UI.codexSelectedName= name;
 }
 }
-if (typeof liveCtx.renderAll=== 'function'){
+if (typeof liveCtx.renderAstroBar=== 'function') liveCtx.renderAstroBar();
+if (typeof liveCtx.renderCodexModal=== 'function'){
+liveCtx.renderCodexModal(true);
+} else if (typeof liveCtx.requestRender=== 'function'){
+liveCtx.requestRender(true);
+} else if (typeof liveCtx.renderAll=== 'function'){
 liveCtx.renderAll(true);
 } else{
 requestRender(true);
@@ -38603,6 +38608,10 @@ const api= c&& c.opts&& c.opts.api;
 const creatureCat=(api&& api.domains&& api.domains.getCatalog&& api.domains.getCatalog('creature'))||{};
 const materialCat=(api&& api.domains&& api.domains.getCatalog&& api.domains.getCatalog('material'))||{};
 const materialState= awLoreCachedEvaluatedState(api,'material',null)||{};
+const cached= c&& c._awPlantCollectCache;
+if (cached&& cached.state=== state&& cached.creatureCat=== creatureCat&& cached.materialCat=== materialCat&& cached.materialState=== materialState){
+return cached.value;
+}
 const rawPlants= [
 ...(Array.isArray(creatureCat.all)? creatureCat.all:[]),
 ...(Array.isArray(creatureCat.plants)? creatureCat.plants:[]),
@@ -38629,7 +38638,9 @@ const plantResourceRows= [
 ...(Array.isArray(state.rows)? state.rows.filter(r=> r&&(r.subkind=== 'plant'|| r.domain=== 'plant')):[])
 ].filter(r=> r&&(r.entry|| r.multiplier != null|| r.weight != null|| r.guaranteed != null));
 const plantResourceMap= new Map(plantResourceRows.map(r=> [r.name|| r.displayName|| r.entry&& r.entry.name|| r.entryId|| r.id,r]));
-return{plants,plantResourceRows,plantResourceMap,plantCount:plants.length};
+const value={plants,plantResourceRows,plantResourceMap,plantCount:plants.length};
+if (c&& typeof c=== 'object') c._awPlantCollectCache={state,creatureCat,materialCat,materialState,value};
+return value;
 }
 function creatureResourceHasPresentationDto(presentation){
 if (!presentation) return false;
@@ -50316,6 +50327,8 @@ const css= `
     .aw-appear-foot-hint { font-size: 11px; color: rgba(220, 201, 168, 0.66); line-height: 1.35; }
     .aw-appear-inspect-btn { flex: 0 0 auto; padding: 5px 14px; font-size: 12px; font-weight: 600; font-family: inherit; border-radius: 999px; border: 1px solid rgba(210, 168, 100, 0.56); background: linear-gradient(180deg, rgba(162, 120, 56, 0.36) 0%, rgba(112, 76, 32, 0.48) 100%); color: #f9ebd0; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 238, 204, 0.16); transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease; }
     .aw-appear-inspect-btn:hover:not(:disabled) { border-color: rgba(232, 192, 122, 0.82); background: linear-gradient(180deg, rgba(186, 138, 66, 0.48) 0%, rgba(128, 88, 38, 0.6) 100%); }
+    .aw-appear-inspect-btn[data-aw-near-pending="1"] { cursor: pointer; opacity: 1; border-color: rgba(232, 192, 122, 0.92); background: linear-gradient(180deg, rgba(96, 126, 82, 0.72), rgba(54, 82, 48, 0.82)); color: #f4ecd2; box-shadow: 0 0 0 1px rgba(232, 192, 122, 0.18), 0 3px 10px rgba(0, 0, 0, 0.28); }
+    .aw-appear-inspect-btn[aria-busy="true"] { cursor: progress; opacity: 0.78; }
     .aw-appear-inspect-btn:disabled { cursor: default; opacity: 0.85; border-color: rgba(142, 176, 136, 0.48); background: rgba(72, 98, 68, 0.28); color: #cfe3c8; }
     .aw-books-info-banner { box-sizing: border-box; width: min(100%, 780px); margin: 10px auto; padding: 6px 14px; line-height: 1.35; min-height: 0; border-radius: 10px; border: 1px solid rgba(198, 162, 98, 0.38); border-left: 3px solid #cfa866; background: linear-gradient(92deg, rgba(44, 34, 25, 0.96) 0%, rgba(30, 23, 17, 0.96) 100%); color: #f2e7d3; box-shadow: 0 6px 18px rgba(8, 6, 4, 0.32), inset 0 1px 0 rgba(255, 236, 198, 0.1); font-family: var(--aw-chat-font, var(--mainFontFamily, "Songti SC", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif)); font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; transition: border-color 0.18s ease, background 0.18s ease; }
     .aw-books-info-banner:hover { border-color: rgba(224, 188, 122, 0.68); background: linear-gradient(92deg, rgba(52, 40, 29, 0.98) 0%, rgba(36, 28, 20, 0.98) 100%); }
@@ -50606,6 +50619,9 @@ activeDomain:'',
 activePublicSignature:'',
 miniDomain:'weather',
 publicIndex:null,
+matcherCache:null,
+nearPrompts:new Map(),
+nearInspectBusy:new Set(),
 creatureLightbox:null,
 closeTimer:null,
 scanTimer:null,
@@ -50792,14 +50808,23 @@ const state= opts.api?.domains?.getEvaluatedState?.('creature')
 ||(typeof opts.getCreatureState=== 'function'? opts.getCreatureState():null);return state&& state.enabled? state:null;
 }
 function buildCatalogMatcher(){
+const bracketRaw= getWeatherBracket();
+const disclosure= typeof opts.api?.codex?.getDisclosureIndex=== 'function'? opts.api.codex.getDisclosureIndex():null;
+const cacheKey= disclosure&& disclosure.revision != null? `${disclosure.revision}|${bracketRaw}`:'';
+if (cacheKey&& TF.matcherCache&& TF.matcherCache.key=== cacheKey){
+TF.publicIndex= TF.matcherCache.index;
+return{...TF.matcherCache.value,changed:false};
+}
 const get= id=> opts.api?.domains?.getCatalog?.(id);const index= buildPublicTermIndex({api:opts.api,catalogs:{
 weather:get('weather')|| getWeatherCatalog(),phenology:get('phenology'),
 creature:get('creature'),material:get('material')
 },legacy:{weather:getWeatherCatalog,weatherCodex:getWeatherCodex,
-creature:()=>({entries:getEnabledCreatureState()?.entries|| []}),creatureState:getEnabledCreatureState}});TF.publicIndex= index;const bracket= tfParseBracket(getWeatherBracket());const names= [...index.byName.entries()].filter(([name,rows])=> name.length >= 2&& rows.some(row=> row.domain !== 'weather'|| row.entry.name=== name)).map(([name])=> name);const visibility= index.rows.map(row=> [row.domain,publicTermId(row.entry),row.unlocked,row.fragments.map(item=> item.key)]);const sig= JSON.stringify([bracket.raw,names,visibility]);const changed= sig !== TF.lastCatSig;if (changed){
+creature:()=>({entries:getEnabledCreatureState()?.entries|| []}),creatureState:getEnabledCreatureState}});TF.publicIndex= index;const bracket= tfParseBracket(bracketRaw);const names= [...index.byName.entries()].filter(([name,rows])=> name.length >= 2&& rows.some(row=> row.domain !== 'weather'|| row.entry.name=== name)).map(([name])=> name);const visibility= index.rows.map(row=> [row.domain,publicTermId(row.entry),row.unlocked,row.fragments.map(item=> item.key)]);const sig= JSON.stringify([bracket.raw,names,visibility]);const changed= sig !== TF.lastCatSig;if (changed){
 TF.lastCatSig= sig;TF.compiledNames= names;debugMatcherVersion++;
 }
-return{sig,changed,names:TF.compiledNames,index,bracket,enabledCount:index.rows.length};
+const value={sig,changed,names:TF.compiledNames,index,bracket,enabledCount:index.rows.length};
+if (cacheKey) TF.matcherCache={key:cacheKey,index,value};
+return value;
 }
 function unwrapContainer(root){
 if (!root|| typeof root.querySelectorAll !== 'function') return;const spans= Array.from(root.querySelectorAll('.aw-lore-term'));if (!spans.length) return;const doc= root.ownerDocument|| TF.doc;TF.mutating= true;try{
@@ -51409,6 +51434,9 @@ if (resolveRow(trimmed)|| !trimmed.includes('|')){
 return{name:trimmed,residues:[trimmed]};
 }
 const parts= trimmed.split('|').map(s=> s.trim()).filter(Boolean);
+if (parts.length >= 5&& /^解锁\s*[:：]/.test(parts[4])){
+return{name:parts[1],residues:[trimmed,parts[1]]};
+}
 if (parts.length >= 2&&(resolveRow(parts[1])|| DOMAIN_PREFIX_RE.test(parts[0]))){
 return{name:parts[1],residues:[trimmed,parts[1]]};
 }
@@ -51544,14 +51572,21 @@ snapForHook?.localSurprise?.name,
 snapForHook?.phenology?.picked?.name,
 ...(Array.isArray(snapForHook?.globalPhenomena)? snapForHook.globalPhenomena.map(g=> g?.name):[])
 ].filter(Boolean);
+const readRemoteAppearance=(ref,context)=>{
+const fn= opts.api?.codex?.getRemoteAppearance|| opts.api?.domains?.getRemoteAppearance;
+return typeof fn=== 'function'? fn(ref,context):null;
+};
 const resolveAppearHookProse=(entry,row)=>{
 const remoteRef= row?.ref||{domain:row?.backendDomain|| row?.domain,entryId:row?.entry?.id|| row?.entry?.codexId|| row?.entry?.name};
-const remote= remoteRef&& opts.api?.codex?.getRemoteAppearance
-? opts.api.codex.getRemoteAppearance(remoteRef,{weatherLabel:hookWeatherLabel,localEventNames:hookEventNames})
-:null;
-if (remote?.matched&& remote.text) return remote.text.trim();
-const fallbackField= entry?.fields?.['外观特征']|| entry?.fields?.['外形']|| entry?.fields?.['景象']|| entry?.hook|| entry?.silhouette|| '';
-return String(fallbackField||(row? distillBrief(entry):'')|| '远方隐约浮现未知的生态踪迹。').trim();
+const remote= remoteRef? readRemoteAppearance(remoteRef,{weatherLabel:hookWeatherLabel,localEventNames:hookEventNames}):null;
+if (typeof remote?.text=== 'string'&& remote.text.trim()) return remote.text.trim();
+const fallbackFields= [entry?.fields?.['外观特征'],entry?.fields?.['外形'],entry?.fields?.['景象'],entry?.hook,entry?.silhouette];
+for (const value of fallbackFields){
+if (typeof value=== 'string'&& value.trim()) return value.trim();
+}
+const brief= row? distillBrief(entry):'';
+if (typeof brief=== 'string'&& brief.trim()&& !brief.includes('[object Object]')) return brief.trim();
+return '远方隐约浮现未知的生态踪迹。';
 };
 const buildAppearCardHtml= rawName=>{
 const norm= normalizeAppearTarget(rawName)||{name:String(rawName?? '').trim()};
@@ -51562,11 +51597,15 @@ const entry= row?.entry||{name:cleanName,domain:'monster'};
 const domain= row?.domain|| entry.domain||(entry.subkind=== 'plant'? 'plant':'monster');
 const isPlant= domain=== 'plant'|| domain=== 'flora'|| entry.subkind=== 'plant';
 const unlocked= Boolean(row?.unlocked);
-const imageUnmasked= row? Boolean(row.imageUnmasked):Boolean(entry?.imageUnmasked);
+const imageUnmasked= row? Boolean(row.imageUnmasked):false;
 const rawImg= String(entry.imageUrl|| entry.illustrationUrl|| entry.image|| '').trim();
 const hookText= resolveAppearHookProse(entry,row);
 const categoryText= String(entry.category||(isPlant? '奇花异草':'未知生灵')).trim();
 const displayName= unlocked?(entry.name|| cleanName):`??? · ${categoryText}`;
+const nearPending= isNearInspectionPending(entry.name|| cleanName,floorNum);
+const nearPrompt= unlocked
+?(isPlant? `上前拨雾靠近查看「${entry.name|| cleanName}」`:`循迹靠近查看「${entry.name|| cleanName}」`)
+:(isPlant? `上前拨雾靠近查看远处那株${categoryText}`:`循迹靠近查看远处那道${categoryText}的身影`);
 const btnLabel= isPlant? '拨雾一探究竟':'循迹近观';
 const footHint= isPlant? '上前拨看将在下一轮揭示植株细节':'循声靠近将在下一轮揭示近距面貌';
 const hasImage= Boolean(rawImg);
@@ -51610,7 +51649,7 @@ return `<div class="aw-world-appear-card" data-aw-disclosure-injected="1" data-a
         <div class="aw-appear-body">${stageHtml}</div>
         <div class="aw-appear-foot">
           <span class="aw-appear-foot-hint">${esc(footHint)}</span>
-          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name|| cleanName)}" data-aw-inspect-floor="${floorNum}">${esc(btnLabel)}</button>
+          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name|| cleanName)}" data-aw-inspect-floor="${floorNum}" data-aw-near-label="${esc(btnLabel)}" data-aw-near-pending="${nearPending? '1':'0'}" data-aw-near-prompt="${esc(nearPrompt)}" aria-pressed="${nearPending? 'true':'false'}">${esc(nearPending? '已记入下轮近观 · 点击撤销':btnLabel)}</button>
         </div>
       </div>`;
 };
@@ -51619,7 +51658,7 @@ const row= resolveRow(it.name);
 const canonical= row?.entry?.name|| it.name;
 const secLabel= it.sections.join('、');
 const chipsHtml= it.sections.map(sec=> `<span class="aw-books-sec-chip">${esc(sec)}</span>`).join('');
-return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
+return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-domain="${esc(row?.domain|| 'monster')}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
         <div class="aw-books-info-main">
           <span class="aw-books-seal">✦ 图鉴点亮</span>
           <span class="aw-books-name">${esc(canonical)}</span>
@@ -51920,17 +51959,115 @@ activateAppearNearInspect(btn);
 };
 });
 mesText.querySelectorAll('[data-aw-books-info]').forEach(banner=>{
-banner.onclick= ev=>{
-if (ev&& ev._awDisclosureHandled) return;
-if (ev) ev._awDisclosureHandled= true;
-if (ev&& ev.stopPropagation) ev.stopPropagation();
-activateBooksInfoJump(banner);
-};
+banner.onclick= null;
 });
 }
 } finally{
 TF.mutating= false;
 }
+}
+function nearInspectionKey(name,floor){
+return `${Number(floor)|| 0}|${String(name|| '').trim()}`;
+}
+function isNearInspectionPending(name,floor){
+const fn= opts.api?.domains?.isNearInspectionPending|| opts.api?.codex?.isNearInspectionPending;
+if (typeof fn !== 'function'|| !name) return false;
+try{return Boolean(fn(name,floor));} catch (e){return false;}
+}
+function setNearInspectButtonState(btn,pending){
+if (!btn) return;
+btn.setAttribute('data-aw-near-pending',pending? '1':'0');
+btn.setAttribute('aria-pressed',pending? 'true':'false');
+btn.classList.toggle('is-pending',Boolean(pending));
+btn.textContent= pending? '已记入下轮近观 · 点击撤销':(btn.getAttribute('data-aw-near-label')|| '循迹近观');
+btn.disabled= false;
+}
+function syncPendingNearCards(){
+if (!TF.doc|| typeof TF.doc.querySelectorAll !== 'function') return;
+TF.doc.querySelectorAll('[data-aw-near-inspect]').forEach(btn=>{
+const name= btn.getAttribute('data-aw-near-inspect')|| '';
+const floor= Number(btn.getAttribute('data-aw-inspect-floor')|| 0)|| 0;
+const pending= isNearInspectionPending(name,floor);
+setNearInspectButtonState(btn,pending);
+const key= nearInspectionKey(name,floor);
+if (!pending&& TF.nearPrompts.has(key)) removeNearPrompt(btn);
+});
+}
+function refreshAppearCardHook(card){
+if (!card) return;
+const name= card.getAttribute('data-aw-world-appear')|| '';
+if (!name) return;
+const index= TF.publicIndex|| buildCatalogMatcher().index;
+const row= findPublicTermRows(index,name)[0]|| null;
+const entry= row?.entry;
+if (!entry) return;
+const snap= opts.api?.store?.getSnapshot?.()|| null;
+const site= snap?.currentSubRegion|| snap?.currentRegion|| null;
+const context={
+weatherLabel:String(site?.base?.label|| site?.base?.name|| ''),
+localEventNames:[site?.special?.name,snap?.localSurprise?.name,snap?.phenology?.picked?.name,
+...(Array.isArray(snap?.globalPhenomena)? snap.globalPhenomena.map(g=> g?.name):[])].filter(Boolean)
+};
+const fn= opts.api?.codex?.getRemoteAppearance|| opts.api?.domains?.getRemoteAppearance;
+if (typeof fn !== 'function') return;
+let remote= null;
+try{remote= fn(row?.ref||{domain:row?.backendDomain|| row?.domain,entryId:entry.id|| entry.codexId|| entry.name},context);} catch (e){return;}
+if (typeof remote?.text !== 'string'|| !remote.text.trim()) return;
+const prose= typeof card.querySelector=== 'function'? card.querySelector('.aw-appear-hook-prose'):null;
+if (prose&& prose.textContent !== remote.text.trim()) prose.textContent= remote.text.trim();
+}
+function appendNearPrompt(btn,prompt){
+if (!btn|| !prompt) return false;
+const found= findTavernChatInput(host,TF.doc);
+if (!found|| !found.input) return false;
+const input= found.input;
+const key= nearInspectionKey(btn.getAttribute('data-aw-near-inspect'),btn.getAttribute('data-aw-inspect-floor'));
+if (TF.nearPrompts.has(key)) return true;
+const current= String(input.value?? input.textContent?? '');
+btn.setAttribute('data-aw-near-prompt',prompt);
+if (current.includes(prompt)){
+TF.nearPrompts.set(key,{prompt,input,owned:false});
+return true;
+}
+const separator= !current? '':(/\s$/.test(current)? '':'\n');
+const start= current.length;
+const end= start + prompt.length;
+writeTavernChatInput(input,current + separator + prompt);
+const written= String(input.value?? input.textContent?? '');
+if (!written.includes(prompt)) return false;
+TF.nearPrompts.set(key,{prompt,input,owned:true,start,end,separator,fragment:separator + prompt});
+return true;
+}
+function removeNearPrompt(btn){
+if (!btn) return;
+const name= btn.getAttribute('data-aw-near-inspect')|| '';
+const floor= Number(btn.getAttribute('data-aw-inspect-floor')|| 0)|| 0;
+const key= nearInspectionKey(name,floor);
+const record= TF.nearPrompts.get(key);
+if (!record) return;
+const input= record.input;
+if (record.owned&& input){
+const current= String(input.value?? input.textContent?? '');
+let removeStart= -1;
+let removeEnd= -1;
+if (current.slice(record.start,record.end)=== record.prompt){
+removeStart= record.start;
+removeEnd= record.end;
+if (record.separator&& current.slice(Math.max(0,removeStart - record.separator.length),removeStart)=== record.separator){
+removeStart -= record.separator.length;
+}
+} else{
+const first= current.indexOf(record.fragment);
+if (first >= 0&& current.indexOf(record.fragment,first + 1) < 0){
+removeStart= first;
+removeEnd= first + record.fragment.length;
+}
+}
+if (removeStart >= 0&& removeEnd > removeStart){
+writeTavernChatInput(input,current.slice(0,removeStart) + current.slice(removeEnd));
+}
+}
+TF.nearPrompts.delete(key);
 }
 function findParentAppearCard(node){
 if (!node) return null;
@@ -51957,24 +52094,51 @@ card.classList.toggle('is-flipped',nextFlipped);
 card.setAttribute?.('data-aw-flipped',nextFlipped? '1':'0');
 if (front) front.setAttribute?.('aria-hidden',nextFlipped? 'true':'false');
 if (back) back.setAttribute?.('aria-hidden',nextFlipped? 'false':'true');
+if (nextFlipped) refreshAppearCardHook(card);
 }
-function activateAppearNearInspect(btn){
+async function activateAppearNearInspect(btn){
 if (!btn|| btn.disabled) return;
 const targetName= btn.getAttribute('data-aw-near-inspect')|| '';
 const fl= Number(btn.getAttribute('data-aw-inspect-floor')|| 0)|| 0;
+if (!targetName) return;
+const key= nearInspectionKey(targetName,fl);
+if (TF.nearInspectBusy.has(key)) return;
+TF.nearInspectBusy.add(key);
+btn.setAttribute('aria-busy','true');
+try{
+const pending= isNearInspectionPending(targetName,fl);
+if (pending){
+const revokeFn= opts.api?.domains?.revokeNearInspection|| opts.api?.codex?.revokeNearInspection|| opts.revokeNearInspection;
+if (typeof revokeFn !== 'function') return;
+const revokeResult= revokeFn(targetName,fl);
+const revoked= revokeResult&& typeof revokeResult.then=== 'function'? await revokeResult:revokeResult;
+if (!revoked) return;
+removeNearPrompt(btn);
+setNearInspectButtonState(btn,false);
+return;
+}
 const inspectFn= opts.api?.domains?.triggerNearInspection|| opts.api?.codex?.triggerNearInspection|| opts.triggerNearInspection;
-if (typeof inspectFn=== 'function') inspectFn(targetName,fl);
-const card= findParentAppearCard(btn);
-if (card) card.setAttribute('data-aw-image-unmasked','1');
-btn.textContent= '已记入下轮近观';
-btn.disabled= true;
+if (typeof inspectFn !== 'function') return;
+const inspectResult= inspectFn(targetName,fl);
+const result= inspectResult&& typeof inspectResult.then=== 'function'? await inspectResult:inspectResult;
+if (!result) return;
+setNearInspectButtonState(btn,true);
+appendNearPrompt(btn,btn.getAttribute('data-aw-near-prompt')|| '');
+} catch (e){
+opts.onWarn?.(e);
+} finally{
+TF.nearInspectBusy.delete(key);
+btn.removeAttribute('aria-busy');
+}
 }
 function activateBooksInfoJump(banner){
 if (!banner) return;
 const targetName= banner.getAttribute('data-aw-books-info')|| '';
-const matcher= buildCatalogMatcher();
-const rows= findPublicTermRows(matcher.index||{byName:new Map()},targetName);
-const dom= rows[0]?.domain|| 'monster';
+let dom= banner.getAttribute('data-aw-books-domain')|| '';
+if (!dom){
+const index= TF.publicIndex|| buildCatalogMatcher().index;
+dom= findPublicTermRows(index,targetName)[0]?.domain|| 'monster';
+}
 const jumpDomain= dom=== 'monster'|| dom=== 'plant'? 'creature':dom;
 if (jumpDomain=== 'weather'&& typeof opts.onJumpToCodex=== 'function'){
 opts.onJumpToCodex(targetName);
@@ -52093,6 +52257,17 @@ hidePopover(true);
 }
 };
 const onKeydown= ev=>{
+if (ev&&(ev.key=== 'Enter'|| ev.key=== ' ')){
+const banner= ev.target&& typeof ev.target.closest=== 'function'? ev.target.closest('[data-aw-books-info]'):null;
+if (banner){
+if (typeof ev.preventDefault=== 'function') ev.preventDefault();
+if (!ev._awDisclosureHandled){
+ev._awDisclosureHandled= true;
+activateBooksInfoJump(banner);
+}
+return;
+}
+}
 if (ev&& ev.key=== 'Escape'){
 closeMiniCodex();hidePopover(true);closeAwImageLightbox(doc);
 }
@@ -52200,8 +52375,12 @@ TF.scanTimer= null;scanNow(source);
 let unsubStore= null;function start(){
 if (TF.destroyed) return;
 loadTfPrefs();if (!unsubStore&& typeof opts.api?.store?.subscribe=== 'function'){
-unsubStore= opts.api.store.subscribe(['prefs'],changed=>{
-if (TF.destroyed) return;const keys= Array.isArray(changed)? changed:[];if (keys.includes('prefs')){
+unsubStore= opts.api.store.subscribe(['prefs','pendingNear'],changed=>{
+if (TF.destroyed) return;const keys= Array.isArray(changed)? changed:[];if (keys.includes('pendingNear')){
+syncPendingNearCards();
+return;
+}
+if (keys.includes('prefs')){
 const p= readSharedPrefs();if (p.textFloatFontSize != null&& Number.isFinite(Number(p.textFloatFontSize))&& Number(p.textFloatFontSize) !== TF.prefs.fontSize){
 setFontSize(p.textFloatFontSize);
 } else{
@@ -52283,7 +52462,7 @@ const UI= createInitialUiState(opts.api?.codex?.getDisclosureBracket?.()|| UI_DE
 const savePrefs=()=> saveUiPrefs(host,UI);
 const normalizeTab= id=>(id=== 'phenomena'? 'phenology':id);
 const setActiveTab= tabId=>{UI.codexDomain= normalizeTab(tabId);pageRegistry.clearSubviews();if (UI.codexOpen) renderCodexModal(true);return UI.codexDomain;};
-const ctx={UI,host,opts,imgW:IMG_W,imgH:IMG_H,savePrefs,ensureStyles:doc=> ensureUiStyles(doc,host),toCanvasPx:(nx,ny)=> [UI.k *(nx * IMG_W) + UI.ox,UI.k *(ny * IMG_H) + UI.oy],renderCodexModal:force=> renderCodexModal(force),requestRender:force=> renderCodexModal(force),renderAll:force=> renderAll(force),closeOtherPanels:keep=>{if (keep !== 'lasso'&& UI.lassoOpen) Object.assign(UI,{lassoOpen:false,lassoMode:false,geoAuditMode:false});hudRegistry.closeOtherPanels(keep,ctx);},applyCardSizing:()=> hudRegistry.applyCardSizing(ctx),onDomainSwitch:domain=>{UI.codexDomain= normalizeTab(domain);pageRegistry.clearSubviews();renderCodexModal(true);},onSearchInput:val=> pageRegistry.handleSearchInput(val)};
+const ctx={UI,host,opts,imgW:IMG_W,imgH:IMG_H,savePrefs,ensureStyles:doc=> ensureUiStyles(doc,host),toCanvasPx:(nx,ny)=> [UI.k *(nx * IMG_W) + UI.ox,UI.k *(ny * IMG_H) + UI.oy],renderCodexModal:force=> renderCodexModal(force),requestRender:force=> renderCodexModal(force),renderAstroBar:()=> veilAndFx.renderAstroBar(),renderAll:force=> renderAll(force),closeOtherPanels:keep=>{if (keep !== 'lasso'&& UI.lassoOpen) Object.assign(UI,{lassoOpen:false,lassoMode:false,geoAuditMode:false});hudRegistry.closeOtherPanels(keep,ctx);},applyCardSizing:()=> hudRegistry.applyCardSizing(ctx),onDomainSwitch:domain=>{UI.codexDomain= normalizeTab(domain);pageRegistry.clearSubviews();renderCodexModal(true);},onSearchInput:val=> pageRegistry.handleSearchInput(val)};
 const hudRegistry= createHudAppletRegistry(),pageRegistry= createCodexPageRegistry(ctx);
 Object.assign(ctx,{hudAppletRegistry:hudRegistry,pageRegistry,devStudio:createDevStudioController(ctx)});
 registerBuiltinCodexPages(ctx,pageRegistry);

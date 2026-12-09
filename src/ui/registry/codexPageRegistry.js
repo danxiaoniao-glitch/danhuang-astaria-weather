@@ -539,7 +539,12 @@ function createCodexPageRegistry(ctx) {
       }
     }
 
-    if (typeof liveCtx.renderAll === 'function') {
+    if (typeof liveCtx.renderAstroBar === 'function') liveCtx.renderAstroBar();
+    if (typeof liveCtx.renderCodexModal === 'function') {
+      liveCtx.renderCodexModal(true);
+    } else if (typeof liveCtx.requestRender === 'function') {
+      liveCtx.requestRender(true);
+    } else if (typeof liveCtx.renderAll === 'function') {
       liveCtx.renderAll(true);
     } else {
       requestRender(true);

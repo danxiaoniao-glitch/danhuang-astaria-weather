@@ -4111,6 +4111,9 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   assert.deepStrictEqual(chaseArg, { nm: '流星雨', reg: '__all__' }, 'Codex 提高权重 applies across all matching regions (__all__)');
   assert.strictEqual(muteArg, '流星雨', 'Codex 暂退随机池 toggles entry pause cleanly');
 
+  // openCodexForTerm is now codex-only; explicitly render unrelated HUD panels for their own contract checks.
+  ui4.renderAll();
+
   // Verify v1.5.3 clean emoji-free folded toolbar & sub-region forecast vertical report
   assert.strictEqual(ui4.UI.toolbarCollapsed, true, 'Toolbar defaults collapsed');
   assert.ok(!ui4.UI.toolbar.innerHTML.includes('data-aw-act="open-memo"'), 'Toolbar permanently removes 手札 entry');
