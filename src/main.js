@@ -52,7 +52,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const environmentExtensions = createEnvironmentExtensionRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   const domains = createDomainRegistry();
-  const injection = createInjectionRegistry();
+  const injection = createInjectionRegistry(domains);
   const executionWindow = typeof window === 'undefined' ? rawHost : window;
   const executionTop = readHostProp(executionWindow, 'top');
   logTextFloatDebug('bootAstariaWeather', {
@@ -104,10 +104,8 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     busy: false,
     queuedSync: null
   };
-  domains.registerDomain(createWeatherDomain());
-  domains.registerDomain(createCreatureDomain());
-  domains.registerDomain(createPhenologyDomain(phenologyExtensions, environmentExtensions));
-  domains.registerDomain(floraMaterialCreateDomain());
+  domains.ingest([], undefined, { upsert: [createWeatherDomain(), createCreatureDomain(),
+    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain()] });
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
@@ -299,6 +297,14 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   }
 
   function wireEvents() {
+    let eventSyncRevision = 0;
+    const scheduleSync = (delay, forceCatalog = false, options) => {
+      const revision = eventSyncRevision;
+      setTimeout(() => {
+        if (revision !== eventSyncRevision || TOP.__astariaActiveToken !== instanceToken) return;
+        syncLatest(forceCatalog, options);
+      }, delay);
+    };
     const invalidateChatReads = () => {
       chatVars.invalidate?.();
       readers.clearChatCache?.();
@@ -329,10 +335,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               }
             }
             changeChat();
+            eventSyncRevision++;
             STATE.ackedPurpleTurnKey = '';
             STATE.creatureFloorStamp = null;
             STATE.creature.chatRevision = (STATE.creature.chatRevision || 0) + 1;
-            setTimeout(() => { syncLatest(true); }, 80);
+            scheduleSync(80, true);
             if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
         } catch (e) { /* ignore */ }
@@ -350,9 +357,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
-              if (k === 'MESSAGE_RECEIVED') {
-                setTimeout(() => { syncLatest(false); }, 350);
-              }
+              if (k === 'MESSAGE_RECEIVED') scheduleSync(350);
             });
           } catch (e) { /* ignore */ }
         }
@@ -368,7 +373,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
                 invalidateCreatureFloor(floor);
                 STATE.ackedPurpleTurnKey = '';
               }
-              setTimeout(() => { syncLatest(false); }, 60);
+              scheduleSync(60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
             });
           } catch (e) { /* ignore */ }
@@ -380,7 +385,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
           subscribeHostEvent(evSent, () => {
             invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
-            syncLatest(true, { skipCodex: true, auditPreSend: true });
+            // Pre-send must see the current floor, but does not need to bypass
+            // the worldbook cache; explicit catalog refresh remains available
+            // through the domains API.
+            syncLatest(false, { skipCodex: true, auditPreSend: true });
           });
         } catch (e) { /* ignore */ }
       }

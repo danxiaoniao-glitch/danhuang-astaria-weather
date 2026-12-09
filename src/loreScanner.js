@@ -942,7 +942,9 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const allEntries = [];
   const books = [];
   const cache = scanOpts.cache && typeof scanOpts.cache === 'object' ? scanOpts.cache : null;
-  let allUnchanged = Boolean(cache?.catalog && cache?.bookNames && cache.bookNames.size === bookNames.size && [...bookNames].every(name => cache.bookNames.has(name)));
+  const cachedNames = cache?.bookNames;
+  let allUnchanged = Boolean(cache?.catalog && cachedNames?.size === bookNames.size
+    && [...bookNames].every(name => cachedNames.has(name)));
   let cacheValid = true;
   const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([
     entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disabled, entry.disable,
@@ -968,12 +970,12 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  if (cache && allUnchanged && typeof onRawEntries !== 'function') {
-    cache.bookNames = new Set(bookNames);
-    report({ status: 'completed', books, rawEntryCount: cache.catalog.all.length, totalCount: cache.catalog.all.length,
-      enabledCount: cache.catalog.enabled.length, firstEnabledNames: cache.catalog.enabled.slice(0, 5).map(entry => entry.name),
-      warnings: cache.catalog.scanWarnings || [] , cached: true });
-    return cache.catalog;
+  if (cache && allUnchanged && (scanOpts.reuseRawProjection || typeof onRawEntries !== 'function')) {
+    const catalog = cache.catalog;
+    report({ status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
+      enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
+      warnings: cache.warnings || catalog.scanWarnings || [], cached: true });
+    return catalog;
   }
   const environmentText = readWorldbookEnvironmentText(allEntries);
   const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, { ...scanOpts, books, environmentText }) : null;
@@ -985,6 +987,7 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   // The domain callback may return a prebuilt multi-domain catalog, so collect
   // warnings from the same cached dossier objects without reparsing their text.
   const warnings = allEntries.flatMap(raw => w3ReadDossier(raw).warnings || []);
+  if (cache) cache.warnings = warnings;
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),

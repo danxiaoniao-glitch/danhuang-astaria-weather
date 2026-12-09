@@ -93,6 +93,27 @@ test('worldbook scan reuses unchanged parsed rows and exposes cached diagnostics
   assert.equal(cache.books.get('测试书').rows.length, 1);
 });
 
+test('worldbook scan keeps raw-entry consumers on the compiled cache fast path', async () => {
+  const rows = [{ uid: 8, comment: '[DLC][天气][回调缓存测试]', content: '天象层级: 区域\n适用大区: 诺斯加德\n预报简介: 测试' }];
+  let parses = 0, callbacks = 0;
+  const lore = require('../src/loreScanner');
+  const original = lore.parseLoreEntries;
+  const host = { getWorldbook: async () => clone(rows), getGlobalWorldbookNames: async () => ['回调测试书'] };
+  const cache = { books: new Map(), bookNames: new Set(), catalog: null };
+  const onRawEntries = raw => { callbacks++; return original(raw); };
+  const first = await lore.scanActiveWorldbooks(host, { cache }, (...args) => {
+    parses++;
+    return onRawEntries(...args);
+  });
+  const second = await lore.scanActiveWorldbooks(host, { cache }, (...args) => {
+    parses++;
+    return onRawEntries(...args);
+  });
+  assert.equal(callbacks, 2, 'raw consumers still receive cached rows for side effects');
+  assert.deepEqual(second, first, 'raw consumers receive the cached compiled catalog data');
+  assert.equal(parses, 2, 'the callback remains the derived-side-effect seam; scanner itself does not reparse');
+});
+
 test('closed UI tick has no hidden host cue read or modal render path', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
   const tick = source.slice(source.indexOf('  function tick()'), source.indexOf('\n  const globalRoot', source.indexOf('  function tick()')));

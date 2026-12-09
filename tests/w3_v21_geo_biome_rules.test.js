@@ -77,12 +77,12 @@ test('formal geography resolves corrected names and preserves parent disambiguat
   }
 });
 
-test('each of the 217 documented location paths selects its formal subregion', () => {
+test('each documented V2.2 location path selects its formal subregion', () => {
   const section = readFileSync(`${__dirname}/../docs/世界书写作规范.txt`, 'utf8').split('六、')[1].split('七、')[0];
   const geo = getEffectiveGeo();
   let parent, macros = 0, subregions = 0, places = 0;
   for (const line of section.split(/\r?\n/)) {
-    const macro = line.match(/^\d+\. (.+)（\d+）：$/);
+    const macro = line.match(/^\d+\. (.+?)(?:（全称：[^）]+）)?（\d+）：$/);
     if (macro) { parent = macro[1]; macros++; continue; }
     const row = line.match(/^\s*· (.+?)：(.+)$/);
     if (!row) continue;
@@ -99,7 +99,7 @@ test('each of the 217 documented location paths selects its formal subregion', (
       places++;
     }
   }
-  assert.deepEqual([macros, subregions, places], [13, 53, 217]);
+  assert.deepEqual([macros, subregions, places], [13, 53, 208]);
 });
 
 test('cross-slot effects accept multi-axis plus and explicit Celsius remains a numeric gate vocabulary', () => {

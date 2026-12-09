@@ -3,6 +3,7 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompil
 const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
+const { poolAdmissionAllows } = require('./poolKernel');
 const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, getEffectiveGeo } = require('./effectiveGeo');
 const { PHENO_SEVERITIES, PHENO_DRIVERS, PHENO_SLOT_IDS, PHENO_VALENCE_LABELS, PHENO_AFTERMATH_SLOT_CODES, PHENO_WEATHER_PREDICATES } = require('./catalog/domainSignalCatalog');
 const { GEO_SITE_LABELS } = require('./catalog/geoCatalog');
@@ -387,6 +388,6 @@ function evaluatePhenomenaRule(entry,site,slots) {
     const met=unbounded||v>=min&&(stage==='custom'&&entry.w3?v<=max:v<max)||legacyHigh;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
   const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
-  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:!entry.disabled&&entry.admission?.poolEligible!==false&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
+  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:poolAdmissionAllows(entry)&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
 module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES,PHENO_V2_STAGE_RANGES};

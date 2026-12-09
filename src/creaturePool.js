@@ -11,8 +11,8 @@ const { replayCreatureJournal, creatureLitKeys, applyDisclosureTagEvents } = req
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket, WEATHER_DIRECTORY_BRACKETS } = require('./catalog/weatherLoreCatalog');
 const { memoStorageBracketedLoreEntries } = require('./memoStorage');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
-const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, drawWithoutReplacement, scanPriorWindow } = require('./poolKernel');
-const { combineImpactWeights, impactSiteKey } = require('./impactBridge');
+const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, drawWithoutReplacement, scanPriorWindow, combineImpactWeights, poolModeMultiplier, poolCooldownRemaining } = require('./poolKernel');
+const { impactSiteKey } = require('./impactBridge');
 
 const CREATURE_POOL_GATES = {
   sanctuary: { limit: 0, label: '结界庇护' },
@@ -124,7 +124,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     const weight = impact.weight;
     total += weight;
     return { ...assessment, radarReadings, entry, weight, preFamilyWeight: weight, ecologyFamily: entry.ecologyFamily || null,
-      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: impact.guaranteed && !poolBlock && assessment.weight > 0,
+      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: impact.guaranteedEffective,
       guaranteedSources: matchedImpacts.filter(row => row.guaranteed).map(row => row.sourceId).filter(Boolean),
       ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
@@ -212,8 +212,8 @@ function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
     if (!companion) continue;
     const age = turn - Number(companion.turnIndex);
     if (!Number.isFinite(age) || age < 0) continue;
-    if (companion.sceneKey === sceneKey) remaining = Math.max(remaining, 5 - age);
-    if ((companion.refs || companion.pickedRefs || []).includes(entryId)) remaining = Math.max(remaining, 9 - age);
+    if (companion.sceneKey === sceneKey) remaining = Math.max(remaining, poolCooldownRemaining(5, age));
+    if ((companion.refs || companion.pickedRefs || []).includes(entryId)) remaining = Math.max(remaining, poolCooldownRemaining(9, age));
   }
   return remaining;
 }
@@ -365,7 +365,7 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
     const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);
     const rarity=resolveEcologyRarityWeight(entry);
     const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : rarity <= 0 ? 'zero_weight' : null);
-    const policyFactor={up:4,down:.04}[policy.modes?.[ref]]||1;
+    const policyFactor = poolModeMultiplier(policy.modes?.[ref]);
     return {ref,entry,named,eligible:!reason,reason,probability:0,
       radarReadings: creatureRadarReadings(entry, radarContext, gates, assessment), radarProbabilityKnown: Boolean(radarContext?.hasSite),
       ...(audit && cooldownRemaining > 0 && { cooldownRemaining }),
@@ -787,7 +787,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
   }
 
 function createCreatureDomain() {
-  return { id: 'creature', label: '生物', version: 1, consumes: ['weather'], skipSamplingInPureChassis: true,
+  return { id: 'creature', label: '生物', version: 1, optionalConsumes: ['weather'], capabilities: ['wakeCatalog','monsterDisclosure','impactConsumer'], skipSamplingInPureChassis: true,
     worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
     evaluate: evaluateCreatureTurn,
     modifierAxes: ['axis.temperature','axis.moisture','axis.mana','axis.intensity','axis.safety','ecology.multiplier'],

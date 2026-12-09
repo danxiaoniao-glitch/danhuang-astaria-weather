@@ -10,7 +10,7 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     if (legacy[id]) return domainFrozenDto(legacy[id].read());
     let saved;
     try { saved = JSON.parse(storage.getItem(poolKey(id))); } catch { saved = null; }
-    return domainFrozenDto({ enabled: true, modes: {}, mutedIds: [], global: {}, ...saved });
+    return domainFrozenDto({ enabled: domains.getDescriptor?.(id)?.defaultEnabled !== false, modes: {}, mutedIds: [], global: {}, ...saved });
   }
   function patchPolicy(id, update) {
     const prior = getPoolPolicy(id);

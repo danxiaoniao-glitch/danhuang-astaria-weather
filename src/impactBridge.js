@@ -1,15 +1,42 @@
 const { impactLinkerParse, impactLinkerResolve, impactLinkerWake } = require('./impactLinker');
-const IMPACT_DOMAIN_LABELS = Object.freeze({ 生物: ['creature', 'monster'], 植物: ['creature', 'plant'], 材料: ['material'] });
+const { poolImpactClamp, poolImpactTier, poolUniqueImpacts, combineImpactWeights } = require('./poolKernel');
 const IMPACT_DEFAULT_MULTIPLIERS = Object.freeze({ '↓↓': .15, '↓': .5, '': 1, '↑': 2, '↑↑': 3.8, '↑↑↑': 7.5 });
 const IMPACT_NUMBER_PATTERN = '(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
 const IMPACT_EXPRESSION = new RegExp(`^([^↑↓()[\\]；;、:]+?)(?:(↑{1,3}|↓{1,2})\\s*)?(?:\\(\\s*(${IMPACT_NUMBER_PATTERN})\\s*\\)|(${IMPACT_NUMBER_PATTERN}))?$`);
 
 function impactName(value) { return String(value ?? '').normalize('NFKC').trim(); }
 function impactTargetKey(domain, subkind, name) { return JSON.stringify([domain, subkind ?? '', impactName(name)]); }
-function impactClamp(multiplier) { return Math.max(.05, Math.min(10, multiplier)); }
-function impactTier(multiplier) { return multiplier <= .3 ? -2 : multiplier < 1 ? -1 : multiplier === 1 ? 0 : multiplier < 3 ? 1 : 2; }
+// One registry per runtime. Disposers remove only their own registration, so rollback is idempotent.
+function createImpactRegistry({ defaults = true } = {}) {
+  const sources = new Map(), targets = new Map();
+  function add(map, key, descriptor) {
+    if (!key || map.has(key)) throw new Error(`Invalid or duplicate impact registration: ${key}`);
+    map.set(key, descriptor);
+    return () => map.get(key) === descriptor && map.delete(key);
+  }
+  function registerSource(domain) { return add(sources, impactName(domain), {}); }
+  function registerTarget({ label, domain, subkind, getEntries }) {
+    if (!domain || typeof getEntries !== 'function') throw new TypeError('Impact target requires domain and getEntries');
+    return add(targets, impactName(label), Object.freeze({ domain, subkind, getEntries }));
+  }
+  if (defaults) {
+    registerSource('weather'); registerSource('phenology');
+    registerTarget({ label: '生物', domain: 'creature', subkind: 'monster', getEntries: c => c.creature });
+    registerTarget({ label: '植物', domain: 'creature', subkind: 'plant', getEntries: c => c.plants ?? c.material?.plants });
+    registerTarget({ label: '材料', domain: 'material', getEntries: c => c.material });
+  }
+  return Object.freeze({ registerSource, registerTarget, hasSource: domain => sources.has(impactName(domain)),
+    resolveLabel: label => targets.get(impactName(label)), listTargets: () => [...targets.values()] });
+}
 
-function parseImpactDirectives(text, { sourceId, line } = {}) {
+// The compatibility path exposes only lookup capabilities; never allow a caller to
+// mutate registrations shared by unrelated runtimes via buildImpactIndex().registry.
+const impactBridgeDefaults = (() => {
+  const { hasSource, resolveLabel, listTargets } = createImpactRegistry();
+  return Object.freeze({ hasSource, resolveLabel, listTargets });
+})();
+
+function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDefaults } = {}) {
   const directives = new Map(), diagnostics = [];
   const diagnostic = (code, token) => diagnostics.push({ code, token, sourceId, line });
   for (const group of impactName(text).split(/[;\n]+/)) {
@@ -19,7 +46,7 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
       if (!token || token === '无') continue;
       const label = token.match(/^([^:]+):\s*(.*)$/);
       if (label) {
-        [domain, subkind] = Object.hasOwn(IMPACT_DOMAIN_LABELS, label[1].trim()) ? IMPACT_DOMAIN_LABELS[label[1].trim()] : [];
+        ({ domain, subkind } = registry.resolveLabel(label[1].trim()) ?? {});
         token = label[2].trim();
       }
       if (!domain) { diagnostic('IMPACT_DOMAIN_REQUIRED', raw.trim()); continue; }
@@ -39,12 +66,12 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
       if (!Number.isFinite(declared) || (arrows[0] === '↑' && declared < 1) || (arrows[0] === '↓' && declared > 1)) {
         diagnostic('INVALID_IMPACT_MULTIPLIER', token); continue;
       }
-      const multiplier = impactClamp(declared);
+      const multiplier = poolImpactClamp(declared);
       if (multiplier !== declared) diagnostic('IMPACT_MULTIPLIER_CLAMPED', token);
       const key = impactTargetKey(domain, subkind, fullName);
       if (directives.has(key)) diagnostic('DUPLICATE_IMPACT', token);
       directives.set(key, { domain, ...(subkind ? { subkind } : {}), targetName: fullName, multiplier,
-        tier: impactTier(multiplier), guaranteed, sourceId, line });
+        tier: poolImpactTier(multiplier), guaranteed, sourceId, line });
     }
   }
   return { directives: [...directives.values()], diagnostics };
@@ -52,10 +79,10 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
 
 function impactCatalogRows(catalog) { return Array.isArray(catalog) ? catalog : catalog?.all ?? []; }
 
-function buildImpactIndex({ creature, material, plants = material?.plants, classifications = [] } = {}) {
+function buildImpactIndex(catalogs = {}, registry = impactBridgeDefaults) {
   const exact = new Map(), groups = new Map();
-  for (const [domain, subkind, entries] of [['creature', 'monster', creature], ['creature', 'plant', plants], ['material', null, material]]) {
-    for (const entry of impactCatalogRows(entries)) {
+  for (const { domain, subkind, getEntries } of registry.listTargets()) {
+    for (const entry of impactCatalogRows(getEntries(catalogs))) {
       if (!entry?.name || (entry.role && entry.role !== 'entry')) continue;
       const entryId = entry.id ?? entry.codexId ?? entry.sourceKey ?? entry.name;
       const key = impactTargetKey(domain, subkind, entry.name);
@@ -72,30 +99,19 @@ function buildImpactIndex({ creature, material, plants = material?.plants, class
     }
   }
   // Registration is explicit and scoped; similarly named prose/categories are never scanned.
-  for (const { domain, subkind, name, targets } of classifications) {
+  for (const { domain, subkind, name, targets } of catalogs.classifications ?? []) {
     const key = impactTargetKey(domain, subkind, name);
     const matching = [...new Set(targets ?? [])].flatMap(target => [...(exact.get(impactTargetKey(domain, subkind, target))?.values() ?? [])]);
     if (!groups.has(key)) groups.set(key, matching);
     else groups.set(key, null); // duplicate classification declarations are ambiguous
   }
-  return { exact, groups };
+  return { exact, groups, registry };
 }
 
 function impactSiteKey(site) {
   const loc = site?.location ?? site;
   if (!loc?.regionId) return null;
   return JSON.stringify([loc.regionId, loc.subRegionId ?? '', impactName(loc.landmark?.id ?? loc.landmark?.name ?? loc.siteName ?? loc.raw)]);
-}
-
-function impactUniqueContributions(contributions, diagnose) {
-  const result = new Map();
-  for (const row of contributions ?? []) {
-    if (!row || !Number.isFinite(row.multiplier)) continue;
-    const key = row.sourceId != null && row.entryId != null ? JSON.stringify([row.appliesAtSlot, row.scope, row.sourceId, row.entryId]) : Symbol();
-    if (result.has(key)) diagnose?.(row);
-    result.set(key, row);
-  }
-  return [...result.values()];
 }
 
 function resolveImpacts(directives, index, site = {}) {
@@ -120,7 +136,7 @@ function resolveImpacts(directives, index, site = {}) {
         localGatePassed, guaranteedEffective: directive.guaranteed && localGatePassed });
     }
   }
-  return { contributions: impactUniqueContributions(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
+  return { contributions: poolUniqueImpacts(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
 }
 
 // Feed only actual current-site weather/local/global and the picked phenomenon, not forecasts or its eligible pool.
@@ -134,14 +150,14 @@ function collectImpactContributions(sources, index, site = {}) {
     if (!sourceId || entry.disabled || !entry.impactText || source.stage === '平息' || entry.stage === '平息'
       || (source.siteKey != null && source.siteKey !== siteKey)
       || (source.appliesAtSlot != null && source.appliesAtSlot !== site.appliesAtSlot)
-      || !['weather', 'phenology'].includes(source.sourceDomain)) continue;
-    const parsed = parseImpactDirectives(entry.impactText, { sourceId, line: entry.impactLine ?? entry.w3?.impactLine });
+      || !(index?.registry ?? impactBridgeDefaults).hasSource(source.sourceDomain)) continue;
+    const parsed = parseImpactDirectives(entry.impactText, { sourceId, line: entry.impactLine ?? entry.w3?.impactLine, registry: index?.registry });
     const resolved = resolveImpacts(parsed.directives, index, { ...site, siteKey, sourceId, sourceName: entry.name,
       sourceDomain: source.sourceDomain, scope: source.scope ?? siteKey });
     diagnostics.push(...parsed.diagnostics, ...resolved.diagnostics);
     contributions.push(...resolved.contributions);
   }
-  return { contributions: impactUniqueContributions(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
+  return { contributions: poolUniqueImpacts(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
 }
 
 function impactContributionsFor(contributions, entryId, { domain, subkind, siteKey, appliesAtSlot } = {}) {
@@ -150,19 +166,4 @@ function impactContributionsFor(contributions, entryId, { domain, subkind, siteK
     && (row.appliesAtSlot == null || row.appliesAtSlot === appliesAtSlot));
 }
 
-function combineImpactWeights(contributions, { baseWeight = 1, localGatePassed = true } = {}) {
-  const rows = impactUniqueContributions(contributions);
-  let strongest = 1, positiveBonus = 0, negative = 1, guaranteed = false;
-  for (const row of rows) {
-    const value = impactClamp(row.multiplier);
-    if (value > strongest) { positiveBonus += strongest - 1; strongest = value; }
-    else if (value > 1) positiveBonus += value - 1;
-    else negative = Math.min(negative, value);
-    guaranteed ||= Boolean(row.guaranteed);
-  }
-  const multiplier = impactClamp(Math.min(10, strongest * (1 + .25 * positiveBonus)) * negative);
-  const weight = localGatePassed && Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight * multiplier : 0;
-  return { multiplier, tier: impactTier(multiplier), guaranteed, weight, localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
-}
-
-module.exports = { parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactContributionsFor, impactLinkerParse, impactLinkerResolve, impactLinkerWake };
+module.exports = { createImpactRegistry, parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactContributionsFor, impactLinkerParse, impactLinkerResolve, impactLinkerWake };

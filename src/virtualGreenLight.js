@@ -560,6 +560,21 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, breakdown, ...auditResult });
 }
 
-module.exports = { buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
+// Resolve membership and cooldown at the turn boundary; absent/disabled providers
+// cannot authorize cues, even if a prepared queue or an old floor mentions them.
+function runVirtualGreenLightTurn({ catalogRows, history, config = {}, ...args }) {
+  const turns = config.greenLightCooldownTurns ?? 2;
+  const recent = turns > 0 ? history.filter(row => row.generated !== false).slice(-turns) : [];
+  const cooldown = recent.flatMap((row, index) =>
+    (row.wake?.passiveKeys ?? row.domains?.material?.wake?.passiveKeys ?? [])
+      .map(key => [key, turns - (recent.length - 1 - index)]));
+  return buildWorldMaterialsPrompt({ ...args,
+    index: buildVirtualGreenLightIndex(catalogRows, { allowAliases: config.greenLightAllowAliases }),
+    quota: config, cooldownKeys: cooldown.map(([key]) => key),
+    cooldownRemaining: args.audit ? Object.fromEntries(cooldown) : {},
+    passiveBudget: config.greenLightTokenBudget ?? 800, activeBudget: Math.max(600, config.greenLightTokenBudget ?? 800) });
+}
+
+module.exports = { runVirtualGreenLightTurn, buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
   projectW3Narrative, w3NarrativeOnly, w3EntryRef, w3RefKey, w3NarrativeWindow, W3_CUE_VAR,
   readNextTurnCues, queueNextTurnCue, prepareNextTurnCues, prepareNextTurnCuesPatch, ackNextTurnCues };

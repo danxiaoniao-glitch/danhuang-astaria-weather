@@ -1,6 +1,6 @@
 'use strict';
 
-const { w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
+const { classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
 const { memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
 const { parseWorldAppearAndBooksInfoTags } = require('./creatures');
 const { readVisibleDossierText } = require('./dossierParser');
@@ -11,7 +11,7 @@ const { REGIONS } = require('./regions');
 const { GEO_BIOME_LABELS, biomeLexResolve } = require('./catalog/geoCatalog');
 const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
-const { rand01, pickPoolRow } = require('./poolKernel');
+const { rand01, pickPoolRow, poolModeMultiplier } = require('./poolKernel');
 const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
 const { readAstariaRuleBlock } = require('./weatherRuleEngine');
 const { getEffectiveGeo } = require('./effectiveGeo');
@@ -226,25 +226,30 @@ function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant'
   const normalizedSite = floraMaterialNormalizeSite(site);
   const v2 = entry.geoScope?.declared;
   const geo = v2 ? {regionOk:true,subOk:true,placeOk:true,scopeOk:(!plant || !entry.geoScope.unresolved?.length) && poolAdmMatchGeo(entry.geoScope,normalizedSite)} : floraMaterialDirectGeo(entry, normalizedSite);
-  const authored = plant ? (entry.rule?.plantAxisGate ? entry.rule : w3CompileRules({ fields: floraMaterialFields(entry) }, 'plant').patch) : {};
-  const monthValue = entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', '适用月份范围', 'monthsText');
+  const authored = plant && !entry.rule?.plantAxisGate
+    ? { ...w3CompileRules({ fields: floraMaterialFields(entry) }, 'plant').patch, ...entry.rule }
+    : entry.rule || {};
+  const monthValue = Object.hasOwn(authored, 'months') ? authored.months : entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', '适用月份范围', 'monthsText');
   const monthSpec = typeof monthValue==='string'?poolAdmMonths(monthValue):null;
   const monthGate = (v2||plant)&&monthSpec ? {restricted:!!monthSpec.allowedMonths.length,values:new Set(monthSpec.allowedMonths),valid:monthSpec.valid} : floraMaterialParseMonths(monthValue);
-  const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '出现时段', '触发时段', '活动时段', '时段', 'periods');
-  const periodSpec = authored.periodSpec?.declared ? authored.periodSpec : typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
-  const periodGate = (plant||v2)&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
+  const periodValue = Object.hasOwn(authored, 'periods') ? authored.periods : entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '出现时段', '触发时段', '活动时段', '时段', 'periods');
+  const periodSpec = Object.hasOwn(authored, 'periods') ? poolAdmPeriods(periodValue)
+    : authored.periodSpec?.declared ? authored.periodSpec : typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
+  const periodGate = (plant||v2||Object.hasOwn(authored,'periods'))&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
   if (plant && Array.isArray(periodValue)) periodGate.valid = periodValue.every(id => poolAdmPeriods(id).valid);
   const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
   const softTerrain = plant || v2;
   const terrain = { ...rawTerrain, ok: softTerrain || rawTerrain.ok, affinityMatched: rawTerrain.ok, hardGate: !softTerrain };
-  const skyOk = !authored.skyGroups?.length || poolAdmMatchSky(authored.skyGroups, { base: normalizedSite.weather,
-    periodId: normalizedSite.periodId, localNames });
-  const axesOk = authored.plantAxisGate?.valid !== false && Object.entries(authored.plantAxisGate?.axes || {}).every(([axis,[min,max]]) => {
+  const sky = authored.skyGroups;
+  const skyOk = sky == null || (Array.isArray(sky) && sky.every(group => Array.isArray(group) && group.every(atom => atom && typeof atom.value === 'string'))
+    && poolAdmMatchSky(sky, { base: normalizedSite.weather, periodId: normalizedSite.periodId, localNames }));
+  const axesOk = authored.plantAxisGate?.valid !== false && Object.entries(authored.plantAxisGate?.axes || {}).every(([axis,range]) => {
     const value = normalizedSite.axes[axis];
-    return Number.isFinite(value) && value >= min && value <= max;
+    return Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && Number.isFinite(value) && value >= range[0] && value <= range[1];
   });
   const monthOk = ((!v2&&!plant)||!monthSpec?.excludedMonths.includes(normalizedSite.month)) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
   const periodOk = !periodGate.restricted || (normalizedSite.periodId != null && periodGate.values.has(normalizedSite.periodId));
+  if (entry.geoDenied) geo.scopeOk = false;
   return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && terrain.ok && monthGate.valid && monthOk && periodGate.valid && periodOk && skyOk && axesOk,
     geography: geo, terrain, sky: { ok: skyOk }, axes: { ok: axesOk }, month: { ...monthGate, current: normalizedSite.month, ok: monthOk }, period: { ...periodGate, current: normalizedSite.periodId, ok: periodOk } };
 }
@@ -287,24 +292,8 @@ function floraMaterialImpactRows(impacts, entry, domain) {
     return row.entryId === id || row.targetName === name || row.name === name;
   });
 }
-function floraMaterialClampMultiplier(value) { return Math.max(.05, Math.min(10, Number(value) || 1)); }
-function floraMaterialImpactTier(value) { return value <= .3 ? -2 : value < 1 ? -1 : value === 1 ? 0 : value < 3 ? 1 : 2; }
-function floraMaterialCombineImpactWeights(contributions, { baseWeight = 1, localGatePassed = true } = {}) {
-  let strongest = 1, positiveBonus = 0, negative = 1, guaranteed = false;
-  for (const row of floraMaterialArray(contributions)) {
-    const value = floraMaterialClampMultiplier(row?.multiplier);
-    if (value > strongest) { positiveBonus += strongest - 1; strongest = value; }
-    else if (value > 1) positiveBonus += value - 1;
-    else negative = Math.min(negative, value);
-    guaranteed ||= Boolean(row?.guaranteed);
-  }
-  const multiplier = floraMaterialClampMultiplier(Math.min(10, strongest * (1 + .25 * positiveBonus)) * negative);
-  const weight = localGatePassed && Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight * multiplier : 0;
-  return { multiplier, tier: floraMaterialImpactTier(multiplier), guaranteed, weight,
-    localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
-}
-const { poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods, poolAdmMatchSky, poolAdmResourceWeight } = require('./poolAdmission');
-const { impactSiteKey } = require('./impactBridge');
+const { poolAdmParseGeo, poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmMatchSky, poolAdmResourceWeight } = require('./poolAdmission');
+const { impactSiteKey, combineImpactWeights } = require('./impactBridge');
 
 function floraMaterialPlantRarity(entry, authoredRule = entry.rule) {
   const authored = [authoredRule?.rarityLabel, entry.frequency, floraMaterialField(entry, '生态频率', '生态频度', '罕见度', '稀有度')]
@@ -323,16 +312,49 @@ function floraMaterialParseW3ResourceEntries(rows) {
   const list = expandWorldbookPackRows(Object.values(source || {}));
   const plants = [], materials = [];
   for (const raw of list) {
-    const entry = w3ReadEntity(raw);
-    if (!entry || entry.role !== 'entry' || !['creature','material'].includes(entry.domain)) continue;
-    if (entry.subkind === 'plant') {
+    const classification = classifyWorldbookEntry(raw);
+    const domain = classification?.subkind === 'plant' ? 'plant' : classification?.domain;
+    if (classification?.role !== 'entry' || (domain !== 'plant' && domain !== 'material')) continue;
+    const geo = getEffectiveGeo();
+    const natural = compileXsmNaturalYaml(raw.content, domain, geo);
+    const legacy = readAstariaRuleBlock(raw.content, `${domain}-rules`);
+    // Explicit resource protocols need not duplicate their gates as W3 dossier lines.
+    const dossier = w3ReadDossier(raw);
+    const explicit = natural.split.hasNatural || Object.keys(legacy).length > 0;
+    if (!dossier.w3 && !explicit) continue;
+    const entry = w3ReadEntity(raw, classification, dossier.w3 ? dossier : { ...dossier, w3: true });
+    const legacyWeight = poolAdmResourceWeight(legacy.baseWeight) ?? poolAdmResourceWeight(legacy['稀有权重']);
+    const authored = mergeThreeLayerRules(entry.rule, { ...legacy, ...(legacyWeight !== undefined ? { baseWeight: legacyWeight } : {}) }, natural);
+    const rule = authored.rule;
+    entry.rule = rule;
+    entry.diagnostics.push(...authored.diagnostics);
+    entry.geoDenied = natural.geoDenied;
+    const geoFields = { ...entry.fields };
+    // Authored include tiers form one union; an inferred W3 全大陆 must not swallow an explicit leaf.
+    if (['regionIds','wholeRegionIds','subRegionIds','locationInRegion'].some(key => Object.hasOwn(rule,key))) {
+      for (const label of ['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带']) delete geoFields[label];
+    }
+    for (const [key, label] of [['regionIds','出现大区'], ['subRegionIds','出现子区'], ['locationInRegion','出现城市/区域'],
+      ['excludedRegionIds','排除大区'], ['excludedSubRegionIds','排除子区']]) {
+      if (Object.hasOwn(rule, key)) geoFields[label] = rule[key];
+    }
+    if (rule.wholeRegionIds?.length) geoFields['出现大区'] = [...floraMaterialArray(geoFields['出现大区']), ...rule.wholeRegionIds];
+    entry.geoScope = poolAdmParseGeo(geoFields, geo);
+    if (Object.hasOwn(legacy,'periodsText') && !Object.hasOwn(rule, 'periods')) rule.periods = legacy.periodsText;
+    if (Object.hasOwn(rule, 'skyText')) rule.skyGroups = poolAdmParseSky(rule.skyText);
+    // Plain W3 materials historically only use their time, terrain, source and geography gates.
+    if (domain === 'material' && !Object.hasOwn(legacy,'skyGroups') && !Object.hasOwn(rule,'skyText')) delete rule.skyGroups;
+    if (Object.hasOwn(rule, 'months')) { entry.allowedMonths = rule.months || []; entry.excludedMonths = []; }
+    if (Object.hasOwn(rule, 'periods')) entry.allowedPeriods = poolAdmPeriods(rule.periods).allowedPeriods;
+    for (const key of ['grade','sourceCreature','impactText','terrainTags']) if (Object.hasOwn(rule,key)) entry[key] = rule[key];
+    if (rule.category) {
+      entry.classification = rule.category;
+      entry.category = normalizeMacroCategory(rule.category, entry.name, domain === 'plant' ? '奇异植物' : '超凡材料');
+    }
+    if (domain === 'plant') {
       const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境'], ['usage', '特性与用途']]
         .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
-      const natural = compileXsmNaturalYaml(raw.content, 'plant', getEffectiveGeo());
-      const legacy = readAstariaRuleBlock(raw.content, 'plant-rules');
-      const legacyWeight = poolAdmResourceWeight(legacy.baseWeight) ?? poolAdmResourceWeight(legacy['稀有权重']);
-      const authored = mergeThreeLayerRules(entry.rule, { ...legacy, ...(legacyWeight !== undefined ? { baseWeight: legacyWeight } : {}) }, natural);
-      Object.assign(entry, floraMaterialPlantRarity(entry, authored.rule), { fragments });
+      Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments });
       plants.push(entry);
     }
     else if (entry.domain === 'material') materials.push(entry);
@@ -357,7 +379,7 @@ function floraMaterialCreateDomain() {
     for (const key of missing) sections[key] = event.floor;
     return { ...seen, sectionFloors: { ...state.sectionFloors, [event.entryId]: sections } };
   };
-  return { id: 'material', label: '植物与材料', version: 1, consumes: ['weather','creature','phenology'],
+  return { id: 'material', label: '植物与材料', version: 1, optionalConsumes: ['weather','creature','phenology'], capabilities: ['wakeCatalog','resourceDisclosure','impactConsumer'],
     skipSamplingInPureChassis: true,
     worldbook: { parseEntries: floraMaterialParseW3ResourceEntries, includeDisabled: true },
     persistence,
@@ -466,10 +488,10 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         .map(poolAdmResourceWeight).find(weight => weight !== undefined)
         ?? ECOLOGY_FREQUENCY_BASE[normalizeCreatureRarity(entry.frequency ?? floraMaterialField(entry, '生态频率'))]
         ?? averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
-      const modeMultiplier = mode === 'up' ? 4 : mode === 'down' ? .04 : 1;
+      const modeMultiplier = poolModeMultiplier(mode);
       const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
       const localGatePassed = entry.admission?.channel !== 'codex_only' && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
-      const impact = floraMaterialCombineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
+      const impact = combineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
       const { requested = [], required = [], unresolved = [], affinityMatched: matched, hardGate } = gate.terrain;
       // Same weights as biomeLexAffinity, using the resource terrain matcher (which also knows resource-only tags).
       const requiredLabels = [...new Set(required.map(tag => GEO_BIOME_LABELS[biomeLexResolve(tag)]).filter(Boolean))];

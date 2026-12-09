@@ -14,7 +14,7 @@ const { getEffectiveGeo, getGeoRevision, effGeoMatchesScope } = require('./effec
 const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
   executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
 const { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGuideText, buildTavernWorldbookEntry, listAvailableWorldbooks, savePhenomenonToWorldbook, devWorldbookDefaults, createW3ResourcePersistence, authoringPersistenceProfile } = require('./devEditor');
-const { rand01 } = require('./poolKernel');
+const { rand01, poolModeMultiplier, poolAdmissionAllows } = require('./poolKernel');
 const { poolAdmResolve, poolAdmMatchGeo } = require('./poolAdmission');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
@@ -76,10 +76,10 @@ function createManifestDomain(manifest) {
     evaluate({ envView, catalog, poolPolicy = {}, signalCtx, turnCtx }) {
       const items = [];
       for (const entry of catalog?.enabled ?? catalog?.all ?? []) {
-        if (entry.disabled || poolPolicy.mutedIds?.includes(entry.id) || entry.admission?.poolEligible !== true) continue;
+        if (!poolAdmissionAllows(entry, true) || poolPolicy.mutedIds?.includes(entry.id)) continue;
         const { active, weight } = evaluateCustomDomainRule(entry.rules, signalCtx ?? { envView });
         if (!active) continue;
-        const effectiveWeight = weight * ({ up: 4, down: 0.04 }[poolPolicy.modes?.[entry.id]] || 1);
+        const effectiveWeight = weight * poolModeMultiplier(poolPolicy.modes?.[entry.id]);
         const roll = rand01(`${envView.seed}|${envView.time.totalSlots}|${m.id}|${entry.id}`);
         items.push({ entry, weight: effectiveWeight, roll, score: -Math.log(Math.max(1e-9, roll)) / effectiveWeight });
       }
@@ -188,12 +188,16 @@ function authoringStandaloneSource(raw) {
   return Object.fromEntries(Object.entries(raw).filter(([key]) => !key.startsWith('_pack') && key !== '_isPackedBlock'));
 }
 
-function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContext) {
+function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContext,isDomainAvailable) {
   const weatherMatrix = createAuthoringWeatherSampler();
   const adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
-  const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
+  const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
   const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'},plant:{entryPrefix:'[DLC][植物]'},material:{entryPrefix:'[DLC][材料]'}};
-  function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
+  function requireAvailable(id){
+    if(Object.hasOwn(specs,id)&&isDomainAvailable&&!isDomainAvailable(id==='plant'?'material':id))
+      throw Error('Unavailable authoring domain: '+id);
+  }
+  function meta(id){id=canonical(id);requireAvailable(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
   const hasError=ds=>ds.some(d=>d.severity==='error');
   const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
   function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?floraMaterialParseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
@@ -207,15 +211,10 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     return raw;
   }
   function inspectEntry(id,rawEntry){
-    id=canonical(id);
+    id=canonical(id);requireAvailable(id);
     const source=rawSource(id,rawEntry);
     const scoped=source&&expandWorldbookPackRows([source]).filter(row=>row===source||authoringMatchesBookRow(id,row,specs[id]?.entryPrefix));
     const raw=scoped?.length===1?scoped[0]:null;
-    if(['plant','material'].includes(id)){
-      if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:[]};
-      const entry=parseEntry(id,raw)||null;
-      return {entry,...(raw._isPackedBlock?{sourceEntry:raw}:{}),sourceContent:raw.content,narrativeContent:stripWorkshopMeta(raw.content),explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:entry?.diagnostics||[]};
-    }
     if(!protocols[id])return null;
     if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:xsmYamlConversionError('','未找到此条目的原始世界书正文。').diagnostics};
     const sourceContent=raw.content,entry=parseEntry(id,raw)||null;
@@ -235,21 +234,16 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function preview(id,form){
     id=canonical(id);const a=meta(id);if(a.previewEntry)return a.previewEntry(form);
+    const resourceDiagnostics=[];
     if(['plant','material'].includes(id)){
-      const prefix=a.entryPrefix,cleanName=String(form.name||'').trim();
-      const source=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
-      const content=form.content??source??`${cleanName||'未命名'}:`;
-      const title=form.comment||form.sourceEntry?.comment||`${prefix}[${cleanName||'未命名'}]`;
-      const entry={...devWorldbookDefaults(form),uid:form.uid??0,comment:title,name:title,content};
-      const diagnostics=[];
+      const cleanName=String(form.name||'').trim();
+      const diagnostics=resourceDiagnostics;
       if(!cleanName)diagnostics.push({code:'EMPTY_NAME',severity:'error',line:1,fieldPath:'名称',message:'请填写条目名称'});
       const imageRaw=form.fields?.['图鉴配图']??form.imageUrl??'';
       if(String(imageRaw||'').trim()){
         try{const u=new URL(String(imageRaw).trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||/\s/.test(String(imageRaw).trim()))throw Error();}
         catch{diagnostics.push({code:'INVALID_IMAGE_URL',severity:'error',line:1,fieldPath:'图鉴配图',message:'请填写以 http:// 或 https:// 开头的有效图片直链'});}
       }
-      diagnostics.push(...(parseEntry(id,entry)?.diagnostics||[]));
-      return {title,content,entry,diagnostics,canSave:!hasError(diagnostics)};
     }
     const native=id==='weather'?buildTavernWorldbookEntry(form,0):devWorldbookDefaults(form);
     const title=form.comment||form.sourceEntry?.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
@@ -304,10 +298,11 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       }else if(!split.hasNatural&&Object.keys(after).length&&(dirty.length||original===undefined&&form.rule))content=emitEjs(body,after,split.legacyBlocks);
     }
     const result=inspectEntry(id,{...dto(content),rule:undefined});
-    diagnostics=uniqueDiagnostics([...diagnostics,...result.diagnostics]);
+    diagnostics=uniqueDiagnostics([...resourceDiagnostics,...diagnostics,...result.diagnostics]);
     return {title,content,entry:dto(content),diagnostics,canSave:!hasError(diagnostics)};
   }
   function exportBook(id,forms,manifest){
+    id=canonical(id);requireAvailable(id);
     const rows=forms.map(f=>{
       const raw=authoringStandaloneSource(f.rawEntry||f.sourceEntry);
       if(raw&&(!f.ruleFormat||f.ruleFormat==='preserve')&&!f.dirtyPaths?.length&&(f.content===undefined||f.content===raw.content)&&(!f.comment||f.comment===raw.comment))return {...raw};
@@ -318,7 +313,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     return {entries:Object.fromEntries(rows.map((r,i)=>[i,{...r,uid:i}]))};
   }
   function importBook(id,input){
-    id=canonical(id);
+    id=canonical(id);requireAvailable(id);
     const book=typeof input==='string'?JSON.parse(input.replace(/^\uFEFF/u,'')):input;
     const rows=expandWorldbookPackRows(Array.isArray(book)?book:book.entries).filter(Boolean);
     const spec=specs[id];

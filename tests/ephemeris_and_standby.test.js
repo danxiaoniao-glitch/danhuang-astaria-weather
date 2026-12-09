@@ -100,7 +100,7 @@ test('strict TavernHelper getChatMessages(range) host and opening standby evalua
   const domains = createDomainRegistry();
   domains.registerDomain(createWeatherDomain());
   const pools = createPoolCodexService(domains, { getItem: () => null, setItem() {} });
-  const injection = createInjectionRegistry();
+  const injection = createInjectionRegistry(domains);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: s => String(s || '').length });
   const state = { catalog: { all: [], enabled: [], byName: {} }, creature: { entries: [] }, lastSnapshot: null };
   const runtime = createTurnRuntime({
@@ -125,5 +125,18 @@ test('strict TavernHelper getChatMessages(range) host and opening standby evalua
   assert.equal(runtime.astariaApi.environment.evaluateItemNDim('weather', '流星雨'), null);
   const { evaluateEntryRadar } = require('../src/engine');
   assert.equal(evaluateEntryRadar({ name: '流星雨', tier: 'macro' }, snap).probPct, 0);
+
+  runtime.astariaApi.domains.register({ id: 'manual', evaluate: () => ({}) });
+  runtime.astariaApi.injection.registerSlot({ domainId: 'manual', renderPrompt: () => 'old prompt' });
+  vars.astaria_inject_manual = { text: 'old prompt' };
+  vars.astaria_weather_inject = { text: 'old weather' };
+  runtime.astariaApi.domains.unregister('manual');
+  runtime.astariaApi.domains.unregister('weather');
+  assert.ok(!injection.listSlots().some(slot => ['manual', 'weather'].includes(slot.domainId)));
+  assert.equal((await runtime.syncLatest(true)).awaitingWorldTime, true);
+  assert.equal(vars.astaria_inject_manual.text, '');
+  assert.equal(vars.astaria_weather_inject.text, '');
+  runtime.astariaApi.domains.register({ id: 'manual', evaluate: () => ({}) });
+  assert.ok(!injection.listSlots().some(slot => slot.domainId === 'manual'));
 });
 

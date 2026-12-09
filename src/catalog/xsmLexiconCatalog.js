@@ -63,7 +63,7 @@ const xsmYamlLexicon = (() => {
     const geoNames=['适用大区','全域大区','排除大区','适用子区','排除子区'];
     const geoKeys=['regionIds','wholeRegionIds','excludedRegionIds','subRegionIds','excludedSubRegionIds'];
     const phenoKeys=['regions','wholeRegionIds','excludedRegions','subRegions','excludedSubRegions'];
-    for(let i=0;i<5;i++)if(d!=='creature'||i!==1)A(g,geoNames[i],i<3?'region':'subregion',d==='weather'?`geo.${geoKeys[i]}`:(d==='creature'?geoKeys:phenoKeys)[i]);
+    for(let i=0;i<5;i++)if(d!=='creature'||i!==1)A(g,geoNames[i],i<3?'region':'subregion',d==='weather'?`geo.${geoKeys[i]}`:(d==='phenology'?phenoKeys:geoKeys)[i]);
     if(d!=='creature'){
       A('', '全局显现','global','effects.globalScope',d==='phenology'?reserved:{});
       A(g,'适用月份','months',d==='weather'?'time.months':'months');
@@ -116,11 +116,15 @@ const xsmYamlLexicon = (() => {
         E('','生态频率|生态频度|罕见度|稀有度','rarityLabel','rarity');
         A('','稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
         A(q,'稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
-      }else A('', '稀有权重|基础权重','number','baseWeight',num(.05,10));
+      }else {
+        A('', '稀有权重|基础权重','number','baseWeight',num(0,Number.MAX_VALUE));
+        A(q,'稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
+      }
       A(g,'适用月份|时令','months','months');
-      A(g,'触发时段|时段','text','periodsText');
-      A(g,'出现大区','region','regionIds');
-      A(g,'出现子区','subregion','subRegionIds');
+      L(g,'出现时段|触发时段|活动时段|时段','periods','period');
+      A(g,'天色前提','text','skyText');
+      A(g,'适用大区|出现大区','region','regionIds');
+      A(g,'适用子区|出现子区','subregion','subRegionIds');
       A(g,'出现城市-区域|出现城市/区域|常见地带|显现地带','text','locationInRegion');
       A(g,'出现地貌|栖息地貌|栖息地|常见地带','enums','terrainTags',en('tag'));
     }else{
@@ -130,7 +134,8 @@ const xsmYamlLexicon = (() => {
       A(q,'基础权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
     }
     for(const k of Object.keys(axis))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
-      if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
+      if((d==='plant'||d==='material')&&k!=='food')ax(g,k,`plantAxisGate.axes.${({temp:'temperature',moist:'moisture',magic:'mana'})[k]||k}`);
+      else if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
       if(d==='creature'&&!['habitatSafety','magic','intensity'].includes(k))ax(p,k,'',reserved);
     }
   }

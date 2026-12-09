@@ -44,23 +44,47 @@ function createDomainRegistry() {
   const catalogs = new Map();
   let views = {};
   let rawEntries = [];
+  let parseOptions;
+  const bindings = new Set();
+  let transitioning = false;
   function ordered(table = descriptors) {
-    const visiting = new Set();
-    const finished = new Set();
-    const result = [];
-    function visit(id) {
-      if (visiting.has(id)) throw new Error(`Domain cycle at ${id}`);
-      if (finished.has(id)) return;
-      const spec = table.get(id);
-      if (!spec) throw new Error(`Unknown dependency ${id}`);
-      visiting.add(id);
-      for (const dependency of spec.consumes) visit(dependency);
-      visiting.delete(id);
-      finished.add(id);
-      result.push(spec);
+    const pending = [...table.values()].sort((a, b) => a.order - b.order);
+    const result = [], ready = new Set();
+    for (const spec of pending) for (const id of spec.consumes) {
+      if (!table.has(id)) throw new Error(`Unknown dependency ${id}`);
     }
-    for (const id of table.keys()) visit(id);
+    while (pending.length) {
+      const index = pending.findIndex(spec => spec.consumes.every(id => ready.has(id)) &&
+        spec.optionalConsumes.every(id => !table.has(id) || ready.has(id)));
+      if (index < 0) throw new Error(`Domain cycle at ${pending.map(spec => spec.id).join(', ')}`);
+      const [spec] = pending.splice(index, 1);
+      result.push(spec);
+      ready.add(spec.id);
+    }
+    const available = new Set(result.flatMap(spec => spec.capabilities));
+    for (const spec of result) for (const capability of spec.requiredCapabilities) {
+      if (!available.has(capability)) throw new Error(`Missing capability ${capability} for ${spec.id}`);
+    }
     return result;
+  }
+  // Structural requirements are validated on registration. Turn eligibility can
+  // further narrow the graph when a provider is disabled or skipped.
+  function activeDomains(isEnabled) {
+    const active = ordered().filter(isEnabled);
+    const ids = new Set(active.map(spec => spec.id));
+    let changed;
+    do {
+      changed = false;
+      const capabilities = new Set(active.filter(spec => ids.has(spec.id)).flatMap(spec => spec.capabilities));
+      for (const spec of active) {
+        if (ids.has(spec.id) && (spec.consumes.some(id => !ids.has(id)) ||
+          spec.requiredCapabilities.some(capability => !capabilities.has(capability)))) {
+          ids.delete(spec.id);
+          changed = true;
+        }
+      }
+    } while (changed);
+    return active.filter(spec => ids.has(spec.id));
   }
   function parse(spec, raw, options) {
     const source = spec.worldbook;
@@ -76,28 +100,92 @@ function createDomainRegistry() {
     if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec.evaluate !== 'function') {
       throw new TypeError('Invalid domain descriptor');
     }
-    const capabilities = [...new Set(spec.capabilities || [])];
-    return domainFrozenDto({ ...spec, capabilities, catalogKind: spec.catalogKind || spec.id,
+    const names = (value, field) => {
+      if (value == null) return [];
+      if (!Array.isArray(value) || value.some(name => typeof name !== 'string' || !name.trim())) {
+        throw new TypeError(`Invalid ${field} for ${spec.id}`);
+      }
+      return [...new Set(value)];
+    };
+    if (spec.order != null && !Number.isFinite(spec.order)) throw new TypeError(`Invalid order for ${spec.id}`);
+    return domainFrozenDto({ ...spec, capabilities: names(spec.capabilities, 'capabilities'),
+      requiredCapabilities: names(spec.requiredCapabilities, 'requiredCapabilities'),
+      optional: spec.optional !== false, defaultEnabled: spec.defaultEnabled !== false,
+      order: spec.order ?? 0, optionalConsumes: names(spec.optionalConsumes, 'optionalConsumes'),
+      catalogKind: spec.catalogKind || spec.id,
       subkind: spec.subkind ?? null, promptSlot: spec.promptSlot ?? null,
       journal: spec.journal ?? null, codex: spec.codex ?? null, pool: spec.pool ?? null,
       persistence: createDescriptorPersistence(spec.persistence),
-      consumes: [...new Set(spec.consumes ?? spec.dependsOnDomains ?? [])] });
+      consumes: names(spec.consumes ?? spec.dependsOnDomains, 'consumes') });
+  }
+  // Bind synchronous derived resources (slots, adapters, modifiers) to descriptor identity.
+  // An attach that throws must not leave its own partial installation behind.
+  function attach(binding, spec) {
+    const dispose = binding.install(spec);
+    if (dispose != null && typeof dispose !== 'function') throw TypeError('Lifecycle attach must return a disposer');
+    binding.resources.set(spec.id, dispose);
+  }
+  function detach(binding, spec) {
+    binding.resources.get(spec.id)?.();
+    binding.resources.delete(spec.id);
+  }
+  function transaction(run) {
+    if (transitioning) throw Error('Nested domain lifecycle transaction');
+    transitioning = true;
+    const undo = [];
+    try { return run(undo); }
+    catch (error) {
+      const failures = [];
+      for (const rollback of undo.reverse()) try { rollback(); } catch (failure) { failures.push(failure); }
+      if (failures.length) throw new AggregateError([error, ...failures], 'Domain lifecycle rollback failed');
+      throw error;
+    } finally { transitioning = false; }
+  }
+  function bindLifecycle(install) {
+    if (typeof install !== 'function') throw TypeError('Invalid lifecycle binding');
+    const binding = { install, resources: new Map() };
+    transaction(undo => {
+      for (const spec of ordered()) { attach(binding, spec); undo.push(() => detach(binding, spec)); }
+      bindings.add(binding);
+    });
+    return () => transaction(undo => {
+      if (!bindings.has(binding)) return false;
+      for (const spec of ordered().reverse()) { detach(binding, spec); undo.push(() => attach(binding, spec)); }
+      return bindings.delete(binding);
+    });
+  }
+  function commit(next, plan) {
+    const removed = ordered().filter(spec => next.get(spec.id) !== spec).reverse();
+    const added = plan.filter(spec => descriptors.get(spec.id) !== spec);
+    transaction(undo => {
+      for (const spec of removed) for (const binding of [...bindings].reverse()) {
+        detach(binding, spec); undo.push(() => attach(binding, spec));
+      }
+      for (const spec of added) for (const binding of bindings) {
+        attach(binding, spec); undo.push(() => detach(binding, spec));
+      }
+      descriptors = next;
+      if (removed.length) {
+        views = { ...views };
+        for (const spec of removed) delete views[spec.id];
+      }
+    });
   }
   function registerDomain(spec) {
     const descriptor = makeDescriptor(spec);
     const next = new Map(descriptors).set(spec.id, descriptor);
-    ordered(next);
-    const catalog = parse(descriptor, rawEntries);
-    descriptors = next;
+    const plan = ordered(next);
+    const catalog = parse(descriptor, rawEntries, parseOptions);
+    commit(next, plan);
     if (catalog) catalogs.set(spec.id, catalog);
     else catalogs.delete(spec.id);
   }
   function unregister(id) {
     if (!descriptors.has(id)) return false;
+    if (!descriptors.get(id).optional) throw Error(`Required domain ${id} cannot be removed`);
     const next = new Map(descriptors);
     next.delete(id);
-    ordered(next);
-    descriptors = next;
+    commit(next, ordered(next));
     catalogs.delete(id);
     return true;
   }
@@ -106,17 +194,23 @@ function createDomainRegistry() {
     for (const id of remove) table.delete(id);
     for (const spec of upsert) table.set(spec.id, makeDescriptor(spec));
     // Validate and parse the new graph before committing any descriptor or catalog.
-    const next = ordered(table).map(spec => [spec.id, parse(spec, entries, options)]);
-    descriptors = table;
+    for (const id of remove) if (!table.has(id) && descriptors.get(id)?.optional === false) {
+      throw Error(`Required domain ${id} cannot be removed`);
+    }
+    const plan = ordered(table);
+    const next = plan.map(spec => [spec.id, parse(spec, entries, options)]);
+    commit(table, plan);
     rawEntries = entries;
+    parseOptions = options;
     catalogs.clear();
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
   }
-  return Object.freeze({ registerDomain, unregister, ingest, ordered: () => ordered(),
-    list: () => domainFrozenDto(ordered().map(({ id, label, version }) => ({ id, label, version, enabled: true }))),
+  return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, ordered: () => ordered(),
+    providersOf: capability => ordered().filter(spec => spec.capabilities.includes(capability)),
+    list: () => domainFrozenDto(ordered().map(({ id, label, version, defaultEnabled }) => ({ id, label, version, enabled: defaultEnabled }))),
     getDescriptor: id => descriptors.get(id === 'phenomena' ? 'phenology' : id), getCatalog: id => catalogs.get(id === 'phenomena' ? 'phenology' : id) || null,
     getEvaluatedState: id => descriptors.has(id) ? views[id] || null : null,
-    publishViews: next => { views = domainFrozenDto(next); }
+    publishViews: next => { views = domainFrozenDto(Object.fromEntries(Object.entries(next).filter(([id]) => descriptors.has(id)))); }
   });
 }
 
