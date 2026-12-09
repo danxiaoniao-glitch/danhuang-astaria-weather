@@ -10,6 +10,7 @@ const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
 const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
 const { bindPointerDragSession, shieldOverlayEvents } = require('../host/gestureKit');
 const { collectAccessibleDocs, resolveTavernHostDoc, hasTavernShellMarkers, resolveTopLevelMountHost } = require('../host/docBridge');
+const { destroyAwImageLightboxes } = require('../host/overlayManager');
 
 const CODEX_FBOOK_CSS = `
 #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:opacity 180ms ease}
@@ -36,6 +37,16 @@ html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mo
 @media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:36px;height:36px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
 @media(prefers-reduced-motion:reduce){#__aw_codex_floating_book__.aw-fbook,.aw-fbook-tome,.aw-fbook-cover,.aw-fbook-ribbon,.aw-fbook-plaque,.aw-fbook-svg{animation:none!important;transition-duration:.01ms!important}}
 `;
+
+function hudAppletDisposeDefinition(def, disposed) {
+  if (!def || typeof def !== 'object' || !disposed || disposed.has(def)) return;
+  disposed.add(def);
+  for (const hook of ['dispose', 'destroy']) {
+    if (typeof def[hook] !== 'function') continue;
+    try { def[hook](); } catch (e) { /* isolate extension cleanup errors */ }
+    break;
+  }
+}
 
 function hudAppletUnlockToast(spec) {
   const emit = root => {
@@ -93,6 +104,10 @@ function createHudAppletRegistry(initialOpts) {
   let lastPortalDoc = null;
   const init = initialOpts || {};
   const instanceToken = Symbol('awHudShortcut');
+  const nativeCodexBindings = new Map();
+  const disposedDefinitions = new WeakSet();
+  const portalMountDisposers = [];
+  let destroyed = false;
   let lastHostDoc = null;
 
   if (Array.isArray(init.applets)) {
@@ -110,12 +125,42 @@ function createHudAppletRegistry(initialOpts) {
     if (!spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
+    const previous = localApplets.get(id);
+    if (previous) hudAppletDisposeDefinition(previous, disposedDefinitions);
     localApplets.set(id, Object.assign({ id, isCornerPop: true, hudDraggable: true, order: 100 }, spec));
     hudAppletUnlockToast(spec);
     return true;
   }
 
+  function unbindNativeCodex(scope, record) {
+    if (!scope || !record) return;
+    try {
+      if (typeof record.dispose === 'function') record.dispose();
+      else if (typeof scope.eventOff === 'function') scope.eventOff(record.eventName, record.callback);
+      else if (typeof scope.eventRemoveListener === 'function') scope.eventRemoveListener(record.eventName, record.callback);
+    } catch (e) { /* isolate host event cleanup errors */ }
+    try { scope._awNativeCodexBtnBound = false; } catch (e) { /* ignore */ }
+  }
+
+  function disposePortalMounts(id) {
+    for (let index = portalMountDisposers.length - 1; index >= 0; index--) {
+      const record = portalMountDisposers[index];
+      if (id != null && record.id !== id) continue;
+      portalMountDisposers.splice(index, 1);
+      try { record.dispose?.(); } catch (e) { /* isolate portal cleanup errors */ }
+    }
+  }
+
+  function disposeCustomExtensions() {
+    for (const spec of getCustomApplets()) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    for (const spec of getChatPortals()) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    disposePortalMounts();
+    localApplets.clear();
+    localPortals.clear();
+  }
+
   function openBuiltinCodex(c) {
+    if (destroyed) return;
     const UI = c.UI || {};
     UI.codexOpen = true;
     if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
@@ -286,6 +331,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function syncHostCodexShortcuts(ctx) {
+    if (destroyed) return;
     const c = ctx || {}, UI = c.UI || {};
     // The host tick runs this every round; re-apply the codex frame so a narrow layout that
     // was defeated by a scrolled or transformed viewport repairs itself without user input.
@@ -347,21 +393,29 @@ function createHudAppletRegistry(initialOpts) {
       try { d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.(); } catch (e) { /* remove legacy wild button */ }
     }
     const NATIVE_BTN_NAME = '阿斯塔利亚图鉴';
-    const helperScopes = [
+    const helperScopes = [...new Set([
       c.host?.TavernHelper,
       c.host,
       UI.topWin?.TavernHelper,
       UI.topWin,
       typeof window !== 'undefined' ? window.TavernHelper : null,
       typeof window !== 'undefined' ? window : null
-    ].filter(Boolean);
+    ].filter(Boolean))];
+    const liveScopes = new Set(helperScopes);
+    for (const [scope, record] of nativeCodexBindings) {
+      if (liveScopes.has(scope)) continue;
+      unbindNativeCodex(scope, record);
+      nativeCodexBindings.delete(scope);
+    }
     for (const scope of helperScopes) {
       try {
-        if (typeof scope.eventOn === 'function' && typeof scope.getButtonEvent === 'function' && !scope._awNativeCodexBtnBound) {
+        if (typeof scope.eventOn === 'function' && typeof scope.getButtonEvent === 'function' && !nativeCodexBindings.has(scope)) {
           const evtName = scope.getButtonEvent(NATIVE_BTN_NAME);
           if (evtName) {
+            const callback = () => openBuiltinCodex(c);
+            const dispose = scope.eventOn(evtName, callback);
+            nativeCodexBindings.set(scope, { eventName: evtName, callback, dispose });
             scope._awNativeCodexBtnBound = true;
-            scope.eventOn(evtName, () => { openBuiltinCodex(c); });
           }
         }
         if (typeof scope.getScriptButtons === 'function' && typeof scope.replaceScriptButtons === 'function') {
@@ -387,15 +441,16 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function destroyShortcuts(ctx) {
+    if (destroyed) return;
+    destroyed = true;
     const c = ctx || {}, UI = c.UI || {};
     const docs = collectAccessibleDocs(c.host, UI.doc);
     removeShortcutNodes(docs, true);
     for (const d of docs) {
+      try { destroyAwImageLightboxes(d); } catch (e) { /* ignore lightbox cleanup errors */ }
       try {
         d.getElementById?.('__aw_codex_modal__')?.remove?.();
         d.getElementById?.('__aw_changelog_modal__')?.remove?.();
-        d.getElementById?.('__aw_lightbox__')?.remove?.();
-        d.getElementById?.('__aw_img_lightbox__')?.remove?.();
       } catch (e) { /* ignore */ }
     }
     const helperScopes = [
@@ -418,6 +473,9 @@ function createHudAppletRegistry(initialOpts) {
         }
       } catch (e) { /* ignore */ }
     }
+    for (const [scope, record] of nativeCodexBindings) unbindNativeCodex(scope, record);
+    nativeCodexBindings.clear();
+    disposeCustomExtensions();
     localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
     lastHostDoc = null;
   }
@@ -428,6 +486,7 @@ function createHudAppletRegistry(initialOpts) {
     const spec = localApplets.get(key) || GLOBAL_HUD_APPLETS.get(key) || null;
     const removedLocal = localApplets.delete(key);
     const removedGlobal = GLOBAL_HUD_APPLETS.delete(key);
+    if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
     const docs = [doc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
     for (const d of docs) {
       try {
@@ -450,6 +509,9 @@ function createHudAppletRegistry(initialOpts) {
     if (!spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
+    const previous = localPortals.get(id);
+    if (previous) hudAppletDisposeDefinition(previous, disposedDefinitions);
+    disposePortalMounts(id);
     localPortals.set(id, Object.assign({ id, order: 100 }, spec));
     return true;
   }
@@ -460,6 +522,8 @@ function createHudAppletRegistry(initialOpts) {
     const spec = localPortals.get(key) || GLOBAL_CHAT_PORTALS.get(key) || null;
     const removedLocal = localPortals.delete(key);
     const removedGlobal = GLOBAL_CHAT_PORTALS.delete(key);
+    if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    disposePortalMounts(key);
     const docs = [doc, lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
     for (const d of docs) {
       try {
@@ -480,6 +544,11 @@ function createHudAppletRegistry(initialOpts) {
 
   function mountChatPortals(doc) {
     if (!doc || typeof doc.getElementById !== 'function') return 0;
+    for (let index = portalMountDisposers.length - 1; index >= 0; index--) {
+      if (portalMountDisposers[index].doc === doc) continue;
+      const [record] = portalMountDisposers.splice(index, 1);
+      try { record.dispose?.(); } catch (e) { /* isolate portal cleanup errors */ }
+    }
     lastPortalDoc = doc;
     const menu = doc.getElementById('extensionsMenu');
     if (!menu) return 0;
@@ -487,7 +556,14 @@ function createHudAppletRegistry(initialOpts) {
     for (const portal of getChatPortals()) {
       if (typeof portal.mount === 'function') {
         try {
-          portal.mount(menu, doc);
+          for (let index = portalMountDisposers.length - 1; index >= 0; index--) {
+            const record = portalMountDisposers[index];
+            if (record.id !== portal.id || record.doc !== doc) continue;
+            portalMountDisposers.splice(index, 1);
+            try { record.dispose?.(); } catch (e) { /* isolate portal cleanup errors */ }
+          }
+          const dispose = portal.mount(menu, doc);
+          if (typeof dispose === 'function') portalMountDisposers.push({ id: portal.id, doc, dispose });
           mounted++;
         } catch (e) { /* isolate custom portal errors */ }
         continue;
@@ -736,7 +812,8 @@ function createHudAppletRegistry(initialOpts) {
     getHudLayoutTargets,
     syncHostCodexShortcuts,
     resetBookPosition,
-    destroyShortcuts
+    destroyShortcuts,
+    disposeCustomExtensions
   };
 }
 

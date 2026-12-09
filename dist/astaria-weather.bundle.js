@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-a65c9f4d';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-55066b12';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -18851,6 +18851,7 @@ if (tavernHost){
 if (ensureStyles) ensureStyles(topDoc,host);
 if (!UI.snapshot&& typeof refreshSnapshot=== 'function') refreshSnapshot();
 if (oldCm&& oldCm.ownerDocument&& oldCm.ownerDocument !== topDoc){
+disposeCodexModalHost(oldCm);
 try{oldCm.remove?.();} catch (e){}
 UI.codexModal= null;
 }
@@ -18875,8 +18876,19 @@ topWin.addEventListener('storage',resync);
 topWin.addEventListener('focus',resync);
 topWin.addEventListener('message',resync);
 }
-UI.codexModal.addEventListener?.('pointerdown',resync,true);
-UI.codexModal._awThemeSyncBound= true;
+const boundModal= UI.codexModal;
+boundModal.addEventListener?.('pointerdown',resync,true);
+boundModal._awThemeSyncBound= true;
+boundModal._awThemeSyncCleanup=()=>{
+if (topWin&& typeof topWin.removeEventListener=== 'function'){
+topWin.removeEventListener('storage',resync);
+topWin.removeEventListener('focus',resync);
+topWin.removeEventListener('message',resync);
+}
+boundModal.removeEventListener?.('pointerdown',resync,true);
+boundModal._awThemeSyncBound= false;
+boundModal._awThemeSyncCleanup= null;
+};
 }
 try{UI.codexModal._awReapply?.();} catch (e){}
 return UI.codexModal;
@@ -18884,6 +18896,7 @@ return UI.codexModal;
 if (UI.doc&& UI.canvas?.parentElement){
 const anchor= UI.canvas.parentElement;
 if (oldCm&& oldCm.ownerDocument&& oldCm.ownerDocument !== UI.doc){
+disposeCodexModalHost(oldCm);
 try{oldCm.remove?.();} catch (e){}
 UI.codexModal= null;
 }
@@ -18907,6 +18920,16 @@ try{UI.codexModal._awReapply?.();} catch (e){}
 return UI.codexModal;
 }
 return oldCm|| null;
+}
+function disposeCodexModalHost(codexModal){
+if (!codexModal|| typeof codexModal !== 'object') return;
+try{codexModal._awThemeSyncCleanup?.();} catch (e){}
+codexModal._awThemeSyncCleanup= null;
+codexModal._awThemeSyncBound= false;
+try{codexModal._awCleanupViewportClamp?.();} catch (e){}
+codexModal._awCleanupViewportClamp= null;
+try{codexModal._awCleanupBookKeydown?.();} catch (e){}
+codexModal._awCleanupBookKeydown= null;
 }
 function syncThemeVariablesTo(targetEl,sourceDoc,host){
 if (!targetEl|| !targetEl.style|| typeof targetEl.style.setProperty !== 'function') return;
@@ -19865,6 +19888,16 @@ lb.innerHTML= '';
 if (typeof lb.removeAttribute=== 'function'){
 lb.removeAttribute('data-aw-creature-lightbox');
 lb.removeAttribute('data-aw-codex-lightbox');
+}
+}
+function destroyAwImageLightboxes(doc){
+if (!doc|| typeof doc.getElementById !== 'function') return;
+for (const id of ['__aw_lightbox__','__aw_img_lightbox__']){
+const lb= doc.getElementById(id);
+if (!lb) continue;
+try{lb._awCleanupKeydown?.();} catch (e){}
+lb._awCleanupKeydown= null;
+try{lb.remove?.();} catch (e){}
 }
 }
 function openAwImageLightbox(doc,src,title,subtitle,opts){
@@ -23493,9 +23526,10 @@ cur= cur.parentElement|| cur.parentNode;
 }
 return false;
 };
+const dragDisposers= [];
 [shell.headDiv,shell.domainTabs,shell.bookRibbonGrip].forEach(bar=>{
 if (!bar) return;
-bindPointerDragSession(bar,codexModal,{
+dragDisposers.push(bindPointerDragSession(bar,codexModal,{
 doc,
 enabled:ev=>{
 const win= doc.defaultView||(typeof window !== 'undefined'? window:null);
@@ -23514,7 +23548,7 @@ session.UI.codexDx= Math.round(Math.max(session.bounds.minDx,Math.min(session.bo
 session.UI.codexDy= Math.round(Math.max(session.bounds.minDy,Math.min(session.bounds.maxDy,session.startDy + dy)));
 applyCodexModalTransform(codexModal,session.UI);
 }
-});
+}));
 bar.ondblclick= ev=>{
 if (ev&& isInteractiveTarget(ev.target)) return;
 const UI=(shell._ctx&& shell._ctx.UI)||{};
@@ -23549,10 +23583,19 @@ return true;
 }
 return false;
 };
+let bookKeydownBound= true;
+const cleanupBookKeydown=()=>{
+if (!bookKeydownBound) return;
+bookKeydownBound= false;
+doc.removeEventListener?.('keydown',onBookKeyDown,true);
+if (shell._awCleanupBookKeydown=== cleanupBookKeydown) shell._awCleanupBookKeydown= null;
+if (codexModal._awCleanupBookKeydown=== cleanupBookKeydown) codexModal._awCleanupBookKeydown= null;
+};
 doc.addEventListener('keydown',onBookKeyDown,true);
-shell._awCleanupBookKeydown=()=> doc.removeEventListener?.('keydown',onBookKeyDown,true);
+shell._awCleanupBookKeydown= cleanupBookKeydown;
+codexModal._awCleanupBookKeydown= cleanupBookKeydown;
 if (shell.resizeGrip){
-bindPointerDragSession(shell.resizeGrip,codexModal,{
+dragDisposers.push(bindPointerDragSession(shell.resizeGrip,codexModal,{
 doc,
 onStart:(pt,ev,session)=>{
 const UI=(shell._ctx&& shell._ctx.UI)||{};
@@ -23581,7 +23624,7 @@ session.UI.codexDx= Math.round(session.startDx +(nextW - session.startW) / 2);
 session.UI.codexDy= Math.round(session.startDy +(nextH - session.startH) / 2);
 applyCodexModalTransform(codexModal,session.UI,{width:nextW,height:nextH});
 }
-});
+}));
 shell.resizeGrip.ondblclick= ev=>{
 if (ev&& typeof ev.stopPropagation=== 'function') ev.stopPropagation();
 const UI=(shell._ctx&& shell._ctx.UI)||{};
@@ -23592,6 +23635,22 @@ UI.codexDy= 0;
 applyCodexModalTransform(codexModal,UI);
 };
 }
+shell._awCleanupDragSessions=()=>{
+dragDisposers.splice(0).forEach(dispose=>{try{dispose?.();} catch (e){}});
+};
+}
+function destroyWorkbenchShell(shell){
+if (!shell|| typeof shell !== 'object') return;
+try{shell._awBookObserver?.disconnect?.();} catch (e){}
+shell._awBookObserver= null;
+try{shell._awCleanupBookKeydown?.();} catch (e){}
+shell._awCleanupBookKeydown= null;
+try{shell._awCleanupDragSessions?.();} catch (e){}
+shell._awCleanupDragSessions= null;
+try{shell._awCleanupBodyClick?.();} catch (e){}
+shell._awCleanupBodyClick= null;
+shell._awRefreshBookBar= null;
+shell._codexModal= null;
 }
 function ensureWorkbenchShell(codexModal,ctx){
 if (!codexModal) return null;
@@ -23614,6 +23673,7 @@ return existing;
 }
 const doc= codexModal.ownerDocument|| liveCtx.doc||(liveCtx.UI&& liveCtx.UI.doc);
 if (!doc|| typeof doc.createElement !== 'function') return null;
+if (existing) destroyWorkbenchShell(existing);
 if (typeof codexModal._awCleanupBookKeydown=== 'function') codexModal._awCleanupBookKeydown();
 if (typeof codexModal._awCleanupViewportClamp=== 'function') codexModal._awCleanupViewportClamp();
 codexModal.innerHTML= '';
@@ -23771,7 +23831,7 @@ shell.refreshMobileBar();
 if (mobilePrev) mobilePrev.onclick= ev=>{if (ev&& ev.stopPropagation) ev.stopPropagation();moveMobileSelection(-1);};
 if (mobileNext) mobileNext.onclick= ev=>{if (ev&& ev.stopPropagation) ev.stopPropagation();moveMobileSelection(1);};
 if (typeof bodyDiv.addEventListener=== 'function'){
-bodyDiv.addEventListener('click',ev=>{
+const onBodyClick= ev=>{
 let cur= ev&& ev.target;
 let item= null;
 while (cur&& cur !== bodyDiv){
@@ -23784,7 +23844,9 @@ if (UI.codexMobileDrawerOpen) splitShellSetMobileDrawer(shell,false,liveCtx);
 const reader= bodyDiv.querySelector('.aw-codex-reader');
 const win= doc.defaultView;
 if (reader&& win&& typeof win.setTimeout=== 'function') win.setTimeout(()=>{reader.scrollTop= 0;},0);
-},true);
+};
+bodyDiv.addEventListener('click',onBodyClick,true);
+shell._awCleanupBodyClick=()=> bodyDiv.removeEventListener?.('click',onBodyClick,true);
 }
 const refreshAfterPageRender= mutations=>{
 if (Array.isArray(mutations)&& mutations.length > 0&& mutations.every(mutation=>(
@@ -29742,6 +29804,15 @@ html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mo
 @media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:36px;height:36px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
 @media(prefers-reduced-motion:reduce){#__aw_codex_floating_book__.aw-fbook,.aw-fbook-tome,.aw-fbook-cover,.aw-fbook-ribbon,.aw-fbook-plaque,.aw-fbook-svg{animation:none!important;transition-duration:.01ms!important}}
 `;
+function hudAppletDisposeDefinition(def,disposed){
+if (!def|| typeof def !== 'object'|| !disposed|| disposed.has(def)) return;
+disposed.add(def);
+for (const hook of ['dispose','destroy']){
+if (typeof def[hook] !== 'function') continue;
+try{def[hook]();} catch (e){}
+break;
+}
+}
 function hudAppletUnlockToast(spec){
 const emit= root=>{
 if (!root) return;
@@ -29791,6 +29862,10 @@ let lastLayerDoc= null;
 let lastPortalDoc= null;
 const init= initialOpts||{};
 const instanceToken= Symbol('awHudShortcut');
+const nativeCodexBindings= new Map();
+const disposedDefinitions= new WeakSet();
+const portalMountDisposers= [];
+let destroyed= false;
 let lastHostDoc= null;
 if (Array.isArray(init.applets)){
 init.applets.forEach(spec=>{
@@ -29806,11 +29881,38 @@ function registerApplet(spec){
 if (!spec|| !spec.id) return false;
 const id= String(spec.id).trim();
 if (!id) return false;
+const previous= localApplets.get(id);
+if (previous) hudAppletDisposeDefinition(previous,disposedDefinitions);
 localApplets.set(id,Object.assign({id,isCornerPop:true,hudDraggable:true,order:100},spec));
 hudAppletUnlockToast(spec);
 return true;
 }
+function unbindNativeCodex(scope,record){
+if (!scope|| !record) return;
+try{
+if (typeof record.dispose=== 'function') record.dispose();
+else if (typeof scope.eventOff=== 'function') scope.eventOff(record.eventName,record.callback);
+else if (typeof scope.eventRemoveListener=== 'function') scope.eventRemoveListener(record.eventName,record.callback);
+} catch (e){}
+try{scope._awNativeCodexBtnBound= false;} catch (e){}
+}
+function disposePortalMounts(id){
+for (let index= portalMountDisposers.length - 1;index >= 0;index--){
+const record= portalMountDisposers[index];
+if (id != null&& record.id !== id) continue;
+portalMountDisposers.splice(index,1);
+try{record.dispose?.();} catch (e){}
+}
+}
+function disposeCustomExtensions(){
+for (const spec of getCustomApplets()) hudAppletDisposeDefinition(spec,disposedDefinitions);
+for (const spec of getChatPortals()) hudAppletDisposeDefinition(spec,disposedDefinitions);
+disposePortalMounts();
+localApplets.clear();
+localPortals.clear();
+}
 function openBuiltinCodex(c){
+if (destroyed) return;
 const UI= c.UI||{};
 UI.codexOpen= true;
 if (typeof c.renderCodexModal=== 'function') c.renderCodexModal(true);
@@ -29975,6 +30077,7 @@ applyBookPosition(el,UI,win);
 return el;
 }
 function syncHostCodexShortcuts(ctx){
+if (destroyed) return;
 const c= ctx||{},UI= c.UI||{};
 if (UI.codexOpen&& UI.codexModal&& typeof UI.codexModal._awReapply=== 'function'){
 try{UI.codexModal._awReapply();} catch (e){}
@@ -30032,21 +30135,29 @@ for (const d of docs){
 try{d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.();} catch (e){}
 }
 const NATIVE_BTN_NAME= '阿斯塔利亚图鉴';
-const helperScopes= [
+const helperScopes= [...new Set([
 c.host?.TavernHelper,
 c.host,
 UI.topWin?.TavernHelper,
 UI.topWin,
 typeof window !== 'undefined'? window.TavernHelper:null,
 typeof window !== 'undefined'? window:null
-].filter(Boolean);
+].filter(Boolean))];
+const liveScopes= new Set(helperScopes);
+for (const [scope,record] of nativeCodexBindings){
+if (liveScopes.has(scope)) continue;
+unbindNativeCodex(scope,record);
+nativeCodexBindings.delete(scope);
+}
 for (const scope of helperScopes){
 try{
-if (typeof scope.eventOn=== 'function'&& typeof scope.getButtonEvent=== 'function'&& !scope._awNativeCodexBtnBound){
+if (typeof scope.eventOn=== 'function'&& typeof scope.getButtonEvent=== 'function'&& !nativeCodexBindings.has(scope)){
 const evtName= scope.getButtonEvent(NATIVE_BTN_NAME);
 if (evtName){
+const callback=()=> openBuiltinCodex(c);
+const dispose= scope.eventOn(evtName,callback);
+nativeCodexBindings.set(scope,{eventName:evtName,callback,dispose});
 scope._awNativeCodexBtnBound= true;
-scope.eventOn(evtName,()=>{openBuiltinCodex(c);});
 }
 }
 if (typeof scope.getScriptButtons=== 'function'&& typeof scope.replaceScriptButtons=== 'function'){
@@ -30071,15 +30182,16 @@ break;
 }
 }
 function destroyShortcuts(ctx){
+if (destroyed) return;
+destroyed= true;
 const c= ctx||{},UI= c.UI||{};
 const docs= collectAccessibleDocs(c.host,UI.doc);
 removeShortcutNodes(docs,true);
 for (const d of docs){
+try{destroyAwImageLightboxes(d);} catch (e){}
 try{
 d.getElementById?.('__aw_codex_modal__')?.remove?.();
 d.getElementById?.('__aw_changelog_modal__')?.remove?.();
-d.getElementById?.('__aw_lightbox__')?.remove?.();
-d.getElementById?.('__aw_img_lightbox__')?.remove?.();
 } catch (e){}
 }
 const helperScopes= [
@@ -30102,6 +30214,9 @@ break;
 }
 } catch (e){}
 }
+for (const [scope,record] of nativeCodexBindings) unbindNativeCodex(scope,record);
+nativeCodexBindings.clear();
+disposeCustomExtensions();
 localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
 lastHostDoc= null;
 }
@@ -30111,6 +30226,7 @@ if (!key) return false;
 const spec= localApplets.get(key)|| GLOBAL_HUD_APPLETS.get(key)|| null;
 const removedLocal= localApplets.delete(key);
 const removedGlobal= GLOBAL_HUD_APPLETS.delete(key);
+if (spec) hudAppletDisposeDefinition(spec,disposedDefinitions);
 const docs= [doc,lastLayerDoc,typeof document !== 'undefined'? document:null].filter(Boolean);
 for (const d of docs){
 try{
@@ -30132,6 +30248,9 @@ function registerChatPortal(spec){
 if (!spec|| !spec.id) return false;
 const id= String(spec.id).trim();
 if (!id) return false;
+const previous= localPortals.get(id);
+if (previous) hudAppletDisposeDefinition(previous,disposedDefinitions);
+disposePortalMounts(id);
 localPortals.set(id,Object.assign({id,order:100},spec));
 return true;
 }
@@ -30141,6 +30260,8 @@ if (!key) return false;
 const spec= localPortals.get(key)|| GLOBAL_CHAT_PORTALS.get(key)|| null;
 const removedLocal= localPortals.delete(key);
 const removedGlobal= GLOBAL_CHAT_PORTALS.delete(key);
+if (spec) hudAppletDisposeDefinition(spec,disposedDefinitions);
+disposePortalMounts(key);
 const docs= [doc,lastPortalDoc,lastLayerDoc,typeof document !== 'undefined'? document:null].filter(Boolean);
 for (const d of docs){
 try{
@@ -30160,6 +30281,11 @@ return Boolean(removedLocal|| removedGlobal);
 }
 function mountChatPortals(doc){
 if (!doc|| typeof doc.getElementById !== 'function') return 0;
+for (let index= portalMountDisposers.length - 1;index >= 0;index--){
+if (portalMountDisposers[index].doc=== doc) continue;
+const [record]= portalMountDisposers.splice(index,1);
+try{record.dispose?.();} catch (e){}
+}
 lastPortalDoc= doc;
 const menu= doc.getElementById('extensionsMenu');
 if (!menu) return 0;
@@ -30167,7 +30293,14 @@ let mounted= 0;
 for (const portal of getChatPortals()){
 if (typeof portal.mount=== 'function'){
 try{
-portal.mount(menu,doc);
+for (let index= portalMountDisposers.length - 1;index >= 0;index--){
+const record= portalMountDisposers[index];
+if (record.id !== portal.id|| record.doc !== doc) continue;
+portalMountDisposers.splice(index,1);
+try{record.dispose?.();} catch (e){}
+}
+const dispose= portal.mount(menu,doc);
+if (typeof dispose=== 'function') portalMountDisposers.push({id:portal.id,doc,dispose});
 mounted++;
 } catch (e){}
 continue;
@@ -30397,7 +30530,8 @@ applyCardSizing,
 getHudLayoutTargets,
 syncHostCodexShortcuts,
 resetBookPosition,
-destroyShortcuts
+destroyShortcuts,
+disposeCustomExtensions
 };
 }
 // ---- ui/studio/xsmRuleDtoUnit.js ----
@@ -50222,9 +50356,7 @@ if (!scope|| typeof scope.querySelectorAll !== 'function') continue;for (const e
 for (const el of messages){
 delete el._awLoreSig;unwrapContainer(el);
 }
-closeMiniCodex();hidePopover(true);if (TF.doc){
-const lb= TF.doc.getElementById('__aw_lightbox__');if (lb) lb.style.display= 'none';
-}
+closeMiniCodex();hidePopover(true);if (TF.doc) closeAwImageLightbox(TF.doc);
 }
 function cancelCloseTimer(){
 if (TF.closeTimer){
@@ -50476,9 +50608,7 @@ const{entry,state}= findTermEntry(TF.activeName,true);if (close|| TF.activeTermE
 creaturePopoverProgress(entry,state).signature !== TF.activeCreatureProgress) hidePopover(true);
 }
 const image= TF.creatureLightbox;if (!image) return;const state= getEnabledCreatureState();if (close|| !state?.unlocked?.[image.id]||(state.chatRevision|| 0) !== image.revision){
-if (image.element.getAttribute('data-aw-creature-lightbox')=== image.id){
-image.element.style.display= 'none';image.element.innerHTML= '';image.element.removeAttribute?.('data-aw-creature-lightbox');
-}
+if (image.element.getAttribute('data-aw-creature-lightbox')=== image.id) closeAwImageLightbox(image.element.ownerDocument|| TF.doc);
 TF.creatureLightbox= null;
 }
 }
@@ -51495,7 +51625,7 @@ hidePopover(true);
 };
 const onKeydown= ev=>{
 if (ev&& ev.key=== 'Escape'){
-closeMiniCodex();hidePopover(true);const lb= doc.getElementById('__aw_lightbox__');if (lb&& lb.style.display !== 'none') lb.style.display= 'none';
+closeMiniCodex();hidePopover(true);closeAwImageLightbox(doc);
 }
 };
 doc.addEventListener('click',onClick);
@@ -51762,7 +51892,7 @@ for (const r of UI.refEls){try{UI.observer.observe(r.el,{attributes:true,attribu
 try{UI.observer.observe(ov,{childList:true});} catch (e){}
 } function resetMap(){
 veilAndFx.stopFxLoop();disconnectMapObserver();veilAndFx.unmountFrom(UI.canvas);
-const keepTopCodex= UI.codexModal?.getAttribute?.('data-aw-top-portal')=== '1';if (!keepTopCodex) UI.codexModal?.remove?.();Object.assign(UI,{doc:null,canvas:null,overlayHost:null,svg:null,eternalVeil:null,fxCanvas:null,badgesHost:null,toolbar:null,settingsPop:null,astroBar:null,detailCard:null,codexModal:keepTopCodex? UI.codexModal:null,subRegPop:null,refEls:[],mapMarkersLoaded:false,transformMode:'none',badgeMap:{},veilMap:{},ringMap:{},gradMap:{}});
+const keepTopCodex= UI.codexModal?.getAttribute?.('data-aw-top-portal')=== '1';if (!keepTopCodex&& UI.codexModal){destroyWorkbenchShell(UI.codexModal._awShell);disposeCodexModalHost(UI.codexModal);UI.codexModal.remove?.();} Object.assign(UI,{doc:null,canvas:null,overlayHost:null,svg:null,eternalVeil:null,fxCanvas:null,badgesHost:null,toolbar:null,settingsPop:null,astroBar:null,detailCard:null,codexModal:keepTopCodex? UI.codexModal:null,subRegPop:null,refEls:[],mapMarkersLoaded:false,transformMode:'none',badgeMap:{},veilMap:{},ringMap:{},gradMap:{}});
 } const findMap=()=> findMapInHost(host,UI.canvas),detectMessageId= doc=> detectMapMessageId(host,doc);
 const refreshSnapshot=()=>{
 UI.msgId= detectMessageId(UI.doc)?? UI.snapshot?.msgId?? host.getLastMessageId?.()?? null;const api= opts.api;
@@ -51813,7 +51943,7 @@ const uiSdk={
 registerCodexPage:def=>{const registered= registerGlobalCodexPage(def);if (registered&& UI.codexOpen) renderCodexModal(true);return registered;},
 unregisterCodexPage:id=>{const removed= unregisterGlobalCodexPage(id);if (removed&& UI.codexOpen) renderCodexModal(true);return removed;},
 registerHudApplet:def=>{registerGlobalHudApplet(def);hudRegistry.registerApplet(def);},
-unregisterHudApplet:id=>{unregisterGlobalHudApplet(id);const ok= hudRegistry.unregisterApplet(id,UI.doc);if (UI.doc) hudPanels.renderToolbar(true);return ok;},
+unregisterHudApplet:id=>{const ok= hudRegistry.unregisterApplet(id,UI.doc);unregisterGlobalHudApplet(id);if (UI.doc) hudPanels.renderToolbar(true);return ok;},
 registerChatPortal:def=>{registerGlobalChatPortal(def);hudRegistry.registerChatPortal(def);},
 unregisterChatPortal:id=>{unregisterGlobalChatPortal(id);return hudRegistry.unregisterChatPortal(id,UI.hostDoc|| resolveTavernHostDoc(host,UI.doc));},registerStudioPlugin:def=> ctx.devStudio.getStudioRegistry().registerPlugin(def),unregisterStudioPlugin:id=> ctx.devStudio.getStudioRegistry().unregisterPlugin(id),
 units:{computePolygonRadarGeometry,renderNDimViewHtml,renderDirectoryTreeHtml,mountOrUpdateDirectoryTree,sortCodexDirectoryEntries,renderSegmentedPolicyHtml,formatCreatureSections,formatLoreSections,formatLoreJournalHtml,SchemaFormUnit,renderSchemaFormHtml,bindSchemaFormEvents}
@@ -51823,7 +51953,7 @@ return{
 UI,setActiveTab,start(){loadUiPrefs(host,UI,{parseBracketPair:parseUiBracket,scriptVersion:UI.scriptVersion,compareVersions:(left,right)=> opts.api?.cdn?.compareVersions?.(left,right)|| 0,clampHudBlock:hudLayout.clampHudBlock,clampWindowScale:hudLayout.clampWindowScale});syncSharedPrefsFromApi();refreshSnapshot();hudRegistry.syncHostCodexShortcuts(ctx);tick();},
 notifyUpdated(){refreshSnapshot();if (UI.doc&& UI.canvas) renderAll(true);else{hudRegistry.syncHostCodexShortcuts(ctx);if (UI.codexOpen) renderCodexModal(true);}},
 renderAstroBar:veilAndFx.renderAstroBar,renderAll,openCodexForTerm:(termName,domain)=> pageRegistry.openCodexForTerm(termName,normalizeTab(domain)),closePanelsForMemo(){hudRegistry.closeOtherPanels('memo',ctx);renderAll();},getDiagSnapshot:()=>({mounted:Boolean(UI.doc&& UI.canvas&& UI.canvas.isConnected),doc:UI.doc|| null}),
-destroy(){UI.destroyed= true;UI.codexOpen= false;if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer);awLoreCancelCodexCacheWarm(UI);if (typeof unsubscribeStore=== 'function'){try{unsubscribeStore();} catch (e){} unsubscribeStore= null;} ctx.devStudio?.destroy?.();pageRegistry.runLifecycleHook('clearCreaturePeek');pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox',null,true);veilAndFx.stopFxLoop();if (UI.mountedTimer) clearTimeout(UI.mountedTimer);UI.changelogModal?.remove?.();UI.changelogModal= null;hudRegistry.destroyShortcuts(ctx);UI.codexModal?.remove?.();UI.codexModal= null;pageRegistry.destroy();resetMap();if (globalRoot.AstariaWeather?.ui=== uiSdk){if (previousUiSdk=== undefined) delete globalRoot.AstariaWeather.ui;else globalRoot.AstariaWeather.ui= previousUiSdk;if (!hadAstariaWeather&& globalRoot.AstariaWeather&& Object.keys(globalRoot.AstariaWeather).length=== 0) delete globalRoot.AstariaWeather;}},
+destroy(){UI.destroyed= true;UI.codexOpen= false;if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer);awLoreCancelCodexCacheWarm(UI);if (typeof unsubscribeStore=== 'function'){try{unsubscribeStore();} catch (e){} unsubscribeStore= null;} ctx.devStudio?.destroy?.();pageRegistry.runLifecycleHook('clearCreaturePeek');pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox',null,true);const oldCodexModal= UI.codexModal;if (oldCodexModal){destroyWorkbenchShell(oldCodexModal._awShell);disposeCodexModalHost(oldCodexModal);} veilAndFx.stopFxLoop();if (UI.mountedTimer) clearTimeout(UI.mountedTimer);UI.changelogModal?.remove?.();UI.changelogModal= null;hudRegistry.destroyShortcuts(ctx);oldCodexModal?.remove?.();UI.codexModal= null;pageRegistry.destroy();resetMap();if (globalRoot.AstariaWeather?.ui=== uiSdk){if (previousUiSdk=== undefined) delete globalRoot.AstariaWeather.ui;else globalRoot.AstariaWeather.ui= previousUiSdk;if (!hadAstariaWeather&& globalRoot.AstariaWeather&& Object.keys(globalRoot.AstariaWeather).length=== 0) delete globalRoot.AstariaWeather;}},
 findMap,detectMessageId};
 }
 // ---- main.js ----

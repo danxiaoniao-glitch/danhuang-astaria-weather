@@ -9608,6 +9608,14 @@ runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK han
     const ctrl = createMapUiController(host, { api });
     assert.strictEqual(activeSubscriptions, 1, `cycle ${cycle} has exactly one live UI store subscription`);
     const sdk = host.AstariaWeather.ui;
+    let shellObserverDisconnects = 0;
+    let viewportCleanups = 0;
+    let themeCleanups = 0;
+    ctrl.UI.codexModal = Object.assign(doc.createElement('div'), {
+      _awShell: { _awBookObserver: { disconnect() { shellObserverDisconnects += 1; } } },
+      _awCleanupViewportClamp() { viewportCleanups += 1; },
+      _awThemeSyncCleanup() { themeCleanups += 1; }
+    });
     let disposed = 0;
     sdk.registerStudioPlugin({ id: 'custom_teardown_probe', plugin: { mountPane() {}, dispose() { disposed += 1; } } });
     assert.strictEqual(sdk.unregisterStudioPlugin('custom_teardown_probe'), true, 'public studio plugin unregister succeeds');
@@ -9621,6 +9629,9 @@ runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK han
     ctrl.destroy();
     ctrl.destroy();
     assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases the UI store subscription`);
+    assert.strictEqual(shellObserverDisconnects, 1, `cycle ${cycle} disconnects the codex shell observer`);
+    assert.strictEqual(viewportCleanups, 1, `cycle ${cycle} releases codex viewport resources`);
+    assert.strictEqual(themeCleanups, 1, `cycle ${cycle} releases codex theme listeners`);
     assert.strictEqual(host.AstariaWeather && host.AstariaWeather.ui, undefined, `cycle ${cycle} removes the owned SDK handle`);
   }
   assert.strictEqual(totalSubscriptions, 3);

@@ -432,6 +432,7 @@ function ensureCodexModalHost(host, UI, helpers) {
     if (ensureStyles) ensureStyles(topDoc, host);
     if (!UI.snapshot && typeof refreshSnapshot === 'function') refreshSnapshot();
     if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
+      disposeCodexModalHost(oldCm);
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
     }
@@ -456,8 +457,19 @@ function ensureCodexModalHost(host, UI, helpers) {
         topWin.addEventListener('focus', resync);
         topWin.addEventListener('message', resync);
       }
-      UI.codexModal.addEventListener?.('pointerdown', resync, true);
-      UI.codexModal._awThemeSyncBound = true;
+      const boundModal = UI.codexModal;
+      boundModal.addEventListener?.('pointerdown', resync, true);
+      boundModal._awThemeSyncBound = true;
+      boundModal._awThemeSyncCleanup = () => {
+        if (topWin && typeof topWin.removeEventListener === 'function') {
+          topWin.removeEventListener('storage', resync);
+          topWin.removeEventListener('focus', resync);
+          topWin.removeEventListener('message', resync);
+        }
+        boundModal.removeEventListener?.('pointerdown', resync, true);
+        boundModal._awThemeSyncBound = false;
+        boundModal._awThemeSyncCleanup = null;
+      };
     }
     try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
@@ -465,6 +477,7 @@ function ensureCodexModalHost(host, UI, helpers) {
   if (UI.doc && UI.canvas?.parentElement) {
     const anchor = UI.canvas.parentElement;
     if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) {
+      disposeCodexModalHost(oldCm);
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
     }
@@ -488,6 +501,17 @@ function ensureCodexModalHost(host, UI, helpers) {
     return UI.codexModal;
   }
   return oldCm || null;
+}
+
+function disposeCodexModalHost(codexModal) {
+  if (!codexModal || typeof codexModal !== 'object') return;
+  try { codexModal._awThemeSyncCleanup?.(); } catch (e) { /* best-effort theme cleanup */ }
+  codexModal._awThemeSyncCleanup = null;
+  codexModal._awThemeSyncBound = false;
+  try { codexModal._awCleanupViewportClamp?.(); } catch (e) { /* best-effort viewport cleanup */ }
+  codexModal._awCleanupViewportClamp = null;
+  try { codexModal._awCleanupBookKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
+  codexModal._awCleanupBookKeydown = null;
 }
 
 
@@ -999,6 +1023,7 @@ module.exports = {
   writeTavernChatInput,
   isMapViewportVisible,
   ensureCodexModalHost,
+  disposeCodexModalHost,
   findMapInHost,
   solveOsdLinear,
   setupMapRefs,

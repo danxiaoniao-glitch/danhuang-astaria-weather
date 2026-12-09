@@ -2,7 +2,7 @@
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 const { renderWeatherIcon } = require('./icons');
 const { REGION_BY_ID } = require('./regions');
-const { openAwImageLightbox } = require('./ui/host/overlayManager');
+const { openAwImageLightbox, closeAwImageLightbox } = require('./ui/host/overlayManager');
 const { esc, escStamp, getUiStorage, ensureVersionedStyle } = require('./ui/host/domUtils');
 const { formatLoreJournalHtml, formatCreatureSections, formatResourceFragmentSections } = require('./ui/units/loreArticleUnit');
 const { syncThemeVariablesTo, collectAccessibleDocs, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
@@ -776,9 +776,7 @@ function createTextFloatController(host, options) {
     for (const el of messages) {
       delete el._awLoreSig; unwrapContainer(el);
     }
-    closeMiniCodex(); hidePopover(true); if (TF.doc) {
-      const lb = TF.doc.getElementById('__aw_lightbox__'); if (lb) lb.style.display = 'none';
-    }
+    closeMiniCodex(); hidePopover(true); if (TF.doc) closeAwImageLightbox(TF.doc);
   }
   function cancelCloseTimer() {
     if (TF.closeTimer) {
@@ -1033,9 +1031,7 @@ function createTextFloatController(host, options) {
           creaturePopoverProgress(entry, state).signature !== TF.activeCreatureProgress) hidePopover(true);
     }
     const image = TF.creatureLightbox; if (!image) return; const state = getEnabledCreatureState(); if (close || !state?.unlocked?.[image.id] || (state.chatRevision || 0) !== image.revision) {
-      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
-        image.element.style.display = 'none'; image.element.innerHTML = ''; image.element.removeAttribute?.('data-aw-creature-lightbox');
-      }
+      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) closeAwImageLightbox(image.element.ownerDocument || TF.doc);
       TF.creatureLightbox = null;
     }
   }
@@ -2076,7 +2072,7 @@ function createTextFloatController(host, options) {
     };
     const onKeydown = ev => {
       if (ev && ev.key === 'Escape') {
-        closeMiniCodex(); hidePopover(true); const lb = doc.getElementById('__aw_lightbox__'); if (lb && lb.style.display !== 'none') lb.style.display = 'none';
+        closeMiniCodex(); hidePopover(true); closeAwImageLightbox(doc);
       }
     };
     doc.addEventListener('click', onClick);

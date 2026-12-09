@@ -610,9 +610,10 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     return false;
   };
 
+  const dragDisposers = [];
   [shell.headDiv, shell.domainTabs, shell.bookRibbonGrip].forEach(bar => {
     if (!bar) return;
-    bindPointerDragSession(bar, codexModal, {
+    dragDisposers.push(bindPointerDragSession(bar, codexModal, {
       doc,
       enabled: ev => {
         const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
@@ -631,7 +632,7 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         session.UI.codexDy = Math.round(Math.max(session.bounds.minDy, Math.min(session.bounds.maxDy, session.startDy + dy)));
         applyCodexModalTransform(codexModal, session.UI);
       }
-    });
+    }));
     bar.ondblclick = ev => {
       if (ev && isInteractiveTarget(ev.target)) return;
       const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -667,11 +668,20 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     }
     return false;
   };
+  let bookKeydownBound = true;
+  const cleanupBookKeydown = () => {
+    if (!bookKeydownBound) return;
+    bookKeydownBound = false;
+    doc.removeEventListener?.('keydown', onBookKeyDown, true);
+    if (shell._awCleanupBookKeydown === cleanupBookKeydown) shell._awCleanupBookKeydown = null;
+    if (codexModal._awCleanupBookKeydown === cleanupBookKeydown) codexModal._awCleanupBookKeydown = null;
+  };
   doc.addEventListener('keydown', onBookKeyDown, true);
-  shell._awCleanupBookKeydown = () => doc.removeEventListener?.('keydown', onBookKeyDown, true);
+  shell._awCleanupBookKeydown = cleanupBookKeydown;
+  codexModal._awCleanupBookKeydown = cleanupBookKeydown;
 
   if (shell.resizeGrip) {
-    bindPointerDragSession(shell.resizeGrip, codexModal, {
+    dragDisposers.push(bindPointerDragSession(shell.resizeGrip, codexModal, {
       doc,
       onStart: (pt, ev, session) => {
         const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -700,7 +710,7 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         session.UI.codexDy = Math.round(session.startDy + (nextH - session.startH) / 2);
         applyCodexModalTransform(codexModal, session.UI, { width: nextW, height: nextH });
       }
-    });
+    }));
     shell.resizeGrip.ondblclick = ev => {
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
       const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -711,6 +721,23 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
       applyCodexModalTransform(codexModal, UI);
     };
   }
+  shell._awCleanupDragSessions = () => {
+    dragDisposers.splice(0).forEach(dispose => { try { dispose?.(); } catch (e) { /* best-effort gesture cleanup */ } });
+  };
+}
+
+function destroyWorkbenchShell(shell) {
+  if (!shell || typeof shell !== 'object') return;
+  try { shell._awBookObserver?.disconnect?.(); } catch (e) { /* best-effort observer cleanup */ }
+  shell._awBookObserver = null;
+  try { shell._awCleanupBookKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
+  shell._awCleanupBookKeydown = null;
+  try { shell._awCleanupDragSessions?.(); } catch (e) { /* best-effort drag cleanup */ }
+  shell._awCleanupDragSessions = null;
+  try { shell._awCleanupBodyClick?.(); } catch (e) { /* best-effort delegated click cleanup */ }
+  shell._awCleanupBodyClick = null;
+  shell._awRefreshBookBar = null;
+  shell._codexModal = null;
 }
 
 function ensureWorkbenchShell(codexModal, ctx) {
@@ -736,6 +763,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   const doc = codexModal.ownerDocument || liveCtx.doc || (liveCtx.UI && liveCtx.UI.doc);
   if (!doc || typeof doc.createElement !== 'function') return null;
 
+  if (existing) destroyWorkbenchShell(existing);
   if (typeof codexModal._awCleanupBookKeydown === 'function') codexModal._awCleanupBookKeydown();
   if (typeof codexModal._awCleanupViewportClamp === 'function') codexModal._awCleanupViewportClamp();
   codexModal.innerHTML = '';
@@ -917,7 +945,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   if (mobileNext) mobileNext.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); moveMobileSelection(1); };
 
   if (typeof bodyDiv.addEventListener === 'function') {
-    bodyDiv.addEventListener('click', ev => {
+    const onBodyClick = ev => {
       let cur = ev && ev.target;
       let item = null;
       while (cur && cur !== bodyDiv) {
@@ -930,7 +958,9 @@ function ensureWorkbenchShell(codexModal, ctx) {
       const reader = bodyDiv.querySelector('.aw-codex-reader');
       const win = doc.defaultView;
       if (reader && win && typeof win.setTimeout === 'function') win.setTimeout(() => { reader.scrollTop = 0; }, 0);
-    }, true);
+    };
+    bodyDiv.addEventListener('click', onBodyClick, true);
+    shell._awCleanupBodyClick = () => bodyDiv.removeEventListener?.('click', onBodyClick, true);
   }
 
   const refreshAfterPageRender = mutations => {
@@ -1215,6 +1245,7 @@ function bindDetailEditEntryAction(containerEl, ctx, cfg) {
 
 module.exports = {
   ensureWorkbenchShell,
+  destroyWorkbenchShell,
   updateWorkbenchShellHeader,
   renderStudioSubviewIfActive,
   renderEditEntryBtnHtml,
