@@ -356,15 +356,17 @@ test('runtime domains near inspection persists both journals and rolls back on s
   const inspectBoth = async () => {
     await api.domains.triggerNearInspection(creature.name, 1);
     await api.domains.triggerNearInspection('暗影颠茄', 1);
-    assert.ok(vars.astaria_creature_journal.some(event => event.op === 'near' && event.floor === 1 && event.id === creature.codexId && event.imageUnmasked));
-    assert.ok(vars.astaria_domain_material_journal.some(event => event.op === 'near' && event.floor === 1 && event.originFloor === 1 && event.entryId === plant.id && event.imageUnmasked));
+    assert.equal(api.domains.getPendingNearInspections().length, 2);
+    assert.ok(!(vars.astaria_creature_journal || []).some(event => event.op === 'near'));
+    assert.ok(!(vars.astaria_domain_material_journal || []).some(event => event.op === 'near'));
   };
   const assertRollback = () => {
     assert.equal(api.codex.getDomainCodex('creature').unlocked[creature.codexId], undefined);
     assert.equal(api.codex.getDomainCodex('plant').unlocked[plant.id], undefined);
     assert.equal(api.codex.getDomainCodex('plant').sectionFloors[plant.id], undefined);
-    assert.ok(!vars.astaria_creature_journal.some(event => event.op === 'near'));
-    assert.ok(!vars.astaria_domain_material_journal.some(event => event.op === 'near'));
+    assert.ok(!(vars.astaria_creature_journal || []).some(event => event.op === 'near'));
+    assert.ok(!(vars.astaria_domain_material_journal || []).some(event => event.op === 'near'));
+    assert.deepEqual(api.domains.getPendingNearInspections(), []);
   };
   await inspectBoth();
   await api.store.setWakeQuotaConfig({ capPlant: 0, greenLightTokenBudget: 200 });
@@ -375,10 +377,13 @@ test('runtime domains near inspection persists both journals and rolls back on s
   const creatures = api.codex.getDomainCodex('creature');
   const plants = api.codex.getDomainCodex('plant');
   assert.equal(creatures.imageUnmasked[creature.codexId], true);
-  assert.equal(creatures.fragmentLights[creature.codexId].encounter.appearance, 1);
+  assert.equal(creatures.fragmentLights[creature.codexId].encounter.appearance, 2);
   assert.ok(plants.unlocked[plant.id]);
   assert.equal(plants.imageUnmasked[plant.id], true);
-  assert.deepEqual(plants.sectionFloors[plant.id], { appearance: 1, growth: 1 });
+  assert.deepEqual(plants.sectionFloors[plant.id], { appearance: 2, growth: 2 });
+  assert.deepEqual(api.domains.getPendingNearInspections(), []);
+  assert.ok(vars.astaria_creature_journal.some(event => event.op === 'near' && event.floor === 2 && event.id === creature.codexId && event.imageUnmasked));
+  assert.ok(vars.astaria_domain_material_journal.some(event => event.op === 'near' && event.floor === 2 && event.originFloor === 2 && event.entryId === plant.id && event.imageUnmasked));
 
   messages.splice(2);
   messages[1].message = '远处什么也没有。';

@@ -1,19 +1,35 @@
 const { getLoreAuthorSource, rememberLoreAuthorSource } = require('./loreScanner');
 const { resolveDomainJournalKey, assertDomainJournalKeyOwner } = require('./storageAdapter');
 
-function domainFrozenDto(value) {
-  if (!value || typeof value !== 'object') return value;
-  if (value instanceof Set) return domainFrozenDto([...value]);
-  if (value instanceof Map) return domainFrozenDto(Object.fromEntries(value));
-  const copy = Array.isArray(value) ? value.map(domainFrozenDto)
-    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, domainFrozenDto(item)]));
+const DOMAIN_FROZEN_DTO_SET = new WeakSet();
+function domainFrozenDto(value, seen = new WeakMap()) {
+  if (!value || typeof value !== 'object' || DOMAIN_FROZEN_DTO_SET.has(value)) return value;
+  if (seen.has(value)) return seen.get(value);
+  const array = Array.isArray(value);
+  const copy = array ? new Array(value.length) : value instanceof Set ? [] : {};
+  seen.set(value, copy);
+  if (array) {
+    for (let i = 0; i < value.length; i++) if (i in value) copy[i] = domainFrozenDto(value[i], seen);
+  }
+  else if (value instanceof Set) for (const item of value) copy.push(domainFrozenDto(item, seen));
+  else {
+    const entries = value instanceof Map ? value : Object.entries(value);
+    for (const [rawKey, item] of entries) {
+      const key = typeof rawKey === 'symbol' ? rawKey : String(rawKey);
+      const child = domainFrozenDto(item, seen);
+      if (key === '__proto__') Object.defineProperty(copy, key, { value: child, enumerable: true, configurable: true });
+      else copy[key] = child;
+    }
+  }
   // A catalog DTO preserves its private source association for authoring and alias lookup.
   const source = getLoreAuthorSource(value);
   if (source) rememberLoreAuthorSource(copy, source);
   if (Object.hasOwn(value,'admission') && !Object.prototype.propertyIsEnumerable.call(value,'admission')) {
-    Object.defineProperty(copy,'admission',{value:domainFrozenDto(value.admission)});
+    Object.defineProperty(copy,'admission',{value:domainFrozenDto(value.admission, seen)});
   }
-  return Object.freeze(copy);
+  Object.freeze(copy);
+  DOMAIN_FROZEN_DTO_SET.add(copy);
+  return copy;
 }
 
 // Persistence is deliberately a descriptor contract, not an arbitrary manifest payload.
@@ -46,6 +62,7 @@ function createDomainRegistry() {
   let descriptors = new Map();
   const catalogs = new Map();
   let views = {};
+  let disclosureRevision = 0;
   let rawEntries = [];
   let parseOptions;
   const bindings = new Set();
@@ -204,6 +221,7 @@ function createDomainRegistry() {
     commit(next, plan);
     if (catalog) catalogs.set(spec.id, catalog);
     else catalogs.delete(spec.id);
+    disclosureRevision++;
   }
   function unregister(id) {
     if (!descriptors.has(id)) return false;
@@ -212,6 +230,7 @@ function createDomainRegistry() {
     next.delete(id);
     commit(next, ordered(next));
     catalogs.delete(id);
+    disclosureRevision++;
     return true;
   }
   function ingest(entries, options, { remove = [], upsert = [] } = {}) {
@@ -230,8 +249,10 @@ function createDomainRegistry() {
     parseOptions = options;
     catalogs.clear();
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
+    disclosureRevision++;
   }
   return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, ordered: () => ordered(),
+    getDisclosureRevision: () => disclosureRevision,
     providersOf: capability => ordered().filter(spec => spec.capabilities.includes(capability)),
     list: () => domainFrozenDto(ordered().map(({ id, label, version, defaultEnabled, capabilities, codexViews, catalogKind, subkind }) => ({
       id, label, version, enabled: defaultEnabled, capabilities: capabilities || [],
@@ -239,7 +260,10 @@ function createDomainRegistry() {
     }))),
     getDescriptor: id => descriptors.get(id === 'phenomena' ? 'phenology' : id), getCatalog: id => catalogs.get(id === 'phenomena' ? 'phenology' : id) || null,
     getEvaluatedState: id => descriptors.has(id) ? views[id] || null : null,
-    publishViews: next => { views = domainFrozenDto(Object.fromEntries(Object.entries(next).filter(([id]) => descriptors.has(id)))); }
+    publishViews: next => {
+      views = domainFrozenDto(Object.fromEntries(Object.entries(next).filter(([id]) => descriptors.has(id))));
+      disclosureRevision++;
+    }
   });
 }
 

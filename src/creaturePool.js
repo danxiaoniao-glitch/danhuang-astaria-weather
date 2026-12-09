@@ -428,8 +428,8 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
 }
 
 function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[]}={}) {
-  const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].map(value=>String(value??'').trim()).find(Boolean)||'';
-  const fallback=entry?.silhouette || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
+  const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].find(value=>typeof value==='string' && value.trim()) || '';
+  const fallback=(typeof entry?.silhouette==='string' && entry.silhouette.trim()) || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
   const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
   const weather=String(weatherLabel||'');
   const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);

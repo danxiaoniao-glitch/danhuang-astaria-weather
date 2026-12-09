@@ -20,9 +20,10 @@ function createDomainStorageRegistry() {
 }
 
 const vaultCreatureJournalKey = 'astaria_creature_journal';
+const PENDING_NEAR_INSPECTIONS_KEY = 'astaria_pending_near_v1';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
-  'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables',
+  'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables', PENDING_NEAR_INSPECTIONS_KEY,
   'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
   'astaria_custom_landmarks', 'astaria_material_inject', 'astaria_next_turn_cues_v1',
   'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_chase_pins',
@@ -328,6 +329,14 @@ function createChatVarVault(host) {
       const rows = vars[key];
       if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
     }
+    const reservations = vars[PENDING_NEAR_INSPECTIONS_KEY];
+    if (Array.isArray(reservations) && reservations.some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)) {
+      patch[PENDING_NEAR_INSPECTIONS_KEY] = reservations.filter(row => row?.requestedAtFloor <= cutoff).map(row => {
+        if (!(row.resolvedAtFloor > cutoff)) return row;
+        const { resolvedAtFloor, status, ...pending } = row;
+        return { ...pending, status: 'pendingNear' };
+      });
+    }
     const cues=vars.astaria_next_turn_cues_v1;
     if(Array.isArray(cues)&&cues.some(row=>row?.status==='consumed'&&row.consumedAtMsgId>cutoff)) {
       patch.astaria_next_turn_cues_v1=cues.map(row=>{
@@ -359,7 +368,11 @@ function createChatVarVault(host) {
     clearChatCache: invalidateChatReadCache,
     getSnapshot: () => chatHost.getVariables({ type: 'chat' }),
     getStagedView: () => active ? chatHost.getVariables({ type: 'chat' }) : cachedChatVariables(),
-    getRevision: () => chatReadRevision
+    getRevision({ refreshSource = false } = {}) {
+      // Check tracked top-level replacements without cloning the chat snapshot.
+      if (refreshSource && !active) syncChatReadSource();
+      return chatReadRevision;
+    }
   };
   vaultByHostFacade.set(chatHost, vault);
   return vault;
@@ -732,4 +745,4 @@ function clearMutedPool(host) { return saveMutedPool(host, []); }
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { PENDING_NEAR_INSPECTIONS_KEY, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };

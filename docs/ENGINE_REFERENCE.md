@@ -133,6 +133,7 @@
 4. **双线披露协议（`<world_appear>` / `<books_info>`）与 `sectionFloors` / `imageUnmasked`**：
    - 规则原文由 `WORLD_APPEAR_RULE_TEXT`（`creatures.js:655`）与 `BOOKS_INFO_RULE_TEXT`（`creatures.js:659`）统一定义，未解锁段落占位文本为 `BOOKS_INFO_LOCKED_SECTION_TEXT`（`creatures.js:668`）；解析统一走 `parseWorldAppearAndBooksInfoTags`（`creatures.js:682`）；
    - **远景掠影（`<world_appear>`）**：仅记录远景日志，**不直接解锁条目也不解盲插画**（`floraMaterialPool.js:331`、`creatureJournal.js:75-96`）。远景候选给主模型的每行都显式带 `解锁:名未/貌未`，以及 `分类|名字|远景钩子|尚未解锁|解锁:名未/貌未` 状态列；这只是必注的叙事参考，不代表账本已解锁，主模型不得凭该行正文描写或发出除实际观察外的解锁声明。
+   - **循迹预约（`pendingNear`）**：`astariaApi.domains` 与 `astariaApi.codex` 都提供 `await triggerNearInspection(targetName, floor?)`（预约 DTO 或 `null`）、`await revokeNearInspection(targetName, floor?)`（布尔值）、同步 `getPendingNearInspections()` 与 `isNearInspectionPending(targetName, floor?)`。`floor` 默认当前楼层；DTO 为 `{domain, entryId, name, originFloor, requestedAtFloor, status:'pendingNear'}`。点击只保存当前聊天的预约；窗口刷新、助手消息均不解盲。下一有效玩家消息才将预约转换为该楼层的 `near`，进入既有提示词与解盲管线。下一棒前端可订阅 `pendingNear`，以查询结果刷新按钮，勿以点击时的返回值充当解盲事实。删楼时按预约、撤销、兑现各自的楼层回放。
    - **近距遭遇（`near`）**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js:334`），其余字段保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。近距/蓝灯块显式带 `解锁:名已/貌已或未`，其余小标题仍以逐项 `尚未解锁` 为准；真名已知不等于外观或全部档案已知。
    - **账本重放**：提示中的解锁状态只由当前楼层重放后的 `journalState` / `sectionFloors` 计算，不能由远景行或模型输出自行推断；`creatureDisclosureState`（`creatureJournal.js:75-96`）与 `floraMaterialPool` 均以 `floor <= cutoff` 折放 `sectionFloors` 与 `imageUnmasked`，经 `turnCoordinator.js:1146-1214` 的 `getDomainCodex` 冻结暴露给前端。
 
@@ -178,7 +179,11 @@
 
 ## 4. 对外 `astariaApi` 门面与前后端边界
 
-`src/turnCoordinator.js:560-588,876-1311` 构造并深度冻结（`domainFrozenDto`）对外统一 API 门面 `astariaApi`，由 `src/main.js:117-119,528` 同时挂到 `STATE.api` 与 `window.AstariaWeather.api`，并以 `opts.api` 注入全部前端控制器。`authoring.createDefaultDevForm` 是明确的本地可变工厂例外；地理查询与信号选项等既有可写兼容接口按原契约返回，其余 DTO 均保持深度冻结。
+`src/turnCoordinator.js:560-588,876-1311` 构造并深度冻结（`domainFrozenDto`）对外统一 API 门面 `astariaApi`，由 `src/main.js:117-119,528` 同时挂到 `STATE.api` 与 `window.AstariaWeather.api`，并以 `opts.api` 注入全部前端控制器。`authoring.createDefaultDevForm` 是明确的本地可变工厂例外；地理查询与信号选项等既有可写兼容接口按原契约返回，其余 DTO 均保持深度冻结。`domainFrozenDto` 只对自己已完成深冻结的结果复用引用，不信任外部 `Object.freeze`，也不跨调用缓存可变原对象。单次转换保留共享引用与环、作者原稿关联及不可枚举的 `admission`；多层 API 包装不再反复复制同一结果。
+
+`codex.getDisclosureIndex()` 在域目录、运行视图、披露账本、当前楼层、聊天与相关偏好均未改变时复用同一冻结对象；内容更新后返回新修订，旧引用仍是不可变快照。
+
+`codex.getRemoteAppearance(refOrName, {domain?, weatherLabel?, localEventNames?})` 对魔物与植物共用同一条件选择：本地事件优先于天气，再取无条件文本，最后取剪影描述。返回 `{text, source, matched}` 或找不到词条时的 `null`；`matched` 表示命中作者的钩子，并非仅表示有回退文本。
 
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 

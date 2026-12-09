@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-e877209f';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-4da42091';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -1629,9 +1629,10 @@ function createDomainStorageRegistry(){
 return new Map(Array.from(vaultDomainStorageRegistry,([id,entries])=> [id,entries.slice()]));
 }
 const vaultCreatureJournalKey= 'astaria_creature_journal';
+const PENDING_NEAR_INSPECTIONS_KEY= 'astaria_pending_near_v1';
 const vaultReservedJournalKeys= new Set([
 ...Object.getOwnPropertyNames(Object.prototype).map(key=> key.toLowerCase()),
-'prototype','stat_data','display_data','delta_data','schema_data','initialized_lorebooks','variables',
+'prototype','stat_data','display_data','delta_data','schema_data','initialized_lorebooks','variables',PENDING_NEAR_INSPECTIONS_KEY,
 'astaria_codex_manual_v1','astaria_creature_codex','astaria_creature_inject',
 'astaria_custom_landmarks','astaria_material_inject','astaria_next_turn_cues_v1',
 'astaria_occult_system_enabled','astaria_phenology_inject','astaria_weather_chase_pins',
@@ -1914,6 +1915,14 @@ for (const key of journalKeys){
 const rows= vars[key];
 if (Array.isArray(rows)) patch[key]= rows.filter(row=> Number.isSafeInteger(row?.floor)&& row.floor <= cutoff);
 }
+const reservations= vars[PENDING_NEAR_INSPECTIONS_KEY];
+if (Array.isArray(reservations)&& reservations.some(row=> row?.requestedAtFloor > cutoff|| row?.resolvedAtFloor > cutoff)){
+patch[PENDING_NEAR_INSPECTIONS_KEY]= reservations.filter(row=> row?.requestedAtFloor <= cutoff).map(row=>{
+if (!(row.resolvedAtFloor > cutoff)) return row;
+const{resolvedAtFloor,status,...pending}= row;
+return{...pending,status:'pendingNear'};
+});
+}
 const cues=vars.astaria_next_turn_cues_v1;
 if(Array.isArray(cues)&&cues.some(row=>row?.status==='consumed'&&row.consumedAtMsgId>cutoff)){
 patch.astaria_next_turn_cues_v1=cues.map(row=>{
@@ -1944,7 +1953,10 @@ invalidate:invalidateChatReadCache,
 clearChatCache:invalidateChatReadCache,
 getSnapshot:()=> chatHost.getVariables({type:'chat'}),
 getStagedView:()=> active? chatHost.getVariables({type:'chat'}):cachedChatVariables(),
-getRevision:()=> chatReadRevision
+getRevision({refreshSource= false}={}){
+if (refreshSource&& !active) syncChatReadSource();
+return chatReadRevision;
+}
 };
 vaultByHostFacade.set(chatHost,vault);
 return vault;
@@ -7159,18 +7171,34 @@ return winners;
 }
 const findWinningLoreTerms= findBracketedLoreTerms;
 // ---- domainRegistry.js ----
-function domainFrozenDto(value){
-if (!value|| typeof value !== 'object') return value;
-if (value instanceof Set) return domainFrozenDto([...value]);
-if (value instanceof Map) return domainFrozenDto(Object.fromEntries(value));
-const copy= Array.isArray(value)? value.map(domainFrozenDto)
-:Object.fromEntries(Object.entries(value).map(([key,item])=> [key,domainFrozenDto(item)]));
+const DOMAIN_FROZEN_DTO_SET= new WeakSet();
+function domainFrozenDto(value,seen= new WeakMap()){
+if (!value|| typeof value !== 'object'|| DOMAIN_FROZEN_DTO_SET.has(value)) return value;
+if (seen.has(value)) return seen.get(value);
+const array= Array.isArray(value);
+const copy= array? new Array(value.length):value instanceof Set? []:{};
+seen.set(value,copy);
+if (array){
+for (let i= 0;i < value.length;i++) if (i in value) copy[i]= domainFrozenDto(value[i],seen);
+}
+else if (value instanceof Set) for (const item of value) copy.push(domainFrozenDto(item,seen));
+else{
+const entries= value instanceof Map? value:Object.entries(value);
+for (const [rawKey,item] of entries){
+const key= typeof rawKey=== 'symbol'? rawKey:String(rawKey);
+const child= domainFrozenDto(item,seen);
+if (key=== '__proto__') Object.defineProperty(copy,key,{value:child,enumerable:true,configurable:true});
+else copy[key]= child;
+}
+}
 const source= getLoreAuthorSource(value);
 if (source) rememberLoreAuthorSource(copy,source);
 if (Object.hasOwn(value,'admission')&& !Object.prototype.propertyIsEnumerable.call(value,'admission')){
-Object.defineProperty(copy,'admission',{value:domainFrozenDto(value.admission)});
+Object.defineProperty(copy,'admission',{value:domainFrozenDto(value.admission,seen)});
 }
-return Object.freeze(copy);
+Object.freeze(copy);
+DOMAIN_FROZEN_DTO_SET.add(copy);
+return copy;
 }
 function createDescriptorPersistence(persistence,id){
 if (persistence== null) return undefined;
@@ -7198,6 +7226,7 @@ function createDomainRegistry(){
 let descriptors= new Map();
 const catalogs= new Map();
 let views={};
+let disclosureRevision= 0;
 let rawEntries= [];
 let parseOptions;
 const bindings= new Set();
@@ -7352,6 +7381,7 @@ const catalog= parse(descriptor,rawEntries,parseOptions);
 commit(next,plan);
 if (catalog) catalogs.set(spec.id,catalog);
 else catalogs.delete(spec.id);
+disclosureRevision++;
 }
 function unregister(id){
 if (!descriptors.has(id)) return false;
@@ -7360,6 +7390,7 @@ const next= new Map(descriptors);
 next.delete(id);
 commit(next,ordered(next));
 catalogs.delete(id);
+disclosureRevision++;
 return true;
 }
 function ingest(entries,options,{remove= [],upsert= []}={}){
@@ -7377,8 +7408,10 @@ rawEntries= entries;
 parseOptions= options;
 catalogs.clear();
 for (const [id,catalog] of next) if (catalog) catalogs.set(id,catalog);
+disclosureRevision++;
 }
 return Object.freeze({registerDomain,unregister,ingest,bindLifecycle,activeDomains,ordered:()=> ordered(),
+getDisclosureRevision:()=> disclosureRevision,
 providersOf:capability=> ordered().filter(spec=> spec.capabilities.includes(capability)),
 list:()=> domainFrozenDto(ordered().map(({id,label,version,defaultEnabled,capabilities,codexViews,catalogKind,subkind})=>({
 id,label,version,enabled:defaultEnabled,capabilities:capabilities|| [],
@@ -7386,7 +7419,10 @@ id,label,version,enabled:defaultEnabled,capabilities:capabilities|| [],
 }))),
 getDescriptor:id=> descriptors.get(id=== 'phenomena'? 'phenology':id),getCatalog:id=> catalogs.get(id=== 'phenomena'? 'phenology':id)|| null,
 getEvaluatedState:id=> descriptors.has(id)? views[id]|| null:null,
-publishViews:next=>{views= domainFrozenDto(Object.fromEntries(Object.entries(next).filter(([id])=> descriptors.has(id))));}
+publishViews:next=>{
+views= domainFrozenDto(Object.fromEntries(Object.entries(next).filter(([id])=> descriptors.has(id))));
+disclosureRevision++;
+}
 });
 }
 // ---- creatures.js ----
@@ -12902,8 +12938,8 @@ return{rows,pickedRefs:picked.map(row=> row.ref),sceneKey,turnIndex:turnValue,te
 ...(audit&&{auditDraws:draws,auditCandidates:poolCandidates})};
 }
 function creatureSelectRemoteHook(entry,{weatherLabel='',localEventNames=[]}={}){
-const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].map(value=>String(value??'').trim()).find(Boolean)||'';
-const fallback=entry?.silhouette||(entry?.subkind=== 'plant'? '远处的植被间有一抹难辨的轮廓':'远处有一道轮廓模糊的身影在视野边缘缓缓移动');
+const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].find(value=>typeof value==='string'&& value.trim())|| '';
+const fallback=(typeof entry?.silhouette==='string'&& entry.silhouette.trim())||(entry?.subkind=== 'plant'? '远处的植被间有一抹难辨的轮廓':'远处有一道轮廓模糊的身影在视野边缘缓缓移动');
 const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
 const weather=String(weatherLabel||'');
 const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
@@ -16624,7 +16660,8 @@ domains.publishViews(reduced.views);
 injection.publishBreakdown(breakdown);
 }});
 }
-function createAstariaApi({version,buildToken,namespaces}){
+function createAstariaApi({version,buildToken,namespaces,frozenResultMethods= []}){
+const trustedFrozenResults= new Set(frozenResultMethods);
 const subscriptions= new Set();
 function subscribe(topics,listener){
 if (!Array.isArray(topics)|| typeof listener !== 'function') throw new TypeError('Invalid store subscription');
@@ -16644,6 +16681,7 @@ function wrapMethods(methods){
 return Object.freeze(Object.fromEntries(Object.entries(methods).map(([name,method])=> [name,
 typeof method !== 'function'?(name==='landmarks'&&method?wrapMethods(method):method):(...args)=>{
 const value= method(...args);
+if (trustedFrozenResults.has(method)) return value;
 if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions'||name==='createDefaultDevForm')return value;
 return value?.then? value.then(domainFrozenDto):domainFrozenDto(value);
 }])));
@@ -16693,9 +16731,8 @@ STATE.uiCtrl?.notifyUpdated?.();
 const operations= createTurnOperations();
 const resync=()=> syncLatest(false,{skipCodex:true});
 let runtimeReadCache= null;
-function effectiveMaxFloor(){
+function effectiveMaxFloor(id= getLatestMessageId()){
 if (!hostHasLiveChatSource(h)) return undefined;
-const id= getLatestMessageId();
 if (Number.isSafeInteger(id)&& id >= 0) return id;
 if (typeof h.getChatMessages=== 'function'){
 try{
@@ -16705,9 +16742,7 @@ if (Array.isArray(probe)&& probe.length > 0) return 0;
 }
 return -1;
 }
-function runtimeReads(){
-const storageRevision= chatVars.getRevision?.()?? 0;
-const maxFloor= effectiveMaxFloor();
+function runtimeReads(maxFloor= effectiveMaxFloor(),storageRevision= chatVars.getRevision?.()?? 0){
 const revision= `${chatRevision}:${storageRevision}:${maxFloor?? 'na'}`;
 if (runtimeReadCache?.revision=== revision) return runtimeReadCache;
 const vars= chatVars.getSnapshot?.()|| h.getVariables?.({type:'chat'})||{};
@@ -16715,7 +16750,8 @@ runtimeReadCache={revision,vars,codex:loadCodex(h,maxFloor=== undefined? undefin
 return runtimeReadCache;
 }
 const varsNow=()=> runtimeReads().vars;
-const occultEnabled=()=> typeof varsNow().astaria_occult_system_enabled=== 'boolean'? varsNow().astaria_occult_system_enabled:prefsStore.get('occultSystemEnabled')=== true;
+const occultEnabled=(vars= varsNow())=> typeof vars.astaria_occult_system_enabled=== 'boolean'
+? vars.astaria_occult_system_enabled:prefsStore.get('occultSystemEnabled')=== true;
 const w3CatalogMap=()=> Object.fromEntries(domains.ordered().map(spec=> [spec.id,domains.getCatalog(spec.id)]));
 const cueRegistry=()=> createVglRegistry({metadata:turnVglMetadata(domains.ordered())});
 const CODEX_MANUAL_KEY= 'astaria_codex_manual_v1';
@@ -16791,6 +16827,7 @@ const exports= Object.fromEntries(active.filter(provider=> Object.hasOwn(upstrea
 return domainFrozenDto({...exports,upstream,recentChatText:readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId())});
 },id=> !domains.getDescriptor|| Boolean(domains.getDescriptor(id=== 'plant'? 'material':id)));
 const registrations= new Map(),manifestIds= new Map();
+const pendingNearDomainCleanup= new Set();
 let manifestCount= 0,removeSummarySlot;
 function clearCreatureProjection({clearCatalog= false}={}){
 Object.assign(STATE.creature,{enabled:false,...(clearCatalog&&{entries:[]}),rows:[],companion:null,
@@ -16812,6 +16849,7 @@ cleanups.push(()=>{if (--manifestCount=== 0){removeSummarySlot();removeSummarySl
 }
 return ()=>{
 dispose();
+if (['creature','material'].includes(spec.id)) void scheduleNearDomainCleanup(spec.id,spec).catch(()=>{});
 if (spec.id=== 'creature') clearCreatureProjection({clearCatalog:true});
 };
 } catch (error){dispose();throw error;}
@@ -16964,12 +17002,12 @@ return domainFrozenDto(result);
 function disclosureViewList(){
 return domains.list().flatMap(domain=> Array.isArray(domain.codexViews)? domain.codexViews:[]);
 }
-function disclosureEntryForView(view,entry){
+let disclosureIndexCache= null;
+let disclosureIndexRevision= 0;
+function disclosureEntryForView(view,entry,codex){
 const id= entry.entryId?? entry.id?? entry.codexId?? entry.name;
 const ref={domain:view.domain,entryId:id,...(view.subkind?{subkind:view.subkind}:{})};
 const presentation= astariaApi.codex.getEntryPresentation(ref)||{};
-const codexDomain= view.subkind=== 'plant'? 'plant':view.domain;
-const codex= astariaApi.codex.getDomainCodex(codexDomain)||{};
 const aliases= [...new Set([entry.entryId,entry.id,entry.codexId,entry.w3Id,entry.name].filter(Boolean).map(String))];
 const unlocked= aliases.some(key=> Boolean(codex.unlocked?.[key]));
 const imageUnmasked= aliases.some(key=> codex.imageUnmasked?.[key]=== true);
@@ -17007,15 +17045,34 @@ presentation
 });
 }
 function disclosureIndex(){
+const registryRevision= domains.getDisclosureRevision?.();
+const storageRevision= chatVars.getRevision?.({refreshSource:true});
+const latestId= getLatestMessageId();
+const maxFloor= effectiveMaxFloor(latestId);
+const creature= STATE.creature;
+const signals= [chatRevision,latestId,maxFloor,registryRevision,storageRevision,
+occultEnabled(runtimeReads(maxFloor,storageRevision).vars),getGeoRevision(),STATE.lastSnapshot,
+creature.entries,creature.rows,creature.companion,creature.unlocked,creature.fragmentLights,
+creature.woken,creature.fragmentMode];
+const canCache= registryRevision !== undefined&& storageRevision !== undefined;
+if (canCache&& disclosureIndexCache&& signals.every((signal,i)=> signal=== disclosureIndexCache.signals[i])){
+return disclosureIndexCache.index;
+}
+const views= disclosureViewList();
 const rows= [];
-for (const view of disclosureViewList()){
+const codexByDomain= new Map();
+for (const view of views){
 const catalog= domains.getCatalog(view.domain);
+const codexDomain= view.subkind=== 'plant'? 'plant':view.domain;
 for (const entry of catalog?.all|| []){
 if (view.subkind&& entry.subkind !== view.subkind) continue;
-rows.push(disclosureEntryForView(view,entry));
+if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain,astariaApi.codex.getDomainCodex(codexDomain)||{});
+rows.push(disclosureEntryForView(view,entry,codexByDomain.get(codexDomain)));
 }
 }
-return domainFrozenDto({revision:`${chatRevision}:${STATE.lastSnapshot?.msgId?? ''}:${rows.length}`,views:disclosureViewList(),rows});
+const index= domainFrozenDto({revision:String(++disclosureIndexRevision),views,rows});
+if (canCache) disclosureIndexCache={signals,index};
+return index;
 }
 function findDisclosureRow(refOrName,maybeDomain){
 const index= disclosureIndex();
@@ -17030,15 +17087,17 @@ const row= findDisclosureRow(refOrName,context.domain);
 if (!row) return null;
 const entry= row.entry;
 const dossier= readLoreDossier(entry.content|| entry.body|| '',row.catalogDomain,entry.name);
-const authoredRaw= entry.distantHook|| entry.remoteHook|| dossier.fields.远景钩子|| '';
+const authoredRaw= [entry.distantHook,entry.remoteHook,entry.fields?.远景钩子,dossier.fields.远景钩子]
+.find(value=> typeof value=== 'string'&& value.trim())|| '';
 const hookContext={weatherLabel:context.weatherLabel|| '',localEventNames:Array.isArray(context.localEventNames)? context.localEventNames:[]};
-const selected= row.kind=== 'creature'&& typeof creatureSelectRemoteHook=== 'function'
-? creatureSelectRemoteHook({...entry,distantHook:authoredRaw,remoteHook:authoredRaw},hookContext)
-:authoredRaw;
-return domainFrozenDto({text:String(selected|| ''),source:selected? 'distantHook':'none',matched:Boolean(selected)});
+if (!authoredRaw&& !['creature','plant'].includes(row.kind)) return domainFrozenDto({text:'',source:'none',matched:false});
+const{text,matched}= creatureSelectRemoteHook({name:entry.name,silhouette:entry.silhouette,
+subkind:row.subkind,distantHook:authoredRaw},hookContext);
+return domainFrozenDto({text,source:matched? 'distantHook':'silhouette',matched});
 }
 const{api:astariaApi,publish:publishApi}= createAstariaApi({
 version:SCRIPT_VERSION,buildToken:typeof ASTARIA_BUILD_TOKEN=== 'undefined'? null:ASTARIA_BUILD_TOKEN,
+frozenResultMethods:[disclosureIndex,findDisclosureRow],
 namespaces:{
 store:{
 getSnapshot:()=> STATE.lastSnapshot,
@@ -17099,7 +17158,7 @@ return prefsStore.snapshot();
 }
 },
 domains:{
-triggerNearInspection,
+triggerNearInspection,revokeNearInspection,getPendingNearInspections,isNearInspectionPending,
 register:registerExtension,unregister:unregisterExtension,flushExtensions,getExtensionStatus,
 list:()=> domains.list().map(row=>({...row,enabled:policyFor(row.id).enabled})),
 getCatalog(id){
@@ -17121,6 +17180,7 @@ async setDomainEnabled(id,enabled){
 if (id=== 'creature') return operations.setCreatureEnabled(enabled);
 if (id=== 'weather') throw new Error('Weather chassis is always enabled');
 pools.patchPolicy(id,{enabled:Boolean(enabled)});
+if (id=== 'material'&& !enabled) await scheduleNearDomainCleanup(id);
 await resync();
 },
 getItemPolicy(id,itemId,{regionId}={}){
@@ -17210,21 +17270,15 @@ getDomainSummary:id=>({enabled:policyFor(id).enabled,
 ...(id=== 'creature'? STATE.creature.poolSummary:domains.getEvaluatedState(id)?.summary)})
 },
 codex:{
-triggerNearInspection,
+triggerNearInspection,revokeNearInspection,getPendingNearInspections,isNearInspectionPending,
 normalizeCodexRef,
 manualRecord(ref,meta={}){
 const normalized= normalizeCodexRef(ref);
 if (normalized.domain=== 'creature'&& normalized.subkind !== 'plant'){
-const id= normalized.canonicalId;
-const result= changeCreatureJournal(state=>{
-const entry= STATE.creature.entries.find(row=> row.codexId=== id&& !row.disabled);
-if (!entry) return [];
-return [{op:'batchFeed',ids:[id]}];
-});
+const result= operations.batchFeedCreatures([normalized.canonicalId]);
 return result?.then? result.then(()=>({ref:normalized,manual:true})):{ref:normalized,manual:true};
 }
 patchManualCodex(normalized,true);
-publishApi?.(['codex']);
 if (normalized.domain=== 'weather'&& normalized.canonicalId){
 const codex= loadCodex(h,effectiveMaxFloor()=== undefined? undefined:{maxFloor:effectiveMaxFloor()});const current= codex.unlocked||{};
 const key= Object.keys(current).find(name=> name=== normalized.canonicalId|| current[name]?.id=== normalized.canonicalId)|| normalized.canonicalId;
@@ -17233,6 +17287,7 @@ h.insertOrAssignVariables({astaria_weather_codex:{unlocked:{...current,[key]:{
 ...entry,sources:{story:Boolean(entry.sources?.story),memo:Boolean(entry.sources?.memo),manual:true},
 manualUnlocked:true,syncedFromMemo:false}}}},{type:'chat'});
 }
+publishApi?.(['codex']);
 resync();
 return{ref:normalized,manual:true,...meta};
 },
@@ -17244,7 +17299,6 @@ return ids.filter(id=> Object.keys(state.fragmentLights?.[id]?.manual||{}).lengt
 .map(id=>({op:'manualReset',id}));
 });
 patchManualCodex(normalized,false);
-publishApi?.(['codex']);
 if (normalized.domain=== 'weather'){
 const codex= loadCodex(h,effectiveMaxFloor()=== undefined? undefined:{maxFloor:effectiveMaxFloor()});const unlocked={...(codex.unlocked||{})};
 const names= normalized.canonicalId? [normalized.canonicalId]:Object.keys(unlocked);
@@ -17257,18 +17311,17 @@ else unlocked[key]={...entry,sources,manualUnlocked:false,syncedFromMemo:false};
 }
 h.insertOrAssignVariables({astaria_weather_codex:{unlocked}},{type:'chat'});
 }
+publishApi?.(['codex']);
 resync();return{ref:normalized,manual:false};
 },
 resetEntry(ref){
 const normalized= normalizeCodexRef(ref);
 if (normalized.domain=== 'creature'&& normalized.subkind !== 'plant') return operations.resetCreatureFragments(normalized.canonicalId|| undefined);
-patchManualCodex(normalized,false);
-publishApi?.(['codex']);
 return astariaApi.codex.revokeManualRecord(normalized);
 },
 getDisclosureIndex:disclosureIndex,
 getDisclosureViews:()=> domainFrozenDto(disclosureViewList()),
-getDisclosureEntry:(ref,domain)=> findDisclosureRow(ref,domain),
+getDisclosureEntry:findDisclosureRow,
 getDisclosureBracket:()=> domainFrozenDto(parseBracketPair(loadWeatherBracket(h)|| DEFAULT_WEATHER_BRACKET)),
 parseBracketPair:raw=> domainFrozenDto(parseBracketPair(raw)),
 matchBracketedTerms:(text,bracket,names)=> domainFrozenDto(findBracketedLoreTerms(String(text|| ''),Array.isArray(names)? names:[],bracket?.raw|| DEFAULT_WEATHER_BRACKET)),
@@ -17735,22 +17788,176 @@ function journalFloor(){
 const id= getLatestMessageId();
 return Number.isSafeInteger(id)? id:-1;
 }
-function triggerNearInspection(name,floor= getLatestMessageId()){
-const currentFloor= journalFloor();
-if (!Number.isSafeInteger(Number(floor))|| Number(floor) < 0|| Number(floor) > currentFloor) return null;
-const event= buildCreatureNearEvent(name,currentFloor,STATE.creature.entries.filter(entry=> !entry.disabled));
-if (event) return changeCreatureJournal(()=> [event]);
-const key= String(name|| '').normalize('NFKC').trim();
-const plant= key&&(domains.getCatalog('material')?.all|| []).find(entry=> entry.subkind=== 'plant'&& !entry.disabled&&
-[entry.name,...(entry.aliases|| [])].some(alias=> String(alias|| '').normalize('NFKC').trim()=== key));
-if (!plant) return null;
-return turnChangeJournal((vars,validFloor)=>{
-const event={op:'near',domain:'material',entryId:plant.entryId?? plant.w3Id?? plant.id,
-originFloor:validFloor,imageUnmasked:true};
-const{patch}= pools.stageEvents('material',vars,[event],validFloor);
-h.insertOrAssignVariables(patch,{type:'chat'});
-return true;
+const nearName= value=> String(value?? '').normalize('NFKC').trim();
+const nearCatalogDomain= domain=> domain=== 'plant'? 'material':'creature';
+const nearEntryId=(entry,domain)=> String((domain=== 'plant'? entry.entryId?? entry.w3Id?? entry.id:entry.codexId)?? '');
+const nearRows= vars=> Array.isArray(vars[PENDING_NEAR_INSPECTIONS_KEY])? vars[PENDING_NEAR_INSPECTIONS_KEY]:[];
+const nearSameTarget=(a,b)=> a.domain=== b.domain&& a.entryId=== b.entryId;
+function nearTargetEntry(domain,matches){
+if (!['creature','plant'].includes(domain)) return null;
+const catalogDomain= nearCatalogDomain(domain);
+const spec= domains.getDescriptor?.(catalogDomain);
+const pureChassis= loadPureChassisMode(h);
+const canEvaluate= provider=> policyFor(provider.id).enabled&& !(provider.skipSamplingInPureChassis&& pureChassis);
+if (pendingNearDomainCleanup.has(catalogDomain)
+||(domains.getDescriptor&& !spec)||(spec&& !spec.capabilities?.includes(domain=== 'plant'? 'resourceDisclosure':'monsterDisclosure'))
+||(domains.activeDomains? !domains.activeDomains(canEvaluate).includes(spec):!policyFor(catalogDomain).enabled)) return null;
+const allowOccult= occultEnabled();
+return (domains.getCatalog(catalogDomain)?.all|| []).find(entry=>(domain !== 'plant'|| entry.subkind=== 'plant')
+&& !entry.disabled&& entry.admission?.wikiEligible !== false&& entry.admission?.reason !== 'invalid_record'
+&&(allowOccult|| !(entry.occultExclusive|| entry.w3?.occultExclusive))&& matches(entry))|| null;
+}
+function resolveNearTarget(name){
+const key= nearName(name);
+if (!key) return null;
+for (const domain of ['creature','plant']){
+const entry= nearTargetEntry(domain,row=> [row.name,...(row.aliases|| [])].some(alias=> nearName(alias)=== key));
+const entryId= entry&& nearEntryId(entry,domain);
+if (entryId) return{domain,entryId,name:entry.name};
+}
+return null;
+}
+function scheduleNearDomainCleanup(catalogDomain,removedSpec){
+const revision= chatRevision;
+pendingNearDomainCleanup.add(catalogDomain);
+return enqueueTurn(()=>{
+if (revision !== chatRevision|| !isActive()) return;
+pendingNearDomainCleanup.delete(catalogDomain);
+if (removedSpec&& domains.getDescriptor?.(catalogDomain)=== removedSpec) return;
+const rows= nearRows(h.getVariables({type:'chat'}));
+const next= rows.filter(row=> row?.resolvedAtFloor != null|| nearCatalogDomain(row?.domain) !== catalogDomain);
+if (next.length=== rows.length) return;
+chatVars.run(()=> h.insertOrAssignVariables({[PENDING_NEAR_INSPECTIONS_KEY]:next},{type:'chat'}));
+publishApi(['pendingNear','codex']);
 });
+}
+function nearMessageReader(){
+const rows= new Map();
+return floor=>{
+if (!rows.has(floor)){
+const row= readChatSlice(floor)?.at(-1);
+const id= row?.message_id?? row?.msgId?? row?.id;
+rows.set(floor,id== null|| Number(id)=== floor? row:undefined);
+}
+return rows.get(floor);
+};
+}
+function nearMessageHash(row){
+return hostIsCompletedChatMessage(row)? hashStr(JSON.stringify([hostIsUserMessage(row),row.send_date?? row.timestamp,
+row.swipe_id,row.swipes?.[row.swipe_id]?? row.message?? row.mes])):null;
+}
+function nearSourceValid(row,floor,readMessage){
+return Number.isSafeInteger(row.originFloor)&& Number.isSafeInteger(row.requestedAtFloor)
+&& row.originFloor >= 0&& row.originFloor <= row.requestedAtFloor&& row.requestedAtFloor <= floor
+&& row.originHash != null&& nearMessageHash(readMessage(row.originFloor))=== row.originHash
+&&(row.requestHash== null|| nearMessageHash(readMessage(row.requestedAtFloor))=== row.requestHash);
+}
+function pendingNearDto(row,entry){
+return{domain:row.domain,entryId:row.entryId,name:entry.name,originFloor:row.originFloor,
+requestedAtFloor:row.requestedAtFloor,status:'pendingNear'};
+}
+function getPendingNearInspections(){
+if (!isActive()) return domainFrozenDto([]);
+const floor= journalFloor(),readMessage= nearMessageReader();
+const cutoff= Math.min(floor,firstInvalidFloor== null? floor:firstInvalidFloor - 1);
+return domainFrozenDto(nearRows(varsNow()).flatMap(row=>{
+if (!row||(row.resolvedAtFloor != null&& row.resolvedAtFloor <= cutoff)|| !nearSourceValid(row,cutoff,readMessage)) return [];
+const entry= nearTargetEntry(row.domain,item=> nearEntryId(item,row.domain)=== row.entryId);
+return entry? [pendingNearDto(row,entry)]:[];
+}));
+}
+function isNearInspectionPending(name,floor){
+const target= resolveNearTarget(name);
+if (!target||(floor !== undefined&& !validNearCardFloor(Number(floor),journalFloor()))) return false;
+return getPendingNearInspections().some(row=> nearSameTarget(row,target));
+}
+function validNearCardFloor(floor,latest){
+return Number.isSafeInteger(floor)&& floor >= 0&& floor <= latest&&(firstInvalidFloor== null|| floor < firstInvalidFloor);
+}
+function triggerNearInspection(name,floor= getLatestMessageId()){
+return changePendingNear(name,Number(floor),false);
+}
+function revokeNearInspection(name,floor= getLatestMessageId()){
+return changePendingNear(name,Number(floor),true);
+}
+function nextNearUserFloor(after,through,readMessage){
+for (let floor= after + 1;floor <= through;floor++){
+const row= readMessage(floor);
+if (hostIsUserMessage(row)&& hostIsCompletedChatMessage(row)) return floor;
+}
+return null;
+}
+function changePendingNear(name,originFloor,revoke){
+const requestedAtFloor= journalFloor(),revision= chatRevision;
+if (!isActive()|| !validNearCardFloor(originFloor,requestedAtFloor)) return revoke? false:null;
+clearChatCache?.();
+const readMessage= nearMessageReader();
+const originHash= nearMessageHash(readMessage(originFloor));
+const target= originHash != null&& resolveNearTarget(name);
+if (!target) return revoke? false:null;
+const request={...target,originFloor,originHash,requestedAtFloor,
+requestHash:nearMessageHash(readMessage(requestedAtFloor)),status:'pendingNear'};
+const descriptor= domains.getDescriptor?.(nearCatalogDomain(target.domain));
+return enqueueTurn(()=>{
+const latest= journalFloor();
+if (!isActive()|| revision !== chatRevision|| !validNearCardFloor(requestedAtFloor,latest)
+|| descriptor !== domains.getDescriptor?.(nearCatalogDomain(target.domain))) return revoke? false:null;
+clearChatCache?.();
+const readCurrent= nearMessageReader();
+const entry= nearTargetEntry(target.domain,row=> nearEntryId(row,target.domain)=== target.entryId);
+if (!entry|| !nearSourceValid(request,latest,readCurrent)) return revoke? false:null;
+let changed= false;
+const result= chatVars.run(()=>{
+const rows= nearRows(h.getVariables({type:'chat'}));
+const index= rows.findIndex(row=> row&& row.resolvedAtFloor== null&& nearSameTarget(row,target)&& nearSourceValid(row,latest,readCurrent));
+if (revoke&&(index < 0|| nextNearUserFloor(rows[index].requestedAtFloor,requestedAtFloor,readCurrent) != null)) return false;
+if (!revoke&& index >= 0) return pendingNearDto(rows[index],entry);
+const next= [...rows];
+if (revoke) next[index]={...rows[index],status:'revoked',resolvedAtFloor:requestedAtFloor};
+else next.push(request);
+h.insertOrAssignVariables({[PENDING_NEAR_INSPECTIONS_KEY]:next},{type:'chat'});
+changed= true;
+return revoke? true:pendingNearDto(request,entry);
+});
+if (changed){
+publishApi(['pendingNear','codex']);
+STATE.textFloatCtrl?.scheduleScan?.(0);
+}
+return result;
+});
+}
+function advancePendingNear(floor,message,ready){
+const vars= h.getVariables({type:'chat'});
+const rows= nearRows(vars);
+if (!rows.some(row=> row&& row.resolvedAtFloor== null)) return;
+const readMessage= nearMessageReader();
+const advance= ready&& hostIsUserMessage(message)&& hostIsCompletedChatMessage(message);
+const additions={creature:[],material:[]};
+let changed= false;
+const next= rows.flatMap(row=>{
+if (!row|| row.resolvedAtFloor != null) return [row];
+const entry= nearSourceValid(row,floor,readMessage)
+&& nearTargetEntry(row.domain,item=> nearEntryId(item,row.domain)=== row.entryId);
+if (!entry){changed= true;return [];}
+const missedFloor= nextNearUserFloor(row.requestedAtFloor,floor - 1,readMessage);
+if (missedFloor != null){
+changed= true;
+return [{...row,status:'expired',resolvedAtFloor:missedFloor}];
+}
+if (!advance|| floor <= row.requestedAtFloor) return [row];
+changed= true;
+const domain= nearCatalogDomain(row.domain);
+additions[domain].push(domain=== 'creature'
+?{op:'near',id:row.entryId,imageUnmasked:true}
+:{op:'near',domain,entryId:row.entryId,originFloor:floor,imageUnmasked:true});
+return [{...row,status:'consumed',resolvedAtFloor:floor}];
+});
+if (!changed) return;
+const patch={[PENDING_NEAR_INSPECTIONS_KEY]:next};
+for (const [domain,events] of Object.entries(additions)){
+if (events.length) Object.assign(patch,pools.stageEvents(domain,vars,events,floor).patch);
+}
+h.insertOrAssignVariables(patch,{type:'chat'});
 }
 function turnChangeJournal(change){
 const revision= chatRevision;
@@ -17832,6 +18039,7 @@ const cutoff= Number.isSafeInteger(msgId)? msgId:-1;
 const vars= h.getVariables({type:'chat'})||{};
 const staleHistory=(Array.isArray(vars.astaria_weather_history)&& vars.astaria_weather_history.some(row=> Number(row?.msgId) > cutoff))
 || pools.journalKeys().some(key=> Array.isArray(vars[key])&& vars[key].some(row=> Number(row?.floor) > cutoff))
+|| nearRows(vars).some(row=> row?.requestedAtFloor > cutoff|| row?.resolvedAtFloor > cutoff)
 || Object.values(vars.astaria_weather_codex?.unlocked||{}).some(row=> Array.isArray(row?.storyFloors)&& row.storyFloors.some(f=> f > cutoff));
 if (staleHistory) invalidateCreatureFloor(cutoff + 1);
 }
@@ -17846,6 +18054,7 @@ if (clearShareOnSync&& loadMemoShare(h)) clearMemoShare(h);
 const statData=readStatData(msgId);
 try{currentMeteorDays= h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays')?? null;} catch{currentMeteorDays= null;}
 const timing= resolveTurnTiming(msgId,statData);
+advancePendingNear(Number.isSafeInteger(msgId)? msgId:-1,message,timing.timeProvisional !== true);
 if (timing.timeProvisional=== true){
 const standbySnap= domainFrozenDto({version:SCRIPT_VERSION,awaitingWorldTime:true,timeProvisional:true,
 timeSource:timing.timeSource|| 'seed-fallback',time:null,location:null,environment:null,currentRegion:null,
@@ -18011,7 +18220,7 @@ injection.publishBreakdown({slots:[],totalTokens:0});
 const bridgeResult= await syncInjectionBridge();
 if (!isActive()|| revision !== chatRevision) return STATE.lastSnapshot;
 STATE.bridgeResult= bridgeResult;
-publishApi(['snapshot','catalog','pool','codex','tokenBudget']);
+publishApi(['snapshot','catalog','pool','codex','tokenBudget','pendingNear']);
 return turn.standbySnap;
 }
 firstInvalidFloor= null;
@@ -18041,7 +18250,7 @@ if (!isActive()|| revision !== chatRevision) return STATE.lastSnapshot;
 }
 runtimeLandmarkCache=listLandmarks();
 const lmSignature=effGeoCanonical(runtimeLandmarkCache);
-const topics=['snapshot','catalog','pool','codex','memo','tokenBudget'];
+const topics=['snapshot','catalog','pool','codex','memo','tokenBudget','pendingNear'];
 if (turn.auditReport) topics.push('debug');
 if(pendingGeo){topics.push('geo');pendingGeo=false;}
 if(lastLandmarkSignature!==lmSignature){topics.push('landmarks');lastLandmarkSignature=lmSignature;}
@@ -18074,7 +18283,7 @@ getCatalog:()=> STATE.catalog,
 getCodex:()=> loadCodex(h,effectiveMaxFloor()=== undefined? undefined:{maxFloor:effectiveMaxFloor()}),
 getCreatureState:()=> STATE.creature,
 getCreatureEnabled:()=> STATE.creature.enabled,
-triggerNearInspection,
+triggerNearInspection,revokeNearInspection,getPendingNearInspections,isNearInspectionPending,
 setCreatureFragmentMode:mode=> changeCreatureJournal(state=>{
 if (!['story','peek'].includes(mode)|| mode=== state.fragmentMode) return [];
 return [...(mode=== 'peek'? [{op:'manualReset'}]:[]),{op:'mode',value:mode}];
@@ -18133,7 +18342,10 @@ setCreaturePlayerTier:value=> changeCreatureJournal(()=> value== null||(Number.i
 ? [{op:'tier',value:value== null? null:Number(value)}]:[]),
 setCreatureEnabled:async (enabled)=>{
 pools.patchPolicy('creature',{enabled:enabled=== true});
-if (enabled !== true) clearCreatureProjection();
+if (enabled !== true){
+clearCreatureProjection();
+await scheduleNearDomainCleanup('creature');
+}
 STATE.textFloatCtrl?.refresh();
 await syncLatest(false,{skipCodex:true});
 return STATE.creature.enabled;
@@ -18319,9 +18531,10 @@ if (!deferRuntimeAttachment) attachRuntime();
 return{astariaApi,publishApi,computeForMessage,journalFloor,syncLatest,invalidateCreatureFloor,changeCreatureJournal,attachRuntime,
 operations,
 changeChat(){
+pendingNearDomainCleanup.clear();
 h.clearChatCache?.();
 clearChatCache?.();
-chatRevision++;runtimeReadCache=null;firstInvalidFloor=null;clearShareOnSync=false;
+chatRevision++;runtimeReadCache=null;disclosureIndexCache=null;firstInvalidFloor=null;clearShareOnSync=false;
 scanWarnings= [];lastTurnDebugReport= null;lastPreSendAudit= null;
 geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
 const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
@@ -18329,10 +18542,10 @@ environmentExtensions.setWorldbookEnvironmentText?.();
 STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
 catalogScanCache={};
 ingestGeoRows([]);
-const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug']:['landmarks','snapshot','catalog','debug'];
+const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear']:['landmarks','snapshot','catalog','debug','pendingNear'];
 pendingGeo=false;publishApi(topics);
 },
-releaseGeo(){chatRevision++;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);if(extensionReadyUnsubscribe){extensionReadyUnsubscribe();extensionReadyUnsubscribe=null;}},
+releaseGeo(){chatRevision++;disclosureIndexCache=null;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);if(extensionReadyUnsubscribe){extensionReadyUnsubscribe();extensionReadyUnsubscribe=null;}},
 flushExtensions,
 clearShareNextSync(){clearShareOnSync= true;}};
 }
