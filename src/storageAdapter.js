@@ -14,6 +14,11 @@ function vaultRecord(value) {
 const vaultDomainStorageRegistry = new Map();
 const vaultStorageSchemaRegistry = new Map();
 
+// Explicit process-level declarations remain defaults; runtime claims belong to the pool only.
+function createDomainStorageRegistry() {
+  return new Map(Array.from(vaultDomainStorageRegistry, ([id, entries]) => [id, entries.slice()]));
+}
+
 const vaultCreatureJournalKey = 'astaria_creature_journal';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
@@ -61,7 +66,7 @@ function assertDomainJournalKeyOwner(owners, key, id) {
   owners.set(name, id);
 }
 
-function registerDomainStorage(descriptor) {
+function registerDomainStorage(descriptor, scope = vaultDomainStorageRegistry) {
   if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
     throw new TypeError('Invalid domain storage descriptor');
   }
@@ -73,7 +78,7 @@ function registerDomainStorage(descriptor) {
   const key = resolveDomainJournalKey(id, { storageMode: 'namespaced', journalKey });
   // Keep prior, restorable registrations reserved as well as the active ones.
   const owners = new Map();
-  for (const registrations of vaultDomainStorageRegistry.values()) {
+  for (const registrations of scope.values()) {
     for (const entry of registrations) {
       if (entry.journalKey.toLowerCase() === key.toLowerCase()) {
         assertDomainJournalKeyOwner(owners, entry.journalKey, entry.id);
@@ -82,24 +87,24 @@ function registerDomainStorage(descriptor) {
   }
   assertDomainJournalKeyOwner(owners, key, id);
   const normalized = Object.freeze({ ...descriptor, id, journalKey: key, storageMode });
-  const registrations = vaultDomainStorageRegistry.get(id) || [];
+  const registrations = scope.get(id) || [];
   registrations.push(normalized);
-  vaultDomainStorageRegistry.set(id, registrations);
+  scope.set(id, registrations);
   return () => {
     const index = registrations.indexOf(normalized);
     if (index < 0) return false;
     registrations.splice(index, 1);
-    if (!registrations.length) vaultDomainStorageRegistry.delete(id);
+    if (!registrations.length) scope.delete(id);
     return true;
   };
 }
 
-function listDomainStorageDescriptors() {
-  return Object.freeze([...vaultDomainStorageRegistry.values()].map(registrations => registrations.at(-1)));
+function listDomainStorageDescriptors(scope = vaultDomainStorageRegistry) {
+  return Object.freeze([...scope.values()].map(registrations => registrations.at(-1)));
 }
 
-function domainStorageJournalKeys() {
-  return [...new Set(listDomainStorageDescriptors().map(descriptor => descriptor.journalKey))];
+function domainStorageJournalKeys(scope = vaultDomainStorageRegistry) {
+  return [...new Set(listDomainStorageDescriptors(scope).map(descriptor => descriptor.journalKey))];
 }
 
 function vaultFreezeStorageSchema(value) {
@@ -727,4 +732,4 @@ function clearMutedPool(host) { return saveMutedPool(host, []); }
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };

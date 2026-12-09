@@ -146,7 +146,9 @@
 - **运行时协调声明**：域用 `impactSources({catalog,snapshot,output})` 枚举实抽条目、用 `impactTargets` 声明目标；`preparePressureReplay` / `prepareReplay` 提供当轮复用的蓄压回放。`signalMappings` 从已声明上游读取冻结输出；`signalExports` 向依赖方提供别名；`signalAliases: { activeImpacts: '$impacts' }` 兼容旧消费者。仅旧式未归一化内置 evaluator 从原域工厂借用协调声明，注册表内同名替换不继承旧角色。
 - **扩展唤醒与回执**：域可声明 `vglDomain: { label, passive, quotaBucket, cap, receiptSlot }`，无需另造全局注册表。仅启用且满足依赖的域将目录及策略交给当轮投递。注册域后可调用 `astariaApi.injection.registerDeliverySlot({domainId,slotId,receiptSlotIds,renderPrompt})`；`renderPrompt` 读取 `delivery?.slotTexts?.[slotId]`，实际文本与声明通道文本一致才提交回执。卸载后旧通道失活并清空聊天变量。参见 `tests/coordination_descriptor.test.js`。
 - **W3/XSM 统一编译与 fail-closed**：W3 dossier 规则同样经过 `parseSafeNaturalYaml → normalizeToXsmIR → validateXsmIR → mergeThreeLayerRules`，叶级 `sourceMap` 保留物理来源行；显式规则、自然 YAML 与 W3 仍按显式优先、自然其次、W3 兜底合并。重复轴、未知字段、矛盾门控或自然 YAML 语法错误产生诊断并拒绝生产入池，不回退放行畸形规则。`floraMaterialParseW3ResourceEntries` 通过同一协议覆盖旧 W3 叶子，未覆盖字段照常保留；制作台继续提供 `explicitRule`、`sources`、`sourceFormat` 和诊断，不重写原书。
-- **多 provider 协调与状态清理**：压力由所有启用 descriptor 的 `pressureProvider` hook 合并，不再绑定单一现象角色；域通过 `signalExports` / `consumes` 声明上游信号，材料可消费魔物已选/已揭示 ID。魔物域停用或卸载时清空运行期投影（不删除 journal 历史），避免旧候选、唤醒和披露泄漏到后续回合；制作台信号上下文按当前域声明的依赖构造。
+- **多 provider 协调与状态清理**：压力由启用的 provider 按原顺序合并，同名 slot 仍以后写为准；`evaluateDomains().diagnostics.pressureSlotConflicts` 按 slot 列出不同写入域（`providers`）与最终值（`value`），同域重放不重复计数。域通过 `signalExports` / `consumes` 声明上游信号，材料可消费魔物已选/已揭示 ID。魔物域停用或卸载时清空运行期投影（不删除 journal 历史），避免旧候选、唤醒和披露泄漏到后续回合；制作台信号上下文按当前域声明的依赖构造。
+- **账本隔离**：每个池服务建立时继承显式全局存储声明，随后独立管理域的键所有权、卸载和回滚键列表。不同实例可复用同名物理键；同实例仍拒绝大小写变体冲突及保留键。
+- **平铺构建门禁**：两版构建都核对解构导入的目标导出，并检查每个导出的本地绑定是否来自顶层声明或解构导入；重命名导出按右侧绑定校验。
 - **注入槽位注册**（`src/injectionRegistry.js:4-27`）：系统同步书 `阿斯塔利亚天象同步`，内建四槽：
   - `weather`：`depth: 0`、`order: 504`（纯底盘模式可保留）
   - `creature`：`order: 505`

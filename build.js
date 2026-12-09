@@ -629,14 +629,14 @@ function parseLocalModuleContract(code, relPath) {
   const exportMatch = /module\.exports\s*=\s*\{([\s\S]*?)\};\s*$/.exec(source);
   if (!exportMatch) throw new Error(`[build.js] Missing final module.exports object in ${relPath}`);
   const exportBody = exportMatch[1].replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
-  const exports = new Set();
+  const exports = new Map();
   for (const rawPart of exportBody.split(',')) {
     const part = rawPart.trim();
     if (!part) continue;
     const alias = /^([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)$/.exec(part);
     const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(part);
-    if (alias) exports.add(alias[1]);
-    else if (shorthand) exports.add(shorthand[1]);
+    if (alias) exports.set(alias[1], alias[2]);
+    else if (shorthand) exports.set(shorthand[1], shorthand[1]);
   }
   return { imports, exports };
 }
@@ -671,6 +671,13 @@ function assertImportedSymbolsExist(fileEntries) {
         if (!targetContract.exports.has(binding.imported)) {
           throw new Error(`[build.js] Missing imported symbol: ${entry.relPath} imports "${binding.imported}" from ${target}, which does not export "${binding.imported}"`);
         }
+      }
+    }
+  }
+  for (const [relPath, contract] of contracts) {
+    for (const [exported, local] of contract.exports) {
+      if (!contract.declarations.has(local) && !contract.imports.some(imp => imp.bindings.some(binding => binding.local === local))) {
+        throw new Error(`[build.js] Exported symbol is not declared or imported: ${relPath} exports "${exported}"`);
       }
     }
   }

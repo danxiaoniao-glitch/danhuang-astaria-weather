@@ -1,4 +1,4 @@
-const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY, registerDomainStorage, domainStorageJournalKeys,
+const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createDomainStorageRegistry, registerDomainStorage, domainStorageJournalKeys,
   resolveDomainJournalKey } = require('./storageAdapter');
 const { loadChasePins, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy } = require('./bridge');
 const { loadCreatureJournal, replayCreatureJournal } = require('./creatureJournal');
@@ -7,9 +7,10 @@ const { domainFrozenDto } = require('./domainRegistry');
 function createPoolCodexService(domains, storage, legacy = {}) {
   const poolKey = id => `__astaria_domain_${id}_pool__`;
   const registeredStorage = new Map();
+  const storageRegistry = createDomainStorageRegistry();
   const claimStorage = (id, key, storageMode) => {
     if (key === undefined || registeredStorage.get(id)?.key === key) return;
-    const remove = registerDomainStorage({ id, journalKey: key, storageMode, descriptorId: id });
+    const remove = registerDomainStorage({ id, journalKey: key, storageMode, descriptorId: id }, storageRegistry);
     registeredStorage.get(id)?.dispose();
     const entry = { key, dispose() {
       remove();
@@ -85,7 +86,7 @@ function createPoolCodexService(domains, storage, legacy = {}) {
   }
   return Object.freeze({ getPoolPolicy, patchPolicy, readJournal, replay, stageEvents,
     registerDomainStorage: registerStorageFor,
-    journalKeys: () => [...new Set([resolveDomainJournalKey('creature'), ...domainStorageJournalKeys(),
+    journalKeys: () => [...new Set([resolveDomainJournalKey('creature'), ...domainStorageJournalKeys(storageRegistry),
       ...Array.from(registeredStorage.values(), entry => entry.key)])] });
 }
 

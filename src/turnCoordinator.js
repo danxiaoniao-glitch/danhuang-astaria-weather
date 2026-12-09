@@ -358,6 +358,14 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     return collectImpactContributions(sourceRows, impactIndex, { location: snapshot.location, appliesAtSlot: snapshot.time?.totalSlots }).contributions;
   }
   function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
+    const pressureWrites = new Map();
+    const mergePressure = (pressure, slots, provider) => {
+      for (const [slot, reading] of Object.entries(slots)) {
+        pressure[slot] = reading?.value ?? reading;
+        if (!pressureWrites.has(slot)) pressureWrites.set(slot, new Map());
+        pressureWrites.get(slot).set(provider.id, pressure[slot]);
+      }
+    };
     history = history.filter(row => row.generated !== false);
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
@@ -390,7 +398,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const slots = ensurePressureReplay(provider)?.slots;
         if (!slots) continue;
         found = true;
-        for (const [key, value] of Object.entries(slots)) pressure[key] = value?.value ?? value;
+        mergePressure(pressure, slots, provider);
       }
       if (found) blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
     };
@@ -461,7 +469,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       outputs[spec.id] = domainFrozenDto(result ?? {});
       if (pressureProviders.includes(spec) && result?.slots) {
         const pressure = { ...(blackboard.base.pressure || {}) };
-        for (const [key, value] of Object.entries(result.slots)) pressure[key] = value?.value ?? value;
+        mergePressure(pressure, result.slots, spec);
         blackboard = Object.freeze({ ...blackboard, base: Object.freeze({ ...blackboard.base, pressure: Object.freeze(pressure) }) });
         preparedPressure.set(spec.id, { ...(preparedPressure.get(spec.id) || {}), ...result });
       }
@@ -566,7 +574,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     }
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
-    return {outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects)};
+    const pressureSlotConflicts = Array.from(pressureWrites).filter(([, writers]) => writers.size > 1)
+      .map(([slot, writers]) => ({ slot, providers: [...writers.keys()], value: blackboard.base.pressure[slot] }));
+    return {outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects),
+      diagnostics: domainFrozenDto({ pressureSlotConflicts })};
   }
   function reduceJournals(turnCtx, evaluated, vars, receipts, { commitDelivery = turnCtx.allowCollect } = {}) {
     const patch = {};
@@ -806,7 +817,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   function clearCreatureProjection({ clearCatalog = false } = {}) {
     Object.assign(STATE.creature, { enabled: false, ...(clearCatalog && { entries: [] }), rows: [], companion: null,
       candidates: [], pickedId: null, revealedId: null, revealedIds: [], encountered: new Set(), unlocked: {},
-      woken: [], fragmentLights: {}, promptText: '', poolSummary: null, cooldownActive: false });
+      woken: [], fragmentLights: {}, promptText: '', poolSummary: null, cooldownActive: false,
+      scene: null, events: [], distantEntry: null, worldAppearEntry: null, guaranteedRefs: [],
+      playerTier: null, playerTierOverride: null, fragmentMode: 'peek' });
   }
   // Attach side effects only after graph validation; a rejected removal keeps them intact.
   domains.bindLifecycle?.(spec => {

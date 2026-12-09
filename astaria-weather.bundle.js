@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-player-c430be35';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-player-e877209f';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -1625,6 +1625,9 @@ return value != null&& typeof value=== 'object'&& !Array.isArray(value);
 }
 const vaultDomainStorageRegistry= new Map();
 const vaultStorageSchemaRegistry= new Map();
+function createDomainStorageRegistry(){
+return new Map(Array.from(vaultDomainStorageRegistry,([id,entries])=> [id,entries.slice()]));
+}
 const vaultCreatureJournalKey= 'astaria_creature_journal';
 const vaultReservedJournalKeys= new Set([
 ...Object.getOwnPropertyNames(Object.prototype).map(key=> key.toLowerCase()),
@@ -1667,7 +1670,7 @@ throw new Error(`Duplicate journal key ${key}: owned by ${owner}, not ${id}`);
 }
 owners.set(name,id);
 }
-function registerDomainStorage(descriptor){
+function registerDomainStorage(descriptor,scope= vaultDomainStorageRegistry){
 if (!descriptor|| typeof descriptor !== 'object'|| Array.isArray(descriptor)){
 throw new TypeError('Invalid domain storage descriptor');
 }
@@ -1678,7 +1681,7 @@ const journalKey= [descriptor.journalKey,descriptor.journal?.key,descriptor.pers
 .find(key=> key !== undefined);
 const key= resolveDomainJournalKey(id,{storageMode:'namespaced',journalKey});
 const owners= new Map();
-for (const registrations of vaultDomainStorageRegistry.values()){
+for (const registrations of scope.values()){
 for (const entry of registrations){
 if (entry.journalKey.toLowerCase()=== key.toLowerCase()){
 assertDomainJournalKeyOwner(owners,entry.journalKey,entry.id);
@@ -1687,22 +1690,22 @@ assertDomainJournalKeyOwner(owners,entry.journalKey,entry.id);
 }
 assertDomainJournalKeyOwner(owners,key,id);
 const normalized= Object.freeze({...descriptor,id,journalKey:key,storageMode});
-const registrations= vaultDomainStorageRegistry.get(id)|| [];
+const registrations= scope.get(id)|| [];
 registrations.push(normalized);
-vaultDomainStorageRegistry.set(id,registrations);
+scope.set(id,registrations);
 return ()=>{
 const index= registrations.indexOf(normalized);
 if (index < 0) return false;
 registrations.splice(index,1);
-if (!registrations.length) vaultDomainStorageRegistry.delete(id);
+if (!registrations.length) scope.delete(id);
 return true;
 };
 }
-function listDomainStorageDescriptors(){
-return Object.freeze([...vaultDomainStorageRegistry.values()].map(registrations=> registrations.at(-1)));
+function listDomainStorageDescriptors(scope= vaultDomainStorageRegistry){
+return Object.freeze([...scope.values()].map(registrations=> registrations.at(-1)));
 }
-function domainStorageJournalKeys(){
-return [...new Set(listDomainStorageDescriptors().map(descriptor=> descriptor.journalKey))];
+function domainStorageJournalKeys(scope= vaultDomainStorageRegistry){
+return [...new Set(listDomainStorageDescriptors(scope).map(descriptor=> descriptor.journalKey))];
 }
 function vaultFreezeStorageSchema(value){
 if (!value|| typeof value !== 'object') return value;
@@ -12395,9 +12398,10 @@ return{items:nextItems,pinned};
 function createPoolCodexService(domains,storage,legacy={}){
 const poolKey= id=> `__astaria_domain_${id}_pool__`;
 const registeredStorage= new Map();
+const storageRegistry= createDomainStorageRegistry();
 const claimStorage=(id,key,storageMode)=>{
 if (key=== undefined|| registeredStorage.get(id)?.key=== key) return;
-const remove= registerDomainStorage({id,journalKey:key,storageMode,descriptorId:id});
+const remove= registerDomainStorage({id,journalKey:key,storageMode,descriptorId:id},storageRegistry);
 registeredStorage.get(id)?.dispose();
 const entry={key,dispose(){
 remove();
@@ -12473,7 +12477,7 @@ return{state:replay(id,events),patch:{[key]:events}};
 }
 return Object.freeze({getPoolPolicy,patchPolicy,readJournal,replay,stageEvents,
 registerDomainStorage:registerStorageFor,
-journalKeys:()=> [...new Set([resolveDomainJournalKey('creature'),...domainStorageJournalKeys(),
+journalKeys:()=> [...new Set([resolveDomainJournalKey('creature'),...domainStorageJournalKeys(storageRegistry),
 ...Array.from(registeredStorage.values(),entry=> entry.key)])]});
 }
 function createLegacyPoolAdapters(host,creature,prefs,writePreference){
@@ -16340,6 +16344,14 @@ for (const entry of spec.impactSources?.({catalog,snapshot,output})|| []) addPic
 return collectImpactContributions(sourceRows,impactIndex,{location:snapshot.location,appliesAtSlot:snapshot.time?.totalSlots}).contributions;
 }
 function evaluateDomains(turnCtx,envView,history,vars,snapshot){
+const pressureWrites= new Map();
+const mergePressure=(pressure,slots,provider)=>{
+for (const [slot,reading] of Object.entries(slots)){
+pressure[slot]= reading?.value?? reading;
+if (!pressureWrites.has(slot)) pressureWrites.set(slot,new Map());
+pressureWrites.get(slot).set(provider.id,pressure[slot]);
+}
+};
 history= history.filter(row=> row.generated !== false);
 const frozenSnapshot= domainFrozenDto(snapshot);
 const outputs={};
@@ -16369,7 +16381,7 @@ for (const provider of pressureProviders){
 const slots= ensurePressureReplay(provider)?.slots;
 if (!slots) continue;
 found= true;
-for (const [key,value] of Object.entries(slots)) pressure[key]= value?.value?? value;
+mergePressure(pressure,slots,provider);
 }
 if (found) blackboard= Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
 };
@@ -16438,7 +16450,7 @@ const result= blocked? undefined:silent? spec.evaluateSilent?.(args):spec.evalua
 outputs[spec.id]= domainFrozenDto(result??{});
 if (pressureProviders.includes(spec)&& result?.slots){
 const pressure={...(blackboard.base.pressure||{})};
-for (const [key,value] of Object.entries(result.slots)) pressure[key]= value?.value?? value;
+mergePressure(pressure,result.slots,spec);
 blackboard= Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
 preparedPressure.set(spec.id,{...(preparedPressure.get(spec.id)||{}),...result});
 }
@@ -16542,7 +16554,10 @@ outputs[monsterId]=domainFrozenDto({...creature,promptText,view:{...creature.vie
 }
 const resolvedSnapshot= Object.freeze({...frozenSnapshot,environment:currentEnvView,
 ...(frozenSnapshot.currentRegion?{currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})}:{})});
-return{outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects)};
+const pressureSlotConflicts= Array.from(pressureWrites).filter(([,writers])=> writers.size > 1)
+.map(([slot,writers])=>({slot,providers:[...writers.keys()],value:blackboard.base.pressure[slot]}));
+return{outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects),
+diagnostics:domainFrozenDto({pressureSlotConflicts})};
 }
 function reduceJournals(turnCtx,evaluated,vars,receipts,{commitDelivery= turnCtx.allowCollect}={}){
 const patch={};
@@ -16780,7 +16795,9 @@ let manifestCount= 0,removeSummarySlot;
 function clearCreatureProjection({clearCatalog= false}={}){
 Object.assign(STATE.creature,{enabled:false,...(clearCatalog&&{entries:[]}),rows:[],companion:null,
 candidates:[],pickedId:null,revealedId:null,revealedIds:[],encountered:new Set(),unlocked:{},
-woken:[],fragmentLights:{},promptText:'',poolSummary:null,cooldownActive:false});
+woken:[],fragmentLights:{},promptText:'',poolSummary:null,cooldownActive:false,
+scene:null,events:[],distantEntry:null,worldAppearEntry:null,guaranteedRefs:[],
+playerTier:null,playerTierOverride:null,fragmentMode:'peek'});
 }
 domains.bindLifecycle?.(spec=>{
 const cleanups= [];

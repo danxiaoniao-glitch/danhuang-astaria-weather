@@ -78,6 +78,20 @@ test('import contract rejects missing local exports and missing build targets', 
   );
 });
 
+test('import contract rejects exports that are neither declared nor imported', () => {
+  assert.throws(
+    () => build.assertImportedSymbolsExist([
+      { relPath: 'a.js', rawCode: "const { missing } = require('./b');\nmodule.exports = { missing };" },
+      { relPath: 'b.js', rawCode: 'module.exports = { missing };' }
+    ]),
+    /Exported symbol is not declared or imported: b\.js exports "missing"/
+  );
+  assert.doesNotThrow(() => build.assertImportedSymbolsExist([
+    { relPath: 'a.js', rawCode: "const { value: forwarded } = require('./b');\nmodule.exports = { forwarded };" },
+    { relPath: 'b.js', rawCode: 'const inner = 1;\nmodule.exports = { value: inner };' }
+  ]));
+});
+
 test('import contract rejects an aliased binding when the target export is missing', () => {
   assert.throws(
     () => build.assertImportedSymbolsExist([

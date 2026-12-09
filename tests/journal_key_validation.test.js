@@ -40,6 +40,19 @@ test('domain registration and batch ingestion reject ownership conflicts before 
   assert.equal(domains.getDescriptor('archive').persistence.journalKey, 'archive_events');
 });
 
+test('independent storage scopes may reuse keys but still reject local duplicate ownership', () => {
+  const left = createDomainRegistry(), right = createDomainRegistry();
+  const first = createPoolCodexService(left, {}), second = createPoolCodexService(right, {});
+  left.registerDomain(domain('shared_left', 'shared_events'));
+  right.registerDomain(domain('shared_right', 'shared_events'));
+  right.registerDomain(domain('private_right', 'private_events'));
+  assert.throws(() => left.registerDomain(domain('local_conflict', 'SHARED_EVENTS')), /Duplicate journal key/);
+  assert.ok(!first.journalKeys().includes('private_events'));
+  left.unregister('shared_left');
+  assert.ok(!first.journalKeys().includes('shared_events'));
+  assert.ok(second.journalKeys().includes('shared_events'));
+});
+
 test('storage rejects conflicting claims, including a prior claim that can be restored', t => {
   const removePrior = registerDomainStorage({ id: 'store_atlas', journalKey: 'atlas_events' });
   t.after(removePrior);
@@ -53,8 +66,9 @@ test('storage rejects conflicting claims, including a prior claim that can be re
   t.after(registerDomainStorage({ id: 'store_archive', journalKey: 'atlas_events' }));
 });
 
-test('pool storage rejects external ownership conflicts and preserves the installed journal', t => {
-  t.after(registerDomainStorage({ id: 'external_archive', journalKey: 'external_events' }));
+test('pool storage scopes ownership to its coordinator and preserves the installed journal', t => {
+  const removeExternal = registerDomainStorage({ id: 'external_archive', journalKey: 'external_events' });
+  t.after(removeExternal);
   const domains = createDomainRegistry();
   domains.registerDomain(domain('pool_atlas', 'pool_atlas_events'));
   const pools = createPoolCodexService(domains, {});
