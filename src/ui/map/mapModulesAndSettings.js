@@ -3,7 +3,6 @@
 const { esc, num, setClassFlag } = require('../host/domUtils');
 const { bindUnifiedResizeGrip, renderResizeGripHtml } = require('../host/gestureKit');
 const { renderWeatherIcon } = require('../../icons');
-const { SCRIPT_VERSION, WORLDBOOK_VERSION, evaluateUpdateState } = require('../../versioning');
 
 function createMapModulesAndSettings(ctx) {
   const c = ctx || {};
@@ -80,12 +79,13 @@ function createMapModulesAndSettings(ctx) {
       triggerSilentVersionCheck(false);
     }
     if (_fallbackVersionState) return _fallbackVersionState;
-    const fallback = evaluateUpdateState({
-      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION,
+    const info = opts.api?.cdn?.getVersionInfo?.() || {};
+    const fallback = (opts.api?.cdn?.evaluateVersionState?.({
+      scriptVersion: opts.scriptVersion || info.scriptVersion || '',
+      worldbookVersion: opts.worldbookVersion || info.worldbookVersion || '',
       ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
       ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
-    });
+    }) || { remoteOk: false, remoteError: 'version-api-unavailable' });
     return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 

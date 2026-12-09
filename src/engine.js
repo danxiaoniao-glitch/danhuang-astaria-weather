@@ -1096,6 +1096,7 @@ function getEntryAxisTarget(entry, reg, cel, dt) {
 
 function createWeatherDomain() {
   return { id: 'weather', label: '气象', version: 1, capabilities: ['wakeCatalog','weatherImpactSource'],
+    codexViews: [{ id: 'weather', domain: 'weather', label: '天象', kind: 'weather', capabilities: ['codex','search','prewarm'] }],
     worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
     evaluate: ({ envView }) => ({ environment: envView }) };
 }

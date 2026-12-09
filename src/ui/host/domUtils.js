@@ -1,6 +1,5 @@
 // Shared stateless DOM/string/storage utilities and constants for UI modules.
 
-const { compareSemVer, SCRIPT_VERSION } = require('../../versioning');
 
 const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
@@ -138,7 +137,7 @@ function setClassFlag(el, cls, on) {
 function isCovenantSignedForCurrentVersion(UI) {
   if (!UI || !UI.covenantSigned) return false;
   if (typeof UI.covenantSignedVersion === 'string' && UI.covenantSignedVersion) {
-    return UI.covenantSignedVersion === SCRIPT_VERSION;
+    return UI.covenantSignedVersion === (UI.scriptVersion || '');
   }
   return Boolean(UI.covenantSigned);
 }
@@ -212,16 +211,18 @@ function loadUiPrefs(host, UI, helpers) {
     } else if (o.covenantSigned === true) {
       UI.covenantSignedVersion = String(o.prefsVer || '0.0.0');
     }
-    if (UI.covenantSigned && UI.covenantSignedVersion !== SCRIPT_VERSION) {
+    const currentVersion = helpers?.scriptVersion || UI.scriptVersion || '';
+    const compareVersions = typeof helpers?.compareVersions === 'function' ? helpers.compareVersions : () => 0;
+    if (UI.covenantSigned && UI.covenantSignedVersion !== currentVersion) {
       UI.covenantSigned = false;
     }
     UI.codexFloatingExplicit = Boolean(o.codexFloatingExplicit);
-    if (UI.codexFloatingExplicit || compareSemVer(String(o.prefsVer || '0.0.0'), '1.6.3') >= 0) {
+    if (UI.codexFloatingExplicit || compareVersions(String(o.prefsVer || '0.0.0'), '1.6.3') >= 0) {
       if (typeof o.modCodexFloatingBall === 'boolean') UI.modCodexFloatingBall = o.modCodexFloatingBall;
     } else {
       UI.modCodexFloatingBall = true;
     }
-    if ((o.prefsVer && compareSemVer(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
+    if ((o.prefsVer && compareVersions(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       UI.memoExplicit = Boolean(o.memoExplicit);
     } else { UI.modMemoBook = false; UI.memoExplicit = false; }
@@ -311,7 +312,7 @@ function saveUiPrefs(host, UI) {
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct,
       covenantSigned: Boolean(UI.covenantSigned),
-      covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || SCRIPT_VERSION) : (UI.covenantSignedVersion || ''),
+      covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || UI.scriptVersion || '') : (UI.covenantSignedVersion || ''),
       codexHeroSeen: Boolean(UI.codexHeroSeen),
       phenologyBrowseAll: UI.phenologyBrowseAll,
       plantManualUnlocked: UI.plantManualUnlocked || {},

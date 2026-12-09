@@ -1,11 +1,13 @@
 const { domainFrozenDto } = require('./domainRegistry');
 const { hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety, isEnvironmentCrossTickAxis } = require('./envKernel');
-const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { evaluateUpdateState, compareSemVer } = require('./versioning');
 const { evaluatePhenology, preparePhenologyReplay } = require('./phenology');
 const { isEnvironmentTextConfigRow, readWorldbookEnvironmentText } = require('./environmentTextConfig');
-const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource, loreScannerEvaluateEphemeris } = require('./loreScanner');
-const { REGION_BY_ID, SUBREGION_BY_ID, resolveLocation } = require('./regions');
+const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource, loreScannerEvaluateEphemeris,
+  findBracketedLoreTerms, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, BASE_REGIONS, resolveLocation } = require('./regions');
 const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoPatchPayload, locateNormalizedPoint, getSubRegionShape,
   getActiveCustomLandmarks, setGeoLandmarkProvider, effGeoLandmarkBinding, effGeoLandmarkRecord, effGeoCleanLandmark, effGeoCanonical, effGeoName, effGeoError, CUSTOM_LANDMARK_KEY } = require('./effectiveGeo');
 const { evaluateCreature } = require('./creatures');
@@ -613,7 +615,7 @@ function createAstariaApi({ version, buildToken, namespaces }) {
     return Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
       typeof method !== 'function' ? (name==='landmarks'&&method?wrapMethods(method):method) : (...args) => {
         const value = method(...args);
-        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions')return value;
+        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions'||name==='createDefaultDevForm')return value;
         return value?.then ? value.then(domainFrozenDto) : domainFrozenDto(value);
       }])));
   }
@@ -895,6 +897,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText };
   const getTurnKey = (msgId = getLatestMessageId(), snapshot = STATE.lastSnapshot) => buildTurnKey(snapshot, msgId);
   const memoApi = Object.freeze({ exportMemoDiaryText, formatSnapshotTimestamp, extractStorySnippetForMemo,
+    captureContext(phenomName = '') {
+      const vars = varsNow() || {};
+      const statData = vars.stat_data || vars;
+      const aiTexts = readRecentAssistantMessages(getLatestMessageId(), 1);
+      return domainFrozenDto({ characters: capturePresentCharacters(statData, aiTexts), snippet: extractStorySnippetForMemo(aiTexts, phenomName) });
+    },
     capturePresentCharacters: (...args) => domainFrozenDto(capturePresentCharacters(...args)),
     getTurnKey,
     acknowledgeTurn(turnKey = getTurnKey()) {
@@ -910,6 +918,82 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!/^(load|list)/.test(name)) publishApi(['memo', 'codex']);
     return domainFrozenDto(result);
   }])) });
+  function disclosureViewList() {
+    return domains.list().flatMap(domain => Array.isArray(domain.codexViews) ? domain.codexViews : []);
+  }
+  function disclosureEntryForView(view, entry) {
+    const id = entry.entryId ?? entry.id ?? entry.codexId ?? entry.name;
+    const ref = { domain: view.domain, entryId: id, ...(view.subkind ? { subkind: view.subkind } : {}) };
+    const presentation = astariaApi.codex.getEntryPresentation(ref) || {};
+    const codexDomain = view.subkind === 'plant' ? 'plant' : view.domain;
+    const codex = astariaApi.codex.getDomainCodex(codexDomain) || {};
+    const aliases = [...new Set([entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name].filter(Boolean).map(String))];
+    const unlocked = aliases.some(key => Boolean(codex.unlocked?.[key]));
+    const imageUnmasked = aliases.some(key => codex.imageUnmasked?.[key] === true);
+    const sectionFloors = {};
+    const fragmentLights = {};
+    for (const key of aliases) {
+      if (codex.sectionFloors?.[key]) sectionFloors[key] = codex.sectionFloors[key];
+      if (codex.fragmentLights?.[key]) fragmentLights[key] = codex.fragmentLights[key];
+    }
+    let brief = '';
+    if (unlocked) {
+      const dossier = readLoreDossier(entry.content || entry.body || '', view.domain, entry.name);
+      brief = dossier.fields.景象 || dossier.fields.外观特征 || dossier.fields.核心定义 || dossier.fields.天象表现
+        || dossier.fields.现象表现 || dossier.fields.场景表现 || dossier.fields.预报简介 || dossier.fields.地图简介
+        || dossier.fields.特性与用途 || entry.summary || dossier.publicBody || '';
+    } else {
+      brief = entry.silhouette || (view.kind === 'weather' ? '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。');
+    }
+    const authoredGeo = presentation.authoredGeo || entry.v2GeoScope?.authoredGeo || entry.geoScope?.authoredGeo || null;
+    const scopeParts = authoredGeo
+      ? [...(authoredGeo.places || []), ...(authoredGeo.subRegions || []), ...(authoredGeo.regions || []), ...(authoredGeo.macroScopes || [])]
+      : [];
+    const fragments = Array.isArray(entry.fragments) ? entry.fragments.map(fragment => ({ key: fragment.key, title: fragment.title || fragment.label || fragment.key })) : [];
+    return domainFrozenDto({
+      viewId: view.id, pageId: view.pageId || view.id, domain: view.id, catalogDomain: view.domain,
+      subkind: view.subkind || null, label: view.label, kind: view.kind, ref,
+      entry, entryId: id == null ? null : String(id), name: entry.name || '', displayName: unlocked ? entry.name : '???',
+      unlocked, imageUnmasked, sectionFloors, fragmentLights, fragments,
+      hasSectionGate: view.kind === 'creature' || view.kind === 'plant',
+      category: presentation.category || entry.category || view.label,
+      brief: String(brief || '').trim(), authoredGeo,
+      scopeText: scopeParts.length ? scopeParts.join('、') : (view.kind === 'weather' ? '全大陆' : '待探索'),
+      regionIds: Array.isArray(entry.regionIds) ? entry.regionIds : [],
+      presentation
+    });
+  }
+  function disclosureIndex() {
+    const rows = [];
+    for (const view of disclosureViewList()) {
+      const catalog = domains.getCatalog(view.domain);
+      for (const entry of catalog?.all || []) {
+        if (view.subkind && entry.subkind !== view.subkind) continue;
+        rows.push(disclosureEntryForView(view, entry));
+      }
+    }
+    return domainFrozenDto({ revision: `${chatRevision}:${STATE.lastSnapshot?.msgId ?? ''}:${rows.length}`, views: disclosureViewList(), rows });
+  }
+  function findDisclosureRow(refOrName, maybeDomain) {
+    const index = disclosureIndex();
+    const ref = typeof refOrName === 'object' && refOrName ? normalizeCodexRef(refOrName) : null;
+    const name = String(ref?.entryId ?? refOrName ?? '').replace(/^phenology:/, '');
+    const domain = maybeDomain || ref?.domain || '';
+    return index.rows.find(row => (!domain || row.domain === domain || row.catalogDomain === domain)
+      && [row.entryId, row.name, row.entry?.id, row.entry?.codexId, row.entry?.w3Id].some(key => key != null && String(key) === name)) || null;
+  }
+  function disclosureRemoteAppearance(refOrName, context = {}) {
+    const row = findDisclosureRow(refOrName, context.domain);
+    if (!row) return null;
+    const entry = row.entry;
+    const dossier = readLoreDossier(entry.content || entry.body || '', row.catalogDomain, entry.name);
+    const authoredRaw = entry.distantHook || entry.remoteHook || dossier.fields.远景钩子 || '';
+    const hookContext = { weatherLabel: context.weatherLabel || '', localEventNames: Array.isArray(context.localEventNames) ? context.localEventNames : [] };
+    const selected = row.kind === 'creature' && typeof creatureSelectRemoteHook === 'function'
+      ? creatureSelectRemoteHook({ ...entry, distantHook: authoredRaw, remoteHook: authoredRaw }, hookContext)
+      : authoredRaw;
+    return domainFrozenDto({ text: String(selected || ''), source: selected ? 'distantHook' : 'none', matched: Boolean(selected) });
+  }
   const { api: astariaApi, publish: publishApi } = createAstariaApi({
     version: SCRIPT_VERSION, buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
     namespaces: {
@@ -954,6 +1038,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           return domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true}));
         },
         getPrefs: prefsStore.snapshot,
+        getTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.getTriggerFrequencyConfig()),
+        setTriggerFrequencyConfig: partial => domainFrozenDto(prefsStore.setTriggerFrequencyConfig(partial)),
+        resetTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.resetTriggerFrequencyConfig()),
         getLastTurnDebugReport,
         getWakeQuotaConfig: () => domainFrozenDto(prefsStore.getWakeQuotaConfig()),
         setWakeQuotaConfig: async (patch, opts = {}) => domainFrozenDto(await prefsStore.setWakeQuotaConfig(patch, opts)),
@@ -1136,6 +1223,13 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           publishApi?.(['codex']);
           return astariaApi.codex.revokeManualRecord(normalized);
         },
+        getDisclosureIndex: disclosureIndex,
+        getDisclosureViews: () => domainFrozenDto(disclosureViewList()),
+        getDisclosureEntry: (ref, domain) => findDisclosureRow(ref, domain),
+        getDisclosureBracket: () => domainFrozenDto(parseBracketPair(loadWeatherBracket(h) || DEFAULT_WEATHER_BRACKET)),
+        parseBracketPair: raw => domainFrozenDto(parseBracketPair(raw)),
+        matchBracketedTerms: (text, bracket, names) => domainFrozenDto(findBracketedLoreTerms(String(text || ''), Array.isArray(names) ? names : [], bracket?.raw || DEFAULT_WEATHER_BRACKET)),
+        getRemoteAppearance: disclosureRemoteAppearance,
         getEntryPresentation(ref) {
           ref = normalizeCodexRef(ref);
           const domain=ref?.domain;
@@ -1313,6 +1407,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       environment: {
         getCurrentEphemeris: () => STATE.lastSnapshot?.ephemeris || null,
         getBiomeLexicon: () => biomeLexTable.map(row => ({id:row.id,label:row.label,terms:[row.label,...row.terms],legacyTags:row.legacyTags})),
+        getGeoCatalog: () => domainFrozenDto({
+          regions: REGIONS,
+          baseRegions: BASE_REGIONS,
+          regionById: REGION_BY_ID,
+          subRegionById: SUBREGION_BY_ID
+        }),
         getEffectiveGeo, getGeoRevision, locateNormalizedPoint, getSubRegionShape,
         getLocalGeoPatch:()=>localGeo,
         setLocalGeoPatch(next) {
@@ -1382,7 +1482,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
          registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig, registerPhenologyProjection: environmentExtensions.registerPhenologyProjection },
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
-        getVersionState, checkUpdates: checkVersionUpdates }
+        getVersionState, checkUpdates: checkVersionUpdates,
+        getVersionInfo: () => domainFrozenDto({ scriptVersion: SCRIPT_VERSION, worldbookVersion: WORLDBOOK_VERSION, minWorldbookVersion: MIN_WORLDBOOK_VERSION }),
+        evaluateVersionState: input => domainFrozenDto(evaluateUpdateState(input)),
+        compareVersions: (left, right) => compareSemVer(left, right) }
     }
   });
   function previewTurnTokenStats(overrides = {}) {

@@ -27,6 +27,26 @@ const unifiedWorldbook = require('../worldbooks/世界的世界书.json');
 const repoRoot = path.join(__dirname, '..');
 const scratch = path.join(repoRoot, 'roming', 'demo-weather-creature');
 
+function createRunTestMemoApi(host) {
+  const storage = require('../src/memoStorage');
+  const names = ['loadMemoBook', 'saveMemoNote', 'toggleMemoPin', 'renameMemoGroup', 'upsertMemoSticker', 'removeMemoSticker',
+    'tearMemoPage', 'claimInboxPaper', 'dismissInboxPaper', 'clearInboxPapers', 'applyMemoCodexSync', 'listMemoVaultSnapshots',
+    'saveMemoVaultSnapshot', 'loadMemoShare', 'setMemoShare', 'clearMemoShare', 'loadFavoriteMemes', 'addFavoriteMeme',
+    'removeFavoriteMeme', 'importMemoDiaryText'];
+  const api = Object.fromEntries(names.map(name => [name, (...args) => storage[name](host, ...args)]));
+  const bridge = require('../src/bridge');
+  api.formatSnapshotTimestamp = bridge.formatSnapshotTimestamp;
+  api.extractStorySnippetForMemo = bridge.extractStorySnippetForMemo;
+  api.exportMemoDiaryText = (memoBook, saveLabel, opts) => storage.exportMemoDiaryText(memoBook, saveLabel, { ...(opts || {}), host });
+  api.capturePresentCharacters = bridge.capturePresentCharacters;
+  api.captureContext = (phenomName = '') => {
+    const statData = host.getStatData?.() || host.getVariables?.()?.stat_data || {};
+    const aiTexts = host.getAiTexts?.() || [];
+    return { characters: bridge.capturePresentCharacters(statData, aiTexts), snippet: bridge.extractStorySnippetForMemo(aiTexts, phenomName) };
+  };
+  return api;
+}
+
 function makeScratchDir(prefix) {
   fs.mkdirSync(scratch, { recursive: true });
   return fs.mkdtempSync(path.join(scratch, prefix));
@@ -2135,7 +2155,11 @@ test('Travelogue Open Book records year, flips spreads, zero-token & preserves n
   };
   const mockAiMsgs = ['<recorder_thinking>内心推演不要抓</recorder_thinking><gametxt>夜风吹过白桦石桥，莉娅轻声道：“你看天顶的夜之眼，今晚的星光像融进了水里。”</gametxt>'];
   const mbHost = Object.assign({ document: mbDoc }, host);
+  mbHost.getStatData = () => mockStatData;
+  mbHost.getAiTexts = () => mockAiMsgs;
+  mbHost.getSaveLabel = () => '维奥莱塔旅途存档';
   const mbCtrl = createMemoBookController(mbHost, {
+    api: { codex: { memo: createRunTestMemoApi(mbHost) } },
     getCatalog: () => cat,
     getCodex: () => ({ unlocked: codexRes.unlocked }),
     getSnapshot: () => snap,
@@ -2321,6 +2345,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   const mbHost2 = Object.assign({ document: doc }, host);
   let codexNotifyCount = 0;
   const ctrl = createMemoBookController(mbHost2, {
+    api: { codex: { memo: createRunTestMemoApi(mbHost2) } },
     getCatalog: () => cat,
     getCodex: () => loadCodex(mbHost2),
     getSnapshot: () => snap,
@@ -2663,6 +2688,7 @@ test('Travelogue Page Handoff to Story Characters (Text silent injection + Canva
 
   let shareChangedCount = 0;
   const ctrl = createMemoBookController(Object.assign({ document: mockDocs.doc }, host), {
+    api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: mockDocs.doc }, host)) } },
     getCatalog: () => cat,
     getCodex: () => ({ unlocked: { 不落黄昏: { name: '不落黄昏', firstAt: '复兴纪元488年3月12日 [晨]' } } }),
     getSnapshot: () => snap,
@@ -2967,6 +2993,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   doc.body.appendChild(extMenu); doc.documentElement.appendChild(doc.head); doc.documentElement.appendChild(doc.body);
 
   const ctrl = createMemoBookController(Object.assign({ document: doc }, newHost), {
+    api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: doc }, newHost)) } },
     getCatalog: () => cat,
     getCodex: () => loadCodex(newHost),
     getSnapshot: () => snap1,
@@ -3375,6 +3402,7 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   mobDoc.body.appendChild(extMenu); mobDoc.documentElement.appendChild(mobDoc.head); mobDoc.documentElement.appendChild(mobDoc.body);
 
   const mbCtrl = createMemoBookController(Object.assign({ document: mobDoc }, host), {
+    api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: mobDoc }, host)) } },
     getCatalog: () => cat,
     getCodex: () => loadCodex(host),
     getSnapshot: () => nightSnap,
@@ -3504,6 +3532,21 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   cxDoc.documentElement = mkEl('html', cxDoc); cxDoc.body = mkEl('body', cxDoc); cxDoc.documentElement.appendChild(cxDoc.body);
 
   const uiCtrl = createMapUiController({ document: cxDoc }, {
+    api: {
+      store: { getPrefs: () => ({}), getSnapshot: () => coldSnap, subscribe: () => () => {} },
+      domains: {
+        list: () => [{ id: 'weather', label: '天象', capabilities: ['codex'] }],
+        getCatalog: () => cat,
+        getEvaluatedState: () => ({ enabled: true, all: cat.all, candidates: [], pickedIds: [], unlocked: {} })
+      },
+      codex: {
+        getDomainCodex: () => ({ unlocked: {} }),
+        getEntryPresentation: (_domain, entry) => ({ radarView: evaluateEntryRadar(entry, coldSnap), admission: entry.admission || { poolEligible: true } })
+      },
+      environment: { evaluateItemNDim: (_domain, entry) => evaluateEntryRadar(entry, coldSnap), listDimensions: () => [] },
+      pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }) },
+      injection: { getNextTurnCues: () => [] }
+    },
     getCatalog: () => cat,
     getCodex: () => ({ unlocked: {} }),
     computeFallback: () => coldSnap
@@ -3537,7 +3580,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   const mbCssNode = (() => {
     const d = { createElement: t => mkEl(t, d), getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); } };
     d.documentElement = mkEl('html', d); d.head = mkEl('head', d); d.body = mkEl('body', d); d.documentElement.appendChild(d.head); d.documentElement.appendChild(d.body);
-    const mc = createMemoBookController({ document: d, localStorage: { getItem: () => null, setItem: () => {} } }, { getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
+    const mc = createMemoBookController({ document: d, localStorage: { getItem: () => null, setItem: () => {} } }, { api: { codex: { memo: createRunTestMemoApi({ document: d, localStorage: { getItem: () => null, setItem: () => {} } }) } }, getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
     mc.start();
     mc.openBook();
     const css = d.getElementById('__astaria_memo_book_css__');
@@ -3565,7 +3608,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     };
     d.documentElement = mkEl('html', d); d.head = mkEl('head', d); d.body = mkEl('body', d);
     d.documentElement.appendChild(d.head); d.documentElement.appendChild(d.body);
-    const mc = createMemoBookController({ document: d, localStorage: mbLs }, { getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
+    const mc = createMemoBookController({ document: d, localStorage: mbLs }, { api: { codex: { memo: createRunTestMemoApi({ document: d, localStorage: mbLs }) } }, getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
     mc.start();
     mc.openBook();
     const modal = d.getElementById('__aw_memo_book__');
@@ -4825,6 +4868,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
 
   // MemoBook #extensionsMenu opens AND closes on click, and 手账随身工具 defaults collapsed
   const mbCtrl = createMemoBookController({ document: tfDoc, localStorage: tfLs }, {
+    api: { codex: { memo: createRunTestMemoApi({ document: tfDoc, localStorage: tfLs }) } },
     getEnabled: () => true,
     getSnapshot: () => snapTier3,
     getCatalog: () => testCat,

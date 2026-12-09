@@ -207,7 +207,10 @@ function createDomainRegistry() {
   }
   return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, ordered: () => ordered(),
     providersOf: capability => ordered().filter(spec => spec.capabilities.includes(capability)),
-    list: () => domainFrozenDto(ordered().map(({ id, label, version, defaultEnabled }) => ({ id, label, version, enabled: defaultEnabled }))),
+    list: () => domainFrozenDto(ordered().map(({ id, label, version, defaultEnabled, capabilities, codexViews, catalogKind, subkind }) => ({
+      id, label, version, enabled: defaultEnabled, capabilities: capabilities || [],
+      ...(codexViews ? { codexViews } : {}), catalogKind: catalogKind || id, subkind: subkind || null
+    }))),
     getDescriptor: id => descriptors.get(id === 'phenomena' ? 'phenology' : id), getCatalog: id => catalogs.get(id === 'phenomena' ? 'phenology' : id) || null,
     getEvaluatedState: id => descriptors.has(id) ? views[id] || null : null,
     publishViews: next => { views = domainFrozenDto(Object.fromEntries(Object.entries(next).filter(([id]) => descriptors.has(id)))); }

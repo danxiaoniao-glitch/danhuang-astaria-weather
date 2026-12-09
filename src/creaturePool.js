@@ -788,6 +788,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
 
 function createCreatureDomain() {
   return { id: 'creature', label: '生物', version: 1, optionalConsumes: ['weather'], capabilities: ['wakeCatalog','monsterDisclosure','impactConsumer'], skipSamplingInPureChassis: true,
+    codexViews: [{ id: 'creature', domain: 'creature', label: '魔物', kind: 'creature', capabilities: ['codex','search','prewarm'] }],
     worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
     evaluate: evaluateCreatureTurn,
     modifierAxes: ['axis.temperature','axis.moisture','axis.mana','axis.intensity','axis.safety','ecology.multiplier'],

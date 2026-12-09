@@ -1,8 +1,6 @@
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 const { renderWeatherIcon } = require('./icons');
-const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, normalizeMacroCategory, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
-const { creatureSelectRemoteHook } = require('./creaturePool');
 const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
 const { esc, escStamp, getUiStorage, ensureVersionedStyle } = require('./ui/host/domUtils');
@@ -41,12 +39,34 @@ const TF_TIER_LABELS = {
 ]); function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+const TF_DEFAULT_BRACKET = Object.freeze({ open: '《', close: '》', raw: '《》' });
+function tfParseBracket(raw) {
+  const value = String(raw || '《》');
+  const match = value.match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
+  if (!match) return TF_DEFAULT_BRACKET;
+  return { open: match[1], close: match[2], raw: value };
+}
+function tfFindBracketedTerms(text, names, raw) {
+  const pair = tfParseBracket(raw); const allowed = new Set((names || []).map(String)); const out = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const open = text.indexOf(pair.open, cursor); if (open < 0) break;
+    const close = text.indexOf(pair.close, open + pair.open.length); if (close < 0) break;
+    const term = text.slice(open + pair.open.length, close).trim();
+    if (allowed.has(term)) out.push({ term, start: open + pair.open.length, end: close });
+    cursor = close + pair.close.length;
+  }
+  return out;
+}
 function distillBrief(entry) {
   if (!entry) return '';
-  const domainHint = entry.domain === 'phenomena' ? 'phenology' : (entry.domain || 'weather');
-  const { fields, travelerNote, travelerNoteLabel, publicBody } = readLoreDossier(entry.content || entry.body || '', domainHint, entry.name);
+  const disclosure = entry._awDisclosure || {};
+  const fields = disclosure.fields || entry.fields || {};
+  const travelerNote = disclosure.travelerNote || entry.travelerNote || '';
+  const travelerNoteLabel = disclosure.travelerNoteLabel || entry.travelerNoteLabel || '';
+  const publicBody = disclosure.publicBody || entry.publicBody || '';
   const cleanSummary = entry.summary && !String(entry.summary).trim().endsWith('…') ? String(entry.summary).trim() : '';
-  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || '';
+  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || disclosure.brief || '';
   if (direct && String(direct).trim()) return String(direct).trim().replace(/^["“]|["”]$/g, '');
   if (cleanSummary && !travelerNoteLabel) return cleanSummary.replace(/^["“]|["”]$/g, '');
   const bodyText = String(publicBody || '').trim();
@@ -88,7 +108,7 @@ function collectTextNodes(root, doc) {
 function scanInlineRuns(root, names, pair, choose) {
   let text = ''; const nodes = []; const flush = () => {
     if (nodes.length > 1 && text.includes(pair.open) && text.includes(pair.close)) {
-      let index = 0; for (const match of findBracketedLoreTerms(text, names, pair.raw)) {
+      let index = 0; for (const match of tfFindBracketedTerms(text, names, pair.raw)) {
         const { term, start, end } = match; const bracketStart = start - pair.open.length; const bracketEnd = end + pair.close.length;
         // The fallback only matches the exact enclosure and wraps terms contained in one node.
         if (bracketStart < 0 || !text.startsWith(pair.open, bracketStart) || !text.startsWith(pair.close, end)) continue; while (index < nodes.length && start >= nodes[index].end) index++; const part = nodes[index]; if (!part || end > part.end || (bracketStart >= part.start && bracketEnd <= part.end)) continue; choose(part.node, { term, start: start - part.start, end: end - part.start });
@@ -317,7 +337,7 @@ function openImageLightbox(doc, imageUrl, title, subtitle) {
   if (!doc || !imageUrl) return null; ensureTextFloatStyles(doc); return openAwImageLightbox(doc, imageUrl, title, subtitle);
 }
 // Frontend-only public term projection. Raw DTOs never become hidden search text.
-const PUBLIC_DOMAINS = Object.freeze(['weather', 'phenology', 'monster', 'plant', 'material']); const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', creature: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; }
+const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', creature: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; } function tfDomainRank(domains, domain) { const index = Array.isArray(domains) ? domains.indexOf(domain) : -1; return index < 0 ? 999 : index; }
 function publicTermId(entry) { return String(entry?.codexId ?? entry?.id ?? entry?.w3Id ?? entry?.sourceKey ?? entry?.name ?? ''); }
 function publicTermCodexState(api, domain) {
   if (!api?.codex?.getDomainCodex) return {}; try { return api.codex.getDomainCodex(domain) || {}; } catch (error) { return {}; }
@@ -410,6 +430,37 @@ function publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights) 
   return true;
 }
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
+  if (typeof api?.codex?.getDisclosureIndex === 'function') {
+    const disclosure = api.codex.getDisclosureIndex();
+    const rows = (disclosure.rows || []).map(item => {
+      const domain = item.kind === 'creature' ? 'monster' : item.kind;
+      const backendDomain = item.subkind === 'plant' ? 'plant' : item.catalogDomain;
+      const codex = publicTermCodexState(api, backendDomain) || {};
+      const state = publicTermEvaluatedState(api, backendDomain) || {};
+      const entry = { ...item.entry, _awDisclosure: item };
+      const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry)
+        : domain === 'plant' ? publicTermPlantLights(codex, state, entry)
+          : { manual: {}, encounter: {}, keys: new Set() };
+      const fragments = publicTermVisibleFragments(entry, lights, item.unlocked);
+      return { domain, backendDomain, entry, codex, state, unlocked: item.unlocked, imageUnmasked: item.imageUnmasked,
+        lights, fragments, hasSectionGate: item.hasSectionGate, brief: item.brief, scopeText: item.scopeText,
+        ref: item.ref, pageId: item.pageId, imageUrls: publicTermImageUrls(entry),
+        searchText: publicTermSearchText(entry, domain, item.unlocked, fragments) };
+    });
+    const domains = (disclosure.views || []).map(view => view.kind === 'creature' ? 'monster' : view.kind);
+    rows.sort((a, b) => b.entry.name.length - a.entry.name.length || tfDomainRank(domains, a.domain) - tfDomainRank(domains, b.domain));
+    const byName = new Map();
+    const registerTerm = (term, row) => {
+      const key = String(term || '').trim(); if (!key) return;
+      const list = byName.get(key) || [];
+      if (!list.some(item => item.domain === row.domain && publicTermId(item.entry) === publicTermId(row.entry))) list.push(row);
+      byName.set(key, list);
+    };
+    for (const row of rows) { registerTerm(row.entry.name, row); for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row); }
+    const labels = { ...PUBLIC_DOMAIN_LABELS };
+    for (const view of disclosure.views || []) labels[view.kind === 'creature' ? 'monster' : view.kind] = view.label;
+    return { rows, byName, domains, labels, revision: disclosure.revision };
+  }
   const codexCache = new Map();
   const getCodex = backendDomain => {
     if (!codexCache.has(backendDomain)) {
@@ -448,7 +499,8 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
       if (!rows.some(row => row.domain === 'plant' && publicTermId(row.entry) === publicTermId(entry))) add(entry, 'plant', 'plant', materialState);
     } else add(entry, 'material', 'material', materialState);
   }
-  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain)); const byName = new Map();
+  const domains = Array.from(new Set(rows.map(row => row.domain)));
+  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || tfDomainRank(domains, a.domain) - tfDomainRank(domains, b.domain)); const byName = new Map();
   const registerTerm = (term, row) => {
     const key = String(term || '').trim();
     if (!key) return;
@@ -460,7 +512,7 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
     registerTerm(row.entry.name, row);
     for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row);
   }
-  return { rows, byName, domains: PUBLIC_DOMAINS, labels: PUBLIC_DOMAIN_LABELS };
+  return { rows, byName, domains, labels: PUBLIC_DOMAIN_LABELS };
 }
 function tfNormalizeMiniDomain(domain) {
   const aliases = { creature: 'monster', phenomena: 'phenology', flora: 'plant' };
@@ -477,9 +529,7 @@ function findPublicTermRows(index, name, domain) {
   const rows = index?.byName?.get?.(name) || []; if (!domain) return rows[0] ? [rows[0]] : []; const aliases = domain === 'creature' ? ['monster', 'plant'] : domain === 'phenomena' ? ['phenology'] : [domain]; const exact = rows.find(row => aliases.includes(row.domain)); return exact ? [exact] : [];
 }
 function publicTermLabel(row) {
-  if (!row || !row.entry) return ''; const name = String(row.entry.name || ''); const cleanMacro = (raw, fallback) => (typeof normalizeMacroCategory === 'function'
-    ? normalizeMacroCategory(raw, name, fallback)
-    : (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback)); if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物'); if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain]; if (row.domain === 'phenology') {
+  if (!row || !row.entry) return ''; const cleanMacro = (raw, fallback) => (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback); if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物'); if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain]; if (row.domain === 'phenology') {
     const rawCat = row.entry.categoryLabel || row.entry.category || '现象'; return row.unlocked ? rawCat : cleanMacro(rawCat, '现象');
   }
   return TF_TIER_LABELS[row.entry.tier] || row.entry.tierLabel || cleanMacro(row.entry.tier, '天象');
@@ -555,9 +605,7 @@ function createTextFloatController(host, options) {
     const p = readSharedPrefs(); if (typeof p.modCodexEntry === 'boolean') return p.modCodexEntry; return typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
   }
   function getWeatherBracket() {
-    const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; return typeof opts.getWeatherBracket === 'function'
-      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
-      : DEFAULT_WEATHER_BRACKET;
+    const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; const fromApi = opts.api?.codex?.getDisclosureBracket?.(); if (fromApi) return fromApi.raw; return typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || TF_DEFAULT_BRACKET.raw) : TF_DEFAULT_BRACKET.raw;
   }
   function ensureStyle(targetChanged = false) {
     const doc = TF.doc; const action = ensureTextFloatStyles(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
@@ -697,7 +745,7 @@ function createTextFloatController(host, options) {
       weather: get('weather') || getWeatherCatalog(), phenology: get('phenology'),
       creature: get('creature'), material: get('material')
     }, legacy: { weather: getWeatherCatalog, weatherCodex: getWeatherCodex,
-      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = parseBracketPair(getWeatherBracket()); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
+      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = tfParseBracket(getWeatherBracket()); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
       TF.lastCatSig = sig; TF.compiledNames = names; debugMatcherVersion++;
     }
     return { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
@@ -1467,20 +1515,11 @@ function createTextFloatController(host, options) {
     ].filter(Boolean);
 
     const resolveAppearHookProse = (entry, row) => {
-      const authoredRaw = String(entry?.distantHook || entry?.remoteHook || entry?.fields?.['远景钩子'] || '').trim();
-      if (authoredRaw) {
-        const sel = typeof creatureSelectRemoteHook === 'function'
-          ? creatureSelectRemoteHook({ ...entry, distantHook: authoredRaw, remoteHook: authoredRaw }, { weatherLabel: hookWeatherLabel, localEventNames: hookEventNames })
-          : null;
-        if (sel && sel.matched && typeof sel.text === 'string' && sel.text.trim()) return sel.text.trim();
-        const firstClause = authoredRaw
-          .split(/[；;\r\n]+/)
-          .map(s => s.trim())
-          .filter(Boolean)
-          .find(s => !/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]/.test(s))
-          || authoredRaw.split(/[；;\r\n]+/)[0]?.replace(/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]\s*/, '').trim();
-        if (firstClause) return firstClause;
-      }
+      const remoteRef = row?.ref || { domain: row?.backendDomain || row?.domain, entryId: row?.entry?.id || row?.entry?.codexId || row?.entry?.name };
+      const remote = remoteRef && opts.api?.codex?.getRemoteAppearance
+        ? opts.api.codex.getRemoteAppearance(remoteRef, { weatherLabel: hookWeatherLabel, localEventNames: hookEventNames })
+        : null;
+      if (remote?.matched && remote.text) return remote.text.trim();
       const fallbackField = entry?.fields?.['外观特征'] || entry?.fields?.['外形'] || entry?.fields?.['景象'] || entry?.hook || entry?.silhouette || '';
       return String(fallbackField || (row ? distillBrief(entry) : '') || '远方隐约浮现未知的生态踪迹。').trim();
     };
@@ -1929,7 +1968,7 @@ function createTextFloatController(host, options) {
     const streaming = readMesTextStreaming(mesText);
     if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
     renderDisclosureCardsInMesText(mesText, matcher, true);
-    const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
+    const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {
       const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap; const mesid = idWrap && idWrap.getAttribute && idWrap.getAttribute('mesid'); Object.assign(detail, {
@@ -1958,7 +1997,7 @@ function createTextFloatController(host, options) {
     };
     // Keep the single-text-node fast path and its existing match order.
     for (const tn of collectTextNodes(mesText, TF.doc)) {
-      const val = tn.nodeValue; if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue; for (const match of findBracketedLoreTerms(val, matcher.names, bPair.raw)) choose(tn, match, 'singleNodeHits');
+      const val = tn.nodeValue; if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue; for (const match of tfFindBracketedTerms(val, matcher.names, bPair.raw)) choose(tn, match, 'singleNodeHits');
     }
     if (seenInMsg.size < matcher.names.length) {
       scanInlineRuns(mesText, matcher.names, bPair, (node, match) => choose(node, match, 'crossNodeHits'));
@@ -2090,7 +2129,7 @@ function createTextFloatController(host, options) {
     } else if (found) {
       ensureStyle();
     }
-    const matcher = found ? buildCatalogMatcher() : { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' }; const doc = enabled ? found && found.doc : TF.doc; const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc; let nodes = null; try { if (root) nodes = Array.from(root.querySelectorAll('.mes_text')); } catch (e) { /* report below */ }
+    const matcher = found ? buildCatalogMatcher() : { bracket: tfParseBracket(TF_DEFAULT_BRACKET.raw), enabledCount: null, names: [], sig: '' }; const doc = enabled ? found && found.doc : TF.doc; const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc; let nodes = null; try { if (root) nodes = Array.from(root.querySelectorAll('.mes_text')); } catch (e) { /* report below */ }
     const docMesTextCount = doc && doc === root ? (nodes && nodes.length) : debugSelectorCount(doc, '.mes_text'); const reason = !enabled ? 'disabled' : !found ? 'chat-document-missing' : !nodes ? 'message-query-failed' : null; const state = {
       enabled,
       reason,

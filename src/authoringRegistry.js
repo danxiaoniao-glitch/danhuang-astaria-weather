@@ -1,8 +1,8 @@
 const { readAstariaRuleBlock, mergeAstariaRules, normalizeWeatherRule } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xsmYamlLeafRecords, xsmYamlComparable, xsmYamlEditNatural,
-  xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet } = require('./xsmYamlCompiler');
-const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule } = require('./domainSignals');
-const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry } = require('./loreScanner');
+  xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet, stripXsmRuleSectionsForProse, splitEntrySections } = require('./xsmYamlCompiler');
+const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule, readSignalValue } = require('./domainSignals');
+const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry, readLoreDossier, parseMonths } = require('./loreScanner');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { parseW3ResourceEntries: floraMaterialParseW3ResourceEntries } = require('./floraMaterialPool');
@@ -10,14 +10,17 @@ const { computeRawSubRegion, projectSiteSafety, normalizeEnvironmentView } = req
 const { readSite } = require('./phenology');
 const { parseWorldTime, FESTIVALS } = require('./calendar');
 const { REGIONS } = require('./regions');
+const { domainFrozenDto } = require('./domainRegistry');
 const { getEffectiveGeo, getGeoRevision, effGeoMatchesScope } = require('./effectiveGeo');
 const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
   executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
-const { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGuideText, buildTavernWorldbookEntry, listAvailableWorldbooks, savePhenomenonToWorldbook, devWorldbookDefaults, createW3ResourcePersistence, authoringPersistenceProfile } = require('./devEditor');
+const { DEV_TIER_META, COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP, createDefaultDevForm, buildAuthoringGuideText, buildTavernWorldbookEntry, buildLoreEntryContent, listAvailableWorldbooks, savePhenomenonToWorldbook, devWorldbookDefaults, createW3ResourcePersistence, authoringPersistenceProfile } = require('./devEditor');
 const { rand01, poolModeMultiplier, poolAdmissionAllows } = require('./poolKernel');
 const { poolAdmResolve, poolAdmMatchGeo } = require('./poolAdmission');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
+const { SCRIPT_VERSION } = require('./versioning');
+const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 
 function authoringManifestPersistence(manifest) {
   const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
@@ -68,6 +71,7 @@ function createManifestDomain(manifest) {
     return {id:name,name, fields,rules, admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}; });
   const persistence = authoringManifestPersistence(m);
   return {id:m.id,label:m.label,version:1,manifest:m,consumes:m.dependsOnDomains,skipSamplingInPureChassis:true,
+    ...(m.codexView ? {codexViews:[{id:m.id,domain:m.id,label:m.label,kind:'custom',capabilities:['codex','search','prewarm'],layout:m.codexView}]} : {}),
     ...(persistence ? {persistence,collectTurnEvents({turnCtx,evalResult}) {
       if (!Number.isSafeInteger(turnCtx?.msgId) || !Array.isArray(evalResult?.pickedIds)) return [];
       return evalResult.pickedIds.filter(id=>typeof id==='string'&&id).map(entryId=>({domain:m.id,entryId,slot:Number.isSafeInteger(turnCtx.slot)?turnCtx.slot:null,
@@ -192,7 +196,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   const weatherMatrix = createAuthoringWeatherSampler();
   const adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
-  const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'},plant:{entryPrefix:'[DLC][植物]'},material:{entryPrefix:'[DLC][材料]'}};
+  const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText,capabilities:['studioEditor','codexPage']},creature:{entryPrefix:'[DLC][魔物]',capabilities:['studioEditor','codexPage']},phenology:{entryPrefix:'[DLC][现象]',capabilities:['studioEditor','codexPage']},plant:{entryPrefix:'[DLC][植物]',capabilities:['studioEditor','codexPage']},material:{entryPrefix:'[DLC][材料]',capabilities:['studioEditor','codexPage']}};
   function requireAvailable(id){
     if(Object.hasOwn(specs,id)&&isDomainAvailable&&!isDomainAvailable(id==='plant'?'material':id))
       throw Error('Unavailable authoring domain: '+id);
@@ -350,7 +354,53 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const live=run(snap.location?.raw,snap.worldTime||time(view.time.month,view.time.day)); const radar=evaluateEntryRadar(entry,live);
     return {...radar,heatmap:weatherMatrix(entry,catalog,snap),diagnostics};
   }
-  return {getDomainMeta:meta,previewEntry:preview,inspectEntry,listWritableBooks:()=>listAvailableWorldbooks(host),evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
+  function listDomains(){
+    const ids=[...new Set([...Object.keys(specs),...adapters.keys()])];
+    return ids.map(id=>{
+      const value=adapters.get(id)||specs[id]||{};
+      return {id,label:value.label||id,entryPrefix:value.entryPrefix||'',capabilities:[...new Set(value.capabilities||[])],
+        adapterType:value.adapterType||(adapters.has(id)?'registered':'builtin'),revision:value.revision||0};
+    });
+  }
+  function preserveSourceRuleSections(domain, sourceContent, narrative) {
+    if (typeof sourceContent !== 'string') return narrative;
+    const id = canonical(domain);
+    const split = splitEntrySections(sourceContent, id);
+    if (!split.hasNatural && !(split.legacyBlocks || []).length) return narrative;
+    const nl = sourceContent.includes('\r\n') ? '\r\n' : '\n';
+    const ownNewSet = new Set(['体型档位', '食性角色', '社会习性', '生态位阶', '全局显现']);
+    const chunks = [];
+    for (const section of split.sections || []) {
+      if (Object.hasOwn(xsmYamlLexicon.sections, section.key) || ownNewSet.has(section.key)) chunks.push(section.text.replace(/\r?\n$/, ''));
+    }
+    for (const block of split.legacyBlocks || []) chunks.push(block.text.replace(/\r?\n$/, ''));
+    if (!chunks.length) return narrative;
+    const cleanNarrative = String(narrative || '').replace(/\r?\n$/, '');
+    return `${cleanNarrative}${cleanNarrative ? nl : ''}${chunks.join(nl)}`;
+  }
+  return {getDomainMeta:meta,createDefaultDevForm,buildAuthoringGuideText,previewEntry:preview,inspectEntry,listWritableBooks:()=>listAvailableWorldbooks(host),evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
+    listDomains,resolveRawEntry:(id,entry)=>rawSource(canonical(id),entry),
+    getCovenant:()=>({clauses:COVENANT_CLAUSES,dedication:AUTHOR_DEDICATION,tip:COVENANT_AUTHOR_TIP,scriptVersion:SCRIPT_VERSION}),
+    buildEntry:(form,uid=0)=>buildTavernWorldbookEntry(form,uid),buildEntryContent:buildLoreEntryContent,
+    readRuleBlock:(content,protocol='rules',options={})=>readAstariaRuleBlock(content,protocol,options),
+    preserveSourceRuleSections,
+    getRuleLexicon:domain=>domainFrozenDto({fields:xsmYamlLexicon.fields[canonical(domain)]||{},sections:xsmYamlLexicon.sections||{}}),
+    parseMonths,
+    getEntryDossier:(domain,entry)=>{
+      const id=canonical(domain);
+      let source=entry?.narrativeContent||entry?.content||entry?.body||'';
+      try { const inspected=inspectEntry(id,entry||{}); source=inspected?.narrativeContent||source; } catch(e) { /* use supplied narrative */ }
+      const dossier=readLoreDossier(String(source||''),id,entry?.name||'');
+      return domainFrozenDto({fields:dossier.fields||{},travelerNoteLabel:dossier.travelerNoteLabel||'',travelerNote:dossier.travelerNote||'',publicBody:dossier.publicBody||''});
+    },
+    stripRuleSections:(domain,text)=>stripXsmRuleSectionsForProse(String(text||''),canonical(domain)),
+    normalizeCustomRuleValue:normalizeCustomRule,
+    evaluateCustomRule:(id,entry,opt={})=>{
+      const rule=entry?.rules||entry?.rule||authoringReadCustomRule(entry?.content||'');
+      const defaults=getSignalContext?.()||{};
+      return evaluateCustomDomainRule(rule,{...defaults,...opt,snapshot:opt.snapshot||getSnap(),envView:opt.envView||getSnap()?.environment},opt);
+    },
+    readSignalValue,
     listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
     registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},

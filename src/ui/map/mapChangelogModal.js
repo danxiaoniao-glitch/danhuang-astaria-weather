@@ -7,7 +7,6 @@ const {
   AW_CHANGELOG_BUILT_VER_KEY,
   getUiStorage
 } = require('../host/domUtils');
-const { SCRIPT_VERSION } = require('../../versioning');
 const { resolveCodexOwnerDoc, mountOverlayPortal } = require('../host/docBridge');
 
 const BUILT_IN_CHANGELOG_V155 = [
@@ -174,7 +173,7 @@ function createMapChangelogModal(ctx) {
 
   function checkAutoPopupChangelog() {
     const opts = getOpts();
-    return syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
+    return syncBuiltInChangelog(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '1.6.2');
   }
 
   function formatFeedbackMarkdown(curVer) {
@@ -234,7 +233,7 @@ function createMapChangelogModal(ctx) {
       }
     };
     UI.changelogModal = cm;
-    syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
+    syncBuiltInChangelog(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '1.6.2');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_V155);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();

@@ -6,7 +6,6 @@ const {
   parseSubRegionTextToIds, xsmYamlMerge, xsmYamlGet, xsmYamlSet, xsmYamlEqual
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
-const { readLoreDossier, parseMonths } = require('../../loreScanner');
 const { CALENDAR_PERIOD_LABELS, CALENDAR_PERIOD_DETAIL_LABELS } = require('../../catalog/calendarCatalog');
 const { SKY_AUTHORING_LABELS, SKY_AUTHORING_CODES } = require('../../catalog/domainSignalCatalog');
 const { WEATHER_AUTHORING_MICROTAGS, WEATHER_AUTHORING_CELESTIAL_OPTIONS, WEATHER_AUTHORING_ICON_OPTIONS } = require('../../catalog/authoringCatalog');
@@ -182,7 +181,7 @@ function createWeatherAuthoringAdapter(deps) {
           subRegionIds: subIds.length > 0 ? subIds : undefined,
           requiredMicroTags: r.microTags.length ? r.microTags.slice() : undefined
         },
-        time: { months: parseMonths(f.monthsText), periods: f.periods },
+        time: { months: weatherAuthoringOpts().api?.authoring?.parseMonths?.(f.monthsText) || null, periods: f.periods },
         sky: { weatherCondition: cond, allowedBaseKinds: ['clear_cold', 'snow_or_cold'].includes(cond) ? null : (cond === 'any' ? null : [cond]), requireJustCleared: r.requireJustCleared ? true : (sources['sky.requireJustCleared'] ? false : undefined) },
         celestial: {
           allOfGates: r.celGates.length ? r.celGates.slice() : undefined,
@@ -196,7 +195,7 @@ function createWeatherAuthoringAdapter(deps) {
       if (!displayRule.geo && r.baseGeo && Object.keys(r.baseGeo).length && !dirtyRules.includes('geo.subRegionIds')) displayRule.geo = xsmYamlMerge(r.baseGeo);
       f.rule = Object.keys(displayRule).length ? displayRule : (dirtyRules.length ? merged : null);
       const hasNarrativeDirty = (f.dirtyPaths || []).some(p => p.startsWith('fields.'));
-      f.content = studioComposeContentWithSourceRules('weather', f.sourceContent, buildWeatherStudioContent(f), hasNarrativeDirty);
+      f.content = studioComposeContentWithSourceRules('weather', f.sourceContent, buildWeatherStudioContent(f), hasNarrativeDirty, getOpts().api);
       return f.rule;
     }
     const rule = {};
@@ -303,7 +302,9 @@ function createWeatherAuthoringAdapter(deps) {
     f.travelerNoteLabel = ''; f.weatherCategoryField = ''; f.hookLabel = ''; f.source = ''; f.quote = ''; f.scene = ''; f.hook = ''; f.subRegionIds = []; f._parsedSubRegionText = '';
     const narrativeSource = inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent ? inspected.narrativeContent : (entry.body || entry.content || '');
     if (narrativeSource || entry.travelerNote != null || entry.travelerNoteLabel != null || effEntry.travelerNote != null) {
-      const dossier = narrativeSource ? readLoreDossier(narrativeSource, 'weather', f.name) : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
+      const dossier = narrativeSource && opts?.api?.authoring?.getEntryDossier
+        ? opts.api.authoring.getEntryDossier('weather', { name: f.name, content: narrativeSource })
+        : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
       const parsed = parseStudioYamlFields(narrativeSource, 'weather');
       const fd = Object.assign({}, parsed.fields, dossier.fields || {});
       if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();

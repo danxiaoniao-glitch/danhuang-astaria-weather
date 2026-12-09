@@ -696,6 +696,7 @@ function createPhenologyExtensions() {
 
 function createPhenologyDomain(extensions, environmentExtensions) {
   return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
+    codexViews: [{ id: 'phenology', domain: 'phenology', label: '现象', kind: 'phenology', capabilities: ['codex','search','prewarm'] }],
     evaluate: args => evaluateDomainPhenology(args, extensions, false, environmentExtensions?.getEnvironmentText().phenology),
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true, environmentExtensions?.getEnvironmentText().phenology) };
 }

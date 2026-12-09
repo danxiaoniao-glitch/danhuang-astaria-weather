@@ -60,7 +60,7 @@ const {
   resolveEntryPeekView,
   bindDeclarativePageRender
 } = require('../registry/codexPageRegistry');
-const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures');
+const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../catalog/creatureEcologyCatalog');
 function createMaterialCodexPage(ctx) {
   return creatureResourceCreateMaterialCodexPage(ctx, (c, selectedId, selected) =>
     renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected })
@@ -1005,6 +1005,7 @@ function createCreatureCodexPage(ctx) {
     label: '生物',
     title: '生物图鉴',
     order: 20,
+    capabilities: ['codex', 'search', 'prewarm', 'creatureLightbox'],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');

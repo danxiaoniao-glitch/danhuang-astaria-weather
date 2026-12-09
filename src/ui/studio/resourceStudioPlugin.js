@@ -20,12 +20,9 @@ const {
   xsmYamlEqual
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
-const { getLoreAuthorSource } = require('../../loreScanner');
 const { GEO_BIOME_LABELS, GEO_BIOME_OPTIONS, biomeLexResolve, biomeLexScan } = require('../../catalog/geoCatalog');
 const { CALENDAR_PERIOD_OPTIONS } = require('../../catalog/calendarCatalog');
 const { RESOURCE_AUTHORING_REFRESH_OPTIONS, AUTHORING_ALL_REGIONS_LABEL } = require('../../catalog/authoringCatalog');
-const { parseW3ResourceEntries } = require('../../floraMaterialPool');
-const resourceStudioParseW3ResourceEntries = parseW3ResourceEntries;
 
 function resourceStudioStripEntryHeader(text, name) {
   return String(text || '').replace(/^背后的故事\s*[：:].*(?:\r?\n)/, '')
@@ -57,8 +54,9 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   }
 
   function resourceStudioSource(domainId, entry) {
-    const direct = getLoreAuthorSource && getLoreAuthorSource(entry);
-    return direct || entry?.rawEntry || entry?.sourceEntry || (typeof entry?.content === 'string' && !entry?.rule ? entry : null)
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    try { const direct = opts?.api?.authoring?.resolveRawEntry?.(domainId, entry); if (direct) return direct; } catch (e) { /* use supplied source */ }
+    return entry?.rawEntry || entry?.sourceEntry || (typeof entry?.content === 'string' && !entry?.rule ? entry : null)
       || (typeof entry?.sourceContent === 'string' ? { content: entry.sourceContent, comment: entry.comment || entry.title } : null);
   }
 
@@ -125,9 +123,8 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
     const raw = resourceStudioSource(domainId, entry);
     const sourceContent = typeof raw?.content === 'string' ? raw.content : (entry.sourceContent || entry.body || '');
-    const parsedRow = resourceStudioParseW3ResourceEntries([{ ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name,
-      content: sourceContent }]).all[0];
-    const eff = parsedRow || entry;
+    const inspected = opts?.api?.authoring?.inspectEntry?.(domainId, { ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name, content: sourceContent });
+    const eff = inspected?.entry || entry;
     const parsed = parseStudioYamlFields(resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || ''));
     const fd = Object.assign({}, parsed.fields, entry.fields || {}, eff.fields || {});
     const isPlant = domainId === 'plant';
@@ -221,9 +218,8 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       const canSave = !diagnostics.some(d => d.severity === 'error');
       const shortGrade = extractShortGradeLabel({ grade: rf.grade }, domainId) || rf.grade || '未定品级';
       const displaySeason = String(rf.seasonText || '全年皆可').replace(/(^|[、,，\s])-(\d{1,2}月)/g, '$1$2');
-      const parsedPreviewEntry = (resourceStudioParseW3ResourceEntries([
-        { uid: 0, comment: payload.comment, content: preview.content || payload.content || '' }
-      ], domainId)[0]) || {
+      const inspectedPreview = opts.api?.authoring?.inspectEntry?.(domainId, { uid: 0, comment: payload.comment, content: preview.content || payload.content || '' });
+      const parsedPreviewEntry = inspectedPreview?.entry || {
         name: rf.name || `未命名${label}`,
         domain: domainId,
         category: rf.category || '',

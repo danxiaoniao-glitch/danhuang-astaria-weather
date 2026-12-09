@@ -4,10 +4,7 @@
 
 const { esc, num, setClassFlag } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
-const { parseBracketPair } = require('../../loreScanner');
-const { SCRIPT_VERSION, WORLDBOOK_VERSION, evaluateUpdateState } = require('../../versioning');
 const { isMapViewportVisible } = require('../host/docBridge');
-const { resolveAstariaStorage } = require('../../storageAdapter');
 const { updateWorkbenchShellHeader, renderStudioSubviewIfActive } = require('../units/splitShellUnit');
 
 function createMasterControlCodexPage(ctx) {
@@ -24,7 +21,7 @@ function createMasterControlCodexPage(ctx) {
   const tokenStatsHelper = createTokenStatsHelper({
     getUI,
     getOpts,
-    parseBracketPair,
+    parseBracketPair: raw => getOpts().api?.environment?.parseBracketPair?.(raw),
     pageRegistry: c.pageRegistry
   });
 
@@ -57,36 +54,12 @@ function createMasterControlCodexPage(ctx) {
   function readFrequencyConfig(store, opts) {
     if (typeof store.getTriggerFrequencyConfig === 'function') return store.getTriggerFrequencyConfig();
     if (typeof opts.getTriggerFrequencyConfig === 'function') return opts.getTriggerFrequencyConfig();
-    try {
-      const storage = resolveAstariaStorage(getHost());
-      const saved = JSON.parse(storage?.getItem('aw_freq_regulator_v1') || 'null');
-      if (saved?.version === 1 && FREQUENCY_FIELDS.every(key => Number.isFinite(saved[key]) && saved[key] >= 0 && saved[key] <= 2)) {
-        if (Object.hasOwn(FREQUENCY_PRESETS, saved.preset)) return defaultFrequency(saved.preset);
-        return { version: 1, preset: 'custom', ...Object.fromEntries(FREQUENCY_FIELDS.map(key => [key, saved[key]])) };
-      }
-    } catch (e) { /* use balanced defaults for damaged or unavailable storage */ }
     return defaultFrequency('balanced');
   }
   async function writeFrequencyConfig(store, opts, partial) {
     if (typeof store.setTriggerFrequencyConfig === 'function') return store.setTriggerFrequencyConfig(partial);
     if (typeof opts.setTriggerFrequencyConfig === 'function') return opts.setTriggerFrequencyConfig(partial);
-    const current = readFrequencyConfig({}, {});
-    const preset = partial?.preset;
-    if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(FREQUENCY_PRESETS, preset)) throw new RangeError('未知触发频率档位');
-    const next = preset && preset !== 'custom' ? defaultFrequency(preset) : { ...current };
-    for (const key of FREQUENCY_FIELDS) {
-      if (!Object.hasOwn(partial || {}, key)) continue;
-      const value = Number(partial[key]);
-      if (!Number.isFinite(value) || value < 0 || value > 2) throw new RangeError('触发频率超出有效范围');
-      next[key] = Math.round(value * 10) / 10;
-      next.preset = 'custom';
-    }
-    if (preset === 'custom') next.preset = 'custom';
-    const storage = resolveAstariaStorage(getHost());
-    if (typeof storage?.setItem !== 'function') throw new Error('无法持久化触发频率');
-    storage.setItem('aw_freq_regulator_v1', JSON.stringify(next));
-    await patchSharedPrefs({});
-    return next;
+    throw new Error('当前环境缺少触发频率写入接口');
   }
 
   const WAKE_QUOTA_DEFAULTS = Object.freeze({
@@ -308,12 +281,13 @@ function createMasterControlCodexPage(ctx) {
       triggerSilentVersionCheck(false);
     }
     if (_fallbackVersionState) return _fallbackVersionState;
-    const fallback = evaluateUpdateState({
-      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION,
+    const info = opts.api?.cdn?.getVersionInfo?.() || {};
+    const fallback = (opts.api?.cdn?.evaluateVersionState?.({
+      scriptVersion: opts.scriptVersion || info.scriptVersion || '',
+      worldbookVersion: opts.worldbookVersion || info.worldbookVersion || '',
       ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
       ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
-    });
+    }) || { remoteOk: false, remoteError: 'version-api-unavailable' });
     return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
@@ -367,12 +341,14 @@ function createMasterControlCodexPage(ctx) {
     const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
 
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
+    const versionInfo = opts.api?.cdn?.getVersionInfo?.() || {};
+    const currentVersion = String(opts.scriptVersion || versionInfo.scriptVersion || '');
     const cdnCfg = opts.api?.cdn?.getConfig
       ? opts.api.cdn.getConfig()
       : (typeof opts.getCdnConfig === 'function'
         ? opts.getCdnConfig()
-        : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION });
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
+        : { enabled: false, repo: defaultRepo, targetVersion: currentVersion, activeVersion: currentVersion });
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || currentVersion);
     updateWorkbenchShellHeader(shell, { ctx: c, domainId: 'master', sharedActions: true, force: true, headKey: `master|${curVer}`, titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>` });
     const verState = readVersionState();
     const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
@@ -1149,7 +1125,9 @@ function createMasterControlCodexPage(ctx) {
       };
     }
     const applyBracketSpec = rawSpec => {
-      const nextPair = parseBracketPair(rawSpec);
+      const parsed = opts.api?.codex?.parseBracketPair?.(rawSpec);
+      const fallback = String(rawSpec || '').match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
+      const nextPair = parsed || (fallback ? { open: fallback[1], close: fallback[2], raw: `${fallback[1]}${fallback[2]}` } : { open: '《', close: '》', raw: '《》' });
       UI.weatherBracket = nextPair.raw;
       UI.bracketDraft = nextPair.raw;
       savePrefs();

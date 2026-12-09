@@ -14,8 +14,7 @@ const {
   xsmYamlEqual
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
-const { normalizeCreatureRarity } = require('../../creatures');
-const { CREATURE_RARITIES, CREATURE_FRAGMENT_FIELDS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS } = require('../../catalog/creatureEcologyCatalog');
+const { CREATURE_RARITIES, CREATURE_FRAGMENT_FIELDS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, normalizeCreatureRarity } = require('../../catalog/creatureEcologyCatalog');
 const { GEO_BIOME_LABELS, biomeLexResolve } = require('../../catalog/geoCatalog');
 
 const creatureAuthoringTerrains = Object.values(GEO_BIOME_LABELS);
@@ -234,7 +233,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
 
     const hasNarrativeDirty = (cf.dirtyPaths || []).some(p => p.startsWith('fields.'));
     const builtNarrative = creatureAuthoringBuildNarrative(cf, cleanName, opts);
-    const finalContent = studioComposeContentWithSourceRules('creature', cf.sourceContent, builtNarrative, hasNarrativeDirty);
+    const finalContent = studioComposeContentWithSourceRules('creature', cf.sourceContent, builtNarrative, hasNarrativeDirty, opts?.api);
     const cleanRule = xsmYamlMerge(merged);
     studioPruneUndefinedRuleLeaves(cleanRule);
     return {

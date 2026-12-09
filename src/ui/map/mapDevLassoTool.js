@@ -18,7 +18,6 @@ const {
   awGeoLoadDraftsMap
 } = require('./mapSubRegionHighlight');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, BASE_REGIONS } = require('../../regions');
-const { applyEffectiveGeoPatches } = require('../../effectiveGeo');
 
 const AW_LASSO_BASE_REGIONS = Array.isArray(BASE_REGIONS) && BASE_REGIONS.length ? BASE_REGIONS : REGIONS;
 const AW_LASSO_BASE_REG_BY_ID = Object.fromEntries(AW_LASSO_BASE_REGIONS.map(r => [r.id, r]));
@@ -2479,11 +2478,9 @@ function createMapDevLassoTool(ctx) {
               state.statusMsg = `本地有效地理预览应用失败：${(err && err.message) || err}`;
               renderDock(true);
             });
-          } else if (typeof applyEffectiveGeoPatches === 'function') {
-            const geo = applyEffectiveGeoPatches([], { enabled: true, patch: patchPayload });
-            state.statusMsg = `✓ 已应用至本地有效地理预览（有效大区 ${geo.regions.length} / 有效子区 ${Object.keys(geo.subRegionById).length}）`;
-            if (typeof c.renderAll === 'function') c.renderAll(true);
-            else renderDock(true);
+          } else {
+            state.statusMsg = '当前环境缺少 environment.setLocalGeoPatch 接口';
+            renderDock(true);
           }
         } else if (act === 'toggle-local-geo') {
           const envApi = c.opts && c.opts.api && c.opts.api.environment;
@@ -2511,11 +2508,9 @@ function createMapDevLassoTool(ctx) {
               state.statusMsg = `清空本地预览失败：${(err && err.message) || err}`;
               renderDock(true);
             });
-          } else if (typeof applyEffectiveGeoPatches === 'function') {
-            applyEffectiveGeoPatches([], null);
-            state.statusMsg = '已清空本地有效地理预览层（手绘草稿未删除）';
-            if (typeof c.renderAll === 'function') c.renderAll(true);
-            else renderDock(true);
+          } else {
+            state.statusMsg = '当前环境缺少 environment.setLocalGeoPatch 接口';
+            renderDock(true);
           }
         } else if (act === 'export-audit') {
           const md = awLassoBuildAuditReportMarkdown(audit);

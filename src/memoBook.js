@@ -6,34 +6,6 @@ const { renderWeatherIcon, renderUiIcon, getStickerSvgDataUrl, UI_ICON_PATHS, SV
 const { esc, escStamp, decodeStamp, getUiStorage, triggerDownloadFile, ensureVersionedStyle } = require('./ui/host/domUtils');
 const { syncThemeVariablesTo, resolveTavernHostDoc, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
 const { bindPointerDragSession } = require('./ui/host/gestureKit');
-const {
-  loadMemoBook,
-  saveMemoNote,
-  toggleMemoPin,
-  renameMemoGroup,
-  upsertMemoSticker,
-  removeMemoSticker,
-  tearMemoPage,
-  claimInboxPaper,
-  dismissInboxPaper,
-  clearInboxPapers,
-  applyMemoCodexSync,
-  loadFavoriteMemes,
-  addFavoriteMeme,
-  removeFavoriteMeme,
-  listMemoVaultSnapshots,
-  saveMemoVaultSnapshot,
-  exportMemoDiaryText,
-  importMemoDiaryText,
-  loadMemoShare,
-  setMemoShare,
-  clearMemoShare
-} = require('./memoStorage');
-const {
-  formatSnapshotTimestamp,
-  capturePresentCharacters,
-  extractStorySnippetForMemo
-} = require('./bridge');
 const MB_STYLE_VER = '1.3.13' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -533,39 +505,41 @@ function createMemoBookController(host, options) {
       totalImgCompanionTokens
     };
   }
-  const memoSvc = opts.api?.codex?.memo; let selfMemoWriteDepth = 0; const callMemoHost = (name, fallback, ...args) => {
+  const memoSvc = opts.api?.codex?.memo; let selfMemoWriteDepth = 0; const requireMemo = name => {
+    if (!memoSvc || typeof memoSvc[name] !== 'function') throw new Error(`当前环境缺少 memo.${name} 接口`);
+    return memoSvc[name];
+  }; const callMemoHost = (name, _fallback, ...args) => {
     const isWrite = !/^(load|list)/.test(name); if (isWrite) selfMemoWriteDepth += 1; try {
-      return memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(host, ...args);
+      return requireMemo(name)(...args);
     } finally {
       if (isWrite) selfMemoWriteDepth -= 1;
     }
-  }; const callMemoPure = (name, fallback, ...args) => (
-    memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(...args)
-  ); const mb = {
-    loadMemoBook: (...args) => callMemoHost('loadMemoBook', loadMemoBook, ...args),
-    saveMemoNote: (...args) => callMemoHost('saveMemoNote', saveMemoNote, ...args),
-    toggleMemoPin: (...args) => callMemoHost('toggleMemoPin', toggleMemoPin, ...args),
-    renameMemoGroup: (...args) => callMemoHost('renameMemoGroup', renameMemoGroup, ...args),
-    upsertMemoSticker: (...args) => callMemoHost('upsertMemoSticker', upsertMemoSticker, ...args),
-    removeMemoSticker: (...args) => callMemoHost('removeMemoSticker', removeMemoSticker, ...args),
-    tearMemoPage: (...args) => callMemoHost('tearMemoPage', tearMemoPage, ...args),
-    claimInboxPaper: (...args) => callMemoHost('claimInboxPaper', claimInboxPaper, ...args),
-    dismissInboxPaper: (...args) => callMemoHost('dismissInboxPaper', dismissInboxPaper, ...args),
-    clearInboxPapers: (...args) => callMemoHost('clearInboxPapers', clearInboxPapers, ...args),
-    applyMemoCodexSync: (...args) => callMemoHost('applyMemoCodexSync', applyMemoCodexSync, ...args),
-    listMemoVaultSnapshots: (...args) => callMemoHost('listMemoVaultSnapshots', listMemoVaultSnapshots, ...args),
-    saveMemoVaultSnapshot: (...args) => callMemoHost('saveMemoVaultSnapshot', saveMemoVaultSnapshot, ...args),
-    loadMemoShare: (...args) => callMemoHost('loadMemoShare', loadMemoShare, ...args),
-    setMemoShare: (...args) => callMemoHost('setMemoShare', setMemoShare, ...args),
-    clearMemoShare: (...args) => callMemoHost('clearMemoShare', clearMemoShare, ...args),
-    loadFavoriteMemes: (...args) => callMemoHost('loadFavoriteMemes', loadFavoriteMemes, ...args),
-    addFavoriteMeme: (...args) => callMemoHost('addFavoriteMeme', addFavoriteMeme, ...args),
-    removeFavoriteMeme: (...args) => callMemoHost('removeFavoriteMeme', removeFavoriteMeme, ...args),
-    importMemoDiaryText: (...args) => callMemoHost('importMemoDiaryText', importMemoDiaryText, ...args),
-    exportMemoDiaryText: (...args) => callMemoPure('exportMemoDiaryText', exportMemoDiaryText, ...args),
-    formatSnapshotTimestamp: (...args) => callMemoPure('formatSnapshotTimestamp', formatSnapshotTimestamp, ...args),
-    capturePresentCharacters: (...args) => callMemoPure('capturePresentCharacters', capturePresentCharacters, ...args),
-    extractStorySnippetForMemo: (...args) => callMemoPure('extractStorySnippetForMemo', extractStorySnippetForMemo, ...args),
+  }; const callMemoPure = (name, _fallback, ...args) => requireMemo(name)(...args); const mb = {
+    loadMemoBook: (...args) => callMemoHost('loadMemoBook', null, ...args),
+    saveMemoNote: (...args) => callMemoHost('saveMemoNote', null, ...args),
+    toggleMemoPin: (...args) => callMemoHost('toggleMemoPin', null, ...args),
+    renameMemoGroup: (...args) => callMemoHost('renameMemoGroup', null, ...args),
+    upsertMemoSticker: (...args) => callMemoHost('upsertMemoSticker', null, ...args),
+    removeMemoSticker: (...args) => callMemoHost('removeMemoSticker', null, ...args),
+    tearMemoPage: (...args) => callMemoHost('tearMemoPage', null, ...args),
+    claimInboxPaper: (...args) => callMemoHost('claimInboxPaper', null, ...args),
+    dismissInboxPaper: (...args) => callMemoHost('dismissInboxPaper', null, ...args),
+    clearInboxPapers: (...args) => callMemoHost('clearInboxPapers', null, ...args),
+    applyMemoCodexSync: (...args) => callMemoHost('applyMemoCodexSync', null, ...args),
+    listMemoVaultSnapshots: (...args) => callMemoHost('listMemoVaultSnapshots', null, ...args),
+    saveMemoVaultSnapshot: (...args) => callMemoHost('saveMemoVaultSnapshot', null, ...args),
+    loadMemoShare: (...args) => callMemoHost('loadMemoShare', null, ...args),
+    setMemoShare: (...args) => callMemoHost('setMemoShare', null, ...args),
+    clearMemoShare: (...args) => callMemoHost('clearMemoShare', null, ...args),
+    loadFavoriteMemes: (...args) => callMemoHost('loadFavoriteMemes', null, ...args),
+    addFavoriteMeme: (...args) => callMemoHost('addFavoriteMeme', null, ...args),
+    removeFavoriteMeme: (...args) => callMemoHost('removeFavoriteMeme', null, ...args),
+    importMemoDiaryText: (...args) => callMemoHost('importMemoDiaryText', null, ...args),
+    exportMemoDiaryText: (...args) => callMemoPure('exportMemoDiaryText', null, ...args),
+    formatSnapshotTimestamp: (...args) => callMemoPure('formatSnapshotTimestamp', null, ...args),
+    captureContext: (...args) => callMemoPure('captureContext', null, ...args),
+    capturePresentCharacters: (...args) => callMemoPure('capturePresentCharacters', null, ...args),
+    extractStorySnippetForMemo: (...args) => callMemoPure('extractStorySnippetForMemo', null, ...args),
     getTurnKey: (...args) => (
       memoSvc && typeof memoSvc.getTurnKey === 'function'
         ? memoSvc.getTurnKey(...args)
@@ -824,7 +798,7 @@ function createMemoBookController(host, options) {
     }); const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : ''; if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, mb.loadMemoBook());
   }
   function buildSceneDraft(phenomName, kind) {
-    const snap = getSnapshot(); const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {}; const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : []; const when = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const chars = mb.capturePresentCharacters(statData, aiTexts); const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName); if (kind === 'chars') {
+    const snap = getSnapshot(); const when = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const captured = mb.captureContext(phenomName); const chars = captured.characters || { summaryText: '' }; const snippet = captured.snippet || ''; if (kind === 'chars') {
       return chars.summaryText
         ? `在场：${chars.summaryText}`
         : `在场：（暂未从角色管理器识别到同行人物，可手动补记）`;

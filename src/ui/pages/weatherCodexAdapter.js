@@ -25,7 +25,6 @@ const {
   resolveEntryPeekView
 } = require('../registry/codexPageRegistry');
 const { resolveCodexDomainSortMode, setCodexDomainSortMode, sortCodexDirectoryEntries } = require('../units/directorySortUnit');
-const { isWeatherGlobalFixedActive, evaluateEntryRadar } = require('../../engine');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderSegmentedPolicyHtml } = require('../units/filterToolbarUnit');
 const {
@@ -122,9 +121,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
     if (adm?.poolEligible === false) {
       return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: true, inHerePool: false, probFrac: 0, badgeText: adm.badgeText || '仅图鉴 · 不随机刷新' };
     }
-    if (isWeatherGlobalFixedActive(entry, d.snap) || schedKind === 'fixed_cycle') {
-      const active = !d.pureChassis && !d.mutedSet.has(entry.name)
-        && (isWeatherGlobalFixedActive(entry, d.snap) || Boolean(pres?.activeHere));
+    if (schedKind === 'fixed_cycle') {
+      const active = !d.pureChassis && !d.mutedSet.has(entry.name) && Boolean(pres?.activeHere);
       return {
         isGlobalActive: active, isFixedCycle: true, isCodexOnly: false, inHerePool: active,
         probFrac: active ? 1 : 0, badgeText: active ? '周期显现 · 全域生效 100%' : '周期显现'
@@ -144,7 +142,11 @@ function weatherCodexAdapterPageDefinition(ctx) {
     if (!d.entries.length) return '本区触发概率 0% · 随机池数量：0（未启用天象世界书）';
     if (d.pureChassis) return '本区触发概率 0% · 随机池数量：0（纯底盘留白模式）';
     const activeCands = (d.curReg?.candidates || []).filter(c => c && !d.mutedSet.has(c.name) && weatherCodexAdapterProbability(c) > 0);
-    const activeGlobals = d.entries.filter(e => !d.mutedSet.has(e.name) && isWeatherGlobalFixedActive(e, d.snap));
+    const activeGlobals = d.entries.filter(e => {
+      if (d.mutedSet.has(e.name)) return false;
+      const pres = resolveCodexEntryPresentation(d.api, 'weather', e);
+      return Boolean(pres?.activeHere) && (pres?.scheduleKind || e.scheduleKind || e.admission?.scheduleKind) === 'fixed_cycle';
+    });
     if (activeGlobals.length && !activeCands.length) {
       return `全域固定生效 100%（${activeGlobals.map(e => e.name).join('、')}） · 随机池数量：0`;
     }
@@ -383,8 +385,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
         regionId: d.UI.selectedRegionId || d.snap?.location?.regionId || undefined
       });
     }
+    radar = radar || resolveCodexEntryPresentation(d.api, 'weather', selected)?.radarView || null;
     if (radar) radar = Object.assign({}, radar, { isBlacklisted: d.blacklistSet.has(selected.name), isBlocked: d.blacklistSet.has(selected.name) });
-    else radar = evaluateEntryRadar(selected, d.snap, { isBlacklisted: d.blacklistSet.has(selected.name) });
     if (!radar) return '';
     const compact = status.isFixedCycle
       ? status.isGlobalActive ? '周期显现 · 当前客观在场 (100%)' : '周期显现 · 当前不在周期窗口'

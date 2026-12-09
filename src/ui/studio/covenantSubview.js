@@ -1,6 +1,5 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
-const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../../devEditor');
-const { SCRIPT_VERSION } = require('../../versioning');
+const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../../catalog/authoringCatalog');
 
 function createStudioCovenantHelper(deps) {
   const d = deps || {};
@@ -8,6 +7,8 @@ function createStudioCovenantHelper(deps) {
   const getCtx = () => (typeof d.getCtx === 'function' ? d.getCtx() : d) || {};
   const getAuthoringMeta = () => (typeof d.getAuthoringMeta === 'function' ? d.getAuthoringMeta() : { COVENANT_CLAUSES }) || {};
   const triggerRender = typeof d.triggerRender === 'function' ? d.triggerRender : () => {};
+
+  const currentVersion = () => String(getCtx().opts?.api?.cdn?.getVersionInfo?.().scriptVersion || getCtx().opts?.scriptVersion || '');
 
   function playCurtainReveal(cm, onDone) {
     const UI = getUI();
@@ -69,7 +70,7 @@ function createStudioCovenantHelper(deps) {
     const clauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
     const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
       ? isCovenantSignedForCurrentVersion(UI)
-      : Boolean(UI.covenantSigned && (!UI.covenantSignedVersion || UI.covenantSignedVersion === SCRIPT_VERSION));
+      : Boolean(UI.covenantSigned && (!UI.covenantSignedVersion || UI.covenantSignedVersion === currentVersion()));
     if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
       UI._covChecks = clauses.map(() => signedForVer);
     }
@@ -157,7 +158,7 @@ function createStudioCovenantHelper(deps) {
         ev.stopPropagation();
         if (!UI._covChecks.every(Boolean)) return;
         UI.covenantSigned = true;
-        UI.covenantSignedVersion = SCRIPT_VERSION;
+        UI.covenantSignedVersion = currentVersion();
         if (typeof c.savePrefs === 'function') c.savePrefs();
         if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
           c.pageRegistry.clearSubviews();

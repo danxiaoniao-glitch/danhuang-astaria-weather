@@ -9,7 +9,7 @@ const {
   renderStudioExportedJsonBlock,
   xsmYamlMerge
 } = require('./studioShared');
-const { normalizeCreatureRarity } = require('../../creatures');
+const { normalizeCreatureRarity } = require('../../catalog/creatureEcologyCatalog');
 
 function creaturePreviewMaskValue(val, placeholder, masked) {
   return masked ? `<span class="aw-dev-masked">${esc(placeholder || '???（首遇未解锁）')}</span>` : esc(val || '（未填）');

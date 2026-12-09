@@ -1,7 +1,7 @@
 const { esc, isCovenantSignedForCurrentVersion, getUiStorage } = require('../host/domUtils');
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
-const { COVENANT_CLAUSES } = require('../../devEditor');
+const { COVENANT_CLAUSES } = require('../../catalog/authoringCatalog');
 
 const CODEX_THEMES = [
   ['journal', '手札'],
@@ -1003,7 +1003,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     ? headerCfg.isLocked
     : () => splitShellIsConfirmLocked(c);
 
-  if (typeof headerCfg.html === 'string') {
+  if (typeof headerCfg.html === 'string' && !inStudio) {
     headDiv.innerHTML = headerCfg.html;
   } else if (useShared) {
     const showDevBtn = headerCfg.includeDevToggle === true || (isDev && headerCfg.includeDevToggle !== false);
@@ -1112,7 +1112,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           shell._awCodexSelectionCache = null;
           shell._awCreatureSelectionCache = null;
         } else {
-          const activeDomainId = headerCfg.domainId || UI.codexDomain || 'weather';
+          const activeDomainId = UI.codexDomain || headerCfg.domainId || 'weather';
           const activePage = c.pageRegistry && typeof c.pageRegistry.getPage === 'function'
             ? c.pageRegistry.getPage(activeDomainId)
             : null;
@@ -1122,16 +1122,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           const targetDomain = (typeof headerCfg.resolveStudioDomain === 'function' && headerCfg.resolveStudioDomain(activePageState, c))
             || (activePage && typeof activePage.resolveStudioDomain === 'function' && activePage.resolveStudioDomain(activePageState, c))
             || activeDomainId;
-          if (
-            targetDomain === 'weather' ||
-            targetDomain === 'creature' ||
-            targetDomain === 'plant' ||
-            targetDomain === 'material' ||
-            targetDomain === 'phenology' ||
-            String(targetDomain).startsWith('custom_')
-          ) {
-            UI.devActiveDomain = targetDomain;
-          }
+          UI.devActiveDomain = targetDomain;
           const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
             ? isCovenantSignedForCurrentVersion(UI)
             : Boolean(UI.covenantSigned);

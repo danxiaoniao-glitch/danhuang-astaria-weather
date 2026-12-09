@@ -673,14 +673,13 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
   } catch (e) { /* ignore */ }
 }
 
-function setupMapRefs(host, UI) {
+function setupMapRefs(host, UI, api) {
   if (!UI) return [];
   const hostEl = UI.overlayHost;
   const doc = UI.doc;
   let markers = [];
   try {
-    const chr = host && typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
-    if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
+    markers = api?.environment?.listLandmarks?.() || [];
   } catch (e) { markers = []; }
 
   const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')

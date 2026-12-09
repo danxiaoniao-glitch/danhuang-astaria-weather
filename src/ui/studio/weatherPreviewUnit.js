@@ -8,7 +8,6 @@ const {
 } = require('./studioShared');
 const { renderWeatherIcon } = require('../../icons');
 const { REGIONS } = require('../../regions');
-const { buildLoreEntryContent } = require('../../devEditor');
 
 function weatherPreviewRenderLive(UI, f, opts, buildWeatherStudioContent) {
   let liveHtml = '';
@@ -79,7 +78,7 @@ function createWeatherPreviewUnit(deps) {
     const { DEV_TIER_META: tierMeta, buildAuthoringGuideText: getGuideText } = getAuthoringMeta();
     syncWeatherFormRule(f);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('weather', f) : null;
-    const rawContent = preview ? preview.content : buildLoreEntryContent(f);
+    const rawContent = preview ? preview.content : buildWeatherStudioContent(f);
     const meta = tierMeta[f.tier] || tierMeta.region;
     const entryTitle = (preview && preview.title) || `[DLC][${meta.cat}][${f.name || '未命名天象'}]`;
     const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;

@@ -7,11 +7,6 @@ const { clientToCanvasPx, canvasPxToNorm, resolveLiveMapTransform } = require('.
 const { bindPointerDragSession, bindUnifiedResizeGrip, renderResizeGripHtml, shieldOverlayEvents } = require('../host/gestureKit');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
 const { renderUiIcon } = require('../../icons');
-const {
-  getEffectiveGeo,
-  locateNormalizedPoint,
-  getSubRegionShape
-} = require('../../effectiveGeo');
 
 const AW_LM_KINDS = Object.freeze([
   { id: 'camp', label: '临时营地', icon: 'campfire', badge: '营', mode: 'delta', val: 15, sanctuary: false },
@@ -123,42 +118,19 @@ function createMapCustomLandmarks(ctx) {
   }
 
   function queryEffectiveGeo() {
-    const env = getEnvApi();
-    if (env && typeof env.getEffectiveGeo === 'function') {
-      try { return env.getEffectiveGeo(); } catch (e) { /* fallback */ }
-    }
-    if (typeof getEffectiveGeo === 'function') {
-      try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
-    }
-    return {
-      regions: REGIONS,
-      regionById: REGION_BY_ID,
-      subRegionById: SUBREGION_BY_ID,
-      subRegionRedirects: {}
-    };
+    try { return getEnvApi()?.getEffectiveGeo?.() || null; } catch (e) { return null; }
   }
 
   function queryLocatePoint(nx, ny) {
-    const env = getEnvApi();
-    const fn = (env && typeof env.locateNormalizedPoint === 'function')
-      ? env.locateNormalizedPoint
-      : (typeof locateNormalizedPoint === 'function' ? locateNormalizedPoint : null);
-    if (fn) {
-      try { return fn(nx, ny); } catch (e) { /* fallback */ }
-    }
-    const r0 = REGIONS[0] || { id: 'augustium', subRegions: [{ id: 'augustium_capital' }] };
-    return { regionId: r0.id, subRegionId: (r0.subRegions[0] && r0.subRegions[0].id) || '', source: 'anchor' };
+    const fn = getEnvApi()?.locateNormalizedPoint;
+    if (!fn) return null;
+    try { return fn(nx, ny); } catch (e) { return null; }
   }
 
   function querySubRegionShape(subId) {
-    const env = getEnvApi();
-    const fn = (env && typeof env.getSubRegionShape === 'function')
-      ? env.getSubRegionShape
-      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
-    if (fn && subId) {
-      try { return fn(subId); } catch (e) { /* fallback */ }
-    }
-    return null;
+    const fn = getEnvApi()?.getSubRegionShape;
+    if (!fn || !subId) return null;
+    try { return fn(subId); } catch (e) { return null; }
   }
 
   function resolveInteriorPointForSubRegion(subId) {
@@ -400,7 +372,7 @@ function createMapCustomLandmarks(ctx) {
     const doc = UI.doc || mountedDoc;
     if (!hostEl || !doc) return;
 
-    const geo = queryEffectiveGeo();
+    const geo = queryEffectiveGeo() || {};
     const nextIds = new Set(cachedItems.map(x => x.id));
 
     for (const [oldId, el] of pinElById.entries()) {

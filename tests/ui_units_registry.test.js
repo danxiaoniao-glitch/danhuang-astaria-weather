@@ -2,6 +2,21 @@
 
 const assert = require('assert');
 
+function createTestAuthoringApi(overrides = {}) {
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const host = {
+    async getWorldbook() { return []; },
+    async createOrReplaceWorldbook() { return { ok: true }; }
+  };
+  const base = createAuthoringRegistry(host, () => {}, () => null, () => null);
+  return { ...base, ...overrides };
+}
+
+function createTestEnvironmentApi(overrides = {}) {
+  const { getEffectiveGeo, getGeoRevision, getSubRegionShape, locateNormalizedPoint } = require('../src/effectiveGeo');
+  return { getEffectiveGeo, getGeoRevision, getSubRegionShape, locateNormalizedPoint, ...overrides };
+}
+
 const {
   renderDirectoryTreeHtml,
   mountOrUpdateDirectoryTree,
@@ -1475,6 +1490,7 @@ runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via
       estimateCreatureFeedTokens: () => 0
     },
     environment: {
+          ...createTestEnvironmentApi(),
       getMageBias: () => ({}),
       getEternalOverride: () => null,
       projectPhysicalTempC: () => 22
@@ -1531,10 +1547,15 @@ runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via
     assert.strictEqual(ctrl.UI.textFloatFontSize, 19, 'UI.textFloatFontSize synced on prefs broadcast');
     assert.strictEqual(ctrl.UI.iconMode, 'emoji', 'UI.iconMode synced on prefs broadcast');
     assert.strictEqual(ctrl.UI.modTextFloat, false, 'UI.modTextFloat synced on prefs broadcast');
+
+    ctrl.UI._devGeoUnsub = () => { calls.devGeoUnsubscribed = true; };
+    ctrl.UI._devGeoSubHooked = true;
   } finally {
     ctrl.destroy();
   }
   assert.strictEqual(calls.unsubscribed, true, 'destroy() unsubscribes from api.store');
+  assert.strictEqual(calls.devGeoUnsubscribed, true, 'destroy() tears down the studio geo/catalog subscription');
+  assert.strictEqual(ctrl.UI.codexOpen, false, 'destroy() clears codex open state');
 });
 
 runTest('Stage 4 astariaApi Cutover', 'createTextFloatController and createMemoBookController operate purely via opts.api', () => {
@@ -1900,7 +1921,6 @@ runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__m
     devWorldbooks: ['测试世界书']
   };
   const mockAuthoring = {
-    getDomainMeta: () => null,
     listEditableDomains: () => ['weather', 'creature', 'phenology'],
     evaluateDraftLive: (domain, _draft, evalOpts) => {
       if (domain === 'weather') {
@@ -1979,7 +1999,7 @@ runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__m
     opts: {
       api: {
         domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }) },
-        authoring: mockAuthoring
+        authoring: { ...createTestAuthoringApi(), ...mockAuthoring }
       }
     },
     renderCodexModal: () => {}
@@ -2167,6 +2187,7 @@ runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders
     time: { year: 1024, month: 4, day: 12, period: '午' },
     location: { regionId: 'imperial_heartland', subRegionId: 'imperial_heartland__core' },
     environment: {
+          ...createTestEnvironmentApi(),
       extraAxes: { wind_shear: 60 },
       extraAxisMeta: [{ id: 'wind_shear', label: '风切变', shortLabel: '风切', min: 0, max: 120, unit: 'km/h' }]
     },
@@ -2197,6 +2218,7 @@ runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders
     store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
     domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }), getEvaluatedState: () => null },
     environment: {
+          ...createTestEnvironmentApi(),
       listDimensions: () => [{ id: 'wind_shear', label: '风切变', shortLabel: '风切', min: 0, max: 120, unit: 'km/h' }],
       getMageBias: () => ({ temp: 0, moist: 0, magic: 0 })
     },
@@ -2301,7 +2323,8 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}) },
     environment: { listDimensions: () => [] },
     authoring: {
-      getDomainMeta: () => ({ DEV_TIER_META: { region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] }),
+          ...createTestAuthoringApi(),
+      getDomainMeta: () => ({ ...createTestAuthoringApi().getDomainMeta('weather'), DEV_TIER_META: { region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] }),
       listWritableBooks: () => ['《世界天象拓展》', '《魔物世界书》'],
       previewEntry: (_id, f) => ({ title: `[DLC][天气][${f.name || '未命名'}]`, content: `${f.name || '未命名'}:\n  景象: 测试`, entry: {} }),
       evaluateDraftLive: () => ({ regionName: '艾瑟', baseLabel: '晴', probPct: 25, syncPct: 88, poolCount: 2, inCandidatePool: true, axes: { temp: { label: '寒暑', current: 50, min: 0, max: 100, ok: true } }, gates: [], tips: [], heatmap: [] })
@@ -2484,6 +2507,7 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}), getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {} },
     environment: { listDimensions: () => [] },
     authoring: {
+          ...createTestAuthoringApi(),
       getDomainMeta: id => {
         if (id === 'custom_flora') {
           return {
@@ -2640,6 +2664,7 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
       api: {
         domains: { list: () => [] },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (_dom, p) => ({
             title: p.comment,
             content: `${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n')
@@ -2845,6 +2870,7 @@ runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservati
       api: {
         domains: { list: () => [] },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (dom, p) => ({
             title: p.comment || `[DLC][天气][${p.name}]`,
             content: p.content || (`${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n'))
@@ -2918,6 +2944,7 @@ runTest('Batch E3 :: Studio Load Entry Search Filter', 'filters by keyword/multi
           getEvaluatedState: dom => (dom === 'phenology' ? { entries: phenoCatalog } : null)
         },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (_dom, p) => ({ title: p.comment || p.name, content: p.content || '' })
         }
       }
@@ -3037,6 +3064,7 @@ runTest('Batch E3 :: Phenology Studio 5-Slot Explicit Gates, Weight & 0..155 San
       api: {
         domains: { list: () => [] },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (dom, p) => authoring.previewEntry(dom, p),
           evaluateDraftLive: (dom, p, opt) => authoring.evaluateDraftLive(dom, p, opt),
           saveEntry: (_dom, p) => {
@@ -3260,11 +3288,12 @@ runTest('Batch E3 :: Stage 2B Declarative Journal Layout Engine & 7 Safe Slots',
     opts: {
       api: {
         domains: {
-          list: () => [{ id: 'custom_relic', label: '遗物' }],
+          list: () => [{ id: 'custom_relic', label: '遗物', capabilities: ['codex'] }],
           getCatalog: id => (id === 'custom_relic' ? { all: catalogEntries } : { all: [] }),
           getEvaluatedState: id => (id === 'custom_relic' ? { pickedIds: ['星盘残片'] } : null)
         },
         authoring: {
+          ...createTestAuthoringApi(),
           getDomainMeta: id => (id === 'custom_relic' ? sevenSlotManifest : null)
         },
         pool: {
@@ -3341,7 +3370,7 @@ runTest('Batch E3 :: Stage 2C Studio Signal Selector, Presets, Custom Rules & Li
     host: { document: doc },
     opts: {
       api: {
-        domains: { list: () => [{ id: 'custom_flora', label: '植物' }] },
+        domains: { list: () => [{ id: 'custom_flora', label: '植物', capabilities: ['codex'] }] },
         authoring: Object.assign({}, authoring, {
           saveEntry: (dom, p) => {
             if (p.uid === 0) savedManifestContent = p.content;
@@ -3465,6 +3494,7 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
       api: {
         domains: { list: () => [] },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (_dom, p) => ({ title: p.comment, content: p.content }),
           saveEntry: (_dom, p) => {
             savedCreaturePayload = p;
@@ -3884,16 +3914,13 @@ runTest('Batch E3 :: SubRegion Map Range Highlight & Dev Lasso Tool (5 Quantitat
 
   // 4. Lossless UI.mapMarkers collection (duplicate stems & id-less markers)
   const markerUI = {};
-  setupMapRefs({
-    getVariables: () => ({
-      map_markers: [
-        { id: 'm1', name: '北境哨站（东）', group: '诺斯加德', position: { nx: 0.51, ny: 0.21 } },
-        { id: 'm2', name: '北境哨站（西）', group: '诺斯加德', position: { nx: 0.49, ny: 0.21 } },
-        { id: '', name: '北境哨站', group: '诺斯加德', position: { nx: 0.50, ny: 0.20 } },
-        { id: 'm4', name: '白港', group: '诺斯加德', position: { nx: 0.55, ny: 0.24 } }
-      ]
-    })
-  }, markerUI);
+  const markerRows = [
+    { id: 'm1', name: '北境哨站（东）', group: '诺斯加德', position: { nx: 0.51, ny: 0.21 } },
+    { id: 'm2', name: '北境哨站（西）', group: '诺斯加德', position: { nx: 0.49, ny: 0.21 } },
+    { id: '', name: '北境哨站', group: '诺斯加德', position: { nx: 0.50, ny: 0.20 } },
+    { id: 'm4', name: '白港', group: '诺斯加德', position: { nx: 0.55, ny: 0.24 } }
+  ];
+  setupMapRefs({}, markerUI, { environment: { listLandmarks: () => markerRows } });
   assert.strictEqual(markerUI.mapMarkers.length, 4, 'UI.mapMarkers preserves all 4 markers including same-stem and id-less items');
 
   // 5. Continental Audit (orphan + conflict) & 4-Column Smart Diff (re-lassoing 白港 evicts 挽歌堡 and preserves 内苍白海)
@@ -4016,7 +4043,7 @@ runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Reco
     geoAuditMode: false
   };
 
-  setupMapRefs(mockHost, UI);
+  setupMapRefs(mockHost, UI, { environment: { listLandmarks: () => mockHost.getVariables().map_markers } });
   assert.strictEqual(UI.mapMarkersLoaded, true, 'setupMapRefs sets mapMarkersLoaded=true even when overlayHost is null');
   assert.strictEqual(UI.mapMarkers.length, 2, 'UI.mapMarkers loads all markers even when overlayHost is null');
 
@@ -4498,6 +4525,7 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
     snapshot: {
       timeProvisional: true,
       environment: {
+          ...createTestEnvironmentApi(),
         axes: { safety: 78.4 },
         ecology: { safetyEquilibrium: 88.2, gateMode: 'city' }
       }
@@ -4609,7 +4637,7 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
       options: subOpts
     }];
     const sfVals = { subIds: ['bernes_academy', 'frost_ridge_whitestone', 'augustium_capital'] };
-    sfBox.innerHTML = renderSchemaFormHtml(sfSchema, sfVals);
+    sfBox.innerHTML = renderSchemaFormHtml(sfSchema, sfVals, { environment: createTestEnvironmentApi() });
 
     // Check migrated & unresolved yellow badges
     const migratedBadge = sfBox.querySelector('[data-aw-sf-migrated="bernes_academy"]');
@@ -4682,6 +4710,7 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
             }
           },
           environment: {
+          ...createTestEnvironmentApi(),
             getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
             getGeoRevision: () => require('../src/effectiveGeo').getGeoRevision()
           },
@@ -5270,6 +5299,7 @@ runTest('Batch E3 :: Stage M2 Custom Map Landmarks Controller, 0/1/64 Pins, 3-St
             }
           },
           environment: {
+          ...createTestEnvironmentApi(),
             listLandmarks: () => storedItems,
             getLandmark: id => storedItems.find(x => x.id === id) || null,
             updateLandmark: (id, partial) => {
@@ -5489,6 +5519,7 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
       getPhenology: () => phenoState,
       api: {
         environment: {
+          ...createTestEnvironmentApi(),
           getEffectiveGeo: () => getEffectiveGeo(),
           getCurrentSnapshot: () => UI.snapshot
         }
@@ -5802,6 +5833,7 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
         getEvaluatedState: d => (d === 'creature' ? creatureState : phenoObj)
       },
       environment: {
+          ...createTestEnvironmentApi(),
         getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
         getCurrentSnapshot: () => snap
       },
@@ -6160,6 +6192,7 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
         getEvaluatedState: d => (d === 'creature' ? creatureState : phenoObj)
       },
       environment: {
+          ...createTestEnvironmentApi(),
         getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
         getCurrentSnapshot: () => snap
       },
@@ -6283,20 +6316,20 @@ runTest('creature authoring rarity :: weight and inferred labels never backfill 
       name: source === 'weight' ? '显痕兽' : '推导兽', body: `${source === 'weight' ? '显痕兽' : '推导兽'}:\n  生物分类: 自然魔物${source === 'weight' ? '\n  稀有权重: 0.08' : ''}`,
       rarityLabel: source === 'weight' ? '奇珍' : '偶见', rarityLabelSource: source,
       explicitRarityWeight: source === 'weight' ? .08 : null
-    }, () => draft, {});
+    }, () => draft, { api: { authoring: createTestAuthoringApi() } });
     assert.strictEqual(draft.rarity, '', source + ' label must not populate the editable authored frequency');
     assert.strictEqual(draft.rarityLabelSource, source);
     assert.strictEqual(draft.rarityPreview, source === 'weight' ? '奇珍' : '常见');
     if (source === 'weight') assert.strictEqual(draft._explicitRarityWeight, .08, 'explicit weight retains its original numeric value');
     draft.fields['核心定义'] = '编辑后的定义。';
-    const payload = creatureAuthoringBuildPayload(draft, false, {});
+    const payload = creatureAuthoringBuildPayload(draft, false, { api: { authoring: createTestAuthoringApi() } });
     assert.ok(!payload.content.includes('生态频度:'), source + ' save must not fabricate an authored frequency');
     if (source === 'weight') assert.ok(payload.content.includes('稀有权重: 0.08'), 'save preserves explicit 0.08 instead of replacing it with a tier base');
   }
   let authored = creatureAuthoringCreateDefaultForm({});
-  authored = creatureAuthoringApplyEntryToDraft({ name: '作者兽', body: '作者兽:\n  生物分类: 自然魔物\n  生态频率: 传说\n  稀有权重: 0.07', rarityLabel: '传说', rarityLabelSource: 'authored', explicitRarityWeight: .07 }, () => authored, {});
+  authored = creatureAuthoringApplyEntryToDraft({ name: '作者兽', body: '作者兽:\n  生物分类: 自然魔物\n  生态频率: 传说\n  稀有权重: 0.07', rarityLabel: '传说', rarityLabelSource: 'authored', explicitRarityWeight: .07 }, () => authored, { api: { authoring: createTestAuthoringApi() } });
   assert.strictEqual(authored.rarity, '传说', 'authored label still backfills normally');
-  const payload = creatureAuthoringBuildPayload(authored, false, {});
+  const payload = creatureAuthoringBuildPayload(authored, false, { api: { authoring: createTestAuthoringApi() } });
   assert.ok(/生态频[度率]: 传说/.test(payload.content) && payload.content.includes('稀有权重: 0.07'));
 });
 
@@ -6587,7 +6620,10 @@ runTest('W3 step-6b :: weather global fixed state', 'blue-moon global weather sh
   };
   const api = {
     domains: { getCatalog: () => ({ enabled: [entry] }) },
-    codex: { getDomainCodex: () => ({ unlocked: {} }) },
+    codex: {
+      getDomainCodex: () => ({ unlocked: {} }),
+      getEntryPresentation: () => ({ scheduleKind: 'fixed_cycle', activeHere: true, admission: { poolEligible: true } })
+    },
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }) },
     injection: { getNextTurnCues: () => [] }
   };
@@ -7483,7 +7519,7 @@ runTest('W3 R3.5 fix :: master columns, markup, inputs, and frontend API fallbac
   assert.ok(src.includes('class="aw-master-input"'));
   assert.ok(src.includes('随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。'));
   assert.ok(src.includes('opts.getOccultSystemEnabled') && src.includes('store.getPrefs()?.occultSystemEnabled'));
-  assert.ok(src.includes('opts.getTriggerFrequencyConfig') && src.includes("aw_freq_regulator_v1"));
+  assert.ok(src.includes('store.getTriggerFrequencyConfig') && src.includes('store.setTriggerFrequencyConfig'));
 });
 
 runTest('W3 R3.5 fix :: plant season exclusion months render as readable Chinese', 'Public resource summaries format negative-month DSL without mutating the source entry', () => {
@@ -8385,6 +8421,7 @@ runTest('Stage 5 :: synced weather HUD source of truth', 'banner, current period
   const mapUI = { doc, detailCard: doc.createElement('div'), detailSubRegionMap: {}, modMapView: true,
     forecastMode: true, selectedRegionId: 'test', iconMode: 'mono', snapshot: snap };
   const panels = createMapHudPanels({ UI: mapUI, opts: { api: { environment: {
+          ...createTestEnvironmentApi(),
     getCurrentEphemeris: () => null, getRegionDetailView: (_rid, sid) => detailFor(sid || 'here')
   } } } });
   panels.renderDetailCard(true);
@@ -8875,7 +8912,8 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
       triggerNearInspection: (name, fl) => nearCalls.push({ name, fl })
     },
     codex: {
-      getDomainCodex: d => (d === 'creature' ? { unlocked: {}, fragmentLights: {}, imageUnmasked: {} } : { unlocked: {} })
+      getDomainCodex: d => (d === 'creature' ? { unlocked: {}, fragmentLights: {}, imageUnmasked: {} } : { unlocked: {} }),
+      getRemoteAppearance: () => ({ matched: true, text: monsterEntry.remoteHook })
     }
   };
   const hostEvents = new Map();
