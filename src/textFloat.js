@@ -2176,6 +2176,7 @@ function createTextFloatController(host, options) {
     }, typeof delayMs === 'number' ? delayMs : 120);
   }
   let unsubStore = null; function start() {
+    if (TF.destroyed) return;
     loadTfPrefs(); if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
       unsubStore = opts.api.store.subscribe(['prefs'], changed => {
         if (TF.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('prefs')) {

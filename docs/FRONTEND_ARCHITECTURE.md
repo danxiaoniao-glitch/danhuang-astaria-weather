@@ -252,6 +252,10 @@
 - `MemoBook` 的宿主事件、拖拽会话、幽灵拖影、字体样式、文件选择器与超时必须全部纳入控制器清理列表；`TextFloat` 的文档 click/keydown、注入样式与宿主流式事件按文档登记 disposer，切文档与销毁均执行精确移除。
 - 图鉴书壳的 250ms 视口 interval、window/`visualViewport` 监听、Escape keydown、拖拽会话、正文委托 click 与 `MutationObserver` 由 `destroyWorkbenchShell()` / `disposeCodexModalHost()` 统一释放；shell 重建先销毁旧句柄，最终销毁必须先于 modal 节点移除执行。docBridge 的主题 `storage` / `focus` / `message` / `pointerdown` 必须保存具名引用与 captured window，按同一引用移除。
 - 灯箱关闭与 HUD 销毁统一走 `closeAwImageLightbox()` / `destroyAwImageLightboxes()`，禁止直接隐藏或移除节点绕过 keydown 清理。HUD 原生脚本按钮 `eventOn` 按 scope 去重并保存回调/disposer，销毁时调用 `eventOff` / `eventRemoveListener` 或返回的 disposer；第三方 applet/portal 在替换、注销与控制器销毁时只派发一次 `dispose()` 或 `destroy()`，portal `mount()` 返回的卸载函数必须保留至注销。
+- HUD 销毁路径必须先派发第三方 applet 的 `dispose()` / `destroy()`，再删除 registry 创建的 `spec.elementId` 与 `__aw_applet_${id}__` 容器（含跨 document 的 `getElementById` / 属性选择器兜底）并清空 Map；无 disposer 的合法第三方 applet 也必须在 `ensureCustomLayers → destroyShortcuts` 后 0 DOM 残留。
+- `destroyWorkbenchShell()` 清理资源后必须清空 `codexModal._awShell`；直接销毁后对同一 modal 再次 `ensureWorkbenchShell()` 必须创建新壳并重新绑定 keydown/Observer/拖拽等资源，禁止复用死壳。
+- `createMapUiController` 的旧 `uiSdk` 在 `UI.destroyed` 后所有注册、注销、打开图鉴与制作台入口必须安全 no-op/返回 `false` 或 `null`，不得再写全局注册表或挂载 DOM；`TextFloat.start()` 在 `TF.destroyed` 后直接返回，禁止复活 store 订阅、文档监听或轮询。
+- 制作台 `STUDIO_RAW_SOURCE_CACHE` 必须提供 `studioClearRawSourceCache()`，并由制作台控制器 `destroy()` 调用，防止热更新后旧作者源码常驻。
 - 销毁回归必须显式追踪 interval、Observer、keydown、主题监听、HUD `eventOn`/`eventOff` 与第三方插件 disposer，并验证连续 `mount → destroy → remount` 不叠加；`tests/ui_teardown_closure.test.js` 是宿主级销毁闭环的独立门禁。
 - 地图自定义地标与开发版套索的锚点、命中层、文档键盘监听和 RAF/timeout 必须在 `unmount()` 中成对释放，并清空所有 bound 标志，支持反复 `mount → destroy → remount`。
 

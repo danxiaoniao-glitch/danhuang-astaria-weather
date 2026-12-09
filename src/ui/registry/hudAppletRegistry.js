@@ -122,11 +122,14 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function registerApplet(spec) {
-    if (!spec || !spec.id) return false;
+    if (destroyed || !spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
     const previous = localApplets.get(id);
-    if (previous) hudAppletDisposeDefinition(previous, disposedDefinitions);
+    if (previous) {
+      hudAppletDisposeDefinition(previous, disposedDefinitions);
+      removeAppletNodes(previous, [lastLayerDoc, typeof document !== 'undefined' ? document : null]);
+    }
     localApplets.set(id, Object.assign({ id, isCornerPop: true, hudDraggable: true, order: 100 }, spec));
     hudAppletUnlockToast(spec);
     return true;
@@ -151,9 +154,52 @@ function createHudAppletRegistry(initialOpts) {
     }
   }
 
-  function disposeCustomExtensions() {
-    for (const spec of getCustomApplets()) hudAppletDisposeDefinition(spec, disposedDefinitions);
-    for (const spec of getChatPortals()) hudAppletDisposeDefinition(spec, disposedDefinitions);
+  function removeAppletNodes(spec, docs) {
+    if (!spec) return;
+    const key = String(spec.id || '').trim();
+    const elIds = [spec.elementId, key ? `__aw_applet_${key}__` : null].filter(Boolean);
+    for (const d of (docs || []).filter(Boolean)) {
+      try {
+        for (const eid of elIds) {
+          const escaped = String(eid).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          const el = (typeof d.getElementById === 'function' && d.getElementById(eid))
+            || (typeof d.querySelector === 'function' && d.querySelector(`[id="${escaped}"]`));
+          el?.remove?.();
+        }
+        if (key && typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`[data-aw-act="toggle-applet:${key}"]`).forEach(btn => btn?.remove?.());
+        }
+      } catch (e) { /* isolate DOM cleanup errors */ }
+    }
+  }
+
+  function removePortalNodes(spec, docs) {
+    if (!spec) return;
+    const key = String(spec.id || '').trim();
+    const elIds = [spec.elementId, key ? `__aw_portal_${key}__` : null].filter(Boolean);
+    for (const d of (docs || []).filter(Boolean)) {
+      try {
+        if (key && typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`[data-aw-chat-portal="${key}"]`).forEach(el => el?.remove?.());
+        }
+        for (const eid of elIds) {
+          const escaped = String(eid).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          const el = (typeof d.getElementById === 'function' && d.getElementById(eid))
+            || (typeof d.querySelector === 'function' && d.querySelector(`[id="${escaped}"]`));
+          el?.remove?.();
+        }
+      } catch (e) { /* isolate portal DOM cleanup errors */ }
+    }
+  }
+
+  function disposeCustomExtensions(docs) {
+    const applets = getCustomApplets();
+    const portals = getChatPortals();
+    const cleanupDocs = (docs || [lastLayerDoc, lastPortalDoc, lastHostDoc, typeof document !== 'undefined' ? document : null]).filter(Boolean);
+    for (const spec of applets) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    for (const spec of applets) removeAppletNodes(spec, cleanupDocs);
+    for (const spec of portals) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    for (const spec of portals) removePortalNodes(spec, cleanupDocs);
     disposePortalMounts();
     localApplets.clear();
     localPortals.clear();
@@ -475,7 +521,7 @@ function createHudAppletRegistry(initialOpts) {
     }
     for (const [scope, record] of nativeCodexBindings) unbindNativeCodex(scope, record);
     nativeCodexBindings.clear();
-    disposeCustomExtensions();
+    disposeCustomExtensions(docs);
     localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
     lastHostDoc = null;
   }
@@ -488,29 +534,19 @@ function createHudAppletRegistry(initialOpts) {
     const removedGlobal = GLOBAL_HUD_APPLETS.delete(key);
     if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
     const docs = [doc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
-    for (const d of docs) {
-      try {
-        const elIds = [spec && spec.elementId, `__aw_applet_${key}__`].filter(Boolean);
-        for (const eid of elIds) {
-          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
-          if (el && typeof el.remove === 'function') el.remove();
-        }
-        if (typeof d.querySelectorAll === 'function') {
-          d.querySelectorAll(`[data-aw-act="toggle-applet:${key}"]`).forEach(btn => {
-            if (btn && typeof btn.remove === 'function') btn.remove();
-          });
-        }
-      } catch (e) { /* ignore DOM cleanup errors */ }
-    }
+    removeAppletNodes(spec, docs);
     return Boolean(removedLocal || removedGlobal);
   }
 
   function registerChatPortal(spec) {
-    if (!spec || !spec.id) return false;
+    if (destroyed || !spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
     const previous = localPortals.get(id);
-    if (previous) hudAppletDisposeDefinition(previous, disposedDefinitions);
+    if (previous) {
+      hudAppletDisposeDefinition(previous, disposedDefinitions);
+      removePortalNodes(previous, [lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null]);
+    }
     disposePortalMounts(id);
     localPortals.set(id, Object.assign({ id, order: 100 }, spec));
     return true;
@@ -525,20 +561,7 @@ function createHudAppletRegistry(initialOpts) {
     if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
     disposePortalMounts(key);
     const docs = [doc, lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
-    for (const d of docs) {
-      try {
-        if (typeof d.querySelectorAll === 'function') {
-          d.querySelectorAll(`#extensionsMenu [data-aw-chat-portal="${key}"], [data-aw-chat-portal="${key}"]`).forEach(el => {
-            if (el && typeof el.remove === 'function') el.remove();
-          });
-        }
-        const elIds = [spec && spec.elementId, `__aw_portal_${key}__`].filter(Boolean);
-        for (const eid of elIds) {
-          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
-          if (el && typeof el.remove === 'function') el.remove();
-        }
-      } catch (e) { /* ignore DOM cleanup errors */ }
-    }
+    removePortalNodes(spec, docs);
     return Boolean(removedLocal || removedGlobal);
   }
 
@@ -623,6 +646,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function ensureCustomLayers(ctx, anchor, doc) {
+    if (destroyed) return;
     const c = ctx || {};
     syncHostCodexShortcuts(c);
     const UI = c.UI || {};
@@ -651,6 +675,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function renderCustomApplets(ctx, force) {
+    if (destroyed) return;
     const c = ctx || {};
     syncHostCodexShortcuts(c);
     if (c.UI?.hostDoc) mountChatPortals(c.UI.hostDoc);

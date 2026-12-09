@@ -78,20 +78,20 @@ test('formal geography resolves corrected names and preserves parent disambiguat
 });
 
 test('each documented V2.2 location path selects its formal subregion', () => {
-  const section = readFileSync(`${__dirname}/../docs/世界书写作规范.txt`, 'utf8').split('六、')[1].split('七、')[0];
+  const section = readFileSync(`${__dirname}/../docs/阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`, 'utf8').split('六、')[1].split('七、')[0];
   const geo = getEffectiveGeo();
   let parent, macros = 0, subregions = 0, places = 0;
   for (const line of section.split(/\r?\n/)) {
-    const macro = line.match(/^\d+\. (.+?)(?:（全称：[^）]+）)?（\d+）：$/);
+    const macro = line.match(/^\d+\. (.+?)(?:（全称：[^）]+）)?（\d+ 个子区）：$/);
     if (macro) { parent = macro[1]; macros++; continue; }
-    const row = line.match(/^\s*· (.+?)：(.+)$/);
-    if (!row) continue;
+    const row = line.match(/^\s+· (.+?)：(.+)$/);
+    if (!parent || !row) continue;
     const [, subregion, terms] = row;
     const expected = Object.values(geo.subRegionById).find(sub => sub.name === subregion || sub.keywords.includes(subregion));
     assert.ok(expected, subregion);
     assert.ok([geo.regionById[expected.regionId].name, geo.regionById[expected.regionId].shortName].includes(parent), parent);
     subregions++;
-    for (const term of terms.split('、')) {
+    for (const term of terms.split('；【源码扩展识别】：')[0].split('、')) {
       const path = `${parent} > ${subregion} > ${term}`;
       const site = resolveLocation(path);
       assert.equal(site.regionId, expected.regionId, path);

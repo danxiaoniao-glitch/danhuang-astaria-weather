@@ -6471,6 +6471,28 @@ runTest('W3 step-5b :: settings remove the phenology placeholder and material em
   assert.ok(shell.bodyDiv.innerHTML.includes('当前筛选条件下暂无匹配材料。'));
 });
 
+runTest('R4 P2-D shell teardown :: direct destroy clears modal shell and rebuilds listeners', 'production ensureWorkbenchShell → destroyWorkbenchShell → ensureWorkbenchShell creates a fresh live shell', () => {
+  const { ensureWorkbenchShell, destroyWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem() {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = { doc, codexModal: modal, codexTheme: 'journal' };
+  const ctx = { UI, opts: { api: { domains: { getCatalog: () => ({ all: [], enabled: [] }), getEvaluatedState: () => ({ entries: [], rows: [] }) }, codex: { getDomainCodex: () => ({ seen: [], unlocked: {} }) }, injection: { getNextTurnCues: () => [] } } }, renderCodexModal() {} };
+  const first = ensureWorkbenchShell(modal, ctx);
+  assert.strictEqual(modal._awShell, first);
+  const firstKeydowns = (doc._listeners.keydown || []).length;
+  assert.ok(firstKeydowns >= 1, 'first shell binds the document keydown listener');
+  destroyWorkbenchShell(first);
+  assert.strictEqual(modal._awShell, null, 'direct shell destroy clears the modal reference');
+  assert.strictEqual((doc._listeners.keydown || []).length, firstKeydowns - 1, 'direct shell destroy removes the old keydown listener');
+  const second = ensureWorkbenchShell(modal, ctx);
+  assert.notStrictEqual(second, first, 'same modal receives a fresh shell instance');
+  assert.strictEqual(modal._awShell, second);
+  assert.strictEqual((doc._listeners.keydown || []).length, firstKeydowns, 'rebuilt shell restores exactly one keydown listener');
+  destroyWorkbenchShell(second);
+});
+
 runTest('W3 step-5b :: weather name-only IDs resolve and timestamp entities decode safely', '海天回流 ask/tell fallback plus escStamp XSS-safe entity normalization', () => {
   const { isCodexCueActive, askCodexInStory } = require('../src/ui/host/overlayManager');
   const { escStamp } = require('../src/ui/host/domUtils');
@@ -9628,6 +9650,15 @@ runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK han
     assert.strictEqual(pageSecondaryDisposed, 0, 'registry prefers destroy and does not double-dispose');
     ctrl.destroy();
     ctrl.destroy();
+    assert.strictEqual(sdk.registerHudApplet({ id: 'post_destroy_applet', elementId: 'post_destroy_applet' }), false, 'destroyed SDK rejects applet registration');
+    assert.strictEqual(sdk.registerChatPortal({ id: 'post_destroy_portal' }), false, 'destroyed SDK rejects portal registration');
+    assert.strictEqual(sdk.registerCodexPage({ id: 'post_destroy_page' }), false, 'destroyed SDK rejects page registration');
+    assert.strictEqual(sdk.registerStudioPlugin({ id: 'post_destroy_studio' }), false, 'destroyed SDK rejects studio registration');
+    assert.strictEqual(sdk.unregisterHudApplet('post_destroy_applet'), false, 'destroyed SDK rejects applet unregister');
+    assert.strictEqual(sdk.unregisterChatPortal('post_destroy_portal'), false, 'destroyed SDK rejects portal unregister');
+    assert.strictEqual(sdk.unregisterCodexPage('post_destroy_page'), false, 'destroyed SDK rejects page unregister');
+    assert.strictEqual(sdk.unregisterStudioPlugin('post_destroy_studio'), false, 'destroyed SDK rejects studio unregister');
+    assert.strictEqual(ctrl.openCodexForTerm('post_destroy_term', 'creature'), null, 'destroyed controller cannot mount a codex page');
     assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases the UI store subscription`);
     assert.strictEqual(shellObserverDisconnects, 1, `cycle ${cycle} disconnects the codex shell observer`);
     assert.strictEqual(viewportCleanups, 1, `cycle ${cycle} releases codex viewport resources`);
@@ -9730,6 +9761,12 @@ runTest('Frontend teardown closure', 'MemoBook and TextFloat remount without lis
     assert.strictEqual(activeSubscriptions, 2, `cycle ${cycle} has one TextFloat and one MemoBook subscription`);
     tfCtrl.destroy();
     memoCtrl.destroy();
+    const subscriptionsAfterDestroy = totalUnsubscriptions;
+    const docAddsAfterDestroy = docAdds;
+    tfCtrl.start();
+    assert.strictEqual(totalUnsubscriptions, subscriptionsAfterDestroy, `cycle ${cycle} destroyed TextFloat start does not resubscribe`);
+    assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} destroyed TextFloat start cannot revive the store subscription`);
+    assert.strictEqual(docAdds, docAddsAfterDestroy, `cycle ${cycle} destroyed TextFloat start cannot rebind document listeners`);
     assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases both subscriptions`);
     assert.strictEqual(tfCtrl.TF.docEventDisposers.size, 0, `cycle ${cycle} clears document listener disposers`);
     assert.strictEqual(tfCtrl.TF.styleDocs.size, 0, `cycle ${cycle} clears visited style documents`);

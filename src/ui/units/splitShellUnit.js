@@ -737,7 +737,9 @@ function destroyWorkbenchShell(shell) {
   try { shell._awCleanupBodyClick?.(); } catch (e) { /* best-effort delegated click cleanup */ }
   shell._awCleanupBodyClick = null;
   shell._awRefreshBookBar = null;
+  const codexModal = shell._codexModal;
   shell._codexModal = null;
+  if (codexModal && codexModal._awShell === shell) codexModal._awShell = null;
 }
 
 function ensureWorkbenchShell(codexModal, ctx) {

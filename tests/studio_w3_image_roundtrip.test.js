@@ -277,6 +277,21 @@ test('studio field hydration and lexicon hints prefer authoring API DTOs', () =>
   assert.doesNotMatch(html, /伴生修正|跨槽余波/, 'hardcoded domain hint drift is removed');
 });
 
+test('studio raw author-source cache has an explicit destroy-safe clear entry', () => {
+  const { studioBindCatalogAuthorSources, studioResolveRawAuthorEntry, studioClearRawSourceCache } = require('../src/ui/studio/studioShared');
+  const entry = { name: '缓存探针' };
+  const raw = { name: '缓存探针', comment: '[DLC][魔物][缓存探针]', content: '缓存探针:\n  外观特征: 原始作者源码' };
+  const opts = { api: {
+    authoring: { resolveRawEntry() { return raw; } },
+    domains: { getCatalog(domain) { return domain === 'creature' ? { all: [entry], enabled: [entry] } : { all: [], enabled: [] }; }, getEvaluatedState() { return { entries: [] }; } }
+  } };
+  studioClearRawSourceCache();
+  studioBindCatalogAuthorSources(opts);
+  assert.equal(studioResolveRawAuthorEntry('creature', entry, opts).content, raw.content);
+  studioClearRawSourceCache();
+  assert.equal(studioResolveRawAuthorEntry('creature', entry, { api: { authoring: {} } }), undefined, 'clear removes cached author source');
+});
+
 test('material studio structured XSM controls and raw override stay on the shared rule DTO path', () => {
   const { plugin, authoring, opts } = createResourceStudioHarness('material');
   const form = plugin.ensureDraft();

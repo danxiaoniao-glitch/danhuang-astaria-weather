@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-f19efffe';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-cb6f8338';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -25380,7 +25380,9 @@ function destroyWorkbenchShell(shell) {
   try { shell._awCleanupBodyClick?.(); } catch (e) { /* best-effort delegated click cleanup */ }
   shell._awCleanupBodyClick = null;
   shell._awRefreshBookBar = null;
+  const codexModal = shell._codexModal;
   shell._codexModal = null;
+  if (codexModal && codexModal._awShell === shell) codexModal._awShell = null;
 }
 
 function ensureWorkbenchShell(codexModal, ctx) {
@@ -32069,11 +32071,14 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function registerApplet(spec) {
-    if (!spec || !spec.id) return false;
+    if (destroyed || !spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
     const previous = localApplets.get(id);
-    if (previous) hudAppletDisposeDefinition(previous, disposedDefinitions);
+    if (previous) {
+      hudAppletDisposeDefinition(previous, disposedDefinitions);
+      removeAppletNodes(previous, [lastLayerDoc, typeof document !== 'undefined' ? document : null]);
+    }
     localApplets.set(id, Object.assign({ id, isCornerPop: true, hudDraggable: true, order: 100 }, spec));
     hudAppletUnlockToast(spec);
     return true;
@@ -32098,9 +32103,52 @@ function createHudAppletRegistry(initialOpts) {
     }
   }
 
-  function disposeCustomExtensions() {
-    for (const spec of getCustomApplets()) hudAppletDisposeDefinition(spec, disposedDefinitions);
-    for (const spec of getChatPortals()) hudAppletDisposeDefinition(spec, disposedDefinitions);
+  function removeAppletNodes(spec, docs) {
+    if (!spec) return;
+    const key = String(spec.id || '').trim();
+    const elIds = [spec.elementId, key ? `__aw_applet_${key}__` : null].filter(Boolean);
+    for (const d of (docs || []).filter(Boolean)) {
+      try {
+        for (const eid of elIds) {
+          const escaped = String(eid).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          const el = (typeof d.getElementById === 'function' && d.getElementById(eid))
+            || (typeof d.querySelector === 'function' && d.querySelector(`[id="${escaped}"]`));
+          el?.remove?.();
+        }
+        if (key && typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`[data-aw-act="toggle-applet:${key}"]`).forEach(btn => btn?.remove?.());
+        }
+      } catch (e) { /* isolate DOM cleanup errors */ }
+    }
+  }
+
+  function removePortalNodes(spec, docs) {
+    if (!spec) return;
+    const key = String(spec.id || '').trim();
+    const elIds = [spec.elementId, key ? `__aw_portal_${key}__` : null].filter(Boolean);
+    for (const d of (docs || []).filter(Boolean)) {
+      try {
+        if (key && typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`[data-aw-chat-portal="${key}"]`).forEach(el => el?.remove?.());
+        }
+        for (const eid of elIds) {
+          const escaped = String(eid).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          const el = (typeof d.getElementById === 'function' && d.getElementById(eid))
+            || (typeof d.querySelector === 'function' && d.querySelector(`[id="${escaped}"]`));
+          el?.remove?.();
+        }
+      } catch (e) { /* isolate portal DOM cleanup errors */ }
+    }
+  }
+
+  function disposeCustomExtensions(docs) {
+    const applets = getCustomApplets();
+    const portals = getChatPortals();
+    const cleanupDocs = (docs || [lastLayerDoc, lastPortalDoc, lastHostDoc, typeof document !== 'undefined' ? document : null]).filter(Boolean);
+    for (const spec of applets) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    for (const spec of applets) removeAppletNodes(spec, cleanupDocs);
+    for (const spec of portals) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    for (const spec of portals) removePortalNodes(spec, cleanupDocs);
     disposePortalMounts();
     localApplets.clear();
     localPortals.clear();
@@ -32422,7 +32470,7 @@ function createHudAppletRegistry(initialOpts) {
     }
     for (const [scope, record] of nativeCodexBindings) unbindNativeCodex(scope, record);
     nativeCodexBindings.clear();
-    disposeCustomExtensions();
+    disposeCustomExtensions(docs);
     localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
     lastHostDoc = null;
   }
@@ -32435,29 +32483,19 @@ function createHudAppletRegistry(initialOpts) {
     const removedGlobal = GLOBAL_HUD_APPLETS.delete(key);
     if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
     const docs = [doc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
-    for (const d of docs) {
-      try {
-        const elIds = [spec && spec.elementId, `__aw_applet_${key}__`].filter(Boolean);
-        for (const eid of elIds) {
-          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
-          if (el && typeof el.remove === 'function') el.remove();
-        }
-        if (typeof d.querySelectorAll === 'function') {
-          d.querySelectorAll(`[data-aw-act="toggle-applet:${key}"]`).forEach(btn => {
-            if (btn && typeof btn.remove === 'function') btn.remove();
-          });
-        }
-      } catch (e) { /* ignore DOM cleanup errors */ }
-    }
+    removeAppletNodes(spec, docs);
     return Boolean(removedLocal || removedGlobal);
   }
 
   function registerChatPortal(spec) {
-    if (!spec || !spec.id) return false;
+    if (destroyed || !spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
     const previous = localPortals.get(id);
-    if (previous) hudAppletDisposeDefinition(previous, disposedDefinitions);
+    if (previous) {
+      hudAppletDisposeDefinition(previous, disposedDefinitions);
+      removePortalNodes(previous, [lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null]);
+    }
     disposePortalMounts(id);
     localPortals.set(id, Object.assign({ id, order: 100 }, spec));
     return true;
@@ -32472,20 +32510,7 @@ function createHudAppletRegistry(initialOpts) {
     if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
     disposePortalMounts(key);
     const docs = [doc, lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
-    for (const d of docs) {
-      try {
-        if (typeof d.querySelectorAll === 'function') {
-          d.querySelectorAll(`#extensionsMenu [data-aw-chat-portal="${key}"], [data-aw-chat-portal="${key}"]`).forEach(el => {
-            if (el && typeof el.remove === 'function') el.remove();
-          });
-        }
-        const elIds = [spec && spec.elementId, `__aw_portal_${key}__`].filter(Boolean);
-        for (const eid of elIds) {
-          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
-          if (el && typeof el.remove === 'function') el.remove();
-        }
-      } catch (e) { /* ignore DOM cleanup errors */ }
-    }
+    removePortalNodes(spec, docs);
     return Boolean(removedLocal || removedGlobal);
   }
 
@@ -32570,6 +32595,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function ensureCustomLayers(ctx, anchor, doc) {
+    if (destroyed) return;
     const c = ctx || {};
     syncHostCodexShortcuts(c);
     const UI = c.UI || {};
@@ -32598,6 +32624,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function renderCustomApplets(ctx, force) {
+    if (destroyed) return;
     const c = ctx || {};
     syncHostCodexShortcuts(c);
     if (c.UI?.hostDoc) mountChatPortals(c.UI.hostDoc);
@@ -33066,6 +33093,10 @@ function resolveStudioBiomeOptions(opts) {
 }
 
 const STUDIO_RAW_SOURCE_CACHE = new Map();
+
+function studioClearRawSourceCache() {
+  STUDIO_RAW_SOURCE_CACHE.clear();
+}
 
 function studiocleanRawHostEntry(raw) {
   if (!raw || typeof raw !== 'object') return raw;
@@ -39419,6 +39450,7 @@ function createDevStudioController(ctx) {
       if (typeof ctx.UI._devGeoUnsub === 'function') { try { ctx.UI._devGeoUnsub(); } catch (e) { /* ignore */ } }
       ctx.UI._devGeoUnsub = null;
       ctx.UI._devGeoSubHooked = false;
+      studioClearRawSourceCache();
       unregisterBuiltins();
     },
     playCurtainReveal: covenantHelper.playCurtainReveal,
@@ -57781,6 +57813,7 @@ function createTextFloatController(host, options) {
     }, typeof delayMs === 'number' ? delayMs : 120);
   }
   let unsubStore = null; function start() {
+    if (TF.destroyed) return;
     loadTfPrefs(); if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
       unsubStore = opts.api.store.subscribe(['prefs'], changed => {
         if (TF.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('prefs')) {
@@ -57995,19 +58028,19 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const hadAstariaWeather = globalRoot.AstariaWeather !== undefined; globalRoot.AstariaWeather = globalRoot.AstariaWeather || {};
   const previousAstariaWeather = globalRoot.AstariaWeather; const previousUiSdk = previousAstariaWeather.ui;
   const uiSdk = {
-    registerCodexPage: def => { const registered = registerGlobalCodexPage(def); if (registered && UI.codexOpen) renderCodexModal(true); return registered; },
-    unregisterCodexPage: id => { const removed = unregisterGlobalCodexPage(id); if (removed && UI.codexOpen) renderCodexModal(true); return removed; },
-    registerHudApplet: def => { registerGlobalHudApplet(def); hudRegistry.registerApplet(def); },
-    unregisterHudApplet: id => { const ok = hudRegistry.unregisterApplet(id, UI.doc); unregisterGlobalHudApplet(id); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
-    registerChatPortal: def => { registerGlobalChatPortal(def); hudRegistry.registerChatPortal(def); },
-    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); }, registerStudioPlugin: def => ctx.devStudio.getStudioRegistry().registerPlugin(def), unregisterStudioPlugin: id => ctx.devStudio.getStudioRegistry().unregisterPlugin(id),
+    registerCodexPage: def => { if (UI.destroyed) return false; const registered = registerGlobalCodexPage(def); if (registered && UI.codexOpen) renderCodexModal(true); return registered; },
+    unregisterCodexPage: id => { if (UI.destroyed) return false; const removed = unregisterGlobalCodexPage(id); if (removed && UI.codexOpen) renderCodexModal(true); return removed; },
+    registerHudApplet: def => { if (UI.destroyed) return false; registerGlobalHudApplet(def); return hudRegistry.registerApplet(def); },
+    unregisterHudApplet: id => { if (UI.destroyed) return false; const ok = hudRegistry.unregisterApplet(id, UI.doc); unregisterGlobalHudApplet(id); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
+    registerChatPortal: def => { if (UI.destroyed) return false; registerGlobalChatPortal(def); return hudRegistry.registerChatPortal(def); },
+    unregisterChatPortal: id => { if (UI.destroyed) return false; unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); }, registerStudioPlugin: def => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().registerPlugin(def); }, unregisterStudioPlugin: id => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().unregisterPlugin(id); },
     units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, sortCodexDirectoryEntries, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
   };
   globalRoot.AstariaWeather.ui = uiSdk;
   return {
-    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
-    notifyUpdated() { refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
-    renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)), closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
+    UI, setActiveTab, start() { if (UI.destroyed) return; loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
+    notifyUpdated() { if (UI.destroyed) return; refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
+    renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => { if (UI.destroyed) return null; return pageRegistry.openCodexForTerm(termName, normalizeTab(domain)); }, closePanelsForMemo() { if (UI.destroyed) return; hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
     destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
     findMap, detectMessageId };
 }

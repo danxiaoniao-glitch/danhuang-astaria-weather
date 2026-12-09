@@ -1,6 +1,6 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
-const { triggerStudioJsonDownload, resolveStudioGeoRevision } = require('../studio/studioShared');
+const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioClearRawSourceCache } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
 const { createStudioPluginRegistry } = require('../registry/studioPluginRegistry');
 const { registerBuiltinStudioPlugins, studioAuthoringDomainList } = require('../studio/studioBuiltinPlugins');
@@ -678,6 +678,7 @@ function createDevStudioController(ctx) {
       if (typeof ctx.UI._devGeoUnsub === 'function') { try { ctx.UI._devGeoUnsub(); } catch (e) { /* ignore */ } }
       ctx.UI._devGeoUnsub = null;
       ctx.UI._devGeoSubHooked = false;
+      studioClearRawSourceCache();
       unregisterBuiltins();
     },
     playCurtainReveal: covenantHelper.playCurtainReveal,

@@ -259,6 +259,10 @@ function resolveStudioBiomeOptions(opts) {
 
 const STUDIO_RAW_SOURCE_CACHE = new Map();
 
+function studioClearRawSourceCache() {
+  STUDIO_RAW_SOURCE_CACHE.clear();
+}
+
 function studiocleanRawHostEntry(raw) {
   if (!raw || typeof raw !== 'object') return raw;
   const copy = { ...raw };
@@ -856,6 +860,7 @@ module.exports = {
   studioValidateHttpImageUrl,
   studioRenderImagePreviewHtml,
   parseStudioYamlFields,
+  studioClearRawSourceCache,
   studioReadEntryFields,
   resolveStudioBiomeOptions,
   studioWarmupAuthorSources,

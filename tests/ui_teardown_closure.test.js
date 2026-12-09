@@ -185,6 +185,62 @@ test('R3 P1 lightbox destroy removes document and window keydown listeners', () 
   assert.equal(win.listenerCount('keydown'), baselineWin);
 });
 
+test('R4 P1-B destroyShortcuts removes third-party applet containers without dispose hooks', () => {
+  const { createHudAppletRegistry } = require('../src/ui/registry/hudAppletRegistry');
+  const doc = createFakeDocument();
+  const { win } = createFakeWindow(doc);
+  const host = { document: doc, top: win };
+  const registry = createHudAppletRegistry();
+  const ctx = { host, UI: { doc, modCodexFloatingBall: false, modCodexTavernPortal: false, modCodexInputButton: false } };
+  registry.registerApplet({ id: 'r4_probe', elementId: 'r4_element', label: 'R4 探针' });
+  const fallback = doc.createElement('div');
+  fallback.id = '__aw_applet_r4_probe__';
+  doc.body.appendChild(fallback);
+  registry.ensureCustomLayers(ctx, doc.body, doc);
+  assert.ok(doc.getElementById('r4_element'), 'registry-created applet element exists before destroy');
+  assert.ok(doc.getElementById('__aw_applet_r4_probe__'), 'fallback applet element exists before destroy');
+  registry.registerApplet({ id: 'r4_probe', elementId: 'r4_element_new', label: 'R4 探针替换' });
+  registry.ensureCustomLayers(ctx, doc.body, doc);
+  assert.equal(doc.getElementById('r4_element'), null, 'replacement removes the previous elementId container');
+  assert.equal(doc.getElementById('__aw_applet_r4_probe__'), null, 'replacement removes the previous fallback container');
+  assert.ok(doc.getElementById('r4_element_new'), 'replacement creates the new elementId container');
+  const fallbackAfterReplace = doc.createElement('div');
+  fallbackAfterReplace.id = '__aw_applet_r4_probe__';
+  doc.body.appendChild(fallbackAfterReplace);
+  registry.destroyShortcuts(ctx);
+  assert.equal(doc.getElementById('r4_element_new'), null, 'elementId container is removed');
+  assert.equal(doc.getElementById('__aw_applet_r4_probe__'), null, 'fallback container is removed');
+});
+
+test('R4 P1-B destroyShortcuts removes static third-party portal DOM', () => {
+  const { createHudAppletRegistry } = require('../src/ui/registry/hudAppletRegistry');
+  const doc = createFakeDocument();
+  const { win } = createFakeWindow(doc);
+  const host = { document: doc, top: win };
+  const registry = createHudAppletRegistry();
+  const ctx = { host, UI: { doc, modCodexFloatingBall: false, modCodexTavernPortal: false, modCodexInputButton: false } };
+  const menu = doc.createElement('div');
+  menu.id = 'extensionsMenu';
+  doc.body.appendChild(menu);
+  let oldClicks = 0;
+  let newClicks = 0;
+  registry.registerChatPortal({ id: 'r4_static_portal', elementId: 'r4_static_portal_el', label: '静态探针', onClick() { oldClicks += 1; } });
+  registry.mountChatPortals(doc);
+  assert.ok(doc.getElementById('r4_static_portal_el'), 'static portal node exists before destroy');
+  doc.getElementById('r4_static_portal_el').dispatch('click', {});
+  assert.equal(oldClicks, 1, 'original static portal callback is active');
+  registry.registerChatPortal({ id: 'r4_static_portal', elementId: 'r4_static_portal_el_new', label: '静态探针替换', onClick() { newClicks += 1; } });
+  registry.mountChatPortals(doc);
+  assert.equal(doc.getElementById('r4_static_portal_el'), null, 'portal replacement removes the previous elementId node');
+  const replacement = doc.getElementById('r4_static_portal_el_new');
+  assert.ok(replacement, 'portal replacement creates the new node');
+  replacement.dispatch('click', {});
+  assert.equal(oldClicks, 1, 'portal replacement cannot invoke the old callback');
+  assert.equal(newClicks, 1, 'portal replacement binds the new callback');
+  registry.destroyShortcuts(ctx);
+  assert.equal(doc.getElementById('r4_static_portal_el_new'), null, 'static portal node is removed on destroy');
+});
+
 test('R3 P1 HUD native eventOn is symmetric and third-party definitions dispose once', () => {
   const { createHudAppletRegistry } = require('../src/ui/registry/hudAppletRegistry');
   const doc = createFakeDocument();
