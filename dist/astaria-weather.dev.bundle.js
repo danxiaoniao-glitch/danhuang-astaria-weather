@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-820c326c';
+  const ASTARIA_BUILD_TOKEN = '2.1.3-dev-0d325d3d';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -22959,7 +22959,6 @@ function getAwCodexCss() {
       }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
       .aw-codex-foot {
-        position: relative; z-index: 6;
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: flex-end; gap: 8px;
         padding: 3px 7px 4px;
@@ -23084,7 +23083,7 @@ function getAwCodexCss() {
           radial-gradient(circle at 0 0, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
           radial-gradient(circle at 100% 100%, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
           var(--aw-book-page-bg);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aw-book-ink) 10%, transparent), inset 0 0 28px rgba(93, 68, 35, 0.05), 3px 3px 0 var(--aw-book-page-deep), 6px 6px 0 color-mix(in srgb, var(--aw-book-page-deep) 78%, var(--aw-book-page-bg)), -3px 3px 0 var(--aw-book-page-deep), -6px 5px 0 color-mix(in srgb, var(--aw-book-page-deep) 72%, var(--aw-book-page-bg));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aw-book-ink) 10%, transparent), inset 0 0 28px rgba(93, 68, 35, 0.05);
       }
       .aw-book-spread > [data-aw-codex-body="1"] { display: contents; }
       .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list { grid-column: 1; grid-row: 2; padding: 8px 14px 14px 14px; border-right: 0; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--aw-book-brass) 38%, transparent) transparent; }
