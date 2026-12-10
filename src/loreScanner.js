@@ -351,6 +351,25 @@ function readLoreDossier(body, domain, name, naturalSplit) {
   const split=naturalSplit||splitEntrySections(body,domain);
   const normalizedBody = stripWorkshopMeta(split.narrativeBody);
   const parsed = parseIndentedFields(normalizedBody, { indent: split.sections[0]?.indent ?? 0 });
+  const headers = parsed.lineEntries.filter(entry => entry.key);
+  const [intro, shell, child] = headers;
+  const isNamedShell = key => key === name || (domain === 'weather' && /^.+天象[-－]/.test(key));
+  // Pack expansion preserves the authored card verbatim. Reuse the W3 reader's
+  // structure and note extraction, only for a positively identified dossier shell.
+  if (intro?.value && shell && !shell.value && shell.indent === intro.indent && child?.indent > shell.indent
+      && !loreW3IsIndentKey(intro.key) && !loreW3IsIndentKey(shell.key) && isNamedShell(shell.key)) {
+    const dossier = w3ReadDossier(normalizedBody);
+    if (dossier.parent === shell.key && dossier.note && dossier.recordList.length) {
+      const recordList = dossier.recordList;
+      const cardIndent = Math.min(...recordList.map(record => record.indent));
+      const cardMargin = new RegExp(`^[ \\t]{0,${cardIndent}}`, 'gm');
+      const publicBody = recordList.filter(record => !loreScannerPrivateDossierFields.has(record.key))
+        .map(record => record.rawText.replace(cardMargin, '')).join('\n');
+      const sceneText = ['景象', '场景表现', '天象表现', '现象表现', '外观特征', '核心定义'].map(key => dossier.fields[key]).find(Boolean);
+      return { fields: dossier.fields, recordList, summary: firstSentence(sceneText), travelerNoteLabel: dossier.note.label,
+        travelerNote: dossier.note.text, publicBody, parseWarnings: dossier.warnings, unwrapped: true };
+    }
+  }
   const fields = Object.create(null);
   let first = true, afterCategory = false, key, indent, noteLabel = '', note = false;
   const noteLines = [], publicLines = [];
@@ -361,7 +380,7 @@ function readLoreDossier(body, domain, name, naturalSplit) {
     if (m && (key == null || afterCategory || m[1].length <= indent)) {
       key = m[2]; indent = m[1].length;
       // Actual weather books start with 自然天象-流星雨: etc.; generated phenomenon drafts with 名称:.
-      if (first && !m[3].trim() && (key === name || (domain === 'weather' && /^.+天象[-－]/.test(key)))) {
+      if (first && !m[3].trim() && isNamedShell(key)) {
         key = undefined; afterCategory = domain === 'weather'; publicLines.push(line); continue;
       }
       const fieldIndent=split.sections[0]?.indent??0;

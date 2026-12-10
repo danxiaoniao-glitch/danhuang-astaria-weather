@@ -121,6 +121,8 @@
 - **当楼天气单一权威**（`engine.js:377-406,657-670`；`bridge.js:315-322`；`turnCoordinator.js:1263-1276,2037-2043`）：当前大区以所在子区为代表，完成大区/局部天象裁决后，`weatherProjectCurrentObservation` 将最终 `base` 同步至当前大区、当前子区、今日 `isCurrent` 格及今日预报摘要。当前格使用 `type` 对应 `base.kind`，并复制 `label/icon` 与可用覆盖/关联信息。注入 `天色:` 使用同一 `base`；庇护区仍使用既有外界天气文案。详情 API 优先取传入快照中的子区行，不用当前池配置重抽旧快照。不覆盖其他子区、大区或非当前时段。
 - **局部偶遇命中 DTO**：`snapshot.localSurprise`、`currentRegion.localSurprise`、`currentSubRegion.localSurprise` 与当前地点的 `getRegionDetailView(...).localSurprise` 为 `null` 或 `{ kind, tier, name, summary, icon, effects, overridesBase }`，实时命中对象另含目录 `entry`。`effects` 是归一化天象修正，`overridesBase` 表示是否实际变更底色；即使不覆写，`base` 和当前格也带 `localSurpriseName/localSurpriseTier`。只有实际底色覆写才按原规则记录 `overrideBy/overriddenFrom`。当地 `candidates` 内 `channel: 'local'` 的命中项额外带 `picked: true / effects / overridesBase`，原 `probability/probPct` 不改。非当前地点详情不回传该命中。
 - **天象自然 YAML 与旧资料卡兼容**（`catalog/xsmLexiconCatalog.js`、`xsmYamlCompiler.js`、`loreScanner.js:715-814`）：识别 `自然/元素/星穹/魔力/神恩/尊位/灾厄/微观天象-词条名:`（含全角标点，可在作者手记后）；含 V2 规则字段的分类头经安全 YAML→IR→校验，识别 `出现大区/出现子区/出现城市/区域`、排除项、`出现地貌`、`时令/触发时段`、`天色前提`、`三维约束`、层级和图标。三层地理通过 `geo.dossierScope` 编译为 `v2GeoScope`，仍是并集，不与传统地理限制强行相交；`天色前提` 保留 AND 组、OR 候选和排除语义，三轴区间走闭区间校验。包装字段进入资料卡层，显式结构规则仍走原三层合并路径；分类头只有层级/图标等展示字段时，不打开 V2 自然规则模式。规则行从叙事副本剥离，原始世界书、作者手记、景象及钩子保留。
+- **总集档案解壳**：`expandWorldbookPackRows` 保留拆包正文和作者源；`readLoreDossier` 遇到任意标签的前置手记、同级条目名（或分类天象名）外壳及其缩进子字段时，复用 W3 档案读取器，独立返回手记和字段记录。公开正文去外壳并消去字段块公共缩进，但保留段内的相对缩进；因此 `稀有权重` 与 `跨槽改写` 同级而非互相附属。解析兼容散装书，原始世界书不写回。
+- **现象权重**：现象在规则合并后兼容 `weight` 和 `baseWeight`，接受自然 YAML `抽选调度.稀有权重`；没有合法显式权重时才按烈度回退。W3 已编译的性质、烈度、归卷为档案推断缺失时的回退值。
 - **星穹与菲欧娜星历**：v2.1 起全面移除旧版硬编码星穹随机提示词，星穹条目归入静态图鉴典藏；`loreScannerEvaluateEphemeris` 只读识别社区菲欧娜实时星历世界书。
 
 ### 3.2 四道硬门控、静态材料虚拟蓝灯与双线披露契约
