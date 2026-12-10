@@ -246,7 +246,12 @@ function splitShellRefreshMobileBar(shell) {
 function splitShellSync(codexModal, shell, ctx) {
   shell._ctx = ctx || shell._ctx || {};
   const activeCtx = shell._ctx;
-  if (codexModal) syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host);
+  if (codexModal) {
+    syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host);
+    const rawScale = Number(activeCtx.UI && activeCtx.UI.fontScale);
+    const fontScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.85, Math.min(1.25, rawScale)) : 1;
+    codexModal.style?.setProperty?.('--aw-font-scale', String(fontScale));
+  }
   const pages = splitShellResolvePages(activeCtx);
   const activeDomain = (activeCtx.activeDomain)
     || (activeCtx.UI && activeCtx.UI.codexDomain)

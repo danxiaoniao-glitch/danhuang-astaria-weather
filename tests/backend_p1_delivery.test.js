@@ -13,6 +13,7 @@ const { buildVirtualGreenLightIndex, buildWorldMaterialsPrompt, w3EntryRef } = r
 const { readRecentSignalChat } = require('../src/dossierParser');
 const { createHostReaders, hostIsCompletedAssistant } = require('../src/hostResolver');
 const { fetchAndRunCdnBundle } = require('../src/cdnUpdater');
+const { SCRIPT_VERSION } = require('../src/versioning');
 
 const monster = { name: '雾甲兽', codexId: 'creature:雾甲兽', silhouette: '模糊剪影', fragments: [{ label: '外形', key: 'appearance', text: '粗鳞', group: 'field' }] };
 const plant = { name: '月光花', id: 'plant:月光花', subkind: 'plant', admission: { channel: 'plant_pool', poolEligible: true },
@@ -144,7 +145,7 @@ test('loaded replacement registers before teardown; failure after staging leaves
     getVariables: () => ({}), console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, setInterval, clearInterval };
   host.window = host; host.top = host;
   const sandbox = vm.createContext(host);
-  const cfg = { repo: 'a/b', targetVersion: '2.1.4' };
+  const cfg = { repo: 'a/b', targetVersion: SCRIPT_VERSION };
   const fetcher = async () => ({ ok: true, text: async () => code });
   const options = { fetcher, closePanels: () => events.push('close'), dryRunExecutor: body => {
     vm.runInContext(body, sandbox);
@@ -161,7 +162,7 @@ test('loaded replacement registers before teardown; failure after staging leaves
   const success = await fetchAndRunCdnBundle(host, cfg, { ...options, dryRunExecutor: body => vm.runInContext(body, sandbox) });
   try {
     assert.equal(success.ok, true);
-    assert.deepEqual([success.requestedRef, success.actualRef, success.remoteVersion], ['v2.1.4', 'v2.1.4', '2.1.4']);
+    assert.deepEqual([success.requestedRef, success.actualRef, success.remoteVersion], [`v${SCRIPT_VERSION}`, `v${SCRIPT_VERSION}`, SCRIPT_VERSION]);
     assert.deepEqual(events, ['close', 'teardown']);
     assert.notEqual(host.__astariaActiveToken, token);
   } finally { if (host.__astariaWeatherTeardown !== oldTeardown) host.__astariaWeatherTeardown?.(); }

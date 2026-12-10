@@ -446,6 +446,8 @@ function ensureCodexModalHost(host, UI, helpers) {
     const mountHost = resolveTopLevelMountHost(topDoc);
     if (mountHost && UI.codexModal.parentElement !== mountHost) mountHost.appendChild(UI.codexModal);
     UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
+    const topFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
+    UI.codexModal.style?.setProperty?.('--aw-font-scale', String(topFontScale));
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
     if (!UI.codexModal._awThemeSyncBound) {
       const topWin = topDoc.defaultView || (host && (host.top || host)) || null;
@@ -496,6 +498,8 @@ function ensureCodexModalHost(host, UI, helpers) {
       anchor.appendChild(UI.codexModal);
     }
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
+    const localFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
+    UI.codexModal.style?.setProperty?.('--aw-font-scale', String(localFontScale));
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
     try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;

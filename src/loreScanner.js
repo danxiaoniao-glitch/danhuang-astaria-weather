@@ -147,7 +147,10 @@ function collectFields(content, labels) {
 function extractImageUrls(rawContent, labels = ['图鉴配图', '配图', '插图', '图片']) {
   const lines = stripWorkshopMeta(rawContent).split(/\r?\n/), urls = [];
   const add=text=>{
-    const tokens=String(text||'').replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
+    const normalized=String(text||'')
+      .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g,' $1 ')
+      .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,(_,q1,q2,q3)=>` ${q1||q2||q3||''} `);
+    const tokens=normalized.replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
     if(!tokens.length||tokens.some(url=>!/^https?:\/\//i.test(url)))return false;
     const parsed=[];
     for(const url of tokens){

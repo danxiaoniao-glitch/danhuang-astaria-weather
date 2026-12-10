@@ -181,13 +181,13 @@ function createMasterControlCodexPage(ctx) {
       : '<div class="aw-note-muted">无拦截跳过或世界书解析告警</div>';
 
     const payloadsHtml = injectedPayloads.length
-      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:10px">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,var(--aw-book-page-bg));font-size:9.8px;line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
+      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:calc(11px * var(--aw-font-scale, 1))">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,var(--aw-book-page-bg));font-size:calc(10.5px * var(--aw-font-scale, 1));line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
       : '<div class="aw-note-muted">本轮无非空槽位写入</div>';
 
-    return `<div style="display:flex;flex-direction:column;gap:5px;font-size:10.2px;line-height:1.45" data-aw-debug-report-content="1">
+    return `<div style="display:flex;flex-direction:column;gap:5px;font-size:calc(11px * var(--aw-font-scale, 1));line-height:1.45" data-aw-debug-report-content="1">
       <div data-aw-debug-sec="summary" style="padding:4px 7px;border-radius:6px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 45%,transparent)">
         <div><b>轮次与坐标汇总</b> ｜ 修订 #${esc(String(report.revision ?? 0))} · 楼层 #${esc(String(report.floor ?? coord.msgId ?? '-'))} · ${esc(placeStr)} · ${esc(timeStr)}</div>
-        <div class="aw-note-muted" style="font-size:9.8px">天色：${esc(weatherStr)} ｜ 神秘学：${coord.occultEnabled ? '已开启' : '已关闭'} ｜ 实际注入 ${esc(String(totals.delivered ?? delivered.length))} 条 ｜ 写入 ${esc(String(totals.injectedPayloads ?? injectedPayloads.length))} 槽（${esc(String(totals.estimatedChars ?? 0))} 字 / 约 ${esc(String(totals.estimatedTokens ?? 0))} Tokens）</div>
+        <div class="aw-note-muted" style="font-size:calc(10.5px * var(--aw-font-scale, 1))">天色：${esc(weatherStr)} ｜ 神秘学：${coord.occultEnabled ? '已开启' : '已关闭'} ｜ 实际注入 ${esc(String(totals.delivered ?? delivered.length))} 条 ｜ 写入 ${esc(String(totals.injectedPayloads ?? injectedPayloads.length))} 槽（${esc(String(totals.estimatedChars ?? 0))} 字 / 约 ${esc(String(totals.estimatedTokens ?? 0))} Tokens）</div>
       </div>
       <div data-aw-debug-sec="delivered" style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
         <div style="font-weight:700;margin-bottom:2px">实际注入与触发原因 (delivered · ${delivered.length})</div>
@@ -206,7 +206,7 @@ function createMasterControlCodexPage(ctx) {
         ${payloadsHtml}
       </details>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
-        <span class="aw-note-muted" style="font-size:9.5px">仅只读展示内存中最近一轮提交快照，不写入聊天变量或 localStorage</span>
+        <span class="aw-note-muted" style="font-size:calc(10.5px * var(--aw-font-scale, 1))">仅只读展示内存中最近一轮提交快照，不写入聊天变量或 localStorage</span>
         <button type="button" class="aw-chip aw-chip--on" data-aw-debug-copy-report="1">复制本轮调试报告</button>
       </div>
       ${UI.debugCopyStatusMsg ? `<div class="aw-mod-desc" data-aw-debug-status="1" style="font-weight:600;color:var(--aw-book-brass,#7a5c2e)">${esc(UI.debugCopyStatusMsg)}</div>` : '<div class="aw-mod-desc" data-aw-debug-status="1"></div>'}
@@ -434,7 +434,7 @@ function createMasterControlCodexPage(ctx) {
     let modulesHtml = '<section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
-        ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10px;color:var(--theme-text-secondary,#5c4935)">
+        ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:calc(11px * var(--aw-font-scale, 1));color:var(--theme-text-secondary,#5c4935)">
             <span>浮窗字号</span>
             <button type="button" class="aw-mini-step" data-aw-float-fs="-1" title="减小浮窗字号">-</button>
             <button type="button" class="aw-chip" data-aw-float-fs-reset="1" title="点击恢复默认 15px" style="padding:1px 6px">${UI.textFloatFontSize}px</button>
@@ -498,7 +498,7 @@ function createMasterControlCodexPage(ctx) {
     entryHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px" data-aw-bracket-box="1">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <span class="aw-mod-name">正文天象识别框</span>
-        <span style="font-size:10px;opacity:0.86">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
+        <span style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.86">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap">
         ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
@@ -580,7 +580,7 @@ function createMasterControlCodexPage(ctx) {
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px;grid-column:1 / -1"><span>天象/现象被动蓝灯共用上限 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capWeatherPheno" value="${esc(String(UI.wakeQuotaDraft?.capWeatherPheno ?? wakeQuota.capWeatherPheno ?? 1))}"></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
-            <span class="aw-note-muted" style="font-size:10px">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
+            <span class="aw-note-muted" style="font-size:calc(11px * var(--aw-font-scale, 1))">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
             <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
               <button type="button" class="aw-chip" data-aw-wake-quota-reset="1">恢复默认配额</button>
               <button type="button" class="aw-chip aw-chip--on" data-aw-wake-quota-save="1">保存配额</button>
@@ -641,20 +641,20 @@ function createMasterControlCodexPage(ctx) {
           <span>${esc(verState.compatLine)}</span>
           ${compatSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(compatSwitchTarget.ver)}">${esc(compatSwitchTarget.label)}</button>` : ''}
         </div>
-        <div class="aw-ver-row" style="opacity:0.86;font-size:10px">
+        <div class="aw-ver-row" style="opacity:0.86;font-size:calc(11px * var(--aw-font-scale, 1))">
           <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
           ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
         </div>
         ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-        <label style="font-size:10px;opacity:0.8">目标版本</label>
+        <label style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.8">目标版本</label>
         <input type="text" class="aw-master-input" style="width:76px;flex:0 0 auto" data-aw-cdn-ver="1" ${UI.cdnSwitching ? 'readonly' : ''} value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
         <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1" ${UI.cdnSwitching ? 'disabled' : ''}>${UI.cdnSwitching ? '切换中…' : '拉取更新'}</button>
         <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1" ${UI.cdnSwitching ? 'disabled' : ''}>${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
         <button type="button" class="aw-chip" data-aw-ver-adv-toggle="1" aria-expanded="${verAdvOpen ? 'true' : 'false'}">${verAdvOpen ? '收起高级源 ▴' : '高级源与仓库 ▾'}</button>
       </div>
-      <div data-aw-ver-adv-panel="1" ${verAdvOpen ? '' : 'hidden'} style="font-size:10px;opacity:0.85;margin-top:4px;min-width:0;overflow-wrap:anywhere">
+      <div data-aw-ver-adv-panel="1" ${verAdvOpen ? '' : 'hidden'} style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.85;margin-top:4px;min-width:0;overflow-wrap:anywhere">
         <div style="margin-bottom:4px">官方源：${esc(cdnCfg.repo || defaultRepo)} · 当前内核 v${esc(curVer)}</div>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
           <input type="text" class="aw-master-input" style="flex:1;min-width:0" data-aw-cdn-repo="1" ${UI.cdnSwitching ? 'readonly' : ''} value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
@@ -678,7 +678,7 @@ function createMasterControlCodexPage(ctx) {
     let feedbackHtml = `<section class="aw-master-card" data-aw-master-card="feedback"><h3>问题反馈</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
         <span class="aw-mod-name">问题反馈与交流窗口</span>
-        <span style="font-size:10px;opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
+        <span style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
       </button>
       ${UI.feedbackOpen ? `<div class="aw-fb-box" data-aw-fb-panel="1">
         <div style="display:flex;gap:4px;flex-wrap:wrap">${fbCats}</div>
@@ -692,12 +692,12 @@ function createMasterControlCodexPage(ctx) {
           <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
         </div>
         ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--theme-primary-bg, #8b3a2b)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
-        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
+        <div class="aw-mod-desc" style="font-size:calc(10.5px * var(--aw-font-scale, 1));opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
       </div>` : ''}
     </div>`;
 
     feedbackHtml += '</section>';
-    const noteHtml = '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
+    const noteHtml = '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:calc(11px * var(--aw-font-scale, 1))">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
     const html = `<div class="aw-master-grid"><div class="aw-master-col">${modulesHtml}${entryHtml}</div><div class="aw-master-col">${advancedHtml}${versionHtml}${feedbackHtml}${noteHtml}</div></div>`;
     const prevWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     const prevScrollTop = prevWbEl ? (prevWbEl.scrollTop || 0) : 0;

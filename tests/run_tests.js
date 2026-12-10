@@ -4519,7 +4519,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: '2.1.4', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: '2.1.5', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -5267,7 +5267,22 @@ function assertCreatureIllustration(container, doc, imageClass, entry, concealed
     lightbox.remove();
   }
   img.onerror();
-  assert.equal(container.querySelector('[data-aw-creature-image]'), null);
+  if (imageClass === 'aw-codex-img') {
+    assert.ok(container.querySelector('[data-aw-creature-image]'), 'codex illustration wrapper stays in DOM on error');
+    assert.equal(img.style.display, 'none');
+    const errBox = container.querySelector('[data-aw-img-err="1"]');
+    assert.ok(errBox && errBox.style.display === 'flex');
+    const errMsg = container.querySelector('.aw-codex-img-err-msg') || errBox;
+    const errText = `${errBox.innerHTML || ''} ${errBox.getAttribute?.('data-aw-img-err-msg') || ''} ${errMsg?.innerHTML || ''} ${errMsg?.textContent || ''}`;
+    if (concealed) {
+      assert.ok(!errText.includes(entry.imageUrl) && !errText.includes(entry.name));
+      assert.ok(errText.includes('未收录剪影加载失败'));
+    } else {
+      assert.ok(errText.includes('配图加载失败'));
+    }
+  } else {
+    assert.equal(container.querySelector('[data-aw-creature-image]'), null);
+  }
 }
 
 test('Creature illustrations accept only HTTP(S) links and never become dossier prose', () => {
@@ -6409,7 +6424,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 }));
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '2.1.4');
+  assert.strictEqual(SCRIPT_VERSION, '2.1.5');
   assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');

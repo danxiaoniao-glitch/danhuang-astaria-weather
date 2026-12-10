@@ -300,6 +300,15 @@ function cleanIllustrationUrl(rawUrl) {
   return '';
 }
 
+function extractIllustrationHostLabel(rawUrl) {
+  try {
+    const h = new URL(String(rawUrl || '')).hostname;
+    return h ? String(h).replace(/^www\./i, '') : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 function renderCodexIllustrationHtml(spec) {
   const s = spec || {};
   const url = cleanIllustrationUrl(s.imageUrl);
@@ -319,6 +328,10 @@ function renderCodexIllustrationHtml(spec) {
     return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette"${boxAttrs}>
       <div class="aw-codex-img-wrap${wrapExtraCls} aw-codex-img-wrap--silhouette aw-codex-img-wrap--peekable" data-aw-silhouette-peek="1"${wrapAttrs}>
         <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
+        <div class="aw-codex-img-err aw-codex-img-err--silhouette" data-aw-img-err="1" data-aw-img-err-msg="未收录剪影加载失败（宿主网络或图床受限）" style="display:none">
+          <span class="aw-codex-img-err-msg">未收录剪影加载失败（宿主网络或图床受限）</span>
+          <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试</button>
+        </div>
       </div>
       <button type="button" class="aw-codex-peek-bar" data-aw-silhouette-peek-btn="1">
         <span>点击黑影偷偷看一眼 · 切走自动盖回</span>
@@ -330,6 +343,8 @@ function renderCodexIllustrationHtml(spec) {
   const titleAttr = (!concealed || s.nameRevealed) ? ' title="点击放大查看高清原图"' : '';
   const zoomAttr = `${s.legacyZoomAttr ? ` ${s.legacyZoomAttr}="1"` : ''} data-aw-img-zoom="1"`;
   const peekedCls = isPeekedImage ? ' aw-codex-img--peek-revealed' : '';
+  const hostLabel = (!concealed || s.nameRevealed || isPeekedImage) ? extractIllustrationHostLabel(url) : '';
+  const hostNoteHtml = hostLabel ? `<span class="aw-codex-img-err-host">图床：${esc(hostLabel)}</span>` : '';
 
   const peekStatusBar = isPeekedImage
     ? `<div class="aw-codex-peek-bar aw-codex-peek-bar--active" data-aw-silhouette-peek-status="1">
@@ -342,6 +357,11 @@ function renderCodexIllustrationHtml(spec) {
     <div class="aw-codex-img-wrap${wrapExtraCls}"${zoomAttr}${titleAttr}${wrapAttrs}>
       <img class="aw-codex-img${imgExtraCls}${peekedCls}" src="${esc(url)}" alt="${esc(altText)}" loading="lazy"${imgAttrs}>
       <button type="button" class="aw-codex-zoom-btn" data-aw-img-zoom-btn="1" aria-label="放大查看原图">${ZOOM_ICON_SVG}</button>
+      <div class="aw-codex-img-err" data-aw-img-err="1" data-aw-img-err-msg="配图加载失败（宿主网络或图床受限）" style="display:none">
+        <span class="aw-codex-img-err-msg">配图加载失败（宿主网络或图床受限）</span>
+        ${hostNoteHtml}
+        <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试加载</button>
+      </div>
     </div>
     ${peekStatusBar}
   </div>`;
@@ -364,19 +384,60 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   const wrap = findEl('.aw-codex-img-wrap');
   const img = (wrap && typeof wrap.querySelector === 'function' && wrap.querySelector('.aw-codex-img'))
     || findEl('.aw-codex-img');
+  const errPanel = (wrap && typeof wrap.querySelector === 'function' && wrap.querySelector('[data-aw-img-err="1"]'))
+    || findEl('[data-aw-img-err="1"]');
+  const retryBtn = (errPanel && typeof errPanel.querySelector === 'function' && errPanel.querySelector('[data-aw-img-retry="1"]'))
+    || findEl('[data-aw-img-retry="1"]');
+  const zoomBtn = findEl('[data-aw-img-zoom-btn="1"]');
+  const isSilBox = Boolean(box && box.getAttribute && box.getAttribute('data-aw-img-box') === 'silhouette');
+
+  const markErrorState = hasErr => {
+    if (box && typeof box.setAttribute === 'function') {
+      if (hasErr) box.setAttribute('data-aw-img-error', '1');
+      else if (typeof box.removeAttribute === 'function') box.removeAttribute('data-aw-img-error');
+    }
+    if (wrap && typeof wrap.setAttribute === 'function') {
+      if (hasErr) wrap.setAttribute('data-aw-img-error', '1');
+      else if (typeof wrap.removeAttribute === 'function') wrap.removeAttribute('data-aw-img-error');
+    }
+    if (img && img.style) img.style.display = hasErr ? 'none' : '';
+    if (zoomBtn && zoomBtn.style) zoomBtn.style.display = hasErr ? 'none' : '';
+    if (errPanel && errPanel.style) errPanel.style.display = hasErr ? 'flex' : 'none';
+  };
+
   if (img) {
+    img.onload = () => {
+      markErrorState(false);
+    };
     img.onerror = () => {
-      if (wrap && typeof wrap.remove === 'function') wrap.remove();
-      if (box && typeof box.remove === 'function') box.remove();
-      if (box && box.style) box.style.display = 'none';
-      if (wrap && wrap.style) wrap.style.display = 'none';
+      markErrorState(true);
+      if (isSilBox) {
+        if (typeof img.removeAttribute === 'function') img.removeAttribute('src');
+        else img.src = '';
+      }
     };
   }
 
-  const isSilBox = Boolean(box && box.getAttribute && box.getAttribute('data-aw-img-box') === 'silhouette');
+  if (retryBtn) {
+    retryBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      markErrorState(false);
+      if (img) {
+        const retrySeq = (Number(img._awRetrySeq) || 0) + 1;
+        img._awRetrySeq = retrySeq;
+        const sep = url.includes('?') ? '&' : '?';
+        const retryUrl = /^https?:\/\//i.test(url) ? `${url}${sep}_aw_retry=${retrySeq}` : url;
+        if (typeof img.setAttribute === 'function') img.setAttribute('src', retryUrl);
+        img.src = retryUrl;
+      }
+    };
+  }
+
   const peekBtn = findEl('[data-aw-silhouette-peek-btn="1"]');
   const handlePeekFlip = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
+    const tgt = ev && ev.target;
+    if (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1') return;
     if (typeof s.onToggleImagePeek === 'function') {
       s.onToggleImagePeek(true);
     }
@@ -397,9 +458,11 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   }
 
   const zoomWrap = findEl('[data-aw-img-zoom="1"]');
-  const zoomBtn = findEl('[data-aw-img-zoom-btn="1"]');
   const handleOpenLightbox = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
+    const tgt = ev && ev.target;
+    if (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1') return;
+    if (wrap && wrap.getAttribute && wrap.getAttribute('data-aw-img-error') === '1') return;
     const displayTitle = (!s.concealed || s.nameRevealed)
       ? String(s.title || '')
       : String(s.maskedTitle || '未知图鉴原图');

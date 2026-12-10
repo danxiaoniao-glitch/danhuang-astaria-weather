@@ -743,6 +743,12 @@ function createHudAppletRegistry(initialOpts) {
     const UI = c.UI || {};
     if (typeof c.applyBadgeScale === 'function') c.applyBadgeScale();
 
+    const cm = UI.codexModal;
+    if (cm && cm.style && typeof cm.style.setProperty === 'function') {
+      const fontScale = Number.isFinite(Number(UI.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
+      cm.style.setProperty('--aw-font-scale', String(fontScale));
+    }
+
     const dc = UI.detailCard;
     if (dc && dc.style) {
       if (typeof dc.style.setProperty === 'function') {

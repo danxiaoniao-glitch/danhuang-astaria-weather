@@ -1,7 +1,7 @@
-// @version v2.1.4
+// @version v2.1.5
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.1.4)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.1.5)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.4-dev-e67bd06f';
+  const ASTARIA_BUILD_TOKEN = '2.1.5-dev-49e63fa4';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -4789,7 +4789,7 @@ function expandWorldbookPackRows(rows) {
 // Three-part Semantic Versioning (Major.Minor.Patch), Decoupled Worldbook Baseline & Remote Update Checker
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
-const SCRIPT_VERSION = '2.1.4';
+const SCRIPT_VERSION = '2.1.5';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -6845,7 +6845,10 @@ function collectFields(content, labels) {
 function extractImageUrls(rawContent, labels = ['图鉴配图', '配图', '插图', '图片']) {
   const lines = stripWorkshopMeta(rawContent).split(/\r?\n/), urls = [];
   const add=text=>{
-    const tokens=String(text||'').replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
+    const normalized=String(text||'')
+      .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g,' $1 ')
+      .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,(_,q1,q2,q3)=>` ${q1||q2||q3||''} `);
+    const tokens=normalized.replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
     if(!tokens.length||tokens.some(url=>!/^https?:\/\//i.test(url)))return false;
     const parsed=[];
     for(const url of tokens){
@@ -20600,6 +20603,8 @@ function ensureCodexModalHost(host, UI, helpers) {
     const mountHost = resolveTopLevelMountHost(topDoc);
     if (mountHost && UI.codexModal.parentElement !== mountHost) mountHost.appendChild(UI.codexModal);
     UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
+    const topFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
+    UI.codexModal.style?.setProperty?.('--aw-font-scale', String(topFontScale));
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
     if (!UI.codexModal._awThemeSyncBound) {
       const topWin = topDoc.defaultView || (host && (host.top || host)) || null;
@@ -20650,6 +20655,8 @@ function ensureCodexModalHost(host, UI, helpers) {
       anchor.appendChild(UI.codexModal);
     }
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
+    const localFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
+    UI.codexModal.style?.setProperty?.('--aw-font-scale', String(localFontScale));
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
     try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
@@ -21825,6 +21832,15 @@ function cleanIllustrationUrl(rawUrl) {
   return '';
 }
 
+function extractIllustrationHostLabel(rawUrl) {
+  try {
+    const h = new URL(String(rawUrl || '')).hostname;
+    return h ? String(h).replace(/^www\./i, '') : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 function renderCodexIllustrationHtml(spec) {
   const s = spec || {};
   const url = cleanIllustrationUrl(s.imageUrl);
@@ -21844,6 +21860,10 @@ function renderCodexIllustrationHtml(spec) {
     return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette"${boxAttrs}>
       <div class="aw-codex-img-wrap${wrapExtraCls} aw-codex-img-wrap--silhouette aw-codex-img-wrap--peekable" data-aw-silhouette-peek="1"${wrapAttrs}>
         <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
+        <div class="aw-codex-img-err aw-codex-img-err--silhouette" data-aw-img-err="1" data-aw-img-err-msg="未收录剪影加载失败（宿主网络或图床受限）" style="display:none">
+          <span class="aw-codex-img-err-msg">未收录剪影加载失败（宿主网络或图床受限）</span>
+          <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试</button>
+        </div>
       </div>
       <button type="button" class="aw-codex-peek-bar" data-aw-silhouette-peek-btn="1">
         <span>点击黑影偷偷看一眼 · 切走自动盖回</span>
@@ -21855,6 +21875,8 @@ function renderCodexIllustrationHtml(spec) {
   const titleAttr = (!concealed || s.nameRevealed) ? ' title="点击放大查看高清原图"' : '';
   const zoomAttr = `${s.legacyZoomAttr ? ` ${s.legacyZoomAttr}="1"` : ''} data-aw-img-zoom="1"`;
   const peekedCls = isPeekedImage ? ' aw-codex-img--peek-revealed' : '';
+  const hostLabel = (!concealed || s.nameRevealed || isPeekedImage) ? extractIllustrationHostLabel(url) : '';
+  const hostNoteHtml = hostLabel ? `<span class="aw-codex-img-err-host">图床：${esc(hostLabel)}</span>` : '';
 
   const peekStatusBar = isPeekedImage
     ? `<div class="aw-codex-peek-bar aw-codex-peek-bar--active" data-aw-silhouette-peek-status="1">
@@ -21867,6 +21889,11 @@ function renderCodexIllustrationHtml(spec) {
     <div class="aw-codex-img-wrap${wrapExtraCls}"${zoomAttr}${titleAttr}${wrapAttrs}>
       <img class="aw-codex-img${imgExtraCls}${peekedCls}" src="${esc(url)}" alt="${esc(altText)}" loading="lazy"${imgAttrs}>
       <button type="button" class="aw-codex-zoom-btn" data-aw-img-zoom-btn="1" aria-label="放大查看原图">${ZOOM_ICON_SVG}</button>
+      <div class="aw-codex-img-err" data-aw-img-err="1" data-aw-img-err-msg="配图加载失败（宿主网络或图床受限）" style="display:none">
+        <span class="aw-codex-img-err-msg">配图加载失败（宿主网络或图床受限）</span>
+        ${hostNoteHtml}
+        <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试加载</button>
+      </div>
     </div>
     ${peekStatusBar}
   </div>`;
@@ -21889,19 +21916,60 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   const wrap = findEl('.aw-codex-img-wrap');
   const img = (wrap && typeof wrap.querySelector === 'function' && wrap.querySelector('.aw-codex-img'))
     || findEl('.aw-codex-img');
+  const errPanel = (wrap && typeof wrap.querySelector === 'function' && wrap.querySelector('[data-aw-img-err="1"]'))
+    || findEl('[data-aw-img-err="1"]');
+  const retryBtn = (errPanel && typeof errPanel.querySelector === 'function' && errPanel.querySelector('[data-aw-img-retry="1"]'))
+    || findEl('[data-aw-img-retry="1"]');
+  const zoomBtn = findEl('[data-aw-img-zoom-btn="1"]');
+  const isSilBox = Boolean(box && box.getAttribute && box.getAttribute('data-aw-img-box') === 'silhouette');
+
+  const markErrorState = hasErr => {
+    if (box && typeof box.setAttribute === 'function') {
+      if (hasErr) box.setAttribute('data-aw-img-error', '1');
+      else if (typeof box.removeAttribute === 'function') box.removeAttribute('data-aw-img-error');
+    }
+    if (wrap && typeof wrap.setAttribute === 'function') {
+      if (hasErr) wrap.setAttribute('data-aw-img-error', '1');
+      else if (typeof wrap.removeAttribute === 'function') wrap.removeAttribute('data-aw-img-error');
+    }
+    if (img && img.style) img.style.display = hasErr ? 'none' : '';
+    if (zoomBtn && zoomBtn.style) zoomBtn.style.display = hasErr ? 'none' : '';
+    if (errPanel && errPanel.style) errPanel.style.display = hasErr ? 'flex' : 'none';
+  };
+
   if (img) {
+    img.onload = () => {
+      markErrorState(false);
+    };
     img.onerror = () => {
-      if (wrap && typeof wrap.remove === 'function') wrap.remove();
-      if (box && typeof box.remove === 'function') box.remove();
-      if (box && box.style) box.style.display = 'none';
-      if (wrap && wrap.style) wrap.style.display = 'none';
+      markErrorState(true);
+      if (isSilBox) {
+        if (typeof img.removeAttribute === 'function') img.removeAttribute('src');
+        else img.src = '';
+      }
     };
   }
 
-  const isSilBox = Boolean(box && box.getAttribute && box.getAttribute('data-aw-img-box') === 'silhouette');
+  if (retryBtn) {
+    retryBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      markErrorState(false);
+      if (img) {
+        const retrySeq = (Number(img._awRetrySeq) || 0) + 1;
+        img._awRetrySeq = retrySeq;
+        const sep = url.includes('?') ? '&' : '?';
+        const retryUrl = /^https?:\/\//i.test(url) ? `${url}${sep}_aw_retry=${retrySeq}` : url;
+        if (typeof img.setAttribute === 'function') img.setAttribute('src', retryUrl);
+        img.src = retryUrl;
+      }
+    };
+  }
+
   const peekBtn = findEl('[data-aw-silhouette-peek-btn="1"]');
   const handlePeekFlip = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
+    const tgt = ev && ev.target;
+    if (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1') return;
     if (typeof s.onToggleImagePeek === 'function') {
       s.onToggleImagePeek(true);
     }
@@ -21922,9 +21990,11 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   }
 
   const zoomWrap = findEl('[data-aw-img-zoom="1"]');
-  const zoomBtn = findEl('[data-aw-img-zoom-btn="1"]');
   const handleOpenLightbox = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
+    const tgt = ev && ev.target;
+    if (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1') return;
+    if (wrap && wrap.getAttribute && wrap.getAttribute('data-aw-img-error') === '1') return;
     const displayTitle = (!s.concealed || s.nameRevealed)
       ? String(s.title || '')
       : String(s.maskedTitle || '未知图鉴原图');
@@ -22759,13 +22829,13 @@ function getAwBaseAndCommonCss() {
         color: var(--theme-primary-text, #fffaf0);
         border-color: var(--theme-primary-bg, #8b3a2b);
       }
-      .aw-btn--mini { padding: 4px 8px; font-size: 10.5px; font-weight: 500; }
+      .aw-btn--mini { padding: 4px 8px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 500; }
       .aw-btn--master {
         padding: 4px 8px; min-width: 28px; justify-content: center;
-        font-size: 10.5px; opacity: 0.92;
+        font-size: calc(11px * var(--aw-font-scale, 1)); opacity: 0.92;
       }
       .aw-btn--fold {
-        padding: 4px 9px; font-size: 10.5px; font-weight: 600;
+        padding: 4px 9px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600;
       }
       .aw-btn--disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.5); }
       .aw-red-dot {
@@ -22779,7 +22849,7 @@ function getAwBaseAndCommonCss() {
       }
       .aw-tag-pill {
         display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
-        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; line-height: 1.2;
+        padding: 1px 6px; border-radius: 999px; font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 600; line-height: 1.2;
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
         color: var(--theme-primary-bg, #8b3a2b);
@@ -22788,7 +22858,7 @@ function getAwBaseAndCommonCss() {
       .aw-slider { width: 100%; accent-color: var(--theme-primary-bg, #8b3a2b); cursor: pointer; height: 18px; touch-action: pan-x; }
       .aw-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
       .aw-chip {
-        padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
+        padding: 2px 7px; border-radius: 999px; font-size: calc(11px * var(--aw-font-scale, 1)); cursor: pointer;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
         color: var(--theme-text-primary, #2b2015);
@@ -22805,14 +22875,14 @@ function getAwBaseAndCommonCss() {
         color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: 11px; flex-shrink: 0;
       }
       .aw-card-sec { margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); }
-      .aw-sec-label { font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
-      .aw-note-muted { font-size: calc(10.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
+      .aw-sec-label { font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
+      .aw-note-muted { font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
       .aw-mod-token-details { margin: 0 0 4px; }
       .aw-mod-token-stats {
         margin: 3px 0 0; padding: 5px 7px; border-radius: 6px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 70%, transparent);
-        color: var(--theme-text-secondary, #5a4632); font-size: 10px; line-height: 1.48;
+        color: var(--theme-text-secondary, #5a4632); font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.48;
       }
       .aw-token-details > summary {
         cursor: pointer; user-select: none; list-style: none;
@@ -22820,7 +22890,7 @@ function getAwBaseAndCommonCss() {
       }
       .aw-token-details > summary::-webkit-details-marker { display: none; }
       .aw-token-summary-hint {
-        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: 9.8px;
+        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: calc(10.5px * var(--aw-font-scale, 1));
       }
       .aw-token-breakdown {
         margin-top: 5px; padding-top: 5px;
@@ -22831,7 +22901,7 @@ function getAwBaseAndCommonCss() {
         display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap;
       }
       .aw-token-row--sub {
-        font-size: 9.5px; color: var(--theme-text-muted, #7d6b56); padding-left: 8px;
+        font-size: calc(10.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); padding-left: 8px;
       }
       .aw-token-row--total {
         margin-top: 2px; padding-top: 3px;
@@ -23644,7 +23714,7 @@ function codexNarrowLayoutCss(scope) {
         }
         ${S} .aw-codex-head-actions::-webkit-scrollbar { display: none; }
         ${S} .aw-codex-head-actions > * { flex: 0 0 auto; }
-        ${S} .aw-codex-head .aw-chip { height: 22px; padding: 0 7px; font-size: 10px; }
+        ${S} .aw-codex-head .aw-chip { height: 22px; padding: 0 7px; font-size: calc(11px * var(--aw-font-scale, 1)); }
         ${S} .aw-codex-head .aw-close-btn {
           position: absolute; top: 4px; right: 5px; z-index: 4;
           width: 24px; height: 24px; padding: 0; margin: 0; font-size: 15px; line-height: 1;
@@ -23655,8 +23725,8 @@ function codexNarrowLayoutCss(scope) {
           display: flex; align-items: center; gap: 5px; height: 30px; flex: 0 0 30px;
           padding: 2px 8px; border-bottom: 1px dashed var(--aw-book-line); background: var(--aw-book-page-bg);
         }
-        ${S} .aw-book-mobile-bar .aw-chip { height: 24px; padding: 0 7px; font-size: 10px; }
-        ${S} .aw-book-mobile-position { margin-left: auto; font-size: 10px; color: var(--aw-book-muted); font-variant-numeric: tabular-nums; }
+        ${S} .aw-book-mobile-bar .aw-chip { height: 24px; padding: 0 7px; font-size: calc(11px * var(--aw-font-scale, 1)); }
+        ${S} .aw-book-mobile-position { margin-left: auto; font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); font-variant-numeric: tabular-nums; }
         ${S} .aw-book-mobile-nav { display: inline-flex; gap: 4px; }
         ${S}[data-aw-book-view="master"] .aw-book-mobile-bar,
         ${S}[data-aw-book-view="studio"] .aw-book-mobile-bar { display: none; }
@@ -23689,7 +23759,7 @@ function codexNarrowLayoutCss(scope) {
         }
         ${S} .aw-book-spread > .aw-codex-filters .aw-codex-search { width: 100%; margin-left: 0; }
         ${S} .aw-book-spread > .aw-codex-filters .aw-codex-filter-btns { gap: 3px 4px; }
-        ${S} .aw-book-spread > .aw-codex-filters .aw-chip { height: 21px; padding: 0 6px; font-size: 10px; }
+        ${S} .aw-book-spread > .aw-codex-filters .aw-chip { height: 21px; padding: 0 6px; font-size: calc(11px * var(--aw-font-scale, 1)); }
         ${S} .aw-book-drawer-scrim {
           display: block; position: absolute; z-index: 20; inset: 0; background: rgba(22,16,10,.30);
           backdrop-filter: none; opacity: 0; pointer-events: none; transition: opacity 220ms ease;
@@ -23746,7 +23816,7 @@ function getAwCodexCss() {
         font: 12px/1.55 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
         -webkit-font-smoothing: auto;
         -moz-osx-font-smoothing: auto;
-        text-rendering: optimizeLegibility;
+        text-rendering: auto;
         font-synthesis: none;
         box-shadow: none;
         backdrop-filter: none;
@@ -23802,7 +23872,7 @@ function getAwCodexCss() {
         padding: 7px 12px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
       }
       #__aw_codex_modal__ .aw-codex-filter-btns { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; width: 100%; min-width: 0; max-width: 100%; flex: 0 0 auto; }
-      #__aw_codex_modal__ .aw-filter-select-lbl { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; margin: 0; font-size: 10.5px; color: var(--aw-book-muted); }
+      #__aw_codex_modal__ .aw-filter-select-lbl { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; margin: 0; font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); }
       #__aw_codex_modal__ .aw-codex-filters select.aw-chip { width: auto; min-width: 0; max-width: min(185px, calc(100% - 34px)); overflow: hidden; text-overflow: ellipsis; background-color: color-mix(in srgb, var(--aw-book-page-deep) 62%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); }
       #__aw_codex_modal__ .aw-codex-filter-btns label:has(select[data-aw-codex-sort]) { flex: 0 0 auto; }
       #__aw_codex_modal__ .aw-codex-filters select.aw-chip[data-aw-codex-sort] { width: auto; min-width: 112px; max-width: none; flex: 0 0 auto; overflow: visible; text-overflow: clip; white-space: nowrap; }
@@ -23930,7 +24000,7 @@ function getAwCodexCss() {
       }
       .aw-codex-token-bar { padding: 3px 12px 2px; border-bottom: 1px dashed color-mix(in srgb, var(--aw-book-line) 62%, transparent); background: var(--aw-book-page-bg); }
       .aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }
-      .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: 10px; }
+      .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: calc(11px * var(--aw-font-scale, 1)); }
       #__aw_codex_modal__ .aw-codex-domain-tabs {
         grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
         padding: 18px 0; min-height: 0; max-width: none; overflow: visible; overflow-x: visible; overflow-y: visible;
@@ -23968,7 +24038,7 @@ function getAwCodexCss() {
       }
       .aw-master-card { background: color-mix(in srgb, var(--aw-book-page-deep) 42%, transparent); border-color: var(--aw-book-line); }
       .aw-master-card > h3 { border-bottom-color: var(--aw-book-line); }
-      #__aw_codex_modal__ .aw-master-input { margin: 0; width: auto; max-width: 100%; height: 25px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--aw-book-line); background: color-mix(in srgb, var(--aw-book-page-deep) 56%, var(--aw-book-page-bg)); color: var(--aw-book-ink); font-size: 10.5px; outline: none; }
+      #__aw_codex_modal__ .aw-master-input { margin: 0; width: auto; max-width: 100%; height: 25px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--aw-book-line); background: color-mix(in srgb, var(--aw-book-page-deep) 56%, var(--aw-book-page-bg)); color: var(--aw-book-ink); font-size: calc(11px * var(--aw-font-scale, 1)); outline: none; }
       #__aw_codex_modal__, #__aw_codex_modal__ .aw-codex-list, #__aw_codex_modal__ .aw-codex-reader, #__aw_codex_modal__ .aw-codex-filters, #__aw_codex_modal__ [data-aw-codex-body="1"], #__aw_codex_modal__ .aw-master-workbench, #__aw_codex_modal__ .aw-dev-form, #__aw_codex_modal__ .aw-dev-preview, #__aw_codex_modal__ .aw-covenant-wrap, #__aw_codex_modal__ textarea { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--aw-book-brass) 42%, transparent) transparent; }
       #__aw_codex_modal__ ::-webkit-scrollbar { width: 6px; height: 6px; }
       #__aw_codex_modal__ ::-webkit-scrollbar-track, #__aw_codex_modal__ ::-webkit-scrollbar-corner { background: transparent; }
@@ -24038,7 +24108,7 @@ function getAwCodexCss() {
         font-size: 11px; line-height: 1.55;
       }
       .aw-lore-chip {
-        display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-right: 5px;
+        display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; margin-right: 5px;
         background: color-mix(in srgb, var(--theme-primary-bg) 13%, transparent);
         color: var(--theme-primary-bg);
       }
@@ -24074,7 +24144,7 @@ function getAwCodexCss() {
         margin-top: 6px; padding: 9px 10px; border-radius: 8px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
-        display: flex; flex-direction: column; gap: 7px; font-size: 10.8px;
+        display: flex; flex-direction: column; gap: 7px; font-size: calc(11px * var(--aw-font-scale, 1));
       }
       .aw-radar-grid {
         display: grid; grid-template-columns: 162px minmax(0, 1fr); gap: 8px; align-items: center;
@@ -24105,7 +24175,7 @@ function getAwCodexCss() {
       .aw-phenology-panel h3 { margin: 0 0 2px; font-size: 11px; font-weight: 700; color: var(--theme-primary-bg); }
       .aw-phenology-list .aw-codex-item { min-width: 0; }
       .aw-phenology-columns { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: end; gap: 6px; padding: 8px 4px 4px; }
-      .aw-phenology-column { display: grid; justify-items: center; gap: 4px; color: var(--theme-text-secondary, #765f48); font-size: 10px; }
+      .aw-phenology-column { display: grid; justify-items: center; gap: 4px; color: var(--theme-text-secondary, #765f48); font-size: calc(11px * var(--aw-font-scale, 1)); }
       .aw-phenology-column strong { color: var(--theme-text-primary, #2b2015); font-size: 11px; }
       .aw-phenology-column--focus { color: var(--theme-primary-bg); font-weight: 700; }
       .aw-phenology-track { position: relative; box-sizing: border-box; width: min(100%, 40px); height: 125px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent); border-radius: 5px; background: color-mix(in srgb, var(--theme-surface-muted, #e9dbbd) 55%, transparent); overflow: hidden; }
@@ -24120,16 +24190,16 @@ function getAwCodexCss() {
         [data-aw-creature-radar-panel] .aw-radar-grid { grid-template-columns: minmax(0, 1fr); }
       }
       .aw-radar-formula {
-        font-family: Consolas, "Noto Sans SC", monospace; font-size: 10px; padding: 4px 7px; border-radius: 5px;
+        font-family: Consolas, "Noto Sans SC", monospace; font-size: calc(11px * var(--aw-font-scale, 1)); padding: 4px 7px; border-radius: 5px;
         border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, #fff) 65%, transparent);
       }
       .aw-radar-ax {
-        display: grid; grid-template-columns: auto minmax(42px, 1fr) auto; align-items: center; gap: 6px; font-size: 10.5px;
+        display: grid; grid-template-columns: auto minmax(42px, 1fr) auto; align-items: center; gap: 6px; font-size: calc(11px * var(--aw-font-scale, 1));
       }
       .aw-radar-ax > span:first-child { white-space: nowrap; }
       .aw-radar-tips {
-        margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; line-height: 1.5;
+        margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.5;
       }
       .aw-creature-dossier { overflow-wrap: anywhere; }
       .aw-creature-heading { margin: 0 0 5px; font-style: normal; }
@@ -24218,7 +24288,7 @@ function getAwCodexCss() {
         margin-top: 3px; padding-top: 5px;
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
       }
-      .aw-cx-cnt { margin-left: 2px; font-size: 9px; opacity: 0.78; font-weight: 600; }
+      .aw-cx-cnt { margin-left: 2px; font-size: calc(10px * var(--aw-font-scale, 1)); opacity: 0.78; font-weight: 600; }
       .aw-weight-seg {
         display: inline-flex; align-items: center; border-radius: 999px; overflow: hidden;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 50%, transparent);
@@ -24226,7 +24296,7 @@ function getAwCodexCss() {
       }
       .aw-seg-btn {
         border: none; background: transparent; cursor: pointer; font: inherit;
-        padding: 2px 7px; font-size: 10px; line-height: 1.35;
+        padding: 2px 7px; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.35;
         color: var(--theme-text-secondary, #5c4935); white-space: nowrap;
       }
       .aw-seg-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--theme-primary-bg) 10%, transparent); }
@@ -24257,7 +24327,7 @@ function getAwCodexCss() {
       .aw-codex-reader--parchment .aw-lore-sec, .aw-codex-reader--parchment .aw-lore-meta {
         border-style: double; border-width: 3px; border-radius: 4px;
       }
-      .aw-lore-scroll-div { text-align: center; font-size: 10px; letter-spacing: 3px; opacity: 0.55; margin: 6px 0 2px 0; }
+      .aw-lore-scroll-div { text-align: center; font-size: calc(11px * var(--aw-font-scale, 1)); letter-spacing: 3px; opacity: 0.55; margin: 6px 0 2px 0; }
       .aw-codex-reader--archive .aw-lore-table {
         width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
@@ -24303,6 +24373,26 @@ function getAwCodexCss() {
         border-color: color-mix(in srgb, var(--theme-primary-bg) 62%, transparent);
       }
       .aw-codex-img--silhouette { filter: brightness(0) drop-shadow(0 1px 2px rgba(255,255,255,0.22)); }
+      .aw-codex-img-err {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+        padding: 14px 12px; text-align: center; box-sizing: border-box;
+        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.45;
+        color: var(--theme-text-muted, #7d6b56);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+      }
+      .aw-codex-img-err-host {
+        font-size: calc(10.5px * var(--aw-font-scale, 1)); opacity: 0.78;
+      }
+      .aw-codex-img-retry-btn {
+        padding: 2px 9px; border-radius: 999px; cursor: pointer; font: inherit;
+        font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 52%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fffaf0) 84%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+      }
+      .aw-codex-img-retry-btn:hover {
+        border-color: var(--theme-primary-bg); color: var(--theme-primary-bg);
+      }
       @keyframes awPeekRevealImg {
         from { filter: brightness(0.18) saturate(0.4); }
         to { filter: none; }
@@ -24334,7 +24424,7 @@ function getAwCodexCss() {
         border-radius: 0 0 9px 9px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 82%, transparent);
         color: var(--theme-text-secondary, #5c4935);
-        font: inherit; font-size: 10.5px; line-height: 1.4;
+        font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.4;
       }
       button.aw-codex-peek-bar {
         cursor: pointer; text-align: center; justify-content: center;
@@ -24349,7 +24439,7 @@ function getAwCodexCss() {
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-codex-peek-rehide {
-        padding: 1px 7px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 10px; font-weight: 600;
+        padding: 1px 7px; border-radius: 999px; cursor: pointer; font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 52%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, #fffaf0) 80%, transparent);
         color: var(--theme-text-secondary, #5c4935);
@@ -24364,7 +24454,7 @@ function getAwCodexCss() {
         border: 1px dashed rgba(180, 83, 9, 0.48);
         background: rgba(217, 119, 6, 0.10);
         color: var(--theme-text-primary, #2b2015);
-        font-size: 10.8px; line-height: 1.45;
+        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.45;
       }
       .aw-codex-mask-actions {
         margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -24372,13 +24462,13 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-tag-pill,
       #__aw_codex_modal__ .aw-chip {
         display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
-        height: 22px; padding: 0 8px; border-radius: 999px; font-size: 10.5px;
+        height: 22px; padding: 0 8px; border-radius: 999px; font-size: calc(11px * var(--aw-font-scale, 1));
         line-height: 1; vertical-align: middle; white-space: nowrap;
       }
       #__aw_codex_modal__ .aw-tag-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
       #__aw_codex_modal__ .aw-codex-filters select.aw-chip { height: 22px; padding: 0 20px 0 8px; line-height: 20px; }
       #__aw_codex_modal__ .aw-weight-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 22px; border-radius: 999px; overflow: hidden; }
-      #__aw_codex_modal__ .aw-seg-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 100%; padding: 0 8px; font-size: 10.5px; line-height: 1; }
+      #__aw_codex_modal__ .aw-seg-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 100%; padding: 0 8px; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1; }
       .aw-chip-row > .aw-codex-mask-actions { display: contents; margin-top: 0; }
       [data-aw-top-portal="1"]#__aw_codex_modal__ { z-index: 2147482920; }
       .aw-chip:disabled {
@@ -24435,7 +24525,7 @@ function getAwCodexCss() {
         gap: 1px;
         padding: 0 4px;
         border-radius: 999px;
-        font-size: 9.8px;
+        font-size: calc(10.5px * var(--aw-font-scale, 1));
         line-height: 1.45;
         white-space: nowrap;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
@@ -24462,7 +24552,7 @@ function getAwCodexCss() {
         background-color: color-mix(in srgb, var(--aw-book-page-deep) 54%, var(--aw-book-page-bg));
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23735a38' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
         background-repeat: no-repeat !important; background-position: right 9px center !important; background-size: 10px 6px !important;
-        color: var(--aw-book-ink); font: 600 10.5px/1 "Noto Serif SC", "Microsoft YaHei", serif;
+        color: var(--aw-book-ink); font: 600 calc(11px * var(--aw-font-scale, 1))/1 "Noto Serif SC", "Microsoft YaHei", serif;
         cursor: pointer; outline: none;
         box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 55%, transparent), 0 1px 2px rgba(40,28,16,.08);
         transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
@@ -24517,7 +24607,7 @@ function getAwCodexCss() {
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
         color: var(--theme-text-secondary, #5c4935);
-        font: inherit; font-size: 10.5px; font-weight: 700; text-align: left;
+        font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; text-align: left;
         transition: background-color 0.14s ease, border-color 0.14s ease;
       }
       .aw-dir-group-hdr:hover {
@@ -25164,7 +25254,12 @@ function splitShellRefreshMobileBar(shell) {
 function splitShellSync(codexModal, shell, ctx) {
   shell._ctx = ctx || shell._ctx || {};
   const activeCtx = shell._ctx;
-  if (codexModal) syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host);
+  if (codexModal) {
+    syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host);
+    const rawScale = Number(activeCtx.UI && activeCtx.UI.fontScale);
+    const fontScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.85, Math.min(1.25, rawScale)) : 1;
+    codexModal.style?.setProperty?.('--aw-font-scale', String(fontScale));
+  }
   const pages = splitShellResolvePages(activeCtx);
   const activeDomain = (activeCtx.activeDomain)
     || (activeCtx.UI && activeCtx.UI.codexDomain)
@@ -32971,6 +33066,12 @@ function createHudAppletRegistry(initialOpts) {
     const c = ctx || {};
     const UI = c.UI || {};
     if (typeof c.applyBadgeScale === 'function') c.applyBadgeScale();
+
+    const cm = UI.codexModal;
+    if (cm && cm.style && typeof cm.style.setProperty === 'function') {
+      const fontScale = Number.isFinite(Number(UI.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
+      cm.style.setProperty('--aw-font-scale', String(fontScale));
+    }
 
     const dc = UI.detailCard;
     if (dc && dc.style) {
@@ -43725,13 +43826,13 @@ function createMasterControlCodexPage(ctx) {
       : '<div class="aw-note-muted">无拦截跳过或世界书解析告警</div>';
 
     const payloadsHtml = injectedPayloads.length
-      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:10px">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,var(--aw-book-page-bg));font-size:9.8px;line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
+      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:calc(11px * var(--aw-font-scale, 1))">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,var(--aw-book-page-bg));font-size:calc(10.5px * var(--aw-font-scale, 1));line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
       : '<div class="aw-note-muted">本轮无非空槽位写入</div>';
 
-    return `<div style="display:flex;flex-direction:column;gap:5px;font-size:10.2px;line-height:1.45" data-aw-debug-report-content="1">
+    return `<div style="display:flex;flex-direction:column;gap:5px;font-size:calc(11px * var(--aw-font-scale, 1));line-height:1.45" data-aw-debug-report-content="1">
       <div data-aw-debug-sec="summary" style="padding:4px 7px;border-radius:6px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 45%,transparent)">
         <div><b>轮次与坐标汇总</b> ｜ 修订 #${esc(String(report.revision ?? 0))} · 楼层 #${esc(String(report.floor ?? coord.msgId ?? '-'))} · ${esc(placeStr)} · ${esc(timeStr)}</div>
-        <div class="aw-note-muted" style="font-size:9.8px">天色：${esc(weatherStr)} ｜ 神秘学：${coord.occultEnabled ? '已开启' : '已关闭'} ｜ 实际注入 ${esc(String(totals.delivered ?? delivered.length))} 条 ｜ 写入 ${esc(String(totals.injectedPayloads ?? injectedPayloads.length))} 槽（${esc(String(totals.estimatedChars ?? 0))} 字 / 约 ${esc(String(totals.estimatedTokens ?? 0))} Tokens）</div>
+        <div class="aw-note-muted" style="font-size:calc(10.5px * var(--aw-font-scale, 1))">天色：${esc(weatherStr)} ｜ 神秘学：${coord.occultEnabled ? '已开启' : '已关闭'} ｜ 实际注入 ${esc(String(totals.delivered ?? delivered.length))} 条 ｜ 写入 ${esc(String(totals.injectedPayloads ?? injectedPayloads.length))} 槽（${esc(String(totals.estimatedChars ?? 0))} 字 / 约 ${esc(String(totals.estimatedTokens ?? 0))} Tokens）</div>
       </div>
       <div data-aw-debug-sec="delivered" style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
         <div style="font-weight:700;margin-bottom:2px">实际注入与触发原因 (delivered · ${delivered.length})</div>
@@ -43750,7 +43851,7 @@ function createMasterControlCodexPage(ctx) {
         ${payloadsHtml}
       </details>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
-        <span class="aw-note-muted" style="font-size:9.5px">仅只读展示内存中最近一轮提交快照，不写入聊天变量或 localStorage</span>
+        <span class="aw-note-muted" style="font-size:calc(10.5px * var(--aw-font-scale, 1))">仅只读展示内存中最近一轮提交快照，不写入聊天变量或 localStorage</span>
         <button type="button" class="aw-chip aw-chip--on" data-aw-debug-copy-report="1">复制本轮调试报告</button>
       </div>
       ${UI.debugCopyStatusMsg ? `<div class="aw-mod-desc" data-aw-debug-status="1" style="font-weight:600;color:var(--aw-book-brass,#7a5c2e)">${esc(UI.debugCopyStatusMsg)}</div>` : '<div class="aw-mod-desc" data-aw-debug-status="1"></div>'}
@@ -43978,7 +44079,7 @@ function createMasterControlCodexPage(ctx) {
     let modulesHtml = '<section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
-        ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10px;color:var(--theme-text-secondary,#5c4935)">
+        ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:calc(11px * var(--aw-font-scale, 1));color:var(--theme-text-secondary,#5c4935)">
             <span>浮窗字号</span>
             <button type="button" class="aw-mini-step" data-aw-float-fs="-1" title="减小浮窗字号">-</button>
             <button type="button" class="aw-chip" data-aw-float-fs-reset="1" title="点击恢复默认 15px" style="padding:1px 6px">${UI.textFloatFontSize}px</button>
@@ -44042,7 +44143,7 @@ function createMasterControlCodexPage(ctx) {
     entryHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px" data-aw-bracket-box="1">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <span class="aw-mod-name">正文天象识别框</span>
-        <span style="font-size:10px;opacity:0.86">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
+        <span style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.86">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap">
         ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
@@ -44124,7 +44225,7 @@ function createMasterControlCodexPage(ctx) {
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px;grid-column:1 / -1"><span>天象/现象被动蓝灯共用上限 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capWeatherPheno" value="${esc(String(UI.wakeQuotaDraft?.capWeatherPheno ?? wakeQuota.capWeatherPheno ?? 1))}"></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
-            <span class="aw-note-muted" style="font-size:10px">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
+            <span class="aw-note-muted" style="font-size:calc(11px * var(--aw-font-scale, 1))">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
             <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
               <button type="button" class="aw-chip" data-aw-wake-quota-reset="1">恢复默认配额</button>
               <button type="button" class="aw-chip aw-chip--on" data-aw-wake-quota-save="1">保存配额</button>
@@ -44185,20 +44286,20 @@ function createMasterControlCodexPage(ctx) {
           <span>${esc(verState.compatLine)}</span>
           ${compatSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(compatSwitchTarget.ver)}">${esc(compatSwitchTarget.label)}</button>` : ''}
         </div>
-        <div class="aw-ver-row" style="opacity:0.86;font-size:10px">
+        <div class="aw-ver-row" style="opacity:0.86;font-size:calc(11px * var(--aw-font-scale, 1))">
           <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
           ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
         </div>
         ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-        <label style="font-size:10px;opacity:0.8">目标版本</label>
+        <label style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.8">目标版本</label>
         <input type="text" class="aw-master-input" style="width:76px;flex:0 0 auto" data-aw-cdn-ver="1" ${UI.cdnSwitching ? 'readonly' : ''} value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
         <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1" ${UI.cdnSwitching ? 'disabled' : ''}>${UI.cdnSwitching ? '切换中…' : '拉取更新'}</button>
         <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1" ${UI.cdnSwitching ? 'disabled' : ''}>${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
         <button type="button" class="aw-chip" data-aw-ver-adv-toggle="1" aria-expanded="${verAdvOpen ? 'true' : 'false'}">${verAdvOpen ? '收起高级源 ▴' : '高级源与仓库 ▾'}</button>
       </div>
-      <div data-aw-ver-adv-panel="1" ${verAdvOpen ? '' : 'hidden'} style="font-size:10px;opacity:0.85;margin-top:4px;min-width:0;overflow-wrap:anywhere">
+      <div data-aw-ver-adv-panel="1" ${verAdvOpen ? '' : 'hidden'} style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.85;margin-top:4px;min-width:0;overflow-wrap:anywhere">
         <div style="margin-bottom:4px">官方源：${esc(cdnCfg.repo || defaultRepo)} · 当前内核 v${esc(curVer)}</div>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
           <input type="text" class="aw-master-input" style="flex:1;min-width:0" data-aw-cdn-repo="1" ${UI.cdnSwitching ? 'readonly' : ''} value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
@@ -44222,7 +44323,7 @@ function createMasterControlCodexPage(ctx) {
     let feedbackHtml = `<section class="aw-master-card" data-aw-master-card="feedback"><h3>问题反馈</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
         <span class="aw-mod-name">问题反馈与交流窗口</span>
-        <span style="font-size:10px;opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
+        <span style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
       </button>
       ${UI.feedbackOpen ? `<div class="aw-fb-box" data-aw-fb-panel="1">
         <div style="display:flex;gap:4px;flex-wrap:wrap">${fbCats}</div>
@@ -44236,12 +44337,12 @@ function createMasterControlCodexPage(ctx) {
           <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
         </div>
         ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--theme-primary-bg, #8b3a2b)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
-        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
+        <div class="aw-mod-desc" style="font-size:calc(10.5px * var(--aw-font-scale, 1));opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
       </div>` : ''}
     </div>`;
 
     feedbackHtml += '</section>';
-    const noteHtml = '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
+    const noteHtml = '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:calc(11px * var(--aw-font-scale, 1))">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
     const html = `<div class="aw-master-grid"><div class="aw-master-col">${modulesHtml}${entryHtml}</div><div class="aw-master-col">${advancedHtml}${versionHtml}${feedbackHtml}${noteHtml}</div></div>`;
     const prevWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     const prevScrollTop = prevWbEl ? (prevWbEl.scrollTop || 0) : 0;
@@ -58387,9 +58488,8 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     }
     syncManifestCodexPages();
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
-    const cm = UI.codexModal, api = opts.api;
-    if (!cm) return;
-    cm.style.display = 'flex';
+    const cm = UI.codexModal, api = opts.api; if (!cm) return; cm.style.display = 'flex';
+    cm.style?.setProperty?.('--aw-font-scale', String(Number.isFinite(Number(UI.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1));
     const shell = ensureWorkbenchShell(cm, ctx);
     const cacheSignature = awLoreCodexCacheSignature(UI);
     const codexCache = awLoreGetCodexCache(UI, UI.codexDomain, cacheSignature);
@@ -58452,7 +58552,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; } if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
   }; function syncSharedPrefsFromApi() {
-    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
+    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   } let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     UI._tickRevision = (UI._tickRevision || 0) + 1;

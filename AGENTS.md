@@ -1,9 +1,9 @@
 # AGENTS.md — 《阿斯塔利亚 · 世界》仓库开发宪法
 
-## 1. 项目定位与当前基线（`v2.1.4`）
+## 1. 项目定位与当前基线（`v2.1.5`）
 
 - **项目名称**：阿斯塔利亚 · 世界（SillyTavern / TavernHelper 确定性世界推演、双线生态披露与交互图鉴系统）
-- **当前基线**：脚本 `2.1.4`（`src/versioning.js`）、配套世界书 `2.0.0`、最低兼容世界书 `2.0.0`
+- **当前基线**：脚本 `2.1.5`（`src/versioning.js`）、配套世界书 `2.0.0`、最低兼容世界书 `2.0.0`
 - **工作分支**：仅在当前工作分支（如 `feat/unification-anti-split`）上开发与提交，严禁自行切回/修改 `main` 或切换其他旧分支。
 - **核心目录地图**：
   - `src/`（106 个 `.js` 源文件 = **50 个后端模块** + **56 个前端模块**）：
@@ -118,7 +118,10 @@
 ### 5.3 边界、常见陷阱与验收路由
 
 - **依赖边界**：页面、地图、制作台、`textFloat`、`memoBook` 可消费 `opts.api` 冻结 DTO 与桥接回调；前端不写后端内部状态、不读写裸聊天变量。通用 unit 不 require 具体 page；样式只管呈现，不承担权限/披露判定。
-- **常见陷阱**：同 HTML 周期刷新会重建 DOM、重置滚动或事件；检查 `directoryTreeUnit` 同内容跳过覆写及 `ui.js` 缓存签名/850ms 刷新路径。跨窗节点用 `ownerDocument`/portal，不假设 `window.document` 即宿主文档。别名键缺失时按资源单元实际回退逻辑处理，不自行另造门控。
+- **常见陷阱**：
+  - 同 HTML 周期刷新会重建 DOM、重置滚动或事件；检查 `directoryTreeUnit` 同内容跳过覆写及 `ui.js` 缓存签名/850ms 刷新路径。跨窗节点用 `ownerDocument`/portal，不假设 `window.document` 即宿主文档。别名键缺失时按资源单元实际回退逻辑处理，不自行另造门控。
+  - **tt 酒馆 / 高 DPI 小字发糊**：根因是 `<12px` 硬编码字号未接入 `--aw-font-scale` + `#__aw_codex_modal__` 弹窗根节点未注入缩放变量 + `text-rendering: optimizeLegibility` 触发 Chromium/WebView2 半像素字距 + WebView2 缺 `Noto Sans SC` 回退微软雅黑；小字必须接入 `calc(Npx * var(--aw-font-scale, 1))`、弹窗根节点同步注入 `--aw-font-scale`、保持 `text-rendering: auto` 与整数像素对齐。
+  - **tt 酒馆图鉴不显图假象**：`TauriTavern` v2.5.1（`csp: null`）无 CSP 主动拦截，但原生 WebView2 客户端不走浏览器代理扩展导致 `i.ibb.co` 等受限图床加载失败，叠加旧版 `img.onerror` 静默 `.remove()` 毁尸灭迹造成“未抓到图链”误判；严禁在图鉴 `onerror` 中静默删容器，必须保留 `.aw-codex-img-box` 展示原地降级提示与重试按钮，且未收录剪影失败态严禁泄露图片 URL、域名或真名。
 - **回归测试路由**：通用 UI/页面/样式/门控与 `.TH-render`：`node tests/ui_units_registry.test.js`（其中 `V2.1 TH-render isolation` 断言保留 iframe 对象）；`node tests/run_tests.js` 覆盖弹窗行内 `flex` 等集成契约；Top-Portal / z-index：`node --test tests/unification_anti_split_frontend.test.js`；全套：`node --test tests/*.test.js` 与项目规定的其余 Node 测试。
 - **真实浏览器验收**：改动图鉴、浮窗、样式或卡片时，以 `AW_PLAYWRIGHT` 指向本机 Playwright，运行真实 `dist/` 包的无头 Chrome；桌面 `1280×800`、手机 `390×844` 检查布局/滚动、剪影遮罩及 `.TH-render` iframe 身份，必须 0 Page Error / 0 Console Error。源码变更再按第 4 节构建、逐字节校验正式镜像；仅编辑本速查文档不触发构建。
 

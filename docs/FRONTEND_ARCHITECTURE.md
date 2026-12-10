@@ -1,7 +1,7 @@
 # 阿斯塔利亚前端设计架构工程书
 
 文档版本：2.1
-适用发布基线：`2.1.4`（`feat/unification-anti-split`，HEAD `4ab2bec`；品牌「阿斯塔利亚 · 世界」）
+适用发布基线：`2.1.5`（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:5-7`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）与 `build.js` 生成的 `version.json`，不从公告标题推导。
 适用对象：所有参与前端设计、开发、重构与验收的工程师与模型。
 
@@ -226,7 +226,7 @@
 ### 6.2 `[总控]` 筒子页（`masterControlCodexPage.js`）
 - 采用双列独立书页栈 `.aw-master-col`（左：模块与推演 + 高级偏好；右：入口与界面 + 版本与热更 + 问题反馈），`.aw-master-workbench` 为唯一滚动层。
 - **神秘学开关**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。
-- **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`（`2.1.4`），支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
+- **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`（`2.1.5`），支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
 - **静默版本检查与红点**：打开图鉴、展开工具栏或切入总控均触发非强制 `checkUpdates(false)`；HUD 与总控各自维护 inflight 去重，时间戳只在 Promise `finally` 落笔，同步抛错与失败均不会永久上锁。缺少 `api.cdn` 时优先保留旧式 `checkVersionUpdates` 返回的已缓存版本状态；彻底无版本桥接时明确标记 `remoteOk:false`，不得伪装成“已确认最新”。总控订阅 `version` topic，后端广播后即时刷新版本卡、页签与工具栏红点。
 - **红点可见性**：`#__aw_toolbar__` 明确 `overflow: visible`，`.aw-red-dot` 不接收指针事件；折叠态、横排/竖排与手机端均不得被上级裁切。
 - **扩展投递槽**：域注册后可通过 `opts.api.injection.registerDeliverySlot` 绑定其 `vglDomain.receiptSlot` 对应的 `delivery.slotTexts`；未实际渲染的内容不计入回执。页面仍只消费 API，无需访问聊天变量。
@@ -288,3 +288,12 @@ node tests/ui_units_registry.test.js
 node tests/creature-fragment-prompts.js
 ```
 涉及 UI / 样式 / 正文卡片改动时，必须同步运行无头 Chrome E2E（设置 `AW_PLAYWRIGHT` 指向已安装 Playwright），确保 **0 Page Error / 0 Console Error**，并在桌面（`1280×800`）与手机（`390×844`）双视口下核验布局、滚动条、剪影遮罩与 `.TH-render` 状态栏完好性。
+
+### 7.4 TauriTavern（tt 酒馆）与高 DPI 宿主经典显示 Bug 排查与防坑规范
+1. **tt 酒馆 / 高 DPI 小字发糊（亚像素光栅化与缩放变量断链）**：
+   - **成因真相**：① 图鉴/总控曾存在 `<12px` 硬编码字号（如 `9px / 9.5px / 10px / 10.5px`）且未接入 `calc(Npx * var(--aw-font-scale, 1))`；② `--aw-font-scale` 过去只注入了地图 HUD，从未注入到 `#__aw_codex_modal__` 图鉴/总控弹窗根节点；③ `#__aw_codex_modal__` 启用 `text-rendering: optimizeLegibility` 在 Chromium / WebView2 下会对小字启用分数像素字距微调（fractional kerning）与连字，使笔画落入半像素栅格；④ Windows WebView2 若系统未安装 `Noto Sans SC` 会回退至 `Microsoft YaHei`，在 `<11px` + 亚像素偏移下极易糊成一片。
+   - **防坑铁律**：图鉴与总控最小字号基线保持 `>= 10px~11px` 并统一乘算 `var(--aw-font-scale, 1)`；弹窗打开、书壳同步、Top-Portal 挂载与 `applyCardSizing` 必须同步向 `#__aw_codex_modal__` 注入 `--aw-font-scale`；弹窗容器统一使用 `text-rendering: auto` 并保持偶数像素尺寸与整数坐标（桌面端禁止残留 `translate(-50%, -50%)` 合成层缩放）。
+2. **tt 酒馆图鉴“不显图 / 看似未抓到图链”假象（网络隔离 + `onerror` 静默删节点）**：
+   - **成因真相**：`TauriTavern` v2.5.1（`tauri.conf.json` 中 `security.csp: null`）并无 CSP 外链封锁，但独立 WebView2 客户端不继承浏览器代理扩展，访问 `i.ibb.co` 等受限图床或遇 CDN 抖动时会触发图片加载失败；旧版 `bindCodexIllustrationEvents` 在 `img.onerror` 中直接执行 `wrap.remove()` + `box.remove()`，把整个图片容器与「点击黑影偷偷看一眼」按钮连根销毁，造成“图鉴压根没抓到图链”的误判假象。
+   - **防坑铁律**：严禁在图鉴 `img.onerror` 中静默 `.remove()` 删除 `.aw-codex-img-box` / `.aw-codex-img-wrap`！必须原地切换为单色可观测降级提示块并提供「重试/重试加载」按钮：未收录剪影态（`concealed && !isPeekedImage`）显示「未收录剪影加载失败（宿主网络或图床受限）」、清空失败 `img[src]` 且**严禁泄露图片 URL、图床域名、文件号或条目真名**，同时保留下方「点击黑影偷偷看一眼」入口；已收录或偷看原图态显示「配图加载失败（宿主网络或图床受限）」（可附注图床主机域名）与「重试加载」按钮。后端 `extractImageUrls` 仅在配图专属字段（`图鉴配图 / 配图 / 插图 / 图片`）及缩进续行内同时兼容纯 URL、Markdown `![...](url)` 与 `<img src="url">`。
+

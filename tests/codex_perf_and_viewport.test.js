@@ -397,3 +397,180 @@ test('directory cards expose stable title and badge hooks for the narrow layout'
   assert.match(html, /<span class="aw-codex-item-badge"><span class="aw-tag-pill">本区概率 0%<\/span><\/span>/, 'probability badge is wrapped in the stable badge hook');
   assert.doesNotMatch(html, /style="flex:1;min-width:0"/, 'title column no longer hard-codes an inline flex that would beat the narrow rule');
 });
+
+test('v2.1.5 tt-tavern fixes: codex font-scale injection, text-rendering: auto, non-destructive image error fallback & Markdown/HTML image URL extraction', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const { getAwBaseAndCommonCss } = require('../src/ui/styles/baseAndCommonStyles');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { renderCodexIllustrationHtml, bindCodexIllustrationEvents } = require('../src/ui/host/overlayManager');
+  const { extractImageUrls } = require('../src/loreScanner');
+
+  // 1. Font scale CSS rules & text-rendering: auto
+  const codexCss = getAwCodexCss();
+  const baseCss = getAwBaseAndCommonCss();
+  assert.doesNotMatch(codexCss, /text-rendering:\s*optimizeLegibility/, 'codex modal avoids subpixel kerning blur from optimizeLegibility');
+  assert.match(codexCss, /text-rendering:\s*auto;/, 'codex modal uses text-rendering: auto');
+  assert.match(codexCss, /#__aw_codex_modal__\s+\.aw-master-input\s*\{[\s\S]*?font-size:\s*calc\(11px\s*\*\s*var\(--aw-font-scale,\s*1\)\)/);
+  assert.match(codexCss, /\.aw-cx-cnt\s*\{[\s\S]*?font-size:\s*calc\(10px\s*\*\s*var\(--aw-font-scale,\s*1\)\)/);
+  assert.match(codexCss, /\.aw-seg-btn\s*\{[\s\S]*?font-size:\s*calc\(11px\s*\*\s*var\(--aw-font-scale,\s*1\)\)/);
+  assert.match(baseCss, /\.aw-chip\s*\{[\s\S]*?font-size:\s*calc\(11px\s*\*\s*var\(--aw-font-scale,\s*1\)\)/);
+
+  // 2. splitShellSync injects --aw-font-scale onto #__aw_codex_modal__
+  const modalProps = new Map();
+  const modalAttrs = new Map();
+  const fakeDoc = {
+    defaultView: { innerWidth: 1280, innerHeight: 800 },
+    createElement: tag => ({
+      tagName: String(tag).toUpperCase(),
+      style: { setProperty() {}, removeProperty() {} },
+      setAttribute() {},
+      removeAttribute() {},
+      appendChild() {},
+      querySelector: () => null,
+      querySelectorAll: () => []
+    })
+  };
+  const fakeModal = {
+    ownerDocument: fakeDoc,
+    style: {
+      display: 'flex',
+      setProperty: (k, v) => modalProps.set(k, v),
+      removeProperty: k => modalProps.delete(k)
+    },
+    setAttribute: (k, v) => modalAttrs.set(k, v),
+    getAttribute: k => modalAttrs.get(k) || null,
+    removeAttribute: k => modalAttrs.delete(k),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    appendChild() {},
+    getBoundingClientRect: () => ({ left: 200, top: 100, width: 880, height: 600 })
+  };
+  ensureWorkbenchShell(fakeModal, {
+    UI: { fontScale: 1.15, codexTheme: 'journal', codexDomain: 'weather' },
+    pageRegistry: { listTabs: () => [] }
+  });
+  assert.equal(modalProps.get('--aw-font-scale'), '1.15', 'codex modal root receives --aw-font-scale from UI.fontScale');
+
+  // 3. Codex illustration onerror keeps .aw-codex-img-box, shows fallback & retry, and never leaks secret URL/name when concealed
+  const secretUrl = 'https://i.ibb.co/secret-bucket/099-shadow-beast.webp';
+  const secretName = '深渊隐匿真名兽';
+  const silHtml = renderCodexIllustrationHtml({
+    imageUrl: secretUrl,
+    title: secretName,
+    concealed: true,
+    isPeekedImage: false,
+    containMode: true
+  });
+  assert.match(silHtml, /data-aw-img-box="silhouette"/);
+  assert.match(silHtml, /未收录剪影加载失败（宿主网络或图床受限）/);
+  assert.doesNotMatch(silHtml, /深渊隐匿真名兽/, 'concealed HTML never includes secret name');
+
+  const makeMockIllustrationContainer = (mode, rawUrl) => {
+    const imgAttrs = new Map([['src', rawUrl]]);
+    const boxAttrs = new Map([['data-aw-img-box', mode]]);
+    const wrapAttrs = new Map(mode === 'silhouette' ? [['data-aw-silhouette-peek', '1']] : [['data-aw-img-zoom', '1']]);
+    const imgEl = {
+      style: { display: '' },
+      getAttribute: k => imgAttrs.get(k) || null,
+      setAttribute: (k, v) => { imgAttrs.set(k, v); if (k === 'src') imgEl.src = v; },
+      removeAttribute: k => { imgAttrs.delete(k); if (k === 'src') imgEl.src = ''; },
+      src: rawUrl
+    };
+    const retryBtnEl = {
+      getAttribute: k => (k === 'data-aw-img-retry' ? '1' : null),
+      onclick: null
+    };
+    const errPanelEl = {
+      style: { display: 'none' },
+      querySelector: sel => (sel === '[data-aw-img-retry="1"]' ? retryBtnEl : null)
+    };
+    const zoomBtnEl = { style: { display: '' }, onclick: null };
+    const peekBtnEl = { onclick: null };
+    const wrapEl = {
+      style: { display: '' },
+      getAttribute: k => wrapAttrs.get(k) || null,
+      setAttribute: (k, v) => wrapAttrs.set(k, v),
+      removeAttribute: k => wrapAttrs.delete(k),
+      querySelector: sel => {
+        if (sel === '.aw-codex-img') return imgEl;
+        if (sel === '[data-aw-img-err="1"]') return errPanelEl;
+        if (sel === '[data-aw-img-retry="1"]') return retryBtnEl;
+        return null;
+      },
+      remove: () => { throw new Error('wrap.remove() must not be called on image error'); }
+    };
+    const boxEl = {
+      style: { display: '' },
+      getAttribute: k => boxAttrs.get(k) || null,
+      setAttribute: (k, v) => boxAttrs.set(k, v),
+      removeAttribute: k => boxAttrs.delete(k),
+      querySelector: sel => {
+        if (sel === '.aw-codex-img-wrap' || (sel === '[data-aw-img-zoom="1"]' && mode !== 'silhouette')) return wrapEl;
+        if (sel === '.aw-codex-img') return imgEl;
+        if (sel === '[data-aw-img-err="1"]') return errPanelEl;
+        if (sel === '[data-aw-img-retry="1"]') return retryBtnEl;
+        if (sel === '[data-aw-img-zoom-btn="1"]') return zoomBtnEl;
+        if (sel === '[data-aw-silhouette-peek-btn="1"]') return peekBtnEl;
+        return null;
+      },
+      remove: () => { throw new Error('box.remove() must not be called on image error'); }
+    };
+    return {
+      container: {
+        ownerDocument: {},
+        getAttribute: () => null,
+        querySelector: sel => (sel === '[data-aw-img-box]' ? boxEl : boxEl.querySelector(sel))
+      },
+      boxEl,
+      wrapEl,
+      imgEl,
+      errPanelEl,
+      retryBtnEl,
+      peekBtnEl
+    };
+  };
+
+  let peekTriggered = 0;
+  const silDom = makeMockIllustrationContainer('silhouette', secretUrl);
+  bindCodexIllustrationEvents(silDom.container, {
+    imageUrl: secretUrl,
+    title: secretName,
+    concealed: true,
+    isPeekedImage: false,
+    onToggleImagePeek: val => { if (val) peekTriggered += 1; }
+  });
+  silDom.imgEl.onerror();
+  assert.equal(silDom.boxEl.getAttribute('data-aw-img-error'), '1', 'silhouette box marks error state without removing container');
+  assert.equal(silDom.errPanelEl.style.display, 'flex', 'silhouette fallback panel becomes visible');
+  assert.equal(silDom.imgEl.src, '', 'concealed failed img clears src attribute so failed URL is not retained in DOM');
+  silDom.retryBtnEl.onclick({ target: silDom.retryBtnEl, stopPropagation() {} });
+  assert.equal(silDom.boxEl.getAttribute('data-aw-img-error'), null, 'clicking retry clears error state');
+  assert.match(silDom.imgEl.src, /_aw_retry=1$/, 'clicking retry reloads image with cache-busting param');
+  assert.equal(peekTriggered, 0, 'clicking retry inside silhouette box does not accidentally trigger peek');
+  silDom.peekBtnEl.onclick({ target: silDom.peekBtnEl, stopPropagation() {} });
+  assert.equal(peekTriggered, 1, 'peek button remains functional after silhouette image error');
+
+  const revHtml = renderCodexIllustrationHtml({
+    imageUrl: secretUrl,
+    title: '已收录星兽',
+    concealed: false,
+    isPeekedImage: false
+  });
+  assert.match(revHtml, /配图加载失败（宿主网络或图床受限）/);
+  assert.match(revHtml, /图床：i\.ibb\.co/);
+
+  // 4. extractImageUrls supports plain URL, Markdown ![alt](url) and HTML <img src="url"> only inside image fields
+  const mdAndHtmlContent = [
+    '测试词条:',
+    '  核心定义: 正文里哪怕出现 ![干扰](https://evil.example.com/ignore.png) 或 https://evil.example.com/prose.png 也绝不误抓。',
+    '  图鉴配图: ![立绘](https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.webp)',
+    '    <img src="https://i.ibb.co/demo/002.png" alt="副图">',
+    '    https://images.example.test/003.webp'
+  ].join('\n');
+  assert.deepEqual(extractImageUrls(mdAndHtmlContent), [
+    'https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.webp',
+    'https://i.ibb.co/demo/002.png',
+    'https://images.example.test/003.webp'
+  ]);
+});
+

@@ -9887,6 +9887,127 @@ runTest('Catalog API boundary', 'creature rarity and resource biome normalizatio
   assert.strictEqual(scanCalls, 1);
 });
 
+runTest('v2.1.5 tt-tavern font blur & image fallback contracts', 'verifies --aw-font-scale modal injection, text-rendering:auto, codex image error fallback without DOM removal/spoiler leak, and markdown/html image extraction', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const { getAwBaseAndCommonCss } = require('../src/ui/styles/baseAndCommonStyles');
+  const { renderCodexIllustrationHtml, bindCodexIllustrationEvents } = require('../src/ui/host/overlayManager');
+  const { parseLoreEntries, w3ReadEntity } = require('../src/loreScanner');
+  const { createMapUiController } = require('../src/ui');
+
+  const codexCss = getAwCodexCss();
+  const baseCss = getAwBaseAndCommonCss();
+  assert.ok(codexCss.includes('text-rendering: auto'), 'codexStyles uses text-rendering: auto');
+  assert.ok(!codexCss.includes('text-rendering: optimizeLegibility'), 'codexStyles eliminates optimizeLegibility subpixel blur');
+  assert.ok(codexCss.includes('.aw-master-input') && codexCss.includes('font-size: calc(11px * var(--aw-font-scale, 1))'), 'master input raised to 11px scaled');
+  assert.ok(codexCss.includes('.aw-cx-cnt { margin-left: 2px; font-size: calc(10px * var(--aw-font-scale, 1))'), 'tab badge count raised from 9px to 10px scaled');
+  assert.ok(codexCss.includes('.aw-seg-btn') && codexCss.includes('font-size: calc(11px * var(--aw-font-scale, 1))'), 'segment button raised to 11px scaled');
+  assert.ok(baseCss.includes('.aw-chip') && baseCss.includes('font-size: calc(11px * var(--aw-font-scale, 1))'), 'chip raised to 11px scaled');
+
+  // Verify modal root receives --aw-font-scale
+  const doc = createMockDocument();
+  const win = { document: doc, innerWidth: 1280, innerHeight: 800, localStorage: { getItem: () => JSON.stringify({ fontScale: 1.15 }), setItem() {} } };
+  doc.defaultView = win;
+  const ctrl = createMapUiController(win, {
+    api: {
+      store: { subscribe: () => () => {}, getPrefs: () => ({}) },
+      environment: { getCurrentSnapshot: () => null, getEffectiveGeo: () => ({}) },
+      domains: { getCatalog: () => ({ all: [], byName: {} }), getEvaluatedState: () => ({}) },
+      codex: { getDomainCodex: () => ({ unlocked: {} }) },
+      pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+      injection: { getNextTurnCues: () => [] }
+    }
+  });
+  ctrl.UI.doc = doc;
+  ctrl.UI.fontScale = 1.15;
+  ctrl.UI.codexModal = doc.createElement('div');
+  ctrl.UI.codexModal.id = '__aw_codex_modal__';
+  doc.body.appendChild(ctrl.UI.codexModal);
+  ctrl.openCodexForTerm('', 'master');
+  assert.strictEqual(ctrl.UI.codexModal.style.getPropertyValue('--aw-font-scale'), '1.15', 'codexModal root receives --aw-font-scale');
+  ctrl.destroy();
+
+  // Verify concealed silhouette onerror keeps box/peek button and never leaks URL or true name
+  const secretUrl = 'https://i.ibb.co/secret-hash-999/hidden-dragon.webp';
+  const secretName = '深渊隐龙真名';
+  const silContainer = doc.createElement('div');
+  silContainer.innerHTML = renderCodexIllustrationHtml({
+    imageUrl: secretUrl,
+    title: secretName,
+    concealed: true,
+    isPeekedImage: false,
+    containMode: true
+  });
+  let peekClicked = 0;
+  bindCodexIllustrationEvents(silContainer, {
+    doc,
+    imageUrl: secretUrl,
+    title: secretName,
+    concealed: true,
+    isPeekedImage: false,
+    onToggleImagePeek: () => { peekClicked += 1; }
+  });
+  const silImg = silContainer.querySelector('.aw-codex-img');
+  silImg.onerror();
+  const silBox = silContainer.querySelector('[data-aw-img-box="silhouette"]');
+  const silErr = silContainer.querySelector('[data-aw-img-err="1"]');
+  const silPeekBtn = silContainer.querySelector('[data-aw-silhouette-peek-btn="1"]');
+  assert.ok(silBox, 'silhouette box remains in DOM after img.onerror');
+  assert.strictEqual(silImg.style.display, 'none', 'failed silhouette img is hidden');
+  assert.strictEqual(silImg.getAttribute('src'), null, 'failed silhouette img strips src to prevent leak');
+  assert.strictEqual(silErr.style.display, 'flex', 'silhouette error fallback is shown');
+  assert.ok(silErr.innerHTML.includes('未收录剪影加载失败'), 'silhouette error fallback shows generic message');
+  assert.ok(!silErr.innerHTML.includes('i.ibb.co') && !silErr.innerHTML.includes('hidden-dragon') && !silErr.innerHTML.includes(secretName), 'concealed error fallback never leaks URL, host, filename or true name');
+  assert.ok(silPeekBtn, 'peek bar button remains intact on silhouette error');
+  silPeekBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(peekClicked, 1, 'peek button remains interactive after image load error');
+
+  // Verify revealed image onerror shows host note and retry restores src
+  const revContainer = doc.createElement('div');
+  revContainer.innerHTML = renderCodexIllustrationHtml({
+    imageUrl: secretUrl,
+    title: secretName,
+    concealed: false,
+    isPeekedImage: false
+  });
+  bindCodexIllustrationEvents(revContainer, {
+    doc,
+    imageUrl: secretUrl,
+    title: secretName,
+    concealed: false,
+    isPeekedImage: false
+  });
+  const revImg = revContainer.querySelector('.aw-codex-img');
+  revImg.onerror();
+  const revErr = revContainer.querySelector('[data-aw-img-err="1"]');
+  assert.strictEqual(revErr.style.display, 'flex', 'revealed error fallback is shown');
+  assert.ok(revErr.innerHTML.includes('配图加载失败') && revErr.innerHTML.includes('i.ibb.co'), 'revealed error fallback shows host domain');
+  const retryBtn = revContainer.querySelector('[data-aw-img-retry="1"]');
+  retryBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(revErr.style.display, 'none', 'retry hides error box');
+  assert.strictEqual(revImg.style.display, '', 'retry restores img display');
+  assert.ok(String(revImg.getAttribute('src') || '').startsWith(secretUrl), 'retry restores image src with cache-buster');
+
+  // Verify loreScanner extractImageUrls supports Markdown and HTML <img> in image fields without false-positive on prose
+  const mdParsed = parseLoreEntries([{
+    uid: 1,
+    comment: '[DLC][天气][星辉雾]',
+    enabled: true,
+    content: '自然天象-星辉雾:\n  图鉴配图: ![星辉雾](https://img.example.test/star-mist.webp "title")\n  配图: <img class="preview" src="https://cdn.example.test/star-mist-2.png">\n  景象: 雾气如星，参考 https://prose.example.test/not-an-illustration.png 。'
+  }]);
+  assert.strictEqual(mdParsed.all.length, 1);
+  assert.strictEqual(mdParsed.all[0].imageUrl, 'https://img.example.test/star-mist.webp');
+  assert.deepStrictEqual(mdParsed.all[0].imageUrls, [
+    'https://img.example.test/star-mist.webp',
+    'https://cdn.example.test/star-mist-2.png'
+  ]);
+  const w3Entity = w3ReadEntity({
+    uid: 2,
+    comment: '[DLC][材料][星屑晶]',
+    content: '材料-星屑晶:\n  材料分类: 矿石与结晶\n  品质与层级: 优良（对应第二层级）\n  性质与神秘学定性: 水曜时钟星（调和之汞）\n  图鉴配图: ![星屑晶](https://img.example.test/crystal.webp)\n  核心定义: 闪烁微光。'
+  });
+  assert.strictEqual(w3Entity.imageUrl, 'https://img.example.test/crystal.webp');
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
