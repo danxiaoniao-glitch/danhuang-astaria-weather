@@ -208,6 +208,48 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
   assert.equal(vars.astaria_weather_history.some(row => row.msgId === 2), false);
 });
 
+test('all real monster notes and companion channels survive the frozen disclosure DTO', async () => {
+  const { runtime } = await wakeRuntimeFixture();
+  const api = runtime.astariaApi;
+  const { expandWorldbookPackRows } = require('../src/loreScanner');
+  const authored = new Map(expandWorldbookPackRows(worldbook).flatMap(raw => {
+    const name = /^\[DLC\]\[魔物\]\[([^\]]+)\]$/.exec(raw.comment)?.[1];
+    if (!name) return [];
+    const lines = raw.content.split(/\r?\n/);
+    const shell = lines.findIndex(line => line === `${name}:` || line === `${name}：`);
+    const noteStart = lines.findIndex(line => /^(?:[^\s:：]*手记|背后的故事)\s*[:：]/.test(line));
+    assert.ok(noteStart >= 0 && shell > noteStart, name);
+    const [, label, firstLine] = /^([^:：]+?)\s*[:：]\s*(.*)$/.exec(lines[noteStart]);
+    const text = [firstLine, lines.slice(noteStart + 1, shell).join('\n').trimEnd()].filter(Boolean).join('\n').trim();
+    assert.ok(text, name);
+    return [[name, { label, text }]];
+  }));
+  assert.equal(authored.size, 43);
+  const catalog = api.domains.getCatalog('creature');
+  const rows = api.codex.getDisclosureIndex().rows.filter(row => row.kind === 'creature');
+  assert.ok(Object.isFrozen(catalog.all));
+  assert.equal(catalog.all.length, 43);
+  assert.equal(rows.length, 43);
+  assert.equal(new Set(rows.map(row => row.entry.name)).size, 43);
+  const companions = new Set(['罐装小球','黑帽星杖猫','仙子小鼠','枕边小貘','吃字鱼','酒桶绒绒',
+    '钟楼石像鬼','炼金坩锅·雾晶的模样','咬手手稿','书签蛾','雾羽角鸮']);
+  for (const row of rows) {
+    const { entry, presentation } = row;
+    const expected = authored.get(entry.name);
+    assert.ok(expected, entry.name);
+    const companion = companions.has(entry.name);
+    const fromCatalog = catalog.all.find(item => item.name === entry.name);
+    for (const record of [entry, fromCatalog]) {
+      assert.ok(Object.isFrozen(record) && Object.isFrozen(record.admission), entry.name);
+      assert.equal(record.travelerNoteLabel, expected.label, entry.name);
+      assert.equal(record.travelerNote, expected.text, entry.name);
+      assert.equal(record.admission.channel, companion ? 'companion' : 'wild_encounter', entry.name);
+    }
+    assert.ok(Object.isFrozen(presentation));
+    assert.equal(presentation.poolSource, companion ? 'companion' : 'wild', entry.name);
+  }
+});
+
 test('a real monster nickname wakes its canonical dossier without a full-name mention', async () => {
   const { runtime, vars, messages } = await wakeRuntimeFixture();
   await runtime.astariaApi.store.setWakeQuotaConfig({ companionMaxPerTurn: 0, greenLightTokenBudget: 2000 });

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
-const { parseLoreEntries, w3ReadEntity, extractImageUrls, scanActiveWorldbooks, expandWorldbookPackRows } = require('../src/loreScanner');
+const { parseLoreEntries, w3ReadDossier, w3ReadEntity, extractImageUrls, scanActiveWorldbooks, expandWorldbookPackRows } = require('../src/loreScanner');
 const { createDomainRegistry } = require('../src/domainRegistry');
 const { parseCreatureEntries } = require('../src/creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
@@ -225,6 +225,63 @@ test('real 冰川消融 uses inclusive two-slot gates and all four extreme cards
     世界树盛放:[['slot.mana',38,20],['slot.imbalance',-38,20]]
   };
   for(const [name,effects] of Object.entries(expected))assert.deepEqual(byName(phenomena,name).crossTickEffects.map(e=>[e.axis,e.offset,e.duration]),effects);
+});
+
+test('resource usage sections recover one extra indent without flattening genuine nested fields',()=>{
+  for(const [domain,classification,acquisition] of [
+    ['植物','植物分类','获取与生长环境'], ['材料','材料分类','获取与保存方式']
+  ]){
+    for(const [headerIndent,childIndent,summary] of [[2,4,''],[4,4,''],[4,6,'用途提要']]){
+      const raw={comment:`[DLC][${domain}][缩进样本]`,content:[
+        '缩进样本:', `  ${classification}: 样本`, '  出现大区: 全大陆',
+        '  三维偏好:', '    特性与用途: 保持嵌套',
+        `  ${acquisition}: 获取正文`, `${' '.repeat(headerIndent)}特性与用途:${summary ? ` ${summary}` : ''}`,
+        `${' '.repeat(childIndent)}用途甲: 用途正文`, `${' '.repeat(childIndent)}用途乙: 另一用途`,
+        '  外观特征: 样本外观'
+      ].join('\n')};
+      const {fields,records}=w3ReadDossier(raw);
+      assert.equal(fields[acquisition],'获取正文');
+      assert.equal(records[acquisition].endLine,6);
+      assert.equal(records['特性与用途'].line,7);
+      assert.equal(records['特性与用途'].endLine,9);
+      assert.equal(records['特性与用途'].value,summary);
+      assert.deepEqual(records['特性与用途'].children.map(({key,text})=>[key,text]),
+        [['用途甲','用途正文'],['用途乙','另一用途']]);
+      assert.deepEqual(records['三维偏好'].children.map(({key,text})=>[key,text]),[['特性与用途','保持嵌套']]);
+      const [entry]=parseW3ResourceEntries([raw]).all;
+      assert.equal(entry.fragments.find(row=>row.key==='usage').text,fields['特性与用途']);
+    }
+  }
+  for(const label of ['特性','用途']){
+    const dossier=w3ReadDossier(`缩进样本:\n  获取与生长环境: 获取正文\n    ${label}:\n  外观特征: 样本外观`);
+    assert.equal(dossier.fields['获取与生长环境'],'获取正文');
+    assert.equal(dossier.fields[label],'');
+    assert.equal(dossier.records[label].line,3);
+  }
+  const mapping=w3ReadDossier('缩进样本:\n  获取与保存方式:\n    采集: 晴日\n    用途:\n      储存: 防潮');
+  assert.equal(mapping.records['用途'],undefined);
+  assert.deepEqual(mapping.records['获取与保存方式'].children.map(child=>child.key),['采集','用途']);
+});
+
+test('all 84 packed resources spell out usage separately from acquisition and expose usage fragments',()=>{
+  for(const [catalog,acquisition,count] of [
+    [resources.plants,'获取与生长环境',43], [resources.materials,'获取与保存方式',41]
+  ]){
+    assert.equal(catalog.length,count);
+    for(const entry of catalog){
+      const usage=entry.fieldRecords['特性与用途'];
+      assert.ok(usage?.text&&usage.children.length,entry.name);
+      assert.ok(usage.children.every(child=>child.text.trim()),entry.name);
+      assert.equal(usage.indent,2,entry.name);
+      assert.equal(entry.fields['特性与用途'],usage.text,entry.name);
+      assert.equal(entry.usage,usage.text,entry.name);
+      assert.equal(entry.fragments.find(row=>row.key==='usage')?.text,usage.text,entry.name);
+      const acquisitionRecord=entry.fieldRecords[acquisition];
+      assert.ok(acquisitionRecord?.text,entry.name);
+      assert.ok(acquisitionRecord.endLine<usage.line,entry.name);
+      assert.doesNotMatch(acquisitionRecord.text,/特性与用途\s*[:：]/,entry.name);
+    }
+  }
 });
 
 test('packed plants preserve authored seasons, time gates and all three geographic branches',()=>{

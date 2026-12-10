@@ -352,13 +352,16 @@ function floraMaterialParseW3ResourceEntries(rows) {
       entry.classification = rule.category;
       entry.category = normalizeMacroCategory(rule.category, entry.name, domain === 'plant' ? '奇异植物' : '超凡材料');
     }
+    const usage = entry.usage ? [{ key: 'usage', label: '特性与用途', text: entry.usage }] : [];
     if (domain === 'plant') {
-      const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境'], ['usage', '特性与用途']]
+      const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境']]
         .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
-      Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments });
+      Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments: [...fragments, ...usage] });
       plants.push(entry);
+    } else if (entry.domain === 'material') {
+      if (usage.length) entry.fragments = usage;
+      materials.push(entry);
     }
-    else if (entry.domain === 'material') materials.push(entry);
   }
   return { all: [...plants, ...materials], plants, materials,
     enabled: [...plants, ...materials].filter(entry => !entry.disabled),
