@@ -1,6 +1,6 @@
 const { esc } = require('../host/domUtils');
-const { getEffectiveGeo } = require('../../effectiveGeo');
 const { AUTHORING_ALL_REGIONS_LABEL } = require('../../catalog/authoringCatalog');
+const sfUnitEffectiveGeo = new WeakMap();
 
 // Offline Pinyin Syllable Index (derived from CC-CEDICT / Unihan public-domain / MIT pinyin readings).
 // Zero network/CDN/npm dependencies; covers Astaria baseline, 53-subregion DLC patches, and common Chinese characters.
@@ -310,12 +310,6 @@ function sfUnit_normOptions(options) {
       const lbl = String(opt[1] != null ? opt[1] : opt[0] || '');
       const regionId = opt[2] != null && opt[2] !== '' ? String(opt[2]) : undefined;
       let group;
-      if (regionId && typeof getEffectiveGeo === 'function') {
-        try {
-          const geo = getEffectiveGeo();
-          group = geo && geo.regionById && geo.regionById[regionId] ? geo.regionById[regionId].shortName : undefined;
-        } catch (e) { /* ignore */ }
-      }
       return { value: val, label: lbl, group, regionId, searchText: '' };
     }
     const s = String(opt != null ? opt : '');
@@ -360,10 +354,7 @@ function sfUnit_setChipState(btn, isOn) {
 }
 
 function sfUnit_resolveLegacySubRegionStatus(rawIds, optById, field) {
-  let geo = (field && field.effectiveGeo) || null;
-  if (!geo && typeof getEffectiveGeo === 'function') {
-    try { geo = getEffectiveGeo(); } catch (e) { geo = null; }
-  }
+  const geo = (sfUnitEffectiveGeo.get(field) || (field && field.effectiveGeo)) || null;
   const redirects = (geo && geo.subRegionRedirects) || {};
   const subTerms = (geo && geo.subTerms) || {};
   const effectiveSelected = new Set();
@@ -732,6 +723,9 @@ function sfUnit_renderField(field, values) {
 function renderSchemaFormHtml(schemaFields, values = {}, opts = {}) {
   const fields = Array.isArray(schemaFields) ? schemaFields.filter(Boolean) : [];
   const vals = values && typeof values === 'object' ? values : {};
+  const environment = opts?.api?.environment || opts?.environment;
+  const effectiveGeo = environment?.getEffectiveGeo?.() || null;
+  if (effectiveGeo) for (const field of fields) sfUnitEffectiveGeo.set(field, effectiveGeo);
   const extraClass = opts && opts.className ? ` ${esc(opts.className)}` : '';
   const extraAttrs = opts && opts.attrs ? ` ${opts.attrs}` : '';
   const inner = fields.length

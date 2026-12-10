@@ -11,7 +11,6 @@ const {
 } = require('../units/loreArticleUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { ensureCanonicalPageState, clearPagePeek, resolveEntryPeekView } = require('../registry/codexPageRegistry');
-const { normalizeMacroCategory } = require('../../loreScanner');
 const { PHENO_SLOT_IDS, PHENO_SLOT_SHORT_LABELS, PHENO_SEVERITY_CODES, PHENO_SEVERITY_DISPLAY, PHENO_VALENCE_DISPLAY } = require('../../catalog/domainSignalCatalog');
 const { CALENDAR_OPENING_SEASONS } = require('../../catalog/calendarCatalog');
 
@@ -80,7 +79,7 @@ function phenologyCodexAdapterVolume(entry) {
     || (String(entry && (entry.body || entry.content) || '').match(/^\s*现象归卷\s*[:：]\s*([^\r\n]+)/m) || [])[1]
     || '';
   if (!raw) return '';
-  return typeof normalizeMacroCategory === 'function' ? normalizeMacroCategory(raw, entry.name, '') : raw;
+  return raw;
 }
 
 function phenologyCodexAdapterValence(entry) {
@@ -338,12 +337,14 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
       && (severity === 'all' || phenologyCodexAdapterSeverityCode(entry) === severity)
       && phenologyCodexAdapterMatchesTrend(entry, trend)
       && tokens.every(token => haystack.includes(token));
+    const admissionForSort = presentation?.admission || entry.admission || null;
     return {
       entry, id, presentation, encountered, probability, activeHere, revealed, peeked, volumeLabel, valenceLabel,
       requirements, season, geoTokens, visible, catalogIndex, cooldown: phenologyCodexAdapterCooldown(entry, result),
       picked: Boolean(picked && (picked.id === entry.id || picked.name === entry.name)),
       sortMeta: {
         pinTop: Boolean(picked && (picked.id === entry.id || picked.name === entry.name)),
+        codexOnly: Boolean(admissionForSort && (admissionForSort.poolEligible === false || admissionForSort.channel === 'codex_only')),
         inHerePool: activeHere || probability > 0,
         probFrac: probability,
         isRevealed: revealed,

@@ -2,6 +2,21 @@
 
 const assert = require('assert');
 
+function createTestAuthoringApi(overrides = {}) {
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const host = {
+    async getWorldbook() { return []; },
+    async createOrReplaceWorldbook() { return { ok: true }; }
+  };
+  const base = createAuthoringRegistry(host, () => {}, () => null, () => null);
+  return { ...base, ...overrides };
+}
+
+function createTestEnvironmentApi(overrides = {}) {
+  const { getEffectiveGeo, getGeoRevision, getSubRegionShape, locateNormalizedPoint } = require('../src/effectiveGeo');
+  return { getEffectiveGeo, getGeoRevision, getSubRegionShape, locateNormalizedPoint, ...overrides };
+}
+
 const {
   renderDirectoryTreeHtml,
   mountOrUpdateDirectoryTree,
@@ -641,6 +656,30 @@ runTest('NDimViewUnit', 'computePolygonRadarGeometry handles n = 3, 4, 5, 6, 8 w
   assert.strictEqual(tiny.valuePolygon, '');
 });
 
+runTest('NDimViewUnit :: null axes and pending gates stay neutral without NaN or null ranges', 'unknown readings keep the SVG shape and render pending gates with detail tooltips', () => {
+  const html = renderNDimViewHtml({
+    renderer: 'polygon-radar',
+    theme: 'journal',
+    formula: 'P = —（伴生轨 · 本轮未评估概率）',
+    dimensions: [
+      { label: '环境安全', current: null, min: null, max: null, ok: null, displayValue: '—', status: '不限 待定' },
+      { label: '魔力浓度', current: 42, min: 0, max: 100, ok: true },
+      { label: '气候烈度', current: null, min: null, max: null, ok: null, displayValue: '—', status: '不限 待定' }
+    ],
+    gates: [
+      { id: 'geography', label: '地理', ok: true, detail: '命中世界书记载的地点' },
+      { id: 'site', label: '站点／生境', ok: null, detail: '本轮尚未取得站点评估' },
+      { id: 'size', label: '体型空间', ok: false, detail: '空间不足' },
+      { id: 'period', label: '时段休眠', ok: null, detail: '时段待确认' }
+    ],
+    tips: ['记载分布：白港。']
+  });
+  assert.ok(html.includes('<svg') && html.includes('aw-radar-panel'), 'null readings still render the full radar');
+  assert.ok(html.includes('— / 不限 待定'), 'null ranges render a neutral unlimited status');
+  assert.ok(html.includes('data-aw-gate-state="pending"') && html.includes('title="本轮尚未取得站点评估"'), 'pending gates are neutral and expose detail');
+  assert.ok(!html.includes('NaN') && !html.includes('null–null'), 'null readings never leak NaN or null ranges');
+});
+
 runTest('NDimViewUnit', 'renderNDimViewHtml renders polygon-radar, vertical-gauges, horizontal-tracks, and matrix-grid', () => {
   // 1. polygon-radar
   const radarHtml = renderNDimViewHtml({
@@ -934,6 +973,8 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
 
   let registry = null;
   let shell = null;
+  let renderAllCalls = 0;
+  let renderCodexCalls = 0;
 
   const renderCodex = () => {
     shell = ensureWorkbenchShell(codexModal, {
@@ -957,7 +998,8 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
   registry = createCodexPageRegistry({
     UI,
     requestRender: () => renderCodex(),
-    renderAll: () => renderCodex()
+    renderCodexModal: () => { renderCodexCalls += 1; renderCodex(); },
+    renderAll: () => { renderAllCalls += 1; renderCodex(); }
   });
 
   // Register 3 built-in mock pages
@@ -1093,7 +1135,11 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
     assert.ok(herbTab && herbTab.textContent.includes('灵草'), '4th tab is alchemy_herbs (灵草)');
 
     // Cross-page direct jump: openCodexForTerm('月光草', 'alchemy_herbs')
+    const renderAllBeforeJump = renderAllCalls;
+    const renderCodexBeforeJump = renderCodexCalls;
     registry.openCodexForTerm('月光草', 'alchemy_herbs');
+    assert.strictEqual(renderAllCalls, renderAllBeforeJump, 'term jump does not redraw the entire map/HUD');
+    assert.strictEqual(renderCodexCalls, renderCodexBeforeJump + 1, 'term jump uses the codex-only light render path');
     assert.strictEqual(UI.codexDomain, 'alchemy_herbs', 'switches active domain to alchemy_herbs');
     assert.strictEqual(registry.getPageState('alchemy_herbs').selectedId, '月光草', 'selects 月光草');
     assert.ok(shell.bodyDiv.innerHTML.includes('银白色叶片在弦月下泛起微芒'), 'renders 月光草 article content');
@@ -1451,6 +1497,7 @@ runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via
       estimateCreatureFeedTokens: () => 0
     },
     environment: {
+          ...createTestEnvironmentApi(),
       getMageBias: () => ({}),
       getEternalOverride: () => null,
       projectPhysicalTempC: () => 22
@@ -1507,10 +1554,15 @@ runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via
     assert.strictEqual(ctrl.UI.textFloatFontSize, 19, 'UI.textFloatFontSize synced on prefs broadcast');
     assert.strictEqual(ctrl.UI.iconMode, 'emoji', 'UI.iconMode synced on prefs broadcast');
     assert.strictEqual(ctrl.UI.modTextFloat, false, 'UI.modTextFloat synced on prefs broadcast');
+
+    ctrl.UI._devGeoUnsub = () => { calls.devGeoUnsubscribed = true; };
+    ctrl.UI._devGeoSubHooked = true;
   } finally {
     ctrl.destroy();
   }
   assert.strictEqual(calls.unsubscribed, true, 'destroy() unsubscribes from api.store');
+  assert.strictEqual(calls.devGeoUnsubscribed, true, 'destroy() tears down the studio geo/catalog subscription');
+  assert.strictEqual(ctrl.UI.codexOpen, false, 'destroy() clears codex open state');
 });
 
 runTest('Stage 4 astariaApi Cutover', 'createTextFloatController and createMemoBookController operate purely via opts.api', () => {
@@ -1876,7 +1928,6 @@ runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__m
     devWorldbooks: ['测试世界书']
   };
   const mockAuthoring = {
-    getDomainMeta: () => null,
     listEditableDomains: () => ['weather', 'creature', 'phenology'],
     evaluateDraftLive: (domain, _draft, evalOpts) => {
       if (domain === 'weather') {
@@ -1955,7 +2006,7 @@ runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__m
     opts: {
       api: {
         domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }) },
-        authoring: mockAuthoring
+        authoring: { ...createTestAuthoringApi(), ...mockAuthoring }
       }
     },
     renderCodexModal: () => {}
@@ -1978,6 +2029,11 @@ runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__m
   assert.ok(hm, 'weather mode renders 15x4 seasonal heatmap');
   assert.strictEqual(hm.querySelectorAll('.aw-hm-cell').length, 60, '15x4 heatmap renders 60 seasonal cells');
   assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-live-radar="weather"]'), 'weather mode renders live radar');
+  assert.deepStrictEqual(
+    Array.from(shell.bodyDiv.querySelectorAll('[data-aw-dev-domain]')).map(el => el.getAttribute('data-aw-dev-domain')),
+    ['weather', 'creature', 'phenology', 'plant', 'material', '__manifest__'],
+    'builtin authoring domains are not rediscovered as duplicate custom studio tabs'
+  );
 
   // Export JSON & Import JSON round-trip
   UI.devForm.name = '星辉回廊';
@@ -2143,6 +2199,7 @@ runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders
     time: { year: 1024, month: 4, day: 12, period: '午' },
     location: { regionId: 'imperial_heartland', subRegionId: 'imperial_heartland__core' },
     environment: {
+          ...createTestEnvironmentApi(),
       extraAxes: { wind_shear: 60 },
       extraAxisMeta: [{ id: 'wind_shear', label: '风切变', shortLabel: '风切', min: 0, max: 120, unit: 'km/h' }]
     },
@@ -2173,6 +2230,7 @@ runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders
     store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
     domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }), getEvaluatedState: () => null },
     environment: {
+          ...createTestEnvironmentApi(),
       listDimensions: () => [{ id: 'wind_shear', label: '风切变', shortLabel: '风切', min: 0, max: 120, unit: 'km/h' }],
       getMageBias: () => ({ temp: 0, moist: 0, magic: 0 })
     },
@@ -2277,7 +2335,8 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}) },
     environment: { listDimensions: () => [] },
     authoring: {
-      getDomainMeta: () => ({ DEV_TIER_META: { region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] }),
+          ...createTestAuthoringApi(),
+      getDomainMeta: () => ({ ...createTestAuthoringApi().getDomainMeta('weather'), DEV_TIER_META: { region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] }),
       listWritableBooks: () => ['《世界天象拓展》', '《魔物世界书》'],
       previewEntry: (_id, f) => ({ title: `[DLC][天气][${f.name || '未命名'}]`, content: `${f.name || '未命名'}:\n  景象: 测试`, entry: {} }),
       evaluateDraftLive: () => ({ regionName: '艾瑟', baseLabel: '晴', probPct: 25, syncPct: 88, poolCount: 2, inCandidatePool: true, axes: { temp: { label: '寒暑', current: 50, min: 0, max: 100, ok: true } }, gates: [], tips: [], heatmap: [] })
@@ -2460,6 +2519,7 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}), getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {} },
     environment: { listDimensions: () => [] },
     authoring: {
+          ...createTestAuthoringApi(),
       getDomainMeta: id => {
         if (id === 'custom_flora') {
           return {
@@ -2615,7 +2675,9 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
     opts: {
       api: {
         domains: { list: () => [] },
+        environment: createTestEnvironmentApi(),
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (_dom, p) => ({
             title: p.comment,
             content: `${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n')
@@ -2677,6 +2739,9 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
   assert.ok(noteTa, 'phenology studio form renders [data-aw-dev-p-ta="note"] textarea');
   assert.ok(hookTa, 'phenology studio form renders [data-aw-dev-p-ta="hook"] textarea');
   assert.ok(subRegInp, 'phenology studio form renders [data-aw-dev-p-inp="subRegionsText"] input');
+  const subRegChip = bodyDiv.querySelector('[data-aw-dev-p-subreg]');
+  assert.ok(subRegChip, 'phenology studio renders structured subregion chips');
+  assert.doesNotThrow(() => subRegChip.onclick({ stopPropagation() {} }), 'structured subregion changes resolve parents from effective geo without stale bindings');
   assert.ok(stableTrendBtn, 'phenology studio form renders secondaryTrend chip');
   assert.ok(bodyDiv.innerHTML.includes('旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）'), 'renders explicit 旅人手记 label');
   assert.ok(bodyDiv.innerHTML.includes('叙事钩子'), 'renders 叙事钩子 label');
@@ -2703,7 +2768,7 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
 });
 
 runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation', 'switching from 10/11/12月 + 晴朗 entry to 虚海倒影 resets stale months/weatherPremise, preserves subRegionIds, and produces non-zero 15x4 heatmap', () => {
-  const { parseLoreEntries } = require('../src/loreScanner');
+  const { parseLoreEntries, expandWorldbookPackRows } = require('../src/loreScanner');
   const { computeWorldWeather } = require('../src/engine');
   const { createAuthoringRegistry } = require('../src/authoringRegistry');
   const fs = require('fs');
@@ -2712,7 +2777,7 @@ runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation'
   const wbRows = fs.existsSync(legacyWbPath)
     ? Object.values(require(legacyWbPath).entries)
     : [
-      ...Object.values(require('../worldbooks/世界的世界书.json').entries).filter(e => !String(e && e.comment || '').includes('[虚海倒影]')),
+      ...expandWorldbookPackRows(require('../worldbooks/世界的世界书.json').entries).filter(e => !String(e && e.comment || '').includes('[虚海倒影]')),
       {
         uid: 180,
         comment: '[DLC][天气][虚海倒影]',
@@ -2821,6 +2886,7 @@ runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservati
       api: {
         domains: { list: () => [] },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (dom, p) => ({
             title: p.comment || `[DLC][天气][${p.name}]`,
             content: p.content || (`${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n'))
@@ -2894,6 +2960,7 @@ runTest('Batch E3 :: Studio Load Entry Search Filter', 'filters by keyword/multi
           getEvaluatedState: dom => (dom === 'phenology' ? { entries: phenoCatalog } : null)
         },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (_dom, p) => ({ title: p.comment || p.name, content: p.content || '' })
         }
       }
@@ -3013,6 +3080,7 @@ runTest('Batch E3 :: Phenology Studio 5-Slot Explicit Gates, Weight & 0..155 San
       api: {
         domains: { list: () => [] },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (dom, p) => authoring.previewEntry(dom, p),
           evaluateDraftLive: (dom, p, opt) => authoring.evaluateDraftLive(dom, p, opt),
           saveEntry: (_dom, p) => {
@@ -3236,11 +3304,12 @@ runTest('Batch E3 :: Stage 2B Declarative Journal Layout Engine & 7 Safe Slots',
     opts: {
       api: {
         domains: {
-          list: () => [{ id: 'custom_relic', label: '遗物' }],
+          list: () => [{ id: 'custom_relic', label: '遗物', capabilities: ['codex'] }],
           getCatalog: id => (id === 'custom_relic' ? { all: catalogEntries } : { all: [] }),
           getEvaluatedState: id => (id === 'custom_relic' ? { pickedIds: ['星盘残片'] } : null)
         },
         authoring: {
+          ...createTestAuthoringApi(),
           getDomainMeta: id => (id === 'custom_relic' ? sevenSlotManifest : null)
         },
         pool: {
@@ -3317,7 +3386,7 @@ runTest('Batch E3 :: Stage 2C Studio Signal Selector, Presets, Custom Rules & Li
     host: { document: doc },
     opts: {
       api: {
-        domains: { list: () => [{ id: 'custom_flora', label: '植物' }] },
+        domains: { list: () => [{ id: 'custom_flora', label: '植物', capabilities: ['codex'] }] },
         authoring: Object.assign({}, authoring, {
           saveEntry: (dom, p) => {
             if (p.uid === 0) savedManifestContent = p.content;
@@ -3441,6 +3510,7 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
       api: {
         domains: { list: () => [] },
         authoring: {
+          ...createTestAuthoringApi(),
           previewEntry: (_dom, p) => ({ title: p.comment, content: p.content }),
           saveEntry: (_dom, p) => {
             savedCreaturePayload = p;
@@ -3860,16 +3930,13 @@ runTest('Batch E3 :: SubRegion Map Range Highlight & Dev Lasso Tool (5 Quantitat
 
   // 4. Lossless UI.mapMarkers collection (duplicate stems & id-less markers)
   const markerUI = {};
-  setupMapRefs({
-    getVariables: () => ({
-      map_markers: [
-        { id: 'm1', name: '北境哨站（东）', group: '诺斯加德', position: { nx: 0.51, ny: 0.21 } },
-        { id: 'm2', name: '北境哨站（西）', group: '诺斯加德', position: { nx: 0.49, ny: 0.21 } },
-        { id: '', name: '北境哨站', group: '诺斯加德', position: { nx: 0.50, ny: 0.20 } },
-        { id: 'm4', name: '白港', group: '诺斯加德', position: { nx: 0.55, ny: 0.24 } }
-      ]
-    })
-  }, markerUI);
+  const markerRows = [
+    { id: 'm1', name: '北境哨站（东）', group: '诺斯加德', position: { nx: 0.51, ny: 0.21 } },
+    { id: 'm2', name: '北境哨站（西）', group: '诺斯加德', position: { nx: 0.49, ny: 0.21 } },
+    { id: '', name: '北境哨站', group: '诺斯加德', position: { nx: 0.50, ny: 0.20 } },
+    { id: 'm4', name: '白港', group: '诺斯加德', position: { nx: 0.55, ny: 0.24 } }
+  ];
+  setupMapRefs({}, markerUI, { environment: { listLandmarks: () => markerRows } });
   assert.strictEqual(markerUI.mapMarkers.length, 4, 'UI.mapMarkers preserves all 4 markers including same-stem and id-less items');
 
   // 5. Continental Audit (orphan + conflict) & 4-Column Smart Diff (re-lassoing 白港 evicts 挽歌堡 and preserves 内苍白海)
@@ -3992,7 +4059,7 @@ runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Reco
     geoAuditMode: false
   };
 
-  setupMapRefs(mockHost, UI);
+  setupMapRefs(mockHost, UI, { environment: { listLandmarks: () => mockHost.getVariables().map_markers } });
   assert.strictEqual(UI.mapMarkersLoaded, true, 'setupMapRefs sets mapMarkersLoaded=true even when overlayHost is null');
   assert.strictEqual(UI.mapMarkers.length, 2, 'UI.mapMarkers loads all markers even when overlayHost is null');
 
@@ -4474,6 +4541,7 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
     snapshot: {
       timeProvisional: true,
       environment: {
+          ...createTestEnvironmentApi(),
         axes: { safety: 78.4 },
         ecology: { safetyEquilibrium: 88.2, gateMode: 'city' }
       }
@@ -4585,7 +4653,7 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
       options: subOpts
     }];
     const sfVals = { subIds: ['bernes_academy', 'frost_ridge_whitestone', 'augustium_capital'] };
-    sfBox.innerHTML = renderSchemaFormHtml(sfSchema, sfVals);
+    sfBox.innerHTML = renderSchemaFormHtml(sfSchema, sfVals, { environment: createTestEnvironmentApi() });
 
     // Check migrated & unresolved yellow badges
     const migratedBadge = sfBox.querySelector('[data-aw-sf-migrated="bernes_academy"]');
@@ -4658,6 +4726,7 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
             }
           },
           environment: {
+          ...createTestEnvironmentApi(),
             getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
             getGeoRevision: () => require('../src/effectiveGeo').getGeoRevision()
           },
@@ -5246,6 +5315,7 @@ runTest('Batch E3 :: Stage M2 Custom Map Landmarks Controller, 0/1/64 Pins, 3-St
             }
           },
           environment: {
+          ...createTestEnvironmentApi(),
             listLandmarks: () => storedItems,
             getLandmark: id => storedItems.find(x => x.id === id) || null,
             updateLandmark: (id, partial) => {
@@ -5465,6 +5535,7 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
       getPhenology: () => phenoState,
       api: {
         environment: {
+          ...createTestEnvironmentApi(),
           getEffectiveGeo: () => getEffectiveGeo(),
           getCurrentSnapshot: () => UI.snapshot
         }
@@ -5778,6 +5849,7 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
         getEvaluatedState: d => (d === 'creature' ? creatureState : phenoObj)
       },
       environment: {
+          ...createTestEnvironmentApi(),
         getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
         getCurrentSnapshot: () => snap
       },
@@ -6136,6 +6208,7 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
         getEvaluatedState: d => (d === 'creature' ? creatureState : phenoObj)
       },
       environment: {
+          ...createTestEnvironmentApi(),
         getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
         getCurrentSnapshot: () => snap
       },
@@ -6224,6 +6297,56 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
   } finally {
     if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
   }
+});
+
+runTest('plant probability frontend :: backend fractions use the unified 本区概率 label', 'no weight recomputation or channel jargon; materials never show random probability', () => {
+  const { creatureResourceProbability, creatureResourceChannelBadge, creatureResourceBuildDirectoryItem } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const resource = { weight: .22, totalWeight: .3, probability: .2493, wildAppearChance: .34, poolShare: .7333, randomPoolEligible: true };
+  const presentation = { probFrac: .2493, guaranteedHere: false, probabilityReason: 'wild_random', admission: { channel: 'plant_pool' }, rarityLabel: '奇珍', rarityLabelSource: 'weight' };
+  assert.strictEqual(creatureResourceProbability(resource, presentation), .2493, 'presentation probability wins over misleading weight/totalWeight');
+  assert.strictEqual(creatureResourceProbability(resource), .2493, 'resource row probability is the fallback');
+  assert.strictEqual(creatureResourceProbability({ weight: 1, totalWeight: 2, probability: 0 }, { probFrac: 0 }), 0, 'zero stays zero');
+  assert.strictEqual(creatureResourceProbability(resource, { probFrac: null }), null, 'null stays non-random');
+  const plantEntry = { id: 'plant:test', name: '测试植物', subkind: 'plant', fields: {} };
+  const item = creatureResourceBuildDirectoryItem({ kind: 'plant', entry: plantEntry, known: true, resource, presentation });
+  assert.ok(item.badgeHtml.includes('本区概率 24.93%') && !item.badgeHtml.includes('野外随机显现'), 'directory shows only the unified real probability label');
+  const guaranteed = creatureResourceChannelBadge(true, { ...presentation, probFrac: 1, guaranteedHere: true, probabilityReason: 'impact_guaranteed' }, resource, plantEntry);
+  assert.strictEqual(guaranteed.label, '本区概率 100%', 'impact guaranteed keeps the unified backend probability label');
+  assert.ok(!guaranteed.label.includes('伴生'), 'guaranteed channel jargon is removed');
+  const zero = creatureResourceChannelBadge(true, { ...presentation, probFrac: 0, probabilityReason: 'wild_gate_closed' }, resource, plantEntry);
+  assert.strictEqual(zero.label, '本区概率 0%', 'zero probability uses the same clean label');
+  const pending = creatureResourceChannelBadge(true, { ...presentation, probFrac: null }, resource, plantEntry);
+  assert.strictEqual(pending.label, '本区概率待演算', 'null probability uses the shared placeholder');
+  const codexOnly = creatureResourceChannelBadge(true, { ...presentation, admission: { channel: 'codex_only' } }, resource, plantEntry);
+  assert.strictEqual(codexOnly.label, '仅图鉴 · 不随机刷新');
+  const material = creatureResourceChannelBadge(false, { probFrac: .9, guaranteedHere: true, probabilityReason: 'impact_guaranteed', admission: { channel: 'impact_only', poolEligible: false } }, { probability: .9 }, { id: 'material:test', name: '测试材料' });
+  assert.strictEqual(material.label, '按需唤醒 · 天象伴生', 'material keeps on-demand wording');
+  assert.ok(!material.label.includes('%'), 'material never shows random probability');
+});
+
+runTest('creature authoring rarity :: weight and inferred labels never backfill authored frequency', 'read-only preview preserves the original explicit numeric weight through narrative rebuild', () => {
+  const { creatureAuthoringCreateDefaultForm, creatureAuthoringApplyEntryToDraft, creatureAuthoringBuildPayload } = require('../src/ui/studio/creatureAuthoringAdapter');
+  for (const source of ['weight', 'inferred']) {
+    let draft = creatureAuthoringCreateDefaultForm({});
+    draft = creatureAuthoringApplyEntryToDraft({
+      name: source === 'weight' ? '显痕兽' : '推导兽', body: `${source === 'weight' ? '显痕兽' : '推导兽'}:\n  生物分类: 自然魔物${source === 'weight' ? '\n  稀有权重: 0.08' : ''}`,
+      rarityLabel: source === 'weight' ? '奇珍' : '偶见', rarityLabelSource: source,
+      explicitRarityWeight: source === 'weight' ? .08 : null
+    }, () => draft, { api: { authoring: createTestAuthoringApi() } });
+    assert.strictEqual(draft.rarity, '', source + ' label must not populate the editable authored frequency');
+    assert.strictEqual(draft.rarityLabelSource, source);
+    assert.strictEqual(draft.rarityPreview, source === 'weight' ? '奇珍' : '常见');
+    if (source === 'weight') assert.strictEqual(draft._explicitRarityWeight, .08, 'explicit weight retains its original numeric value');
+    draft.fields['核心定义'] = '编辑后的定义。';
+    const payload = creatureAuthoringBuildPayload(draft, false, { api: { authoring: createTestAuthoringApi() } });
+    assert.ok(!payload.content.includes('生态频度:'), source + ' save must not fabricate an authored frequency');
+    if (source === 'weight') assert.ok(payload.content.includes('稀有权重: 0.08'), 'save preserves explicit 0.08 instead of replacing it with a tier base');
+  }
+  let authored = creatureAuthoringCreateDefaultForm({});
+  authored = creatureAuthoringApplyEntryToDraft({ name: '作者兽', body: '作者兽:\n  生物分类: 自然魔物\n  生态频率: 传说\n  稀有权重: 0.07', rarityLabel: '传说', rarityLabelSource: 'authored', explicitRarityWeight: .07 }, () => authored, { api: { authoring: createTestAuthoringApi() } });
+  assert.strictEqual(authored.rarity, '传说', 'authored label still backfills normally');
+  const payload = creatureAuthoringBuildPayload(authored, false, { api: { authoring: createTestAuthoringApi() } });
+  assert.ok(/生态频[度率]: 传说/.test(payload.content) && payload.content.includes('稀有权重: 0.07'));
 });
 
 runTest('W3 frontend :: reversible cue queue never mutates discovery or memo, ask fills host input', 'real prepare/ack contract and anti-spoiler input directive', () => {
@@ -6353,6 +6476,28 @@ runTest('W3 step-5b :: settings remove the phenology placeholder and material em
   state.search = '不存在的材料'; state.filterValues.status = 'seen';
   page.render(ctx, shell, state, { domainChanged: true });
   assert.ok(shell.bodyDiv.innerHTML.includes('当前筛选条件下暂无匹配材料。'));
+});
+
+runTest('R4 P2-D shell teardown :: direct destroy clears modal shell and rebuilds listeners', 'production ensureWorkbenchShell → destroyWorkbenchShell → ensureWorkbenchShell creates a fresh live shell', () => {
+  const { ensureWorkbenchShell, destroyWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem() {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = { doc, codexModal: modal, codexTheme: 'journal' };
+  const ctx = { UI, opts: { api: { domains: { getCatalog: () => ({ all: [], enabled: [] }), getEvaluatedState: () => ({ entries: [], rows: [] }) }, codex: { getDomainCodex: () => ({ seen: [], unlocked: {} }) }, injection: { getNextTurnCues: () => [] } } }, renderCodexModal() {} };
+  const first = ensureWorkbenchShell(modal, ctx);
+  assert.strictEqual(modal._awShell, first);
+  const firstKeydowns = (doc._listeners.keydown || []).length;
+  assert.ok(firstKeydowns >= 1, 'first shell binds the document keydown listener');
+  destroyWorkbenchShell(first);
+  assert.strictEqual(modal._awShell, null, 'direct shell destroy clears the modal reference');
+  assert.strictEqual((doc._listeners.keydown || []).length, firstKeydowns - 1, 'direct shell destroy removes the old keydown listener');
+  const second = ensureWorkbenchShell(modal, ctx);
+  assert.notStrictEqual(second, first, 'same modal receives a fresh shell instance');
+  assert.strictEqual(modal._awShell, second);
+  assert.strictEqual((doc._listeners.keydown || []).length, firstKeydowns, 'rebuilt shell restores exactly one keydown listener');
+  destroyWorkbenchShell(second);
 });
 
 runTest('W3 step-5b :: weather name-only IDs resolve and timestamp entities decode safely', '海天回流 ask/tell fallback plus escStamp XSS-safe entity normalization', () => {
@@ -6513,7 +6658,10 @@ runTest('W3 step-6b :: weather global fixed state', 'blue-moon global weather sh
   };
   const api = {
     domains: { getCatalog: () => ({ enabled: [entry] }) },
-    codex: { getDomainCodex: () => ({ unlocked: {} }) },
+    codex: {
+      getDomainCodex: () => ({ unlocked: {} }),
+      getEntryPresentation: () => ({ scheduleKind: 'fixed_cycle', activeHere: true, admission: { poolEligible: true } })
+    },
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }) },
     injection: { getNextTurnCues: () => [] }
   };
@@ -6873,8 +7021,8 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   const { w3ReadEntity } = require('../src/loreScanner');
 
   const monsters = [
-    { codexId: 'm_wolf', name: '霜脊冬狼', subdomain: 'monster', category: '自然', classification: '自然魔物-冬狼', lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '常见', geography: { regionIds: [] }, fragments: [] },
-    { codexId: 'm_drake', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '亚龙魔物-晶龙', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍', geography: { regionIds: [] }, fragments: [] }
+    { codexId: 'm_wolf', name: '霜脊冬狼', subdomain: 'monster', category: '自然', classification: '自然魔物-冬狼', lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '常见', admission: { poolEligible: false, channel: 'codex_only', badgeText: '仅图鉴 · 不随机刷新' }, geography: { regionIds: [] }, fragments: [] },
+    { codexId: 'm_drake', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '亚龙魔物-晶龙', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍', admission: { poolEligible: true, channel: 'companion' }, geography: { regionIds: [] }, fragments: [] }
   ];
   const plants = [
     w3ReadEntity({ uid: 901, comment: '[DLC][植物][爱梅斯薰衣梦草]', content: '植物-爱梅斯薰衣梦草:\n  植物分类: 超凡魔法植物-梦境安神香草\n  品质与层级: 优良（对应第二层级）\n  出现大区: 艾琉德雷姆\n  核心定义: 安神香草。' }),
@@ -6905,10 +7053,11 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
         entries: monsters,
         plants,
         rows: monsters.map(m => ({
-          entry: m, probability: 0.1, weight: 1, totalWeight: 2, poolGatePct: 34, passCount: 2,
+          entry: m, probability: m.codexId === 'm_wolf' ? .9 : 0, weight: 1, totalWeight: 2, poolGatePct: 34, passCount: 2,
           axes: { safety: { current: 50, min: 0, max: 100, ok: true }, mana: { current: 50, min: 0, max: 100, ok: true }, intensity: { current: 50, min: 0, max: 100, ok: true } },
           gates: [], environment: { regionName: '诺斯加德' }, tips: []
         })),
+        companion: { rows: [{ ref: 'm_drake', entry: monsters[1], eligible: true, probability: .006 }] },
         unlocked: { m_wolf: true, m_drake: true },
         poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 2 }
       })
@@ -6938,6 +7087,10 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   assert.strictEqual(getActiveSubtabs().length, 1);
   assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'all');
   assert.strictEqual(getListItems().length, 4);
+  assert.strictEqual(getListItems()[0].getAttribute('data-aw-creature-pick'), 'm_drake', 'companion real probability participates in probability-first sorting');
+  assert.strictEqual(getListItems()[3].getAttribute('data-aw-creature-pick'), 'm_wolf', 'codex-only monster stays last despite its wild-row probability');
+  assert.ok(shell.bodyDiv.innerHTML.includes('data-aw-admission-channel="companion">本区概率 0.6%') && !shell.bodyDiv.innerHTML.includes('伴生日常轨'), 'companion directory badge uses the unified probability label');
+  assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-companion-summary="1">伴生轨门控通过 · 本区概率 0.6%'), 'companion detail summary uses the same real probability');
 
   // Switch to 'plant' -> 2 items, only 'plant' active
   shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').onclick({ stopPropagation() {} });
@@ -6962,6 +7115,174 @@ runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) main
   assert.strictEqual(getActiveSubtabs().length, 1);
   assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'all');
   assert.strictEqual(getListItems().length, 4);
+});
+
+runTest('W3 DTO bus :: companion directory, summary and unified ndim radar share backend probability and authored geography', 'all monster rails render the same full radar and never fall back to wild-row odds, gates or tips', () => {
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const monster = {
+    codexId: 'm_dto_companion', name: '星轨伴生兽', subdomain: 'monster', category: '亚龙', classification: '亚龙魔物',
+    lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍',
+    admission: { poolEligible: true, channel: 'companion' }, geography: { regionIds: ['parent'] }, fragments: []
+  };
+  const presentation = {
+    ref: { domain: 'creature', subkind: 'monster', entryId: monster.codexId },
+    isRevealed: false, displayName: '???', category: '亚龙', admission: monster.admission, scheduleKind: 'random',
+    poolSource: 'companion', probFrac: .0466, activeHere: true, guaranteedHere: false,
+    companionEligible: true, companionWeight: 2.5, companionProbability: .0466, companionReason: null,
+    authoredGeo: { regions: ['诺斯加德'], subRegions: ['白港旧城区'], places: ['白港'], macroScopes: [] },
+    radarView: {
+      regionName: '白港',
+      axes: {
+        safety: { current: null, min: null, max: null, ok: null },
+        mana: { current: 42, min: 0, max: 100, ok: true },
+        intensity: { current: null, min: null, max: null, ok: null }
+      },
+      gates: [
+        { id: 'geography', label: '地理', ok: true, detail: '命中世界书记载的地点' },
+        { id: 'site', label: '站点／生境', ok: null, detail: '本轮尚未取得站点评估' },
+        { id: 'size', label: '体型空间', ok: true, detail: '空间充足' },
+        { id: 'period', label: '时段休眠', ok: false, detail: '当前时段处于休眠' }
+      ],
+      formula: 'P = 4.66%（伴生轨 · 地理匹配）',
+      tips: ['记载分布：白港、白港旧城区、诺斯加德。', '优先在夜间寻找。']
+    },
+    rarityLabel: '奇珍', rarityLabelSource: 'weight', explicitRarityWeight: .08,
+    allowedMonths: [], excludedMonths: [], allowedPeriods: [], biomeIds: []
+  };
+  const doc = createMockDocument();
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = {
+    doc, codexModal: modal, codexTheme: 'journal', codexOpen: true, codexDomain: 'creature',
+    creatureCodex: { subkind: 'monster', category: 'all', level: 'all', status: 'all', rarity: 'all', search: '', selected: monster.codexId, browseAll: false, radarOpen: true, chatRevision: 1, peekEntry: '', peekFields: new Set() }
+  };
+  const wildRow = {
+    entry: monster, probability: 0, weight: 0, totalWeight: 10, poolGatePct: 34, passCount: 1, poolBlock: '野生池禁止',
+    axes: { safety: { current: 50, min: 0, max: 100, ok: false }, mana: { current: 50, min: 0, max: 100, ok: false }, intensity: { current: 50, min: 0, max: 100, ok: false } },
+    gates: [{ label: '野生门控失败', ok: false }], environment: { regionName: '错误父大区' }, tips: ['野生雷达提示不得出现']
+  };
+  let evaluatedRows = [wildRow];
+  const api = {
+    domains: {
+      getCatalog: () => ({ all: [monster], enabled: [monster] }),
+      getEvaluatedState: () => ({ enabled: true, entries: [monster], rows: evaluatedRows, companion: { rows: [] }, unlocked: {}, poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 } })
+    },
+    codex: {
+      getEntryPresentation: () => presentation,
+      getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} })
+    },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => page.render(ctx, shell, {}, { domainChanged: false }) };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createCreatureCodexPage(ctx);
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const html = shell.bodyDiv.innerHTML;
+  assert.ok(html.includes('data-aw-admission-channel="companion">本区概率 4.66%'), 'directory badge uses companion DTO probability');
+  assert.ok(html.includes('data-aw-companion-summary="1">伴生轨门控通过 · 本区概率 4.66%'), 'detail summary uses the same companion DTO probability');
+  assert.ok(html.includes('◎ 生物雷达</b> · 白港、白港旧城区、诺斯加德 · 本项 4.66%'), 'radar toggle uses the same DTO probability and authored geography');
+  assert.ok(html.includes('<svg') && html.includes('P = 4.66%（伴生轨 · 地理匹配）'), 'companion renders the full backend ndim radar and formula');
+  assert.strictEqual((html.match(/data-aw-gate-state=/g) || []).length, 4, 'companion radar keeps all four gates');
+  assert.ok(html.includes('data-aw-gate-state="pending"') && html.includes('— / 不限 待定'), 'null companion axes and gates render neutrally');
+  assert.ok(!html.includes('NaN') && !html.includes('null–null'), 'companion null readings never leak invalid numbers');
+  assert.ok(!html.includes('P = 0%') && !html.includes('野生雷达提示不得出现') && !html.includes('野生门控失败'), 'companion radar never leaks wild-row odds, gates or tips');
+  assert.ok(html.indexOf('白港旧城区') >= 0 && html.indexOf('白港旧城区') < html.indexOf('诺斯加德'), 'authored subregion/place is shown before the parent region');
+
+  presentation.companionReason = 'not_evaluated';
+  presentation.companionEligible = false;
+  presentation.companionWeight = 0;
+  presentation.companionProbability = null;
+  presentation.probFrac = null;
+  presentation.activeHere = false;
+  presentation.radarView.formula = 'P = —（伴生轨 · 本轮未评估概率）';
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const pendingHtml = shell.bodyDiv.innerHTML;
+  assert.ok(pendingHtml.includes('暂无本区伴生评估') && pendingHtml.includes('本区概率待演算'), 'missing companion row is pending, not a wild-pool zero');
+  assert.ok(pendingHtml.includes('<svg') && pendingHtml.includes('P = —（伴生轨 · 本轮未评估概率）'), 'pending companion still renders the full unified radar');
+  assert.strictEqual((pendingHtml.match(/data-aw-gate-state=/g) || []).length, 4, 'pending companion keeps all four gates');
+  assert.ok(!pendingHtml.includes('P = 0%') && !pendingHtml.includes('野生雷达提示不得出现'), 'pending companion never falls back to the wild radar');
+
+  evaluatedRows = [];
+  presentation.poolSource = 'codex_only';
+  presentation.admission = { poolEligible: false, channel: 'codex_only', badgeText: '仅图鉴 · 不随机刷新' };
+  presentation.radarView.formula = 'P = —（仅图鉴，不随机刷新）';
+  presentation.radarView.tips = ['记载分布：白港。', '此档案不参与随机刷新。'];
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const codexOnlyHtml = shell.bodyDiv.innerHTML;
+  assert.ok(codexOnlyHtml.includes('data-aw-admission-banner="codex_only"'), 'codex-only banner remains visible');
+  assert.ok(codexOnlyHtml.includes('<svg') && codexOnlyHtml.includes('P = —（仅图鉴，不随机刷新）'), 'codex-only monster with no row still renders the full radar');
+  assert.strictEqual((codexOnlyHtml.match(/data-aw-gate-state=/g) || []).length, 4, 'codex-only radar keeps all four gates');
+});
+
+runTest('W3 DTO bus :: plant summary prefers authored geography and explains soft terrain affinity', 'shows precise places/subregions and soft multiplier without claiming a hard gate', () => {
+  const { creatureResourceBuildPublicSummaryHtml } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const entry = { id: 'plant:dto', name: '霜港药草', subkind: 'plant', fields: { '出现大区': '错误父大区', '出现子区': '错误子区', '出现城市/区域': '错误城市', '出现地貌': '雪山' } };
+  const presentation = {
+    probFrac: .2493, guaranteedHere: false, activeHere: true, randomPoolEligible: true,
+    wildAppearChance: .34, poolShare: .7333, probabilityReason: 'wild_random',
+    admission: { channel: 'plant_pool', badgeText: '植物随机池' },
+    authoredGeo: { regions: [], subRegions: ['霜叶镇'], places: ['白港'], macroScopes: [] },
+    terrainAffinity: { matched: false, multiplier: .65, requested: ['森林', '山地', '河湖', '洞穴'], required: ['forest', 'mountain', 'river', 'lake', 'cave'], requiredLabels: ['森林', '山地', '河湖', '洞穴'], unresolved: ['battlefield'] },
+    biomeIds: [], allowedMonths: [], excludedMonths: []
+  };
+  const html = creatureResourceBuildPublicSummaryHtml(entry, { name: entry.name, probability: .99 }, true, true, null, presentation, null);
+  assert.ok(html.includes('白港') && html.includes('霜叶镇'), 'authored place and subregion are displayed');
+  assert.ok(!html.includes('错误父大区') && !html.includes('错误子区') && !html.includes('错误城市'), 'parent/raw geography cannot overwrite authored precise tokens');
+  assert.ok(html.includes('未命中 · 软加权 ×0.65（不是硬门）'), 'terrain affinity is explicitly soft weighting');
+  assert.ok(html.includes('作者地貌：森林、山地、河湖、洞穴'), 'requiredLabels and requested Chinese labels are deduplicated');
+  assert.ok(html.includes('部分地貌标签待解析') && html.includes('作者地貌：森林、山地、河湖、洞穴'), 'English-only unresolved tags are summarized without suppressing Chinese labels');
+  assert.strictEqual((html.match(/森林、山地、河湖、洞穴/g) || []).length, 1, 'duplicate Chinese terrain labels render once');
+  assert.ok(!/forest|mountain|river|lake|cave|battlefield|swamp|ruin/i.test(html), 'English internal terrain keys never reach plant markup');
+  const visibleText = html.replace(/<[^>]+>/g, ' ');
+  assert.ok(!/[A-Za-z]/.test(visibleText), 'plant summary visible text contains zero ASCII internal keys');
+  assert.ok(html.includes('野外触发 34% · 池内占比 73.33%'), 'plant odds diagnostics come from the DTO');
+  assert.ok(html.includes('随机池内'), 'probability reason is surfaced');
+});
+
+runTest('W3 category bus :: 魔造使魔, 魔造生物 and 人造造物 normalize to 魔造 in identity and filtering', 'legacy unpreprocessed entries keep full classification but match the 魔造 macro filter', () => {
+  const { formatCodexEntryIdentity } = require('../src/ui/units/loreArticleUnit');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const classifications = ['魔造使魔-梦境魔宠', '魔造生物-发条巡林偶', '人造造物-星轨傀儡'];
+  for (const classification of classifications) {
+    const identity = formatCodexEntryIdentity({ category: classification, classification, name: '枕边小貘' }, 'creature', true);
+    assert.strictEqual(identity.macroCategory, '魔造', `${classification} maps to 魔造`);
+    assert.strictEqual(identity.fullClassification, classification, `${classification} remains available as full classification`);
+  }
+  const monsters = classifications.map((classification, index) => ({
+    codexId: `m_magic_${index}`, name: ['枕边小貘', '发条巡林偶', '星轨傀儡'][index],
+    subdomain: 'monster', category: classification, classification,
+    lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '偶见',
+    admission: { poolEligible: true, channel: 'wild' }, fragments: []
+  }));
+  const doc = createMockDocument();
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = {
+    doc, codexModal: modal, codexTheme: 'journal', codexOpen: true, codexDomain: 'creature',
+    creatureCodex: { subkind: 'monster', category: '魔造', level: 'all', status: 'all', rarity: 'all', search: '', selected: monsters[0].codexId, browseAll: true, radarOpen: false, chatRevision: 1, peekEntry: '', peekFields: new Set() }
+  };
+  const api = {
+    domains: {
+      getCatalog: () => ({ all: monsters, enabled: monsters }),
+      getEvaluatedState: () => ({ enabled: true, entries: monsters, rows: [], companion: { rows: [] }, unlocked: {}, poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 0 } })
+    },
+    codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }) },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createCreatureCodexPage(ctx);
+  page.render(ctx, shell, {}, { domainChanged: true });
+  const rows = Array.from(shell.bodyDiv.querySelectorAll('[data-aw-creature-pick]'));
+  assert.strictEqual(rows.length, 3, '魔造 filter matches all three legacy macro variants');
+  assert.ok(rows.every(row => row.innerHTML.includes('[魔造]')), 'directory badges use the normalized macro category');
+  assert.ok(shell.bodyDiv.innerHTML.includes('枕边小貘') && shell.bodyDiv.innerHTML.includes('发条巡林偶') && shell.bodyDiv.innerHTML.includes('星轨傀儡'), 'all 魔造 entries remain visible');
 });
 
 runTest('W3 unification gate :: unrevealed category dropdown, directory rows, and detail tags strip hyphenated subtype spoilers', 'collapses hyphenated categories to pure macro-categories and reveals full classification only after unlock/peek', () => {
@@ -7169,6 +7490,9 @@ runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile d
   assert.ok(shellCss.includes('--theme-primary-bg: var(--aw-book-brass)'), 'legacy primary token is remapped from dark red to book brass');
   assert.ok(shellCss.includes('@keyframes awBookSpreadOpen') && shellCss.includes('@keyframes awBookPageTurnFade'), 'open and page-turn animations exist');
   assert.ok(css.includes('prefers-reduced-motion: reduce') && css.includes('#__aw_codex_modal__, .aw-book-spine-line'), 'reduced-motion protection covers the book shell');
+  assert.ok(css.includes('.aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }'), 'collapsed token breakdown cannot protrude over the book spread');
+  assert.ok(css.includes('box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aw-book-ink) 10%, transparent), inset 0 0 28px rgba(93, 68, 35, 0.05);'), 'book spread keeps only inset shadows so no page corner protrudes outside the shared shell');
+  assert.ok(!css.includes('3px 3px 0 var(--aw-book-page-deep), 6px 6px 0'), 'book spread has no outward offset shadow at any corner');
   const newShellCss = css.slice(css.indexOf('#__aw_codex_modal__[data-aw-book-theme="journal"]'), css.indexOf('.aw-codex-item {'));
   assert.ok(!newShellCss.includes('--theme-primary-bg, #8b3a2b'), 'new book shell has no dark-red primary fallback');
 });
@@ -7236,7 +7560,7 @@ runTest('W3 R3.5 fix :: master columns, markup, inputs, and frontend API fallbac
   assert.ok(src.includes('class="aw-master-input"'));
   assert.ok(src.includes('随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。'));
   assert.ok(src.includes('opts.getOccultSystemEnabled') && src.includes('store.getPrefs()?.occultSystemEnabled'));
-  assert.ok(src.includes('opts.getTriggerFrequencyConfig') && src.includes("aw_freq_regulator_v1"));
+  assert.ok(src.includes('store.getTriggerFrequencyConfig') && src.includes('store.setTriggerFrequencyConfig'));
 });
 
 runTest('W3 R3.5 fix :: plant season exclusion months render as readable Chinese', 'Public resource summaries format negative-month DSL without mutating the source entry', () => {
@@ -7417,6 +7741,22 @@ runTest('W3 R3.5 sort unit :: masked name sorting never leaks hidden titles', 'U
   assert.deepStrictEqual(entries.map(entry => entry.id), ['z', 'a', 'm', 'r'], 'sorting never mutates the source array');
   assert.deepStrictEqual(CODEX_SORT_OPTIONS.map(([mode]) => mode), ['prob_desc', 'name_asc', 'name_desc', 'collected_first', 'source_order']);
   assert.strictEqual(normalizeCodexSortMode('invalid'), CODEX_SORT_DEFAULT);
+});
+
+runTest('W3 R3.5 sort unit :: codex-only entries stay last in every sort mode', 'codex-only outranks pinTop, collected, name and source order without mutating the catalog', () => {
+  const entries = [
+    { id: 'codex_pinned', title: 'AAA', codexOnly: true, pinTop: true, collected: true, probFrac: .99, catalogIndex: 0 },
+    { id: 'zero', title: 'BBB', probFrac: 0, catalogIndex: 1 },
+    { id: 'wild', title: 'CCC', probFrac: .2, catalogIndex: 2 },
+    { id: 'codex_other', title: 'ZZZ', codexOnly: true, probFrac: .5, catalogIndex: 3 }
+  ];
+  const extractMeta = item => ({ codexOnly: item.codexOnly, pinTop: item.pinTop, isCollected: item.collected, isRevealed: true, publicTitle: item.title, probFrac: item.probFrac, inHerePool: item.probFrac > 0, catalogIndex: item.catalogIndex });
+  for (const mode of ['prob_desc', 'name_asc', 'name_desc', 'collected_first', 'source_order']) {
+    const sorted = sortCodexDirectoryEntries(entries, { mode, extractMeta });
+    assert.deepStrictEqual(new Set(sorted.slice(-2).map(item => item.id)), new Set(['codex_pinned', 'codex_other']), mode + ' keeps codex-only entries at the end');
+    assert.deepStrictEqual(entries.map(item => item.id), ['codex_pinned', 'zero', 'wild', 'codex_other'], mode + ' does not mutate source order');
+  }
+  assert.deepStrictEqual(sortCodexDirectoryEntries(entries, { mode: 'prob_desc', extractMeta }).slice(0, 2).map(item => item.id), ['wild', 'zero']);
 });
 
 runTest('W3 R3.5 sort unit :: grouped trees preserve group shell and membership', 'Only items inside each group are sorted; group order, counts, and identities remain stable', () => {
@@ -8122,6 +8462,7 @@ runTest('Stage 5 :: synced weather HUD source of truth', 'banner, current period
   const mapUI = { doc, detailCard: doc.createElement('div'), detailSubRegionMap: {}, modMapView: true,
     forecastMode: true, selectedRegionId: 'test', iconMode: 'mono', snapshot: snap };
   const panels = createMapHudPanels({ UI: mapUI, opts: { api: { environment: {
+          ...createTestEnvironmentApi(),
     getCurrentEphemeris: () => null, getRegionDetailView: (_rid, sid) => detailFor(sid || 'here')
   } } } });
   panels.renderDetailCard(true);
@@ -8582,6 +8923,11 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
   setSanitizedLines(['余烬跳火', '魔物|余烬跳火|外观特征']);
   mes.appendChild(mesText);
   chat.appendChild(mes);
+  doc.defaultView = { Event: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } }, InputEvent: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } } };
+  const sendInput = doc.createElement('textarea');
+  sendInput.id = 'send_textarea';
+  sendInput.value = '玩家自己写的原文';
+  doc.body.appendChild(sendInput);
 
   const rawChat = [{
     mes: '<world_appear>\n余烬跳火\n</world_appear>\n<books_info>\n魔物|余烬跳火|外观特征\n</books_info>',
@@ -8600,32 +8946,46 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
     content: '外观特征: 形如拳头大小的跳动火球。'
   };
   const nearCalls = [];
+  const revokeCalls = [];
+  let nearPending = false;
+  let storeCallback = null;
+  let remoteAppearance = { matched: true, text: monsterEntry.remoteHook };
+  let remoteCalls = 0;
+  let catalogCalls = 0;
+  const codexJumps = [];
   const api = {
     store: {
       getPrefs: () => ({ modTextFloat: true, modCreature: true, weatherBracket: '『』' }),
       getSnapshot: () => ({ currentSubRegion: { base: { label: '小雨' } } }),
-      subscribe: () => () => {}
+      subscribe: (_topics, callback) => { storeCallback = callback; return () => {}; }
     },
     domains: {
-      getCatalog: d => (d === 'creature' ? { all: [monsterEntry], enabled: [monsterEntry], byName: { '余烬跳火': monsterEntry } } : { all: [], enabled: [], byName: {} }),
+      getCatalog: d => { catalogCalls += 1; return d === 'creature' ? { all: [monsterEntry], enabled: [monsterEntry], byName: { '余烬跳火': monsterEntry } } : { all: [], enabled: [], byName: {} }; },
       getEvaluatedState: d => (d === 'creature' ? { enabled: true, all: [monsterEntry], candidates: [], pickedIds: [], unlocked: {} } : { enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} }),
-      triggerNearInspection: (name, fl) => nearCalls.push({ name, fl })
+      isNearInspectionPending: () => nearPending,
+      triggerNearInspection: (name, fl) => { nearCalls.push({ name, fl }); nearPending = true; return { domain: 'monster', entryId: monsterEntry.codexId, name, originFloor: fl, requestedAtFloor: fl, status: 'pendingNear' }; },
+      revokeNearInspection: (name, fl) => { revokeCalls.push({ name, fl }); nearPending = false; return true; }
     },
     codex: {
-      getDomainCodex: d => (d === 'creature' ? { unlocked: {}, fragmentLights: {}, imageUnmasked: {} } : { unlocked: {} })
+      getDomainCodex: d => (d === 'creature' ? { unlocked: {}, fragmentLights: {}, imageUnmasked: {} } : { unlocked: {} }),
+      getRemoteAppearance: () => { remoteCalls += 1; return remoteAppearance; }
     }
   };
+  const hostEvents = new Map();
   const host = {
     document: doc,
     frames: [],
     localStorage: { getItem: () => null, setItem: () => {} },
+    tavern_events: { GENERATION_STARTED: 'generation_started', STREAM_TOKEN_RECEIVED: 'stream_token', GENERATION_ENDED: 'generation_ended', CHARACTER_MESSAGE_RENDERED: 'message_rendered', MESSAGE_RECEIVED: 'message_received' },
+    eventOn: (event, callback) => { hostEvents.set(event, callback); return () => hostEvents.delete(event); },
+    eventOff: event => hostEvents.delete(event),
     SillyTavern: { getContext: () => ({ chat: rawChat }) }
   };
   host.top = host;
   host.parent = host;
-  const ctrl = createTextFloatController(host, { api });
+  const ctrl = createTextFloatController(host, { api, streamSettleMs: 500, onOpenCodex: (name, domain) => codexJumps.push({ name, domain }) });
   try {
-    ctrl.scanNow('dompurify-step-1');
+    ctrl.start();
     const firstCard = mesText.querySelector('.aw-world-appear-card');
     assert.ok(firstCard, 'renders world_appear card from raw chat[].mes');
     assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 1, 'renders 3-part books_info banner from raw chat[].mes');
@@ -8636,13 +8996,65 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
     const flipper = firstCard.querySelector('[data-aw-appear-flip="1"]');
     assert.ok(flipper, 'card with image renders 3D flipper');
     assert.strictEqual(firstCard.getAttribute('data-aw-flipped'), '0');
+    remoteAppearance = { matched: false, text: '天气变化后的最新远景钩子。' };
     flipper.onclick({ stopPropagation() {} });
     assert.strictEqual(firstCard.getAttribute('data-aw-flipped'), '1', 'clicking flipper rotates 3D card to back face');
     assert.ok(firstCard.classList.contains('is-flipped'), 'card toggles is-flipped class for 3D rotateY(180deg)');
+    assert.strictEqual(firstCard.querySelector('.aw-appear-hook-prose').textContent, '天气变化后的最新远景钩子。', 'flip refreshes remote appearance from the current snapshot');
+    assert.ok(remoteCalls >= 2, 'flip calls getRemoteAppearance again');
     const inspectBtn = firstCard.querySelector('[data-aw-near-inspect]');
+    assert.strictEqual(firstCard.getAttribute('data-aw-image-unmasked'), '0');
     inspectBtn.onclick({ stopPropagation() {} });
     assert.strictEqual(nearCalls.length, 1, 'clicking near-inspect invokes api.domains.triggerNearInspection');
     assert.strictEqual(nearCalls[0].name, '余烬跳火');
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '1', 'near inspection becomes a revocable pending toggle');
+    assert.strictEqual(inspectBtn.disabled, false, 'pending near inspection remains clickable for revoke');
+    assert.strictEqual(firstCard.getAttribute('data-aw-image-unmasked'), '0', 'near inspection never unmasks the remote card early');
+    assert.ok(sendInput.value.includes('玩家自己写的原文'), 'near prompt preserves player-authored input');
+    assert.ok(sendInput.value.includes('循迹靠近查看远处那道元素魔物的身影'), 'locked card writes a safe category-only near prompt');
+    assert.ok(!sendInput.value.includes('余烬跳火'), 'locked card never writes the hidden true name into the tavern input');
+    inspectBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(revokeCalls.length, 1, 'second click revokes the pending near inspection');
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '0', 'revoke restores the unpressed button state');
+    assert.strictEqual(sendInput.value, '玩家自己写的原文', 'revoke removes only the exact injected prompt');
+    assert.strictEqual(firstCard.getAttribute('data-aw-image-unmasked'), '0', 'revoke also leaves the image truth gate untouched');
+    nearPending = true;
+    storeCallback?.(['pendingNear']);
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '1', 'pendingNear store updates refresh existing card buttons in place');
+    nearPending = false;
+    storeCallback?.(['pendingNear']);
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '0', 'pendingNear rollback updates refresh existing card buttons in place');
+    const preexistingPrompt = '循迹靠近查看远处那道元素魔物的身影';
+    sendInput.value = `玩家自己写的原文\n${preexistingPrompt}`;
+    inspectBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(inspectBtn.getAttribute('data-aw-near-pending'), '1', 'pre-existing identical prompt still allows pending state');
+    assert.strictEqual(sendInput.value, `玩家自己写的原文\n${preexistingPrompt}`, 'controller does not duplicate a pre-existing identical prompt');
+    inspectBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(sendInput.value, `玩家自己写的原文\n${preexistingPrompt}`, 'revoke never deletes a pre-existing player-authored identical prompt');
+    sendInput.value = '玩家自己写的原文';
+    const banner = mesText.querySelector('.aw-books-info-banner');
+    assert.ok(banner, 'books_info banner exists');
+    assert.strictEqual(banner.onclick, null, 'books_info banner has no DOM0 onclick handler');
+    assert.strictEqual(banner.getAttribute('data-aw-books-domain'), 'monster', 'books_info banner stores its resolved domain');
+    const callsBeforeJump = catalogCalls;
+    const clickListeners = ctrl.TF.doc?._listeners.click || doc._listeners.click || [];
+    const jumpEvent = { target: { closest: selector => selector === '[data-aw-books-info]' ? banner : null } };
+    clickListeners.forEach(fn => fn(jumpEvent));
+    clickListeners.forEach(fn => fn(jumpEvent));
+    assert.ok(clickListeners.length > 0, `document click delegation is bound: sameDoc=${ctrl.TF.doc === doc} keys=${JSON.stringify(Object.keys(ctrl.TF.doc?._listeners || doc._listeners || {}))}`);
+    assert.deepEqual(codexJumps[0], { name: '余烬跳火', domain: 'creature' });
+    assert.strictEqual(catalogCalls, callsBeforeJump, 'books_info jump does not rebuild the catalog matcher');
+    remoteAppearance = { matched: false, text: { invalid: true } };
+    monsterEntry.fields = { '外观特征': { invalid: true } };
+    monsterEntry.hook = { invalid: true };
+    monsterEntry.silhouette = { invalid: true };
+    rawChat[0].mes = '林荫雾气里走出一只<world_appear>余烬跳火</world_appear>，抖落火星。';
+    setSanitizedLines(['林荫雾气里走出一只余烬跳火，抖落火星。']);
+    ctrl.scanNow('object-fallback-guard');
+    const fallbackCard = mesText.querySelector('.aw-world-appear-card');
+    assert.ok(fallbackCard, 'fallback probe card renders');
+    assert.ok(!fallbackCard.innerHTML.includes('[object Object]'), 'non-string remote and fallback objects never stringify to [object Object]');
+    assert.strictEqual(fallbackCard.querySelector('.aw-appear-hook-prose').textContent, '远方隐约浮现未知的生态踪迹。', 'invalid object fallbacks use the safe default prose');
     const styleEl = doc.getElementById('__astaria_text_float_css__');
     assert.ok(styleEl && styleEl.textContent.includes('object-fit: contain') && styleEl.textContent.includes('preserve-3d'), 'injects contain aspect & 3D flip styles');
 
@@ -8658,6 +9070,39 @@ runTest('V2.1 DOMPurify raw-read :: stripped mes_text renders multiline appear &
     rawChat[0].mes = '林荫雾气里走出一只余烬跳火，抖落火星。';
     ctrl.scanNow('dompurify-step-3');
     assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'retracts old world_appear card when tag edited out');
+
+    // Streaming chunks must never inject cards or wrap terms, even when a closed tag is already visible.
+    hostEvents.get('generation_started')?.();
+    rawChat[0].complete = false;
+    rawChat[0].mes = '林荫雾气里『余烬跳火』掠过。<world_appear>余烬跳火</world_appear><books_info>魔物|余烬跳火|外观特征';
+    setSanitizedLines(['林荫雾气里『余烬跳火』掠过。', '魔物|余烬跳火|外观特征']);
+    ctrl.scanNow('stream-chunk-1');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'streaming chunk never injects a partial card');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 0, 'streaming chunk never injects a partial banner');
+    assert.strictEqual(mesText.querySelectorAll('.aw-lore-term').length, 0, 'streaming chunk never wraps highlighted terms');
+    for (let chunk = 2; chunk <= 4; chunk++) {
+      hostEvents.get('stream_token')?.();
+      rawChat[0].mes += `，第${chunk}段`;
+      setSanitizedLines([`林荫雾气里『余烬跳火』掠过，第${chunk}段。`, '魔物|余烬跳火|外观特征']);
+      ctrl.scanNow(`stream-chunk-${chunk}`);
+      assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, `streaming chunk ${chunk} stays card-free`);
+      assert.strictEqual(mesText.querySelectorAll('.aw-lore-term').length, 0, `streaming chunk ${chunk} stays highlight-free`);
+    }
+    assert.ok(ctrl.TF.streaming.active && ctrl.TF.streaming.pending, 'generation events keep the controller in streaming state');
+
+    rawChat[0].mes = '林荫雾气里『余烬跳火』掠过。<world_appear>余烬跳火</world_appear><books_info>魔物|余烬跳火|外观特征</books_info>';
+    rawChat[0].complete = true;
+    setSanitizedLines(['林荫雾气里『余烬跳火』掠过。', '魔物|余烬跳火|外观特征']);
+    hostEvents.get('generation_ended')?.();
+    ctrl.scanNow('generation-ended-before-settle');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 0, 'final render waits for the settlement delay');
+    assert.ok(ctrl.TF.settleTimer, 'generation end arms the stable recovery timer');
+    clearTimeout(ctrl.TF.settleTimer); ctrl.TF.settleTimer = null;
+    ctrl.TF.streaming.active = false; ctrl.TF.streaming.pending = false;
+    ctrl.scanNow('stream-settled-final');
+    assert.strictEqual(mesText.querySelectorAll('.aw-world-appear-card').length, 1, 'settled stream renders exactly one final card');
+    assert.strictEqual(mesText.querySelectorAll('.aw-books-info-banner').length, 1, 'settled stream renders exactly one final banner');
+    assert.strictEqual(mesText.querySelectorAll('.aw-lore-term').length, 1, 'settled stream highlights the final term once');
   } finally {
     ctrl.destroy();
   }
@@ -9021,9 +9466,16 @@ runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouett
       getCatalog: dom => (dom === 'material'
         ? { all: [], enabled: [], plants: [plant] }
         : { all: [plant], plants: [plant] }),
-      getEvaluatedState: () => ({ entries: [], plants: [plant], materials: [], rows: [] })
+      getEvaluatedState: () => ({
+        entries: [], plants: [plant], materials: [],
+        rows: [{ entry: plant, name: plant.name, entryId: plant.id, domain: 'creature', subkind: 'plant', probability: .2493, weight: .22, totalWeight: .3, poolShare: .7333, wildAppearChance: .34, randomPoolEligible: true, probabilityReason: 'wild_random', eligibleHere: true }],
+        plantPoolSummary: { randomPoolCount: 1, totalWeight: .3, wildAppearChance: .34, eligibleCount: 1, guaranteedCount: 0 }
+      })
     },
-    codex: { getDomainCodex: d => (d === 'plant' ? plantCodex : { unlocked: {}, seen: [], fragmentLights: {} }) },
+    codex: {
+      getDomainCodex: d => (d === 'plant' ? plantCodex : { unlocked: {}, seen: [], fragmentLights: {} }),
+      getEntryPresentation: () => ({ probFrac: .2493, guaranteedHere: false, probabilityReason: 'wild_random', admission: { channel: 'plant_pool' }, rarityLabel: '奇珍', rarityLabelSource: 'weight', activeHere: true })
+    },
     pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {}, toggleItemMuted: () => {} },
     injection: { getNextTurnCues: () => [] },
     store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: false }) }
@@ -9043,6 +9495,9 @@ runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouett
 
   page.render(ctx, shell, pageState, { domainChanged: true });
   assert.ok(readerHtml().includes(plant.name), 'known plant shows its real title');
+  assert.ok(shell.bodyDiv.innerHTML.includes('本区概率 34%') && shell.bodyDiv.innerHTML.includes('随机池植物: 1') && shell.bodyDiv.innerHTML.includes('本区适配植物: 1'), 'plant summary shows the backend random-pool statistics');
+  assert.ok(shell.bodyDiv.innerHTML.includes('本区概率') && shell.bodyDiv.innerHTML.includes('24.93%') && !shell.bodyDiv.innerHTML.includes('野外随机显现'), 'plant directory and detail show only the unified backend probability');
+  assert.ok(readerHtml().includes('data-aw-rarity-source="weight"') && readerHtml().includes('显式权重推导'), 'revealed detail shows the backend rarity source without backfilling it');
   assert.strictEqual(fragState('definition'), 'encounter', '核心定义 lit by sectionFloors renders as encounter');
   assert.strictEqual(fragState('appearance'), 'hidden', '外观特征 stays masked without sectionFloors appearance');
   assert.strictEqual(fragState('harvest'), 'hidden', '获取与生长环境 stays masked without sectionFloors growth');
@@ -9222,6 +9677,214 @@ runTest('V2.1 plant explicit contract :: textFloat plant rows and world_appear c
   } finally {
     ctrl.destroy();
   }
+});
+
+
+runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK handles flat', () => {
+  const doc = createMockDocument();
+  const host = { document: doc, localStorage: { getItem: () => null, setItem() {} } };
+  let activeSubscriptions = 0;
+  let totalSubscriptions = 0;
+  let totalUnsubscriptions = 0;
+  const api = {
+    store: {
+      getPrefs: () => ({}),
+      getSnapshot: () => null,
+      subscribe() {
+        activeSubscriptions += 1;
+        totalSubscriptions += 1;
+        return () => { activeSubscriptions -= 1; totalUnsubscriptions += 1; };
+      }
+    },
+    domains: { list: () => [] },
+    codex: { getDisclosureBracket: () => ({ raw: '《》', open: '《', close: '》' }) }
+  };
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    const ctrl = createMapUiController(host, { api });
+    assert.strictEqual(activeSubscriptions, 1, `cycle ${cycle} has exactly one live UI store subscription`);
+    const sdk = host.AstariaWeather.ui;
+    let shellObserverDisconnects = 0;
+    let viewportCleanups = 0;
+    let themeCleanups = 0;
+    ctrl.UI.codexModal = Object.assign(doc.createElement('div'), {
+      _awShell: { _awBookObserver: { disconnect() { shellObserverDisconnects += 1; } } },
+      _awCleanupViewportClamp() { viewportCleanups += 1; },
+      _awThemeSyncCleanup() { themeCleanups += 1; }
+    });
+    let disposed = 0;
+    sdk.registerStudioPlugin({ id: 'custom_teardown_probe', plugin: { mountPane() {}, dispose() { disposed += 1; } } });
+    assert.strictEqual(sdk.unregisterStudioPlugin('custom_teardown_probe'), true, 'public studio plugin unregister succeeds');
+    assert.strictEqual(disposed, 1, 'unregister invokes plugin dispose exactly once');
+    let pageDisposed = 0;
+    let pageSecondaryDisposed = 0;
+    sdk.registerCodexPage({ id: 'custom_teardown_page', label: '清理探针', order: 999, capabilities: [], render() {}, destroy() { pageDisposed += 1; }, dispose() { pageSecondaryDisposed += 1; } });
+    assert.strictEqual(sdk.unregisterCodexPage('custom_teardown_page'), true, 'public codex page unregister succeeds');
+    assert.strictEqual(pageDisposed, 1, 'unregister invokes page destroy exactly once');
+    assert.strictEqual(pageSecondaryDisposed, 0, 'registry prefers destroy and does not double-dispose');
+    ctrl.destroy();
+    ctrl.destroy();
+    assert.strictEqual(sdk.registerHudApplet({ id: 'post_destroy_applet', elementId: 'post_destroy_applet' }), false, 'destroyed SDK rejects applet registration');
+    assert.strictEqual(sdk.registerChatPortal({ id: 'post_destroy_portal' }), false, 'destroyed SDK rejects portal registration');
+    assert.strictEqual(sdk.registerCodexPage({ id: 'post_destroy_page' }), false, 'destroyed SDK rejects page registration');
+    assert.strictEqual(sdk.registerStudioPlugin({ id: 'post_destroy_studio' }), false, 'destroyed SDK rejects studio registration');
+    assert.strictEqual(sdk.unregisterHudApplet('post_destroy_applet'), false, 'destroyed SDK rejects applet unregister');
+    assert.strictEqual(sdk.unregisterChatPortal('post_destroy_portal'), false, 'destroyed SDK rejects portal unregister');
+    assert.strictEqual(sdk.unregisterCodexPage('post_destroy_page'), false, 'destroyed SDK rejects page unregister');
+    assert.strictEqual(sdk.unregisterStudioPlugin('post_destroy_studio'), false, 'destroyed SDK rejects studio unregister');
+    assert.strictEqual(ctrl.openCodexForTerm('post_destroy_term', 'creature'), null, 'destroyed controller cannot mount a codex page');
+    assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases the UI store subscription`);
+    assert.strictEqual(shellObserverDisconnects, 1, `cycle ${cycle} disconnects the codex shell observer`);
+    assert.strictEqual(viewportCleanups, 1, `cycle ${cycle} releases codex viewport resources`);
+    assert.strictEqual(themeCleanups, 1, `cycle ${cycle} releases codex theme listeners`);
+    assert.strictEqual(host.AstariaWeather && host.AstariaWeather.ui, undefined, `cycle ${cycle} removes the owned SDK handle`);
+  }
+  assert.strictEqual(totalSubscriptions, 3);
+  assert.strictEqual(totalUnsubscriptions, 3);
+});
+
+runTest('Frontend teardown closure', 'master page unsubscribes and ignores late store callbacks', () => {
+  const { createInitialUiState } = require('../src/ui/host/domUtils');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem() {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  let liveSubscriptions = 0;
+  let unsubscriptions = 0;
+  let lateCallback = null;
+  const ctx = {
+    UI: Object.assign(createInitialUiState('『』'), { doc, codexModal: modal, codexOpen: true, codexDomain: 'master' }),
+    opts: { api: { store: {
+      getPrefs: () => ({}),
+      getSnapshot: () => null,
+      subscribe(_topics, callback) {
+        liveSubscriptions += 1;
+        lateCallback = callback;
+        return () => { liveSubscriptions -= 1; unsubscriptions += 1; };
+      }
+    } } }
+  };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createMasterControlCodexPage(ctx);
+  page.render(ctx, shell, {}, { domainChanged: true });
+  assert.strictEqual(liveSubscriptions, 1, 'master render opens one store subscription');
+  page.destroy();
+  page.destroy();
+  assert.strictEqual(liveSubscriptions, 0, 'master destroy releases the subscription once');
+  assert.strictEqual(unsubscriptions, 1, 'double destroy does not double-unsubscribe');
+  shell.bodyDiv.innerHTML = 'destroyed-sentinel';
+  assert.doesNotThrow(() => lateCallback && lateCallback(['prefs']), 'late store callback is safe after destroy');
+  assert.strictEqual(shell.bodyDiv.innerHTML, 'destroyed-sentinel', 'late store callback cannot rerender a destroyed master page');
+});
+
+runTest('Frontend teardown closure', 'MemoBook and TextFloat remount without listener or timer accumulation', () => {
+  const doc = createMockDocument();
+  doc.head = doc.createElement('head');
+  doc.documentElement = doc.body;
+  let docAdds = 0;
+  let docRemoves = 0;
+  doc.addEventListener = () => { docAdds += 1; };
+  doc.removeEventListener = () => { docRemoves += 1; };
+  const chatRoot = doc.createElement('div');
+  chatRoot.id = 'chat';
+  doc.body.appendChild(chatRoot);
+  let hostAdds = 0;
+  let hostRemoves = 0;
+  const host = {
+    document: doc,
+    localStorage: { getItem: () => null, setItem() {} },
+    addEventListener() { hostAdds += 1; },
+    removeEventListener() { hostRemoves += 1; }
+  };
+  let activeSubscriptions = 0;
+  let totalUnsubscriptions = 0;
+  const mockApi = {
+    store: {
+      getSnapshot: () => null,
+      getPrefs: () => ({ modTextFloat: true, modMemoBook: true, textFloatFontSize: 16, iconMode: 'svg', codexTheme: 'archive', weatherBracket: '「」', memoWidthPct: 84, memoHeightPct: 80 }),
+      subscribe() {
+        activeSubscriptions += 1;
+        return () => { activeSubscriptions -= 1; totalUnsubscriptions += 1; };
+      }
+    },
+    domains: {
+      getCatalog: () => ({ all: [], enabled: [], byName: {} }),
+      getEvaluatedState: () => ({ enabled: false, entries: [], rows: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex: () => ({ unlocked: {} }),
+      memo: {
+        loadMemoBook: () => ({ order: [], entries: {}, groups: {}, stickers: [], inbox: [], torn: {} }),
+        loadMemoShare: () => null,
+        loadFavoriteMemes: () => [],
+        listMemoVaultSnapshots: () => [],
+        getTurnKey: () => 'turn-1',
+        acknowledgeTurn() {}
+      }
+    }
+  };
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    const tfCtrl = createTextFloatController(host, { api: mockApi });
+    const memoCtrl = createMemoBookController(host, { api: mockApi });
+    tfCtrl.start();
+    memoCtrl.start();
+    memoCtrl.MB.doc = doc;
+    memoCtrl.openBook();
+    assert.strictEqual(activeSubscriptions, 2, `cycle ${cycle} has one TextFloat and one MemoBook subscription`);
+    tfCtrl.destroy();
+    memoCtrl.destroy();
+    const subscriptionsAfterDestroy = totalUnsubscriptions;
+    const docAddsAfterDestroy = docAdds;
+    tfCtrl.start();
+    assert.strictEqual(totalUnsubscriptions, subscriptionsAfterDestroy, `cycle ${cycle} destroyed TextFloat start does not resubscribe`);
+    assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} destroyed TextFloat start cannot revive the store subscription`);
+    assert.strictEqual(docAdds, docAddsAfterDestroy, `cycle ${cycle} destroyed TextFloat start cannot rebind document listeners`);
+    assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases both subscriptions`);
+    assert.strictEqual(tfCtrl.TF.docEventDisposers.size, 0, `cycle ${cycle} clears document listener disposers`);
+    assert.strictEqual(tfCtrl.TF.styleDocs.size, 0, `cycle ${cycle} clears visited style documents`);
+    assert.strictEqual(memoCtrl.MB._eventRoot, null, `cycle ${cycle} clears the MemoBook event root`);
+    assert.strictEqual(memoCtrl.MB._hudUnlockListener, null, `cycle ${cycle} clears the MemoBook listener handle`);
+    assert.strictEqual(memoCtrl.MB._timers.size, 0, `cycle ${cycle} clears tracked MemoBook timers`);
+    assert.strictEqual(memoCtrl.MB._pointerDisposers.size, 0, `cycle ${cycle} clears MemoBook drag disposers`);
+  }
+  assert.strictEqual(totalUnsubscriptions, 6);
+  assert.strictEqual(hostAdds, hostRemoves, 'every host-level MemoBook listener is removed');
+  assert.ok(docAdds >= 3 && docRemoves >= 3, 'document listeners are repeatedly bound and removed');
+});
+
+runTest('Catalog API boundary', 'creature rarity and resource biome normalization prefer astariaApi wrappers', () => {
+  const { creaturePreviewRender } = require('../src/ui/studio/creaturePreviewUnit');
+  const { createW3ResourceStudioPlugin } = require('../src/ui/studio/resourceStudioPlugin');
+  let rarityCalls = 0;
+  let resolveCalls = 0;
+  let scanCalls = 0;
+  const opts = { api: {
+    authoring: {
+      normalizeCreatureRarity(value) { rarityCalls += 1; return value === '少见' ? '接口稀有档' : value; },
+      previewEntry(_domain, payload) { return { title: payload.comment, content: payload.content, diagnostics: [], canSave: true }; }
+    },
+    environment: {
+      biomeLexResolve(value) { resolveCalls += 1; return `api_${value}`; },
+      biomeLexScan(value) { scanCalls += 1; return value === '森林' ? ['api_scan_forest'] : []; }
+    }
+  } };
+  const previewEl = createMockDocument().createElement('div');
+  const form = { name: '接口归一兽', category: '自然', lifeLevel: '第二层级', rarity: '少见', abilities: [], drops: [], materials: [], fragments: [], fields: { '外形': '测试外形' } };
+  creaturePreviewRender(previewEl, form, { codexTheme: 'journal', devCreatureMaskPreview: false }, opts, () => ({ comment: '接口归一兽', content: '接口归一兽' }), () => {});
+  assert.strictEqual(rarityCalls, 1, 'creature preview calls the public rarity wrapper');
+  assert.ok(previewEl.innerHTML.includes('接口稀有档') && !previewEl.innerHTML.includes('data-aw-rarity-tier="偶见"'), 'preview renders the API-normalized rarity instead of the backend fallback');
+
+  const UI = {};
+  const deps = { getUI: () => UI, getOpts: () => opts, getHost: () => ({}), syncSavedEntryToCodex() {}, setActiveStatus() {}, triggerRender() {} };
+  const resolvePlugin = createW3ResourceStudioPlugin('plant', deps);
+  resolvePlugin.applyEntryToDraft({ name: '解析地貌草', fields: { '出现地貌': '森林' }, biomeIds: ['forest'] });
+  assert.deepStrictEqual(resolvePlugin.ensureDraft().terrains, ['api_forest'], 'resource hydration uses biomeLexResolve through the API');
+  const scanPlugin = createW3ResourceStudioPlugin('material', deps);
+  scanPlugin.applyEntryToDraft({ name: '扫描地貌晶', fields: { '出现地貌': '森林' }, biomeIds: [] });
+  assert.deepStrictEqual(scanPlugin.ensureDraft().terrains, ['api_scan_forest'], 'resource fallback uses biomeLexScan through the API');
+  assert.strictEqual(resolveCalls, 1);
+  assert.strictEqual(scanCalls, 1);
 });
 
 // ---------------------------------------------------------------------------

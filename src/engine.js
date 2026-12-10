@@ -12,7 +12,7 @@ const { REGIONS, REGION_BY_ID, mapDisasterToRegions, resolveLocation, applySanct
 const { effGeoMatchesScope, effGeoResolveScope, effGeoScopeParents, effGeoRegionForSite, effGeoDisasterScope, getEffectiveGeo } = require('./effectiveGeo');
 const { envSiteCelestialOpts, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, axisTier, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, buildStandardEnvironment, readEnvironmentTime, readEnvironmentAxes, readEnvironmentWeather } = require('./envKernel');
 
-const { hashStr, rand01 } = require('./poolKernel');
+const { hashStr, rand01, poolAdmissionAllows, POOL_BOOST_WEIGHT } = require('./poolKernel');
 const { matchMonthSet, matchPeriodSet, matchClosedRange } = require('./rulePredicates');
 
 const TEMP_LABELS = { '-2': '极寒', '-1': '偏凉', '0': '适中', '1': '偏暖', '2': '酷热' };
@@ -32,7 +32,7 @@ function resolveDisplayMoistLabel(base, axes) {
 
 function weatherSpecOf(e) { return e?.rule || weatherLegacyPresets[e?.name] || {}; }
 function weatherCanActivate(entry) {
-  return !entry?.disabled && entry?.admission?.poolEligible !== false && weatherSpecOf(entry).pool?.randomEligible !== false;
+  return poolAdmissionAllows(entry) && weatherSpecOf(entry).pool?.randomEligible !== false;
 }
 function weatherCanSample(entry) {
   return Boolean(entry) && weatherCanActivate(entry) && weatherSpecOf(entry).pool?.channel !== 'global_fixed';
@@ -830,10 +830,10 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
   const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
-  const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? 4 : 1);
+  const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? POOL_BOOST_WEIGHT : 1);
   const localTier = ['micro', 'grace', 'sovereign'].includes(entry.tier);
   const totalWeight = cands.filter(c => Boolean(c.isLocalOnly) === localTier && (!localTier || (c.tier === 'micro') === (entry.tier === 'micro')))
-    .reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? 4 : 1)), 0);
+    .reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? POOL_BOOST_WEIGHT : 1)), 0);
   const probPct = globalFixedVisible ? 100 : (cand ? cand.probPct : 0);
 
   const regId = reg && reg.id;
@@ -1095,7 +1095,15 @@ function getEntryAxisTarget(entry, reg, cel, dt) {
 }
 
 function createWeatherDomain() {
-  return { id: 'weather', label: '气象', version: 1,
+  return { id: 'weather', label: '气象', version: 1, capabilities: ['wakeCatalog','weatherImpactSource'],
+    codexViews: [{ id: 'weather', domain: 'weather', label: '天象', kind: 'weather', capabilities: ['codex','search','prewarm'] }],
+    impactSources({ snapshot, catalog }) {
+      const local = snapshot.currentSubRegion || snapshot.currentRegion;
+      const fixed = (snapshot.globalPhenomena || []).filter(hit => hit.entry && weatherFixedGlobalVisible(hit.entry, snapshot.celestial));
+      return [local?.special, snapshot.localSurprise, ...fixed]
+        .filter(hit => hit?.name && !(hit.kind === 'disaster' && hit.stage === '平息'))
+        .map(hit => catalog?.byName?.[hit.name]).filter(Boolean);
+    },
     worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
     evaluate: ({ envView }) => ({ environment: envView }) };
 }

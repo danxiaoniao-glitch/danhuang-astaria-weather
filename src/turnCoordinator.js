@@ -1,22 +1,28 @@
 const { domainFrozenDto } = require('./domainRegistry');
 const { hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety, isEnvironmentCrossTickAxis } = require('./envKernel');
-const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
-const { evaluatePhenology, preparePhenologyReplay } = require('./phenology');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION } = require('./versioning');
+const { DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { evaluateUpdateState, compareSemVer } = require('./versioning');
+const { evaluatePhenology, createPhenologyDomain } = require('./phenology');
 const { isEnvironmentTextConfigRow, readWorldbookEnvironmentText } = require('./environmentTextConfig');
-const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource, loreScannerEvaluateEphemeris } = require('./loreScanner');
-const { REGION_BY_ID, SUBREGION_BY_ID, resolveLocation } = require('./regions');
+const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource, loreScannerEvaluateEphemeris,
+  findBracketedLoreTerms, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, BASE_REGIONS, resolveLocation } = require('./regions');
 const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoPatchPayload, locateNormalizedPoint, getSubRegionShape,
   getActiveCustomLandmarks, setGeoLandmarkProvider, effGeoLandmarkBinding, effGeoLandmarkRecord, effGeoCleanLandmark, effGeoCanonical, effGeoName, effGeoError, CUSTOM_LANDMARK_KEY } = require('./effectiveGeo');
 const { evaluateCreature } = require('./creatures');
-const { biomeLexTable } = require('./biomeLexicon');
-const { CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
-  appendCreatureDisclosureRule, buildCreatureNearEvent, buildWorldAppearPrompt } = require('./creaturePool');
+const { biomeLexTable, biomeLexResolve, biomeLexScan } = require('./biomeLexicon');
+const { normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
+const { createMaterialDomain } = require('./floraMaterialPool');
+const { createCreatureDomain, CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
+  appendCreatureDisclosureRule, buildWorldAppearPrompt, buildCreatureRadarView } = require('./creaturePool');
+const { PENDING_NEAR_INSPECTIONS_KEY } = require('./storageAdapter');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
-const { hashStr } = require('./poolKernel');
-const { poolAdmMatchGeo } = require('./poolAdmission');
+const { hashStr, poolModeMultiplier } = require('./poolKernel');
+const { poolAdmMatchGeo, poolAdmParseGeo } = require('./poolAdmission');
 const { parseWorldTime, resolveOpeningTime } = require('./calendar');
-const { computeWorldWeather, computeRegionSubRegions, weatherProjectCurrentObservation, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel, weatherFixedGlobalVisible } = require('./engine');
+const { computeWorldWeather, computeRegionSubRegions, weatherProjectCurrentObservation, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel, createWeatherDomain } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
   loadMemoBook, ackMemoTurn, buildTurnKey, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
@@ -34,9 +40,23 @@ const {
 } = require('./bridge');
 const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = require('./authoringRegistry');
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
-const { buildImpactIndex, collectImpactContributions } = require('./impactBridge');
-const { buildVirtualGreenLightIndex, buildWorldMaterialsPrompt, readNextTurnCues, prepareNextTurnCuesPatch,
+const { createImpactRegistry, buildImpactIndex, collectImpactContributions } = require('./impactBridge');
+const { createVglRegistry, runVirtualGreenLightTurn, readNextTurnCues, prepareNextTurnCuesPatch,
   queueNextTurnCue, ackNextTurnCues, w3EntryRef, w3RefKey, w3NarrativeOnly, W3_CUE_VAR } = require('./virtualGreenLight');
+
+function turnApiNormalizeCreatureRarity(value) {
+  if (typeof value !== 'string') throw new TypeError('Invalid creature rarity');
+  return normalizeCreatureRarity(value);
+}
+function turnApiBiomeLexResolve(value) {
+  if (typeof value !== 'string') throw new TypeError('Invalid biome');
+  return biomeLexResolve(value);
+}
+function turnApiBiomeLexScan(raw, tags = []) {
+  if (typeof raw !== 'string' || (typeof tags !== 'string' && !Array.isArray(tags))
+    || (Array.isArray(tags) && tags.some(tag => typeof tag !== 'string'))) throw new TypeError('Invalid biome scan arguments');
+  return biomeLexScan(raw, tags);
+}
 
 function turnAuditPromptBlocks(text, items) {
   const ranges = [];
@@ -90,7 +110,7 @@ function turnAuditReport({ turnCtx, snapshot, evaluated, prompts, rendered, patc
   const current = snapshot.currentRegion;
   const micro = snapshot.currentSubRegion;
   const { creature, material, phenology } = evaluated.outputs;
-  const virtual = material?.virtualGreenLight?.audit;
+  const virtual = evaluated.delivery?.audit;
   const addSkip = (domain, name, reason) => skipped.push({ domain, name, reason });
   const reasons = {
     fixed_cycle: '星历周期规律在场', regional_brief: '作为周边或全大陆天象参考', disaster_stage: '宿主灾厄调度进入当前阶段',
@@ -309,29 +329,44 @@ function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, tu
   return {envView,blackboard,effects};
 }
 
+function turnVglMetadata(descriptors) {
+  return Object.fromEntries(descriptors.filter(spec => spec.vglDomain).map(spec => [spec.id, spec.vglDomain]));
+}
+
 function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {
-  const turnW3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
-    creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
-  function turnW3CollectCurrentImpacts(snapshot, outputs) {
+  // Pre-registry embedders supplied bare built-in evaluators. Borrow only their
+  // coordination contract, never sampling, persistence, or lifecycle methods.
+  const legacyFactories = new Map([[ 'weather', createWeatherDomain ], [ 'creature', createCreatureDomain ],
+    [ 'material', createMaterialDomain ], [ 'phenology', createPhenologyDomain ]]);
+  const orderedSpecs = () => domains.ordered().map(spec => {
+    if (domains.activeDomains || spec.capabilities != null || !legacyFactories.has(spec.id)) return spec;
+    const builtin = legacyFactories.get(spec.id)();
+    const keys = ['capabilities','impactSources','impactTargets','applyModifiers','preparePressureReplay','signalExports','signalAliases','signalMappings'];
+    return { ...Object.fromEntries(keys.filter(key => key in builtin).map(key => [key, builtin[key]])), ...spec };
+  });
+  const has = (spec, cap) => (spec.capabilities || []).includes(cap);
+  function turnW3CollectCurrentImpacts(snapshot, outputs, active, catalogs, impactIndex) {
     const sourceRows = [];
     const addPickedSource = (entry, sourceDomain) => {
       if (!entry || sourceRows.some(row => row.entry === entry && row.sourceDomain === sourceDomain)) return;
       sourceRows.push({ entry, sourceDomain, appliesAtSlot: snapshot.time?.totalSlots });
     };
-    const weatherCatalog = domains.getCatalog('weather');
-    const localHits = [(snapshot.currentSubRegion || snapshot.currentRegion)?.special, snapshot.localSurprise];
-    const fixedHits = (snapshot.globalPhenomena || []).filter(hit => hit.entry && weatherFixedGlobalVisible(hit.entry, snapshot.celestial));
-    for (const hit of [...localHits, ...fixedHits]) {
-      if (!hit?.name || (hit.kind === 'disaster' && hit.stage === '平息')) continue;
-      addPickedSource(weatherCatalog?.byName?.[hit.name], 'weather');
+    for (const spec of active) {
+      const catalog = catalogs[spec.id], output = outputs[spec.id];
+      if (!output) continue;
+      for (const entry of spec.impactSources?.({catalog, snapshot, output}) || []) addPickedSource(entry, spec.id);
     }
-    const picked = outputs.phenology?.picked;
-    const phenologyCatalog = domains.getCatalog('phenology')?.all || [];
-    addPickedSource(phenologyCatalog.find(row => row?.id === (picked?.id || picked?.codexId) || row?.name === picked?.name), 'phenology');
-    const impactIndex = buildImpactIndex({ creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
     return collectImpactContributions(sourceRows, impactIndex, { location: snapshot.location, appliesAtSlot: snapshot.time?.totalSlots }).contributions;
   }
   function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
+    const pressureWrites = new Map();
+    const mergePressure = (pressure, slots, provider) => {
+      for (const [slot, reading] of Object.entries(slots)) {
+        pressure[slot] = reading?.value ?? reading;
+        if (!pressureWrites.has(slot)) pressureWrites.set(slot, new Map());
+        pressureWrites.get(slot).set(provider.id, pressure[slot]);
+      }
+    };
     history = history.filter(row => row.generated !== false);
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
@@ -341,58 +376,127 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     history = (history || []).filter(row=>row && (!Number.isSafeInteger(turnCtx.msgId) || row.msgId == null || Number(row.msgId)<turnCtx.msgId));
     let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
     let currentEnvView = blackboard.base.environment;
-    let pressureReady = false;
-    let preparedReplay = null;
-    const ensurePressureReplay = () => {
-      if (preparedReplay) return preparedReplay;
-      preparedReplay = preparePhenologyReplay({...snapshot,environment:currentEnvView},history,phenologyExtensions,{msgId:turnCtx.msgId,
-        pickedEntries:domains.getCatalog('phenology')?.all || [], blackboard});
-      return preparedReplay;
+    const preparedPressure = new Map();
+    // Pressure is a declared capability, not a singleton phenology role. Keep the
+    // legacy `preparedReplay` DTO for each provider while merging their exported
+    // slot readings into the shared blackboard without changing existing DTOs.
+    const ensurePressureReplay = provider => {
+      if (!provider) return null;
+      if (preparedPressure.has(provider.id)) return preparedPressure.get(provider.id);
+      const phaseSnapshot = Object.freeze({ ...frozenSnapshot, environment: currentEnvView });
+      const catalog = catalogs[provider.id];
+      const replayHook = provider.preparePressureReplay || provider.prepareReplay;
+      const replay = typeof replayHook === 'function'
+        ? replayHook({ snapshot: phaseSnapshot, history, catalog, blackboard, turnCtx, extensions: phenologyExtensions }) ?? null
+        : null;
+      preparedPressure.set(provider.id, replay);
+      return replay;
     };
     const ensurePressure = () => {
-      if (pressureReady) return;
-      const slots = ensurePressureReplay().slots;
-      const pressure = Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
-      blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
-      pressureReady = true;
+      const pressure = { ...(blackboard.base.pressure || {}) };
+      let found = false;
+      for (const provider of pressureProviders) {
+        const slots = ensurePressureReplay(provider)?.slots;
+        if (!slots) continue;
+        found = true;
+        mergePressure(pressure, slots, provider);
+      }
+      if (found) blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
     };
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
-    for (const spec of domains.ordered()) {
+    const specs = orderedSpecs();
+    const signalExports = {};
+    const policies = new Map(specs.map(spec => [spec.id, pools.getPoolPolicy(spec.id)]));
+    const canEvaluate = spec => policies.get(spec.id).enabled && !(turnCtx.pureChassisMode && spec.skipSamplingInPureChassis);
+    const active = domains.activeDomains?.(canEvaluate) ?? specs.filter(canEvaluate);
+    const pressureProviders = active.filter(spec => spec.preparePressureReplay || spec.prepareReplay || has(spec, 'pressureProvider'));
+    const activeSet = new Set(active);
+    const catalogs = Object.fromEntries(active.map(spec => [spec.id, domains.getCatalog(spec.id)]));
+    const impactRegistry = createImpactRegistry({defaults:false});
+    for (const spec of active) {
+      impactRegistry.registerDescriptor(spec);
+    }
+    const impactIndex = buildImpactIndex(catalogs, impactRegistry);
+    const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
+    const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
+    const monsterId = active.find(spec => has(spec, 'monsterDisclosure'))?.id;
+    const resourceId = active.find(spec => has(spec, 'resourceDisclosure'))?.id;
+    const metadata = turnVglMetadata(active);
+    const nextTurnCues = domainFrozenDto(turnCtx.preparedCues ?? readNextTurnCues(vars, catalogs, createVglRegistry({ metadata })));
+    for (const spec of specs) {
       const catalog = domains.getCatalog(spec.id);
-      const policy = pools.getPoolPolicy(spec.id);
+      const policy = policies.get(spec.id);
       // Impacts are material inputs, not XSM blackboard mutations. Resolve them only
       // after weather/phenology have produced their actual picks and before material evaluates.
-      if (spec.id === 'creature' || spec.id === 'material') activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs);
+      if (has(spec,'impactConsumer') || spec.impactTargets?.length) activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs, active, catalogs, impactIndex);
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
-      const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
-      if (spec.id !== 'phenology' && !pressureReady && spec.id.startsWith('custom_')) ensurePressure();
+      const silent = !activeSet.has(spec);
+      if (pressureProviders.length && !silent && (has(spec, 'pressureConsumer') || spec.manifest)) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
-        ...(spec.id === 'phenology' ? { preparedReplay: ensurePressureReplay() } : {}),
-        upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))),
+        ...(pressureProviders.includes(spec) ? { preparedReplay: ensurePressureReplay(spec) } : {}),
+        upstream: domainFrozenDto(Object.fromEntries([...(spec.consumes || []),...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
-      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
-        creatureCatalog:domains.getCatalog('creature'), prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
-        recentChatText:Object.freeze(recentChatText), activeImpacts:Object.freeze(activeImpacts),
+      const signals = {};
+      const aliases = {};
+      const impacts = domainFrozenDto(activeImpacts);
+      const readPath = path => path.split('.').reduce((value, key) => value?.[key], args.upstream);
+      for (const [name, path] of Object.entries(spec.signalMappings || {})) {
+        if (typeof path === 'string') {
+          const value = readPath(path);
+          if (value !== undefined) signals[name] = value;
+        } else if (typeof path === 'function') {
+          const value = path({ upstream:args.upstream, blackboard, impacts });
+          if (value !== undefined) signals[name] = value;
+        }
+      }
+      for (const [alias, source] of Object.entries(spec.signalAliases || {})) {
+        const value = source === '$impacts' ? impacts : readPath(source);
+        if (value !== undefined) aliases[alias] = value;
+      }
+      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot,
+        ...Object.assign({}, ...Object.keys(args.upstream).map(id => signalExports[id])), ...aliases,
+        signals:domainFrozenDto(signals), impacts, upstreamContext:args.upstream, upstream:args.upstream,
+        prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
+        recentChatText:Object.freeze(recentChatText),
         occultSystemEnabled: typeof vars?.astaria_occult_system_enabled === 'boolean' ? vars.astaria_occult_system_enabled
           : turnCtx.occultSystemEnabled === true,
-        nextTurnCues: readNextTurnCues(vars, { weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'), creature: domains.getCatalog('creature'), material: domains.getCatalog('material') }) });
+        nextTurnCues });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
-      const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
+      const blocked = canEvaluate(spec) && silent;
+      const result = blocked ? undefined : silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
-      if (spec.id === 'phenology' && outputs.phenology?.slots) {
-        const pressure = Object.fromEntries(Object.entries(outputs.phenology.slots).map(([key, value]) => [key, value.value]));
+      if (pressureProviders.includes(spec) && result?.slots) {
+        const pressure = { ...(blackboard.base.pressure || {}) };
+        mergePressure(pressure, result.slots, spec);
         blackboard = Object.freeze({ ...blackboard, base: Object.freeze({ ...blackboard.base, pressure: Object.freeze(pressure) }) });
-        pressureReady = true;
+        preparedPressure.set(spec.id, { ...(preparedPressure.get(spec.id) || {}), ...result });
       }
-      const local = spec.id === 'material' && (snapshot.currentSubRegion || snapshot.currentRegion);
+      if (policy.enabled && !silent) {
+        signalExports[spec.id] = Object.fromEntries(Object.entries(spec.signalExports || {}).map(([name, select]) => {
+          const value = select({ output: outputs[spec.id], catalog });
+          return [name, value === catalog || value === outputs[spec.id] ? value : domainFrozenDto(value)];
+        }));
+        const modifiers = spec.applyModifiers?.(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}));
+        const applied = turnW3ApplyModifiers(spec,modifiers,currentEnvView,blackboard,snapshot,turnCtx);
+        currentEnvView = applied.envView;
+        blackboard = applied.blackboard;
+        crossTickEffects.push(...applied.effects);
+      }
+      journals[spec.id] = { state:journalState, policy, silent };
+    }
+    const resources = outputs[resourceId] || {};
+    const phenomenon = outputs[phenomenonId]?.picked;
+    let delivery;
+    {
+      const local = snapshot.currentSubRegion || snapshot.currentRegion;
       const hookCtx = local && { weatherLabel: local.base?.label || local.base?.name,
-        localEventNames: [local.special?.name, snapshot.localSurprise?.name, outputs.phenology?.picked?.name,
+        localEventNames: [local.special?.name, snapshot.localSurprise?.name, phenomenon?.name,
           ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean) } || {};
-      if (spec.id === 'material' && outputs.creature?.view) {
-        const creature = outputs.creature;
+      if (outputs[monsterId]?.view) {
+        const creature = outputs[monsterId];
         let promptText = creature.promptText || '';
         let auditItems = creature.auditItems;
         if (creature.distantEntry) {
@@ -404,107 +508,101 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           }
           if (creature.worldAppearEntry) {
             const entry = creature.worldAppearEntry;
-            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]) }]);
+            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
+              nameUnlocked: Boolean(creature.unlocked?.[entry.codexId]),
+              appearanceUnlocked: creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance') }]);
             promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
           }
         }
-        outputs.creature = domainFrozenDto({ ...creature, promptText, auditItems });
+        outputs[monsterId] = domainFrozenDto({ ...creature, promptText, auditItems });
       }
-      if (spec.id === 'material' && policy.enabled && !silent && outputs.material) {
-        const catalogRows = [
-          ...(domains.getCatalog('weather')?.all || []).map(entry => ({ domain: 'weather', entry })),
-          ...(domains.getCatalog('phenology')?.all || []).map(entry => ({ domain: 'phenology', entry })),
-          ...(domains.getCatalog('creature')?.all || []).map(entry => ({ domain: 'creature', subkind: entry.subkind || 'monster', entry })),
-          ...(domains.getCatalog('material')?.all || []).map(entry => ({ domain: entry.subkind === 'plant' ? 'creature' : 'material', subkind: entry.subkind, entry }))
-        ];
+      if (!turnCtx.pureChassisMode) {
+        const catalogRows = active.flatMap(spec => {
+          const catalog = catalogs[spec.id];
+          if (spec.wakeCatalogRows) return spec.wakeCatalogRows({catalog, output:outputs[spec.id]}) || [];
+          if (!spec.vglDomain && !has(spec,'wakeCatalog')) return [];
+          return (catalog?.all || []).map(entry => ({ entry,
+            domain: entry.subkind === 'plant' ? 'creature' : spec.id,
+            subkind: entry.subkind || (has(spec,'monsterDisclosure') ? 'monster' : undefined) }));
+        });
         const config = turnCtx.wakeConfig || {};
-        const greenIndex = buildVirtualGreenLightIndex(catalogRows, { allowAliases:config.greenLightAllowAliases });
-        const materialCues = turnCtx.preparedCues ?? readNextTurnCues(vars, turnW3CatalogMap());
-        const localWeather = [(snapshot.currentSubRegion||snapshot.currentRegion)?.special,snapshot.localSurprise].filter(Boolean);
-        const companion = outputs.creature?.view?.companion;
-        const creatures = domains.getCatalog('creature')?.all || [];
+        const localWeather = [local?.special, snapshot.localSurprise].filter(Boolean);
+        const creature = outputs[monsterId];
+        const companion = creature?.view?.companion;
+        const creatures = catalogs[monsterId]?.all || [];
         const occupied = [
-          ...localWeather.map(hit=>w3EntryRef(domains.getCatalog('weather')?.byName?.[hit.name],'weather')),
-          w3EntryRef(outputs.phenology?.picked,'phenology'),
-          ...[...(outputs.creature?.revealedIds || []), outputs.creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
+          ...localWeather.map(hit => w3EntryRef(catalogs[weatherId]?.byName?.[hit.name], 'weather')),
+          w3EntryRef(phenomenon, 'phenology'),
+          ...[...(creature?.revealedIds || []), creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
             .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
-          ...[...(outputs.material.plantNear || []), outputs.material.plantFar].filter(Boolean)
+          ...[...(resources.plantNear || []), resources.plantFar].filter(Boolean)
             .map(entry => w3EntryRef(entry, 'creature', 'plant'))
         ].filter(Boolean);
-        const cooldownTurns = config.greenLightCooldownTurns ?? 2;
-        const recent = cooldownTurns ? history.filter(floor => floor.generated !== false).slice(-cooldownTurns) : [];
-        const cooldownKeys = recent.flatMap(floor => floor.domains?.material?.wake?.passiveKeys || []);
-        const cooldownRemaining = turnCtx.auditInjection ? Object.fromEntries(recent.flatMap((floor, index) =>
-          (floor.domains?.material?.wake?.passiveKeys || []).map(key => [key, cooldownTurns - (recent.length - 1 - index)]))) : undefined;
-        const creature = outputs.creature;
         const access = (entry, ref) => ref?.subkind === 'plant'
-          ? { unlocked: journalState.seen?.includes(ref.entryId), litKeys: Object.keys(outputs.material.sectionFloors?.[ref.entryId] || {}) }
+          ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
           : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
-        const plantFar = outputs.material.plantFar;
-        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar }], hookCtx) : '';
-        const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
-          plantNear: outputs.material.plantNear, plantFar: plantFarText,
+        const plantFar = resources.plantFar;
+        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, unlocked: false,
+          nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
+        const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
+          plantNear: resources.plantNear, plantFar: plantFarText,
           renderCreatureSlot: lines => {
             const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
             return prompt ? `${prompt}\n${STORY_YIELD_RULE}` : '';
           },
-          resources:outputs.material.candidates||[],resourceIntent:outputs.material.resourceIntent===true,
-          occultEnabled:signalCtx.occultSystemEnabled === true,wakeMessages:turnCtx.wakeMessages,
+          resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
+          occultEnabled:(vars?.astaria_occult_system_enabled ?? turnCtx.occultSystemEnabled) === true,wakeMessages:turnCtx.wakeMessages,
           userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
-          passiveBudget:config.greenLightTokenBudget??800, activeBudget:Math.max(600, config.greenLightTokenBudget ?? 800),estimateTokens,resolveNarrativeAccess:access,
-          audit: turnCtx.auditInjection, cooldownRemaining,
+          estimateTokens,resolveNarrativeAccess:access,audit:turnCtx.auditInjection,
           renderMonster: entry => {
             if (!creature?.enabled) return '';
             const { unlocked, litKeys } = access(entry);
             return buildCreatureBluePrompt(entry, litKeys, { unlocked });
           } });
         const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
-        outputs.material = domainFrozenDto({ ...outputs.material, pickedIds:deliveredResources.map(row=>row.ref.entryId),
+        delivery = virtual;
+        if (resourceId) outputs[resourceId] = domainFrozenDto({ ...resources, pickedIds:deliveredResources.map(row=>row.ref.entryId),
           deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:virtual });
       }
-      if (policy.enabled && !silent && (spec.applyModifiers || spec.id === 'creature')) {
-        const modifiers = spec.applyModifiers
-          ? spec.applyModifiers(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}))
-          : (spec.id === 'creature' && (outputs[spec.id].environmentModifier || Number.isFinite(outputs[spec.id].ecologyMultiplier))
-            ? { environmentPatch: outputs[spec.id].environmentModifier, ecologyMultiplier: outputs[spec.id].ecologyMultiplier }
-            : null);
-        const applied=turnW3ApplyModifiers(spec,modifiers,currentEnvView,blackboard,snapshot,turnCtx);
-        currentEnvView=applied.envView;
-        blackboard=applied.blackboard;
-        crossTickEffects.push(...applied.effects);
-      }
-      journals[spec.id] = { state: journalState, policy, silent };
+
     }
-    if(outputs.creature?.view){
-      const creature=outputs.creature;
-      const rendered = outputs.material?.virtualGreenLight?.creatureText;
+    if(outputs[monsterId]?.view){
+      const creature=outputs[monsterId];
+      const rendered = delivery?.creatureText;
       const promptText = rendered === undefined ? appendCreatureDisclosureRule(creature.promptText || '')
         : rendered ? rendered.slice(0, -(`\n${STORY_YIELD_RULE}`).length) : '';
-      outputs.creature=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
+      outputs[monsterId]=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
     }
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
-    return {outputs:Object.freeze(outputs),journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects)};
+    const pressureSlotConflicts = Array.from(pressureWrites).filter(([, writers]) => writers.size > 1)
+      .map(([slot, writers]) => ({ slot, providers: [...writers.keys()], value: blackboard.base.pressure[slot] }));
+    return {outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects),
+      diagnostics: domainFrozenDto({ pressureSlotConflicts })};
   }
   function reduceJournals(turnCtx, evaluated, vars, receipts, { commitDelivery = turnCtx.allowCollect } = {}) {
     const patch = {};
     const views = {};
     const floors = {};
-    for (const spec of domains.ordered()) {
+    for (const spec of orderedSpecs()) {
       let result = evaluated.outputs[spec.id];
-      if(spec.id==='material'&&receipts){
+      const { state, policy, silent } = evaluated.journals[spec.id];
+      const catalog = domains.getCatalog(spec.id);
+      if (!silent && spec.reduceDelivery) {
+        result = domainFrozenDto(spec.reduceDelivery({ result, receipts: domainFrozenDto(receipts || []),
+          turnCtx, commitDelivery, catalog, journalState: state }) ?? result);
+      } else if (!silent && has(spec, 'resourceDisclosure') && receipts) {
         const delivered=receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource'
           || row.kind==='cue' && (row.ref?.domain==='material' || row.ref?.subkind==='plant')
           || row.kind==='passive' && row.ref?.subkind==='plant');
         result=domainFrozenDto({...result,pickedIds:delivered.map(row=>row.ref.entryId),deliveredRefs:delivered.map(row=>row.ref)});
       }
-      if (spec.id === 'creature' && result.view) {
-        const catalog = domains.getCatalog('creature');
+      if (!silent && !spec.reduceDelivery && has(spec, 'monsterDisclosure') && result.view) {
         const events = [...(result.events || [])];
         if (result.enabled && commitDelivery && turnCtx.allowCollect && Number.isSafeInteger(turnCtx.msgId) && turnCtx.msgId >= 0) {
           const byRef = new Map((catalog?.all || []).map(entry => [w3EntryRef(entry, 'creature')?.entryId, entry]));
           for (const receipt of receipts || []) {
-            if (receipt.kind !== 'passive' || receipt.ref?.subkind !== 'monster') continue;
+            if (receipt.kind !== 'passive' || receipt.slotId !== 'creature' || receipt.ref?.subkind !== 'monster') continue;
             const entry = byRef.get(receipt.ref.entryId);
             if (!entry || result.unlocked?.[entry.codexId] || events.some(row => row.op === 'wake' && row.id === entry.codexId)) continue;
             events.push({ op: 'wake', id: entry.codexId, floor: turnCtx.msgId });
@@ -517,9 +615,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         }
         result = domainFrozenDto({ ...result, ...(result.view.companion ? { companion: result.view.companion } : {}) });
       }
-      const { state, policy, silent } = evaluated.journals[spec.id];
       let journalState = state;
-      const catalog = domains.getCatalog(spec.id);
       if (spec.persistence?.storageMode === 'namespaced' && turnCtx.allowCollect
           && policy.enabled && !silent && Number.isSafeInteger(turnCtx.msgId)) {
         const additions = spec.collectTurnEvents?.({ turnCtx, evalResult: result, journalState, catalog, commitDelivery });
@@ -534,8 +630,13 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     }
     return { views, floors, patch };
   }
-  function projectPrompts(turnCtx, envView, outputs) {
-    const rendered = injection.renderAll(turnCtx, envView, outputs, estimateTokens);
+  function projectPrompts(turnCtx, envView, outputs, delivery, prompts) {
+    if (prompts) outputs = domainFrozenDto(Object.fromEntries(Object.entries(outputs).map(([id,result]) => {
+      const spec = domains.getDescriptor?.(id);
+      const prompt = spec?.composePrompt ? spec.composePrompt({ result, prompts, turnCtx, delivery }) : prompts[id] ?? result.prompt;
+      return [id, {...result,prompt}];
+    })));
+    const rendered = injection.renderAll(turnCtx, envView, outputs, estimateTokens, delivery, id => pools.getPoolPolicy(id).enabled);
     return {receipts:[], ...rendered};
   }
   return Object.freeze({ evaluateDomains, reduceJournals, projectPrompts,
@@ -545,7 +646,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     } });
 }
 
-function createAstariaApi({ version, buildToken, namespaces }) {
+function createAstariaApi({ version, buildToken, namespaces, frozenResultMethods = [] }) {
+  const trustedFrozenResults = new Set(frozenResultMethods);
   const subscriptions = new Set();
   function subscribe(topics, listener) {
     if (!Array.isArray(topics) || typeof listener !== 'function') throw new TypeError('Invalid store subscription');
@@ -565,7 +667,8 @@ function createAstariaApi({ version, buildToken, namespaces }) {
     return Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
       typeof method !== 'function' ? (name==='landmarks'&&method?wrapMethods(method):method) : (...args) => {
         const value = method(...args);
-        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions')return value;
+        if (trustedFrozenResults.has(method)) return value;
+        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions'||name==='createDefaultDevForm')return value;
         return value?.then ? value.then(domainFrozenDto) : domainFrozenDto(value);
       }])));
   }
@@ -585,7 +688,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   let occultHostSynced = false;
   let chatRevision = 0;
   let scanWarnings = [];
-  const catalogScanCache = { books: new Map(), bookNames: new Set(), catalog: null };
+  let catalogScanCache = {};
   let ephemerisRows = [];
   let currentMeteorDays = null;
   let lastTurnDebugReport = null;
@@ -615,9 +718,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const operations = createTurnOperations();
   const resync = () => syncLatest(false, { skipCodex: true });
   let runtimeReadCache = null;
-  function effectiveMaxFloor() {
+  function effectiveMaxFloor(id = getLatestMessageId()) {
     if (!hostHasLiveChatSource(h)) return undefined;
-    const id = getLatestMessageId();
     if (Number.isSafeInteger(id) && id >= 0) return id;
     if (typeof h.getChatMessages === 'function') {
       try {
@@ -627,9 +729,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     }
     return -1;
   }
-  function runtimeReads() {
-    const storageRevision = chatVars.getRevision?.() ?? 0;
-    const maxFloor = effectiveMaxFloor();
+  function runtimeReads(maxFloor = effectiveMaxFloor(), storageRevision = chatVars.getRevision?.() ?? 0) {
     const revision = `${chatRevision}:${storageRevision}:${maxFloor ?? 'na'}`;
     if (runtimeReadCache?.revision === revision) return runtimeReadCache;
     const vars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
@@ -637,9 +737,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return runtimeReadCache;
   }
   const varsNow = () => runtimeReads().vars;
-  const occultEnabled = () => typeof varsNow().astaria_occult_system_enabled === 'boolean' ? varsNow().astaria_occult_system_enabled : prefsStore.get('occultSystemEnabled') === true;
-  const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
-    creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
+  const occultEnabled = (vars = varsNow()) => typeof vars.astaria_occult_system_enabled === 'boolean'
+    ? vars.astaria_occult_system_enabled : prefsStore.get('occultSystemEnabled') === true;
+  const w3CatalogMap = () => Object.fromEntries(domains.ordered().map(spec => [spec.id, domains.getCatalog(spec.id)]));
+  const cueRegistry = () => createVglRegistry({ metadata: turnVglMetadata(domains.ordered()) });
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
   function normalizeCodexRef(refOrDomain, maybeEntryId, maybeSubkind) {
     const ref = refOrDomain && typeof refOrDomain === 'object' ? refOrDomain
@@ -671,19 +772,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     chatVars.invalidate?.(); runtimeReadCache = null;
     return normalized;
   }
-  function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap())); }
+  function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap(), cueRegistry())); }
   function queueNextTurnCueRuntime(cue) {
     let result;
     chatVars.run(() => {
       const vars = varsNow();
-      result = queueNextTurnCue(vars, cue, w3CatalogMap());
+      result = queueNextTurnCue(vars, cue, w3CatalogMap(), cueRegistry());
       if (result.changed) h.insertOrAssignVariables(result.patch, { type: 'chat' });
     });
     if (result?.changed) publishApi?.(['cues']);
     return domainFrozenDto(result);
   }
   function prepareNextTurnCuesPatchRuntime(identity = {}) {
-    return prepareNextTurnCuesPatch(varsNow(), w3CatalogMap(), identity);
+    return prepareNextTurnCuesPatch(varsNow(), w3CatalogMap(), identity, cueRegistry());
   }
   function prepareNextTurnCuesRuntime(identity = {}) {
     const result = prepareNextTurnCuesPatchRuntime(identity);
@@ -700,12 +801,47 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return domainFrozenDto(result);
   }
   const policyFor = pools.getPoolPolicy;
-  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,()=>({
-    upstream: Object.fromEntries(['weather','creature','phenology'].map(id=>[id,domains.getEvaluatedState(id)])),
-    creatureCatalog: domains.getCatalog('creature'), recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId())
-  }));
-  const registrations = new Map(), manifestRegistrations = new Map(), manifestIds = new Map();
-  let removeSummarySlot;
+  const syncInjectionBridge = () => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled);
+  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,id=>{
+    const spec = domains.getDescriptor?.(id === 'plant' ? 'material' : id);
+    const active = domains.activeDomains?.(provider => policyFor(provider.id).enabled) || [];
+    const dependencies = new Set([...(spec?.consumes || []), ...(spec?.optionalConsumes || [])]);
+    const upstream = Object.fromEntries(active.filter(provider => dependencies.has(provider.id))
+      .map(provider => [provider.id, domains.getEvaluatedState(provider.id)]).filter(([, output]) => output != null));
+    const exports = Object.fromEntries(active.filter(provider => Object.hasOwn(upstream, provider.id))
+      .flatMap(provider => Object.entries(provider.signalExports || {}).map(([name, select]) =>
+        [name, select({ output: upstream[provider.id], catalog: domains.getCatalog(provider.id) })])));
+    return domainFrozenDto({ ...exports, upstream, recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId()) });
+  }, id => !domains.getDescriptor || Boolean(domains.getDescriptor(id === 'plant' ? 'material' : id)));
+  const registrations = new Map(), manifestIds = new Map();
+  const pendingNearDomainCleanup = new Set();
+  let manifestCount = 0, removeSummarySlot;
+  function clearCreatureProjection({ clearCatalog = false } = {}) {
+    Object.assign(STATE.creature, { enabled: false, ...(clearCatalog && { entries: [] }), rows: [], companion: null,
+      candidates: [], pickedId: null, revealedId: null, revealedIds: [], encountered: new Set(), unlocked: {},
+      woken: [], fragmentLights: {}, promptText: '', poolSummary: null, cooldownActive: false,
+      scene: null, events: [], distantEntry: null, worldAppearEntry: null, guaranteedRefs: [],
+      playerTier: null, playerTierOverride: null, fragmentMode: 'peek' });
+  }
+  // Attach side effects only after graph validation; a rejected removal keeps them intact.
+  domains.bindLifecycle?.(spec => {
+    const cleanups = [];
+    const dispose = () => { for (const fn of cleanups.splice(0).reverse()) fn(); };
+    try {
+      if (spec.environmentModifier) cleanups.push(environmentExtensions.registerEnvironmentModifier({ ...spec.environmentModifier, id: spec.id }));
+      if (spec.authoring || spec.manifest) cleanups.push(authoring.registerAdapter(spec.id, spec.authoring || spec.manifest));
+      if (spec.manifest) {
+        if (!manifestCount) removeSummarySlot = injection.registerSummarySlot();
+        manifestCount++;
+        cleanups.push(() => { if (--manifestCount === 0) { removeSummarySlot(); removeSummarySlot = null; } });
+      }
+      return () => {
+        dispose();
+        if (['creature', 'material'].includes(spec.id)) void scheduleNearDomainCleanup(spec.id, spec).catch(() => {});
+        if (spec.id === 'creature') clearCreatureProjection({ clearCatalog: true });
+      };
+    } catch (error) { dispose(); throw error; }
+  });
   let extensionReady = Boolean(h.AstariaWeather?.isReady);
   let extensionReadyUnsubscribe = null;
   const extensionUiKinds = Object.freeze([
@@ -734,10 +870,6 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       if (attachment.status === 'attached' || attachment.status === 'pending') attachment.status='failed';
       attachment.reason=attachment.reason || `rolled back: ${reason}`;
     }
-    for (const cleanup of [...record.cleanups].reverse()) {
-      try { cleanup(); } catch (cleanupError) { record.cleanupErrors.push(extensionError(cleanupError)); }
-    }
-    record.cleanups.length=0;
     if (domains.getDescriptor(record.domainId)) {
       try { domains.unregister(record.domainId); } catch (cleanupError) { record.cleanupErrors.push(extensionError(cleanupError)); }
     }
@@ -773,13 +905,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const id=spec?.id;
     if (domains.getDescriptor(id) || registrations.has(id) || ['extensions','phenomena'].includes(id)) throw Error('Reserved or duplicate domain ID');
     if (h.AstariaWeather?.isReady) extensionReady=true;
-    const record={domainId:id,spec,token:{},status:'pending',reason:null,attachments:[],cleanups:[],cleanupErrors:[]};
+    const record={domainId:id,spec,token:{},status:'pending',reason:null,attachments:[],cleanupErrors:[]};
     registrations.set(id,record);
     try {
       domains.registerDomain(spec);
-      if(spec.environmentModifier)record.cleanups.push(environmentExtensions.registerEnvironmentModifier({ ...spec.environmentModifier,id }));
-      if(spec.authoring)record.cleanups.push(authoring.registerAdapter(id,spec.authoring));
-      if(spec.injectionSlot)record.cleanups.push(injection.registerSlot({...spec.injectionSlot,domainId:id}));
       attachExtensionUi(record);
       record.status=record.attachments.some(item=>item.status==='pending')?'pending':'attached';
     } catch (error) {
@@ -807,11 +936,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   }
   function unregisterExtension(id){
     const record=registrations.get(id);
-    if (!record) return false;
-    for (const attachment of [...record.attachments].reverse()) disposeExtensionAttachment(attachment);
-    for (const cleanup of [...record.cleanups].reverse()) { try { cleanup(); } catch (error) { record.cleanupErrors.push(extensionError(error)); } }
-    record.cleanups.length=0;
+    if (!record) return domains.unregister(id);
     if (domains.getDescriptor(id)) domains.unregister(id);
+    for (const attachment of [...record.attachments].reverse()) disposeExtensionAttachment(attachment);
     registrations.delete(id);
     return true;
   }
@@ -832,20 +959,20 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       if (manifestIds.get(id)!==JSON.stringify(m)) upsert.push(createManifestDomain(m));
     }
     domains.ingest(raw,options,{remove,upsert});
-    for(const id of remove){manifestRegistrations.get(id)?.forEach(dispose=>dispose());manifestRegistrations.delete(id);manifestIds.delete(id);}
-    for(const {id,manifest} of upsert){
-      manifestRegistrations.get(id)?.forEach(dispose=>dispose());
-      manifestRegistrations.set(id,[authoring.registerAdapter(id,manifest)]);
-      manifestIds.set(id,JSON.stringify(manifest));
-    }
-    if(manifestIds.size&&!removeSummarySlot)removeSummarySlot=injection.registerSummarySlot();
-    else if(!manifestIds.size&&removeSummarySlot){removeSummarySlot();removeSummarySlot=null;}
+    for(const id of remove) manifestIds.delete(id);
+    for(const {id,manifest} of upsert) manifestIds.set(id,JSON.stringify(manifest));
   }
   const memoOperations = { loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
     tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
     saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText };
   const getTurnKey = (msgId = getLatestMessageId(), snapshot = STATE.lastSnapshot) => buildTurnKey(snapshot, msgId);
   const memoApi = Object.freeze({ exportMemoDiaryText, formatSnapshotTimestamp, extractStorySnippetForMemo,
+    captureContext(phenomName = '') {
+      const vars = varsNow() || {};
+      const statData = vars.stat_data || vars;
+      const aiTexts = readRecentAssistantMessages(getLatestMessageId(), 1);
+      return domainFrozenDto({ characters: capturePresentCharacters(statData, aiTexts), snippet: extractStorySnippetForMemo(aiTexts, phenomName) });
+    },
     capturePresentCharacters: (...args) => domainFrozenDto(capturePresentCharacters(...args)),
     getTurnKey,
     acknowledgeTurn(turnKey = getTurnKey()) {
@@ -861,8 +988,107 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!/^(load|list)/.test(name)) publishApi(['memo', 'codex']);
     return domainFrozenDto(result);
   }])) });
+  function disclosureViewList() {
+    return domains.list().flatMap(domain => Array.isArray(domain.codexViews) ? domain.codexViews : []);
+  }
+  let disclosureIndexCache = null;
+  let disclosureIndexRevision = 0;
+  function disclosureEntryForView(view, entry, codex) {
+    const id = entry.entryId ?? entry.id ?? entry.codexId ?? entry.name;
+    const ref = { domain: view.domain, entryId: id, ...(view.subkind ? { subkind: view.subkind } : {}) };
+    const presentation = astariaApi.codex.getEntryPresentation(ref) || {};
+    const aliases = [...new Set([entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name].filter(Boolean).map(String))];
+    const unlocked = aliases.some(key => Boolean(codex.unlocked?.[key]));
+    const imageUnmasked = aliases.some(key => codex.imageUnmasked?.[key] === true);
+    const sectionFloors = {};
+    const fragmentLights = {};
+    for (const key of aliases) {
+      if (codex.sectionFloors?.[key]) sectionFloors[key] = codex.sectionFloors[key];
+      if (codex.fragmentLights?.[key]) fragmentLights[key] = codex.fragmentLights[key];
+    }
+    let brief = '';
+    if (unlocked) {
+      const dossier = readLoreDossier(entry.content || entry.body || '', view.domain, entry.name);
+      brief = dossier.fields.景象 || dossier.fields.外观特征 || dossier.fields.核心定义 || dossier.fields.天象表现
+        || dossier.fields.现象表现 || dossier.fields.场景表现 || dossier.fields.预报简介 || dossier.fields.地图简介
+        || dossier.fields.特性与用途 || entry.summary || dossier.publicBody || '';
+    } else {
+      brief = entry.silhouette || (view.kind === 'weather' ? '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。');
+    }
+    const authoredGeo = presentation.authoredGeo || entry.v2GeoScope?.authoredGeo || entry.geoScope?.authoredGeo || null;
+    const scopeParts = authoredGeo
+      ? [...(authoredGeo.places || []), ...(authoredGeo.subRegions || []), ...(authoredGeo.regions || []), ...(authoredGeo.macroScopes || [])]
+      : [];
+    const fragments = Array.isArray(entry.fragments) ? entry.fragments.map(fragment => ({ key: fragment.key, title: fragment.title || fragment.label || fragment.key })) : [];
+    return domainFrozenDto({
+      viewId: view.id, pageId: view.pageId || view.id, domain: view.id, catalogDomain: view.domain,
+      subkind: view.subkind || null, label: view.label, kind: view.kind, ref,
+      entry, entryId: id == null ? null : String(id), name: entry.name || '', displayName: unlocked ? entry.name : '???',
+      unlocked, imageUnmasked, sectionFloors, fragmentLights, fragments,
+      hasSectionGate: view.kind === 'creature' || view.kind === 'plant',
+      category: presentation.category || entry.category || view.label,
+      brief: String(brief || '').trim(), authoredGeo,
+      scopeText: scopeParts.length ? scopeParts.join('、') : (view.kind === 'weather' ? '全大陆' : '待探索'),
+      regionIds: Array.isArray(entry.regionIds) ? entry.regionIds : [],
+      presentation
+    });
+  }
+  function disclosureIndex() {
+    // Check the cheap signals before doing any catalog enumeration or DTO work.
+    const registryRevision = domains.getDisclosureRevision?.();
+    const storageRevision = chatVars.getRevision?.({ refreshSource: true });
+    const latestId = getLatestMessageId();
+    const maxFloor = effectiveMaxFloor(latestId);
+    const creature = STATE.creature;
+    const signals = [chatRevision, latestId, maxFloor, registryRevision, storageRevision,
+      occultEnabled(runtimeReads(maxFloor, storageRevision).vars), getGeoRevision(), STATE.lastSnapshot,
+      creature.entries, creature.rows, creature.companion, creature.unlocked, creature.fragmentLights,
+      creature.woken, creature.fragmentMode];
+    const canCache = registryRevision !== undefined && storageRevision !== undefined;
+    if (canCache && disclosureIndexCache && signals.every((signal, i) => signal === disclosureIndexCache.signals[i])) {
+      return disclosureIndexCache.index;
+    }
+    const views = disclosureViewList();
+    const rows = [];
+    const codexByDomain = new Map();
+    for (const view of views) {
+      const catalog = domains.getCatalog(view.domain);
+      const codexDomain = view.subkind === 'plant' ? 'plant' : view.domain;
+      for (const entry of catalog?.all || []) {
+        if (view.subkind && entry.subkind !== view.subkind) continue;
+        if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, astariaApi.codex.getDomainCodex(codexDomain) || {});
+        rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain)));
+      }
+    }
+    const index = domainFrozenDto({ revision: String(++disclosureIndexRevision), views, rows });
+    if (canCache) disclosureIndexCache = { signals, index };
+    return index;
+  }
+  function findDisclosureRow(refOrName, maybeDomain) {
+    const index = disclosureIndex();
+    const ref = typeof refOrName === 'object' && refOrName ? normalizeCodexRef(refOrName) : null;
+    const name = String(ref?.entryId ?? refOrName ?? '').replace(/^phenology:/, '');
+    const domain = maybeDomain || ref?.domain || '';
+    return index.rows.find(row => (!domain || row.domain === domain || row.catalogDomain === domain)
+      && [row.entryId, row.name, row.entry?.id, row.entry?.codexId, row.entry?.w3Id].some(key => key != null && String(key) === name)) || null;
+  }
+  function disclosureRemoteAppearance(refOrName, context = {}) {
+    const row = findDisclosureRow(refOrName, context.domain);
+    if (!row) return null;
+    const entry = row.entry;
+    const dossier = readLoreDossier(entry.content || entry.body || '', row.catalogDomain, entry.name);
+    const authoredRaw = [entry.distantHook, entry.remoteHook, entry.fields?.远景钩子, dossier.fields.远景钩子]
+      .find(value => typeof value === 'string' && value.trim()) || '';
+    const hookContext = { weatherLabel: context.weatherLabel || '', localEventNames: Array.isArray(context.localEventNames) ? context.localEventNames : [] };
+    if (!authoredRaw && !['creature', 'plant'].includes(row.kind)) return domainFrozenDto({ text: '', source: 'none', matched: false });
+    const { text, matched } = creatureSelectRemoteHook({ name: entry.name, silhouette: entry.silhouette,
+      subkind: row.subkind, distantHook: authoredRaw }, hookContext);
+    return domainFrozenDto({ text, source: matched ? 'distantHook' : 'silhouette', matched });
+  }
   const { api: astariaApi, publish: publishApi } = createAstariaApi({
     version: SCRIPT_VERSION, buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
+    // Both methods return only the deep-frozen cached DTO (or a row from it).
+    frozenResultMethods: [disclosureIndex, findDisclosureRow],
     namespaces: {
       store: {
         getSnapshot: () => STATE.lastSnapshot,
@@ -905,6 +1131,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           return domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true}));
         },
         getPrefs: prefsStore.snapshot,
+        getTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.getTriggerFrequencyConfig()),
+        setTriggerFrequencyConfig: partial => domainFrozenDto(prefsStore.setTriggerFrequencyConfig(partial)),
+        resetTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.resetTriggerFrequencyConfig()),
         getLastTurnDebugReport,
         getWakeQuotaConfig: () => domainFrozenDto(prefsStore.getWakeQuotaConfig()),
         setWakeQuotaConfig: async (patch, opts = {}) => domainFrozenDto(await prefsStore.setWakeQuotaConfig(patch, opts)),
@@ -920,24 +1149,29 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         }
       },
       domains: {
-        triggerNearInspection,
+        triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
         register: registerExtension, unregister: unregisterExtension, flushExtensions, getExtensionStatus,
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
         getCatalog(id) {
           const catalog = domains.getCatalog(id);
           return id === 'creature' && catalog ? { ...catalog, entries: catalog.all } : catalog;
         },
-        getEvaluatedState: id => id === 'creature' ? STATE.creature : ['phenology','phenomena'].includes(id) ? operations.getPhenology() : domains.getEvaluatedState(id),
+        getEvaluatedState(id) {
+          const domain = id === 'plant' ? 'material' : id === 'phenomena' ? 'phenology' : id;
+          if (domains.getDescriptor && !domains.getDescriptor(domain)) return null;
+          return domain === 'creature' ? STATE.creature : domain === 'phenology' ? operations.getPhenology() : domains.getEvaluatedState(domain);
+        },
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
       pool: {
-        MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:0.04,normal:1,up:4}),
-        scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*({down:0.04,up:4}[mode]||1)};});},
+        MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:poolModeMultiplier('down'),normal:1,up:poolModeMultiplier('up')}),
+        scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*poolModeMultiplier(mode)};});},
         isDomainEnabled: id => policyFor(id).enabled,
         async setDomainEnabled(id, enabled) {
           if (id === 'creature') return operations.setCreatureEnabled(enabled);
-          if (id === 'weather' || id === 'phenology') throw new Error('Core domain is always enabled');
+          if (id === 'weather') throw new Error('Weather chassis is always enabled');
           pools.patchPolicy(id, { enabled: Boolean(enabled) });
+          if (id === 'material' && !enabled) await scheduleNearDomainCleanup(id);
           await resync();
         },
         getItemPolicy(id, itemId, { regionId } = {}) {
@@ -1027,21 +1261,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           ...(id === 'creature' ? STATE.creature.poolSummary : domains.getEvaluatedState(id)?.summary) })
       },
       codex: {
-        triggerNearInspection,
+        triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
         normalizeCodexRef,
         manualRecord(ref, meta = {}) {
           const normalized = normalizeCodexRef(ref);
           if (normalized.domain === 'creature' && normalized.subkind !== 'plant') {
-            const id = normalized.canonicalId;
-            const result = changeCreatureJournal(state => {
-              const entry = STATE.creature.entries.find(row => row.codexId === id && !row.disabled);
-              if (!entry) return [];
-              return [{ op: 'batchFeed', ids: [id] }];
-            });
+            const result = operations.batchFeedCreatures([normalized.canonicalId]);
             return result?.then ? result.then(() => ({ ref: normalized, manual: true })) : { ref: normalized, manual: true };
           }
           patchManualCodex(normalized, true);
-          publishApi?.(['codex']);
           if (normalized.domain === 'weather' && normalized.canonicalId) {
             const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const current = codex.unlocked || {};
             const key = Object.keys(current).find(name => name === normalized.canonicalId || current[name]?.id === normalized.canonicalId) || normalized.canonicalId;
@@ -1050,6 +1278,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               ...entry, sources: { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: true },
               manualUnlocked: true, syncedFromMemo: false } } } }, { type: 'chat' });
           }
+          publishApi?.(['codex']);
           resync();
           return { ref: normalized, manual: true, ...meta };
         },
@@ -1061,7 +1290,6 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               .map(id => ({ op: 'manualReset', id }));
           });
           patchManualCodex(normalized, false);
-          publishApi?.(['codex']);
           if (normalized.domain === 'weather') {
             const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const unlocked = { ...(codex.unlocked || {}) };
             const names = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(unlocked);
@@ -1074,15 +1302,21 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             }
             h.insertOrAssignVariables({ astaria_weather_codex: { unlocked } }, { type: 'chat' });
           }
+          publishApi?.(['codex']);
           resync(); return { ref: normalized, manual: false };
         },
         resetEntry(ref) {
           const normalized = normalizeCodexRef(ref);
           if (normalized.domain === 'creature' && normalized.subkind !== 'plant') return operations.resetCreatureFragments(normalized.canonicalId || undefined);
-          patchManualCodex(normalized, false);
-          publishApi?.(['codex']);
           return astariaApi.codex.revokeManualRecord(normalized);
         },
+        getDisclosureIndex: disclosureIndex,
+        getDisclosureViews: () => domainFrozenDto(disclosureViewList()),
+        getDisclosureEntry: findDisclosureRow,
+        getDisclosureBracket: () => domainFrozenDto(parseBracketPair(loadWeatherBracket(h) || DEFAULT_WEATHER_BRACKET)),
+        parseBracketPair: raw => domainFrozenDto(parseBracketPair(raw)),
+        matchBracketedTerms: (text, bracket, names) => domainFrozenDto(findBracketedLoreTerms(String(text || ''), Array.isArray(names) ? names : [], bracket?.raw || DEFAULT_WEATHER_BRACKET)),
+        getRemoteAppearance: disclosureRemoteAppearance,
         getEntryPresentation(ref) {
           ref = normalizeCodexRef(ref);
           const domain=ref?.domain;
@@ -1097,7 +1331,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const state=monster?STATE.creature:domains.getEvaluatedState(catalogDomain);
           const id=entry.entryId??entry.id??entry.codexId;
           const row=state?.rows?.find(item=>monster?item.entry?.codexId===entry.codexId:item.entryId===id);
-          const companion=state?.companion?.rows?.find(item=>item.ref===entry.codexId);
+          const poolSource = monster ? (entry.admission?.poolEligible === false || entry.admission?.channel === 'codex_only'
+            ? 'codex_only' : entry.admission?.channel === 'companion' ? 'companion' : 'wild') : null;
+          // Never substitute main-pool odds or gates for a companion, even if its rail has no row this turn.
+          const companion = poolSource === 'companion' ? state?.companion?.rows?.find(item=>item.ref===entry.codexId) : null;
+          const companionStatus = poolSource === 'companion' ? {
+            companionEligible: companion?.eligible === true,
+            companionWeight: companion?.weight ?? 0,
+            companionProbability: companion?.radarProbabilityKnown === false ? null : companion?.probability ?? 0,
+            companionReason: companion ? (companion.reason ?? null) : 'not_evaluated'
+          } : {};
+          const authoredGeo = (monster || plant) ? entry.v2GeoScope?.authoredGeo ?? entry.geoScope?.authoredGeo
+            ?? poolAdmParseGeo(entry.fields, getEffectiveGeo()).authoredGeo : null;
           const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
           const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
           const runtime = runtimeReads();
@@ -1125,15 +1370,27 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             manual: manualUnlocked, memo: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.memo || runtime.codex.unlocked?.[entry.name]?.syncedFromMemo) };
           const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
           const occultAccess = occultEnabled() && revealed
-            && (!monster || creatureLitKeys(state.fragmentLights?.[entry.codexId]).includes('occultProperty'));
-          const probFrac=entry.admission?.poolEligible===false?null:companion?.probability??row?.probability??
+            && (!monster || creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
+          const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
+            poolSource==='companion'?companionStatus.companionProbability:
+            monster&&row&&Object.hasOwn(row,'radarProbability')?row.radarProbability:row?.probability??
             (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
+          const activeHere = poolSource === 'companion' ? companionStatus.companionEligible
+            : poolSource !== 'codex_only' && Boolean(row?.eligibleHere || row?.weight > 0 || pheno?.active || radar?.inCandidatePool);
           return domainFrozenDto({ref:w3EntryRef(entry,domain,ref.subkind)||{domain,entryId:id},catalogIndex:entries.indexOf(entry),
             isRevealed:revealed,naturalUnlocked,manualUnlocked,memoUnlocked:sources.memo,sources,
             displayName:revealed?entry.name:'???',category:normalizeMacroCategory(entry.category, entry.name, '未明'),
             admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
-            activeHere:Boolean(companion?.eligible||row?.eligibleHere||row?.weight>0||pheno?.active||radar?.inCandidatePool),
-            guaranteedHere:Boolean(row?.guaranteedEffective),occultProperty:occultAccess?entry.occultProperty||null:null,
+            ...((monster||plant) ? {rarityLabel:entry.rarityLabel??null,rarityLabelSource:entry.rarityLabelSource??null,
+              explicitRarityWeight:entry.explicitRarityWeight??null,authoredGeo} : {}),
+            ...(monster ? {poolSource,...companionStatus,radarView:buildCreatureRadarView(entry, {
+              snapshot:STATE.lastSnapshot,authoredGeo,poolSource,row:poolSource==='companion'?companion:row
+            })} : {}),
+            ...(plant ? {poolShare:row?.poolShare??0,wildAppearChance:row?.wildAppearChance??state?.plantPoolSummary?.wildAppearChance??0,
+              randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool',
+              terrainAffinity:row?.terrainAffinity??null} : {}),
+            activeHere,guaranteedHere:poolSource!=='companion'&&Boolean(row?.guaranteedEffective),
+            occultProperty:occultAccess?entry.occultProperty||null:null,
             allowedMonths:entry.allowedMonths||entry.rule?.time?.months||[],excludedMonths:entry.excludedMonths||[],
             allowedPeriods:entry.allowedPeriods||entry.rule?.time?.allowedPeriods||entry.rule?.time?.periods||[],biomeIds:entry.biomeIds||[]});
         },
@@ -1237,6 +1494,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       environment: {
         getCurrentEphemeris: () => STATE.lastSnapshot?.ephemeris || null,
         getBiomeLexicon: () => biomeLexTable.map(row => ({id:row.id,label:row.label,terms:[row.label,...row.terms],legacyTags:row.legacyTags})),
+        getGeoCatalog: () => domainFrozenDto({
+          regions: REGIONS,
+          baseRegions: BASE_REGIONS,
+          regionById: REGION_BY_ID,
+          subRegionById: SUBREGION_BY_ID
+        }),
         getEffectiveGeo, getGeoRevision, locateNormalizedPoint, getSubRegionShape,
         getLocalGeoPatch:()=>localGeo,
         setLocalGeoPatch(next) {
@@ -1260,6 +1523,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         listLandmarks, getLandmark, previewLandmark, createLandmark, updateLandmark, removeLandmark, exportLandmarks, importLandmarks,
         landmarks: {list:listLandmarks,get:getLandmark,preview:previewLandmark,create:createLandmark,update:updateLandmark,remove:removeLandmark,exportJSON:exportLandmarks,importJSON:importLandmarks},
         getCurrentView: () => STATE.lastSnapshot?.environment || null,
+        biomeLexResolve: turnApiBiomeLexResolve,
+        biomeLexScan: turnApiBiomeLexScan,
         getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
           const row = snapOverride?.regions?.[regionId];
           if (!row) return null;
@@ -1279,7 +1544,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const currentRegion = snapshot.regions?.[opts.regionId] || snapshot.currentRegion;
           if (!currentRegion) return null;
           const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
-          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion }, opts);
+          if (id === 'weather') return evaluateEntryRadar(STATE.catalog?.byName?.[itemId], { ...snapshot, currentRegion }, opts);
           if (id === 'creature') {
             const entry = STATE.creature.entries.find(row => row.codexId === itemId);
             const useOverride = opts.regionId || opts.subRegionId;
@@ -1288,7 +1553,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               location: { regionId: currentRegion.id }, subRegionId: currentSubRegion?.id } : snapshot) : null;
           }
           const entry = domains.getCatalog(id)?.byId?.[itemId];
-          return entry ? domains.getDescriptor(id).evaluateItemNDim?.(entry, snapshot.environment, domains.getEvaluatedState(id)) || null : null;
+          return entry ? domains.getDescriptor(id)?.evaluateItemNDim?.(entry, snapshot.environment, domains.getEvaluatedState(id)) || null : null;
         },
         projectPhysicalTempC: snapshot => projectPhysicalTempC(snapshot || STATE.lastSnapshot || {}),
         getMageBias, adjustMageBias: operations.setMageBias, getEternalOverride, setEternalOverride: operations.setEternalOverride,
@@ -1298,15 +1563,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig
       },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
-      injection: { registerSlot: injection.registerSlot, previewTokenStats: previewTurnTokenStats,
+      injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
       authoring: { ...Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
+         normalizeCreatureRarity: turnApiNormalizeCreatureRarity,
          registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig, registerPhenologyProjection: environmentExtensions.registerPhenologyProjection },
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
-        getVersionState, checkUpdates: checkVersionUpdates }
+        getVersionState, checkUpdates: checkVersionUpdates,
+        getVersionInfo: () => domainFrozenDto({ scriptVersion: SCRIPT_VERSION, worldbookVersion: WORLDBOOK_VERSION, minWorldbookVersion: MIN_WORLDBOOK_VERSION }),
+        evaluateVersionState: input => domainFrozenDto(evaluateUpdateState(input)),
+        compareVersions: (left, right) => compareSemVer(left, right) }
     }
   });
   function previewTurnTokenStats(overrides = {}) {
@@ -1327,7 +1596,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   function ingestGeoRows(raw) {
     syncManifests(raw.filter(row => !loreGeoMetadataOnly(row) && !isEnvironmentTextConfigRow(row)), {bridgeResult:STATE.bridgeResult});
     STATE.catalog=domains.getCatalog('weather');
-    STATE.creature.entries=domains.getCatalog('creature').all;
+    STATE.creature.entries=domains.getCatalog('creature')?.all || [];
   }
   let runtimeLandmarkCache;
   function listLandmarks({maxMsgId=journalFloor()}={}) {
@@ -1434,7 +1703,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     const revision=chatRevision;
     try {
-      const catalog=await scanActiveWorldbooks(h,{force: Boolean(force), cache:catalogScanCache,onScanReport:details=>{
+      const catalog=await scanActiveWorldbooks(h,{force: Boolean(force), cache:catalogScanCache,reuseRawProjection:true,onScanReport:details=>{
         if (isActive() && revision === chatRevision) {
           if (details.status === 'completed') scanWarnings = [...(details.warnings || []), ...geoWarnings];
           reportWorldbooks?.({ ...details, geoWarnings });
@@ -1518,22 +1787,178 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return Number.isSafeInteger(id) ? id : -1;
   }
 
-  function triggerNearInspection(name, floor = getLatestMessageId()) {
-    const currentFloor = journalFloor();
-    if (!Number.isSafeInteger(Number(floor)) || Number(floor) < 0 || Number(floor) > currentFloor) return null;
-    const event = buildCreatureNearEvent(name, currentFloor, STATE.creature.entries.filter(entry => !entry.disabled));
-    if (event) return changeCreatureJournal(() => [event]);
-    const key = String(name || '').normalize('NFKC').trim();
-    const plant = key && (domains.getCatalog('material')?.all || []).find(entry => entry.subkind === 'plant' && !entry.disabled &&
-      [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC').trim() === key));
-    if (!plant) return null;
-    return turnChangeJournal((vars, validFloor) => {
-      const event = { op: 'near', domain: 'material', entryId: plant.entryId ?? plant.w3Id ?? plant.id,
-        originFloor: validFloor, imageUnmasked: true };
-      const { patch } = pools.stageEvents('material', vars, [event], validFloor);
-      h.insertOrAssignVariables(patch, { type: 'chat' });
-      return true;
+  const nearName = value => String(value ?? '').normalize('NFKC').trim();
+  const nearCatalogDomain = domain => domain === 'plant' ? 'material' : 'creature';
+  const nearEntryId = (entry, domain) => String((domain === 'plant' ? entry.entryId ?? entry.w3Id ?? entry.id : entry.codexId) ?? '');
+  const nearRows = vars => Array.isArray(vars[PENDING_NEAR_INSPECTIONS_KEY]) ? vars[PENDING_NEAR_INSPECTIONS_KEY] : [];
+  const nearSameTarget = (a, b) => a.domain === b.domain && a.entryId === b.entryId;
+  function nearTargetEntry(domain, matches) {
+    if (!['creature', 'plant'].includes(domain)) return null;
+    const catalogDomain = nearCatalogDomain(domain);
+    const spec = domains.getDescriptor?.(catalogDomain);
+    const pureChassis = loadPureChassisMode(h);
+    const canEvaluate = provider => policyFor(provider.id).enabled && !(provider.skipSamplingInPureChassis && pureChassis);
+    if (pendingNearDomainCleanup.has(catalogDomain)
+      || (domains.getDescriptor && !spec) || (spec && !spec.capabilities?.includes(domain === 'plant' ? 'resourceDisclosure' : 'monsterDisclosure'))
+      || (domains.activeDomains ? !domains.activeDomains(canEvaluate).includes(spec) : !policyFor(catalogDomain).enabled)) return null;
+    const allowOccult = occultEnabled();
+    return (domains.getCatalog(catalogDomain)?.all || []).find(entry => (domain !== 'plant' || entry.subkind === 'plant')
+      && !entry.disabled && entry.admission?.wikiEligible !== false && entry.admission?.reason !== 'invalid_record'
+      && (allowOccult || !(entry.occultExclusive || entry.w3?.occultExclusive)) && matches(entry)) || null;
+  }
+  function resolveNearTarget(name) {
+    const key = nearName(name);
+    if (!key) return null;
+    for (const domain of ['creature', 'plant']) {
+      const entry = nearTargetEntry(domain, row => [row.name, ...(row.aliases || [])].some(alias => nearName(alias) === key));
+      const entryId = entry && nearEntryId(entry, domain);
+      if (entryId) return { domain, entryId, name: entry.name };
+    }
+    return null;
+  }
+  function scheduleNearDomainCleanup(catalogDomain, removedSpec) {
+    const revision = chatRevision;
+    pendingNearDomainCleanup.add(catalogDomain);
+    return enqueueTurn(() => {
+      if (revision !== chatRevision || !isActive()) return;
+      pendingNearDomainCleanup.delete(catalogDomain);
+      if (removedSpec && domains.getDescriptor?.(catalogDomain) === removedSpec) return; // domain transaction rolled back
+      const rows = nearRows(h.getVariables({ type: 'chat' }));
+      const next = rows.filter(row => row?.resolvedAtFloor != null || nearCatalogDomain(row?.domain) !== catalogDomain);
+      if (next.length === rows.length) return;
+      chatVars.run(() => h.insertOrAssignVariables({ [PENDING_NEAR_INSPECTIONS_KEY]: next }, { type: 'chat' }));
+      publishApi(['pendingNear', 'codex']);
     });
+  }
+  function nearMessageReader() {
+    const rows = new Map();
+    return floor => {
+      if (!rows.has(floor)) {
+        const row = readChatSlice(floor)?.at(-1);
+        const id = row?.message_id ?? row?.msgId ?? row?.id;
+        rows.set(floor, id == null || Number(id) === floor ? row : undefined);
+      }
+      return rows.get(floor);
+    };
+  }
+  function nearMessageHash(row) {
+    return hostIsCompletedChatMessage(row) ? hashStr(JSON.stringify([hostIsUserMessage(row), row.send_date ?? row.timestamp,
+      row.swipe_id, row.swipes?.[row.swipe_id] ?? row.message ?? row.mes])) : null;
+  }
+  function nearSourceValid(row, floor, readMessage) {
+    return Number.isSafeInteger(row.originFloor) && Number.isSafeInteger(row.requestedAtFloor)
+      && row.originFloor >= 0 && row.originFloor <= row.requestedAtFloor && row.requestedAtFloor <= floor
+      && row.originHash != null && nearMessageHash(readMessage(row.originFloor)) === row.originHash
+      && (row.requestHash == null || nearMessageHash(readMessage(row.requestedAtFloor)) === row.requestHash);
+  }
+  function pendingNearDto(row, entry) {
+    return { domain: row.domain, entryId: row.entryId, name: entry.name, originFloor: row.originFloor,
+      requestedAtFloor: row.requestedAtFloor, status: 'pendingNear' };
+  }
+  function getPendingNearInspections() {
+    if (!isActive()) return domainFrozenDto([]);
+    const floor = journalFloor(), readMessage = nearMessageReader();
+    const cutoff = Math.min(floor, firstInvalidFloor == null ? floor : firstInvalidFloor - 1);
+    return domainFrozenDto(nearRows(varsNow()).flatMap(row => {
+      if (!row || (row.resolvedAtFloor != null && row.resolvedAtFloor <= cutoff) || !nearSourceValid(row, cutoff, readMessage)) return [];
+      const entry = nearTargetEntry(row.domain, item => nearEntryId(item, row.domain) === row.entryId);
+      return entry ? [pendingNearDto(row, entry)] : [];
+    }));
+  }
+  function isNearInspectionPending(name, floor) {
+    const target = resolveNearTarget(name);
+    if (!target || (floor !== undefined && !validNearCardFloor(Number(floor), journalFloor()))) return false;
+    return getPendingNearInspections().some(row => nearSameTarget(row, target));
+  }
+  function validNearCardFloor(floor, latest) {
+    return Number.isSafeInteger(floor) && floor >= 0 && floor <= latest && (firstInvalidFloor == null || floor < firstInvalidFloor);
+  }
+  function triggerNearInspection(name, floor = getLatestMessageId()) {
+    return changePendingNear(name, Number(floor), false);
+  }
+  function revokeNearInspection(name, floor = getLatestMessageId()) {
+    return changePendingNear(name, Number(floor), true);
+  }
+  function nextNearUserFloor(after, through, readMessage) {
+    for (let floor = after + 1; floor <= through; floor++) {
+      const row = readMessage(floor);
+      if (hostIsUserMessage(row) && hostIsCompletedChatMessage(row)) return floor;
+    }
+    return null;
+  }
+  function changePendingNear(name, originFloor, revoke) {
+    const requestedAtFloor = journalFloor(), revision = chatRevision;
+    if (!isActive() || !validNearCardFloor(originFloor, requestedAtFloor)) return revoke ? false : null;
+    clearChatCache?.();
+    const readMessage = nearMessageReader();
+    const originHash = nearMessageHash(readMessage(originFloor));
+    const target = originHash != null && resolveNearTarget(name);
+    if (!target) return revoke ? false : null;
+    const request = { ...target, originFloor, originHash, requestedAtFloor,
+      requestHash: nearMessageHash(readMessage(requestedAtFloor)), status: 'pendingNear' };
+    const descriptor = domains.getDescriptor?.(nearCatalogDomain(target.domain));
+    return enqueueTurn(() => {
+      const latest = journalFloor();
+      if (!isActive() || revision !== chatRevision || !validNearCardFloor(requestedAtFloor, latest)
+        || descriptor !== domains.getDescriptor?.(nearCatalogDomain(target.domain))) return revoke ? false : null;
+      clearChatCache?.();
+      const readCurrent = nearMessageReader();
+      const entry = nearTargetEntry(target.domain, row => nearEntryId(row, target.domain) === target.entryId);
+      if (!entry || !nearSourceValid(request, latest, readCurrent)) return revoke ? false : null;
+      let changed = false;
+      const result = chatVars.run(() => {
+        const rows = nearRows(h.getVariables({ type: 'chat' }));
+        const index = rows.findIndex(row => row && row.resolvedAtFloor == null && nearSameTarget(row, target) && nearSourceValid(row, latest, readCurrent));
+        if (revoke && (index < 0 || nextNearUserFloor(rows[index].requestedAtFloor, requestedAtFloor, readCurrent) != null)) return false;
+        if (!revoke && index >= 0) return pendingNearDto(rows[index], entry);
+        const next = [...rows];
+        if (revoke) next[index] = { ...rows[index], status: 'revoked', resolvedAtFloor: requestedAtFloor };
+        else next.push(request);
+        h.insertOrAssignVariables({ [PENDING_NEAR_INSPECTIONS_KEY]: next }, { type: 'chat' });
+        changed = true;
+        return revoke ? true : pendingNearDto(request, entry);
+      });
+      if (changed) {
+        publishApi(['pendingNear', 'codex']);
+        STATE.textFloatCtrl?.scheduleScan?.(0);
+      }
+      return result;
+    });
+  }
+
+  function advancePendingNear(floor, message, ready) {
+    const vars = h.getVariables({ type: 'chat' });
+    const rows = nearRows(vars);
+    if (!rows.some(row => row && row.resolvedAtFloor == null)) return;
+    const readMessage = nearMessageReader();
+    const advance = ready && hostIsUserMessage(message) && hostIsCompletedChatMessage(message);
+    const additions = { creature: [], material: [] };
+    let changed = false;
+    const next = rows.flatMap(row => {
+      if (!row || row.resolvedAtFloor != null) return [row];
+      const entry = nearSourceValid(row, floor, readMessage)
+        && nearTargetEntry(row.domain, item => nearEntryId(item, row.domain) === row.entryId);
+      if (!entry) { changed = true; return []; }
+      // If the host missed the real next user turn, don't apply this on a later one.
+      const missedFloor = nextNearUserFloor(row.requestedAtFloor, floor - 1, readMessage);
+      if (missedFloor != null) {
+        changed = true;
+        return [{ ...row, status: 'expired', resolvedAtFloor: missedFloor }];
+      }
+      if (!advance || floor <= row.requestedAtFloor) return [row];
+      changed = true;
+      const domain = nearCatalogDomain(row.domain);
+      additions[domain].push(domain === 'creature'
+        ? { op: 'near', id: row.entryId, imageUnmasked: true }
+        : { op: 'near', domain, entryId: row.entryId, originFloor: floor, imageUnmasked: true });
+      return [{ ...row, status: 'consumed', resolvedAtFloor: floor }];
+    });
+    if (!changed) return;
+    const patch = { [PENDING_NEAR_INSPECTIONS_KEY]: next };
+    for (const [domain, events] of Object.entries(additions)) {
+      if (events.length) Object.assign(patch, pools.stageEvents(domain, vars, events, floor).patch);
+    }
+    h.insertOrAssignVariables(patch, { type: 'chat' });
   }
 
   function turnChangeJournal(change) {
@@ -1623,6 +2048,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             const vars = h.getVariables({ type: 'chat' }) || {};
             const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
               || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
+              || nearRows(vars).some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)
               || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
             if (staleHistory) invalidateCreatureFloor(cutoff + 1);
           }
@@ -1637,11 +2063,14 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const statData=readStatData(msgId);
           try { currentMeteorDays = h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays') ?? null; } catch { currentMeteorDays = null; }
           const timing = resolveTurnTiming(msgId, statData);
+          // Stage both the reservation transition and the near journals before evaluating this turn's prompts.
+          advancePendingNear(Number.isSafeInteger(msgId) ? msgId : -1, message, timing.timeProvisional !== true);
           if (timing.timeProvisional === true) {
             const standbySnap = domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
               timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
               currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
-            const slotKeys = injection.listSlots?.().map(slot => slot.varKey) || ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
+            const slotKeys = injection.listVarKeys?.() ?? injection.listSlots?.().map(slot => slot.varKey)
+              ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
             const vars = varsNow();
             if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
             return { standbySnap, stamp };
@@ -1649,7 +2078,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const completedAssistant = hostIsCompletedAssistant(message);
           const collect = !skipCodex && completedAssistant && hasPlayerStartedStory(msgId);
-          const alreadyGenerated = completedAssistant && readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
+          const priorGeneratedFloor = completedAssistant && readWeatherHistory(varsNow())
+            .find(row => Number(row.msgId) === msgId && row.generated === true);
+          const alreadyGenerated = Boolean(priorGeneratedFloor);
           const commitDelivery = Boolean(collect && completedAssistant && !alreadyGenerated);
           const preSendStamp = stamp && syncOpts?.auditPreSend && (message.is_user === true || message.role === 'user')
             ? `${stamp.id}:${stamp.hash}` : null;
@@ -1704,37 +2135,38 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               return patch;
             },
             project: (evaluated, prompts) => {
-              const computed = coordinator.projectPrompts(turnCtx, snap.environment, domainFrozenDto({ ...evaluated.outputs,
-                weather: { ...evaluated.outputs.weather, prompt: prompts.weather },
-                creature: { ...evaluated.outputs.creature, prompt: prompts.creature },
-                material: { ...evaluated.outputs.material, prompt: evaluated.outputs.material?.promptText || prompts.material || '' }
-              }));
+              const computed = coordinator.projectPrompts(turnCtx, snap.environment, evaluated.outputs, evaluated.delivery, prompts);
               renderReceipts = computed.receipts;
               const catalogs = w3CatalogMap();
               const cuesDelivered = renderReceipts.filter(row => row.kind === 'cue'
                 && ['weather', 'phenology'].includes(row.ref?.domain));
               deliveredEntries = cuesDelivered.map(({ ref }) => (catalogs[ref.domain]?.all || [])
                 .find(entry => w3EntryRef(entry, ref.domain)?.entryId === ref.entryId)).filter(Boolean);
-              if (prompts.phenomenonCue && computed.patch.astaria_weather_inject?.text?.includes(prompts.phenomenonCue)) {
+              if (evaluated.outputs.phenology?.picked && prompts.phenomenonCue && computed.patch.astaria_weather_inject?.text?.includes(prompts.phenomenonCue)) {
                 deliveredEntries.push(evaluated.outputs.phenology.picked);
                 deliveredPhenologyBanners = evaluated.outputs.phenology.bannerItems || [];
               }
               if (auditInjection) auditProjection = { evaluated, prompts, rendered: computed };
               const floor = prompts.floor;
-              if (floor) floor.generated = commitDelivery || alreadyGenerated;
+              if (floor) {
+                floor.generated = commitDelivery || alreadyGenerated;
+                if (priorGeneratedFloor?.wake) floor.wake = priorGeneratedFloor.wake;
+              }
               if (floor && !floor.projectionOnly && commitDelivery) {
                 const companion=evaluated.outputs.creature?.view?.companion;
                 if(companion?.pickedRefs?.length&&computed.patch.astaria_creature_inject?.text){
                   const {turnIndex,sceneKey,pickedRefs:refs}=companion;
                   floor.domains.creature={...floor.domains.creature,companion:{turnIndex,sceneKey,refs}};
                 }
-                floor.domains.material={...floor.domains.material,wake:{
+                floor.wake = {
                   passiveKeys:computed.receipts.filter(row=>row.kind==='passive').map(row=>row.key),
                   guaranteedKeys:computed.receipts.filter(row=>row.kind==='guaranteed').map(row=>row.key)
-                }};
+                };
+                if (evaluated.journals.material?.policy.enabled) floor.domains.material = {...floor.domains.material,wake:floor.wake};
               }
               if (commitDelivery) cueDeliveryIds = computed.receipts.filter(row => row.kind === 'cue').map(row => row.deliveryId).filter(Boolean);
-              const fields = getRealismTokenStats(snap, { weatherText: prompts.weather.text, creatureText: prompts.creature,
+              const fields = getRealismTokenStats(snap, { weatherText: computed.patch.astaria_weather_inject?.text ?? '',
+                creatureText: computed.patch.astaria_creature_inject?.text ?? '',
                 phenology: evaluated.outputs.phenology, customTexts: Object.entries(computed.patch)
                   .filter(([key]) => !['astaria_weather_inject', 'astaria_creature_inject'].includes(key)).map(([, slot]) => slot.text) });
               breakdown = { ...computed.breakdown, ...fields };
@@ -1792,10 +2224,13 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         firstInvalidFloor = null;
         clearShareOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
-        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
-        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget']);
+        const bridgeResult = await syncInjectionBridge();
+        if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+        STATE.bridgeResult = bridgeResult;
+        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget', 'pendingNear']);
         return turn.standbySnap;
       }
       firstInvalidFloor = null;
@@ -1804,7 +2239,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       STATE.lastSnapshot = turn.snap;
       STATE.phenology = nextPhenology;
       const creatureView = turn.reduced.views.creature?.view;
-      if (creatureView) Object.assign(STATE.creature, creatureView, { encountered: new Set(creatureView.encountered) });
+      if (creatureView && policyFor('creature').enabled) Object.assign(STATE.creature, creatureView, { enabled: true, encountered: new Set(creatureView.encountered) });
+      else if (!policyFor('creature').enabled || (domains.getDescriptor && !domains.getDescriptor('creature'))) {
+        clearCreatureProjection({ clearCatalog: !domains.getDescriptor?.('creature') });
+      }
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
       if (turn.auditReport) {
         lastTurnDebugReport = turn.auditReport;
@@ -1812,7 +2250,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (turn.preSendStamp) lastPreSendAudit = turn.preSendStamp;
         try { turnLogAudit(turn.auditReport); } catch { /* Console diagnostics do not affect a committed turn. */ }
       }
-      const bridgeResult = await injection.ensureBridgeWorldbookSlots(h);
+      const bridgeResult = await syncInjectionBridge();
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       const previousBridge = STATE.bridgeResult;
       STATE.bridgeResult = bridgeResult;
@@ -1822,7 +2260,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       }
       runtimeLandmarkCache=listLandmarks();
       const lmSignature=effGeoCanonical(runtimeLandmarkCache);
-      const topics=['snapshot','catalog','pool','codex','memo','tokenBudget'];
+      const topics=['snapshot','catalog','pool','codex','memo','tokenBudget','pendingNear'];
       if (turn.auditReport) topics.push('debug');
       if(pendingGeo){topics.push('geo');pendingGeo=false;}
       if(lastLandmarkSignature!==lmSignature){topics.push('landmarks');lastLandmarkSignature=lmSignature;}
@@ -1858,7 +2296,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getCodex: () => loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }),
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
-      triggerNearInspection,
+      triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
       setCreatureFragmentMode: mode => changeCreatureJournal(state => {
         if (!['story', 'peek'].includes(mode) || mode === state.fragmentMode) return [];
         return [...(mode === 'peek' ? [{ op: 'manualReset' }] : []), { op: 'mode', value: mode }];
@@ -1917,6 +2355,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         ? [{ op: 'tier', value: value == null ? null : Number(value) }] : []),
       setCreatureEnabled: async (enabled) => {
         pools.patchPolicy('creature', { enabled: enabled === true });
+        if (enabled !== true) {
+          clearCreatureProjection();
+          await scheduleNearDomainCleanup('creature');
+        }
         STATE.textFloatCtrl?.refresh();
         await syncLatest(false, { skipCodex: true });
         return STATE.creature.enabled;
@@ -2016,6 +2458,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       },
       getPureChassisMode: () => prefsStore.get('pureChassisMode'),
       getPhenology: () => {
+        if (!domains.getDescriptor('phenology')) return null;
         if (STATE.phenology) return STATE.phenology;
         let history = [];
         try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
@@ -2102,18 +2545,21 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal, attachRuntime,
     operations,
     changeChat() {
+      pendingNearDomainCleanup.clear();
       h.clearChatCache?.();
       clearChatCache?.();
-      chatRevision++;runtimeReadCache=null;firstInvalidFloor=null;clearShareOnSync=false;
+      chatRevision++;runtimeReadCache=null;disclosureIndexCache=null;firstInvalidFloor=null;clearShareOnSync=false;
       scanWarnings = []; lastTurnDebugReport = null; lastPreSendAudit = null;
       geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
       const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
       environmentExtensions.setWorldbookEnvironmentText?.();
-      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.phenology=null;STATE.creatureFloorStamp=null;ingestGeoRows([]);
-      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug']:['landmarks','snapshot','catalog','debug'];
+      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+      catalogScanCache = {};
+      ingestGeoRows([]);
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear']:['landmarks','snapshot','catalog','debug','pendingNear'];
       pendingGeo=false;publishApi(topics);
     },
-    releaseGeo(){chatRevision++;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);if(extensionReadyUnsubscribe){extensionReadyUnsubscribe();extensionReadyUnsubscribe=null;}},
+    releaseGeo(){chatRevision++;disclosureIndexCache=null;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);if(extensionReadyUnsubscribe){extensionReadyUnsubscribe();extensionReadyUnsubscribe=null;}},
     flushExtensions,
     clearShareNextSync() { clearShareOnSync = true; } };
 }

@@ -432,6 +432,7 @@ function ensureCodexModalHost(host, UI, helpers) {
     if (ensureStyles) ensureStyles(topDoc, host);
     if (!UI.snapshot && typeof refreshSnapshot === 'function') refreshSnapshot();
     if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
+      disposeCodexModalHost(oldCm);
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
     }
@@ -456,8 +457,19 @@ function ensureCodexModalHost(host, UI, helpers) {
         topWin.addEventListener('focus', resync);
         topWin.addEventListener('message', resync);
       }
-      UI.codexModal.addEventListener?.('pointerdown', resync, true);
-      UI.codexModal._awThemeSyncBound = true;
+      const boundModal = UI.codexModal;
+      boundModal.addEventListener?.('pointerdown', resync, true);
+      boundModal._awThemeSyncBound = true;
+      boundModal._awThemeSyncCleanup = () => {
+        if (topWin && typeof topWin.removeEventListener === 'function') {
+          topWin.removeEventListener('storage', resync);
+          topWin.removeEventListener('focus', resync);
+          topWin.removeEventListener('message', resync);
+        }
+        boundModal.removeEventListener?.('pointerdown', resync, true);
+        boundModal._awThemeSyncBound = false;
+        boundModal._awThemeSyncCleanup = null;
+      };
     }
     try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
@@ -465,6 +477,7 @@ function ensureCodexModalHost(host, UI, helpers) {
   if (UI.doc && UI.canvas?.parentElement) {
     const anchor = UI.canvas.parentElement;
     if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) {
+      disposeCodexModalHost(oldCm);
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
     }
@@ -488,6 +501,17 @@ function ensureCodexModalHost(host, UI, helpers) {
     return UI.codexModal;
   }
   return oldCm || null;
+}
+
+function disposeCodexModalHost(codexModal) {
+  if (!codexModal || typeof codexModal !== 'object') return;
+  try { codexModal._awThemeSyncCleanup?.(); } catch (e) { /* best-effort theme cleanup */ }
+  codexModal._awThemeSyncCleanup = null;
+  codexModal._awThemeSyncBound = false;
+  try { codexModal._awCleanupViewportClamp?.(); } catch (e) { /* best-effort viewport cleanup */ }
+  codexModal._awCleanupViewportClamp = null;
+  try { codexModal._awCleanupBookKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
+  codexModal._awCleanupBookKeydown = null;
 }
 
 
@@ -673,14 +697,13 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
   } catch (e) { /* ignore */ }
 }
 
-function setupMapRefs(host, UI) {
+function setupMapRefs(host, UI, api) {
   if (!UI) return [];
   const hostEl = UI.overlayHost;
   const doc = UI.doc;
   let markers = [];
   try {
-    const chr = host && typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
-    if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
+    markers = api?.environment?.listLandmarks?.() || [];
   } catch (e) { markers = []; }
 
   const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')
@@ -1000,6 +1023,7 @@ module.exports = {
   writeTavernChatInput,
   isMapViewportVisible,
   ensureCodexModalHost,
+  disposeCodexModalHost,
   findMapInHost,
   solveOsdLinear,
   setupMapRefs,

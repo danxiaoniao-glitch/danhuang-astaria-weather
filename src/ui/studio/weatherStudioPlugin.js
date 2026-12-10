@@ -10,7 +10,6 @@ const WEATHER_STUDIO_MICROTAGS = weatherAuthoringMicrotags;
 const WEATHER_STUDIO_CEL_GATES = weatherAuthoringCelGates;
 const WEATHER_STUDIO_ICON_OPTS = weatherAuthoringIconOpts;
 const { createWeatherPreviewUnit } = require('./weatherPreviewUnit');
-const { buildTavernWorldbookEntry, savePhenomenonToWorldbook } = require('../../devEditor');
 
 function createWeatherStudioPlugin(deps) {
   const {
@@ -20,7 +19,7 @@ function createWeatherStudioPlugin(deps) {
 
   function ensureDraft() {
     const UI = getUI();
-    if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
+    if (!UI.devForm) UI.devForm = Object.assign({}, getAuthoringMeta().createDefaultDevForm());
     if (!Array.isArray(UI.devForm.subRegionIds)) UI.devForm.subRegionIds = [];
     if (!UI.devForm.ruleFormat) UI.devForm.ruleFormat = 'preserve';
     if (!Array.isArray(UI.devForm.dirtyPaths)) UI.devForm.dirtyPaths = [];
@@ -180,8 +179,6 @@ function createWeatherStudioPlugin(deps) {
     if (saveBtn) saveBtn.onclick = ev => {
       ev.stopPropagation();
       syncWeatherFormRule(f);
-      const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
-      const forbidFallback = !useApiSave && (f.ruleFormat === 'yaml' || f._sourceFormat === 'yaml' || f._sourceFormat === 'mixed');
       runStudioSaveTransaction({
         opts,
         domainId: 'weather',
@@ -191,10 +188,7 @@ function createWeatherStudioPlugin(deps) {
         previewDiv,
         syncSavedEntryToCodex,
         renderPreview: (pDiv, formObj) => renderPreview(pDiv, formObj),
-        missingApiMsg: '当前环境缺少 authoring.saveEntry 接口，已阻止降级写回以免丢失自然 YAML 声明',
-        customSaveFn: forbidFallback
-          ? undefined
-          : (valPayload => savePhenomenonToWorldbook(host, valPayload, (val, uid) => ({ ...buildTavernWorldbookEntry(val, uid), content: val.content || buildWeatherStudioContent(val) }))),
+        missingApiMsg: '当前环境缺少 authoring.saveEntry 接口，已阻止降级写回',
         formatSuccessMsg: res => {
           const bookName = res.bookName || res.book || '';
           return `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
@@ -203,7 +197,7 @@ function createWeatherStudioPlugin(deps) {
               : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
         },
         onAfterSuccess: (_res, successMsg, reportStatus) => {
-          const refreshP = useApiSave ? Promise.resolve() : (opts.api?.domains?.refreshCatalogs ? opts.api.domains.refreshCatalogs(true) : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
+          const refreshP = opts.api?.domains?.refreshCatalogs ? opts.api.domains.refreshCatalogs(true) : Promise.resolve();
           Promise.resolve(refreshP).then(() => reportStatus(successMsg));
         }
       });

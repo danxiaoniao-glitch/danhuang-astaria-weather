@@ -8,14 +8,14 @@ const {
   bindStudioWorldbookEvents,
   runStudioSaveTransaction,
   resolveStudioRegionOptions,
-  resolveStudioSubRegionOptions
+  resolveStudioSubRegionOptions,
+  resolveStudioBiomeOptions
 } = require('./studioShared');
 const {
   CREATURE_STUDIO_CATEGORIES,
   CREATURE_STUDIO_LIFE_LEVELS,
   CREATURE_STUDIO_RARITIES,
   CREATURE_STUDIO_SIZE_CLASSES,
-  CREATURE_STUDIO_TERRAINS,
   CREATURE_STUDIO_TEXT_KEYS,
   creatureAuthoringCreateDefaultForm,
   creatureAuthoringBuildPayload,
@@ -71,7 +71,7 @@ function createCreatureStudioPlugin(deps) {
         type: 'grid',
         columns: '0.8fr 1.2fr 0.8fr',
         fields: [
-          { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
+          { key: 'rarity', type: 'select', label: '生态频度', options: cf && cf.rarityLabelSource && cf.rarityLabelSource !== 'authored' && !cf.rarity ? ['未显式声明（不保存）', ...CREATURE_STUDIO_RARITIES] : CREATURE_STUDIO_RARITIES, hint: cf && cf.rarityPreview ? `当前由${cf.rarityLabelSource === 'weight' ? '显式权重' : '规则'}推导为「${cf.rarityPreview}」，仅作只读预览，不会回写为作者声明。` : '', rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
           { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
           { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
         ]
@@ -88,7 +88,7 @@ function createCreatureStudioPlugin(deps) {
         rowClass: 'aw-dev-row',
         chipAttr: 'data-aw-dev-c-subreg'
       },
-      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
+      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: resolveStudioBiomeOptions(opts).map(([, label]) => label), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
       {
         type: 'rule-box',
         summary: '生态三轴偏好（按所选格式同步写入自然 YAML 或 <%# astaria-creature-rules:v1 %>）',

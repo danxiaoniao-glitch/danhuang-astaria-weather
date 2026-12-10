@@ -52,7 +52,6 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const environmentExtensions = createEnvironmentExtensionRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   const domains = createDomainRegistry();
-  const injection = createInjectionRegistry();
   const executionWindow = typeof window === 'undefined' ? rawHost : window;
   const executionTop = readHostProp(executionWindow, 'top');
   logTextFloatDebug('bootAstariaWeather', {
@@ -104,11 +103,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     busy: false,
     queuedSync: null
   };
-  domains.registerDomain(createWeatherDomain());
-  domains.registerDomain(createCreatureDomain());
-  domains.registerDomain(createPhenologyDomain(phenologyExtensions, environmentExtensions));
-  domains.registerDomain(floraMaterialCreateDomain());
+  domains.ingest([], undefined, { upsert: [createWeatherDomain(), createCreatureDomain(),
+    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain()] });
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
+  const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
@@ -141,6 +139,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
 
   let teardownDone = false;
   let frameWatchTimer = null;
+  let startupVersionCheckTimer = null;
   const hostEventDisposers = [];
   const hadInitialFrameEl = Boolean(executionWindow && executionWindow !== TOP && readHostProp(executionWindow, 'frameElement'));
   const unloadTargets = [executionWindow, rawHost !== TOP && rawHost !== executionWindow ? rawHost : null].filter(Boolean);
@@ -219,6 +218,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const instanceTeardown = () => {
     if (teardownDone) return;
     teardownDone = true;
+    if (startupVersionCheckTimer !== null) {
+      clearTimeout(startupVersionCheckTimer);
+      startupVersionCheckTimer = null;
+    }
     if (frameWatchTimer) {
       clearInterval(frameWatchTimer);
       frameWatchTimer = null;
@@ -235,7 +238,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     unsubscribeWakeQuota?.();
     TOP.removeEventListener?.('storage', onWakeQuotaStorage);
     const isStillActive = TOP.__astariaActiveToken === instanceToken;
-    if (isStillActive) backend.releaseGeo();
+    if (isStillActive) {
+      backend.releaseGeo();
+      Object.assign(STATE.creature, { rows: [], companion: null, candidates: [], pickedId: null, revealedId: null,
+        revealedIds: [], encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', poolSummary: null });
+    }
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (sdk.bridge === bridgeDiagnostics) delete sdk.bridge;
     if (isStillActive) TOP.__astariaActiveToken = null;
@@ -294,6 +301,14 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   }
 
   function wireEvents() {
+    let eventSyncRevision = 0;
+    const scheduleSync = (delay, forceCatalog = false, options) => {
+      const revision = eventSyncRevision;
+      setTimeout(() => {
+        if (revision !== eventSyncRevision || TOP.__astariaActiveToken !== instanceToken) return;
+        syncLatest(forceCatalog, options);
+      }, delay);
+    };
     const invalidateChatReads = () => {
       chatVars.invalidate?.();
       readers.clearChatCache?.();
@@ -324,10 +339,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               }
             }
             changeChat();
+            eventSyncRevision++;
             STATE.ackedPurpleTurnKey = '';
             STATE.creatureFloorStamp = null;
             STATE.creature.chatRevision = (STATE.creature.chatRevision || 0) + 1;
-            setTimeout(() => { syncLatest(true); }, 80);
+            scheduleSync(80, true);
             if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
         } catch (e) { /* ignore */ }
@@ -345,9 +361,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
-              if (k === 'MESSAGE_RECEIVED') {
-                setTimeout(() => { syncLatest(false); }, 350);
-              }
+              if (k === 'MESSAGE_RECEIVED') scheduleSync(350);
             });
           } catch (e) { /* ignore */ }
         }
@@ -363,7 +377,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
                 invalidateCreatureFloor(floor);
                 STATE.ackedPurpleTurnKey = '';
               }
-              setTimeout(() => { syncLatest(false); }, 60);
+              scheduleSync(60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
             });
           } catch (e) { /* ignore */ }
@@ -375,7 +389,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
           subscribeHostEvent(evSent, () => {
             invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
-            syncLatest(true, { skipCodex: true, auditPreSend: true });
+            // Pre-send must see the current floor, but does not need to bypass
+            // the worldbook cache; explicit catalog refresh remains available
+            // through the domains API.
+            syncLatest(false, { skipCodex: true, auditPreSend: true });
           });
         } catch (e) { /* ignore */ }
       }
@@ -403,11 +420,16 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       log('初始化 textFloatCtrl.start 失败：', e);
     }
     STATE.booted = true;
+    // Check version metadata only; downloading and activating a bundle requires a user action.
+    startupVersionCheckTimer = setTimeout(() => {
+      startupVersionCheckTimer = null;
+      if (TOP.__astariaActiveToken !== instanceToken) return;
+      void astariaApi.cdn.checkUpdates(false).catch(() => {});
+    }, 1200);
     sdk._finishReady();
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚世界${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
-    // Startup remains read-only; updates are explicit user actions.
   }
 
   function startMap() {

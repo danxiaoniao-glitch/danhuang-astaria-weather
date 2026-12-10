@@ -40,11 +40,6 @@ const {
   renderEditEntryBtnHtml,
   bindDetailEditEntryAction
 } = require('../units/splitShellUnit');
-const {
-  getDomainSignal,
-  readSignalValue,
-  normalizeCustomRule
-} = require('../../domainSignals');
 
 const AW_GLOBAL_CUSTOM_CODEX_PAGES = new Map();
 let awActiveCodexRegistryInstance = null;
@@ -452,15 +447,25 @@ function createCodexPageRegistry(ctx) {
     return st;
   }
 
+  function disposePageDefinition(pageDef) {
+    if (!pageDef) return;
+    const hook = typeof pageDef.destroy === 'function' ? 'destroy' : (typeof pageDef.dispose === 'function' ? 'dispose' : null);
+    if (hook) { try { pageDef[hook](); } catch (e) { /* best-effort page cleanup */ } }
+  }
+
   function registerPage(pageDef) {
     if (!pageDef || !pageDef.id) return false;
     const id = String(pageDef.id);
+    const previous = pages.get(id);
+    if (previous && previous !== pageDef) disposePageDefinition(previous);
     pages.set(id, Object.assign({ order: 50 }, pageDef, { id }));
     return true;
   }
 
   function unregisterPage(pageId) {
     const id = String(pageId || '');
+    const page = pages.get(id);
+    disposePageDefinition(page);
     const deleted = pages.delete(id);
     pageStates.delete(id);
     if (liveCtx.UI && liveCtx.UI.codexDomain === id) {
@@ -534,7 +539,12 @@ function createCodexPageRegistry(ctx) {
       }
     }
 
-    if (typeof liveCtx.renderAll === 'function') {
+    if (typeof liveCtx.renderAstroBar === 'function') liveCtx.renderAstroBar();
+    if (typeof liveCtx.renderCodexModal === 'function') {
+      liveCtx.renderCodexModal(true);
+    } else if (typeof liveCtx.requestRender === 'function') {
+      liveCtx.requestRender(true);
+    } else if (typeof liveCtx.renderAll === 'function') {
       liveCtx.renderAll(true);
     } else {
       requestRender(true);
@@ -784,6 +794,7 @@ function createCodexPageRegistry(ctx) {
       const probFrac = Number(meta.probFrac !== undefined ? meta.probFrac : (item && item.probFrac));
       return {
         pinTop: Boolean(meta.pinTop !== undefined ? meta.pinTop : item && item.pinTop),
+        codexOnly: Boolean(meta.codexOnly !== undefined ? meta.codexOnly : item && item.codexOnly),
         inHerePool: meta.inHerePool !== undefined ? Boolean(meta.inHerePool) : Number.isFinite(probFrac) && probFrac > 0,
         probFrac: Number.isFinite(probFrac) ? probFrac : 0,
         isRevealed,
@@ -1152,18 +1163,15 @@ function createCodexPageRegistry(ctx) {
     UI._codexPrewarmSignature = signature;
     const originalDomain = UI.codexDomain;
     const api = ctx.opts?.api;
-    for (const domain of domains || []) {
+    for (const domain of domains || Array.from(pages.values()).filter(page => page.capabilities?.includes('prewarm')).map(page => page.id)) {
       if (!domain || domain === originalDomain) continue;
       const page = pages.get(String(domain));
       if (!page || !isPageVisible(page, ctx)) continue;
       const codexCache = awLoreGetCodexCache(UI, domain, signature);
       awLoreWithCodexCache(codexCache, () => {
-        if (domain === 'creature' || domain === 'phenology') {
-          awLoreCachedDomainState(api, domain, domain === 'creature' ? ctx.opts?.getCreatureState?.() : ctx.opts?.getPhenology?.());
-        } else {
-          awLoreCachedDomainCodex(api, domain);
-          awLoreCachedEvaluatedState(api, domain);
-        }
+        awLoreCachedDomainCodex(api, domain);
+        awLoreCachedDomainState(api, domain, null);
+        awLoreCachedEvaluatedState(api, domain);
         if (typeof page.resolveContext === 'function') {
           try { page.resolveContext(ctx, getPageState(domain)); } catch (e) { /* ignore prewarm error */ }
         }
@@ -1214,7 +1222,9 @@ function createCodexPageRegistry(ctx) {
 
   function buildCustomDomainNDimSpec(meta, layout, entry, ctxObj) {
     if (!entry || !layout || layout.showNDimRadar === 'none') return null;
-    const normRule = normalizeCustomRule((entry && (entry.rules || entry.rule)) || {});
+    const authoring = ctxObj?.opts?.api?.authoring;
+    if (!authoring) return null;
+    const normRule = authoring.normalizeCustomRuleValue((entry && (entry.rules || entry.rule)) || {});
     let rangeEntries = Object.entries(normRule.ranges || {}).filter(
       ([, pair]) => Array.isArray(pair) && pair.length >= 2
     );
@@ -1224,7 +1234,7 @@ function createCodexPageRegistry(ctx) {
         ? meta.enabledSignals
         : ['axis.temperature', 'axis.moisture', 'axis.mana'];
       rangeEntries = fallbackIds
-        .map(id => getDomainSignal(id))
+        .map(id => authoring.getDomainSignal(id))
         .filter(spec => spec && spec.kind === 'range')
         .map(spec => [spec.id, [spec.min ?? 0, spec.max ?? 100]]);
     }
@@ -1241,13 +1251,13 @@ function createCodexPageRegistry(ctx) {
     };
 
     const dims = rangeEntries.map(([sigId, pair]) => {
-      const spec = getDomainSignal(sigId);
+      const spec = authoring.getDomainSignal(sigId);
       const sMin = spec && Number.isFinite(spec.min) ? spec.min : 0;
       const sMax = spec && Number.isFinite(spec.max) ? spec.max : 100;
       const span = Math.max(1, sMax - sMin);
       const rMin = Number.isFinite(Number(pair[0])) ? Number(pair[0]) : sMin;
       const rMax = Number.isFinite(Number(pair[1])) ? Number(pair[1]) : sMax;
-      const rawCur = readSignalValue(sigId, signalCtx);
+      const rawCur = authoring.readSignalValue(sigId, signalCtx);
       const cur = Number.isFinite(Number(rawCur)) ? Math.round(Number(rawCur)) : Math.round((rMin + rMax) / 2);
       const ok = cur >= rMin && cur <= rMax;
       const toPct = v => Math.max(0, Math.min(100, Math.round(((v - sMin) / span) * 100)));
@@ -1441,6 +1451,7 @@ function createCodexPageRegistry(ctx) {
             const grpVal = (d.layout.groupByField && it.fields)
               ? (String(it.fields[d.layout.groupByField] || '').trim() || '未分类')
               : '';
+            const admission = it.admission || null;
             return {
               id: it.id,
               groupId: grpVal || undefined,
@@ -1452,6 +1463,7 @@ function createCodexPageRegistry(ctx) {
               subtitle: subVal,
               sortMeta: {
                 pinTop: d.picked.has(it.id),
+                codexOnly: Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only')),
                 isRevealed,
                 publicTitle: isRevealed ? String(it.name || '') : '',
                 macroCategory: grpVal,
@@ -1569,7 +1581,13 @@ function createCodexPageRegistry(ctx) {
     manifestDomainSignature = revision;
     const opts = liveCtx.opts || {};
     const doms = opts.api?.domains?.list?.() || [];
-    const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
+    const isAuthorable = domain => {
+      if (domain?.capabilities?.includes('codex') || domain?.authoring) return true;
+      try { return Boolean(opts.api?.authoring?.getDomainMeta?.(domain?.id)); } catch (e) { return false; }
+    };
+    const activeIds = new Set(doms
+      .filter(d => d && typeof d.id === 'string' && isAuthorable(d))
+      .map(d => d.id));
     let changed = false;
     for (const d of doms) {
       if (!activeIds.has(d.id) || pages.has(d.id)) continue;
@@ -1599,15 +1617,37 @@ function createCodexPageRegistry(ctx) {
     resetAllCodexEphemeralPeeks(liveCtx.UI, pageStates);
   }
 
+  function runLifecycleHook(hook, ...args) {
+    for (const page of pages.values()) {
+      if (typeof page[hook] === 'function') {
+        try { page[hook](...args); } catch (e) { /* page cleanup is best-effort */ }
+      }
+    }
+  }
+
+  function activePageHasCapability(capability) {
+    const page = pages.get(String(liveCtx.UI?.codexDomain || ''));
+    return Boolean(page?.capabilities?.includes(capability));
+  }
+
+  function isDomainAuthorable(domainId) {
+    const api = liveCtx.opts?.api;
+    try { if (api?.authoring?.getDomainMeta?.(domainId)) return true; } catch (e) { /* try descriptors */ }
+    return Boolean((api?.domains?.list?.() || []).find(domain => domain.id === domainId && domain.capabilities?.includes('studioEditor')));
+  }
+
   const registry = {
     registerPage,
     unregisterPage,
     getPage,
+    isDomainAuthorable,
+    activePageHasCapability,
     getAllPages,
     getVisiblePages,
     getPageState,
     resetPageState,
     resetEphemeralPeeks,
+    runLifecycleHook,
     pushSubview,
     popSubview,
     clearSubviews,
@@ -1631,6 +1671,9 @@ function createCodexPageRegistry(ctx) {
     syncActiveShell,
     syncManifestPages,
     destroy() {
+      for (const page of pages.values()) disposePageDefinition(page);
+      pages.clear();
+      pageStates.clear();
       if (awActiveCodexRegistryInstance === registry) {
         awActiveCodexRegistryInstance = null;
       }

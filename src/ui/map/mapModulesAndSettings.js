@@ -3,7 +3,6 @@
 const { esc, num, setClassFlag } = require('../host/domUtils');
 const { bindUnifiedResizeGrip, renderResizeGripHtml } = require('../host/gestureKit');
 const { renderWeatherIcon } = require('../../icons');
-const { SCRIPT_VERSION, WORLDBOOK_VERSION, evaluateUpdateState } = require('../../versioning');
 
 function createMapModulesAndSettings(ctx) {
   const c = ctx || {};
@@ -63,6 +62,8 @@ function createMapModulesAndSettings(ctx) {
     }
   }
 
+  let _fallbackVersionState = null;
+  let _fallbackCheckStarted = false;
   function readVersionState() {
     const opts = getOpts();
     if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
@@ -73,27 +74,44 @@ function createMapModulesAndSettings(ctx) {
       const st = opts.getVersionState();
       if (st && typeof st === 'object') return st;
     }
-    return evaluateUpdateState({
-      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
-    });
+    if (!_fallbackCheckStarted && typeof opts.checkVersionUpdates === 'function') {
+      _fallbackCheckStarted = true;
+      triggerSilentVersionCheck(false);
+    }
+    if (_fallbackVersionState) return _fallbackVersionState;
+    const info = opts.api?.cdn?.getVersionInfo?.() || {};
+    const fallback = (opts.api?.cdn?.evaluateVersionState?.({
+      scriptVersion: opts.scriptVersion || info.scriptVersion || '',
+      worldbookVersion: opts.worldbookVersion || info.worldbookVersion || '',
+      ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
+      ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
+    }) || { remoteOk: false, remoteError: 'version-api-unavailable' });
+    return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
   let _silentCheckAt = 0;
+  let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-    if (!checkFn) return;
+    if (!checkFn) return Promise.resolve(null);
+    if (_silentCheckPending) return _silentCheckPending;
     const now = Date.now();
-    if (!force && now - _silentCheckAt < 15000) return;
-    _silentCheckAt = now;
-    Promise.resolve(checkFn(Boolean(force))).then(() => {
+    if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
+    const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       renderToolbar(true);
       if (UI.codexOpen && UI.codexDomain === 'master' && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
-    }).catch(() => {});
+      return state;
+    }).catch(() => null).finally(() => {
+      _silentCheckAt = Date.now();
+      _silentCheckPending = null;
+    });
+    _silentCheckPending = request;
+    return request;
   }
 
   function renderToolbar(force) {
@@ -215,7 +233,10 @@ function createMapModulesAndSettings(ctx) {
           renderAll();
         } else if (act === 'toggle-codex') {
           const nextOpen = !UI.codexOpen;
-          if (nextOpen) closeOtherPanels('codex');
+          if (nextOpen) {
+            closeOtherPanels('codex');
+            triggerSilentVersionCheck(false);
+          }
           UI.codexOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-subreg') {

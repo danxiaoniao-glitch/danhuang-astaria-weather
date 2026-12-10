@@ -186,3 +186,141 @@ test('resource studio preserves specific region, empty-macro-region (无), biome
   assert.match(outCity, /  出现大区: 无/);
   assert.match(outCity, /  出现城市-区域: 迷雾村/);
 });
+
+function createResourceStudioHarness(domain) {
+  const { createW3ResourceStudioPlugin } = require('../src/ui/studio/resourceStudioPlugin');
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const { computeWorldWeather } = require('../src/engine');
+  const book = require('../worldbooks/世界的世界书.json');
+  const snapshot = computeWorldWeather({ seed: 'xsm-resource-test', worldLocation: '奥古斯提姆帝国', worldTime: '复兴纪元488年-3月-15日-星期一-14:00' });
+  const authoring = createAuthoringRegistry({
+    async getWorldbook() { return book.entries; },
+    async createOrReplaceWorldbook() {}
+  }, () => {}, () => snapshot, () => null);
+  const UI = {};
+  const opts = { api: { authoring, environment: { biomeLexResolve: value => value, biomeLexScan: () => [] } } };
+  const plugin = createW3ResourceStudioPlugin(domain, {
+    getUI: () => UI,
+    getOpts: () => opts,
+    getHost: () => ({}),
+    syncSavedEntryToCodex() {},
+    setActiveStatus() {},
+    triggerRender() {}
+  });
+  return { plugin, authoring, opts };
+}
+
+test('plant studio structured XSM controls preview and round-trip the complete rule patch', () => {
+  const { plugin, authoring } = createResourceStudioHarness('plant');
+  const form = plugin.ensureDraft();
+  Object.assign(form, {
+    name: '结构化星辉草', category: '超凡魔法植物', grade: '精良', baseWeight: '0.08', rarityLabel: '罕见',
+    impactText: '魔力回升', seasonText: '4月/5月', periodsText: '清晨', skyText: '雨后',
+    allRegions: false, regionIds: ['nosgard'], subRegionIds: [], subRegionsText: '白港旧城区', citiesText: '白港旧城区', terrains: ['forest']
+  });
+  form._ruleUi.tempMin = 10;
+  form._ruleUi.tempMax = 80;
+  const payload = plugin.buildPayload(form, false);
+  const preview = authoring.previewEntry('plant', payload);
+  assert.equal(preview.canSave, true);
+  assert.deepEqual(preview.diagnostics, []);
+  const inspected = authoring.inspectEntry('plant', { comment: payload.comment, content: preview.content });
+  assert.equal(inspected.explicitRule.baseWeight, 0.08);
+  assert.equal(inspected.explicitRule.rarityLabel, '罕见');
+  assert.equal(inspected.explicitRule.impactText, '魔力回升');
+  assert.deepEqual(inspected.explicitRule.months, [4, 5]);
+  assert.deepEqual(inspected.explicitRule.periods, ['morning']);
+  assert.equal(inspected.explicitRule.skyText, '雨后');
+  assert.deepEqual(inspected.explicitRule.regionIds, ['nosgard']);
+  assert.equal(inspected.explicitRule.locationInRegion, '白港旧城区');
+  assert.deepEqual(inspected.explicitRule.terrainTags, ['forest']);
+  assert.match(preview.content, /出现子区:\s*白港旧城区/);
+  assert.deepEqual(inspected.explicitRule.plantAxisGate.axes.temperature, [10, 80]);
+
+  plugin.applyEntryToDraft({
+    name: '结构化星辉草', comment: '[DLC][植物][结构化星辉草]',
+    content: '结构化星辉草:\n  植物分类: 超凡魔法植物\n  出现子区: 旧子区'
+  });
+  const hydrated = plugin.ensureDraft();
+  hydrated.subRegionsText = '新子区';
+  const hydratedPayload = plugin.buildPayload(hydrated, false);
+  assert.match(hydratedPayload.content, /出现子区:\s*新子区/, 'hydrated resource subregion text edits are not discarded when parsed ids stay unchanged');
+});
+
+test('studio field hydration and lexicon hints prefer authoring API DTOs', () => {
+  const { studioReadEntryFields, resolveStudioBiomeOptions, studioRenderRawAndDiagnosticsHtml } = require('../src/ui/studio/studioShared');
+  let dossierCalls = 0;
+  const api = { authoring: {
+    getEntryDossier(domain, entry) {
+      dossierCalls += 1;
+      assert.equal(domain, 'creature');
+      assert.equal(entry.name, '探针魔物');
+      return { fields: { '生态频率': '罕见', '能力': '幽影突袭: 无声扑击\n雾行: 隐藏身形' }, travelerNoteLabel: '旅人手记', travelerNote: '接口手记' };
+    },
+    getRuleLexicon(domain) {
+      return { fields: { 顶层: { baseWeight: { status: 'active', label: '稀有权重' } } }, sections: {} };
+    }
+  }, environment: {
+    getBiomeLexicon() { return [{ id: 'forest', label: '森林' }, { id: 'mountain', label: '山地' }]; }
+  } };
+  const parsed = studioReadEntryFields(api, 'creature', '本地解析器不应覆盖接口字段', '探针魔物');
+  assert.equal(dossierCalls, 1);
+  assert.equal(parsed.fields['生态频率'], '罕见');
+  assert.deepEqual(parsed.nested['能力'], [
+    { name: '幽影突袭', desc: '无声扑击' },
+    { name: '雾行', desc: '隐藏身形' }
+  ]);
+  assert.equal(parsed.dossier.travelerNote, '接口手记');
+  assert.deepEqual(resolveStudioBiomeOptions({ api }), [['forest', '森林'], ['mountain', '山地']]);
+  const html = studioRenderRawAndDiagnosticsHtml('探针', '原文', 'creature', api);
+  assert.match(html, /稀有权重/, 'lexicon hint accepts the API direct fields shape');
+  assert.doesNotMatch(html, /伴生修正|跨槽余波/, 'hardcoded domain hint drift is removed');
+});
+
+test('studio raw author-source cache has an explicit destroy-safe clear entry', () => {
+  const { studioBindCatalogAuthorSources, studioResolveRawAuthorEntry, studioClearRawSourceCache } = require('../src/ui/studio/studioShared');
+  const entry = { name: '缓存探针' };
+  const raw = { name: '缓存探针', comment: '[DLC][魔物][缓存探针]', content: '缓存探针:\n  外观特征: 原始作者源码' };
+  const opts = { api: {
+    authoring: { resolveRawEntry() { return raw; } },
+    domains: { getCatalog(domain) { return domain === 'creature' ? { all: [entry], enabled: [entry] } : { all: [], enabled: [] }; }, getEvaluatedState() { return { entries: [] }; } }
+  } };
+  studioClearRawSourceCache();
+  studioBindCatalogAuthorSources(opts);
+  assert.equal(studioResolveRawAuthorEntry('creature', entry, opts).content, raw.content);
+  studioClearRawSourceCache();
+  assert.equal(studioResolveRawAuthorEntry('creature', entry, { api: { authoring: {} } }), undefined, 'clear removes cached author source');
+});
+
+test('material studio structured XSM controls and raw override stay on the shared rule DTO path', () => {
+  const { plugin, authoring, opts } = createResourceStudioHarness('material');
+  const form = plugin.ensureDraft();
+  Object.assign(form, { name: '结构化星辉晶', category: '超凡矿物', grade: '精良', baseWeight: '0.12', impactText: '霜气凝结', seasonText: '全年皆可', periodsText: '夜晚' });
+  form._ruleUi.manaMin = 20;
+  form._ruleUi.manaMax = 90;
+  let payload = plugin.buildPayload(form, false);
+  let preview = authoring.previewEntry('material', payload);
+  let inspected = authoring.inspectEntry('material', { comment: payload.comment, content: preview.content });
+  assert.equal(inspected.explicitRule.baseWeight, 0.12);
+  assert.equal(inspected.explicitRule.impactText, '霜气凝结');
+  assert.deepEqual(inspected.explicitRule.periods, ['night']);
+  assert.deepEqual(inspected.explicitRule.plantAxisGate.axes.mana, [20, 90]);
+
+  const cachedRaw = {
+    name: '结构化星辉晶', comment: '[DLC][材料][结构化星辉晶]',
+    content: '结构化星辉晶:\n  材料分类: 超凡矿物\n  品质与层级: 精良\n<%# astaria-material-rules:v1\n{"baseWeight":0.12,"impactText":"旧规则"}\n%>'
+  };
+  opts.api.domains = {
+    getCatalog: domain => domain === 'material' ? { all: [cachedRaw], enabled: [cachedRaw], entries: [cachedRaw] } : { all: [], enabled: [], entries: [] },
+    getEvaluatedState: () => ({ entries: [] })
+  };
+  plugin.applyEntryToDraft({ name: '结构化星辉晶', comment: '[DLC][材料][结构化星辉晶]', rule: {} });
+  const warmedForm = plugin.ensureDraft();
+  warmedForm._rawOverrideContent = '结构化星辉晶:\n  材料分类: 超凡矿物\n  品质与层级: 精良\n<%# astaria-material-rules:v1\n{"baseWeight":0.2,"impactText":"魔力回流"}\n%>';
+  payload = plugin.buildPayload(warmedForm, false);
+  preview = authoring.previewEntry('material', payload);
+  inspected = authoring.inspectEntry('material', { comment: payload.comment, content: preview.content });
+  assert.equal(payload.rule.baseWeight, 0.2);
+  assert.equal(inspected.explicitRule.baseWeight, 0.2);
+  assert.equal(inspected.explicitRule.impactText, '魔力回流');
+});

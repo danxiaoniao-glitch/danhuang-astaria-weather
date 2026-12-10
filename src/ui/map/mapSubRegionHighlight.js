@@ -3,7 +3,6 @@
 
 const { esc, norm, stripParen, clampUi } = require('../host/domUtils');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
-const { getEffectiveGeo, getGeoRevision, getSubRegionShape } = require('../../effectiveGeo');
 
 const AW_GEO_DRAFT_STORAGE_KEY = '__astaria_dev_subregion_lasso_drafts__';
 
@@ -292,11 +291,11 @@ function awGeoComputeSubRegionSeeds(regionsList, markersList) {
 let awGeoCachedVoronoiSig = '';
 let awGeoCachedVoronoiResult = null;
 
-function awGeoComputeVoronoiCells(regionsList, markersList) {
+function awGeoComputeVoronoiCells(regionsList, markersList, geoRevision = 0) {
   const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
   const markers = Array.isArray(markersList) ? markersList : [];
   const isDefaultRegs = regs === REGIONS;
-  const rev = typeof getGeoRevision === 'function' ? getGeoRevision() : 0;
+  const rev = geoRevision;
   const sig = isDefaultRegs
     ? `${rev}:${regs.length}:${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
     : '';
@@ -626,20 +625,13 @@ function createMapSubRegionHighlight(ctx) {
 
   function reconcileGeoRevisionIfNeeded() {
     const UI = getUI();
-    const curRev = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getGeoRevision === 'function')
-      ? c.opts.api.environment.getGeoRevision()
-      : (typeof getGeoRevision === 'function' ? getGeoRevision() : 0);
+    const curRev = c.opts?.api?.environment?.getGeoRevision?.() || 0;
     if (curRev === lastSeenGeoRev) return;
     lastSeenGeoRev = curRev;
     awGeoCachedVoronoiSig = '';
     awGeoCachedVoronoiResult = null;
     let geo = null;
-    if (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getEffectiveGeo === 'function') {
-      try { geo = c.opts.api.environment.getEffectiveGeo(); } catch (e) { geo = null; }
-    }
-    if (!geo && typeof getEffectiveGeo === 'function') {
-      try { geo = getEffectiveGeo(); } catch (e) { geo = null; }
-    }
+    try { geo = c.opts?.api?.environment?.getEffectiveGeo?.() || null; } catch (e) { geo = null; }
     if (!geo) return;
 
     if (UI.activeHighlightSubId && !geo.subRegionById[UI.activeHighlightSubId]) {
@@ -671,9 +663,7 @@ function createMapSubRegionHighlight(ctx) {
 
   function queryShapePolygon(subId) {
     if (!subId) return null;
-    const fn = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getSubRegionShape === 'function')
-      ? c.opts.api.environment.getSubRegionShape
-      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
+    const fn = c.opts?.api?.environment?.getSubRegionShape;
     if (!fn) return null;
     try {
       const sh = fn(subId);
@@ -753,7 +743,7 @@ function createMapSubRegionHighlight(ctx) {
     }
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const draftsMap = getActiveDevDraftsIfEditing();
-    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, c.opts?.api?.environment?.getGeoRevision?.() || 0);
     const targetSubIds = [];
     if (UI.activeHighlightSubId) {
       targetSubIds.push(UI.activeHighlightSubId);
@@ -800,7 +790,7 @@ function createMapSubRegionHighlight(ctx) {
 
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const draftsMap = getActiveDevDraftsIfEditing();
-    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, c.opts?.api?.environment?.getGeoRevision?.() || 0);
     const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
 
     const specsToDraw = [];

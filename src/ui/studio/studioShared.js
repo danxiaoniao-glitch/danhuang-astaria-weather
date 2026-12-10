@@ -1,82 +1,35 @@
 const { esc } = require('../host/domUtils');
-const { REGIONS } = require('../../regions');
-const { getEffectiveGeo, getGeoRevision } = require('../../effectiveGeo');
-const { resolveSignalOptions } = require('../../domainSignals');
-const { xsmYamlLexicon } = require('../../xsmYamlLexicon');
-const {
-  splitEntrySections,
-  compileXsmNaturalYaml,
-  mergeThreeLayerRules,
-  stripXsmRuleSectionsForProse,
-  xsmYamlLeafRecords,
-  xsmYamlMerge,
-  xsmYamlGet,
-  xsmYamlSet,
-  xsmYamlEqual
-} = require('../../xsmYamlCompiler');
-const { readAstariaRuleBlock, normalizeWeatherRule } = require('../../weatherRuleEngine');
-const { parseLoreEntries, stripWorkshopMeta, getLoreAuthorSource, rememberLoreAuthorSource } = require('../../loreScanner');
-const { parseCreatureEntries } = require('../../creatures');
-const { parsePhenomenaEntries } = require('../../phenologyRuleEngine');
+const { GEO_BIOME_OPTIONS } = require('../../catalog/geoCatalog');
+const { xsmRuleDtoMerge: xsmYamlMerge, xsmRuleDtoGet: xsmYamlGet, xsmRuleDtoSet: xsmYamlSet, xsmRuleDtoEqual: xsmYamlEqual } = require('./xsmRuleDtoUnit');
 
 function resolveStudioEffectiveGeo(opts) {
-  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getEffectiveGeo === 'function') {
-    try { return opts.api.environment.getEffectiveGeo(); } catch (e) { /* fallback */ }
-  }
-  if (typeof getEffectiveGeo === 'function') {
-    try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
-  }
-  return {
-    regions: REGIONS,
-    regionById: Object.fromEntries(REGIONS.map(r => [r.id, r])),
-    subRegionById: Object.fromEntries(REGIONS.flatMap(r => (r.subRegions || []).map(s => [s.id, s]))),
-    subRegionRedirects: {},
-    legacyGeoRedirects: {},
-    deletedSubRegionIds: [],
-    subTerms: {}
-  };
+  try { return opts?.api?.environment?.getEffectiveGeo?.() || {}; } catch (e) { return {}; }
 }
 
 function resolveStudioGeoRevision(opts) {
-  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getGeoRevision === 'function') {
-    try { return Number(opts.api.environment.getGeoRevision()) || 0; } catch (e) { /* fallback */ }
-  }
-  if (typeof getGeoRevision === 'function') {
-    try { return Number(getGeoRevision()) || 0; } catch (e) { /* fallback */ }
-  }
-  return 0;
+  try { return Number(opts?.api?.environment?.getGeoRevision?.()) || 0; } catch (e) { return 0; }
 }
 
 function resolveStudioRegionOptions(opts) {
-  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
-    try {
-      const list = opts.api.authoring.resolveSignalOptions('geo.regions');
-      if (Array.isArray(list) && list.length) return list.map(o => [o.value, o.label]);
-    } catch (e) { /* fallback */ }
-  }
+  try {
+    const list = opts?.api?.authoring?.resolveSignalOptions?.('geo.regions');
+    if (Array.isArray(list) && list.length) return list.map(o => [o.value, o.label]);
+  } catch (e) { /* API unavailable */ }
   const geo = resolveStudioEffectiveGeo(opts);
-  return (geo.regions || REGIONS).map(r => [r.id, r.shortName || r.name || r.id]);
+  return (geo.regions || []).map(r => [r.id, r.shortName || r.name || r.id]);
 }
 
 function resolveStudioSubRegionOptions(opts) {
-  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
-    try {
-      const list = opts.api.authoring.resolveSignalOptions('geo.subRegions');
-      if (Array.isArray(list) && list.length) return list;
-    } catch (e) { /* fallback */ }
-  }
-  if (typeof resolveSignalOptions === 'function') {
-    try {
-      const list = resolveSignalOptions('geo.subRegions');
-      if (Array.isArray(list) && list.length) return list;
-    } catch (e) { /* fallback */ }
-  }
+  try {
+    const list = opts?.api?.authoring?.resolveSignalOptions?.('geo.subRegions');
+    if (Array.isArray(list) && list.length) return list;
+  } catch (e) { /* API unavailable */ }
   const geo = resolveStudioEffectiveGeo(opts);
-  return (geo.regions || REGIONS).flatMap(r =>
+  return (geo.regions || []).flatMap(r =>
     (r.subRegions || []).map(sr => ({
       value: sr.id,
-      label: `${r.shortName} · ${sr.name}`,
-      group: r.shortName,
+      label: `${r.shortName || r.name || r.id} · ${sr.name}`,
+      group: r.shortName || r.name || r.id,
       regionId: r.id,
       searchText: [sr.id, sr.name, r.shortName, ...(sr.keywords || [])].join(' ')
     }))
@@ -233,9 +186,7 @@ function studioClampNum(v, lo, hi, fallback) {
 
 function parseStudioYamlFields(text, domain = 'weather') {
   const dom = domain === 'phenomena' ? 'phenology' : (['weather', 'creature', 'phenology'].includes(domain) ? domain : 'weather');
-  const cleanProse = typeof stripXsmRuleSectionsForProse === 'function'
-    ? stripXsmRuleSectionsForProse(String(text || ''), dom)
-    : String(text || '').replace(/<%#[\s\S]*?%>/g, '');
+  const cleanProse = String(text || '').replace(/<%#[\s\S]*?%>/g, '');
   const out = {};
   const lines = cleanProse.split(/\r?\n/);
   let curSection = '';
@@ -275,7 +226,42 @@ function parseStudioYamlFields(text, domain = 'weather') {
   return { fields: out, nested };
 }
 
+function studioReadEntryFields(api, domain, text, name = '', options = {}) {
+  const authoring = api && api.authoring;
+  const fallback = parseStudioYamlFields(options.fallbackText ?? text, domain);
+  if (typeof authoring?.getEntryDossier === 'function' && String(text || '').trim()) {
+    try {
+      const dossier = authoring.getEntryDossier(domain, { name, content: String(options.apiContent ?? text) });
+      const fields = Object.assign({}, fallback.fields, dossier?.fields || {});
+      const nested = Object.assign({}, fallback.nested);
+      for (const section of ['能力', '材料价值']) {
+        if (!Object.prototype.hasOwnProperty.call(dossier?.fields || {}, section)) continue;
+        const raw = dossier.fields[section];
+        delete fields[section];
+        nested[section] = String(raw || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+          const match = /^([^:：]+?)\s*[:：]\s*(.*)$/.exec(line);
+          return match ? { name: match[1].trim(), desc: match[2].trim() } : { name: line, desc: '' };
+        });
+      }
+      return { fields, nested, dossier: dossier || null };
+    } catch (e) { /* isolated tests and older hosts may not expose dossier parsing */ }
+  }
+  return { fields: fallback.fields, nested: fallback.nested, dossier: null };
+}
+
+function resolveStudioBiomeOptions(opts) {
+  const rows = opts?.api?.environment?.getBiomeLexicon?.();
+  if (Array.isArray(rows) && rows.length) {
+    return rows.map(row => [row.id, row.label || row.id]).filter(([id, label]) => id && label);
+  }
+  return GEO_BIOME_OPTIONS;
+}
+
 const STUDIO_RAW_SOURCE_CACHE = new Map();
+
+function studioClearRawSourceCache() {
+  STUDIO_RAW_SOURCE_CACHE.clear();
+}
 
 function studiocleanRawHostEntry(raw) {
   if (!raw || typeof raw !== 'object') return raw;
@@ -285,32 +271,25 @@ function studiocleanRawHostEntry(raw) {
 }
 
 function studioBindCatalogAuthorSources(opts) {
-  if (!STUDIO_RAW_SOURCE_CACHE.size || typeof rememberLoreAuthorSource !== 'function') return;
-  const domainsApi = opts && opts.api && opts.api.domains;
-  if (!domainsApi) return;
-  ['weather', 'creature', 'phenology'].forEach(dom => {
+  const authoring = opts?.api?.authoring;
+  const domainsApi = opts?.api?.domains;
+  if (!authoring || typeof authoring.resolveRawEntry !== 'function' || !domainsApi) return;
+  ['weather', 'creature', 'phenology', 'plant', 'material'].forEach(dom => {
     const cat = typeof domainsApi.getCatalog === 'function' ? domainsApi.getCatalog(dom) : null;
     const ev = typeof domainsApi.getEvaluatedState === 'function' ? domainsApi.getEvaluatedState(dom) : null;
-    const lists = [
-      (cat && cat.all) || [],
-      (cat && cat.enabled) || [],
-      (cat && cat.entries) || [],
-      (ev && ev.entries) || []
-    ];
-    lists.forEach(arr => {
-      if (!Array.isArray(arr)) return;
-      arr.forEach(e => {
-        if (!e || typeof e !== 'object') return;
-        if (typeof getLoreAuthorSource === 'function' && getLoreAuthorSource(e)) return;
-        const hit = (e.title && STUDIO_RAW_SOURCE_CACHE.get(`comment:${e.title}`))
-          || (e.comment && STUDIO_RAW_SOURCE_CACHE.get(`comment:${e.comment}`))
-          || (e.name && STUDIO_RAW_SOURCE_CACHE.get(`${dom}:${e.name}`))
-          || (e.name && STUDIO_RAW_SOURCE_CACHE.get(`name:${e.name}`));
-        if (hit) {
-          try { rememberLoreAuthorSource(e, hit); } catch (err) { /* ignore */ }
+    for (const entry of [...((cat && cat.all) || []), ...((cat && cat.enabled) || []), ...((cat && cat.entries) || []), ...((ev && ev.entries) || [])]) {
+      if (!entry || typeof entry !== 'object' || entry.name == null) continue;
+      try {
+        const raw = authoring.resolveRawEntry(dom, entry);
+        if (raw && typeof raw.content === 'string') {
+          const clean = studiocleanRawHostEntry(raw);
+          const comment = String(clean.comment || clean.name || '').trim();
+          if (comment) STUDIO_RAW_SOURCE_CACHE.set(`comment:${comment}`, clean);
+          STUDIO_RAW_SOURCE_CACHE.set(`${dom}:${entry.name}`, clean);
+          STUDIO_RAW_SOURCE_CACHE.set(`name:${entry.name}`, clean);
         }
-      });
-    });
+      } catch (e) { /* unresolved author source */ }
+    }
   });
 }
 
@@ -350,96 +329,31 @@ function studioIndexRawWorldbookRows(rows, opts) {
   studioBindCatalogAuthorSources(opts);
 }
 
-function studioWarmupAuthorSources(host, opts, onDone) {
-  if (!host || typeof host !== 'object') return Promise.resolve();
-  const resolveFn = name => {
-    try { if (typeof host[name] === 'function') return host[name].bind(host); } catch (e) { /* ignore */ }
-    try { if (host.TavernHelper && typeof host.TavernHelper[name] === 'function') return host.TavernHelper[name].bind(host.TavernHelper); } catch (e) { /* ignore */ }
-    return null;
-  };
-  const getWorldbook = resolveFn('getWorldbook');
-  if (!getWorldbook) return Promise.resolve();
-  const getGlobal = resolveFn('getGlobalWorldbookNames');
-  const getChat = resolveFn('getChatWorldbookName');
-  const getChar = resolveFn('getCharWorldbookNames');
-  const bookSet = new Set();
-  const addName = n => { if (typeof n === 'string' && n.trim()) bookSet.add(n.trim()); };
-  try {
-    if (getChar) {
-      const cw = getChar();
-      if (cw && typeof cw === 'object') {
-        addName(cw.primary);
-        if (Array.isArray(cw.additional)) cw.additional.forEach(addName);
-      }
-    }
-    if (getChat) addName(getChat());
-    if (getGlobal) {
-      const gw = getGlobal();
-      if (Array.isArray(gw)) gw.forEach(addName);
-    }
-  } catch (e) { /* ignore */ }
-  const names = [...bookSet];
-  if (!names.length) return Promise.resolve();
-  return Promise.all(
-    names.map(bName =>
-      Promise.resolve(getWorldbook(bName))
-        .then(entries => (Array.isArray(entries) ? entries : []))
-        .catch(() => [])
-    )
-  ).then(chunks => {
-    studioIndexRawWorldbookRows(chunks.flat(), opts);
-    if (typeof onDone === 'function') onDone();
-  }).catch(() => {});
+function studioWarmupAuthorSources(_host, opts, onDone) {
+  try { studioBindCatalogAuthorSources(opts); } catch (e) { /* API unavailable */ }
+  if (typeof onDone === 'function') onDone();
+  return Promise.resolve();
 }
 
 function studioResolveRawAuthorEntry(domain, entryOrRaw, opts) {
   if (!entryOrRaw || typeof entryOrRaw !== 'object') return undefined;
   const id = domain === 'phenomena' ? 'phenology' : domain;
-  if (entryOrRaw.sourceEntry && typeof entryOrRaw.sourceEntry.content === 'string' && !entryOrRaw.sourceEntry.rule) {
-    return entryOrRaw.sourceEntry;
-  }
-  if (entryOrRaw.rawEntry && typeof entryOrRaw.rawEntry.content === 'string' && !entryOrRaw.rawEntry.rule) {
-    return entryOrRaw.rawEntry;
-  }
+  if (entryOrRaw.sourceEntry && typeof entryOrRaw.sourceEntry.content === 'string' && !entryOrRaw.sourceEntry.rule) return entryOrRaw.sourceEntry;
+  if (entryOrRaw.rawEntry && typeof entryOrRaw.rawEntry.content === 'string' && !entryOrRaw.rawEntry.rule) return entryOrRaw.rawEntry;
+  const isParsedCatalogDto = Boolean(entryOrRaw.rule || entryOrRaw.ecologicalProfile || entryOrRaw.fragments || entryOrRaw.explicitRule || entryOrRaw.codexId || String(entryOrRaw.id || '').startsWith('phenology:'));
+  if (!isParsedCatalogDto && typeof entryOrRaw.content === 'string') return entryOrRaw;
   studioBindCatalogAuthorSources(opts);
-  if (typeof getLoreAuthorSource === 'function') {
-    const direct = getLoreAuthorSource(entryOrRaw);
-    if (direct && typeof direct.content === 'string') return direct;
-    if (entryOrRaw.entry) {
-      const fromInner = getLoreAuthorSource(entryOrRaw.entry);
-      if (fromInner && typeof fromInner.content === 'string') return fromInner;
-    }
-    const cat = opts && opts.api && opts.api.domains && typeof opts.api.domains.getCatalog === 'function'
-      ? opts.api.domains.getCatalog(id)
-      : null;
-    if (cat && Array.isArray(cat.all) && entryOrRaw.name) {
-      const matches = cat.all.filter(e => e && e.name === entryOrRaw.name && (!entryOrRaw.sourceWorld || e.sourceWorld === entryOrRaw.sourceWorld));
-      if (matches.length === 1) {
-        const fromCat = getLoreAuthorSource(matches[0]);
-        if (fromCat && typeof fromCat.content === 'string') return fromCat;
-      }
-    }
-  }
   const cached = (entryOrRaw.title && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.title}`))
     || (entryOrRaw.comment && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.comment}`))
     || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`${id}:${entryOrRaw.name}`))
     || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`name:${entryOrRaw.name}`));
-  if (cached && typeof cached.content === 'string') {
-    if (typeof rememberLoreAuthorSource === 'function') {
-      try { rememberLoreAuthorSource(entryOrRaw, cached); } catch (e) { /* ignore */ }
-    }
-    return cached;
-  }
-  const isParsedCatalogDto = Boolean(
-    entryOrRaw.rule ||
-    entryOrRaw.ecologicalProfile ||
-    entryOrRaw.fragments ||
-    entryOrRaw.explicitRule ||
-    entryOrRaw.codexId ||
-    String(entryOrRaw.id || '').startsWith('phenology:')
-  );
-  if (!isParsedCatalogDto && typeof entryOrRaw.content === 'string') {
-    return entryOrRaw;
+  if (cached && typeof cached.content === 'string') return cached;
+  const resolveRaw = opts?.api?.authoring?.resolveRawEntry;
+  if (typeof resolveRaw === 'function') {
+    try {
+      const raw = resolveRaw(id, entryOrRaw);
+      if (raw && typeof raw.content === 'string') return studiocleanRawHostEntry(raw);
+    } catch (e) { /* unresolved */ }
   }
   return undefined;
 }
@@ -468,139 +382,17 @@ function studioNormalizeInspectTarget(domain, entryOrRaw, opts) {
   return entryOrRaw;
 }
 
-function studioFallbackInspectEntry(domain, rawTarget, opts) {
-  const id = domain === 'phenomena' ? 'phenology' : domain;
-  const protocols = { weather: 'rules', creature: 'creature-rules', phenology: 'phenology-rules' };
-  if (!protocols[id]) return null;
-  const raw = studioNormalizeInspectTarget(id, rawTarget);
-  if (!raw || typeof raw.content !== 'string') {
-    return {
-      entry: rawTarget && typeof rawTarget === 'object' ? rawTarget : null,
-      sourceContent: null,
-      narrativeContent: '',
-      explicitRule: (rawTarget && (rawTarget.explicitRule || rawTarget.rule) && typeof (rawTarget.explicitRule || rawTarget.rule) === 'object')
-        ? xsmYamlMerge(rawTarget.explicitRule || rawTarget.rule)
-        : {},
-      sources: {},
-      sourceFormat: 'plain',
-      diagnostics: []
-    };
-  }
-  const sourceContent = raw.content;
-  let parsedEntry = null;
-  try {
-    const row = {
-      ...raw,
-      comment: raw.comment || `[DLC][${{ weather: '天气', creature: '魔物', phenology: '现象' }[id]}][${raw.name || '未命名'}]`
-    };
-    parsedEntry = id === 'weather'
-      ? parseLoreEntries([row]).all[0]
-      : (id === 'creature' ? parseCreatureEntries([row])[0] : parsePhenomenaEntries([row])[0]);
-  } catch (e) { parsedEntry = null; }
-  const expectedHeader = new RegExp(`<%#\\s*astaria-${protocols[id]}:v1\\b`);
-  const hasLegacy = expectedHeader.test(sourceContent);
-  let decoded = {};
-  let invalid = false;
-  if (hasLegacy) {
-    try { decoded = readAstariaRuleBlock(sourceContent, protocols[id], { strict: true }); } catch (e) { invalid = true; }
-  }
-  const legacy = id === 'weather' ? normalizeWeatherRule(decoded, { naturalPaths: [] }) : decoded;
-  const geo = resolveStudioEffectiveGeo(opts);
-  const natural = compileXsmNaturalYaml(sourceContent, id, geo, { authorityTier: legacy.authorityTier, tier: parsedEntry?.tier });
-  const { split } = natural;
-  const malformed = hasLegacy && (invalid || split.legacyBlocks.length !== 1);
-  const canonicalLegacy = id === 'weather' && split.hasNatural
-    ? normalizeWeatherRule(legacy, {
-      naturalPaths: ['geo.allowedRegions', 'time.allowedPeriods'].filter(p =>
-        xsmYamlGet(legacy, p.split('.')) !== undefined &&
-        xsmYamlGet(legacy, p.split('.').slice(0, -1).concat(p.endsWith('Regions') ? 'regionIds' : 'periods')) === undefined
-      )
-    })
-    : legacy;
-  const merged = mergeThreeLayerRules({}, canonicalLegacy, natural);
-  const sources = {};
-  const collectLeaves = (o, path = []) => {
-    Object.entries(o || {}).forEach(([k, v]) => {
-      const p = [...path, k];
-      if (v && typeof v === 'object' && !Array.isArray(v)) collectLeaves(v, p);
-      else sources[p.join('.')] = { layer: 2, line: split.legacyBlocks[0]?.line ?? null };
-    });
-  };
-  collectLeaves(canonicalLegacy);
-  for (const [p, s] of Object.entries(xsmYamlLeafRecords(natural))) {
-    sources[p] = { layer: 3, line: s.line };
-  }
-  const allDiags = [
-    ...(merged.diagnostics || []),
-    ...((parsedEntry && parsedEntry.diagnostics) || []),
-    ...(malformed ? [{
-      code: 'INVALID_LEGACY_BLOCK',
-      severity: 'error',
-      line: split.legacyBlocks[0]?.line ?? sourceContent.slice(0, sourceContent.search(expectedHeader)).split('\n').length,
-      fieldPath: '旧式规则',
-      message: '旧规则块不能安全解码或重复声明。',
-      suggestion: '核对协议头及 JSON，或显式删除有问题的旧块。'
-    }] : [])
-  ];
-  const uniqueDiagnostics = [...new Map(allDiags.map(d => [`${d.line}:${d.code}:${d.fieldPath}`, d])).values()].sort((a, b) => a.line - b.line);
-  return {
-    entry: parsedEntry || (rawTarget && typeof rawTarget === 'object' ? rawTarget : null),
-    sourceContent,
-    narrativeContent: stripWorkshopMeta(split.narrativeBody),
-    explicitRule: merged.rule,
-    sources,
-    sourceFormat: split.hasNatural ? (hasLegacy ? 'mixed' : 'yaml') : (hasLegacy ? 'ejs' : 'plain'),
-    diagnostics: uniqueDiagnostics
-  };
-}
-
 function studioInspectEntry(domain, entryOrRaw, opts) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
   if (!entryOrRaw) return null;
   const rawAuthor = studioResolveRawAuthorEntry(id, entryOrRaw, opts);
-  if (
-    entryOrRaw &&
-    typeof entryOrRaw === 'object' &&
-    typeof entryOrRaw.sourceContent === 'string' &&
-    entryOrRaw.explicitRule &&
-    typeof entryOrRaw.sourceFormat === 'string' &&
-    Array.isArray(entryOrRaw.diagnostics)
-  ) {
-    return {
-      entry: entryOrRaw.entry || entryOrRaw,
-      sourceEntry: rawAuthor,
-      sourceContent: entryOrRaw.sourceContent,
-      narrativeContent: typeof entryOrRaw.narrativeContent === 'string'
-        ? entryOrRaw.narrativeContent
-        : stripWorkshopMeta(splitEntrySections(entryOrRaw.sourceContent, id).narrativeBody),
-      explicitRule: xsmYamlMerge(entryOrRaw.explicitRule),
-      sources: entryOrRaw.sources ? { ...entryOrRaw.sources } : {},
-      sourceFormat: entryOrRaw.sourceFormat,
-      diagnostics: entryOrRaw.diagnostics.slice()
-    };
-  }
   const normalized = rawAuthor || studioNormalizeInspectTarget(id, entryOrRaw, opts);
-  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.inspectEntry === 'function') {
-    try {
-      const res = opts.api.authoring.inspectEntry(id, normalized);
-      if (res && typeof res.sourceContent === 'string') {
-        return rawAuthor ? { ...res, sourceEntry: rawAuthor } : res;
-      }
-      if (res && typeof entryOrRaw.content !== 'string' && typeof entryOrRaw.body !== 'string') {
-        if (entryOrRaw.explicitRule || entryOrRaw.rule) {
-          return {
-            ...res,
-            sourceEntry: rawAuthor,
-            entry: res.entry || entryOrRaw,
-            explicitRule: xsmYamlMerge(entryOrRaw.explicitRule || entryOrRaw.rule || {})
-          };
-        }
-        return rawAuthor ? { ...res, sourceEntry: rawAuthor } : res;
-      }
-    } catch (e) { /* fallback below */ }
-  }
-  const fb = studioFallbackInspectEntry(id, normalized, opts);
-  return (fb && rawAuthor) ? { ...fb, sourceEntry: rawAuthor } : fb;
+  if (typeof opts?.api?.authoring?.inspectEntry !== 'function') throw new Error('当前环境缺少 authoring.inspectEntry 接口');
+  const inspected = opts.api.authoring.inspectEntry(id, normalized);
+  if (!inspected) return null;
+  const result = { ...inspected, sourceEntry: rawAuthor || inspected.sourceEntry, explicitRule: xsmYamlMerge(inspected.explicitRule || inspected.rule || {}) };
+  if (!result.narrativeContent && result.sourceContent) result.narrativeContent = opts.api.authoring.stripRuleSections(id, result.sourceContent);
+  return result;
 }
 
 function studioResetAuthoringState(form, inspected, rawInput, opts) {
@@ -655,28 +447,12 @@ function studioPruneUndefinedRuleLeaves(obj) {
   return obj;
 }
 
-function studioComposeContentWithSourceRules(domain, sourceContent, newPureNarrative, hasNarrativeDirty) {
+function studioComposeContentWithSourceRules(domain, sourceContent, newPureNarrative, hasNarrativeDirty, api) {
   if (typeof sourceContent !== 'string') return newPureNarrative;
   if (!hasNarrativeDirty) return sourceContent;
-  const dom = domain === 'phenomena' ? 'phenology' : domain;
-  const split = splitEntrySections(sourceContent, dom);
-  if (!split.hasNatural && (!split.legacyBlocks || split.legacyBlocks.length === 0)) {
-    return newPureNarrative;
-  }
-  const nl = sourceContent.includes('\r\n') ? '\r\n' : '\n';
-  const ownNewSet = new Set(['体型档位', '食性角色', '社会习性', '生态位阶', '全局显现']);
-  const ruleChunks = [];
-  for (const sec of (split.sections || [])) {
-    if (Object.hasOwn(xsmYamlLexicon.sections, sec.key) || ownNewSet.has(sec.key)) {
-      ruleChunks.push(sec.text.replace(/\r?\n$/, ''));
-    }
-  }
-  for (const lb of (split.legacyBlocks || [])) {
-    ruleChunks.push(lb.text.replace(/\r?\n$/, ''));
-  }
-  if (!ruleChunks.length) return newPureNarrative;
-  const cleanNarrative = String(newPureNarrative || '').replace(/\r?\n$/, '');
-  return `${cleanNarrative}${cleanNarrative ? nl : ''}${ruleChunks.join(nl)}`;
+  const authoring = api?.authoring;
+  if (typeof authoring?.preserveSourceRuleSections !== 'function') throw new Error('当前环境缺少 authoring.preserveSourceRuleSections 接口');
+  return authoring.preserveSourceRuleSections(domain, sourceContent, newPureNarrative);
 }
 
 function studioRenderFormatBarHtml(form) {
@@ -739,9 +515,10 @@ function studioBindFormatBarEvents(containerEl, form, onFormatChange) {
   }
 }
 
-function studioBuildLexiconHintText(domain) {
+function studioBuildLexiconHintText(domain, api) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
-  const domFields = (xsmYamlLexicon && xsmYamlLexicon.fields && xsmYamlLexicon.fields[id]) || {};
+  const lexicon = api?.authoring?.getRuleLexicon?.(id) || {};
+  const domFields = (lexicon.fields && lexicon.fields[id]) || lexicon.fields || {};
   const lines = [];
   for (const [sec, map] of Object.entries(domFields)) {
     const labels = [...new Set(
@@ -753,13 +530,11 @@ function studioBuildLexiconHintText(domain) {
     const secTitle = sec || '顶层属性';
     lines.push(`${secTitle}：${labels.join('、')}`);
   }
-  if (id === 'creature') lines.push('伴生修正：- { 目标: 寒暑|水汽|魔力|安全度|气候烈度, 偏移: -20..+20 }（仅霸主尊位）');
-  if (id === 'phenology') lines.push('跨槽余波：- { 目标: 安全度|炽暖槽|严寒槽|旱燥槽|魔力槽|失衡槽, 偏移: -100..+100, 持续: 1..32时段 }');
   return lines.join(' ｜ ');
 }
 
-function studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, domain) {
-  const hintText = studioBuildLexiconHintText(domain);
+function studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, domain, api) {
+  const hintText = studioBuildLexiconHintText(domain, api);
   return `
     <div class="aw-dev-diag-wrap" data-aw-dev-diag-wrap="1">
       <div class="aw-dev-diag-box" data-aw-dev-diagnostics="1"></div>
@@ -1085,6 +860,9 @@ module.exports = {
   studioValidateHttpImageUrl,
   studioRenderImagePreviewHtml,
   parseStudioYamlFields,
+  studioClearRawSourceCache,
+  studioReadEntryFields,
+  resolveStudioBiomeOptions,
   studioWarmupAuthorSources,
   studioBindCatalogAuthorSources,
   studioResolveRawAuthorEntry,

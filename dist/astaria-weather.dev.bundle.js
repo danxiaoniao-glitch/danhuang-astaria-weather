@@ -1,7 +1,7 @@
-// @version v2.1.2
+// @version v2.1.4
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.1.2)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.1.4)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.2-dev-729443d6';
+  const ASTARIA_BUILD_TOKEN = '2.1.4-dev-e67bd06f';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -156,6 +156,8 @@ const GEO_SITE_TERRAIN_PATTERNS = Object.freeze({
   // Site context is stricter than a biome match: not every wilderness-style word
   // cancels a city's safety, nor does every coastal word imply usable water.
   naturalLeaf:/古战场|深沼|旷野|林间|森林|半岛$|海峡|外海|海面|航行|甲板|商船|冻海|破冰船|矿区|山道|天镜湖|云海|遗迹|大平原|河谷|内苍白海/,
+  outdoorsSuffix: /(?:郊区|郊外|镇外|城外|外围|周边|野外|荒野|草甸|林缘)$/,
+  outskirtsSuffix: /(?:郊区|郊外|镇外|城外|外围|周边)$/,
   water:/黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|海面|甲板|海船|船上|海底|海湾|外海|礁|湖|湿地|沼泽|深潭|河道|河床|暗河|温泉|热泉/,
   indoor:/室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/,
   alley:/小巷|窄巷|巷道|街巷/,
@@ -814,6 +816,22 @@ function averageGradeWeight(value) {
 }
 const ECOLOGY_FREQUENCY_BASE = RARITY_BASE;
 const CREATURE_RARITY_ALIASES = Object.freeze({ 少见: '偶见', 稀有: '罕见', 珍稀: '奇珍', 极罕见: '奇珍', 神话: '传说' });
+const RARITY_WEIGHT_RANGES = Object.freeze(CREATURE_RARITIES.map((label, i) => Object.freeze({
+  label, minExclusive: RARITY_BASE[CREATURE_RARITIES[i + 1]] ?? 0,
+  maxInclusive: i === 0 ? Infinity : RARITY_BASE[label]
+})));
+function inferRarityLabelFromWeight(weight) {
+  if (!Number.isFinite(weight)) return null;
+  return RARITY_WEIGHT_RANGES.find(({ minExclusive, maxInclusive }) => weight > minExclusive && weight <= maxInclusive)?.label ?? null;
+}
+function normalizeCreatureRarity(raw) {
+  const label = typeof raw === 'string' ? raw.trim() : '';
+  return Object.hasOwn(RARITY_BASE, label) ? label
+    : Object.hasOwn(CREATURE_RARITY_ALIASES, label) ? CREATURE_RARITY_ALIASES[label] : undefined;
+}
+function resolveEcologyRarityWeight(entry) {
+  return entry.explicitRarityWeight ?? entry.rarityBase ?? ECOLOGY_FREQUENCY_BASE[entry.rarityLabel] ?? 1;
+}
 const GRADE_LABELS = Object.freeze(['普通','优良','稀有','史诗','传说','神话','唯一']);
 const SEASON_NAMES = CALENDAR_OPENING_SEASONS.map(([short])=>short);
 const PERIOD_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label,ecology})=>[id,ecology||label])));
@@ -889,7 +907,7 @@ const xsmYamlLexicon = (() => {
   e('celestial',pairs('满月魔力涨潮|魔力涨潮/新月魔力落潮|魔力落潮/银月观测窗|弓与翼观测窗/流星雨极盛/天帷大彗最盛期|大彗最盛/大彗白昼可见/星钟归中','blueMoon.manaTide blueMoon.manaEbb silverMoon.bowAndWingsWindow meteorPeak cometPeak cometDaylight skyClockWindow'));
   e('reservedCelestial',pairs('青月满月/赤月朔暗/三轮同辉/流星雨窗口','blueMoon.isFull redMoon.isNew tripleMoon meteorWindow'));
   e('tag',pairs('海岸|沿海/海洋|远海/森林|密林/雨林/高山|山脉|峰岭/冰原/雪原/极寒/沙漠|沙海/草原/荒原/沼泽/湿地/火山/地热|温泉/峡谷/遗迹|废墟/古战场/亡灵地/城市|城邦/港口/学院/教堂|圣所/街巷/官道|商道/河流|溪流/湖泊/室内/高地/云海/高崖/矿区','coast ocean forest rainforest mountain glacier snowfield arctic desert steppe grassland swamp wetland volcano hotspring canyon ruins battlefield undead city port academy church alley road river lake indoor high_altitude cloudsea cliff mineral'));
-  e('rarity',CREATURE_RARITIES.map(value=>[value,value]));
+  e('rarity',CREATURE_RARITIES.map(value=>[[value,...Object.keys(CREATURE_RARITY_ALIASES).filter(key=>CREATURE_RARITY_ALIASES[key]===value)].join('|'),value]));
   e('size',pairs('微型|小型/中型|常规/大型/巨型|超巨型','tiny medium large colossal'));
   e('trophic',pairs('草食|植食/掠食|肉食/食魔|吸魔/食岩|矿食/食腐|腐食/杂食','herbivore predator mana_feeder lithovore necrotic_scavenger omnivore'));
   e('social',pairs('独居/群居|集群/迁徙|洄游','solitary pack_herd migratory'));
@@ -915,7 +933,7 @@ const xsmYamlLexicon = (() => {
     const geoNames=['适用大区','全域大区','排除大区','适用子区','排除子区'];
     const geoKeys=['regionIds','wholeRegionIds','excludedRegionIds','subRegionIds','excludedSubRegionIds'];
     const phenoKeys=['regions','wholeRegionIds','excludedRegions','subRegions','excludedSubRegions'];
-    for(let i=0;i<5;i++)if(d!=='creature'||i!==1)A(g,geoNames[i],i<3?'region':'subregion',d==='weather'?`geo.${geoKeys[i]}`:(d==='creature'?geoKeys:phenoKeys)[i]);
+    for(let i=0;i<5;i++)if(d!=='creature'||i!==1)A(g,geoNames[i],i<3?'region':'subregion',d==='weather'?`geo.${geoKeys[i]}`:(d==='phenology'?phenoKeys:geoKeys)[i]);
     if(d!=='creature'){
       A('', '全局显现','global','effects.globalScope',d==='phenology'?reserved:{});
       A(g,'适用月份','months',d==='weather'?'time.months':'months');
@@ -951,6 +969,8 @@ const xsmYamlLexicon = (() => {
     }else if(d==='creature'){
       for(const [n,k,id] of [['体型档位','sizeClass','size'],['食性角色','trophicRole','trophic'],['社会习性','sociality','social'],['生态位阶','authorityTier','authority']])E('',n,k,id);
       E('','生态频率|生态频度|罕见度|稀有度','rarityLabel','rarity');
+      A('','稀有权重|基础权重','number','baseWeight',num(0,Number.MAX_VALUE));
+      A(q,'稀有权重|基础权重','number','baseWeight',num(0,Number.MAX_VALUE));
       const ep='ecologicalProfile.';E(g,'活动作息',ep+'schedule','schedule');L(g,'休眠季节',ep+'dormantSeasons','season');
       A(g,'冷暖底限','flags',ep.slice(0,-1),en('cold'));A(g,'水域依赖','flags',ep.slice(0,-1),en('water'));
       ax(p,'habitatSafety',ep+'preferences.safety');ax(p,'magic',ep+'preferences.mana');ax(p,'intensity',ep+'preferences.intensity');
@@ -962,21 +982,30 @@ const xsmYamlLexicon = (() => {
       A('', '品质与层级','text','grade');
       A('', '来源生物|关联来源','text','sourceCreature');
       A('', '影响','text','impactText');
-      A('', '稀有权重|基础权重','number','baseWeight',num(.05,10));
+      if(d==='plant'){
+        E('','生态频率|生态频度|罕见度|稀有度','rarityLabel','rarity');
+        A('','稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
+        A(q,'稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
+      }else {
+        A('', '稀有权重|基础权重','number','baseWeight',num(0,Number.MAX_VALUE));
+        A(q,'稀有权重|基础权重|权重','number','baseWeight',num(0,Number.MAX_VALUE));
+      }
       A(g,'适用月份|时令','months','months');
-      A(g,'触发时段|时段','text','periodsText');
-      A(g,'出现大区','region','regionIds');
-      A(g,'出现子区','subregion','subRegionIds');
+      L(g,'出现时段|触发时段|活动时段|时段','periods','period');
+      A(g,'天色前提','text','skyText');
+      A(g,'适用大区|出现大区','region','regionIds');
+      A(g,'适用子区|出现子区','subregion','subRegionIds');
       A(g,'出现城市-区域|出现城市/区域|常见地带|显现地带','text','locationInRegion');
       A(g,'出现地貌|栖息地貌|栖息地|常见地带','enums','terrainTags',en('tag'));
     }else{
       E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');
       A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
       L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
-      A(q,'基础权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
+      A(q,'基础权重|稀有权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
     }
     for(const k of Object.keys(axis))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
-      if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
+      if((d==='plant'||d==='material')&&k!=='food')ax(g,k,`plantAxisGate.axes.${({temp:'temperature',moist:'moisture',magic:'mana'})[k]||k}`);
+      else if(d!=='phenology'||k!=='safety')ax(g,k,'',reserved);
       if(d==='creature'&&!['habitatSafety','magic','intensity'].includes(k))ax(p,k,'',reserved);
     }
   }
@@ -1029,6 +1058,14 @@ function clearCatalogFieldSlots(slotGroup) {
   catalogAuthFieldSlots.get(slotGroup).clear();
   return [];
 }
+const COVENANT_CLAUSES = Object.freeze([
+  Object.freeze({ title: '尊重原著与双创作者署名', desc: '尊重【命定之诗与黄昏之歌】与【阿斯塔利亚·世界】联合创作者「蛋黄鸟派」与「鼠鼠剧终」的设定与架构心血；公开分享二创世界书、扩展条目或自建地标时，清晰并列保留原作者出处与二创衍生说明。' }),
+  Object.freeze({ title: '恪守纯粹同人创作与热爱初心', desc: '本工作台仅用于人工灵感书写、世界观共创与同好交流，绝不用于恶意拆包洗稿、冒名套壳或任何形式的商业倒卖牟利。' }),
+  Object.freeze({ title: '遵循世界准则与框架共容', desc: '新设天象、现象、生物与风物仅用于丰富阿斯塔利亚的生态风貌与旅途叙事（遵守图鉴与生态约定），不借扩展条目擅改核心数值协议、或强行锁死角色命运与游玩自由。' }),
+  Object.freeze({ title: '共护创作者边界与社区温度', desc: '尊重每位作者笔下的角色、审美边界与设定初衷，拒绝违背作者意愿的恶意猎奇消费，以善意和敬意共同守护同人创作者的舞台。' })
+]);
+const AUTHOR_DEDICATION = Object.freeze({ line1: '你已经可以在我们的世界留下足迹，这里是你的第一个舞台。', line2: '请带着爱去创作吧。', author: '蛋黄鸟派 & 鼠鼠剧终' });
+const COVENANT_AUTHOR_TIP = 'Tip：要是让我发现任何侮辱或未授权盗用、商用类似事件，本《阿斯塔利亚 · 世界》相关内容及后续更新将不再更新，并视严重情况直接删除所有内容跑路。请为你的游玩体验以及他人还有创作者着想，需要授权请来问我。';
 
 // ---- catalog/environmentTextCatalog.js ----
 // Default presentation text only; overrides never change safety gates or pressure mechanics.
@@ -1120,6 +1157,47 @@ function formatEnvironmentText(template, fields) {
 const BLACKLIST_WEIGHT = 0.04;
 const POOL_BOOST_WEIGHT = 4;
 
+// Domains still own their channel, site, history clock and ecological gates.
+function poolAdmissionAllows(entry, requireExplicit = false) {
+  return !!entry && !entry.disabled && (requireExplicit ? entry.admission?.poolEligible === true : entry.admission?.poolEligible !== false);
+}
+
+function poolModeMultiplier(mode) {
+  return mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT
+    : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+}
+
+function poolCooldownRemaining(duration, age) { return Math.max(0, duration - age); }
+
+function poolImpactClamp(value) { return Math.max(.05, Math.min(10, value)); }
+function poolImpactTier(value) { return value <= .3 ? -2 : value < 1 ? -1 : value === 1 ? 0 : value < 3 ? 1 : 2; }
+
+function poolUniqueImpacts(contributions, diagnose) {
+  const result = new Map();
+  for (const row of contributions ?? []) {
+    if (!row || !Number.isFinite(row.multiplier)) continue;
+    const key = row.sourceId != null && row.entryId != null ? JSON.stringify([row.appliesAtSlot, row.scope, row.sourceDomain, row.sourceId, row.domain, row.subkind, row.entryId]) : Symbol();
+    if (result.has(key)) diagnose?.(row);
+    result.set(key, row);
+  }
+  return [...result.values()];
+}
+
+function combineImpactWeights(contributions, { baseWeight = 1, localGatePassed = true } = {}) {
+  let strongest = 1, positiveBonus = 0, negative = 1, guaranteed = false;
+  for (const row of poolUniqueImpacts(contributions)) {
+    if (row.localGatePassed === false) continue;
+    const value = poolImpactClamp(row.multiplier);
+    if (value > strongest) { positiveBonus += strongest - 1; strongest = value; }
+    else if (value > 1) positiveBonus += value - 1;
+    else negative = Math.min(negative, value);
+    guaranteed ||= Boolean(row.guaranteed);
+  }
+  const multiplier = poolImpactClamp(Math.min(10, strongest * (1 + .25 * positiveBonus)) * negative);
+  const weight = localGatePassed && Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight * multiplier : 0;
+  return { multiplier, tier: poolImpactTier(multiplier), guaranteed, weight, localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
+}
+
 function hashStr(str) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < str.length; i++) {
@@ -1193,8 +1271,7 @@ function compileCandidatePolicy(entry, policy = {}, options = {}) {
   if (reason === 'eligible' && options.channelExpectation && channel !== options.channelExpectation
       && !(channel === 'impact_only' && options.channelExpectation === 'impact')) reason = 'channel_mismatch';
   if (reason === 'eligible' && entry.admission?.channel === 'impact_only' && options.channelExpectation !== 'impact') reason = 'channel_mismatch';
-  const multiplier = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT
-    : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+  const multiplier = poolModeMultiplier(mode);
   return { entryRef: ref, channel, regionScope, mode, muted, disabled, eligible: reason === 'eligible',
     reason, multiplier, weight: reason === 'eligible' ? multiplier : 0 };
 }
@@ -1367,17 +1444,51 @@ function impactLinkerWake(sources, catalogs, occupied = []) {
 }
 
 // ---- impactBridge.js ----
-const IMPACT_DOMAIN_LABELS = Object.freeze({ 生物: ['creature', 'monster'], 植物: ['creature', 'plant'], 材料: ['material'] });
 const IMPACT_DEFAULT_MULTIPLIERS = Object.freeze({ '↓↓': .15, '↓': .5, '': 1, '↑': 2, '↑↑': 3.8, '↑↑↑': 7.5 });
 const IMPACT_NUMBER_PATTERN = '(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
 const IMPACT_EXPRESSION = new RegExp(`^([^↑↓()[\\]；;、:]+?)(?:(↑{1,3}|↓{1,2})\\s*)?(?:\\(\\s*(${IMPACT_NUMBER_PATTERN})\\s*\\)|(${IMPACT_NUMBER_PATTERN}))?$`);
 
 function impactName(value) { return String(value ?? '').normalize('NFKC').trim(); }
 function impactTargetKey(domain, subkind, name) { return JSON.stringify([domain, subkind ?? '', impactName(name)]); }
-function impactClamp(multiplier) { return Math.max(.05, Math.min(10, multiplier)); }
-function impactTier(multiplier) { return multiplier <= .3 ? -2 : multiplier < 1 ? -1 : multiplier === 1 ? 0 : multiplier < 3 ? 1 : 2; }
+// One registry per runtime. Disposers remove only their own registration, so rollback is idempotent.
+function createImpactRegistry({ defaults = true } = {}) {
+  const sources = new Map(), targets = new Map();
+  function add(map, key, descriptor) {
+    if (!key || map.has(key)) throw new Error(`Invalid or duplicate impact registration: ${key}`);
+    map.set(key, descriptor);
+    return () => map.get(key) === descriptor && map.delete(key);
+  }
+  function registerSource(domain) { return add(sources, impactName(domain), {}); }
+  function registerTarget({ label, domain, subkind, getEntries }) {
+    if (!domain || typeof getEntries !== 'function') throw new TypeError('Impact target requires domain and getEntries');
+    return add(targets, impactName(label), Object.freeze({ domain, subkind, getEntries }));
+  }
+  function registerDescriptor(spec) {
+    const undo = [];
+    try {
+      if (spec.impactSources) undo.push(registerSource(spec.id));
+      for (const target of spec.impactTargets || []) undo.push(registerTarget(target));
+    } catch (error) { for (const dispose of undo.reverse()) dispose(); throw error; }
+    return () => { for (const dispose of undo.splice(0).reverse()) dispose(); };
+  }
+  if (defaults) {
+    registerSource('weather'); registerSource('phenology');
+    registerTarget({ label: '生物', domain: 'creature', subkind: 'monster', getEntries: c => c.creature });
+    registerTarget({ label: '植物', domain: 'creature', subkind: 'plant', getEntries: c => c.plants ?? c.material?.plants });
+    registerTarget({ label: '材料', domain: 'material', getEntries: c => c.material });
+  }
+  return Object.freeze({ registerSource, registerTarget, registerDescriptor, hasSource: domain => sources.has(impactName(domain)),
+    resolveLabel: label => targets.get(impactName(label)), listTargets: () => [...targets.values()] });
+}
 
-function parseImpactDirectives(text, { sourceId, line } = {}) {
+// The compatibility path exposes only lookup capabilities; never allow a caller to
+// mutate registrations shared by unrelated runtimes via buildImpactIndex().registry.
+const impactBridgeDefaults = (() => {
+  const { hasSource, resolveLabel, listTargets } = createImpactRegistry();
+  return Object.freeze({ hasSource, resolveLabel, listTargets });
+})();
+
+function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDefaults } = {}) {
   const directives = new Map(), diagnostics = [];
   const diagnostic = (code, token) => diagnostics.push({ code, token, sourceId, line });
   for (const group of impactName(text).split(/[;\n]+/)) {
@@ -1387,7 +1498,7 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
       if (!token || token === '无') continue;
       const label = token.match(/^([^:]+):\s*(.*)$/);
       if (label) {
-        [domain, subkind] = Object.hasOwn(IMPACT_DOMAIN_LABELS, label[1].trim()) ? IMPACT_DOMAIN_LABELS[label[1].trim()] : [];
+        ({ domain, subkind } = registry.resolveLabel(label[1].trim()) ?? {});
         token = label[2].trim();
       }
       if (!domain) { diagnostic('IMPACT_DOMAIN_REQUIRED', raw.trim()); continue; }
@@ -1407,12 +1518,12 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
       if (!Number.isFinite(declared) || (arrows[0] === '↑' && declared < 1) || (arrows[0] === '↓' && declared > 1)) {
         diagnostic('INVALID_IMPACT_MULTIPLIER', token); continue;
       }
-      const multiplier = impactClamp(declared);
+      const multiplier = poolImpactClamp(declared);
       if (multiplier !== declared) diagnostic('IMPACT_MULTIPLIER_CLAMPED', token);
       const key = impactTargetKey(domain, subkind, fullName);
       if (directives.has(key)) diagnostic('DUPLICATE_IMPACT', token);
       directives.set(key, { domain, ...(subkind ? { subkind } : {}), targetName: fullName, multiplier,
-        tier: impactTier(multiplier), guaranteed, sourceId, line });
+        tier: poolImpactTier(multiplier), guaranteed, sourceId, line });
     }
   }
   return { directives: [...directives.values()], diagnostics };
@@ -1420,10 +1531,10 @@ function parseImpactDirectives(text, { sourceId, line } = {}) {
 
 function impactCatalogRows(catalog) { return Array.isArray(catalog) ? catalog : catalog?.all ?? []; }
 
-function buildImpactIndex({ creature, material, plants = material?.plants, classifications = [] } = {}) {
+function buildImpactIndex(catalogs = {}, registry = impactBridgeDefaults) {
   const exact = new Map(), groups = new Map();
-  for (const [domain, subkind, entries] of [['creature', 'monster', creature], ['creature', 'plant', plants], ['material', null, material]]) {
-    for (const entry of impactCatalogRows(entries)) {
+  for (const { domain, subkind, getEntries } of registry.listTargets()) {
+    for (const entry of impactCatalogRows(getEntries(catalogs))) {
       if (!entry?.name || (entry.role && entry.role !== 'entry')) continue;
       const entryId = entry.id ?? entry.codexId ?? entry.sourceKey ?? entry.name;
       const key = impactTargetKey(domain, subkind, entry.name);
@@ -1440,30 +1551,19 @@ function buildImpactIndex({ creature, material, plants = material?.plants, class
     }
   }
   // Registration is explicit and scoped; similarly named prose/categories are never scanned.
-  for (const { domain, subkind, name, targets } of classifications) {
+  for (const { domain, subkind, name, targets } of catalogs.classifications ?? []) {
     const key = impactTargetKey(domain, subkind, name);
     const matching = [...new Set(targets ?? [])].flatMap(target => [...(exact.get(impactTargetKey(domain, subkind, target))?.values() ?? [])]);
     if (!groups.has(key)) groups.set(key, matching);
     else groups.set(key, null); // duplicate classification declarations are ambiguous
   }
-  return { exact, groups };
+  return { exact, groups, registry };
 }
 
 function impactSiteKey(site) {
   const loc = site?.location ?? site;
   if (!loc?.regionId) return null;
   return JSON.stringify([loc.regionId, loc.subRegionId ?? '', impactName(loc.landmark?.id ?? loc.landmark?.name ?? loc.siteName ?? loc.raw)]);
-}
-
-function impactUniqueContributions(contributions, diagnose) {
-  const result = new Map();
-  for (const row of contributions ?? []) {
-    if (!row || !Number.isFinite(row.multiplier)) continue;
-    const key = row.sourceId != null && row.entryId != null ? JSON.stringify([row.appliesAtSlot, row.scope, row.sourceId, row.entryId]) : Symbol();
-    if (result.has(key)) diagnose?.(row);
-    result.set(key, row);
-  }
-  return [...result.values()];
 }
 
 function resolveImpacts(directives, index, site = {}) {
@@ -1488,7 +1588,7 @@ function resolveImpacts(directives, index, site = {}) {
         localGatePassed, guaranteedEffective: directive.guaranteed && localGatePassed });
     }
   }
-  return { contributions: impactUniqueContributions(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
+  return { contributions: poolUniqueImpacts(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
 }
 
 // Feed only actual current-site weather/local/global and the picked phenomenon, not forecasts or its eligible pool.
@@ -1502,35 +1602,20 @@ function collectImpactContributions(sources, index, site = {}) {
     if (!sourceId || entry.disabled || !entry.impactText || source.stage === '平息' || entry.stage === '平息'
       || (source.siteKey != null && source.siteKey !== siteKey)
       || (source.appliesAtSlot != null && source.appliesAtSlot !== site.appliesAtSlot)
-      || !['weather', 'phenology'].includes(source.sourceDomain)) continue;
-    const parsed = parseImpactDirectives(entry.impactText, { sourceId, line: entry.impactLine ?? entry.w3?.impactLine });
+      || !(index?.registry ?? impactBridgeDefaults).hasSource(source.sourceDomain)) continue;
+    const parsed = parseImpactDirectives(entry.impactText, { sourceId, line: entry.impactLine ?? entry.w3?.impactLine, registry: index?.registry });
     const resolved = resolveImpacts(parsed.directives, index, { ...site, siteKey, sourceId, sourceName: entry.name,
       sourceDomain: source.sourceDomain, scope: source.scope ?? siteKey });
     diagnostics.push(...parsed.diagnostics, ...resolved.diagnostics);
     contributions.push(...resolved.contributions);
   }
-  return { contributions: impactUniqueContributions(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
+  return { contributions: poolUniqueImpacts(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
 }
 
 function impactContributionsFor(contributions, entryId, { domain, subkind, siteKey, appliesAtSlot } = {}) {
   return (contributions ?? []).filter(row => row.entryId === entryId && (!domain || row.domain === domain)
     && (!subkind || row.subkind === subkind) && (row.siteKey == null || row.siteKey === siteKey)
     && (row.appliesAtSlot == null || row.appliesAtSlot === appliesAtSlot));
-}
-
-function combineImpactWeights(contributions, { baseWeight = 1, localGatePassed = true } = {}) {
-  const rows = impactUniqueContributions(contributions);
-  let strongest = 1, positiveBonus = 0, negative = 1, guaranteed = false;
-  for (const row of rows) {
-    const value = impactClamp(row.multiplier);
-    if (value > strongest) { positiveBonus += strongest - 1; strongest = value; }
-    else if (value > 1) positiveBonus += value - 1;
-    else negative = Math.min(negative, value);
-    guaranteed ||= Boolean(row.guaranteed);
-  }
-  const multiplier = impactClamp(Math.min(10, strongest * (1 + .25 * positiveBonus)) * negative);
-  const weight = localGatePassed && Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight * multiplier : 0;
-  return { multiplier, tier: impactTier(multiplier), guaranteed, weight, localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
 }
 
 // ---- saveMigration.js ----
@@ -1648,6 +1733,126 @@ const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
 // Chat variables are JSON data. Arrays replace whole logs on merge-only hosts.
 function vaultRecord(value) {
   return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Storage declarations are the single registration boundary for domain journals
+// and preference schemas. Existing physical keys remain the compatibility layer;
+// declarations only supply their authoritative key/schema metadata.
+const vaultDomainStorageRegistry = new Map();
+const vaultStorageSchemaRegistry = new Map();
+
+// Explicit process-level declarations remain defaults; runtime claims belong to the pool only.
+function createDomainStorageRegistry() {
+  return new Map(Array.from(vaultDomainStorageRegistry, ([id, entries]) => [id, entries.slice()]));
+}
+
+const vaultCreatureJournalKey = 'astaria_creature_journal';
+const PENDING_NEAR_INSPECTIONS_KEY = 'astaria_pending_near_v1';
+const vaultReservedJournalKeys = new Set([
+  ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
+  'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables', PENDING_NEAR_INSPECTIONS_KEY,
+  'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
+  'astaria_custom_landmarks', 'astaria_material_inject', 'astaria_next_turn_cues_v1',
+  'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_chase_pins',
+  'astaria_weather_codex', 'astaria_weather_eternal_mode', 'astaria_weather_history',
+  'astaria_weather_inject', 'astaria_weather_mage_bias', 'astaria_weather_memo',
+  'astaria_weather_memo_share', 'astaria_weather_seed', 'astaria_weather_state'
+]);
+
+function validateDomainJournalKey(key, id) {
+  // Accept only a flat, literal key. Do not coerce or normalize the stored spelling.
+  if (typeof key !== 'string' || !/^[a-z0-9_-]+$/i.test(key) || key !== key.trim()) {
+    throw new TypeError('Invalid journal key: expected a flat, non-empty string key');
+  }
+  const name = key.toLowerCase();
+  if (vaultReservedJournalKeys.has(name) || /^(?:__astaria|__aw_|aw_|astaria_inject_)/.test(name)
+      || (name === vaultCreatureJournalKey && !(id === 'creature' && key === vaultCreatureJournalKey))) {
+    throw new TypeError(`Reserved journal key: ${key}`);
+  }
+  return key;
+}
+
+function resolveDomainJournalKey(id, persistence) {
+  const declared = persistence?.journalKey;
+  if (declared !== undefined) validateDomainJournalKey(declared, id);
+  if (id === 'creature') {
+    if (declared !== undefined && declared !== vaultCreatureJournalKey) {
+      throw new TypeError(`Creature journal key must be ${vaultCreatureJournalKey}`);
+    }
+    return vaultCreatureJournalKey;
+  }
+  return declared ?? (persistence?.storageMode === 'namespaced'
+    ? validateDomainJournalKey(`astaria_domain_${id}_journal`, id) : undefined);
+}
+
+function assertDomainJournalKeyOwner(owners, key, id) {
+  const name = key.toLowerCase();
+  const owner = owners.get(name);
+  if (owner !== undefined && owner !== id) {
+    throw new Error(`Duplicate journal key ${key}: owned by ${owner}, not ${id}`);
+  }
+  owners.set(name, id);
+}
+
+function registerDomainStorage(descriptor, scope = vaultDomainStorageRegistry) {
+  if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
+    throw new TypeError('Invalid domain storage descriptor');
+  }
+  const id = String(descriptor.id || '').trim();
+  if (!/^[a-z][a-z0-9_]*$/.test(id)) throw new TypeError('Invalid domain storage id');
+  const storageMode = descriptor.storageMode || descriptor.persistence?.storageMode || 'namespaced';
+  const journalKey = [descriptor.journalKey, descriptor.journal?.key, descriptor.persistence?.journalKey]
+    .find(key => key !== undefined);
+  const key = resolveDomainJournalKey(id, { storageMode: 'namespaced', journalKey });
+  // Keep prior, restorable registrations reserved as well as the active ones.
+  const owners = new Map();
+  for (const registrations of scope.values()) {
+    for (const entry of registrations) {
+      if (entry.journalKey.toLowerCase() === key.toLowerCase()) {
+        assertDomainJournalKeyOwner(owners, entry.journalKey, entry.id);
+      }
+    }
+  }
+  assertDomainJournalKeyOwner(owners, key, id);
+  const normalized = Object.freeze({ ...descriptor, id, journalKey: key, storageMode });
+  const registrations = scope.get(id) || [];
+  registrations.push(normalized);
+  scope.set(id, registrations);
+  return () => {
+    const index = registrations.indexOf(normalized);
+    if (index < 0) return false;
+    registrations.splice(index, 1);
+    if (!registrations.length) scope.delete(id);
+    return true;
+  };
+}
+
+function listDomainStorageDescriptors(scope = vaultDomainStorageRegistry) {
+  return Object.freeze([...scope.values()].map(registrations => registrations.at(-1)));
+}
+
+function domainStorageJournalKeys(scope = vaultDomainStorageRegistry) {
+  return [...new Set(listDomainStorageDescriptors(scope).map(descriptor => descriptor.journalKey))];
+}
+
+function vaultFreezeStorageSchema(value) {
+  if (!value || typeof value !== 'object') return value;
+  for (const child of Object.values(value)) vaultFreezeStorageSchema(child);
+  return Object.isFrozen(value) ? value : Object.freeze(value);
+}
+
+function registerStorageSchema(kind, schema) {
+  const name = String(kind || '').trim();
+  if (!name || !schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    throw new TypeError('Invalid storage schema');
+  }
+  const normalized = vaultFreezeStorageSchema({ ...schema, kind: name });
+  vaultStorageSchemaRegistry.set(name, normalized);
+  return normalized;
+}
+
+function getStorageSchema(kind) {
+  return vaultStorageSchemaRegistry.get(String(kind || '').trim()) || null;
 }
 
 function vaultDropsKeys(previous, next) {
@@ -1796,9 +2001,13 @@ function createChatVarVault(host) {
   }
 
   function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal'], options = {}) {
-    if(!Array.isArray(journalKeys)){options=journalKeys||{};journalKeys=['astaria_creature_journal'];}
+    if(!Array.isArray(journalKeys)){
+      options=journalKeys||{};
+      journalKeys=['astaria_creature_journal'];
+    }
     const {creatureEntries=[],replayCreature}=options;
     if (!active) throw new Error('Floor rollback requires a chat transaction');
+    for (const key of journalKeys) validateDomainJournalKey(key, key === vaultCreatureJournalKey ? 'creature' : undefined);
     const vars = chatHost.getVariables(scope);
     const raw = vars.astaria_weather_history;
     const history = Array.isArray(raw) ? raw : Object.entries(raw || {}).map(([id, snapshot]) => ({ msgId: Number(id), snapshot }));
@@ -1847,6 +2056,14 @@ function createChatVarVault(host) {
       const rows = vars[key];
       if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
     }
+    const reservations = vars[PENDING_NEAR_INSPECTIONS_KEY];
+    if (Array.isArray(reservations) && reservations.some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)) {
+      patch[PENDING_NEAR_INSPECTIONS_KEY] = reservations.filter(row => row?.requestedAtFloor <= cutoff).map(row => {
+        if (!(row.resolvedAtFloor > cutoff)) return row;
+        const { resolvedAtFloor, status, ...pending } = row;
+        return { ...pending, status: 'pendingNear' };
+      });
+    }
     const cues=vars.astaria_next_turn_cues_v1;
     if(Array.isArray(cues)&&cues.some(row=>row?.status==='consumed'&&row.consumedAtMsgId>cutoff)) {
       patch.astaria_next_turn_cues_v1=cues.map(row=>{
@@ -1878,7 +2095,11 @@ function createChatVarVault(host) {
     clearChatCache: invalidateChatReadCache,
     getSnapshot: () => chatHost.getVariables({ type: 'chat' }),
     getStagedView: () => active ? chatHost.getVariables({ type: 'chat' }) : cachedChatVariables(),
-    getRevision: () => chatReadRevision
+    getRevision({ refreshSource = false } = {}) {
+      // Check tracked top-level replacements without cloning the chat snapshot.
+      if (refreshSource && !active) syncChatReadSource();
+      return chatReadRevision;
+    }
   };
   vaultByHostFacade.set(chatHost, vault);
   return vault;
@@ -1992,14 +2213,20 @@ function createUiLayoutVault(storage) {
   };
 }
 
-const W3_WAKE_QUOTA_KEY = 'aw_wake_quota_v1';
-const W3_WAKE_QUOTA_FIELDS = Object.freeze({
-  greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
-  greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 4000],
-  capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
+const W3_WAKE_QUOTA_SCHEMA = registerStorageSchema('wakeQuota', {
+  key: 'aw_wake_quota_v1', version: 1,
+  fields: Object.freeze({
+    greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
+    greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 4000],
+    capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
+  }),
+  defaults: Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1}),
+  aliases: Object.freeze({scanFloors:'greenLightScanFloors',scanCharsPerFloor:'greenLightScanCharsPerFloor',cooldownTurns:'greenLightCooldownTurns',allowAliases:'greenLightAllowAliases',maxTotalItems:'greenLightMaxTotal',tokenBudget:'greenLightTokenBudget'})
 });
-const W3_WAKE_QUOTA_DEFAULT = Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1});
-const W3_WAKE_QUOTA_ALIASES = Object.freeze({scanFloors:'greenLightScanFloors',scanCharsPerFloor:'greenLightScanCharsPerFloor',cooldownTurns:'greenLightCooldownTurns',allowAliases:'greenLightAllowAliases',maxTotalItems:'greenLightMaxTotal',tokenBudget:'greenLightTokenBudget'});
+const W3_WAKE_QUOTA_KEY = W3_WAKE_QUOTA_SCHEMA.key;
+const W3_WAKE_QUOTA_FIELDS = W3_WAKE_QUOTA_SCHEMA.fields;
+const W3_WAKE_QUOTA_DEFAULT = W3_WAKE_QUOTA_SCHEMA.defaults;
+const W3_WAKE_QUOTA_ALIASES = W3_WAKE_QUOTA_SCHEMA.aliases;
 let w3WakeWriteQueue = Promise.resolve();
 function w3WakeQuotaValid(key, value) {
   if (key === 'greenLightAllowAliases') return typeof value === 'boolean';
@@ -2026,9 +2253,15 @@ function w3WakeQuotaNormalize(raw) {
   return Object.freeze(out);
 }
 
-const W3_FREQUENCY_KEY = 'aw_freq_regulator_v1';
-const W3_FREQUENCY_FIELDS = Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']);
-const W3_FREQUENCY_PRESETS = Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8});
+const W3_FREQUENCY_SCHEMA = registerStorageSchema('frequency', {
+  key: 'aw_freq_regulator_v1', version: 1,
+  fields: Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']),
+  min: 0, max: 2, precision: 1,
+  presets: Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8})
+});
+const W3_FREQUENCY_KEY = W3_FREQUENCY_SCHEMA.key;
+const W3_FREQUENCY_FIELDS = W3_FREQUENCY_SCHEMA.fields;
+const W3_FREQUENCY_PRESETS = W3_FREQUENCY_SCHEMA.presets;
 
 function vaultFrequencyPreset(preset = 'balanced') {
   return {version:1,preset,...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,W3_FREQUENCY_PRESETS[preset]]))};
@@ -2139,23 +2372,23 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
   function resetWakeQuotaConfig(opts={}) { const patch=Object.fromEntries(Object.keys(W3_WAKE_QUOTA_FIELDS).map(key=>[key,W3_WAKE_QUOTA_DEFAULT[key]])); patch.greenLightAllowAliases=true; return setWakeQuotaConfig(patch,opts); }
   try {
     const saved = JSON.parse(layout.getItem(W3_FREQUENCY_KEY) || 'null');
-    if (saved?.version === 1 && W3_FREQUENCY_FIELDS.every(key=>typeof saved[key] === 'number' && Number.isFinite(saved[key]) && saved[key]>=0 && saved[key]<=2)) {
+    if (saved?.version === W3_FREQUENCY_SCHEMA.version && W3_FREQUENCY_FIELDS.every(key=>typeof saved[key] === 'number' && Number.isFinite(saved[key]) && saved[key]>=W3_FREQUENCY_SCHEMA.min && saved[key]<=W3_FREQUENCY_SCHEMA.max)) {
       triggerFrequency = Object.freeze(Object.hasOwn(W3_FREQUENCY_PRESETS,saved.preset) ? vaultFrequencyPreset(saved.preset) :
         {version:1,preset:'custom',...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,saved[key]]))});
     }
   } catch { /* damaged/missing preferences use the balanced preset */ }
   function setTriggerFrequencyConfig(partial) {
     if (!vaultRecord(partial)) throw new TypeError('Expected a frequency settings object');
-    if (partial.version !== undefined && partial.version !== 1) throw new RangeError('Unsupported frequency settings version');
+    if (partial.version !== undefined && partial.version !== W3_FREQUENCY_SCHEMA.version) throw new RangeError('Unsupported frequency settings version');
     const preset = partial.preset;
     if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(W3_FREQUENCY_PRESETS,preset)) throw new RangeError('Unknown frequency preset');
     const next = preset && preset !== 'custom' ? vaultFrequencyPreset(preset) : {...triggerFrequency};
     for (const key of W3_FREQUENCY_FIELDS) {
       if (!Object.hasOwn(partial,key)) continue;
       const value = partial[key];
-      if (!Number.isFinite(value) || value<0 || value>2) throw new RangeError(`Invalid frequency: ${key}`);
+      if (!Number.isFinite(value) || value<W3_FREQUENCY_SCHEMA.min || value>W3_FREQUENCY_SCHEMA.max) throw new RangeError(`Invalid frequency: ${key}`);
       if (preset && preset !== 'custom' && value === next[key]) continue;
-      next[key] = Math.round(value*10)/10;
+      next[key] = Math.round(value * (10 ** W3_FREQUENCY_SCHEMA.precision)) / (10 ** W3_FREQUENCY_SCHEMA.precision);
       next.preset = 'custom';
     }
     if (preset === 'custom') next.preset = 'custom';
@@ -3178,15 +3411,25 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
   const subRegionIds=poolAdmUnique(subs.map(x=>x.id).filter(Boolean));
   const excludedRegionIds=poolAdmList(fields['排除大区']).map(x=>poolAdmResolveToken(x,'region',effectiveGeo)).filter(Boolean);
   const excludedSubRegionIds=poolAdmList(fields['排除子区']).map(x=>poolAdmResolveToken(x,'subregion',effectiveGeo)).filter(Boolean);
-  return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved)});
+  // Retain the authored tier and token before resolving aliases or expanding parent IDs.
+  const regionTokens=regions.map(x=>x.token), subRegionTokens=subs.map(x=>x.token), placeTokens=places.map(x=>x.term);
+  const localLabels=tokens=>Object.freeze(poolAdmUnique(tokens.filter(token=>token!=='全大陆')));
+  const authoredGeo=Object.freeze({regions:localLabels(regionTokens),subRegions:localLabels(subRegionTokens),places:localLabels(placeTokens),
+    macroScopes:Object.freeze([...regionTokens,...subRegionTokens,...placeTokens].includes('全大陆')?['全大陆']:[])});
+  return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved),authoredGeo});
 }
 function poolAdmMatchGeo(scope,site={}){
   if(!scope)return true;
   const rid=site.regionId,sid=site.geoScopeSubRegionId===undefined?site.subRegionId:site.geoScopeSubRegionId;
   const raw=site.raw||site.siteName||'';
   const terms=poolAdmList([...(site.landmarkTerms||[]),site.landmark?.name||'',raw]);
-  const leaf=poolAdmText(raw).split(/[·>＞/／]+/).at(-1)?.trim();
-  const hasTerm=term=>terms.includes(term)||leaf===term;
+  const parts=poolAdmText(raw).split(/[-－—·>＞/／\s]+/).filter(Boolean);
+  const leaf=parts.at(-1)||'';
+  const suffix=GEO_SITE_TERRAIN_PATTERNS.outskirtsSuffix;
+  const base=suffix.test(leaf) ? leaf.replace(suffix,'') : '';
+  const settlementBase=leaf.replace(/(?<=[镇城])(?:内|外)$/,'');
+  const adjacentPlace=!base && suffix.test(leaf) ? parts.at(-2) : '';
+  const hasTerm=term=>terms.includes(term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
   if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
   if(scope.excludedPlaces?.some(hasTerm))return false;
   if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;
@@ -3251,9 +3494,10 @@ function poolAdmResourceWeight(value) {
   return Number.isFinite(weight) ? weight : undefined;
 }
 function poolAdmField(entry,key){return entry?.fields?.[key]??entry?.rule?.[key]??entry?.[key];}
-function poolAdmBadge(channel,reason){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
+function poolAdmBadge(channel,reason){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
 function poolAdmResolve(entry,domainSpec={}){
   const name=poolAdmText(entry?.name), domain=domainSpec.id||entry?.domain;
+  const plant=domain==='plant'||entry?.subkind==='plant';
   const hasContent=Boolean(name&&(entry?.body||entry?.summary||entry?.content||entry?.fields));
   if(!hasContent)return Object.freeze({wikiEligible:false,poolEligible:false,channel:'codex_only',badgeText:'非内容档案',reason:'invalid_record',scheduleKind:'none'});
   if(entry?.disabled)return Object.freeze({wikiEligible:true,poolEligible:false,channel:'codex_only',badgeText:'原书已停用',reason:'disabled',scheduleKind:'none'});
@@ -3262,13 +3506,14 @@ function poolAdmResolve(entry,domainSpec={}){
   let channel=null,reason='admitted',scheduleKind='random';
   if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
   else if(/^(按需唤醒|伴生唤醒)$/.test(ex)){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
-  else if(ex&&domain==='creature'&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
+  else if(ex&&domain==='creature'&&!plant&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
   else if(/^(周期固定|星历固定)$/.test(ex)&&domain==='weather'&&entry.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
   else if(ex){channel='codex_only';reason='unsupported_channel';scheduleKind='none';}
-  else if(domainSpec.defaultChannel==='impact_only'){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
+  else if(!plant&&(domain==='material'||domainSpec.defaultChannel==='impact_only')){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
   else if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.some(p=>p.parents.length)&&entry.rule?.pool?.channel!=='global_fixed'){channel='codex_only';reason='empty_geo_scope';scheduleKind='none';}
   else if(entry?.rule?.pool?.randomEligible===false||typeof domainSpec.hasPoolPrerequisites==='function'&&!domainSpec.hasPoolPrerequisites(entry)){channel='codex_only';reason='missing_pool_contract';scheduleKind='none';}
   else if(domain==='weather'&&entry?.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
+  else if(plant)channel='plant_pool';
   else if(domain==='creature'&&/魔宠|使魔|伴生/.test(String(poolAdmField(entry,'生物分类')||entry.classification||''))){channel='companion';}
   else channel=domainSpec.classifyChannel?domainSpec.classifyChannel(entry):domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?'wild_encounter':domainSpec.defaultChannel||'wild_encounter';
   const poolEligible=!['codex_only','impact_only'].includes(channel);
@@ -3386,10 +3631,10 @@ function parseSafeNaturalYaml(split){
       return {kind:'scalar',text:decode(s,line,path),line};
     };
     try{
-      total+=span.text.length;
+      total+=span.text.length+(span.w3Literal?.length||0);
       if(total>65536)fail('YAML_LIMIT_EXCEEDED',span.line,sectionPath,'单条卡片规则文本超过 65536 字符。','缩短结构化规则区。');
       const rows=span.text.split(/\r?\n/).flatMap((s,i)=>{
-        const line=span.line+i,pad=/^[ \t]*/.exec(s)[0];if(pad.includes('\t'))unsafe(line,sectionPath);
+        const line=span.w3LineMap?.[i-1]??(span.line+i),pad=/^[ \t]*/.exec(s)[0];if(pad.includes('\t'))unsafe(line,sectionPath);
         const text=xsmYamlComment(s.slice(pad.length));return text.trim()?[{line,indent:pad.length,text}]:[];
       });
       let at=0;
@@ -3419,7 +3664,15 @@ function parseSafeNaturalYaml(split){
         return {kind:'map',line,entries};
       }
       if(!rows.length)continue;
-      const row=rows[at++],[key,text]=keyVal(row.text,row.line,sectionPath),value=valueOf(text,row,sectionPath,0);
+      const row=rows[at++],[key,text]=keyVal(row.text,row.line,sectionPath);
+      // W3 flat fields are dossier literals, not YAML (e.g. sky expressions and impact prose).
+      // W3 structured fields instead use the same bounded map/flow parser as natural YAML.
+      let value;
+      if(span.w3Literal!==undefined){
+        budget(row.line,sectionPath,0);
+        value={kind:'scalar',line:row.line,text:span.w3Literal};
+        at=rows.length;
+      }else value=valueOf(text,row,sectionPath,0);
       if(at!==rows.length)syntax(rows[at].line,sectionPath);
       ast.push({kind:'map',entries:[{key,line:row.line,value,...(span.dossier?{dossier:true}:{})}],line:row.line});
     }catch(e){diagnostics.push(e.diag||xsmYamlDiagnostic('INVALID_YAML_SYNTAX',span.line,sectionPath,'无法解析规则节。','核对冒号、引号和缩进。'));}
@@ -3468,6 +3721,7 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     return multi?[...new Set(result)]:result[0];
   }
   function readInterval(n,p,s,slot=false){
+    const invalid=()=>report('INVALID_AXIS_RANGE',n,p,'轴区间无效或超出允许范围。','使用合法的闭区间并核对允许范围。');
     const word=xsmYamlScalar(n),preset=slot&&xsmYamlOwn(xsmYamlLexicon.levels.slot,word)?xsmYamlLexicon.levels.slot[word]:null;
     let input=word??'',a,b,open=false;
     const textUnits=(n.kind==='list'?words(n).join(' '):input).match(/℃|°C|[%％]|时段|[天日槽]/g)||[];
@@ -3477,10 +3731,13 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     if(preset)[a,b]=preset;
     else if(n.kind==='list'&&n.items.length===2){const vs=words(n).map(clean);if(vs.every(x=>new RegExp(`^${xsmYamlNumber}$`).test(x)))[a,b]=vs.map(Number);}
     else if(slot&&(open=Boolean(match(`^\\[\\s*(${xsmYamlNumber})\\s*[,，]\\s*(${xsmYamlNumber})\\s*\\)$`))))[,a,b]=match(`^\\[\\s*(${xsmYamlNumber})\\s*[,，]\\s*(${xsmYamlNumber})\\s*\\)$`).map(Number);
-    else {
+    else if(s.w3Axis&&match(`^[\\[(]\\s*(${xsmYamlNumber})\\s*[,，]\\s*(${xsmYamlNumber})\\s*[\\])]$`)){
+      [,a,b]=match(`^[\\[(]\\s*(${xsmYamlNumber})\\s*[,，]\\s*(${xsmYamlNumber})\\s*[\\])]$`).map(Number);
+    }else {
       const pair=match(`^(${xsmYamlNumber})\\s*(?:~|～|至|\\.\\.|[-–—])\\s*(${xsmYamlNumber})$`),lo=match(`^(?:>=|≥|不低于)\\s*(${xsmYamlNumber})$`)||match(`^(${xsmYamlNumber})\\+$`),hi=!slot&&match(`^(?:<=|≤|不高于)\\s*(${xsmYamlNumber})$`);
       if(pair){a=+pair[1];b=+pair[2];}else if(lo){a=+lo[1];if(!slot)b=s.range[1];}else if(hi){a=s.range[0];b=+hi[1];}
     }
+    if(s.w3Axis&&(!Number.isFinite(a)||!Number.isFinite(b)||a>b||a<s.range[0]||b>s.range[1])){invalid();return;}
     if(!Number.isFinite(a)||b!==undefined&&!Number.isFinite(b)){report(slot?'SLOT_BOUNDS_INVALID':'INVALID_INTERVAL_SYNTAX',n,p,`「${p}」区间写法无效。`,slot?'例：45~88、[45,88) 或 >=88。':'例：30~79、[30,79] 或 >=65。');return;}
     if(b!==undefined&&a>b){report('INTERVAL_REVERSED',n,p,`「${p}」下限 ${a} 大于上限 ${b}。`,`若确需该范围，改为 ${b}~${a}。`);return;}
     const [min,max]=s.range;
@@ -3610,7 +3867,12 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     pending.push({space:spaces[parent],key:s.key,target:s.target,fieldPath,line:row.line,value:v??null,status:s.status==='reserved'?'reserved':v===undefined?'invalid':'valid',spec:s,fallback,...(row.dossier?{dossier:true}:{})});
   }
   const dossierGeo={};
-  for(const root of parsed.ast)for(const row of root.entries){
+  if(parsed.w3)xsmYamlNormalizeW3(parsed.ast.flatMap(root=>root.entries),domain,effectiveGeo,{
+    report,unknown,readInterval,emit:(row,space,key,target,value,fieldPath=row.key)=>pending.push({
+      space,key,target,fieldPath,line:row.line,value:value??null,status:value===undefined?'invalid':'valid',w3:true
+    })
+  });
+  else for(const root of parsed.ast)for(const row of root.entries){
     if(row.dossier){
       const {geo,fields: specs}=xsmYamlLexicon.weatherDossier;
       const target=geo.includes(row.key)?['geo','dossierScope']:specs[row.key];
@@ -3688,7 +3950,8 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     if(seen.has(key)&&i.status==='valid'){duplicate(i,i.fieldPath,seen.get(key));i.status='invalid';}if(i.status==='valid')seen.set(key,i);
     items.push(i);
   }
-  return {version:1,domain,items,diagnostics:xsmYamlOrdered(diagnostics)};
+  return {version:1,domain,items,diagnostics:xsmYamlOrdered(diagnostics),
+    ...(parsed.w3?{sourceLayer:1,protocol:xsmYamlProtocols[domain]||'custom-rules'}:{})};
 }
 
 function validateXsmIR(ir){
@@ -3698,17 +3961,39 @@ function validateXsmIR(ir){
   const warn=(i,msg)=>diagnostics.push(xsmYamlWarn('UNIMPLEMENTED_ENGINE_CAPABILITY',i.line,i.fieldPath,msg,'改用当前域已接通的单项声明，或保留原文等待引擎支持。'));
   let geoDenied=false;
   const groups={};
+  const contradiction=(i,message)=>diagnostics.push(xsmYamlDiagnostic('CONTRADICTORY_GATES',i.line,i.fieldPath,message,'移除冲突约束。'));
+  let geoScope;
   for(const i of valid){
     const v=i.value,k=i.key;
     if((k==='全局显现'&&v==='always'||k==='抽选通道'&&v==='global_fixed')&&valid.some(j=>j.space==='gate'&&!['星穹条件','适用大区','全域大区','排除大区'].includes(j.key))){
       warn(i,'固定全陆广播不执行这些普通门控；已忽略固定广播请求。');continue;
     }
-    if(d==='weather'&&!i.dossier&&(at('天象层级')?.value||ir.tier)==='disaster'&&i.space==='gate'&&!['适用大区','全域大区','适用子区','排除大区','排除子区'].includes(k)){warn(i,'宿主强制灾厄不执行常规概率门控。');continue;}
+    if(d==='weather'&&!i.dossier&&!i.w3&&(at('天象层级')?.value||ir.tier)==='disaster'&&i.space==='gate'&&!['适用大区','全域大区','适用子区','排除大区','排除子区'].includes(k)){warn(i,'宿主强制灾厄不执行常规概率门控。');continue;}
     if(k==='伴生修正'&&v&&(at('生态位阶')?.value||ir.authorityTier)!=='apex_sovereign'){warn(i,'仅霸主尊位能生产同轮伴生偏移。');continue;}
+    if(i.w3&&k==='地理范围'){
+      geoScope=v;
+      geoDenied=Boolean(v.unresolved.length&&!v.regionIds.length&&!v.subRegionIds.length&&!v.places.some(place=>place.parents.length));
+      // Free-form places can still match by name within a valid authored scope.
+      if(geoDenied)diagnostics.push(xsmYamlDiagnostic('UNKNOWN_GEO_NAME',i.line,i.fieldPath,
+        `地理范围无法解析：${v.unresolved.join('、')}。`,'改用唯一有效的大区、子区或地标名称。'));
+      if((!v.unrestricted&&v.wholeRegionIds.some(id=>v.excludedRegionIds.includes(id)))||v.subRegionIds.some(id=>v.excludedSubRegionIds.includes(id)))
+        contradiction(i,'地理范围同时允许并排除了同一地点。');
+    }
+    if(i.w3&&k==='时令'&&v.allowedMonths.some(month=>v.excludedMonths.includes(month)))contradiction(i,'时令同时允许并排除了同一月份。');
+    if(i.w3&&k==='天色前提'){
+      const singletons=v.filter(group=>group.length===1).map(group=>group[0]);
+      if(singletons.some(a=>singletons.some(b=>a.kind===b.kind&&a.value===b.value&&a.not!==b.not)))
+        contradiction(i,'天色前提同时要求并排除了同一条件。');
+    }
     if(!i.target.length)continue;
     if(v&&typeof v==='object'&&v.closure==='[]'){
       if(d==='phenology'&&i.target[0]==='safetyMin'){patch.safetyMin=v.min;patch.safetyMax=v.max;}
-      else xsmYamlSet(patch,i.target,[v.min,v.max]);
+      else {
+        const before=i.w3&&i.target[0]==='plantAxisGate'&&xsmYamlGet(patch,i.target);
+        const range=before?[Math.max(before[0],v.min),Math.min(before[1],v.max)]:[v.min,v.max];
+        if(range[0]>range[1])contradiction(i,'同一轴的两个范围不相交。');
+        xsmYamlSet(patch,i.target,range);
+      }
     }else if(v&&xsmYamlOwn(v,'restricted')&&Array.isArray(v.ids)){
       if(['适用大区','适用子区','全域大区'].includes(k)&&v.restricted&&!v.ids.length)geoDenied=true;
       xsmYamlSet(patch,i.target,v.ids.length?v.ids:[]);
@@ -3718,7 +4003,7 @@ function validateXsmIR(ir){
       groups[k==='前置天气'?'weather':'special']=k==='前置天气'?(v||[]):v.map(x=>`name:${x}`);
     }else if(d==='phenology'&&k==='排除天气'){
       xsmYamlSet(patch,i.target,(v||[]).filter(s=>!s.includes(':')));xsmYamlSet(patch,['conditions','excludeWeather'],(v||[]).filter(s=>s.includes(':')));
-    }else if(d==='phenology'&&i.target[0]==='nightOnly'){
+    }else if(d==='phenology'&&!i.w3&&i.target[0]==='nightOnly'){
       if(!at('仅限夜间')||k==='仅限夜间'){patch.nightOnly=v;xsmYamlSet(patch,['conditions','nightOnly'],v);}
     }else if(k==='槽位门限')xsmYamlSet(patch,i.target,v.map(({slot,value:{min,max}})=>({slot,stage:min>=88?'high':'custom',min,...(max!==undefined?{max}:{})})));
     else if(k==='槽位推力')xsmYamlSet(patch,i.target,Object.fromEntries(v.map(x=>[x.slot,x.value])));
@@ -3734,42 +4019,54 @@ function validateXsmIR(ir){
     if(overlap.length){const last=p.line>q.line?p:q;diagnostics.push(xsmYamlDiagnostic('CONTRADICTORY_GATES',last.line,last.fieldPath,`「${a}」与「${b}」含相同值。`,'移除重复的允许或排除值；运行时保留两道限制。'));}
   }
   if(at('仅限夜间')&&at('触发时段')&&at('仅限夜间').value!==at('触发时段').value){const i=at('触发时段');diagnostics.push(xsmYamlDiagnostic('CONTRADICTORY_GATES',i.line,i.fieldPath,'触发时段与仅限夜间不一致。','删除一项或统一为夜间。'));}
-  return {ir,patch,geoDenied,diagnostics:xsmYamlOrdered(diagnostics)};
+  if(ir.sourceLayer===1&&d==='creature'&&patch.ecologicalProfile)patch.ecologicalProfile.preferences??={};
+  if(ir.sourceLayer===1&&d==='plant'){
+    const axes=patch.plantAxisGate?.axes||{};
+    patch.plantAxisGate={valid:!diagnostics.some(diag=>diag.severity==='error'&&/^(?:三维约束|三维偏好)(?:\.|$)/.test(diag.fieldPath)),axes};
+  }
+  return {ir,patch,geoDenied,diagnostics:xsmYamlOrdered(diagnostics),...(geoScope?{geoScope}:{})};
 }
 
 function xsmYamlLeafRecords(validated){
   const {ir,patch}=validated,out={};
   for(const item of ir.items){
-    if(item.status!=='valid'||!item.target.length)continue;
+    if(item.status!=='valid')continue;
+    if(item.w3&&item.key==='地理范围')out.geoScope={layer:1,line:item.line,fieldPath:item.fieldPath};
+    if(!item.target.length)continue;
     const paths=[item.target];
     if(item.key==='安全度'&&ir.domain==='phenology')paths.push(['safetyMax']);
     if(item.key==='前置天气'&&ir.domain==='weather')paths.push(['sky','weatherCondition']);
     if(item.key==='触发时段'&&ir.domain==='weather')paths.push(['time','allowedPeriods']);
     if(item.key==='适用大区'&&ir.domain==='weather')paths.push(['geo','allowedRegions']);
-    if(item.target[0]==='nightOnly')paths.push(['conditions','nightOnly']);
+    if(!item.w3&&item.target[0]==='nightOnly')paths.push(['conditions','nightOnly']);
     if(['冷暖底限','水域依赖'].includes(item.key))paths.splice(0,1,...Object.keys(item.value).map(k=>['ecologicalProfile',k]));
     if(item.key==='排除天气'&&ir.domain==='phenology')paths.push(['conditions','excludeWeather']);
     const record=(value,path)=>{
       if(value===undefined)return;
       if(value&&typeof value==='object'&&!Array.isArray(value)){for(const [k,v] of Object.entries(value))record(v,[...path,k]);}
-      else out[path.join('.')]={layer:3,line:item.line,fieldPath:item.fieldPath};
+      else out[path.join('.')]={layer:item.w3?1:3,line:item.line,fieldPath:item.fieldPath};
     };
     for(const path of paths)record(xsmYamlGet(patch,path),path);
+  }
+  if(ir.sourceLayer===1&&patch.plantAxisGate){
+    const first=ir.items.find(item=>item.target[0]==='plantAxisGate')||validated.diagnostics.find(diag=>/^三维(?:约束|偏好)/.test(diag.fieldPath));
+    if(first)out['plantAxisGate.valid']={layer:1,line:first.line,fieldPath:first.fieldPath};
   }
   return out;
 }
 
 function mergeThreeLayerRules(inferred,legacy,validated){
-  const patch=validated.patch,rule=xsmYamlMerge(inferred,legacy,patch),diagnostics=[...validated.diagnostics];
+  const {patch,ir}=validated,isDossier=ir.sourceLayer===1;
+  const rule=xsmYamlMerge(inferred,...(isDossier?[patch,legacy]:[legacy,patch])),diagnostics=[...validated.diagnostics];
   const conflictReported=new Set();
   for(const [path,item] of Object.entries(xsmYamlLeafRecords(validated))){
     const keys=path.split('.'),before=xsmYamlGet(legacy,keys),after=xsmYamlGet(patch,keys);
     const identity=`${item.line}:${item.fieldPath}`;
-    if(before!==undefined&&after!==undefined&&!xsmYamlEqual(before,after)&&!conflictReported.has(identity)){
+    if(item.layer===3&&before!==undefined&&after!==undefined&&!xsmYamlEqual(before,after)&&!conflictReported.has(identity)){
       conflictReported.add(identity);diagnostics.push(xsmYamlWarn('LEGACY_BLOCK_OVERRIDDEN',item.line,item.fieldPath,'正文自然 YAML 覆盖了旧规则块中的同名声明。','保留两个格式，或确认后显式选择单一输出格式。'));
     }
   }
-  if(validated.ir.domain==='phenology'&&xsmYamlOwn(patch.conditions,'weatherGroups')){
+  if(!isDossier&&ir.domain==='phenology'&&xsmYamlOwn(patch.conditions,'weatherGroups')){
     const naturalItems=validated.ir.items.filter(i=>i.status==='valid');
     const source=xsmYamlMerge(inferred,legacy).conditions?.weatherGroups||[];
     const existing=source.filter(row=>{
@@ -3783,118 +4080,142 @@ function mergeThreeLayerRules(inferred,legacy,validated){
 }
 function compileXsmNaturalYaml(rawContent,domain,effectiveGeo,context){
   const split=splitEntrySections(rawContent,domain),ir=normalizeToXsmIR(parseSafeNaturalYaml(split),domain,effectiveGeo);
-  return {split,...validateXsmIR({...ir,...context})};
+  const validated=validateXsmIR({...ir,...context});
+  const diagnostics=xsmYamlOrdered(validated.diagnostics);
+  return {split,...validated,diagnostics,hasErrors:diagnostics.some(d=>d.severity==='error'),sourceMap:xsmYamlLeafRecords(validated)};
 }
 
-// V2 worldbooks keep their rule fields as ordinary dossier lines rather than an
-// XSM rule section. Compile one canonical W3 dossier path for every static domain;
-// the raw dossier remains the source of truth and unknown prose is never guessed.
-function w3CompileRules(dossier,domain,effectiveGeo){
-  const fields=dossier?.fields||{}, patch={}, diagnostics=[];
-  const text=(...keys)=>keys.map(key=>String(fields[key]??'').trim()).find(Boolean)||'';
+// W3 is a dossier dialect: only known rule fields are selected from the card.
+// Preserve flat prose and legacy predicates; send structured children through the YAML parser.
+const xsmW3Fields={
+  terrain:['出现地貌','栖息地貌','栖息地','常见地带'], months:['时令','适用月份','适用月份范围'],
+  periods:['出现时段','触发时段','活动时段','显现时机','时段'], sky:['天色前提'],
+  geo:['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带','排除大区','排除子区','排除城市/区域','排除地点'],
+  weather:['天象层级','气象层级','气象图标','图标','三维约束'],
+  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势'],
+  creature:['作息偏好','三维偏好','体型档位','食性角色','社会习性'],
+  resource:['稀有权重','基础权重','权重','来源生物','关联来源','影响','品质与层级'],
+  plant:['植物分类','三维约束','三维偏好'], material:['材料分类']
+};
+const xsmW3Axes={
+  weather:{寒暑:'temp',水汽:'moist',魔力:'magic',摄氏度:'celsius'},
+  creature:{生境安全:'safety',野外安全:'safety',魔力浓度:'mana',魔力:'mana',气候剧烈:'intensity',气候烈度:'intensity'},
+  plant:{寒暑:'temperature',水汽:'moisture',魔力:'mana',魔力浓度:'mana',摄氏度:'celsius',安全:'safety',安全度:'safety',
+    生境安全:'habitatSafety',野外安全:'habitatSafety',气候剧烈:'intensity',气候烈度:'intensity'}
+};
+function xsmYamlW3Sections(dossier,domain){
+  const keys=new Set(['terrain','months','periods','sky','geo',domain,...(['plant','material'].includes(domain)?['resource']:[])].flatMap(k=>xsmW3Fields[k]||[]));
+  const rows=dossier?.recordList||Object.entries(dossier?.fields||{}).map(([key,text])=>({...dossier?.records?.[key],key,text}));
+  return rows.filter(row=>keys.has(row.key)).map(row=>{
+    const {key,line=1}=row,text=String(row.text??'').trim();
+    if(!['三维约束','三维偏好'].includes(key)||!text||/^(?:无|不限)$/.test(text))return {key,line,text:`${key}:`,w3Literal:text};
+    // For actual dossier blocks keep the original line offsets (including blank lines).
+    // W3 also accepts a same-line first pair and semicolons in plant axis fields.
+    const raw=row.rawText??`${key}: ${text}`;
+    const lines=raw.trimStart().replace(/^[^:：]+[:：][ 	]*/,'').split(/\r?\n/);
+    const inline=lines[0].trim().normalize('NFKC');
+    if(inline.startsWith('{')&&lines.length===1)return {key,line,text:`${key}: ${inline}`};
+    const indent=Math.min(...lines.slice(1).filter(s=>s.trim()&&!/^\s*#/.test(s)).map(s=>/^[ \t]*/.exec(s)[0].length));
+    const pairs=lines.flatMap((value,i)=>{
+      if(!value.trim())return [];
+      const pad=/^[ \t]*/.exec(value)[0];
+      const prefix=pad.includes('\t')?pad:' '.repeat(2+(i&&Number.isFinite(indent)?Math.max(0,pad.length-indent):0));
+      const content=value.trim().normalize('NFKC');
+      return (domain==='plant'?xsmYamlTokens(content,';'):[content]).map(part=>({text:prefix+part.trim(),line:line+i}));
+    });
+    return {key,line,text:[`${key}:`,...pairs.map(row=>row.text)].join('\n'),w3LineMap:pairs.map(row=>row.line)};
+  });
+}
+
+function xsmYamlNormalizeW3(rows,domain,effectiveGeo,{report,unknown,readInterval,emit}){
+  const fields=Object.fromEntries(rows.filter(row=>!['三维约束','三维偏好'].includes(row.key)).map(row=>[row.key,xsmYamlScalar(row.value)]));
+  const first=(...keys)=>keys.map(key=>rows.find(row=>row.key===key&&xsmYamlScalar(row.value))).find(Boolean);
+  const text=row=>xsmYamlScalar(row?.value)||'';
   const words=value=>String(value||'').split(/[、，,；;\/／+和及]/).map(x=>x.trim()).filter(Boolean);
-  const enumMap=(value,map)=>map[words(value)[0]];
-  const interval=value=>{
-    const m=/[\[［(（]\s*(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*[\]］)）]/.exec(String(value||''))
-      || /(-?\d+(?:\.\d+)?)\s*(?:~|～|至|到|-|—)\s*(-?\d+(?:\.\d+)?)/.exec(String(value||''));
-    if(!m)return undefined;
-    const min=Number(m[1]),max=Number(m[2]);
-    return Number.isFinite(min)&&Number.isFinite(max)&&min<=max?[min,max]:undefined;
-  };
-  const terrainIds=[...new Set(words(text('出现地貌','栖息地貌','栖息地','常见地带')).map(biomeLexResolve).filter(Boolean))];
-  if(terrainIds.length)patch.biomeIds=terrainIds;
-  patch.monthSpec=poolAdmMonths(text('时令','适用月份','适用月份范围'));
-  patch.periodSpec=poolAdmPeriods(text('出现时段','触发时段','活动时段','显现时机','时段'));
-  if (text('天色前提')) {
-    patch.skyGroups = poolAdmParseSky(text('天色前提'));
-    if (domain === 'weather' && patch.skyGroups.some(group => group.length && group.every(atom => !atom.not && atom.value === SKY_JUST_CLEARED_LABEL))) {
-      patch.requireJustCleared = true;
+  const enumValue=(row,map)=>xsmYamlGet(map,[words(text(row))[0]]);
+  const terrain=row=>[...new Set(words(text(row)).map(biomeLexResolve).filter(Boolean))];
+  const put=(row,key,target,value,space='entity')=>{if(row&&value!==undefined)emit(row,space,key,target,value);};
+  const terrainRow=first(...xsmW3Fields.terrain), ids=terrain(terrainRow);
+  if(ids.length)put(terrainRow,'地貌',['biomeIds'],ids,'gate');
+  const months=first(...xsmW3Fields.months),periods=first(...xsmW3Fields.periods),sky=first(...xsmW3Fields.sky);
+  emit(months||{key:'时令',line:1},'gate','时令',['monthSpec'],poolAdmMonths(text(months)));
+  emit(periods||{key:'触发时段',line:1},'gate','触发时段',['periodSpec'],poolAdmPeriods(text(periods)));
+  if(sky){
+    const groups=poolAdmParseSky(text(sky));
+    put(sky,'天色前提',['skyGroups'],groups,'gate');
+    if(domain==='weather'&&groups.some(group=>group.every(atom=>!atom.not&&atom.value===SKY_JUST_CLEARED_LABEL)))
+      put(sky,SKY_JUST_CLEARED_LABEL,['requireJustCleared'],true,'gate');
+  }
+  const geo=poolAdmParseGeo(fields,effectiveGeo);
+  if(geo.declared)emit(first(...xsmW3Fields.geo)||rows.find(row=>xsmW3Fields.geo.includes(row.key)),'gate','地理范围',[],geo);
+  for(const row of rows.filter(row=>['三维约束','三维偏好'].includes(row.key))){
+    if(row.value.kind==='scalar'&&/^(?:无|不限)?$/.test(text(row)))continue;
+    const axes=xsmW3Axes[domain];
+    if(row.value.kind!=='map'){report('INVALID_AXIS_RANGE',row,row.key,'轴约束必须是键值映射。','例：寒暑: [0, 50]。');continue;}
+    for(const child of row.value.entries){
+      const axis=xsmYamlGet(axes,[child.key]),path=`${row.key}.${child.key}`;
+      if(!axis){unknown(child,path,Object.keys(axes));continue;}
+      const celsius=axis==='celsius';
+      const value=readInterval(child.value,path,{w3Axis:true,unit:celsius?'celsius':'index',range:celsius||domain==='creature'?[-Infinity,Infinity]:[0,100]});
+      const target=domain==='plant'?['plantAxisGate','axes',axis]:domain==='creature'?['ecologicalProfile','preferences',axis]:['axes',axis];
+      emit(child,domain==='creature'?'preference':'gate',`${row.key}.${axis}`,target,value,path);
     }
   }
-  if(domain==='phenology'){
-    const valence=enumMap(text('现象分类','现象性质'),PHENO_VALENCE_CODES);
-    const severity=PHENO_SEVERITY_CODES[text('现象烈度')];
-    if(valence)patch.valence=valence;if(severity)patch.severity=severity;
-    const volume=text('现象归卷');if(volume)patch.volume=volume;
-    const trend=text('关联趋势'), gates=[];
-    for(const clause of trend.split(/[+＋\/／]/).map(x=>x.trim()).filter(Boolean)){
-      const head=/^([^·\s（(]+)\s*(?:·\s*)?(.*)$/.exec(clause);if(!head)continue;
-      const slot=PHENO_SLOT_DOSSIER_CODES[head[1]];if(!slot)continue;const range=interval(head[2]);
-      if(range)gates.push({slot,stage:'custom',min:range[0],max:range[1]});
+  if(domain==='weather'){
+    const tier=first('天象层级','气象层级'),icon=first('气象图标','图标');
+    put(tier,'天象层级',['tier'],enumValue(tier,WEATHER_TIER_CODES));
+    put(icon,'图标',['iconLabel'],text(icon));
+  }else if(domain==='phenology'){
+    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势');
+    put(valence,'现象分类',['valence'],enumValue(valence,PHENO_VALENCE_CODES));
+    put(severity,'现象烈度',['severity'],xsmYamlGet(PHENO_SEVERITY_CODES,[text(severity)]));
+    put(volume,'现象归卷',['volume'],text(volume));
+    const gates=[],seen=new Set();
+    for(const clause of text(trend).normalize('NFKC').split(/[+\/]/).map(x=>x.trim()).filter(Boolean)){
+      if(/^(?:无|不限)$/.test(clause))continue;
+      const [,label,range]=/^([^·\s(]+)\s*(?:·\s*)?(.*)$/.exec(clause)||[];
+      const slot=xsmYamlGet(PHENO_SLOT_DOSSIER_CODES,[label]);
+      if(!slot){unknown(trend,`关联趋势.${label||clause}`,Object.keys(PHENO_SLOT_DOSSIER_CODES));continue;}
+      const value=readInterval({kind:'scalar',text:range,line:trend.line},`关联趋势.${label}`,{w3Axis:true,unit:'index',range:[0,155]});
+      if(!value)continue;
+      if(seen.has(slot)){report('DUPLICATE_AXIS_DECLARATION',trend,`关联趋势.${label}`,'同一槽位已声明。','每个槽位仅写一次。');continue;}
+      seen.add(slot);gates.push({slot,stage:'custom',min:value.min,max:value.max});
     }
-    if(gates.length)patch.slotGates=gates;
-    const weather=words(text('天色前提')).map(x=>SKY_DOSSIER_WEATHER_CODES[x]).filter(Boolean);if(weather.length)patch.conditions={weatherGroups:[weather]};
-    const timing=text('触发时段');if(/夜/.test(timing))patch.nightOnly=true;
-  } else if(domain==='creature'){
-    const profile={preferences:{}};
-    const schedule=enumMap(text('作息偏好'),{夜行:'night',昼行:'day',全天:'',不限:''});if(schedule!==undefined)profile.schedule=schedule;
-    const pref=text('三维偏好'), lines=pref.split(/\r?\n/);
-    for(const line of lines){const m=/^\s*([^:：]+)\s*[:：]\s*(.*)$/.exec(line);if(!m)continue;const range=interval(m[2]);if(!range)continue;const axis={生境安全:'safety',野外安全:'safety',魔力浓度:'mana',魔力:'mana',气候剧烈:'intensity',气候烈度:'intensity'}[m[1].trim()];if(axis)profile.preferences[axis]=range;}
-    const terrain=text('栖息地貌','出现地貌');
-    const terrainValues=[...new Set(words(terrain).map(biomeLexResolve).filter(Boolean))];
-    if(terrainValues.length)profile.biomeIds=terrainValues;
-    if(Object.keys(profile.preferences).length||profile.schedule||profile.biomeIds)patch.ecologicalProfile=profile;
-    const size=enumMap(text('体型档位'),{微型:'tiny',小型:'tiny',中型:'medium',常规:'medium',大型:'large',巨型:'colossal',超巨型:'colossal'});if(size)patch.sizeClass=size;
-    const trophic=enumMap(text('食性角色'),{草食:'herbivore',植食:'herbivore',掠食:'predator',肉食:'predator',杂食:'omnivore'});if(trophic)patch.trophicRole=trophic;
-    const social=enumMap(text('社会习性'),{独居:'solitary',群居:'pack_herd',集群:'pack_herd',迁徙:'migratory'});if(social)patch.sociality=social;
-  } else if(domain==='weather'){
-    const tier=enumMap(text('天象层级','气象层级'),WEATHER_TIER_CODES);if(tier)patch.tier=tier;
-    const icon=text('气象图标','图标');if(icon)patch.iconLabel=icon;
-    const axes={};
-    for(const line of text('三维约束').split(/\r?\n/)){
-      const match=line.match(/^\s*([^:：]+)[:：](.*)$/); if(!match)continue;
-      const axis={寒暑:'temp',水汽:'moist',魔力:'magic',摄氏度:'celsius'}[match[1].trim()];
-      if(!axis)continue;
-      const range=interval(match[2].replace(/℃|°C/gi,''));
-      if(range&&(axis==='celsius'||range[0]>=0&&range[1]<=100))axes[axis]=range;
-      else diagnostics.push({code:'INVALID_AXIS_RANGE',field:match[1].trim()});
+    if(gates.length)put(trend,'关联趋势',['slotGates'],gates,'gate');
+    const weather=words(text(sky)).map(x=>xsmYamlGet(SKY_DOSSIER_WEATHER_CODES,[x])).filter(Boolean);
+    if(weather.length)put(sky,'前置天气组',['conditions','weatherGroups'],[weather],'gate');
+    const timing=first('触发时段');if(/夜/.test(text(timing)))put(timing,'夜间条件',['nightOnly'],true,'gate');
+  }else if(domain==='creature'){
+    const schedule=first('作息偏好'),value=enumValue(schedule,{夜行:'night',昼行:'day',全天:'',不限:''});
+    const preference=first('栖息地貌','出现地貌'),biomeIds=terrain(preference);
+    if(value||value===''&&(biomeIds.length||rows.some(row=>row.key==='三维偏好'&&row.value.kind==='map')))
+      put(schedule,'作息偏好',['ecologicalProfile','schedule'],value,'preference');
+    if(biomeIds.length)put(preference,'偏好地貌',['ecologicalProfile','biomeIds'],biomeIds,'preference');
+    for(const [label,target,map] of [
+      ['体型档位','sizeClass',{微型:'tiny',小型:'tiny',中型:'medium',常规:'medium',大型:'large',巨型:'colossal',超巨型:'colossal'}],
+      ['食性角色','trophicRole',{草食:'herbivore',植食:'herbivore',掠食:'predator',肉食:'predator',杂食:'omnivore'}],
+      ['社会习性','sociality',{独居:'solitary',群居:'pack_herd',集群:'pack_herd',迁徙:'migratory'}]
+    ]){const row=first(label);put(row,label,[target],enumValue(row,map));}
+  }else if(domain==='plant'||domain==='material'){
+    for(const [target,keys] of Object.entries({monthsText:xsmW3Fields.months,periodsText:['触发时段','时段'],terrainText:['出现地貌','栖息地貌'],
+      geoText:xsmW3Fields.geo.slice(0,7),...(effectiveGeo?{regionText:['出现大区','适用大区'],subRegionText:['出现子区','适用子区']}:{}),
+      sourceCreature:['来源生物','关联来源'],impactText:['影响'],category:[domain==='plant'?'植物分类':'材料分类'],grade:['品质与层级']})){
+      const row=first(...keys);put(row,target,[target],text(row));
     }
-    if(Object.keys(axes).length)patch.axes=axes;
-  } else if(domain==='plant' || domain==='material'){
-    const monthsText=text('时令','适用月份','适用月份范围');
-    if(monthsText)patch.monthsText=monthsText;
-    const periodsText=text('触发时段','时段');
-    if(periodsText)patch.periodsText=periodsText;
-    const terrainText=text('出现地貌','栖息地貌');
-    if(terrainText)patch.terrainText=terrainText;
-    if(domain==='plant') {
-      const axes={};
-      const labels={寒暑:'temperature',水汽:'moisture',魔力:'mana',魔力浓度:'mana',摄氏度:'celsius',
-        安全:'safety',安全度:'safety',生境安全:'habitatSafety',野外安全:'habitatSafety',气候剧烈:'intensity',气候烈度:'intensity'};
-      let valid=true;
-      for(const value of [text('三维约束'),text('三维偏好')]) {
-        if(!value || /^(?:无|不限)$/.test(value)) continue;
-        for(const line of value.normalize('NFKC').split(/[\r\n;]+/).map(line=>line.trim()).filter(Boolean)) {
-          const parts=/^([^:]+):\s*(.*)$/.exec(line);
-          const key=parts?.[1].trim();
-          const axis=Object.hasOwn(labels,key)?labels[key]:null;
-          const range=parts && interval(parts[2].replace(/℃|°C/gi,''));
-          if(!axis||!range||(axis!=='celsius'&&(range[0]<0||range[1]>100))) {
-            valid=false;
-            diagnostics.push({code:'INVALID_AXIS_RANGE',field:key||line});
-          } else axes[axis]=axes[axis] ? [Math.max(axes[axis][0],range[0]),Math.min(axes[axis][1],range[1])] : range;
-        }
-      }
-      patch.plantAxisGate={valid,axes};
-    }
-    const geoText=text('出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带');
-    if(geoText){
-      patch.geoText=geoText;
-      if(effectiveGeo){
-        const regionText=text('出现大区','适用大区');
-        const subText=text('出现子区','适用子区');
-        if(regionText)patch.regionText=regionText;
-        if(subText)patch.subRegionText=subText;
-      }
-    }
-    const weight=text('稀有权重','基础权重','权重');
-    if(weight){const n=poolAdmResourceWeight(weight);if(n!==undefined)patch.baseWeight=n;}
-    const source=text('来源生物','关联来源');if(source)patch.sourceCreature=source;
-    const impact=text('影响');if(impact)patch.impactText=impact;
-    const category=text(domain==='plant'?'植物分类':'材料分类');if(category)patch.category=category;
-    const grade=text('品质与层级');if(grade)patch.grade=grade;
+    const weight=first('稀有权重','基础权重','权重');put(weight,'基础权重',['baseWeight'],poolAdmResourceWeight(text(weight)),'pool');
   }
-  return {ir:{domain,protocol:xsmYamlProtocols[domain]||'custom-rules',fields},patch,diagnostics};
+}
+
+function w3CompileRules(dossier,domain,effectiveGeo){
+  const parsed=parseSafeNaturalYaml({sections:xsmYamlW3Sections(dossier,domain)});
+  const ir=normalizeToXsmIR({...parsed,w3:true},domain,effectiveGeo);
+  const validated=validateXsmIR(ir),merged=mergeThreeLayerRules({}, {},validated);
+  return {...validated,patch:merged.rule,diagnostics:merged.diagnostics,sourceMap:xsmYamlLeafRecords(validated),
+    hasErrors:merged.diagnostics.some(d=>d.severity==='error')};
+}
+function xsmFailClosedAdmission(admission,reason='xsm_rule_error'){
+  if(!admission)return admission;
+  return Object.freeze({...admission,poolEligible:false,reason,badgeText:'规则错误 · 不进入随机池'});
 }
 function stripXsmRuleSectionsForProse(rawContent,domain){
   return splitEntrySections(rawContent,domain).narrativeBody.replace(/<%#[\s\S]*?%>/g,'');
@@ -4468,7 +4789,7 @@ function expandWorldbookPackRows(rows) {
 // Three-part Semantic Versioning (Major.Minor.Patch), Decoupled Worldbook Baseline & Remote Update Checker
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
-const SCRIPT_VERSION = '2.1.2';
+const SCRIPT_VERSION = '2.1.4';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -4532,7 +4853,8 @@ function resolveRemoteVersionsFromTags(tagNames, currentWbVer, remoteManifest) {
 
   let compatibleFrontend = null;
   if (curWb) {
-    if (latestFrontend && manifestMinWb && compareSemVer(curWb, manifestMinWb) >= 0 && (!latestWorldbook || compareSemVer(curWb, latestWorldbook) <= 0)) {
+    const requiredWb = manifestMinWb || parseSemVer(MIN_WORLDBOOK_VERSION);
+    if (latestFrontend && requiredWb && compareSemVer(curWb, requiredWb) >= 0) {
       compatibleFrontend = latestFrontend;
     } else {
       compatibleFrontend = sorted.find(v => v.major === curWb.major && v.minor === curWb.minor) || null;
@@ -4713,10 +5035,6 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
         status = 'wb_outdated';
         statusLabel = '世界书过旧';
         detailMessage = `世界书过旧（${installedWbSem.tag} < ${minWbSem.tag}），建议更新世界书至 ${expectedWbSem.tag}。`;
-      } else if (compareSemVer(installedWbSem, expectedWbSem) > 0) {
-        status = 'script_outdated';
-        statusLabel = '脚本偏低';
-        detailMessage = `脚本版本偏低（当前世界书 ${installedWbSem.tag} > 脚本配套 ${expectedWbSem.tag}），请更新/切换脚本（无需改动世界书）。`;
       } else {
         status = 'matched';
         statusLabel = '与脚本匹配';
@@ -4775,7 +5093,7 @@ function readRemoteTagsCache(storage, repo, nowMs) {
     if (!raw) return null;
     const obj = JSON.parse(raw);
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.tags)) return null;
-    if (repo && obj.repo && obj.repo !== repo) return null;
+    if (repo && obj.repo !== repo) return null;
     const age = (nowMs || Date.now()) - Number(obj.checkedAt || 0);
     if (!Number.isFinite(age) || age < 0 || age > REMOTE_TAGS_CACHE_TTL_MS) return null;
     return obj;
@@ -4954,9 +5272,11 @@ function evaluateUpdateState(params) {
   else if (hasFrontendUpdate) reasons.push(`最新前端 ${latestFrontend.tag}`);
   if (hasWorldbookUpdate && latestWorldbook) reasons.push(`最新世界书 ${latestWorldbook.tag}`);
 
-  const latestWbDisplay = latestWorldbook ? latestWorldbook.tag : expectedWbSem.tag;
+  const latestWbDisplay = latestWorldbook
+    ? (installedWbSem && compareSemVer(installedWbSem, latestWorldbook) > 0 ? `${latestWorldbook.tag}（本地更高，兼容）` : latestWorldbook.tag)
+    : expectedWbSem.tag;
   const latestFeDisplay = latestFrontend ? latestFrontend.tag : scriptSem.tag;
-  const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（最新：${latestWbDisplay}）`;
+  const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（远端版本：${latestWbDisplay}）`;
 
   let compatLine = '';
   if (wbReport.status === 'wb_outdated' && compatibleFrontend) {
@@ -5106,7 +5426,9 @@ function resolveSafetySite(location = {}) {
   const localParts = parts.filter(part=>!macroNames.includes(part) || royalAlias);
   const leaf = localParts.at(-1) || '';
   const finalTerrain = LOCALITY_INDOOR.test(leaf) && !SAFETY_NATURAL_LEAF.test(leaf) ? localParts.at(-2) || leaf : leaf;
-  const natural = SAFETY_NATURAL_LEAF.test(finalTerrain) || (/湖(?:畔|面)?$/.test(finalTerrain) && !/城|京|镇/.test(finalTerrain));
+  const explicitOutdoors = GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leaf)
+    && location.isOutdoor !== false && !LOCALITY_INDOOR.test(leaf);
+  const natural = explicitOutdoors || SAFETY_NATURAL_LEAF.test(finalTerrain) || (/湖(?:畔|面)?$/.test(finalTerrain) && !/城|京|镇/.test(finalTerrain));
   const tags = new Set([...(selectedSub?.tags || []), ...(location.tags || [])]);
   const biomes = [...new Set([
     ...biomeLexScan(raw, [...tags]),
@@ -6571,7 +6893,7 @@ const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, 
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
-const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频度', '生态族']);
+const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw._isPackedBlock ? raw._packSourceUid ?? String(raw.comment||raw.name||'') : raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
@@ -6627,14 +6949,15 @@ function w3ReadDossier(raw) {
     const directChildren=children.filter(c=>c.indent===childIndent);
     return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine))};
   }
-  const records=Object.create(null),fields=Object.create(null);
+  const records=Object.create(null),fields=Object.create(null),recordList=[];
   for(const [i,r] of direct.entries()){
     const record = readRecord(r === child && recoveredFirstField ? { ...r, indent } : r, direct[i + 1]?.line ?? lines.length + 1);
     records[r.key]=record;fields[r.key]=record.text;
+    recordList.push({...record,rawText:lines.slice(record.line-1,record.endLine).join('\n').trimEnd()});
   }
   const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
   const w3=['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  const result={w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings};
   if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
   return result;
 }
@@ -6674,6 +6997,13 @@ function normalizeMacroCategory(rawCategory, entryName = '', fallbackLabel = '�
   return prefix || fallbackLabel;
 }
 
+function loreCreatureMacroCategory(classification) {
+  const [kind, subtype = ''] = String(classification || '').trim().split(/\s*[-－—·]\s*/);
+  if (/^自然/.test(kind)) return /^(亚龙|传说级)/.exec(subtype)?.[1] || '自然';
+  if (/^人造造物/.test(kind)) return '魔造';
+  return /^(亚龙|元素|不死|异种|魔造|传说级)/.exec(kind)?.[1] || null;
+}
+
 function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3ReadDossier(raw)) {
   if(!classification||!dossier.w3&&classification.role==='entry')return null;
   const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
@@ -6684,18 +7014,23 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   const rawCategory = resourceFallback
     ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
     : fields['植物分类'] || fields['材料分类'] || fields['生物分类'] || '';
-  const admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,defaultChannel:resourceFallback?'impact_only':undefined,hasPoolPrerequisites:entry=>{
+  let admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,subkind,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,hasPoolPrerequisites:()=>{
+    if(subkind==='plant') return true; // The regional resource gates decide local eligibility.
     if(domain==='creature') return Number.isFinite(Number(fields['生命层级']))||Boolean(fields['三维偏好']||fields['三维约束']);
     if(domain==='phenology') return Boolean(compiled?.patch?.slotGates?.length||fields['安全度']||fields['安全']);
     return Boolean(fields['天象层级']||fields['气象层级']||fields['现象分类']||fields['现象归卷']);
-  },classifyChannel:entry=>domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?(/魔宠|使魔|伴生/.test(String(fields['生物分类']||''))?'companion':'wild_encounter'):'impact_only'}):null;
-  const geoScope = role==='entry' ? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
+  }}):null;
+  if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
+  const geoScope = role==='entry' ? compiled.geoScope ?? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
+    ...(compiled?{xsm:compiled,geoDenied:compiled.geoDenied,diagnostics:compiled.diagnostics}:{}),
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
     impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
-    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) } : { category: rawCategory }),
+    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) }
+      : domain === 'creature' && role === 'entry' ? { classification: rawCategory, category: loreCreatureMacroCategory(rawCategory) || rawCategory }
+        : { category: rawCategory }),
     allowedMonths:compiled?.patch.monthSpec?.allowedMonths||[],excludedMonths:compiled?.patch.monthSpec?.excludedMonths||[],
     allowedPeriods:compiled?.patch.periodSpec?.allowedPeriods||[],biomeIds:compiled?.patch.biomeIds||[],
     occultProperty:fields['性质与神秘学定性']||null,
@@ -6712,6 +7047,25 @@ function readLoreDossier(body, domain, name, naturalSplit) {
   const split=naturalSplit||splitEntrySections(body,domain);
   const normalizedBody = stripWorkshopMeta(split.narrativeBody);
   const parsed = parseIndentedFields(normalizedBody, { indent: split.sections[0]?.indent ?? 0 });
+  const headers = parsed.lineEntries.filter(entry => entry.key);
+  const [intro, shell, child] = headers;
+  const isNamedShell = key => key === name || (domain === 'weather' && /^.+天象[-－]/.test(key));
+  // Pack expansion preserves the authored card verbatim. Reuse the W3 reader's
+  // structure and note extraction, only for a positively identified dossier shell.
+  if (intro?.value && shell && !shell.value && shell.indent === intro.indent && child?.indent > shell.indent
+      && !loreW3IsIndentKey(intro.key) && !loreW3IsIndentKey(shell.key) && isNamedShell(shell.key)) {
+    const dossier = w3ReadDossier(normalizedBody);
+    if (dossier.parent === shell.key && dossier.note && dossier.recordList.length) {
+      const recordList = dossier.recordList;
+      const cardIndent = Math.min(...recordList.map(record => record.indent));
+      const cardMargin = new RegExp(`^[ \\t]{0,${cardIndent}}`, 'gm');
+      const publicBody = recordList.filter(record => !loreScannerPrivateDossierFields.has(record.key))
+        .map(record => record.rawText.replace(cardMargin, '')).join('\n');
+      const sceneText = ['景象', '场景表现', '天象表现', '现象表现', '外观特征', '核心定义'].map(key => dossier.fields[key]).find(Boolean);
+      return { fields: dossier.fields, recordList, summary: firstSentence(sceneText), travelerNoteLabel: dossier.note.label,
+        travelerNote: dossier.note.text, publicBody, parseWarnings: dossier.warnings, unwrapped: true };
+    }
+  }
   const fields = Object.create(null);
   let first = true, afterCategory = false, key, indent, noteLabel = '', note = false;
   const noteLines = [], publicLines = [];
@@ -6722,7 +7076,7 @@ function readLoreDossier(body, domain, name, naturalSplit) {
     if (m && (key == null || afterCategory || m[1].length <= indent)) {
       key = m[2]; indent = m[1].length;
       // Actual weather books start with 自然天象-流星雨: etc.; generated phenomenon drafts with 名称:.
-      if (first && !m[3].trim() && (key === name || (domain === 'weather' && /^.+天象[-－]/.test(key)))) {
+      if (first && !m[3].trim() && isNamedShell(key)) {
         key = undefined; afterCategory = domain === 'weather'; publicLines.push(line); continue;
       }
       const fieldIndent=split.sections[0]?.indent??0;
@@ -7183,7 +7537,8 @@ function parseLoreEntries(rawEntries, opts) {
     const dossierScope=compiledDossier?.geo?.dossierScope || w3Entity?.geoScope;
     const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&dossierScope?.declared?dossierScope:null;
     const cadence = Object.fromEntries(loreScannerAdmissionFields.map(key => [key, w3Entity?.fields?.[key] || fields[key] || extractField(body, [key])]));
-    const admission=poolAdmResolve({name,body:content,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
+    let admission=poolAdmResolve({name,body,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
+    if((hasNatural&&natural.hasErrors)||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     if (admission.poolEligible === false) {
       rule.pool = { ...rule.pool, randomEligible: false };
       delete rule.pool.priorityStep;
@@ -7306,7 +7661,9 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const allEntries = [];
   const books = [];
   const cache = scanOpts.cache && typeof scanOpts.cache === 'object' ? scanOpts.cache : null;
-  let allUnchanged = Boolean(cache?.catalog && cache?.bookNames && cache.bookNames.size === bookNames.size && [...bookNames].every(name => cache.bookNames.has(name)));
+  const cachedNames = cache?.bookNames;
+  let allUnchanged = Boolean(cache?.catalog && cachedNames?.size === bookNames.size
+    && [...bookNames].every(name => cachedNames.has(name)));
   let cacheValid = true;
   const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([
     entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disabled, entry.disable,
@@ -7332,12 +7689,12 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  if (cache && allUnchanged && typeof onRawEntries !== 'function') {
-    cache.bookNames = new Set(bookNames);
-    report({ status: 'completed', books, rawEntryCount: cache.catalog.all.length, totalCount: cache.catalog.all.length,
-      enabledCount: cache.catalog.enabled.length, firstEnabledNames: cache.catalog.enabled.slice(0, 5).map(entry => entry.name),
-      warnings: cache.catalog.scanWarnings || [] , cached: true });
-    return cache.catalog;
+  if (cache && allUnchanged && (scanOpts.reuseRawProjection || typeof onRawEntries !== 'function')) {
+    const catalog = cache.catalog;
+    report({ status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
+      enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
+      warnings: cache.warnings || catalog.scanWarnings || [], cached: true });
+    return catalog;
   }
   const environmentText = readWorldbookEnvironmentText(allEntries);
   const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, { ...scanOpts, books, environmentText }) : null;
@@ -7349,6 +7706,7 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   // The domain callback may return a prebuilt multi-domain catalog, so collect
   // warnings from the same cached dossier objects without reparsing their text.
   const warnings = allEntries.flatMap(raw => w3ReadDossier(raw).warnings || []);
+  if (cache) cache.warnings = warnings;
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
@@ -7406,25 +7764,41 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
 const findWinningLoreTerms = findBracketedLoreTerms;
 
 // ---- domainRegistry.js ----
-function domainFrozenDto(value) {
-  if (!value || typeof value !== 'object') return value;
-  if (value instanceof Set) return domainFrozenDto([...value]);
-  if (value instanceof Map) return domainFrozenDto(Object.fromEntries(value));
-  const copy = Array.isArray(value) ? value.map(domainFrozenDto)
-    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, domainFrozenDto(item)]));
+const DOMAIN_FROZEN_DTO_SET = new WeakSet();
+function domainFrozenDto(value, seen = new WeakMap()) {
+  if (!value || typeof value !== 'object' || DOMAIN_FROZEN_DTO_SET.has(value)) return value;
+  if (seen.has(value)) return seen.get(value);
+  const array = Array.isArray(value);
+  const copy = array ? new Array(value.length) : value instanceof Set ? [] : {};
+  seen.set(value, copy);
+  if (array) {
+    for (let i = 0; i < value.length; i++) if (i in value) copy[i] = domainFrozenDto(value[i], seen);
+  }
+  else if (value instanceof Set) for (const item of value) copy.push(domainFrozenDto(item, seen));
+  else {
+    const entries = value instanceof Map ? value : Object.entries(value);
+    for (const [rawKey, item] of entries) {
+      const key = typeof rawKey === 'symbol' ? rawKey : String(rawKey);
+      const child = domainFrozenDto(item, seen);
+      if (key === '__proto__') Object.defineProperty(copy, key, { value: child, enumerable: true, configurable: true });
+      else copy[key] = child;
+    }
+  }
   // A catalog DTO preserves its private source association for authoring and alias lookup.
   const source = getLoreAuthorSource(value);
   if (source) rememberLoreAuthorSource(copy, source);
   if (Object.hasOwn(value,'admission') && !Object.prototype.propertyIsEnumerable.call(value,'admission')) {
-    Object.defineProperty(copy,'admission',{value:domainFrozenDto(value.admission)});
+    Object.defineProperty(copy,'admission',{value:domainFrozenDto(value.admission, seen)});
   }
-  return Object.freeze(copy);
+  Object.freeze(copy);
+  DOMAIN_FROZEN_DTO_SET.add(copy);
+  return copy;
 }
 
 // Persistence is deliberately a descriptor contract, not an arbitrary manifest payload.
 // Legacy adapters remain valid; namespaced journals must be replayable so rollback cannot
 // silently publish a journal whose state cannot be reconstructed.
-function createDescriptorPersistence(persistence) {
+function createDescriptorPersistence(persistence, id) {
   if (persistence == null) return undefined;
   if (!persistence || typeof persistence !== 'object' || Array.isArray(persistence)) {
     throw new TypeError('Invalid domain persistence descriptor');
@@ -7442,31 +7816,65 @@ function createDescriptorPersistence(persistence) {
       throw new TypeError('Invalid domain persistence initialState');
     }
   }
-  return { ...persistence, storageMode };
+  const normalized = { ...persistence, storageMode };
+  resolveDomainJournalKey(id, normalized);
+  return normalized;
 }
 
 function createDomainRegistry() {
   let descriptors = new Map();
   const catalogs = new Map();
   let views = {};
+  let disclosureRevision = 0;
   let rawEntries = [];
-  function ordered(table = descriptors) {
-    const visiting = new Set();
-    const finished = new Set();
-    const result = [];
-    function visit(id) {
-      if (visiting.has(id)) throw new Error(`Domain cycle at ${id}`);
-      if (finished.has(id)) return;
-      const spec = table.get(id);
-      if (!spec) throw new Error(`Unknown dependency ${id}`);
-      visiting.add(id);
-      for (const dependency of spec.consumes) visit(dependency);
-      visiting.delete(id);
-      finished.add(id);
-      result.push(spec);
+  let parseOptions;
+  const bindings = new Set();
+  let transitioning = false;
+  function validateJournalOwnership(table) {
+    const owners = new Map();
+    for (const spec of table.values()) {
+      const key = resolveDomainJournalKey(spec.id, spec.persistence);
+      if (key !== undefined) assertDomainJournalKeyOwner(owners, key, spec.id);
     }
-    for (const id of table.keys()) visit(id);
+  }
+  function ordered(table = descriptors) {
+    const pending = [...table.values()].sort((a, b) => a.order - b.order);
+    const result = [], ready = new Set();
+    for (const spec of pending) for (const id of spec.consumes) {
+      if (!table.has(id)) throw new Error(`Unknown dependency ${id}`);
+    }
+    while (pending.length) {
+      const index = pending.findIndex(spec => spec.consumes.every(id => ready.has(id)) &&
+        spec.optionalConsumes.every(id => !table.has(id) || ready.has(id)));
+      if (index < 0) throw new Error(`Domain cycle at ${pending.map(spec => spec.id).join(', ')}`);
+      const [spec] = pending.splice(index, 1);
+      result.push(spec);
+      ready.add(spec.id);
+    }
+    const available = new Set(result.flatMap(spec => spec.capabilities));
+    for (const spec of result) for (const capability of spec.requiredCapabilities) {
+      if (!available.has(capability)) throw new Error(`Missing capability ${capability} for ${spec.id}`);
+    }
     return result;
+  }
+  // Structural requirements are validated on registration. Turn eligibility can
+  // further narrow the graph when a provider is disabled or skipped.
+  function activeDomains(isEnabled) {
+    const active = ordered().filter(isEnabled);
+    const ids = new Set(active.map(spec => spec.id));
+    let changed;
+    do {
+      changed = false;
+      const capabilities = new Set(active.filter(spec => ids.has(spec.id)).flatMap(spec => spec.capabilities));
+      for (const spec of active) {
+        if (ids.has(spec.id) && (spec.consumes.some(id => !ids.has(id)) ||
+          spec.requiredCapabilities.some(capability => !capabilities.has(capability)))) {
+          ids.delete(spec.id);
+          changed = true;
+        }
+      }
+    } while (changed);
+    return active.filter(spec => ids.has(spec.id));
   }
   function parse(spec, raw, options) {
     const source = spec.worldbook;
@@ -7482,29 +7890,110 @@ function createDomainRegistry() {
     if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec.evaluate !== 'function') {
       throw new TypeError('Invalid domain descriptor');
     }
-    const capabilities = [...new Set(spec.capabilities || [])];
-    return domainFrozenDto({ ...spec, capabilities, catalogKind: spec.catalogKind || spec.id,
+    const names = (value, field) => {
+      if (value == null) return [];
+      if (!Array.isArray(value) || value.some(name => typeof name !== 'string' || !name.trim())) {
+        throw new TypeError(`Invalid ${field} for ${spec.id}`);
+      }
+      return [...new Set(value)];
+    };
+    for (const hook of ['impactSources','preparePressureReplay','prepareReplay']) {
+      if (spec[hook] != null && typeof spec[hook] !== 'function') throw new TypeError(`Invalid ${hook} for ${spec.id}`);
+    }
+    for (const field of ['signalExports','signalMappings','signalAliases']) {
+      const map = spec[field];
+      if (map == null) continue;
+      if (typeof map !== 'object' || Array.isArray(map) || Object.values(map).some(value =>
+        !(field !== 'signalAliases' && typeof value === 'function') && !(field !== 'signalExports' && typeof value === 'string' && value.length))) {
+        throw new TypeError(`Invalid ${field} for ${spec.id}`);
+      }
+    }
+    if (spec.vglDomain != null && (typeof spec.vglDomain !== 'object' || Array.isArray(spec.vglDomain))) {
+      throw new TypeError(`Invalid vglDomain for ${spec.id}`);
+    }
+    if (spec.order != null && !Number.isFinite(spec.order)) throw new TypeError(`Invalid order for ${spec.id}`);
+    return domainFrozenDto({ ...spec, capabilities: names(spec.capabilities, 'capabilities'),
+      requiredCapabilities: names(spec.requiredCapabilities, 'requiredCapabilities'),
+      optional: spec.optional !== false, defaultEnabled: spec.defaultEnabled !== false,
+      order: spec.order ?? 0, optionalConsumes: names(spec.optionalConsumes, 'optionalConsumes'),
+      catalogKind: spec.catalogKind || spec.id, vglDomain: spec.vglDomain ?? null,
       subkind: spec.subkind ?? null, promptSlot: spec.promptSlot ?? null,
       journal: spec.journal ?? null, codex: spec.codex ?? null, pool: spec.pool ?? null,
-      persistence: createDescriptorPersistence(spec.persistence),
-      consumes: [...new Set(spec.consumes ?? spec.dependsOnDomains ?? [])] });
+      persistence: createDescriptorPersistence(spec.persistence, spec.id),
+      consumes: names(spec.consumes ?? spec.dependsOnDomains, 'consumes') });
+  }
+  // Bind synchronous derived resources (slots, adapters, modifiers) to descriptor identity.
+  // An attach that throws must not leave its own partial installation behind.
+  function attach(binding, spec) {
+    const dispose = binding.install(spec);
+    if (dispose != null && typeof dispose !== 'function') throw TypeError('Lifecycle attach must return a disposer');
+    binding.resources.set(spec.id, dispose);
+  }
+  function detach(binding, spec) {
+    binding.resources.get(spec.id)?.();
+    binding.resources.delete(spec.id);
+  }
+  function transaction(run) {
+    if (transitioning) throw Error('Nested domain lifecycle transaction');
+    transitioning = true;
+    const undo = [];
+    try { return run(undo); }
+    catch (error) {
+      const failures = [];
+      for (const rollback of undo.reverse()) try { rollback(); } catch (failure) { failures.push(failure); }
+      if (failures.length) throw new AggregateError([error, ...failures], 'Domain lifecycle rollback failed');
+      throw error;
+    } finally { transitioning = false; }
+  }
+  function bindLifecycle(install) {
+    if (typeof install !== 'function') throw TypeError('Invalid lifecycle binding');
+    const binding = { install, resources: new Map() };
+    transaction(undo => {
+      for (const spec of ordered()) { attach(binding, spec); undo.push(() => detach(binding, spec)); }
+      bindings.add(binding);
+    });
+    return () => transaction(undo => {
+      if (!bindings.has(binding)) return false;
+      for (const spec of ordered().reverse()) { detach(binding, spec); undo.push(() => attach(binding, spec)); }
+      return bindings.delete(binding);
+    });
+  }
+  function commit(next, plan) {
+    const removed = ordered().filter(spec => next.get(spec.id) !== spec).reverse();
+    const added = plan.filter(spec => descriptors.get(spec.id) !== spec);
+    transaction(undo => {
+      for (const spec of removed) for (const binding of [...bindings].reverse()) {
+        detach(binding, spec); undo.push(() => attach(binding, spec));
+      }
+      for (const spec of added) for (const binding of bindings) {
+        attach(binding, spec); undo.push(() => detach(binding, spec));
+      }
+      descriptors = next;
+      if (removed.length) {
+        views = { ...views };
+        for (const spec of removed) delete views[spec.id];
+      }
+    });
   }
   function registerDomain(spec) {
     const descriptor = makeDescriptor(spec);
     const next = new Map(descriptors).set(spec.id, descriptor);
-    ordered(next);
-    const catalog = parse(descriptor, rawEntries);
-    descriptors = next;
+    validateJournalOwnership(next);
+    const plan = ordered(next);
+    const catalog = parse(descriptor, rawEntries, parseOptions);
+    commit(next, plan);
     if (catalog) catalogs.set(spec.id, catalog);
     else catalogs.delete(spec.id);
+    disclosureRevision++;
   }
   function unregister(id) {
     if (!descriptors.has(id)) return false;
+    if (!descriptors.get(id).optional) throw Error(`Required domain ${id} cannot be removed`);
     const next = new Map(descriptors);
     next.delete(id);
-    ordered(next);
-    descriptors = next;
+    commit(next, ordered(next));
     catalogs.delete(id);
+    disclosureRevision++;
     return true;
   }
   function ingest(entries, options, { remove = [], upsert = [] } = {}) {
@@ -7512,31 +8001,37 @@ function createDomainRegistry() {
     for (const id of remove) table.delete(id);
     for (const spec of upsert) table.set(spec.id, makeDescriptor(spec));
     // Validate and parse the new graph before committing any descriptor or catalog.
-    const next = ordered(table).map(spec => [spec.id, parse(spec, entries, options)]);
-    descriptors = table;
+    for (const id of remove) if (!table.has(id) && descriptors.get(id)?.optional === false) {
+      throw Error(`Required domain ${id} cannot be removed`);
+    }
+    validateJournalOwnership(table);
+    const plan = ordered(table);
+    const next = plan.map(spec => [spec.id, parse(spec, entries, options)]);
+    commit(table, plan);
     rawEntries = entries;
+    parseOptions = options;
     catalogs.clear();
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
+    disclosureRevision++;
   }
-  return Object.freeze({ registerDomain, unregister, ingest, ordered: () => ordered(),
-    list: () => domainFrozenDto(ordered().map(({ id, label, version }) => ({ id, label, version, enabled: true }))),
+  return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, ordered: () => ordered(),
+    getDisclosureRevision: () => disclosureRevision,
+    providersOf: capability => ordered().filter(spec => spec.capabilities.includes(capability)),
+    list: () => domainFrozenDto(ordered().map(({ id, label, version, defaultEnabled, capabilities, codexViews, catalogKind, subkind }) => ({
+      id, label, version, enabled: defaultEnabled, capabilities: capabilities || [],
+      ...(codexViews ? { codexViews } : {}), catalogKind: catalogKind || id, subkind: subkind || null
+    }))),
     getDescriptor: id => descriptors.get(id === 'phenomena' ? 'phenology' : id), getCatalog: id => catalogs.get(id === 'phenomena' ? 'phenology' : id) || null,
     getEvaluatedState: id => descriptors.has(id) ? views[id] || null : null,
-    publishViews: next => { views = domainFrozenDto(next); }
+    publishViews: next => {
+      views = domainFrozenDto(Object.fromEntries(Object.entries(next).filter(([id]) => descriptors.has(id))));
+      disclosureRevision++;
+    }
   });
 }
 
 // ---- creatures.js ----
 const PERIOD_TIP_LABELS = Object.freeze({ morning: '清晨', noon: '白昼', dusk: '黄昏', night: '夜晚' });
-function ruleRarityFromDossier(natural, legacy, rarity) {
-  return natural?.patch?.rarityLabel ?? legacy?.rarityLabel ?? rarity;
-}
-function explicitCreatureWeight(fields, natural, legacy) {
-  const raw = natural?.patch?.baseWeight ?? legacy?.baseWeight ?? fields['稀有权重'];
-  const value = raw === '' || raw == null ? NaN : Number(raw);
-  return Number.isFinite(value) ? value : undefined;
-}
-
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
 
@@ -7669,27 +8164,17 @@ function parseSizeClass(name, text = '') {
 }
 
 
-function normalizeCreatureRarity(raw) {
-  const label = typeof raw === 'string' ? raw.trim() : '';
-  return Object.hasOwn(RARITY_BASE, label) ? label
-    : Object.hasOwn(CREATURE_RARITY_ALIASES, label) ? CREATURE_RARITY_ALIASES[label] : undefined;
-}
 
 function classifyCreature(classification, sourceGroup, definition) {
-  const [kind, subtype = ''] = classification.split(/\s*[-－—]\s*/);
-  if (kind === '自然魔物') {
-    if (subtype.startsWith('亚龙类')) return '亚龙';
-    if (subtype.startsWith('传说级')) return '传说级';
-    return '自然';
-  }
-  const known = { 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' };
-  if (Object.hasOwn(known, kind)) return known[kind];
+  const category = loreCreatureMacroCategory(classification);
+  if (category) return category;
+  const [kind] = classification.split(/\s*[-－—]\s*/);
   if (/普通动物|家养|野兽|生态/.test(kind)) return '自然';
   if (kind) return kind;
   const expansionKind = /^(元素|死灵|异种|亚龙|神兽)拓展/.exec(sourceGroup)?.[1];
   if (expansionKind) return ({ 死灵: '不死', 神兽: '传说级' })[expansionKind] || expansionKind;
-  const inferredKind = /元素生物|不死生物|异种魔物/.exec(definition)?.[0];
-  return known[inferredKind] || '自然';
+  const inferredKind = /元素生物|不死生物|异种魔物|魔造生物|魔造使魔|人造造物/.exec(definition)?.[0];
+  return loreCreatureMacroCategory(inferredKind) || '自然';
 }
 
 const ALIAS_SEPARATOR = /[、，,；;／/|\n]+/;
@@ -7912,9 +8397,12 @@ function parseCreatureEntries(entries) {
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['生态频率'] ?? fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
-    const authoredRarity = normalizeCreatureRarity(ruleRarityFromDossier(natural, legacy, rarity));
-    const rarityLabel = authoredRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
-    const explicitRarityWeight = explicitCreatureWeight(fields, natural, legacy);
+    const authoredRarity = [natural?.patch?.rarityLabel, legacy.rarityLabel, rarity].map(normalizeCreatureRarity).find(Boolean);
+    const explicitRarityWeight = [natural?.patch?.baseWeight, legacy.baseWeight, legacy['稀有权重'], fields['稀有权重']]
+      .map(poolAdmResourceWeight).find(weight => weight !== undefined);
+    const weightRarity = inferRarityLabelFromWeight(explicitRarityWeight);
+    const rarityLabel = authoredRarity ?? weightRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const rarityLabelSource = authoredRarity ? 'authored' : weightRarity ? 'weight' : 'inferred';
     const gradeWeight = averageGradeWeight(fields['品质与层级']);
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||mergeAstariaRules(w3Entity?.rule||{},legacy);
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
@@ -7934,8 +8422,9 @@ function parseCreatureEntries(entries) {
     const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
     const v2GeoScope=!hasMacro&&!natural?.geoDenied&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
-    const admission=poolAdmResolve({name,body,summary,disabled,fields,classification,rule,geoScope:v2GeoScope},{id:'creature',
+    let admission=poolAdmResolve({name,body,summary,disabled,fields,classification,rule,geoScope:v2GeoScope},{id:'creature',
       hasPoolPrerequisites:()=>!w3Entity||lifeLevel.min!==null||Object.keys(rule.ecologicalProfile?.preferences||{}).length>0});
+    if(natural?.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     const aliases = loreScannerAliases(raw, name, fields);
     const record={
       name, aliases,
@@ -7970,6 +8459,7 @@ function parseCreatureEntries(entries) {
         .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
       sizeClass,
       rarityLabel,
+      rarityLabelSource,
       explicitRarityWeight,
       rarityBase: explicitRarityWeight ?? ECOLOGY_FREQUENCY_BASE[rarityLabel] ?? gradeWeight ?? 1,
       remoteHook: fields['远景钩子'] || '',
@@ -7977,7 +8467,7 @@ function parseCreatureEntries(entries) {
       ...(w3Entity?{biomeIds:rule.biomeIds||rule.ecologicalProfile?.biomeIds||[],admission,scheduleKind:admission.scheduleKind}:{}),
       ...(authored?{diagnostics:authored.diagnostics}:{}),
       ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,occultProperty:fields['性质与神秘学定性']||null}:{}),
-      rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
+      rule, ...(w3Entity?.geoDenied?{geoDenied:true}:{}), ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
     };
     if(!w3Entity)Object.defineProperty(record,'admission',{value:admission});
     creatures.set(name,rememberLoreAuthorSource(record,raw));
@@ -7999,7 +8489,7 @@ function readEnvironment(context) {
   const season = SEASON_NAMES[time.seasonIndex] || SEASON_NAMES.find(name => String(time.season || '').includes(name));
   const site = readEcologySite({ location, subRegionId: location.explicitSubRegionId }, region, location.raw);
   return {
-    regionId, region, temperature: axes.temperature, moisture: axes.moisture, mana: axes.mana,
+    regionId, region, timePeriod: time.periodId, temperature: axes.temperature, moisture: axes.moisture, mana: axes.mana,
     safety: ecology.habitatSafety, intensity: ecology.habitatIntensity,
     hasWater: ecology.hasWater, maxSize: ecology.maxSize, period: ecology.effectivePeriod, season,
     weather: weather.label, activityBase: context.base || view.subRegionWeather?.[site.subRegionId] || weather,
@@ -8015,8 +8505,16 @@ function evaluateGates(creature, profile, env) {
   const inRange = creature.v2GeoScope ? poolAdmMatchGeo(creature.v2GeoScope,env.location) : creature.geography.regionIds.includes(env.regionId) && effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
   const sizeFits = SIZE_ORDER.indexOf(creature.sizeClass) <= SIZE_ORDER.indexOf(env.maxSize);
   const sleeping = profile.dormantSeasons.includes(env.season);
-  // Dawn and dusk can overlap both activity windows.
-  const wrongPeriod = (profile.schedule === 'night' && env.period === 'noon') || (profile.schedule === 'day' && env.period === 'night');
+  const periods = creature.rule?.periodSpec;
+  const currentPeriod = env.timePeriod ?? env.period;
+  const periodLimit = periods?.allowedPeriods || [];
+  const explicitPeriod = periods?.declared && (periods.valid === false || periodLimit.length > 0);
+  // Only inferred activity windows overlap at dawn/dusk; an authored whitelist is exact.
+  const wrongPeriod = explicitPeriod ? periods.valid === false || !periodLimit.includes(currentPeriod)
+    : (profile.schedule === 'night' && env.period === 'noon') || (profile.schedule === 'day' && env.period === 'night');
+  const periodReason = periods?.valid === false ? '世界书出现时段无法解析'
+    : explicitPeriod ? `仅在${periodLimit.map(id => PERIOD_TIP_LABELS[id] || id).join('、')}出现，当前为${PERIOD_TIP_LABELS[currentPeriod] || '未明时段'}`
+      : profile.schedule === 'night' ? '当前为白昼，夜行生物未活动' : '当前为夜间，昼行生物未活动';
   let climateBlock = '';
   if (profile.extremeCold && env.temperature >= 77 && (env.moisture <= 35 || env.temperature >= 88)) climateBlock = '炎热环境与极寒生境冲突';
   else if (profile.extremeHeat && env.temperature <= 16) climateBlock = '极寒环境无法维持高温生境';
@@ -8027,7 +8525,7 @@ function evaluateGates(creature, profile, env) {
   return [
     gate('地貌大区', inRange, '世界书记载此大区有分布', '世界书未记载此大区有分布'),
     gate('体型空间', sizeFits, `空间可容纳${SIZE_LABELS[creature.sizeClass]}生物`, `当地空间最多容纳${SIZE_LABELS[env.maxSize]}生物`),
-    gate('时段休眠', !sleeping && !wrongPeriod, '当前时段与季节允许活动', sleeping ? `${env.season}季休眠` : profile.schedule === 'night' ? '当前为白昼，夜行生物未活动' : '当前为夜间，昼行生物未活动'),
+    gate('时段休眠', !sleeping && !wrongPeriod, '当前时段与季节允许活动', sleeping ? `${env.season}季休眠` : periodReason),
     gate('冷暖生境', !climateBlock, '气候与水域条件通过底限', climateBlock)
   ];
 }
@@ -8160,7 +8658,7 @@ function evaluateCreature(creature, context = {}) {
   const ecology = evaluateEcologicalFit(creature, profile, env);
   return {
     weight: !creature.disabled && gates.every(item => item.ok)
-      ? fitFactor * (creature.explicitRarityWeight ?? creature.rarityBase) * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
+      ? fitFactor * resolveEcologyRarityWeight(creature) * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
     fit: Math.round(fitFactor * 100),
     ecology,
     axes,
@@ -8172,7 +8670,7 @@ function evaluateCreature(creature, context = {}) {
 
 const WORLD_APPEAR_RULE_TEXT = [
   '[生态远景候选]',
-  '下方列表格式为「分类|名字|远景钩子|解锁状态」。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
+  '下方列表格式为「分类|名字|远景钩子|条目解锁状态|解锁:名已/未/貌已/未」；名指真名、貌指外观，必须按标记区分系统识别名与角色已知真名。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT = [
   '[图鉴渐进披露规则]',
@@ -8345,6 +8843,10 @@ function applyDisclosureTagEvents(events, parsed, floor, entries) {
 function phenoPositiveWeight(raw) {
   const value = typeof raw === 'string' ? Number(raw) : raw;
   return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function phenoRuleWeight(rule) {
+  return phenoPositiveWeight(rule?.weight) ?? phenoPositiveWeight(rule?.baseWeight);
 }
 
 function phenoGeography(macro, subs, legacy) {
@@ -8592,21 +9094,26 @@ function parsePhenomenaEntries(source) {
     const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw?.comment || raw?.name)?.[1] || w3Entity?.name;
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
     const natural=compileXsmNaturalYaml(raw.content,'phenology',getEffectiveGeo());
-    const hasNatural=natural.split.hasNatural,body=stripWorkshopMeta(natural.split.narrativeBody);
-    const dossier = readLoreDossier(body, 'phenology', name,natural.split);
+    const hasNatural=natural.split.hasNatural,narrativeBody=stripWorkshopMeta(natural.split.narrativeBody);
+    const dossier = readLoreDossier(narrativeBody, 'phenology', name,natural.split);
+    const body = dossier.unwrapped ? dossier.publicBody : narrativeBody;
     const field = (...keys) => keys.map(k => dossier.fields[k]).find(Boolean) || '';
     const nature = field('现象分类','现象性质'), severity = field('现象烈度').replace('极度剧烈','极端剧烈');
+    const v2 = w3Entity?.rule;
+    const natureCode = Object.hasOwn(PHENO_VALENCE_CODES, nature) ? PHENO_VALENCE_CODES[nature] : undefined;
+    const severityCode = Object.hasOwn(PHENO_SEVERITY_CODES, severity) ? PHENO_SEVERITY_CODES[severity] : undefined;
+    const valence = natureCode ?? v2?.valence ?? 'neutral';
+    const inferredSeverity = severityCode ?? v2?.severity ?? 'moderate';
+    const volume = field('现象归卷') || v2?.volume;
     const time = phenoTime(field('时令倾向','时令','季节'));
     const conditions = phenoConditions(field('出现条件'), time);
-    const volume = field('现象归卷') || undefined;
     const aftermath = field('跨槽改写') || undefined;
     const durationText = field('持续时间') || (w3Entity && /[（(]\s*持续\s*([^）)]+)[）)]/.exec(aftermath || '')?.[1]?.trim()) || '';
     const scopeText = field('影响广度') || (w3Entity ? field('出现大区','适用大区') : '');
-    const salienceText = field('显著度') || (w3Entity ? severity : '');
+    const salienceText = field('显著度') || (w3Entity ? severity || PHENO_SEVERITIES.find(s=>s[1]===v2?.severity)?.[0] || '' : '');
     const aliases = loreScannerAliases(raw, name, dossier.fields);
     // No invented properties on historical rows that never declared banner data or aliases.
     const bannerFields = w3Entity || durationText || scopeText || salienceText ? { durationText, scopeText, salienceText } : {};
-    const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const legacy=readAstariaRuleBlock(raw.content,'phenology-rules')||{};
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null, explicitRule=authored?.rule||legacy;
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
@@ -8618,11 +9125,10 @@ function parsePhenomenaEntries(source) {
     const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
       Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
     const inferred={ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
-      slotGates:safetyOnly?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1]||'moderate'),
+      slotGates:safetyOnly?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', inferredSeverity),
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
-      severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' };
-    const v2=w3Entity?.rule;
+      severity:inferredSeverity };
     if(v2?.slotGates?.length)inferred.slotGates=v2.slotGates;
     if(v2?.monthSpec?.declared)Object.assign(inferred,{months:v2.monthSpec.allowedMonths,excludedMonths:v2.monthSpec.excludedMonths,seasons:[],monthsValid:v2.monthSpec.valid});
     if(v2?.periodSpec?.declared)Object.assign(inferred,{allowedPeriods:v2.periodSpec.allowedPeriods,periodsValid:v2.periodSpec.valid,nightOnly:false});
@@ -8649,18 +9155,28 @@ function parsePhenomenaEntries(source) {
       group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
     rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand);
     rule.safetyOnly=Boolean(safetyOnly && bounded);
-    const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
+    // The compiler also reads flat dossier weight in mixed cards. Keep it below structured rules and raw weight.
+    const structuredWeight = key => natural.sourceMap[key]?.fieldPath === '稀有权重' ? undefined : natural.patch[key];
+    const weight = phenoRuleWeight({weight:structuredWeight('weight'),baseWeight:structuredWeight('baseWeight')})
+      ?? phenoRuleWeight(legacy) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'))
+      ?? phenoRuleWeight(natural.patch) ?? phenoRuleWeight(v2);
+    delete rule.baseWeight;
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
-    const imageUrls=extractImageUrls(hasNatural?body:raw.content);
+    const categoryLabel = PHENO_VALENCE_LABELS[rule.valence] || '中性';
+    const category = hasNatural || (v2?.valence != null && natureCode !== rule.valence)
+      ? PHENO_VALENCE_LABELS[rule.valence] || nature : nature;
+    const severityLabel = (PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0];
+    const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
-    const admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
+    let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
       {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded)}):null;
+    if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     return [rememberLoreAuthorSource({
-      ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category:hasNatural?(PHENO_VALENCE_LABELS[rule.valence]||nature):nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
+      ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...bannerFields,
-      severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象','现象表现','场景表现'),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:hasNatural?rule.volume:volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
+      severityLabel,summary:field('景象','现象表现','场景表现'),
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
 }
 
@@ -8718,7 +9234,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
     const met=unbounded||v>=min&&(stage==='custom'&&entry.w3?v<=max:v<max)||legacyHigh;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
   const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
-  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:!entry.disabled&&entry.admission?.poolEligible!==false&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
+  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:poolAdmissionAllows(entry)&&!entry.xsmRuleError&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoRuleWeight(r) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
 
 // ---- phenology.js ----
@@ -9298,11 +9814,11 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const cooldownRemainingSlots = Object.fromEntries(active.map(entry => {
     const cooldown = PHENO_COOLDOWN_SLOTS[entry.rule?.severity] || 0;
     const last = pickedHistory.find(item => item.id === entry.id);
-    return [entry.id, last ? Math.max(0, cooldown - slotDistance(last.row)) : 0];
+    return [entry.id, last ? poolCooldownRemaining(cooldown, slotDistance(last.row)) : 0];
   }));
   const lastExtreme = pickedHistory.find(item => catalog?.all?.find(entry => entry.id === item.id)?.rule?.severity === 'extreme'
     && item.row.snapshot?.location?.regionId === site.location.regionId);
-  const regionGuardRemainingSlots = lastExtreme ? Math.max(0, EXTREME_REGION_GUARD_SLOTS - slotDistance(lastExtreme.row)) : 0;
+  const regionGuardRemainingSlots = lastExtreme ? poolCooldownRemaining(EXTREME_REGION_GUARD_SLOTS, slotDistance(lastExtreme.row)) : 0;
   const eligible = active.filter(entry => !options.poolPolicy?.mutedIds?.includes(entry.id)
     && !(entry.rule?.slotGates || []).some(g => slots[g.slot]?.receding>0 && (g.stage==='mid'||g.stage==='high'||(Number.isFinite(g.min)&&g.min>=65)))
     && cooldownRemainingSlots[entry.id] <= 0
@@ -9312,7 +9828,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const globalMode = options.poolPolicy?.global?.unlockedMode;
   const rows = eligible.map(entry => {
     const mode = options.poolPolicy?.modes?.[entry.id];
-    let multiplier = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+    let multiplier = poolModeMultiplier(mode);
     if (unlocked[entry.id] && globalMode === 'mute') multiplier = 0;
     else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
     return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier * biomeLexAffinity(entry.biomeIds,site.location.biomes||biomeLexScan(site.location.raw,[...site.tags]))) };
@@ -9409,7 +9925,16 @@ function createPhenologyExtensions() {
 }
 
 function createPhenologyDomain(extensions, environmentExtensions) {
-  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, consumes: ['weather', 'creature'],
+  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
+    codexViews: [{ id: 'phenology', domain: 'phenology', label: '现象', kind: 'phenology', capabilities: ['codex','search','prewarm'] }],
+    preparePressureReplay({ snapshot, history, catalog, blackboard, turnCtx, extensions: fallback }) {
+      return preparePhenologyReplay(snapshot, history, extensions ?? fallback, { msgId: turnCtx.msgId, pickedEntries: catalog?.all || [], blackboard });
+    },
+    impactSources({ output, catalog }) {
+      const hit = output.picked;
+      const row = hit && catalog?.all?.find(entry => (hit.id != null && entry.id === hit.id) || (hit.codexId != null && entry.id === hit.codexId) || entry.name === hit.name);
+      return row ? [row] : [];
+    },
     evaluate: args => evaluateDomainPhenology(args, extensions, false, environmentExtensions?.getEnvironmentText().phenology),
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true, environmentExtensions?.getEnvironmentText().phenology) };
 }
@@ -9438,7 +9963,7 @@ function resolveDisplayMoistLabel(base, axes) {
 
 function weatherSpecOf(e) { return e?.rule || weatherLegacyPresets[e?.name] || {}; }
 function weatherCanActivate(entry) {
-  return !entry?.disabled && entry?.admission?.poolEligible !== false && weatherSpecOf(entry).pool?.randomEligible !== false;
+  return poolAdmissionAllows(entry) && weatherSpecOf(entry).pool?.randomEligible !== false;
 }
 function weatherCanSample(entry) {
   return Boolean(entry) && weatherCanActivate(entry) && weatherSpecOf(entry).pool?.channel !== 'global_fixed';
@@ -10233,10 +10758,10 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
   const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
-  const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? 4 : 1);
+  const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? POOL_BOOST_WEIGHT : 1);
   const localTier = ['micro', 'grace', 'sovereign'].includes(entry.tier);
   const totalWeight = cands.filter(c => Boolean(c.isLocalOnly) === localTier && (!localTier || (c.tier === 'micro') === (entry.tier === 'micro')))
-    .reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? 4 : 1)), 0);
+    .reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? POOL_BOOST_WEIGHT : 1)), 0);
   const probPct = globalFixedVisible ? 100 : (cand ? cand.probPct : 0);
 
   const regId = reg && reg.id;
@@ -10498,7 +11023,15 @@ function getEntryAxisTarget(entry, reg, cel, dt) {
 }
 
 function createWeatherDomain() {
-  return { id: 'weather', label: '气象', version: 1,
+  return { id: 'weather', label: '气象', version: 1, capabilities: ['wakeCatalog','weatherImpactSource'],
+    codexViews: [{ id: 'weather', domain: 'weather', label: '天象', kind: 'weather', capabilities: ['codex','search','prewarm'] }],
+    impactSources({ snapshot, catalog }) {
+      const local = snapshot.currentSubRegion || snapshot.currentRegion;
+      const fixed = (snapshot.globalPhenomena || []).filter(hit => hit.entry && weatherFixedGlobalVisible(hit.entry, snapshot.celestial));
+      return [local?.special, snapshot.localSurprise, ...fixed]
+        .filter(hit => hit?.name && !(hit.kind === 'disaster' && hit.stage === '平息'))
+        .map(hit => catalog?.byName?.[hit.name]).filter(Boolean);
+    },
     worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
     evaluate: ({ envView }) => ({ environment: envView }) };
 }
@@ -10507,37 +11040,113 @@ function createWeatherDomain() {
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
 const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
 
-function createInjectionRegistry() {
+function createInjectionRegistry(domains, readDomainEnabled) {
   const slots = new Map();
+  const deliverySlotId = Symbol('material delivery');
+  const serviceOwner = Symbol('internal injection service');
+  const standaloneOwner = Symbol('standalone registry');
+  const slotOwners = new WeakMap();
+  const retiredKeys = new Set(domains ? ['astaria_weather_inject', 'astaria_creature_inject'] : []);
   let breakdown = domainFrozenDto({ slots: [], totalTokens: 0 });
-  function registerSlot(spec) {
+  function installSlot(spec, identity, owner) {
     const { domainId } = spec;
-    if (!/^[a-z][a-z0-9_]*$/.test(domainId) || typeof spec.renderPrompt !== 'function') throw new TypeError('Invalid injection slot');
+    if (typeof domainId !== 'string' || !/^[a-z][a-z0-9_]*$/.test(domainId) || typeof spec.renderPrompt !== 'function') {
+      throw new TypeError('Invalid injection slot');
+    }
+    const previous = slots.get(identity);
     const builtin = domainId === 'weather' || domainId === 'creature';
-    const uid = builtin ? Number(domainId === 'creature') : 2 + (hashStr(domainId) >>> 0);
-    if ([...slots.values()].some(slot => slot.uid === uid && slot.domainId !== domainId)) throw new Error('Injection UID collision');
-    const slot = Object.freeze({ ...spec, uid, varKey: builtin ? `astaria_${domainId}_inject` : `astaria_inject_${domainId}` });
-    slots.set(domainId, slot);
-    return () => slots.get(domainId) === slot && slots.delete(domainId);
+    const uid = spec.uid ?? (builtin ? Number(domainId === 'creature') : 2 + (hashStr(domainId) >>> 0));
+    const varKey = spec.varKey ?? (builtin ? `astaria_${domainId}_inject` : `astaria_inject_${domainId}`);
+    if (!Number.isSafeInteger(uid) || uid < 0 || typeof varKey !== 'string' || !/^[a-z][a-z0-9_]*$/.test(varKey)) throw new TypeError('Invalid injection slot declaration');
+    if ([...slots.values()].some(slot => slot.uid === uid && slots.get(identity) !== slot)) throw new Error('Injection UID collision');
+    if ([...slots.values()].some(slot => slot.varKey === varKey && slots.get(identity) !== slot)) throw new Error('Injection varKey collision');
+    owner ??= requireOwner(domainId);
+    if (previous && isActive(previous) && slotOwners.get(previous) !== owner) throw new Error('Injection slot identity collision');
+    const receiptSlotIds = spec.receiptSlotIds ?? [domainId];
+    const receiptKinds = spec.receiptKinds ?? null;
+    if (!Array.isArray(receiptSlotIds) || receiptSlotIds.some(id => typeof id !== 'string' || !id)
+      || receiptKinds != null && (!Array.isArray(receiptKinds) || receiptKinds.some(kind => typeof kind !== 'string' || !kind))) {
+      throw new TypeError('Invalid injection receipt declaration');
+    }
+    const slot = Object.freeze({ ...spec, uid, varKey, receiptSlotIds: Object.freeze([...receiptSlotIds]),
+      receiptKinds: receiptKinds && Object.freeze([...receiptKinds]) });
+    if (previous && previous.varKey !== slot.varKey) retiredKeys.add(previous.varKey);
+    slots.set(identity, slot);
+    slotOwners.set(slot, owner);
+    retiredKeys.delete(slot.varKey);
+    return () => {
+      if (slots.get(identity) !== slot) return false;
+      retiredKeys.add(slot.varKey);
+      return slots.delete(identity);
+    };
   }
-  registerSlot({ domainId: 'weather', entryName: BRIDGE_ENTRY_NAME, depth: 0, order: 504, allowInPureChassis: true,
-    renderPrompt: ({ output }) => output?.prompt || '' });
-  registerSlot({ domainId: 'creature', entryName: '[DLC][生物][前端生物生态注入]', depth: 0, order: 505,
-    renderPrompt: ({ output }) => output?.prompt || '' });
-  registerSlot({ domainId: 'material', entryName: '[DLC][扩展][前端风物材料注入]', depth: 0, order: 507,
-    renderPrompt: ({ output }) => output?.promptText || '' });
+  function requireOwner(domainId) {
+    if (!domains) return standaloneOwner;
+    const owner = domains.getDescriptor(domainId);
+    if (owner?.id !== domainId) throw new Error(`Injection slot requires registered domain: ${domainId}`);
+    return owner;
+  }
+  function registerSlot(spec) {
+    return installSlot(spec, spec.domainId);
+  }
+  // Public delivery declarations are domain-owned just like ordinary slots.
+  // uid/varKey/order remain overrideable while omitted fields retain legacy defaults.
+  function registerDeliverySlot(declaration) {
+    if (!declaration || typeof declaration !== 'object') throw new TypeError('Invalid delivery slot declaration');
+    if (!/^[a-z][a-z0-9_]*$/.test(declaration.domainId || '') || typeof declaration.renderPrompt !== 'function') {
+      throw new TypeError('Invalid delivery slot declaration');
+    }
+    const identity = declaration.slotId ?? declaration.domainId;
+    if (typeof identity !== 'string' || !/^[a-z][a-z0-9_]*$/.test(identity)) throw new TypeError('Invalid delivery slot identity');
+    if (declaration.receiptSource != null && declaration.receiptSource !== 'rendered') throw new TypeError('Invalid delivery receipt source');
+    return installSlot({ receiptSlotIds: [identity], ...declaration, receiptSource: 'rendered' }, identity);
+  }
+  const weatherSlot = { domainId: 'weather', entryName: BRIDGE_ENTRY_NAME, depth: 0, order: 504, allowInPureChassis: true,
+    renderPrompt: ({ output }) => output?.prompt || '' };
+  const creatureSlot = { domainId: 'creature', entryName: '[DLC][生物][前端生物生态注入]', depth: 0, order: 505,
+    receiptSource: 'creature', receiptSlotIds: ['creature'],
+    renderPrompt: ({ output }) => output?.prompt || '' };
+  // Reserve the shared material wire before attaching any domain declarations.
+  installSlot({ domainId: 'material', entryName: '[DLC][扩展][前端风物材料注入]', depth: 0, order: 507,
+    receiptSlotIds: ['material'], receiptSource: 'delivery', deliveryVisibility: true,
+    renderPrompt: ({ output, delivery }) => delivery?.text ?? output?.promptText ?? '' }, deliverySlotId, serviceOwner);
+  if (domains?.bindLifecycle) domains.bindLifecycle(spec => {
+    // The lifecycle callback receives the new descriptor before it is published.
+    const fallback = spec.id === 'weather' ? weatherSlot : spec.id === 'creature' ? creatureSlot : null;
+    if (spec.injectionSlot || fallback) {
+      return installSlot({ ...fallback, ...spec.injectionSlot, domainId: spec.id }, spec.id, spec);
+    }
+  });
+  else { registerSlot(weatherSlot); registerSlot(creatureSlot); }
   function registerSummarySlot() {
-    return registerSlot({ domainId:'extensions',entryName:'[DLC][扩展][前端自定义域汇总注入]',depth:0,order:506,
+    return installSlot({ domainId:'extensions',entryName:'[DLC][扩展][前端自定义域汇总注入]',depth:0,order:506,
       renderPrompt:({domainOutputs,estimateTokens})=>{
         const truncate=(text,limit)=>{let lo=0,hi=text.length;while(lo<hi){const n=Math.ceil((lo+hi)/2);if(estimateTokens(text.slice(0,n))<=limit)lo=n;else hi=n-1;}return text.slice(0,lo);};
         const parts=Object.keys(domainOutputs).sort().flatMap(id=>domainOutputs[id]?.customSummary?[truncate(domainOutputs[id].customSummary,200)]:[]);
         return truncate(parts.join('\n'),450);
-      }});
+      }}, 'extensions', serviceOwner);
   }
-  const ordered = () => [...slots.values()].sort((a, b) => a.uid - b.uid);
-  function worldbookEntries() {
+  function isActive(slot) {
+    const owner = slotOwners.get(slot);
+    return owner === serviceOwner || owner === standaloneOwner || Boolean(owner && domains?.getDescriptor(slot.domainId) === owner);
+  }
+  function domainEnabled(id, isDomainEnabled) {
+    const descriptor = domains?.getDescriptor(id);
+    if (domains && descriptor?.id !== id) return false;
+    return isDomainEnabled ? Boolean(isDomainEnabled(id)) : descriptor?.defaultEnabled !== false;
+  }
+  function isEnabled(slot, isDomainEnabled) {
+    const owner = slotOwners.get(slot);
+    return isActive(slot) && (owner === serviceOwner || owner === standaloneOwner || domainEnabled(slot.domainId, isDomainEnabled));
+  }
+  const ordered = () => [...slots.values()].filter(isActive).sort((a, b) => a.uid - b.uid);
+  function retiredVarKeys() {
+    return [...retiredKeys, ...[...slots.values()].filter(slot => !isActive(slot)).map(slot => slot.varKey)];
+  }
+  const listVarKeys = () => [...new Set([...ordered().map(slot => slot.varKey), ...retiredVarKeys()])];
+  function worldbookEntries(isDomainEnabled) {
     return ordered().map(slot => ({
-      uid: slot.uid, name: slot.entryName, enabled: true,
+      uid: slot.uid, name: slot.entryName, enabled: isEnabled(slot, isDomainEnabled),
       strategy: { type: 'constant', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' },
       position: { type: 'at_depth', role: 'system', depth: slot.depth, order: slot.order },
       content: ["<%- (function () {", `  const w = getLocalVar('${slot.varKey}', { defaults: {} }) || {};`,
@@ -10546,13 +11155,13 @@ function createInjectionRegistry() {
       effect: { sticky: null, cooldown: null, delay: null }, extra: { source: 'astaria-weather', version: '1.3.2' }
     }));
   }
-  async function ensureBridgeWorldbookSlots(host) {
+  async function ensureBridgeWorldbookSlots(host, isDomainEnabled = readDomainEnabled) {
     if (!host?.getWorldbook || !host?.createOrReplaceWorldbook) return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
-    const entries = worldbookEntries();
     try {
       const existing = await Promise.resolve().then(() => host.getWorldbook(BRIDGE_BOOK_NAME)).catch(() => []);
+      const entries = worldbookEntries(isDomainEnabled);
       if (!Array.isArray(existing) || existing.length !== entries.length || entries.some(entry => !existing.some(old =>
-        old?.uid === entry.uid && old.name === entry.name && old.content === entry.content && old.enabled === true
+        old?.uid === entry.uid && old.name === entry.name && old.content === entry.content && old.enabled === entry.enabled
         && old.position?.depth === entry.position.depth && old.position?.order === entry.position.order))) {
         await host.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, entries);
       }
@@ -10563,25 +11172,44 @@ function createInjectionRegistry() {
       return { ok: true, bookName: BRIDGE_BOOK_NAME };
     } catch (error) { return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message }; }
   }
-  function renderAll(turnCtx, envView, domainOutputs, estimateTokens) {
-    const patch = {};
+  function renderAll(turnCtx, envView, domainOutputs = {}, estimateTokens, delivery, isDomainEnabled = readDomainEnabled) {
+    // Shared slots must not resurrect silent output from a disabled provider.
+    const serviceOutputs = domains ? Object.fromEntries(Object.entries(domainOutputs)
+      .filter(([id]) => domainEnabled(id, isDomainEnabled))) : domainOutputs;
+    // Clear retired wires transactionally on every projection (including after a failed write).
+    const patch = Object.fromEntries(retiredVarKeys().map(key => [key, { msgId: turnCtx.msgId, text: '' }]));
     const receipts = [];
     const auditSlots = turnCtx.auditInjection ? [] : null;
     // Keep the legacy two-slot breakdown unchanged until the material domain has a runtime output.
-    const visibleSlots = ordered().filter(slot => slot.domainId !== 'material' || Object.hasOwn(domainOutputs || {}, 'material'));
+    const visibleSlots = ordered().filter(slot => {
+      if (!slot.deliveryVisibility || Object.hasOwn(domainOutputs, slot.domainId) || (slot.receiptSource === 'delivery'
+        ? delivery?.text : slot.receiptSlotIds.some(id => delivery?.slotTexts?.[id]))) return true;
+      patch[slot.varKey] = { msgId: turnCtx.msgId, text: '' };
+      return false;
+    });
     const readings = visibleSlots.map(slot => {
-      const enabled = !turnCtx.pureChassisMode || slot.allowInPureChassis === true;
-      const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs, output: domainOutputs[slot.domainId] }) : '';
-      const { text = '', meta = {} } = typeof value === 'string' ? { text: value } : value || {};
+      const outputs = slotOwners.get(slot) === serviceOwner ? serviceOutputs : domainOutputs;
+      let enabled = isEnabled(slot, isDomainEnabled) && (!turnCtx.pureChassisMode || slot.allowInPureChassis === true);
+      const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs: outputs, delivery, output: outputs[slot.domainId] }) : '';
+      enabled = enabled && isEnabled(slot, isDomainEnabled);
+      const { text = '', meta = {} } = !enabled ? {} : typeof value === 'string' ? { text: value } : value || {};
       patch[slot.varKey] = { ...meta, msgId: turnCtx.msgId, text };
-      auditSlots?.push({ slotId: slot.domainId, varKey: slot.varKey, label: slot.entryName });
-      if(text)receipts.push(...(domainOutputs.material?.virtualGreenLight?.receipts||[]).filter(row=>row.slotId===slot.domainId));
+      auditSlots?.push({ slotId: slot.slotId ?? slot.domainId, varKey: slot.varKey, label: slot.entryName });
+      if (text) for (const row of delivery?.receipts || []) {
+        if (!slot.receiptSlotIds.includes(row.slotId) || (slot.receiptKinds && !slot.receiptKinds.includes(row.kind))) continue;
+        const expected = slot.receiptSource === 'delivery' && row.slotId === 'material' ? delivery.text
+          : slot.receiptSource === 'creature' && row.slotId === 'creature' ? delivery.creatureText
+            : slot.receiptSource === 'rendered' && Object.hasOwn(delivery.slotTexts || {}, row.slotId)
+              ? delivery.slotTexts[row.slotId] : undefined;
+        if (text === expected && !receipts.includes(row)) receipts.push(row);
+      }
       return { id: slot.domainId, domainId: slot.domainId, label: slot.entryName, enabled, chars: text.length, tokens: estimateTokens(text) };
     });
     return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
-  return Object.freeze({ registerSummarySlot, registerSlot, ensureBridgeWorldbookSlots, renderAll, listSlots: ordered, getTokenBreakdown: () => breakdown,
+  return Object.freeze({ registerSummarySlot, registerSlot, registerDeliverySlot, ensureBridgeWorldbookSlots, renderAll,
+    listSlots: ordered, listVarKeys, getTokenBreakdown: () => breakdown,
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
 
@@ -12843,13 +13471,48 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
 
 // ---- poolCodexService.js ----
 function createPoolCodexService(domains, storage, legacy = {}) {
-  const journalKey = id => `astaria_domain_${id}_journal`;
   const poolKey = id => `__astaria_domain_${id}_pool__`;
+  const registeredStorage = new Map();
+  const storageRegistry = createDomainStorageRegistry();
+  const claimStorage = (id, key, storageMode) => {
+    if (key === undefined || registeredStorage.get(id)?.key === key) return;
+    const remove = registerDomainStorage({ id, journalKey: key, storageMode, descriptorId: id }, storageRegistry);
+    registeredStorage.get(id)?.dispose();
+    const entry = { key, dispose() {
+      remove();
+      if (registeredStorage.get(id) === entry) registeredStorage.delete(id);
+    } };
+    registeredStorage.set(id, entry);
+    return entry.dispose;
+  };
+  const registerStorageFor = (id, descriptor = domains.getDescriptor?.(id)) => {
+    const persistence = descriptor?.persistence;
+    return claimStorage(id, resolveDomainJournalKey(id, persistence), persistence?.storageMode || 'legacy-adapter');
+  };
+  if (domains.bindLifecycle) {
+    domains.bindLifecycle(spec => registerStorageFor(spec.id, spec));
+  } else {
+    const undo = [];
+    try {
+      for (const spec of domains.ordered?.() || []) undo.push(registerStorageFor(spec.id, spec));
+    } catch (error) {
+      for (const dispose of undo.reverse()) dispose?.();
+      throw error;
+    }
+  }
+  function journalKeyFor(id) {
+    const descriptor = domains.getDescriptor?.(id);
+    const owner = descriptor?.id ?? id;
+    const persistence = descriptor?.persistence;
+    const key = resolveDomainJournalKey(owner, persistence);
+    claimStorage(owner, key, persistence?.storageMode || 'legacy-adapter');
+    return key;
+  }
   function getPoolPolicy(id) {
     if (legacy[id]) return domainFrozenDto(legacy[id].read());
     let saved;
     try { saved = JSON.parse(storage.getItem(poolKey(id))); } catch { saved = null; }
-    return domainFrozenDto({ enabled: true, modes: {}, mutedIds: [], global: {}, ...saved });
+    return domainFrozenDto({ enabled: domains.getDescriptor?.(id)?.defaultEnabled !== false, modes: {}, mutedIds: [], global: {}, ...saved });
   }
   function patchPolicy(id, update) {
     const prior = getPoolPolicy(id);
@@ -12857,10 +13520,14 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     if (!domains.getDescriptor(id)) throw new Error(`Unknown domain ${id}`);
     storage.setItem(poolKey(id), JSON.stringify({ ...prior, ...update }));
   }
-  function readJournal(id, vars, cutoff = Infinity) {
+  function readJournalAtKey(id, key, vars, cutoff) {
     if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff);
     if (id === 'creature') return loadCreatureJournal(vars, cutoff);
-    return (Array.isArray(vars[journalKey(id)]) ? vars[journalKey(id)] : []).filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
+    return (key !== undefined && Array.isArray(vars[key]) ? vars[key] : [])
+      .filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
+  }
+  function readJournal(id, vars, cutoff = Infinity) {
+    return readJournalAtKey(id, journalKeyFor(id), vars, cutoff);
   }
   function replay(id, events) {
     if (legacy[id]?.replay) return legacy[id].replay(events);
@@ -12874,15 +13541,19 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     return state;
   }
   function stageEvents(id, vars, additions, floor) {
-    const events = readJournal(id, vars, floor);
+    const key = journalKeyFor(id);
+    if (key === undefined) throw new TypeError(`Domain ${id} has no journal key`);
+    const events = readJournalAtKey(id, key, vars, floor);
     for (const event of additions || []) {
       const next = { ...event, floor };
       if (!events.some(existing => JSON.stringify(existing) === JSON.stringify(next))) events.push(next);
     }
-    return { state: replay(id, events), patch: { [journalKey(id)]: events } };
+    return { state: replay(id, events), patch: { [key]: events } };
   }
   return Object.freeze({ getPoolPolicy, patchPolicy, readJournal, replay, stageEvents,
-    journalKeys: () => ['astaria_creature_journal', ...domains.ordered().filter(spec => spec.persistence?.storageMode === 'namespaced').map(spec => journalKey(spec.id))] });
+    registerDomainStorage: registerStorageFor,
+    journalKeys: () => [...new Set([resolveDomainJournalKey('creature'), ...domainStorageJournalKeys(storageRegistry),
+      ...Array.from(registeredStorage.values(), entry => entry.key)])] });
 }
 
 function createLegacyPoolAdapters(host, creature, prefs, writePreference) {
@@ -12988,11 +13659,15 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const recent = new Set(scanPriorWindow(history, msgId, 3).flatMap(item => Array.isArray(item.creaturePicked) ? item.creaturePicked.filter(Boolean).map(String) : []));
   const poolGateMode = getCreaturePoolGateMode(snapshot || {});
   const { limit, label } = CREATURE_POOL_GATES[poolGateMode];
+  const radarContext = creatureRadarContext(snapshot);
   let total = 0;
   const rows = entries.map(entry => {
     const assessment = evaluateCreature(entry, snapshot || {});
+    const radarReadings = creatureRadarReadings(entry, radarContext, assessment.gates);
     const ecologyMultiplier=computeEcologyMultiplier(entry,normalizedBlackboard);
     const { codexId } = entry;
+    const admission = entry.admission || (entry.fields?.['刷新模式'] === '仅图鉴'
+      ? poolAdmResolve(entry, { id: 'creature' }) : { poolEligible: true, channel: 'wild_encounter' });
     const isMuted = mutedSet.has(codexId);
     const isRecent = recent.has(codexId);
     const basePoolMode = blacklistSet.has(codexId) ? 'down' : boosted.has(codexId) ? 'up' : 'normal';
@@ -13002,10 +13677,10 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
         : poolGateMode === 'sanctuary' ? '结界庇护总率 0%'
           : entry.disabled ? '原世界书已停用'
             : isMuted ? '已暂退随机池'
-              : ['codex_only', 'companion'].includes(entry.admission?.channel) ? '仅图鉴/伴生条目不可进入遭遇池' : '';
+              : ['codex_only', 'companion'].includes(admission.channel) ? '仅图鉴/伴生条目不可进入遭遇池' : '';
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
-    const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
+    const poolMultiplier = poolBlock || !admission.poolEligible ? 0 : policyMultiplier * historyMultiplier;
     const ids = new Set([entry.codexId, entry.id, entry.w3Id, entry.name].filter(Boolean));
     const matchedImpacts = impacts.filter(row => row?.domain === 'creature' && (row.subkind || 'monster') === 'monster'
       && ids.has(row.entryId ?? row.targetName)
@@ -13014,8 +13689,8 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     const impact = combineImpactWeights(matchedImpacts, { baseWeight: assessment.weight * poolMultiplier, localGatePassed: !poolBlock && assessment.weight > 0 });
     const weight = impact.weight;
     total += weight;
-    return { ...assessment, entry, weight, preFamilyWeight: weight, ecologyFamily: entry.ecologyFamily || null,
-      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: impact.guaranteed && !poolBlock && assessment.weight > 0,
+    return { ...assessment, radarReadings, entry, weight, preFamilyWeight: weight, ecologyFamily: entry.ecologyFamily || null,
+      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: impact.guaranteedEffective,
       guaranteedSources: matchedImpacts.filter(row => row.guaranteed).map(row => row.sourceId).filter(Boolean),
       ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
@@ -13057,10 +13732,17 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const canRoll = chance > 0 && key && !locked;
   const gateRoll = canRoll ? rand01(`${rollKey}:gate`) : null;
   const gatePassed = canRoll && gateRoll < chance;
+  const guaranteedWeight = guaranteedRows.reduce((sum, row) => sum + row.weight, 0);
   const guaranteedRoll = !locked && guaranteedRows.length ? rand01(`${rollKey}:guaranteed`) : null;
+  for (const row of rows) {
+    row.radarProbability = !radarContext ? null : locked ? 0 : guaranteedWeight > 0
+      ? (row.guaranteedEffective ? row.weight / guaranteedWeight : 0) : canRoll ? row.probability : 0;
+    row.radarProbabilityReason = row.poolBlock || (locked ? '场景冷却，不重抽'
+      : guaranteedWeight > 0 ? '本轮从必现候选中抽选' : !key ? '场景待确认' : row.weight <= 0 ? '未进入本轮随机池' : null);
+  }
   const roll = gatePassed ? rand01(`${rollKey}:pick`) : null;
   const selected = !locked && guaranteedRows.length
-    ? pickPoolRow(guaranteedRows, guaranteedRoll, guaranteedRows.reduce((sum, row) => sum + row.weight, 0))?.entry || null
+    ? pickPoolRow(guaranteedRows, guaranteedRoll, guaranteedWeight)?.entry || null
     : gatePassed ? pickPoolRow(rows, roll, total)?.entry || null : null;
   let auditDraw;
   if (audit) {
@@ -13096,41 +13778,170 @@ function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
     if (!companion) continue;
     const age = turn - Number(companion.turnIndex);
     if (!Number.isFinite(age) || age < 0) continue;
-    if (companion.sceneKey === sceneKey) remaining = Math.max(remaining, 5 - age);
-    if ((companion.refs || companion.pickedRefs || []).includes(entryId)) remaining = Math.max(remaining, 9 - age);
+    if (companion.sceneKey === sceneKey) remaining = Math.max(remaining, poolCooldownRemaining(5, age));
+    if ((companion.refs || companion.pickedRefs || []).includes(entryId)) remaining = Math.max(remaining, poolCooldownRemaining(9, age));
   }
   return remaining;
 }
-function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,roll=key=>rand01(key),audit=false}={}){
-  const view=snapshot?.environment||snapshot, location=view.location||{}, ecology=view.ecology||{};
+function creatureCompanionSite(snapshot) {
+  const view = snapshot?.environment || snapshot || {};
+  const location = view.location || {}, biomes = location.biomes || [];
+  const human = ['city','sanctuary'].includes(view.ecology?.gateMode) || location.isOutdoor === false
+    || biomes.some(tag => ['workshop','sanctum','farmland'].includes(tag));
+  const raw = location.raw || location.siteName || '';
+  const road = /道路|林缘|山道/.test(location.raw || '') || location.siteTags?.includes('road');
+  const extreme = !human && (/深海|海沟|熔岩带/.test(location.raw || '') || view.axes?.temperature <= 8);
+  const outskirts = GEO_SITE_TERRAIN_PATTERNS.outskirtsSuffix.test(raw.normalize('NFKC').trim());
+  return { location, biomes, human, road, extreme, outskirts };
+}
+
+function creatureCompanionGates(entry, site, env) {
+  const { location, human, road, extreme, outskirts } = site;
+  const scope = entry.v2GeoScope;
+  const named = Boolean(scope?.places?.length && poolAdmMatchGeo({ ...scope, unrestricted: false, wholeRegionIds: [], subRegionIds: [] }, location));
+  const gates = entry.ecologicalProfile && env ? evaluateGates(entry, entry.ecologicalProfile, env) : [];
+  const geoMatched = scope ? poolAdmMatchGeo(scope, location) : gates[0]?.ok ?? true;
+  const siteFits = !extreme && Boolean(human || road || (outskirts && named));
+  const siteDetail = extreme ? '当前是极端环境，不开放伴生轨' : human ? '聚落或庇护场所开放伴生轨'
+    : road ? '道路或林缘开放伴生轨' : outskirts && named ? '命中明确记载地点的郊区，按野外伴生率抽选'
+      : '此处不属于伴生轨的聚落、道路或记载地点的郊区';
+  return { named, geoMatched, siteFits, siteDetail, gates };
+}
+
+function creatureRadarContext(snapshot) {
+  if (!snapshot || snapshot.awaitingWorldTime) return null;
+  const view = snapshot.environment || snapshot.currentRegion?.environment || snapshot;
+  const location = view.location || snapshot.location;
+  const time = view.time || snapshot.time;
+  const local = snapshot.currentSubRegion || snapshot.currentRegion;
+  const axes = view.axes || local?.axes || view;
+  const ecology = view.ecology || {};
+  const hasLocation = Boolean(location?.regionId || location?.raw || location?.siteName);
+  const weather = view.base || view.weather || local?.base;
+  const hasWeather = Boolean(typeof weather === 'string' ? weather : weather?.kind);
+  const hasTemperature = Number.isFinite(axes.effectiveTemp ?? axes.temperature ?? axes.temp);
+  const hasMoisture = Number.isFinite(axes.effectiveMoist ?? axes.moisture ?? axes.moist);
+  const hasMana = Number.isFinite(axes.effectiveMagic ?? axes.mana ?? axes.magic);
+  const hasSite = hasLocation || Boolean(ecology.gateMode);
+  if (!hasSite && !time?.periodId && !ecology.effectivePeriod && !hasWeather && !hasTemperature && !hasMoisture && !hasMana
+    && !Number.isFinite(ecology.habitatSafety) && !Number.isFinite(ecology.habitatIntensity)) return null;
+  // readEnvironment also supplies simulation defaults. Don't present those as observations.
+  const env = readEnvironment(snapshot);
+  return { env, location, hasLocation, hasSite, hasTemperature, hasMoisture,
+    hasWater: typeof ecology.hasWater === 'boolean' || hasLocation,
+    hasSize: Boolean(ecology.maxSize) || hasLocation,
+    readings: { safety: Number.isFinite(ecology.habitatSafety) || hasLocation && hasWeather,
+      mana: hasMana, intensity: Number.isFinite(ecology.habitatIntensity) || hasWeather && hasTemperature && hasMoisture } };
+}
+
+function creatureRadarReadings(entry, context, gates, companion) {
+  const profile = entry.ecologicalProfile;
+  const env = context?.env;
+  const axes = Object.fromEntries(['safety', 'mana', 'intensity'].map(key => {
+    const range = profile?.preferences?.[key];
+    const [min, max] = Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) ? range : [null, null];
+    // No preference is different from an explicit unrestricted [0, 100] interval.
+    const current = context?.readings[key] && Number.isFinite(env[key]) ? env[key] : null;
+    return [key, { current, min, max, ok: current == null || min == null ? null : current >= min && current <= max }];
+  }));
+  const [geography, size, period, climate] = gates;
+  const geographyKnown = context?.hasLocation && (companion || geography);
+  const climateKnown = profile && context
+    && (!(profile.extremeCold || profile.extremeHeat || !entry.w3 && profile.dryHabitat) || context.hasTemperature)
+    && (!(profile.extremeCold || !entry.w3 && (profile.aquatic || profile.dryHabitat)) || context.hasMoisture)
+    && (!(profile.deepWater || !entry.w3 && (profile.marine || profile.aquatic)) || context.hasWater);
+  const siteOk = companion && context?.hasSite ? companion.siteFits : null;
+  const climateOk = climateKnown && climate ? climate.ok : null;
+  const siteClimateOk = siteOk === false || climateOk === false ? false
+    : climateOk === true && (!companion || siteOk === true) ? true : null;
+  const sizeOk = context?.hasSize && size ? size.ok : null;
+  const periodKnown = Object.hasOwn(PERIOD_LABELS, env?.timePeriod ?? env?.period);
+  const periodOk = periodKnown && period && (env.season || !profile.dormantSeasons.length || period.ok === false) ? period.ok : null;
+  const gateViews = [
+    { id: 'geography', label: '地理', ok: geographyKnown ? companion?.geoMatched ?? geography.ok : null,
+      detail: !geographyKnown ? null : !companion ? geography.reason : companion.geoMatched
+        ? (companion.named ? '命中世界书明确记载的地点' : '当前地点在世界书记载的分布范围内') : '当前地点不在世界书记载的分布范围内' },
+    { id: 'site', label: '站点／生境', ok: siteClimateOk,
+      detail: [siteOk !== null && companion.siteDetail, climateOk !== null && climate.reason].filter(Boolean).join('；') || null },
+    { id: 'size', label: '体型空间', ok: sizeOk, detail: sizeOk === null ? null : size.reason },
+    { id: 'period', label: '时段休眠', ok: periodOk, detail: periodOk === null ? null : period.reason }
+  ];
+  const location = context?.location;
+  const regionName = location?.raw || location?.siteName || location?.landmark?.name || env?.region?.name || null;
+  return { axes, gates: gateViews, regionName };
+}
+
+const CREATURE_COMPANION_RADAR_REASONS = {
+  disabled: '伴生轨关闭、无名额或条目停用', occupied: '本轮已由其他披露轨占用',
+  site: '站点未放行', geography: '地理未匹配', physical: '生态门控未放行', muted: '已暂退伴生轨',
+  cooldown: '伴生冷却', zero_weight: '权重为零'
+};
+
+function buildCreatureRadarView(entry, { snapshot, authoredGeo, poolSource, row } = {}) {
+  const companion = poolSource === 'companion';
+  const context = row?.radarReadings ? null : creatureRadarContext(snapshot);
+  const env = context?.env;
+  const profile = entry.ecologicalProfile;
+  const assessment = companion && context ? creatureCompanionGates(entry, creatureCompanionSite(snapshot), env) : null;
+  const gates = assessment?.gates ?? (env && profile ? evaluateGates(entry, profile, env) : []);
+  const readings = row?.radarReadings ?? creatureRadarReadings(entry, context, gates, assessment);
+  const places = [...new Set(['places', 'subRegions', 'regions', 'macroScopes'].flatMap(key => authoredGeo?.[key] || []))];
+  const tips = places.length ? [`记载分布：${places.join('、')}。`] : [];
+  const authoredPeriods = entry.rule?.periodSpec?.allowedPeriods?.map(period => PERIOD_LABELS[period]).filter(Boolean);
+  if (authoredPeriods?.length) tips.push(`在记载时段寻找：${authoredPeriods.join('、')}。`);
+  else if (profile?.schedule === 'night' || profile?.schedule === 'day') tips.push(profile.schedule === 'night'
+    ? '优先在夜间寻找，避开白昼。' : '优先在白天寻找，避开夜间。');
+  else {
+    const periods = (profile?.activePeriods || []).map(period => PERIOD_LABELS[period]).filter(Boolean);
+    if (periods.length) tips.push(`优先在${periods.join('或')}寻找。`);
+  }
+  if (profile?.dormantSeasons?.length) tips.push(`避开${profile.dormantSeasons.join('、')}季休眠期。`);
+  if (companion) tips.push(places.length ? '可在记载范围内的聚落或道路寻找；郊区须命中明确记载的地点。' : '优先在聚落、庇护场所或道路寻找。');
+  if (readings.gates.find(gate => gate.id === 'size')?.ok === false) tips.push('尝试空间更开阔的地点。');
+  if (!companion && readings.gates.find(gate => gate.id === 'site')?.ok === false) tips.push('寻找满足当前气候及水域门控的地点。');
+  if (poolSource === 'codex_only') tips.push('此档案不参与随机刷新。');
+  const probability = poolSource === 'codex_only' ? null : companion ? row?.radarProbabilityKnown === false ? null : row?.probability
+    : row && (Object.hasOwn(row, 'radarProbability') ? row.radarProbability : row.probability);
+  const reason = companion ? CREATURE_COMPANION_RADAR_REASONS[row?.reason] : row?.radarProbabilityReason;
+  const failedGates = readings.gates.filter(gate => gate.ok === false).map(gate => gate.detail).filter(Boolean);
+  const trackLabel = companion ? '伴生轨' : '遭遇轨';
+  const formatPct = value => Number((value * 100).toFixed(2)) || (value > 0 ? (value * 100).toPrecision(2) : 0);
+  const formula = poolSource === 'codex_only' ? 'P = —（仅图鉴，不随机刷新）'
+    : !Number.isFinite(probability) ? `P = —（${trackLabel} · 本轮未评估概率）`
+      : `P = ${formatPct(probability)}%（${[trackLabel, ...(probability === 0 ? failedGates : []), reason].filter(Boolean).join(' · ')}）`;
+  return { ...readings, regionName: places[0] || readings.regionName, tips, formula };
+}
+
+function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
+  const view=snapshot?.environment||snapshot;
   const sceneKey=creatureCompanionSceneKey(snapshot), turnValue=Number.isFinite(turnIndex)?turnIndex:Number(msgId)||0;
   const cap=Math.max(0,Math.min(3,Number.isInteger(config.companionMaxPerTurn)?config.companionMaxPerTurn:2));
-  const gateMode=ecology.gateMode||'wild';
-  const biomes=location.biomes||[];
-  const human=['city','sanctuary'].includes(gateMode)||location.isOutdoor===false||biomes.some(x=>['workshop','sanctum','farmland'].includes(x));
-  const road=/道路|林缘|山道/.test(location.raw||'')||location.siteTags?.includes('road');
-  const extreme=!human&&(/深海|海沟|熔岩带/.test(location.raw||'')||view.axes?.temperature<=8);
-  const rows=entries.filter(e=>e&&!e.disabled&&e.admission?.channel==='companion').map(entry=>{
+  const site = creatureCompanionSite(snapshot);
+  const { human, road, outskirts, biomes } = site;
+  const radarContext = creatureRadarContext(snapshot);
+  const env = radarContext?.env ?? readEnvironment(snapshot || {});
+  const rows=entries.filter(e=>e&&e.admission?.channel==='companion').map(entry=>{
     const ref=entry.codexId||entry.w3Id||entry.id||entry.name;
-    const scope=entry.v2GeoScope;
-    const named=Boolean(scope?.places?.length&&poolAdmMatchGeo({...scope,unrestricted:false,wholeRegionIds:[],subRegionIds:[]},location));
-    const excluded=Boolean(scope&&!poolAdmMatchGeo({...scope,unrestricted:true},location));
-    const roam=!excluded&&human&&scope?.places.some(place=>place.parents.some(parent=>parent.regionId===location.regionId));
-    const locationFactor=!scope||poolAdmMatchGeo(scope,location)?(named?2.5:1):roam?.25:0;
-    const gates=entry.ecologicalProfile?evaluateGates(entry,entry.ecologicalProfile,readEnvironment(snapshot)).slice(1):[];
-    const blocked = !enabled || !cap ? 'disabled' : extreme || !human && !road ? 'site' : !locationFactor ? 'geography'
-      : gates.some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
+    const assessment = creatureCompanionGates(entry, site, env);
+    const { named, geoMatched, siteFits, gates } = assessment;
+    const locationFactor=geoMatched?(named?2.5:1):0;
+    const blocked = entry.disabled || !enabled || !cap ? 'disabled'
+      : entry.xsmRuleError || entry.admission.reason === 'xsm_rule_error' ? 'xsm_rule_error'
+      : entry.admission.poolEligible === false ? (entry.admission.reason || 'admission') : occupied?.has(entry) ? 'occupied'
+      : !siteFits ? 'site' : !geoMatched ? 'geography'
+      : gates.slice(1).some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
     const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);
-    const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : null);
-    const rarity={常见:1,偶见:.9,罕见:.8,奇珍:.7,传说:.4}[entry.rarityLabel]??1;
-    const policyFactor={up:4,down:.04}[policy.modes?.[ref]]||1;
+    const rarity=resolveEcologyRarityWeight(entry);
+    const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : rarity <= 0 ? 'zero_weight' : null);
+    const policyFactor = poolModeMultiplier(policy.modes?.[ref]);
     return {ref,entry,named,eligible:!reason,reason,probability:0,
+      radarReadings: creatureRadarReadings(entry, radarContext, gates, assessment), radarProbabilityKnown: Boolean(radarContext?.hasSite),
       ...(audit && cooldownRemaining > 0 && { cooldownRemaining }),
       weight:reason?0:rarity*(human?2:1)*locationFactor*biomeLexAffinity(entry.biomeIds,biomes)*policyFactor};
   });
   const eligible=rows.filter(row=>row.eligible);
   const onSite=eligible.some(row=>row.named);
-  const p1=human?(onSite?.24:.16):road?.05:0;
+  const p1 = human ? (onSite ? .24 : .16) : (road || outskirts && onSite) ? .05 : 0;
   const p2=p1*(human?(onSite?.60:.45):0);
   const chances=[p1,p2,p2*.30].slice(0,cap);
   const marginal=(remaining,depth,pathChance)=>{
@@ -13183,8 +13994,8 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
 }
 
 function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[]}={}) {
-  const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].map(value=>String(value??'').trim()).find(Boolean)||'';
-  const fallback=entry?.silhouette || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
+  const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].find(value=>typeof value==='string' && value.trim()) || '';
+  const fallback=(typeof entry?.silhouette==='string' && entry.silhouette.trim()) || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
   const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
   const weather=String(weatherLabel||'');
   const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
@@ -13259,6 +14070,7 @@ function buildNearCreaturePrompt(entry, pair, litKeys) {
   ).join('｜');
   return [
     `[生灵：${pair.open}${entry.name}${pair.close}（近距遭遇）]`,
+    `解锁:名已/貌${lit.has('appearance') ? '已' : '未'}`,
     '【前台可见事实】（图鉴当前仅点亮以下项，正文叙事仅限在此范围内表现）：',
     `- 基础：${entry.classification || entry.category} · ${entry.lifeLevel?.text || '???'} | 体型：${visible('size')} | 栖息地：${visible('habitat')}`,
     `- 外形：${visible('appearance')}`,
@@ -13273,7 +14085,7 @@ function buildNearCreaturePrompt(entry, pair, litKeys) {
   ].join('\n');
 }
 
-function buildCreatureBluePrompt(entry, litKeys, { unlocked } = {}) {
+function buildCreatureBluePrompt(entry, litKeys, { unlocked = true } = {}) {
   const fragments = entry.fragments || [];
   const lit = new Set(litKeys);
   const full = fragments.length > 0 && fragments.every(item => lit.has(item.key));
@@ -13299,6 +14111,7 @@ function buildCreatureBluePrompt(entry, litKeys, { unlocked } = {}) {
   if (hidden.length) lines.push(`未知=???(${hidden.join('/')})`);
   return [
     `[生灵：${entry.name}（${full ? '全量解析100%' : '传闻局部认知'}）]`,
+    `解锁:名${unlocked === false ? '未' : '已'}/貌${lit.has('appearance') ? '已' : '未'}`,
     '- 前台可用设定：',
     ...lines,
     ...(unlocked === false ? ['- 当前仅为提及触发的基础收录，不代表已近观或在场。'] : []),
@@ -13397,7 +14210,12 @@ function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
   const lines = candidates.filter(row => row?.entry?.name).map(row => {
     const entry = row.entry;
     const hookText = (row.hook || creatureSelectRemoteHook(entry, hookCtx)).text;
-    return `${entry.category || entry.classification || '生物'}|${entry.name}|${hookText}|${row.unlocked ? '已解锁' : '尚未解锁'}`;
+    const state = row.unlocked ? '已解锁' : '尚未解锁';
+    const nameUnlocked = row.nameUnlocked === undefined ? Boolean(row.unlocked) : row.nameUnlocked === true;
+    const appearanceUnlocked = row.appearanceUnlocked === undefined ? Boolean(row.unlocked) : row.appearanceUnlocked === true;
+    const nameState = nameUnlocked ? '已' : '未';
+    const appearanceState = appearanceUnlocked ? '已' : '未';
+    return `${entry.category || entry.classification || '生物'}|${entry.name}|${hookText}|${state}|解锁:名${nameState}/貌${appearanceState}`
   });
   return lines.length ? `${WORLD_APPEAR_RULE_TEXT}\n${lines.join('\n')}` : '';
 }
@@ -13420,7 +14238,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   else if (entry) sections.push([
     '[生灵：???（远景掠影）]',
     `- 前台可见：外形(${entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动'}) | 体型(远处难以判明) | 栖息地(仅见当前地点痕迹)`,
-    '- 认知限制：真名与其余维度全未知(???)。仅可描写视觉轮廓、动静与环境痕迹，严禁点破真名、能力或触发<char_info>。'
+    '- 认知限制：解锁状态=真名未解锁/外观特征未解锁；仅参考远景轮廓，不代表已近观或正式收录；其余维度全未知(???)，严禁点破真名、能力或触发<char_info>。'
   ].join('\n'));
   if (entry) opts.observe?.(entry, sections[0], 'encounter');
   const seen = new Set(entry ? [entry.name] : []);
@@ -13429,7 +14247,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     const known = mention?.entry;
     if (!known?.name || known.disabled || seen.has(known.name)) continue;
     seen.add(known.name);
-    const line = buildCreatureBluePrompt(known, mention.litKeys);
+    const line = buildCreatureBluePrompt(known, mention.litKeys, { unlocked: mention.unlocked });
     blues.push(line);
     opts.observe?.(known, line, 'green_light');
   }
@@ -13503,12 +14321,12 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const revealedEntries = [...new Set([...nearEntries, ...(reveal ? [resident] : [])])];
     // Near > wild sighting > companions > blue lights; the coordinator reserves these same IDs.
     const occupied = new Set([foreground, ...revealedEntries]);
-    const companion = evaluateCompanionRail({entries:state.entries.filter(entry => !occupied.has(entry)),snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
+    const companion = evaluateCompanionRail({entries:state.entries,occupied,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
-      && !occupied.has(entry) && !companion.template.includes(entry) && entry.admission?.channel !== 'codex_only' && entry.fields?.['刷新模式'] !== '仅图鉴'
+      && !occupied.has(entry) && !companion.template.includes(entry)
       && [entry.name, ...(entry.aliases || [])].some(name => name && (userText.includes(name) || prose.includes(name))))
-      .map(entry => ({ entry, litKeys: lit(entry) })) : [];
+      .map(entry => ({ entry, litKeys: lit(entry), unlocked: Boolean(journal.unlocked[entry.codexId]) })) : [];
     const asc = snapshot.ascension;
     const inferredTier = asc?.active || /第\s*[一二三四五六七八九十\d]+\s*(?:层级|阶)|^[1-9]\d?$/.test(asc?.lifeTier || '') ? asc.tierNum : 2;
     const tier = journal.playerTierOverride ?? inferredTier;
@@ -13526,7 +14344,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const pair = resolveWeatherBracket(bracketSpec);
     const additionalNear = revealedEntries.filter(entry => entry !== foreground);
     const wildText=buildCreaturePrompt(foreground,pair,{
-      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions,query,observe, deferDisclosureRule:true,
+      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions: mentions.map(row => ({ ...row, unlocked: true })),query,observe, deferDisclosureRule:true,
       nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n')
     });
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
@@ -13537,7 +14355,11 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
   }
 
 function createCreatureDomain() {
-  return { id: 'creature', label: '生物', version: 1, consumes: ['weather'], skipSamplingInPureChassis: true,
+  return { id: 'creature', label: '生物', version: 1, optionalConsumes: ['weather'], capabilities: ['wakeCatalog','monsterDisclosure','impactConsumer'], skipSamplingInPureChassis: true,
+    codexViews: [{ id: 'creature', domain: 'creature', label: '魔物', kind: 'creature', capabilities: ['codex','search','prewarm'] }],
+    impactTargets: [{ label: '生物', domain: 'creature', subkind: 'monster', getEntries: catalogs => catalogs.creature }],
+    signalExports: { creatureCatalog: ({ catalog }) => catalog, creaturePickedIds: ({ output }) => [output?.pickedId, output?.revealedId, ...(output?.revealedIds || [])].filter(Boolean) },
+    signalAliases: { activeImpacts: '$impacts' },
     worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
     evaluate: evaluateCreatureTurn,
     modifierAxes: ['axis.temperature','axis.moisture','axis.mana','axis.intensity','axis.safety','ecology.multiplier'],
@@ -13555,33 +14377,6 @@ function createCreatureDomain() {
 // Official edition gates entry behind the Co-Creation Covenant & Curtain Dedication ritual.
 // Lets authors create/edit phenomena with instant beautified preview & save to any existing or brand-new worldbook
 // without forcing character/chat binding.
-const COVENANT_CLAUSES = [
-  {
-    title: '尊重原著与双创作者署名',
-    desc: '尊重【命定之诗与黄昏之歌】与【阿斯塔利亚·世界】联合创作者「蛋黄鸟派」与「鼠鼠剧终」的设定与架构心血；公开分享二创世界书、扩展条目或自建地标时，清晰并列保留原作者出处与二创衍生说明。'
-  },
-  {
-    title: '恪守纯粹同人创作与热爱初心',
-    desc: '本工作台仅用于人工灵感书写、世界观共创与同好交流，绝不用于恶意拆包洗稿、冒名套壳或任何形式的商业倒卖牟利。'
-  },
-  {
-    title: '遵循世界准则与框架共容',
-    desc: '新设天象、现象、生物与风物仅用于丰富阿斯塔利亚的生态风貌与旅途叙事（遵守图鉴与生态约定），不借扩展条目擅改核心数值协议、或强行锁死角色命运与游玩自由。'
-  },
-  {
-    title: '共护创作者边界与社区温度',
-    desc: '尊重每位作者笔下的角色、审美边界与设定初衷，拒绝违背作者意愿的恶意猎奇消费，以善意和敬意共同守护同人创作者的舞台。'
-  }
-];
-
-const AUTHOR_DEDICATION = {
-  line1: '你已经可以在我们的世界留下足迹，这里是你的第一个舞台。',
-  line2: '请带着爱去创作吧。',
-  author: '蛋黄鸟派 & 鼠鼠剧终'
-};
-
-const COVENANT_AUTHOR_TIP = 'Tip：要是让我发现任何侮辱或未授权盗用、商用类似事件，本《阿斯塔利亚 · 世界》相关内容及后续更新将不再更新，并视严重情况直接删除所有内容跑路。请为你的游玩体验以及他人还有创作者着想，需要授权请来问我。';
-
 const DEV_TIER_META = {
   region: { prefix: '自然天象', label: '大区奇观', cat: '天气', tierName: '大区', quote: '旅人手记', area: '常见地带', season: '时令倾向' },
   celestial: { prefix: '星穹天象', label: '星穹', cat: '天气', tierName: '星穹', quote: '星象纪要', area: '显现地带', season: '出现条件' },
@@ -13978,8 +14773,14 @@ function authoringManifestPersistence(manifest) {
 }
 function authoringManifestSpec(m) {
   const enabledSignals = Array.isArray(m.enabledSignals) ? [...new Set(m.enabledSignals.filter(id=>typeof id==='string'))] : [...authoringDefaultSignals];
-  const dependencies = id => id.startsWith('slot.') || id.startsWith('upstream.phenomena') ? ['phenology']
-    : id.startsWith('upstream.weather') ? ['weather'] : id.startsWith('upstream.creature') ? ['creature'] : getDomainSignal(id)?.dependsOnDomains || [];
+  const dependencies = id => {
+    const declared = getDomainSignal(id)?.dependsOnDomains || [];
+    if (declared.length) return declared;
+    const match = /^upstream\.([a-z][a-z0-9_]*)/.exec(id);
+    if (match) return [match[1] === 'phenomena' ? 'phenology' : match[1]];
+    if (id.startsWith('slot.')) return ['phenology'];
+    return [];
+  };
   const dependsOnDomains = [...new Set(Array.isArray(m.dependsOnDomains) ? m.dependsOnDomains.filter(id=>typeof id==='string').map(id=>id==='phenomena'?'phenology':id)
     : enabledSignals.flatMap(dependencies))];
   const { layout, ...rest } = m;
@@ -14007,6 +14808,7 @@ function createManifestDomain(manifest) {
     return {id:name,name, fields,rules, admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}; });
   const persistence = authoringManifestPersistence(m);
   return {id:m.id,label:m.label,version:1,manifest:m,consumes:m.dependsOnDomains,skipSamplingInPureChassis:true,
+    ...(m.codexView ? {codexViews:[{id:m.id,domain:m.id,label:m.label,kind:'custom',capabilities:['codex','search','prewarm'],layout:m.codexView}]} : {}),
     ...(persistence ? {persistence,collectTurnEvents({turnCtx,evalResult}) {
       if (!Number.isSafeInteger(turnCtx?.msgId) || !Array.isArray(evalResult?.pickedIds)) return [];
       return evalResult.pickedIds.filter(id=>typeof id==='string'&&id).map(entryId=>({domain:m.id,entryId,slot:Number.isSafeInteger(turnCtx.slot)?turnCtx.slot:null,
@@ -14015,10 +14817,10 @@ function createManifestDomain(manifest) {
     evaluate({ envView, catalog, poolPolicy = {}, signalCtx, turnCtx }) {
       const items = [];
       for (const entry of catalog?.enabled ?? catalog?.all ?? []) {
-        if (entry.disabled || poolPolicy.mutedIds?.includes(entry.id) || entry.admission?.poolEligible !== true) continue;
+        if (!poolAdmissionAllows(entry, true) || poolPolicy.mutedIds?.includes(entry.id)) continue;
         const { active, weight } = evaluateCustomDomainRule(entry.rules, signalCtx ?? { envView });
         if (!active) continue;
-        const effectiveWeight = weight * ({ up: 4, down: 0.04 }[poolPolicy.modes?.[entry.id]] || 1);
+        const effectiveWeight = weight * poolModeMultiplier(poolPolicy.modes?.[entry.id]);
         const roll = rand01(`${envView.seed}|${envView.time.totalSlots}|${m.id}|${entry.id}`);
         items.push({ entry, weight: effectiveWeight, roll, score: -Math.log(Math.max(1e-9, roll)) / effectiveWeight });
       }
@@ -14053,7 +14855,8 @@ function createAuthoringWeatherSampler() {
     const year = snap.environment.time.year || 488, seed = snap.seed || 'astaria-default';
     const key = JSON.stringify([getGeoRevision(),seed,year]);
     if (scope !== key) { rawSites.clear(); scope = key; }
-    const periods = entry.periods?.length ? entry.periods : Object.keys(hours);
+    // The runtime treats the compiled `all` sentinel as unrestricted, not an hour key.
+    const periods = entry.periods?.length && !entry.periods.includes('all') ? entry.periods : Object.keys(hours);
     const dates = new Map();
     const fixed = entry.rule.effects?.globalScope === 'always';
     const sitesOf = r => {
@@ -14127,12 +14930,16 @@ function authoringStandaloneSource(raw) {
   return Object.fromEntries(Object.entries(raw).filter(([key]) => !key.startsWith('_pack') && key !== '_isPackedBlock'));
 }
 
-function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContext) {
+function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContext,isDomainAvailable) {
   const weatherMatrix = createAuthoringWeatherSampler();
   const adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
-  const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
-  const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'},plant:{entryPrefix:'[DLC][植物]'},material:{entryPrefix:'[DLC][材料]'}};
-  function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
+  const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
+  const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText,capabilities:['studioEditor','codexPage']},creature:{entryPrefix:'[DLC][魔物]',capabilities:['studioEditor','codexPage']},phenology:{entryPrefix:'[DLC][现象]',capabilities:['studioEditor','codexPage']},plant:{entryPrefix:'[DLC][植物]',capabilities:['studioEditor','codexPage']},material:{entryPrefix:'[DLC][材料]',capabilities:['studioEditor','codexPage']}};
+  function requireAvailable(id){
+    if(Object.hasOwn(specs,id)&&isDomainAvailable&&!isDomainAvailable(id==='plant'?'material':id))
+      throw Error('Unavailable authoring domain: '+id);
+  }
+  function meta(id){id=canonical(id);requireAvailable(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
   const hasError=ds=>ds.some(d=>d.severity==='error');
   const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
   function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?floraMaterialParseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
@@ -14146,15 +14953,10 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     return raw;
   }
   function inspectEntry(id,rawEntry){
-    id=canonical(id);
+    id=canonical(id);requireAvailable(id);
     const source=rawSource(id,rawEntry);
     const scoped=source&&expandWorldbookPackRows([source]).filter(row=>row===source||authoringMatchesBookRow(id,row,specs[id]?.entryPrefix));
     const raw=scoped?.length===1?scoped[0]:null;
-    if(['plant','material'].includes(id)){
-      if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:[]};
-      const entry=parseEntry(id,raw)||null;
-      return {entry,...(raw._isPackedBlock?{sourceEntry:raw}:{}),sourceContent:raw.content,narrativeContent:stripWorkshopMeta(raw.content),explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:entry?.diagnostics||[]};
-    }
     if(!protocols[id])return null;
     if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:xsmYamlConversionError('','未找到此条目的原始世界书正文。').diagnostics};
     const sourceContent=raw.content,entry=parseEntry(id,raw)||null;
@@ -14174,21 +14976,16 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function preview(id,form){
     id=canonical(id);const a=meta(id);if(a.previewEntry)return a.previewEntry(form);
+    const resourceDiagnostics=[];
     if(['plant','material'].includes(id)){
-      const prefix=a.entryPrefix,cleanName=String(form.name||'').trim();
-      const source=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
-      const content=form.content??source??`${cleanName||'未命名'}:`;
-      const title=form.comment||form.sourceEntry?.comment||`${prefix}[${cleanName||'未命名'}]`;
-      const entry={...devWorldbookDefaults(form),uid:form.uid??0,comment:title,name:title,content};
-      const diagnostics=[];
+      const cleanName=String(form.name||'').trim();
+      const diagnostics=resourceDiagnostics;
       if(!cleanName)diagnostics.push({code:'EMPTY_NAME',severity:'error',line:1,fieldPath:'名称',message:'请填写条目名称'});
       const imageRaw=form.fields?.['图鉴配图']??form.imageUrl??'';
       if(String(imageRaw||'').trim()){
         try{const u=new URL(String(imageRaw).trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||/\s/.test(String(imageRaw).trim()))throw Error();}
         catch{diagnostics.push({code:'INVALID_IMAGE_URL',severity:'error',line:1,fieldPath:'图鉴配图',message:'请填写以 http:// 或 https:// 开头的有效图片直链'});}
       }
-      diagnostics.push(...(parseEntry(id,entry)?.diagnostics||[]));
-      return {title,content,entry,diagnostics,canSave:!hasError(diagnostics)};
     }
     const native=id==='weather'?buildTavernWorldbookEntry(form,0):devWorldbookDefaults(form);
     const title=form.comment||form.sourceEntry?.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
@@ -14243,10 +15040,11 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       }else if(!split.hasNatural&&Object.keys(after).length&&(dirty.length||original===undefined&&form.rule))content=emitEjs(body,after,split.legacyBlocks);
     }
     const result=inspectEntry(id,{...dto(content),rule:undefined});
-    diagnostics=uniqueDiagnostics([...diagnostics,...result.diagnostics]);
+    diagnostics=uniqueDiagnostics([...resourceDiagnostics,...diagnostics,...result.diagnostics]);
     return {title,content,entry:dto(content),diagnostics,canSave:!hasError(diagnostics)};
   }
   function exportBook(id,forms,manifest){
+    id=canonical(id);requireAvailable(id);
     const rows=forms.map(f=>{
       const raw=authoringStandaloneSource(f.rawEntry||f.sourceEntry);
       if(raw&&(!f.ruleFormat||f.ruleFormat==='preserve')&&!f.dirtyPaths?.length&&(f.content===undefined||f.content===raw.content)&&(!f.comment||f.comment===raw.comment))return {...raw};
@@ -14257,7 +15055,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     return {entries:Object.fromEntries(rows.map((r,i)=>[i,{...r,uid:i}]))};
   }
   function importBook(id,input){
-    id=canonical(id);
+    id=canonical(id);requireAvailable(id);
     const book=typeof input==='string'?JSON.parse(input.replace(/^\uFEFF/u,'')):input;
     const rows=expandWorldbookPackRows(Array.isArray(book)?book:book.entries).filter(Boolean);
     const spec=specs[id];
@@ -14277,7 +15075,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots,diagnostics} : {active:false,siteMatches:false,requirements:[],slots,diagnostics};
     }
     if(id!=='weather'){
-      const defaults = !opt.snapshot ? getSignalContext?.() : undefined;
+      const defaults = !opt.snapshot ? getSignalContext?.(id) : undefined;
       const signalCtx={...defaults,snapshot:snap,envView:view,...opt,...opt.signalCtx};
       if (opt.signalCtx?.chatHistory != null || opt.chatHistory != null) {
         signalCtx.recentChatText = opt.signalCtx?.recentChatText ?? opt.recentChatText;
@@ -14294,7 +15092,53 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const live=run(snap.location?.raw,snap.worldTime||time(view.time.month,view.time.day)); const radar=evaluateEntryRadar(entry,live);
     return {...radar,heatmap:weatherMatrix(entry,catalog,snap),diagnostics};
   }
-  return {getDomainMeta:meta,previewEntry:preview,inspectEntry,listWritableBooks:()=>listAvailableWorldbooks(host),evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
+  function listDomains(){
+    const ids=[...new Set([...Object.keys(specs),...adapters.keys()])];
+    return ids.map(id=>{
+      const value=adapters.get(id)||specs[id]||{};
+      return {id,label:value.label||id,entryPrefix:value.entryPrefix||'',capabilities:[...new Set(value.capabilities||[])],
+        adapterType:value.adapterType||(adapters.has(id)?'registered':'builtin'),revision:value.revision||0};
+    });
+  }
+  function preserveSourceRuleSections(domain, sourceContent, narrative) {
+    if (typeof sourceContent !== 'string') return narrative;
+    const id = canonical(domain);
+    const split = splitEntrySections(sourceContent, id);
+    if (!split.hasNatural && !(split.legacyBlocks || []).length) return narrative;
+    const nl = sourceContent.includes('\r\n') ? '\r\n' : '\n';
+    const ownNewSet = new Set(['体型档位', '食性角色', '社会习性', '生态位阶', '全局显现']);
+    const chunks = [];
+    for (const section of split.sections || []) {
+      if (Object.hasOwn(xsmYamlLexicon.sections, section.key) || ownNewSet.has(section.key)) chunks.push(section.text.replace(/\r?\n$/, ''));
+    }
+    for (const block of split.legacyBlocks || []) chunks.push(block.text.replace(/\r?\n$/, ''));
+    if (!chunks.length) return narrative;
+    const cleanNarrative = String(narrative || '').replace(/\r?\n$/, '');
+    return `${cleanNarrative}${cleanNarrative ? nl : ''}${chunks.join(nl)}`;
+  }
+  return {getDomainMeta:meta,createDefaultDevForm,buildAuthoringGuideText,previewEntry:preview,inspectEntry,listWritableBooks:()=>listAvailableWorldbooks(host),evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
+    listDomains,resolveRawEntry:(id,entry)=>rawSource(canonical(id),entry),
+    getCovenant:()=>({clauses:COVENANT_CLAUSES,dedication:AUTHOR_DEDICATION,tip:COVENANT_AUTHOR_TIP,scriptVersion:SCRIPT_VERSION}),
+    buildEntry:(form,uid=0)=>buildTavernWorldbookEntry(form,uid),buildEntryContent:buildLoreEntryContent,
+    readRuleBlock:(content,protocol='rules',options={})=>readAstariaRuleBlock(content,protocol,options),
+    preserveSourceRuleSections,
+    getRuleLexicon:domain=>domainFrozenDto({fields:xsmYamlLexicon.fields[canonical(domain)]||{},sections:xsmYamlLexicon.sections||{}}),
+    parseMonths,
+    getEntryDossier:(domain,entry)=>{
+      const id=canonical(domain);
+      let source=entry?.narrativeContent||entry?.content||entry?.body||'';
+      try { const inspected=inspectEntry(id,entry||{}); source=inspected?.narrativeContent||source; } catch(e) { /* use supplied narrative */ }
+      const dossier=readLoreDossier(String(source||''),id,entry?.name||'');
+      return domainFrozenDto({fields:dossier.fields||{},travelerNoteLabel:dossier.travelerNoteLabel||'',travelerNote:dossier.travelerNote||'',publicBody:dossier.publicBody||''});
+    },
+    stripRuleSections:(domain,text)=>stripXsmRuleSectionsForProse(String(text||''),canonical(domain)),
+    normalizeCustomRuleValue:normalizeCustomRule,
+    evaluateCustomRule:(id,entry,opt={})=>{
+      const rule=entry?.rules||entry?.rule||authoringReadCustomRule(entry?.content||'');
+      const defaults=getSignalContext?.(id)||{};
+      return evaluateCustomDomainRule(rule,{...defaults,...opt,snapshot:opt.snapshot||getSnap(),envView:opt.envView||getSnap()?.environment},opt);
+    },
+    readSignalValue,
     listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
     registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},
@@ -14521,25 +15365,30 @@ function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant'
   const normalizedSite = floraMaterialNormalizeSite(site);
   const v2 = entry.geoScope?.declared;
   const geo = v2 ? {regionOk:true,subOk:true,placeOk:true,scopeOk:(!plant || !entry.geoScope.unresolved?.length) && poolAdmMatchGeo(entry.geoScope,normalizedSite)} : floraMaterialDirectGeo(entry, normalizedSite);
-  const authored = plant ? (entry.rule?.plantAxisGate ? entry.rule : w3CompileRules({ fields: floraMaterialFields(entry) }, 'plant').patch) : {};
-  const monthValue = entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', '适用月份范围', 'monthsText');
+  const authored = plant && !entry.rule?.plantAxisGate
+    ? { ...w3CompileRules({ fields: floraMaterialFields(entry) }, 'plant').patch, ...entry.rule }
+    : entry.rule || {};
+  const monthValue = Object.hasOwn(authored, 'months') ? authored.months : entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', '适用月份范围', 'monthsText');
   const monthSpec = typeof monthValue==='string'?poolAdmMonths(monthValue):null;
   const monthGate = (v2||plant)&&monthSpec ? {restricted:!!monthSpec.allowedMonths.length,values:new Set(monthSpec.allowedMonths),valid:monthSpec.valid} : floraMaterialParseMonths(monthValue);
-  const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '出现时段', '触发时段', '活动时段', '时段', 'periods');
-  const periodSpec = authored.periodSpec?.declared ? authored.periodSpec : typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
-  const periodGate = (plant||v2)&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
+  const periodValue = Object.hasOwn(authored, 'periods') ? authored.periods : entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '出现时段', '触发时段', '活动时段', '时段', 'periods');
+  const periodSpec = Object.hasOwn(authored, 'periods') ? poolAdmPeriods(periodValue)
+    : authored.periodSpec?.declared ? authored.periodSpec : typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
+  const periodGate = (plant||v2||Object.hasOwn(authored,'periods'))&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
   if (plant && Array.isArray(periodValue)) periodGate.valid = periodValue.every(id => poolAdmPeriods(id).valid);
   const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
-  const terrain = { ...rawTerrain, ok: plant || !v2 ? rawTerrain.ok : true,
-    affinityMatched: rawTerrain.ok, hardGate: plant || !v2 };
-  const skyOk = !authored.skyGroups?.length || poolAdmMatchSky(authored.skyGroups, { base: normalizedSite.weather,
-    periodId: normalizedSite.periodId, localNames });
-  const axesOk = authored.plantAxisGate?.valid !== false && Object.entries(authored.plantAxisGate?.axes || {}).every(([axis,[min,max]]) => {
+  const softTerrain = plant || v2;
+  const terrain = { ...rawTerrain, ok: softTerrain || rawTerrain.ok, affinityMatched: rawTerrain.ok, hardGate: !softTerrain };
+  const sky = authored.skyGroups;
+  const skyOk = sky == null || (Array.isArray(sky) && sky.every(group => Array.isArray(group) && group.every(atom => atom && typeof atom.value === 'string'))
+    && poolAdmMatchSky(sky, { base: normalizedSite.weather, periodId: normalizedSite.periodId, localNames }));
+  const axesOk = authored.plantAxisGate?.valid !== false && Object.entries(authored.plantAxisGate?.axes || {}).every(([axis,range]) => {
     const value = normalizedSite.axes[axis];
-    return Number.isFinite(value) && value >= min && value <= max;
+    return Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && Number.isFinite(value) && value >= range[0] && value <= range[1];
   });
   const monthOk = ((!v2&&!plant)||!monthSpec?.excludedMonths.includes(normalizedSite.month)) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
   const periodOk = !periodGate.restricted || (normalizedSite.periodId != null && periodGate.values.has(normalizedSite.periodId));
+  if (entry.geoDenied) geo.scopeOk = false;
   return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && terrain.ok && monthGate.valid && monthOk && periodGate.valid && periodOk && skyOk && axesOk,
     geography: geo, terrain, sky: { ok: skyOk }, axes: { ok: axesOk }, month: { ...monthGate, current: normalizedSite.month, ok: monthOk }, period: { ...periodGate, current: normalizedSite.periodId, ok: periodOk } };
 }
@@ -14582,33 +15431,67 @@ function floraMaterialImpactRows(impacts, entry, domain) {
     return row.entryId === id || row.targetName === name || row.name === name;
   });
 }
-function floraMaterialClampMultiplier(value) { return Math.max(.05, Math.min(10, Number(value) || 1)); }
-function floraMaterialImpactTier(value) { return value <= .3 ? -2 : value < 1 ? -1 : value === 1 ? 0 : value < 3 ? 1 : 2; }
-function floraMaterialCombineImpactWeights(contributions, { baseWeight = 1, localGatePassed = true } = {}) {
-  let strongest = 1, positiveBonus = 0, negative = 1, guaranteed = false;
-  for (const row of floraMaterialArray(contributions)) {
-    const value = floraMaterialClampMultiplier(row?.multiplier);
-    if (value > strongest) { positiveBonus += strongest - 1; strongest = value; }
-    else if (value > 1) positiveBonus += value - 1;
-    else negative = Math.min(negative, value);
-    guaranteed ||= Boolean(row?.guaranteed);
-  }
-  const multiplier = floraMaterialClampMultiplier(Math.min(10, strongest * (1 + .25 * positiveBonus)) * negative);
-  const weight = localGatePassed && Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight * multiplier : 0;
-  return { multiplier, tier: floraMaterialImpactTier(multiplier), guaranteed, weight,
-    localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
+function floraMaterialPlantRarity(entry, authoredRule = entry.rule) {
+  const authored = [authoredRule?.rarityLabel, entry.frequency, floraMaterialField(entry, '生态频率', '生态频度', '罕见度', '稀有度')]
+    .map(normalizeCreatureRarity).find(Boolean);
+  const explicitRarityWeight = [authoredRule?.baseWeight, authoredRule?.['稀有权重'], entry.explicitRarityWeight, entry.baseWeight, entry.weight,
+    floraMaterialField(entry, '稀有权重', '基础权重', '权重')].map(poolAdmResourceWeight).find(weight => weight !== undefined);
+  const baseWeight = explicitRarityWeight ?? ECOLOGY_FREQUENCY_BASE[authored] ??
+    averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
+  const weighted = inferRarityLabelFromWeight(explicitRarityWeight);
+  return { rarityLabel: authored ?? weighted ?? inferRarityLabelFromWeight(baseWeight || 1),
+    rarityLabelSource: authored ? 'authored' : weighted ? 'weight' : 'inferred', explicitRarityWeight, baseWeight };
 }
+
 function floraMaterialParseW3ResourceEntries(rows) {
   const source = rows?.entries && typeof rows.entries !== 'function' ? rows.entries : rows;
   const list = expandWorldbookPackRows(Object.values(source || {}));
   const plants = [], materials = [];
   for (const raw of list) {
-    const entry = w3ReadEntity(raw);
-    if (!entry || entry.role !== 'entry' || !['creature','material'].includes(entry.domain)) continue;
-    if (entry.subkind === 'plant') {
+    const classification = classifyWorldbookEntry(raw);
+    const domain = classification?.subkind === 'plant' ? 'plant' : classification?.domain;
+    if (classification?.role !== 'entry' || (domain !== 'plant' && domain !== 'material')) continue;
+    const geo = getEffectiveGeo();
+    const natural = compileXsmNaturalYaml(raw.content, domain, geo);
+    const legacy = readAstariaRuleBlock(raw.content, `${domain}-rules`);
+    // Explicit resource protocols need not duplicate their gates as W3 dossier lines.
+    const dossier = w3ReadDossier(raw);
+    const explicit = natural.split.hasNatural || Object.keys(legacy).length > 0;
+    if (!dossier.w3 && !explicit) continue;
+    const entry = w3ReadEntity(raw, classification, dossier.w3 ? dossier : { ...dossier, w3: true });
+    const legacyWeight = poolAdmResourceWeight(legacy.baseWeight) ?? poolAdmResourceWeight(legacy['稀有权重']);
+    const authored = mergeThreeLayerRules(entry.rule, { ...legacy, ...(legacyWeight !== undefined ? { baseWeight: legacyWeight } : {}) }, natural);
+    const rule = authored.rule;
+    entry.rule = rule;
+    entry.diagnostics.push(...authored.diagnostics);
+    entry.geoDenied = natural.geoDenied || entry.geoDenied || entry.xsm?.geoDenied;
+    if(natural.hasErrors||entry.xsm?.hasErrors||entry.geoDenied)entry.admission=xsmFailClosedAdmission(entry.admission);
+    const geoFields = { ...entry.fields };
+    // Authored include tiers form one union; an inferred W3 全大陆 must not swallow an explicit leaf.
+    if (['regionIds','wholeRegionIds','subRegionIds','locationInRegion'].some(key => Object.hasOwn(rule,key))) {
+      for (const label of ['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带']) delete geoFields[label];
+    }
+    for (const [key, label] of [['regionIds','出现大区'], ['subRegionIds','出现子区'], ['locationInRegion','出现城市/区域'],
+      ['excludedRegionIds','排除大区'], ['excludedSubRegionIds','排除子区']]) {
+      if (Object.hasOwn(rule, key)) geoFields[label] = rule[key];
+    }
+    if (rule.wholeRegionIds?.length) geoFields['出现大区'] = [...floraMaterialArray(geoFields['出现大区']), ...rule.wholeRegionIds];
+    entry.geoScope = poolAdmParseGeo(geoFields, geo);
+    if (Object.hasOwn(legacy,'periodsText') && !Object.hasOwn(rule, 'periods')) rule.periods = legacy.periodsText;
+    if (Object.hasOwn(rule, 'skyText')) rule.skyGroups = poolAdmParseSky(rule.skyText);
+    // Plain W3 materials historically only use their time, terrain, source and geography gates.
+    if (domain === 'material' && !Object.hasOwn(legacy,'skyGroups') && !Object.hasOwn(rule,'skyText')) delete rule.skyGroups;
+    if (Object.hasOwn(rule, 'months')) { entry.allowedMonths = rule.months || []; entry.excludedMonths = []; }
+    if (Object.hasOwn(rule, 'periods')) entry.allowedPeriods = poolAdmPeriods(rule.periods).allowedPeriods;
+    for (const key of ['grade','sourceCreature','impactText','terrainTags']) if (Object.hasOwn(rule,key)) entry[key] = rule[key];
+    if (rule.category) {
+      entry.classification = rule.category;
+      entry.category = normalizeMacroCategory(rule.category, entry.name, domain === 'plant' ? '奇异植物' : '超凡材料');
+    }
+    if (domain === 'plant') {
       const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境'], ['usage', '特性与用途']]
         .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
-      entry.fragments = fragments;
+      Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments });
       plants.push(entry);
     }
     else if (entry.domain === 'material') materials.push(entry);
@@ -14633,7 +15516,17 @@ function floraMaterialCreateDomain() {
     for (const key of missing) sections[key] = event.floor;
     return { ...seen, sectionFloors: { ...state.sectionFloors, [event.entryId]: sections } };
   };
-  return { id: 'material', label: '植物与材料', version: 1, consumes: ['weather','creature','phenology'],
+  return { id: 'material', label: '植物与材料', version: 1, optionalConsumes: ['weather','creature','phenology'], capabilities: ['wakeCatalog','resourceDisclosure','impactConsumer'],
+    signalMappings: { phenomenon: 'phenology.picked' },
+    signalAliases: { activeImpacts: '$impacts' },
+    impactTargets: [
+      { label: '植物', domain: 'creature', subkind: 'plant', getEntries: catalogs => catalogs.material?.plants },
+      { label: '材料', domain: 'material', getEntries: catalogs => catalogs.material }
+    ],
+    codexViews: [
+      { id: 'plant', pageId: 'creature', domain: 'material', subkind: 'plant', label: '植物', kind: 'plant', capabilities: ['codex','search','prewarm'] },
+      { id: 'material', domain: 'material', label: '材料', kind: 'material', capabilities: ['codex','search','prewarm'] }
+    ],
     skipSamplingInPureChassis: true,
     worldbook: { parseEntries: floraMaterialParseW3ResourceEntries, includeDisabled: true },
     persistence,
@@ -14663,9 +15556,23 @@ function floraMaterialCreateDomain() {
         siteName: envView.location?.landmark?.name || envView.location?.raw, siteTags: envView.location?.siteTags || envView.location?.tags,
         isOutdoor: envView.location?.isOutdoor, month: envView.time?.month, periodId: envView.time?.periodId,
         totalSlots: envView.time?.totalSlots };
-      const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site,
-        totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy,
-        localNames: [envView.weather?.specialName, upstream.phenology?.picked?.name, ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
+      const text = String(turnCtx?.userText || turnCtx?.recentUserText || turnCtx?.recentUserTexts?.[0] || '');
+      const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
+      const nearIds = new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
+        row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId));
+      const creatureOutput = upstream.creature || {};
+      const creatureCatalog = floraMaterialRows(upstream.creature?.catalog || signalCtx?.creatureCatalog || catalog?.creatures);
+      const pickedCreatureIds = [creatureOutput.pickedId, creatureOutput.revealedId, ...(creatureOutput.revealedIds || []), ...(signalCtx?.creaturePickedIds || [])].filter(Boolean);
+      const upstreamKnown = pickedCreatureIds.flatMap(id => {
+        const row = creatureCatalog.find(entry => entry.codexId === id || entry.id === id || entry.name === id);
+        return row ? [floraMaterialEntryId(row, 'creature'), floraMaterialEntryName(row)] : [String(id)];
+      });
+      const resources = floraMaterialBuildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
+        resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
+        totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [],
+        policy: { ...poolPolicy, satisfiedSourceCreatures: [...floraMaterialPolicySet(poolPolicy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures'), ...upstreamKnown] },
+        localNames: [envView.weather?.specialName, signalCtx?.signals?.phenomenon?.name,
+          ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
       const regionalMaterialCapsule = floraMaterialBuildRegionalMaterialCapsule(catalog, site);
       // Materials are static encyclopedia entries in 2.1 unless explicitly linked via guaranteed `影响：` hyperlinks.
       resources.materials = (resources.materials || []).filter(row => row.guaranteedEffective);
@@ -14674,9 +15581,6 @@ function floraMaterialCreateDomain() {
       const pickedIds = resources.all.filter(row => row.guaranteedEffective).map(row => row.entryId || row.id).filter(Boolean);
       resources.pickedIds = pickedIds;
       resources.regionalMaterialCapsule = regionalMaterialCapsule;
-      const text = String(turnCtx?.userText || turnCtx?.recentUserText ||
-        turnCtx?.recentUserTexts?.[0] || '');
-      const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
       const latest = turnCtx?.chat?.at(-1);
       const source = turnCtx?.allowCollect && hostIsCompletedAssistant(latest)
         ? readVisibleDossierText(latest.message ?? latest.mes ?? '', false, { preserveDisclosureTags: true }) : '';
@@ -14687,18 +15591,15 @@ function floraMaterialCreateDomain() {
       for (const { entryId, key } of plantDisclosures) {
         sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
       }
-      const nearIds = new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
-        row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId));
       const plantNear = (catalog?.plants || []).filter(entry => !entry.disabled && nearIds.has(floraMaterialEntryId(entry, 'plant')));
-      const farRows = resources.plants.filter(row => !row.guaranteedEffective && !nearIds.has(row.entryId)
-        && !journalState?.seen?.includes(row.entryId) && (!(row.entry.occultExclusive || row.entry.w3?.occultExclusive) || signalCtx?.occultSystemEnabled === true));
+      const farRows = resources.plants.filter(row => row.randomPoolEligible);
       const rollKey = `${envView.seed || turnCtx?.seed || 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}|plant-far`;
-      const wild = envView.location?.isOutdoor === true && envView.ecology?.gateMode === 'wild';
-      const plantFar = wild && !intent && rand01(rollKey) < FLORA_MATERIAL_WILD_APPEAR_CHANCE
-        ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), farRows.reduce((sum,row)=>sum+row.weight,0))?.entry : null;
+      const { wildAppearChance, totalWeight } = resources.plantPoolSummary;
+      const plantFar = rand01(rollKey) < wildAppearChance
+        ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), totalWeight)?.entry : null;
       return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar};
     },
-    evaluateSilent: () => ({ plants: [], materials: [], all: [], candidates: [], rows: [], promptText: '', tokenCount: 0, empty: true })
+    evaluateSilent: () => floraMaterialBuildRegionalResources({ policy: { enabled: false } })
   };
 }
 
@@ -14708,16 +15609,19 @@ function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
   const items = rows.slice(0, 12).map(entry => ({ name: floraMaterialEntryName(entry), grade: entry.grade || floraMaterialField(entry, '品质与层级') || '未明', brief: floraMaterialDisplayText(entry.summary || entry.brief || floraMaterialField(entry, '外观特征', '外形', '特性与用途')) || '地域物产条目' }));
   return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
 }
-function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [] } = {}) {
+function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [],
+  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
   const siteKey = impactSiteKey(rawSite.environment?.location || rawSite);
   const empty = (reason = null) => ({ regionId:site.regionId, subRegionId:site.subRegionId, slot,
     plants:[], materials:[], all:[], candidates:[], rows:[], eligibleCounts:{plant:0,material:0}, guaranteedRefs:[], deliveredRefs:[],
-    totalWeight:0, empty:true, reason, tokenCount:0, promptText:'' });
+    totalWeight:0, plantPoolSummary:{ randomPoolCount:0, totalWeight:0, wildAppearChance:0, eligibleCount:0, guaranteedCount:0 },
+    empty:true, reason, tokenCount:0, promptText:'' });
   if (policy.enabled === false || policy.resourcesEnabled === false) return empty('disabled');
   if (!site.regionId) return empty('location-missing');
-  const rows = [];
+  const rows = [], withheld = new Set([...nearIds, ...seenIds]);
+  const wildAppearChance = site.outdoor === true && site.gateMode === 'wild' && !resourceIntent ? FLORA_MATERIAL_WILD_APPEAR_CHANCE : 0;
   for (const domain of ['plant', 'material']) {
     for (const entry of floraMaterialCatalogRows(catalogs, domain)) {
       if (!entry || entry.role && entry.role !== 'entry' || entry.disabled || entry.meta || entry.role === 'meta' || entry.role === 'occultMeta') continue;
@@ -14733,22 +15637,32 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
       const impactRows = floraMaterialImpactRows(impacts, entry, domain).filter(row =>
         row.siteKey === siteKey && row.appliesAtSlot === slot && row.localGatePassed !== false);
-      const explicitWeight = [entry.baseWeight, entry.weight, entry.rule?.baseWeight, floraMaterialField(entry, '稀有权重', '基础权重', '权重')]
-        .map(poolAdmResourceWeight).find(weight => weight !== undefined);
-      const frequency = String(entry.frequency ?? floraMaterialField(entry, '生态频率') ?? '').trim();
-      const frequencies = { 常见: 1, 偶见: .5, 罕见: .22, 奇珍: .08, 传说: .03 };
-      const frequencyWeight = Object.hasOwn(frequencies, frequency) ? frequencies[frequency] : undefined;
-      const grade = String(entry.grade ?? floraMaterialField(entry, '品质与层级') ?? '').trim();
-      const gradeWeight = averageGradeWeight(grade);
-      const base = Number.isFinite(explicitWeight) ? explicitWeight : frequencyWeight ?? gradeWeight ?? 1;
-      const modeMultiplier = mode === 'up' ? 4 : mode === 'down' ? .04 : 1;
+      const plant = domain === 'plant';
+      const rarity = plant ? (entry.rarityLabelSource ? { rarityLabel: entry.rarityLabel, rarityLabelSource: entry.rarityLabelSource,
+        explicitRarityWeight: entry.explicitRarityWeight, baseWeight: entry.baseWeight } : floraMaterialPlantRarity(entry)) : null;
+      const base = rarity?.baseWeight ?? [entry.baseWeight, entry.weight, entry.rule?.baseWeight, floraMaterialField(entry, '稀有权重', '基础权重', '权重')]
+        .map(poolAdmResourceWeight).find(weight => weight !== undefined)
+        ?? ECOLOGY_FREQUENCY_BASE[normalizeCreatureRarity(entry.frequency ?? floraMaterialField(entry, '生态频率'))]
+        ?? averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
+      const modeMultiplier = poolModeMultiplier(mode);
       const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
-      const localGatePassed = entry.admission?.channel !== 'codex_only' && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
-      const impact = floraMaterialCombineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
-      const weight = localGatePassed ? impact.weight * policyMultiplier : 0;
+      const localGatePassed = entry.admission?.channel !== 'codex_only' && entry.admission?.reason !== 'xsm_rule_error'
+        && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
+      const impact = combineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
+      const { requested = [], required = [], unresolved = [], affinityMatched: matched, hardGate } = gate.terrain;
+      // Same weights as biomeLexAffinity, using the resource terrain matcher (which also knows resource-only tags).
+      const requiredLabels = [...new Set(required.map(tag => GEO_BIOME_LABELS[biomeLexResolve(tag)]).filter(Boolean))];
+      const terrainAffinity = { matched, requested, required, requiredLabels, unresolved,
+        multiplier: hardGate || !requested.length ? 1 : matched ? 1.5 : .75 };
+      const weight = localGatePassed ? impact.weight * policyMultiplier * terrainAffinity.multiplier : 0;
       const sources = impactRows.filter(row => row.guaranteed && row.sourceName && row.sourceId)
         .map(({sourceName,sourceId})=>({sourceName,sourceId}));
-      const guaranteed = (entry.admission?.channel??'impact_only')==='impact_only'&&sources.length>0;
+      const channel = entry.admission?.channel ?? (plant ? 'plant_pool' : 'impact_only');
+      const guaranteed = (channel === 'impact_only' || plant && channel === 'plant_pool') && sources.length > 0;
+      const occultAllowed = occultEnabled || !(entry.occultExclusive || entry.w3?.occultExclusive);
+      const guaranteedEffective = guaranteed && weight > 0 && (!plant || occultAllowed);
+      const randomPoolEligible = plant && channel === 'plant_pool' && entry.admission?.poolEligible !== false
+        && weight > 0 && !guaranteedEffective && !withheld.has(id) && occultAllowed;
       const ref = {domain:domain==='plant'?'creature':'material',...(domain==='plant'?{subkind:'plant'}:{}),entryId:id};
       const classification = entry.classification ?? (floraMaterialField(entry, domain === 'plant' ? '植物分类' : '材料分类') || entry.category || '');
       rows.push({ domain: domain === 'plant' ? 'creature' : 'material', subkind: domain === 'plant' ? 'plant' : undefined,
@@ -14756,10 +15670,14 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
         category: normalizeMacroCategory(classification, name, domain === 'plant' ? '奇异植物' : '超凡材料'),
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
-        baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
+        baseWeight: base, policyMultiplier, terrainAffinity, multiplier: impact.multiplier, tier: impact.tier, ref, sources,
         distantHook: [entry.distantHook, floraMaterialField(entry, '远景钩子')].map(floraMaterialDisplayText).find(Boolean) || '',
         weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
-        guaranteed, guaranteedEffective: guaranteed && weight > 0, localGatePassed, active: weight > 0,
+        ...rarity,
+        ...(plant ? { randomPoolEligible, wildAppearChance, poolShare: 0, probability: 0,
+          probabilityReason: guaranteedEffective ? 'impact_guaranteed' : !randomPoolEligible ? 'not_in_random_pool'
+            : wildAppearChance > 0 ? 'wild_random' : 'wild_gate_closed' } : {}),
+        guaranteed, guaranteedEffective, localGatePassed, active: weight > 0,
         nextEligibleSlot: null, gates: { ...gate, source: !sourceBlocked, muted: !muted, exclusive: !exclusiveBlocked },
         reason: !gate.ok ? 'hard-gate' : sourceBlocked ? 'source-creature-unsatisfied' : muted ? 'muted' : exclusiveBlocked ? 'exclusive-locked' : weight > 0 ? null : 'zero-weight' });
     }
@@ -14769,9 +15687,17 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
   const eligibleRows = rows.filter(row => row.localGatePassed && row.active);
   const guaranteedRefs = selected.filter(row => row.guaranteedEffective).map(row => row.ref);
   const eligibleCounts = { plant: eligibleRows.filter(row => row.subkind === 'plant').length, material: eligibleRows.filter(row => row.domain === 'material').length };
+  const randomPool = plants.filter(row => row.randomPoolEligible);
+  const poolTotalWeight = randomPool.reduce((sum,row)=>sum+row.weight,0);
+  for (const row of randomPool) {
+    row.poolShare = row.weight / poolTotalWeight;
+    row.probability = row.wildAppearChance * row.poolShare;
+  }
+  const plantPoolSummary = { randomPoolCount:randomPool.length, totalWeight:poolTotalWeight, wildAppearChance,
+    eligibleCount:eligibleCounts.plant, guaranteedCount:plants.filter(row => row.probabilityReason === 'impact_guaranteed').length };
   const totalWeight = selected.reduce((sum,row)=>sum+row.weight,0);
   return { regionId:site.regionId, subRegionId:site.subRegionId, slot, plants, materials,
-    all:selected, candidates:selected, rows, eligibleCounts, guaranteedRefs, deliveredRefs:[], totalWeight,
+    all:selected, candidates:selected, rows, eligibleCounts, guaranteedRefs, deliveredRefs:[], totalWeight, plantPoolSummary,
     empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'' };
 }
 
@@ -14786,6 +15712,36 @@ const W3_OCCULT_ANCHOR = '[超凡材料体系准则] 神秘学材料须遵循灵
 const W3_PASSIVE_BOUNDARY = '引用边界: 以上词条因对话/环境提及而唤醒以保证设定一致；若非主角身处对应产地且具备获取条件，仅作谈资、见闻或既有库存描写，严禁违背时令地貌凭空刷新在脚下。';
 const W3_STORY_DIRECTIVE = '[玩家指定本轮引入线索] 请在本轮叙事中顺畅自然地让上述词条（或其直接线索/实物/见闻）切入当前场景，贴合上下文逻辑，不生硬报菜名。';
 const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' });
+const VGL_DEFAULT_DOMAINS = Object.freeze({
+  weather: Object.freeze({ label: '天象', passive: false, quotaBucket: 'weatherPheno', capKey: 'capWeatherPheno', cap: 1, receiptSlot: 'material' }),
+  phenology: Object.freeze({ label: '现象', passive: false, quotaBucket: 'weatherPheno', capKey: 'capWeatherPheno', cap: 1, receiptSlot: 'material' }),
+  creature: Object.freeze({ label: '生物', passive: true, quotaBucket: 'monster', capKey: 'capMonsterBlue', cap: 2, receiptSlot: 'creature' }),
+  'creature:monster': Object.freeze({ label: '魔物', passive: true, quotaBucket: 'monster', capKey: 'capMonsterBlue', cap: 2, receiptSlot: 'creature', renderer: 'monster' }),
+  'creature:plant': Object.freeze({ resource: true, label: '植物', passive: true, quotaBucket: 'plant', capKey: 'capPlant', cap: 2, receiptSlot: 'material' }),
+  material: Object.freeze({ resource: true, label: '材料', passive: true, quotaBucket: 'material', capKey: 'capMaterial', cap: 2, receiptSlot: 'material' })
+});
+function w3DomainKey(domain, subkind) { return domain === 'creature' && subkind ? `creature:${subkind}` : String(domain || ''); }
+function createVglRegistry({ defaults = true, metadata = {} } = {}) {
+  const domains = new Map();
+  if (defaults) for (const [key, value] of Object.entries(VGL_DEFAULT_DOMAINS)) domains.set(key, value);
+  const registerVglDomain = (domain, descriptor = {}) => {
+    const key = String(domain || '').trim();
+    if (!/^(?:[a-z][a-z0-9_]*|creature:[a-z][a-z0-9_]*)$/.test(key)) throw new TypeError('Invalid VGL domain id');
+    const policy = Object.freeze({ passive: true, quotaBucket: key, cap: Infinity, receiptSlot: 'material', ...domains.get(key), ...descriptor });
+    if (typeof policy.receiptSlot !== 'string' || !/^[a-z][a-z0-9_]*$/.test(policy.receiptSlot)
+      || (policy.cueSlot != null && (typeof policy.cueSlot !== 'string' || !/^[a-z][a-z0-9_]*$/.test(policy.cueSlot)))) throw new TypeError('Invalid VGL receipt slot');
+    domains.set(key, policy);
+    return () => domains.get(key) === policy && domains.delete(key);
+  };
+  const unregisterVglDomain = domain => domains.delete(String(domain || '').trim());
+  for (const [key, value] of Object.entries(metadata || {})) registerVglDomain(key, value);
+  const getVglDomain = (domain, subkind) => domains.get(w3DomainKey(domain, subkind)) || null;
+  return { registerVglDomain, unregisterVglDomain, listVglDomains: () => [...domains].map(([domain, descriptor]) => Object.freeze({ domain, ...descriptor })), getVglDomain };
+}
+function registerVglDomain(registry, domain, descriptor) { return registry?.registerVglDomain?.(domain, descriptor) || (() => false); }
+function unregisterVglDomain(registry, domain) { return registry?.unregisterVglDomain?.(domain) || false; }
+function listVglDomains(registry) { return registry?.listVglDomains?.() || []; }
+function w3DomainMetadata(registry, domain, subkind) { const key = w3DomainKey(domain, subkind); return registry ? registry.getVglDomain(domain, subkind) : Object.hasOwn(VGL_DEFAULT_DOMAINS, key) ? VGL_DEFAULT_DOMAINS[key] : null; }
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
 const W3_OCCULT_LABEL = /神秘学|超凡特性|灵性(?:反应|活性|提纯)|调配禁忌|仪式(?:用途|效果)|星曜|相性共鸣|魔药(?:用途|配方)/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
@@ -14813,16 +15769,16 @@ function w3Freeze(value) {
 function w3Cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 function w3IsFloor(floor) { return Number.isSafeInteger(floor) && floor >= 0; }
 
-function w3EntryRef(entry, domain, subkind) {
+function w3EntryRef(entry, domain, subkind, registry) {
   if (!entry || typeof entry !== 'object') return null;
   const d = domain ?? entry.domain;
   const k = subkind ?? entry.subkind ?? entry.subdomain ?? (d === 'creature' ? 'monster' : undefined);
   const id = entry.entryId ?? (d === 'creature' && k === 'monster' ? entry.codexId : undefined) ?? entry.id ?? entry.codexId ?? entry.w3Id ?? entry.name;
-  if (!['weather', 'phenology', 'creature', 'material'].includes(d) || (d === 'creature' && !['monster', 'plant'].includes(k)) || typeof id !== 'string' || !id.trim()) return null;
+  if (typeof d !== 'string' || !/^[a-z][a-z0-9_]*$/.test(d) || !w3DomainMetadata(registry, d, k) || typeof id !== 'string' || !id.trim()) return null;
   return { domain: d, ...(d === 'creature' ? { subkind: k } : {}), entryId: id };
 }
-function w3RefKey(ref) {
-  const r = w3EntryRef(ref);
+function w3RefKey(ref, registry) {
+  const r = w3EntryRef(ref, undefined, undefined, registry);
   return r ? `${r.domain}${r.subkind ? `:${r.subkind}` : ''}:${r.entryId}` : '';
 }
 function w3CueIdentifiers(value) {
@@ -14830,11 +15786,11 @@ function w3CueIdentifiers(value) {
   return [...new Set([value.entryId, value.id, value.codexId, value.w3Id, value.name]
     .filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()))];
 }
-function w3CueRowMatches(row, cue, domain, subkind) {
+function w3CueRowMatches(row, cue, domain, subkind, registry) {
   const wanted = new Set(w3CueIdentifiers(cue));
   if (!wanted.size) return false;
   const rowIds = w3CueIdentifiers(row);
-  const canonical = w3EntryRef(row, domain, subkind);
+  const canonical = w3EntryRef(row, domain, subkind, registry);
   if (canonical?.entryId) rowIds.push(canonical.entryId);
   return rowIds.some(id => wanted.has(id));
 }
@@ -14843,8 +15799,9 @@ function w3SafeCueText(value) {
   return w3Scalar(plain, undefined, true).trim();
 }
 function w3EntryUsable(entry, occultEnabled = false) {
-  return !!entry && !entry.disabled && entry.enabled !== false && (!entry.role || entry.role === 'entry')
-    && !entry.event && (occultEnabled || !w3OccultExclusive(entry));
+  return !!entry && !entry.disabled && entry.enabled !== false && entry.admission?.reason !== 'disabled'
+    && entry.admission?.wikiEligible !== false && entry.admission?.reason !== 'invalid_record'
+    && (!entry.role || entry.role === 'entry') && !entry.event && (occultEnabled || !w3OccultExclusive(entry));
 }
 function w3OccultExclusive(entry) { return entry?.occultExclusive === true || entry?.w3?.occultExclusive === true; }
 
@@ -14882,10 +15839,12 @@ function w3TermAllowed(term) {
   return w3Glyphs(term).length >= 2 && !W3_GENERIC_NAMES.has(term) && !/[<>\[\]{}「」『』【】\r\n]/.test(term)
     && !/^(?:无|未知|all|none|true|false|\d+)$/i.test(term);
 }
-function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliases, allowAliases = true } = {}) {
+function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliases, allowAliases = true, registry, metadata } = {}) {
+  const policies = registry ? new Map(registry.listVglDomains().map(row => [row.domain, row])) : null;
+  registry = policies ? Object.freeze({ getVglDomain: (d, k) => policies.get(w3DomainKey(d, k)) || null }) : createVglRegistry({ metadata });
   const members = new Map(), terms = new Map();
   const sourceRows = Array.isArray(rows) ? rows : Object.entries(rows || {}).flatMap(([domain, entries]) =>
-    w3Array(entries?.all ?? entries?.entries ?? entries).map(entry => ({ domain, entry })));
+    w3Array(Array.isArray(entries) ? entries : entries?.all ?? entries?.entries).map(entry => ({ domain, entry })));
   const add = (term, member, exact) => {
     if (!w3TermAllowed(term)) return;
     const hits = terms.get(term) || [];
@@ -14894,10 +15853,10 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
   };
   for (const row of sourceRows) {
     const entry = row?.entry ?? row;
-    const ref = w3EntryRef(entry, row?.domain, row?.subkind);
+    const ref = w3EntryRef(entry, row?.domain, row?.subkind, registry);
     const name = w3Word(entry?.name);
     if (!ref || !name || !w3EntryUsable(entry, true)) continue;
-    const key = w3RefKey(ref);
+    const key = w3RefKey(ref, registry);
     if (members.has(key)) continue;
     const member = Object.freeze({ key, ref: Object.freeze(ref), entry });
     members.set(key, member);
@@ -14911,7 +15870,8 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     else Object.freeze(hits);
   }
   const ordered = Object.freeze([...terms.keys()].sort((a, b) => b.length - a.length || w3Cmp(a, b)));
-  return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref)) || null });
+  return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref, registry)) || null,
+    getDomainMetadata: (domain, subkind) => w3DomainMetadata(registry, domain, subkind) });
 }
 function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled = false } = {}) {
   const hits = (index?.getTerm(term) || []).filter(hit => (!domain || hit.ref.domain === domain) && (!subkind || hit.ref.subkind === subkind) && w3EntryUsable(hit.entry, occultEnabled));
@@ -14948,7 +15908,7 @@ function matchVirtualGreenLight(index, options = {}) {
   const { occultEnabled = false, occupied = [], limit = 3 } = options;
   const { userText, previousAssistantText } = w3NarrativeWindow(options);
   const texts = options.wakeMessages ? options.wakeMessages.map(row=>[row.role,row.text,row.floor]) : [['user',userText],['assistant',previousAssistantText]];
-  const seen = new Set([...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref)).filter(Boolean));
+  const seen = new Set([...occupied].map(ref => typeof ref === 'string' ? ref : index?.getEntry(ref)?.key).filter(Boolean));
   const hits = [], max = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number.isFinite(limit) ? Math.floor(limit) : 3));
   for (const [source, text, floor] of texts) {
     for (const hit of w3GreenLightHits(index, text, occultEnabled)) {
@@ -15018,8 +15978,8 @@ function w3ExtractFallbackProse(entry) {
   }).join('\n');
   return w3PublicProse(prose, undefined, false);
 }
-function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false } = {}) {
-  const ref = w3EntryRef(entry, domain, subkind);
+function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false, registry } = {}) {
+  const ref = w3EntryRef(entry, domain, subkind, registry);
   if (!ref || !w3EntryUsable(entry, occultEnabled)) return null;
   const name = w3Scalar(entry.name, undefined, true);
   if (!name) return null;
@@ -15033,8 +15993,8 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unl
   const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, undefined)
     : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, undefined, occultEnabled) || w3Geometry(entry, occultEnabled)
       : w3Geometry(entry, occultEnabled);
-  const domainLabel = (ref.domain === 'weather' && entry.subkind === 'disaster' ? '灾厄' : W3_DOMAIN_LABELS[kind]);
-  const base = { ref, key: w3RefKey(ref), domainLabel, name, grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
+  const domainLabel = (ref.domain === 'weather' && entry.subkind === 'disaster' ? '灾厄' : w3DomainMetadata(registry, ref.domain, ref.subkind).label || W3_DOMAIN_LABELS[kind] || ref.domain);
+  const base = { ref, key: w3RefKey(ref, registry), domainLabel, name, nameUnlocked: Boolean(unlocked), grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
     category: monster && unlocked && !lit.has('classification') ? '未明' : category, geoBrief: geo || '未明', season: !monster||unlocked?w3SeasonBrief(entry):'' };
   if (monster) {
     const appearance = unlocked ? w3FragmentText(entry, lit, 'appearance', occultEnabled, undefined) : '';
@@ -15064,7 +16024,7 @@ function w3SeasonBrief(entry) {
 }
 
 function w3CardLines(card) {
-  const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${card.season?`｜时令:${card.season}`:''}）`;
+  const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${card.season?`｜时令:${card.season}`:''}｜解锁:名${card.nameUnlocked ? '已' : '未'}/貌${card.appearance && card.appearance !== '???' ? '已' : '未'}）`;
   if (card.disclosureLines) return [first, ...card.disclosureLines].join('\n');
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
   const lines = [first];
@@ -15084,52 +16044,53 @@ function w3CueCatalog(catalogs, domain) {
   const catalog = catalogs?.[domain];
   return Array.isArray(catalog) ? catalog : catalog?.all || [];
 }
-function w3FindCueEntry(catalogs, cue) {
+function w3FindCueEntry(catalogs, cue, registry) {
   const domain = cue?.domain, subkind = cue?.subkind;
   const rows=domain==='creature'&&subkind==='plant' ? w3CueCatalog(catalogs,'material').filter(row=>row.subkind==='plant') : w3CueCatalog(catalogs,domain);
-  return rows.find(row => w3CueRowMatches(row, cue, domain, subkind)) || null;
+  return rows.find(row => w3CueRowMatches(row, cue, domain, subkind, registry)) || null;
 }
-function readNextTurnCues(vars, catalogs = {}) {
+function readNextTurnCues(vars, catalogs = {}, registry) {
   const rows = Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR] : [];
-  return rows.filter(row => row?.status !== 'consumed' && w3FindCueEntry(catalogs, row)).map(row => {
-    const entry = w3FindCueEntry(catalogs, row);
-    const ref = w3EntryRef(entry, row.domain, row.subkind);
-    return Object.freeze({ ...ref, key: w3RefKey(ref), deliveryId: row.deliveryId || null,
+  return rows.filter(row => row && row.status !== 'consumed').map(row => {
+    const entry = w3FindCueEntry(catalogs, row, registry);
+    const ref = w3EntryRef(entry, row.domain, row.subkind, registry);
+    if (!ref) return null;
+    return Object.freeze({ ...ref, key: w3RefKey(ref, registry), deliveryId: row.deliveryId || null,
       queuedAt: row.queuedAt ?? null, question: row.question || null, directive: row.directive || null });
-  });
+  }).filter(Boolean);
 }
-function queueNextTurnCue(vars, cue, catalogs = {}) {
+function queueNextTurnCue(vars, cue, catalogs = {}, registry) {
   const entry = cue?.entry || cue;
-  const refHint = w3EntryRef(entry, cue?.domain, cue?.subkind);
+  const refHint = w3EntryRef(entry, cue?.domain, cue?.subkind, registry);
   if (!refHint) return { ok: false, reason: 'invalid_entry' };
-  const authorized = w3FindCueEntry(catalogs, { ...cue, ...refHint });
+  const authorized = w3FindCueEntry(catalogs, { ...cue, ...refHint }, registry);
   if (!authorized) return { ok: false, reason: 'unknown_entry' };
-  const ref = w3EntryRef(authorized, refHint.domain, refHint.subkind);
-  const key = w3RefKey(ref), current = Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR] : [];
-  if (current.some(row => w3RefKey(row) === key && row.status !== 'consumed')) return { ok: true, changed: false, key };
+  const ref = w3EntryRef(authorized, refHint.domain, refHint.subkind, registry);
+  const key = w3RefKey(ref, registry), current = Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR] : [];
+  if (current.some(row => w3RefKey(row, registry) === key && row.status !== 'consumed')) return { ok: true, changed: false, key };
   const question = w3SafeCueText(cue?.question), directive = w3SafeCueText(cue?.directive);
   const next = [...current, { ...ref, key, status: 'queued', queuedAt: Number.isSafeInteger(cue?.queuedAt) ? cue.queuedAt : null,
     ...(question ? { question } : {}), ...(directive ? { directive } : {}) }];
   return { ok: true, changed: true, key, patch: { [W3_CUE_VAR]: next } };
 }
-function prepareNextTurnCues(vars, catalogMap, identity = {}) {
-  const rows = readNextTurnCues(vars, catalogMap);
+function prepareNextTurnCues(vars, catalogMap, identity = {}, registry) {
+  const rows = readNextTurnCues(vars, catalogMap, registry);
   const generation = String(identity.generation ?? identity.messageHash ?? 'default');
   const prepared = rows.map(row => Object.freeze({ ...row, status: 'prepared', deliveryId: row.deliveryId || `${generation}:${row.key}` }));
   if (vars && Array.isArray(vars[W3_CUE_VAR])) {
     const byKey = new Map(prepared.map(row => [row.key, row]));
     vars[W3_CUE_VAR] = vars[W3_CUE_VAR].map(row => {
       if (!row || row.status === 'consumed') return row;
-      const entry = w3FindCueEntry(catalogMap, row);
-      const next = entry && byKey.get(w3RefKey(w3EntryRef(entry, row.domain, row.subkind)));
+      const entry = w3FindCueEntry(catalogMap, row, registry);
+      const next = entry && byKey.get(w3RefKey(w3EntryRef(entry, row.domain, row.subkind, registry), registry));
       return next ? { ...row, status: 'prepared', deliveryId: next.deliveryId } : row;
     });
   }
   return prepared;
 }
-function prepareNextTurnCuesPatch(vars, catalogMap, identity = {}) {
+function prepareNextTurnCuesPatch(vars, catalogMap, identity = {}, registry) {
   const copy = { ...(vars || {}), [W3_CUE_VAR]: Array.isArray(vars?.[W3_CUE_VAR]) ? vars[W3_CUE_VAR].map(row => ({ ...row })) : [] };
-  const prepared = prepareNextTurnCues(copy, catalogMap, identity);
+  const prepared = prepareNextTurnCues(copy, catalogMap, identity, registry);
   return { prepared, patch: { [W3_CUE_VAR]: copy[W3_CUE_VAR] } };
 }
 function ackNextTurnCues(vars, deliveryIds, msgId) {
@@ -15147,9 +16108,12 @@ function w3CausalLine(card, source) {
 function w3ResourceLines(resources, options, occupied, skip) {
   const rows = [];
   for (const item of w3Array(resources)) {
-    const card = projectW3Narrative(item?.entry ?? item, { ...options, domain: item?.domain, subkind: item?.subkind });
-    if (!card || occupied.has(card.key) || !['plant', 'material'].includes(card.ref.subkind || card.ref.domain)) {
-      const entry = item?.entry ?? item;
+    const entry = item?.entry ?? item;
+    // The resource provider owns pool admission. Static resources can be
+    // guaranteed-effective without being eligible for random sampling.
+    const admitted = item?.active !== false && item?.eligibleHere !== false && item?.localGatePassed !== false;
+    const card = admitted && projectW3Narrative(entry, { ...options, domain: item?.domain, subkind: item?.subkind });
+    if (!card || occupied.has(card.key) || w3DomainMetadata(options.registry, card.ref.domain, card.ref.subkind)?.resource !== true) {
       if (item?.guaranteedEffective) skip?.(entry, item, !options.occultEnabled && w3OccultExclusive(entry) ? '神秘学开关关闭' : '条目不可投递或已由其他通道占用');
       continue;
     }
@@ -15164,23 +16128,25 @@ function w3ResourceLines(resources, options, occupied, skip) {
 // Inputs are pre-approved catalog references/entries, not caller-authored summaries.
 // Coordinator owns which historical messages, main-pool identities and resource candidates count.
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
-  occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
+  registry, occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
   renderCreatureSlot, plantNear = [], plantFar = '',
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
     breakdown: Object.fromEntries(['greenLight', 'resources', 'occultAnchor', 'requestedCue'].map(k => [k, { chars: 0, tokens: 0 }])) });
   if (pureChassis || typeof estimateTokens !== 'function') return empty();
-  const normOccupied = [...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref));
+  if (index?.getDomainMetadata) registry = { getVglDomain: index.getDomainMetadata };
+  const normOccupied = [...occupied].map(ref => typeof ref === 'string' ? ref : w3RefKey(ref, registry));
   const used = new Set(normOccupied);
   const cooled = new Set(cooldownKeys);
-  const counts = {plant:0,material:0,monster:0,weatherPheno:0};
-  const caps = {plant:quota.capPlant??2,material:quota.capMaterial??2,monster:quota.capMonsterBlue??2,weatherPheno:quota.capWeatherPheno??1};
-  const category = ref=>ref.subkind||(['weather','phenology'].includes(ref.domain)?'weatherPheno':ref.domain);
-  const hasRoom = ref=>!Object.hasOwn(caps,category(ref))||counts[category(ref)]<caps[category(ref)];
-  const charge = ref=>{if(Object.hasOwn(counts,category(ref)))counts[category(ref)]++;};
+  const counts = Object.create(null);
+  const domainPolicy = ref => w3DomainMetadata(registry, ref.domain, ref.subkind);
+  const category = ref => domainPolicy(ref).quotaBucket || ref.domain;
+  const capFor = ref => { const policy = domainPolicy(ref); return quota[policy.capKey] ?? policy.cap ?? Infinity; };
+  const hasRoom = ref => (counts[category(ref)] || 0) < capFor(ref);
+  const charge = ref => { const key = category(ref); counts[key] = (counts[key] || 0) + 1; };
   const project = member => member && projectW3Narrative(member.entry, { ...resolveNarrativeAccess?.(member.entry, member.ref),
-    ...member.ref, occultEnabled });
+    ...member.ref, registry, occultEnabled });
   const current = w3NarrativeWindow(window);
   const intent = occultEnabled && (occultRelevant || W3_OCCULT_INTENT.test(window.wakeMessages?.find(row=>row.role==='user')?.text ?? current.userText));
   const receipts=[], creatureLines=[], guaranteedKeys=[];
@@ -15200,17 +16166,25 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     return card ? [`[植物近距观察 · 已观察外观与生长形态]\n${w3CardLines(plantDisclosure(entry, ref, card))}`] : [];
   })].filter(Boolean);
   const creatureSlot = renderCreatureSlot || (lines => [...lines, ...(lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : [])].join('\n'));
-  const render = (list, nextAnchor, lines) => {
-    const creatureText = creatureSlot(lines);
+  // Keep each card and its protocol scaffolding on the wire named by its receipt.
+  const routed = (text, slotId) => slotId === 'material' ? text : { text, slotId };
+  const render = (list, nextAnchor, lines, ecologyRows = ecology, creatureText = creatureSlot(lines)) => {
     const sharedRule = !creatureText.includes(BOOKS_INFO_RULE_TEXT);
-    return { creatureText, sharedRule, text: w3PromptText({ ...list, anchor: nextAnchor, ecology, sharedRule }) };
+    const groups = new Map([['material', { active: [], passive: [], resources: [] }]]);
+    for (const [kind, rows] of Object.entries(list)) for (const row of rows) {
+      const id = row.slotId || 'material';
+      if (!groups.has(id)) groups.set(id, { active: [], passive: [], resources: [] });
+      groups.get(id)[kind].push(row.text ?? row);
+    }
+    const material = groups.get('material');
+    const slotTexts = Object.fromEntries([...groups].filter(([id]) => id !== 'material').map(([id, parts]) =>
+      [id, w3PromptText({ ...parts, anchor: nextAnchor })]));
+    const text = w3PromptText({ ...material, anchor: nextAnchor && (groups.size === 1 || Object.values(material).some(rows => rows.length)), ecology: ecologyRows, sharedRule });
+    return { creatureText, sharedRule, material, text, slotTexts };
   };
   let anchor = false;
-  const cost = (list, nextAnchor) => estimateTokens(w3PromptText({ ...list, anchor: nextAnchor }));
-  const fit = (card, list, type, limit, nextAnchor) => {
-    const line = w3CardLines(card);
-    return cost({ ...list, [type]: [...list[type], line] }, nextAnchor) <= limit ? line : undefined;
-  };
+  const slotCost = ({ text, creatureText, slotTexts }) => [text, creatureText, ...Object.values(slotTexts)].reduce((n, s) => n + (s ? estimateTokens(s) : 0), 0);
+  const cost = (list, nextAnchor) => slotCost(render(list, nextAnchor, [], [], ''));
   for (const cue of w3Array(cues)) {
     const member = index?.getEntry(cue);
     const card = project(member);
@@ -15225,42 +16199,44 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       skip?.(member?.entry, member?.ref || cue, '无有效正文描述');
       continue;
     }
-    const line = fit(card, { active, passive: [], resources: [] }, 'active', activeBudget, nextAnchor);
-    if (!line) { skip?.(card, card.ref, '主动投递 Token预算截断'); continue; }
+    const line = w3CardLines(card);
+    const policy = domainPolicy(card.ref);
+    const cueSlot = policy.cueSlot || (policy.renderer === 'monster' ? 'material' : policy.receiptSlot);
     const question = w3SafeCueText(cue.question), directive = w3SafeCueText(cue.directive);
     const questionLine = question || directive
       ? `【玩家本轮询问线索（防剧透边界）】${question ? `玩家询问：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''} 仅依据上方已授权条目回答；不得扩写未解锁能力、弱点、材料或规则。`
       : '';
     const combined = questionLine ? `${line}\n${questionLine}` : line;
-    if (estimateTokens(w3PromptText({ active:[...active,combined], passive:[], resources:[], anchor:nextAnchor })) > activeBudget) {
+    if (cost({ active:[...active,routed(combined, cueSlot)], passive:[], resources:[] }, nextAnchor) > activeBudget) {
       skip?.(card, card.ref, '主动投递 Token预算截断');
       continue;
     }
     deliver?.(card, card.ref, questionLine ? 'silent_ask' : 'manual_cue',
-      questionLine ? '玩家「问正文」静默提问排入' : '玩家「告诉正文」主动排入', combined);
-    active.push(combined); used.add(card.key); anchor = nextAnchor;
+      questionLine ? '玩家「问正文」静默提问排入' : '玩家「告诉正文」主动排入', combined, cueSlot);
+    active.push(routed(combined, cueSlot)); used.add(card.key); anchor = nextAnchor;
     deliveredCueKeys.push(cue.key || card.key); deliveredCueRefs.push(card.key);
-    receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:'material',deliveryId:cue.deliveryId});
+    receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:cueSlot,deliveryId:cue.deliveryId});
   }
-  const slotCost = ({ text, creatureText }) => (text ? estimateTokens(text) : 0) + (creatureText ? estimateTokens(creatureText) : 0);
   const baseline = slotCost(render({ active, passive: [], resources: [] }, anchor, []));
   const passiveCost = (list, nextAnchor, lines = creatureLines) => slotCost(render({ ...list, active }, anchor || nextAnchor, lines)) - baseline;
   let passiveAnchor = intent && passiveCost({ passive, resources: resourceLines }, true) <= passiveBudget;
-  for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled,estimateTokens }, used, skip)) {
+  for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled, registry }, used, skip)) {
     if (!guaranteed && !resourceIntent) continue;
     if (used.has(card.key)) continue;
     if (!hasRoom(card.ref)) { skip?.(card, card.ref, '达到分域上限'); continue; }
     const heading=guaranteed&&!guaranteedKeys.length?['[天象/现象伴生风物 · 环境实景显现]']:[];
-    const next=[...resourceLines,...heading,line];
+    const slotId = domainPolicy(card.ref).receiptSlot;
+    const addition = [...heading, line].map(part => routed(part, slotId));
+    const next=[...resourceLines,...addition];
     if (passiveCost({ active: [], passive, resources: next }, passiveAnchor) > passiveBudget) {
       skip?.(card, card.ref, 'Token预算截断');
       continue;
     }
     deliver?.(card, card.ref, guaranteed ? 'impact_guaranteed' : 'resource_intent',
-      guaranteed ? `天象/现象「${sourceName}」[必现] 因果牵引` : '玩家发起采集或查找风物，地点与时令匹配', [...heading, line].join('\n'));
-    resourceLines.push(...heading,line); used.add(card.key); charge(card.ref); resourceKeys.push(card.key);
+      guaranteed ? `天象/现象「${sourceName}」[必现] 因果牵引` : '玩家发起采集或查找风物，地点与时令匹配', [...heading, line].join('\n'), slotId);
+    resourceLines.push(...addition); used.add(card.key); charge(card.ref); resourceKeys.push(card.key);
     if(guaranteed)guaranteedKeys.push(card.key);
-    receipts.push({key:card.key,ref:card.ref,kind:guaranteed?'guaranteed':'resource',slotId:'material'});
+    receipts.push({key:card.key,ref:card.ref,kind:guaranteed?'guaranteed':'resource',slotId});
   }
   const hits = matchVirtualGreenLight(index, { ...window, occultEnabled, occupied: audit ? [] : used, audit, limit: Number.MAX_SAFE_INTEGER });
   if (observed && !occultEnabled) {
@@ -15278,44 +16254,49 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       if (!observed) break;
       block('达到总上限'); continue;
     }
-    if (['weather', 'phenology'].includes(hit.ref.domain)) { block('被动通道剔除 weather/phenology'); continue; }
-    if (hit.entry?.admission?.channel === 'codex_only' || hit.entry?.admission?.reason === 'explicit_codex_only' || hit.entry?.fields?.['刷新模式'] === '仅图鉴') { block('codex_only：被动蓝灯禁止投递'); continue; }
+    const policy = domainPolicy(hit.ref);
+    if (policy.passive === false) { block(policy.passiveReason || '被动通道剔除 weather/phenology'); continue; }
+    if (hit.entry?.disabled === true || hit.entry?.admission?.reason === 'disabled') { block('条目已停用'); continue; }
+    if (hit.entry?.admission?.wikiEligible === false || hit.entry?.admission?.reason === 'invalid_record') { block('无效档案不可被动投递'); continue; }
     if (used.has(hit.key)) { block('已由其他通道投递'); continue; }
     if (cooled.has(hit.key)) { block(`冷却中（剩余${cooldownRemaining[hit.key] ?? quota.greenLightCooldownTurns ?? 2}轮）`); continue; }
     if (!hasRoom(hit.ref)) { block('达到分域上限'); continue; }
     const reason = observed ? `虚拟蓝灯扫描${hit.floor == null ? '近期消息' : `第${hit.floor}楼`}命中「${hit.term}」` : '';
-    if(hit.ref.subkind==='monster'&&typeof renderMonster==='function'){
-      const line=renderMonster(hit.entry);
+    const monsterRenderer = renderMonster || (typeof policy.render === 'function' ? policy.render : null);
+    if (policy.renderer === 'monster' && monsterRenderer && policy.receiptSlot === 'creature') {
+      const line=monsterRenderer(hit.entry, hit.ref);
       if (!line) { block('魔物条目未生成可投递文本'); continue; }
       if (passiveCost({ active: [], passive, resources: resourceLines }, passiveAnchor, [...creatureLines, line]) > passiveBudget) {
         block('Token预算截断'); continue;
       }
-      deliver?.(hit.entry, hit.ref, 'green_light', reason, line, 'creature');
+      deliver?.(hit.entry, hit.ref, 'green_light', reason, line, policy.receiptSlot || 'creature');
       creatureLines.push(line); used.add(hit.key); charge(hit.ref); greenLightKeys.push(hit.key);
-      receipts.push({key:hit.key,ref:hit.ref,kind:'passive',slotId:'creature'});
+      receipts.push({key:hit.key,ref:hit.ref,kind:'passive',slotId:policy.receiptSlot || 'creature'});
       continue;
     }
     const projected = project(hit);
     if (!projected) { block('条目不可投递'); continue; }
     const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected) : projected;
     const nextAnchor = passiveAnchor || card.occultRelevant;
-    const line = w3CardLines(card);
+    const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
+    const line = routed(w3CardLines(card), slotId);
     if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }
-    deliver?.(card, card.ref, 'green_light', reason, line);
+    deliver?.(card, card.ref, 'green_light', reason, line.text ?? line, slotId);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
-    receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId:'material'});
+    receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
   }
   anchor ||= passiveAnchor;
-  const { text, creatureText, sharedRule } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
+  const { text, creatureText, sharedRule, slotTexts, material } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
   const auditResult = observed ? { audit: observed } : {};
-  if (!text) return w3Freeze({ ...empty(), receipts, greenLightKeys, creatureLines, creatureText, ...auditResult });
+  if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, slotTexts, ...auditResult });
+  // The legacy breakdown describes the material wire only.
+  const materialActive = material.active, materialPassive = material.passive, materialResources = material.resources;
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
-  const parts = { greenLight: passive.join('\n'), resources: [...ecology, ...resourceLines].join('\n'), occultAnchor: anchor ? W3_OCCULT_ANCHOR : '', requestedCue: active.join('\n') };
-  if (sharedRule && [...ecology, ...passive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
-  if (active.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
-  const hasPassiveBoundary = passive.length || resourceLines.length || (anchor && !active.length);
-  if (hasPassiveBoundary) parts[passive.length ? 'greenLight' : resourceLines.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
-  const overheadOwner = passive.length ? 'greenLight' : (resourceLines.length || ecology.length) ? 'resources' : active.length ? 'requestedCue' : 'occultAnchor';
+  const parts = { greenLight: materialPassive.join('\n'), resources: [...ecology, ...materialResources].join('\n'), occultAnchor: text.includes(W3_OCCULT_ANCHOR) ? W3_OCCULT_ANCHOR : '', requestedCue: materialActive.join('\n') };
+  if (sharedRule && [...ecology, ...materialPassive].some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
+  if (materialActive.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
+  if (text.includes(W3_PASSIVE_BOUNDARY)) parts[materialPassive.length ? 'greenLight' : materialResources.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
+  const overheadOwner = materialPassive.length ? 'greenLight' : (materialResources.length || ecology.length) ? 'resources' : materialActive.length ? 'requestedCue' : 'occultAnchor';
   parts[overheadOwner] += `\n<world_materials>\n${W3_MATERIALS_HEADER}\n</world_materials>`;
   const tokens = estimateTokens(text);
   let accountedText = '', accountedChars = 0, accountedTokens = 0;
@@ -15330,7 +16311,23 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     breakdown[key] = { chars, tokens: nextTokens - accountedTokens };
     accountedChars += chars; accountedTokens = nextTokens;
   }
-  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, breakdown, ...auditResult });
+  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, slotTexts, breakdown, ...auditResult });
+}
+
+// Resolve membership and cooldown at the turn boundary; absent/disabled providers
+// cannot authorize cues, even if a prepared queue or an old floor mentions them.
+function runVirtualGreenLightTurn({ catalogRows, history = [], config = {}, registry, metadata, ...args }) {
+  const turns = config.greenLightCooldownTurns ?? 2;
+  const recent = turns > 0 ? history.filter(row => row.generated !== false).slice(-turns) : [];
+  const cooldown = recent.flatMap((row, index) => {
+    const keys = [...(row.wake?.passiveKeys || []), ...Object.values(row.domains || {}).flatMap(domain => domain?.wake?.passiveKeys || [])];
+    return [...new Set(keys)].map(key => [key, turns - (recent.length - 1 - index)]);
+  });
+  return buildWorldMaterialsPrompt({ ...args, registry,
+    index: buildVirtualGreenLightIndex(catalogRows, { allowAliases: config.greenLightAllowAliases, registry, metadata }),
+    quota: config, cooldownKeys: cooldown.map(([key]) => key),
+    cooldownRemaining: args.audit ? Object.fromEntries(cooldown) : {},
+    passiveBudget: config.greenLightTokenBudget ?? 800, activeBudget: Math.max(600, config.greenLightTokenBudget ?? 800) });
 }
 
 // ---- hostResolver.js ----
@@ -16181,7 +17178,14 @@ function createCdnVersionChecker(host, getWorldbookReport, onUpdate, fetcher) {
     const cfg = loadCdnConfig(host);
     const repo = cfg.repo || DEFAULT_CDN_REPO;
     const isLoopback = Boolean(readLocalCdnUrl(repo));
-    const remote = !isLoopback && cachedRepo === repo ? remoteReport : null;
+    let remote = null;
+    if (!isLoopback) {
+      if (cachedRepo === repo && remoteReport) remote = remoteReport;
+      else {
+        const cached = readRemoteTagsCache(getStorageSafe(host), repo, Date.now());
+        if (cached) remote = { ...cached, ok: true, source: 'cache', originSource: cached.source || 'github', fromCache: true };
+      }
+    }
     const state = evaluateUpdateState({ wbReport: getWorldbookReport(), remoteReport: remote });
     return { ...state, localVersion: SCRIPT_VERSION, targetVersion: cfg.targetVersion, isLoopback,
       sameVersion: normalizeCdnRef(cfg.targetVersion) === normalizeCdnRef(SCRIPT_VERSION),
@@ -16302,6 +17306,20 @@ function extractBundleHeaderVersion(code) {
 }
 
 // ---- turnCoordinator.js ----
+function turnApiNormalizeCreatureRarity(value) {
+  if (typeof value !== 'string') throw new TypeError('Invalid creature rarity');
+  return normalizeCreatureRarity(value);
+}
+function turnApiBiomeLexResolve(value) {
+  if (typeof value !== 'string') throw new TypeError('Invalid biome');
+  return biomeLexResolve(value);
+}
+function turnApiBiomeLexScan(raw, tags = []) {
+  if (typeof raw !== 'string' || (typeof tags !== 'string' && !Array.isArray(tags))
+    || (Array.isArray(tags) && tags.some(tag => typeof tag !== 'string'))) throw new TypeError('Invalid biome scan arguments');
+  return biomeLexScan(raw, tags);
+}
+
 function turnAuditPromptBlocks(text, items) {
   const ranges = [];
   for (const item of items) {
@@ -16354,7 +17372,7 @@ function turnAuditReport({ turnCtx, snapshot, evaluated, prompts, rendered, patc
   const current = snapshot.currentRegion;
   const micro = snapshot.currentSubRegion;
   const { creature, material, phenology } = evaluated.outputs;
-  const virtual = material?.virtualGreenLight?.audit;
+  const virtual = evaluated.delivery?.audit;
   const addSkip = (domain, name, reason) => skipped.push({ domain, name, reason });
   const reasons = {
     fixed_cycle: '星历周期规律在场', regional_brief: '作为周边或全大陆天象参考', disaster_stage: '宿主灾厄调度进入当前阶段',
@@ -16573,29 +17591,44 @@ function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, tu
   return {envView,blackboard,effects};
 }
 
+function turnVglMetadata(descriptors) {
+  return Object.fromEntries(descriptors.filter(spec => spec.vglDomain).map(spec => [spec.id, spec.vglDomain]));
+}
+
 function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {
-  const turnW3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
-    creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
-  function turnW3CollectCurrentImpacts(snapshot, outputs) {
+  // Pre-registry embedders supplied bare built-in evaluators. Borrow only their
+  // coordination contract, never sampling, persistence, or lifecycle methods.
+  const legacyFactories = new Map([[ 'weather', createWeatherDomain ], [ 'creature', createCreatureDomain ],
+    [ 'material', createMaterialDomain ], [ 'phenology', createPhenologyDomain ]]);
+  const orderedSpecs = () => domains.ordered().map(spec => {
+    if (domains.activeDomains || spec.capabilities != null || !legacyFactories.has(spec.id)) return spec;
+    const builtin = legacyFactories.get(spec.id)();
+    const keys = ['capabilities','impactSources','impactTargets','applyModifiers','preparePressureReplay','signalExports','signalAliases','signalMappings'];
+    return { ...Object.fromEntries(keys.filter(key => key in builtin).map(key => [key, builtin[key]])), ...spec };
+  });
+  const has = (spec, cap) => (spec.capabilities || []).includes(cap);
+  function turnW3CollectCurrentImpacts(snapshot, outputs, active, catalogs, impactIndex) {
     const sourceRows = [];
     const addPickedSource = (entry, sourceDomain) => {
       if (!entry || sourceRows.some(row => row.entry === entry && row.sourceDomain === sourceDomain)) return;
       sourceRows.push({ entry, sourceDomain, appliesAtSlot: snapshot.time?.totalSlots });
     };
-    const weatherCatalog = domains.getCatalog('weather');
-    const localHits = [(snapshot.currentSubRegion || snapshot.currentRegion)?.special, snapshot.localSurprise];
-    const fixedHits = (snapshot.globalPhenomena || []).filter(hit => hit.entry && weatherFixedGlobalVisible(hit.entry, snapshot.celestial));
-    for (const hit of [...localHits, ...fixedHits]) {
-      if (!hit?.name || (hit.kind === 'disaster' && hit.stage === '平息')) continue;
-      addPickedSource(weatherCatalog?.byName?.[hit.name], 'weather');
+    for (const spec of active) {
+      const catalog = catalogs[spec.id], output = outputs[spec.id];
+      if (!output) continue;
+      for (const entry of spec.impactSources?.({catalog, snapshot, output}) || []) addPickedSource(entry, spec.id);
     }
-    const picked = outputs.phenology?.picked;
-    const phenologyCatalog = domains.getCatalog('phenology')?.all || [];
-    addPickedSource(phenologyCatalog.find(row => row?.id === (picked?.id || picked?.codexId) || row?.name === picked?.name), 'phenology');
-    const impactIndex = buildImpactIndex({ creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
     return collectImpactContributions(sourceRows, impactIndex, { location: snapshot.location, appliesAtSlot: snapshot.time?.totalSlots }).contributions;
   }
   function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
+    const pressureWrites = new Map();
+    const mergePressure = (pressure, slots, provider) => {
+      for (const [slot, reading] of Object.entries(slots)) {
+        pressure[slot] = reading?.value ?? reading;
+        if (!pressureWrites.has(slot)) pressureWrites.set(slot, new Map());
+        pressureWrites.get(slot).set(provider.id, pressure[slot]);
+      }
+    };
     history = history.filter(row => row.generated !== false);
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
@@ -16605,58 +17638,127 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     history = (history || []).filter(row=>row && (!Number.isSafeInteger(turnCtx.msgId) || row.msgId == null || Number(row.msgId)<turnCtx.msgId));
     let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
     let currentEnvView = blackboard.base.environment;
-    let pressureReady = false;
-    let preparedReplay = null;
-    const ensurePressureReplay = () => {
-      if (preparedReplay) return preparedReplay;
-      preparedReplay = preparePhenologyReplay({...snapshot,environment:currentEnvView},history,phenologyExtensions,{msgId:turnCtx.msgId,
-        pickedEntries:domains.getCatalog('phenology')?.all || [], blackboard});
-      return preparedReplay;
+    const preparedPressure = new Map();
+    // Pressure is a declared capability, not a singleton phenology role. Keep the
+    // legacy `preparedReplay` DTO for each provider while merging their exported
+    // slot readings into the shared blackboard without changing existing DTOs.
+    const ensurePressureReplay = provider => {
+      if (!provider) return null;
+      if (preparedPressure.has(provider.id)) return preparedPressure.get(provider.id);
+      const phaseSnapshot = Object.freeze({ ...frozenSnapshot, environment: currentEnvView });
+      const catalog = catalogs[provider.id];
+      const replayHook = provider.preparePressureReplay || provider.prepareReplay;
+      const replay = typeof replayHook === 'function'
+        ? replayHook({ snapshot: phaseSnapshot, history, catalog, blackboard, turnCtx, extensions: phenologyExtensions }) ?? null
+        : null;
+      preparedPressure.set(provider.id, replay);
+      return replay;
     };
     const ensurePressure = () => {
-      if (pressureReady) return;
-      const slots = ensurePressureReplay().slots;
-      const pressure = Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
-      blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
-      pressureReady = true;
+      const pressure = { ...(blackboard.base.pressure || {}) };
+      let found = false;
+      for (const provider of pressureProviders) {
+        const slots = ensurePressureReplay(provider)?.slots;
+        if (!slots) continue;
+        found = true;
+        mergePressure(pressure, slots, provider);
+      }
+      if (found) blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
     };
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
-    for (const spec of domains.ordered()) {
+    const specs = orderedSpecs();
+    const signalExports = {};
+    const policies = new Map(specs.map(spec => [spec.id, pools.getPoolPolicy(spec.id)]));
+    const canEvaluate = spec => policies.get(spec.id).enabled && !(turnCtx.pureChassisMode && spec.skipSamplingInPureChassis);
+    const active = domains.activeDomains?.(canEvaluate) ?? specs.filter(canEvaluate);
+    const pressureProviders = active.filter(spec => spec.preparePressureReplay || spec.prepareReplay || has(spec, 'pressureProvider'));
+    const activeSet = new Set(active);
+    const catalogs = Object.fromEntries(active.map(spec => [spec.id, domains.getCatalog(spec.id)]));
+    const impactRegistry = createImpactRegistry({defaults:false});
+    for (const spec of active) {
+      impactRegistry.registerDescriptor(spec);
+    }
+    const impactIndex = buildImpactIndex(catalogs, impactRegistry);
+    const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
+    const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
+    const monsterId = active.find(spec => has(spec, 'monsterDisclosure'))?.id;
+    const resourceId = active.find(spec => has(spec, 'resourceDisclosure'))?.id;
+    const metadata = turnVglMetadata(active);
+    const nextTurnCues = domainFrozenDto(turnCtx.preparedCues ?? readNextTurnCues(vars, catalogs, createVglRegistry({ metadata })));
+    for (const spec of specs) {
       const catalog = domains.getCatalog(spec.id);
-      const policy = pools.getPoolPolicy(spec.id);
+      const policy = policies.get(spec.id);
       // Impacts are material inputs, not XSM blackboard mutations. Resolve them only
       // after weather/phenology have produced their actual picks and before material evaluates.
-      if (spec.id === 'creature' || spec.id === 'material') activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs);
+      if (has(spec,'impactConsumer') || spec.impactTargets?.length) activeImpacts = turnW3CollectCurrentImpacts(snapshot, outputs, active, catalogs, impactIndex);
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
-      const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
-      if (spec.id !== 'phenology' && !pressureReady && spec.id.startsWith('custom_')) ensurePressure();
+      const silent = !activeSet.has(spec);
+      if (pressureProviders.length && !silent && (has(spec, 'pressureConsumer') || spec.manifest)) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
-        ...(spec.id === 'phenology' ? { preparedReplay: ensurePressureReplay() } : {}),
-        upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))),
+        ...(pressureProviders.includes(spec) ? { preparedReplay: ensurePressureReplay(spec) } : {}),
+        upstream: domainFrozenDto(Object.fromEntries([...(spec.consumes || []),...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
-      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
-        creatureCatalog:domains.getCatalog('creature'), prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
-        recentChatText:Object.freeze(recentChatText), activeImpacts:Object.freeze(activeImpacts),
+      const signals = {};
+      const aliases = {};
+      const impacts = domainFrozenDto(activeImpacts);
+      const readPath = path => path.split('.').reduce((value, key) => value?.[key], args.upstream);
+      for (const [name, path] of Object.entries(spec.signalMappings || {})) {
+        if (typeof path === 'string') {
+          const value = readPath(path);
+          if (value !== undefined) signals[name] = value;
+        } else if (typeof path === 'function') {
+          const value = path({ upstream:args.upstream, blackboard, impacts });
+          if (value !== undefined) signals[name] = value;
+        }
+      }
+      for (const [alias, source] of Object.entries(spec.signalAliases || {})) {
+        const value = source === '$impacts' ? impacts : readPath(source);
+        if (value !== undefined) aliases[alias] = value;
+      }
+      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot,
+        ...Object.assign({}, ...Object.keys(args.upstream).map(id => signalExports[id])), ...aliases,
+        signals:domainFrozenDto(signals), impacts, upstreamContext:args.upstream, upstream:args.upstream,
+        prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
+        recentChatText:Object.freeze(recentChatText),
         occultSystemEnabled: typeof vars?.astaria_occult_system_enabled === 'boolean' ? vars.astaria_occult_system_enabled
           : turnCtx.occultSystemEnabled === true,
-        nextTurnCues: readNextTurnCues(vars, { weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'), creature: domains.getCatalog('creature'), material: domains.getCatalog('material') }) });
+        nextTurnCues });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
-      const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
+      const blocked = canEvaluate(spec) && silent;
+      const result = blocked ? undefined : silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
-      if (spec.id === 'phenology' && outputs.phenology?.slots) {
-        const pressure = Object.fromEntries(Object.entries(outputs.phenology.slots).map(([key, value]) => [key, value.value]));
+      if (pressureProviders.includes(spec) && result?.slots) {
+        const pressure = { ...(blackboard.base.pressure || {}) };
+        mergePressure(pressure, result.slots, spec);
         blackboard = Object.freeze({ ...blackboard, base: Object.freeze({ ...blackboard.base, pressure: Object.freeze(pressure) }) });
-        pressureReady = true;
+        preparedPressure.set(spec.id, { ...(preparedPressure.get(spec.id) || {}), ...result });
       }
-      const local = spec.id === 'material' && (snapshot.currentSubRegion || snapshot.currentRegion);
+      if (policy.enabled && !silent) {
+        signalExports[spec.id] = Object.fromEntries(Object.entries(spec.signalExports || {}).map(([name, select]) => {
+          const value = select({ output: outputs[spec.id], catalog });
+          return [name, value === catalog || value === outputs[spec.id] ? value : domainFrozenDto(value)];
+        }));
+        const modifiers = spec.applyModifiers?.(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}));
+        const applied = turnW3ApplyModifiers(spec,modifiers,currentEnvView,blackboard,snapshot,turnCtx);
+        currentEnvView = applied.envView;
+        blackboard = applied.blackboard;
+        crossTickEffects.push(...applied.effects);
+      }
+      journals[spec.id] = { state:journalState, policy, silent };
+    }
+    const resources = outputs[resourceId] || {};
+    const phenomenon = outputs[phenomenonId]?.picked;
+    let delivery;
+    {
+      const local = snapshot.currentSubRegion || snapshot.currentRegion;
       const hookCtx = local && { weatherLabel: local.base?.label || local.base?.name,
-        localEventNames: [local.special?.name, snapshot.localSurprise?.name, outputs.phenology?.picked?.name,
+        localEventNames: [local.special?.name, snapshot.localSurprise?.name, phenomenon?.name,
           ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean) } || {};
-      if (spec.id === 'material' && outputs.creature?.view) {
-        const creature = outputs.creature;
+      if (outputs[monsterId]?.view) {
+        const creature = outputs[monsterId];
         let promptText = creature.promptText || '';
         let auditItems = creature.auditItems;
         if (creature.distantEntry) {
@@ -16668,107 +17770,101 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           }
           if (creature.worldAppearEntry) {
             const entry = creature.worldAppearEntry;
-            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]) }]);
+            const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
+              nameUnlocked: Boolean(creature.unlocked?.[entry.codexId]),
+              appearanceUnlocked: creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance') }]);
             promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
           }
         }
-        outputs.creature = domainFrozenDto({ ...creature, promptText, auditItems });
+        outputs[monsterId] = domainFrozenDto({ ...creature, promptText, auditItems });
       }
-      if (spec.id === 'material' && policy.enabled && !silent && outputs.material) {
-        const catalogRows = [
-          ...(domains.getCatalog('weather')?.all || []).map(entry => ({ domain: 'weather', entry })),
-          ...(domains.getCatalog('phenology')?.all || []).map(entry => ({ domain: 'phenology', entry })),
-          ...(domains.getCatalog('creature')?.all || []).map(entry => ({ domain: 'creature', subkind: entry.subkind || 'monster', entry })),
-          ...(domains.getCatalog('material')?.all || []).map(entry => ({ domain: entry.subkind === 'plant' ? 'creature' : 'material', subkind: entry.subkind, entry }))
-        ];
+      if (!turnCtx.pureChassisMode) {
+        const catalogRows = active.flatMap(spec => {
+          const catalog = catalogs[spec.id];
+          if (spec.wakeCatalogRows) return spec.wakeCatalogRows({catalog, output:outputs[spec.id]}) || [];
+          if (!spec.vglDomain && !has(spec,'wakeCatalog')) return [];
+          return (catalog?.all || []).map(entry => ({ entry,
+            domain: entry.subkind === 'plant' ? 'creature' : spec.id,
+            subkind: entry.subkind || (has(spec,'monsterDisclosure') ? 'monster' : undefined) }));
+        });
         const config = turnCtx.wakeConfig || {};
-        const greenIndex = buildVirtualGreenLightIndex(catalogRows, { allowAliases:config.greenLightAllowAliases });
-        const materialCues = turnCtx.preparedCues ?? readNextTurnCues(vars, turnW3CatalogMap());
-        const localWeather = [(snapshot.currentSubRegion||snapshot.currentRegion)?.special,snapshot.localSurprise].filter(Boolean);
-        const companion = outputs.creature?.view?.companion;
-        const creatures = domains.getCatalog('creature')?.all || [];
+        const localWeather = [local?.special, snapshot.localSurprise].filter(Boolean);
+        const creature = outputs[monsterId];
+        const companion = creature?.view?.companion;
+        const creatures = catalogs[monsterId]?.all || [];
         const occupied = [
-          ...localWeather.map(hit=>w3EntryRef(domains.getCatalog('weather')?.byName?.[hit.name],'weather')),
-          w3EntryRef(outputs.phenology?.picked,'phenology'),
-          ...[...(outputs.creature?.revealedIds || []), outputs.creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
+          ...localWeather.map(hit => w3EntryRef(catalogs[weatherId]?.byName?.[hit.name], 'weather')),
+          w3EntryRef(phenomenon, 'phenology'),
+          ...[...(creature?.revealedIds || []), creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
             .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
-          ...[...(outputs.material.plantNear || []), outputs.material.plantFar].filter(Boolean)
+          ...[...(resources.plantNear || []), resources.plantFar].filter(Boolean)
             .map(entry => w3EntryRef(entry, 'creature', 'plant'))
         ].filter(Boolean);
-        const cooldownTurns = config.greenLightCooldownTurns ?? 2;
-        const recent = cooldownTurns ? history.filter(floor => floor.generated !== false).slice(-cooldownTurns) : [];
-        const cooldownKeys = recent.flatMap(floor => floor.domains?.material?.wake?.passiveKeys || []);
-        const cooldownRemaining = turnCtx.auditInjection ? Object.fromEntries(recent.flatMap((floor, index) =>
-          (floor.domains?.material?.wake?.passiveKeys || []).map(key => [key, cooldownTurns - (recent.length - 1 - index)]))) : undefined;
-        const creature = outputs.creature;
         const access = (entry, ref) => ref?.subkind === 'plant'
-          ? { unlocked: journalState.seen?.includes(ref.entryId), litKeys: Object.keys(outputs.material.sectionFloors?.[ref.entryId] || {}) }
+          ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
           : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
-        const plantFar = outputs.material.plantFar;
-        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar }], hookCtx) : '';
-        const virtual = buildWorldMaterialsPrompt({ index:greenIndex,cues:materialCues,occupied,quota:config,cooldownKeys,
-          plantNear: outputs.material.plantNear, plantFar: plantFarText,
+        const plantFar = resources.plantFar;
+        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, unlocked: false,
+          nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
+        const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
+          plantNear: resources.plantNear, plantFar: plantFarText,
           renderCreatureSlot: lines => {
             const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
             return prompt ? `${prompt}\n${STORY_YIELD_RULE}` : '';
           },
-          resources:outputs.material.candidates||[],resourceIntent:outputs.material.resourceIntent===true,
-          occultEnabled:signalCtx.occultSystemEnabled === true,wakeMessages:turnCtx.wakeMessages,
+          resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
+          occultEnabled:(vars?.astaria_occult_system_enabled ?? turnCtx.occultSystemEnabled) === true,wakeMessages:turnCtx.wakeMessages,
           userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
-          passiveBudget:config.greenLightTokenBudget??800, activeBudget:Math.max(600, config.greenLightTokenBudget ?? 800),estimateTokens,resolveNarrativeAccess:access,
-          audit: turnCtx.auditInjection, cooldownRemaining,
+          estimateTokens,resolveNarrativeAccess:access,audit:turnCtx.auditInjection,
           renderMonster: entry => {
             if (!creature?.enabled) return '';
             const { unlocked, litKeys } = access(entry);
             return buildCreatureBluePrompt(entry, litKeys, { unlocked });
           } });
         const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
-        outputs.material = domainFrozenDto({ ...outputs.material, pickedIds:deliveredResources.map(row=>row.ref.entryId),
+        delivery = virtual;
+        if (resourceId) outputs[resourceId] = domainFrozenDto({ ...resources, pickedIds:deliveredResources.map(row=>row.ref.entryId),
           deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:virtual });
       }
-      if (policy.enabled && !silent && (spec.applyModifiers || spec.id === 'creature')) {
-        const modifiers = spec.applyModifiers
-          ? spec.applyModifiers(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}))
-          : (spec.id === 'creature' && (outputs[spec.id].environmentModifier || Number.isFinite(outputs[spec.id].ecologyMultiplier))
-            ? { environmentPatch: outputs[spec.id].environmentModifier, ecologyMultiplier: outputs[spec.id].ecologyMultiplier }
-            : null);
-        const applied=turnW3ApplyModifiers(spec,modifiers,currentEnvView,blackboard,snapshot,turnCtx);
-        currentEnvView=applied.envView;
-        blackboard=applied.blackboard;
-        crossTickEffects.push(...applied.effects);
-      }
-      journals[spec.id] = { state: journalState, policy, silent };
+
     }
-    if(outputs.creature?.view){
-      const creature=outputs.creature;
-      const rendered = outputs.material?.virtualGreenLight?.creatureText;
+    if(outputs[monsterId]?.view){
+      const creature=outputs[monsterId];
+      const rendered = delivery?.creatureText;
       const promptText = rendered === undefined ? appendCreatureDisclosureRule(creature.promptText || '')
         : rendered ? rendered.slice(0, -(`\n${STORY_YIELD_RULE}`).length) : '';
-      outputs.creature=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
+      outputs[monsterId]=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
     }
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
-    return {outputs:Object.freeze(outputs),journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects)};
+    const pressureSlotConflicts = Array.from(pressureWrites).filter(([, writers]) => writers.size > 1)
+      .map(([slot, writers]) => ({ slot, providers: [...writers.keys()], value: blackboard.base.pressure[slot] }));
+    return {outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects),
+      diagnostics: domainFrozenDto({ pressureSlotConflicts })};
   }
   function reduceJournals(turnCtx, evaluated, vars, receipts, { commitDelivery = turnCtx.allowCollect } = {}) {
     const patch = {};
     const views = {};
     const floors = {};
-    for (const spec of domains.ordered()) {
+    for (const spec of orderedSpecs()) {
       let result = evaluated.outputs[spec.id];
-      if(spec.id==='material'&&receipts){
+      const { state, policy, silent } = evaluated.journals[spec.id];
+      const catalog = domains.getCatalog(spec.id);
+      if (!silent && spec.reduceDelivery) {
+        result = domainFrozenDto(spec.reduceDelivery({ result, receipts: domainFrozenDto(receipts || []),
+          turnCtx, commitDelivery, catalog, journalState: state }) ?? result);
+      } else if (!silent && has(spec, 'resourceDisclosure') && receipts) {
         const delivered=receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource'
           || row.kind==='cue' && (row.ref?.domain==='material' || row.ref?.subkind==='plant')
           || row.kind==='passive' && row.ref?.subkind==='plant');
         result=domainFrozenDto({...result,pickedIds:delivered.map(row=>row.ref.entryId),deliveredRefs:delivered.map(row=>row.ref)});
       }
-      if (spec.id === 'creature' && result.view) {
-        const catalog = domains.getCatalog('creature');
+      if (!silent && !spec.reduceDelivery && has(spec, 'monsterDisclosure') && result.view) {
         const events = [...(result.events || [])];
         if (result.enabled && commitDelivery && turnCtx.allowCollect && Number.isSafeInteger(turnCtx.msgId) && turnCtx.msgId >= 0) {
           const byRef = new Map((catalog?.all || []).map(entry => [w3EntryRef(entry, 'creature')?.entryId, entry]));
           for (const receipt of receipts || []) {
-            if (receipt.kind !== 'passive' || receipt.ref?.subkind !== 'monster') continue;
+            if (receipt.kind !== 'passive' || receipt.slotId !== 'creature' || receipt.ref?.subkind !== 'monster') continue;
             const entry = byRef.get(receipt.ref.entryId);
             if (!entry || result.unlocked?.[entry.codexId] || events.some(row => row.op === 'wake' && row.id === entry.codexId)) continue;
             events.push({ op: 'wake', id: entry.codexId, floor: turnCtx.msgId });
@@ -16781,9 +17877,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         }
         result = domainFrozenDto({ ...result, ...(result.view.companion ? { companion: result.view.companion } : {}) });
       }
-      const { state, policy, silent } = evaluated.journals[spec.id];
       let journalState = state;
-      const catalog = domains.getCatalog(spec.id);
       if (spec.persistence?.storageMode === 'namespaced' && turnCtx.allowCollect
           && policy.enabled && !silent && Number.isSafeInteger(turnCtx.msgId)) {
         const additions = spec.collectTurnEvents?.({ turnCtx, evalResult: result, journalState, catalog, commitDelivery });
@@ -16798,8 +17892,13 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     }
     return { views, floors, patch };
   }
-  function projectPrompts(turnCtx, envView, outputs) {
-    const rendered = injection.renderAll(turnCtx, envView, outputs, estimateTokens);
+  function projectPrompts(turnCtx, envView, outputs, delivery, prompts) {
+    if (prompts) outputs = domainFrozenDto(Object.fromEntries(Object.entries(outputs).map(([id,result]) => {
+      const spec = domains.getDescriptor?.(id);
+      const prompt = spec?.composePrompt ? spec.composePrompt({ result, prompts, turnCtx, delivery }) : prompts[id] ?? result.prompt;
+      return [id, {...result,prompt}];
+    })));
+    const rendered = injection.renderAll(turnCtx, envView, outputs, estimateTokens, delivery, id => pools.getPoolPolicy(id).enabled);
     return {receipts:[], ...rendered};
   }
   return Object.freeze({ evaluateDomains, reduceJournals, projectPrompts,
@@ -16809,7 +17908,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     } });
 }
 
-function createAstariaApi({ version, buildToken, namespaces }) {
+function createAstariaApi({ version, buildToken, namespaces, frozenResultMethods = [] }) {
+  const trustedFrozenResults = new Set(frozenResultMethods);
   const subscriptions = new Set();
   function subscribe(topics, listener) {
     if (!Array.isArray(topics) || typeof listener !== 'function') throw new TypeError('Invalid store subscription');
@@ -16829,7 +17929,8 @@ function createAstariaApi({ version, buildToken, namespaces }) {
     return Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
       typeof method !== 'function' ? (name==='landmarks'&&method?wrapMethods(method):method) : (...args) => {
         const value = method(...args);
-        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions')return value;
+        if (trustedFrozenResults.has(method)) return value;
+        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions'||name==='createDefaultDevForm')return value;
         return value?.then ? value.then(domainFrozenDto) : domainFrozenDto(value);
       }])));
   }
@@ -16849,7 +17950,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   let occultHostSynced = false;
   let chatRevision = 0;
   let scanWarnings = [];
-  const catalogScanCache = { books: new Map(), bookNames: new Set(), catalog: null };
+  let catalogScanCache = {};
   let ephemerisRows = [];
   let currentMeteorDays = null;
   let lastTurnDebugReport = null;
@@ -16879,9 +17980,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const operations = createTurnOperations();
   const resync = () => syncLatest(false, { skipCodex: true });
   let runtimeReadCache = null;
-  function effectiveMaxFloor() {
+  function effectiveMaxFloor(id = getLatestMessageId()) {
     if (!hostHasLiveChatSource(h)) return undefined;
-    const id = getLatestMessageId();
     if (Number.isSafeInteger(id) && id >= 0) return id;
     if (typeof h.getChatMessages === 'function') {
       try {
@@ -16891,9 +17991,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     }
     return -1;
   }
-  function runtimeReads() {
-    const storageRevision = chatVars.getRevision?.() ?? 0;
-    const maxFloor = effectiveMaxFloor();
+  function runtimeReads(maxFloor = effectiveMaxFloor(), storageRevision = chatVars.getRevision?.() ?? 0) {
     const revision = `${chatRevision}:${storageRevision}:${maxFloor ?? 'na'}`;
     if (runtimeReadCache?.revision === revision) return runtimeReadCache;
     const vars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
@@ -16901,9 +17999,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return runtimeReadCache;
   }
   const varsNow = () => runtimeReads().vars;
-  const occultEnabled = () => typeof varsNow().astaria_occult_system_enabled === 'boolean' ? varsNow().astaria_occult_system_enabled : prefsStore.get('occultSystemEnabled') === true;
-  const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
-    creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
+  const occultEnabled = (vars = varsNow()) => typeof vars.astaria_occult_system_enabled === 'boolean'
+    ? vars.astaria_occult_system_enabled : prefsStore.get('occultSystemEnabled') === true;
+  const w3CatalogMap = () => Object.fromEntries(domains.ordered().map(spec => [spec.id, domains.getCatalog(spec.id)]));
+  const cueRegistry = () => createVglRegistry({ metadata: turnVglMetadata(domains.ordered()) });
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
   function normalizeCodexRef(refOrDomain, maybeEntryId, maybeSubkind) {
     const ref = refOrDomain && typeof refOrDomain === 'object' ? refOrDomain
@@ -16935,19 +18034,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     chatVars.invalidate?.(); runtimeReadCache = null;
     return normalized;
   }
-  function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap())); }
+  function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap(), cueRegistry())); }
   function queueNextTurnCueRuntime(cue) {
     let result;
     chatVars.run(() => {
       const vars = varsNow();
-      result = queueNextTurnCue(vars, cue, w3CatalogMap());
+      result = queueNextTurnCue(vars, cue, w3CatalogMap(), cueRegistry());
       if (result.changed) h.insertOrAssignVariables(result.patch, { type: 'chat' });
     });
     if (result?.changed) publishApi?.(['cues']);
     return domainFrozenDto(result);
   }
   function prepareNextTurnCuesPatchRuntime(identity = {}) {
-    return prepareNextTurnCuesPatch(varsNow(), w3CatalogMap(), identity);
+    return prepareNextTurnCuesPatch(varsNow(), w3CatalogMap(), identity, cueRegistry());
   }
   function prepareNextTurnCuesRuntime(identity = {}) {
     const result = prepareNextTurnCuesPatchRuntime(identity);
@@ -16964,12 +18063,47 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return domainFrozenDto(result);
   }
   const policyFor = pools.getPoolPolicy;
-  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,()=>({
-    upstream: Object.fromEntries(['weather','creature','phenology'].map(id=>[id,domains.getEvaluatedState(id)])),
-    creatureCatalog: domains.getCatalog('creature'), recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId())
-  }));
-  const registrations = new Map(), manifestRegistrations = new Map(), manifestIds = new Map();
-  let removeSummarySlot;
+  const syncInjectionBridge = () => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled);
+  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,id=>{
+    const spec = domains.getDescriptor?.(id === 'plant' ? 'material' : id);
+    const active = domains.activeDomains?.(provider => policyFor(provider.id).enabled) || [];
+    const dependencies = new Set([...(spec?.consumes || []), ...(spec?.optionalConsumes || [])]);
+    const upstream = Object.fromEntries(active.filter(provider => dependencies.has(provider.id))
+      .map(provider => [provider.id, domains.getEvaluatedState(provider.id)]).filter(([, output]) => output != null));
+    const exports = Object.fromEntries(active.filter(provider => Object.hasOwn(upstream, provider.id))
+      .flatMap(provider => Object.entries(provider.signalExports || {}).map(([name, select]) =>
+        [name, select({ output: upstream[provider.id], catalog: domains.getCatalog(provider.id) })])));
+    return domainFrozenDto({ ...exports, upstream, recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId()) });
+  }, id => !domains.getDescriptor || Boolean(domains.getDescriptor(id === 'plant' ? 'material' : id)));
+  const registrations = new Map(), manifestIds = new Map();
+  const pendingNearDomainCleanup = new Set();
+  let manifestCount = 0, removeSummarySlot;
+  function clearCreatureProjection({ clearCatalog = false } = {}) {
+    Object.assign(STATE.creature, { enabled: false, ...(clearCatalog && { entries: [] }), rows: [], companion: null,
+      candidates: [], pickedId: null, revealedId: null, revealedIds: [], encountered: new Set(), unlocked: {},
+      woken: [], fragmentLights: {}, promptText: '', poolSummary: null, cooldownActive: false,
+      scene: null, events: [], distantEntry: null, worldAppearEntry: null, guaranteedRefs: [],
+      playerTier: null, playerTierOverride: null, fragmentMode: 'peek' });
+  }
+  // Attach side effects only after graph validation; a rejected removal keeps them intact.
+  domains.bindLifecycle?.(spec => {
+    const cleanups = [];
+    const dispose = () => { for (const fn of cleanups.splice(0).reverse()) fn(); };
+    try {
+      if (spec.environmentModifier) cleanups.push(environmentExtensions.registerEnvironmentModifier({ ...spec.environmentModifier, id: spec.id }));
+      if (spec.authoring || spec.manifest) cleanups.push(authoring.registerAdapter(spec.id, spec.authoring || spec.manifest));
+      if (spec.manifest) {
+        if (!manifestCount) removeSummarySlot = injection.registerSummarySlot();
+        manifestCount++;
+        cleanups.push(() => { if (--manifestCount === 0) { removeSummarySlot(); removeSummarySlot = null; } });
+      }
+      return () => {
+        dispose();
+        if (['creature', 'material'].includes(spec.id)) void scheduleNearDomainCleanup(spec.id, spec).catch(() => {});
+        if (spec.id === 'creature') clearCreatureProjection({ clearCatalog: true });
+      };
+    } catch (error) { dispose(); throw error; }
+  });
   let extensionReady = Boolean(h.AstariaWeather?.isReady);
   let extensionReadyUnsubscribe = null;
   const extensionUiKinds = Object.freeze([
@@ -16998,10 +18132,6 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       if (attachment.status === 'attached' || attachment.status === 'pending') attachment.status='failed';
       attachment.reason=attachment.reason || `rolled back: ${reason}`;
     }
-    for (const cleanup of [...record.cleanups].reverse()) {
-      try { cleanup(); } catch (cleanupError) { record.cleanupErrors.push(extensionError(cleanupError)); }
-    }
-    record.cleanups.length=0;
     if (domains.getDescriptor(record.domainId)) {
       try { domains.unregister(record.domainId); } catch (cleanupError) { record.cleanupErrors.push(extensionError(cleanupError)); }
     }
@@ -17037,13 +18167,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const id=spec?.id;
     if (domains.getDescriptor(id) || registrations.has(id) || ['extensions','phenomena'].includes(id)) throw Error('Reserved or duplicate domain ID');
     if (h.AstariaWeather?.isReady) extensionReady=true;
-    const record={domainId:id,spec,token:{},status:'pending',reason:null,attachments:[],cleanups:[],cleanupErrors:[]};
+    const record={domainId:id,spec,token:{},status:'pending',reason:null,attachments:[],cleanupErrors:[]};
     registrations.set(id,record);
     try {
       domains.registerDomain(spec);
-      if(spec.environmentModifier)record.cleanups.push(environmentExtensions.registerEnvironmentModifier({ ...spec.environmentModifier,id }));
-      if(spec.authoring)record.cleanups.push(authoring.registerAdapter(id,spec.authoring));
-      if(spec.injectionSlot)record.cleanups.push(injection.registerSlot({...spec.injectionSlot,domainId:id}));
       attachExtensionUi(record);
       record.status=record.attachments.some(item=>item.status==='pending')?'pending':'attached';
     } catch (error) {
@@ -17071,11 +18198,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   }
   function unregisterExtension(id){
     const record=registrations.get(id);
-    if (!record) return false;
-    for (const attachment of [...record.attachments].reverse()) disposeExtensionAttachment(attachment);
-    for (const cleanup of [...record.cleanups].reverse()) { try { cleanup(); } catch (error) { record.cleanupErrors.push(extensionError(error)); } }
-    record.cleanups.length=0;
+    if (!record) return domains.unregister(id);
     if (domains.getDescriptor(id)) domains.unregister(id);
+    for (const attachment of [...record.attachments].reverse()) disposeExtensionAttachment(attachment);
     registrations.delete(id);
     return true;
   }
@@ -17096,20 +18221,20 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       if (manifestIds.get(id)!==JSON.stringify(m)) upsert.push(createManifestDomain(m));
     }
     domains.ingest(raw,options,{remove,upsert});
-    for(const id of remove){manifestRegistrations.get(id)?.forEach(dispose=>dispose());manifestRegistrations.delete(id);manifestIds.delete(id);}
-    for(const {id,manifest} of upsert){
-      manifestRegistrations.get(id)?.forEach(dispose=>dispose());
-      manifestRegistrations.set(id,[authoring.registerAdapter(id,manifest)]);
-      manifestIds.set(id,JSON.stringify(manifest));
-    }
-    if(manifestIds.size&&!removeSummarySlot)removeSummarySlot=injection.registerSummarySlot();
-    else if(!manifestIds.size&&removeSummarySlot){removeSummarySlot();removeSummarySlot=null;}
+    for(const id of remove) manifestIds.delete(id);
+    for(const {id,manifest} of upsert) manifestIds.set(id,JSON.stringify(manifest));
   }
   const memoOperations = { loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
     tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
     saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText };
   const getTurnKey = (msgId = getLatestMessageId(), snapshot = STATE.lastSnapshot) => buildTurnKey(snapshot, msgId);
   const memoApi = Object.freeze({ exportMemoDiaryText, formatSnapshotTimestamp, extractStorySnippetForMemo,
+    captureContext(phenomName = '') {
+      const vars = varsNow() || {};
+      const statData = vars.stat_data || vars;
+      const aiTexts = readRecentAssistantMessages(getLatestMessageId(), 1);
+      return domainFrozenDto({ characters: capturePresentCharacters(statData, aiTexts), snippet: extractStorySnippetForMemo(aiTexts, phenomName) });
+    },
     capturePresentCharacters: (...args) => domainFrozenDto(capturePresentCharacters(...args)),
     getTurnKey,
     acknowledgeTurn(turnKey = getTurnKey()) {
@@ -17125,8 +18250,107 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!/^(load|list)/.test(name)) publishApi(['memo', 'codex']);
     return domainFrozenDto(result);
   }])) });
+  function disclosureViewList() {
+    return domains.list().flatMap(domain => Array.isArray(domain.codexViews) ? domain.codexViews : []);
+  }
+  let disclosureIndexCache = null;
+  let disclosureIndexRevision = 0;
+  function disclosureEntryForView(view, entry, codex) {
+    const id = entry.entryId ?? entry.id ?? entry.codexId ?? entry.name;
+    const ref = { domain: view.domain, entryId: id, ...(view.subkind ? { subkind: view.subkind } : {}) };
+    const presentation = astariaApi.codex.getEntryPresentation(ref) || {};
+    const aliases = [...new Set([entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name].filter(Boolean).map(String))];
+    const unlocked = aliases.some(key => Boolean(codex.unlocked?.[key]));
+    const imageUnmasked = aliases.some(key => codex.imageUnmasked?.[key] === true);
+    const sectionFloors = {};
+    const fragmentLights = {};
+    for (const key of aliases) {
+      if (codex.sectionFloors?.[key]) sectionFloors[key] = codex.sectionFloors[key];
+      if (codex.fragmentLights?.[key]) fragmentLights[key] = codex.fragmentLights[key];
+    }
+    let brief = '';
+    if (unlocked) {
+      const dossier = readLoreDossier(entry.content || entry.body || '', view.domain, entry.name);
+      brief = dossier.fields.景象 || dossier.fields.外观特征 || dossier.fields.核心定义 || dossier.fields.天象表现
+        || dossier.fields.现象表现 || dossier.fields.场景表现 || dossier.fields.预报简介 || dossier.fields.地图简介
+        || dossier.fields.特性与用途 || entry.summary || dossier.publicBody || '';
+    } else {
+      brief = entry.silhouette || (view.kind === 'weather' ? '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。');
+    }
+    const authoredGeo = presentation.authoredGeo || entry.v2GeoScope?.authoredGeo || entry.geoScope?.authoredGeo || null;
+    const scopeParts = authoredGeo
+      ? [...(authoredGeo.places || []), ...(authoredGeo.subRegions || []), ...(authoredGeo.regions || []), ...(authoredGeo.macroScopes || [])]
+      : [];
+    const fragments = Array.isArray(entry.fragments) ? entry.fragments.map(fragment => ({ key: fragment.key, title: fragment.title || fragment.label || fragment.key })) : [];
+    return domainFrozenDto({
+      viewId: view.id, pageId: view.pageId || view.id, domain: view.id, catalogDomain: view.domain,
+      subkind: view.subkind || null, label: view.label, kind: view.kind, ref,
+      entry, entryId: id == null ? null : String(id), name: entry.name || '', displayName: unlocked ? entry.name : '???',
+      unlocked, imageUnmasked, sectionFloors, fragmentLights, fragments,
+      hasSectionGate: view.kind === 'creature' || view.kind === 'plant',
+      category: presentation.category || entry.category || view.label,
+      brief: String(brief || '').trim(), authoredGeo,
+      scopeText: scopeParts.length ? scopeParts.join('、') : (view.kind === 'weather' ? '全大陆' : '待探索'),
+      regionIds: Array.isArray(entry.regionIds) ? entry.regionIds : [],
+      presentation
+    });
+  }
+  function disclosureIndex() {
+    // Check the cheap signals before doing any catalog enumeration or DTO work.
+    const registryRevision = domains.getDisclosureRevision?.();
+    const storageRevision = chatVars.getRevision?.({ refreshSource: true });
+    const latestId = getLatestMessageId();
+    const maxFloor = effectiveMaxFloor(latestId);
+    const creature = STATE.creature;
+    const signals = [chatRevision, latestId, maxFloor, registryRevision, storageRevision,
+      occultEnabled(runtimeReads(maxFloor, storageRevision).vars), getGeoRevision(), STATE.lastSnapshot,
+      creature.entries, creature.rows, creature.companion, creature.unlocked, creature.fragmentLights,
+      creature.woken, creature.fragmentMode];
+    const canCache = registryRevision !== undefined && storageRevision !== undefined;
+    if (canCache && disclosureIndexCache && signals.every((signal, i) => signal === disclosureIndexCache.signals[i])) {
+      return disclosureIndexCache.index;
+    }
+    const views = disclosureViewList();
+    const rows = [];
+    const codexByDomain = new Map();
+    for (const view of views) {
+      const catalog = domains.getCatalog(view.domain);
+      const codexDomain = view.subkind === 'plant' ? 'plant' : view.domain;
+      for (const entry of catalog?.all || []) {
+        if (view.subkind && entry.subkind !== view.subkind) continue;
+        if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, astariaApi.codex.getDomainCodex(codexDomain) || {});
+        rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain)));
+      }
+    }
+    const index = domainFrozenDto({ revision: String(++disclosureIndexRevision), views, rows });
+    if (canCache) disclosureIndexCache = { signals, index };
+    return index;
+  }
+  function findDisclosureRow(refOrName, maybeDomain) {
+    const index = disclosureIndex();
+    const ref = typeof refOrName === 'object' && refOrName ? normalizeCodexRef(refOrName) : null;
+    const name = String(ref?.entryId ?? refOrName ?? '').replace(/^phenology:/, '');
+    const domain = maybeDomain || ref?.domain || '';
+    return index.rows.find(row => (!domain || row.domain === domain || row.catalogDomain === domain)
+      && [row.entryId, row.name, row.entry?.id, row.entry?.codexId, row.entry?.w3Id].some(key => key != null && String(key) === name)) || null;
+  }
+  function disclosureRemoteAppearance(refOrName, context = {}) {
+    const row = findDisclosureRow(refOrName, context.domain);
+    if (!row) return null;
+    const entry = row.entry;
+    const dossier = readLoreDossier(entry.content || entry.body || '', row.catalogDomain, entry.name);
+    const authoredRaw = [entry.distantHook, entry.remoteHook, entry.fields?.远景钩子, dossier.fields.远景钩子]
+      .find(value => typeof value === 'string' && value.trim()) || '';
+    const hookContext = { weatherLabel: context.weatherLabel || '', localEventNames: Array.isArray(context.localEventNames) ? context.localEventNames : [] };
+    if (!authoredRaw && !['creature', 'plant'].includes(row.kind)) return domainFrozenDto({ text: '', source: 'none', matched: false });
+    const { text, matched } = creatureSelectRemoteHook({ name: entry.name, silhouette: entry.silhouette,
+      subkind: row.subkind, distantHook: authoredRaw }, hookContext);
+    return domainFrozenDto({ text, source: matched ? 'distantHook' : 'silhouette', matched });
+  }
   const { api: astariaApi, publish: publishApi } = createAstariaApi({
     version: SCRIPT_VERSION, buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
+    // Both methods return only the deep-frozen cached DTO (or a row from it).
+    frozenResultMethods: [disclosureIndex, findDisclosureRow],
     namespaces: {
       store: {
         getSnapshot: () => STATE.lastSnapshot,
@@ -17169,6 +18393,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           return domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true}));
         },
         getPrefs: prefsStore.snapshot,
+        getTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.getTriggerFrequencyConfig()),
+        setTriggerFrequencyConfig: partial => domainFrozenDto(prefsStore.setTriggerFrequencyConfig(partial)),
+        resetTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.resetTriggerFrequencyConfig()),
         getLastTurnDebugReport,
         getWakeQuotaConfig: () => domainFrozenDto(prefsStore.getWakeQuotaConfig()),
         setWakeQuotaConfig: async (patch, opts = {}) => domainFrozenDto(await prefsStore.setWakeQuotaConfig(patch, opts)),
@@ -17184,24 +18411,29 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         }
       },
       domains: {
-        triggerNearInspection,
+        triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
         register: registerExtension, unregister: unregisterExtension, flushExtensions, getExtensionStatus,
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
         getCatalog(id) {
           const catalog = domains.getCatalog(id);
           return id === 'creature' && catalog ? { ...catalog, entries: catalog.all } : catalog;
         },
-        getEvaluatedState: id => id === 'creature' ? STATE.creature : ['phenology','phenomena'].includes(id) ? operations.getPhenology() : domains.getEvaluatedState(id),
+        getEvaluatedState(id) {
+          const domain = id === 'plant' ? 'material' : id === 'phenomena' ? 'phenology' : id;
+          if (domains.getDescriptor && !domains.getDescriptor(domain)) return null;
+          return domain === 'creature' ? STATE.creature : domain === 'phenology' ? operations.getPhenology() : domains.getEvaluatedState(domain);
+        },
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
       pool: {
-        MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:0.04,normal:1,up:4}),
-        scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*({down:0.04,up:4}[mode]||1)};});},
+        MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:poolModeMultiplier('down'),normal:1,up:poolModeMultiplier('up')}),
+        scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*poolModeMultiplier(mode)};});},
         isDomainEnabled: id => policyFor(id).enabled,
         async setDomainEnabled(id, enabled) {
           if (id === 'creature') return operations.setCreatureEnabled(enabled);
-          if (id === 'weather' || id === 'phenology') throw new Error('Core domain is always enabled');
+          if (id === 'weather') throw new Error('Weather chassis is always enabled');
           pools.patchPolicy(id, { enabled: Boolean(enabled) });
+          if (id === 'material' && !enabled) await scheduleNearDomainCleanup(id);
           await resync();
         },
         getItemPolicy(id, itemId, { regionId } = {}) {
@@ -17291,21 +18523,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           ...(id === 'creature' ? STATE.creature.poolSummary : domains.getEvaluatedState(id)?.summary) })
       },
       codex: {
-        triggerNearInspection,
+        triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
         normalizeCodexRef,
         manualRecord(ref, meta = {}) {
           const normalized = normalizeCodexRef(ref);
           if (normalized.domain === 'creature' && normalized.subkind !== 'plant') {
-            const id = normalized.canonicalId;
-            const result = changeCreatureJournal(state => {
-              const entry = STATE.creature.entries.find(row => row.codexId === id && !row.disabled);
-              if (!entry) return [];
-              return [{ op: 'batchFeed', ids: [id] }];
-            });
+            const result = operations.batchFeedCreatures([normalized.canonicalId]);
             return result?.then ? result.then(() => ({ ref: normalized, manual: true })) : { ref: normalized, manual: true };
           }
           patchManualCodex(normalized, true);
-          publishApi?.(['codex']);
           if (normalized.domain === 'weather' && normalized.canonicalId) {
             const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const current = codex.unlocked || {};
             const key = Object.keys(current).find(name => name === normalized.canonicalId || current[name]?.id === normalized.canonicalId) || normalized.canonicalId;
@@ -17314,6 +18540,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               ...entry, sources: { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: true },
               manualUnlocked: true, syncedFromMemo: false } } } }, { type: 'chat' });
           }
+          publishApi?.(['codex']);
           resync();
           return { ref: normalized, manual: true, ...meta };
         },
@@ -17325,7 +18552,6 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               .map(id => ({ op: 'manualReset', id }));
           });
           patchManualCodex(normalized, false);
-          publishApi?.(['codex']);
           if (normalized.domain === 'weather') {
             const codex = loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const unlocked = { ...(codex.unlocked || {}) };
             const names = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(unlocked);
@@ -17338,15 +18564,21 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             }
             h.insertOrAssignVariables({ astaria_weather_codex: { unlocked } }, { type: 'chat' });
           }
+          publishApi?.(['codex']);
           resync(); return { ref: normalized, manual: false };
         },
         resetEntry(ref) {
           const normalized = normalizeCodexRef(ref);
           if (normalized.domain === 'creature' && normalized.subkind !== 'plant') return operations.resetCreatureFragments(normalized.canonicalId || undefined);
-          patchManualCodex(normalized, false);
-          publishApi?.(['codex']);
           return astariaApi.codex.revokeManualRecord(normalized);
         },
+        getDisclosureIndex: disclosureIndex,
+        getDisclosureViews: () => domainFrozenDto(disclosureViewList()),
+        getDisclosureEntry: findDisclosureRow,
+        getDisclosureBracket: () => domainFrozenDto(parseBracketPair(loadWeatherBracket(h) || DEFAULT_WEATHER_BRACKET)),
+        parseBracketPair: raw => domainFrozenDto(parseBracketPair(raw)),
+        matchBracketedTerms: (text, bracket, names) => domainFrozenDto(findBracketedLoreTerms(String(text || ''), Array.isArray(names) ? names : [], bracket?.raw || DEFAULT_WEATHER_BRACKET)),
+        getRemoteAppearance: disclosureRemoteAppearance,
         getEntryPresentation(ref) {
           ref = normalizeCodexRef(ref);
           const domain=ref?.domain;
@@ -17361,7 +18593,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const state=monster?STATE.creature:domains.getEvaluatedState(catalogDomain);
           const id=entry.entryId??entry.id??entry.codexId;
           const row=state?.rows?.find(item=>monster?item.entry?.codexId===entry.codexId:item.entryId===id);
-          const companion=state?.companion?.rows?.find(item=>item.ref===entry.codexId);
+          const poolSource = monster ? (entry.admission?.poolEligible === false || entry.admission?.channel === 'codex_only'
+            ? 'codex_only' : entry.admission?.channel === 'companion' ? 'companion' : 'wild') : null;
+          // Never substitute main-pool odds or gates for a companion, even if its rail has no row this turn.
+          const companion = poolSource === 'companion' ? state?.companion?.rows?.find(item=>item.ref===entry.codexId) : null;
+          const companionStatus = poolSource === 'companion' ? {
+            companionEligible: companion?.eligible === true,
+            companionWeight: companion?.weight ?? 0,
+            companionProbability: companion?.radarProbabilityKnown === false ? null : companion?.probability ?? 0,
+            companionReason: companion ? (companion.reason ?? null) : 'not_evaluated'
+          } : {};
+          const authoredGeo = (monster || plant) ? entry.v2GeoScope?.authoredGeo ?? entry.geoScope?.authoredGeo
+            ?? poolAdmParseGeo(entry.fields, getEffectiveGeo()).authoredGeo : null;
           const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
           const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
           const runtime = runtimeReads();
@@ -17389,15 +18632,27 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             manual: manualUnlocked, memo: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.memo || runtime.codex.unlocked?.[entry.name]?.syncedFromMemo) };
           const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
           const occultAccess = occultEnabled() && revealed
-            && (!monster || creatureLitKeys(state.fragmentLights?.[entry.codexId]).includes('occultProperty'));
-          const probFrac=entry.admission?.poolEligible===false?null:companion?.probability??row?.probability??
+            && (!monster || creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
+          const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
+            poolSource==='companion'?companionStatus.companionProbability:
+            monster&&row&&Object.hasOwn(row,'radarProbability')?row.radarProbability:row?.probability??
             (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
+          const activeHere = poolSource === 'companion' ? companionStatus.companionEligible
+            : poolSource !== 'codex_only' && Boolean(row?.eligibleHere || row?.weight > 0 || pheno?.active || radar?.inCandidatePool);
           return domainFrozenDto({ref:w3EntryRef(entry,domain,ref.subkind)||{domain,entryId:id},catalogIndex:entries.indexOf(entry),
             isRevealed:revealed,naturalUnlocked,manualUnlocked,memoUnlocked:sources.memo,sources,
             displayName:revealed?entry.name:'???',category:normalizeMacroCategory(entry.category, entry.name, '未明'),
             admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
-            activeHere:Boolean(companion?.eligible||row?.eligibleHere||row?.weight>0||pheno?.active||radar?.inCandidatePool),
-            guaranteedHere:Boolean(row?.guaranteedEffective),occultProperty:occultAccess?entry.occultProperty||null:null,
+            ...((monster||plant) ? {rarityLabel:entry.rarityLabel??null,rarityLabelSource:entry.rarityLabelSource??null,
+              explicitRarityWeight:entry.explicitRarityWeight??null,authoredGeo} : {}),
+            ...(monster ? {poolSource,...companionStatus,radarView:buildCreatureRadarView(entry, {
+              snapshot:STATE.lastSnapshot,authoredGeo,poolSource,row:poolSource==='companion'?companion:row
+            })} : {}),
+            ...(plant ? {poolShare:row?.poolShare??0,wildAppearChance:row?.wildAppearChance??state?.plantPoolSummary?.wildAppearChance??0,
+              randomPoolEligible:row?.randomPoolEligible===true,probabilityReason:row?.probabilityReason??'not_in_random_pool',
+              terrainAffinity:row?.terrainAffinity??null} : {}),
+            activeHere,guaranteedHere:poolSource!=='companion'&&Boolean(row?.guaranteedEffective),
+            occultProperty:occultAccess?entry.occultProperty||null:null,
             allowedMonths:entry.allowedMonths||entry.rule?.time?.months||[],excludedMonths:entry.excludedMonths||[],
             allowedPeriods:entry.allowedPeriods||entry.rule?.time?.allowedPeriods||entry.rule?.time?.periods||[],biomeIds:entry.biomeIds||[]});
         },
@@ -17501,6 +18756,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       environment: {
         getCurrentEphemeris: () => STATE.lastSnapshot?.ephemeris || null,
         getBiomeLexicon: () => biomeLexTable.map(row => ({id:row.id,label:row.label,terms:[row.label,...row.terms],legacyTags:row.legacyTags})),
+        getGeoCatalog: () => domainFrozenDto({
+          regions: REGIONS,
+          baseRegions: BASE_REGIONS,
+          regionById: REGION_BY_ID,
+          subRegionById: SUBREGION_BY_ID
+        }),
         getEffectiveGeo, getGeoRevision, locateNormalizedPoint, getSubRegionShape,
         getLocalGeoPatch:()=>localGeo,
         setLocalGeoPatch(next) {
@@ -17524,6 +18785,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         listLandmarks, getLandmark, previewLandmark, createLandmark, updateLandmark, removeLandmark, exportLandmarks, importLandmarks,
         landmarks: {list:listLandmarks,get:getLandmark,preview:previewLandmark,create:createLandmark,update:updateLandmark,remove:removeLandmark,exportJSON:exportLandmarks,importJSON:importLandmarks},
         getCurrentView: () => STATE.lastSnapshot?.environment || null,
+        biomeLexResolve: turnApiBiomeLexResolve,
+        biomeLexScan: turnApiBiomeLexScan,
         getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
           const row = snapOverride?.regions?.[regionId];
           if (!row) return null;
@@ -17543,7 +18806,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const currentRegion = snapshot.regions?.[opts.regionId] || snapshot.currentRegion;
           if (!currentRegion) return null;
           const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
-          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion }, opts);
+          if (id === 'weather') return evaluateEntryRadar(STATE.catalog?.byName?.[itemId], { ...snapshot, currentRegion }, opts);
           if (id === 'creature') {
             const entry = STATE.creature.entries.find(row => row.codexId === itemId);
             const useOverride = opts.regionId || opts.subRegionId;
@@ -17552,7 +18815,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               location: { regionId: currentRegion.id }, subRegionId: currentSubRegion?.id } : snapshot) : null;
           }
           const entry = domains.getCatalog(id)?.byId?.[itemId];
-          return entry ? domains.getDescriptor(id).evaluateItemNDim?.(entry, snapshot.environment, domains.getEvaluatedState(id)) || null : null;
+          return entry ? domains.getDescriptor(id)?.evaluateItemNDim?.(entry, snapshot.environment, domains.getEvaluatedState(id)) || null : null;
         },
         projectPhysicalTempC: snapshot => projectPhysicalTempC(snapshot || STATE.lastSnapshot || {}),
         getMageBias, adjustMageBias: operations.setMageBias, getEternalOverride, setEternalOverride: operations.setEternalOverride,
@@ -17562,15 +18825,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig
       },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
-      injection: { registerSlot: injection.registerSlot, previewTokenStats: previewTurnTokenStats,
+      injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
       authoring: { ...Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
+         normalizeCreatureRarity: turnApiNormalizeCreatureRarity,
          registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig, registerPhenologyProjection: environmentExtensions.registerPhenologyProjection },
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
-        getVersionState, checkUpdates: checkVersionUpdates }
+        getVersionState, checkUpdates: checkVersionUpdates,
+        getVersionInfo: () => domainFrozenDto({ scriptVersion: SCRIPT_VERSION, worldbookVersion: WORLDBOOK_VERSION, minWorldbookVersion: MIN_WORLDBOOK_VERSION }),
+        evaluateVersionState: input => domainFrozenDto(evaluateUpdateState(input)),
+        compareVersions: (left, right) => compareSemVer(left, right) }
     }
   });
   function previewTurnTokenStats(overrides = {}) {
@@ -17591,7 +18858,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   function ingestGeoRows(raw) {
     syncManifests(raw.filter(row => !loreGeoMetadataOnly(row) && !isEnvironmentTextConfigRow(row)), {bridgeResult:STATE.bridgeResult});
     STATE.catalog=domains.getCatalog('weather');
-    STATE.creature.entries=domains.getCatalog('creature').all;
+    STATE.creature.entries=domains.getCatalog('creature')?.all || [];
   }
   let runtimeLandmarkCache;
   function listLandmarks({maxMsgId=journalFloor()}={}) {
@@ -17698,7 +18965,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     const revision=chatRevision;
     try {
-      const catalog=await scanActiveWorldbooks(h,{force: Boolean(force), cache:catalogScanCache,onScanReport:details=>{
+      const catalog=await scanActiveWorldbooks(h,{force: Boolean(force), cache:catalogScanCache,reuseRawProjection:true,onScanReport:details=>{
         if (isActive() && revision === chatRevision) {
           if (details.status === 'completed') scanWarnings = [...(details.warnings || []), ...geoWarnings];
           reportWorldbooks?.({ ...details, geoWarnings });
@@ -17782,22 +19049,178 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return Number.isSafeInteger(id) ? id : -1;
   }
 
-  function triggerNearInspection(name, floor = getLatestMessageId()) {
-    const currentFloor = journalFloor();
-    if (!Number.isSafeInteger(Number(floor)) || Number(floor) < 0 || Number(floor) > currentFloor) return null;
-    const event = buildCreatureNearEvent(name, currentFloor, STATE.creature.entries.filter(entry => !entry.disabled));
-    if (event) return changeCreatureJournal(() => [event]);
-    const key = String(name || '').normalize('NFKC').trim();
-    const plant = key && (domains.getCatalog('material')?.all || []).find(entry => entry.subkind === 'plant' && !entry.disabled &&
-      [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC').trim() === key));
-    if (!plant) return null;
-    return turnChangeJournal((vars, validFloor) => {
-      const event = { op: 'near', domain: 'material', entryId: plant.entryId ?? plant.w3Id ?? plant.id,
-        originFloor: validFloor, imageUnmasked: true };
-      const { patch } = pools.stageEvents('material', vars, [event], validFloor);
-      h.insertOrAssignVariables(patch, { type: 'chat' });
-      return true;
+  const nearName = value => String(value ?? '').normalize('NFKC').trim();
+  const nearCatalogDomain = domain => domain === 'plant' ? 'material' : 'creature';
+  const nearEntryId = (entry, domain) => String((domain === 'plant' ? entry.entryId ?? entry.w3Id ?? entry.id : entry.codexId) ?? '');
+  const nearRows = vars => Array.isArray(vars[PENDING_NEAR_INSPECTIONS_KEY]) ? vars[PENDING_NEAR_INSPECTIONS_KEY] : [];
+  const nearSameTarget = (a, b) => a.domain === b.domain && a.entryId === b.entryId;
+  function nearTargetEntry(domain, matches) {
+    if (!['creature', 'plant'].includes(domain)) return null;
+    const catalogDomain = nearCatalogDomain(domain);
+    const spec = domains.getDescriptor?.(catalogDomain);
+    const pureChassis = loadPureChassisMode(h);
+    const canEvaluate = provider => policyFor(provider.id).enabled && !(provider.skipSamplingInPureChassis && pureChassis);
+    if (pendingNearDomainCleanup.has(catalogDomain)
+      || (domains.getDescriptor && !spec) || (spec && !spec.capabilities?.includes(domain === 'plant' ? 'resourceDisclosure' : 'monsterDisclosure'))
+      || (domains.activeDomains ? !domains.activeDomains(canEvaluate).includes(spec) : !policyFor(catalogDomain).enabled)) return null;
+    const allowOccult = occultEnabled();
+    return (domains.getCatalog(catalogDomain)?.all || []).find(entry => (domain !== 'plant' || entry.subkind === 'plant')
+      && !entry.disabled && entry.admission?.wikiEligible !== false && entry.admission?.reason !== 'invalid_record'
+      && (allowOccult || !(entry.occultExclusive || entry.w3?.occultExclusive)) && matches(entry)) || null;
+  }
+  function resolveNearTarget(name) {
+    const key = nearName(name);
+    if (!key) return null;
+    for (const domain of ['creature', 'plant']) {
+      const entry = nearTargetEntry(domain, row => [row.name, ...(row.aliases || [])].some(alias => nearName(alias) === key));
+      const entryId = entry && nearEntryId(entry, domain);
+      if (entryId) return { domain, entryId, name: entry.name };
+    }
+    return null;
+  }
+  function scheduleNearDomainCleanup(catalogDomain, removedSpec) {
+    const revision = chatRevision;
+    pendingNearDomainCleanup.add(catalogDomain);
+    return enqueueTurn(() => {
+      if (revision !== chatRevision || !isActive()) return;
+      pendingNearDomainCleanup.delete(catalogDomain);
+      if (removedSpec && domains.getDescriptor?.(catalogDomain) === removedSpec) return; // domain transaction rolled back
+      const rows = nearRows(h.getVariables({ type: 'chat' }));
+      const next = rows.filter(row => row?.resolvedAtFloor != null || nearCatalogDomain(row?.domain) !== catalogDomain);
+      if (next.length === rows.length) return;
+      chatVars.run(() => h.insertOrAssignVariables({ [PENDING_NEAR_INSPECTIONS_KEY]: next }, { type: 'chat' }));
+      publishApi(['pendingNear', 'codex']);
     });
+  }
+  function nearMessageReader() {
+    const rows = new Map();
+    return floor => {
+      if (!rows.has(floor)) {
+        const row = readChatSlice(floor)?.at(-1);
+        const id = row?.message_id ?? row?.msgId ?? row?.id;
+        rows.set(floor, id == null || Number(id) === floor ? row : undefined);
+      }
+      return rows.get(floor);
+    };
+  }
+  function nearMessageHash(row) {
+    return hostIsCompletedChatMessage(row) ? hashStr(JSON.stringify([hostIsUserMessage(row), row.send_date ?? row.timestamp,
+      row.swipe_id, row.swipes?.[row.swipe_id] ?? row.message ?? row.mes])) : null;
+  }
+  function nearSourceValid(row, floor, readMessage) {
+    return Number.isSafeInteger(row.originFloor) && Number.isSafeInteger(row.requestedAtFloor)
+      && row.originFloor >= 0 && row.originFloor <= row.requestedAtFloor && row.requestedAtFloor <= floor
+      && row.originHash != null && nearMessageHash(readMessage(row.originFloor)) === row.originHash
+      && (row.requestHash == null || nearMessageHash(readMessage(row.requestedAtFloor)) === row.requestHash);
+  }
+  function pendingNearDto(row, entry) {
+    return { domain: row.domain, entryId: row.entryId, name: entry.name, originFloor: row.originFloor,
+      requestedAtFloor: row.requestedAtFloor, status: 'pendingNear' };
+  }
+  function getPendingNearInspections() {
+    if (!isActive()) return domainFrozenDto([]);
+    const floor = journalFloor(), readMessage = nearMessageReader();
+    const cutoff = Math.min(floor, firstInvalidFloor == null ? floor : firstInvalidFloor - 1);
+    return domainFrozenDto(nearRows(varsNow()).flatMap(row => {
+      if (!row || (row.resolvedAtFloor != null && row.resolvedAtFloor <= cutoff) || !nearSourceValid(row, cutoff, readMessage)) return [];
+      const entry = nearTargetEntry(row.domain, item => nearEntryId(item, row.domain) === row.entryId);
+      return entry ? [pendingNearDto(row, entry)] : [];
+    }));
+  }
+  function isNearInspectionPending(name, floor) {
+    const target = resolveNearTarget(name);
+    if (!target || (floor !== undefined && !validNearCardFloor(Number(floor), journalFloor()))) return false;
+    return getPendingNearInspections().some(row => nearSameTarget(row, target));
+  }
+  function validNearCardFloor(floor, latest) {
+    return Number.isSafeInteger(floor) && floor >= 0 && floor <= latest && (firstInvalidFloor == null || floor < firstInvalidFloor);
+  }
+  function triggerNearInspection(name, floor = getLatestMessageId()) {
+    return changePendingNear(name, Number(floor), false);
+  }
+  function revokeNearInspection(name, floor = getLatestMessageId()) {
+    return changePendingNear(name, Number(floor), true);
+  }
+  function nextNearUserFloor(after, through, readMessage) {
+    for (let floor = after + 1; floor <= through; floor++) {
+      const row = readMessage(floor);
+      if (hostIsUserMessage(row) && hostIsCompletedChatMessage(row)) return floor;
+    }
+    return null;
+  }
+  function changePendingNear(name, originFloor, revoke) {
+    const requestedAtFloor = journalFloor(), revision = chatRevision;
+    if (!isActive() || !validNearCardFloor(originFloor, requestedAtFloor)) return revoke ? false : null;
+    clearChatCache?.();
+    const readMessage = nearMessageReader();
+    const originHash = nearMessageHash(readMessage(originFloor));
+    const target = originHash != null && resolveNearTarget(name);
+    if (!target) return revoke ? false : null;
+    const request = { ...target, originFloor, originHash, requestedAtFloor,
+      requestHash: nearMessageHash(readMessage(requestedAtFloor)), status: 'pendingNear' };
+    const descriptor = domains.getDescriptor?.(nearCatalogDomain(target.domain));
+    return enqueueTurn(() => {
+      const latest = journalFloor();
+      if (!isActive() || revision !== chatRevision || !validNearCardFloor(requestedAtFloor, latest)
+        || descriptor !== domains.getDescriptor?.(nearCatalogDomain(target.domain))) return revoke ? false : null;
+      clearChatCache?.();
+      const readCurrent = nearMessageReader();
+      const entry = nearTargetEntry(target.domain, row => nearEntryId(row, target.domain) === target.entryId);
+      if (!entry || !nearSourceValid(request, latest, readCurrent)) return revoke ? false : null;
+      let changed = false;
+      const result = chatVars.run(() => {
+        const rows = nearRows(h.getVariables({ type: 'chat' }));
+        const index = rows.findIndex(row => row && row.resolvedAtFloor == null && nearSameTarget(row, target) && nearSourceValid(row, latest, readCurrent));
+        if (revoke && (index < 0 || nextNearUserFloor(rows[index].requestedAtFloor, requestedAtFloor, readCurrent) != null)) return false;
+        if (!revoke && index >= 0) return pendingNearDto(rows[index], entry);
+        const next = [...rows];
+        if (revoke) next[index] = { ...rows[index], status: 'revoked', resolvedAtFloor: requestedAtFloor };
+        else next.push(request);
+        h.insertOrAssignVariables({ [PENDING_NEAR_INSPECTIONS_KEY]: next }, { type: 'chat' });
+        changed = true;
+        return revoke ? true : pendingNearDto(request, entry);
+      });
+      if (changed) {
+        publishApi(['pendingNear', 'codex']);
+        STATE.textFloatCtrl?.scheduleScan?.(0);
+      }
+      return result;
+    });
+  }
+
+  function advancePendingNear(floor, message, ready) {
+    const vars = h.getVariables({ type: 'chat' });
+    const rows = nearRows(vars);
+    if (!rows.some(row => row && row.resolvedAtFloor == null)) return;
+    const readMessage = nearMessageReader();
+    const advance = ready && hostIsUserMessage(message) && hostIsCompletedChatMessage(message);
+    const additions = { creature: [], material: [] };
+    let changed = false;
+    const next = rows.flatMap(row => {
+      if (!row || row.resolvedAtFloor != null) return [row];
+      const entry = nearSourceValid(row, floor, readMessage)
+        && nearTargetEntry(row.domain, item => nearEntryId(item, row.domain) === row.entryId);
+      if (!entry) { changed = true; return []; }
+      // If the host missed the real next user turn, don't apply this on a later one.
+      const missedFloor = nextNearUserFloor(row.requestedAtFloor, floor - 1, readMessage);
+      if (missedFloor != null) {
+        changed = true;
+        return [{ ...row, status: 'expired', resolvedAtFloor: missedFloor }];
+      }
+      if (!advance || floor <= row.requestedAtFloor) return [row];
+      changed = true;
+      const domain = nearCatalogDomain(row.domain);
+      additions[domain].push(domain === 'creature'
+        ? { op: 'near', id: row.entryId, imageUnmasked: true }
+        : { op: 'near', domain, entryId: row.entryId, originFloor: floor, imageUnmasked: true });
+      return [{ ...row, status: 'consumed', resolvedAtFloor: floor }];
+    });
+    if (!changed) return;
+    const patch = { [PENDING_NEAR_INSPECTIONS_KEY]: next };
+    for (const [domain, events] of Object.entries(additions)) {
+      if (events.length) Object.assign(patch, pools.stageEvents(domain, vars, events, floor).patch);
+    }
+    h.insertOrAssignVariables(patch, { type: 'chat' });
   }
 
   function turnChangeJournal(change) {
@@ -17887,6 +19310,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             const vars = h.getVariables({ type: 'chat' }) || {};
             const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
               || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
+              || nearRows(vars).some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)
               || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
             if (staleHistory) invalidateCreatureFloor(cutoff + 1);
           }
@@ -17901,11 +19325,14 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const statData=readStatData(msgId);
           try { currentMeteorDays = h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays') ?? null; } catch { currentMeteorDays = null; }
           const timing = resolveTurnTiming(msgId, statData);
+          // Stage both the reservation transition and the near journals before evaluating this turn's prompts.
+          advancePendingNear(Number.isSafeInteger(msgId) ? msgId : -1, message, timing.timeProvisional !== true);
           if (timing.timeProvisional === true) {
             const standbySnap = domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
               timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
               currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
-            const slotKeys = injection.listSlots?.().map(slot => slot.varKey) || ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
+            const slotKeys = injection.listVarKeys?.() ?? injection.listSlots?.().map(slot => slot.varKey)
+              ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
             const vars = varsNow();
             if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
             return { standbySnap, stamp };
@@ -17913,7 +19340,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const completedAssistant = hostIsCompletedAssistant(message);
           const collect = !skipCodex && completedAssistant && hasPlayerStartedStory(msgId);
-          const alreadyGenerated = completedAssistant && readWeatherHistory(varsNow()).some(row => Number(row.msgId) === msgId && row.generated === true);
+          const priorGeneratedFloor = completedAssistant && readWeatherHistory(varsNow())
+            .find(row => Number(row.msgId) === msgId && row.generated === true);
+          const alreadyGenerated = Boolean(priorGeneratedFloor);
           const commitDelivery = Boolean(collect && completedAssistant && !alreadyGenerated);
           const preSendStamp = stamp && syncOpts?.auditPreSend && (message.is_user === true || message.role === 'user')
             ? `${stamp.id}:${stamp.hash}` : null;
@@ -17968,37 +19397,38 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               return patch;
             },
             project: (evaluated, prompts) => {
-              const computed = coordinator.projectPrompts(turnCtx, snap.environment, domainFrozenDto({ ...evaluated.outputs,
-                weather: { ...evaluated.outputs.weather, prompt: prompts.weather },
-                creature: { ...evaluated.outputs.creature, prompt: prompts.creature },
-                material: { ...evaluated.outputs.material, prompt: evaluated.outputs.material?.promptText || prompts.material || '' }
-              }));
+              const computed = coordinator.projectPrompts(turnCtx, snap.environment, evaluated.outputs, evaluated.delivery, prompts);
               renderReceipts = computed.receipts;
               const catalogs = w3CatalogMap();
               const cuesDelivered = renderReceipts.filter(row => row.kind === 'cue'
                 && ['weather', 'phenology'].includes(row.ref?.domain));
               deliveredEntries = cuesDelivered.map(({ ref }) => (catalogs[ref.domain]?.all || [])
                 .find(entry => w3EntryRef(entry, ref.domain)?.entryId === ref.entryId)).filter(Boolean);
-              if (prompts.phenomenonCue && computed.patch.astaria_weather_inject?.text?.includes(prompts.phenomenonCue)) {
+              if (evaluated.outputs.phenology?.picked && prompts.phenomenonCue && computed.patch.astaria_weather_inject?.text?.includes(prompts.phenomenonCue)) {
                 deliveredEntries.push(evaluated.outputs.phenology.picked);
                 deliveredPhenologyBanners = evaluated.outputs.phenology.bannerItems || [];
               }
               if (auditInjection) auditProjection = { evaluated, prompts, rendered: computed };
               const floor = prompts.floor;
-              if (floor) floor.generated = commitDelivery || alreadyGenerated;
+              if (floor) {
+                floor.generated = commitDelivery || alreadyGenerated;
+                if (priorGeneratedFloor?.wake) floor.wake = priorGeneratedFloor.wake;
+              }
               if (floor && !floor.projectionOnly && commitDelivery) {
                 const companion=evaluated.outputs.creature?.view?.companion;
                 if(companion?.pickedRefs?.length&&computed.patch.astaria_creature_inject?.text){
                   const {turnIndex,sceneKey,pickedRefs:refs}=companion;
                   floor.domains.creature={...floor.domains.creature,companion:{turnIndex,sceneKey,refs}};
                 }
-                floor.domains.material={...floor.domains.material,wake:{
+                floor.wake = {
                   passiveKeys:computed.receipts.filter(row=>row.kind==='passive').map(row=>row.key),
                   guaranteedKeys:computed.receipts.filter(row=>row.kind==='guaranteed').map(row=>row.key)
-                }};
+                };
+                if (evaluated.journals.material?.policy.enabled) floor.domains.material = {...floor.domains.material,wake:floor.wake};
               }
               if (commitDelivery) cueDeliveryIds = computed.receipts.filter(row => row.kind === 'cue').map(row => row.deliveryId).filter(Boolean);
-              const fields = getRealismTokenStats(snap, { weatherText: prompts.weather.text, creatureText: prompts.creature,
+              const fields = getRealismTokenStats(snap, { weatherText: computed.patch.astaria_weather_inject?.text ?? '',
+                creatureText: computed.patch.astaria_creature_inject?.text ?? '',
                 phenology: evaluated.outputs.phenology, customTexts: Object.entries(computed.patch)
                   .filter(([key]) => !['astaria_weather_inject', 'astaria_creature_inject'].includes(key)).map(([, slot]) => slot.text) });
               breakdown = { ...computed.breakdown, ...fields };
@@ -18056,10 +19486,13 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         firstInvalidFloor = null;
         clearShareOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
-        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
-        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget']);
+        const bridgeResult = await syncInjectionBridge();
+        if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+        STATE.bridgeResult = bridgeResult;
+        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget', 'pendingNear']);
         return turn.standbySnap;
       }
       firstInvalidFloor = null;
@@ -18068,7 +19501,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       STATE.lastSnapshot = turn.snap;
       STATE.phenology = nextPhenology;
       const creatureView = turn.reduced.views.creature?.view;
-      if (creatureView) Object.assign(STATE.creature, creatureView, { encountered: new Set(creatureView.encountered) });
+      if (creatureView && policyFor('creature').enabled) Object.assign(STATE.creature, creatureView, { enabled: true, encountered: new Set(creatureView.encountered) });
+      else if (!policyFor('creature').enabled || (domains.getDescriptor && !domains.getDescriptor('creature'))) {
+        clearCreatureProjection({ clearCatalog: !domains.getDescriptor?.('creature') });
+      }
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
       if (turn.auditReport) {
         lastTurnDebugReport = turn.auditReport;
@@ -18076,7 +19512,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (turn.preSendStamp) lastPreSendAudit = turn.preSendStamp;
         try { turnLogAudit(turn.auditReport); } catch { /* Console diagnostics do not affect a committed turn. */ }
       }
-      const bridgeResult = await injection.ensureBridgeWorldbookSlots(h);
+      const bridgeResult = await syncInjectionBridge();
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       const previousBridge = STATE.bridgeResult;
       STATE.bridgeResult = bridgeResult;
@@ -18086,7 +19522,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       }
       runtimeLandmarkCache=listLandmarks();
       const lmSignature=effGeoCanonical(runtimeLandmarkCache);
-      const topics=['snapshot','catalog','pool','codex','memo','tokenBudget'];
+      const topics=['snapshot','catalog','pool','codex','memo','tokenBudget','pendingNear'];
       if (turn.auditReport) topics.push('debug');
       if(pendingGeo){topics.push('geo');pendingGeo=false;}
       if(lastLandmarkSignature!==lmSignature){topics.push('landmarks');lastLandmarkSignature=lmSignature;}
@@ -18122,7 +19558,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       getCodex: () => loadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }),
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
-      triggerNearInspection,
+      triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
       setCreatureFragmentMode: mode => changeCreatureJournal(state => {
         if (!['story', 'peek'].includes(mode) || mode === state.fragmentMode) return [];
         return [...(mode === 'peek' ? [{ op: 'manualReset' }] : []), { op: 'mode', value: mode }];
@@ -18181,6 +19617,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         ? [{ op: 'tier', value: value == null ? null : Number(value) }] : []),
       setCreatureEnabled: async (enabled) => {
         pools.patchPolicy('creature', { enabled: enabled === true });
+        if (enabled !== true) {
+          clearCreatureProjection();
+          await scheduleNearDomainCleanup('creature');
+        }
         STATE.textFloatCtrl?.refresh();
         await syncLatest(false, { skipCodex: true });
         return STATE.creature.enabled;
@@ -18280,6 +19720,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       },
       getPureChassisMode: () => prefsStore.get('pureChassisMode'),
       getPhenology: () => {
+        if (!domains.getDescriptor('phenology')) return null;
         if (STATE.phenology) return STATE.phenology;
         let history = [];
         try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
@@ -18366,24 +19807,29 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal, attachRuntime,
     operations,
     changeChat() {
+      pendingNearDomainCleanup.clear();
       h.clearChatCache?.();
       clearChatCache?.();
-      chatRevision++;runtimeReadCache=null;firstInvalidFloor=null;clearShareOnSync=false;
+      chatRevision++;runtimeReadCache=null;disclosureIndexCache=null;firstInvalidFloor=null;clearShareOnSync=false;
       scanWarnings = []; lastTurnDebugReport = null; lastPreSendAudit = null;
       geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
       const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
       environmentExtensions.setWorldbookEnvironmentText?.();
-      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.phenology=null;STATE.creatureFloorStamp=null;ingestGeoRows([]);
-      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug']:['landmarks','snapshot','catalog','debug'];
+      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+      catalogScanCache = {};
+      ingestGeoRows([]);
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear']:['landmarks','snapshot','catalog','debug','pendingNear'];
       pendingGeo=false;publishApi(topics);
     },
-    releaseGeo(){chatRevision++;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);if(extensionReadyUnsubscribe){extensionReadyUnsubscribe();extensionReadyUnsubscribe=null;}},
+    releaseGeo(){chatRevision++;disclosureIndexCache=null;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);if(extensionReadyUnsubscribe){extensionReadyUnsubscribe();extensionReadyUnsubscribe=null;}},
     flushExtensions,
     clearShareNextSync() { clearShareOnSync = true; } };
 }
 
 // ---- ui/host/domUtils.js ----
 // Shared stateless DOM/string/storage utilities and constants for UI modules.
+
+
 const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
@@ -18520,7 +19966,7 @@ function setClassFlag(el, cls, on) {
 function isCovenantSignedForCurrentVersion(UI) {
   if (!UI || !UI.covenantSigned) return false;
   if (typeof UI.covenantSignedVersion === 'string' && UI.covenantSignedVersion) {
-    return UI.covenantSignedVersion === SCRIPT_VERSION;
+    return UI.covenantSignedVersion === (UI.scriptVersion || '');
   }
   return Boolean(UI.covenantSigned);
 }
@@ -18594,16 +20040,18 @@ function loadUiPrefs(host, UI, helpers) {
     } else if (o.covenantSigned === true) {
       UI.covenantSignedVersion = String(o.prefsVer || '0.0.0');
     }
-    if (UI.covenantSigned && UI.covenantSignedVersion !== SCRIPT_VERSION) {
+    const currentVersion = helpers?.scriptVersion || UI.scriptVersion || '';
+    const compareVersions = typeof helpers?.compareVersions === 'function' ? helpers.compareVersions : () => 0;
+    if (UI.covenantSigned && UI.covenantSignedVersion !== currentVersion) {
       UI.covenantSigned = false;
     }
     UI.codexFloatingExplicit = Boolean(o.codexFloatingExplicit);
-    if (UI.codexFloatingExplicit || compareSemVer(String(o.prefsVer || '0.0.0'), '1.6.3') >= 0) {
+    if (UI.codexFloatingExplicit || compareVersions(String(o.prefsVer || '0.0.0'), '1.6.3') >= 0) {
       if (typeof o.modCodexFloatingBall === 'boolean') UI.modCodexFloatingBall = o.modCodexFloatingBall;
     } else {
       UI.modCodexFloatingBall = true;
     }
-    if ((o.prefsVer && compareSemVer(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
+    if ((o.prefsVer && compareVersions(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       UI.memoExplicit = Boolean(o.memoExplicit);
     } else { UI.modMemoBook = false; UI.memoExplicit = false; }
@@ -18693,7 +20141,7 @@ function saveUiPrefs(host, UI) {
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct,
       covenantSigned: Boolean(UI.covenantSigned),
-      covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || SCRIPT_VERSION) : (UI.covenantSignedVersion || ''),
+      covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || UI.scriptVersion || '') : (UI.covenantSignedVersion || ''),
       codexHeroSeen: Boolean(UI.codexHeroSeen),
       phenologyBrowseAll: UI.phenologyBrowseAll,
       plantManualUnlocked: UI.plantManualUnlocked || {},
@@ -19138,6 +20586,7 @@ function ensureCodexModalHost(host, UI, helpers) {
     if (ensureStyles) ensureStyles(topDoc, host);
     if (!UI.snapshot && typeof refreshSnapshot === 'function') refreshSnapshot();
     if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
+      disposeCodexModalHost(oldCm);
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
     }
@@ -19162,8 +20611,19 @@ function ensureCodexModalHost(host, UI, helpers) {
         topWin.addEventListener('focus', resync);
         topWin.addEventListener('message', resync);
       }
-      UI.codexModal.addEventListener?.('pointerdown', resync, true);
-      UI.codexModal._awThemeSyncBound = true;
+      const boundModal = UI.codexModal;
+      boundModal.addEventListener?.('pointerdown', resync, true);
+      boundModal._awThemeSyncBound = true;
+      boundModal._awThemeSyncCleanup = () => {
+        if (topWin && typeof topWin.removeEventListener === 'function') {
+          topWin.removeEventListener('storage', resync);
+          topWin.removeEventListener('focus', resync);
+          topWin.removeEventListener('message', resync);
+        }
+        boundModal.removeEventListener?.('pointerdown', resync, true);
+        boundModal._awThemeSyncBound = false;
+        boundModal._awThemeSyncCleanup = null;
+      };
     }
     try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
@@ -19171,6 +20631,7 @@ function ensureCodexModalHost(host, UI, helpers) {
   if (UI.doc && UI.canvas?.parentElement) {
     const anchor = UI.canvas.parentElement;
     if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) {
+      disposeCodexModalHost(oldCm);
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
     }
@@ -19194,6 +20655,17 @@ function ensureCodexModalHost(host, UI, helpers) {
     return UI.codexModal;
   }
   return oldCm || null;
+}
+
+function disposeCodexModalHost(codexModal) {
+  if (!codexModal || typeof codexModal !== 'object') return;
+  try { codexModal._awThemeSyncCleanup?.(); } catch (e) { /* best-effort theme cleanup */ }
+  codexModal._awThemeSyncCleanup = null;
+  codexModal._awThemeSyncBound = false;
+  try { codexModal._awCleanupViewportClamp?.(); } catch (e) { /* best-effort viewport cleanup */ }
+  codexModal._awCleanupViewportClamp = null;
+  try { codexModal._awCleanupBookKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
+  codexModal._awCleanupBookKeydown = null;
 }
 
 
@@ -19379,14 +20851,13 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
   } catch (e) { /* ignore */ }
 }
 
-function setupMapRefs(host, UI) {
+function setupMapRefs(host, UI, api) {
   if (!UI) return [];
   const hostEl = UI.overlayHost;
   const doc = UI.doc;
   let markers = [];
   try {
-    const chr = host && typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
-    if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
+    markers = api?.environment?.listLandmarks?.() || [];
   } catch (e) { markers = []; }
 
   const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')
@@ -20224,6 +21695,17 @@ function closeAwImageLightbox(doc) {
   if (typeof lb.removeAttribute === 'function') {
     lb.removeAttribute('data-aw-creature-lightbox');
     lb.removeAttribute('data-aw-codex-lightbox');
+  }
+}
+
+function destroyAwImageLightboxes(doc) {
+  if (!doc || typeof doc.getElementById !== 'function') return;
+  for (const id of ['__aw_lightbox__', '__aw_img_lightbox__']) {
+    const lb = doc.getElementById(id);
+    if (!lb) continue;
+    try { lb._awCleanupKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
+    lb._awCleanupKeydown = null;
+    try { lb.remove?.(); } catch (e) { /* ignore */ }
   }
 }
 
@@ -21292,6 +22774,7 @@ function getAwBaseAndCommonCss() {
         background: #e11d48;
         border: 1.5px solid var(--theme-card-bg, #fffaf0);
         box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
+        z-index: 1;
         pointer-events: none;
       }
       .aw-tag-pill {
@@ -21368,7 +22851,7 @@ function getAwMapHudCss() {
         max-width: calc(100% - 20px);
         display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap;
         font-family: "Noto Serif SC", "Microsoft YaHei", serif;
-        pointer-events: auto; user-select: none;
+        pointer-events: auto; user-select: none; overflow: visible;
         transform-origin: top right;
       }
       #__aw_toolbar__.aw-tb--col {
@@ -22413,7 +23896,7 @@ function getAwCodexCss() {
           radial-gradient(circle at 0 0, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
           radial-gradient(circle at 100% 100%, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
           var(--aw-book-page-bg);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aw-book-ink) 10%, transparent), inset 0 0 28px rgba(93, 68, 35, 0.05), 3px 3px 0 var(--aw-book-page-deep), 6px 6px 0 color-mix(in srgb, var(--aw-book-page-deep) 78%, var(--aw-book-page-bg)), -3px 3px 0 var(--aw-book-page-deep), -6px 5px 0 color-mix(in srgb, var(--aw-book-page-deep) 72%, var(--aw-book-page-bg));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aw-book-ink) 10%, transparent), inset 0 0 28px rgba(93, 68, 35, 0.05);
       }
       .aw-book-spread > [data-aw-codex-body="1"] { display: contents; }
       .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list { grid-column: 1; grid-row: 2; padding: 8px 14px 14px 14px; border-right: 0; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--aw-book-brass) 38%, transparent) transparent; }
@@ -22446,6 +23929,7 @@ function getAwCodexCss() {
         color: var(--aw-book-brass); opacity: .38; font-size: 10px; pointer-events: none;
       }
       .aw-codex-token-bar { padding: 3px 12px 2px; border-bottom: 1px dashed color-mix(in srgb, var(--aw-book-line) 62%, transparent); background: var(--aw-book-page-bg); }
+      .aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }
       .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: 10px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs {
         grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
@@ -24044,9 +25528,10 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     return false;
   };
 
+  const dragDisposers = [];
   [shell.headDiv, shell.domainTabs, shell.bookRibbonGrip].forEach(bar => {
     if (!bar) return;
-    bindPointerDragSession(bar, codexModal, {
+    dragDisposers.push(bindPointerDragSession(bar, codexModal, {
       doc,
       enabled: ev => {
         const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
@@ -24065,7 +25550,7 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         session.UI.codexDy = Math.round(Math.max(session.bounds.minDy, Math.min(session.bounds.maxDy, session.startDy + dy)));
         applyCodexModalTransform(codexModal, session.UI);
       }
-    });
+    }));
     bar.ondblclick = ev => {
       if (ev && isInteractiveTarget(ev.target)) return;
       const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -24101,11 +25586,20 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     }
     return false;
   };
+  let bookKeydownBound = true;
+  const cleanupBookKeydown = () => {
+    if (!bookKeydownBound) return;
+    bookKeydownBound = false;
+    doc.removeEventListener?.('keydown', onBookKeyDown, true);
+    if (shell._awCleanupBookKeydown === cleanupBookKeydown) shell._awCleanupBookKeydown = null;
+    if (codexModal._awCleanupBookKeydown === cleanupBookKeydown) codexModal._awCleanupBookKeydown = null;
+  };
   doc.addEventListener('keydown', onBookKeyDown, true);
-  shell._awCleanupBookKeydown = () => doc.removeEventListener?.('keydown', onBookKeyDown, true);
+  shell._awCleanupBookKeydown = cleanupBookKeydown;
+  codexModal._awCleanupBookKeydown = cleanupBookKeydown;
 
   if (shell.resizeGrip) {
-    bindPointerDragSession(shell.resizeGrip, codexModal, {
+    dragDisposers.push(bindPointerDragSession(shell.resizeGrip, codexModal, {
       doc,
       onStart: (pt, ev, session) => {
         const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -24134,7 +25628,7 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         session.UI.codexDy = Math.round(session.startDy + (nextH - session.startH) / 2);
         applyCodexModalTransform(codexModal, session.UI, { width: nextW, height: nextH });
       }
-    });
+    }));
     shell.resizeGrip.ondblclick = ev => {
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
       const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -24145,6 +25639,25 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
       applyCodexModalTransform(codexModal, UI);
     };
   }
+  shell._awCleanupDragSessions = () => {
+    dragDisposers.splice(0).forEach(dispose => { try { dispose?.(); } catch (e) { /* best-effort gesture cleanup */ } });
+  };
+}
+
+function destroyWorkbenchShell(shell) {
+  if (!shell || typeof shell !== 'object') return;
+  try { shell._awBookObserver?.disconnect?.(); } catch (e) { /* best-effort observer cleanup */ }
+  shell._awBookObserver = null;
+  try { shell._awCleanupBookKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
+  shell._awCleanupBookKeydown = null;
+  try { shell._awCleanupDragSessions?.(); } catch (e) { /* best-effort drag cleanup */ }
+  shell._awCleanupDragSessions = null;
+  try { shell._awCleanupBodyClick?.(); } catch (e) { /* best-effort delegated click cleanup */ }
+  shell._awCleanupBodyClick = null;
+  shell._awRefreshBookBar = null;
+  const codexModal = shell._codexModal;
+  shell._codexModal = null;
+  if (codexModal && codexModal._awShell === shell) codexModal._awShell = null;
 }
 
 function ensureWorkbenchShell(codexModal, ctx) {
@@ -24170,6 +25683,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   const doc = codexModal.ownerDocument || liveCtx.doc || (liveCtx.UI && liveCtx.UI.doc);
   if (!doc || typeof doc.createElement !== 'function') return null;
 
+  if (existing) destroyWorkbenchShell(existing);
   if (typeof codexModal._awCleanupBookKeydown === 'function') codexModal._awCleanupBookKeydown();
   if (typeof codexModal._awCleanupViewportClamp === 'function') codexModal._awCleanupViewportClamp();
   codexModal.innerHTML = '';
@@ -24351,7 +25865,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   if (mobileNext) mobileNext.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); moveMobileSelection(1); };
 
   if (typeof bodyDiv.addEventListener === 'function') {
-    bodyDiv.addEventListener('click', ev => {
+    const onBodyClick = ev => {
       let cur = ev && ev.target;
       let item = null;
       while (cur && cur !== bodyDiv) {
@@ -24364,7 +25878,9 @@ function ensureWorkbenchShell(codexModal, ctx) {
       const reader = bodyDiv.querySelector('.aw-codex-reader');
       const win = doc.defaultView;
       if (reader && win && typeof win.setTimeout === 'function') win.setTimeout(() => { reader.scrollTop = 0; }, 0);
-    }, true);
+    };
+    bodyDiv.addEventListener('click', onBodyClick, true);
+    shell._awCleanupBodyClick = () => bodyDiv.removeEventListener?.('click', onBodyClick, true);
   }
 
   const refreshAfterPageRender = mutations => {
@@ -24437,7 +25953,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     ? headerCfg.isLocked
     : () => splitShellIsConfirmLocked(c);
 
-  if (typeof headerCfg.html === 'string') {
+  if (typeof headerCfg.html === 'string' && !inStudio) {
     headDiv.innerHTML = headerCfg.html;
   } else if (useShared) {
     const showDevBtn = headerCfg.includeDevToggle === true || (isDev && headerCfg.includeDevToggle !== false);
@@ -24546,7 +26062,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           shell._awCodexSelectionCache = null;
           shell._awCreatureSelectionCache = null;
         } else {
-          const activeDomainId = headerCfg.domainId || UI.codexDomain || 'weather';
+          const activeDomainId = UI.codexDomain || headerCfg.domainId || 'weather';
           const activePage = c.pageRegistry && typeof c.pageRegistry.getPage === 'function'
             ? c.pageRegistry.getPage(activeDomainId)
             : null;
@@ -24556,16 +26072,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           const targetDomain = (typeof headerCfg.resolveStudioDomain === 'function' && headerCfg.resolveStudioDomain(activePageState, c))
             || (activePage && typeof activePage.resolveStudioDomain === 'function' && activePage.resolveStudioDomain(activePageState, c))
             || activeDomainId;
-          if (
-            targetDomain === 'weather' ||
-            targetDomain === 'creature' ||
-            targetDomain === 'plant' ||
-            targetDomain === 'material' ||
-            targetDomain === 'phenology' ||
-            String(targetDomain).startsWith('custom_')
-          ) {
-            UI.devActiveDomain = targetDomain;
-          }
+          UI.devActiveDomain = targetDomain;
           const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
             ? isCovenantSignedForCurrentVersion(UI)
             : Boolean(UI.covenantSigned);
@@ -25140,6 +26647,7 @@ function dirSortNormalizeMeta(raw, catalogIndex) {
   const meta = raw && typeof raw === 'object' ? raw : {};
   return {
     pinTop: dirSortBool(meta.pinTop),
+    codexOnly: dirSortBool(meta.codexOnly),
     inHerePool: dirSortBool(meta.inHerePool),
     probFrac: Math.max(0, Math.min(1, dirSortNum(meta.probFrac))),
     isRevealed: dirSortBool(meta.isRevealed),
@@ -25189,27 +26697,32 @@ function setCodexDomainSortMode(UI, domainId, nextMode, pageState) {
   return mode;
 }
 
+function dirSortCompareNormalized(sortMode, left, right) {
+  if (left.codexOnly !== right.codexOnly) return left.codexOnly ? 1 : -1;
+  if (sortMode === 'source_order') return dirSortCompareSource(left, right);
+  if (sortMode === 'name_asc' || sortMode === 'name_desc') {
+    if (left.isRevealed !== right.isRevealed) return left.isRevealed ? -1 : 1;
+    if (left.isRevealed && right.isRevealed) {
+      const byTitle = dirSortCompareText(left.publicTitle, right.publicTitle);
+      if (byTitle) return sortMode === 'name_asc' ? byTitle : -byTitle;
+      return dirSortCompareSource(left, right);
+    }
+    const byCategory = dirSortCompareText(left.macroCategory, right.macroCategory);
+    return byCategory || dirSortCompareSource(left, right);
+  }
+  if (sortMode === 'collected_first' && left.isCollected !== right.isCollected) {
+    return left.isCollected ? -1 : 1;
+  }
+  return dirSortCompareProb(left, right);
+}
+
 function createCodexSortComparator(mode, extractMeta) {
   const sortMode = normalizeCodexSortMode(mode);
   const extractor = typeof extractMeta === 'function' ? extractMeta : () => ({});
   return (leftItem, rightItem) => {
     const left = dirSortNormalizeMeta(extractor(leftItem, leftItem && leftItem.__dirSortIndex), 0);
     const right = dirSortNormalizeMeta(extractor(rightItem, rightItem && rightItem.__dirSortIndex), 0);
-    if (sortMode === 'source_order') return dirSortCompareSource(left, right);
-    if (sortMode === 'name_asc' || sortMode === 'name_desc') {
-      if (left.isRevealed !== right.isRevealed) return left.isRevealed ? -1 : 1;
-      if (left.isRevealed && right.isRevealed) {
-        const byTitle = dirSortCompareText(left.publicTitle, right.publicTitle);
-        if (byTitle) return sortMode === 'name_asc' ? byTitle : -byTitle;
-        return dirSortCompareSource(left, right);
-      }
-      const byCategory = dirSortCompareText(left.macroCategory, right.macroCategory);
-      return byCategory || dirSortCompareSource(left, right);
-    }
-    if (sortMode === 'collected_first' && left.isCollected !== right.isCollected) {
-      return left.isCollected ? -1 : 1;
-    }
-    return dirSortCompareProb(left, right);
+    return dirSortCompareNormalized(sortMode, left, right);
   };
 }
 
@@ -25217,24 +26730,10 @@ function sortCodexDirectoryEntries(entries, options) {
   const source = Array.isArray(entries) ? entries : [];
   const opts = options || {};
   const extractor = typeof opts.extractMeta === 'function' ? opts.extractMeta : () => ({});
-  const comparator = createCodexSortComparator(opts.mode, extractor);
+  const sortMode = normalizeCodexSortMode(opts.mode);
   return source
     .map((entry, catalogIndex) => ({ entry, catalogIndex, meta: dirSortNormalizeMeta(extractor(entry, catalogIndex), catalogIndex) }))
-    .sort((a, b) => {
-      if (opts.mode === 'source_order') return dirSortCompareSource(a.meta, b.meta);
-      if (opts.mode === 'name_asc' || opts.mode === 'name_desc') {
-        if (a.meta.isRevealed !== b.meta.isRevealed) return a.meta.isRevealed ? -1 : 1;
-        if (a.meta.isRevealed && b.meta.isRevealed) {
-          const byTitle = dirSortCompareText(a.meta.publicTitle, b.meta.publicTitle);
-          if (byTitle) return opts.mode === 'name_asc' ? byTitle : -byTitle;
-          return dirSortCompareSource(a.meta, b.meta);
-        }
-        const byCategory = dirSortCompareText(a.meta.macroCategory, b.meta.macroCategory);
-        return byCategory || dirSortCompareSource(a.meta, b.meta);
-      }
-      if (opts.mode === 'collected_first' && a.meta.isCollected !== b.meta.isCollected) return a.meta.isCollected ? -1 : 1;
-      return dirSortCompareProb(a.meta, b.meta);
-    })
+    .sort((a, b) => dirSortCompareNormalized(sortMode, a.meta, b.meta))
     .map(row => row.entry);
 }
 
@@ -25314,7 +26813,8 @@ function computePolygonRadarGeometry(dimensions, opts = {}) {
   };
 
   const vertices = orderedDims.map((dim, i) => {
-    const current = ndimClamp(dim && (dim.current != null ? dim.current : dim.value), 0, 100);
+    const rawCurrent = dim && (dim.plotValue != null ? dim.plotValue : dim.current != null ? dim.current : dim.value);
+    const current = ndimClamp(rawCurrent == null ? 50 : rawCurrent, 0, 100);
     const targetMid = dim && dim.reference != null
       ? ndimClamp(dim.reference, 0, 100)
       : (dim && dim.min != null && dim.max != null ? ndimClamp((Number(dim.min) + Number(dim.max)) / 2, 0, 100) : 50);
@@ -25408,7 +26908,7 @@ function ndimRenderPolygonRadar(model) {
     labelRadius: model.labelRadius
   });
 
-  const statusColor = ok => (ok === false ? '#b45309' : '#2f6f4e');
+  const statusColor = ok => (ok === false ? '#b45309' : ok === true ? '#2f6f4e' : '#6b7280');
   const ringsSvg = geom.ringPolygons.map(r =>
     `<polygon points="${r.points}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-dasharray="${r.dashed ? '2,2' : ''}" stroke-width="1"/>`
   ).join('');
@@ -25427,7 +26927,8 @@ function ndimRenderPolygonRadar(model) {
   const captionsSvg = geom.vertices.map((v, i) => {
     const pos = geom.labelPositions[i] || { x: geom.cx, y: geom.cy, anchor: 'middle' };
     const lbl = v.dim && v.dim.label ? v.dim.label : '';
-    return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" font-size="9" fill="currentColor">${esc(lbl)} ${v.current}</text>`;
+    const currentText = v.dim && v.dim.displayValue != null ? v.dim.displayValue : v.current;
+    return `<text x="${pos.x}" y="${pos.y}" text-anchor="${pos.anchor}" font-size="9" fill="currentColor">${esc(lbl)} ${esc(currentText)}</text>`;
   }).join('');
 
   const viewSize = Number.isFinite(model.viewSize) ? model.viewSize : 124;
@@ -25441,16 +26942,25 @@ function ndimRenderPolygonRadar(model) {
   const rowsHtml = rowIndices.map(idx => {
     const d = dims[idx];
     if (!d) return '';
-    const val = ndimClamp(d.current != null ? d.current : d.value, 0, 100);
+    const rawVal = d.plotValue != null ? d.plotValue : d.current != null ? d.current : d.value;
+    const val = ndimClamp(rawVal == null ? 50 : rawVal, 0, 100);
+    const valueText = d.displayValue != null ? d.displayValue : val;
+    const hasRange = d.min != null && d.max != null;
     const statusText = d.status != null
       ? d.status
-      : (d.targetText != null ? `${d.targetText} ${d.ok === false ? '△' : '✓'}` : `${d.min ?? 0}–${d.max ?? 100} ${d.ok === false ? '△' : '✓'}`);
-    return `<div class="aw-radar-ax"><span>${esc(d.label)}</span><div class="aw-axis-track"><div class="aw-axis-fill" style="width:${val}%;background:${statusColor(d.ok)}"></div></div><span class="aw-note-muted">${val} / ${esc(statusText)}</span></div>`;
+      : (d.targetText != null ? `${d.targetText} ${d.ok === false ? '△' : d.ok === null ? '待定' : '✓'}` : `${hasRange ? `${d.min}–${d.max}` : '不限'} ${d.ok === false ? '△' : d.ok === null ? '待定' : '✓'}`);
+    return `<div class="aw-radar-ax"><span>${esc(d.label)}</span><div class="aw-axis-track"><div class="aw-axis-fill" style="width:${val}%;background:${statusColor(d.ok)}"></div></div><span class="aw-note-muted">${esc(valueText)} / ${esc(statusText)}</span></div>`;
   }).join('');
 
   const gates = Array.isArray(model.gates) ? model.gates : [];
   const gatesHtml = gates.length
-    ? `<div>${gates.map(g => `<span class="aw-lore-chip" style="opacity:${g.ok ? '1' : '0.55'}${model.colorGates ? `;color:${statusColor(g.ok)}` : ''}">${g.ok ? '✓' : '✕'} ${esc(g.label)}</span>`).join('')}</div>`
+    ? `<div>${gates.map(g => {
+      const state = g.ok === true ? 'pass' : g.ok === false ? 'fail' : 'pending';
+      const mark = g.ok === true ? '✓' : g.ok === false ? '✕' : '—';
+      const opacity = g.ok === false ? '0.55' : g.ok === null ? '0.68' : '1';
+      const detailAttr = g.detail ? ` title="${esc(g.detail)}" aria-label="${esc(`${g.label}：${g.detail}`)}"` : '';
+      return `<span class="aw-lore-chip" data-aw-gate-state="${state}" style="opacity:${opacity}${model.colorGates ? `;color:${statusColor(g.ok)}` : ''}"${detailAttr}>${mark} ${esc(g.label)}</span>`;
+    }).join('')}</div>`
     : '';
 
   const formulaBlock = model.formulaHtml
@@ -25859,6 +27369,8 @@ function updateWorkbenchFilterBar(shell, spec) {
 }
 
 // ---- ui/units/loreArticleUnit.js ----
+let awLoreAuthoringApi = null;
+
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
 const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标|编号|状态|刷新模式|入池策略|调度模式)$/;
 const LORE_RULE_SECTION_KEYS = /^(?:环境条件|触发条件|出现门限|生态偏好|抽选调度|环境修正|伴生修正|跨槽余波|体型档位|食性角色|社会习性|生态位阶|全局显现|三维约束|三维偏好|五槽与触发条件|寒暑|水汽|魔力|温度|湿度|烈度)$/;
@@ -25900,7 +27412,8 @@ function awLoreScheduleCodexCacheWarm(UI, api, signature, fallbacks = {}) {
   UI._codexWarmTimer = setTimeout(() => {
     UI._codexWarmTimer = null;
     if (!UI.codexOpen || UI.destroyed || awLoreCodexCacheSignature(UI) !== signature) { UI._codexWarmSignature = ''; return; }
-    for (const domain of ['phenology']) {
+    const warmDomains = (api.domains?.list?.() || []).filter(domain => domain.capabilities?.includes('inspect')).map(domain => domain.id);
+    for (const domain of warmDomains) {
       try {
         const bucket = awLoreGetCodexCache(UI, domain, signature);
         awLoreWithCodexCache(bucket, () => {
@@ -26010,9 +27523,8 @@ function loreResolveBuiltinDomain(rawContent, entryOrOpts) {
 function loreSanitizeBuiltinProse(rawContent, entryOrOpts) {
   const str = String(rawContent || '');
   const domain = loreResolveBuiltinDomain(str, entryOrOpts);
-  if (!domain) return str.replace(/<%#[\s\S]*?%>/g, '').trim();
-  if (typeof stripXsmRuleSectionsForProse === 'function') {
-    return stripXsmRuleSectionsForProse(str, domain).trim();
+  if (domain && typeof awLoreAuthoringApi?.authoring?.stripRuleSections === 'function') {
+    try { return awLoreAuthoringApi.authoring.stripRuleSections(domain, str).trim(); } catch (e) { /* conservative prose */ }
   }
   return str.replace(/<%#[\s\S]*?%>/g, '').trim();
 }
@@ -26020,42 +27532,18 @@ function loreSanitizeBuiltinProse(rawContent, entryOrOpts) {
 function loreDetectDossier(rawContent, entryName, entryOrOpts) {
   const raw = loreSanitizeBuiltinProse(rawContent, entryOrOpts);
   const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
-  const firstLine = (raw.split(/\r?\n/)[0] || '').trim();
-  const hasWeatherHeader = /^.+天象[-－—][^：:]+[：:]\s*$/.test(firstLine);
-  const domainHint = entry
-    ? ((entry.domain === 'phenomena' ? 'phenology' : entry.domain) || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : ((entry.tier || hasWeatherHeader) ? 'weather' : '')))
-    : (typeof entryOrOpts === 'string' ? (entryOrOpts === 'phenomena' ? 'phenology' : entryOrOpts) : (hasWeatherHeader ? 'weather' : ''));
-
+  const domain = loreResolveBuiltinDomain(raw, entryOrOpts);
   let dossier = null;
-  if (domainHint === 'weather' || domainHint === 'phenology') {
-    dossier = readLoreDossier(raw, domainHint, entryName);
+  if (domain && typeof awLoreAuthoringApi?.authoring?.getEntryDossier === 'function') {
+    try { dossier = awLoreAuthoringApi.authoring.getEntryDossier(domain, entry || { name: entryName, content: raw }); } catch (e) { dossier = null; }
   }
-  if (!dossier) {
-    const w = readLoreDossier(raw, 'weather', entryName);
-    if (w.travelerNote || hasWeatherHeader) dossier = w;
-  }
-  if (!dossier) {
-    const p = readLoreDossier(raw, 'phenology', entryName);
-    if (p.travelerNote) dossier = p;
-  }
-  if (!dossier) {
-    dossier = readLoreDossier(raw, domainHint || 'weather', entryName);
-  }
+  dossier = dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '', publicBody: raw };
   const cleanNoteLabel = /^.+天象[-－—]/.test(String(dossier.travelerNoteLabel || '').trim())
     ? ''
     : String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim();
-  const cleanNoteText = cleanNoteLabel
-    ? String((entry && entry.travelerNote) || dossier.travelerNote || '').trim()
-    : '';
-  const cleanPublicBody = dossier.publicBody != null
-    ? loreSanitizeBuiltinProse(dossier.publicBody, entryOrOpts)
-    : raw;
-  return {
-    fields: dossier.fields || {},
-    travelerNoteLabel: cleanNoteLabel,
-    travelerNote: cleanNoteText,
-    publicBody: cleanPublicBody
-  };
+  const cleanNoteText = cleanNoteLabel ? String((entry && entry.travelerNote) || dossier.travelerNote || '').trim() : '';
+  const cleanPublicBody = dossier.publicBody != null ? loreSanitizeBuiltinProse(dossier.publicBody, entryOrOpts) : raw;
+  return { fields: dossier.fields || {}, travelerNoteLabel: cleanNoteLabel, travelerNote: cleanNoteText, publicBody: cleanPublicBody };
 }
 
 function loreParseSections(raw, entryName) {
@@ -26757,9 +28245,8 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
     || ''
   ).trim();
   const entryName = String(e.name || e.displayName || e.title || '').trim();
-  const rawMacro = typeof normalizeMacroCategory === 'function'
-    ? normalizeMacroCategory(rawCategory, entryName, fallbackLabel)
-    : (rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel);
+  const creatureMacro = dom === 'creature' && /^(?:魔造使魔|魔造生物|人造造物)[-－—]/.test(rawCategory) ? '魔造' : null;
+  const rawMacro = creatureMacro || rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel;
   const macroCategory = String(rawMacro || fallbackLabel)
     .replace(/[（(][^）)]*[）)]/g, '')
     .split(/\s*[-－—~～·/／|｜]\s*/)[0]
@@ -26789,6 +28276,7 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
 }
 
 function resolveCodexEntryPresentation(api, domain, entry, subkind) {
+  if (api?.authoring) awLoreAuthoringApi = api;
   if (!entry || typeof entry !== 'object') return null;
   const dom = String(domain || entry.domain || '').trim();
   const sk = String(subkind || entry.subkind || entry.subdomain || (dom === 'creature' ? 'monster' : '')).trim();
@@ -27297,6 +28785,7 @@ function bindCodexDetailActions(containerEl, spec) {
 }
 
 function renderCodexDetailCard(spec) {
+  if (spec?.api?.authoring) awLoreAuthoringApi = spec.api;
   const s = spec || {};
   const rootTag = s.rootTag || 'div';
   const rootClass = s.rootClass || 'aw-codex-detail-card';
@@ -27361,7 +28850,10 @@ function createTokenStatsHelper(ctx) {
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
 
   function resolveBracketPair(raw) {
-    if (typeof c.parseBracketPair === 'function') return c.parseBracketPair(raw);
+    if (typeof c.parseBracketPair === 'function') {
+      const parsed = c.parseBracketPair(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
     if (typeof parseBracketPair === 'function') return parseBracketPair(raw);
     return { raw: String(raw || '[]') };
   }
@@ -27595,6 +29087,8 @@ function createTokenStatsHelper(ctx) {
 }
 
 // ---- ui/units/schemaFormUnit.js ----
+const sfUnitEffectiveGeo = new WeakMap();
+
 // Offline Pinyin Syllable Index (derived from CC-CEDICT / Unihan public-domain / MIT pinyin readings).
 // Zero network/CDN/npm dependencies; covers Astaria baseline, 53-subregion DLC patches, and common Chinese characters.
 const SF_POLYPHONE_PHRASES = Object.freeze([
@@ -27903,12 +29397,6 @@ function sfUnit_normOptions(options) {
       const lbl = String(opt[1] != null ? opt[1] : opt[0] || '');
       const regionId = opt[2] != null && opt[2] !== '' ? String(opt[2]) : undefined;
       let group;
-      if (regionId && typeof getEffectiveGeo === 'function') {
-        try {
-          const geo = getEffectiveGeo();
-          group = geo && geo.regionById && geo.regionById[regionId] ? geo.regionById[regionId].shortName : undefined;
-        } catch (e) { /* ignore */ }
-      }
       return { value: val, label: lbl, group, regionId, searchText: '' };
     }
     const s = String(opt != null ? opt : '');
@@ -27953,10 +29441,7 @@ function sfUnit_setChipState(btn, isOn) {
 }
 
 function sfUnit_resolveLegacySubRegionStatus(rawIds, optById, field) {
-  let geo = (field && field.effectiveGeo) || null;
-  if (!geo && typeof getEffectiveGeo === 'function') {
-    try { geo = getEffectiveGeo(); } catch (e) { geo = null; }
-  }
+  const geo = (sfUnitEffectiveGeo.get(field) || (field && field.effectiveGeo)) || null;
   const redirects = (geo && geo.subRegionRedirects) || {};
   const subTerms = (geo && geo.subTerms) || {};
   const effectiveSelected = new Set();
@@ -28325,6 +29810,9 @@ function sfUnit_renderField(field, values) {
 function renderSchemaFormHtml(schemaFields, values = {}, opts = {}) {
   const fields = Array.isArray(schemaFields) ? schemaFields.filter(Boolean) : [];
   const vals = values && typeof values === 'object' ? values : {};
+  const environment = opts?.api?.environment || opts?.environment;
+  const effectiveGeo = environment?.getEffectiveGeo?.() || null;
+  if (effectiveGeo) for (const field of fields) sfUnitEffectiveGeo.set(field, effectiveGeo);
   const extraClass = opts && opts.className ? ` ${esc(opts.className)}` : '';
   const extraAttrs = opts && opts.attrs ? ` ${opts.attrs}` : '';
   const inner = fields.length
@@ -29022,6 +30510,81 @@ const SchemaFormUnit = Object.freeze({
   sfUnit_normOptions
 });
 
+// ---- ui/registry/studioPluginRegistry.js ----
+function createStudioPluginRegistry() {
+  const plugins = new Map();
+
+  function normalizeDefinition(definition) {
+    if (!definition || typeof definition !== 'object') throw new TypeError('Studio plugin definition is required');
+    const id = String(definition.id || '').trim();
+    if (!id) throw new TypeError('Studio plugin id is required');
+    const plugin = definition.plugin;
+    if (!plugin || typeof plugin !== 'object') throw new TypeError(`Studio plugin "${id}" is missing its implementation`);
+    if (typeof plugin.mountPane !== 'function') throw new TypeError(`Studio plugin "${id}" is missing mountPane()`);
+    return Object.freeze({
+      order: Number.isFinite(definition.order) ? definition.order : 50,
+      tabVisible: definition.tabVisible !== false,
+      capabilities: Object.freeze([...new Set(Array.isArray(definition.capabilities) ? definition.capabilities.filter(Boolean) : [])]),
+      ...definition,
+      id
+    });
+  }
+
+  function disposePlugin(definition) {
+    if (!definition || !definition.plugin) return;
+    const fn = definition.plugin.dispose || definition.plugin.destroy || definition.dispose || definition.destroy;
+    if (typeof fn === 'function') { try { fn.call(definition.plugin); } catch (e) { /* best-effort plugin cleanup */ } }
+  }
+
+  function registerPlugin(definition) {
+    const normalized = normalizeDefinition(definition);
+    const previous = plugins.get(normalized.id);
+    if (previous && previous !== normalized) disposePlugin(previous);
+    plugins.set(normalized.id, normalized);
+    return () => {
+      if (plugins.get(normalized.id) !== normalized) return false;
+      disposePlugin(normalized);
+      return plugins.delete(normalized.id);
+    };
+  }
+
+  function unregisterPlugin(id) {
+    const key = String(id || '');
+    const definition = plugins.get(key);
+    if (!definition) return false;
+    disposePlugin(definition);
+    return plugins.delete(key);
+  }
+
+  function getPlugin(id) {
+    return plugins.get(String(id || '')) || null;
+  }
+
+  function list(options = {}) {
+    const rows = Array.from(plugins.values());
+    return rows
+      .filter(row => options.tabVisible == null || row.tabVisible === Boolean(options.tabVisible))
+      .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  }
+
+  function resolve(domainId, context = {}) {
+    const id = String(domainId || '');
+    const exact = getPlugin(id);
+    if (exact) return exact;
+    return list().find(definition => {
+      if (typeof definition.matchesDomain !== 'function') return false;
+      try { return Boolean(definition.matchesDomain(id, context)); } catch (e) { return false; }
+    }) || null;
+  }
+
+  function clear() {
+    for (const definition of plugins.values()) disposePlugin(definition);
+    plugins.clear();
+  }
+
+  return Object.freeze({ registerPlugin, unregisterPlugin, getPlugin, list, resolve, clear });
+}
+
 // ---- ui/registry/codexPageRegistry.js ----
 const AW_GLOBAL_CUSTOM_CODEX_PAGES = new Map();
 let awActiveCodexRegistryInstance = null;
@@ -29429,15 +30992,25 @@ function createCodexPageRegistry(ctx) {
     return st;
   }
 
+  function disposePageDefinition(pageDef) {
+    if (!pageDef) return;
+    const hook = typeof pageDef.destroy === 'function' ? 'destroy' : (typeof pageDef.dispose === 'function' ? 'dispose' : null);
+    if (hook) { try { pageDef[hook](); } catch (e) { /* best-effort page cleanup */ } }
+  }
+
   function registerPage(pageDef) {
     if (!pageDef || !pageDef.id) return false;
     const id = String(pageDef.id);
+    const previous = pages.get(id);
+    if (previous && previous !== pageDef) disposePageDefinition(previous);
     pages.set(id, Object.assign({ order: 50 }, pageDef, { id }));
     return true;
   }
 
   function unregisterPage(pageId) {
     const id = String(pageId || '');
+    const page = pages.get(id);
+    disposePageDefinition(page);
     const deleted = pages.delete(id);
     pageStates.delete(id);
     if (liveCtx.UI && liveCtx.UI.codexDomain === id) {
@@ -29511,7 +31084,12 @@ function createCodexPageRegistry(ctx) {
       }
     }
 
-    if (typeof liveCtx.renderAll === 'function') {
+    if (typeof liveCtx.renderAstroBar === 'function') liveCtx.renderAstroBar();
+    if (typeof liveCtx.renderCodexModal === 'function') {
+      liveCtx.renderCodexModal(true);
+    } else if (typeof liveCtx.requestRender === 'function') {
+      liveCtx.requestRender(true);
+    } else if (typeof liveCtx.renderAll === 'function') {
       liveCtx.renderAll(true);
     } else {
       requestRender(true);
@@ -29761,6 +31339,7 @@ function createCodexPageRegistry(ctx) {
       const probFrac = Number(meta.probFrac !== undefined ? meta.probFrac : (item && item.probFrac));
       return {
         pinTop: Boolean(meta.pinTop !== undefined ? meta.pinTop : item && item.pinTop),
+        codexOnly: Boolean(meta.codexOnly !== undefined ? meta.codexOnly : item && item.codexOnly),
         inHerePool: meta.inHerePool !== undefined ? Boolean(meta.inHerePool) : Number.isFinite(probFrac) && probFrac > 0,
         probFrac: Number.isFinite(probFrac) ? probFrac : 0,
         isRevealed,
@@ -30129,18 +31708,15 @@ function createCodexPageRegistry(ctx) {
     UI._codexPrewarmSignature = signature;
     const originalDomain = UI.codexDomain;
     const api = ctx.opts?.api;
-    for (const domain of domains || []) {
+    for (const domain of domains || Array.from(pages.values()).filter(page => page.capabilities?.includes('prewarm')).map(page => page.id)) {
       if (!domain || domain === originalDomain) continue;
       const page = pages.get(String(domain));
       if (!page || !isPageVisible(page, ctx)) continue;
       const codexCache = awLoreGetCodexCache(UI, domain, signature);
       awLoreWithCodexCache(codexCache, () => {
-        if (domain === 'creature' || domain === 'phenology') {
-          awLoreCachedDomainState(api, domain, domain === 'creature' ? ctx.opts?.getCreatureState?.() : ctx.opts?.getPhenology?.());
-        } else {
-          awLoreCachedDomainCodex(api, domain);
-          awLoreCachedEvaluatedState(api, domain);
-        }
+        awLoreCachedDomainCodex(api, domain);
+        awLoreCachedDomainState(api, domain, null);
+        awLoreCachedEvaluatedState(api, domain);
         if (typeof page.resolveContext === 'function') {
           try { page.resolveContext(ctx, getPageState(domain)); } catch (e) { /* ignore prewarm error */ }
         }
@@ -30191,7 +31767,9 @@ function createCodexPageRegistry(ctx) {
 
   function buildCustomDomainNDimSpec(meta, layout, entry, ctxObj) {
     if (!entry || !layout || layout.showNDimRadar === 'none') return null;
-    const normRule = normalizeCustomRule((entry && (entry.rules || entry.rule)) || {});
+    const authoring = ctxObj?.opts?.api?.authoring;
+    if (!authoring) return null;
+    const normRule = authoring.normalizeCustomRuleValue((entry && (entry.rules || entry.rule)) || {});
     let rangeEntries = Object.entries(normRule.ranges || {}).filter(
       ([, pair]) => Array.isArray(pair) && pair.length >= 2
     );
@@ -30201,7 +31779,7 @@ function createCodexPageRegistry(ctx) {
         ? meta.enabledSignals
         : ['axis.temperature', 'axis.moisture', 'axis.mana'];
       rangeEntries = fallbackIds
-        .map(id => getDomainSignal(id))
+        .map(id => authoring.getDomainSignal(id))
         .filter(spec => spec && spec.kind === 'range')
         .map(spec => [spec.id, [spec.min ?? 0, spec.max ?? 100]]);
     }
@@ -30218,13 +31796,13 @@ function createCodexPageRegistry(ctx) {
     };
 
     const dims = rangeEntries.map(([sigId, pair]) => {
-      const spec = getDomainSignal(sigId);
+      const spec = authoring.getDomainSignal(sigId);
       const sMin = spec && Number.isFinite(spec.min) ? spec.min : 0;
       const sMax = spec && Number.isFinite(spec.max) ? spec.max : 100;
       const span = Math.max(1, sMax - sMin);
       const rMin = Number.isFinite(Number(pair[0])) ? Number(pair[0]) : sMin;
       const rMax = Number.isFinite(Number(pair[1])) ? Number(pair[1]) : sMax;
-      const rawCur = readSignalValue(sigId, signalCtx);
+      const rawCur = authoring.readSignalValue(sigId, signalCtx);
       const cur = Number.isFinite(Number(rawCur)) ? Math.round(Number(rawCur)) : Math.round((rMin + rMax) / 2);
       const ok = cur >= rMin && cur <= rMax;
       const toPct = v => Math.max(0, Math.min(100, Math.round(((v - sMin) / span) * 100)));
@@ -30418,6 +31996,7 @@ function createCodexPageRegistry(ctx) {
             const grpVal = (d.layout.groupByField && it.fields)
               ? (String(it.fields[d.layout.groupByField] || '').trim() || '未分类')
               : '';
+            const admission = it.admission || null;
             return {
               id: it.id,
               groupId: grpVal || undefined,
@@ -30429,6 +32008,7 @@ function createCodexPageRegistry(ctx) {
               subtitle: subVal,
               sortMeta: {
                 pinTop: d.picked.has(it.id),
+                codexOnly: Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only')),
                 isRevealed,
                 publicTitle: isRevealed ? String(it.name || '') : '',
                 macroCategory: grpVal,
@@ -30546,7 +32126,13 @@ function createCodexPageRegistry(ctx) {
     manifestDomainSignature = revision;
     const opts = liveCtx.opts || {};
     const doms = opts.api?.domains?.list?.() || [];
-    const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
+    const isAuthorable = domain => {
+      if (domain?.capabilities?.includes('codex') || domain?.authoring) return true;
+      try { return Boolean(opts.api?.authoring?.getDomainMeta?.(domain?.id)); } catch (e) { return false; }
+    };
+    const activeIds = new Set(doms
+      .filter(d => d && typeof d.id === 'string' && isAuthorable(d))
+      .map(d => d.id));
     let changed = false;
     for (const d of doms) {
       if (!activeIds.has(d.id) || pages.has(d.id)) continue;
@@ -30576,15 +32162,37 @@ function createCodexPageRegistry(ctx) {
     resetAllCodexEphemeralPeeks(liveCtx.UI, pageStates);
   }
 
+  function runLifecycleHook(hook, ...args) {
+    for (const page of pages.values()) {
+      if (typeof page[hook] === 'function') {
+        try { page[hook](...args); } catch (e) { /* page cleanup is best-effort */ }
+      }
+    }
+  }
+
+  function activePageHasCapability(capability) {
+    const page = pages.get(String(liveCtx.UI?.codexDomain || ''));
+    return Boolean(page?.capabilities?.includes(capability));
+  }
+
+  function isDomainAuthorable(domainId) {
+    const api = liveCtx.opts?.api;
+    try { if (api?.authoring?.getDomainMeta?.(domainId)) return true; } catch (e) { /* try descriptors */ }
+    return Boolean((api?.domains?.list?.() || []).find(domain => domain.id === domainId && domain.capabilities?.includes('studioEditor')));
+  }
+
   const registry = {
     registerPage,
     unregisterPage,
     getPage,
+    isDomainAuthorable,
+    activePageHasCapability,
     getAllPages,
     getVisiblePages,
     getPageState,
     resetPageState,
     resetEphemeralPeeks,
+    runLifecycleHook,
     pushSubview,
     popSubview,
     clearSubviews,
@@ -30608,6 +32216,9 @@ function createCodexPageRegistry(ctx) {
     syncActiveShell,
     syncManifestPages,
     destroy() {
+      for (const page of pages.values()) disposePageDefinition(page);
+      pages.clear();
+      pageStates.clear();
       if (awActiveCodexRegistryInstance === registry) {
         awActiveCodexRegistryInstance = null;
       }
@@ -30655,6 +32266,16 @@ html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mo
 @media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:36px;height:36px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
 @media(prefers-reduced-motion:reduce){#__aw_codex_floating_book__.aw-fbook,.aw-fbook-tome,.aw-fbook-cover,.aw-fbook-ribbon,.aw-fbook-plaque,.aw-fbook-svg{animation:none!important;transition-duration:.01ms!important}}
 `;
+
+function hudAppletDisposeDefinition(def, disposed) {
+  if (!def || typeof def !== 'object' || !disposed || disposed.has(def)) return;
+  disposed.add(def);
+  for (const hook of ['dispose', 'destroy']) {
+    if (typeof def[hook] !== 'function') continue;
+    try { def[hook](); } catch (e) { /* isolate extension cleanup errors */ }
+    break;
+  }
+}
 
 function hudAppletUnlockToast(spec) {
   const emit = root => {
@@ -30712,6 +32333,10 @@ function createHudAppletRegistry(initialOpts) {
   let lastPortalDoc = null;
   const init = initialOpts || {};
   const instanceToken = Symbol('awHudShortcut');
+  const nativeCodexBindings = new Map();
+  const disposedDefinitions = new WeakSet();
+  const portalMountDisposers = [];
+  let destroyed = false;
   let lastHostDoc = null;
 
   if (Array.isArray(init.applets)) {
@@ -30726,15 +32351,91 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function registerApplet(spec) {
-    if (!spec || !spec.id) return false;
+    if (destroyed || !spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
+    const previous = localApplets.get(id);
+    if (previous) {
+      hudAppletDisposeDefinition(previous, disposedDefinitions);
+      removeAppletNodes(previous, [lastLayerDoc, typeof document !== 'undefined' ? document : null]);
+    }
     localApplets.set(id, Object.assign({ id, isCornerPop: true, hudDraggable: true, order: 100 }, spec));
     hudAppletUnlockToast(spec);
     return true;
   }
 
+  function unbindNativeCodex(scope, record) {
+    if (!scope || !record) return;
+    try {
+      if (typeof record.dispose === 'function') record.dispose();
+      else if (typeof scope.eventOff === 'function') scope.eventOff(record.eventName, record.callback);
+      else if (typeof scope.eventRemoveListener === 'function') scope.eventRemoveListener(record.eventName, record.callback);
+    } catch (e) { /* isolate host event cleanup errors */ }
+    try { scope._awNativeCodexBtnBound = false; } catch (e) { /* ignore */ }
+  }
+
+  function disposePortalMounts(id) {
+    for (let index = portalMountDisposers.length - 1; index >= 0; index--) {
+      const record = portalMountDisposers[index];
+      if (id != null && record.id !== id) continue;
+      portalMountDisposers.splice(index, 1);
+      try { record.dispose?.(); } catch (e) { /* isolate portal cleanup errors */ }
+    }
+  }
+
+  function removeAppletNodes(spec, docs) {
+    if (!spec) return;
+    const key = String(spec.id || '').trim();
+    const elIds = [spec.elementId, key ? `__aw_applet_${key}__` : null].filter(Boolean);
+    for (const d of (docs || []).filter(Boolean)) {
+      try {
+        for (const eid of elIds) {
+          const escaped = String(eid).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          const el = (typeof d.getElementById === 'function' && d.getElementById(eid))
+            || (typeof d.querySelector === 'function' && d.querySelector(`[id="${escaped}"]`));
+          el?.remove?.();
+        }
+        if (key && typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`[data-aw-act="toggle-applet:${key}"]`).forEach(btn => btn?.remove?.());
+        }
+      } catch (e) { /* isolate DOM cleanup errors */ }
+    }
+  }
+
+  function removePortalNodes(spec, docs) {
+    if (!spec) return;
+    const key = String(spec.id || '').trim();
+    const elIds = [spec.elementId, key ? `__aw_portal_${key}__` : null].filter(Boolean);
+    for (const d of (docs || []).filter(Boolean)) {
+      try {
+        if (key && typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`[data-aw-chat-portal="${key}"]`).forEach(el => el?.remove?.());
+        }
+        for (const eid of elIds) {
+          const escaped = String(eid).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          const el = (typeof d.getElementById === 'function' && d.getElementById(eid))
+            || (typeof d.querySelector === 'function' && d.querySelector(`[id="${escaped}"]`));
+          el?.remove?.();
+        }
+      } catch (e) { /* isolate portal DOM cleanup errors */ }
+    }
+  }
+
+  function disposeCustomExtensions(docs) {
+    const applets = getCustomApplets();
+    const portals = getChatPortals();
+    const cleanupDocs = (docs || [lastLayerDoc, lastPortalDoc, lastHostDoc, typeof document !== 'undefined' ? document : null]).filter(Boolean);
+    for (const spec of applets) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    for (const spec of applets) removeAppletNodes(spec, cleanupDocs);
+    for (const spec of portals) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    for (const spec of portals) removePortalNodes(spec, cleanupDocs);
+    disposePortalMounts();
+    localApplets.clear();
+    localPortals.clear();
+  }
+
   function openBuiltinCodex(c) {
+    if (destroyed) return;
     const UI = c.UI || {};
     UI.codexOpen = true;
     if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
@@ -30905,6 +32606,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function syncHostCodexShortcuts(ctx) {
+    if (destroyed) return;
     const c = ctx || {}, UI = c.UI || {};
     // The host tick runs this every round; re-apply the codex frame so a narrow layout that
     // was defeated by a scrolled or transformed viewport repairs itself without user input.
@@ -30966,21 +32668,29 @@ function createHudAppletRegistry(initialOpts) {
       try { d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.(); } catch (e) { /* remove legacy wild button */ }
     }
     const NATIVE_BTN_NAME = '阿斯塔利亚图鉴';
-    const helperScopes = [
+    const helperScopes = [...new Set([
       c.host?.TavernHelper,
       c.host,
       UI.topWin?.TavernHelper,
       UI.topWin,
       typeof window !== 'undefined' ? window.TavernHelper : null,
       typeof window !== 'undefined' ? window : null
-    ].filter(Boolean);
+    ].filter(Boolean))];
+    const liveScopes = new Set(helperScopes);
+    for (const [scope, record] of nativeCodexBindings) {
+      if (liveScopes.has(scope)) continue;
+      unbindNativeCodex(scope, record);
+      nativeCodexBindings.delete(scope);
+    }
     for (const scope of helperScopes) {
       try {
-        if (typeof scope.eventOn === 'function' && typeof scope.getButtonEvent === 'function' && !scope._awNativeCodexBtnBound) {
+        if (typeof scope.eventOn === 'function' && typeof scope.getButtonEvent === 'function' && !nativeCodexBindings.has(scope)) {
           const evtName = scope.getButtonEvent(NATIVE_BTN_NAME);
           if (evtName) {
+            const callback = () => openBuiltinCodex(c);
+            const dispose = scope.eventOn(evtName, callback);
+            nativeCodexBindings.set(scope, { eventName: evtName, callback, dispose });
             scope._awNativeCodexBtnBound = true;
-            scope.eventOn(evtName, () => { openBuiltinCodex(c); });
           }
         }
         if (typeof scope.getScriptButtons === 'function' && typeof scope.replaceScriptButtons === 'function') {
@@ -31006,15 +32716,16 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function destroyShortcuts(ctx) {
+    if (destroyed) return;
+    destroyed = true;
     const c = ctx || {}, UI = c.UI || {};
     const docs = collectAccessibleDocs(c.host, UI.doc);
     removeShortcutNodes(docs, true);
     for (const d of docs) {
+      try { destroyAwImageLightboxes(d); } catch (e) { /* ignore lightbox cleanup errors */ }
       try {
         d.getElementById?.('__aw_codex_modal__')?.remove?.();
         d.getElementById?.('__aw_changelog_modal__')?.remove?.();
-        d.getElementById?.('__aw_lightbox__')?.remove?.();
-        d.getElementById?.('__aw_img_lightbox__')?.remove?.();
       } catch (e) { /* ignore */ }
     }
     const helperScopes = [
@@ -31037,6 +32748,9 @@ function createHudAppletRegistry(initialOpts) {
         }
       } catch (e) { /* ignore */ }
     }
+    for (const [scope, record] of nativeCodexBindings) unbindNativeCodex(scope, record);
+    nativeCodexBindings.clear();
+    disposeCustomExtensions(docs);
     localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
     lastHostDoc = null;
   }
@@ -31047,28 +32761,22 @@ function createHudAppletRegistry(initialOpts) {
     const spec = localApplets.get(key) || GLOBAL_HUD_APPLETS.get(key) || null;
     const removedLocal = localApplets.delete(key);
     const removedGlobal = GLOBAL_HUD_APPLETS.delete(key);
+    if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
     const docs = [doc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
-    for (const d of docs) {
-      try {
-        const elIds = [spec && spec.elementId, `__aw_applet_${key}__`].filter(Boolean);
-        for (const eid of elIds) {
-          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
-          if (el && typeof el.remove === 'function') el.remove();
-        }
-        if (typeof d.querySelectorAll === 'function') {
-          d.querySelectorAll(`[data-aw-act="toggle-applet:${key}"]`).forEach(btn => {
-            if (btn && typeof btn.remove === 'function') btn.remove();
-          });
-        }
-      } catch (e) { /* ignore DOM cleanup errors */ }
-    }
+    removeAppletNodes(spec, docs);
     return Boolean(removedLocal || removedGlobal);
   }
 
   function registerChatPortal(spec) {
-    if (!spec || !spec.id) return false;
+    if (destroyed || !spec || !spec.id) return false;
     const id = String(spec.id).trim();
     if (!id) return false;
+    const previous = localPortals.get(id);
+    if (previous) {
+      hudAppletDisposeDefinition(previous, disposedDefinitions);
+      removePortalNodes(previous, [lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null]);
+    }
+    disposePortalMounts(id);
     localPortals.set(id, Object.assign({ id, order: 100 }, spec));
     return true;
   }
@@ -31079,26 +32787,20 @@ function createHudAppletRegistry(initialOpts) {
     const spec = localPortals.get(key) || GLOBAL_CHAT_PORTALS.get(key) || null;
     const removedLocal = localPortals.delete(key);
     const removedGlobal = GLOBAL_CHAT_PORTALS.delete(key);
+    if (spec) hudAppletDisposeDefinition(spec, disposedDefinitions);
+    disposePortalMounts(key);
     const docs = [doc, lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
-    for (const d of docs) {
-      try {
-        if (typeof d.querySelectorAll === 'function') {
-          d.querySelectorAll(`#extensionsMenu [data-aw-chat-portal="${key}"], [data-aw-chat-portal="${key}"]`).forEach(el => {
-            if (el && typeof el.remove === 'function') el.remove();
-          });
-        }
-        const elIds = [spec && spec.elementId, `__aw_portal_${key}__`].filter(Boolean);
-        for (const eid of elIds) {
-          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
-          if (el && typeof el.remove === 'function') el.remove();
-        }
-      } catch (e) { /* ignore DOM cleanup errors */ }
-    }
+    removePortalNodes(spec, docs);
     return Boolean(removedLocal || removedGlobal);
   }
 
   function mountChatPortals(doc) {
     if (!doc || typeof doc.getElementById !== 'function') return 0;
+    for (let index = portalMountDisposers.length - 1; index >= 0; index--) {
+      if (portalMountDisposers[index].doc === doc) continue;
+      const [record] = portalMountDisposers.splice(index, 1);
+      try { record.dispose?.(); } catch (e) { /* isolate portal cleanup errors */ }
+    }
     lastPortalDoc = doc;
     const menu = doc.getElementById('extensionsMenu');
     if (!menu) return 0;
@@ -31106,7 +32808,14 @@ function createHudAppletRegistry(initialOpts) {
     for (const portal of getChatPortals()) {
       if (typeof portal.mount === 'function') {
         try {
-          portal.mount(menu, doc);
+          for (let index = portalMountDisposers.length - 1; index >= 0; index--) {
+            const record = portalMountDisposers[index];
+            if (record.id !== portal.id || record.doc !== doc) continue;
+            portalMountDisposers.splice(index, 1);
+            try { record.dispose?.(); } catch (e) { /* isolate portal cleanup errors */ }
+          }
+          const dispose = portal.mount(menu, doc);
+          if (typeof dispose === 'function') portalMountDisposers.push({ id: portal.id, doc, dispose });
           mounted++;
         } catch (e) { /* isolate custom portal errors */ }
         continue;
@@ -31166,6 +32875,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function ensureCustomLayers(ctx, anchor, doc) {
+    if (destroyed) return;
     const c = ctx || {};
     syncHostCodexShortcuts(c);
     const UI = c.UI || {};
@@ -31194,6 +32904,7 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function renderCustomApplets(ctx, force) {
+    if (destroyed) return;
     const c = ctx || {};
     syncHostCodexShortcuts(c);
     if (c.UI?.hostDoc) mountChatPortals(c.UI.hostDoc);
@@ -31355,69 +33066,85 @@ function createHudAppletRegistry(initialOpts) {
     getHudLayoutTargets,
     syncHostCodexShortcuts,
     resetBookPosition,
-    destroyShortcuts
+    destroyShortcuts,
+    disposeCustomExtensions
   };
+}
+
+// ---- ui/studio/xsmRuleDtoUnit.js ----
+function xsmRuleDtoOwn(value, key) {
+  return Boolean(value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, key));
+}
+
+function xsmRuleDtoMerge(...layers) {
+  const clone = value => Array.isArray(value) ? value.map(clone) : value && typeof value === 'object' ? xsmRuleDtoMerge(value) : value;
+  const out = {};
+  for (const layer of layers) {
+    for (const [key, value] of Object.entries(layer || {})) {
+      if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      out[key] = value && typeof value === 'object' && !Array.isArray(value) ? xsmRuleDtoMerge(out[key], value) : clone(value);
+    }
+  }
+  return out;
+}
+
+function xsmRuleDtoGet(value, path) {
+  return (Array.isArray(path) ? path : String(path || '').split('.')).reduce((current, key) => xsmRuleDtoOwn(current, key) ? current[key] : undefined, value);
+}
+
+function xsmRuleDtoSet(value, path, next) {
+  const keys = Array.isArray(path) ? path : String(path || '').split('.');
+  if (!keys.length || !value || typeof value !== 'object') return value;
+  for (const key of keys.slice(0, -1)) {
+    if (!key || ['__proto__', 'constructor', 'prototype'].includes(key)) return value;
+    if (!value[key] || typeof value[key] !== 'object' || Array.isArray(value[key])) value[key] = {};
+    value = value[key];
+  }
+  const last = keys[keys.length - 1];
+  if (last && !['__proto__', 'constructor', 'prototype'].includes(last)) value[last] = next;
+  return value;
+}
+
+function xsmRuleDtoEqual(left, right) {
+  return left === right || Boolean(left && right && typeof left === 'object' && typeof right === 'object'
+    && Array.isArray(left) === Array.isArray(right)
+    && Object.keys(left).length === Object.keys(right).length
+    && Object.keys(left).every(key => xsmRuleDtoOwn(right, key) && xsmRuleDtoEqual(left[key], right[key])));
+}
+
+function xsmRuleDtoPath(path) {
+  return Array.isArray(path) ? path : String(path || '').split('.').filter(Boolean);
 }
 
 // ---- ui/studio/studioShared.js ----
 function resolveStudioEffectiveGeo(opts) {
-  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getEffectiveGeo === 'function') {
-    try { return opts.api.environment.getEffectiveGeo(); } catch (e) { /* fallback */ }
-  }
-  if (typeof getEffectiveGeo === 'function') {
-    try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
-  }
-  return {
-    regions: REGIONS,
-    regionById: Object.fromEntries(REGIONS.map(r => [r.id, r])),
-    subRegionById: Object.fromEntries(REGIONS.flatMap(r => (r.subRegions || []).map(s => [s.id, s]))),
-    subRegionRedirects: {},
-    legacyGeoRedirects: {},
-    deletedSubRegionIds: [],
-    subTerms: {}
-  };
+  try { return opts?.api?.environment?.getEffectiveGeo?.() || {}; } catch (e) { return {}; }
 }
 
 function resolveStudioGeoRevision(opts) {
-  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getGeoRevision === 'function') {
-    try { return Number(opts.api.environment.getGeoRevision()) || 0; } catch (e) { /* fallback */ }
-  }
-  if (typeof getGeoRevision === 'function') {
-    try { return Number(getGeoRevision()) || 0; } catch (e) { /* fallback */ }
-  }
-  return 0;
+  try { return Number(opts?.api?.environment?.getGeoRevision?.()) || 0; } catch (e) { return 0; }
 }
 
 function resolveStudioRegionOptions(opts) {
-  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
-    try {
-      const list = opts.api.authoring.resolveSignalOptions('geo.regions');
-      if (Array.isArray(list) && list.length) return list.map(o => [o.value, o.label]);
-    } catch (e) { /* fallback */ }
-  }
+  try {
+    const list = opts?.api?.authoring?.resolveSignalOptions?.('geo.regions');
+    if (Array.isArray(list) && list.length) return list.map(o => [o.value, o.label]);
+  } catch (e) { /* API unavailable */ }
   const geo = resolveStudioEffectiveGeo(opts);
-  return (geo.regions || REGIONS).map(r => [r.id, r.shortName || r.name || r.id]);
+  return (geo.regions || []).map(r => [r.id, r.shortName || r.name || r.id]);
 }
 
 function resolveStudioSubRegionOptions(opts) {
-  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
-    try {
-      const list = opts.api.authoring.resolveSignalOptions('geo.subRegions');
-      if (Array.isArray(list) && list.length) return list;
-    } catch (e) { /* fallback */ }
-  }
-  if (typeof resolveSignalOptions === 'function') {
-    try {
-      const list = resolveSignalOptions('geo.subRegions');
-      if (Array.isArray(list) && list.length) return list;
-    } catch (e) { /* fallback */ }
-  }
+  try {
+    const list = opts?.api?.authoring?.resolveSignalOptions?.('geo.subRegions');
+    if (Array.isArray(list) && list.length) return list;
+  } catch (e) { /* API unavailable */ }
   const geo = resolveStudioEffectiveGeo(opts);
-  return (geo.regions || REGIONS).flatMap(r =>
+  return (geo.regions || []).flatMap(r =>
     (r.subRegions || []).map(sr => ({
       value: sr.id,
-      label: `${r.shortName} · ${sr.name}`,
-      group: r.shortName,
+      label: `${r.shortName || r.name || r.id} · ${sr.name}`,
+      group: r.shortName || r.name || r.id,
       regionId: r.id,
       searchText: [sr.id, sr.name, r.shortName, ...(sr.keywords || [])].join(' ')
     }))
@@ -31574,9 +33301,7 @@ function studioClampNum(v, lo, hi, fallback) {
 
 function parseStudioYamlFields(text, domain = 'weather') {
   const dom = domain === 'phenomena' ? 'phenology' : (['weather', 'creature', 'phenology'].includes(domain) ? domain : 'weather');
-  const cleanProse = typeof stripXsmRuleSectionsForProse === 'function'
-    ? stripXsmRuleSectionsForProse(String(text || ''), dom)
-    : String(text || '').replace(/<%#[\s\S]*?%>/g, '');
+  const cleanProse = String(text || '').replace(/<%#[\s\S]*?%>/g, '');
   const out = {};
   const lines = cleanProse.split(/\r?\n/);
   let curSection = '';
@@ -31616,7 +33341,42 @@ function parseStudioYamlFields(text, domain = 'weather') {
   return { fields: out, nested };
 }
 
+function studioReadEntryFields(api, domain, text, name = '', options = {}) {
+  const authoring = api && api.authoring;
+  const fallback = parseStudioYamlFields(options.fallbackText ?? text, domain);
+  if (typeof authoring?.getEntryDossier === 'function' && String(text || '').trim()) {
+    try {
+      const dossier = authoring.getEntryDossier(domain, { name, content: String(options.apiContent ?? text) });
+      const fields = Object.assign({}, fallback.fields, dossier?.fields || {});
+      const nested = Object.assign({}, fallback.nested);
+      for (const section of ['能力', '材料价值']) {
+        if (!Object.prototype.hasOwnProperty.call(dossier?.fields || {}, section)) continue;
+        const raw = dossier.fields[section];
+        delete fields[section];
+        nested[section] = String(raw || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+          const match = /^([^:：]+?)\s*[:：]\s*(.*)$/.exec(line);
+          return match ? { name: match[1].trim(), desc: match[2].trim() } : { name: line, desc: '' };
+        });
+      }
+      return { fields, nested, dossier: dossier || null };
+    } catch (e) { /* isolated tests and older hosts may not expose dossier parsing */ }
+  }
+  return { fields: fallback.fields, nested: fallback.nested, dossier: null };
+}
+
+function resolveStudioBiomeOptions(opts) {
+  const rows = opts?.api?.environment?.getBiomeLexicon?.();
+  if (Array.isArray(rows) && rows.length) {
+    return rows.map(row => [row.id, row.label || row.id]).filter(([id, label]) => id && label);
+  }
+  return GEO_BIOME_OPTIONS;
+}
+
 const STUDIO_RAW_SOURCE_CACHE = new Map();
+
+function studioClearRawSourceCache() {
+  STUDIO_RAW_SOURCE_CACHE.clear();
+}
 
 function studiocleanRawHostEntry(raw) {
   if (!raw || typeof raw !== 'object') return raw;
@@ -31626,32 +33386,25 @@ function studiocleanRawHostEntry(raw) {
 }
 
 function studioBindCatalogAuthorSources(opts) {
-  if (!STUDIO_RAW_SOURCE_CACHE.size || typeof rememberLoreAuthorSource !== 'function') return;
-  const domainsApi = opts && opts.api && opts.api.domains;
-  if (!domainsApi) return;
-  ['weather', 'creature', 'phenology'].forEach(dom => {
+  const authoring = opts?.api?.authoring;
+  const domainsApi = opts?.api?.domains;
+  if (!authoring || typeof authoring.resolveRawEntry !== 'function' || !domainsApi) return;
+  ['weather', 'creature', 'phenology', 'plant', 'material'].forEach(dom => {
     const cat = typeof domainsApi.getCatalog === 'function' ? domainsApi.getCatalog(dom) : null;
     const ev = typeof domainsApi.getEvaluatedState === 'function' ? domainsApi.getEvaluatedState(dom) : null;
-    const lists = [
-      (cat && cat.all) || [],
-      (cat && cat.enabled) || [],
-      (cat && cat.entries) || [],
-      (ev && ev.entries) || []
-    ];
-    lists.forEach(arr => {
-      if (!Array.isArray(arr)) return;
-      arr.forEach(e => {
-        if (!e || typeof e !== 'object') return;
-        if (typeof getLoreAuthorSource === 'function' && getLoreAuthorSource(e)) return;
-        const hit = (e.title && STUDIO_RAW_SOURCE_CACHE.get(`comment:${e.title}`))
-          || (e.comment && STUDIO_RAW_SOURCE_CACHE.get(`comment:${e.comment}`))
-          || (e.name && STUDIO_RAW_SOURCE_CACHE.get(`${dom}:${e.name}`))
-          || (e.name && STUDIO_RAW_SOURCE_CACHE.get(`name:${e.name}`));
-        if (hit) {
-          try { rememberLoreAuthorSource(e, hit); } catch (err) { /* ignore */ }
+    for (const entry of [...((cat && cat.all) || []), ...((cat && cat.enabled) || []), ...((cat && cat.entries) || []), ...((ev && ev.entries) || [])]) {
+      if (!entry || typeof entry !== 'object' || entry.name == null) continue;
+      try {
+        const raw = authoring.resolveRawEntry(dom, entry);
+        if (raw && typeof raw.content === 'string') {
+          const clean = studiocleanRawHostEntry(raw);
+          const comment = String(clean.comment || clean.name || '').trim();
+          if (comment) STUDIO_RAW_SOURCE_CACHE.set(`comment:${comment}`, clean);
+          STUDIO_RAW_SOURCE_CACHE.set(`${dom}:${entry.name}`, clean);
+          STUDIO_RAW_SOURCE_CACHE.set(`name:${entry.name}`, clean);
         }
-      });
-    });
+      } catch (e) { /* unresolved author source */ }
+    }
   });
 }
 
@@ -31691,96 +33444,31 @@ function studioIndexRawWorldbookRows(rows, opts) {
   studioBindCatalogAuthorSources(opts);
 }
 
-function studioWarmupAuthorSources(host, opts, onDone) {
-  if (!host || typeof host !== 'object') return Promise.resolve();
-  const resolveFn = name => {
-    try { if (typeof host[name] === 'function') return host[name].bind(host); } catch (e) { /* ignore */ }
-    try { if (host.TavernHelper && typeof host.TavernHelper[name] === 'function') return host.TavernHelper[name].bind(host.TavernHelper); } catch (e) { /* ignore */ }
-    return null;
-  };
-  const getWorldbook = resolveFn('getWorldbook');
-  if (!getWorldbook) return Promise.resolve();
-  const getGlobal = resolveFn('getGlobalWorldbookNames');
-  const getChat = resolveFn('getChatWorldbookName');
-  const getChar = resolveFn('getCharWorldbookNames');
-  const bookSet = new Set();
-  const addName = n => { if (typeof n === 'string' && n.trim()) bookSet.add(n.trim()); };
-  try {
-    if (getChar) {
-      const cw = getChar();
-      if (cw && typeof cw === 'object') {
-        addName(cw.primary);
-        if (Array.isArray(cw.additional)) cw.additional.forEach(addName);
-      }
-    }
-    if (getChat) addName(getChat());
-    if (getGlobal) {
-      const gw = getGlobal();
-      if (Array.isArray(gw)) gw.forEach(addName);
-    }
-  } catch (e) { /* ignore */ }
-  const names = [...bookSet];
-  if (!names.length) return Promise.resolve();
-  return Promise.all(
-    names.map(bName =>
-      Promise.resolve(getWorldbook(bName))
-        .then(entries => (Array.isArray(entries) ? entries : []))
-        .catch(() => [])
-    )
-  ).then(chunks => {
-    studioIndexRawWorldbookRows(chunks.flat(), opts);
-    if (typeof onDone === 'function') onDone();
-  }).catch(() => {});
+function studioWarmupAuthorSources(_host, opts, onDone) {
+  try { studioBindCatalogAuthorSources(opts); } catch (e) { /* API unavailable */ }
+  if (typeof onDone === 'function') onDone();
+  return Promise.resolve();
 }
 
 function studioResolveRawAuthorEntry(domain, entryOrRaw, opts) {
   if (!entryOrRaw || typeof entryOrRaw !== 'object') return undefined;
   const id = domain === 'phenomena' ? 'phenology' : domain;
-  if (entryOrRaw.sourceEntry && typeof entryOrRaw.sourceEntry.content === 'string' && !entryOrRaw.sourceEntry.rule) {
-    return entryOrRaw.sourceEntry;
-  }
-  if (entryOrRaw.rawEntry && typeof entryOrRaw.rawEntry.content === 'string' && !entryOrRaw.rawEntry.rule) {
-    return entryOrRaw.rawEntry;
-  }
+  if (entryOrRaw.sourceEntry && typeof entryOrRaw.sourceEntry.content === 'string' && !entryOrRaw.sourceEntry.rule) return entryOrRaw.sourceEntry;
+  if (entryOrRaw.rawEntry && typeof entryOrRaw.rawEntry.content === 'string' && !entryOrRaw.rawEntry.rule) return entryOrRaw.rawEntry;
+  const isParsedCatalogDto = Boolean(entryOrRaw.rule || entryOrRaw.ecologicalProfile || entryOrRaw.fragments || entryOrRaw.explicitRule || entryOrRaw.codexId || String(entryOrRaw.id || '').startsWith('phenology:'));
+  if (!isParsedCatalogDto && typeof entryOrRaw.content === 'string') return entryOrRaw;
   studioBindCatalogAuthorSources(opts);
-  if (typeof getLoreAuthorSource === 'function') {
-    const direct = getLoreAuthorSource(entryOrRaw);
-    if (direct && typeof direct.content === 'string') return direct;
-    if (entryOrRaw.entry) {
-      const fromInner = getLoreAuthorSource(entryOrRaw.entry);
-      if (fromInner && typeof fromInner.content === 'string') return fromInner;
-    }
-    const cat = opts && opts.api && opts.api.domains && typeof opts.api.domains.getCatalog === 'function'
-      ? opts.api.domains.getCatalog(id)
-      : null;
-    if (cat && Array.isArray(cat.all) && entryOrRaw.name) {
-      const matches = cat.all.filter(e => e && e.name === entryOrRaw.name && (!entryOrRaw.sourceWorld || e.sourceWorld === entryOrRaw.sourceWorld));
-      if (matches.length === 1) {
-        const fromCat = getLoreAuthorSource(matches[0]);
-        if (fromCat && typeof fromCat.content === 'string') return fromCat;
-      }
-    }
-  }
   const cached = (entryOrRaw.title && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.title}`))
     || (entryOrRaw.comment && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.comment}`))
     || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`${id}:${entryOrRaw.name}`))
     || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`name:${entryOrRaw.name}`));
-  if (cached && typeof cached.content === 'string') {
-    if (typeof rememberLoreAuthorSource === 'function') {
-      try { rememberLoreAuthorSource(entryOrRaw, cached); } catch (e) { /* ignore */ }
-    }
-    return cached;
-  }
-  const isParsedCatalogDto = Boolean(
-    entryOrRaw.rule ||
-    entryOrRaw.ecologicalProfile ||
-    entryOrRaw.fragments ||
-    entryOrRaw.explicitRule ||
-    entryOrRaw.codexId ||
-    String(entryOrRaw.id || '').startsWith('phenology:')
-  );
-  if (!isParsedCatalogDto && typeof entryOrRaw.content === 'string') {
-    return entryOrRaw;
+  if (cached && typeof cached.content === 'string') return cached;
+  const resolveRaw = opts?.api?.authoring?.resolveRawEntry;
+  if (typeof resolveRaw === 'function') {
+    try {
+      const raw = resolveRaw(id, entryOrRaw);
+      if (raw && typeof raw.content === 'string') return studiocleanRawHostEntry(raw);
+    } catch (e) { /* unresolved */ }
   }
   return undefined;
 }
@@ -31809,139 +33497,17 @@ function studioNormalizeInspectTarget(domain, entryOrRaw, opts) {
   return entryOrRaw;
 }
 
-function studioFallbackInspectEntry(domain, rawTarget, opts) {
-  const id = domain === 'phenomena' ? 'phenology' : domain;
-  const protocols = { weather: 'rules', creature: 'creature-rules', phenology: 'phenology-rules' };
-  if (!protocols[id]) return null;
-  const raw = studioNormalizeInspectTarget(id, rawTarget);
-  if (!raw || typeof raw.content !== 'string') {
-    return {
-      entry: rawTarget && typeof rawTarget === 'object' ? rawTarget : null,
-      sourceContent: null,
-      narrativeContent: '',
-      explicitRule: (rawTarget && (rawTarget.explicitRule || rawTarget.rule) && typeof (rawTarget.explicitRule || rawTarget.rule) === 'object')
-        ? xsmYamlMerge(rawTarget.explicitRule || rawTarget.rule)
-        : {},
-      sources: {},
-      sourceFormat: 'plain',
-      diagnostics: []
-    };
-  }
-  const sourceContent = raw.content;
-  let parsedEntry = null;
-  try {
-    const row = {
-      ...raw,
-      comment: raw.comment || `[DLC][${{ weather: '天气', creature: '魔物', phenology: '现象' }[id]}][${raw.name || '未命名'}]`
-    };
-    parsedEntry = id === 'weather'
-      ? parseLoreEntries([row]).all[0]
-      : (id === 'creature' ? parseCreatureEntries([row])[0] : parsePhenomenaEntries([row])[0]);
-  } catch (e) { parsedEntry = null; }
-  const expectedHeader = new RegExp(`<%#\\s*astaria-${protocols[id]}:v1\\b`);
-  const hasLegacy = expectedHeader.test(sourceContent);
-  let decoded = {};
-  let invalid = false;
-  if (hasLegacy) {
-    try { decoded = readAstariaRuleBlock(sourceContent, protocols[id], { strict: true }); } catch (e) { invalid = true; }
-  }
-  const legacy = id === 'weather' ? normalizeWeatherRule(decoded, { naturalPaths: [] }) : decoded;
-  const geo = resolveStudioEffectiveGeo(opts);
-  const natural = compileXsmNaturalYaml(sourceContent, id, geo, { authorityTier: legacy.authorityTier, tier: parsedEntry?.tier });
-  const { split } = natural;
-  const malformed = hasLegacy && (invalid || split.legacyBlocks.length !== 1);
-  const canonicalLegacy = id === 'weather' && split.hasNatural
-    ? normalizeWeatherRule(legacy, {
-      naturalPaths: ['geo.allowedRegions', 'time.allowedPeriods'].filter(p =>
-        xsmYamlGet(legacy, p.split('.')) !== undefined &&
-        xsmYamlGet(legacy, p.split('.').slice(0, -1).concat(p.endsWith('Regions') ? 'regionIds' : 'periods')) === undefined
-      )
-    })
-    : legacy;
-  const merged = mergeThreeLayerRules({}, canonicalLegacy, natural);
-  const sources = {};
-  const collectLeaves = (o, path = []) => {
-    Object.entries(o || {}).forEach(([k, v]) => {
-      const p = [...path, k];
-      if (v && typeof v === 'object' && !Array.isArray(v)) collectLeaves(v, p);
-      else sources[p.join('.')] = { layer: 2, line: split.legacyBlocks[0]?.line ?? null };
-    });
-  };
-  collectLeaves(canonicalLegacy);
-  for (const [p, s] of Object.entries(xsmYamlLeafRecords(natural))) {
-    sources[p] = { layer: 3, line: s.line };
-  }
-  const allDiags = [
-    ...(merged.diagnostics || []),
-    ...((parsedEntry && parsedEntry.diagnostics) || []),
-    ...(malformed ? [{
-      code: 'INVALID_LEGACY_BLOCK',
-      severity: 'error',
-      line: split.legacyBlocks[0]?.line ?? sourceContent.slice(0, sourceContent.search(expectedHeader)).split('\n').length,
-      fieldPath: '旧式规则',
-      message: '旧规则块不能安全解码或重复声明。',
-      suggestion: '核对协议头及 JSON，或显式删除有问题的旧块。'
-    }] : [])
-  ];
-  const uniqueDiagnostics = [...new Map(allDiags.map(d => [`${d.line}:${d.code}:${d.fieldPath}`, d])).values()].sort((a, b) => a.line - b.line);
-  return {
-    entry: parsedEntry || (rawTarget && typeof rawTarget === 'object' ? rawTarget : null),
-    sourceContent,
-    narrativeContent: stripWorkshopMeta(split.narrativeBody),
-    explicitRule: merged.rule,
-    sources,
-    sourceFormat: split.hasNatural ? (hasLegacy ? 'mixed' : 'yaml') : (hasLegacy ? 'ejs' : 'plain'),
-    diagnostics: uniqueDiagnostics
-  };
-}
-
 function studioInspectEntry(domain, entryOrRaw, opts) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
   if (!entryOrRaw) return null;
   const rawAuthor = studioResolveRawAuthorEntry(id, entryOrRaw, opts);
-  if (
-    entryOrRaw &&
-    typeof entryOrRaw === 'object' &&
-    typeof entryOrRaw.sourceContent === 'string' &&
-    entryOrRaw.explicitRule &&
-    typeof entryOrRaw.sourceFormat === 'string' &&
-    Array.isArray(entryOrRaw.diagnostics)
-  ) {
-    return {
-      entry: entryOrRaw.entry || entryOrRaw,
-      sourceEntry: rawAuthor,
-      sourceContent: entryOrRaw.sourceContent,
-      narrativeContent: typeof entryOrRaw.narrativeContent === 'string'
-        ? entryOrRaw.narrativeContent
-        : stripWorkshopMeta(splitEntrySections(entryOrRaw.sourceContent, id).narrativeBody),
-      explicitRule: xsmYamlMerge(entryOrRaw.explicitRule),
-      sources: entryOrRaw.sources ? { ...entryOrRaw.sources } : {},
-      sourceFormat: entryOrRaw.sourceFormat,
-      diagnostics: entryOrRaw.diagnostics.slice()
-    };
-  }
   const normalized = rawAuthor || studioNormalizeInspectTarget(id, entryOrRaw, opts);
-  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.inspectEntry === 'function') {
-    try {
-      const res = opts.api.authoring.inspectEntry(id, normalized);
-      if (res && typeof res.sourceContent === 'string') {
-        return rawAuthor ? { ...res, sourceEntry: rawAuthor } : res;
-      }
-      if (res && typeof entryOrRaw.content !== 'string' && typeof entryOrRaw.body !== 'string') {
-        if (entryOrRaw.explicitRule || entryOrRaw.rule) {
-          return {
-            ...res,
-            sourceEntry: rawAuthor,
-            entry: res.entry || entryOrRaw,
-            explicitRule: xsmYamlMerge(entryOrRaw.explicitRule || entryOrRaw.rule || {})
-          };
-        }
-        return rawAuthor ? { ...res, sourceEntry: rawAuthor } : res;
-      }
-    } catch (e) { /* fallback below */ }
-  }
-  const fb = studioFallbackInspectEntry(id, normalized, opts);
-  return (fb && rawAuthor) ? { ...fb, sourceEntry: rawAuthor } : fb;
+  if (typeof opts?.api?.authoring?.inspectEntry !== 'function') throw new Error('当前环境缺少 authoring.inspectEntry 接口');
+  const inspected = opts.api.authoring.inspectEntry(id, normalized);
+  if (!inspected) return null;
+  const result = { ...inspected, sourceEntry: rawAuthor || inspected.sourceEntry, explicitRule: xsmYamlMerge(inspected.explicitRule || inspected.rule || {}) };
+  if (!result.narrativeContent && result.sourceContent) result.narrativeContent = opts.api.authoring.stripRuleSections(id, result.sourceContent);
+  return result;
 }
 
 function studioResetAuthoringState(form, inspected, rawInput, opts) {
@@ -31996,28 +33562,12 @@ function studioPruneUndefinedRuleLeaves(obj) {
   return obj;
 }
 
-function studioComposeContentWithSourceRules(domain, sourceContent, newPureNarrative, hasNarrativeDirty) {
+function studioComposeContentWithSourceRules(domain, sourceContent, newPureNarrative, hasNarrativeDirty, api) {
   if (typeof sourceContent !== 'string') return newPureNarrative;
   if (!hasNarrativeDirty) return sourceContent;
-  const dom = domain === 'phenomena' ? 'phenology' : domain;
-  const split = splitEntrySections(sourceContent, dom);
-  if (!split.hasNatural && (!split.legacyBlocks || split.legacyBlocks.length === 0)) {
-    return newPureNarrative;
-  }
-  const nl = sourceContent.includes('\r\n') ? '\r\n' : '\n';
-  const ownNewSet = new Set(['体型档位', '食性角色', '社会习性', '生态位阶', '全局显现']);
-  const ruleChunks = [];
-  for (const sec of (split.sections || [])) {
-    if (Object.hasOwn(xsmYamlLexicon.sections, sec.key) || ownNewSet.has(sec.key)) {
-      ruleChunks.push(sec.text.replace(/\r?\n$/, ''));
-    }
-  }
-  for (const lb of (split.legacyBlocks || [])) {
-    ruleChunks.push(lb.text.replace(/\r?\n$/, ''));
-  }
-  if (!ruleChunks.length) return newPureNarrative;
-  const cleanNarrative = String(newPureNarrative || '').replace(/\r?\n$/, '');
-  return `${cleanNarrative}${cleanNarrative ? nl : ''}${ruleChunks.join(nl)}`;
+  const authoring = api?.authoring;
+  if (typeof authoring?.preserveSourceRuleSections !== 'function') throw new Error('当前环境缺少 authoring.preserveSourceRuleSections 接口');
+  return authoring.preserveSourceRuleSections(domain, sourceContent, newPureNarrative);
 }
 
 function studioRenderFormatBarHtml(form) {
@@ -32080,9 +33630,10 @@ function studioBindFormatBarEvents(containerEl, form, onFormatChange) {
   }
 }
 
-function studioBuildLexiconHintText(domain) {
+function studioBuildLexiconHintText(domain, api) {
   const id = domain === 'phenomena' ? 'phenology' : domain;
-  const domFields = (xsmYamlLexicon && xsmYamlLexicon.fields && xsmYamlLexicon.fields[id]) || {};
+  const lexicon = api?.authoring?.getRuleLexicon?.(id) || {};
+  const domFields = (lexicon.fields && lexicon.fields[id]) || lexicon.fields || {};
   const lines = [];
   for (const [sec, map] of Object.entries(domFields)) {
     const labels = [...new Set(
@@ -32094,13 +33645,11 @@ function studioBuildLexiconHintText(domain) {
     const secTitle = sec || '顶层属性';
     lines.push(`${secTitle}：${labels.join('、')}`);
   }
-  if (id === 'creature') lines.push('伴生修正：- { 目标: 寒暑|水汽|魔力|安全度|气候烈度, 偏移: -20..+20 }（仅霸主尊位）');
-  if (id === 'phenology') lines.push('跨槽余波：- { 目标: 安全度|炽暖槽|严寒槽|旱燥槽|魔力槽|失衡槽, 偏移: -100..+100, 持续: 1..32时段 }');
   return lines.join(' ｜ ');
 }
 
-function studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, domain) {
-  const hintText = studioBuildLexiconHintText(domain);
+function studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, domain, api) {
+  const hintText = studioBuildLexiconHintText(domain, api);
   return `
     <div class="aw-dev-diag-wrap" data-aw-dev-diag-wrap="1">
       <div class="aw-dev-diag-box" data-aw-dev-diagnostics="1"></div>
@@ -32425,6 +33974,8 @@ function createStudioCovenantHelper(deps) {
   const getAuthoringMeta = () => (typeof d.getAuthoringMeta === 'function' ? d.getAuthoringMeta() : { COVENANT_CLAUSES }) || {};
   const triggerRender = typeof d.triggerRender === 'function' ? d.triggerRender : () => {};
 
+  const currentVersion = () => String(getCtx().opts?.api?.cdn?.getVersionInfo?.().scriptVersion || getCtx().opts?.scriptVersion || '');
+
   function playCurtainReveal(cm, onDone) {
     const UI = getUI();
     const doc = UI.doc || (cm && cm.ownerDocument);
@@ -32485,7 +34036,7 @@ function createStudioCovenantHelper(deps) {
     const clauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
     const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
       ? isCovenantSignedForCurrentVersion(UI)
-      : Boolean(UI.covenantSigned && (!UI.covenantSignedVersion || UI.covenantSignedVersion === SCRIPT_VERSION));
+      : Boolean(UI.covenantSigned && (!UI.covenantSignedVersion || UI.covenantSignedVersion === currentVersion()));
     if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
       UI._covChecks = clauses.map(() => signedForVer);
     }
@@ -32573,7 +34124,7 @@ function createStudioCovenantHelper(deps) {
         ev.stopPropagation();
         if (!UI._covChecks.every(Boolean)) return;
         UI.covenantSigned = true;
-        UI.covenantSignedVersion = SCRIPT_VERSION;
+        UI.covenantSignedVersion = currentVersion();
         if (typeof c.savePrefs === 'function') c.savePrefs();
         if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
           c.pageRegistry.clearSubviews();
@@ -32771,7 +34322,7 @@ function createWeatherAuthoringAdapter(deps) {
           subRegionIds: subIds.length > 0 ? subIds : undefined,
           requiredMicroTags: r.microTags.length ? r.microTags.slice() : undefined
         },
-        time: { months: parseMonths(f.monthsText), periods: f.periods },
+        time: { months: weatherAuthoringOpts().api?.authoring?.parseMonths?.(f.monthsText) || null, periods: f.periods },
         sky: { weatherCondition: cond, allowedBaseKinds: ['clear_cold', 'snow_or_cold'].includes(cond) ? null : (cond === 'any' ? null : [cond]), requireJustCleared: r.requireJustCleared ? true : (sources['sky.requireJustCleared'] ? false : undefined) },
         celestial: {
           allOfGates: r.celGates.length ? r.celGates.slice() : undefined,
@@ -32785,7 +34336,7 @@ function createWeatherAuthoringAdapter(deps) {
       if (!displayRule.geo && r.baseGeo && Object.keys(r.baseGeo).length && !dirtyRules.includes('geo.subRegionIds')) displayRule.geo = xsmYamlMerge(r.baseGeo);
       f.rule = Object.keys(displayRule).length ? displayRule : (dirtyRules.length ? merged : null);
       const hasNarrativeDirty = (f.dirtyPaths || []).some(p => p.startsWith('fields.'));
-      f.content = studioComposeContentWithSourceRules('weather', f.sourceContent, buildWeatherStudioContent(f), hasNarrativeDirty);
+      f.content = studioComposeContentWithSourceRules('weather', f.sourceContent, buildWeatherStudioContent(f), hasNarrativeDirty, getOpts().api);
       return f.rule;
     }
     const rule = {};
@@ -32892,8 +34443,8 @@ function createWeatherAuthoringAdapter(deps) {
     f.travelerNoteLabel = ''; f.weatherCategoryField = ''; f.hookLabel = ''; f.source = ''; f.quote = ''; f.scene = ''; f.hook = ''; f.subRegionIds = []; f._parsedSubRegionText = '';
     const narrativeSource = inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent ? inspected.narrativeContent : (entry.body || entry.content || '');
     if (narrativeSource || entry.travelerNote != null || entry.travelerNoteLabel != null || effEntry.travelerNote != null) {
-      const dossier = narrativeSource ? readLoreDossier(narrativeSource, 'weather', f.name) : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-      const parsed = parseStudioYamlFields(narrativeSource, 'weather');
+      const parsed = studioReadEntryFields(opts?.api, 'weather', narrativeSource, f.name);
+      const dossier = parsed.dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '' };
       const fd = Object.assign({}, parsed.fields, dossier.fields || {});
       if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
       if (fd['预报简介']) f.summary = fd['预报简介'];
@@ -32989,7 +34540,7 @@ function createWeatherPreviewUnit(deps) {
     const { DEV_TIER_META: tierMeta, buildAuthoringGuideText: getGuideText } = getAuthoringMeta();
     syncWeatherFormRule(f);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('weather', f) : null;
-    const rawContent = preview ? preview.content : buildLoreEntryContent(f);
+    const rawContent = preview ? preview.content : buildWeatherStudioContent(f);
     const meta = tierMeta[f.tier] || tierMeta.region;
     const entryTitle = (preview && preview.title) || `[DLC][${meta.cat}][${f.name || '未命名天象'}]`;
     const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
@@ -33012,7 +34563,7 @@ function createWeatherPreviewUnit(deps) {
       ${previewImgHtml}
       ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme, 'weather')}
     </div>`;
-    html += studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'weather');
+    html += studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'weather', getOpts().api);
     html += renderStudioExportedJsonBlock(UI);
     previewEl.innerHTML = html;
     const prevImg = previewEl.querySelector('.aw-codex-img');
@@ -33071,7 +34622,7 @@ function createWeatherStudioPlugin(deps) {
 
   function ensureDraft() {
     const UI = getUI();
-    if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
+    if (!UI.devForm) UI.devForm = Object.assign({}, getAuthoringMeta().createDefaultDevForm());
     if (!Array.isArray(UI.devForm.subRegionIds)) UI.devForm.subRegionIds = [];
     if (!UI.devForm.ruleFormat) UI.devForm.ruleFormat = 'preserve';
     if (!Array.isArray(UI.devForm.dirtyPaths)) UI.devForm.dirtyPaths = [];
@@ -33231,8 +34782,6 @@ function createWeatherStudioPlugin(deps) {
     if (saveBtn) saveBtn.onclick = ev => {
       ev.stopPropagation();
       syncWeatherFormRule(f);
-      const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
-      const forbidFallback = !useApiSave && (f.ruleFormat === 'yaml' || f._sourceFormat === 'yaml' || f._sourceFormat === 'mixed');
       runStudioSaveTransaction({
         opts,
         domainId: 'weather',
@@ -33242,10 +34791,7 @@ function createWeatherStudioPlugin(deps) {
         previewDiv,
         syncSavedEntryToCodex,
         renderPreview: (pDiv, formObj) => renderPreview(pDiv, formObj),
-        missingApiMsg: '当前环境缺少 authoring.saveEntry 接口，已阻止降级写回以免丢失自然 YAML 声明',
-        customSaveFn: forbidFallback
-          ? undefined
-          : (valPayload => savePhenomenonToWorldbook(host, valPayload, (val, uid) => ({ ...buildTavernWorldbookEntry(val, uid), content: val.content || buildWeatherStudioContent(val) }))),
+        missingApiMsg: '当前环境缺少 authoring.saveEntry 接口，已阻止降级写回',
         formatSuccessMsg: res => {
           const bookName = res.bookName || res.book || '';
           return `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
@@ -33254,7 +34800,7 @@ function createWeatherStudioPlugin(deps) {
               : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
         },
         onAfterSuccess: (_res, successMsg, reportStatus) => {
-          const refreshP = useApiSave ? Promise.resolve() : (opts.api?.domains?.refreshCatalogs ? opts.api.domains.refreshCatalogs(true) : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
+          const refreshP = opts.api?.domains?.refreshCatalogs ? opts.api.domains.refreshCatalogs(true) : Promise.resolve();
           Promise.resolve(refreshP).then(() => reportStatus(successMsg));
         }
       });
@@ -33271,7 +34817,6 @@ function createWeatherStudioPlugin(deps) {
 }
 
 // ---- ui/studio/creatureAuthoringAdapter.js ----
-const creatureAuthoringTerrains = Object.values(GEO_BIOME_LABELS);
 const creatureAuthoringTextKeys = CREATURE_FRAGMENT_FIELDS.filter(([key])=>key!=='occultProperty').map(([,label])=>label);
 
 function creatureAuthoringCreateDefaultForm(baseBook) {
@@ -33339,6 +34884,19 @@ function creatureAuthoringTakeSnapshot(cf, opts) {
   };
 }
 
+function creatureAuthoringNormalizeRarity(value, opts) {
+  const fn = opts?.api?.authoring?.normalizeCreatureRarity;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
+  const label = String(value || '').trim();
+  return CREATURE_RARITIES.includes(label) ? label : (CREATURE_RARITY_ALIASES[label] || value);
+}
+
+function creatureAuthoringResolveBiome(value, opts) {
+  const fn = opts?.api?.environment?.biomeLexResolve;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value);
+  return null;
+}
+
 function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   const regionNames = (cf.regionIds || [])
     .map(id => REGIONS.find(r => r.id === id))
@@ -33360,8 +34918,11 @@ function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
   const lines = [`${cleanName || '未命名魔物'}:`];
   lines.push(`  生物分类: ${cf.category || '自然魔物'}`);
   lines.push(`  生命层级: ${cf.lifeLevel || '第二层级'}`);
-  const normRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
-  lines.push(`  生态频度: ${normRarity}`);
+  const normRarity = creatureAuthoringNormalizeRarity(cf.rarity, opts) || cf.rarity || '偶见';
+  if (cf.rarity) lines.push(`  生态频度: ${normRarity}`);
+  if (cf._explicitRarityWeight !== undefined && cf._explicitRarityWeight !== null && cf._explicitRarityWeight !== '') {
+    lines.push(`  稀有权重: ${cf._explicitRarityWeight}`);
+  }
   const cleanImg = String(cf.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
   if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
   if (String(cf.fields['核心定义'] || '').trim()) lines.push(`  核心定义: ${String(cf.fields['核心定义']).trim()}`);
@@ -33467,7 +35028,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     delete merged.preferences;
     const dirtyRules = (cf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
     const schedInternal = cf.schedule === '昼行' ? 'day' : (cf.schedule === '夜行' ? 'night' : null);
-    const terrainInternal = (cf.terrains || []).map(biomeLexResolve).filter(Boolean);
+    const terrainInternal = (cf.terrains || []).map(value => creatureAuthoringResolveBiome(value, opts)).filter(Boolean);
     const candidatePatch = {
       sizeClass: cf.sizeClass || 'medium',
       regionIds: (Array.isArray(cf.regionIds) && cf.regionIds.length > 0) ? cf.regionIds.slice() : undefined,
@@ -33484,7 +35045,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
 
     const hasNarrativeDirty = (cf.dirtyPaths || []).some(p => p.startsWith('fields.'));
     const builtNarrative = creatureAuthoringBuildNarrative(cf, cleanName, opts);
-    const finalContent = studioComposeContentWithSourceRules('creature', cf.sourceContent, builtNarrative, hasNarrativeDirty);
+    const finalContent = studioComposeContentWithSourceRules('creature', cf.sourceContent, builtNarrative, hasNarrativeDirty, opts?.api);
     const cleanRule = xsmYamlMerge(merged);
     studioPruneUndefinedRuleLeaves(cleanRule);
     return {
@@ -33576,7 +35137,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
     ? inspected.narrativeContent
     : (entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || '');
-  const parsed = parseStudioYamlFields(narrativeSource, 'creature');
+  const parsed = studioReadEntryFields(opts?.api, 'creature', narrativeSource, cf.name);
   const fd = Object.assign({}, parsed.fields, effEntry.fields || {}, entry.fields || {});
 
   if (effEntry.classification || effEntry.category || entry.classification || entry.category || fd['生物分类']) {
@@ -33591,10 +35152,16 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       if (CREATURE_AUTHORING_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_AUTHORING_LIFE_LEVELS[lvIdx];
     }
   }
-  const rawRarity = fd['生态频率'] || fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || effEntry.rarityLabel || entry.rarityLabel || '';
+  const authoredRarity = fd['生态频率'] || fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || '';
+  const rarityLabelSource = effEntry.rarityLabelSource || entry.rarityLabelSource || (authoredRarity ? 'authored' : 'inferred');
+  const rawRarity = authoredRarity || (rarityLabelSource === 'authored' ? (effEntry.rarityLabel || entry.rarityLabel || '') : '');
+  cf.rarityLabelSource = rarityLabelSource;
+  cf.rarityPreview = rarityLabelSource === 'authored' ? '' : (effEntry.rarityLabel || entry.rarityLabel || '');
   cf.rarity = rawRarity
-    ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(rawRarity)) || rawRarity)
-    : '偶见';
+    ? (creatureAuthoringNormalizeRarity(rawRarity, opts) || rawRarity)
+    : '';
+  cf._explicitRarityWeight = effEntry.explicitRarityWeight ?? entry.explicitRarityWeight
+    ?? explicitRule.baseWeight ?? fd['稀有权重'] ?? fd['基础权重'] ?? fd['权重'];
 
   if (explicitRule.sizeClass) cf.sizeClass = explicitRule.sizeClass;
   else if (effEntry.sizeClass || entry.sizeClass) cf.sizeClass = effEntry.sizeClass || entry.sizeClass;
@@ -33649,9 +35216,12 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
       : (entry.ecologicalProfile || {}));
   cf.schedule = ep.schedule === 'day' ? '昼行' : (ep.schedule === 'night' ? '夜行' : '全天');
   if (Array.isArray(ep.habitatTerrain) && ep.habitatTerrain.length) {
-    cf.terrains = [...new Set(ep.habitatTerrain.map(t => GEO_BIOME_LABELS[biomeLexResolve(t)] || t).filter(t => creatureAuthoringTerrains.includes(t)))];
+    const biomeOptions = resolveStudioBiomeOptions(opts);
+    const biomeLabelById = Object.fromEntries(biomeOptions);
+    const biomeLabels = biomeOptions.map(([, label]) => label);
+    cf.terrains = [...new Set(ep.habitatTerrain.map(t => biomeLabelById[creatureAuthoringResolveBiome(t, opts)] || t).filter(t => biomeLabels.includes(t)))];
   } else if (cf.fields['出现地貌']) {
-    cf.terrains = creatureAuthoringTerrains.filter(t => cf.fields['出现地貌'].includes(t));
+    cf.terrains = resolveStudioBiomeOptions(opts).map(([, label]) => label).filter(t => cf.fields['出现地貌'].includes(t));
   }
 
   const nestedPrefs = (explicitRule.ecologicalProfile && explicitRule.ecologicalProfile.preferences)
@@ -33683,7 +35253,6 @@ const CREATURE_STUDIO_CATEGORIES = CREATURE_AUTHORING_CATEGORIES;
 const CREATURE_STUDIO_LIFE_LEVELS = CREATURE_AUTHORING_LIFE_LEVELS;
 const CREATURE_STUDIO_RARITIES = CREATURE_RARITIES;
 const CREATURE_STUDIO_SIZE_CLASSES = CREATURE_AUTHORING_SIZE_OPTIONS;
-const CREATURE_STUDIO_TERRAINS = creatureAuthoringTerrains;
 const CREATURE_STUDIO_TEXT_KEYS = creatureAuthoringTextKeys;
 
 // ---- ui/studio/creaturePreviewUnit.js ----
@@ -33756,7 +35325,12 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
       ? `<li><span class="aw-dev-masked">drop_${i}: ???</span></li>`
       : `<li><b>${esc(d.name || `材料${i + 1}`)}</b>：${esc(d.desc || '')}</li>`
   ).join('');
-  const rarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+  const normalizeRarity = opts?.api?.authoring?.normalizeCreatureRarity;
+  const rarityLabel = String(cf.rarity || '').trim();
+  const fallbackRarity = CREATURE_RARITIES.includes(rarityLabel) ? rarityLabel : (CREATURE_RARITY_ALIASES[rarityLabel] || cf.rarity);
+  const rarity = (typeof normalizeRarity === 'function' && typeof cf.rarity === 'string'
+    ? normalizeRarity(cf.rarity)
+    : fallbackRarity) || cf.rarity || '偶见';
 
   previewEl.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -33779,7 +35353,7 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
         ${drHtml ? `<div><b>材料价值：</b><ul class="aw-dev-mini-ul">${drHtml}</ul></div>` : ''}
       </div>
     </div>
-    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature')}
+    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature', opts.api)}
     ${renderStudioExportedJsonBlock(UI)}
   `;
 
@@ -33873,7 +35447,7 @@ function createCreatureStudioPlugin(deps) {
         type: 'grid',
         columns: '0.8fr 1.2fr 0.8fr',
         fields: [
-          { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
+          { key: 'rarity', type: 'select', label: '生态频度', options: cf && cf.rarityLabelSource && cf.rarityLabelSource !== 'authored' && !cf.rarity ? ['未显式声明（不保存）', ...CREATURE_STUDIO_RARITIES] : CREATURE_STUDIO_RARITIES, hint: cf && cf.rarityPreview ? `当前由${cf.rarityLabelSource === 'weight' ? '显式权重' : '规则'}推导为「${cf.rarityPreview}」，仅作只读预览，不会回写为作者声明。` : '', rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
           { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
           { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
         ]
@@ -33890,7 +35464,7 @@ function createCreatureStudioPlugin(deps) {
         rowClass: 'aw-dev-row',
         chipAttr: 'data-aw-dev-c-subreg'
       },
-      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
+      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: resolveStudioBiomeOptions(opts).map(([, label]) => label), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
       {
         type: 'rule-box',
         summary: '生态三轴偏好（按所选格式同步写入自然 YAML 或 <%# astaria-creature-rules:v1 %>）',
@@ -34671,7 +36245,7 @@ function phenologyAuthoringCreateAdapter(deps) {
     if (typeof pf.sourceContent === 'string') {
       out.sourceContent = pf.sourceContent;
       out.sourceEntry = pf.sourceEntry;
-      out.content = studioComposeContentWithSourceRules('phenology', pf.sourceContent, builtFlatLines, hasNarrativeDirty);
+      out.content = studioComposeContentWithSourceRules('phenology', pf.sourceContent, builtFlatLines, hasNarrativeDirty, getOpts().api);
     }
     if (ruleObj) {
       out.rule = ruleObj;
@@ -34721,10 +36295,8 @@ function phenologyAuthoringCreateAdapter(deps) {
     const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
       ? inspected.narrativeContent
       : (entry.body || entry.content || '');
-    const dossier = narrativeSource
-      ? readLoreDossier(narrativeSource, 'phenology', pf.name)
-      : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-    const parsed = parseStudioYamlFields(phenologyAuthoringStripEntryHeader(narrativeSource, pf.name), 'phenology');
+    const parsed = studioReadEntryFields(opts?.api, 'phenology', narrativeSource, pf.name, { fallbackText: phenologyAuthoringStripEntryHeader(narrativeSource, pf.name) });
+    const dossier = parsed.dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '' };
     const fd = Object.assign({}, parsed.fields, dossier.fields || {}, effEntry.fields || {}, entry.fields || {});
     delete fd[pf.name];
     pf.imageUrl = studioNormalizeImageUrlInput(effEntry?.imageUrl || entry?.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');
@@ -35341,7 +36913,7 @@ function phenologyPreviewCreateRenderer({ getUI, getOpts, adapter }) {
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
         <div style="margin-top:4px;white-space:pre-wrap"><b>提示词预览：</b>${esc(live.cue || '')}</div>
       </div>` : ''}
-      ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'phenology')}
+      ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'phenology', getOpts().api)}
       ${renderStudioExportedJsonBlock(UI)}
     `;
 
@@ -35451,8 +37023,6 @@ function phenologyPreviewCreateRenderer({ getUI, getOpts, adapter }) {
 }
 
 // ---- ui/studio/resourceStudioPlugin.js ----
-const resourceStudioParseW3ResourceEntries = parseW3ResourceEntries;
-
 function resourceStudioStripEntryHeader(text, name) {
   return String(text || '').replace(/^背后的故事\s*[：:].*(?:\r?\n)/, '')
     .replace(new RegExp(`^${String(name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:：][^\\r\\n]*(?:\\r?\\n)?`), '');
@@ -35461,6 +37031,120 @@ function resourceStudioStripEntryHeader(text, name) {
 function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   const { getUI, getOpts, syncSavedEntryToCodex, setActiveStatus } = deps;
   const RESOURCE_STUDIO_IMAGE_ALIASES = ['图鉴配图', '配图', '插图', '图片'];
+
+  function resourceStudioEnsureRuleUi(form) {
+    const r = form._ruleUi || (form._ruleUi = {});
+    const defaults = { tempMin: 0, tempMax: 100, moistMin: 0, moistMax: 100, manaMin: 0, manaMax: 100 };
+    for (const [key, value] of Object.entries(defaults)) if (!Number.isFinite(Number(r[key]))) r[key] = value;
+    return r;
+  }
+
+  function resourceStudioResolveBiome(value, opts) {
+    const fn = opts?.api?.environment?.biomeLexResolve;
+    if (typeof fn === 'function' && typeof value === 'string') return fn(value);
+    return null;
+  }
+
+  function resourceStudioScanBiomes(value, opts) {
+    const fn = opts?.api?.environment?.biomeLexScan;
+    if (typeof fn === 'function' && typeof value === 'string') return fn(value);
+    return [];
+  }
+
+  function resourceStudioParsePeriods(value) {
+    const raw = String(value || '').trim();
+    if (!raw || /(?:全天|全日|不限)/.test(raw)) return null;
+    const aliases = { 清晨: 'morning', 早晨: 'morning', 正午: 'noon', 中午: 'noon', 黄昏: 'dusk', 傍晚: 'dusk', 夜晚: 'night', 夜间: 'night' };
+    const ids = CALENDAR_PERIOD_OPTIONS.filter(([id, label]) => raw.includes(id) || raw.includes(label)).map(([id]) => id);
+    for (const [label, id] of Object.entries(aliases)) if (raw.includes(label)) ids.push(id);
+    return ids.length ? [...new Set(ids)] : null;
+  }
+
+  function resourceStudioHydrateRuleUi(form, rule) {
+    const r = resourceStudioEnsureRuleUi(form);
+    const axes = rule && rule.plantAxisGate && rule.plantAxisGate.axes || {};
+    const ranges = { tempMin: axes.temperature?.[0], tempMax: axes.temperature?.[1], moistMin: axes.moisture?.[0], moistMax: axes.moisture?.[1], manaMin: axes.mana?.[0], manaMax: axes.mana?.[1] };
+    for (const [key, value] of Object.entries(ranges)) if (Number.isFinite(Number(value))) r[key] = Number(value);
+    return r;
+  }
+
+  function resourceStudioBuildRulePatch(domainId, form, opts) {
+    const isPlant = domainId === 'plant';
+    const r = resourceStudioEnsureRuleUi(form);
+    const rule = {};
+    if (String(form.category || '').trim()) rule.category = String(form.category).trim();
+    if (String(form.grade || '').trim()) rule.grade = String(form.grade).trim();
+    if (!isPlant && String(form.sourceCreature || '').trim()) rule.sourceCreature = String(form.sourceCreature).trim();
+    if (String(form.impactText || '').trim()) rule.impactText = String(form.impactText).trim();
+    if (isPlant && String(form.rarityLabel || '').trim()) rule.rarityLabel = String(form.rarityLabel).trim();
+    if (String(form.baseWeight || '').trim()) rule.baseWeight = Number(form.baseWeight);
+    rule.months = opts?.api?.authoring?.parseMonths?.(form.seasonText) || null;
+    rule.periods = resourceStudioParsePeriods(form.periodsText);
+    if (String(form.skyText || '').trim()) rule.skyText = String(form.skyText).trim();
+    rule.regionIds = !form.allRegions && Array.isArray(form.regionIds) && form.regionIds.length ? form.regionIds.slice() : null;
+    rule.subRegionIds = Array.isArray(form.subRegionIds) && form.subRegionIds.length ? form.subRegionIds.slice() : null;
+    rule.locationInRegion = String(form.citiesText || '').trim() || null;
+    rule.terrainTags = Array.isArray(form.terrains) && form.terrains.length ? form.terrains.slice() : null;
+    const axes = {};
+    for (const [key, path, minKey, maxKey] of [
+      ['temperature', 'plantAxisGate.axes.temperature', 'tempMin', 'tempMax'],
+      ['moisture', 'plantAxisGate.axes.moisture', 'moistMin', 'moistMax'],
+      ['mana', 'plantAxisGate.axes.mana', 'manaMin', 'manaMax']
+    ]) {
+      const min = Number(r[minKey]), max = Number(r[maxKey]);
+      if ((min > 0 || max < 100) || form._sources?.[path]) axes[key] = [min, max];
+      else if (form._sources?.[path]) axes[key] = null;
+    }
+    if (Object.keys(axes).length) rule.plantAxisGate = { axes };
+    return rule;
+  }
+
+  function resourceStudioSyncFormRule(domainId, form) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    resourceStudioEnsureRuleUi(form);
+    if (typeof form._rawOverrideContent === 'string') {
+      const inspected = studioInspectEntry(domainId, { name: form.name, comment: form.sourceEntry?.comment, content: form._rawOverrideContent }, opts);
+      form.rule = inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null;
+      return form.rule;
+    }
+    const snap = form._hydratedSnapshot;
+    const candidate = resourceStudioBuildRulePatch(domainId, form, opts);
+    if (!snap) {
+      const clean = xsmYamlMerge(candidate);
+      studioPruneUndefinedRuleLeaves(clean);
+      for (const key of Object.keys(clean)) if (clean[key] === null) delete clean[key];
+      if (clean.plantAxisGate) {
+        for (const key of Object.keys(clean.plantAxisGate.axes || {})) {
+          const range = clean.plantAxisGate.axes[key];
+          if (Array.isArray(range) && range[0] <= 0 && range[1] >= 100) delete clean.plantAxisGate.axes[key];
+        }
+        if (!Object.keys(clean.plantAxisGate.axes || {}).length) delete clean.plantAxisGate;
+      }
+      form.rule = Object.keys(clean).length ? clean : null;
+      return form.rule;
+    }
+    const changed = (a, b) => !xsmYamlEqual(a, b);
+    const pairs = [
+      ['category', 'category'], ['grade', 'grade'], ['sourceCreature', 'sourceCreature'], ['impactText', 'impactText'],
+      ['rarityLabel', 'rarityLabel'], ['baseWeight', 'baseWeight'], ['seasonText', 'months'], ['periodsText', 'periods'],
+      ['skyText', 'skyText'], ['citiesText', 'locationInRegion']
+    ];
+    for (const [key, path] of pairs) if (changed(form[key] || '', snap[key] || '')) studioMarkDirtyPath(form, path);
+    if (Boolean(form.allRegions) !== snap.allRegions || changed(form.regionIds || [], snap.regionIds || [])) studioMarkDirtyPath(form, 'regionIds');
+    if (changed(form.subRegionIds || [], snap.subRegionIds || [])) studioMarkDirtyPath(form, 'subRegionIds');
+    if (changed(form.terrains || [], snap.terrains || [])) studioMarkDirtyPath(form, 'terrainTags');
+    const ru = resourceStudioEnsureRuleUi(snap), r = resourceStudioEnsureRuleUi(form);
+    for (const [key, path] of [['tempMin', 'plantAxisGate.axes.temperature'], ['tempMax', 'plantAxisGate.axes.temperature'], ['moistMin', 'plantAxisGate.axes.moisture'], ['moistMax', 'plantAxisGate.axes.moisture'], ['manaMin', 'plantAxisGate.axes.mana'], ['manaMax', 'plantAxisGate.axes.mana']]) {
+      if (Number(r[key]) !== Number(ru[key])) studioMarkDirtyPath(form, path);
+    }
+    const merged = xsmYamlMerge(form._baselineExplicitRule || {});
+    for (const path of (form.dirtyPaths || []).filter(p => !p.startsWith('fields.'))) {
+      xsmYamlSet(merged, path.split('.'), xsmYamlGet(candidate, path.split('.')));
+    }
+    studioPruneUndefinedRuleLeaves(merged);
+    form.rule = Object.keys(merged).length ? merged : null;
+    return form.rule;
+  }
 
   function resourceStudioDefaultForm(domainId, baseBook) {
     const isPlant = domainId === 'plant';
@@ -35471,37 +37155,46 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       bindGlobal: false, ruleFormat: 'preserve', dirtyPaths: [], name: '', imageUrl: '',
       category: '', grade: '', refreshMode: '', sourceCreature: '', allRegions: true, regionIds: [],
       subRegionIds: [], subRegionsText: '', citiesText: '', terrains: [], seasonText: '全年皆可', periodsText: '',
+      baseWeight: '', rarityLabel: '', impactText: '', skyText: '',
       noteLabel: '', note: '', appearance: '', physicalTraits: '', acquisition: '', usage: '', statusMsg: '',
+      _ruleUi: {}, _baselineExplicitRule: {}, _sources: {}, _sourceDiagnostics: [],
       _preservedExtraFields: {}, _preservedExtraLines: [], _topStoryHeader: '', _hydratedSnapshot: null
     };
   }
 
   function resourceStudioSnapshot(form) {
+    const clone = value => Array.isArray(value) ? value.slice() : (value && typeof value === 'object' ? xsmYamlMerge(value) : (typeof value === 'boolean' ? value : String(value == null ? '' : value)));
     return Object.fromEntries(['name', 'imageUrl', 'category', 'grade', 'refreshMode', 'sourceCreature', 'allRegions', 'regionIds', 'terrains',
-      'subRegionsText', 'citiesText', 'seasonText', 'periodsText', 'noteLabel', 'note', 'appearance', 'physicalTraits', 'acquisition', 'usage']
-      .map(key => [key, Array.isArray(form[key]) ? form[key].slice() : (typeof form[key] === 'boolean' ? form[key] : String(form[key] == null ? '' : form[key]))]));
+      'subRegionsText', 'subRegionIds', 'citiesText', 'seasonText', 'periodsText', 'baseWeight', 'rarityLabel', 'impactText', 'skyText',
+      'noteLabel', 'note', 'appearance', 'physicalTraits', 'acquisition', 'usage', '_ruleUi']
+      .map(key => [key, clone(form[key])]));
   }
 
   function resourceStudioSource(domainId, entry) {
-    const direct = getLoreAuthorSource && getLoreAuthorSource(entry);
-    return direct || entry?.rawEntry || entry?.sourceEntry || (typeof entry?.content === 'string' && !entry?.rule ? entry : null)
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    try { const direct = opts?.api?.authoring?.resolveRawEntry?.(domainId, entry); if (direct) return direct; } catch (e) { /* use supplied source */ }
+    return entry?.rawEntry || entry?.sourceEntry || (typeof entry?.content === 'string' && !entry?.rule ? entry : null)
       || (typeof entry?.sourceContent === 'string' ? { content: entry.sourceContent, comment: entry.comment || entry.title } : null);
   }
 
   function resourceStudioBuildPayload(domainId, form, forEval) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
     const isPlant = domainId === 'plant';
+    resourceStudioSyncFormRule(domainId, form);
     const cleanName = String(form.name || '').trim() || (forEval ? `示例${isPlant ? '植物' : '材料'}` : '');
     const prefix = isPlant ? '[DLC][植物]' : '[DLC][材料]';
     const comment = form.sourceEntry?.comment && (!cleanName || form.sourceEntry.comment.includes(cleanName))
       ? form.sourceEntry.comment : `${prefix}[${cleanName || '未命名'}]`;
     if (typeof form._rawOverrideContent === 'string') {
+      const inspected = studioInspectEntry(domainId, { name: cleanName, comment, content: form._rawOverrideContent }, opts);
       return { ...form, _rawOverrideContent: undefined, name: cleanName, comment, content: form._rawOverrideContent,
-        sourceContent: form._rawOverrideContent, fields: {}, sourceEntry: form.sourceEntry };
+        sourceContent: form._rawOverrideContent, fields: {}, sourceEntry: form.sourceEntry,
+        rule: inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null,
+        ruleFormat: form.ruleFormat || 'preserve', dirtyPaths: (form.dirtyPaths || []).slice() };
     }
     const snap = form._hydratedSnapshot;
     const managed = ['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区',
-      '出现子区', '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '背后的故事', '旅人手记', form.noteLabel,
+      '出现子区', '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '触发时段', '活动时段', '天色前提', '影响', '稀有权重', '基础权重', '生态频率', '生态频度', '背后的故事', '旅人手记', form.noteLabel,
       '外观特征', '物理性状', isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...RESOURCE_STUDIO_IMAGE_ALIASES];
     const fields = Object.assign({}, form._preservedExtraFields || {});
     const regionNames = (!form.allRegions && Array.isArray(form.regionIds) && form.regionIds.length
@@ -35514,10 +37207,15 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fields['出现大区'] = form.allRegions ? '全大陆' : (regionNames.length ? regionNames.join('、') : '无');
     if (subNames) fields['出现子区'] = subNames;
     if (String(form.citiesText || '').trim()) fields['出现城市-区域'] = String(form.citiesText).trim();
-    const terrainText = (form.terrains || []).map(t => GEO_BIOME_LABELS[t] || t).join('、');
+    const terrainLabelById = Object.fromEntries(resolveStudioBiomeOptions(opts));
+    const terrainText = (form.terrains || []).map(t => terrainLabelById[t] || t).join('、');
     if (terrainText) fields['出现地貌'] = terrainText;
     if (String(form.seasonText || '').trim()) fields['时令'] = String(form.seasonText).trim();
     if (String(form.periodsText || '').trim()) fields['出现时段'] = String(form.periodsText).trim();
+    if (String(form.skyText || '').trim()) fields['天色前提'] = String(form.skyText).trim();
+    if (String(form.impactText || '').trim()) fields['影响'] = String(form.impactText).trim();
+    if (String(form.baseWeight || '').trim()) fields['稀有权重'] = String(form.baseWeight).trim();
+    if (isPlant && String(form.rarityLabel || '').trim()) fields['生态频率'] = String(form.rarityLabel).trim();
     const hasTopStory = Boolean(form._topStoryHeader);
     const cleanNote = String(form.note || '').trim().replace(/^["“]|["”]$/g, '');
     if (cleanNote && !hasTopStory) fields[String(form.noteLabel || '旅人手记')] = cleanNote;
@@ -35529,21 +37227,21 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     else delete fields['图鉴配图'];
     Object.keys(fields).forEach(key => { if (fields[key] == null || !String(fields[key]).trim()) delete fields[key]; });
     if (snap) {
-      const pairs = { name: '名称', imageUrl: '图鉴配图', category: isPlant ? '植物分类' : '材料分类', grade: '品质与层级',
-        refreshMode: '刷新模式', sourceCreature: '来源生物', subRegionsText: '出现子区', citiesText: '出现城市/区域',
-        seasonText: '时令', periodsText: '触发时段', note: form.noteLabel || '旅人手记', appearance: '外观特征',
+      const pairs = { name: '名称', imageUrl: '图鉴配图', refreshMode: '刷新模式', subRegionsText: '出现子区', note: form.noteLabel || '旅人手记', appearance: '外观特征',
         physicalTraits: '物理性状', acquisition: isPlant ? '获取与生长环境' : '获取与保存方式', usage: '特性与用途' };
       Object.entries(pairs).forEach(([key, field]) => { if (!xsmYamlEqual(form[key] || '', snap[key] || '')) studioMarkDirtyPath(form, `fields.${field}`); });
-      if (Boolean(form.allRegions) !== snap.allRegions || !xsmYamlEqual(form.regionIds || [], snap.regionIds || [])) studioMarkDirtyPath(form, 'fields.出现大区');
-      if (!xsmYamlEqual(form.terrains || [], snap.terrains || [])) studioMarkDirtyPath(form, 'fields.出现地貌');
       if (String(form.noteLabel || '') !== snap.noteLabel) studioMarkDirtyPath(form, `fields.${form.noteLabel || '旅人手记'}`);
     }
     const topHeaderLine = hasTopStory ? (cleanNote ? `背后的故事：“${cleanNote}”` : '') : '';
     const lines = [topHeaderLine, `${cleanName || '未命名'}:`, ...Object.entries(fields).map(([key, value]) => `  ${key}: ${value}`)];
-    const content = lines.filter(line => line !== '').join('\n');
-    const hasDirty = Boolean((form.dirtyPaths || []).length);
-    return { ...form, name: cleanName, comment, content: hasDirty ? content : (form.sourceContent ?? content),
-      sourceContent: form.sourceContent, sourceEntry: form.sourceEntry, fields, dirtyPaths: (form.dirtyPaths || []).slice() };
+    const pureContent = lines.filter(line => line !== '').join('\n');
+    const hasNarrativeDirty = (form.dirtyPaths || []).some(path => path.startsWith('fields.'));
+    const content = hasNarrativeDirty && typeof form.sourceContent === 'string'
+      ? studioComposeContentWithSourceRules(domainId, form.sourceContent, pureContent, true, opts?.api)
+      : (form.sourceContent ?? pureContent);
+    return { ...form, name: cleanName, comment, content,
+      sourceContent: form.sourceContent, sourceEntry: form.sourceEntry, fields, rule: form.rule || null,
+      ruleFormat: form.ruleFormat || 'preserve', dirtyPaths: (form.dirtyPaths || []).slice() };
   }
 
   function resourceStudioApplyEntry(domainId, form, entry) {
@@ -35551,10 +37249,11 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
     const raw = resourceStudioSource(domainId, entry);
     const sourceContent = typeof raw?.content === 'string' ? raw.content : (entry.sourceContent || entry.body || '');
-    const parsedRow = resourceStudioParseW3ResourceEntries([{ ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name,
-      content: sourceContent }]).all[0];
-    const eff = parsedRow || entry;
-    const parsed = parseStudioYamlFields(resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || ''));
+    const inspected = opts?.api?.authoring?.inspectEntry
+      ? studioInspectEntry(domainId, { ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name, content: sourceContent }, opts)
+      : null;
+    const eff = inspected?.entry || entry;
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, sourceContent, entry.name || eff.name || '', { fallbackText: resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || '') });
     const fd = Object.assign({}, parsed.fields, entry.fields || {}, eff.fields || {});
     const isPlant = domainId === 'plant';
     const fresh = resourceStudioDefaultForm(domainId, form);
@@ -35566,6 +37265,10 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.imageUrl = studioNormalizeImageUrlInput(eff.imageUrl || entry.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');
     fresh.category = fd[isPlant ? '植物分类' : '材料分类'] || eff.classification || entry.category || '';
     fresh.grade = fd['品质与层级'] || eff.grade || entry.grade || '';
+    fresh.baseWeight = inspected?.explicitRule?.baseWeight ?? fd['稀有权重'] ?? fd['基础权重'] ?? eff.baseWeight ?? '';
+    fresh.rarityLabel = inspected?.explicitRule?.rarityLabel || fd['生态频率'] || fd['生态频度'] || eff.rarityLabel || '';
+    fresh.impactText = inspected?.explicitRule?.impactText || fd['影响'] || eff.impactText || '';
+    fresh.skyText = inspected?.explicitRule?.skyText || fd['天色前提'] || eff.skyText || '';
     fresh.refreshMode = fd['刷新模式'] || '';
     fresh.sourceCreature = fd['来源生物'] || eff.sourceCreature || '';
     const rawRegionField = String(fd['出现大区'] || '').trim();
@@ -35574,7 +37277,9 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.subRegionIds = Array.isArray(eff.subRegionIds) ? eff.subRegionIds.slice() : parseSubRegionTextToIds(fd['出现子区'], opts);
     fresh.subRegionsText = fd['出现子区'] || '';
     fresh.citiesText = fd['出现城市-区域'] || fd['出现城市/区域'] || ''; 
-    fresh.terrains = Array.isArray(eff.biomeIds) && eff.biomeIds.length ? eff.biomeIds.map(id => biomeLexResolve(id) || id) : biomeLexScan(fd['出现地貌']);
+    fresh.terrains = Array.isArray(eff.biomeIds) && eff.biomeIds.length
+      ? eff.biomeIds.map(id => resourceStudioResolveBiome(id, opts) || id)
+      : resourceStudioScanBiomes(fd['出现地貌'], opts);
     fresh.seasonText = fd['时令'] || '全年皆可';
     fresh.periodsText = fd['出现时段'] || fd['触发时段'] || fd['活动时段'] || '';
     fresh.note = fd['旅人手记'] || fd['背后的故事'] || eff.travelerNote || entry.travelerNote || '';
@@ -35585,9 +37290,17 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     fresh.usage = fd['特性与用途'] || '';
     fresh._topStoryHeader = (/^背后的故事\s*[：:].*$/m.exec(sourceContent) || [''])[0];
     const managed = new Set(['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区', '出现子区',
-      '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '触发时段', '活动时段', '背后的故事', '旅人手记', fresh.noteLabel, '外观特征', '物理性状',
+      '出现城市-区域', '出现城市/区域', '出现地貌', '时令', '出现时段', '触发时段', '活动时段', '天色前提', '影响', '稀有权重', '基础权重', '生态频率', '生态频度', '背后的故事', '旅人手记', fresh.noteLabel, '外观特征', '物理性状',
       isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...RESOURCE_STUDIO_IMAGE_ALIASES]);
     fresh._preservedExtraFields = Object.fromEntries(Object.entries(fd).filter(([key, value]) => !managed.has(key) && value != null && String(value).trim()));
+    if (inspected) studioResetAuthoringState(fresh, inspected, raw || entry, opts);
+    else {
+      fresh._baselineExplicitRule = {};
+      fresh._sources = {};
+      fresh._sourceDiagnostics = [];
+      fresh._sourceFormat = 'plain';
+    }
+    resourceStudioHydrateRuleUi(fresh, inspected?.explicitRule || eff.rule || entry.rule || {});
     fresh._hydratedSnapshot = resourceStudioSnapshot(fresh);
     Object.assign(form, fresh);
     return form;
@@ -35610,6 +37323,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     function ensureDraft() {
       const UI = getUI();
       if (!UI[draftKey]) UI[draftKey] = resourceStudioDefaultForm(domainId, UI.devForm);
+      resourceStudioEnsureRuleUi(UI[draftKey]);
       return UI[draftKey];
     }
     function buildPayload(form, forEval) { return resourceStudioBuildPayload(domainId, form || ensureDraft(), forEval); }
@@ -35620,6 +37334,9 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         { key: 'name', type: 'text', label: `${label}名称`, rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: `data-aw-dev-${isPlant ? 'pl' : 'mat'}-inp="name"` },
         { key: 'category', type: 'text', label: isPlant ? '植物分类' : '材料分类', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'grade', type: 'text', label: '品质与层级', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'baseWeight', type: 'number', min: 0, step: 'any', label: 'XSM 稀有权重', placeholder: '留空保留原规则', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-w3res-weight="1"' },
+        ...(isPlant ? [{ key: 'rarityLabel', type: 'text', label: 'XSM 生态频率', placeholder: '如：偶见 / 罕见', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' }] : []),
+        { key: 'impactText', type: 'text', label: 'XSM 影响', placeholder: '如：魔力回升', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'imageUrl', type: 'text', label: '图鉴配图外链', placeholder: 'https://…（直链 URL，留空则无配图）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'refreshMode', type: 'select', label: '刷新模式', options: RESOURCE_AUTHORING_REFRESH_OPTIONS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel' },
         ...(!isPlant ? [{ key: 'sourceCreature', type: 'text', label: '来源生物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' }] : []),
@@ -35627,9 +37344,22 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         { key: 'subRegionIds', type: 'multiselect', label: '出现子区', options: resolveStudioSubRegionOptions(opts), rowClass: 'aw-dev-row' },
         { key: 'subRegionsText', type: 'text', label: '子区文本补充', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'citiesText', type: 'text', label: '出现城市/区域', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
-        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: GEO_BIOME_OPTIONS, rowClass: 'aw-dev-row' },
+        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: resolveStudioBiomeOptions(opts), rowClass: 'aw-dev-row' },
         { key: 'seasonText', type: 'text', label: '时令', placeholder: '全年皆可 / -3月、-4月', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
         { key: 'periodsText', type: 'text', label: '触发时段', placeholder: CALENDAR_PERIOD_OPTIONS.map(([,label])=>label).join('、'), rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'skyText', type: 'text', label: 'XSM 天色前提', placeholder: '如：雨后 / 任意', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        {
+          type: 'details-group', open: true,
+          summary: 'XSM 植物轴门控（与气象/生物/现象共用结构化规则协议）',
+          fields: [{
+            type: 'gated-range-group', key: 'w3res_ranges', rowClass: '',
+            items: [
+              { key: 'w3res_temp', label: '寒暑轴', minKey: '_ruleUi.tempMin', maxKey: '_ruleUi.tempMax', min: 0, max: 100, minAttrs: 'data-aw-dev-w3res-rule-min="temperature"', maxAttrs: 'data-aw-dev-w3res-rule-max="temperature"' },
+              { key: 'w3res_moist', label: '水汽轴', minKey: '_ruleUi.moistMin', maxKey: '_ruleUi.moistMax', min: 0, max: 100, minAttrs: 'data-aw-dev-w3res-rule-min="moisture"', maxAttrs: 'data-aw-dev-w3res-rule-max="moisture"' },
+              { key: 'w3res_mana', label: '魔力轴', minKey: '_ruleUi.manaMin', maxKey: '_ruleUi.manaMax', min: 0, max: 100, minAttrs: 'data-aw-dev-w3res-rule-min="mana"', maxAttrs: 'data-aw-dev-w3res-rule-max="mana"' }
+            ]
+          }]
+        },
         { key: 'note', type: 'textarea', label: '背后的故事 / 旅人手记', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
         { key: 'appearance', type: 'textarea', label: '外观特征', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
         ...(!isPlant ? [{ key: 'physicalTraits', type: 'textarea', label: '物理性状', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' }] : []),
@@ -35647,9 +37377,8 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       const canSave = !diagnostics.some(d => d.severity === 'error');
       const shortGrade = extractShortGradeLabel({ grade: rf.grade }, domainId) || rf.grade || '未定品级';
       const displaySeason = String(rf.seasonText || '全年皆可').replace(/(^|[、,，\s])-(\d{1,2}月)/g, '$1$2');
-      const parsedPreviewEntry = (resourceStudioParseW3ResourceEntries([
-        { uid: 0, comment: payload.comment, content: preview.content || payload.content || '' }
-      ], domainId)[0]) || {
+      const inspectedPreview = opts.api?.authoring?.inspectEntry?.(domainId, { uid: 0, comment: payload.comment, content: preview.content || payload.content || '' });
+      const parsedPreviewEntry = inspectedPreview?.entry || {
         name: rf.name || `未命名${label}`,
         domain: domainId,
         category: rf.category || '',
@@ -35683,27 +37412,48 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
           <span class="aw-tag-pill">${esc(isPlant ? '植物二创' : '材料二创')}</span>
         </div>
         ${cardHtml}
-        ${studioRenderRawAndDiagnosticsHtml(preview.title || payload.comment, preview.content || payload.content || '', domainId)}
+        ${studioRenderRawAndDiagnosticsHtml(preview.title || payload.comment, preview.content || payload.content || '', domainId, opts.api)}
         ${renderStudioExportedJsonBlock(UI)}`;
       if (onlyDynamic && previewEl.querySelector('[data-aw-w3res-preview="1"]')) previewEl.querySelector('[data-aw-w3res-preview="1"]').innerHTML = html;
       else previewEl.innerHTML = `<div data-aw-w3res-preview="1">${html}</div>`;
       studioBindRawEditorAndDiagnostics({ previewEl, formDiv: previewEl.parentElement, form: rf, domain: domainId, diagnostics, canSave,
-        onRawChange: raw => { rf._rawOverrideContent = raw; } });
+        onRawChange: raw => {
+          rf._rawOverrideContent = raw;
+          const reInspected = studioInspectEntry(domainId, { name: rf.name, comment: payload.comment, content: raw }, opts);
+          if (reInspected) {
+            rf._baselineExplicitRule = xsmYamlMerge(reInspected.explicitRule || {});
+            rf._sourceFormat = reInspected.sourceFormat || 'plain';
+            rf._sources = reInspected.sources || {};
+            rf._sourceDiagnostics = reInspected.diagnostics || [];
+          }
+          const nextPreview = opts.api?.authoring?.previewEntry
+            ? opts.api.authoring.previewEntry(domainId, buildPayload(rf, true))
+            : { content: raw, diagnostics: reInspected?.diagnostics || [], canSave: !(reInspected?.diagnostics || []).some(d => d.severity === 'error') };
+          const rawDiv = previewEl.querySelector('[data-aw-dev-raw="1"]');
+          if (rawDiv) rawDiv.textContent = nextPreview.content || raw;
+          const diagBox = previewEl.querySelector('[data-aw-dev-diagnostics="1"]');
+          if (diagBox) studioMountDiagnosticsDom(diagBox, nextPreview.diagnostics || [], line => studioFocusRawLine(previewEl, line));
+          rf._lastDiagnostics = nextPreview.diagnostics || [];
+          rf._lastCanSave = nextPreview.canSave !== false;
+        } });
     }
     function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
       const rf = ensureDraft(), opts = getOpts();
       if (!rf.targetBook && books.length) rf.targetBook = books[0];
       const schema = buildSchema();
-      formDiv.innerHTML = `${renderStudioWorldbookSection(rf, books)}${renderSchemaFormHtml(schema, rf)}<div>
+      formDiv.innerHTML = `${renderStudioWorldbookSection(rf, books)}${studioRenderFormatBarHtml(rf)}${renderSchemaFormHtml(schema, rf)}<div>
         <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-w3res-save="1">保存${label}到所选世界书</button>
         <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-w3res-reset="1">清空表单</button>
         <span class="aw-note-muted" data-aw-dev-status="1">${esc(rf.statusMsg || '')}</span></div>`;
       renderPreview(previewDiv, rf);
       syncBooksAsync(rf);
       bindStudioWorldbookEvents(formDiv, rf, rebuildStudio);
+      studioBindFormatBarEvents(formDiv, rf, () => renderPreview(previewDiv, rf));
       bindSchemaFormEvents(formDiv, schema, rf, (_values, changedKey) => {
+        rf._rawOverrideContent = null;
         if (changedKey === 'imageUrl') { rf.imageUrl = studioNormalizeImageUrlInput(rf.imageUrl); studioMarkDirtyPath(rf, 'fields.图鉴配图'); }
         if (changedKey === 'subRegionsText') rf.subRegionIds = parseSubRegionTextToIds(rf.subRegionsText, opts);
+        resourceStudioSyncFormRule(domainId, rf);
         renderPreview(previewDiv, rf, true);
       });
       const reset = formDiv.querySelector('[data-aw-dev-w3res-reset="1"]');
@@ -35719,6 +37469,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
           payload,
           formDiv,
           previewDiv,
+          renderPreview: (pDiv, formObj) => renderPreview(pDiv, formObj),
           setActiveStatus,
           syncSavedEntryToCodex,
           diagnostics,
@@ -35807,7 +37558,7 @@ function createPhenologyStudioPlugin(deps) {
         const exclClause = exclMatch ? exclMatch[1] : '';
         const names = resolveSubRegionNamesList(pf.subRegionIds || [], opts);
         const geo = resolveStudioEffectiveGeo(opts);
-        const subParents = new Set((pf.subRegionIds || []).map(sid => subById[sid] && subById[sid].regionId).filter(Boolean));
+        const subParents = new Set((pf.subRegionIds || []).map(sid => geo.subRegionById?.[sid]?.regionId).filter(Boolean));
         const hasWholeMacro = !pf.allRegions && Array.isArray(pf.regionIds) && pf.regionIds.some(rid => !subParents.has(rid));
         let nextTxt = '';
         if (names.length > 0) {
@@ -35887,7 +37638,7 @@ function createPhenologyStudioPlugin(deps) {
 // ---- ui/studio/manifestAndCustomPlugin.js ----
 const DEFAULT_CUSTOM_ENABLED_SIGNALS = ['axis.temperature', 'axis.moisture', 'axis.mana'];
 
-function deriveDependsOnDomains(enabledSignals) {
+function deriveDependsOnDomains(enabledSignals, api) {
   const deps = new Set();
   (Array.isArray(enabledSignals) ? enabledSignals : []).forEach(id => {
     if (typeof id !== 'string') return;
@@ -35895,7 +37646,7 @@ function deriveDependsOnDomains(enabledSignals) {
     else if (id.startsWith('upstream.weather')) deps.add('weather');
     else if (id.startsWith('upstream.creature')) deps.add('creature');
     else {
-      const spec = getDomainSignal(id);
+      const spec = api?.authoring?.getDomainSignal?.(id);
       if (spec && Array.isArray(spec.dependsOnDomains)) {
         spec.dependsOnDomains.forEach(d => deps.add(d === 'phenomena' ? 'phenology' : d));
       }
@@ -35906,6 +37657,12 @@ function deriveDependsOnDomains(enabledSignals) {
 
 function createManifestAndCustomPlugin(deps) {
   const { getUI, getHost, getOpts, syncSavedEntryToCodex, setActiveStatus, triggerRender } = deps;
+  const authoringApi = () => getOpts()?.api?.authoring;
+  const getDomainSignal = id => authoringApi()?.getDomainSignal?.(id) || null;
+  const listDomainSignals = () => authoringApi()?.listDomainSignals?.() || [];
+  const resolveSignalOptions = id => authoringApi()?.resolveSignalOptions?.(id) || [];
+  const normalizeCustomRule = raw => authoringApi()?.normalizeCustomRuleValue?.(raw) || {};
+  const readAstariaRuleBlock = (content, protocol = 'rules', options = {}) => authoringApi()?.readRuleBlock?.(content, protocol, options) || {};
 
   function createDefaultManifestForm(baseBook) {
     return {
@@ -35960,7 +37717,7 @@ function createManifestAndCustomPlugin(deps) {
         if (fd && !fd.slot) fd.slot = inferCustomFieldSlot(fd, idx, mf.fields);
       });
     }
-    mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals);
+    mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals, getOpts()?.api);
     return mf;
   }
 
@@ -35992,7 +37749,7 @@ function createManifestAndCustomPlugin(deps) {
     const enabledSignals = Array.isArray(mf.enabledSignals) && mf.enabledSignals.length
       ? [...new Set(mf.enabledSignals.filter(s => typeof s === 'string' && s.trim()))]
       : [...DEFAULT_CUSTOM_ENABLED_SIGNALS];
-    const dependsOnDomains = deriveDependsOnDomains(enabledSignals);
+    const dependsOnDomains = deriveDependsOnDomains(enabledSignals, getOpts()?.api);
     const resolvedLayout = resolveCustomManifestLayout({ fields, layout: mf.layout });
     const validFieldKeys = new Set(fields.map(f => f.key));
     const layout = {
@@ -36105,7 +37862,7 @@ function createManifestAndCustomPlugin(deps) {
     if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
     const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || entry.sourceContent || '';
-    const parsed = parseStudioYamlFields(rawBody);
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, rawBody, entry.name || '');
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
     xf.sourceContent = rawBody;
     xf.sourceEntry = entry.rawEntry || entry.sourceEntry || (rawBody ? { comment: entry.comment || entry.title, content: rawBody } : undefined);
@@ -36458,7 +38215,7 @@ function createManifestAndCustomPlugin(deps) {
 
   function renderManifestSignalSelectorHtml(mf, opts) {
     const allSignals = (opts.api?.authoring?.listDomainSignals ? opts.api.authoring.listDomainSignals() : listDomainSignals()) || [];
-    const presets = (opts.api?.authoring?.getDomainSignalPresets ? opts.api.authoring.getDomainSignalPresets() : DOMAIN_SIGNAL_PRESETS) || {};
+    const presets = authoringApi()?.getDomainSignalPresets?.() || {};
     const enabledSet = new Set(Array.isArray(mf.enabledSignals) ? mf.enabledSignals : DEFAULT_CUSTOM_ENABLED_SIGNALS);
 
     const groups = [
@@ -36487,7 +38244,7 @@ function createManifestAndCustomPlugin(deps) {
       </div>`;
     }).join('');
 
-    const depsList = deriveDependsOnDomains(Array.from(enabledSet));
+    const depsList = deriveDependsOnDomains(Array.from(enabledSet), getOpts()?.api);
     return `<details class="aw-dev-rule-box" data-aw-dev-m-signals-box="1" open>
       <summary>本域启用的触发条件维度（已选 ${enabledSet.size} 项 · 写词条时自动生成控件）</summary>
       <div class="aw-dev-rule-body">
@@ -36675,14 +38432,14 @@ function createManifestAndCustomPlugin(deps) {
       };
     });
 
-    const presets = (opts.api?.authoring?.getDomainSignalPresets ? opts.api.authoring.getDomainSignalPresets() : DOMAIN_SIGNAL_PRESETS) || {};
+    const presets = authoringApi()?.getDomainSignalPresets?.() || {};
     formDiv.querySelectorAll('[data-aw-dev-m-preset]').forEach(btn => {
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const pName = btn.getAttribute('data-aw-dev-m-preset');
         if (pName && Array.isArray(presets[pName])) {
           mf.enabledSignals = [...presets[pName]];
-          mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals);
+          mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals, getOpts()?.api);
           rebuildStudio();
         }
       };
@@ -36697,7 +38454,7 @@ function createManifestAndCustomPlugin(deps) {
         if (chk.checked) set.add(sigId);
         else set.delete(sigId);
         mf.enabledSignals = Array.from(set);
-        mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals);
+        mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals, getOpts()?.api);
         const lbl = chk.parentElement;
         if (lbl && lbl.classList) {
           if (chk.checked) lbl.classList.add('aw-chip--on');
@@ -37123,6 +38880,182 @@ function createManifestAndCustomPlugin(deps) {
   };
 }
 
+// ---- ui/studio/studioBuiltinPlugins.js ----
+function studioAuthoringDomainList(opts) {
+  const api = opts && opts.api;
+  const rows = new Map();
+  if (typeof api?.authoring?.listDomains === 'function') {
+    try {
+      for (const row of api.authoring.listDomains() || []) {
+        if (row && typeof row.id === 'string') rows.set(row.id, row);
+      }
+    } catch (e) { /* descriptor discovery below remains authoritative */ }
+  }
+  const domains = typeof api?.domains?.list === 'function' ? api.domains.list() : [];
+  for (const domain of Array.isArray(domains) ? domains : []) {
+    if (!domain?.id || typeof api?.authoring?.getDomainMeta !== 'function') continue;
+    try {
+      if (api.authoring.getDomainMeta(domain.id)) rows.set(domain.id, { ...rows.get(domain.id), ...domain });
+    } catch (e) { /* domain is not authorable */ }
+  }
+  return Array.from(rows.values());
+}
+
+function studioNormalizeAuthoringRows(domainId, rows, opts) {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map(entry => {
+    if (!entry || typeof entry !== 'object') return entry;
+    try {
+      const inspected = studioInspectEntry(domainId, entry, opts);
+      return inspected ? { ...(inspected.entry || {}), ...entry } : (inspected || entry);
+    } catch (e) { return entry; }
+  });
+}
+
+function studioCatalogRows(opts, domainId, subkind) {
+  const api = opts && opts.api;
+  let catalog = null;
+  try { catalog = api?.domains?.getCatalog?.(domainId) || null; } catch (e) { catalog = null; }
+  let rows = Array.isArray(catalog) ? catalog : (catalog && (catalog.all || catalog.entries || catalog.enabled)) || [];
+  rows = studioNormalizeAuthoringRows(domainId, rows, opts);
+  if (subkind) rows = rows.filter(entry => entry && entry.subkind === subkind);
+  return rows;
+}
+
+function studioBuiltinListEntries(domainId, opts) {
+  if (domainId === 'weather') {
+    const catalog = opts?.api?.domains?.getCatalog?.('weather');
+    return (catalog && (catalog.enabled || catalog.all)) || [];
+  }
+  if (domainId === 'creature' || domainId === 'phenology') {
+    const evaluated = opts?.api?.domains?.getEvaluatedState?.(domainId);
+    if (evaluated && Array.isArray(evaluated.entries) && evaluated.entries.length) return studioNormalizeAuthoringRows(domainId, evaluated.entries, opts);
+    return studioCatalogRows(opts, domainId);
+  }
+  if (domainId === 'plant') return studioCatalogRows(opts, 'material', 'plant');
+  if (domainId === 'material') return studioCatalogRows(opts, 'material').filter(entry => entry && entry.subkind !== 'plant');
+  return studioCatalogRows(opts, domainId);
+}
+
+function registerBuiltinStudioPlugins(registry, deps) {
+  const disposers = [];
+  const register = definition => disposers.push(registry.registerPlugin(definition));
+  const weather = createWeatherStudioPlugin(deps);
+  const creature = createCreatureStudioPlugin(deps);
+  const phenology = createPhenologyStudioPlugin(deps);
+  const plant = createW3ResourceStudioPlugin('plant', deps);
+  const material = createW3ResourceStudioPlugin('material', deps);
+  const custom = createManifestAndCustomPlugin(deps);
+
+  const common = {
+    capabilities: ['authoring', 'xsm'],
+    getDraft: domainId => null,
+    hydrate: (domainId, entry) => null,
+    buildExportSpec: domainId => null,
+    mount: (domainId, paneCtx) => null
+  };
+
+  register({
+    ...common, id: 'weather', label: '天象', tabLabel: '天象二创', order: 10,
+    plugin: weather, searchPlaceholder: '筛天象/大区/层级…',
+    listEntries: (_domainId, opts) => studioBuiltinListEntries('weather', opts),
+    getDraft: () => weather.ensureDraft(),
+    hydrate: (_domainId, entry) => weather.applyEntryToDraft(entry),
+    buildExportSpec: () => weather.buildExportSpec(),
+    mount: (_domainId, paneCtx) => weather.mountPane(paneCtx),
+    onEntryLoaded: (_domainId, name, ui) => { ui.codexSelectedName = name; }
+  });
+  register({
+    ...common, id: 'creature', label: '魔物', tabLabel: '魔物二创', order: 20,
+    plugin: creature, searchPlaceholder: '筛魔物/分类/栖息地…',
+    listEntries: (_domainId, opts) => studioBuiltinListEntries('creature', opts),
+    getDraft: () => creature.ensureDraft(),
+    hydrate: (_domainId, entry) => creature.applyEntryToDraft(entry),
+    buildExportSpec: () => creature.buildExportSpec(),
+    mount: (_domainId, paneCtx) => creature.mountPane(paneCtx),
+    onEntryLoaded: (_domainId, name, ui) => { if (ui.creatureCodex) ui.creatureCodex.selected = name; }
+  });
+  register({
+    ...common, id: 'phenology', label: '现象', tabLabel: '现象二创', order: 30,
+    plugin: phenology, searchPlaceholder: '筛现象/趋势/地域…',
+    listEntries: (_domainId, opts) => studioBuiltinListEntries('phenology', opts),
+    getDraft: () => phenology.ensureDraft(),
+    hydrate: (_domainId, entry) => phenology.applyEntryToDraft(entry),
+    buildExportSpec: () => phenology.buildExportSpec(),
+    mount: (_domainId, paneCtx) => phenology.mountPane(paneCtx),
+    onEntryLoaded: (_domainId, name, ui) => { ui.phenologySelectedId = name; }
+  });
+  register({
+    ...common, id: 'plant', label: '植物', tabLabel: '植物二创', order: 40,
+    plugin: plant, searchPlaceholder: '筛植物/分类/地貌…',
+    listEntries: (_domainId, opts) => studioBuiltinListEntries('plant', opts),
+    getDraft: () => plant.ensureDraft(),
+    hydrate: (_domainId, entry) => plant.applyEntryToDraft(entry),
+    buildExportSpec: () => plant.buildExportSpec(),
+    mount: (_domainId, paneCtx) => plant.mountPane(paneCtx),
+    onEntryLoaded: (_domainId, name, ui) => { if (ui.creatureCodex) Object.assign(ui.creatureCodex, { subkind: 'plant', selected: name }); }
+  });
+  register({
+    ...common, id: 'material', label: '材料', tabLabel: '材料二创', order: 50,
+    plugin: material, searchPlaceholder: '筛材料/分类/品质…',
+    listEntries: (_domainId, opts) => studioBuiltinListEntries('material', opts),
+    getDraft: () => material.ensureDraft(),
+    hydrate: (_domainId, entry) => material.applyEntryToDraft(entry),
+    buildExportSpec: () => material.buildExportSpec(),
+    mount: (_domainId, paneCtx) => material.mountPane(paneCtx),
+    onEntryLoaded: (_domainId, name, ui) => { if (ui.materialCodex) ui.materialCodex.selected = name; }
+  });
+
+  const manifestAdapter = {
+    mountPane: paneCtx => custom.mountManifestPane(paneCtx),
+    ensureDraft: () => custom.ensureManifestDraft(),
+    applyEntryToDraft: entry => Object.assign(custom.ensureManifestDraft(), entry),
+    buildExportSpec: () => {
+      const clean = custom.buildCleanManifest(custom.ensureManifestDraft());
+      return { domain: 'weather', entries: [], manifest: clean, fileName: clean.id || 'astaria-domain-manifest' };
+    },
+    renderPreview: () => {}
+  };
+  register({
+    ...common, id: '__manifest__', label: '图鉴域', tabLabel: '＋ 新建/管理图鉴域', order: 90,
+    plugin: manifestAdapter, searchPlaceholder: '筛域定义…',
+    listEntries: () => studioAuthoringDomainList(deps.getOpts?.() || {}).map(domain => {
+      const meta = deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domain.id) || {};
+      return { name: `${meta.label || domain.label || domain.id} (${domain.id})`, _manifest: meta };
+    }),
+    getDraft: () => custom.ensureManifestDraft(),
+    hydrate: (_domainId, entry) => Object.assign(custom.ensureManifestDraft(), entry._manifest || entry),
+    buildExportSpec: () => manifestAdapter.buildExportSpec(),
+    mount: (_domainId, paneCtx) => custom.mountManifestPane(paneCtx)
+  });
+
+  const customAdapter = {
+    mountPane: paneCtx => custom.mountCustomDomainPane(paneCtx.domainId, paneCtx),
+    ensureDraft: domainId => custom.ensureCustomDomainDraft(domainId, deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}),
+    applyEntryToDraft: (domainId, entry) => custom.applyEntryToCustomDraft(domainId, entry, deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}),
+    buildExportSpec: domainId => {
+      const meta = deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {};
+      const draft = custom.ensureCustomDomainDraft(domainId, meta);
+      return { domain: domainId, entries: [custom.buildCustomDomainPayload(domainId, draft, meta, true)], manifest: meta, fileName: draft.name || domainId };
+    },
+    renderPreview: () => {}
+  };
+  register({
+    ...common, id: '__custom__', label: '自定义域', tabVisible: false, order: 100,
+    plugin: customAdapter, searchPlaceholder: '筛词条/关键词…',
+    matchesDomain: domainId => Boolean(domainId && domainId !== '__manifest__' && deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId)),
+    listEntries: domainId => studioCatalogRows(deps.getOpts?.() || {}, domainId),
+    getDraft: domainId => customAdapter.ensureDraft(domainId),
+    hydrate: (domainId, entry) => customAdapter.applyEntryToDraft(domainId, entry),
+    buildExportSpec: domainId => customAdapter.buildExportSpec(domainId),
+    mount: (domainId, paneCtx) => custom.mountCustomDomainPane(domainId, paneCtx)
+  });
+
+  return function unregisterBuiltinStudioPlugins() {
+    for (const dispose of disposers.reverse()) dispose();
+  };
+}
+
 // ---- ui/pages/devStudioSubview.js ----
 const STUDIO_WEATHER_TIER_TEXT = {
   region: '大区 自然 奇观 地域',
@@ -37144,48 +39077,16 @@ function ensureStudioLoadSearchMap(UI) {
 function buildStudioLoadHaystack(domainId, entry, origIdx) {
   if (!entry || typeof entry !== 'object') return '';
   const parts = [
-    entry.name,
-    entry.id,
-    entry.codexId,
-    `#${origIdx}`,
-    entry.category,
-    entry.categoryLabel,
-    entry.summary
+    entry.name, entry.id, entry.codexId, `#${origIdx}`, entry.category, entry.categoryLabel,
+    entry.classification, entry.lineage, entry.levelLabel, entry.tier, entry.rarityLabel,
+    entry.habitat, entry.severityLabel, entry.grade, entry.summary, entry.weatherCondition,
+    entry.body, entry.content, entry.sourceContent,
+    ...(Array.isArray(entry.regionIds) ? entry.regionIds : []),
+    ...(Array.isArray(entry.subRegionIds) ? entry.subRegionIds : []),
+    ...(Array.isArray(entry.tags) ? entry.tags : []),
+    ...(entry.fields && typeof entry.fields === 'object' ? Object.values(entry.fields) : []),
+    ...(entry._manifest ? [entry._manifest.id, entry._manifest.label] : [])
   ];
-  if (domainId === 'weather') {
-    parts.push(entry.tier, STUDIO_WEATHER_TIER_TEXT[entry.tier] || '', entry.weatherCondition);
-    if (Array.isArray(entry.regionIds)) {
-      entry.regionIds.forEach(rid => {
-        parts.push(rid);
-        const r = REGIONS.find(x => x.id === rid);
-        if (r) parts.push(r.name, r.shortName);
-      });
-    }
-    if (Array.isArray(entry.subRegionIds)) parts.push(entry.subRegionIds.join(' '));
-  } else if (domainId === 'creature') {
-    parts.push(entry.classification, entry.lineage, entry.levelLabel, entry.tier, entry.rarityLabel, entry.habitat);
-    const cRegs = (entry.geography && entry.geography.regionIds) || entry.regionIds;
-    if (Array.isArray(cRegs)) {
-      cRegs.forEach(rid => {
-        parts.push(rid);
-        const r = REGIONS.find(x => x.id === rid);
-        if (r) parts.push(r.name, r.shortName);
-      });
-    }
-    const rawC = String(entry.body || entry.content || '');
-    const cMeta = rawC.match(/^\s*(?:生物分类|生命层级|生态频度|罕见度|稀有度|栖息地)\s*[:：]\s*(.+)$/gm);
-    if (cMeta) parts.push(cMeta.join(' '));
-  } else if (domainId === 'phenology') {
-    parts.push(entry.severityLabel, entry.categoryLabel);
-    const rawP = String(entry.body || entry.content || '');
-    const pMeta = rawP.match(/^\s*(?:现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令)\s*[:：]\s*(.+)$/gm);
-    if (pMeta) parts.push(pMeta.join(' '));
-  } else {
-    parts.push(entry.category, entry.classification, entry.grade);
-    if (entry._manifest) parts.push(entry._manifest.id, entry._manifest.label);
-    if (Array.isArray(entry.tags)) parts.push(entry.tags.join(' '));
-    if (entry.fields && typeof entry.fields === 'object') parts.push(Object.values(entry.fields).join(' '));
-  }
   return parts.filter(Boolean).join(' ').toLowerCase();
 }
 
@@ -37207,18 +39108,18 @@ function createDevStudioController(ctx) {
     else if (typeof c.requestRender === 'function') c.requestRender(force);
   }
 
-  function getAuthoringMeta() {
-    const apiMeta = getOpts().api?.authoring?.getDomainMeta?.('weather');
-    return {
-      DEV_TIER_META: (apiMeta && apiMeta.DEV_TIER_META) || DEV_TIER_META,
-      COVENANT_CLAUSES: (apiMeta && apiMeta.COVENANT_CLAUSES) || COVENANT_CLAUSES,
-      createDefaultDevForm: (apiMeta && apiMeta.createDefaultDevForm) || createDefaultDevForm,
-      buildAuthoringGuideText: (apiMeta && apiMeta.buildAuthoringGuideText) || buildAuthoringGuideText
-    };
+  function getAuthoringMeta(domainId) {
+    const authoring = getOpts().api?.authoring;
+    const apiMeta = authoring?.getDomainMeta?.(domainId || getUI().devActiveDomain || 'weather');
+    const defaults = typeof authoring?.createDefaultDevForm === 'function'
+      ? { createDefaultDevForm: authoring.createDefaultDevForm.bind(authoring) }
+      : {};
+    if (typeof authoring?.buildAuthoringGuideText === 'function') defaults.buildAuthoringGuideText = authoring.buildAuthoringGuideText.bind(authoring);
+    return { ...(apiMeta || {}), ...defaults };
   }
 
   function isDevEditionAvailable() {
-    return Boolean(getOpts().api?.authoring?.previewEntry) || typeof buildTavernWorldbookEntry === 'function';
+    return Boolean(getOpts().api?.authoring?.previewEntry);
   }
 
   function isPlayerEdition() {
@@ -37231,18 +39132,18 @@ function createDevStudioController(ctx) {
     return UI.devActiveDomain;
   }
 
+  const studioRegistry = createStudioPluginRegistry();
+
+  function resolveStudioPlugin(domainId) {
+    return studioRegistry.resolve(domainId, getOpts());
+  }
+
   function syncSavedEntryToCodex(domainId, entryName) {
     const UI = getUI();
     const clean = String(entryName || '').trim();
     if (!clean) return;
-    if (domainId === 'weather') UI.codexSelectedName = clean;
-    else if (domainId === 'creature' && UI.creatureCodex) UI.creatureCodex.selected = clean;
-    else if (domainId === 'plant' && UI.creatureCodex) {
-      UI.creatureCodex.subkind = 'plant';
-      UI.creatureCodex.selected = clean;
-    } else if (domainId === 'material' && UI.materialCodex) {
-      UI.materialCodex.selected = clean;
-    } else if (domainId === 'phenology') UI.phenologySelectedId = clean;
+    const definition = resolveStudioPlugin(domainId);
+    if (definition && typeof definition.onEntryLoaded === 'function') definition.onEntryLoaded(domainId, clean, UI);
     if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
       const st = c.pageRegistry.getPageState(domainId);
       if (st) st.selectedId = clean;
@@ -37256,26 +39157,10 @@ function createDevStudioController(ctx) {
     }
   }
 
-  let weatherPlugin;
-  let creaturePlugin;
-  let phenologyPlugin;
-  let plantPlugin;
-  let materialPlugin;
-  let customPlugin;
-
   function setActiveStatus(formDiv, domainId, msg) {
-    const opts = getOpts();
-    if (domainId === 'weather') weatherPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'creature') creaturePlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'phenology') phenologyPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'plant') plantPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'material') materialPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === '__manifest__') customPlugin.ensureManifestDraft().statusMsg = msg;
-    else if (String(domainId).startsWith('custom_')) {
-      let m = {};
-      try { m = opts.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { m = {}; }
-      customPlugin.ensureCustomDomainDraft(domainId, m).statusMsg = msg;
-    }
+    const definition = resolveStudioPlugin(domainId);
+    const draft = definition && typeof definition.getDraft === 'function' ? definition.getDraft(domainId) : null;
+    if (draft) draft.statusMsg = msg;
     const stEl = formDiv && formDiv.querySelector ? formDiv.querySelector('[data-aw-dev-status]') : null;
     if (stEl) stEl.textContent = msg;
   }
@@ -37293,102 +39178,24 @@ function createDevStudioController(ctx) {
   };
 
   const covenantHelper = createStudioCovenantHelper(sharedDeps);
-  weatherPlugin = createWeatherStudioPlugin(sharedDeps);
-  creaturePlugin = createCreatureStudioPlugin(sharedDeps);
-  phenologyPlugin = createPhenologyStudioPlugin(sharedDeps);
-  plantPlugin = createW3ResourceStudioPlugin('plant', sharedDeps);
-  materialPlugin = createW3ResourceStudioPlugin('material', sharedDeps);
-  customPlugin = createManifestAndCustomPlugin(sharedDeps);
-
-  const builtinPlugins = {
-    weather: weatherPlugin,
-    creature: creaturePlugin,
-    phenology: phenologyPlugin,
-    plant: plantPlugin,
-    material: materialPlugin
-  };
-
-  studioWarmupAuthorSources(getHost(), getOpts());
-  if (ctx.opts && ctx.opts.api && ctx.opts.api.store && typeof ctx.opts.api.store.subscribe === 'function') {
-    try {
-      ctx.opts.api.store.subscribe(['catalog', 'snapshot'], () => {
-        studioWarmupAuthorSources(getHost(), getOpts());
-      });
-    } catch (e) { /* ignore */ }
-  }
+  const unregisterBuiltins = registerBuiltinStudioPlugins(studioRegistry, sharedDeps);
 
   function listCatalogEntriesForDomain(domainId) {
-    const opts = getOpts();
-    const domains = opts.api && opts.api.domains;
-    if (domainId === 'weather') {
-      const cat = (domains && domains.getCatalog && domains.getCatalog('weather'))
-        || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
-      return (cat && (cat.enabled || cat.all)) || [];
-    }
-    if (domainId === 'creature') {
-      const ev = domains && domains.getEvaluatedState && domains.getEvaluatedState('creature');
-      if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
-      const cat = domains && domains.getCatalog && domains.getCatalog('creature');
-      if (cat && (cat.entries || cat.all)) return cat.entries || cat.all;
-      const st = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
-      return (st && st.entries) || [];
-    }
-    if (domainId === 'phenology') {
-      const ev = (domains && domains.getEvaluatedState && domains.getEvaluatedState('phenology'))
-        || (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null);
-      if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
-      const cat = domains && domains.getCatalog && domains.getCatalog('phenology');
-      return (cat && cat.all) || [];
-    }
-    if (domainId === 'plant' || domainId === 'material') {
-      const cat = domains && domains.getCatalog && domains.getCatalog('material');
-      const rows = (cat && (cat.all || cat.entries)) || [];
-      return rows.filter(entry => domainId === 'plant' ? entry.subkind === 'plant' : entry.subkind !== 'plant');
-    }
-    if (domainId === '__manifest__') {
-      const list = (domains && domains.list && domains.list()) || [];
-      return list.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => {
-        const m = opts.api?.authoring?.getDomainMeta?.(d.id) || {};
-        return { name: `${m.label || d.label || d.id} (${d.id})`, _manifest: m };
-      });
-    }
-    if (typeof domainId === 'string' && domainId.startsWith('custom_')) {
-      const cat = domains && domains.getCatalog && domains.getCatalog(domainId);
-      return (cat && cat.all) || [];
-    }
+    const definition = resolveStudioPlugin(domainId);
+    if (definition && typeof definition.listEntries === 'function') return definition.listEntries(domainId, getOpts()) || [];
     return [];
   }
 
   function hydrateEntryIntoDomain(domainId, entry) {
-    const opts = getOpts();
     const UI = getUI();
+    const definition = resolveStudioPlugin(domainId);
+    if (!definition) return;
     UI.devLastExportedJson = '';
-    if (builtinPlugins[domainId]) {
-      const labels = { weather: '天象', creature: '魔物', phenology: '现象', plant: '植物', material: '材料' };
-      const rawAuthor = studioResolveRawAuthorEntry(domainId, entry, opts);
-      builtinPlugins[domainId].applyEntryToDraft(entry);
-      const draft = builtinPlugins[domainId].ensureDraft();
-      draft.statusMsg = `✓ 已载入${labels[domainId]}「${draft.name || entry.name || ''}」`;
-      if (!rawAuthor && entry && typeof entry === 'object' && (entry.rule || entry.ecologicalProfile || entry.fragments)) {
-        studioWarmupAuthorSources(getHost(), opts, () => {
-          const recovered = studioResolveRawAuthorEntry(domainId, entry, opts);
-          if (recovered) {
-            builtinPlugins[domainId].applyEntryToDraft(entry);
-            builtinPlugins[domainId].ensureDraft().statusMsg = `✓ 已载入${labels[domainId]}「${entry.name || ''}」`;
-            triggerRender(true);
-          }
-        });
-      }
-    } else if (domainId === '__manifest__' && entry._manifest) {
-      const mf = customPlugin.ensureManifestDraft();
-      Object.assign(mf, entry._manifest, { statusMsg: `✓ 已载入域定义「${entry._manifest.label || entry._manifest.id}」` });
-    } else if (String(domainId).startsWith('custom_')) {
-      let meta = {};
-      try { meta = opts.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { meta = {}; }
-      customPlugin.applyEntryToCustomDraft(domainId, entry, meta);
-      customPlugin.ensureCustomDomainDraft(domainId, meta).statusMsg = `✓ 已载入词条「${entry.name}」`;
-    }
+    if (typeof definition.hydrate === 'function') definition.hydrate(domainId, entry);
+    const draft = typeof definition.getDraft === 'function' ? definition.getDraft(domainId) : null;
+    if (draft) draft.statusMsg = `✓ 已载入${definition.label || '词条'}「${draft.name || entry.name || ''}」`;
   }
+
 
   function openAndLoadEntry(domainId, entryOrId) {
     if (!isDevEditionAvailable()) return false;
@@ -37448,19 +39255,16 @@ function createDevStudioController(ctx) {
     const host = getHost();
     const opts = getOpts();
 
-    const rawBooks = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
-      ? UI._devBooksCache
-      : listAvailableWorldbooks(host);
-    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
+    const rawBooks = Array.isArray(UI._devBooksCache) ? UI._devBooksCache : [];
+    const books = rawBooks.filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
 
-    const customDomains = ((opts.api && opts.api.domains && opts.api.domains.list && opts.api.domains.list()) || [])
-      .filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_'));
-
-    const builtinDomains = new Set(['weather', 'creature', 'phenology', 'plant', 'material', '__manifest__']);
+    const customDomains = studioAuthoringDomainList(opts).filter(domain => !studioRegistry.getPlugin(domain.id));
+    const builtinTabs = studioRegistry.list({ tabVisible: true });
+    const activeDefinition = resolveStudioPlugin(getActiveDomain());
     let activeDomain = getActiveDomain();
-    if (!builtinDomains.has(activeDomain) && !customDomains.some(d => d.id === activeDomain)) {
-      activeDomain = 'weather';
-      UI.devActiveDomain = 'weather';
+    if (!activeDefinition && !customDomains.some(d => d.id === activeDomain)) {
+      activeDomain = builtinTabs[0]?.id || '__manifest__';
+      UI.devActiveDomain = activeDomain;
     }
 
     const geoRev = resolveStudioGeoRevision(opts);
@@ -37487,7 +39291,8 @@ function createDevStudioController(ctx) {
       const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}|geo:${geoRev}`;
       if (shell.bodyDiv._awStudioEnvSig !== envSig) {
         shell.bodyDiv._awStudioEnvSig = envSig;
-        if (builtinPlugins[activeDomain]) builtinPlugins[activeDomain].renderPreview(existingPreviewEl);
+        const activePlugin = resolveStudioPlugin(activeDomain);
+        if (activePlugin && typeof activePlugin.plugin.renderPreview === 'function') activePlugin.plugin.renderPreview(existingPreviewEl);
       }
       return;
     }
@@ -37530,21 +39335,15 @@ function createDevStudioController(ctx) {
     const loadHaystacks = loadEntries.map((en, idx) => buildStudioLoadHaystack(activeDomain, en, idx));
     const searchMap = ensureStudioLoadSearchMap(UI);
     const curSearch = String(searchMap[activeDomain] || '');
-    const searchPlaceholder = activeDomain === 'weather'
-      ? '筛天象/大区/层级…'
-      : (activeDomain === 'creature'
-        ? '筛魔物/分类/栖息地…'
-        : (activeDomain === 'phenology'
-          ? '筛现象/趋势/地域…'
-          : (activeDomain === 'plant'
-            ? '筛植物/分类/地貌…'
-            : (activeDomain === 'material' ? '筛材料/分类/品质…' : '筛词条/关键词…'))));
+    const activeStudioDefinition = resolveStudioPlugin(activeDomain);
+    const searchPlaceholder = activeStudioDefinition?.searchPlaceholder || '筛词条/关键词…';
 
     const buildLoadEntryOptionsHtml = queryStr => {
       const cleanQ = String(queryStr || '').trim();
-      const activeDraftName = builtinPlugins[activeDomain]
-        ? (builtinPlugins[activeDomain].ensureDraft().name || '')
-        : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name) || '';
+      const activeDraft = activeStudioDefinition && typeof activeStudioDefinition.getDraft === 'function'
+        ? activeStudioDefinition.getDraft(activeDomain)
+        : null;
+      const activeDraftName = activeDraft?.name || '';
       const matched = [];
       loadEntries.forEach((en, origIdx) => {
         if (!cleanQ || matchesStudioLoadQuery(loadHaystacks[origIdx], cleanQ)) {
@@ -37570,6 +39369,10 @@ function createDevStudioController(ctx) {
 
     const loadOptsHtml = buildLoadEntryOptionsHtml(curSearch);
 
+    const builtinTabsHtml = builtinTabs.map(definition =>
+      `<button type="button" class="aw-chip ${activeDomain === definition.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(definition.id)}">${esc(definition.tabLabel || definition.label || definition.id)}</button>`
+    ).join('');
+
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
       try { meta = opts.api?.authoring?.getDomainMeta?.(d.id) || {}; } catch (e) { meta = {}; }
@@ -37580,13 +39383,8 @@ function createDevStudioController(ctx) {
 
     topbarDiv.innerHTML = `
       <div class="aw-dev-domain-tabs">
-        <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">天象二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">魔物二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">现象二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'plant' ? 'aw-chip--on' : ''}" data-aw-dev-domain="plant">植物二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'material' ? 'aw-chip--on' : ''}" data-aw-dev-domain="material">材料二创</button>
+        ${builtinTabsHtml}
         ${customTabsHtml}
-        <button type="button" class="aw-chip ${activeDomain === '__manifest__' ? 'aw-chip--on' : ''}" data-aw-dev-domain="__manifest__">＋ 新建/管理图鉴域</button>
       </div>
       <div class="aw-dev-json-bar">
         <div class="aw-dev-load-group" data-aw-dev-load-group="1">
@@ -37768,38 +39566,30 @@ function createDevStudioController(ctx) {
           return;
         }
         try {
-          let spec;
-          if (builtinPlugins[activeDomain]) {
-            spec = builtinPlugins[activeDomain].buildExportSpec();
-            const draft = builtinPlugins[activeDomain].ensureDraft();
-            const hasActiveErr = draft._lastCanSave === false || (Array.isArray(draft._lastDiagnostics) && draft._lastDiagnostics.some(d => d && d.severity === 'error'));
-            if (hasActiveErr && Array.isArray(spec.entries)) {
-              spec = {
-                ...spec,
-                entries: spec.entries.map(en => ({ ...en, rawEntry: undefined, sourceEntry: undefined }))
-              };
-            }
-          } else if (activeDomain === '__manifest__') {
-            const clean = customPlugin.buildCleanManifest(customPlugin.ensureManifestDraft());
-            spec = { domain: 'weather', entries: [], manifest: clean, fileName: clean.id || 'astaria-domain-manifest' };
-          } else {
-            let meta = null;
-            try { meta = opts.api.authoring.getDomainMeta(activeDomain); } catch (e) { meta = null; }
-            const xf = customPlugin.ensureCustomDomainDraft(activeDomain, meta);
-            spec = { domain: activeDomain, entries: [customPlugin.buildCustomDomainPayload(activeDomain, xf, meta, true)], manifest: meta, fileName: xf.name || activeDomain };
-          }
-          const wbObj = opts.api.authoring.exportWorldbook(spec.domain, spec.entries, spec.manifest);
+          const definition = resolveStudioPlugin(activeDomain);
+          const spec = definition && typeof definition.buildExportSpec === 'function'
+            ? definition.buildExportSpec(activeDomain)
+            : null;
+          if (!spec) throw new Error('当前制作台插件未提供导出规格');
+          const draft = definition && typeof definition.getDraft === 'function' ? definition.getDraft(activeDomain) : null;
+          const hasActiveErr = draft?._lastCanSave === false || (Array.isArray(draft?._lastDiagnostics) && draft._lastDiagnostics.some(d => d && d.severity === 'error'));
+          const exportSpec = hasActiveErr && Array.isArray(spec.entries) ? {
+            ...spec,
+            entries: spec.entries.map(en => ({ ...en, rawEntry: undefined, sourceEntry: undefined }))
+          } : spec;
+          const wbObj = opts.api.authoring.exportWorldbook(exportSpec.domain, exportSpec.entries, exportSpec.manifest);
           const jsonStr = JSON.stringify(wbObj, null, 2);
           UI.devLastExportedJson = jsonStr;
-          triggerStudioJsonDownload(UI, host, String(spec.fileName).replace(/[\\/:*?"<>|]/g, '_'), jsonStr);
+          triggerStudioJsonDownload(UI, host, String(exportSpec.fileName).replace(/[\\/:*?"<>|]/g, '_'), jsonStr);
           setActiveStatus(formDiv, activeDomain, '✓ 已导出标准世界书 JSON');
           rebuildStudio();
         } catch (e) {
           const diags = e && Array.isArray(e.diagnostics) ? e.diagnostics : [];
-          if (builtinPlugins[activeDomain] && diags.length) {
-            const draft = builtinPlugins[activeDomain].ensureDraft();
-            draft._exportErrorDiagnostics = diags;
-            builtinPlugins[activeDomain].renderPreview(previewDiv, draft, true);
+          const definition = resolveStudioPlugin(activeDomain);
+          if (definition && diags.length) {
+            const draft = typeof definition.getDraft === 'function' ? definition.getDraft(activeDomain) : null;
+            if (draft) draft._exportErrorDiagnostics = diags;
+            if (typeof definition.plugin.renderPreview === 'function') definition.plugin.renderPreview(previewDiv, draft, true);
           }
           const firstErr = diags.find(d => d && d.severity === 'error');
           const detailMsg = firstErr ? `${(e && e.message) || '规则错误'}（${firstErr.message}）` : ((e && e.message) || String(e));
@@ -37854,11 +39644,12 @@ function createDevStudioController(ctx) {
           return;
         }
         try {
-          const importDomain = activeDomain === '__manifest__' ? 'weather' : activeDomain;
+          const definition = resolveStudioPlugin(activeDomain);
+          const importDomain = definition?.importDomain || activeDomain;
           const imported = opts.api.authoring.importWorldbook(importDomain, rawJson);
           const statusParts = [];
           if (imported && imported.manifest) {
-            Object.assign(customPlugin.ensureManifestDraft(), imported.manifest);
+            hydrateEntryIntoDomain('__manifest__', { _manifest: imported.manifest });
             statusParts.push(`域定义「${imported.manifest.label || imported.manifest.id}」`);
           }
           if (imported && Array.isArray(imported.entries) && imported.entries.length > 0) {
@@ -37897,14 +39688,10 @@ function createDevStudioController(ctx) {
       }).catch(() => {});
     };
 
-    const paneCtx = { formDiv, previewDiv, books, syncBooksAsync, rebuildStudio };
-    if (builtinPlugins[activeDomain]) {
-      builtinPlugins[activeDomain].mountPane(paneCtx);
-    } else if (activeDomain === '__manifest__') {
-      customPlugin.mountManifestPane(paneCtx);
-    } else {
-      customPlugin.mountCustomDomainPane(activeDomain, paneCtx);
-    }
+    const paneCtx = { formDiv, previewDiv, books, syncBooksAsync, rebuildStudio, domainId: activeDomain };
+    const activePaneDefinition = resolveStudioPlugin(activeDomain);
+    if (activePaneDefinition && typeof activePaneDefinition.mount === 'function') activePaneDefinition.mount(activeDomain, paneCtx);
+    else if (activePaneDefinition && typeof activePaneDefinition.plugin.mountPane === 'function') activePaneDefinition.plugin.mountPane(paneCtx);
 
     // Restore grouped subregion search filter query & input focus after geoRevision / domain rebuild
     Object.entries(savedSfSearchByKey).forEach(([sfKey, qVal]) => {
@@ -37923,16 +39710,29 @@ function createDevStudioController(ctx) {
     }
   }
 
+  const weatherDefinition = studioRegistry.getPlugin('weather');
+  const creatureDefinition = studioRegistry.getPlugin('creature');
+  const phenologyDefinition = studioRegistry.getPlugin('phenology');
+  const customDefinition = studioRegistry.getPlugin('__custom__');
+
   return {
     isDevEditionAvailable,
     isPlayerEdition,
-    ensureDevDraft: weatherPlugin.ensureDraft,
-    applyEntryToDevDraft: weatherPlugin.applyEntryToDraft,
-    applyEntryToCreatureDraft: creaturePlugin.applyEntryToDraft,
-    applyEntryToPhenologyDraft: phenologyPlugin.applyEntryToDraft,
-    applyEntryToCustomDraft: customPlugin.applyEntryToCustomDraft,
+    ensureDevDraft: () => weatherDefinition.getDraft('weather'),
+    applyEntryToDevDraft: entry => weatherDefinition.hydrate('weather', entry),
+    applyEntryToCreatureDraft: entry => creatureDefinition.hydrate('creature', entry),
+    applyEntryToPhenologyDraft: entry => phenologyDefinition.hydrate('phenology', entry),
+    applyEntryToCustomDraft: (domainId, entry, meta) => customDefinition.hydrate(domainId, entry, meta),
     openAndLoadEntry,
-    renderDevPreviewOnly: weatherPlugin.renderPreview,
+    renderDevPreviewOnly: (...args) => weatherDefinition.plugin.renderPreview(...args),
+    getStudioRegistry: () => studioRegistry,
+    destroy: () => {
+      if (typeof ctx.UI._devGeoUnsub === 'function') { try { ctx.UI._devGeoUnsub(); } catch (e) { /* ignore */ } }
+      ctx.UI._devGeoUnsub = null;
+      ctx.UI._devGeoSubHooked = false;
+      studioClearRawSourceCache();
+      unregisterBuiltins();
+    },
     playCurtainReveal: covenantHelper.playCurtainReveal,
     renderDevStudioPane,
     renderCovenantSubview: covenantHelper.renderCovenantSubview
@@ -38018,9 +39818,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
     if (adm?.poolEligible === false) {
       return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: true, inHerePool: false, probFrac: 0, badgeText: adm.badgeText || '仅图鉴 · 不随机刷新' };
     }
-    if (isWeatherGlobalFixedActive(entry, d.snap) || schedKind === 'fixed_cycle') {
-      const active = !d.pureChassis && !d.mutedSet.has(entry.name)
-        && (isWeatherGlobalFixedActive(entry, d.snap) || Boolean(pres?.activeHere));
+    if (schedKind === 'fixed_cycle') {
+      const active = !d.pureChassis && !d.mutedSet.has(entry.name) && Boolean(pres?.activeHere);
       return {
         isGlobalActive: active, isFixedCycle: true, isCodexOnly: false, inHerePool: active,
         probFrac: active ? 1 : 0, badgeText: active ? '周期显现 · 全域生效 100%' : '周期显现'
@@ -38040,7 +39839,11 @@ function weatherCodexAdapterPageDefinition(ctx) {
     if (!d.entries.length) return '本区触发概率 0% · 随机池数量：0（未启用天象世界书）';
     if (d.pureChassis) return '本区触发概率 0% · 随机池数量：0（纯底盘留白模式）';
     const activeCands = (d.curReg?.candidates || []).filter(c => c && !d.mutedSet.has(c.name) && weatherCodexAdapterProbability(c) > 0);
-    const activeGlobals = d.entries.filter(e => !d.mutedSet.has(e.name) && isWeatherGlobalFixedActive(e, d.snap));
+    const activeGlobals = d.entries.filter(e => {
+      if (d.mutedSet.has(e.name)) return false;
+      const pres = resolveCodexEntryPresentation(d.api, 'weather', e);
+      return Boolean(pres?.activeHere) && (pres?.scheduleKind || e.scheduleKind || e.admission?.scheduleKind) === 'fixed_cycle';
+    });
     if (activeGlobals.length && !activeCands.length) {
       return `全域固定生效 100%（${activeGlobals.map(e => e.name).join('、')}） · 随机池数量：0`;
     }
@@ -38250,7 +40053,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
           title: revealed ? entry.name : `??? · 未知${tier}`, subtitle: `[${tier}]`,
           badgeHtml: `<span class="aw-tag-pill"${status.isCodexOnly ? ' data-aw-admission-badge="codex_only"' : status.isFixedCycle ? ' data-aw-schedule-kind="fixed_cycle"' : ''}>${esc(status.badgeText)}</span>`,
           sortMeta: {
-            pinTop: status.isGlobalActive, inHerePool: status.inHerePool, probFrac: status.probFrac,
+            pinTop: status.isGlobalActive, codexOnly: status.isCodexOnly, inHerePool: status.inHerePool, probFrac: status.probFrac,
             isRevealed: revealed, isCollected: isUnl, publicTitle: revealed ? entry.name : '',
             macroCategory: weatherCodexAdapterTierNames[entry.tier] || entry.tier || '',
             catalogIndex: d.entries.indexOf(entry)
@@ -38279,8 +40082,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
         regionId: d.UI.selectedRegionId || d.snap?.location?.regionId || undefined
       });
     }
+    radar = radar || resolveCodexEntryPresentation(d.api, 'weather', selected)?.radarView || null;
     if (radar) radar = Object.assign({}, radar, { isBlacklisted: d.blacklistSet.has(selected.name), isBlocked: d.blacklistSet.has(selected.name) });
-    else radar = evaluateEntryRadar(selected, d.snap, { isBlacklisted: d.blacklistSet.has(selected.name) });
     if (!radar) return '';
     const compact = status.isFixedCycle
       ? status.isGlobalActive ? '周期显现 · 当前客观在场 (100%)' : '周期显现 · 当前不在周期窗口'
@@ -38677,7 +40480,7 @@ function phenologyCodexAdapterVolume(entry) {
     || (String(entry && (entry.body || entry.content) || '').match(/^\s*现象归卷\s*[:：]\s*([^\r\n]+)/m) || [])[1]
     || '';
   if (!raw) return '';
-  return typeof normalizeMacroCategory === 'function' ? normalizeMacroCategory(raw, entry.name, '') : raw;
+  return raw;
 }
 
 function phenologyCodexAdapterValence(entry) {
@@ -38935,12 +40738,14 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
       && (severity === 'all' || phenologyCodexAdapterSeverityCode(entry) === severity)
       && phenologyCodexAdapterMatchesTrend(entry, trend)
       && tokens.every(token => haystack.includes(token));
+    const admissionForSort = presentation?.admission || entry.admission || null;
     return {
       entry, id, presentation, encountered, probability, activeHere, revealed, peeked, volumeLabel, valenceLabel,
       requirements, season, geoTokens, visible, catalogIndex, cooldown: phenologyCodexAdapterCooldown(entry, result),
       picked: Boolean(picked && (picked.id === entry.id || picked.name === entry.name)),
       sortMeta: {
         pinTop: Boolean(picked && (picked.id === entry.id || picked.name === entry.name)),
+        codexOnly: Boolean(admissionForSort && (admissionForSort.poolEligible === false || admissionForSort.channel === 'codex_only')),
         inHerePool: activeHere || probability > 0,
         probFrac: probability,
         isRevealed: revealed,
@@ -39325,9 +41130,16 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
   const info = idInfo || formatCodexEntryIdentity(entry, isPlant ? 'plant' : 'material', revealed);
   const metaRows = [];
+  const authoredGeo = pres && pres.authoredGeo;
+  const geoFieldMap = { '出现大区': 'regions', '出现子区': 'subRegions', '出现城市/区域': 'places' };
   for (const key of creatureResourcePublicFields) {
     if (key === '时令' && !isPlant && !fields[key] && !(pres && pres.allowedMonths && pres.allowedMonths.length) && !(pres && pres.excludedMonths && pres.excludedMonths.length)) continue;
-    const val = String(fields[key] || '').trim();
+    let val = String(fields[key] || '').trim();
+    if (geoFieldMap[key] && authoredGeo) {
+      val = creatureResourceAuthoredGeoValue(pres, geoFieldMap[key]);
+      if (key === '出现大区' && !val) val = creatureResourceAuthoredGeoValue(pres, 'macroScopes');
+      if (!val) continue;
+    }
     if ((!val || val === '无') && key !== '时令' && key !== '出现地貌') continue;
     if (key === '时令') {
       const displayVal = creatureResourceFormatPublicSeason(val, entry, pres);
@@ -39344,14 +41156,29 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const displayTarget = revealed
     ? (resourceRow && (resourceRow.displayName || resourceRow.name) || entry && entry.name || info.displayTitle)
     : info.displayTitle;
-  const isGuaranteedHere = Boolean((pres && pres.guaranteedHere) || (resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed)));
-  const isEligibleHere = Boolean((pres && pres.activeHere) || (resourceRow && resourceRow.eligibleHere !== false));
+  const isGuaranteedHere = creatureResourceHasPresentationDto(pres) && typeof pres.guaranteedHere === 'boolean' ? pres.guaranteedHere : Boolean(resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed));
+  const isEligibleHere = creatureResourceHasPresentationDto(pres) && typeof pres.activeHere === 'boolean' ? pres.activeHere : Boolean(resourceRow && resourceRow.eligibleHere !== false);
   const admBadge = (pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生';
-  const poolLine = isGuaranteedHere
-    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
-    : (isEligibleHere
-      ? `<div class="aw-creature-pool-summary" data-aw-resource-status="eligible">${esc(admBadge)} · 当前地点与时令适配：${esc(displayTarget)}${resourceRow && resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境牵引 ×${esc(String(resourceRow.multiplier))}` : ''}</div>`
-      : `<div class="aw-note-muted" style="margin-top:4px" data-aw-resource-status="inactive">${esc(admBadge)} · ${isPlant ? '当前所在地点或时令暂不满足该植物生长条件（对话提及关键词仍可按需唤醒）。' : '当前所在地点暂不满足该材料富集条件（对话提及关键词仍可按需唤醒）。'}</div>`);
+  const channel = creatureResourceChannelBadge(isPlant, pres, resourceRow, entry);
+  const reasonText = isPlant ? creatureResourceProbabilityReasonText(pres) : '';
+  const randomOdds = isPlant && pres && pres.randomPoolEligible === true && pres.probabilityReason !== 'impact_guaranteed'
+    ? ` · 野外触发 ${formatEncounterPercent(pres.wildAppearChance)} · 池内占比 ${formatEncounterPercent(pres.poolShare)}`
+    : '';
+  const poolLine = isPlant
+    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}${esc(randomOdds)}${reasonText ? ` · ${esc(reasonText)}` : ''}</div>`
+    : (isGuaranteedHere
+      ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
+      : (isEligibleHere
+        ? `<div class="aw-creature-pool-summary" data-aw-resource-status="eligible">${esc(admBadge)} · 当前地点与时令适配：${esc(displayTarget)}${resourceRow && resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境牵引 ×${esc(String(resourceRow.multiplier))}` : ''}</div>`
+        : `<div class="aw-note-muted" style="margin-top:4px" data-aw-resource-status="inactive">${esc(admBadge)} · ${isPlant ? '当前所在地点或时令暂不满足该植物生长条件（对话提及关键词仍可按需唤醒）。' : '当前所在地点暂不满足该材料富集条件（对话提及关键词仍可按需唤醒）。'}</div>`));
+  const terrainText = isPlant ? creatureResourceTerrainAffinityText(pres) : '';
+  if (terrainText) metaRows.push(`<div><span class="aw-lore-chip">地貌软加权</span><span data-aw-terrain-affinity="1">${esc(terrainText)}</span></div>`);
+  const raritySourceText = { authored: '作者设定', weight: '显式权重推导', inferred: '规则推导' };
+  const rarityLabel = pres && pres.rarityLabel;
+  const rarityRow = isPlant && revealed && rarityLabel
+    ? `<div><span class="aw-lore-chip">生态频率</span><span data-aw-rarity-source="${esc(pres.rarityLabelSource || 'inferred')}">${esc(rarityLabel)}${raritySourceText[pres.rarityLabelSource] ? ` · ${raritySourceText[pres.rarityLabelSource]}` : ''}</span></div>`
+    : '';
+  if (rarityRow) metaRows.push(rarityRow);
   const metaBlock = metaRows.length ? `<div class="aw-lore-meta">${metaRows.join('')}</div>` : '';
   return `${poolLine}${metaBlock}`;
 }
@@ -39392,6 +41219,10 @@ function creatureResourceCollectPlants(c, state) {
   const creatureCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('creature')) || {};
   const materialCat = (api && api.domains && api.domains.getCatalog && api.domains.getCatalog('material')) || {};
   const materialState = awLoreCachedEvaluatedState(api, 'material', null) || {};
+  const cached = c && c._awPlantCollectCache;
+  if (cached && cached.state === state && cached.creatureCat === creatureCat && cached.materialCat === materialCat && cached.materialState === materialState) {
+    return cached.value;
+  }
   const rawPlants = [
     ...(Array.isArray(creatureCat.all) ? creatureCat.all : []),
     ...(Array.isArray(creatureCat.plants) ? creatureCat.plants : []),
@@ -39418,26 +41249,94 @@ function creatureResourceCollectPlants(c, state) {
     ...(Array.isArray(state.rows) ? state.rows.filter(r => r && (r.subkind === 'plant' || r.domain === 'plant')) : [])
   ].filter(r => r && (r.entry || r.multiplier != null || r.weight != null || r.guaranteed != null));
   const plantResourceMap = new Map(plantResourceRows.map(r => [r.name || r.displayName || r.entry && r.entry.name || r.entryId || r.id, r]));
-  return { plants, plantResourceRows, plantResourceMap, plantCount: plants.length };
+  const value = { plants, plantResourceRows, plantResourceMap, plantCount: plants.length };
+  if (c && typeof c === 'object') c._awPlantCollectCache = { state, creatureCat, materialCat, materialState, value };
+  return value;
 }
 
-function creatureResourceProbability(resource) {
-  const weight = Number(resource && resource.weight);
-  const totalWeight = Number(resource && resource.totalWeight);
+function creatureResourceHasPresentationDto(presentation) {
+  if (!presentation) return false;
+  if (Object.prototype.hasOwnProperty.call(presentation, 'randomPoolEligible')
+    || Object.prototype.hasOwnProperty.call(presentation, 'poolShare')
+    || Object.prototype.hasOwnProperty.call(presentation, 'probabilityReason')
+    || Object.prototype.hasOwnProperty.call(presentation, 'terrainAffinity')) return true;
+  return Object.prototype.hasOwnProperty.call(presentation, 'probFrac') && presentation.displayName !== '???';
+}
+
+function creatureResourceProbability(resource, presentation) {
+  if (creatureResourceHasPresentationDto(presentation) && Object.prototype.hasOwnProperty.call(presentation, 'probFrac')) {
+    return presentation.probFrac === null ? null : (Number.isFinite(Number(presentation.probFrac)) ? Number(presentation.probFrac) : 0);
+  }
   const probability = Number(resource && resource.probability);
-  return Number.isFinite(weight) && weight > 0
-    ? weight / Math.max(weight, Number.isFinite(totalWeight) && totalWeight > 0 ? totalWeight : 1)
-    : (Number.isFinite(probability) ? probability : 0);
+  return Number.isFinite(probability) ? probability : 0;
+}
+
+function creatureResourceAuthoredGeoValue(presentation, key) {
+  const geo = presentation && presentation.authoredGeo;
+  if (!geo || !Array.isArray(geo[key])) return '';
+  return geo[key].map(value => String(value || '').trim()).filter(Boolean).join('、');
+}
+
+function creatureResourceChineseTerrainLabels(values) {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values.map(value => String(value || '').replace(/[A-Za-z0-9_]+/g, '').trim())
+    .filter(Boolean).filter(value => /[\u3400-\u9fff]/.test(value)))];
+}
+
+function creatureResourceTerrainAffinityText(presentation) {
+  const affinity = presentation && presentation.terrainAffinity;
+  if (!affinity) return '';
+  const multiplier = Number.isFinite(Number(affinity.multiplier)) ? Number(affinity.multiplier) : 1;
+  const requiredLabels = creatureResourceChineseTerrainLabels(affinity.requiredLabels);
+  const requested = creatureResourceChineseTerrainLabels(affinity.requested);
+  const labels = [...new Set([...requiredLabels, ...requested])];
+  const unresolved = creatureResourceChineseTerrainLabels(affinity.unresolved);
+  const unresolvedText = unresolved.length
+    ? `待解析地貌：${unresolved.join('、')} · `
+    : (Array.isArray(affinity.unresolved) && affinity.unresolved.length ? '部分地貌标签待解析 · ' : '');
+  const matchText = affinity.matched === true ? '已命中' : affinity.matched === false ? '未命中' : '待定';
+  return `${unresolvedText}${matchText} · 软加权 ×${multiplier}（不是硬门）${labels.length ? ` · 作者地貌：${labels.join('、')}` : ''}`;
+}
+
+function creatureResourceProbabilityReasonText(presentation) {
+  const reason = presentation && presentation.probabilityReason;
+  if (reason === 'impact_guaranteed') return '伴生必现';
+  if (reason === 'wild_gate_closed') return '野外触发未开启';
+  if (reason === 'not_in_random_pool') return '不进入随机池';
+  if (reason === 'wild_random') return '随机池内';
+  return '';
+}
+
+function creatureResourceChannelBadge(isPlant, presentation, resource, entry) {
+  const admission = (presentation && presentation.admission) || (entry && entry.admission) || null;
+  const channel = (admission && admission.channel) || (isPlant ? 'plant_pool' : 'impact_only');
+  if (channel === 'codex_only') {
+    return { kind: 'codex_only', label: '仅图鉴 · 不随机刷新' };
+  }
+  if (!isPlant) return { kind: 'impact_only', label: '按需唤醒 · 天象伴生' };
+  if (admission && admission.poolEligible === false) return { kind: 'codex_only', label: '仅图鉴 · 不随机刷新' };
+  const probability = creatureResourceProbability(resource, presentation);
+  return {
+    kind: channel === 'impact_only' ? 'impact_only' : 'plant_pool',
+    label: probability === null ? '本区概率待演算' : `本区概率 ${formatEncounterPercent(probability)}`
+  };
 }
 
 function creatureResourceBuildSortMeta(entry, cfg, catalogIndex) {
   const c = cfg || {};
+  const spec = creatureResourceKindSpec(c.kind || (c.domainHint === 'plant' ? 'plant' : 'material'));
   const resource = c.resource || null;
-  const probFrac = creatureResourceProbability(resource);
+  const presentation = c.presentation || resolveCodexEntryPresentation(c.api, spec.domain, entry, spec.cueSubkind);
+  const probFrac = creatureResourceProbability(resource, presentation) ?? 0;
+  const admission = (presentation && presentation.admission) || (entry && entry.admission) || null;
+  const codexOnly = Boolean(admission && (admission.channel === 'codex_only' || (admission.poolEligible === false && admission.channel !== 'impact_only')));
   const revealed = Boolean(c.known || c.browseAll || c.peeked);
+  const guaranteedHere = creatureResourceHasPresentationDto(presentation) && typeof presentation.guaranteedHere === 'boolean' ? presentation.guaranteedHere : Boolean(resource && resource.guaranteedEffective);
+  const activeHere = creatureResourceHasPresentationDto(presentation) && typeof presentation.activeHere === 'boolean' ? presentation.activeHere : Boolean(resource && resource.eligibleHere !== false);
   return {
-    pinTop: c.pinTop === undefined ? Boolean(resource && resource.guaranteedEffective) : Boolean(c.pinTop),
-    inHerePool: c.inHerePool === undefined ? Boolean(resource && (probFrac > 0 || resource.guaranteedEffective)) : Boolean(c.inHerePool),
+    pinTop: c.pinTop === undefined ? guaranteedHere : Boolean(c.pinTop),
+    codexOnly,
+    inHerePool: c.inHerePool === undefined ? Boolean(!codexOnly && (probFrac > 0 || guaranteedHere || activeHere)) : Boolean(c.inHerePool),
     probFrac,
     isRevealed: revealed,
     isCollected: Boolean(c.known),
@@ -39455,12 +41354,8 @@ function creatureResourceBuildDirectoryItem(cfg) {
   const idInfo = formatCodexEntryIdentity(entry, spec.domainHint, Boolean(c.known || c.browseAll || c.peeked));
   const resource = c.resource || null;
   const pres = c.presentation || resolveCodexEntryPresentation(c.api, spec.domain, entry, spec.cueSubkind);
-  const guaranteed = Boolean((pres && pres.guaranteedHere) || (resource && (resource.guaranteedEffective || resource.guaranteed)));
-  const eligible = Boolean((pres && pres.activeHere) || (resource && resource.eligibleHere !== false));
-  const badgeLabel = guaranteed
-    ? '伴生显现中'
-    : (eligible ? '按需唤醒 · 本区适配' : ((pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生'));
-  const badgeHtml = `<span class="aw-tag-pill" data-aw-admission-badge="${guaranteed ? 'guaranteed' : 'impact_only'}">${esc(badgeLabel)}</span>`;
+  const channel = creatureResourceChannelBadge(spec.kind === 'plant', pres, resource, entry);
+  const badgeHtml = `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}">${esc(channel.label)}</span>`;
   return {
     id: c.id || creatureResourceEntryId(entry),
     pickAttrName: spec.pickAttrName,
@@ -39536,10 +41431,8 @@ function creatureResourceRenderDetail(cfg) {
     : renderEditEntryBtnHtml(c.c, { domain: spec.domainHint, entryId, entry });
   const presentation = c.presentation || resolveCodexEntryPresentation(api, spec.domain, entry, spec.cueSubkind);
   const resource = c.resource || null;
-  const guaranteed = Boolean((presentation && presentation.guaranteedHere) || (resource && (resource.guaranteedEffective || resource.guaranteed)));
-  const admissionPill = guaranteed
-    ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
-    : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((presentation && presentation.admission && presentation.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
+  const channel = creatureResourceChannelBadge(isPlantKind, presentation, resource, entry);
+  const admissionPill = `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}">${esc(channel.label)}</span>`;
   const tagPillsHtml = `<span class="aw-tag-pill">${esc(showIdentityMeta ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
     + creatureResourceRenderGradePill(idInfo, showIdentityMeta)
     + `<span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span>`
@@ -40083,16 +41976,65 @@ function createMaterialCodexPage(ctx) {
     renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected })
   );
 }
+function creatureCodexNormalizeRarity(value, api) {
+  const fn = api?.authoring?.normalizeCreatureRarity;
+  if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
+  const label = String(value || '').trim();
+  return CREATURE_RARITIES.includes(label) ? label : (CREATURE_RARITY_ALIASES[label] || value);
+}
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
-  function creatureProbabilityLabel(row) {
-    if (!Number.isFinite(row?.probability)) return '本区概率待演算';
-    return `本区概率 ${formatEncounterPercent(row.probability)}`;
+  function creatureMonsterPresentation(entry, api) {
+    return resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
   }
-  function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0) {
+  function creatureMonsterPoolSource(entry, api, presentation) {
+    const pres = presentation || creatureMonsterPresentation(entry, api);
+    if (pres && pres.poolSource) return pres.poolSource;
+    const admission = (pres && pres.admission) || entry.admission || null;
+    return creatureMonsterCodexOnly(admission) ? 'codex_only' : admission?.channel === 'companion' ? 'companion' : 'wild';
+  }
+  function creatureMonsterCodexOnly(admission) {
+    return Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only'));
+  }
+  function creatureMonsterCompanionRow(entry, state, admission) {
+    if (!admission || admission.channel !== 'companion' || !Array.isArray(state?.companion?.rows)) return null;
+    return state.companion.rows.find(row => row && [entry.codexId, entry.w3Id, entry.id, entry.name].includes(row.ref)) || null;
+  }
+  function creatureMonsterProbability(entry, row, state, api, presentation) {
+    const pres = presentation || creatureMonsterPresentation(entry, api);
+    if (pres && pres.poolSource && Object.prototype.hasOwnProperty.call(pres, 'probFrac')) {
+      return pres.probFrac === null ? 0 : (Number.isFinite(Number(pres.probFrac)) ? Number(pres.probFrac) : 0);
+    }
+    const admission = (pres && pres.admission) || entry.admission || null;
+    if (creatureMonsterCodexOnly(admission)) return 0;
+    const companion = creatureMonsterCompanionRow(entry, state, admission);
+    if (companion && Number.isFinite(Number(companion.probability))) return Number(companion.probability);
+    if (row && Number.isFinite(Number(row.probability))) return Number(row.probability);
+    return 0;
+  }
+  function creatureMonsterGeoText(presentation) {
+    const geo = presentation && presentation.authoredGeo;
+    if (!geo) return '';
+    const pick = key => Array.isArray(geo[key]) ? geo[key].map(value => String(value || '').trim()).filter(Boolean) : [];
+    return [...pick('places'), ...pick('subRegions'), ...pick('regions'), ...pick('macroScopes')].slice(0, 6).join('、');
+  }
+  function creatureMonsterCompanionStatus(presentation, legacyCompanion = null) {
+    if (!presentation || presentation.poolSource !== 'companion') {
+      if (!legacyCompanion) return '';
+      return legacyCompanion.eligible === true ? '伴生轨门控通过' : '伴生轨门控未通过';
+    }
+    if (presentation.companionReason === 'not_evaluated' || presentation.activeHere == null) return '待演算 · 暂无本区伴生评估';
+    if (presentation.companionReason) return `伴生轨暂缓：${presentation.companionReason}`;
+    return presentation.activeHere === true ? '伴生轨门控通过' : '伴生轨门控未通过';
+  }
+  function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0, plantPoolSummary = null) {
     if (activeSubkind === 'plant') {
       if (!plantEntriesCount) return '未检测到《世界植物拓展》 · 随机池数量: 0';
-      return `按需唤醒 · 天象伴生 · 本区适配植物: ${plantResourcesCount}（当前伴生必现: ${guaranteedPlantCount}）`;
+      const randomCount = Number(plantPoolSummary?.randomPoolCount) || 0;
+      const wildChance = Number(plantPoolSummary?.wildAppearChance) || 0;
+      const eligibleCount = Number(plantPoolSummary?.eligibleCount ?? plantResourcesCount) || 0;
+      const guaranteedCount = Number(plantPoolSummary?.guaranteedCount ?? guaranteedPlantCount) || 0;
+      return `本区概率 ${formatEncounterPercent(wildChance)} · 随机池植物: ${randomCount} · 本区适配植物: ${eligibleCount} · 伴生必现: ${guaranteedCount}`;
     }
     if (hasEntries === false && !plantEntriesCount) return '未检测到《魔物世界书》 · 随机池数量: 0';
     if (!enabled) return '生物生态暂未开启 · 随机池数量: 0';
@@ -40102,26 +42044,61 @@ function createCreatureCodexPage(ctx) {
     if (poolGateMode === 'sanctuary') return `遭遇总概率 0% · 结界庇护（魔物不刷新）${plantSuffix}`;
     return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount ? '（以下按概率抽取）' : ''}${plantSuffix}`;
   }
-  function formatCreatureRadar(row, open, theme) {
-    if (!row) return '';
-    const { tips, gates, poolGatePct, passCount } = row;
-    const { regionName } = row.environment;
-    const probPct = formatEncounterPercent(row.probability);
-    const blockedGates = gates.filter(gate => !gate.ok).map(gate => gate.label);
-    const reason = row.poolBlock || (blockedGates.length ? `${blockedGates.join('、')}未放行` : '当前环境安宁 · 本区静默');
-    const formula = row.weight > 0 && row.totalWeight > 0
-      ? `P = ${probPct}（遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}）`
-      : `P = 0%（${reason}）`;
+  function formatCreatureRadar(row, open, theme, presentation) {
+    const geoText = creatureMonsterGeoText(presentation);
+    const radar = presentation && presentation.radarView && typeof presentation.radarView === 'object'
+      ? presentation.radarView
+      : null;
+    const axesSource = (radar && radar.axes) || (row && row.axes) || {};
+    const neutralGates = [
+      { id: 'geography', label: '地理', ok: null, detail: '本轮尚未取得地理评估' },
+      { id: 'site', label: '站点／生境', ok: null, detail: '本轮尚未取得站点与生境评估' },
+      { id: 'size', label: '体型空间', ok: null, detail: '本轮尚未取得体型空间评估' },
+      { id: 'period', label: '时段休眠', ok: null, detail: '本轮尚未取得时段休眠评估' }
+    ];
+    const gates = radar && Array.isArray(radar.gates)
+      ? radar.gates
+      : (row && Array.isArray(row.gates) && row.gates.length ? row.gates : neutralGates);
+    const hasDtoProbability = presentation && (presentation.radarView || presentation.poolSource) && Object.prototype.hasOwnProperty.call(presentation, 'probFrac');
+    const rawProbability = hasDtoProbability ? presentation.probFrac : (row && (row.radarProbability ?? row.probability));
+    const probability = rawProbability === null || rawProbability === undefined ? null : Number(rawProbability);
+    const probPct = Number.isFinite(probability) ? formatEncounterPercent(probability) : '—';
+    let formula = radar && radar.formula;
+    if (!formula) {
+      if (presentation && presentation.poolSource === 'codex_only') formula = 'P = —（仅图鉴，不随机刷新）';
+      else if (!Number.isFinite(probability)) formula = 'P = —（本轮未评估概率）';
+      else if (row && Number(row.weight) > 0 && Number(row.totalWeight) > 0) {
+        formula = `P = ${probPct}（遭遇总概率 ${row.poolGatePct}% · 随机池数量: ${row.passCount}）`;
+      } else {
+        const blocked = row && row.poolBlock;
+        formula = `P = ${probPct}（${blocked || '遭遇轨'}）`;
+      }
+    }
+    const fallbackTips = row && Array.isArray(row.tips) ? row.tips : [];
+    const tips = radar && Array.isArray(radar.tips)
+      ? radar.tips
+      : (geoText ? [`记载分布：${geoText}。`, ...fallbackTips] : fallbackTips);
+    const regionName = (radar && radar.regionName) || geoText || (row && row.environment && row.environment.regionName) || '当前区域';
     const buildDim = (key, label) => {
-      const { current, min, max, ok } = row.axes[key];
+      const axis = axesSource[key] || {};
+      const current = axis.current !== null && axis.current !== undefined && Number.isFinite(Number(axis.current)) ? Number(axis.current) : null;
+      const min = axis.min !== null && axis.min !== undefined && Number.isFinite(Number(axis.min)) ? Number(axis.min) : null;
+      const max = axis.max !== null && axis.max !== undefined && Number.isFinite(Number(axis.max)) ? Number(axis.max) : null;
+      const ok = axis.ok === true ? true : axis.ok === false ? false : null;
+      const hasRange = min !== null && max !== null;
+      const status = hasRange
+        ? `${min}–${max} ${ok === null ? '待定' : ok ? '✓' : '△'}`
+        : `不限 ${ok === null ? '待定' : ok ? '✓' : '△'}`;
       return {
         label,
-        current,
+        current: current === null ? 50 : current,
+        plotValue: current === null ? 50 : current,
+        displayValue: current === null ? '—' : current,
         min,
         max,
-        reference: (min + max) / 2,
+        reference: hasRange ? (min + max) / 2 : 50,
         ok,
-        status: `${min}–${max} ${ok ? '✓' : '△'}`
+        status
       };
     };
     return renderNDimViewHtml({
@@ -40131,7 +42108,7 @@ function createCreatureCodexPage(ctx) {
       toggle: {
         attr: 'data-aw-creature-radar-toggle="1"',
         expanded: Boolean(open),
-        labelHtml: `<b>◎ 生物雷达</b> · ${esc(regionName)} · 本项 ${esc(probPct)}`,
+        labelHtml: `<b>◎ 生物雷达</b> · ${esc(geoText || regionName)} · 本项 ${esc(probPct)}`,
         hintText: open ? '收起雷达 ▾' : '展开三维演算 ▸'
       },
       dimensions: [
@@ -40238,6 +42215,7 @@ function createCreatureCodexPage(ctx) {
 
     const opts = c.opts || {};
     const api = opts.api;
+    const normalizeRarity = value => creatureCodexNormalizeRarity(value, api);
     const readCreatureState = () => awLoreCachedDomainState(api, 'creature',
       (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null)) || {};
     const state = (extraOpts && extraOpts.creatureState && Object.keys(extraOpts.creatureState).length)
@@ -40338,7 +42316,7 @@ function createCreatureCodexPage(ctx) {
         if (view.level !== 'all' && !(entry.lifeLevels || []).includes(Number(view.level))) continue;
         if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) continue;
         if (curRarityFilter !== 'all') {
-          const entryRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(entry.rarityLabel)) || entry.rarityLabel || '';
+          const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
         if (terms.length) {
@@ -40376,7 +42354,7 @@ function createCreatureCodexPage(ctx) {
         }
         if (view.status !== 'all' && known !== (view.status === 'unlocked')) continue;
         if (curRarityFilter !== 'all' && activeSubkind !== 'plant') {
-          const entryRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(entry.rarityLabel)) || entry.rarityLabel || '';
+          const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
         if (terms.length) {
@@ -40402,17 +42380,26 @@ function createCreatureCodexPage(ctx) {
         const entry = candidate.entry;
         if (candidate.kind === 'monster') {
           const row = rows.get(entry.codexId);
-          const probFrac = Number(row?.probability) || 0;
+          const presentation = creatureMonsterPresentation(entry, c.api);
+          const admission = (presentation && presentation.admission) || entry.admission || null;
+          const poolSource = creatureMonsterPoolSource(entry, c.api, presentation);
+          const codexOnly = poolSource === 'codex_only' || creatureMonsterCodexOnly(admission);
+          const companion = poolSource === 'companion';
+          const probFrac = creatureMonsterProbability(entry, row, state, c.api, presentation);
+          const activeHere = presentation && presentation.poolSource && typeof presentation.activeHere === 'boolean' ? presentation.activeHere : Boolean(companion
+            ? creatureMonsterCompanionRow(entry, state, admission)?.eligible
+            : row && (row.eligibleHere || row.weight > 0));
           const peekView = resolveEntryPeekView(pageState, entry.codexId, candidate.known, view.browseAll);
           const revealed = peekView.isRevealed;
           return {
             pinTop: false,
-            inHerePool: probFrac > 0,
+            codexOnly,
+            inHerePool: !codexOnly && (probFrac > 0 || activeHere),
             probFrac,
             isRevealed: revealed,
             isCollected: candidate.known,
             publicTitle: revealed ? String(entry.name || entry.codexId || '') : '',
-            macroCategory: entry.category || formatCodexEntryIdentity(entry, 'creature', false).macroCategory,
+            macroCategory: formatCodexEntryIdentity(entry, 'creature', false).macroCategory,
             subkindRank: 0,
             catalogIndex
           };
@@ -40426,6 +42413,7 @@ function createCreatureCodexPage(ctx) {
           browseAll: view.browseAll,
           peeked: !candidate.known && peekView.target && (peekView.full || peekView.title),
           resource: resRow,
+          presentation: resolveCodexEntryPresentation(c.api, 'creature', entry, 'plant'),
           subkindRank: 1
         }, catalogIndex);
       }
@@ -40469,7 +42457,6 @@ function createCreatureCodexPage(ctx) {
 
   function buildCreatureDirectoryItems(d) {
     const { UI, pageState, api, state, view, rows, plantResourceMap, hiddenMonster, unifiedCandidates, selectedWrapper } = d;
-    const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
     const tierLabel = entry => {
       const { min, max } = entry.lifeLevel || {};
       return min == null ? '层级未标注' : min === max ? `第${min}层级` : `第${min}–${max}层级`;
@@ -40498,20 +42485,17 @@ function createCreatureCodexPage(ctx) {
       const isMonsterPeeked = Boolean(concealed && cItem === selectedWrapper && (peekView.title || peekView.full));
       const showDirTitle = !concealed || isMonsterPeeked;
       const idInfo = formatCodexEntryIdentity(entry, 'creature', showDirTitle);
-      const catBadge = showDirTitle ? (badge(entry) || idInfo.macroCategory) : idInfo.macroCategory;
-      const monsterPres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
-      const monsterAdm = (monsterPres && monsterPres.admission) || entry.admission || null;
-      const isCompanionRow = Boolean(monsterAdm && monsterAdm.channel === 'companion');
-      const isCodexOnlyRow = Boolean(monsterAdm && monsterAdm.poolEligible === false);
-      const compRow = isCompanionRow && Array.isArray(state?.companion?.rows)
-        ? state.companion.rows.find(r => r && r.ref === entry.codexId)
-        : null;
-      const compProb = compRow ? compRow.probability : (monsterPres && Number.isFinite(monsterPres.probFrac) ? monsterPres.probFrac : 0);
+      const catBadge = ({ 传说级: '传说', 事件总纲: '总纲' })[idInfo.macroCategory] || idInfo.macroCategory;
+      const presentation = creatureMonsterPresentation(entry, api);
+      const monsterAdm = (presentation && presentation.admission) || entry.admission || null;
+      const poolSource = creatureMonsterPoolSource(entry, api, presentation);
+      const isCompanionRow = poolSource === 'companion';
+      const isCodexOnlyRow = poolSource === 'codex_only' || creatureMonsterCodexOnly(monsterAdm);
+      const monsterProb = creatureMonsterProbability(entry, rows.get(entry.codexId), state, api, presentation);
+      const monsterPending = isCompanionRow && presentation?.companionReason === 'not_evaluated';
       const monsterBadgeHtml = isCodexOnlyRow
-        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
-        : (isCompanionRow
-          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">伴生日常轨 · ${esc(formatEncounterPercent(compProb || 0))}</span>`
-          : `<span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>`);
+        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm?.badgeText || '仅图鉴 · 不随机刷新')}</span>`
+        : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">${monsterPending ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(monsterProb))}`}</span>`;
       return {
         id: cItem.pickKey,
         entryId: cItem.itemId,
@@ -40609,18 +42593,9 @@ function createCreatureCodexPage(ctx) {
       const isFullyLit = !concealed && baseImageUnlocked && allFrags.every(f => litKeysSet.has(f.key));
       const isFullPeekedNow = Boolean(concealed && peekView.target && (peekView.full || (allFrags.length > 0 && allFrags.every(f => peekView.fields.has(f.key)))));
       const canReveal = !view.browseAll;
-      const mScope = selected.v2GeoScope || selected.geoScope || null;
-      const mRegIds = (selected.geography?.regionIds && selected.geography.regionIds.length)
-        ? selected.geography.regionIds
-        : (Array.isArray(mScope && mScope.regionIds) ? mScope.regionIds : []);
-      const mPlaceNames = (Array.isArray(mScope && mScope.places) ? mScope.places : [])
-        .map(p => String((p && (p.term || p.raw || p.name)) || '').trim())
-        .filter(Boolean);
-      const regionHints = mRegIds.length >= 13
-        ? ['全大陆广域']
-        : (mRegIds.slice(0, 4).map(id => REGION_BY_ID[id]?.name).filter(Boolean).length
-          ? mRegIds.slice(0, 4).map(id => REGION_BY_ID[id]?.name).filter(Boolean)
-          : mPlaceNames.slice(0, 4));
+      const selectedMonsterPres = resolveCodexEntryPresentation(api, 'creature', selected, 'monster');
+      const mGeoText = creatureMonsterGeoText(selectedMonsterPres);
+      const regionHints = mGeoText ? [mGeoText] : [];
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
         <div>${regionHints.length ? `可在 ${esc(regionHints.join('、'))} 一带寻找。` : '暂无可确认的出没地貌。'}</div>
@@ -40647,23 +42622,21 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name
       });
 
-      const selectedMonsterPres = resolveCodexEntryPresentation(api, 'creature', selected, 'monster');
       const selectedMonsterAdm = (selectedMonsterPres && selectedMonsterPres.admission) || selected.admission || null;
-      const isCompanionSel = Boolean(selectedMonsterAdm && selectedMonsterAdm.channel === 'companion');
-      const isCodexOnlySel = Boolean(selectedMonsterAdm && selectedMonsterAdm.poolEligible === false);
-      const compRowSel = isCompanionSel && Array.isArray(state?.companion?.rows)
-        ? state.companion.rows.find(r => r && r.ref === selected.codexId)
-        : null;
-      const compProbSel = compRowSel ? compRowSel.probability : (selectedMonsterPres && Number.isFinite(selectedMonsterPres.probFrac) ? selectedMonsterPres.probFrac : 0);
+      const selectedPoolSource = creatureMonsterPoolSource(selected, api, selectedMonsterPres);
+      const isCompanionSel = selectedPoolSource === 'companion';
+      const isCodexOnlySel = selectedPoolSource === 'codex_only' || creatureMonsterCodexOnly(selectedMonsterAdm);
+      const compProbSel = creatureMonsterProbability(selected, row, state, api, selectedMonsterPres);
+      const companionPendingSel = isCompanionSel && selectedMonsterPres?.companionReason === 'not_evaluated';
       creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
       const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1" data-aw-codex-share-story="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
-        ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(selected.rarityLabel)) || selected.rarityLabel)
+        ? (creatureCodexNormalizeRarity(selected.rarityLabel, api) || selected.rarityLabel)
         : '';
       const admissionChannelPill = isCodexOnlySel
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
         : (isCompanionSel
-          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">伴生日常轨</span>`
+          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">${companionPendingSel ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</span>`
           : '');
       const tagPillsHtml = `<span class="aw-tag-pill">${esc((!concealed || isFullPeekedNow) ? (selected.classification || selected.category) : idInfo.macroCategory)}</span>`
         + `<span class="aw-tag-pill">${esc(tierLabel(selected))}</span>`
@@ -40671,17 +42644,18 @@ function createCreatureCodexPage(ctx) {
         + (normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : '')
         + admissionChannelPill;
 
-      const radarExpandedHtml = formatCreatureRadar(row, true, UI.codexTheme);
-      const radarHtml = view.radarOpen ? radarExpandedHtml : formatCreatureRadar(row, false, UI.codexTheme);
+      const radarExpandedHtml = formatCreatureRadar(row, true, UI.codexTheme, selectedMonsterPres);
+      const radarHtml = view.radarOpen ? radarExpandedHtml : formatCreatureRadar(row, false, UI.codexTheme, selectedMonsterPres);
       if (shell) {
         shell._awCreatureRadarExpandedHtml = radarExpandedHtml;
         shell._awCreatureRadarExpandedId = selected.codexId;
       }
+      const radarHostHtml = `<div data-aw-creature-radar-host="1">${radarHtml}</div>`;
       const monsterSummaryBodyHtml = isCodexOnlySel
-        ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>`
+        ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>${radarHostHtml}`
         : (isCompanionSel
-          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">伴生日常轨 · 本回合入镜边际概率 ${esc(formatEncounterPercent(compProbSel || 0))}（不占用荒野遭遇池、不扣减环境安全度）</div><div data-aw-creature-radar-host="1">${radarHtml}</div>`
-          : `<div data-aw-creature-radar-host="1">${radarHtml}</div>`);
+          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">${esc(creatureMonsterCompanionStatus(selectedMonsterPres, creatureMonsterCompanionRow(selected, state, selectedMonsterAdm)))} · ${companionPendingSel ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</div>${radarHostHtml}`
+          : radarHostHtml);
       detailHtml = renderCodexDetailCard({
         titleHtml,
         editBtnHtml,
@@ -40912,7 +42886,7 @@ function createCreatureCodexPage(ctx) {
             if (host) {
               host.innerHTML = view.radarOpen && shell._awCreatureRadarExpandedId === selected.codexId
                 ? shell._awCreatureRadarExpandedHtml
-                : formatCreatureRadar(radarRow, view.radarOpen, UI.codexTheme);
+                : formatCreatureRadar(radarRow, view.radarOpen, UI.codexTheme, resolveCodexEntryPresentation(api, 'creature', selected, 'monster'));
               bindRadarToggle();
               bodyDiv.querySelector('[data-aw-creature-radar-toggle]')?.focus?.({ preventScroll: true });
               if (bodyDiv.innerHTML.includes('data-aw-creature-radar-panel') !== view.radarOpen) triggerRender(true);
@@ -40948,6 +42922,7 @@ function createCreatureCodexPage(ctx) {
     label: '生物',
     title: '生物图鉴',
     order: 20,
+    capabilities: ['codex', 'search', 'prewarm', 'creatureLightbox'],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
@@ -41188,7 +43163,7 @@ function createCreatureCodexPage(ctx) {
         const guaranteedPlantCount = Array.isArray(matEvalState?.guaranteedRefs)
           ? matEvalState.guaranteedRefs.filter(r => String(r).startsWith('material:plant:') || String(r).startsWith('plant:')).length
           : d.plantResourceRows.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
-        const explanation = creaturePoolExplanation(d.state.enabled, d.state.poolSummary, d.monsterCount > 0, d.activeSubkind, eligiblePlantCount, d.plantCount, guaranteedPlantCount);
+        const explanation = creaturePoolExplanation(d.state.enabled, d.state.poolSummary, d.monsterCount > 0, d.activeSubkind, eligiblePlantCount, d.plantCount, guaranteedPlantCount, matEvalState?.plantPoolSummary);
         const enableDemoBtnHtml = (!d.state.enabled && d.monsterCount > 0 && canToggleDomainEnabled && d.activeSubkind !== 'plant')
           ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态</button>'
           : '';
@@ -41234,7 +43209,7 @@ function createCreatureCodexPage(ctx) {
           afterMount: (readerDiv, shell, postDerived) => {
             if (shell && d.selectedKind === 'monster') {
               const row = d.rows.get(d.selected.codexId);
-              shell._awCreatureRadarExpandedHtml = formatCreatureRadar(row, true, d.UI.codexTheme);
+              shell._awCreatureRadarExpandedHtml = formatCreatureRadar(row, true, d.UI.codexTheme, resolveCodexEntryPresentation(d.api, 'creature', d.selected, 'monster'));
               shell._awCreatureRadarExpandedId = d.selected.codexId;
             }
             bindCreatureDetail(postDerived || d, shell, readerDiv, built);
@@ -41590,7 +43565,7 @@ function createMasterControlCodexPage(ctx) {
   const tokenStatsHelper = createTokenStatsHelper({
     getUI,
     getOpts,
-    parseBracketPair,
+    parseBracketPair: raw => getOpts().api?.environment?.parseBracketPair?.(raw),
     pageRegistry: c.pageRegistry
   });
 
@@ -41623,36 +43598,12 @@ function createMasterControlCodexPage(ctx) {
   function readFrequencyConfig(store, opts) {
     if (typeof store.getTriggerFrequencyConfig === 'function') return store.getTriggerFrequencyConfig();
     if (typeof opts.getTriggerFrequencyConfig === 'function') return opts.getTriggerFrequencyConfig();
-    try {
-      const storage = resolveAstariaStorage(getHost());
-      const saved = JSON.parse(storage?.getItem('aw_freq_regulator_v1') || 'null');
-      if (saved?.version === 1 && FREQUENCY_FIELDS.every(key => Number.isFinite(saved[key]) && saved[key] >= 0 && saved[key] <= 2)) {
-        if (Object.hasOwn(FREQUENCY_PRESETS, saved.preset)) return defaultFrequency(saved.preset);
-        return { version: 1, preset: 'custom', ...Object.fromEntries(FREQUENCY_FIELDS.map(key => [key, saved[key]])) };
-      }
-    } catch (e) { /* use balanced defaults for damaged or unavailable storage */ }
     return defaultFrequency('balanced');
   }
   async function writeFrequencyConfig(store, opts, partial) {
     if (typeof store.setTriggerFrequencyConfig === 'function') return store.setTriggerFrequencyConfig(partial);
     if (typeof opts.setTriggerFrequencyConfig === 'function') return opts.setTriggerFrequencyConfig(partial);
-    const current = readFrequencyConfig({}, {});
-    const preset = partial?.preset;
-    if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(FREQUENCY_PRESETS, preset)) throw new RangeError('未知触发频率档位');
-    const next = preset && preset !== 'custom' ? defaultFrequency(preset) : { ...current };
-    for (const key of FREQUENCY_FIELDS) {
-      if (!Object.hasOwn(partial || {}, key)) continue;
-      const value = Number(partial[key]);
-      if (!Number.isFinite(value) || value < 0 || value > 2) throw new RangeError('触发频率超出有效范围');
-      next[key] = Math.round(value * 10) / 10;
-      next.preset = 'custom';
-    }
-    if (preset === 'custom') next.preset = 'custom';
-    const storage = resolveAstariaStorage(getHost());
-    if (typeof storage?.setItem !== 'function') throw new Error('无法持久化触发频率');
-    storage.setItem('aw_freq_regulator_v1', JSON.stringify(next));
-    await patchSharedPrefs({});
-    return next;
+    throw new Error('当前环境缺少触发频率写入接口');
   }
 
   const WAKE_QUOTA_DEFAULTS = Object.freeze({
@@ -41807,10 +43758,12 @@ function createMasterControlCodexPage(ctx) {
   }
 
   let _storeUnsubscribe = null;
+  let destroyed = false;
+  const isActive = shell => !destroyed && activeShell === shell;
   function ensureMasterStoreSubscription(store) {
-    if (_storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
+    if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -41844,7 +43797,7 @@ function createMasterControlCodexPage(ctx) {
   function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }
   function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
   function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
-  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
+  function renderAll(force) { if (destroyed) return; if (typeof c.renderAll === 'function') c.renderAll(force); }
   function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
   function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
   function renderChangelogModal() { if (typeof c.renderChangelogModal === 'function') c.renderChangelogModal(); }
@@ -41857,6 +43810,8 @@ function createMasterControlCodexPage(ctx) {
     const UI = getUI();
     return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
   }
+  let _fallbackVersionState = null;
+  let _fallbackCheckStarted = false;
   function readVersionState() {
     const opts = getOpts();
     if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
@@ -41867,28 +43822,47 @@ function createMasterControlCodexPage(ctx) {
       const st = opts.getVersionState();
       if (st && typeof st === 'object') return st;
     }
-    return evaluateUpdateState({
-      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
-    });
+    if (!_fallbackCheckStarted && typeof opts.checkVersionUpdates === 'function') {
+      _fallbackCheckStarted = true;
+      triggerSilentVersionCheck(false);
+    }
+    if (_fallbackVersionState) return _fallbackVersionState;
+    const info = opts.api?.cdn?.getVersionInfo?.() || {};
+    const fallback = (opts.api?.cdn?.evaluateVersionState?.({
+      scriptVersion: opts.scriptVersion || info.scriptVersion || '',
+      worldbookVersion: opts.worldbookVersion || info.worldbookVersion || '',
+      ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
+      ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
+    }) || { remoteOk: false, remoteError: 'version-api-unavailable' });
+    return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
   let activeShell = null;
   let _silentCheckAt = 0;
+  let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
+    if (destroyed) return Promise.resolve(null);
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-    if (!checkFn) return;
+    if (!checkFn) return Promise.resolve(null);
+    if (_silentCheckPending) return _silentCheckPending;
     const now = Date.now();
-    if (!force && now - _silentCheckAt < 15000) return;
-    _silentCheckAt = now;
-    Promise.resolve(checkFn(Boolean(force))).then(() => {
+    if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
+    const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (destroyed) return state;
+      if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
       if (UI.codexOpen && UI.codexDomain === 'master') renderMaster(true);
-    }).catch(() => {});
+      return state;
+    }).catch(() => null).finally(() => {
+      _silentCheckAt = Date.now();
+      _silentCheckPending = null;
+    });
+    _silentCheckPending = request;
+    return request;
   }
 
   function readUiPoolPolicy() {
@@ -41904,9 +43878,12 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMasterPage(shell, forceRebuild) {
+    if (!isActive(shell)) return;
+    const isActiveContinuation = () => isActive(shell);
     if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
     const UI = getUI();
     const opts = getOpts();
+    triggerSilentVersionCheck(false);
     const host = getHost();
     const mp = shell && shell.bodyDiv;
     if (!mp) return;
@@ -41914,12 +43891,14 @@ function createMasterControlCodexPage(ctx) {
     const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
 
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
+    const versionInfo = opts.api?.cdn?.getVersionInfo?.() || {};
+    const currentVersion = String(opts.scriptVersion || versionInfo.scriptVersion || '');
     const cdnCfg = opts.api?.cdn?.getConfig
       ? opts.api.cdn.getConfig()
       : (typeof opts.getCdnConfig === 'function'
         ? opts.getCdnConfig()
-        : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION });
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
+        : { enabled: false, repo: defaultRepo, targetVersion: currentVersion, activeVersion: currentVersion });
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || currentVersion);
     updateWorkbenchShellHeader(shell, { ctx: c, domainId: 'master', sharedActions: true, force: true, headKey: `master|${curVer}`, titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>` });
     const verState = readVersionState();
     const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
@@ -42468,6 +44447,7 @@ function createMasterControlCodexPage(ctx) {
         if (checkUpdatesFn) {
           try {
             const st = await checkUpdatesFn(true);
+            if (!isActiveContinuation()) return;
             if (st && st.remoteOk) {
               UI.cdnNetworkError = '';
               UI.cdnStatusMsg = `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`;
@@ -42476,6 +44456,7 @@ function createMasterControlCodexPage(ctx) {
               UI.cdnStatusMsg = `版本检查未连接（${UI.cdnNetworkError}），已保留本地世界书检测`;
             }
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnNetworkError = e && e.message ? e.message : '网络异常';
             UI.cdnStatusMsg = '版本检查失败：' + UI.cdnNetworkError;
           }
@@ -42500,11 +44481,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '切换失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -42531,11 +44515,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '拉取失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -42649,11 +44636,13 @@ function createMasterControlCodexPage(ctx) {
             fd.append('message', formatFeedbackMarkdown(curVer));
             const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
             const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         };
       }
     }
@@ -42696,7 +44685,9 @@ function createMasterControlCodexPage(ctx) {
       };
     }
     const applyBracketSpec = rawSpec => {
-      const nextPair = parseBracketPair(rawSpec);
+      const parsed = opts.api?.codex?.parseBracketPair?.(rawSpec);
+      const fallback = String(rawSpec || '').match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
+      const nextPair = parsed || (fallback ? { open: fallback[1], close: fallback[2], raw: `${fallback[1]}${fallback[2]}` } : { open: '《', close: '》', raw: '《》' });
       UI.weatherBracket = nextPair.raw;
       UI.bracketDraft = nextPair.raw;
       savePrefs();
@@ -42809,25 +44800,25 @@ function createMasterControlCodexPage(ctx) {
     if (occultBtn) occultBtn.onclick = async ev => {
       ev.stopPropagation();
       occultBtn.disabled = true;
-      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); renderAll(true); }
-      catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { occultBtn.disabled = false; }
+      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); if (isActiveContinuation()) renderAll(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) occultBtn.disabled = false; }
     };
     mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
       btn.onclick = async ev => {
         ev.stopPropagation();
         btn.disabled = true;
-        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); renderMaster(true); }
-        catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-        finally { btn.disabled = false; }
+        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); if (isActiveContinuation()) renderMaster(true); }
+        catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+        finally { if (isActiveContinuation()) btn.disabled = false; }
       };
     });
     const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
     if (frequencyReset) frequencyReset.onclick = async ev => {
       ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); renderMaster(true); }
-      catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { frequencyReset.disabled = false; }
+      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); if (isActiveContinuation()) renderMaster(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) frequencyReset.disabled = false; }
     };
 
     const wakeDetails = mp.querySelector('[data-aw-wake-quota-details="1"]');
@@ -42850,6 +44841,7 @@ function createMasterControlCodexPage(ctx) {
         const res = isReset
           ? await store.resetWakeQuotaConfig({ expectedRevision })
           : await store.setWakeQuotaConfig(patchObj, { expectedRevision });
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         UI.wakeQuotaStatusErr = false;
         UI.wakeQuotaStatusMsg = isReset
@@ -42858,6 +44850,7 @@ function createMasterControlCodexPage(ctx) {
         renderAll(true);
         renderMaster(true);
       } catch (err) {
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         const code = err && err.code ? `[${err.code}] ` : '';
         UI.wakeQuotaStatusErr = true;
@@ -42951,12 +44944,13 @@ function createMasterControlCodexPage(ctx) {
           if (typeof store.patchPrefs === 'function') {
             await store.patchPrefs({ debugInjectionLog: next });
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         } catch (err) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `开关保存失败：${err && err.message ? err.message : String(err)}`;
           renderMaster(true);
         } finally {
-          debugToggleBtn.disabled = false;
+          if (isActiveContinuation()) debugToggleBtn.disabled = false;
         }
       };
     }
@@ -42977,14 +44971,16 @@ function createMasterControlCodexPage(ctx) {
           const nav = (ownerDoc && ownerDoc.defaultView && ownerDoc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
             await nav.clipboard.writeText(jsonText);
+            if (!isActiveContinuation()) return;
             UI.debugCopyStatusMsg = `已复制本轮调试报告（修订 #${latestRep.revision ?? 0} · 楼层 #${latestRep.floor ?? '-'}）`;
           } else {
             UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
           }
         } catch (e) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
         }
-        renderMaster(true);
+        if (isActiveContinuation()) renderMaster(true);
       };
     }
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
@@ -42998,8 +44994,8 @@ function createMasterControlCodexPage(ctx) {
           const setDomainP = opts.api?.pool?.setDomainEnabled
             ? opts.api.pool.setDomainEnabled(domain, next)
             : opts.setCreatureEnabled(next);
-          Promise.resolve(setDomainP).then(() => renderAll(true)).catch(() => {}).finally(() => {
-            btn.disabled = false;
+          Promise.resolve(setDomainP).then(() => { if (isActiveContinuation()) renderAll(true); }).catch(() => {}).finally(() => {
+            if (isActiveContinuation()) btn.disabled = false;
           });
           return;
         }
@@ -43041,16 +45037,47 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMaster(forceRebuild) {
-    if (activeShell) renderMasterPage(activeShell, forceRebuild);
+    if (!destroyed && activeShell) renderMasterPage(activeShell, forceRebuild);
   }
 
+  function destroyMaster() {
+    if (destroyed) return;
+    destroyed = true;
+    activeShell = null;
+    _silentCheckPending = null;
+    if (typeof _storeUnsubscribe === 'function') { try { _storeUnsubscribe(); } catch (e) { /* ignore */ } }
+    _storeUnsubscribe = null;
+  }
   return {
     id: 'master', label: '总控', order: 90, alignEnd: true,
-    hasRedDot: () => Boolean(readVersionState().showRedDot),
+    hasRedDot: () => !destroyed && Boolean(readVersionState().showRedDot),
     initialState: () => ({}),
-    render(liveCtx, shell) { activeShell = shell; renderMasterPage(shell, true); },
-    triggerSilentVersionCheck
+    render(liveCtx, shell) { if (destroyed) return; activeShell = shell; renderMasterPage(shell, true); },
+    triggerSilentVersionCheck,
+    destroy: destroyMaster,
+    dispose: destroyMaster
   };
+}
+
+// ---- ui/pages/builtinCodexPages.js ----
+function registerBuiltinCodexPages(ctx, registry) {
+  const pages = [
+    createWeatherCodexPage(ctx),
+    createCreatureCodexPage(ctx),
+    createPhenologyCodexPage(ctx),
+    createMaterialCodexPage(ctx),
+    createMasterControlCodexPage(ctx)
+  ];
+  const registered = [];
+  for (const page of pages) {
+    if (!page || typeof page.id !== 'string') continue;
+    const capabilities = Array.isArray(page.capabilities) && page.capabilities.length
+      ? page.capabilities
+      : ['codex', 'search', 'prewarm'];
+    registry.registerPage({ ...page, capabilities });
+    registered.push(page.id);
+  }
+  return Object.freeze(registered);
 }
 
 // ---- ui/map/mapSubRegionHighlight.js ----
@@ -43343,11 +45370,11 @@ function awGeoComputeSubRegionSeeds(regionsList, markersList) {
 let awGeoCachedVoronoiSig = '';
 let awGeoCachedVoronoiResult = null;
 
-function awGeoComputeVoronoiCells(regionsList, markersList) {
+function awGeoComputeVoronoiCells(regionsList, markersList, geoRevision = 0) {
   const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
   const markers = Array.isArray(markersList) ? markersList : [];
   const isDefaultRegs = regs === REGIONS;
-  const rev = typeof getGeoRevision === 'function' ? getGeoRevision() : 0;
+  const rev = geoRevision;
   const sig = isDefaultRegs
     ? `${rev}:${regs.length}:${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
     : '';
@@ -43677,20 +45704,13 @@ function createMapSubRegionHighlight(ctx) {
 
   function reconcileGeoRevisionIfNeeded() {
     const UI = getUI();
-    const curRev = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getGeoRevision === 'function')
-      ? c.opts.api.environment.getGeoRevision()
-      : (typeof getGeoRevision === 'function' ? getGeoRevision() : 0);
+    const curRev = c.opts?.api?.environment?.getGeoRevision?.() || 0;
     if (curRev === lastSeenGeoRev) return;
     lastSeenGeoRev = curRev;
     awGeoCachedVoronoiSig = '';
     awGeoCachedVoronoiResult = null;
     let geo = null;
-    if (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getEffectiveGeo === 'function') {
-      try { geo = c.opts.api.environment.getEffectiveGeo(); } catch (e) { geo = null; }
-    }
-    if (!geo && typeof getEffectiveGeo === 'function') {
-      try { geo = getEffectiveGeo(); } catch (e) { geo = null; }
-    }
+    try { geo = c.opts?.api?.environment?.getEffectiveGeo?.() || null; } catch (e) { geo = null; }
     if (!geo) return;
 
     if (UI.activeHighlightSubId && !geo.subRegionById[UI.activeHighlightSubId]) {
@@ -43722,9 +45742,7 @@ function createMapSubRegionHighlight(ctx) {
 
   function queryShapePolygon(subId) {
     if (!subId) return null;
-    const fn = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getSubRegionShape === 'function')
-      ? c.opts.api.environment.getSubRegionShape
-      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
+    const fn = c.opts?.api?.environment?.getSubRegionShape;
     if (!fn) return null;
     try {
       const sh = fn(subId);
@@ -43804,7 +45822,7 @@ function createMapSubRegionHighlight(ctx) {
     }
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const draftsMap = getActiveDevDraftsIfEditing();
-    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, c.opts?.api?.environment?.getGeoRevision?.() || 0);
     const targetSubIds = [];
     if (UI.activeHighlightSubId) {
       targetSubIds.push(UI.activeHighlightSubId);
@@ -43851,7 +45869,7 @@ function createMapSubRegionHighlight(ctx) {
 
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const draftsMap = getActiveDevDraftsIfEditing();
-    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, c.opts?.api?.environment?.getGeoRevision?.() || 0);
     const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
 
     const specsToDraw = [];
@@ -44349,6 +46367,11 @@ function createMapDevLassoTool(ctx) {
   const MAP_IMG_H = Number.isFinite(c.imgH) ? c.imgH : 2774;
   const getUI = () => c.UI || {};
   const getHost = () => c.host || (typeof window !== 'undefined' ? window : null);
+  const scheduledFrames = new Set();
+  const scheduledTimeouts = new Set();
+  const dockDragDisposers = new Set();
+  let boundAnchor = null;
+  let boundDoc = null;
 
   let draftsMap = awGeoLoadDraftsMap(getUiStorage(getHost()));
   const state = {
@@ -45301,6 +47324,9 @@ function createMapDevLassoTool(ctx) {
   function ensureLayers(canvas, anchor, doc) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
+    if (boundAnchor !== anchor && typeof boundAnchor?._awLassoCleanup === 'function') boundAnchor._awLassoCleanup();
+    if (boundDoc !== doc && typeof boundDoc?._awLassoKeyCleanup === 'function') boundDoc._awLassoKeyCleanup();
+    boundAnchor = anchor; boundDoc = doc;
 
     // Mount #__aw_lasso_hit__ inside anchor with pointer-events: none (only child SVG handle circles have pointer-events: all)
     if (!UI.lassoHitLayer || UI.lassoHitLayer.parentElement !== anchor) {
@@ -45327,8 +47353,13 @@ function createMapDevLassoTool(ctx) {
 
       const scheduleSync = () => {
         const Win = (doc && doc.defaultView) || getHost();
-        const raf = (Win && typeof Win.requestAnimationFrame === 'function') ? Win.requestAnimationFrame : (fn => setTimeout(fn, 16));
-        raf(() => { if (typeof c.syncNow === 'function') c.syncNow(); });
+        if (Win && typeof Win.requestAnimationFrame === 'function') {
+          const id = Win.requestAnimationFrame(() => { scheduledFrames.delete(id); if (typeof c.syncNow === 'function') c.syncNow(); });
+          scheduledFrames.add(id);
+        } else {
+          const id = setTimeout(() => { scheduledTimeouts.delete(id); if (typeof c.syncNow === 'function') c.syncNow(); }, 16);
+          scheduledTimeouts.add(id);
+        }
       };
 
       const stopEvent = ev => {
@@ -45574,30 +47605,28 @@ function createMapDevLassoTool(ctx) {
       const bindTargetEvents = targetEl => {
         if (!targetEl || typeof targetEl.addEventListener !== 'function' || targetEl._awLassoTargetBound) return;
         targetEl._awLassoTargetBound = true;
-        targetEl.addEventListener('pointerdown', ev => {
+        const onDown = ev => {
           lastPointerDownTs = Date.now();
           handleDown(ev);
-        }, { capture: true });
-        targetEl.addEventListener('mousedown', ev => {
+        };
+        const onMouseDown = ev => {
           if (Date.now() - lastPointerDownTs > 50) handleDown(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointermove', ev => {
+        };
+        const onMove = ev => {
           lastPointerMoveTs = Date.now();
           handleMove(ev);
-        }, { capture: true });
-        targetEl.addEventListener('mousemove', ev => {
+        };
+        const onMouseMove = ev => {
           if (Date.now() - lastPointerMoveTs > 50) handleMove(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointerup', ev => {
+        };
+        const onUp = ev => {
           lastPointerUpTs = Date.now();
           handleUp(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointercancel', handleUp, { capture: true });
-        targetEl.addEventListener('mouseup', ev => {
+        };
+        const onMouseUp = ev => {
           if (Date.now() - lastPointerUpTs > 50) handleUp(ev);
-        }, { capture: true });
-        targetEl.addEventListener('wheel', handleWheel, { passive: true, capture: true });
-        targetEl.addEventListener('dblclick', ev => {
+        };
+        const onDblClick = ev => {
           if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
           if (isTargetInsideHudPanel(ev.target)) return;
           if (!state.closed && state.vertices.length >= 3) {
@@ -45609,12 +47638,47 @@ function createMapDevLassoTool(ctx) {
             refreshOverlayAndFade();
             renderDock(true);
           }
-        }, { capture: true });
-        targetEl.addEventListener('contextmenu', ev => {
+        };
+        const onContextMenu = ev => {
           if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
           if (isTargetInsideHudPanel(ev.target)) return;
           if (ev.preventDefault) ev.preventDefault();
-        }, { capture: true });
+        };
+        const captureOptions = { capture: true };
+        targetEl.addEventListener('pointerdown', onDown, captureOptions);
+        targetEl.addEventListener('mousedown', onMouseDown, captureOptions);
+        targetEl.addEventListener('pointermove', onMove, captureOptions);
+        targetEl.addEventListener('mousemove', onMouseMove, captureOptions);
+        targetEl.addEventListener('pointerup', onUp, captureOptions);
+        targetEl.addEventListener('pointercancel', handleUp, captureOptions);
+        targetEl.addEventListener('mouseup', onMouseUp, captureOptions);
+        targetEl.addEventListener('wheel', handleWheel, { passive: true, capture: true });
+        targetEl.addEventListener('dblclick', onDblClick, captureOptions);
+        targetEl.addEventListener('contextmenu', onContextMenu, captureOptions);
+        targetEl._awLassoTargetCleanup = () => {
+          if (typeof targetEl.removeEventListener === 'function') {
+            targetEl.removeEventListener('pointerdown', onDown, captureOptions);
+            targetEl.removeEventListener('mousedown', onMouseDown, captureOptions);
+            targetEl.removeEventListener('pointermove', onMove, captureOptions);
+            targetEl.removeEventListener('mousemove', onMouseMove, captureOptions);
+            targetEl.removeEventListener('pointerup', onUp, captureOptions);
+            targetEl.removeEventListener('pointercancel', handleUp, captureOptions);
+            targetEl.removeEventListener('mouseup', onMouseUp, captureOptions);
+            targetEl.removeEventListener('wheel', handleWheel, { capture: true });
+            targetEl.removeEventListener('dblclick', onDblClick, captureOptions);
+            targetEl.removeEventListener('contextmenu', onContextMenu, captureOptions);
+          }
+          targetEl._awLassoTargetBound = false;
+          targetEl._awLassoTargetCleanup = null;
+        };
+      };
+
+      anchor._awLassoCleanup = () => {
+        for (const targetEl of [anchor, UI.lassoHitLayer]) {
+          if (typeof targetEl?._awLassoTargetCleanup === 'function') targetEl._awLassoTargetCleanup();
+        }
+        anchor._awLassoBindTarget = null;
+        anchor._awLassoEventsBound = false;
       };
 
       bindTargetEvents(anchor);
@@ -45636,7 +47700,7 @@ function createMapDevLassoTool(ctx) {
 
     if (!doc._awLassoKeyBound && typeof doc.addEventListener === 'function') {
       doc._awLassoKeyBound = true;
-      doc.addEventListener('keydown', ev => {
+      const onKeydown = ev => {
         if (!UI.lassoOpen || !UI.lassoMode) return;
         const tag = String((ev.target && ev.target.tagName) || '').toLowerCase();
         if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -45656,13 +47720,23 @@ function createMapDevLassoTool(ctx) {
           refreshOverlayAndFade();
           renderDock(true);
         }
-      });
-      doc.addEventListener('keyup', ev => {
+      };
+      const onKeyup = ev => {
         if (ev.code === 'Space' && UI.lassoSpaceHeld) {
           UI.lassoSpaceHeld = false;
           syncHitLayerInteractivity();
         }
-      });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc.addEventListener('keyup', onKeyup);
+      doc._awLassoKeyCleanup = () => {
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('keydown', onKeydown);
+          doc.removeEventListener('keyup', onKeyup);
+        }
+        doc._awLassoKeyBound = false;
+        doc._awLassoKeyCleanup = null;
+      };
     }
 
     syncHitLayerInteractivity();
@@ -45741,7 +47815,8 @@ function createMapDevLassoTool(ctx) {
     const Win = doc.defaultView || getHost();
     const headEl = dock.querySelector ? dock.querySelector('.aw-subreg-head') : null;
 
-    bindPointerDragSession(headEl || dock, dock, {
+    if (typeof dock._awDockDragDisposer === 'function') dock._awDockDragDisposer();
+    const disposeDockDrag = bindPointerDragSession(headEl || dock, dock, {
       doc,
       host: Win,
       dragCleanupTarget: UI,
@@ -45779,6 +47854,14 @@ function createMapDevLassoTool(ctx) {
       onEnd: persistUiPrefs,
       onCancel: persistUiPrefs
     });
+    let trackedDockDrag = null;
+    trackedDockDrag = () => {
+      disposeDockDrag();
+      dockDragDisposers.delete(trackedDockDrag);
+      if (dock._awDockDragDisposer === trackedDockDrag) dock._awDockDragDisposer = null;
+    };
+    dock._awDockDragDisposer = trackedDockDrag;
+    dockDragDisposers.add(trackedDockDrag);
 
     const resolveContainerMetrics = () => {
       const anchor = dock.parentElement || (UI.canvas && UI.canvas.parentElement) || UI.canvas;
@@ -45819,10 +47902,16 @@ function createMapDevLassoTool(ctx) {
     if (!dock._awDockDragDelegated && typeof dock.addEventListener === 'function') {
       dock._awDockDragDelegated = true;
       dock.addEventListener('dblclick', handleDblClick, false);
+      dock._awDockDblClickCleanup = () => {
+        dock.removeEventListener('dblclick', handleDblClick, false);
+        dock._awDockDblClickCleanup = null;
+        dock._awDockDragDelegated = false;
+      };
     }
     if (headEl && !headEl._awHeadDragBound) {
       headEl._awHeadDragBound = true;
       headEl.ondblclick = handleDblClick;
+      headEl._awHeadDragBoundCleanup = () => { headEl.ondblclick = null; headEl._awHeadDragBound = false; headEl._awHeadDragBoundCleanup = null; };
     }
   }
 
@@ -46419,11 +48508,9 @@ function createMapDevLassoTool(ctx) {
               state.statusMsg = `本地有效地理预览应用失败：${(err && err.message) || err}`;
               renderDock(true);
             });
-          } else if (typeof applyEffectiveGeoPatches === 'function') {
-            const geo = applyEffectiveGeoPatches([], { enabled: true, patch: patchPayload });
-            state.statusMsg = `✓ 已应用至本地有效地理预览（有效大区 ${geo.regions.length} / 有效子区 ${Object.keys(geo.subRegionById).length}）`;
-            if (typeof c.renderAll === 'function') c.renderAll(true);
-            else renderDock(true);
+          } else {
+            state.statusMsg = '当前环境缺少 environment.setLocalGeoPatch 接口';
+            renderDock(true);
           }
         } else if (act === 'toggle-local-geo') {
           const envApi = c.opts && c.opts.api && c.opts.api.environment;
@@ -46451,11 +48538,9 @@ function createMapDevLassoTool(ctx) {
               state.statusMsg = `清空本地预览失败：${(err && err.message) || err}`;
               renderDock(true);
             });
-          } else if (typeof applyEffectiveGeoPatches === 'function') {
-            applyEffectiveGeoPatches([], null);
-            state.statusMsg = '已清空本地有效地理预览层（手绘草稿未删除）';
-            if (typeof c.renderAll === 'function') c.renderAll(true);
-            else renderDock(true);
+          } else {
+            state.statusMsg = '当前环境缺少 environment.setLocalGeoPatch 接口';
+            renderDock(true);
           }
         } else if (act === 'export-audit') {
           const md = awLassoBuildAuditReportMarkdown(audit);
@@ -46496,6 +48581,25 @@ function createMapDevLassoTool(ctx) {
 
   function unmount(canvas) {
     const UI = getUI();
+    const anchor = canvas?.parentElement || UI.lassoDock?.parentElement || UI.lassoHitLayer?.parentElement;
+    if (typeof anchor?._awLassoCleanup === 'function') anchor._awLassoCleanup();
+    if (typeof boundAnchor?._awLassoCleanup === 'function') boundAnchor._awLassoCleanup();
+    if (typeof boundDoc?._awLassoKeyCleanup === 'function') boundDoc._awLassoKeyCleanup();
+    boundAnchor = null; boundDoc = null;
+    const doc = UI.doc || (typeof document !== 'undefined' ? document : null);
+    if (typeof doc?._awLassoKeyCleanup === 'function') doc._awLassoKeyCleanup();
+    const dock = UI.lassoDock;
+    if (typeof dock?._awDockDblClickCleanup === 'function') dock._awDockDblClickCleanup();
+    if (dock) dock.querySelectorAll?.('.aw-subreg-head').forEach(headEl => { if (typeof headEl?._awHeadDragBoundCleanup === 'function') headEl._awHeadDragBoundCleanup(); });
+    for (const dispose of dockDragDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    dockDragDisposers.clear();
+    if (UI.dragCleanup) { try { UI.dragCleanup(); } catch (e) { /* ignore */ } UI.dragCleanup = null; }
+    const cancelWin = doc?.defaultView || getHost();
+    for (const id of scheduledFrames) { try { cancelWin?.cancelAnimationFrame?.(id); } catch (e) { /* ignore */ } }
+    scheduledFrames.clear();
+    for (const id of scheduledTimeouts) clearTimeout(id);
+    scheduledTimeouts.clear();
+    state.dragVtxIdx = -1; state.dragSharedPeers = []; state.passiveDown = null; UI.lassoSpaceHeld = false;
     try {
       canvas?.querySelectorAll('#__aw_lasso_hit__').forEach(el => el.remove());
       canvas?.parentElement?.querySelectorAll('#__aw_lasso_hit__, #__aw_lasso_dock__').forEach(el => el.remove());
@@ -46625,6 +48729,7 @@ function createMapCustomLandmarks(ctx) {
   let mountedDoc = null;
   let storeUnsub = null;
   let rafId = null;
+  const pinDragDisposers = new Set();
   let lastKnownFloor = undefined;
   let lastKnownChatSig = '';
   let cachedItems = [];
@@ -46652,42 +48757,19 @@ function createMapCustomLandmarks(ctx) {
   }
 
   function queryEffectiveGeo() {
-    const env = getEnvApi();
-    if (env && typeof env.getEffectiveGeo === 'function') {
-      try { return env.getEffectiveGeo(); } catch (e) { /* fallback */ }
-    }
-    if (typeof getEffectiveGeo === 'function') {
-      try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
-    }
-    return {
-      regions: REGIONS,
-      regionById: REGION_BY_ID,
-      subRegionById: SUBREGION_BY_ID,
-      subRegionRedirects: {}
-    };
+    try { return getEnvApi()?.getEffectiveGeo?.() || null; } catch (e) { return null; }
   }
 
   function queryLocatePoint(nx, ny) {
-    const env = getEnvApi();
-    const fn = (env && typeof env.locateNormalizedPoint === 'function')
-      ? env.locateNormalizedPoint
-      : (typeof locateNormalizedPoint === 'function' ? locateNormalizedPoint : null);
-    if (fn) {
-      try { return fn(nx, ny); } catch (e) { /* fallback */ }
-    }
-    const r0 = REGIONS[0] || { id: 'augustium', subRegions: [{ id: 'augustium_capital' }] };
-    return { regionId: r0.id, subRegionId: (r0.subRegions[0] && r0.subRegions[0].id) || '', source: 'anchor' };
+    const fn = getEnvApi()?.locateNormalizedPoint;
+    if (!fn) return null;
+    try { return fn(nx, ny); } catch (e) { return null; }
   }
 
   function querySubRegionShape(subId) {
-    const env = getEnvApi();
-    const fn = (env && typeof env.getSubRegionShape === 'function')
-      ? env.getSubRegionShape
-      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
-    if (fn && subId) {
-      try { return fn(subId); } catch (e) { /* fallback */ }
-    }
-    return null;
+    const fn = getEnvApi()?.getSubRegionShape;
+    if (!fn || !subId) return null;
+    try { return fn(subId); } catch (e) { return null; }
   }
 
   function resolveInteriorPointForSubRegion(subId) {
@@ -46929,11 +49011,12 @@ function createMapCustomLandmarks(ctx) {
     const doc = UI.doc || mountedDoc;
     if (!hostEl || !doc) return;
 
-    const geo = queryEffectiveGeo();
+    const geo = queryEffectiveGeo() || {};
     const nextIds = new Set(cachedItems.map(x => x.id));
 
     for (const [oldId, el] of pinElById.entries()) {
       if (!nextIds.has(oldId)) {
+        try { if (typeof el._awLmPinDragCleanup === 'function') el._awLmPinDragCleanup(); } catch (e) { /* ignore */ }
         try { if (typeof el.remove === 'function') el.remove(); } catch (e) { /* ignore */ }
         pinElById.delete(oldId);
       }
@@ -46997,7 +49080,7 @@ function createMapCustomLandmarks(ctx) {
 
   function bindPinEvents(pinEl, lmId) {
     let suppressClickUntil = 0;
-    bindPointerDragSession(pinEl, pinEl, {
+    const disposeDrag = bindPointerDragSession(pinEl, pinEl, {
       enabled: () => {
         const UI = getUI();
         return !(UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) && UI.landmarkDraggingId === lmId;
@@ -47027,6 +49110,14 @@ function createMapCustomLandmarks(ctx) {
         renderPop(true);
       }
     });
+    let trackedDispose = null;
+    trackedDispose = () => {
+      disposeDrag();
+      pinDragDisposers.delete(trackedDispose);
+      if (pinEl._awLmPinDragCleanup === trackedDispose) pinEl._awLmPinDragCleanup = null;
+    };
+    pinEl._awLmPinDragCleanup = trackedDispose;
+    pinDragDisposers.add(trackedDispose);
     pinEl.onclick = ev => {
       const UI = getUI();
       if (UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) return;
@@ -47974,6 +50065,8 @@ function createMapCustomLandmarks(ctx) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
     mountedCanvas = canvas;
+    if (mountedAnchor && mountedAnchor !== anchor && typeof mountedAnchor._awLmCleanup === 'function') mountedAnchor._awLmCleanup();
+    if (mountedDoc && mountedDoc !== doc && typeof mountedDoc._awLmKeyCleanup === 'function') mountedDoc._awLmKeyCleanup();
     mountedAnchor = anchor;
     mountedDoc = doc;
 
@@ -48078,23 +50171,36 @@ function createMapCustomLandmarks(ctx) {
         state.placementDown = null;
       };
 
-      anchor.addEventListener('pointerdown', ev => {
+      const onAnchorDown = ev => {
         lastDownTs = Date.now();
         onPassiveDown(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('mousedown', ev => {
+      };
+      const onAnchorMouseDown = ev => {
         if (Date.now() - lastDownTs > 50) onPassiveDown(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('pointerup', ev => {
+      };
+      const onAnchorUp = ev => {
         lastUpTs = Date.now();
         onPassiveUp(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('mouseup', ev => {
+      };
+      const onAnchorMouseUp = ev => {
         if (Date.now() - lastUpTs > 50) onPassiveUp(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('pointercancel', onPassiveCancel, { capture: true, passive: true });
+      };
+      const passiveOptions = { capture: true, passive: true };
+      anchor.addEventListener('pointerdown', onAnchorDown, passiveOptions);
+      anchor.addEventListener('mousedown', onAnchorMouseDown, passiveOptions);
+      anchor.addEventListener('pointerup', onAnchorUp, passiveOptions);
+      anchor.addEventListener('mouseup', onAnchorMouseUp, passiveOptions);
+      anchor.addEventListener('pointercancel', onPassiveCancel, passiveOptions);
 
       anchor._awLmCleanup = () => {
+        if (typeof anchor.removeEventListener === 'function') {
+          anchor.removeEventListener('pointerdown', onAnchorDown, passiveOptions);
+          anchor.removeEventListener('mousedown', onAnchorMouseDown, passiveOptions);
+          anchor.removeEventListener('pointerup', onAnchorUp, passiveOptions);
+          anchor.removeEventListener('mouseup', onAnchorMouseUp, passiveOptions);
+          anchor.removeEventListener('pointercancel', onPassiveCancel, passiveOptions);
+        }
+        if (anchor._awLmCleanup) anchor._awLmCleanup = null;
         anchor._awLmAnchorBound = false;
       };
     }
@@ -48102,11 +50208,17 @@ function createMapCustomLandmarks(ctx) {
     // 5. Bind Esc key on doc to cancel placement
     if (!doc._awLmKeyBound && typeof doc.addEventListener === 'function') {
       doc._awLmKeyBound = true;
-      doc.addEventListener('keydown', ev => {
+      const onKeydown = ev => {
         if (ev && ev.key === 'Escape' && UI.landmarkPlacementActive) {
           cancelPlacement();
         }
-      });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc._awLmKeyCleanup = () => {
+        if (typeof doc.removeEventListener === 'function') doc.removeEventListener('keydown', onKeydown);
+        doc._awLmKeyBound = false;
+        doc._awLmKeyCleanup = null;
+      };
     }
 
     // 6. Subscribe to store ['geo', 'landmarks', 'snapshot'] at most once
@@ -48141,6 +50253,10 @@ function createMapCustomLandmarks(ctx) {
       }
       rafId = null;
     }
+    for (const dispose of pinDragDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    pinDragDisposers.clear();
+    if (mountedAnchor && typeof mountedAnchor._awLmCleanup === 'function') mountedAnchor._awLmCleanup();
+    if (mountedDoc && typeof mountedDoc._awLmKeyCleanup === 'function') mountedDoc._awLmKeyCleanup();
     try {
       if (mountedAnchor && typeof mountedAnchor.querySelectorAll === 'function') {
         mountedAnchor.querySelectorAll('#__aw_custom_pins__, #__aw_landmark_pop__, #__aw_landmark_banner__').forEach(el => el.remove());
@@ -49773,12 +51889,31 @@ const BUILT_IN_CHANGELOG_V155 = [
   '关闭视觉界面不会影响世界书同步、五大类生态推演、虚拟蓝灯唤醒与剧情运行。即便把前端界面全部关掉，后台也会照常运转一切核心内容。请根据设备性能与个人阅读习惯按需开启。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.1.2》',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.1.4》',
   '无额外 API 调用，日常 Token 稳居 1000 以内。单脚本日常静态底色实测约 300 至 400 Tokens，连同常驻世界天象总览日常合计约 580 至 680 Tokens；按需唤醒默认 800 Tokens 封顶护栏，最高支持开放至 4000 Tokens。',
   '',
-  '从单一气象蜕变为五大类活世界底座（天象、现象、魔物、植物、材料，图鉴合编为四大分页外加总控）：由 1.6.2 的 106 条纯天气脚本全面重构升级为 80 余个内核与界面模块；主世界书内置 249 条（248 启用），配合可选独立魔兽拓展 112 条（111 启用全配图生灵），支持单条散装世界书与 5 合 1 总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
+  '从单一气象蜕变为五大类活世界底座（天象、现象、魔物、植物、材料，图鉴合编为四大分页外加总控）：由 1.6.2 的 106 条纯天气脚本全面重构升级为 106 个内核与界面模块；主世界书内置 249 条（248 启用），配合可选独立拓展条目，支持单条散装世界书与 5 合 1 总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
   '',
   '四大独立前端模块：掌中星轨典籍（图鉴、制作台与总控）、地图世界视图、正文随文浮窗、旅途手账本。',
+  '',
+  '---',
+  '## v2.1.4 性能大跃迁、远景交互完善与全链路解耦加固',
+  '',
+  '一、图鉴与点亮卡响应大幅提升：复用对外冻结 DTO 与共享引用，结合世界书扫描和披露索引缓存，避免点击图鉴点亮条时重复全量深拷贝与同步重绘整页 HUD；移除易被浏览器扩展悬停误触的卡片内联事件，改用统一委托与轻路径跳转，点开图鉴从十余秒降至毫秒级。',
+  '',
+  '二、远景发现卡交互全面补全：修复翻面读取远景钩子时意外显示 [object Object] 的问题，翻面时会按当前天气与现场事件动态刷新远景描述；循迹近观与拨雾一探究竟不再提前掀开立绘剪影，改为可随时二次点击撤销的下轮近观预约；预约后自动将防剧透行动引导短句写入酒馆输入框，未解锁绝不泄露真名，撤销时精准撤回引导句并完整保留玩家自写文字。',
+  '',
+  '三、生态披露、地理与资源制作台统一升级：统一生态、魔物雷达与近郊定位呈现，完善 V2.2 地理规范中的 13 大区、53 子区与 208 细分节点，并加固启动期版本检查与更新红点检测；补全植物与材料制作台的结构化 XSM 规则编辑与校验，统一五大域声明式注册和快插拔架构，收紧虚拟蓝灯唤醒、伴生轨门控与披露账本回滚一致性。',
+  '',
+  '四、双页图鉴细节与内存泄漏彻底收口：修复图鉴页脚被书页边阴影压住与外扩阴影视觉瑕疵；全面清理图鉴、浮层、HUD 挂件与制作台在卸载或切换时的 DOM、定时器与事件监听残留，杜绝重复挂载和长时间游玩后的持续卡顿。',
+  '',
+  '---',
+  '## v2.1.3 体验与引擎修复',
+  '',
+  '一、修复流式输出期间 <world_appear> 与 <books_info> 卡片随分片反复闪刷问题：流式期间冻结渲染，结束后等待 500ms 稳态期一次性出卡。',
+  '二、放开「仅图鉴」条目在聊天正文点名时的被动虚拟蓝灯唤醒，同时保持其严格不进入随机遭遇/刷新池。',
+  '三、统一植物本区概率与伴生概率显示，支持伴生概率优先排序，仅图鉴条目统一压底，并补全渐进式披露 {解锁状态} 标记。',
+  '四、解除脚本与世界书版本上限强绑校验，保留最低兼容下限；本地更高版本世界书不再误报过旧或弹出红点，并完善五档权重区间稀有度推导。',
   '',
   '---',
   '## v2.1.2 手机端图鉴显示热修复',
@@ -49922,7 +52057,7 @@ function createMapChangelogModal(ctx) {
 
   function checkAutoPopupChangelog() {
     const opts = getOpts();
-    return syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
+    return syncBuiltInChangelog(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '1.6.2');
   }
 
   function formatFeedbackMarkdown(curVer) {
@@ -49982,7 +52117,7 @@ function createMapChangelogModal(ctx) {
       }
     };
     UI.changelogModal = cm;
-    syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
+    syncBuiltInChangelog(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '1.6.2');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_V155);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -50162,6 +52297,8 @@ function createMapModulesAndSettings(ctx) {
     }
   }
 
+  let _fallbackVersionState = null;
+  let _fallbackCheckStarted = false;
   function readVersionState() {
     const opts = getOpts();
     if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
@@ -50172,27 +52309,44 @@ function createMapModulesAndSettings(ctx) {
       const st = opts.getVersionState();
       if (st && typeof st === 'object') return st;
     }
-    return evaluateUpdateState({
-      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
-    });
+    if (!_fallbackCheckStarted && typeof opts.checkVersionUpdates === 'function') {
+      _fallbackCheckStarted = true;
+      triggerSilentVersionCheck(false);
+    }
+    if (_fallbackVersionState) return _fallbackVersionState;
+    const info = opts.api?.cdn?.getVersionInfo?.() || {};
+    const fallback = (opts.api?.cdn?.evaluateVersionState?.({
+      scriptVersion: opts.scriptVersion || info.scriptVersion || '',
+      worldbookVersion: opts.worldbookVersion || info.worldbookVersion || '',
+      ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
+      ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
+    }) || { remoteOk: false, remoteError: 'version-api-unavailable' });
+    return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
   let _silentCheckAt = 0;
+  let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-    if (!checkFn) return;
+    if (!checkFn) return Promise.resolve(null);
+    if (_silentCheckPending) return _silentCheckPending;
     const now = Date.now();
-    if (!force && now - _silentCheckAt < 15000) return;
-    _silentCheckAt = now;
-    Promise.resolve(checkFn(Boolean(force))).then(() => {
+    if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
+    const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       renderToolbar(true);
       if (UI.codexOpen && UI.codexDomain === 'master' && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
-    }).catch(() => {});
+      return state;
+    }).catch(() => null).finally(() => {
+      _silentCheckAt = Date.now();
+      _silentCheckPending = null;
+    });
+    _silentCheckPending = request;
+    return request;
   }
 
   function renderToolbar(force) {
@@ -50314,7 +52468,10 @@ function createMapModulesAndSettings(ctx) {
           renderAll();
         } else if (act === 'toggle-codex') {
           const nextOpen = !UI.codexOpen;
-          if (nextOpen) closeOtherPanels('codex');
+          if (nextOpen) {
+            closeOtherPanels('codex');
+            triggerSilentVersionCheck(false);
+          }
           UI.codexOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-subreg') {
@@ -50769,7 +52926,7 @@ function createMapHudPanels(ctx) {
     const dispTempLabel = (activeSubRow && activeSubRow.tempLabel) || reg.tempLabel;
     const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel)
       || (detailView && detailView.moistLabel)
-      || resolveDisplayMoistLabel(dispBase, activeSubRow ? activeSubRow.axes : ax);
+      || reg.moistLabel || '平稳';
     const dispMagicLabel = (activeSubRow && activeSubRow.magicLabel) || reg.magicLabel || '平稳';
     const dispSpecial = isSanctuaryHere ? null : ((activeSubRow && activeSubRow.special !== undefined) ? activeSubRow.special : reg.special);
 
@@ -51087,17 +53244,7 @@ function createMapHudPanels(ctx) {
         ? regObj.subRegions
         : (typeof opts.getRegionSubRegions === 'function'
         ? (opts.getRegionSubRegions(targetRid, snap) || [])
-        : computeRegionSubRegions(targetRid, {
-          seed: snap.seed || 'astaria-default',
-          time: snap.time,
-          eternalNight: snap.eternalNight,
-          disasters: snap.disasters,
-          loreCatalog: api?.domains?.getCatalog
-            ? api.domains.getCatalog('weather')
-            : (typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} }),
-          locInfo: snap.location,
-          globalNames: (snap.globalPhenomena || []).map(g => g.name)
-        })));
+        : []));
 
     const subRows = computedFallback;
 
@@ -51799,7 +53946,11 @@ function createMemoBookController(host, options) {
     lastShareBlob: null,
     saveTimer: null,
     destroyed: false,
-    pollTimer: null
+    pollTimer: null,
+    _timers: new Set(),
+    _pointerDisposers: new Set(),
+    _eventRoot: null,
+    _hudUnlockListener: null
   }; function estimateShareTextStats(noteText, name, stamp) {
     const body = String(noteText || '').trim(); const visible = body.replace(/\s+/g, ''); const charCount = Array.from(visible).length; const headerSample = `${String(name || '')}${String(stamp || '')}${body}`; let cjk = 0; let other = 0; for (const ch of Array.from(headerSample)) {
       if (/[\u3000-\u9fff\uff00-\uffef]/.test(ch)) cjk += 1; else if (!/\s/.test(ch)) other += 1;
@@ -51811,39 +53962,41 @@ function createMemoBookController(host, options) {
       totalImgCompanionTokens
     };
   }
-  const memoSvc = opts.api?.codex?.memo; let selfMemoWriteDepth = 0; const callMemoHost = (name, fallback, ...args) => {
+  const memoSvc = opts.api?.codex?.memo; let selfMemoWriteDepth = 0; const requireMemo = name => {
+    if (!memoSvc || typeof memoSvc[name] !== 'function') throw new Error(`当前环境缺少 memo.${name} 接口`);
+    return memoSvc[name];
+  }; const callMemoHost = (name, _fallback, ...args) => {
     const isWrite = !/^(load|list)/.test(name); if (isWrite) selfMemoWriteDepth += 1; try {
-      return memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(host, ...args);
+      return requireMemo(name)(...args);
     } finally {
       if (isWrite) selfMemoWriteDepth -= 1;
     }
-  }; const callMemoPure = (name, fallback, ...args) => (
-    memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(...args)
-  ); const mb = {
-    loadMemoBook: (...args) => callMemoHost('loadMemoBook', loadMemoBook, ...args),
-    saveMemoNote: (...args) => callMemoHost('saveMemoNote', saveMemoNote, ...args),
-    toggleMemoPin: (...args) => callMemoHost('toggleMemoPin', toggleMemoPin, ...args),
-    renameMemoGroup: (...args) => callMemoHost('renameMemoGroup', renameMemoGroup, ...args),
-    upsertMemoSticker: (...args) => callMemoHost('upsertMemoSticker', upsertMemoSticker, ...args),
-    removeMemoSticker: (...args) => callMemoHost('removeMemoSticker', removeMemoSticker, ...args),
-    tearMemoPage: (...args) => callMemoHost('tearMemoPage', tearMemoPage, ...args),
-    claimInboxPaper: (...args) => callMemoHost('claimInboxPaper', claimInboxPaper, ...args),
-    dismissInboxPaper: (...args) => callMemoHost('dismissInboxPaper', dismissInboxPaper, ...args),
-    clearInboxPapers: (...args) => callMemoHost('clearInboxPapers', clearInboxPapers, ...args),
-    applyMemoCodexSync: (...args) => callMemoHost('applyMemoCodexSync', applyMemoCodexSync, ...args),
-    listMemoVaultSnapshots: (...args) => callMemoHost('listMemoVaultSnapshots', listMemoVaultSnapshots, ...args),
-    saveMemoVaultSnapshot: (...args) => callMemoHost('saveMemoVaultSnapshot', saveMemoVaultSnapshot, ...args),
-    loadMemoShare: (...args) => callMemoHost('loadMemoShare', loadMemoShare, ...args),
-    setMemoShare: (...args) => callMemoHost('setMemoShare', setMemoShare, ...args),
-    clearMemoShare: (...args) => callMemoHost('clearMemoShare', clearMemoShare, ...args),
-    loadFavoriteMemes: (...args) => callMemoHost('loadFavoriteMemes', loadFavoriteMemes, ...args),
-    addFavoriteMeme: (...args) => callMemoHost('addFavoriteMeme', addFavoriteMeme, ...args),
-    removeFavoriteMeme: (...args) => callMemoHost('removeFavoriteMeme', removeFavoriteMeme, ...args),
-    importMemoDiaryText: (...args) => callMemoHost('importMemoDiaryText', importMemoDiaryText, ...args),
-    exportMemoDiaryText: (...args) => callMemoPure('exportMemoDiaryText', exportMemoDiaryText, ...args),
-    formatSnapshotTimestamp: (...args) => callMemoPure('formatSnapshotTimestamp', formatSnapshotTimestamp, ...args),
-    capturePresentCharacters: (...args) => callMemoPure('capturePresentCharacters', capturePresentCharacters, ...args),
-    extractStorySnippetForMemo: (...args) => callMemoPure('extractStorySnippetForMemo', extractStorySnippetForMemo, ...args),
+  }; const callMemoPure = (name, _fallback, ...args) => requireMemo(name)(...args); const mb = {
+    loadMemoBook: (...args) => callMemoHost('loadMemoBook', null, ...args),
+    saveMemoNote: (...args) => callMemoHost('saveMemoNote', null, ...args),
+    toggleMemoPin: (...args) => callMemoHost('toggleMemoPin', null, ...args),
+    renameMemoGroup: (...args) => callMemoHost('renameMemoGroup', null, ...args),
+    upsertMemoSticker: (...args) => callMemoHost('upsertMemoSticker', null, ...args),
+    removeMemoSticker: (...args) => callMemoHost('removeMemoSticker', null, ...args),
+    tearMemoPage: (...args) => callMemoHost('tearMemoPage', null, ...args),
+    claimInboxPaper: (...args) => callMemoHost('claimInboxPaper', null, ...args),
+    dismissInboxPaper: (...args) => callMemoHost('dismissInboxPaper', null, ...args),
+    clearInboxPapers: (...args) => callMemoHost('clearInboxPapers', null, ...args),
+    applyMemoCodexSync: (...args) => callMemoHost('applyMemoCodexSync', null, ...args),
+    listMemoVaultSnapshots: (...args) => callMemoHost('listMemoVaultSnapshots', null, ...args),
+    saveMemoVaultSnapshot: (...args) => callMemoHost('saveMemoVaultSnapshot', null, ...args),
+    loadMemoShare: (...args) => callMemoHost('loadMemoShare', null, ...args),
+    setMemoShare: (...args) => callMemoHost('setMemoShare', null, ...args),
+    clearMemoShare: (...args) => callMemoHost('clearMemoShare', null, ...args),
+    loadFavoriteMemes: (...args) => callMemoHost('loadFavoriteMemes', null, ...args),
+    addFavoriteMeme: (...args) => callMemoHost('addFavoriteMeme', null, ...args),
+    removeFavoriteMeme: (...args) => callMemoHost('removeFavoriteMeme', null, ...args),
+    importMemoDiaryText: (...args) => callMemoHost('importMemoDiaryText', null, ...args),
+    exportMemoDiaryText: (...args) => callMemoPure('exportMemoDiaryText', null, ...args),
+    formatSnapshotTimestamp: (...args) => callMemoPure('formatSnapshotTimestamp', null, ...args),
+    captureContext: (...args) => callMemoPure('captureContext', null, ...args),
+    capturePresentCharacters: (...args) => callMemoPure('capturePresentCharacters', null, ...args),
+    extractStorySnippetForMemo: (...args) => callMemoPure('extractStorySnippetForMemo', null, ...args),
     getTurnKey: (...args) => (
       memoSvc && typeof memoSvc.getTurnKey === 'function'
         ? memoSvc.getTurnKey(...args)
@@ -52102,7 +54255,7 @@ function createMemoBookController(host, options) {
     }); const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : ''; if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, mb.loadMemoBook());
   }
   function buildSceneDraft(phenomName, kind) {
-    const snap = getSnapshot(); const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {}; const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : []; const when = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const chars = mb.capturePresentCharacters(statData, aiTexts); const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName); if (kind === 'chars') {
+    const snap = getSnapshot(); const when = snap && snap.time && snap.awaitingWorldTime !== true ? mb.formatSnapshotTimestamp(snap.time) : ''; const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚'; const captured = mb.captureContext(phenomName); const chars = captured.characters || { summaryText: '' }; const snippet = captured.snippet || ''; if (kind === 'chars') {
       return chars.summaryText
         ? `在场：${chars.summaryText}`
         : `在场：（暂未从角色管理器识别到同行人物，可手动补记）`;
@@ -52459,10 +54612,42 @@ function createMemoBookController(host, options) {
     }
     return out;
   }
+  function trackTimer(fn, delay) {
+    let timer = null;
+    timer = setTimeout(() => { MB._timers.delete(timer); fn(); }, delay);
+    MB._timers.add(timer);
+    return timer;
+  }
+  function clearTrackedTimers() {
+    for (const timer of MB._timers) clearTimeout(timer);
+    MB._timers.clear();
+  }
+  function clearPointerDrags() {
+    for (const dispose of MB._pointerDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    MB._pointerDisposers.clear();
+  }
+  function bindTrackedPointerDrag(handle, target, cfg) {
+    const dispose = bindPointerDragSession(handle, target, cfg);
+    let tracked = null;
+    tracked = () => { dispose(); MB._pointerDisposers.delete(tracked); };
+    MB._pointerDisposers.add(tracked);
+    return tracked;
+  }
+  function bindHudUnlockListener() {
+    const eventRoot = (MB.doc && MB.doc.defaultView) || host;
+    if (eventRoot === MB._eventRoot) return;
+    if (MB._eventRoot && typeof MB._eventRoot.removeEventListener === 'function' && MB._hudUnlockListener) {
+      MB._eventRoot.removeEventListener('astaria:hud-applet-unlocked', MB._hudUnlockListener);
+    }
+    MB._eventRoot = eventRoot;
+    MB._hudUnlockListener = eventRoot && typeof eventRoot.addEventListener === 'function'
+      ? ev => notifyHudAppletUnlocked(ev && ev.detail) : null;
+    if (MB._hudUnlockListener) eventRoot.addEventListener('astaria:hud-applet-unlocked', MB._hudUnlockListener);
+  }
   function loadCanvasStickerImage(doc, src) {
     return new Promise(resolve => {
       const Win = (doc && doc.defaultView) || host; const ImgCtor = (Win && Win.Image) || (typeof Image !== 'undefined' ? Image : null); if (!src || !ImgCtor) { resolve(null); return; }
-      let done = false; const finish = val => { if (!done) { done = true; resolve(val || null); } }; const timer = setTimeout(() => finish(null), 1800); try {
+      let done = false; const finish = val => { if (!done) { done = true; clearTimeout(timer); MB._timers.delete(timer); resolve(val || null); } }; const timer = trackTimer(() => finish(null), 1800); try {
         const img = new ImgCtor(); if (!/^data:/i.test(src)) img.crossOrigin = 'anonymous'; img.onload = () => { clearTimeout(timer); finish(img); }; img.onerror = () => { clearTimeout(timer); finish(null); }; img.src = src;
       } catch (e) {
         clearTimeout(timer); finish(null);
@@ -52678,7 +54863,7 @@ function createMemoBookController(host, options) {
     // 1. Free 360° Rotation Handle (supports upside-down -180°..180°; syncs real sticker + floating control frame)
     modal.querySelectorAll('[data-aw-mb-stkrot]').forEach(knob => {
       let latestRot = 0;
-      bindPointerDragSession(knob, knob, { doc, threshold: 2,
+      bindTrackedPointerDrag(knob, knob, { doc, threshold: 2,
         onStart: () => {
           const stId = knob.getAttribute('data-aw-mb-stkrot');
           const found = findSticker(stId); latestRot = found?.rot || 0;
@@ -52697,7 +54882,7 @@ function createMemoBookController(host, options) {
     });
     // 2. Unified Single Corner Resize Handle (↘): stretches width (dx), height (dy), or diagonal scale together
     modal.querySelectorAll('[data-aw-mb-stksize]').forEach(grip => {
-      bindPointerDragSession(grip, grip, { doc, threshold: 2,
+      bindTrackedPointerDrag(grip, grip, { doc, threshold: 2,
         onStart: () => {
           const stId = grip.getAttribute('data-aw-mb-stksize'), found = findSticker(stId);
           const stEl = findStEl(stId), rect = stEl?.getBoundingClientRect?.();
@@ -52804,7 +54989,7 @@ function createMemoBookController(host, options) {
     });
     // 4. Body drag repositioning (delta-based so edges NEVER teleport/snap back) & click selection
     modal.querySelectorAll('[data-aw-mb-stkid]').forEach(stEl => {
-      bindPointerDragSession(stEl, stEl, { doc, threshold: 4,
+      bindTrackedPointerDrag(stEl, stEl, { doc, threshold: 4,
         enabled: ev => !(ev?.target?.closest?.('[data-aw-mb-stkbar]') || ['data-aw-mb-stkrot', 'data-aw-mb-stksize', 'data-aw-mb-stkdel'].some(key => ev?.target?.getAttribute?.(key))),
         onStart: () => {
           const stId = stEl.getAttribute('data-aw-mb-stkid'), hostBox = stEl.parentElement?.parentElement, rect = hostBox?.getBoundingClientRect?.();
@@ -52846,7 +55031,7 @@ function createMemoBookController(host, options) {
         }
       }); return best;
     }; const wireDrawerPointerDrag = (btn, kind) => {
-      bindPointerDragSession(btn, btn, { doc, threshold: 5, enabled: ev => !ev?.target?.getAttribute?.('data-aw-mb-delfav'),
+      bindTrackedPointerDrag(btn, btn, { doc, threshold: 5, enabled: ev => !ev?.target?.getAttribute?.('data-aw-mb-delfav'),
         onStart: () => { btn._awDrawer = { moved: false, proxy: null, x: 0, y: 0 }; },
         onMove: pt => {
           const s = btn._awDrawer; s.x = pt.x; s.y = pt.y;
@@ -53098,7 +55283,7 @@ function createMemoBookController(host, options) {
           const file = inp.files && inp.files[0]; if (!file || typeof FileReader === 'undefined') return; const fr = new FileReader(); fr.onload = () => {
             const dataUrl = String(fr.result || ''); if (!dataUrl) return; const fam = (file.name ? file.name.replace(/\.[^.]+$/, '') : 'ImportedFont').slice(0, 40) || 'ImportedFont'; updateScopedStyle({ customFontName: fam, customFontSrc: dataUrl });
           }; fr.readAsDataURL(file);
-        }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); trackTimer(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
       };
     }
     const clearCfontBtn = modal.querySelector('[data-aw-mb-act="clear-cfont"]'); if (clearCfontBtn) {
@@ -53120,7 +55305,7 @@ function createMemoBookController(host, options) {
         if (cleaned) return; cleaned = true; try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ }
       }; inp.onchange = () => {
         const file = inp.files && inp.files[0]; cleanup(); if (file && typeof onFile === 'function') onFile(file);
-      }; inp.oncancel = cleanup; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); setTimeout(cleanup, 120000);
+      }; inp.oncancel = cleanup; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); trackTimer(cleanup, 120000);
     }; const pickCbgBtn = modal.querySelector('[data-aw-mb-act="pick-cbg-file"]'); if (pickCbgBtn) {
       pickCbgBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation(); openImageAlbumPicker(file => {
@@ -53263,7 +55448,7 @@ function createMemoBookController(host, options) {
             const file = inp.files && inp.files[0]; if (!file || typeof FileReader === 'undefined') return; const fr = new FileReader(); fr.onload = () => {
               if (impArea) impArea.value = String(fr.result || ''); runImp(String(fr.result || ''));
             }; fr.readAsText(file, 'utf-8');
-          }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1000);
+          }; (doc.body || doc.documentElement).appendChild(inp); if (typeof inp.click === 'function') inp.click(); trackTimer(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1000);
         };
       }
       return;
@@ -53447,7 +55632,7 @@ function createMemoBookController(host, options) {
     const name = String(termName || '').trim(); if (!name) return; MB.archiveMode = false; MB.focusTermName = name; const data = getBookPages(); const pos = data.allPages.findIndex(p => p.name === name); const flatIdx = pos >= 0 ? pos + 1 : 0; MB.spreadIdx = Math.floor(flatIdx / 2); MB.mobilePageOffset = flatIdx % 2; renderBook();
   }
   function openBook(termName, optsOpen) {
-    if (!isEnabled()) return false; MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return false; if (!MB.open && typeof opts.onOpen === 'function') opts.onOpen(); MB.open = true; MB.archiveMode = Boolean(optsOpen && optsOpen.archiveMode); MB.archiveMsg = ''; const cleanName = String(termName || '').trim(); MB.hasPurpleGlow = false; syncChatBarShareBadge(MB.chatBtn); mb.acknowledgeTurn(); if (cleanName) {
+    if (!isEnabled()) return false; MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return false; bindHudUnlockListener(); if (!MB.open && typeof opts.onOpen === 'function') opts.onOpen(); MB.open = true; MB.archiveMode = Boolean(optsOpen && optsOpen.archiveMode); MB.archiveMsg = ''; const cleanName = String(termName || '').trim(); MB.hasPurpleGlow = false; syncChatBarShareBadge(MB.chatBtn); mb.acknowledgeTurn(); if (cleanName) {
       const cat = getWeatherCatalog(); const catEntry = cat && cat.byName && cat.byName[cleanName]; const snap = getSnapshot(); const memo = mb.loadMemoBook(); if (!memo.entries[cleanName]) {
         mb.saveMemoNote(cleanName, '', {
           tier: (catEntry && catEntry.tier) || '',
@@ -53463,6 +55648,8 @@ function createMemoBookController(host, options) {
     return true;
   }
   function closeBook() {
+    if (MB._clearGhostCleanup) { try { MB._clearGhostCleanup(); } catch (e) { /* ignore */ } MB._clearGhostCleanup = null; }
+    clearPointerDrags();
     flushPendingSaves(); MB.open = false; MB.panelOpen = false; MB.archiveMode = false; MB.selectedStickerId = ''; MB.shareMenuTerm = ''; if (MB.bookModal) MB.bookModal.style.display = 'none';
   }
   function getBookViewportBox(doc) {
@@ -53516,7 +55703,7 @@ function createMemoBookController(host, options) {
   }
   function wireBookDeskDrag(deskEl, ribbonEl, jacketEl, doc) {
     if (!deskEl || !doc) return; const wireDeskHandle = (handle, requireRimHit) => {
-      if (!handle) return; if (typeof handle._awMbDeskDragCleanup === 'function') handle._awMbDeskDragCleanup(); let startOffset = { dx: 0, dy: 0 }; let rect0 = null; let latest = { dx: 0, dy: 0 }; handle._awMbDeskDragCleanup = bindPointerDragSession(handle, deskEl, {
+      if (!handle) return; if (typeof handle._awMbDeskDragCleanup === 'function') handle._awMbDeskDragCleanup(); let startOffset = { dx: 0, dy: 0 }; let rect0 = null; let latest = { dx: 0, dy: 0 }; handle._awMbDeskDragCleanup = bindTrackedPointerDrag(handle, deskEl, {
         doc,
         host: doc.defaultView || host,
         threshold: 3,
@@ -53553,7 +55740,7 @@ function createMemoBookController(host, options) {
     } catch (e) { /* ignore */ }
   }
   function wireToastDrag(toast, handle, doc) {
-    if (!toast || !handle || !doc) return; if (typeof handle._awMbToastDragCleanup === 'function') handle._awMbToastDragCleanup(); let geometry = null; handle._awMbToastDragCleanup = bindPointerDragSession(handle, toast, {
+    if (!toast || !handle || !doc) return; if (typeof handle._awMbToastDragCleanup === 'function') handle._awMbToastDragCleanup(); let geometry = null; handle._awMbToastDragCleanup = bindTrackedPointerDrag(handle, toast, {
       doc,
       host: doc.defaultView || host,
       enabled: ev => !(ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('button')),
@@ -53673,7 +55860,7 @@ function createMemoBookController(host, options) {
       MB.pollTimer = null;
       if (MB.destroyed || !isEnabled()) return;
       if (!MB.chatBtn || !MB.chatBtn.isConnected) {
-        MB.doc = findHostDoc(); ensureChatBarBtn();
+        MB.doc = findHostDoc(); ensureChatBarBtn(); bindHudUnlockListener();
       }
       scheduleMemoPoll();
     };
@@ -53697,13 +55884,10 @@ function createMemoBookController(host, options) {
       if (MB.chatBtn && MB.chatBtn.style) MB.chatBtn.style.display = 'none'; MB.toastKind = ''; MB._disabledCleaned = true; return;
     }
     MB._disabledCleaned = false;
-    MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return; ensureMemoBookStyles(MB.doc); ensureChatBarBtn(); syncShareToast(); if (MB.open) renderBook();
+    MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return; bindHudUnlockListener(); ensureMemoBookStyles(MB.doc); ensureChatBarBtn(); syncShareToast(); if (MB.open) renderBook();
     scheduleMemoPoll();
   }
   let unsubStore = null; function start() {
-    const eventRoot = (MB.doc && MB.doc.defaultView) || host; if (eventRoot && typeof eventRoot.addEventListener === 'function') {
-      eventRoot.addEventListener('astaria:hud-applet-unlocked', ev => notifyHudAppletUnlocked(ev && ev.detail));
-    }
     if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
       unsubStore = opts.api.store.subscribe(['prefs', 'memo', 'codex', 'snapshot'], changed => {
         if (MB.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('prefs') || selfMemoWriteDepth === 0) {
@@ -53718,6 +55902,11 @@ function createMemoBookController(host, options) {
       try { unsubStore(); } catch (e) { /* ignore */ }
       unsubStore = null;
     }
+    clearTrackedTimers();
+    if (MB._eventRoot && typeof MB._eventRoot.removeEventListener === 'function' && MB._hudUnlockListener) {
+      MB._eventRoot.removeEventListener('astaria:hud-applet-unlocked', MB._hudUnlockListener);
+    }
+    MB._eventRoot = null; MB._hudUnlockListener = null;
     if (MB.pollTimer) clearTimeout(MB.pollTimer); if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer); if (MB.toastTimer) clearTimeout(MB.toastTimer); closeBook(); if (MB.bookModal && typeof MB.bookModal.remove === 'function') {
       try { MB.bookModal.remove(); } catch (e) { /* ignore */ }
       MB.bookModal = null;
@@ -53731,7 +55920,7 @@ function createMemoBookController(host, options) {
       MB.chatBtn = null;
     }
     if (MB.doc && typeof MB.doc.getElementById === 'function') {
-      ['__aw_hud_unlock_toast__', '__aw_mb_drag_proxy__', '__aw_memo_book__', '__aw_memo_toast__', '__aw_chat_memo_btn__', '__aw_ext_memo_btn__', '__astaria_memo_book_css__'].forEach(id => {
+      ['__aw_hud_unlock_toast__', '__aw_mb_drag_proxy__', '__aw_memo_book__', '__aw_memo_toast__', '__aw_chat_memo_btn__', '__aw_ext_memo_btn__', '__astaria_memo_book_css__', '__aw_mb_custom_font__', '__aw_mb_custom_font_css__'].forEach(id => {
         try {
           const el = MB.doc.getElementById(id); if (el && typeof el.remove === 'function') el.remove();
         } catch (e) { /* ignore */ }
@@ -53754,7 +55943,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '2.1.3-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
 const TF_DEBUG_INTERVAL = 4000;
@@ -53784,12 +55973,34 @@ const TF_TIER_LABELS = {
 ]); function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+const TF_DEFAULT_BRACKET = Object.freeze({ open: '《', close: '》', raw: '《》' });
+function tfParseBracket(raw) {
+  const value = String(raw || '《》');
+  const match = value.match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
+  if (!match) return TF_DEFAULT_BRACKET;
+  return { open: match[1], close: match[2], raw: value };
+}
+function tfFindBracketedTerms(text, names, raw) {
+  const pair = tfParseBracket(raw); const allowed = new Set((names || []).map(String)); const out = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const open = text.indexOf(pair.open, cursor); if (open < 0) break;
+    const close = text.indexOf(pair.close, open + pair.open.length); if (close < 0) break;
+    const term = text.slice(open + pair.open.length, close).trim();
+    if (allowed.has(term)) out.push({ term, start: open + pair.open.length, end: close });
+    cursor = close + pair.close.length;
+  }
+  return out;
+}
 function distillBrief(entry) {
   if (!entry) return '';
-  const domainHint = entry.domain === 'phenomena' ? 'phenology' : (entry.domain || 'weather');
-  const { fields, travelerNote, travelerNoteLabel, publicBody } = readLoreDossier(entry.content || entry.body || '', domainHint, entry.name);
+  const disclosure = entry._awDisclosure || {};
+  const fields = disclosure.fields || entry.fields || {};
+  const travelerNote = disclosure.travelerNote || entry.travelerNote || '';
+  const travelerNoteLabel = disclosure.travelerNoteLabel || entry.travelerNoteLabel || '';
+  const publicBody = disclosure.publicBody || entry.publicBody || '';
   const cleanSummary = entry.summary && !String(entry.summary).trim().endsWith('…') ? String(entry.summary).trim() : '';
-  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || '';
+  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || disclosure.brief || '';
   if (direct && String(direct).trim()) return String(direct).trim().replace(/^["“]|["”]$/g, '');
   if (cleanSummary && !travelerNoteLabel) return cleanSummary.replace(/^["“]|["”]$/g, '');
   const bodyText = String(publicBody || '').trim();
@@ -53831,7 +56042,7 @@ function collectTextNodes(root, doc) {
 function scanInlineRuns(root, names, pair, choose) {
   let text = ''; const nodes = []; const flush = () => {
     if (nodes.length > 1 && text.includes(pair.open) && text.includes(pair.close)) {
-      let index = 0; for (const match of findBracketedLoreTerms(text, names, pair.raw)) {
+      let index = 0; for (const match of tfFindBracketedTerms(text, names, pair.raw)) {
         const { term, start, end } = match; const bracketStart = start - pair.open.length; const bracketEnd = end + pair.close.length;
         // The fallback only matches the exact enclosure and wraps terms contained in one node.
         if (bracketStart < 0 || !text.startsWith(pair.open, bracketStart) || !text.startsWith(pair.close, end)) continue; while (index < nodes.length && start >= nodes[index].end) index++; const part = nodes[index]; if (!part || end > part.end || (bracketStart >= part.start && bracketEnd <= part.end)) continue; choose(part.node, { term, start: start - part.start, end: end - part.start });
@@ -53982,6 +56193,8 @@ function ensureTextFloatStyles(doc) {
     .aw-appear-foot-hint { font-size: 11px; color: rgba(220, 201, 168, 0.66); line-height: 1.35; }
     .aw-appear-inspect-btn { flex: 0 0 auto; padding: 5px 14px; font-size: 12px; font-weight: 600; font-family: inherit; border-radius: 999px; border: 1px solid rgba(210, 168, 100, 0.56); background: linear-gradient(180deg, rgba(162, 120, 56, 0.36) 0%, rgba(112, 76, 32, 0.48) 100%); color: #f9ebd0; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 238, 204, 0.16); transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease; }
     .aw-appear-inspect-btn:hover:not(:disabled) { border-color: rgba(232, 192, 122, 0.82); background: linear-gradient(180deg, rgba(186, 138, 66, 0.48) 0%, rgba(128, 88, 38, 0.6) 100%); }
+    .aw-appear-inspect-btn[data-aw-near-pending="1"] { cursor: pointer; opacity: 1; border-color: rgba(232, 192, 122, 0.92); background: linear-gradient(180deg, rgba(96, 126, 82, 0.72), rgba(54, 82, 48, 0.82)); color: #f4ecd2; box-shadow: 0 0 0 1px rgba(232, 192, 122, 0.18), 0 3px 10px rgba(0, 0, 0, 0.28); }
+    .aw-appear-inspect-btn[aria-busy="true"] { cursor: progress; opacity: 0.78; }
     .aw-appear-inspect-btn:disabled { cursor: default; opacity: 0.85; border-color: rgba(142, 176, 136, 0.48); background: rgba(72, 98, 68, 0.28); color: #cfe3c8; }
     .aw-books-info-banner { box-sizing: border-box; width: min(100%, 780px); margin: 10px auto; padding: 6px 14px; line-height: 1.35; min-height: 0; border-radius: 10px; border: 1px solid rgba(198, 162, 98, 0.38); border-left: 3px solid #cfa866; background: linear-gradient(92deg, rgba(44, 34, 25, 0.96) 0%, rgba(30, 23, 17, 0.96) 100%); color: #f2e7d3; box-shadow: 0 6px 18px rgba(8, 6, 4, 0.32), inset 0 1px 0 rgba(255, 236, 198, 0.1); font-family: var(--aw-chat-font, var(--mainFontFamily, "Songti SC", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif)); font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; transition: border-color 0.18s ease, background 0.18s ease; }
     .aw-books-info-banner:hover { border-color: rgba(224, 188, 122, 0.68); background: linear-gradient(92deg, rgba(52, 40, 29, 0.98) 0%, rgba(36, 28, 20, 0.98) 100%); }
@@ -54060,7 +56273,7 @@ function openImageLightbox(doc, imageUrl, title, subtitle) {
   if (!doc || !imageUrl) return null; ensureTextFloatStyles(doc); return openAwImageLightbox(doc, imageUrl, title, subtitle);
 }
 // Frontend-only public term projection. Raw DTOs never become hidden search text.
-const PUBLIC_DOMAINS = Object.freeze(['weather', 'phenology', 'monster', 'plant', 'material']); const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', creature: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; }
+const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', creature: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; } function tfDomainRank(domains, domain) { const index = Array.isArray(domains) ? domains.indexOf(domain) : -1; return index < 0 ? 999 : index; }
 function publicTermId(entry) { return String(entry?.codexId ?? entry?.id ?? entry?.w3Id ?? entry?.sourceKey ?? entry?.name ?? ''); }
 function publicTermCodexState(api, domain) {
   if (!api?.codex?.getDomainCodex) return {}; try { return api.codex.getDomainCodex(domain) || {}; } catch (error) { return {}; }
@@ -54153,6 +56366,37 @@ function publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights) 
   return true;
 }
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
+  if (typeof api?.codex?.getDisclosureIndex === 'function') {
+    const disclosure = api.codex.getDisclosureIndex();
+    const rows = (disclosure.rows || []).map(item => {
+      const domain = item.kind === 'creature' ? 'monster' : item.kind;
+      const backendDomain = item.subkind === 'plant' ? 'plant' : item.catalogDomain;
+      const codex = publicTermCodexState(api, backendDomain) || {};
+      const state = publicTermEvaluatedState(api, backendDomain) || {};
+      const entry = { ...item.entry, _awDisclosure: item };
+      const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry)
+        : domain === 'plant' ? publicTermPlantLights(codex, state, entry)
+          : { manual: {}, encounter: {}, keys: new Set() };
+      const fragments = publicTermVisibleFragments(entry, lights, item.unlocked);
+      return { domain, backendDomain, entry, codex, state, unlocked: item.unlocked, imageUnmasked: item.imageUnmasked,
+        lights, fragments, hasSectionGate: item.hasSectionGate, brief: item.brief, scopeText: item.scopeText,
+        ref: item.ref, pageId: item.pageId, imageUrls: publicTermImageUrls(entry),
+        searchText: publicTermSearchText(entry, domain, item.unlocked, fragments) };
+    });
+    const domains = (disclosure.views || []).map(view => view.kind === 'creature' ? 'monster' : view.kind);
+    rows.sort((a, b) => b.entry.name.length - a.entry.name.length || tfDomainRank(domains, a.domain) - tfDomainRank(domains, b.domain));
+    const byName = new Map();
+    const registerTerm = (term, row) => {
+      const key = String(term || '').trim(); if (!key) return;
+      const list = byName.get(key) || [];
+      if (!list.some(item => item.domain === row.domain && publicTermId(item.entry) === publicTermId(row.entry))) list.push(row);
+      byName.set(key, list);
+    };
+    for (const row of rows) { registerTerm(row.entry.name, row); for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row); }
+    const labels = { ...PUBLIC_DOMAIN_LABELS };
+    for (const view of disclosure.views || []) labels[view.kind === 'creature' ? 'monster' : view.kind] = view.label;
+    return { rows, byName, domains, labels, revision: disclosure.revision };
+  }
   const codexCache = new Map();
   const getCodex = backendDomain => {
     if (!codexCache.has(backendDomain)) {
@@ -54191,7 +56435,8 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
       if (!rows.some(row => row.domain === 'plant' && publicTermId(row.entry) === publicTermId(entry))) add(entry, 'plant', 'plant', materialState);
     } else add(entry, 'material', 'material', materialState);
   }
-  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain)); const byName = new Map();
+  const domains = Array.from(new Set(rows.map(row => row.domain)));
+  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || tfDomainRank(domains, a.domain) - tfDomainRank(domains, b.domain)); const byName = new Map();
   const registerTerm = (term, row) => {
     const key = String(term || '').trim();
     if (!key) return;
@@ -54203,7 +56448,7 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
     registerTerm(row.entry.name, row);
     for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row);
   }
-  return { rows, byName, domains: PUBLIC_DOMAINS, labels: PUBLIC_DOMAIN_LABELS };
+  return { rows, byName, domains, labels: PUBLIC_DOMAIN_LABELS };
 }
 function tfNormalizeMiniDomain(domain) {
   const aliases = { creature: 'monster', phenomena: 'phenology', flora: 'plant' };
@@ -54220,9 +56465,7 @@ function findPublicTermRows(index, name, domain) {
   const rows = index?.byName?.get?.(name) || []; if (!domain) return rows[0] ? [rows[0]] : []; const aliases = domain === 'creature' ? ['monster', 'plant'] : domain === 'phenomena' ? ['phenology'] : [domain]; const exact = rows.find(row => aliases.includes(row.domain)); return exact ? [exact] : [];
 }
 function publicTermLabel(row) {
-  if (!row || !row.entry) return ''; const name = String(row.entry.name || ''); const cleanMacro = (raw, fallback) => (typeof normalizeMacroCategory === 'function'
-    ? normalizeMacroCategory(raw, name, fallback)
-    : (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback)); if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物'); if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain]; if (row.domain === 'phenology') {
+  if (!row || !row.entry) return ''; const cleanMacro = (raw, fallback) => (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback); if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物'); if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain]; if (row.domain === 'phenology') {
     const rawCat = row.entry.categoryLabel || row.entry.category || '现象'; return row.unlocked ? rawCat : cleanMacro(rawCat, '现象');
   }
   return TF_TIER_LABELS[row.entry.tier] || row.entry.tierLabel || cleanMacro(row.entry.tier, '天象');
@@ -54248,10 +56491,18 @@ function createTextFloatController(host, options) {
     activePublicSignature: '',
     miniDomain: 'weather',
     publicIndex: null,
+    matcherCache: null,
+    nearPrompts: new Map(),
+    nearInspectBusy: new Set(),
     creatureLightbox: null,
     closeTimer: null,
     scanTimer: null,
+    settleTimer: null,
     pollTimer: null,
+    eventDisposers: [],
+    docEventDisposers: new Map(),
+    styleDocs: new Set(),
+    streaming: { active: false, pending: false, reason: '', lastActivityAt: 0, endedAt: 0 },
     mutating: false,
     resizing: false,
     destroyed: false,
@@ -54295,12 +56546,10 @@ function createTextFloatController(host, options) {
     const p = readSharedPrefs(); if (typeof p.modCodexEntry === 'boolean') return p.modCodexEntry; return typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
   }
   function getWeatherBracket() {
-    const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; return typeof opts.getWeatherBracket === 'function'
-      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
-      : DEFAULT_WEATHER_BRACKET;
+    const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; const fromApi = opts.api?.codex?.getDisclosureBracket?.(); if (fromApi) return fromApi.raw; return typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || TF_DEFAULT_BRACKET.raw) : TF_DEFAULT_BRACKET.raw;
   }
   function ensureStyle(targetChanged = false) {
-    const doc = TF.doc; const action = ensureTextFloatStyles(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
+    const doc = TF.doc; const action = ensureTextFloatStyles(doc); if (doc) TF.styleDocs.add(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
       id: TF_STYLE_ID,
       version: TF_STYLE_VER,
       href: debugDocHref(doc),
@@ -54433,14 +56682,23 @@ function createTextFloatController(host, options) {
       || (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null); return state && state.enabled ? state : null;
   }
   function buildCatalogMatcher() {
+    const bracketRaw = getWeatherBracket();
+    const disclosure = typeof opts.api?.codex?.getDisclosureIndex === 'function' ? opts.api.codex.getDisclosureIndex() : null;
+    const cacheKey = disclosure && disclosure.revision != null ? `${disclosure.revision}|${bracketRaw}` : '';
+    if (cacheKey && TF.matcherCache && TF.matcherCache.key === cacheKey) {
+      TF.publicIndex = TF.matcherCache.index;
+      return { ...TF.matcherCache.value, changed: false };
+    }
     const get = id => opts.api?.domains?.getCatalog?.(id); const index = buildPublicTermIndex({ api: opts.api, catalogs: {
       weather: get('weather') || getWeatherCatalog(), phenology: get('phenology'),
       creature: get('creature'), material: get('material')
     }, legacy: { weather: getWeatherCatalog, weatherCodex: getWeatherCodex,
-      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = parseBracketPair(getWeatherBracket()); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
+      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = tfParseBracket(bracketRaw); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
       TF.lastCatSig = sig; TF.compiledNames = names; debugMatcherVersion++;
     }
-    return { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
+    const value = { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
+    if (cacheKey) TF.matcherCache = { key: cacheKey, index, value };
+    return value;
   }
   function unwrapContainer(root) {
     if (!root || typeof root.querySelectorAll !== 'function') return; const spans = Array.from(root.querySelectorAll('.aw-lore-term')); if (!spans.length) return; const doc = root.ownerDocument || TF.doc; TF.mutating = true; try {
@@ -54466,9 +56724,7 @@ function createTextFloatController(host, options) {
     for (const el of messages) {
       delete el._awLoreSig; unwrapContainer(el);
     }
-    closeMiniCodex(); hidePopover(true); if (TF.doc) {
-      const lb = TF.doc.getElementById('__aw_lightbox__'); if (lb) lb.style.display = 'none';
-    }
+    closeMiniCodex(); hidePopover(true); if (TF.doc) closeAwImageLightbox(TF.doc);
   }
   function cancelCloseTimer() {
     if (TF.closeTimer) {
@@ -54723,9 +56979,7 @@ function createTextFloatController(host, options) {
           creaturePopoverProgress(entry, state).signature !== TF.activeCreatureProgress) hidePopover(true);
     }
     const image = TF.creatureLightbox; if (!image) return; const state = getEnabledCreatureState(); if (close || !state?.unlocked?.[image.id] || (state.chatRevision || 0) !== image.revision) {
-      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
-        image.element.style.display = 'none'; image.element.innerHTML = ''; image.element.removeAttribute?.('data-aw-creature-lightbox');
-      }
+      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) closeAwImageLightbox(image.element.ownerDocument || TF.doc);
       TF.creatureLightbox = null;
     }
   }
@@ -54790,8 +57044,146 @@ function createTextFloatController(host, options) {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
+  function textFloatRowStreaming(row) {
+    return Boolean(row && (row.complete === false || row.is_streaming === true || row.streaming === true
+      || row.extra?.is_streaming === true || row.extra?.streaming === true));
+  }
+  function textFloatHostRoots() {
+    return [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
+  }
+  function textFloatElementVisible(el) {
+    if (!el || el.hidden === true || el.getAttribute?.('aria-hidden') === 'true') return false;
+    const style = el.style || {};
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    try {
+      const win = el.ownerDocument?.defaultView || TF.doc?.defaultView;
+      const computed = win?.getComputedStyle?.(el);
+      if (computed && (computed.display === 'none' || computed.visibility === 'hidden')) return false;
+    } catch (e) { /* mock DOM / detached node */ }
+    return true;
+  }
+  function textFloatMesWrapStreaming(mesWrap) {
+    if (!mesWrap) return false;
+    const attr = mesWrap.getAttribute?.('is_streaming');
+    if (attr != null && attr !== 'false') return true;
+    if (mesWrap.classList?.contains?.('is_streaming')) return true;
+    const stop = typeof mesWrap.querySelector === 'function' ? mesWrap.querySelector('.mes_stop, #mes_stop') : null;
+    return textFloatElementVisible(stop);
+  }
+  function textFloatLatestChatRow() {
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
+        const row = chat[chat.length - 1];
+        if (row && typeof row === 'object') return { row, ctx, chat };
+      }
+    }
+    return null;
+  }
+  function textFloatContextStreaming(floorId) {
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
+        const row = chat[floorId];
+        if (!row || typeof row !== 'object') continue;
+        if (textFloatRowStreaming(row)) return true;
+        if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false && floorId === chat.length - 1) return true;
+      }
+    }
+    return false;
+  }
+  function readHostStreamingState(includeLocal = true) {
+    if (includeLocal && TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
+    for (const root of textFloatHostRoots()) {
+      if (root.isGenerating === true || (root.is_send_press === true && !TF.streaming.endedAt)) return { active: true, reason: 'host-flag' };
+    }
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false) return { active: true, reason: 'streaming-processor' };
+      if (ctx?.is_send_press === true && !TF.streaming.endedAt) return { active: true, reason: 'send-press' };
+    }
+    const latest = textFloatLatestChatRow();
+    if (latest && textFloatRowStreaming(latest.row)) return { active: true, reason: 'chat-row' };
+    const doc = TF.doc || host.document;
+    const stop = doc?.querySelector?.('#mes_stop');
+    if (textFloatElementVisible(stop)) return { active: true, reason: 'stop-button' };
+    const mesNodes = doc?.querySelectorAll?.('.mes') || [];
+    for (const mes of Array.from(mesNodes)) {
+      if (textFloatMesWrapStreaming(mes)) return { active: true, reason: 'message-dom' };
+    }
+    return { active: false, reason: '' };
+  }
+  function textFloatUnclosedDisclosureTag(text) {
+    if (typeof text !== 'string') return false;
+    const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+    for (const tag of ['world_appear', 'books_info']) {
+      const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
+      const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
+      if (opens > closes) return true;
+    }
+    return false;
+  }
+  function readMesTextStreaming(mesText) {
+    if (TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
+    const mesWrap = typeof mesText?.closest === 'function' ? mesText.closest('.mes') : null;
+    if (textFloatMesWrapStreaming(mesWrap)) return { active: true, reason: 'message-dom' };
+    const idWrap = typeof mesText?.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+    const rawId = idWrap?.getAttribute?.('mesid');
+    const floorId = rawId != null && String(rawId).trim() !== '' ? Number(rawId) : NaN;
+    if (Number.isInteger(floorId) && floorId >= 0) {
+      const raw = readRawFloorMessage(floorId);
+      if (raw?.streaming || textFloatUnclosedDisclosureTag(raw?.text) || textFloatUnclosedDisclosureTag(mesText.textContent)) return { active: true, reason: raw?.streaming ? 'chat-row' : 'unclosed-tag' };
+    }
+    return { active: false, reason: '' };
+  }
+  function armStreamSettlement(reason) {
+    if (TF.destroyed) return;
+    if (TF.settleTimer) clearTimeout(TF.settleTimer);
+    const delay = Number.isFinite(opts.streamSettleMs) ? Math.max(0, opts.streamSettleMs) : 500;
+    TF.settleTimer = setTimeout(() => {
+      TF.settleTimer = null;
+      if (TF.destroyed) return;
+      const current = readHostStreamingState(false);
+      if (current.active) { markHostStreaming(true, current.reason); return; }
+      TF.streaming.pending = false;
+      scanNow('stream-settled');
+    }, delay);
+    TF.streaming.reason = reason;
+  }
+  function markHostStreaming(active, reason = '') {
+    if (active) {
+      TF.streaming.active = true; TF.streaming.pending = true; TF.streaming.reason = reason || 'host-event'; TF.streaming.endedAt = 0;
+      TF.streaming.lastActivityAt = Date.now();
+      if (TF.scanTimer) { clearTimeout(TF.scanTimer); TF.scanTimer = null; }
+      if (TF.settleTimer) { clearTimeout(TF.settleTimer); TF.settleTimer = null; }
+      return;
+    }
+    const wasActive = TF.streaming.active || TF.streaming.pending;
+    TF.streaming.active = false; TF.streaming.reason = reason || ''; TF.streaming.endedAt = Date.now();
+    if (wasActive) armStreamSettlement(reason || 'generation-ended');
+  }
+  function wireHostStreamingEvents() {
+    const eventRoot = typeof host.eventOn === 'function' ? host : host?.top;
+    if (typeof eventRoot?.eventOn !== 'function' || !eventRoot.tavern_events) return;
+    const EV = eventRoot.tavern_events; const bound = new Set();
+    const subscribe = (event, callback) => {
+      if (!event || bound.has(event)) return; bound.add(event);
+      try {
+        const returned = eventRoot.eventOn(event, callback);
+        if (typeof returned === 'function') TF.eventDisposers.push(returned);
+        else if (typeof eventRoot.eventOff === 'function') TF.eventDisposers.push(() => eventRoot.eventOff(event, callback));
+        else if (typeof eventRoot.eventRemoveListener === 'function') TF.eventDisposers.push(() => eventRoot.eventRemoveListener(event, callback));
+      } catch (e) { /* host event bridge unavailable */ }
+    };
+    [EV.GENERATION_STARTED, EV.STREAM_TOKEN_RECEIVED].forEach(event => subscribe(event, () => markHostStreaming(true, 'host-event')));
+    [EV.GENERATION_ENDED, EV.CHARACTER_MESSAGE_RENDERED].forEach(event => subscribe(event, () => markHostStreaming(false, 'generation-ended')));
+  }
   function readRawFloorMessage(floorId) {
     if (!Number.isInteger(floorId) || floorId < 0) return null;
+    if (textFloatContextStreaming(floorId)) return { skip: true, streaming: true, reason: 'chat-row', text: '' };
     const range = `${floorId}-${floorId}`;
     const helperRoots = [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
     for (const root of helperRoots) {
@@ -54800,8 +57192,8 @@ function createTextFloatController(host, options) {
         const res = root.getChatMessages(range);
         const row = Array.isArray(res) ? res[0] : null;
         if (!row || typeof row !== 'object') continue;
-        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true };
-        if (row.complete === false || row.extra?.is_streaming === true) return { skip: true };
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
+        if (textFloatRowStreaming(row)) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : '' };
         const txt = typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : null;
         if (txt != null) return { text: txt };
       } catch (e) { /* try next chat source */ }
@@ -54814,10 +57206,10 @@ function createTextFloatController(host, options) {
       for (const chat of chats) {
         const row = chat[floorId];
         if (!row || typeof row !== 'object') continue;
-        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true };
-        const streaming = row.complete === false || row.extra?.is_streaming === true
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
+        const streaming = textFloatRowStreaming(row)
           || Boolean(stCtx?.streamingProcessor && stCtx.streamingProcessor.isFinished === false && floorId === chat.length - 1);
-        if (streaming) return { skip: true };
+        if (streaming) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : '' };
         const txt = typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : null;
         if (txt != null) return { text: txt };
       }
@@ -54825,11 +57217,13 @@ function createTextFloatController(host, options) {
     return null;
   }
 
-  function renderDisclosureCardsInMesText(mesText, matcher) {
+  function renderDisclosureCardsInMesText(mesText, matcher, streamingChecked = false) {
     if (!mesText || !TF.doc || typeof mesText.innerHTML !== 'string') return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap?.getAttribute) {
-      if (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true') return;
+    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
+    if (!streamingChecked) {
+      const streaming = readMesTextStreaming(mesText);
+      if (streaming.active) return;
     }
     const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
     const rawMesId = idWrap?.getAttribute?.('mesid');
@@ -54925,6 +57319,9 @@ function createTextFloatController(host, options) {
         return { name: trimmed, residues: [trimmed] };
       }
       const parts = trimmed.split('|').map(s => s.trim()).filter(Boolean);
+      if (parts.length >= 5 && /^解锁\s*[:：]/.test(parts[4])) {
+        return { name: parts[1], residues: [trimmed, parts[1]] };
+      }
       if (parts.length >= 2 && (resolveRow(parts[1]) || DOMAIN_PREFIX_RE.test(parts[0]))) {
         return { name: parts[1], residues: [trimmed, parts[1]] };
       }
@@ -55066,23 +57463,21 @@ function createTextFloatController(host, options) {
       ...(Array.isArray(snapForHook?.globalPhenomena) ? snapForHook.globalPhenomena.map(g => g?.name) : [])
     ].filter(Boolean);
 
+    const readRemoteAppearance = (ref, context) => {
+      const fn = opts.api?.codex?.getRemoteAppearance || opts.api?.domains?.getRemoteAppearance;
+      return typeof fn === 'function' ? fn(ref, context) : null;
+    };
     const resolveAppearHookProse = (entry, row) => {
-      const authoredRaw = String(entry?.distantHook || entry?.remoteHook || entry?.fields?.['远景钩子'] || '').trim();
-      if (authoredRaw) {
-        const sel = typeof creatureSelectRemoteHook === 'function'
-          ? creatureSelectRemoteHook({ ...entry, distantHook: authoredRaw, remoteHook: authoredRaw }, { weatherLabel: hookWeatherLabel, localEventNames: hookEventNames })
-          : null;
-        if (sel && sel.matched && typeof sel.text === 'string' && sel.text.trim()) return sel.text.trim();
-        const firstClause = authoredRaw
-          .split(/[；;\r\n]+/)
-          .map(s => s.trim())
-          .filter(Boolean)
-          .find(s => !/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]/.test(s))
-          || authoredRaw.split(/[；;\r\n]+/)[0]?.replace(/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]\s*/, '').trim();
-        if (firstClause) return firstClause;
+      const remoteRef = row?.ref || { domain: row?.backendDomain || row?.domain, entryId: row?.entry?.id || row?.entry?.codexId || row?.entry?.name };
+      const remote = remoteRef ? readRemoteAppearance(remoteRef, { weatherLabel: hookWeatherLabel, localEventNames: hookEventNames }) : null;
+      if (typeof remote?.text === 'string' && remote.text.trim()) return remote.text.trim();
+      const fallbackFields = [entry?.fields?.['外观特征'], entry?.fields?.['外形'], entry?.fields?.['景象'], entry?.hook, entry?.silhouette];
+      for (const value of fallbackFields) {
+        if (typeof value === 'string' && value.trim()) return value.trim();
       }
-      const fallbackField = entry?.fields?.['外观特征'] || entry?.fields?.['外形'] || entry?.fields?.['景象'] || entry?.hook || entry?.silhouette || '';
-      return String(fallbackField || (row ? distillBrief(entry) : '') || '远方隐约浮现未知的生态踪迹。').trim();
+      const brief = row ? distillBrief(entry) : '';
+      if (typeof brief === 'string' && brief.trim() && !brief.includes('[object Object]')) return brief.trim();
+      return '远方隐约浮现未知的生态踪迹。';
     };
 
     const buildAppearCardHtml = rawName => {
@@ -55094,11 +57489,15 @@ function createTextFloatController(host, options) {
       const domain = row?.domain || entry.domain || (entry.subkind === 'plant' ? 'plant' : 'monster');
       const isPlant = domain === 'plant' || domain === 'flora' || entry.subkind === 'plant';
       const unlocked = Boolean(row?.unlocked);
-      const imageUnmasked = row ? Boolean(row.imageUnmasked) : Boolean(entry?.imageUnmasked);
+      const imageUnmasked = row ? Boolean(row.imageUnmasked) : false;
       const rawImg = String(entry.imageUrl || entry.illustrationUrl || entry.image || '').trim();
       const hookText = resolveAppearHookProse(entry, row);
       const categoryText = String(entry.category || (isPlant ? '奇花异草' : '未知生灵')).trim();
       const displayName = unlocked ? (entry.name || cleanName) : `??? · ${categoryText}`;
+      const nearPending = isNearInspectionPending(entry.name || cleanName, floorNum);
+      const nearPrompt = unlocked
+        ? (isPlant ? `上前拨雾靠近查看「${entry.name || cleanName}」` : `循迹靠近查看「${entry.name || cleanName}」`)
+        : (isPlant ? `上前拨雾靠近查看远处那株${categoryText}` : `循迹靠近查看远处那道${categoryText}的身影`);
       const btnLabel = isPlant ? '拨雾一探究竟' : '循迹近观';
       const footHint = isPlant ? '上前拨看将在下一轮揭示植株细节' : '循声靠近将在下一轮揭示近距面貌';
       const hasImage = Boolean(rawImg);
@@ -55142,7 +57541,7 @@ function createTextFloatController(host, options) {
         <div class="aw-appear-body">${stageHtml}</div>
         <div class="aw-appear-foot">
           <span class="aw-appear-foot-hint">${esc(footHint)}</span>
-          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name || cleanName)}" data-aw-inspect-floor="${floorNum}">${esc(btnLabel)}</button>
+          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name || cleanName)}" data-aw-inspect-floor="${floorNum}" data-aw-near-label="${esc(btnLabel)}" data-aw-near-pending="${nearPending ? '1' : '0'}" data-aw-near-prompt="${esc(nearPrompt)}" aria-pressed="${nearPending ? 'true' : 'false'}">${esc(nearPending ? '已记入下轮近观 · 点击撤销' : btnLabel)}</button>
         </div>
       </div>`;
     };
@@ -55151,7 +57550,7 @@ function createTextFloatController(host, options) {
       const canonical = row?.entry?.name || it.name;
       const secLabel = it.sections.join('、');
       const chipsHtml = it.sections.map(sec => `<span class="aw-books-sec-chip">${esc(sec)}</span>`).join('');
-      return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
+      return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-domain="${esc(row?.domain || 'monster')}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
         <div class="aw-books-info-main">
           <span class="aw-books-seal">✦ 图鉴点亮</span>
           <span class="aw-books-name">${esc(canonical)}</span>
@@ -55459,17 +57858,115 @@ function createTextFloatController(host, options) {
           };
         });
         mesText.querySelectorAll('[data-aw-books-info]').forEach(banner => {
-          banner.onclick = ev => {
-            if (ev && ev._awDisclosureHandled) return;
-            if (ev) ev._awDisclosureHandled = true;
-            if (ev && ev.stopPropagation) ev.stopPropagation();
-            activateBooksInfoJump(banner);
-          };
+          banner.onclick = null;
         });
       }
     } finally {
       TF.mutating = false;
     }
+  }
+  function nearInspectionKey(name, floor) {
+    return `${Number(floor) || 0}|${String(name || '').trim()}`;
+  }
+  function isNearInspectionPending(name, floor) {
+    const fn = opts.api?.domains?.isNearInspectionPending || opts.api?.codex?.isNearInspectionPending;
+    if (typeof fn !== 'function' || !name) return false;
+    try { return Boolean(fn(name, floor)); } catch (e) { return false; }
+  }
+  function setNearInspectButtonState(btn, pending) {
+    if (!btn) return;
+    btn.setAttribute('data-aw-near-pending', pending ? '1' : '0');
+    btn.setAttribute('aria-pressed', pending ? 'true' : 'false');
+    btn.classList.toggle('is-pending', Boolean(pending));
+    btn.textContent = pending ? '已记入下轮近观 · 点击撤销' : (btn.getAttribute('data-aw-near-label') || '循迹近观');
+    btn.disabled = false;
+  }
+  function syncPendingNearCards() {
+    if (!TF.doc || typeof TF.doc.querySelectorAll !== 'function') return;
+    TF.doc.querySelectorAll('[data-aw-near-inspect]').forEach(btn => {
+      const name = btn.getAttribute('data-aw-near-inspect') || '';
+      const floor = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
+      const pending = isNearInspectionPending(name, floor);
+      setNearInspectButtonState(btn, pending);
+      const key = nearInspectionKey(name, floor);
+      if (!pending && TF.nearPrompts.has(key)) removeNearPrompt(btn);
+    });
+  }
+  function refreshAppearCardHook(card) {
+    if (!card) return;
+    const name = card.getAttribute('data-aw-world-appear') || '';
+    if (!name) return;
+    const index = TF.publicIndex || buildCatalogMatcher().index;
+    const row = findPublicTermRows(index, name)[0] || null;
+    const entry = row?.entry;
+    if (!entry) return;
+    const snap = opts.api?.store?.getSnapshot?.() || null;
+    const site = snap?.currentSubRegion || snap?.currentRegion || null;
+    const context = {
+      weatherLabel: String(site?.base?.label || site?.base?.name || ''),
+      localEventNames: [site?.special?.name, snap?.localSurprise?.name, snap?.phenology?.picked?.name,
+        ...(Array.isArray(snap?.globalPhenomena) ? snap.globalPhenomena.map(g => g?.name) : [])].filter(Boolean)
+    };
+    const fn = opts.api?.codex?.getRemoteAppearance || opts.api?.domains?.getRemoteAppearance;
+    if (typeof fn !== 'function') return;
+    let remote = null;
+    try { remote = fn(row?.ref || { domain: row?.backendDomain || row?.domain, entryId: entry.id || entry.codexId || entry.name }, context); } catch (e) { return; }
+    if (typeof remote?.text !== 'string' || !remote.text.trim()) return;
+    const prose = typeof card.querySelector === 'function' ? card.querySelector('.aw-appear-hook-prose') : null;
+    if (prose && prose.textContent !== remote.text.trim()) prose.textContent = remote.text.trim();
+  }
+  function appendNearPrompt(btn, prompt) {
+    if (!btn || !prompt) return false;
+    const found = findTavernChatInput(host, TF.doc);
+    if (!found || !found.input) return false;
+    const input = found.input;
+    const key = nearInspectionKey(btn.getAttribute('data-aw-near-inspect'), btn.getAttribute('data-aw-inspect-floor'));
+    if (TF.nearPrompts.has(key)) return true;
+    const current = String(input.value ?? input.textContent ?? '');
+    btn.setAttribute('data-aw-near-prompt', prompt);
+    if (current.includes(prompt)) {
+      TF.nearPrompts.set(key, { prompt, input, owned: false });
+      return true;
+    }
+    const separator = !current ? '' : (/\s$/.test(current) ? '' : '\n');
+    const start = current.length;
+    const end = start + prompt.length;
+    writeTavernChatInput(input, current + separator + prompt);
+    const written = String(input.value ?? input.textContent ?? '');
+    if (!written.includes(prompt)) return false;
+    TF.nearPrompts.set(key, { prompt, input, owned: true, start, end, separator, fragment: separator + prompt });
+    return true;
+  }
+  function removeNearPrompt(btn) {
+    if (!btn) return;
+    const name = btn.getAttribute('data-aw-near-inspect') || '';
+    const floor = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
+    const key = nearInspectionKey(name, floor);
+    const record = TF.nearPrompts.get(key);
+    if (!record) return;
+    const input = record.input;
+    if (record.owned && input) {
+      const current = String(input.value ?? input.textContent ?? '');
+      let removeStart = -1;
+      let removeEnd = -1;
+      if (current.slice(record.start, record.end) === record.prompt) {
+        removeStart = record.start;
+        removeEnd = record.end;
+        if (record.separator && current.slice(Math.max(0, removeStart - record.separator.length), removeStart) === record.separator) {
+          removeStart -= record.separator.length;
+        }
+      } else {
+        const first = current.indexOf(record.fragment);
+        if (first >= 0 && current.indexOf(record.fragment, first + 1) < 0) {
+          removeStart = first;
+          removeEnd = first + record.fragment.length;
+        }
+      }
+      if (removeStart >= 0 && removeEnd > removeStart) {
+        writeTavernChatInput(input, current.slice(0, removeStart) + current.slice(removeEnd));
+      }
+    }
+    TF.nearPrompts.delete(key);
   }
   function findParentAppearCard(node) {
     if (!node) return null;
@@ -55496,24 +57993,51 @@ function createTextFloatController(host, options) {
     card.setAttribute?.('data-aw-flipped', nextFlipped ? '1' : '0');
     if (front) front.setAttribute?.('aria-hidden', nextFlipped ? 'true' : 'false');
     if (back) back.setAttribute?.('aria-hidden', nextFlipped ? 'false' : 'true');
+    if (nextFlipped) refreshAppearCardHook(card);
   }
-  function activateAppearNearInspect(btn) {
+  async function activateAppearNearInspect(btn) {
     if (!btn || btn.disabled) return;
     const targetName = btn.getAttribute('data-aw-near-inspect') || '';
     const fl = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
-    const inspectFn = opts.api?.domains?.triggerNearInspection || opts.api?.codex?.triggerNearInspection || opts.triggerNearInspection;
-    if (typeof inspectFn === 'function') inspectFn(targetName, fl);
-    const card = findParentAppearCard(btn);
-    if (card) card.setAttribute('data-aw-image-unmasked', '1');
-    btn.textContent = '已记入下轮近观';
-    btn.disabled = true;
+    if (!targetName) return;
+    const key = nearInspectionKey(targetName, fl);
+    if (TF.nearInspectBusy.has(key)) return;
+    TF.nearInspectBusy.add(key);
+    btn.setAttribute('aria-busy', 'true');
+    try {
+      const pending = isNearInspectionPending(targetName, fl);
+      if (pending) {
+        const revokeFn = opts.api?.domains?.revokeNearInspection || opts.api?.codex?.revokeNearInspection || opts.revokeNearInspection;
+        if (typeof revokeFn !== 'function') return;
+        const revokeResult = revokeFn(targetName, fl);
+        const revoked = revokeResult && typeof revokeResult.then === 'function' ? await revokeResult : revokeResult;
+        if (!revoked) return;
+        removeNearPrompt(btn);
+        setNearInspectButtonState(btn, false);
+        return;
+      }
+      const inspectFn = opts.api?.domains?.triggerNearInspection || opts.api?.codex?.triggerNearInspection || opts.triggerNearInspection;
+      if (typeof inspectFn !== 'function') return;
+      const inspectResult = inspectFn(targetName, fl);
+      const result = inspectResult && typeof inspectResult.then === 'function' ? await inspectResult : inspectResult;
+      if (!result) return;
+      setNearInspectButtonState(btn, true);
+      appendNearPrompt(btn, btn.getAttribute('data-aw-near-prompt') || '');
+    } catch (e) {
+      opts.onWarn?.(e);
+    } finally {
+      TF.nearInspectBusy.delete(key);
+      btn.removeAttribute('aria-busy');
+    }
   }
   function activateBooksInfoJump(banner) {
     if (!banner) return;
     const targetName = banner.getAttribute('data-aw-books-info') || '';
-    const matcher = buildCatalogMatcher();
-    const rows = findPublicTermRows(matcher.index || { byName: new Map() }, targetName);
-    const dom = rows[0]?.domain || 'monster';
+    let dom = banner.getAttribute('data-aw-books-domain') || '';
+    if (!dom) {
+      const index = TF.publicIndex || buildCatalogMatcher().index;
+      dom = findPublicTermRows(index, targetName)[0]?.domain || 'monster';
+    }
     const jumpDomain = dom === 'monster' || dom === 'plant' ? 'creature' : dom;
     if (jumpDomain === 'weather' && typeof opts.onJumpToCodex === 'function') {
       opts.onJumpToCodex(targetName);
@@ -55522,7 +58046,14 @@ function createTextFloatController(host, options) {
     }
   }
   function highlightMesText(mesText, matcher, detail, blockedReason) {
-    if (!mesText || (!detail && !TF.doc)) return; renderDisclosureCardsInMesText(mesText, matcher); const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null; const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true'); if (isUser && !detail) return; const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
+    if (!mesText || (!detail && !TF.doc)) return;
+    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
+    const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true');
+    if (isUser && !detail) return;
+    const streaming = readMesTextStreaming(mesText);
+    if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
+    renderDisclosureCardsInMesText(mesText, matcher, true);
+    const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {
       const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap; const mesid = idWrap && idWrap.getAttribute && idWrap.getAttribute('mesid'); Object.assign(detail, {
@@ -55551,7 +58082,7 @@ function createTextFloatController(host, options) {
     };
     // Keep the single-text-node fast path and its existing match order.
     for (const tn of collectTextNodes(mesText, TF.doc)) {
-      const val = tn.nodeValue; if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue; for (const match of findBracketedLoreTerms(val, matcher.names, bPair.raw)) choose(tn, match, 'singleNodeHits');
+      const val = tn.nodeValue; if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue; for (const match of tfFindBracketedTerms(val, matcher.names, bPair.raw)) choose(tn, match, 'singleNodeHits');
     }
     if (seenInMsg.size < matcher.names.length) {
       scanInlineRuns(mesText, matcher.names, bPair, (node, match) => choose(node, match, 'crossNodeHits'));
@@ -55596,7 +58127,8 @@ function createTextFloatController(host, options) {
     };
   }
   function bindDocListeners(doc) {
-    if (!doc || TF.docBound) return; TF.docBound = true; doc.addEventListener('click', ev => {
+    if (!doc || TF.docEventDisposers.has(doc)) return;
+    const onClick = ev => {
       const tgt = ev && ev.target;
       if (tgt && typeof tgt.closest === 'function' && !(ev && ev._awDisclosureHandled)) {
         const inspectBtn = tgt.closest('[data-aw-near-inspect]');
@@ -55624,11 +58156,40 @@ function createTextFloatController(host, options) {
       if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {
         hidePopover(true);
       }
-    }); doc.addEventListener('keydown', ev => {
-      if (ev && ev.key === 'Escape') {
-        closeMiniCodex(); hidePopover(true); const lb = doc.getElementById('__aw_lightbox__'); if (lb && lb.style.display !== 'none') lb.style.display = 'none';
+    };
+    const onKeydown = ev => {
+      if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
+        const banner = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-aw-books-info]') : null;
+        if (banner) {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (!ev._awDisclosureHandled) {
+            ev._awDisclosureHandled = true;
+            activateBooksInfoJump(banner);
+          }
+          return;
+        }
       }
+      if (ev && ev.key === 'Escape') {
+        closeMiniCodex(); hidePopover(true); closeAwImageLightbox(doc);
+      }
+    };
+    doc.addEventListener('click', onClick);
+    doc.addEventListener('keydown', onKeydown);
+    TF.docEventDisposers.set(doc, () => {
+      doc.removeEventListener('click', onClick);
+      doc.removeEventListener('keydown', onKeydown);
     });
+    TF.docBound = true;
+  }
+  function disposeDocListeners(doc) {
+    const dispose = TF.docEventDisposers.get(doc);
+    if (dispose) { try { dispose(); } catch (e) { /* ignore */ } TF.docEventDisposers.delete(doc); }
+    if (TF.doc === doc) TF.docBound = false;
+  }
+  function disposeDocStyles(doc) {
+    if (!doc) return;
+    try { doc.getElementById(TF_STYLE_ID)?.remove?.(); } catch (e) { /* ignore */ }
+    TF.styleDocs.delete(doc);
   }
   function attachObserver() {
     if (TF.observer) {
@@ -55648,6 +58209,8 @@ function createTextFloatController(host, options) {
         activity.callbacks++; activity.lastRecordCount = records ? records.length : 0; if (TF.mutating || !isEnabled()) {
           activity.skipped++; return;
         }
+        const streaming = readHostStreamingState();
+        if (streaming.active) { activity.skipped++; markHostStreaming(true, streaming.reason); return; }
         activity.scheduled++; scheduleScan(220, 'mutation');
       }); try {
         TF.observer.observe(root, { childList: true, subtree: true, characterData: true }); activity.status = 'observing';
@@ -55665,12 +58228,24 @@ function createTextFloatController(host, options) {
     if (TF.destroyed) return; const enabled = isEnabled(); if (!enabled && TF._disabledCleaned) return; if (!enabled) {
       TF._disabledCleaned = true; clearAllHighlights(); reportScan({ enabled: false, reason: 'disabled', catalogEnabledCount: null, matcherVersion: debugMatcherVersion, matcherNamesCount: 0, matcherNamesPreview: [], watchedTerms: {}, rootMesTextCount: null, docMesTextCount: null }, { messages: [] }, source, false); return;
     }
+    const hostStreaming = readHostStreamingState();
+    if (hostStreaming.active) {
+      markHostStreaming(true, hostStreaming.reason);
+      reportScan({ enabled, reason: `streaming:${hostStreaming.reason}`, streaming: true }, { messages: [] }, source, false);
+      return;
+    }
+    if (TF.streaming.active || TF.streaming.pending) {
+      markHostStreaming(false, 'generation-ended');
+      reportScan({ enabled, reason: 'streaming-settle-pending', streaming: false }, { messages: [] }, source, false);
+      return;
+    }
     TF._disabledCleaned = false; const found = findChatDoc(); const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root)); revalidateCreaturePopover({ close: !found || targetChanged }); if (targetChanged) {
-      TF.doc = found.doc; TF.chatRoot = found.root; TF.docBound = false; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
+      if (TF.doc && TF.doc !== found.doc) { disposeDocListeners(TF.doc); disposeDocStyles(TF.doc); }
+      TF.doc = found.doc; TF.chatRoot = found.root; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
     } else if (found) {
       ensureStyle();
     }
-    const matcher = found ? buildCatalogMatcher() : { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' }; const doc = enabled ? found && found.doc : TF.doc; const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc; let nodes = null; try { if (root) nodes = Array.from(root.querySelectorAll('.mes_text')); } catch (e) { /* report below */ }
+    const matcher = found ? buildCatalogMatcher() : { bracket: tfParseBracket(TF_DEFAULT_BRACKET.raw), enabledCount: null, names: [], sig: '' }; const doc = enabled ? found && found.doc : TF.doc; const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc; let nodes = null; try { if (root) nodes = Array.from(root.querySelectorAll('.mes_text')); } catch (e) { /* report below */ }
     const docMesTextCount = doc && doc === root ? (nodes && nodes.length) : debugSelectorCount(doc, '.mes_text'); const reason = !enabled ? 'disabled' : !found ? 'chat-document-missing' : !nodes ? 'message-query-failed' : null; const state = {
       enabled,
       reason,
@@ -55688,16 +58263,25 @@ function createTextFloatController(host, options) {
       }
     }
     reportScan(state, detail, source, targetChanged);
+    try { TF.observer?.takeRecords?.(); } catch (e) { /* observer already disconnected */ }
   }
   function scheduleScan(delayMs, source = 'scheduled') {
-    if (TF.destroyed || !isEnabled()) return; if (TF.scanTimer) clearTimeout(TF.scanTimer); TF.scanTimer = setTimeout(() => {
+    if (TF.destroyed || !isEnabled()) return;
+    const streaming = readHostStreamingState();
+    if (streaming.active) { markHostStreaming(true, streaming.reason); return; }
+    if (TF.scanTimer) clearTimeout(TF.scanTimer); TF.scanTimer = setTimeout(() => {
       TF.scanTimer = null; scanNow(source);
     }, typeof delayMs === 'number' ? delayMs : 120);
   }
   let unsubStore = null; function start() {
+    if (TF.destroyed) return;
     loadTfPrefs(); if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
-      unsubStore = opts.api.store.subscribe(['prefs'], changed => {
-        if (TF.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('prefs')) {
+      unsubStore = opts.api.store.subscribe(['prefs', 'pendingNear'], changed => {
+        if (TF.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('pendingNear')) {
+          syncPendingNearCards();
+          return;
+        }
+        if (keys.includes('prefs')) {
           const p = readSharedPrefs(); if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize)) && Number(p.textFloatFontSize) !== TF.prefs.fontSize) {
             setFontSize(p.textFloatFontSize);
           } else {
@@ -55706,10 +58290,13 @@ function createTextFloatController(host, options) {
         }
       });
     }
+    wireHostStreamingEvents();
     scanNow('start'); const tickChat = () => {
-      if (TF.destroyed) return; if (isEnabled() && (!TF.doc || !TF.chatRoot || !TF.chatRoot.isConnected)) {
-        scanNow('poll');
-      }
+      if (TF.destroyed) return;
+      const streaming = readHostStreamingState(false);
+      if (streaming.active) markHostStreaming(true, streaming.reason);
+      else if (TF.streaming.pending) { TF.streaming.active = false; TF.streaming.pending = false; scanNow('poll-stable'); }
+      else if (isEnabled() && (!TF.doc || !TF.chatRoot || !TF.chatRoot.isConnected)) scanNow('poll');
       TF.pollTimer = setTimeout(tickChat, 1600);
     }; TF.pollTimer = setTimeout(tickChat, 1600);
   }
@@ -55721,7 +58308,9 @@ function createTextFloatController(host, options) {
       try { unsubStore(); } catch (e) { /* ignore */ }
       unsubStore = null;
     }
-    if (TF.scanTimer) clearTimeout(TF.scanTimer); if (TF.pollTimer) clearTimeout(TF.pollTimer); cancelCloseTimer(); if (TF.observer) {
+    if (TF.scanTimer) clearTimeout(TF.scanTimer); if (TF.settleTimer) clearTimeout(TF.settleTimer); if (TF.pollTimer) clearTimeout(TF.pollTimer); cancelCloseTimer();
+    for (const dispose of TF.eventDisposers.splice(0)) { try { dispose(); } catch (e) { /* ignore */ } }
+    if (TF.observer) {
       try { TF.observer.disconnect(); } catch (e) { /* ignore */ }
       TF.observer = null; if (debug.observer) debug.observer.status = 'disconnected';
     }
@@ -55733,8 +58322,12 @@ function createTextFloatController(host, options) {
       try { TF.miniCodex.remove(); } catch (e) { /* ignore */ }
       TF.miniCodex = null;
     }
+    for (const dispose of TF.docEventDisposers.values()) { try { dispose(); } catch (e) { /* ignore */ } }
+    TF.docEventDisposers.clear(); TF.docBound = false;
+    for (const doc of TF.styleDocs) disposeDocStyles(doc);
+    TF.styleDocs.clear();
     if (TF.doc && typeof TF.doc.getElementById === 'function') {
-      ['__aw_text_popover__', '__aw_mini_codex__', '__astaria_text_float_css__'].forEach(id => {
+      ['__aw_text_popover__', '__aw_mini_codex__'].forEach(id => {
         try {
           const el = TF.doc.getElementById(id); if (el && typeof el.remove === 'function') el.remove();
         } catch (e) { /* ignore */ }
@@ -55761,19 +58354,23 @@ function createTextFloatController(host, options) {
 // ---- ui.js ----
 // OpenSeadragon Map Overlay & Native-Theme Weather Forecast UI (Thin Compatibility Facade)
 // Delegates rendering, registries, and interactions to modular src/ui/** units.
-const IMG_W = 4864, IMG_H = 2774;
-function createMapUiController(host, options) {
+const UI_DEFAULT_BRACKET = Object.freeze({ open: '《', close: '》', raw: '《》' });
+function parseUiBracket(raw) {
+  const value = String(raw || UI_DEFAULT_BRACKET.raw);
+  const match = value.match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
+  return match ? { open: match[1], close: match[2], raw: value } : UI_DEFAULT_BRACKET;
+}
+const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) {
   const opts = options || {};
-  const UI = createInitialUiState(DEFAULT_WEATHER_BRACKET);
+  const UI = createInitialUiState(opts.api?.codex?.getDisclosureBracket?.() || UI_DEFAULT_BRACKET); UI.scriptVersion = String(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '');
   const savePrefs = () => saveUiPrefs(host, UI);
   const normalizeTab = id => (id === 'phenomena' ? 'phenology' : id);
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
-  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
+  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
-  const creaturePage = createCreatureCodexPage(ctx);
-  [createWeatherCodexPage(ctx), creaturePage, createPhenologyCodexPage(ctx), createMaterialCodexPage(ctx), createMasterControlCodexPage(ctx)].forEach(p => pageRegistry.registerPage(p));
-  const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, pageRegistry });
+  registerBuiltinCodexPages(ctx, pageRegistry);
+  const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair: parseUiBracket, pageRegistry });
   const subRegionHighlight = createMapSubRegionHighlight(ctx), devExtFactory = getAwGeoDevExtensionFactory();
   const geoDevTool = typeof devExtFactory === 'function' ? devExtFactory(ctx) : null;
   const veilAndFx = createMapVeilAndFx(ctx), hudLayout = createMapHudLayoutEditor(ctx);
@@ -55784,8 +58381,8 @@ function createMapUiController(host, options) {
   function renderCodexModal(forceRebuild) {
     if (!UI.codexOpen) {
       const cm = UI.codexModal; if (!cm) return;
-      pageRegistry.resetEphemeralPeeks(); creaturePage.clearCreaturePeek();
-      if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
+      pageRegistry.resetEphemeralPeeks(); pageRegistry.runLifecycleHook('clearCreaturePeek');
+      if (pageRegistry.getPage(cm._awShell?.domain)?.capabilities?.includes('creatureLightbox')) { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
       cm.style.display = 'none'; return;
     }
     syncManifestCodexPages();
@@ -55801,8 +58398,8 @@ function createMapUiController(host, options) {
     const creatureState = needsCreatureState
       ? awLoreWithCodexCache(codexCache, () => awLoreCachedDomainState(api, 'creature', opts.getCreatureState?.()))
       : {};
-    if (needsCreatureState) creaturePage.revalidateCreatureCodexLightbox(creatureState);
-    if (UI.codexDomain !== 'creature') creaturePage.clearCreaturePeek();
+    if (needsCreatureState) pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', creatureState);
+    if (!pageRegistry.activePageHasCapability('creatureLightbox')) pageRegistry.runLifecycleHook('clearCreaturePeek');
     if (shell.tokenBarDiv) {
       const tokenCacheSig = `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}`;
       if (shell._awTokenCacheSig !== tokenCacheSig) {
@@ -55828,7 +58425,7 @@ function createMapUiController(host, options) {
       ? awLoreWithCodexCache(codexCache, () => awLoreCachedEvaluatedState(api, 'phenology', opts.getPhenology?.()))
       : null;
     pageRegistry.renderActivePage(shell, { forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState, codexCache });
-    if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer = setTimeout(() => { UI._codexPrewarmTimer = null; if (!UI.destroyed && UI.codexOpen) pageRegistry.prewarmDomainPages(shell, ctx, ['phenology'], awLoreCodexCacheSignature(UI)); }, 0);
+    if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer = setTimeout(() => { UI._codexPrewarmTimer = null; if (!UI.destroyed && UI.codexOpen) pageRegistry.prewarmDomainPages(shell, ctx, undefined, awLoreCodexCacheSignature(UI)); }, 0);
     awLoreScheduleCodexCacheWarm(UI, api, cacheSignature, { creature: opts.getCreatureState });
   }
   function renderAll(forceRebuild) {
@@ -55839,27 +58436,24 @@ function createMapUiController(host, options) {
   function syncNow() {
     if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
   }
+  function disconnectMapObserver() { if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } }
   function attachObserver() {
-    if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
+    disconnectMapObserver();
     const ov = UI.overlayHost, Win = UI.doc?.defaultView; if (!ov || !Win?.MutationObserver) return;
     UI.observer = new Win.MutationObserver(() => syncNow());
     for (const r of UI.refEls) { try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } }
     try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
-  }
-  function resetMap() {
-    veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } veilAndFx.unmountFrom(UI.canvas);
-    const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex) UI.codexModal?.remove?.(); Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
-  }
-  const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
+  } function resetMap() {
+    veilAndFx.stopFxLoop(); disconnectMapObserver(); veilAndFx.unmountFrom(UI.canvas);
+    const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex && UI.codexModal) { destroyWorkbenchShell(UI.codexModal._awShell); disposeCodexModalHost(UI.codexModal); UI.codexModal.remove?.(); } Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
+  } const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
     UI.msgId = detectMessageId(UI.doc) ?? UI.snapshot?.msgId ?? host.getLastMessageId?.() ?? null; const api = opts.api;
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; } if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
-  };
-  function syncSharedPrefsFromApi() {
+  }; function syncSharedPrefsFromApi() {
     const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
-  }
-  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
+  } let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     UI._tickRevision = (UI._tickRevision || 0) + 1;
     if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
@@ -55880,6 +58474,7 @@ function createMapUiController(host, options) {
       if (mapLost) resetMap();
       const cur = findMap();
       if (cur && (!UI.canvas || !UI.toolbar || cur.doc !== UI.doc || cur.canvas !== UI.canvas || cur.overlayHost !== UI.overlayHost)) {
+        disconnectMapObserver();
         if (cur.doc !== UI.doc || cur.canvas !== UI.canvas) { const keepTopCodex = Boolean(UI.codexModal && (UI.codexModal.getAttribute?.('data-aw-top-portal') === '1' || cur.doc === UI.doc)); veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
         else if (cur.overlayHost !== UI.overlayHost) UI.refEls = [];
         UI.doc = cur.doc; UI.canvas = cur.canvas; UI.overlayHost = cur.overlayHost; refreshSnapshot();
@@ -55888,29 +58483,30 @@ function createMapUiController(host, options) {
         if (UI.codexOpen || !UI.codexModal || mapChanged) ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
-          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }
+          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI, opts.api); if (UI.refEls.length >= 2) attachObserver(); }
           resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow); renderAll(false);
         }
       } else if (UI.codexOpen) renderCodexModal(false);
     } catch (e) { opts.onWarn?.(e); }
     schedule();
-  }
-  const globalRoot = host || (typeof window !== 'undefined' ? window : globalThis);
-  globalRoot.AstariaWeather = globalRoot.AstariaWeather || {};
-  globalRoot.AstariaWeather.ui = {
-    registerCodexPage: def => { registerGlobalCodexPage(def); pageRegistry.registerPage(def); if (UI.codexOpen) renderCodexModal(true); },
-    unregisterCodexPage: id => { unregisterGlobalCodexPage(id); pageRegistry.unregisterPage(id); if (UI.codexOpen) renderCodexModal(true); },
-    registerHudApplet: def => { registerGlobalHudApplet(def); hudRegistry.registerApplet(def); },
-    unregisterHudApplet: id => { unregisterGlobalHudApplet(id); const ok = hudRegistry.unregisterApplet(id, UI.doc); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
-    registerChatPortal: def => { registerGlobalChatPortal(def); hudRegistry.registerChatPortal(def); },
-    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); },
+  } const globalRoot = host || (typeof window !== 'undefined' ? window : globalThis);
+  const hadAstariaWeather = globalRoot.AstariaWeather !== undefined; globalRoot.AstariaWeather = globalRoot.AstariaWeather || {};
+  const previousAstariaWeather = globalRoot.AstariaWeather; const previousUiSdk = previousAstariaWeather.ui;
+  const uiSdk = {
+    registerCodexPage: def => { if (UI.destroyed) return false; const registered = registerGlobalCodexPage(def); if (registered && UI.codexOpen) renderCodexModal(true); return registered; },
+    unregisterCodexPage: id => { if (UI.destroyed) return false; const removed = unregisterGlobalCodexPage(id); if (removed && UI.codexOpen) renderCodexModal(true); return removed; },
+    registerHudApplet: def => { if (UI.destroyed) return false; registerGlobalHudApplet(def); return hudRegistry.registerApplet(def); },
+    unregisterHudApplet: id => { if (UI.destroyed) return false; const ok = hudRegistry.unregisterApplet(id, UI.doc); unregisterGlobalHudApplet(id); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
+    registerChatPortal: def => { if (UI.destroyed) return false; registerGlobalChatPortal(def); return hudRegistry.registerChatPortal(def); },
+    unregisterChatPortal: id => { if (UI.destroyed) return false; unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); }, registerStudioPlugin: def => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().registerPlugin(def); }, unregisterStudioPlugin: id => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().unregisterPlugin(id); },
     units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, sortCodexDirectoryEntries, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
   };
+  globalRoot.AstariaWeather.ui = uiSdk;
   return {
-    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
-    notifyUpdated() { refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
-    renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)), closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
-    destroy() { UI.destroyed = true; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); UI.codexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); },
+    UI, setActiveTab, start() { if (UI.destroyed) return; loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
+    notifyUpdated() { if (UI.destroyed) return; refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
+    renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => { if (UI.destroyed) return null; return pageRegistry.openCodexForTerm(termName, normalizeTab(domain)); }, closePanelsForMemo() { if (UI.destroyed) return; hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
+    destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
     findMap, detectMessageId };
 }
 
@@ -55947,7 +58543,6 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const environmentExtensions = createEnvironmentExtensionRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   const domains = createDomainRegistry();
-  const injection = createInjectionRegistry();
   const executionWindow = typeof window === 'undefined' ? rawHost : window;
   const executionTop = readHostProp(executionWindow, 'top');
   logTextFloatDebug('bootAstariaWeather', {
@@ -55999,11 +58594,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     busy: false,
     queuedSync: null
   };
-  domains.registerDomain(createWeatherDomain());
-  domains.registerDomain(createCreatureDomain());
-  domains.registerDomain(createPhenologyDomain(phenologyExtensions, environmentExtensions));
-  domains.registerDomain(floraMaterialCreateDomain());
+  domains.ingest([], undefined, { upsert: [createWeatherDomain(), createCreatureDomain(),
+    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain()] });
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
+  const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
@@ -56036,6 +58630,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
 
   let teardownDone = false;
   let frameWatchTimer = null;
+  let startupVersionCheckTimer = null;
   const hostEventDisposers = [];
   const hadInitialFrameEl = Boolean(executionWindow && executionWindow !== TOP && readHostProp(executionWindow, 'frameElement'));
   const unloadTargets = [executionWindow, rawHost !== TOP && rawHost !== executionWindow ? rawHost : null].filter(Boolean);
@@ -56114,6 +58709,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const instanceTeardown = () => {
     if (teardownDone) return;
     teardownDone = true;
+    if (startupVersionCheckTimer !== null) {
+      clearTimeout(startupVersionCheckTimer);
+      startupVersionCheckTimer = null;
+    }
     if (frameWatchTimer) {
       clearInterval(frameWatchTimer);
       frameWatchTimer = null;
@@ -56130,7 +58729,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     unsubscribeWakeQuota?.();
     TOP.removeEventListener?.('storage', onWakeQuotaStorage);
     const isStillActive = TOP.__astariaActiveToken === instanceToken;
-    if (isStillActive) backend.releaseGeo();
+    if (isStillActive) {
+      backend.releaseGeo();
+      Object.assign(STATE.creature, { rows: [], companion: null, candidates: [], pickedId: null, revealedId: null,
+        revealedIds: [], encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', poolSummary: null });
+    }
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (sdk.bridge === bridgeDiagnostics) delete sdk.bridge;
     if (isStillActive) TOP.__astariaActiveToken = null;
@@ -56189,6 +58792,14 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   }
 
   function wireEvents() {
+    let eventSyncRevision = 0;
+    const scheduleSync = (delay, forceCatalog = false, options) => {
+      const revision = eventSyncRevision;
+      setTimeout(() => {
+        if (revision !== eventSyncRevision || TOP.__astariaActiveToken !== instanceToken) return;
+        syncLatest(forceCatalog, options);
+      }, delay);
+    };
     const invalidateChatReads = () => {
       chatVars.invalidate?.();
       readers.clearChatCache?.();
@@ -56219,10 +58830,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               }
             }
             changeChat();
+            eventSyncRevision++;
             STATE.ackedPurpleTurnKey = '';
             STATE.creatureFloorStamp = null;
             STATE.creature.chatRevision = (STATE.creature.chatRevision || 0) + 1;
-            setTimeout(() => { syncLatest(true); }, 80);
+            scheduleSync(80, true);
             if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
         } catch (e) { /* ignore */ }
@@ -56240,9 +58852,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
-              if (k === 'MESSAGE_RECEIVED') {
-                setTimeout(() => { syncLatest(false); }, 350);
-              }
+              if (k === 'MESSAGE_RECEIVED') scheduleSync(350);
             });
           } catch (e) { /* ignore */ }
         }
@@ -56258,7 +58868,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
                 invalidateCreatureFloor(floor);
                 STATE.ackedPurpleTurnKey = '';
               }
-              setTimeout(() => { syncLatest(false); }, 60);
+              scheduleSync(60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
             });
           } catch (e) { /* ignore */ }
@@ -56270,7 +58880,10 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
           subscribeHostEvent(evSent, () => {
             invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
-            syncLatest(true, { skipCodex: true, auditPreSend: true });
+            // Pre-send must see the current floor, but does not need to bypass
+            // the worldbook cache; explicit catalog refresh remains available
+            // through the domains API.
+            syncLatest(false, { skipCodex: true, auditPreSend: true });
           });
         } catch (e) { /* ignore */ }
       }
@@ -56298,11 +58911,16 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       log('初始化 textFloatCtrl.start 失败：', e);
     }
     STATE.booted = true;
+    // Check version metadata only; downloading and activating a bundle requires a user action.
+    startupVersionCheckTimer = setTimeout(() => {
+      startupVersionCheckTimer = null;
+      if (TOP.__astariaActiveToken !== instanceToken) return;
+      void astariaApi.cdn.checkUpdates(false).catch(() => {});
+    }, 1200);
     sdk._finishReady();
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚世界${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
-    // Startup remains read-only; updates are explicit user actions.
   }
 
   function startMap() {

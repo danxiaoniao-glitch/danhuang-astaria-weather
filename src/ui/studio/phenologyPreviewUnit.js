@@ -118,7 +118,7 @@ function phenologyPreviewCreateRenderer({ getUI, getOpts, adapter }) {
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
         <div style="margin-top:4px;white-space:pre-wrap"><b>提示词预览：</b>${esc(live.cue || '')}</div>
       </div>` : ''}
-      ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'phenology')}
+      ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'phenology', getOpts().api)}
       ${renderStudioExportedJsonBlock(UI)}
     `;
 

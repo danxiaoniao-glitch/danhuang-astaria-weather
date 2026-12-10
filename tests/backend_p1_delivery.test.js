@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const { buildWorldAppearPrompt, creatureSelectRemoteHook, appendCreatureBlueLines, appendCreatureDisclosureRule, buildCreatureBluePrompt } = require('../src/creaturePool');
+const { buildWorldAppearPrompt, creatureSelectRemoteHook, appendCreatureBlueLines, appendCreatureDisclosureRule, buildCreatureBluePrompt, buildCreaturePrompt } = require('../src/creaturePool');
 const { BOOKS_INFO_RULE_TEXT, parseWorldAppearAndBooksInfoTags } = require('../src/creatures');
 const { createMaterialDomain, buildRegionalResources } = require('../src/floraMaterialPool');
 const { impactSiteKey } = require('../src/impactBridge');
@@ -15,7 +15,7 @@ const { createHostReaders, hostIsCompletedAssistant } = require('../src/hostReso
 const { fetchAndRunCdnBundle } = require('../src/cdnUpdater');
 
 const monster = { name: '雾甲兽', codexId: 'creature:雾甲兽', silhouette: '模糊剪影', fragments: [{ label: '外形', key: 'appearance', text: '粗鳞', group: 'field' }] };
-const plant = { name: '月光花', id: 'plant:月光花', subkind: 'plant', admission: { channel: 'random' },
+const plant = { name: '月光花', id: 'plant:月光花', subkind: 'plant', admission: { channel: 'plant_pool', poolEligible: true },
   fragments: [{ label: '外观特征', key: 'appearance', text: '圆叶' }, { label: '核心定义', key: 'definition', text: '未公开' }] };
 
 test('free books_info still accepts ordinary aliases, ignores prototype titles and keeps multiple rows', () => {
@@ -27,9 +27,13 @@ test('far prompt uses only the shared safe weather/event resolution', () => {
   const row = { ...monster, distantHook: '  ', remoteHook: '在雷暴：响起猛烈的震响；弱点：不可泄漏；在清泉涌现：碎石轻响' };
   const clear = { weatherLabel: '晴朗' };
   assert.equal(creatureSelectRemoteHook(row, clear).text, '模糊剪影');
+  assert.match(buildWorldAppearPrompt([{ entry: row }], clear), /雾甲兽\|模糊剪影\|尚未解锁\|解锁:名未\/貌未/);
+  assert.match(buildWorldAppearPrompt([{ entry: row }], clear), /解锁:名未\/貌未/);
   assert.doesNotMatch(buildWorldAppearPrompt([{ entry: row }], clear), /在雷暴|猛烈|不可泄漏|碎石轻响/);
   const active = { ...clear, weatherLabel: '雷暴', localEventNames: ['清泉涌现'] };
   assert.match(buildWorldAppearPrompt([{ entry: row }], active), /碎石轻响/);
+  assert.match(buildWorldAppearPrompt([{ entry: row, unlocked: true }], active), /雾甲兽\|碎石轻响\|已解锁\|解锁:名已\/貌已/);
+  assert.match(buildWorldAppearPrompt([{ entry: row, unlocked: true }], active), /解锁:名已\/貌已/);
 });
 
 test('blue admission uses final two-slot delta and a single disclosure rule; occupied far/near ids cannot turn blue', () => {
@@ -53,6 +57,13 @@ test('blue admission uses final two-slot delta and a single disclosure rule; occ
   assert.equal(build(`${monster.name}和${plant.name}`, 4000, [w3EntryRef(monster, 'creature'), w3EntryRef(plant, 'creature', 'plant')]).receipts.length, 0);
 });
 
+test('already-unlocked codex-only creature mentions remain available to the creature blue prompt', () => {
+  const codexOnly = { ...monster, fields: { 刷新模式: '仅图鉴' }, admission: { channel: 'codex_only', poolEligible: false } };
+  const prompt = buildCreaturePrompt(null, undefined, { mentions: [{ entry: codexOnly, litKeys: ['appearance'], unlocked: true }] });
+  assert.match(prompt, /雾甲兽/);
+  assert.match(prompt, /解锁:名已/);
+});
+
 test('plant domains draw ordinary wild far candidates deterministically and let checked near take precedence', () => {
   const envView = { location: { regionId: 'elven_court', subRegionId: 'elven_root_cliff', raw: '世界树地区', isOutdoor: true, siteTags: ['forest'] },
     ecology: { gateMode: 'wild', habitatSafety: 42 }, time: { totalSlots: 20, month: 4, periodId: 'night' }, weather: { kind: 'storm', icon: 'rain' }, axes: { safety: 42 } };
@@ -73,7 +84,16 @@ test('plant domains draw ordinary wild far candidates deterministically and let 
   assert.equal(run({ journalEvents: [near] }).plantNear[0].id, entry.id);
   assert.equal(run({ journalEvents: [near] }).plantFar, undefined);
   const gates = (view, editedFields = fields) => buildRegionalResources({ site: { environment: view }, catalogs: { plants: [{ ...entry, fields: editedFields }] } }).rows[0].gates;
-  assert.equal(gates({ ...envView, location: { ...envView.location, siteTags: ['desert'] } }).terrain.ok, false);
+  const desert = { ...envView, location: { ...envView.location, siteTags: ['desert'] } };
+  const affinityAt = (view, editedFields = fields) => buildRegionalResources({ site: { environment: view }, catalogs: { plants: [{ ...entry, fields: editedFields }] } }).rows[0];
+  assert.equal(gates(desert).terrain.hardGate, false);
+  assert.equal(gates(desert).terrain.ok, true);
+  assert.deepEqual(affinityAt(desert).terrainAffinity, { matched: false, multiplier: .75, requested: ['森林'], required: ['forest'], requiredLabels: ['森林'], unresolved: [] });
+  assert.equal(affinityAt(desert).weight, .2 * .75);
+  assert.equal(affinityAt(envView).weight, .2 * 1.5);
+  assert.equal(affinityAt(desert, { ...fields, 出现地貌: '无' }).weight, .2);
+  assert.equal(affinityAt(desert, { ...fields, 出现地貌: undefined }).weight, .2);
+  assert.deepEqual(affinityAt(desert, { ...fields, 出现地貌: '战场、遗迹、沼泽' }).terrainAffinity.requiredLabels, ['战场', '遗迹', '沼泽']);
   assert.equal(gates({ ...envView, weather: { kind: 'clear' } }).sky.ok, false);
   assert.equal(gates({ ...envView, ecology: { habitatSafety: 51 } }).axes.ok, false);
   assert.equal(gates(envView, { ...fields, 出现时段: '夜晚、不存在的时段' }).period.valid, false);
@@ -124,7 +144,7 @@ test('loaded replacement registers before teardown; failure after staging leaves
     getVariables: () => ({}), console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, setInterval, clearInterval };
   host.window = host; host.top = host;
   const sandbox = vm.createContext(host);
-  const cfg = { repo: 'a/b', targetVersion: '2.1.2' };
+  const cfg = { repo: 'a/b', targetVersion: '2.1.4' };
   const fetcher = async () => ({ ok: true, text: async () => code });
   const options = { fetcher, closePanels: () => events.push('close'), dryRunExecutor: body => {
     vm.runInContext(body, sandbox);
@@ -141,7 +161,7 @@ test('loaded replacement registers before teardown; failure after staging leaves
   const success = await fetchAndRunCdnBundle(host, cfg, { ...options, dryRunExecutor: body => vm.runInContext(body, sandbox) });
   try {
     assert.equal(success.ok, true);
-    assert.deepEqual([success.requestedRef, success.actualRef, success.remoteVersion], ['v2.1.2', 'v2.1.2', '2.1.2']);
+    assert.deepEqual([success.requestedRef, success.actualRef, success.remoteVersion], ['v2.1.4', 'v2.1.4', '2.1.4']);
     assert.deepEqual(events, ['close', 'teardown']);
     assert.notEqual(host.__astariaActiveToken, token);
   } finally { if (host.__astariaWeatherTeardown !== oldTeardown) host.__astariaWeatherTeardown?.(); }

@@ -6,7 +6,10 @@ function createTokenStatsHelper(ctx) {
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
 
   function resolveBracketPair(raw) {
-    if (typeof c.parseBracketPair === 'function') return c.parseBracketPair(raw);
+    if (typeof c.parseBracketPair === 'function') {
+      const parsed = c.parseBracketPair(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
     if (typeof parseBracketPair === 'function') return parseBracketPair(raw);
     return { raw: String(raw || '[]') };
   }

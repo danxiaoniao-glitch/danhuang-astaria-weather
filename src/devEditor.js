@@ -5,33 +5,7 @@
 
 const { REGIONS } = require('./regions');
 const { expandWorldbookPackRows } = require('./lorePack');
-
-const COVENANT_CLAUSES = [
-  {
-    title: '尊重原著与双创作者署名',
-    desc: '尊重【命定之诗与黄昏之歌】与【阿斯塔利亚·世界】联合创作者「蛋黄鸟派」与「鼠鼠剧终」的设定与架构心血；公开分享二创世界书、扩展条目或自建地标时，清晰并列保留原作者出处与二创衍生说明。'
-  },
-  {
-    title: '恪守纯粹同人创作与热爱初心',
-    desc: '本工作台仅用于人工灵感书写、世界观共创与同好交流，绝不用于恶意拆包洗稿、冒名套壳或任何形式的商业倒卖牟利。'
-  },
-  {
-    title: '遵循世界准则与框架共容',
-    desc: '新设天象、现象、生物与风物仅用于丰富阿斯塔利亚的生态风貌与旅途叙事（遵守图鉴与生态约定），不借扩展条目擅改核心数值协议、或强行锁死角色命运与游玩自由。'
-  },
-  {
-    title: '共护创作者边界与社区温度',
-    desc: '尊重每位作者笔下的角色、审美边界与设定初衷，拒绝违背作者意愿的恶意猎奇消费，以善意和敬意共同守护同人创作者的舞台。'
-  }
-];
-
-const AUTHOR_DEDICATION = {
-  line1: '你已经可以在我们的世界留下足迹，这里是你的第一个舞台。',
-  line2: '请带着爱去创作吧。',
-  author: '蛋黄鸟派 & 鼠鼠剧终'
-};
-
-const COVENANT_AUTHOR_TIP = 'Tip：要是让我发现任何侮辱或未授权盗用、商用类似事件，本《阿斯塔利亚 · 世界》相关内容及后续更新将不再更新，并视严重情况直接删除所有内容跑路。请为你的游玩体验以及他人还有创作者着想，需要授权请来问我。';
+const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./catalog/authoringCatalog');
 
 const DEV_TIER_META = {
   region: { prefix: '自然天象', label: '大区奇观', cat: '天气', tierName: '大区', quote: '旅人手记', area: '常见地带', season: '时令倾向' },

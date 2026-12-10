@@ -1,4 +1,5 @@
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
+const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
 
 // W3 V2.1 shared pool admission and declaration parsers. Pure: no IO, random state, or domain imports.
 const poolAdmOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);
@@ -39,15 +40,25 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
   const subRegionIds=poolAdmUnique(subs.map(x=>x.id).filter(Boolean));
   const excludedRegionIds=poolAdmList(fields['排除大区']).map(x=>poolAdmResolveToken(x,'region',effectiveGeo)).filter(Boolean);
   const excludedSubRegionIds=poolAdmList(fields['排除子区']).map(x=>poolAdmResolveToken(x,'subregion',effectiveGeo)).filter(Boolean);
-  return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved)});
+  // Retain the authored tier and token before resolving aliases or expanding parent IDs.
+  const regionTokens=regions.map(x=>x.token), subRegionTokens=subs.map(x=>x.token), placeTokens=places.map(x=>x.term);
+  const localLabels=tokens=>Object.freeze(poolAdmUnique(tokens.filter(token=>token!=='全大陆')));
+  const authoredGeo=Object.freeze({regions:localLabels(regionTokens),subRegions:localLabels(subRegionTokens),places:localLabels(placeTokens),
+    macroScopes:Object.freeze([...regionTokens,...subRegionTokens,...placeTokens].includes('全大陆')?['全大陆']:[])});
+  return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved),authoredGeo});
 }
 function poolAdmMatchGeo(scope,site={}){
   if(!scope)return true;
   const rid=site.regionId,sid=site.geoScopeSubRegionId===undefined?site.subRegionId:site.geoScopeSubRegionId;
   const raw=site.raw||site.siteName||'';
   const terms=poolAdmList([...(site.landmarkTerms||[]),site.landmark?.name||'',raw]);
-  const leaf=poolAdmText(raw).split(/[·>＞/／]+/).at(-1)?.trim();
-  const hasTerm=term=>terms.includes(term)||leaf===term;
+  const parts=poolAdmText(raw).split(/[-－—·>＞/／\s]+/).filter(Boolean);
+  const leaf=parts.at(-1)||'';
+  const suffix=GEO_SITE_TERRAIN_PATTERNS.outskirtsSuffix;
+  const base=suffix.test(leaf) ? leaf.replace(suffix,'') : '';
+  const settlementBase=leaf.replace(/(?<=[镇城])(?:内|外)$/,'');
+  const adjacentPlace=!base && suffix.test(leaf) ? parts.at(-2) : '';
+  const hasTerm=term=>terms.includes(term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
   if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
   if(scope.excludedPlaces?.some(hasTerm))return false;
   if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;
@@ -112,9 +123,10 @@ function poolAdmResourceWeight(value) {
   return Number.isFinite(weight) ? weight : undefined;
 }
 function poolAdmField(entry,key){return entry?.fields?.[key]??entry?.rule?.[key]??entry?.[key];}
-function poolAdmBadge(channel,reason){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
+function poolAdmBadge(channel,reason){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
 function poolAdmResolve(entry,domainSpec={}){
   const name=poolAdmText(entry?.name), domain=domainSpec.id||entry?.domain;
+  const plant=domain==='plant'||entry?.subkind==='plant';
   const hasContent=Boolean(name&&(entry?.body||entry?.summary||entry?.content||entry?.fields));
   if(!hasContent)return Object.freeze({wikiEligible:false,poolEligible:false,channel:'codex_only',badgeText:'非内容档案',reason:'invalid_record',scheduleKind:'none'});
   if(entry?.disabled)return Object.freeze({wikiEligible:true,poolEligible:false,channel:'codex_only',badgeText:'原书已停用',reason:'disabled',scheduleKind:'none'});
@@ -123,13 +135,14 @@ function poolAdmResolve(entry,domainSpec={}){
   let channel=null,reason='admitted',scheduleKind='random';
   if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
   else if(/^(按需唤醒|伴生唤醒)$/.test(ex)){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
-  else if(ex&&domain==='creature'&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
+  else if(ex&&domain==='creature'&&!plant&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
   else if(/^(周期固定|星历固定)$/.test(ex)&&domain==='weather'&&entry.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
   else if(ex){channel='codex_only';reason='unsupported_channel';scheduleKind='none';}
-  else if(domainSpec.defaultChannel==='impact_only'){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
+  else if(!plant&&(domain==='material'||domainSpec.defaultChannel==='impact_only')){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
   else if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.some(p=>p.parents.length)&&entry.rule?.pool?.channel!=='global_fixed'){channel='codex_only';reason='empty_geo_scope';scheduleKind='none';}
   else if(entry?.rule?.pool?.randomEligible===false||typeof domainSpec.hasPoolPrerequisites==='function'&&!domainSpec.hasPoolPrerequisites(entry)){channel='codex_only';reason='missing_pool_contract';scheduleKind='none';}
   else if(domain==='weather'&&entry?.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
+  else if(plant)channel='plant_pool';
   else if(domain==='creature'&&/魔宠|使魔|伴生/.test(String(poolAdmField(entry,'生物分类')||entry.classification||''))){channel='companion';}
   else channel=domainSpec.classifyChannel?domainSpec.classifyChannel(entry):domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?'wild_encounter':domainSpec.defaultChannel||'wild_encounter';
   const poolEligible=!['codex_only','impact_only'].includes(channel);

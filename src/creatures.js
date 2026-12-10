@@ -1,22 +1,13 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
+const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
-  expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
+  expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
-const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
+const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
 const PERIOD_TIP_LABELS = Object.freeze({ morning: '清晨', noon: '白昼', dusk: '黄昏', night: '夜晚' });
-const { poolAdmResolve, poolAdmMatchGeo } = require('./poolAdmission');
+const { poolAdmResolve, poolAdmMatchGeo, poolAdmResourceWeight } = require('./poolAdmission');
 const { matchClosedRange } = require('./rulePredicates');
-
-function ruleRarityFromDossier(natural, legacy, rarity) {
-  return natural?.patch?.rarityLabel ?? legacy?.rarityLabel ?? rarity;
-}
-function explicitCreatureWeight(fields, natural, legacy) {
-  const raw = natural?.patch?.baseWeight ?? legacy?.baseWeight ?? fields['稀有权重'];
-  const value = raw === '' || raw == null ? NaN : Number(raw);
-  return Number.isFinite(value) ? value : undefined;
-}
 
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
@@ -151,27 +142,17 @@ function parseSizeClass(name, text = '') {
 }
 
 
-function normalizeCreatureRarity(raw) {
-  const label = typeof raw === 'string' ? raw.trim() : '';
-  return Object.hasOwn(RARITY_BASE, label) ? label
-    : Object.hasOwn(CREATURE_RARITY_ALIASES, label) ? CREATURE_RARITY_ALIASES[label] : undefined;
-}
 
 function classifyCreature(classification, sourceGroup, definition) {
-  const [kind, subtype = ''] = classification.split(/\s*[-－—]\s*/);
-  if (kind === '自然魔物') {
-    if (subtype.startsWith('亚龙类')) return '亚龙';
-    if (subtype.startsWith('传说级')) return '传说级';
-    return '自然';
-  }
-  const known = { 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' };
-  if (Object.hasOwn(known, kind)) return known[kind];
+  const category = loreCreatureMacroCategory(classification);
+  if (category) return category;
+  const [kind] = classification.split(/\s*[-－—]\s*/);
   if (/普通动物|家养|野兽|生态/.test(kind)) return '自然';
   if (kind) return kind;
   const expansionKind = /^(元素|死灵|异种|亚龙|神兽)拓展/.exec(sourceGroup)?.[1];
   if (expansionKind) return ({ 死灵: '不死', 神兽: '传说级' })[expansionKind] || expansionKind;
-  const inferredKind = /元素生物|不死生物|异种魔物/.exec(definition)?.[0];
-  return known[inferredKind] || '自然';
+  const inferredKind = /元素生物|不死生物|异种魔物|魔造生物|魔造使魔|人造造物/.exec(definition)?.[0];
+  return loreCreatureMacroCategory(inferredKind) || '自然';
 }
 
 const ALIAS_SEPARATOR = /[、，,；;／/|\n]+/;
@@ -394,9 +375,12 @@ function parseCreatureEntries(entries) {
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['生态频率'] ?? fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
-    const authoredRarity = normalizeCreatureRarity(ruleRarityFromDossier(natural, legacy, rarity));
-    const rarityLabel = authoredRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
-    const explicitRarityWeight = explicitCreatureWeight(fields, natural, legacy);
+    const authoredRarity = [natural?.patch?.rarityLabel, legacy.rarityLabel, rarity].map(normalizeCreatureRarity).find(Boolean);
+    const explicitRarityWeight = [natural?.patch?.baseWeight, legacy.baseWeight, legacy['稀有权重'], fields['稀有权重']]
+      .map(poolAdmResourceWeight).find(weight => weight !== undefined);
+    const weightRarity = inferRarityLabelFromWeight(explicitRarityWeight);
+    const rarityLabel = authoredRarity ?? weightRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const rarityLabelSource = authoredRarity ? 'authored' : weightRarity ? 'weight' : 'inferred';
     const gradeWeight = averageGradeWeight(fields['品质与层级']);
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||mergeAstariaRules(w3Entity?.rule||{},legacy);
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
@@ -416,8 +400,9 @@ function parseCreatureEntries(entries) {
     const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
     const v2GeoScope=!hasMacro&&!natural?.geoDenied&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
-    const admission=poolAdmResolve({name,body,summary,disabled,fields,classification,rule,geoScope:v2GeoScope},{id:'creature',
+    let admission=poolAdmResolve({name,body,summary,disabled,fields,classification,rule,geoScope:v2GeoScope},{id:'creature',
       hasPoolPrerequisites:()=>!w3Entity||lifeLevel.min!==null||Object.keys(rule.ecologicalProfile?.preferences||{}).length>0});
+    if(natural?.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     const aliases = loreScannerAliases(raw, name, fields);
     const record={
       name, aliases,
@@ -452,6 +437,7 @@ function parseCreatureEntries(entries) {
         .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
       sizeClass,
       rarityLabel,
+      rarityLabelSource,
       explicitRarityWeight,
       rarityBase: explicitRarityWeight ?? ECOLOGY_FREQUENCY_BASE[rarityLabel] ?? gradeWeight ?? 1,
       remoteHook: fields['远景钩子'] || '',
@@ -459,7 +445,7 @@ function parseCreatureEntries(entries) {
       ...(w3Entity?{biomeIds:rule.biomeIds||rule.ecologicalProfile?.biomeIds||[],admission,scheduleKind:admission.scheduleKind}:{}),
       ...(authored?{diagnostics:authored.diagnostics}:{}),
       ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,occultProperty:fields['性质与神秘学定性']||null}:{}),
-      rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
+      rule, ...(w3Entity?.geoDenied?{geoDenied:true}:{}), ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
     };
     if(!w3Entity)Object.defineProperty(record,'admission',{value:admission});
     creatures.set(name,rememberLoreAuthorSource(record,raw));
@@ -481,7 +467,7 @@ function readEnvironment(context) {
   const season = SEASON_NAMES[time.seasonIndex] || SEASON_NAMES.find(name => String(time.season || '').includes(name));
   const site = readEcologySite({ location, subRegionId: location.explicitSubRegionId }, region, location.raw);
   return {
-    regionId, region, temperature: axes.temperature, moisture: axes.moisture, mana: axes.mana,
+    regionId, region, timePeriod: time.periodId, temperature: axes.temperature, moisture: axes.moisture, mana: axes.mana,
     safety: ecology.habitatSafety, intensity: ecology.habitatIntensity,
     hasWater: ecology.hasWater, maxSize: ecology.maxSize, period: ecology.effectivePeriod, season,
     weather: weather.label, activityBase: context.base || view.subRegionWeather?.[site.subRegionId] || weather,
@@ -497,8 +483,16 @@ function evaluateGates(creature, profile, env) {
   const inRange = creature.v2GeoScope ? poolAdmMatchGeo(creature.v2GeoScope,env.location) : creature.geography.regionIds.includes(env.regionId) && effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
   const sizeFits = SIZE_ORDER.indexOf(creature.sizeClass) <= SIZE_ORDER.indexOf(env.maxSize);
   const sleeping = profile.dormantSeasons.includes(env.season);
-  // Dawn and dusk can overlap both activity windows.
-  const wrongPeriod = (profile.schedule === 'night' && env.period === 'noon') || (profile.schedule === 'day' && env.period === 'night');
+  const periods = creature.rule?.periodSpec;
+  const currentPeriod = env.timePeriod ?? env.period;
+  const periodLimit = periods?.allowedPeriods || [];
+  const explicitPeriod = periods?.declared && (periods.valid === false || periodLimit.length > 0);
+  // Only inferred activity windows overlap at dawn/dusk; an authored whitelist is exact.
+  const wrongPeriod = explicitPeriod ? periods.valid === false || !periodLimit.includes(currentPeriod)
+    : (profile.schedule === 'night' && env.period === 'noon') || (profile.schedule === 'day' && env.period === 'night');
+  const periodReason = periods?.valid === false ? '世界书出现时段无法解析'
+    : explicitPeriod ? `仅在${periodLimit.map(id => PERIOD_TIP_LABELS[id] || id).join('、')}出现，当前为${PERIOD_TIP_LABELS[currentPeriod] || '未明时段'}`
+      : profile.schedule === 'night' ? '当前为白昼，夜行生物未活动' : '当前为夜间，昼行生物未活动';
   let climateBlock = '';
   if (profile.extremeCold && env.temperature >= 77 && (env.moisture <= 35 || env.temperature >= 88)) climateBlock = '炎热环境与极寒生境冲突';
   else if (profile.extremeHeat && env.temperature <= 16) climateBlock = '极寒环境无法维持高温生境';
@@ -509,7 +503,7 @@ function evaluateGates(creature, profile, env) {
   return [
     gate('地貌大区', inRange, '世界书记载此大区有分布', '世界书未记载此大区有分布'),
     gate('体型空间', sizeFits, `空间可容纳${SIZE_LABELS[creature.sizeClass]}生物`, `当地空间最多容纳${SIZE_LABELS[env.maxSize]}生物`),
-    gate('时段休眠', !sleeping && !wrongPeriod, '当前时段与季节允许活动', sleeping ? `${env.season}季休眠` : profile.schedule === 'night' ? '当前为白昼，夜行生物未活动' : '当前为夜间，昼行生物未活动'),
+    gate('时段休眠', !sleeping && !wrongPeriod, '当前时段与季节允许活动', sleeping ? `${env.season}季休眠` : periodReason),
     gate('冷暖生境', !climateBlock, '气候与水域条件通过底限', climateBlock)
   ];
 }
@@ -642,7 +636,7 @@ function evaluateCreature(creature, context = {}) {
   const ecology = evaluateEcologicalFit(creature, profile, env);
   return {
     weight: !creature.disabled && gates.every(item => item.ok)
-      ? fitFactor * (creature.explicitRarityWeight ?? creature.rarityBase) * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
+      ? fitFactor * resolveEcologyRarityWeight(creature) * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
     fit: Math.round(fitFactor * 100),
     ecology,
     axes,
@@ -654,7 +648,7 @@ function evaluateCreature(creature, context = {}) {
 
 const WORLD_APPEAR_RULE_TEXT = [
   '[生态远景候选]',
-  '下方列表格式为「分类|名字|远景钩子|解锁状态」。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
+  '下方列表格式为「分类|名字|远景钩子|条目解锁状态|解锁:名已/未/貌已/未」；名指真名、貌指外观，必须按标记区分系统识别名与角色已知真名。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT = [
   '[图鉴渐进披露规则]',

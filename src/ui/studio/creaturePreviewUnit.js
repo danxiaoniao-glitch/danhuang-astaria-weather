@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { CREATURE_RARITIES, CREATURE_RARITY_ALIASES } = require('../../catalog/creatureEcologyCatalog');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   studioInspectEntry,
@@ -9,7 +10,6 @@ const {
   renderStudioExportedJsonBlock,
   xsmYamlMerge
 } = require('./studioShared');
-const { normalizeCreatureRarity } = require('../../creatures');
 
 function creaturePreviewMaskValue(val, placeholder, masked) {
   return masked ? `<span class="aw-dev-masked">${esc(placeholder || '???（首遇未解锁）')}</span>` : esc(val || '（未填）');
@@ -80,7 +80,12 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
       ? `<li><span class="aw-dev-masked">drop_${i}: ???</span></li>`
       : `<li><b>${esc(d.name || `材料${i + 1}`)}</b>：${esc(d.desc || '')}</li>`
   ).join('');
-  const rarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+  const normalizeRarity = opts?.api?.authoring?.normalizeCreatureRarity;
+  const rarityLabel = String(cf.rarity || '').trim();
+  const fallbackRarity = CREATURE_RARITIES.includes(rarityLabel) ? rarityLabel : (CREATURE_RARITY_ALIASES[rarityLabel] || cf.rarity);
+  const rarity = (typeof normalizeRarity === 'function' && typeof cf.rarity === 'string'
+    ? normalizeRarity(cf.rarity)
+    : fallbackRarity) || cf.rarity || '偶见';
 
   previewEl.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -103,7 +108,7 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
         ${drHtml ? `<div><b>材料价值：</b><ul class="aw-dev-mini-ul">${drHtml}</ul></div>` : ''}
       </div>
     </div>
-    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature')}
+    ${studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'creature', opts.api)}
     ${renderStudioExportedJsonBlock(UI)}
   `;
 

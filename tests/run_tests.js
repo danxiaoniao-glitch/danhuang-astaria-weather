@@ -17,7 +17,7 @@ const { build } = require('../build');
 const { readHistoricalWorldbook, withHistoricalEngine } = require('./historical-worldbooks');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt, COOLDOWN_TURNS } = require('../src/creaturePool');
-const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, deriveWorldbookVersion, REMOTE_TAGS_CACHE_TTL_MS, compareSemVer, inspectWorldbookCompatibility, resolveRemoteVersionsFromTags, fetchRemoteVersionTags, evaluateUpdateState } = require('../src/versioning');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, deriveWorldbookVersion, REMOTE_TAGS_CACHE_TTL_MS, compareSemVer, inspectWorldbookCompatibility, resolveRemoteVersionsFromTags, fetchRemoteVersionTags, evaluateUpdateState, getVersionState } = require('../src/versioning');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
 const { computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf, readPhenologySiteTags,
   PHENOLOGY_PROTOTYPES, CLIMATE_FAMILY_BY_TYPE, CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES } = require('../src/phenology');
@@ -26,6 +26,26 @@ const { book: creatureBook, illustrated: hasIllustratedCreatureBook } = readCrea
 const unifiedWorldbook = require('../worldbooks/世界的世界书.json');
 const repoRoot = path.join(__dirname, '..');
 const scratch = path.join(repoRoot, 'roming', 'demo-weather-creature');
+
+function createRunTestMemoApi(host) {
+  const storage = require('../src/memoStorage');
+  const names = ['loadMemoBook', 'saveMemoNote', 'toggleMemoPin', 'renameMemoGroup', 'upsertMemoSticker', 'removeMemoSticker',
+    'tearMemoPage', 'claimInboxPaper', 'dismissInboxPaper', 'clearInboxPapers', 'applyMemoCodexSync', 'listMemoVaultSnapshots',
+    'saveMemoVaultSnapshot', 'loadMemoShare', 'setMemoShare', 'clearMemoShare', 'loadFavoriteMemes', 'addFavoriteMeme',
+    'removeFavoriteMeme', 'importMemoDiaryText'];
+  const api = Object.fromEntries(names.map(name => [name, (...args) => storage[name](host, ...args)]));
+  const bridge = require('../src/bridge');
+  api.formatSnapshotTimestamp = bridge.formatSnapshotTimestamp;
+  api.extractStorySnippetForMemo = bridge.extractStorySnippetForMemo;
+  api.exportMemoDiaryText = (memoBook, saveLabel, opts) => storage.exportMemoDiaryText(memoBook, saveLabel, { ...(opts || {}), host });
+  api.capturePresentCharacters = bridge.capturePresentCharacters;
+  api.captureContext = (phenomName = '') => {
+    const statData = host.getStatData?.() || host.getVariables?.()?.stat_data || {};
+    const aiTexts = host.getAiTexts?.() || [];
+    return { characters: bridge.capturePresentCharacters(statData, aiTexts), snippet: bridge.extractStorySnippetForMemo(aiTexts, phenomName) };
+  };
+  return api;
+}
 
 function makeScratchDir(prefix) {
   fs.mkdirSync(scratch, { recursive: true });
@@ -2135,7 +2155,11 @@ test('Travelogue Open Book records year, flips spreads, zero-token & preserves n
   };
   const mockAiMsgs = ['<recorder_thinking>内心推演不要抓</recorder_thinking><gametxt>夜风吹过白桦石桥，莉娅轻声道：“你看天顶的夜之眼，今晚的星光像融进了水里。”</gametxt>'];
   const mbHost = Object.assign({ document: mbDoc }, host);
+  mbHost.getStatData = () => mockStatData;
+  mbHost.getAiTexts = () => mockAiMsgs;
+  mbHost.getSaveLabel = () => '维奥莱塔旅途存档';
   const mbCtrl = createMemoBookController(mbHost, {
+    api: { codex: { memo: createRunTestMemoApi(mbHost) } },
     getCatalog: () => cat,
     getCodex: () => ({ unlocked: codexRes.unlocked }),
     getSnapshot: () => snap,
@@ -2321,6 +2345,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   const mbHost2 = Object.assign({ document: doc }, host);
   let codexNotifyCount = 0;
   const ctrl = createMemoBookController(mbHost2, {
+    api: { codex: { memo: createRunTestMemoApi(mbHost2) } },
     getCatalog: () => cat,
     getCodex: () => loadCodex(mbHost2),
     getSnapshot: () => snap,
@@ -2663,6 +2688,7 @@ test('Travelogue Page Handoff to Story Characters (Text silent injection + Canva
 
   let shareChangedCount = 0;
   const ctrl = createMemoBookController(Object.assign({ document: mockDocs.doc }, host), {
+    api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: mockDocs.doc }, host)) } },
     getCatalog: () => cat,
     getCodex: () => ({ unlocked: { 不落黄昏: { name: '不落黄昏', firstAt: '复兴纪元488年3月12日 [晨]' } } }),
     getSnapshot: () => snap,
@@ -2967,6 +2993,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   doc.body.appendChild(extMenu); doc.documentElement.appendChild(doc.head); doc.documentElement.appendChild(doc.body);
 
   const ctrl = createMemoBookController(Object.assign({ document: doc }, newHost), {
+    api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: doc }, newHost)) } },
     getCatalog: () => cat,
     getCodex: () => loadCodex(newHost),
     getSnapshot: () => snap1,
@@ -3202,7 +3229,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   master.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   assert.strictEqual(uiCtrl.UI.codexModal.style.display, 'none', 'Opening changelog closes the overlapping codex window');
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.1.2') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.2') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 说明');
+  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.1.4') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.4') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 说明');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
   const clEd = clModal.querySelector('[data-aw-cl-editor]');
   assert.ok(clEd && uiCtrl.UI.changelogDraft.includes('# 【版本安装须知】'), 'Changelog editor includes 【版本安装须知】 so author can customize both notice & changelog');
@@ -3210,7 +3237,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.querySelector('[data-aw-cl-save]').onclick({ stopPropagation() {} });
   assert.ok(clModal.innerHTML.includes('<strong>自定义公告母版测试</strong>') && clModal.querySelector('[data-aw-cl-restore]'), 'Saves custom Markdown as master & offers restore-previous button');
   clModal.querySelector('[data-aw-cl-restore]').onclick({ stopPropagation() {} });
-  assert.ok(clModal.innerHTML.includes('v2.1.2') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.2'), 'Restores previous changelog cleanly');
+  assert.ok(clModal.innerHTML.includes('v2.1.4') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.4'), 'Restores previous changelog cleanly');
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
@@ -3375,6 +3402,7 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   mobDoc.body.appendChild(extMenu); mobDoc.documentElement.appendChild(mobDoc.head); mobDoc.documentElement.appendChild(mobDoc.body);
 
   const mbCtrl = createMemoBookController(Object.assign({ document: mobDoc }, host), {
+    api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: mobDoc }, host)) } },
     getCatalog: () => cat,
     getCodex: () => loadCodex(host),
     getSnapshot: () => nightSnap,
@@ -3504,6 +3532,21 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   cxDoc.documentElement = mkEl('html', cxDoc); cxDoc.body = mkEl('body', cxDoc); cxDoc.documentElement.appendChild(cxDoc.body);
 
   const uiCtrl = createMapUiController({ document: cxDoc }, {
+    api: {
+      store: { getPrefs: () => ({}), getSnapshot: () => coldSnap, subscribe: () => () => {} },
+      domains: {
+        list: () => [{ id: 'weather', label: '天象', capabilities: ['codex'] }],
+        getCatalog: () => cat,
+        getEvaluatedState: () => ({ enabled: true, all: cat.all, candidates: [], pickedIds: [], unlocked: {} })
+      },
+      codex: {
+        getDomainCodex: () => ({ unlocked: {} }),
+        getEntryPresentation: (_domain, entry) => ({ radarView: evaluateEntryRadar(entry, coldSnap), admission: entry.admission || { poolEligible: true } })
+      },
+      environment: { evaluateItemNDim: (_domain, entry) => evaluateEntryRadar(entry, coldSnap), listDimensions: () => [] },
+      pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }) },
+      injection: { getNextTurnCues: () => [] }
+    },
     getCatalog: () => cat,
     getCodex: () => ({ unlocked: {} }),
     computeFallback: () => coldSnap
@@ -3537,7 +3580,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   const mbCssNode = (() => {
     const d = { createElement: t => mkEl(t, d), getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); } };
     d.documentElement = mkEl('html', d); d.head = mkEl('head', d); d.body = mkEl('body', d); d.documentElement.appendChild(d.head); d.documentElement.appendChild(d.body);
-    const mc = createMemoBookController({ document: d, localStorage: { getItem: () => null, setItem: () => {} } }, { getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
+    const mc = createMemoBookController({ document: d, localStorage: { getItem: () => null, setItem: () => {} } }, { api: { codex: { memo: createRunTestMemoApi({ document: d, localStorage: { getItem: () => null, setItem: () => {} } }) } }, getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
     mc.start();
     mc.openBook();
     const css = d.getElementById('__astaria_memo_book_css__');
@@ -3565,7 +3608,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     };
     d.documentElement = mkEl('html', d); d.head = mkEl('head', d); d.body = mkEl('body', d);
     d.documentElement.appendChild(d.head); d.documentElement.appendChild(d.body);
-    const mc = createMemoBookController({ document: d, localStorage: mbLs }, { getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
+    const mc = createMemoBookController({ document: d, localStorage: mbLs }, { api: { codex: { memo: createRunTestMemoApi({ document: d, localStorage: mbLs }) } }, getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
     mc.start();
     mc.openBook();
     const modal = d.getElementById('__aw_memo_book__');
@@ -3849,7 +3892,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgMaster.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.1.2', 'v2.1.2', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the new 2.0.3 announcement while keeping v2.0.2, v2.0.1 and v2.0.0 history');
+  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.1.4', 'v2.1.4', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the new 2.0.3 announcement while keeping v2.0.2, v2.0.1 and v2.0.0 history');
   assert.ok(!clUpd.innerHTML.includes('旧缓存公告'), 'The old announcement is no longer the visible master');
   assert.strictEqual(upgStore['__astaria_weather_changelog_built_ver__'], SCRIPT_VERSION);
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
@@ -4067,6 +4110,9 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   cxMuteBtn.onclick({ stopPropagation() {} });
   assert.deepStrictEqual(chaseArg, { nm: '流星雨', reg: '__all__' }, 'Codex 提高权重 applies across all matching regions (__all__)');
   assert.strictEqual(muteArg, '流星雨', 'Codex 暂退随机池 toggles entry pause cleanly');
+
+  // openCodexForTerm is now codex-only; explicitly render unrelated HUD panels for their own contract checks.
+  ui4.renderAll();
 
   // Verify v1.5.3 clean emoji-free folded toolbar & sub-region forecast vertical report
   assert.strictEqual(ui4.UI.toolbarCollapsed, true, 'Toolbar defaults collapsed');
@@ -4473,7 +4519,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: '2.1.2', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: '2.1.4', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -4825,6 +4871,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
 
   // MemoBook #extensionsMenu opens AND closes on click, and 手账随身工具 defaults collapsed
   const mbCtrl = createMemoBookController({ document: tfDoc, localStorage: tfLs }, {
+    api: { codex: { memo: createRunTestMemoApi({ document: tfDoc, localStorage: tfLs }) } },
     getEnabled: () => true,
     getSnapshot: () => snapTier3,
     getCatalog: () => testCat,
@@ -6362,7 +6409,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 }));
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '2.1.2');
+  assert.strictEqual(SCRIPT_VERSION, '2.1.4');
   assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
@@ -6386,6 +6433,14 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.strictEqual(resolvedDecoupled.latestFrontend.tag, 'v1.7.0');
   assert.strictEqual(resolvedDecoupled.latestWorldbook.tag, 'v1.6.0', 'Remote worldbook stays v1.6.0 when script bumps to v1.7.0 alone');
   assert.strictEqual(resolvedDecoupled.compatibleFrontend.tag, 'v1.7.0', 'v1.7.0 script is recognized as compatible with v1.6.0 worldbook');
+  for (const highWorldbook of ['2.1.0', '2.2.0', '3.0.0']) {
+    const resolvedHigh = resolveRemoteVersionsFromTags(['v2.1.2', 'v2.2.0', 'v3.0.0'], highWorldbook,
+      { scriptVersion: '2.1.4', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
+    assert.strictEqual(resolvedHigh.compatibleFrontend.tag, 'v3.0.0', `${highWorldbook} must track latest frontend above the manifest baseline`);
+  }
+  const resolvedNoMinimum = resolveRemoteVersionsFromTags(['v2.1.2', 'v2.2.0'], '3.0.0',
+    { scriptVersion: '2.2.0', worldbookVersion: '2.0.0' });
+  assert.strictEqual(resolvedNoMinimum.compatibleFrontend.tag, 'v2.2.0', 'high worldbook without manifest minimum falls back to the global minimum');
 
   // 2. The real unified release book and current script match without overrides.
   assert.match(unifiedWorldbook.entries[125].comment, /\bv2\.0\.0\b/);
@@ -6421,10 +6476,31 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.strictEqual(decoupledState.hasCompatibleUpdate, true);
   assert.strictEqual(decoupledState.compatibleFrontend.tag, 'v1.7.0');
 
-  // 3. Version mismatch directions & anomalies
+  // 2d. High local worldbook remains matched and does not create a false update/red dot or stop latest frontend tracking.
   const mkOv = (comment, content, disable = false) => ({ comment, content, disable });
   const mkLore = (name = '流星雨', disable = false) => ({ comment: `[DLC][天气][${name}]`, content: '自然天象-流星雨:\n  景象: 星落。', disable });
   const mkBridge = (disable = false) => ({ comment: '前端天象同步注入', _world: '阿斯塔利亚天象同步', content: '<%- "" _%>', disable });
+  const highWb = inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v2.1.0', '// @version v2.1.0\n总览'),
+    mkLore('流星雨 v2.1.0'), mkBridge()
+  ], { scriptVersion: '2.1.4', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
+  const highState = evaluateUpdateState({
+    scriptVersion: '2.1.4', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0', wbReport: highWb,
+    remoteReport: { ok: true, tags: ['v2.1.2', 'v2.2.0'], manifest: { scriptVersion: '2.2.0', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' } }
+  });
+  assert.strictEqual(highState.wbReport.status, 'matched');
+  assert.strictEqual(highState.wbAnomaly, false);
+  assert.strictEqual(highState.hasWorldbookUpdate, false);
+  assert.strictEqual(highState.showRedDot, true, 'red dot is due to a compatible frontend update, not the higher worldbook');
+  assert.strictEqual(highState.compatibleFrontend.tag, 'v2.2.0');
+  assert.match(highState.wbLine, /本地更高，兼容/);
+  const currentHighState = evaluateUpdateState({ scriptVersion: '2.1.4', wbReport: highWb });
+  assert.strictEqual(currentHighState.showRedDot, false);
+  assert.strictEqual(currentHighState.hasWorldbookUpdate, false);
+  assert.match(currentHighState.wbLine, /v2.1.0/);
+  assert.strictEqual(getVersionState({ wbReport: highWb }).compatible, true);
+
+  // 3. Version mismatch directions & anomalies
 
   // 3a. Worldbook < Script (v1.5.0 vs v1.6.0)
   const wbOld = inspectWorldbookCompatibility([
@@ -6441,8 +6517,9 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
     mkLore(),
     mkBridge()
   ], { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
-  assert.strictEqual(wbNew.status, 'script_outdated');
-  assert.ok(wbNew.detailMessage.includes('脚本版本偏低') && !wbNew.detailMessage.includes('降级'));
+  assert.strictEqual(wbNew.status, 'matched');
+  assert.strictEqual(wbNew.statusLabel, '与脚本匹配');
+  assert.strictEqual(wbNew.detailMessage, '');
 
   // 3c. Missing / Disabled / Partial / Conflict
   assert.strictEqual(inspectWorldbookCompatibility([]).status, 'wb_missing');
@@ -6605,13 +6682,14 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
 
   // Expand toolbar -> 总控 shows red dot; open 总控 -> concise 3-line panel + quick-switch button
   rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
+  await new Promise(resolve => setImmediate(resolve));
   assert.ok(rdCtrl.UI.toolbar.innerHTML.includes('总控<span class="aw-red-dot"'), 'Expanded 总控 button shows red dot');
   assert.ok(silentChecks >= 1, 'Expanding toolbar triggers silent background update check');
 
   rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
   const rdMaster = rdCtrl.UI.codexModal._awShell.bodyDiv;
   const rdHtml = masterCodexHtml(rdCtrl);
-  assert.ok(rdHtml.includes('当前世界书：v1.6.0（最新：v1.6.0）') && rdHtml.includes('✓ 与脚本匹配'));
+  assert.ok(rdHtml.includes('当前世界书：v1.6.0（远端版本：v1.6.0）') && rdHtml.includes('✓ 与脚本匹配'));
   assert.ok(rdHtml.includes('适配当前最新前端：v1.6.2（可更新）'));
   assert.ok(rdHtml.includes('当前脚本：v1.6.1 ｜ 最新前端：v1.6.2'));
   const qSwitch = rdMaster.querySelector('[data-aw-cdn-quick]');

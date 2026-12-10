@@ -173,6 +173,17 @@ function closeAwImageLightbox(doc) {
   }
 }
 
+function destroyAwImageLightboxes(doc) {
+  if (!doc || typeof doc.getElementById !== 'function') return;
+  for (const id of ['__aw_lightbox__', '__aw_img_lightbox__']) {
+    const lb = doc.getElementById(id);
+    if (!lb) continue;
+    try { lb._awCleanupKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
+    lb._awCleanupKeydown = null;
+    try { lb.remove?.(); } catch (e) { /* ignore */ }
+  }
+}
+
 function openAwImageLightbox(doc, src, title, subtitle, opts) {
   doc = preferCodexOwnerDoc(doc);
   const cleanSrc = String(src || '').trim();
@@ -1192,6 +1203,7 @@ module.exports = {
   cleanIllustrationUrl,
   openAwImageLightbox,
   closeAwImageLightbox,
+  destroyAwImageLightboxes,
   renderCodexIllustrationHtml,
   bindCodexIllustrationEvents,
   confirmCodexReset,

@@ -88,7 +88,9 @@ function resolveSafetySite(location = {}) {
   const localParts = parts.filter(part=>!macroNames.includes(part) || royalAlias);
   const leaf = localParts.at(-1) || '';
   const finalTerrain = LOCALITY_INDOOR.test(leaf) && !SAFETY_NATURAL_LEAF.test(leaf) ? localParts.at(-2) || leaf : leaf;
-  const natural = SAFETY_NATURAL_LEAF.test(finalTerrain) || (/湖(?:畔|面)?$/.test(finalTerrain) && !/城|京|镇/.test(finalTerrain));
+  const explicitOutdoors = GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leaf)
+    && location.isOutdoor !== false && !LOCALITY_INDOOR.test(leaf);
+  const natural = explicitOutdoors || SAFETY_NATURAL_LEAF.test(finalTerrain) || (/湖(?:畔|面)?$/.test(finalTerrain) && !/城|京|镇/.test(finalTerrain));
   const tags = new Set([...(selectedSub?.tags || []), ...(location.tags || [])]);
   const biomes = [...new Set([
     ...biomeLexScan(raw, [...tags]),

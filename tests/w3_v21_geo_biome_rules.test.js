@@ -6,6 +6,46 @@ const { poolAdmParseGeo, poolAdmMatchGeo } = require('../src/poolAdmission');
 const { biomeLexTable, biomeLexResolve } = require('../src/biomeLexicon');
 const { REGIONS, SUBREGION_BY_ID, resolveLocation } = require('../src/regions');
 const { phenoParseCrossTickEffects } = require('../src/phenologyRuleEngine');
+const { resolveSafetySite } = require('../src/envKernel');
+const { buildRegionalResources } = require('../src/floraMaterialPool');
+const { w3ReadEntity } = require('../src/loreScanner');
+const { parseCreatureEntries } = require('../src/creatures');
+
+test('monster records normalize all standard macro categories without replacing the authored classification', () => {
+  for (const [classification, category] of [
+    ['自然魔物-飞禽', '自然'], ['自然魔物-亚龙类', '亚龙'], ['亚龙类-翼龙', '亚龙'],
+    ['元素生物-水灵', '元素'], ['不死生物-怨灵', '不死'], ['异种魔物-异变体', '异种'],
+    ['魔造生物-人偶', '魔造'], ['魔造使魔-梦境魔宠', '魔造'], ['人造造物-人偶', '魔造'],
+    ['自然魔物-传说级', '传说级'], ['传说级魔物-神兽', '传说级']
+  ]) {
+    const raw = { uid: 900, comment: '[DLC][魔物][分类测试]', content: `分类测试:\n  生物分类: ${classification}\n  生命层级: 第一层级\n  出现大区: 全大陆\n  核心定义: 用于测试大类归一。` };
+    for (const entry of [w3ReadEntity(raw), parseCreatureEntries([raw])[0]]) {
+      assert.equal(entry.category, category, classification);
+      assert.equal(entry.classification, classification);
+    }
+  }
+});
+
+test('named outskirts open the plant wild roll without granting sibling places or overriding interiors', () => {
+  const scope = poolAdmParseGeo({ '出现城市/区域': '红叶镇' }, getEffectiveGeo());
+  const excluded = poolAdmParseGeo({ '出现城市/区域': '红叶镇', '排除地点': '红叶镇郊外' }, getEffectiveGeo());
+  const plant = { name: '地貌测试草', id: 'plant:test', geoScope: scope, admission: { channel: 'plant_pool', poolEligible: true } };
+  for (const [raw, expected, place, chance] of [
+    ['红叶镇内', 'city', true, 0], ['红叶镇郊区', 'wild', true, .34], ['红叶镇郊外', 'wild', true, .34],
+    ['帝国西部行省-红叶镇郊区', 'wild', true, .34], ['帝国西部行省 — 红叶镇 郊外', 'wild', true, .34],
+    ['红叶镇郊区-旅馆', 'city', false, 0], ['红叶镇郊区-街道', 'city', false, 0],
+    ['红叶镇郊区-结界圣域', 'sanctuary', false, 0], ['铁炉堡郊外', 'wild', false, 0]
+  ]) {
+    const location = resolveLocation(raw);
+    const { gateMode } = resolveSafetySite(location);
+    assert.equal(gateMode, expected, raw);
+    assert.equal(poolAdmMatchGeo(scope, location), place, raw);
+    const rows = buildRegionalResources({ site: { environment: { location, ecology: { gateMode } } }, catalogs: { plants: [plant] } }).rows;
+    assert.equal(rows[0].probability, chance, raw);
+  }
+  assert.equal(poolAdmMatchGeo(excluded, resolveLocation('帝国西部行省—红叶镇郊外')), false);
+  assert.equal(poolAdmMatchGeo(scope, { ...resolveLocation('红叶镇郊区'), ambiguousLocation: true }), false);
+});
 
 test('W3 V2.1 biome lexicon contains the frozen 19 canonical groups and 106 terms', () => {
   assert.equal(biomeLexTable.length, 19);
@@ -37,21 +77,21 @@ test('formal geography resolves corrected names and preserves parent disambiguat
   }
 });
 
-test('each of the 217 documented location paths selects its formal subregion', () => {
-  const section = readFileSync(`${__dirname}/../docs/世界书写作规范.txt`, 'utf8').split('六、')[1].split('七、')[0];
+test('each documented V2.2 location path selects its formal subregion', () => {
+  const section = readFileSync(`${__dirname}/../docs/阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`, 'utf8').split('六、')[1].split('七、')[0];
   const geo = getEffectiveGeo();
   let parent, macros = 0, subregions = 0, places = 0;
   for (const line of section.split(/\r?\n/)) {
-    const macro = line.match(/^\d+\. (.+)（\d+）：$/);
+    const macro = line.match(/^\d+\. (.+?)(?:（全称：[^）]+）)?（\d+ 个子区）：$/);
     if (macro) { parent = macro[1]; macros++; continue; }
-    const row = line.match(/^\s*· (.+?)：(.+)$/);
-    if (!row) continue;
+    const row = line.match(/^\s+· (.+?)：(.+)$/);
+    if (!parent || !row) continue;
     const [, subregion, terms] = row;
     const expected = Object.values(geo.subRegionById).find(sub => sub.name === subregion || sub.keywords.includes(subregion));
     assert.ok(expected, subregion);
     assert.ok([geo.regionById[expected.regionId].name, geo.regionById[expected.regionId].shortName].includes(parent), parent);
     subregions++;
-    for (const term of terms.split('、')) {
+    for (const term of terms.split('；【源码扩展识别】：')[0].split('、')) {
       const path = `${parent} > ${subregion} > ${term}`;
       const site = resolveLocation(path);
       assert.equal(site.regionId, expected.regionId, path);
@@ -59,7 +99,7 @@ test('each of the 217 documented location paths selects its formal subregion', (
       places++;
     }
   }
-  assert.deepEqual([macros, subregions, places], [13, 53, 217]);
+  assert.deepEqual([macros, subregions, places], [13, 53, 208]);
 });
 
 test('cross-slot effects accept multi-axis plus and explicit Celsius remains a numeric gate vocabulary', () => {

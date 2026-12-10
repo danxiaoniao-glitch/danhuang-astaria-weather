@@ -3,7 +3,7 @@ const { CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CU
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
 const { normalizeWeatherEffects } = require('./weatherRuleEngine');
-const { rand01, pickPoolRow, drawSingleWithBlank, BLACKLIST_WEIGHT, POOL_BOOST_WEIGHT } = require('./poolKernel');
+const { rand01, pickPoolRow, drawSingleWithBlank, BLACKLIST_WEIGHT, poolModeMultiplier, poolCooldownRemaining } = require('./poolKernel');
 const { environmentOf, environmentSeasonIndex, resolveSafetySite, stepSiteSafety, ENVIRONMENT_WEATHER_SEVERITY, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC, environmentCelsius, dateFromTotalSlots, simulateRegionAxesRange, pickBaseWeather } = require('./envKernel');
 
 const SLOTS_PER_DAY = 4;
@@ -584,11 +584,11 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const cooldownRemainingSlots = Object.fromEntries(active.map(entry => {
     const cooldown = PHENO_COOLDOWN_SLOTS[entry.rule?.severity] || 0;
     const last = pickedHistory.find(item => item.id === entry.id);
-    return [entry.id, last ? Math.max(0, cooldown - slotDistance(last.row)) : 0];
+    return [entry.id, last ? poolCooldownRemaining(cooldown, slotDistance(last.row)) : 0];
   }));
   const lastExtreme = pickedHistory.find(item => catalog?.all?.find(entry => entry.id === item.id)?.rule?.severity === 'extreme'
     && item.row.snapshot?.location?.regionId === site.location.regionId);
-  const regionGuardRemainingSlots = lastExtreme ? Math.max(0, EXTREME_REGION_GUARD_SLOTS - slotDistance(lastExtreme.row)) : 0;
+  const regionGuardRemainingSlots = lastExtreme ? poolCooldownRemaining(EXTREME_REGION_GUARD_SLOTS, slotDistance(lastExtreme.row)) : 0;
   const eligible = active.filter(entry => !options.poolPolicy?.mutedIds?.includes(entry.id)
     && !(entry.rule?.slotGates || []).some(g => slots[g.slot]?.receding>0 && (g.stage==='mid'||g.stage==='high'||(Number.isFinite(g.min)&&g.min>=65)))
     && cooldownRemainingSlots[entry.id] <= 0
@@ -598,7 +598,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const globalMode = options.poolPolicy?.global?.unlockedMode;
   const rows = eligible.map(entry => {
     const mode = options.poolPolicy?.modes?.[entry.id];
-    let multiplier = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+    let multiplier = poolModeMultiplier(mode);
     if (unlocked[entry.id] && globalMode === 'mute') multiplier = 0;
     else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
     return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier * biomeLexAffinity(entry.biomeIds,site.location.biomes||biomeLexScan(site.location.raw,[...site.tags]))) };
@@ -695,7 +695,16 @@ function createPhenologyExtensions() {
 }
 
 function createPhenologyDomain(extensions, environmentExtensions) {
-  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, consumes: ['weather', 'creature'],
+  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
+    codexViews: [{ id: 'phenology', domain: 'phenology', label: '现象', kind: 'phenology', capabilities: ['codex','search','prewarm'] }],
+    preparePressureReplay({ snapshot, history, catalog, blackboard, turnCtx, extensions: fallback }) {
+      return preparePhenologyReplay(snapshot, history, extensions ?? fallback, { msgId: turnCtx.msgId, pickedEntries: catalog?.all || [], blackboard });
+    },
+    impactSources({ output, catalog }) {
+      const hit = output.picked;
+      const row = hit && catalog?.all?.find(entry => (hit.id != null && entry.id === hit.id) || (hit.codexId != null && entry.id === hit.codexId) || entry.name === hit.name);
+      return row ? [row] : [];
+    },
     evaluate: args => evaluateDomainPhenology(args, extensions, false, environmentExtensions?.getEnvironmentText().phenology),
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true, environmentExtensions?.getEnvironmentText().phenology) };
 }

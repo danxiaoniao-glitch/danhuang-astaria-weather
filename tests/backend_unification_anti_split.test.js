@@ -10,6 +10,8 @@ const { floraMaterialEntryGate, buildRegionalResources } = require('../src/flora
 const { createDomainRegistry } = require('../src/domainRegistry');
 const { getVersionState } = require('../src/versioning');
 const { applyMemoCodexSync, recordCodexFromSnapshot } = require('../src/memoStorage');
+const { normalizeCreatureRarity } = require('../src/catalog/creatureEcologyCatalog');
+const { biomeLexResolve, biomeLexScan } = require('../src/catalog/geoCatalog');
 
 test('visible narrative parser removes hidden gametxt before extracting visible gametxt', () => {
   const hiddenOnly = '<analysis><gametxt>天帷大彗</gametxt></analysis><gametxt>可见正文</gametxt>';
@@ -96,6 +98,23 @@ test('phenology manual codex aliases survive getDomainCodex and revoke by unpref
     readWakeWindow: () => [], readRecentUserMessages: () => [], readRecentAssistantMessages: () => [], hasPlayerStartedStory: () => false };
   const runtime = createTurnRuntime({ h: host, STATE: { creature: { entries: [] }, lastSnapshot: null }, chatVars, domains, pools,
     injection: {}, coordinator: {}, environmentExtensions: {}, phenologyExtensions: {}, prefsStore, readers, isActive: () => true });
+
+  const api = runtime.astariaApi;
+  assert.equal(typeof api.authoring.normalizeCreatureRarity, 'function');
+  assert.equal(typeof api.environment.biomeLexResolve, 'function');
+  assert.equal(typeof api.environment.biomeLexScan, 'function');
+  assert.ok(Object.isFrozen(api));
+  assert.ok(Object.isFrozen(api.authoring));
+  assert.ok(Object.isFrozen(api.environment));
+  assert.equal(api.authoring.normalizeCreatureRarity(' 少见 '), normalizeCreatureRarity(' 少见 '));
+  assert.equal(api.environment.biomeLexResolve(' 荒原 '), biomeLexResolve(' 荒原 '));
+  const scanned = api.environment.biomeLexScan('村镇与废墟', ['森林']);
+  assert.deepEqual(scanned, biomeLexScan('村镇与废墟', ['森林']));
+  assert.deepEqual(api.environment.biomeLexScan('村镇与废墟', '森林'), biomeLexScan('村镇与废墟', '森林'));
+  assert.ok(Object.isFrozen(scanned));
+  assert.throws(() => api.authoring.normalizeCreatureRarity(null), /Invalid creature rarity/);
+  assert.throws(() => api.environment.biomeLexResolve(null), /Invalid biome/);
+  assert.throws(() => api.environment.biomeLexScan('森林', ['森林', 1]), /Invalid biome scan arguments/);
 
   runtime.astariaApi.codex.manualRecord({ domain: 'phenology', entryId: 'phenology:p1' });
   assert.deepEqual(runtime.astariaApi.codex.getDomainCodex('phenology').manualUnlocked.p1, entry);

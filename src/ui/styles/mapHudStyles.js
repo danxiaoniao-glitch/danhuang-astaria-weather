@@ -7,7 +7,7 @@ function getAwMapHudCss() {
         max-width: calc(100% - 20px);
         display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap;
         font-family: "Noto Serif SC", "Microsoft YaHei", serif;
-        pointer-events: auto; user-select: none;
+        pointer-events: auto; user-select: none; overflow: visible;
         transform-origin: top right;
       }
       #__aw_toolbar__.aw-tb--col {

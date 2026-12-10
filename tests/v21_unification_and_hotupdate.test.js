@@ -2,8 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { persistVersionToHostScriptTree, cleanStaleOverrideOnBoot, compareSemver, extractBundleHeaderVersion, SCRIPT_REF_KEY, SCRIPT_VERSION, fetchAndRunCdnBundle } = require('../src/cdnUpdater');
-const { evaluateUpdateState } = require('../src/versioning');
+const { persistVersionToHostScriptTree, cleanStaleOverrideOnBoot, compareSemver, extractBundleHeaderVersion, SCRIPT_REF_KEY, SCRIPT_VERSION, fetchAndRunCdnBundle, createCdnVersionChecker, saveCdnConfig } = require('../src/cdnUpdater');
+const { evaluateUpdateState, REMOTE_TAGS_CACHE_KEY, REMOTE_TAGS_CACHE_TTL_MS } = require('../src/versioning');
 const { bootAstariaWeather } = require('../src/main');
 const { parseWorldAppearAndBooksInfoTags, parseCreatureEntries } = require('../src/creatures');
 const { readVisibleDossierText } = require('../src/dossierParser');
@@ -66,6 +66,188 @@ test('boot runtime only reads the host script tree and clears an older override'
     values.set(SCRIPT_REF_KEY, '1.0.0');
     assert.deepEqual(cleanStaleOverrideOnBoot({ localStorage: host.localStorage }), { cleaned: true, ref: 'v' + SCRIPT_VERSION });
   } finally { host.__astariaWeatherTeardown(); }
+});
+
+test('version state immediately projects a fresh persisted cache for the selected repo', () => {
+  const repo = 'example/astaria';
+  const checkedAt = Date.now();
+  const cache = { repo, checkedAt, source: 'jsdelivr', tags: ['v99.0.0'],
+    manifest: { worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' } };
+  const values = new Map([[REMOTE_TAGS_CACHE_KEY, JSON.stringify(cache)]]);
+  const host = { localStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) } };
+  saveCdnConfig(host, { repo });
+  const checker = createCdnVersionChecker(host, () => ({ status: 'matched', installedWorldbook: '2.0.0' }),
+    () => assert.fail('cache projection must not publish an update'), () => assert.fail('cache projection must not fetch'));
+
+  const state = checker.getVersionState();
+  assert.equal(state.latestFrontend.tag, 'v99.0.0');
+  assert.equal(state.showRedDot, true);
+  assert.equal(state.fromCache, true);
+  assert.equal(state.remoteSource, 'jsdelivr');
+  assert.equal(state.checkedAt, checkedAt);
+  assert.equal(values.get(REMOTE_TAGS_CACHE_KEY), JSON.stringify(cache));
+
+  saveCdnConfig(host, { repo: 'example/other' });
+  assert.equal(checker.getVersionState().remoteOk, false, 'ignore a different repo’s cache');
+  saveCdnConfig(host, { repo });
+  values.set(REMOTE_TAGS_CACHE_KEY, JSON.stringify({ ...cache, repo: undefined }));
+  assert.equal(checker.getVersionState().remoteOk, false, 'a cache without a repo cannot light up the selected repo');
+  values.set(REMOTE_TAGS_CACHE_KEY, JSON.stringify({ ...cache, checkedAt: checkedAt - REMOTE_TAGS_CACHE_TTL_MS - 1000 }));
+  assert.equal(checker.getVersionState().remoteOk, false, 'ignore an expired cache');
+});
+
+test('startup checks only version metadata once after readiness, and only from the active instance', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const values = new Map();
+  const fetches = [];
+  const writes = [];
+  const repo = 'example/astaria';
+  const tagsUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
+  const manifestUrl = `https://cdn.jsdelivr.net/gh/${repo}@v99.0.0/version.json`;
+  const host = {
+    localStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) },
+    getVariables: () => ({}),
+    updateScriptTreesWith: () => writes.push('script tree'),
+    createOrReplaceWorldbook: () => writes.push('worldbook'),
+    fetch: async url => {
+      fetches.push(url);
+      if (url === tagsUrl) return { ok: true, json: async () => [{ name: 'v99.0.0' }] };
+      if (url === manifestUrl) return { ok: true, json: async () => ({ scriptVersion: '99.0.0', worldbookVersion: '2.0.0' }) };
+      return { ok: false, status: 404 };
+    }
+  };
+  saveCdnConfig(host, { repo, enabled: true, targetVersion: '99.0.0' });
+  bootAstariaWeather(host);
+  try {
+    const { api: oldApi } = await host.AstariaWeather.ready;
+    const activate = bootAstariaWeather(host, { deferActivation: true });
+    t.mock.timers.tick(600);
+    assert.deepEqual(fetches, []);
+    assert.equal(host.AstariaWeather.api, oldApi);
+
+    activate();
+    const { api } = await host.AstariaWeather.ready;
+    const token = host.__astariaActiveToken;
+    const events = [];
+    api.store.subscribe(['version'], topics => events.push(topics));
+    t.mock.timers.tick(600);
+    assert.deepEqual(fetches, [], 'the previous instance must not check at its original deadline');
+    t.mock.timers.tick(600);
+    assert.deepEqual(fetches, [tagsUrl], 'the active instance starts the check after its own delay');
+    const state = await api.cdn.checkUpdates(false); // Join the in-flight startup check.
+    assert.equal(state.latestFrontend.tag, 'v99.0.0');
+    assert.deepEqual(events, [['version']]);
+    t.mock.timers.tick(2400);
+    assert.deepEqual(fetches, [tagsUrl, manifestUrl]);
+    assert.deepEqual(writes, []);
+    assert.equal(host.__astariaActiveToken, token);
+    assert.equal(host.__ASTARIA_CDN_BOOT_GUARD__, undefined);
+    assert.equal(values.has(SCRIPT_REF_KEY), false);
+    assert.equal(host.AstariaWeather.api, api);
+  } finally { host.__astariaWeatherTeardown(); }
+});
+
+test('frontend silent version checks deduplicate inflight requests and timestamp only after settlement', async () => {
+  const { createMapModulesAndSettings } = require('../src/ui/map/mapModulesAndSettings');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const realNow = Date.now;
+  let now = 20000;
+  Date.now = () => now;
+  try {
+    let calls = 0;
+    let release;
+    const ui = { codexOpen: false, codexDomain: 'creature' };
+    const opts = { api: { cdn: { checkUpdates: () => { calls += 1; return calls === 1 ? new Promise(resolve => { release = resolve; }) : Promise.resolve({ showRedDot: false }); } } } };
+    const settings = createMapModulesAndSettings({ getUI: () => ui, getOpts: () => opts, getHost: () => ({}) });
+    const first = settings.triggerSilentVersionCheck(false);
+    const joined = settings.triggerSilentVersionCheck(false);
+    assert.strictEqual(first, joined, 'toolbar joins the inflight request');
+    await Promise.resolve();
+    assert.strictEqual(calls, 1);
+    release({ showRedDot: true });
+    await first;
+    await settings.triggerSilentVersionCheck(false);
+    assert.strictEqual(calls, 1, 'settled request starts the throttle window');
+    now += 15000;
+    await settings.triggerSilentVersionCheck(false);
+    assert.strictEqual(calls, 2, 'throttle expires after settlement');
+
+    let masterCalls = 0;
+    let releaseMaster;
+    const masterUi = { codexOpen: false, codexDomain: 'creature' };
+    const master = createMasterControlCodexPage({
+      getUI: () => masterUi,
+      getOpts: () => ({ api: { cdn: { checkUpdates: () => { masterCalls += 1; return new Promise(resolve => { releaseMaster = resolve; }); } } } }),
+      getHost: () => ({}),
+      renderToolbar: () => {}
+    });
+    const masterFirst = master.triggerSilentVersionCheck(false);
+    const masterJoined = master.triggerSilentVersionCheck(false);
+    assert.strictEqual(masterFirst, masterJoined, 'master joins the inflight request');
+    await Promise.resolve();
+    assert.strictEqual(masterCalls, 1);
+    releaseMaster({ showRedDot: true });
+    await masterFirst;
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('frontend version fallback keeps cached remote state and retries after failure', async () => {
+  const { createMapModulesAndSettings } = require('../src/ui/map/mapModulesAndSettings');
+  let calls = 0;
+  const state = { showRedDot: true, remoteOk: true, latestFrontend: { tag: 'v99.0.0' } };
+  const settings = createMapModulesAndSettings({
+    getUI: () => ({}),
+    getOpts: () => ({ checkVersionUpdates: () => { calls += 1; return Promise.resolve(state); } }),
+    getHost: () => ({})
+  });
+  const initial = settings.readVersionState();
+  assert.strictEqual(initial.remoteOk, false, 'missing CDN API is not reported as confirmed latest');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(settings.readVersionState().showRedDot, true, 'legacy cached remote state lights the red dot');
+  assert.strictEqual(calls, 1, 'fallback bridge is started once');
+
+  const realNow = Date.now;
+  let now = 20000;
+  Date.now = () => now;
+  try {
+    let attempts = 0;
+    const retry = createMapModulesAndSettings({
+      getUI: () => ({}),
+      getOpts: () => ({ checkVersionUpdates: () => { attempts += 1; if (attempts === 1) throw new Error('offline'); return Promise.resolve(state); } }),
+      getHost: () => ({})
+    });
+    assert.strictEqual(await retry.triggerSilentVersionCheck(false), null, 'sync throw is contained');
+    now += 15000;
+    assert.strictEqual((await retry.triggerSilentVersionCheck(false)).showRedDot, true, 'failed request releases inflight and later retries');
+    assert.strictEqual(attempts, 2);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('opening the codex toolbar button triggers one silent version check', async () => {
+  const { createMapModulesAndSettings } = require('../src/ui/map/mapModulesAndSettings');
+  let checks = 0;
+  const button = { getAttribute: () => 'toggle-codex', onclick: null };
+  const toolbar = { _awLastHtml: null, innerHTML: '', querySelectorAll: () => [button] };
+  const ui = { toolbar, toolbarCollapsed: false, codexOpen: false, codexDomain: 'creature' };
+  const settings = createMapModulesAndSettings({
+    getUI: () => ui,
+    getOpts: () => ({ api: { cdn: { checkUpdates: async () => { checks += 1; return { showRedDot: false }; } } } }),
+    getHost: () => ({})
+  });
+  settings.renderToolbar(true);
+  button.onclick({ stopPropagation() {} });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(checks, 1);
+  assert.strictEqual(ui.codexOpen, true);
+  button.onclick({ stopPropagation() {} });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(checks, 1, 'closing the codex does not trigger another check');
 });
 
 test('successful manual cdn switch executes then writes the host callback tree once; local updates do not persist', async () => {

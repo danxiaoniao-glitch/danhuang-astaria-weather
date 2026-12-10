@@ -2,6 +2,47 @@
 const BLACKLIST_WEIGHT = 0.04;
 const POOL_BOOST_WEIGHT = 4;
 
+// Domains still own their channel, site, history clock and ecological gates.
+function poolAdmissionAllows(entry, requireExplicit = false) {
+  return !!entry && !entry.disabled && (requireExplicit ? entry.admission?.poolEligible === true : entry.admission?.poolEligible !== false);
+}
+
+function poolModeMultiplier(mode) {
+  return mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT
+    : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+}
+
+function poolCooldownRemaining(duration, age) { return Math.max(0, duration - age); }
+
+function poolImpactClamp(value) { return Math.max(.05, Math.min(10, value)); }
+function poolImpactTier(value) { return value <= .3 ? -2 : value < 1 ? -1 : value === 1 ? 0 : value < 3 ? 1 : 2; }
+
+function poolUniqueImpacts(contributions, diagnose) {
+  const result = new Map();
+  for (const row of contributions ?? []) {
+    if (!row || !Number.isFinite(row.multiplier)) continue;
+    const key = row.sourceId != null && row.entryId != null ? JSON.stringify([row.appliesAtSlot, row.scope, row.sourceDomain, row.sourceId, row.domain, row.subkind, row.entryId]) : Symbol();
+    if (result.has(key)) diagnose?.(row);
+    result.set(key, row);
+  }
+  return [...result.values()];
+}
+
+function combineImpactWeights(contributions, { baseWeight = 1, localGatePassed = true } = {}) {
+  let strongest = 1, positiveBonus = 0, negative = 1, guaranteed = false;
+  for (const row of poolUniqueImpacts(contributions)) {
+    if (row.localGatePassed === false) continue;
+    const value = poolImpactClamp(row.multiplier);
+    if (value > strongest) { positiveBonus += strongest - 1; strongest = value; }
+    else if (value > 1) positiveBonus += value - 1;
+    else negative = Math.min(negative, value);
+    guaranteed ||= Boolean(row.guaranteed);
+  }
+  const multiplier = poolImpactClamp(Math.min(10, strongest * (1 + .25 * positiveBonus)) * negative);
+  const weight = localGatePassed && Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight * multiplier : 0;
+  return { multiplier, tier: poolImpactTier(multiplier), guaranteed, weight, localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
+}
+
 function hashStr(str) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < str.length; i++) {
@@ -75,8 +116,7 @@ function compileCandidatePolicy(entry, policy = {}, options = {}) {
   if (reason === 'eligible' && options.channelExpectation && channel !== options.channelExpectation
       && !(channel === 'impact_only' && options.channelExpectation === 'impact')) reason = 'channel_mismatch';
   if (reason === 'eligible' && entry.admission?.channel === 'impact_only' && options.channelExpectation !== 'impact') reason = 'channel_mismatch';
-  const multiplier = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT
-    : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+  const multiplier = poolModeMultiplier(mode);
   return { entryRef: ref, channel, regionScope, mode, muted, disabled, eligible: reason === 'eligible',
     reason, multiplier, weight: reason === 'eligible' ? multiplier : 0 };
 }
@@ -136,5 +176,6 @@ function recentPoolIds(history, msgId, field, limit = 3) {
 module.exports = {
   hashStr, rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, pickWeighted,
   evaluateCandidatePolicy, compileCandidatePolicy, drawSingleWithBlank, drawWithoutReplacement, buildPoolDrawAudit,
-  scanPriorWindow, recentPoolIds
+  scanPriorWindow, recentPoolIds, POOL_BOOST_WEIGHT, poolModeMultiplier, poolAdmissionAllows, poolCooldownRemaining,
+  poolImpactClamp, poolImpactTier, poolUniqueImpacts, combineImpactWeights
 };

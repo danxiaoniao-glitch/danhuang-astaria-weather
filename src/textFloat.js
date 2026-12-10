@@ -1,17 +1,15 @@
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 const { renderWeatherIcon } = require('./icons');
-const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, normalizeMacroCategory, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
-const { creatureSelectRemoteHook } = require('./creaturePool');
 const { REGION_BY_ID } = require('./regions');
-const { openAwImageLightbox } = require('./ui/host/overlayManager');
+const { openAwImageLightbox, closeAwImageLightbox } = require('./ui/host/overlayManager');
 const { esc, escStamp, getUiStorage, ensureVersionedStyle } = require('./ui/host/domUtils');
 const { formatLoreJournalHtml, formatCreatureSections, formatResourceFragmentSections } = require('./ui/units/loreArticleUnit');
-const { syncThemeVariablesTo, collectAccessibleDocs, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
+const { syncThemeVariablesTo, collectAccessibleDocs, findTavernChatInput, writeTavernChatInput, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
 const { wireBoxCornerResize, bindPointerDragSession } = require('./ui/host/gestureKit');
 const { mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, resolveCodexDomainSortMode } = require('./ui/units/directorySortUnit');
-const TF_STYLE_VER = '2.1.3-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
 const TF_DEBUG_INTERVAL = 4000;
@@ -41,12 +39,34 @@ const TF_TIER_LABELS = {
 ]); function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+const TF_DEFAULT_BRACKET = Object.freeze({ open: '《', close: '》', raw: '《》' });
+function tfParseBracket(raw) {
+  const value = String(raw || '《》');
+  const match = value.match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
+  if (!match) return TF_DEFAULT_BRACKET;
+  return { open: match[1], close: match[2], raw: value };
+}
+function tfFindBracketedTerms(text, names, raw) {
+  const pair = tfParseBracket(raw); const allowed = new Set((names || []).map(String)); const out = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const open = text.indexOf(pair.open, cursor); if (open < 0) break;
+    const close = text.indexOf(pair.close, open + pair.open.length); if (close < 0) break;
+    const term = text.slice(open + pair.open.length, close).trim();
+    if (allowed.has(term)) out.push({ term, start: open + pair.open.length, end: close });
+    cursor = close + pair.close.length;
+  }
+  return out;
+}
 function distillBrief(entry) {
   if (!entry) return '';
-  const domainHint = entry.domain === 'phenomena' ? 'phenology' : (entry.domain || 'weather');
-  const { fields, travelerNote, travelerNoteLabel, publicBody } = readLoreDossier(entry.content || entry.body || '', domainHint, entry.name);
+  const disclosure = entry._awDisclosure || {};
+  const fields = disclosure.fields || entry.fields || {};
+  const travelerNote = disclosure.travelerNote || entry.travelerNote || '';
+  const travelerNoteLabel = disclosure.travelerNoteLabel || entry.travelerNoteLabel || '';
+  const publicBody = disclosure.publicBody || entry.publicBody || '';
   const cleanSummary = entry.summary && !String(entry.summary).trim().endsWith('…') ? String(entry.summary).trim() : '';
-  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || '';
+  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || disclosure.brief || '';
   if (direct && String(direct).trim()) return String(direct).trim().replace(/^["“]|["”]$/g, '');
   if (cleanSummary && !travelerNoteLabel) return cleanSummary.replace(/^["“]|["”]$/g, '');
   const bodyText = String(publicBody || '').trim();
@@ -88,7 +108,7 @@ function collectTextNodes(root, doc) {
 function scanInlineRuns(root, names, pair, choose) {
   let text = ''; const nodes = []; const flush = () => {
     if (nodes.length > 1 && text.includes(pair.open) && text.includes(pair.close)) {
-      let index = 0; for (const match of findBracketedLoreTerms(text, names, pair.raw)) {
+      let index = 0; for (const match of tfFindBracketedTerms(text, names, pair.raw)) {
         const { term, start, end } = match; const bracketStart = start - pair.open.length; const bracketEnd = end + pair.close.length;
         // The fallback only matches the exact enclosure and wraps terms contained in one node.
         if (bracketStart < 0 || !text.startsWith(pair.open, bracketStart) || !text.startsWith(pair.close, end)) continue; while (index < nodes.length && start >= nodes[index].end) index++; const part = nodes[index]; if (!part || end > part.end || (bracketStart >= part.start && bracketEnd <= part.end)) continue; choose(part.node, { term, start: start - part.start, end: end - part.start });
@@ -239,6 +259,8 @@ function ensureTextFloatStyles(doc) {
     .aw-appear-foot-hint { font-size: 11px; color: rgba(220, 201, 168, 0.66); line-height: 1.35; }
     .aw-appear-inspect-btn { flex: 0 0 auto; padding: 5px 14px; font-size: 12px; font-weight: 600; font-family: inherit; border-radius: 999px; border: 1px solid rgba(210, 168, 100, 0.56); background: linear-gradient(180deg, rgba(162, 120, 56, 0.36) 0%, rgba(112, 76, 32, 0.48) 100%); color: #f9ebd0; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 238, 204, 0.16); transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease; }
     .aw-appear-inspect-btn:hover:not(:disabled) { border-color: rgba(232, 192, 122, 0.82); background: linear-gradient(180deg, rgba(186, 138, 66, 0.48) 0%, rgba(128, 88, 38, 0.6) 100%); }
+    .aw-appear-inspect-btn[data-aw-near-pending="1"] { cursor: pointer; opacity: 1; border-color: rgba(232, 192, 122, 0.92); background: linear-gradient(180deg, rgba(96, 126, 82, 0.72), rgba(54, 82, 48, 0.82)); color: #f4ecd2; box-shadow: 0 0 0 1px rgba(232, 192, 122, 0.18), 0 3px 10px rgba(0, 0, 0, 0.28); }
+    .aw-appear-inspect-btn[aria-busy="true"] { cursor: progress; opacity: 0.78; }
     .aw-appear-inspect-btn:disabled { cursor: default; opacity: 0.85; border-color: rgba(142, 176, 136, 0.48); background: rgba(72, 98, 68, 0.28); color: #cfe3c8; }
     .aw-books-info-banner { box-sizing: border-box; width: min(100%, 780px); margin: 10px auto; padding: 6px 14px; line-height: 1.35; min-height: 0; border-radius: 10px; border: 1px solid rgba(198, 162, 98, 0.38); border-left: 3px solid #cfa866; background: linear-gradient(92deg, rgba(44, 34, 25, 0.96) 0%, rgba(30, 23, 17, 0.96) 100%); color: #f2e7d3; box-shadow: 0 6px 18px rgba(8, 6, 4, 0.32), inset 0 1px 0 rgba(255, 236, 198, 0.1); font-family: var(--aw-chat-font, var(--mainFontFamily, "Songti SC", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif)); font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; transition: border-color 0.18s ease, background 0.18s ease; }
     .aw-books-info-banner:hover { border-color: rgba(224, 188, 122, 0.68); background: linear-gradient(92deg, rgba(52, 40, 29, 0.98) 0%, rgba(36, 28, 20, 0.98) 100%); }
@@ -317,7 +339,7 @@ function openImageLightbox(doc, imageUrl, title, subtitle) {
   if (!doc || !imageUrl) return null; ensureTextFloatStyles(doc); return openAwImageLightbox(doc, imageUrl, title, subtitle);
 }
 // Frontend-only public term projection. Raw DTOs never become hidden search text.
-const PUBLIC_DOMAINS = Object.freeze(['weather', 'phenology', 'monster', 'plant', 'material']); const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', creature: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; }
+const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', creature: '魔物', plant: '植物', material: '材料' }); function publicTermArray(value) { return Array.isArray(value) ? value : []; } function tfDomainRank(domains, domain) { const index = Array.isArray(domains) ? domains.indexOf(domain) : -1; return index < 0 ? 999 : index; }
 function publicTermId(entry) { return String(entry?.codexId ?? entry?.id ?? entry?.w3Id ?? entry?.sourceKey ?? entry?.name ?? ''); }
 function publicTermCodexState(api, domain) {
   if (!api?.codex?.getDomainCodex) return {}; try { return api.codex.getDomainCodex(domain) || {}; } catch (error) { return {}; }
@@ -410,6 +432,37 @@ function publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights) 
   return true;
 }
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
+  if (typeof api?.codex?.getDisclosureIndex === 'function') {
+    const disclosure = api.codex.getDisclosureIndex();
+    const rows = (disclosure.rows || []).map(item => {
+      const domain = item.kind === 'creature' ? 'monster' : item.kind;
+      const backendDomain = item.subkind === 'plant' ? 'plant' : item.catalogDomain;
+      const codex = publicTermCodexState(api, backendDomain) || {};
+      const state = publicTermEvaluatedState(api, backendDomain) || {};
+      const entry = { ...item.entry, _awDisclosure: item };
+      const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry)
+        : domain === 'plant' ? publicTermPlantLights(codex, state, entry)
+          : { manual: {}, encounter: {}, keys: new Set() };
+      const fragments = publicTermVisibleFragments(entry, lights, item.unlocked);
+      return { domain, backendDomain, entry, codex, state, unlocked: item.unlocked, imageUnmasked: item.imageUnmasked,
+        lights, fragments, hasSectionGate: item.hasSectionGate, brief: item.brief, scopeText: item.scopeText,
+        ref: item.ref, pageId: item.pageId, imageUrls: publicTermImageUrls(entry),
+        searchText: publicTermSearchText(entry, domain, item.unlocked, fragments) };
+    });
+    const domains = (disclosure.views || []).map(view => view.kind === 'creature' ? 'monster' : view.kind);
+    rows.sort((a, b) => b.entry.name.length - a.entry.name.length || tfDomainRank(domains, a.domain) - tfDomainRank(domains, b.domain));
+    const byName = new Map();
+    const registerTerm = (term, row) => {
+      const key = String(term || '').trim(); if (!key) return;
+      const list = byName.get(key) || [];
+      if (!list.some(item => item.domain === row.domain && publicTermId(item.entry) === publicTermId(row.entry))) list.push(row);
+      byName.set(key, list);
+    };
+    for (const row of rows) { registerTerm(row.entry.name, row); for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row); }
+    const labels = { ...PUBLIC_DOMAIN_LABELS };
+    for (const view of disclosure.views || []) labels[view.kind === 'creature' ? 'monster' : view.kind] = view.label;
+    return { rows, byName, domains, labels, revision: disclosure.revision };
+  }
   const codexCache = new Map();
   const getCodex = backendDomain => {
     if (!codexCache.has(backendDomain)) {
@@ -448,7 +501,8 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
       if (!rows.some(row => row.domain === 'plant' && publicTermId(row.entry) === publicTermId(entry))) add(entry, 'plant', 'plant', materialState);
     } else add(entry, 'material', 'material', materialState);
   }
-  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain)); const byName = new Map();
+  const domains = Array.from(new Set(rows.map(row => row.domain)));
+  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || tfDomainRank(domains, a.domain) - tfDomainRank(domains, b.domain)); const byName = new Map();
   const registerTerm = (term, row) => {
     const key = String(term || '').trim();
     if (!key) return;
@@ -460,7 +514,7 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
     registerTerm(row.entry.name, row);
     for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row);
   }
-  return { rows, byName, domains: PUBLIC_DOMAINS, labels: PUBLIC_DOMAIN_LABELS };
+  return { rows, byName, domains, labels: PUBLIC_DOMAIN_LABELS };
 }
 function tfNormalizeMiniDomain(domain) {
   const aliases = { creature: 'monster', phenomena: 'phenology', flora: 'plant' };
@@ -477,9 +531,7 @@ function findPublicTermRows(index, name, domain) {
   const rows = index?.byName?.get?.(name) || []; if (!domain) return rows[0] ? [rows[0]] : []; const aliases = domain === 'creature' ? ['monster', 'plant'] : domain === 'phenomena' ? ['phenology'] : [domain]; const exact = rows.find(row => aliases.includes(row.domain)); return exact ? [exact] : [];
 }
 function publicTermLabel(row) {
-  if (!row || !row.entry) return ''; const name = String(row.entry.name || ''); const cleanMacro = (raw, fallback) => (typeof normalizeMacroCategory === 'function'
-    ? normalizeMacroCategory(raw, name, fallback)
-    : (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback)); if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物'); if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain]; if (row.domain === 'phenology') {
+  if (!row || !row.entry) return ''; const cleanMacro = (raw, fallback) => (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback); if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物'); if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain]; if (row.domain === 'phenology') {
     const rawCat = row.entry.categoryLabel || row.entry.category || '现象'; return row.unlocked ? rawCat : cleanMacro(rawCat, '现象');
   }
   return TF_TIER_LABELS[row.entry.tier] || row.entry.tierLabel || cleanMacro(row.entry.tier, '天象');
@@ -505,10 +557,18 @@ function createTextFloatController(host, options) {
     activePublicSignature: '',
     miniDomain: 'weather',
     publicIndex: null,
+    matcherCache: null,
+    nearPrompts: new Map(),
+    nearInspectBusy: new Set(),
     creatureLightbox: null,
     closeTimer: null,
     scanTimer: null,
+    settleTimer: null,
     pollTimer: null,
+    eventDisposers: [],
+    docEventDisposers: new Map(),
+    styleDocs: new Set(),
+    streaming: { active: false, pending: false, reason: '', lastActivityAt: 0, endedAt: 0 },
     mutating: false,
     resizing: false,
     destroyed: false,
@@ -552,12 +612,10 @@ function createTextFloatController(host, options) {
     const p = readSharedPrefs(); if (typeof p.modCodexEntry === 'boolean') return p.modCodexEntry; return typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
   }
   function getWeatherBracket() {
-    const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; return typeof opts.getWeatherBracket === 'function'
-      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
-      : DEFAULT_WEATHER_BRACKET;
+    const p = readSharedPrefs(); if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket; const fromApi = opts.api?.codex?.getDisclosureBracket?.(); if (fromApi) return fromApi.raw; return typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || TF_DEFAULT_BRACKET.raw) : TF_DEFAULT_BRACKET.raw;
   }
   function ensureStyle(targetChanged = false) {
-    const doc = TF.doc; const action = ensureTextFloatStyles(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
+    const doc = TF.doc; const action = ensureTextFloatStyles(doc); if (doc) TF.styleDocs.add(doc); const style = doc.getElementById(TF_STYLE_ID); const parent = style && (style.parentElement || style.parentNode); const previous = debug.style; const snapshot = {
       id: TF_STYLE_ID,
       version: TF_STYLE_VER,
       href: debugDocHref(doc),
@@ -690,14 +748,23 @@ function createTextFloatController(host, options) {
       || (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null); return state && state.enabled ? state : null;
   }
   function buildCatalogMatcher() {
+    const bracketRaw = getWeatherBracket();
+    const disclosure = typeof opts.api?.codex?.getDisclosureIndex === 'function' ? opts.api.codex.getDisclosureIndex() : null;
+    const cacheKey = disclosure && disclosure.revision != null ? `${disclosure.revision}|${bracketRaw}` : '';
+    if (cacheKey && TF.matcherCache && TF.matcherCache.key === cacheKey) {
+      TF.publicIndex = TF.matcherCache.index;
+      return { ...TF.matcherCache.value, changed: false };
+    }
     const get = id => opts.api?.domains?.getCatalog?.(id); const index = buildPublicTermIndex({ api: opts.api, catalogs: {
       weather: get('weather') || getWeatherCatalog(), phenology: get('phenology'),
       creature: get('creature'), material: get('material')
     }, legacy: { weather: getWeatherCatalog, weatherCodex: getWeatherCodex,
-      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = parseBracketPair(getWeatherBracket()); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
+      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = tfParseBracket(bracketRaw); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
       TF.lastCatSig = sig; TF.compiledNames = names; debugMatcherVersion++;
     }
-    return { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
+    const value = { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
+    if (cacheKey) TF.matcherCache = { key: cacheKey, index, value };
+    return value;
   }
   function unwrapContainer(root) {
     if (!root || typeof root.querySelectorAll !== 'function') return; const spans = Array.from(root.querySelectorAll('.aw-lore-term')); if (!spans.length) return; const doc = root.ownerDocument || TF.doc; TF.mutating = true; try {
@@ -723,9 +790,7 @@ function createTextFloatController(host, options) {
     for (const el of messages) {
       delete el._awLoreSig; unwrapContainer(el);
     }
-    closeMiniCodex(); hidePopover(true); if (TF.doc) {
-      const lb = TF.doc.getElementById('__aw_lightbox__'); if (lb) lb.style.display = 'none';
-    }
+    closeMiniCodex(); hidePopover(true); if (TF.doc) closeAwImageLightbox(TF.doc);
   }
   function cancelCloseTimer() {
     if (TF.closeTimer) {
@@ -980,9 +1045,7 @@ function createTextFloatController(host, options) {
           creaturePopoverProgress(entry, state).signature !== TF.activeCreatureProgress) hidePopover(true);
     }
     const image = TF.creatureLightbox; if (!image) return; const state = getEnabledCreatureState(); if (close || !state?.unlocked?.[image.id] || (state.chatRevision || 0) !== image.revision) {
-      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
-        image.element.style.display = 'none'; image.element.innerHTML = ''; image.element.removeAttribute?.('data-aw-creature-lightbox');
-      }
+      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) closeAwImageLightbox(image.element.ownerDocument || TF.doc);
       TF.creatureLightbox = null;
     }
   }
@@ -1047,8 +1110,146 @@ function createTextFloatController(host, options) {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
+  function textFloatRowStreaming(row) {
+    return Boolean(row && (row.complete === false || row.is_streaming === true || row.streaming === true
+      || row.extra?.is_streaming === true || row.extra?.streaming === true));
+  }
+  function textFloatHostRoots() {
+    return [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
+  }
+  function textFloatElementVisible(el) {
+    if (!el || el.hidden === true || el.getAttribute?.('aria-hidden') === 'true') return false;
+    const style = el.style || {};
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    try {
+      const win = el.ownerDocument?.defaultView || TF.doc?.defaultView;
+      const computed = win?.getComputedStyle?.(el);
+      if (computed && (computed.display === 'none' || computed.visibility === 'hidden')) return false;
+    } catch (e) { /* mock DOM / detached node */ }
+    return true;
+  }
+  function textFloatMesWrapStreaming(mesWrap) {
+    if (!mesWrap) return false;
+    const attr = mesWrap.getAttribute?.('is_streaming');
+    if (attr != null && attr !== 'false') return true;
+    if (mesWrap.classList?.contains?.('is_streaming')) return true;
+    const stop = typeof mesWrap.querySelector === 'function' ? mesWrap.querySelector('.mes_stop, #mes_stop') : null;
+    return textFloatElementVisible(stop);
+  }
+  function textFloatLatestChatRow() {
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
+        const row = chat[chat.length - 1];
+        if (row && typeof row === 'object') return { row, ctx, chat };
+      }
+    }
+    return null;
+  }
+  function textFloatContextStreaming(floorId) {
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
+        const row = chat[floorId];
+        if (!row || typeof row !== 'object') continue;
+        if (textFloatRowStreaming(row)) return true;
+        if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false && floorId === chat.length - 1) return true;
+      }
+    }
+    return false;
+  }
+  function readHostStreamingState(includeLocal = true) {
+    if (includeLocal && TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
+    for (const root of textFloatHostRoots()) {
+      if (root.isGenerating === true || (root.is_send_press === true && !TF.streaming.endedAt)) return { active: true, reason: 'host-flag' };
+    }
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false) return { active: true, reason: 'streaming-processor' };
+      if (ctx?.is_send_press === true && !TF.streaming.endedAt) return { active: true, reason: 'send-press' };
+    }
+    const latest = textFloatLatestChatRow();
+    if (latest && textFloatRowStreaming(latest.row)) return { active: true, reason: 'chat-row' };
+    const doc = TF.doc || host.document;
+    const stop = doc?.querySelector?.('#mes_stop');
+    if (textFloatElementVisible(stop)) return { active: true, reason: 'stop-button' };
+    const mesNodes = doc?.querySelectorAll?.('.mes') || [];
+    for (const mes of Array.from(mesNodes)) {
+      if (textFloatMesWrapStreaming(mes)) return { active: true, reason: 'message-dom' };
+    }
+    return { active: false, reason: '' };
+  }
+  function textFloatUnclosedDisclosureTag(text) {
+    if (typeof text !== 'string') return false;
+    const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+    for (const tag of ['world_appear', 'books_info']) {
+      const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
+      const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
+      if (opens > closes) return true;
+    }
+    return false;
+  }
+  function readMesTextStreaming(mesText) {
+    if (TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
+    const mesWrap = typeof mesText?.closest === 'function' ? mesText.closest('.mes') : null;
+    if (textFloatMesWrapStreaming(mesWrap)) return { active: true, reason: 'message-dom' };
+    const idWrap = typeof mesText?.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+    const rawId = idWrap?.getAttribute?.('mesid');
+    const floorId = rawId != null && String(rawId).trim() !== '' ? Number(rawId) : NaN;
+    if (Number.isInteger(floorId) && floorId >= 0) {
+      const raw = readRawFloorMessage(floorId);
+      if (raw?.streaming || textFloatUnclosedDisclosureTag(raw?.text) || textFloatUnclosedDisclosureTag(mesText.textContent)) return { active: true, reason: raw?.streaming ? 'chat-row' : 'unclosed-tag' };
+    }
+    return { active: false, reason: '' };
+  }
+  function armStreamSettlement(reason) {
+    if (TF.destroyed) return;
+    if (TF.settleTimer) clearTimeout(TF.settleTimer);
+    const delay = Number.isFinite(opts.streamSettleMs) ? Math.max(0, opts.streamSettleMs) : 500;
+    TF.settleTimer = setTimeout(() => {
+      TF.settleTimer = null;
+      if (TF.destroyed) return;
+      const current = readHostStreamingState(false);
+      if (current.active) { markHostStreaming(true, current.reason); return; }
+      TF.streaming.pending = false;
+      scanNow('stream-settled');
+    }, delay);
+    TF.streaming.reason = reason;
+  }
+  function markHostStreaming(active, reason = '') {
+    if (active) {
+      TF.streaming.active = true; TF.streaming.pending = true; TF.streaming.reason = reason || 'host-event'; TF.streaming.endedAt = 0;
+      TF.streaming.lastActivityAt = Date.now();
+      if (TF.scanTimer) { clearTimeout(TF.scanTimer); TF.scanTimer = null; }
+      if (TF.settleTimer) { clearTimeout(TF.settleTimer); TF.settleTimer = null; }
+      return;
+    }
+    const wasActive = TF.streaming.active || TF.streaming.pending;
+    TF.streaming.active = false; TF.streaming.reason = reason || ''; TF.streaming.endedAt = Date.now();
+    if (wasActive) armStreamSettlement(reason || 'generation-ended');
+  }
+  function wireHostStreamingEvents() {
+    const eventRoot = typeof host.eventOn === 'function' ? host : host?.top;
+    if (typeof eventRoot?.eventOn !== 'function' || !eventRoot.tavern_events) return;
+    const EV = eventRoot.tavern_events; const bound = new Set();
+    const subscribe = (event, callback) => {
+      if (!event || bound.has(event)) return; bound.add(event);
+      try {
+        const returned = eventRoot.eventOn(event, callback);
+        if (typeof returned === 'function') TF.eventDisposers.push(returned);
+        else if (typeof eventRoot.eventOff === 'function') TF.eventDisposers.push(() => eventRoot.eventOff(event, callback));
+        else if (typeof eventRoot.eventRemoveListener === 'function') TF.eventDisposers.push(() => eventRoot.eventRemoveListener(event, callback));
+      } catch (e) { /* host event bridge unavailable */ }
+    };
+    [EV.GENERATION_STARTED, EV.STREAM_TOKEN_RECEIVED].forEach(event => subscribe(event, () => markHostStreaming(true, 'host-event')));
+    [EV.GENERATION_ENDED, EV.CHARACTER_MESSAGE_RENDERED].forEach(event => subscribe(event, () => markHostStreaming(false, 'generation-ended')));
+  }
   function readRawFloorMessage(floorId) {
     if (!Number.isInteger(floorId) || floorId < 0) return null;
+    if (textFloatContextStreaming(floorId)) return { skip: true, streaming: true, reason: 'chat-row', text: '' };
     const range = `${floorId}-${floorId}`;
     const helperRoots = [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
     for (const root of helperRoots) {
@@ -1057,8 +1258,8 @@ function createTextFloatController(host, options) {
         const res = root.getChatMessages(range);
         const row = Array.isArray(res) ? res[0] : null;
         if (!row || typeof row !== 'object') continue;
-        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true };
-        if (row.complete === false || row.extra?.is_streaming === true) return { skip: true };
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
+        if (textFloatRowStreaming(row)) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : '' };
         const txt = typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : null;
         if (txt != null) return { text: txt };
       } catch (e) { /* try next chat source */ }
@@ -1071,10 +1272,10 @@ function createTextFloatController(host, options) {
       for (const chat of chats) {
         const row = chat[floorId];
         if (!row || typeof row !== 'object') continue;
-        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true };
-        const streaming = row.complete === false || row.extra?.is_streaming === true
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
+        const streaming = textFloatRowStreaming(row)
           || Boolean(stCtx?.streamingProcessor && stCtx.streamingProcessor.isFinished === false && floorId === chat.length - 1);
-        if (streaming) return { skip: true };
+        if (streaming) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : '' };
         const txt = typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : null;
         if (txt != null) return { text: txt };
       }
@@ -1082,11 +1283,13 @@ function createTextFloatController(host, options) {
     return null;
   }
 
-  function renderDisclosureCardsInMesText(mesText, matcher) {
+  function renderDisclosureCardsInMesText(mesText, matcher, streamingChecked = false) {
     if (!mesText || !TF.doc || typeof mesText.innerHTML !== 'string') return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap?.getAttribute) {
-      if (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true') return;
+    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
+    if (!streamingChecked) {
+      const streaming = readMesTextStreaming(mesText);
+      if (streaming.active) return;
     }
     const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
     const rawMesId = idWrap?.getAttribute?.('mesid');
@@ -1182,6 +1385,9 @@ function createTextFloatController(host, options) {
         return { name: trimmed, residues: [trimmed] };
       }
       const parts = trimmed.split('|').map(s => s.trim()).filter(Boolean);
+      if (parts.length >= 5 && /^解锁\s*[:：]/.test(parts[4])) {
+        return { name: parts[1], residues: [trimmed, parts[1]] };
+      }
       if (parts.length >= 2 && (resolveRow(parts[1]) || DOMAIN_PREFIX_RE.test(parts[0]))) {
         return { name: parts[1], residues: [trimmed, parts[1]] };
       }
@@ -1323,23 +1529,21 @@ function createTextFloatController(host, options) {
       ...(Array.isArray(snapForHook?.globalPhenomena) ? snapForHook.globalPhenomena.map(g => g?.name) : [])
     ].filter(Boolean);
 
+    const readRemoteAppearance = (ref, context) => {
+      const fn = opts.api?.codex?.getRemoteAppearance || opts.api?.domains?.getRemoteAppearance;
+      return typeof fn === 'function' ? fn(ref, context) : null;
+    };
     const resolveAppearHookProse = (entry, row) => {
-      const authoredRaw = String(entry?.distantHook || entry?.remoteHook || entry?.fields?.['远景钩子'] || '').trim();
-      if (authoredRaw) {
-        const sel = typeof creatureSelectRemoteHook === 'function'
-          ? creatureSelectRemoteHook({ ...entry, distantHook: authoredRaw, remoteHook: authoredRaw }, { weatherLabel: hookWeatherLabel, localEventNames: hookEventNames })
-          : null;
-        if (sel && sel.matched && typeof sel.text === 'string' && sel.text.trim()) return sel.text.trim();
-        const firstClause = authoredRaw
-          .split(/[；;\r\n]+/)
-          .map(s => s.trim())
-          .filter(Boolean)
-          .find(s => !/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]/.test(s))
-          || authoredRaw.split(/[；;\r\n]+/)[0]?.replace(/^在[「『"“']?[^：:]+[」』"”']?\s*[：:]\s*/, '').trim();
-        if (firstClause) return firstClause;
+      const remoteRef = row?.ref || { domain: row?.backendDomain || row?.domain, entryId: row?.entry?.id || row?.entry?.codexId || row?.entry?.name };
+      const remote = remoteRef ? readRemoteAppearance(remoteRef, { weatherLabel: hookWeatherLabel, localEventNames: hookEventNames }) : null;
+      if (typeof remote?.text === 'string' && remote.text.trim()) return remote.text.trim();
+      const fallbackFields = [entry?.fields?.['外观特征'], entry?.fields?.['外形'], entry?.fields?.['景象'], entry?.hook, entry?.silhouette];
+      for (const value of fallbackFields) {
+        if (typeof value === 'string' && value.trim()) return value.trim();
       }
-      const fallbackField = entry?.fields?.['外观特征'] || entry?.fields?.['外形'] || entry?.fields?.['景象'] || entry?.hook || entry?.silhouette || '';
-      return String(fallbackField || (row ? distillBrief(entry) : '') || '远方隐约浮现未知的生态踪迹。').trim();
+      const brief = row ? distillBrief(entry) : '';
+      if (typeof brief === 'string' && brief.trim() && !brief.includes('[object Object]')) return brief.trim();
+      return '远方隐约浮现未知的生态踪迹。';
     };
 
     const buildAppearCardHtml = rawName => {
@@ -1351,11 +1555,15 @@ function createTextFloatController(host, options) {
       const domain = row?.domain || entry.domain || (entry.subkind === 'plant' ? 'plant' : 'monster');
       const isPlant = domain === 'plant' || domain === 'flora' || entry.subkind === 'plant';
       const unlocked = Boolean(row?.unlocked);
-      const imageUnmasked = row ? Boolean(row.imageUnmasked) : Boolean(entry?.imageUnmasked);
+      const imageUnmasked = row ? Boolean(row.imageUnmasked) : false;
       const rawImg = String(entry.imageUrl || entry.illustrationUrl || entry.image || '').trim();
       const hookText = resolveAppearHookProse(entry, row);
       const categoryText = String(entry.category || (isPlant ? '奇花异草' : '未知生灵')).trim();
       const displayName = unlocked ? (entry.name || cleanName) : `??? · ${categoryText}`;
+      const nearPending = isNearInspectionPending(entry.name || cleanName, floorNum);
+      const nearPrompt = unlocked
+        ? (isPlant ? `上前拨雾靠近查看「${entry.name || cleanName}」` : `循迹靠近查看「${entry.name || cleanName}」`)
+        : (isPlant ? `上前拨雾靠近查看远处那株${categoryText}` : `循迹靠近查看远处那道${categoryText}的身影`);
       const btnLabel = isPlant ? '拨雾一探究竟' : '循迹近观';
       const footHint = isPlant ? '上前拨看将在下一轮揭示植株细节' : '循声靠近将在下一轮揭示近距面貌';
       const hasImage = Boolean(rawImg);
@@ -1399,7 +1607,7 @@ function createTextFloatController(host, options) {
         <div class="aw-appear-body">${stageHtml}</div>
         <div class="aw-appear-foot">
           <span class="aw-appear-foot-hint">${esc(footHint)}</span>
-          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name || cleanName)}" data-aw-inspect-floor="${floorNum}">${esc(btnLabel)}</button>
+          <button type="button" class="aw-appear-inspect-btn" data-aw-near-inspect="${esc(entry.name || cleanName)}" data-aw-inspect-floor="${floorNum}" data-aw-near-label="${esc(btnLabel)}" data-aw-near-pending="${nearPending ? '1' : '0'}" data-aw-near-prompt="${esc(nearPrompt)}" aria-pressed="${nearPending ? 'true' : 'false'}">${esc(nearPending ? '已记入下轮近观 · 点击撤销' : btnLabel)}</button>
         </div>
       </div>`;
     };
@@ -1408,7 +1616,7 @@ function createTextFloatController(host, options) {
       const canonical = row?.entry?.name || it.name;
       const secLabel = it.sections.join('、');
       const chipsHtml = it.sections.map(sec => `<span class="aw-books-sec-chip">${esc(sec)}</span>`).join('');
-      return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
+      return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-domain="${esc(row?.domain || 'monster')}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
         <div class="aw-books-info-main">
           <span class="aw-books-seal">✦ 图鉴点亮</span>
           <span class="aw-books-name">${esc(canonical)}</span>
@@ -1716,17 +1924,115 @@ function createTextFloatController(host, options) {
           };
         });
         mesText.querySelectorAll('[data-aw-books-info]').forEach(banner => {
-          banner.onclick = ev => {
-            if (ev && ev._awDisclosureHandled) return;
-            if (ev) ev._awDisclosureHandled = true;
-            if (ev && ev.stopPropagation) ev.stopPropagation();
-            activateBooksInfoJump(banner);
-          };
+          banner.onclick = null;
         });
       }
     } finally {
       TF.mutating = false;
     }
+  }
+  function nearInspectionKey(name, floor) {
+    return `${Number(floor) || 0}|${String(name || '').trim()}`;
+  }
+  function isNearInspectionPending(name, floor) {
+    const fn = opts.api?.domains?.isNearInspectionPending || opts.api?.codex?.isNearInspectionPending;
+    if (typeof fn !== 'function' || !name) return false;
+    try { return Boolean(fn(name, floor)); } catch (e) { return false; }
+  }
+  function setNearInspectButtonState(btn, pending) {
+    if (!btn) return;
+    btn.setAttribute('data-aw-near-pending', pending ? '1' : '0');
+    btn.setAttribute('aria-pressed', pending ? 'true' : 'false');
+    btn.classList.toggle('is-pending', Boolean(pending));
+    btn.textContent = pending ? '已记入下轮近观 · 点击撤销' : (btn.getAttribute('data-aw-near-label') || '循迹近观');
+    btn.disabled = false;
+  }
+  function syncPendingNearCards() {
+    if (!TF.doc || typeof TF.doc.querySelectorAll !== 'function') return;
+    TF.doc.querySelectorAll('[data-aw-near-inspect]').forEach(btn => {
+      const name = btn.getAttribute('data-aw-near-inspect') || '';
+      const floor = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
+      const pending = isNearInspectionPending(name, floor);
+      setNearInspectButtonState(btn, pending);
+      const key = nearInspectionKey(name, floor);
+      if (!pending && TF.nearPrompts.has(key)) removeNearPrompt(btn);
+    });
+  }
+  function refreshAppearCardHook(card) {
+    if (!card) return;
+    const name = card.getAttribute('data-aw-world-appear') || '';
+    if (!name) return;
+    const index = TF.publicIndex || buildCatalogMatcher().index;
+    const row = findPublicTermRows(index, name)[0] || null;
+    const entry = row?.entry;
+    if (!entry) return;
+    const snap = opts.api?.store?.getSnapshot?.() || null;
+    const site = snap?.currentSubRegion || snap?.currentRegion || null;
+    const context = {
+      weatherLabel: String(site?.base?.label || site?.base?.name || ''),
+      localEventNames: [site?.special?.name, snap?.localSurprise?.name, snap?.phenology?.picked?.name,
+        ...(Array.isArray(snap?.globalPhenomena) ? snap.globalPhenomena.map(g => g?.name) : [])].filter(Boolean)
+    };
+    const fn = opts.api?.codex?.getRemoteAppearance || opts.api?.domains?.getRemoteAppearance;
+    if (typeof fn !== 'function') return;
+    let remote = null;
+    try { remote = fn(row?.ref || { domain: row?.backendDomain || row?.domain, entryId: entry.id || entry.codexId || entry.name }, context); } catch (e) { return; }
+    if (typeof remote?.text !== 'string' || !remote.text.trim()) return;
+    const prose = typeof card.querySelector === 'function' ? card.querySelector('.aw-appear-hook-prose') : null;
+    if (prose && prose.textContent !== remote.text.trim()) prose.textContent = remote.text.trim();
+  }
+  function appendNearPrompt(btn, prompt) {
+    if (!btn || !prompt) return false;
+    const found = findTavernChatInput(host, TF.doc);
+    if (!found || !found.input) return false;
+    const input = found.input;
+    const key = nearInspectionKey(btn.getAttribute('data-aw-near-inspect'), btn.getAttribute('data-aw-inspect-floor'));
+    if (TF.nearPrompts.has(key)) return true;
+    const current = String(input.value ?? input.textContent ?? '');
+    btn.setAttribute('data-aw-near-prompt', prompt);
+    if (current.includes(prompt)) {
+      TF.nearPrompts.set(key, { prompt, input, owned: false });
+      return true;
+    }
+    const separator = !current ? '' : (/\s$/.test(current) ? '' : '\n');
+    const start = current.length;
+    const end = start + prompt.length;
+    writeTavernChatInput(input, current + separator + prompt);
+    const written = String(input.value ?? input.textContent ?? '');
+    if (!written.includes(prompt)) return false;
+    TF.nearPrompts.set(key, { prompt, input, owned: true, start, end, separator, fragment: separator + prompt });
+    return true;
+  }
+  function removeNearPrompt(btn) {
+    if (!btn) return;
+    const name = btn.getAttribute('data-aw-near-inspect') || '';
+    const floor = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
+    const key = nearInspectionKey(name, floor);
+    const record = TF.nearPrompts.get(key);
+    if (!record) return;
+    const input = record.input;
+    if (record.owned && input) {
+      const current = String(input.value ?? input.textContent ?? '');
+      let removeStart = -1;
+      let removeEnd = -1;
+      if (current.slice(record.start, record.end) === record.prompt) {
+        removeStart = record.start;
+        removeEnd = record.end;
+        if (record.separator && current.slice(Math.max(0, removeStart - record.separator.length), removeStart) === record.separator) {
+          removeStart -= record.separator.length;
+        }
+      } else {
+        const first = current.indexOf(record.fragment);
+        if (first >= 0 && current.indexOf(record.fragment, first + 1) < 0) {
+          removeStart = first;
+          removeEnd = first + record.fragment.length;
+        }
+      }
+      if (removeStart >= 0 && removeEnd > removeStart) {
+        writeTavernChatInput(input, current.slice(0, removeStart) + current.slice(removeEnd));
+      }
+    }
+    TF.nearPrompts.delete(key);
   }
   function findParentAppearCard(node) {
     if (!node) return null;
@@ -1753,24 +2059,51 @@ function createTextFloatController(host, options) {
     card.setAttribute?.('data-aw-flipped', nextFlipped ? '1' : '0');
     if (front) front.setAttribute?.('aria-hidden', nextFlipped ? 'true' : 'false');
     if (back) back.setAttribute?.('aria-hidden', nextFlipped ? 'false' : 'true');
+    if (nextFlipped) refreshAppearCardHook(card);
   }
-  function activateAppearNearInspect(btn) {
+  async function activateAppearNearInspect(btn) {
     if (!btn || btn.disabled) return;
     const targetName = btn.getAttribute('data-aw-near-inspect') || '';
     const fl = Number(btn.getAttribute('data-aw-inspect-floor') || 0) || 0;
-    const inspectFn = opts.api?.domains?.triggerNearInspection || opts.api?.codex?.triggerNearInspection || opts.triggerNearInspection;
-    if (typeof inspectFn === 'function') inspectFn(targetName, fl);
-    const card = findParentAppearCard(btn);
-    if (card) card.setAttribute('data-aw-image-unmasked', '1');
-    btn.textContent = '已记入下轮近观';
-    btn.disabled = true;
+    if (!targetName) return;
+    const key = nearInspectionKey(targetName, fl);
+    if (TF.nearInspectBusy.has(key)) return;
+    TF.nearInspectBusy.add(key);
+    btn.setAttribute('aria-busy', 'true');
+    try {
+      const pending = isNearInspectionPending(targetName, fl);
+      if (pending) {
+        const revokeFn = opts.api?.domains?.revokeNearInspection || opts.api?.codex?.revokeNearInspection || opts.revokeNearInspection;
+        if (typeof revokeFn !== 'function') return;
+        const revokeResult = revokeFn(targetName, fl);
+        const revoked = revokeResult && typeof revokeResult.then === 'function' ? await revokeResult : revokeResult;
+        if (!revoked) return;
+        removeNearPrompt(btn);
+        setNearInspectButtonState(btn, false);
+        return;
+      }
+      const inspectFn = opts.api?.domains?.triggerNearInspection || opts.api?.codex?.triggerNearInspection || opts.triggerNearInspection;
+      if (typeof inspectFn !== 'function') return;
+      const inspectResult = inspectFn(targetName, fl);
+      const result = inspectResult && typeof inspectResult.then === 'function' ? await inspectResult : inspectResult;
+      if (!result) return;
+      setNearInspectButtonState(btn, true);
+      appendNearPrompt(btn, btn.getAttribute('data-aw-near-prompt') || '');
+    } catch (e) {
+      opts.onWarn?.(e);
+    } finally {
+      TF.nearInspectBusy.delete(key);
+      btn.removeAttribute('aria-busy');
+    }
   }
   function activateBooksInfoJump(banner) {
     if (!banner) return;
     const targetName = banner.getAttribute('data-aw-books-info') || '';
-    const matcher = buildCatalogMatcher();
-    const rows = findPublicTermRows(matcher.index || { byName: new Map() }, targetName);
-    const dom = rows[0]?.domain || 'monster';
+    let dom = banner.getAttribute('data-aw-books-domain') || '';
+    if (!dom) {
+      const index = TF.publicIndex || buildCatalogMatcher().index;
+      dom = findPublicTermRows(index, targetName)[0]?.domain || 'monster';
+    }
     const jumpDomain = dom === 'monster' || dom === 'plant' ? 'creature' : dom;
     if (jumpDomain === 'weather' && typeof opts.onJumpToCodex === 'function') {
       opts.onJumpToCodex(targetName);
@@ -1779,7 +2112,14 @@ function createTextFloatController(host, options) {
     }
   }
   function highlightMesText(mesText, matcher, detail, blockedReason) {
-    if (!mesText || (!detail && !TF.doc)) return; renderDisclosureCardsInMesText(mesText, matcher); const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null; const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true'); if (isUser && !detail) return; const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
+    if (!mesText || (!detail && !TF.doc)) return;
+    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
+    const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true');
+    if (isUser && !detail) return;
+    const streaming = readMesTextStreaming(mesText);
+    if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
+    renderDisclosureCardsInMesText(mesText, matcher, true);
+    const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {
       const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap; const mesid = idWrap && idWrap.getAttribute && idWrap.getAttribute('mesid'); Object.assign(detail, {
@@ -1808,7 +2148,7 @@ function createTextFloatController(host, options) {
     };
     // Keep the single-text-node fast path and its existing match order.
     for (const tn of collectTextNodes(mesText, TF.doc)) {
-      const val = tn.nodeValue; if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue; for (const match of findBracketedLoreTerms(val, matcher.names, bPair.raw)) choose(tn, match, 'singleNodeHits');
+      const val = tn.nodeValue; if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue; for (const match of tfFindBracketedTerms(val, matcher.names, bPair.raw)) choose(tn, match, 'singleNodeHits');
     }
     if (seenInMsg.size < matcher.names.length) {
       scanInlineRuns(mesText, matcher.names, bPair, (node, match) => choose(node, match, 'crossNodeHits'));
@@ -1853,7 +2193,8 @@ function createTextFloatController(host, options) {
     };
   }
   function bindDocListeners(doc) {
-    if (!doc || TF.docBound) return; TF.docBound = true; doc.addEventListener('click', ev => {
+    if (!doc || TF.docEventDisposers.has(doc)) return;
+    const onClick = ev => {
       const tgt = ev && ev.target;
       if (tgt && typeof tgt.closest === 'function' && !(ev && ev._awDisclosureHandled)) {
         const inspectBtn = tgt.closest('[data-aw-near-inspect]');
@@ -1881,11 +2222,40 @@ function createTextFloatController(host, options) {
       if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {
         hidePopover(true);
       }
-    }); doc.addEventListener('keydown', ev => {
-      if (ev && ev.key === 'Escape') {
-        closeMiniCodex(); hidePopover(true); const lb = doc.getElementById('__aw_lightbox__'); if (lb && lb.style.display !== 'none') lb.style.display = 'none';
+    };
+    const onKeydown = ev => {
+      if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
+        const banner = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-aw-books-info]') : null;
+        if (banner) {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (!ev._awDisclosureHandled) {
+            ev._awDisclosureHandled = true;
+            activateBooksInfoJump(banner);
+          }
+          return;
+        }
       }
+      if (ev && ev.key === 'Escape') {
+        closeMiniCodex(); hidePopover(true); closeAwImageLightbox(doc);
+      }
+    };
+    doc.addEventListener('click', onClick);
+    doc.addEventListener('keydown', onKeydown);
+    TF.docEventDisposers.set(doc, () => {
+      doc.removeEventListener('click', onClick);
+      doc.removeEventListener('keydown', onKeydown);
     });
+    TF.docBound = true;
+  }
+  function disposeDocListeners(doc) {
+    const dispose = TF.docEventDisposers.get(doc);
+    if (dispose) { try { dispose(); } catch (e) { /* ignore */ } TF.docEventDisposers.delete(doc); }
+    if (TF.doc === doc) TF.docBound = false;
+  }
+  function disposeDocStyles(doc) {
+    if (!doc) return;
+    try { doc.getElementById(TF_STYLE_ID)?.remove?.(); } catch (e) { /* ignore */ }
+    TF.styleDocs.delete(doc);
   }
   function attachObserver() {
     if (TF.observer) {
@@ -1905,6 +2275,8 @@ function createTextFloatController(host, options) {
         activity.callbacks++; activity.lastRecordCount = records ? records.length : 0; if (TF.mutating || !isEnabled()) {
           activity.skipped++; return;
         }
+        const streaming = readHostStreamingState();
+        if (streaming.active) { activity.skipped++; markHostStreaming(true, streaming.reason); return; }
         activity.scheduled++; scheduleScan(220, 'mutation');
       }); try {
         TF.observer.observe(root, { childList: true, subtree: true, characterData: true }); activity.status = 'observing';
@@ -1922,12 +2294,24 @@ function createTextFloatController(host, options) {
     if (TF.destroyed) return; const enabled = isEnabled(); if (!enabled && TF._disabledCleaned) return; if (!enabled) {
       TF._disabledCleaned = true; clearAllHighlights(); reportScan({ enabled: false, reason: 'disabled', catalogEnabledCount: null, matcherVersion: debugMatcherVersion, matcherNamesCount: 0, matcherNamesPreview: [], watchedTerms: {}, rootMesTextCount: null, docMesTextCount: null }, { messages: [] }, source, false); return;
     }
+    const hostStreaming = readHostStreamingState();
+    if (hostStreaming.active) {
+      markHostStreaming(true, hostStreaming.reason);
+      reportScan({ enabled, reason: `streaming:${hostStreaming.reason}`, streaming: true }, { messages: [] }, source, false);
+      return;
+    }
+    if (TF.streaming.active || TF.streaming.pending) {
+      markHostStreaming(false, 'generation-ended');
+      reportScan({ enabled, reason: 'streaming-settle-pending', streaming: false }, { messages: [] }, source, false);
+      return;
+    }
     TF._disabledCleaned = false; const found = findChatDoc(); const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root)); revalidateCreaturePopover({ close: !found || targetChanged }); if (targetChanged) {
-      TF.doc = found.doc; TF.chatRoot = found.root; TF.docBound = false; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
+      if (TF.doc && TF.doc !== found.doc) { disposeDocListeners(TF.doc); disposeDocStyles(TF.doc); }
+      TF.doc = found.doc; TF.chatRoot = found.root; ensureStyle(true); bindDocListeners(TF.doc); attachObserver();
     } else if (found) {
       ensureStyle();
     }
-    const matcher = found ? buildCatalogMatcher() : { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' }; const doc = enabled ? found && found.doc : TF.doc; const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc; let nodes = null; try { if (root) nodes = Array.from(root.querySelectorAll('.mes_text')); } catch (e) { /* report below */ }
+    const matcher = found ? buildCatalogMatcher() : { bracket: tfParseBracket(TF_DEFAULT_BRACKET.raw), enabledCount: null, names: [], sig: '' }; const doc = enabled ? found && found.doc : TF.doc; const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc; let nodes = null; try { if (root) nodes = Array.from(root.querySelectorAll('.mes_text')); } catch (e) { /* report below */ }
     const docMesTextCount = doc && doc === root ? (nodes && nodes.length) : debugSelectorCount(doc, '.mes_text'); const reason = !enabled ? 'disabled' : !found ? 'chat-document-missing' : !nodes ? 'message-query-failed' : null; const state = {
       enabled,
       reason,
@@ -1945,16 +2329,25 @@ function createTextFloatController(host, options) {
       }
     }
     reportScan(state, detail, source, targetChanged);
+    try { TF.observer?.takeRecords?.(); } catch (e) { /* observer already disconnected */ }
   }
   function scheduleScan(delayMs, source = 'scheduled') {
-    if (TF.destroyed || !isEnabled()) return; if (TF.scanTimer) clearTimeout(TF.scanTimer); TF.scanTimer = setTimeout(() => {
+    if (TF.destroyed || !isEnabled()) return;
+    const streaming = readHostStreamingState();
+    if (streaming.active) { markHostStreaming(true, streaming.reason); return; }
+    if (TF.scanTimer) clearTimeout(TF.scanTimer); TF.scanTimer = setTimeout(() => {
       TF.scanTimer = null; scanNow(source);
     }, typeof delayMs === 'number' ? delayMs : 120);
   }
   let unsubStore = null; function start() {
+    if (TF.destroyed) return;
     loadTfPrefs(); if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
-      unsubStore = opts.api.store.subscribe(['prefs'], changed => {
-        if (TF.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('prefs')) {
+      unsubStore = opts.api.store.subscribe(['prefs', 'pendingNear'], changed => {
+        if (TF.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('pendingNear')) {
+          syncPendingNearCards();
+          return;
+        }
+        if (keys.includes('prefs')) {
           const p = readSharedPrefs(); if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize)) && Number(p.textFloatFontSize) !== TF.prefs.fontSize) {
             setFontSize(p.textFloatFontSize);
           } else {
@@ -1963,10 +2356,13 @@ function createTextFloatController(host, options) {
         }
       });
     }
+    wireHostStreamingEvents();
     scanNow('start'); const tickChat = () => {
-      if (TF.destroyed) return; if (isEnabled() && (!TF.doc || !TF.chatRoot || !TF.chatRoot.isConnected)) {
-        scanNow('poll');
-      }
+      if (TF.destroyed) return;
+      const streaming = readHostStreamingState(false);
+      if (streaming.active) markHostStreaming(true, streaming.reason);
+      else if (TF.streaming.pending) { TF.streaming.active = false; TF.streaming.pending = false; scanNow('poll-stable'); }
+      else if (isEnabled() && (!TF.doc || !TF.chatRoot || !TF.chatRoot.isConnected)) scanNow('poll');
       TF.pollTimer = setTimeout(tickChat, 1600);
     }; TF.pollTimer = setTimeout(tickChat, 1600);
   }
@@ -1978,7 +2374,9 @@ function createTextFloatController(host, options) {
       try { unsubStore(); } catch (e) { /* ignore */ }
       unsubStore = null;
     }
-    if (TF.scanTimer) clearTimeout(TF.scanTimer); if (TF.pollTimer) clearTimeout(TF.pollTimer); cancelCloseTimer(); if (TF.observer) {
+    if (TF.scanTimer) clearTimeout(TF.scanTimer); if (TF.settleTimer) clearTimeout(TF.settleTimer); if (TF.pollTimer) clearTimeout(TF.pollTimer); cancelCloseTimer();
+    for (const dispose of TF.eventDisposers.splice(0)) { try { dispose(); } catch (e) { /* ignore */ } }
+    if (TF.observer) {
       try { TF.observer.disconnect(); } catch (e) { /* ignore */ }
       TF.observer = null; if (debug.observer) debug.observer.status = 'disconnected';
     }
@@ -1990,8 +2388,12 @@ function createTextFloatController(host, options) {
       try { TF.miniCodex.remove(); } catch (e) { /* ignore */ }
       TF.miniCodex = null;
     }
+    for (const dispose of TF.docEventDisposers.values()) { try { dispose(); } catch (e) { /* ignore */ } }
+    TF.docEventDisposers.clear(); TF.docBound = false;
+    for (const doc of TF.styleDocs) disposeDocStyles(doc);
+    TF.styleDocs.clear();
     if (TF.doc && typeof TF.doc.getElementById === 'function') {
-      ['__aw_text_popover__', '__aw_mini_codex__', '__astaria_text_float_css__'].forEach(id => {
+      ['__aw_text_popover__', '__aw_mini_codex__'].forEach(id => {
         try {
           const el = TF.doc.getElementById(id); if (el && typeof el.remove === 'function') el.remove();
         } catch (e) { /* ignore */ }

@@ -51,21 +51,29 @@ test('ecology family caps only opted-in members and preserves single member weig
   assert.ok(Math.abs(one.rows[0].weight - one.rows[0].preFamilyWeight) < 1e-12);
 });
 
-test('passive green light includes an uncollected monster but excludes weather, phenology and codex-only', () => {
+test('passive green light wakes codex-only records but rejects invalid, disabled, weather and phenology records', () => {
   const rows = [
     { domain: 'weather', entry: { name: '风暴', id: 'w', summary: '风暴景象' } },
     { domain: 'phenology', entry: { name: '花期', id: 'p', summary: '花期景象' } },
-    { domain: 'material', entry: { name: '仅图鉴矿', id: 'm', admission: { channel: 'codex_only' }, summary: '矿石' } },
+    { domain: 'material', entry: { name: '仅图鉴矿', id: 'm', admission: { channel: 'codex_only', wikiEligible: true, poolEligible: false }, fields: { 材料分类: '矿物' }, summary: '银色矿石。' } },
+    { domain: 'material', entry: { name: '停用矿', id: 'disabled', disabled: true, admission: { channel: 'codex_only', reason: 'disabled', wikiEligible: true }, fields: { 材料分类: '矿物' }, summary: '停用矿石。' } },
+    { domain: 'material', entry: { name: '停用标记矿', id: 'disabled-mark', admission: { channel: 'codex_only', reason: 'disabled', wikiEligible: true }, fields: { 材料分类: '矿物' }, summary: '停用标记矿石。' } },
+    { domain: 'material', entry: { name: '无效矿', id: 'invalid', admission: { channel: 'codex_only', reason: 'invalid_record', wikiEligible: false }, fields: {}, summary: '无效矿石。' } },
     { domain: 'creature', subkind: 'monster', entry: { name: '未收录兽', codexId: 'c', summary: '兽' } }
   ];
   const index = buildVirtualGreenLightIndex(rows);
-  const prompt = buildWorldMaterialsPrompt({ index, wakeMessages: [{ role: 'user', text: '风暴 花期 仅图鉴矿 未收录兽' }],
+  const prompt = buildWorldMaterialsPrompt({ index, wakeMessages: [{ role: 'user', text: '风暴 花期 仅图鉴矿 停用矿 停用标记矿 无效矿 未收录兽' }],
     estimateTokens: text => Math.ceil(String(text).length / 4), resolveNarrativeAccess: () => ({ unlocked: false }), audit: true,
     renderMonster: entry => entry.name });
-  assert.equal(prompt.text, '');
+  assert.match(prompt.text, /仅图鉴矿/);
   assert.deepEqual(prompt.creatureLines, ['未收录兽']);
-  assert.deepEqual(prompt.receipts.map(row => [row.kind, row.slotId]), [['passive', 'creature']]);
-  assert.ok(prompt.audit.skipped.some(row => /codex_only/.test(row.reason)));
+  assert.deepEqual(prompt.receipts.map(row => [row.kind, row.slotId]), [['passive', 'material'], ['passive', 'creature']]);
+  assert.ok(prompt.audit.delivered.some(row => row.name === '仅图鉴矿'));
+  assert.doesNotMatch(prompt.text, /停用矿|停用标记矿|无效矿/);
+  assert.equal(index.getEntry({ domain: 'material', entryId: 'disabled' }), null);
+  assert.equal(index.getEntry({ domain: 'material', entryId: 'disabled-mark' }), null);
+  assert.equal(index.getEntry({ domain: 'material', entryId: 'invalid' }), null);
+  assert.ok(prompt.audit.skipped.some(row => /被动通道剔除/.test(row.reason)));
 });
 
 test('occult bridge defaults false and honors explicit boolean/string compatibility', () => {

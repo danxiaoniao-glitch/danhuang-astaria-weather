@@ -1,0 +1,231 @@
+# 阿斯塔利亚引擎参考手册
+
+文档版本：2.1
+适用发布基线：`2.1.4`（`feat/unification-anti-split`，HEAD `4ab2bec`；品牌「阿斯塔利亚 · 世界」）
+版本单一事实源：`src/versioning.js:7-9`（`SCRIPT_VERSION = '2.1.4'`、`WORLDBOOK_VERSION = '2.0.0'`、`MIN_WORLDBOOK_VERSION = '2.0.0'`）。
+适用对象：所有参与后端设计、域扩展、规则编译、注入审计与验收的工程师与模型。
+
+---
+
+## 1. 系统总览与三段式统一管线（In → Decide → Out）
+
+阿斯塔利亚后端以确定性事务管线驱动每一楼的世界推演，全部 4 个内置域（`weather / creature / phenology / material`，`src/main.js:107-110`）与扩展域均遵循无环单向依赖链与三段式架构：
+
+```text
+[1. 入站采集 In]
+  hostResolver / chatMessageState / storageAdapter / loreScanner / xsmYamlCompiler
+  ├─ 被动只读 stat_data（世界.时间 / 世界.地点 / 事件 / 主角，绝不写回 stat_data）
+  ├─ 扫描世界书（兼容散装与 5 合 1 总集世界书，lorePack.js）+ 编译自然 YAML/三层规则
+  ├─ 识别社区菲欧娜实时星历（只读）与开场待机（timing.timeProvisional → awaitingWorldTime）
+  └─ 校验楼层截短/重骰/删楼 → rollbackAfterFloor(cutoff) 按 floor <= cutoff 回滚账本
+
+[2. 计算、裁决、双线披露与门控 Decide]
+  envKernel → engine(weather) → creaturePool → phenology → floraMaterialPool → 独立虚拟蓝灯投递阶段
+  ├─ 环境核（envKernel.js）：正交拆分 居所庇护 axes.safety 与 生境危度 ecology.habitatSafety
+  ├─ 天象引擎（engine.js）：单轨计划 buildRegionSpecialPlan（实抽 executeWeatherPlan 与候选公示同源）
+  ├─ 魔物与植物（creatures.js / creaturePool.js / floraMaterialPool.js）：
+  │   四道硬门控（地貌大区 / 体型空间 / 时段休眠 / 冷暖生境）+ 场所池率（结界 0% / 城邦 4% / 荒野 34%）
+  ├─ 现象蓄压（phenology.js）：声明式查表 WEATHER_PRESSURE_TABLE / EVENT_PULSE_TABLE，双轨抗饱和五槽动力学
+  ├─ 冲击桥接（impactBridge.js / impactLinker.js）：仅按当轮实际命中的天象/现象收集影响牵引
+  └─ 双线披露与虚拟唤醒（virtualGreenLight.js / creatureJournal.js）：
+      远景掠影 <world_appear> + 渐进点亮 <books_info> + 静态材料虚拟唤醒，受双线互斥与冷却/预算约束
+
+[3. 出站投递与持久化 Out]
+  injectionRegistry.renderAll → turnCoordinator.reduceJournals → storageAdapter(ChatVarVault)
+  ├─ 归约领域事件与被动唤醒回执（wake / near / worldAppear / booksInfo）
+  ├─ 渲染独立注入槽位（weather depth:0 / creature / extensions / material）
+  ├─ 事务批写聊天变量（merge-only 墓碑化兼容）并更新内存本轮调试报告（debugInjectionLog）
+  └─ 通过冻结 DTO 门面 astariaApi 通知前端订阅者（store.subscribe）
+```
+
+---
+
+## 2. 全量后端模块清单（共 50 个源文件，按构建分层归类）
+
+> **全仓文件盘点核对**：`src/` 共 **102** 个 `.js` 文件 = **50** 个后端文件（8 个 `src/catalog/*.js` + 42 个非 UI 后端 `src/*.js`）+ **52** 个前端文件（见 `docs/FRONTEND_ARCHITECTURE.md`）。`build.js:59-112` 按显式 `ORDER_PLAYER` 数组顺序平铺拼装，并通过 `assertNoTopLevelCollisions`（`build.js:418-429`）校验顶层标识符全局唯一。
+
+### 2.1 SSOT 静态目录层（`src/catalog/`，8 文件）
+| 文件路径 | 行数 | 核心职责与导出 |
+|---|---:|---|
+| `src/catalog/calendarCatalog.js` | 61 | 历法枚举：`SEASONS`、`MONTH_NAMES`、`WEEKDAYS`、`PERIODS`、开场时段默认配置 |
+| `src/catalog/geoCatalog.js` | 425 | 地理与生态地貌词表：`biomeLexTable`、`biomeLexResolve`、`GEO_BIOME_OPTIONS`、地貌同义词正则 |
+| `src/catalog/domainSignalCatalog.js` | 75 | 现象严重度/效价枚举与权重表：`PHENO_SEVERITIES`、`PHENO_VALENCE_ROWS` 等 |
+| `src/catalog/weatherLoreCatalog.js` | 206 | 天象目录书名号配置、`weatherLegacyPresets`、`weatherEffectOverlay`、星穹/神恩/尊位/微观名录 |
+| `src/catalog/creatureEcologyCatalog.js` | 84 | 魔物身份/配图/碎片字段表：`CREATURE_BASE_FRAGMENT_KEYS`、`CREATURE_FRAGMENT_FIELDS`、`HABITAT_LANDMARKS` |
+| `src/catalog/xsmLexiconCatalog.js` | 133 | 自然 YAML 词法与规则谓词操作符：`xsmYamlLexicon`、`RULE_PREDICATE_OPERATORS`、`DOMAIN_SIGNAL_PRESETS` |
+| `src/catalog/authoringCatalog.js` | 42 | 制作台作者字段槽位注册表：`registerCatalogFieldSlot`、`listCatalogFieldSlots` |
+| `src/catalog/environmentTextCatalog.js` | 87 | 庇护所默认文案、气候投影矩阵与复合投影规则 `formatEnvironmentText` |
+
+### 2.2 基础池核、规则、冲击与存储层（16 文件）
+| 文件路径 | 行数 | 核心职责与关键符号 |
+|---|---:|---|
+| `src/poolKernel.js` | 141 | 跨域确定性池核：抽样、`poolAdmissionAllows(entry, requireExplicit)`、`poolModeMultiplier`、`poolCooldownRemaining(duration, age)`、`combineImpactWeights`。各域仍负责地域、生态、通道等硬门与历史时钟；必现只在本地门通过且最终权重为正时生效 |
+| `src/rulePredicates.js` | 76 | 通用规则谓词：`matchMonthSet`、`matchPeriodSet`、`matchClosedRange`、`matchSkyRequirement`、`matchRuleWindow` |
+| `src/impactLinker.js` | 51 | `影响：` 超链接指令解析与索引：`impactLinkerParse`、`impactLinkerIndex`、`impactLinkerResolve`、`impactLinkerWake` |
+| `src/impactBridge.js` | 169 | 跨域影响桥接器：`createImpactRegistry({defaults})` 注册来源 `registerSource(domainId)`、目标 `registerTarget({label,domain,subkind?,getEntries})`，均返回可幂等撤销的回调。`buildImpactIndex(catalogs, registry)` 按当前目录建索引，`collectImpactContributions` 仅消费实抽来源并检查地点、时槽、平息状态。省略 registry 时兼容 weather/phenology 与生物/植物/材料标签 |
+| `src/saveMigration.js` | 109 | 聊天变量与旧档一次性幂等迁移：`migrateChatVarsOnce`、`saveMigrationHistory`、`saveMigrationCreatureJournal`、`saveMigrationFloorLedger` |
+| `src/storageAdapter.js` | 600 | 三层存储适配与楼层回滚：`createChatVarVault`（`:18`）、`rollbackAfterFloor`（`:156-220`）、`createUiLayoutVault`（`:312`）、`createSharedPrefsStore`（`:395`） |
+| `src/calendar.js` | 295 | 历法与开场时间推演：`resolveOpeningTime`、`deriveSeededOpeningTime`、`periodFromHour` |
+| `src/regions.js` | 269 | 大区与子区基线表：`REGIONS`、`REGION_BY_ID`、旧地名重定向与地貌运行时钩子 |
+| `src/effectiveGeo.js` | 371 | 有效地理叠层（合并基线大区 + 世界书地理补丁 + 自建地标）：`applyEffectiveGeoPatches`、`locateNormalizedPoint`、`effGeoRegionForSite` |
+| `src/biomeLexicon.js` | 3 | `catalog/geoCatalog` 地貌词法兼容导出层 |
+| `src/poolAdmission.js` | 140 | 统一入池准入解析器：`poolAdmParseGeo`、`poolAdmMatchGeo`、`poolAdmMonths`、`poolAdmPeriods`、`poolAdmParseSky`、`poolAdmMatchSky` |
+| `src/xsmYamlLexicon.js` | 3 | `catalog/xsmLexiconCatalog` 词法兼容导出层 |
+| `src/xsmYamlCompiler.js` | 724 | 自然 YAML 三层规则编译器：`parseSafeNaturalYaml`、`normalizeToXsmIR`、`validateXsmIR`、`mergeThreeLayerRules`、`compileXsmNaturalYaml`、`stripXsmRuleSectionsForProse` |
+| `src/chatMessageState.js` | 17 | 宿主消息态判定：`hostIsUserMessage`（`:2`）、`hostIsCompletedChatMessage`（`:6`）、`hostIsCompletedAssistant`（`:12`） |
+| `src/dossierParser.js` | 153 | 世界书正文与档案解析：`stripWorkshopMeta`、`splitStorySections`、`parseIndentedFields`、`readVisibleDossierText`、`extractNarrativeBodyForCodex` |
+| `src/environmentTextConfig.js` | 147 | 世界书自定义环境/庇护文案补丁解析与合并：`readWorldbookEnvironmentText`、`mergeEnvironmentTextPatches` |
+
+### 2.3 世界书、版本、环境核与四大领域层（14 文件）
+| 文件路径 | 行数 | 核心职责与关键符号 |
+|---|---:|---|
+| `src/lorePack.js` | 112 | 5 合 1 总集世界书与散装世界书统一展开：`expandWorldbookPackRows`、`loreScannerAliases` |
+| `src/versioning.js` | 580 | 三段语义版本与解耦世界书基线：`SCRIPT_VERSION = '2.1.4'`（`:7`）、`WORLDBOOK_VERSION = '2.0.0'`（`:8`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:9`）、`compareSemVer`、`resolveRemoteVersionsFromTags` |
+| `src/envKernel.js` | 976 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:127`）、`projectSiteSafety`（`:142-148`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:314`）、`buildStandardEnvironment`（`:401`）、`createEnvironmentExtensionRegistry` |
+| `src/domainSignals.js` | 224 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
+| `src/weatherLegacyPresets.js` | 3 | `catalog/weatherLoreCatalog` 预设兼容导出层 |
+| `src/weatherRuleEngine.js` | 190 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
+| `src/loreScanner.js` | 1045 | 全量世界书扫描、地理补丁提取与菲欧娜实时星历只读评估：`parseLoreEntries`、`extractGeoPatchesFromLorebooks`、`loreScannerEvaluateEphemeris`、`findBracketedLoreTerms` |
+| `src/domainRegistry.js` | 124 | 领域插件注册中心与深度冻结工具：`createDomainRegistry`（`:42`）、`domainFrozenDto`（`:3`）、`createDescriptorPersistence` |
+| `src/creatures.js` | 720 | 魔物四门控、生态契合与双线披露协议：`evaluateGates`（`:496-513`）、`evaluateEcologicalFit`（`:571`）、`evaluateCreature`（`:622`）、`WORLD_APPEAR_RULE_TEXT`（`:655`）、`BOOKS_INFO_RULE_TEXT`（`:659`）、`parseWorldAppearAndBooksInfoTags`（`:682`） |
+| `src/creatureJournal.js` | 110 | 魔物披露事件账本：`CREATURE_JOURNAL_KEY`（`:3`）、`replayCreatureJournal`（`:24`）、`creatureDisclosureState`（`:75-96`，按 `floor <= cutoff` 折放 `sectionFloors` / `imageUnmaskedFloor` / `worldAppearFloors`）、`applyDisclosureTagEvents`（`:101`） |
+| `src/phenologyRuleEngine.js` | 393 | 现象规则解析与跨槽余波解析：`parsePhenomenaEntries`、`evaluatePhenomenaRule`、`phenoParseCrossTickEffects` |
+| `src/phenology.js` | 724 | 现象五槽蓄压动力学：`PRESSURE_CAP = 155`（`:13`）、`SUPERCRITICAL_VALVE = 112`（`:18`）、`WEATHER_PRESSURE_TABLE`（`:51`）、`EVENT_PULSE_TABLE`（`:73`）、`replayPressure`（`:440`）、`evaluatePhenology`（`:549`）、`createPhenologyDomain` |
+| `src/engine.js` | 1088 | 气候与天象主引擎：`computeWorldWeather`（`:443`）、`buildRegionSpecialPlan`（`:903`，实抽与候选公示单轨同源）、`executeWeatherPlan`（`:998`）、`evaluateRegionSpecial`（`:1018`）、灾厄 `L1/L2/L3` fallback delta（`:94-95`）、`createWeatherDomain`（`:1055`） |
+| `src/injectionRegistry.js` | 86 | 提示词注入槽位注册中心：`createInjectionRegistry`（`:7`）、`BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`（`:4`）、`renderAll`（`:63`）、`ensureBridgeWorldbookSlots`（`:47-61`） |
+
+### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（12 文件）
+| 文件路径 | 行数 | 核心职责与关键符号 |
+|---|---:|---|
+| `src/memoStorage.js` | 1148 | 图鉴/手账持久化与正文词条提取：`memoStorageLoreNameIndex`、`memoStorageBracketedLoreEntries`、`recordCodexFromSnapshot`、`loadCodex` |
+| `src/bridge.js` | 1078 | 宿主变量读写、Prompt 格式化与聊天事务保存：`saveWeatherToChat`、`STORY_YIELD_RULE`、偏好读写与 Token 估算 |
+| `src/poolCodexService.js` | 73 | 池策略与图鉴服务的统一适配桥：`createPoolCodexService`、`createLegacyPoolAdapters` |
+| `src/creaturePool.js` | 659 | 魔物抽样池、场所门控与双线提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`，`:15-18`）、`COOLDOWN_TURNS = 5`（`:23`）、`computeCreaturePool`（`:76`）、`buildNearCreaturePrompt`（`:345`）、`buildCreatureBluePrompt`（`:379`）、`buildWorldAppearPrompt`（`:499`）、`evaluateCreatureTurn`（`:550`）、`createCreatureDomain`（`:642`） |
+| `src/devEditor.js` | 425 | 制作台条目序列化与世界书持久化协议：`createW3ResourcePersistence`、`buildLoreEntryContent`、`COVENANT_CLAUSES` |
+| `src/authoringRegistry.js` | 371 | 作者域清单与扩展域注册器：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain` |
+| `src/floraMaterialPool.js` | 491 | 植物入池（野外率 `0.34`，`:15`）+ 静态材料（仅 `guaranteedEffective` 超链接入池，`:380-385`）+ 植物 `sectionFloors` 逐节披露与 `plantNear / plantFar`（`:330-420`）：`createMaterialDomain`、`floraMaterialBuildRegionalResources` |
+| `src/virtualGreenLight.js` | 564 | 静态材料与被动条目虚拟唤醒引擎：`buildVirtualGreenLightIndex`（`:110`）、`matchVirtualGreenLight`（`:172`）、`buildWorldMaterialsPrompt`（`:391-558`，单轮总上限 `greenLightMaxTotal = 4`、按域配额 `capPlant: 2 / capMaterial: 2 / capMonsterBlue: 2 / capWeatherPheno: 1`、默认冷却 2 轮与被动回执 `receipts`） |
+| `src/hostResolver.js` | 453 | 同源宿主 API 解析与只读读取器：`createResolvedHost`、`createHostReaders`、`extractStatInventoryItems`、`hostHasLiveChatSource` |
+| `src/cdnUpdater.js` | 526 | 安全 CDN 热更新引擎：`fetchAndRunCdnBundle`（`:114`）、staged-v1 先验新包接管握手（`:226-265`）、`SCRIPT_REF_KEY`（`:433`）、`cleanStaleOverrideOnBoot`（`:461`）、`persistVersionToHostScriptTree`（`:481`） |
+| `src/turnCoordinator.js` | 2121 | 核心回合事务编排器与 `astariaApi` 工厂：`createTurnCoordinator`（`:324`）、`createAstariaApi`（`:560`）、`createTurnRuntime`（`computeForMessage :1467`、`runSyncLatest :1596`、9 命名空间 API `:876-1311`、`getDomainCodex :1146`、调试报告 `turnAuditReport :96`） |
+| `src/main.js` | 558 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather(host, { deferActivation })`（`:24`）、`waitEnv` 只读启动检查（`:501-518`）、`activate()` 先校验新宿主再 `teardown` 旧实例（`:520-539`）、`stage.register` 握手（`:545-548`） |
+
+---
+
+## 3. 核心机制与铁律契约
+
+### 3.1 环境核、气候单轨与现象无环单向链
+- **无环单向依赖**：`envKernel` → `engine (weather)` → `creatures / creaturePool` → `phenology` → `floraMaterialPool / virtualGreenLight`。`engine.js` 严禁反向 `require('./phenology')`；现象宣泄只衰减自身回放槽，不反写当楼天气、环境或生物抽样。
+- **正交安全语义**（`src/envKernel.js:142-148`）：居所庇护 `axes.safety` 与生境危度 `ecology.habitatSafety` 严格正交拆分，前者吃灾厄分级扣减（`engine.js:94-95`：`L1 -10 / L2 -22 / L3 -38`），后者吃 `ENVIRONMENT_WEATHER_SEVERITY`（`envKernel.js:20`，`disaster: 100`），生物门控只读取 `ecology.habitatSafety`（`creatures.js:479-486`）。
+- **气象单轨计划**（`src/engine.js:903,998`）：实抽（`executeWeatherPlan`）与候选公示共享 `buildRegionSpecialPlan`，杜绝同一楼层出现两套概率；`weatherProjectForecastSchedule`（`:387`）对 `forecastNext` 的未来时槽复用该计划及与实抽相同的种子盐值，并对确定性特殊天气/局部天象应用天气覆写，向预报项附加可选 `special` / `localSurprise` 与 `forecastMode: 'snapshot'` 字段；未来槽环境轴与基础天气来自 `envKernel.buildRegionSchedule` 的确定性逐槽模拟，计划复用当前已扫描目录、池策略和 RNG 盐值。`justCleared` 由未来轴的 `prevMoistOff/moistOff` 同源推得。预测以当前灾厄事件状态为已知起点，不预测尚未发生的 `stat_data.事件` 变化；因此动态灾厄变化不能承诺提前准确。`environment.forecastNext` 同步保留完整预测 DTO，兼容既有 `forecastNextKind`。
+- **当楼天气单一权威**（`engine.js:377-406,657-670`；`bridge.js:315-322`；`turnCoordinator.js:1263-1276,2037-2043`）：当前大区以所在子区为代表，完成大区/局部天象裁决后，`weatherProjectCurrentObservation` 将最终 `base` 同步至当前大区、当前子区、今日 `isCurrent` 格及今日预报摘要。当前格使用 `type` 对应 `base.kind`，并复制 `label/icon` 与可用覆盖/关联信息。注入 `天色:` 使用同一 `base`；庇护区仍使用既有外界天气文案。详情 API 优先取传入快照中的子区行，不用当前池配置重抽旧快照。不覆盖其他子区、大区或非当前时段。
+- **局部偶遇命中 DTO**：`snapshot.localSurprise`、`currentRegion.localSurprise`、`currentSubRegion.localSurprise` 与当前地点的 `getRegionDetailView(...).localSurprise` 为 `null` 或 `{ kind, tier, name, summary, icon, effects, overridesBase }`，实时命中对象另含目录 `entry`。`effects` 是归一化天象修正，`overridesBase` 表示是否实际变更底色；即使不覆写，`base` 和当前格也带 `localSurpriseName/localSurpriseTier`。只有实际底色覆写才按原规则记录 `overrideBy/overriddenFrom`。当地 `candidates` 内 `channel: 'local'` 的命中项额外带 `picked: true / effects / overridesBase`，原 `probability/probPct` 不改。非当前地点详情不回传该命中。
+- **天象自然 YAML 与旧资料卡兼容**（`catalog/xsmLexiconCatalog.js`、`xsmYamlCompiler.js`、`loreScanner.js:715-814`）：识别 `自然/元素/星穹/魔力/神恩/尊位/灾厄/微观天象-词条名:`（含全角标点，可在作者手记后）；含 V2 规则字段的分类头经安全 YAML→IR→校验，识别 `出现大区/出现子区/出现城市/区域`、排除项、`出现地貌`、`时令/触发时段`、`天色前提`、`三维约束`、层级和图标。三层地理通过 `geo.dossierScope` 编译为 `v2GeoScope`，仍是并集，不与传统地理限制强行相交；`天色前提` 保留 AND 组、OR 候选和排除语义，三轴区间走闭区间校验。包装字段进入资料卡层，显式结构规则仍走原三层合并路径；分类头只有层级/图标等展示字段时，不打开 V2 自然规则模式。规则行从叙事副本剥离，原始世界书、作者手记、景象及钩子保留。
+- **总集档案解壳**：`expandWorldbookPackRows` 保留拆包正文和作者源；`readLoreDossier` 遇到任意标签的前置手记、同级条目名（或分类天象名）外壳及其缩进子字段时，复用 W3 档案读取器，独立返回手记和字段记录。公开正文去外壳并消去字段块公共缩进，但保留段内的相对缩进；因此 `稀有权重` 与 `跨槽改写` 同级而非互相附属。解析兼容散装书，原始世界书不写回。
+- **现象权重**：现象在规则合并后兼容 `weight` 和 `baseWeight`，接受自然 YAML `抽选调度.稀有权重`；没有合法显式权重时才按烈度回退。W3 已编译的性质、烈度、归卷为档案推断缺失时的回退值。
+- **制作台时段预览**：天象热图抽样按运行时的时段契约处理 `all`（如总集天象的 `出现时段: 全天`），使用晨、午、暮、夜四个标准样点，不把 `all` 当成没有对应时钟的独立时段。
+- **星穹与菲欧娜星历**：v2.1 起全面移除旧版硬编码星穹随机提示词，星穹条目归入静态图鉴典藏；`loreScannerEvaluateEphemeris` 只读识别社区菲欧娜实时星历世界书。
+
+### 3.2 四道硬门控、静态材料虚拟蓝灯与双线披露契约
+1. **生物四道硬门控**（`src/creatures.js` 的 `evaluateGates`）：地理 / 体型空间 / 时段与季节休眠 / 冷暖生境冲突。显式 `出现时段` 使用编译后的白名单精确判断；只有未声明白名单的作息偏好才沿用清晨／黄昏可重叠规则。四门控全失败或候选全暂退时必须返回空池、注入 0 token，绝不跨区硬捞兜底。魔物大类由 `loreCreatureMacroCategory` 统一，魔造使魔、魔造生物、人造造物归 `魔造`，原 `classification` 不变。
+2. **场所池总率**（`src/creaturePool.js:15-18`、`src/floraMaterialPool.js:15`）：结界庇护 `0%`、城邦安全区 `4%`、荒野 `34%`（植物远景仅在荒野且非显式采集意图时以 `34%` 参与远景抽样）。
+   - **权重反推生态频率**：魔物与植物共享 `RARITY_WEIGHT_RANGES`：`w > 0.5` 常见、`0.22 < w ≤ 0.5` 偶见、`0.08 < w ≤ 0.22` 罕见、`0.03 < w ≤ 0.08` 奇珍、`0 < w ≤ 0.03` 传说。标签优先尊重显式生态频率或别名，再由合法正数权重反推，最后用魔物生态推断或植物品质折算（无品质可用时按常见）。`rarityLabelSource` 为 `authored / weight / inferred`，推断标签不得写回原稿。显式数字仍直接作基础权重；不与标签基准再相乘，`0` 仍为零权重，不落档。魔物主池与伴生轨同用该基础权重，各自保留门控与修正。
+   - **地理硬门与植物地貌软加权**：伴生轨保留 `poolAdmMatchGeo` 三层并集及排除项，精确城市、子区不授予父大区漫游；删除跨城市 `0.25×` 兜底。地点叶子识别连字符、空格等路径分隔；明确的郊区／郊外等后缀保留对应具名站点的匹配（仍检查父区、歧义和排除条件）。明确野外叶子使用荒野场所率，不将街道、旅店或结界圣域误判为野外；具名郊区可按野外伴生首抽率 `5%`，不扩展到其它同父大区站点。已被近观/远景占用的伴生行记录 `occupied`，不参与抽样。植物与 V2 材料的 `出现地貌` 只影响权重：命中 `1.5×`、未命中 `0.75×`（保留未解析诊断）、无约束 `1×`；不触发地貌硬门。植物地理、时令、时段、天色和三维硬门不变；旧版材料地貌硬门不变。
+   - **独立植物远景池**：常规植物 admission 为 `plant_pool / poolEligible:true`；显式仅图鉴、按需唤醒保持原通道。随机分母只含地点/时令等硬门和策略通过、权重大于零且未被近观、已收录、神秘学门控或当楼必现排除的植物。采集意图、非露天或非荒野时，环境仍可有匹配植物，但远景触发率为 `0`。必现影响独立于随机，用实际 `guaranteedEffective` 与 `probabilityReason: 'impact_guaranteed'` 展示，不计入随机分母；不代表绕过实际注入预算或已完成正文投递。
+3. **静态材料、仅图鉴与虚拟蓝灯**（`src/poolAdmission.js:115-138`、`src/floraMaterialPool.js:380-385`、`src/virtualGreenLight.js:391-558`）：`codex_only`（含显式 `刷新模式: 仅图鉴`、空地理范围或缺少随机池契约）只禁止进入野外、伴生、天象、现象及资源随机抽样，仍保留图鉴资格；当聊天正文命中名称/别名时，材料、魔物、植物等非 weather/phenology 档案可按需被动虚拟蓝灯唤醒。条目停用或明确无效（`disabled`、`wikiEligible:false`、`invalid_record`）不投递。被动唤醒仍受 `greenLightMaxTotal = 4`、分域配额、冷却、Token 预算、神秘学开关及 weather/phenology 被动通道剔除约束。
+4. **双线披露协议（`<world_appear>` / `<books_info>`）与 `sectionFloors` / `imageUnmasked`**：
+   - 规则原文由 `WORLD_APPEAR_RULE_TEXT`（`creatures.js:655`）与 `BOOKS_INFO_RULE_TEXT`（`creatures.js:659`）统一定义，未解锁段落占位文本为 `BOOKS_INFO_LOCKED_SECTION_TEXT`（`creatures.js:668`）；解析统一走 `parseWorldAppearAndBooksInfoTags`（`creatures.js:682`）；
+   - **远景掠影（`<world_appear>`）**：仅记录远景日志，**不直接解锁条目也不解盲插画**（`floraMaterialPool.js:331`、`creatureJournal.js:75-96`）。远景候选给主模型的每行都显式带 `解锁:名未/貌未`，以及 `分类|名字|远景钩子|尚未解锁|解锁:名未/貌未` 状态列；这只是必注的叙事参考，不代表账本已解锁，主模型不得凭该行正文描写或发出除实际观察外的解锁声明。
+   - **循迹预约（`pendingNear`）**：`astariaApi.domains` 与 `astariaApi.codex` 都提供 `await triggerNearInspection(targetName, floor?)`（预约 DTO 或 `null`）、`await revokeNearInspection(targetName, floor?)`（布尔值）、同步 `getPendingNearInspections()` 与 `isNearInspectionPending(targetName, floor?)`。`floor` 默认当前楼层；DTO 为 `{domain, entryId, name, originFloor, requestedAtFloor, status:'pendingNear'}`。点击只保存当前聊天的预约；窗口刷新、助手消息均不解盲。下一有效玩家消息才将预约转换为该楼层的 `near`，进入既有提示词与解盲管线。下一棒前端可订阅 `pendingNear`，以查询结果刷新按钮，勿以点击时的返回值充当解盲事实。删楼时按预约、撤销、兑现各自的楼层回放。
+   - **近距遭遇（`near`）**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js:334`），其余字段保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。近距/蓝灯块显式带 `解锁:名已/貌已或未`，其余小标题仍以逐项 `尚未解锁` 为准；真名已知不等于外观或全部档案已知。
+   - **账本重放**：提示中的解锁状态只由当前楼层重放后的 `journalState` / `sectionFloors` 计算，不能由远景行或模型输出自行推断；`creatureDisclosureState`（`creatureJournal.js:75-96`）与 `floraMaterialPool` 均以 `floor <= cutoff` 折放 `sectionFloors` 与 `imageUnmasked`，经 `turnCoordinator.js:1146-1214` 的 `getDomainCodex` 冻结暴露给前端。
+
+### 3.3 注入槽位与开场待机
+
+- **注册表边界**：VGL 的域声明决定可接收的资源类型、被动资格、配额键及目标回执槽。内建域仍共享原有总预算，优先读取楼层 `wake.passiveKeys`，旧档可回读 `domains.material.wake.passiveKeys`。投递候选不等于已写入：注入注册表只确认与实际输出匹配的回执；可用 `registerDeliverySlot` 安装服务槽。
+
+- **可选域生命周期**：`createDomainRegistry` 区分硬依赖 `consumes` 与软依赖 `optionalConsumes`。内置域完整加载时仍按天象 → 生物 → 现象 → 植物与材料求值；软依赖缺席不阻塞图排序。`optional: false` 禁止卸载；`defaultEnabled` 给没有已保存池策略的域提供默认启用状态。`bindLifecycle` 将注入槽、制作台 adapter 与环境修饰器绑定到 descriptor；验证失败不会先拆除这些资源。卸载只撤掉当前 provider，不删除楼层历史。环境底色由世界推演底座提供，不因卸载天象域 descriptor 停止计算。
+- **扩展域接线**：运行时仅从启用的 descriptor 收集 `vglDomain`。自定义服务槽通过 `astariaApi.injection.registerDeliverySlot` 注册并渲染 `delivery.slotTexts[slotId]`；非空但不匹配的文本不产生投递回执。上下游以 `signalExports` / `signalMappings` 传递具名信号；`signalAliases` 只用于兼容既有消费者。压力重放由 provider hook 提供，影响来源与目标由 descriptor 声明。
+- **独立投递与回执**：域求值结束后，由协调器读取启用域提供的目录、线索、候选和披露配置，调用 `runVirtualGreenLightTurn` 做统一配额和裁决。只有实际渲染入槽的回执才进入提交及楼层重放路径；材料域缺席不再阻断天象、现象的主动 cue 或生物的被动唤醒。兼容既有世界书和 DTO，服务仍复用 `astaria_inject_material` 旧线名，而不是依赖材料域求值结果。
+- **运行时协调声明**：域用 `impactSources({catalog,snapshot,output})` 枚举实抽条目、用 `impactTargets` 声明目标；`preparePressureReplay` / `prepareReplay` 提供当轮复用的蓄压回放。`signalMappings` 从已声明上游读取冻结输出；`signalExports` 向依赖方提供别名；`signalAliases: { activeImpacts: '$impacts' }` 兼容旧消费者。仅旧式未归一化内置 evaluator 从原域工厂借用协调声明，注册表内同名替换不继承旧角色。
+- **扩展唤醒与回执**：域可声明 `vglDomain: { label, passive, quotaBucket, cap, receiptSlot }`，无需另造全局注册表。仅启用且满足依赖的域将目录及策略交给当轮投递。注册域后可调用 `astariaApi.injection.registerDeliverySlot({domainId,slotId,receiptSlotIds,renderPrompt})`；`renderPrompt` 读取 `delivery?.slotTexts?.[slotId]`，实际文本与声明通道文本一致才提交回执。卸载后旧通道失活并清空聊天变量。参见 `tests/coordination_descriptor.test.js`。
+- **W3/XSM 统一编译与 fail-closed**：W3 dossier 规则同样经过 `parseSafeNaturalYaml → normalizeToXsmIR → validateXsmIR → mergeThreeLayerRules`，叶级 `sourceMap` 保留物理来源行；显式规则、自然 YAML 与 W3 仍按显式优先、自然其次、W3 兜底合并。重复轴、未知字段、矛盾门控或自然 YAML 语法错误产生诊断并拒绝生产入池，不回退放行畸形规则。`floraMaterialParseW3ResourceEntries` 通过同一协议覆盖旧 W3 叶子，未覆盖字段照常保留；制作台继续提供 `explicitRule`、`sources`、`sourceFormat` 和诊断，不重写原书。
+- **多 provider 协调与状态清理**：压力由启用的 provider 按原顺序合并，同名 slot 仍以后写为准；`evaluateDomains().diagnostics.pressureSlotConflicts` 按 slot 列出不同写入域（`providers`）与最终值（`value`），同域重放不重复计数。域通过 `signalExports` / `consumes` 声明上游信号，材料可消费魔物已选/已揭示 ID。魔物域停用或卸载时清空运行期投影（不删除 journal 历史），避免旧候选、唤醒和披露泄漏到后续回合；制作台信号上下文按当前域声明的依赖构造。
+- **账本隔离**：每个池服务建立时继承显式全局存储声明，随后独立管理域的键所有权、卸载和回滚键列表。不同实例可复用同名物理键；同实例仍拒绝大小写变体冲突及保留键。
+- **平铺构建门禁**：两版构建都核对解构导入的目标导出，并检查每个导出的本地绑定是否来自顶层声明或解构导入；重命名导出按右侧绑定校验。
+- **注入槽位注册**（`src/injectionRegistry.js:4-27`）：系统同步书 `阿斯塔利亚天象同步`，内建四槽：
+  - `weather`：`depth: 0`、`order: 504`（纯底盘模式可保留）
+  - `creature`：`order: 505`
+  - `extensions`：`order: 506`
+  - `material`：`order: 507`
+- **开场待机**（`src/turnCoordinator.js:1629-1648`）：当 `timing.timeProvisional === true`（首楼尚无真实世界时间）时生成 `awaitingWorldTime: true` 待机快照，不强行写入伪天气。
+- **现象横幅与实际注入同源**（`phenology.js:535-539,651-653`；`bridge.js:407-418,474`；`turnCoordinator.js:1683-1685,1718-1721`）：仅 `picked.rule.severity === 'extreme'`（极端剧烈／极度剧烈）产生 `bannerItems` 候选；出站再验证实际 weather 注入文本含同一条 `<weather_current>` 现象提示，续效也按实际提示验收。供 HUD 消费的 `domains.getEvaluatedState('phenology').bannerItems` 项为 `{ name, durationText, scopeText, salienceText, summary, icon }`，范围仅是原始展示元数据，不能放行非极端现象；`active/eligible/slots` 不再参与横幅投影。`snapshot.globalPhenomena` 始终只属于天象域，不合并现象横幅，也不送进 `全大陆共鸣:`。虚拟唤醒条目不生成随机显现横幅。
+- **本轮注入审计**（`src/turnCoordinator.js:96,1658-1704,1812`）：开启 `debugInjectionLog` 后仅在存在真实非空注入槽时产出内存冻结报告，通过 `astariaApi.debug.getLastTurnReport()` 暴露。
+
+### 3.4 三层存储与楼层回退重放（`floor <= cutoff`）
+- **三层存储**（`src/storageAdapter.js`）：`ChatVarVault`（聊天变量批写与 merge-only 兼容）、`SharedPrefsStore`（共享偏好）、`UiLayoutVault`（界面布局态）。
+- `registerDomainStorage` 声明域账本，`registerStorageSchema` 声明偏好字段；既有物理键、旧别名、默认值及回滚边界不变。
+- **天气楼层重放**：薄记录保存当前 `currentBase`、已命中的 `localSurprise` 及其候选 `localCandidate`；读取历史楼层时用同一观察投影同步地点实况、当前格与命中详情，不以目前的目录、追猎或静默结果取代已保存的命中。旧薄记录以已有 `environment.weather` 与局部摘要恢复，不杜撰当时未保存的赔率。不改变 `thinVersion` 或楼层回滚边界。
+- **同步回滚**（`storageAdapter.js:156-220`、`turnCoordinator.js:1596-1640`）：检测到删楼、重骰或离线截短时，计算 `cutoff` 并调用 `rollbackAfterFloor(cutoff)`，按 `msgId / floor <= cutoff` 同步回滚天气历史、`astaria_weather_codex`（`storyFloors` 墓碑化以兼容宿主深合并）、魔物账本、植物/材料/现象域手札、未编辑自动手账页与次轮提示队列；早先楼层解锁、用户手写手账、跨档同步与手动永久补录保持原语义。
+
+### 3.5 安全启动与 CDN 热更新（`src/cdnUpdater.js` + `src/main.js`）
+1. **启动只读版本链**：`getVersionState()` 在当前仓库还没有内存报告时预读同仓库五分钟内的持久化标签缓存，首屏直接投影版本与红点；过期或不属于当前仓库的缓存不可用于投影。`init()` 启动文本浮窗后、标记 SDK ready 前登记一次 1.2 秒的非阻塞 `checkUpdates(false)`，卸载时撤销且执行前检查当前激活 token。版本检查最多读取远端标签和版本 manifest、更新版本缓存，并在仍激活时广播 `version`；不会下载或接管脚本、写入宿主脚本库或用户世界书。热更新仍只接受显式操作。
+2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`MIN_WORLDBOOK_VERSION` 是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION` / manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；本地更高的 `v2.1.0`、`v2.2.0`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
+3. **固定版本防漂移**（`src/cdnUpdater.js:149,158,196-200`）：当目标为语义化固定版本（如 `v2.1.4`）时，允许切换镜像节点但**绝不静默回退至 `main` 分支**，且必须核验脚本头 `@version` / `SCRIPT_VERSION` 与固定标签一致。
+3. **先新后旧 Staged-v1 接管握手**（`src/cdnUpdater.js:226-265`、`src/main.js:520-548`）：
+   - 替换运行中实例时拒绝缺少 `// @astaria-activation staged-v1` 标记的旧包（`unstaged_bundle`）；
+   - 先挂 `TOP.__astariaCdnStage`，执行新包并等待其调用 `stage.register(SCRIPT_VERSION, activate)` 校验版本一致；
+   - 仅当新包注册成功且 `activate()` 内核验证宿主 API 就绪后，才调用 `TOP.__astariaWeatherTeardown?.()` 卸载旧实例并切换控制权；任何异常均回滚 `TOP.__ASTARIA_CDN_BOOT_GUARD__`，旧实例不受破坏。
+4. **`SCRIPT_REF_KEY` 安全清理**（`src/cdnUpdater.js:433,461-518`）：宿主脚本树写回成功时立即清除 `SCRIPT_REF_KEY`（`__astaria_weather_script_ref__`）并写入更新回执；若宿主树写回失败则留存覆盖引用并在下次启动由 `cleanStaleOverrideOnBoot` 在宿主追平版本后自动清理。
+
+---
+
+## 4. 对外 `astariaApi` 门面与前后端边界
+
+`src/turnCoordinator.js:560-588,876-1311` 构造并深度冻结（`domainFrozenDto`）对外统一 API 门面 `astariaApi`，由 `src/main.js:117-119,528` 同时挂到 `STATE.api` 与 `window.AstariaWeather.api`，并以 `opts.api` 注入全部前端控制器。`authoring.createDefaultDevForm` 是明确的本地可变工厂例外；地理查询与信号选项等既有可写兼容接口按原契约返回，其余 DTO 均保持深度冻结。`domainFrozenDto` 只对自己已完成深冻结的结果复用引用，不信任外部 `Object.freeze`，也不跨调用缓存可变原对象。单次转换保留共享引用与环、作者原稿关联及不可枚举的 `admission`；多层 API 包装不再反复复制同一结果。
+
+`codex.getDisclosureIndex()` 在域目录、运行视图、披露账本、当前楼层、聊天与相关偏好均未改变时复用同一冻结对象；内容更新后返回新修订，旧引用仍是不可变快照。
+
+`codex.getRemoteAppearance(refOrName, {domain?, weatherLabel?, localEventNames?})` 对魔物与植物共用同一条件选择：本地事件优先于天气，再取无条件文本，最后取剪影描述。返回 `{text, source, matched}` 或找不到词条时的 `null`；`matched` 表示命中作者的钩子，并非仅表示有回退文本。
+
+词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
+
+当前 `v2.1.4` 实际对外暴露 **9 个顶层命名空间**：
+1. `store`（`turnCoordinator.js:879`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
+2. `domains`（`:928`）：领域列表、评估状态 `getEvaluatedState`、`triggerNearInspection` 等
+3. `pool`（`:939`）：条目权重模式（`normal / up / down`）与静默开关读写
+4. `codex`（`:1035`）：`getDomainCodex`（含 `sectionFloors` / `imageUnmasked`）、手动补录/撤回、次轮提示队列；`codex.memo` 暴露手账读写、贴纸、归档与跨档同步薄 API，前端 `memoBook.js` 不直连 `memoStorage`
+   - 植物单条：`codex.getEntryPresentation({domain:'plant',entryId})`（也支持 `{domain:'creature', subkind:'plant', entryId}`）的 `probFrac` 是本轮实际野外随机触发概率（`0..1`），`poolShare` 是条件权重占比，`wildAppearChance` 是当轮远景触发率，`randomPoolEligible` 是分母成员资格；`probabilityReason` 取 `wild_random / wild_gate_closed / not_in_random_pool / impact_guaranteed`，必现另读 `guaranteedHere`。静态条目（含材料）保留 `probFrac:null`；待评估或可入池但此轮不抽时为 `0`。`terrainAffinity` 为 `{matched,multiplier,requested,required,requiredLabels,unresolved}`，没有评估行时为 `null`。显示优先使用中文 `requiredLabels` 或中文作者原词 `requested`；`required` 保留内部 tag，不作玩家文案。
+   - 魔物单条：`poolSource` 为 `companion / wild / codex_only`。伴生条目只从伴生轨投影 `probFrac === companionProbability` 与 `activeHere === companionEligible`，并提供 `companionWeight`、`companionReason`（可为 `null`，否则是门控原因，例如 `geography / physical / site / cooldown / disabled / muted / occupied / zero_weight`；`not_evaluated` 表示无轨道行）。不可回退到野生行；仅图鉴仍为 `probFrac:null`。魔物与植物的 `authoredGeo:{regions,subRegions,places,macroScopes}` 保留分层原词，不添加推断的父大区；显式 `全大陆` 单列到 `macroScopes`。这些输出及嵌套数组均深度冻结。
+   - 统一生物雷达：魔物各轨（含仅图鉴、待机、无评估行）均有冻结 `radarView:{regionName,axes,gates,formula,tips}`。`axes` 三轴各有 `{current,min,max,ok}`；`gates` 固定 `geography / site / size / period`，项为 `{id,label,ok,detail}`。`null` 表示没有可验证的读数或门控结果；无评估行不伪造抽样概率。地域首选作者原词，提示列明地域、时段、休眠和适用站点。不从主池为伴生回补概率。
+   - 植物资源评估：`domains.getEvaluatedState('material')`（`'plant'` 为同一视图的别名）提供 `rows`、`plants` 与 `plantPoolSummary:{randomPoolCount,totalWeight,wildAppearChance,eligibleCount,guaranteedCount}`。其中 `plantPoolSummary.totalWeight` 是**植物随机分母**；外层 `totalWeight` 仍是资源权重合计，不能用于算单株概率。行上 `probability = poolShare × wildAppearChance`，必现随机概率为零；有随机候选且闸门开启时各行概率和等于 `0.34`。通过同一分母和相同候选实抽；DTO 经深度冻结。
+5. `environment`（`:1243`）：标准环境读数、扩展注册查询与星历只读状态
+6. `debug`（`:1302`）：`getLastTurnReport`（本轮注入审计冻结报告）与运行时诊断 `diag`
+7. `injection`（`:1303`）：注入槽位状态与 Token 预算预览
+8. `authoring`（`:1307`）：通用制作台域清单与作者条目读写事务；`getDomainMeta` / `listDomains` 提供 `studioEditor` 等能力声明，`inspectEntry` / `previewEntry` / `getRuleLexicon` / `resolveRawEntry` 走统一 XSM 编译链。`createDefaultDevForm()` 与 `buildAuthoringGuideText()` 为前端工厂 / 指南接口；前者返回可变本地草稿，其余查询继续返回冻结 DTO。`listDomains()` 同时包含内置与自定义可编辑域，前端 `StudioPluginRegistry` 负责按精确注册 ID 去重，后端不为渲染层重复枚举自定义页签。
+9. `cdn`（`:1310`）：版本检查、配置读写与显式热更新触发
+
+---
+
+## 5. 构建产物（`dist/` 六件套）与测试矩阵
+
+### 5.1 构建流程与镜像规则（`build.js`）
+- 构建前验证订单路径和开发版插入标记；剥离 CommonJS 后拒绝残留 `require` / 导出语句，避免生成浏览器不能执行的包。
+- `npm run build`（即 `node build.js`）按 `ORDER_PLAYER`（玩家版压缩）与 `ORDER_DEV`（开发版含 `mapDevLassoTool.js`）构建，经 `assertNoTopLevelCollisions` + `new Function` 语法校验后输出 **6 件 `dist/` 产物**：
+  1. `dist/astaria-weather.bundle.js`
+  2. `dist/astaria-weather.dev.bundle.js`
+  3. `dist/阿斯塔利亚 · 世界.json`
+  4. `dist/阿斯塔利亚 · 世界 [开发版].json`
+  5. `dist/阿斯塔利亚 · 世界 [云端热更加载器].json`
+  6. `dist/version.json`
+- 仓库根目录保留 **3 件正式镜像**（`astaria-weather.bundle.js`、`阿斯塔利亚 · 世界.json`、`version.json`），清理根目录多余的开发版/云端加载器副本，并以 `cmp -s` 校验三对文件逐字节一致。
+
+### 5.2 四套核心测试入口
+`tests/` 共包含 42 个测试与夹具文件，日常验收必须全绿通过以下 4 套测试命令：
+```bash
+node --test tests/*.test.js
+node tests/run_tests.js
+node tests/ui_units_registry.test.js
+node tests/creature-fragment-prompts.js
+```
+（注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 36 个 `*.test.js` 模块级与回归契约测试。）

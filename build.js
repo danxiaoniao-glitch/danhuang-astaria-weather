@@ -26,8 +26,10 @@ const UI_MODULES = [
   'ui/units/loreArticleUnit.js',
   'ui/units/tokenStatsUnit.js',
   'ui/units/schemaFormUnit.js',
+  'ui/registry/studioPluginRegistry.js',
   'ui/registry/codexPageRegistry.js',
   'ui/registry/hudAppletRegistry.js',
+  'ui/studio/xsmRuleDtoUnit.js',
   'ui/studio/studioShared.js',
   'ui/studio/covenantSubview.js',
   'ui/studio/weatherAuthoringAdapter.js',
@@ -41,6 +43,7 @@ const UI_MODULES = [
   'ui/studio/resourceStudioPlugin.js',
   'ui/studio/phenologyStudioPlugin.js',
   'ui/studio/manifestAndCustomPlugin.js',
+  'ui/studio/studioBuiltinPlugins.js',
   'ui/pages/devStudioSubview.js',
   'ui/pages/weatherCodexAdapter.js',
   'ui/pages/phenologyCodexAdapter.js',
@@ -49,6 +52,7 @@ const UI_MODULES = [
   'ui/pages/creatureCodexPage.js',
   'ui/pages/phenologyCodexPage.js',
   'ui/pages/masterControlCodexPage.js',
+  'ui/pages/builtinCodexPages.js',
   'ui/map/mapSubRegionHighlight.js',
   ...(fs.existsSync(path.join(SRC, 'ui/map/mapCustomLandmarks.js')) ? ['ui/map/mapCustomLandmarks.js'] : []),
   'ui/map/mapVeilAndFx.js',
@@ -120,13 +124,18 @@ const ORDER_PLAYER = [
   'main.js'
 ];
 
-const ORDER_DEV = (() => {
-  const idx = ORDER_PLAYER.indexOf('ui/map/mapSubRegionHighlight.js');
-  if (idx < 0) return [...ORDER_PLAYER, 'ui/map/mapDevLassoTool.js'];
-  const copy = ORDER_PLAYER.slice();
+function createDevOrder(playerOrder) {
+  const marker = 'ui/map/mapSubRegionHighlight.js';
+  const idx = playerOrder.indexOf(marker);
+  if (idx < 0) {
+    throw new Error(`[build.js] ORDER_DEV cannot be constructed: required insertion marker "${marker}" is missing from ORDER_PLAYER`);
+  }
+  const copy = playerOrder.slice();
   copy.splice(idx + 1, 0, 'ui/map/mapDevLassoTool.js');
   return copy;
-})();
+}
+
+const ORDER_DEV = createDevOrder(ORDER_PLAYER);
 
 function stripCommonJs(code, filename) {
   // Keep generated bundles stable regardless of the checkout's working-tree EOL.
@@ -135,6 +144,13 @@ function stripCommonJs(code, filename) {
   let out = code.replace(/^\s*const\s+\{[^{}]*\}\s*=\s*require\(['"](?:\.\.?\/)+[^'"]+['"]\);\s*\r?\n?/gm, '');
   // Remove trailing module.exports = { ... }; (including pure re-export files where require was stripped above)
   out = out.replace(/(?:^|\r?\n)\s*module\.exports\s*=\s*\{[\s\S]*?\};\s*$/m, '\n');
+  const residue = [];
+  if (/\brequire\s*\(/.test(out)) residue.push('require(');
+  if (/\bmodule\s*\.\s*exports\b/.test(out)) residue.push('module.exports');
+  if (/\bexports\s*\./.test(out)) residue.push('exports.');
+  if (residue.length) {
+    throw new Error(`[build.js] CommonJS residue after stripCommonJs in ${filename}: ${residue.join(', ')}`);
+  }
   return `// ---- ${filename} ----\n${out.trim()}\n`;
 }
 
@@ -306,13 +322,24 @@ function scanTopLevelDeclarations(code) {
       while (i < len && isIdentPart(src[i])) i++;
       const word = src.slice(start, i);
 
-      if (depth === 0 && parenDepth === 0 && prevChar !== '.' && (word === 'function' || word === 'const' || word === 'let' || word === 'var')) {
+      if (depth === 0 && parenDepth === 0 && prevChar !== '.' && (word === 'function' || word === 'class')) {
         let j = i;
-        while (j < len && (src[j] === ' ' || src[j] === '\t' || src[j] === '\n' || src[j] === '\r')) j++;
+        while (j < len && /\s/.test(src[j])) j++;
         if (word === 'function' && src[j] === '*') {
           j++;
-          while (j < len && (src[j] === ' ' || src[j] === '\t' || src[j] === '\n' || src[j] === '\r')) j++;
+          while (j < len && /\s/.test(src[j])) j++;
         }
+        if (j < len && isIdentStart(src[j])) {
+          const idStart = j;
+          j++;
+          while (j < len && isIdentPart(src[j])) j++;
+          names.push(src.slice(idStart, j));
+        }
+      }
+
+      if (depth === 0 && parenDepth === 0 && prevChar !== '.' && (word === 'const' || word === 'let' || word === 'var')) {
+        let j = i;
+        while (j < len && /\s/.test(src[j])) j++;
         if (j < len && isIdentStart(src[j])) {
           const idStart = j;
           j++;
@@ -331,6 +358,21 @@ function scanTopLevelDeclarations(code) {
     i++;
   }
 
+  // The token scanner above covers ordinary top-level declarations. Add the
+  // binding shapes it cannot see from the first identifier alone without ever
+  // treating initializer identifiers as declarations.
+  for (const match of src.matchAll(/^(?:const|let|var)\s+\{([\s\S]*?)\}\s*=/gm)) {
+    for (const rawPart of match[1].split(',')) {
+      const part = rawPart.trim().replace(/^\.\.\./, '');
+      const alias = /^[A-Za-z_$][\w$]*\s*:\s*([A-Za-z_$][\w$]*)$/.exec(part);
+      const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(part);
+      if (alias) names.push(alias[1]);
+      else if (shorthand) names.push(shorthand[1]);
+    }
+  }
+  for (const match of src.matchAll(/^(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=[^;\n]*;/gm)) {
+    for (const extra of match[0].matchAll(/,\s*([A-Za-z_$][\w$]*)\s*=/g)) names.push(extra[1]);
+  }
   return names;
 }
 
@@ -571,6 +613,76 @@ function compactBundleModule(code, relPath) {
   return compacted;
 }
 
+function parseLocalModuleContract(code, relPath) {
+  const source = String(code || '').replace(/\r\n/g, '\n');
+  const imports = [];
+  const requireRe = /^const\s+\{([\s\S]*?)\}\s*=\s*require\(['"]((?:\.\.?\/)+[^'"]+)['"]\);/gm;
+  let match;
+  while ((match = requireRe.exec(source))) {
+    const bindings = match[1].split(',').map(part => part.trim()).filter(Boolean).map(part => {
+      const alias = /^([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)$/.exec(part);
+      return alias ? { imported: alias[1], local: alias[2] } : { imported: part, local: part };
+    });
+    imports.push({ request: match[2], bindings });
+  }
+
+  const exportMatch = /module\.exports\s*=\s*\{([\s\S]*?)\};\s*$/.exec(source);
+  if (!exportMatch) throw new Error(`[build.js] Missing final module.exports object in ${relPath}`);
+  const exportBody = exportMatch[1].replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const exports = new Map();
+  for (const rawPart of exportBody.split(',')) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const alias = /^([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)$/.exec(part);
+    const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(part);
+    if (alias) exports.set(alias[1], alias[2]);
+    else if (shorthand) exports.set(shorthand[1], shorthand[1]);
+  }
+  return { imports, exports };
+}
+
+function resolveLocalRequireRelPath(fromRelPath, request) {
+  const base = path.posix.dirname(String(fromRelPath).replace(/\\/g, '/'));
+  let resolved = path.posix.normalize(path.posix.join(base, request));
+  if (!path.posix.extname(resolved)) resolved += '.js';
+  return resolved;
+}
+
+function assertImportedSymbolsExist(fileEntries) {
+  const contracts = new Map();
+  for (const entry of fileEntries || []) {
+    if (!entry || !entry.relPath) continue;
+    const rawCode = entry.rawCode == null ? entry.strippedCode : entry.rawCode;
+    contracts.set(entry.relPath, {
+      ...parseLocalModuleContract(rawCode, entry.relPath),
+      declarations: new Set(scanTopLevelDeclarations(stripCommonJs(rawCode, entry.relPath)))
+    });
+  }
+  for (const entry of fileEntries || []) {
+    if (!entry || !entry.relPath) continue;
+    const contract = contracts.get(entry.relPath);
+    for (const imp of contract.imports) {
+      const target = resolveLocalRequireRelPath(entry.relPath, imp.request);
+      const targetContract = contracts.get(target);
+      if (!targetContract) {
+        throw new Error(`[build.js] Local import target missing from build order: ${entry.relPath} -> ${target}`);
+      }
+      for (const binding of imp.bindings) {
+        if (!targetContract.exports.has(binding.imported)) {
+          throw new Error(`[build.js] Missing imported symbol: ${entry.relPath} imports "${binding.imported}" from ${target}, which does not export "${binding.imported}"`);
+        }
+      }
+    }
+  }
+  for (const [relPath, contract] of contracts) {
+    for (const [exported, local] of contract.exports) {
+      if (!contract.declarations.has(local) && !contract.imports.some(imp => imp.bindings.some(binding => binding.local === local))) {
+        throw new Error(`[build.js] Exported symbol is not declared or imported: ${relPath} exports "${exported}"`);
+      }
+    }
+  }
+}
+
 function assertNoTopLevelCollisions(fileEntries) {
   const declared = new Map();
   for (const entry of fileEntries || []) {
@@ -590,6 +702,12 @@ function buildEdition(opts) {
   const isDev = Boolean(opts && opts.isDev);
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   const order = isDev ? ORDER_DEV : ORDER_PLAYER;
+  for (const relPath of order) {
+    const absolutePath = path.join(SRC, relPath);
+    if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
+      throw new Error(`[build.js] Build order references missing module: ${relPath}`);
+    }
+  }
   if (!order.includes('ui/map/mapCustomLandmarks.js') && /require\(['"]\.\/mapCustomLandmarks['"]\)/.test(fs.readFileSync(path.join(SRC, 'ui/map/mapVeilAndFx.js'), 'utf8'))) {
     throw new Error('mapVeilAndFx requires missing ui/map/mapCustomLandmarks.js');
   }
@@ -597,8 +715,9 @@ function buildEdition(opts) {
 
   const fileEntries = order.map(f => {
     const raw = fs.readFileSync(path.join(SRC, f), 'utf8');
-    return { relPath: f, strippedCode: stripCommonJs(raw, f) };
+    return { relPath: f, rawCode: raw, strippedCode: stripCommonJs(raw, f) };
   });
+  assertImportedSymbolsExist(fileEntries);
   assertNoTopLevelCollisions(fileEntries);
   const parts = fileEntries.map(e => isDev ? e.strippedCode : compactBundleModule(e.strippedCode, e.relPath));
   const editionName = isDev ? 'dev' : 'player';
@@ -780,6 +899,6 @@ function build(opts) {
   return { player, dev, loader, manifest, outputDir };
 }
 
-module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, stripCommonJs, assertNoTopLevelCollisions, UI_MODULES };
+module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, stripCommonJs, scanTopLevelDeclarations, parseLocalModuleContract, assertImportedSymbolsExist, assertNoTopLevelCollisions, UI_MODULES, CATALOG_MODULES, ORDER_PLAYER, ORDER_DEV, createDevOrder };
 
 if (require.main === module) build();

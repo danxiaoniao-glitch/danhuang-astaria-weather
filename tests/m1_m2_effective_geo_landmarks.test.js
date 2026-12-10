@@ -90,9 +90,11 @@ test('A02: deterministic merge, live identity, validation, resurrection and cach
 
 test('A03: actual scan reads disabled metadata from mounted books, retains failed reads, and drops stale chats',async()=>{
   const unified=entries(require('../worldbooks/世界的世界书.json'));
-  const realWeather=unified.filter(row=>/^\[DLC\]\[(?:天气|灾厄)\]/.test(row.comment));
-  const realMonsters=unified.filter(row=>row.comment.startsWith('[DLC][魔物]'));
-  const realPhenomena=unified.filter(row=>row.comment.startsWith('[DLC][现象]'));
+  const volume=domain=>{
+    const rows=unified.filter(row=>row.comment.startsWith(`[DLC][总集][${domain}]`));
+    assert.ok(rows.length,`missing ${domain} pack`);return rows;
+  };
+  const realWeather=volume('天象'),realMonsters=volume('生物'),realPhenomena=volume('现象');
   const bindings={primary:'weather',additional:['creature'],chat:'phenomena',global:['geo']};
   const books={weather:realWeather,creature:realMonsters,phenomena:realPhenomena,geo:[{uid:0,disable:true,comment:'[DLC][地理] test',content:`<%# astaria-geo-patch:v1 ${JSON.stringify({...scopePatch,patchId:'only-geo-marker'})} %>`}]};
   const before=JSON.stringify([realWeather,realMonsters,realPhenomena]);const f=makeRuntime({bindings,books});

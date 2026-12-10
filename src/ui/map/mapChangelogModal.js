@@ -7,7 +7,6 @@ const {
   AW_CHANGELOG_BUILT_VER_KEY,
   getUiStorage
 } = require('../host/domUtils');
-const { SCRIPT_VERSION } = require('../../versioning');
 const { resolveCodexOwnerDoc, mountOverlayPortal } = require('../host/docBridge');
 
 const BUILT_IN_CHANGELOG_V155 = [
@@ -17,12 +16,31 @@ const BUILT_IN_CHANGELOG_V155 = [
   '关闭视觉界面不会影响世界书同步、五大类生态推演、虚拟蓝灯唤醒与剧情运行。即便把前端界面全部关掉，后台也会照常运转一切核心内容。请根据设备性能与个人阅读习惯按需开启。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.1.2》',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.1.4》',
   '无额外 API 调用，日常 Token 稳居 1000 以内。单脚本日常静态底色实测约 300 至 400 Tokens，连同常驻世界天象总览日常合计约 580 至 680 Tokens；按需唤醒默认 800 Tokens 封顶护栏，最高支持开放至 4000 Tokens。',
   '',
-  '从单一气象蜕变为五大类活世界底座（天象、现象、魔物、植物、材料，图鉴合编为四大分页外加总控）：由 1.6.2 的 106 条纯天气脚本全面重构升级为 80 余个内核与界面模块；主世界书内置 249 条（248 启用），配合可选独立魔兽拓展 112 条（111 启用全配图生灵），支持单条散装世界书与 5 合 1 总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
+  '从单一气象蜕变为五大类活世界底座（天象、现象、魔物、植物、材料，图鉴合编为四大分页外加总控）：由 1.6.2 的 106 条纯天气脚本全面重构升级为 106 个内核与界面模块；主世界书内置 249 条（248 启用），配合可选独立拓展条目，支持单条散装世界书与 5 合 1 总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
   '',
   '四大独立前端模块：掌中星轨典籍（图鉴、制作台与总控）、地图世界视图、正文随文浮窗、旅途手账本。',
+  '',
+  '---',
+  '## v2.1.4 性能大跃迁、远景交互完善与全链路解耦加固',
+  '',
+  '一、图鉴与点亮卡响应大幅提升：复用对外冻结 DTO 与共享引用，结合世界书扫描和披露索引缓存，避免点击图鉴点亮条时重复全量深拷贝与同步重绘整页 HUD；移除易被浏览器扩展悬停误触的卡片内联事件，改用统一委托与轻路径跳转，点开图鉴从十余秒降至毫秒级。',
+  '',
+  '二、远景发现卡交互全面补全：修复翻面读取远景钩子时意外显示 [object Object] 的问题，翻面时会按当前天气与现场事件动态刷新远景描述；循迹近观与拨雾一探究竟不再提前掀开立绘剪影，改为可随时二次点击撤销的下轮近观预约；预约后自动将防剧透行动引导短句写入酒馆输入框，未解锁绝不泄露真名，撤销时精准撤回引导句并完整保留玩家自写文字。',
+  '',
+  '三、生态披露、地理与资源制作台统一升级：统一生态、魔物雷达与近郊定位呈现，完善 V2.2 地理规范中的 13 大区、53 子区与 208 细分节点，并加固启动期版本检查与更新红点检测；补全植物与材料制作台的结构化 XSM 规则编辑与校验，统一五大域声明式注册和快插拔架构，收紧虚拟蓝灯唤醒、伴生轨门控与披露账本回滚一致性。',
+  '',
+  '四、双页图鉴细节与内存泄漏彻底收口：修复图鉴页脚被书页边阴影压住与外扩阴影视觉瑕疵；全面清理图鉴、浮层、HUD 挂件与制作台在卸载或切换时的 DOM、定时器与事件监听残留，杜绝重复挂载和长时间游玩后的持续卡顿。',
+  '',
+  '---',
+  '## v2.1.3 体验与引擎修复',
+  '',
+  '一、修复流式输出期间 <world_appear> 与 <books_info> 卡片随分片反复闪刷问题：流式期间冻结渲染，结束后等待 500ms 稳态期一次性出卡。',
+  '二、放开「仅图鉴」条目在聊天正文点名时的被动虚拟蓝灯唤醒，同时保持其严格不进入随机遭遇/刷新池。',
+  '三、统一植物本区概率与伴生概率显示，支持伴生概率优先排序，仅图鉴条目统一压底，并补全渐进式披露 {解锁状态} 标记。',
+  '四、解除脚本与世界书版本上限强绑校验，保留最低兼容下限；本地更高版本世界书不再误报过旧或弹出红点，并完善五档权重区间稀有度推导。',
   '',
   '---',
   '## v2.1.2 手机端图鉴显示热修复',
@@ -166,7 +184,7 @@ function createMapChangelogModal(ctx) {
 
   function checkAutoPopupChangelog() {
     const opts = getOpts();
-    return syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
+    return syncBuiltInChangelog(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '1.6.2');
   }
 
   function formatFeedbackMarkdown(curVer) {
@@ -226,7 +244,7 @@ function createMapChangelogModal(ctx) {
       }
     };
     UI.changelogModal = cm;
-    syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
+    syncBuiltInChangelog(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '1.6.2');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_V155);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();

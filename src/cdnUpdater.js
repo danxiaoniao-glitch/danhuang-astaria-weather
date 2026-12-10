@@ -3,7 +3,7 @@ const { logTextFloatDebug } = require('./hostResolver');
 
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const { SCRIPT_VERSION, fetchRemoteVersionTags, evaluateUpdateState, compareSemVer, parseSemVer } = require('./versioning');
+const { SCRIPT_VERSION, readRemoteTagsCache, fetchRemoteVersionTags, evaluateUpdateState, compareSemVer, parseSemVer } = require('./versioning');
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const CDN_SCRIPT_REF_PATTERN = /^(\s*\/\/\s*@ref[ \t]+)([^\s*]+)/im;
@@ -403,7 +403,14 @@ function createCdnVersionChecker(host, getWorldbookReport, onUpdate, fetcher) {
     const cfg = loadCdnConfig(host);
     const repo = cfg.repo || DEFAULT_CDN_REPO;
     const isLoopback = Boolean(readLocalCdnUrl(repo));
-    const remote = !isLoopback && cachedRepo === repo ? remoteReport : null;
+    let remote = null;
+    if (!isLoopback) {
+      if (cachedRepo === repo && remoteReport) remote = remoteReport;
+      else {
+        const cached = readRemoteTagsCache(getStorageSafe(host), repo, Date.now());
+        if (cached) remote = { ...cached, ok: true, source: 'cache', originSource: cached.source || 'github', fromCache: true };
+      }
+    }
     const state = evaluateUpdateState({ wbReport: getWorldbookReport(), remoteReport: remote });
     return { ...state, localVersion: SCRIPT_VERSION, targetVersion: cfg.targetVersion, isLoopback,
       sameVersion: normalizeCdnRef(cfg.targetVersion) === normalizeCdnRef(SCRIPT_VERSION),

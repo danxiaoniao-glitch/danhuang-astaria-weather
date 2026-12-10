@@ -11,7 +11,7 @@ const {
 const {
   studioClampNum,
   studioNormalizeImageUrlInput,
-  parseStudioYamlFields,
+  studioReadEntryFields,
   triggerStudioJsonDownload,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
@@ -20,18 +20,10 @@ const {
   resolveStudioSubRegionOptions,
   normalizeStudioSubRegionIds
 } = require('./studioShared');
-const {
-  DOMAIN_SIGNAL_PRESETS,
-  listDomainSignals,
-  getDomainSignal,
-  resolveSignalOptions,
-  normalizeCustomRule
-} = require('../../domainSignals');
-const { readAstariaRuleBlock } = require('../../weatherRuleEngine');
 
 const DEFAULT_CUSTOM_ENABLED_SIGNALS = ['axis.temperature', 'axis.moisture', 'axis.mana'];
 
-function deriveDependsOnDomains(enabledSignals) {
+function deriveDependsOnDomains(enabledSignals, api) {
   const deps = new Set();
   (Array.isArray(enabledSignals) ? enabledSignals : []).forEach(id => {
     if (typeof id !== 'string') return;
@@ -39,7 +31,7 @@ function deriveDependsOnDomains(enabledSignals) {
     else if (id.startsWith('upstream.weather')) deps.add('weather');
     else if (id.startsWith('upstream.creature')) deps.add('creature');
     else {
-      const spec = getDomainSignal(id);
+      const spec = api?.authoring?.getDomainSignal?.(id);
       if (spec && Array.isArray(spec.dependsOnDomains)) {
         spec.dependsOnDomains.forEach(d => deps.add(d === 'phenomena' ? 'phenology' : d));
       }
@@ -50,6 +42,12 @@ function deriveDependsOnDomains(enabledSignals) {
 
 function createManifestAndCustomPlugin(deps) {
   const { getUI, getHost, getOpts, syncSavedEntryToCodex, setActiveStatus, triggerRender } = deps;
+  const authoringApi = () => getOpts()?.api?.authoring;
+  const getDomainSignal = id => authoringApi()?.getDomainSignal?.(id) || null;
+  const listDomainSignals = () => authoringApi()?.listDomainSignals?.() || [];
+  const resolveSignalOptions = id => authoringApi()?.resolveSignalOptions?.(id) || [];
+  const normalizeCustomRule = raw => authoringApi()?.normalizeCustomRuleValue?.(raw) || {};
+  const readAstariaRuleBlock = (content, protocol = 'rules', options = {}) => authoringApi()?.readRuleBlock?.(content, protocol, options) || {};
 
   function createDefaultManifestForm(baseBook) {
     return {
@@ -104,7 +102,7 @@ function createManifestAndCustomPlugin(deps) {
         if (fd && !fd.slot) fd.slot = inferCustomFieldSlot(fd, idx, mf.fields);
       });
     }
-    mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals);
+    mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals, getOpts()?.api);
     return mf;
   }
 
@@ -136,7 +134,7 @@ function createManifestAndCustomPlugin(deps) {
     const enabledSignals = Array.isArray(mf.enabledSignals) && mf.enabledSignals.length
       ? [...new Set(mf.enabledSignals.filter(s => typeof s === 'string' && s.trim()))]
       : [...DEFAULT_CUSTOM_ENABLED_SIGNALS];
-    const dependsOnDomains = deriveDependsOnDomains(enabledSignals);
+    const dependsOnDomains = deriveDependsOnDomains(enabledSignals, getOpts()?.api);
     const resolvedLayout = resolveCustomManifestLayout({ fields, layout: mf.layout });
     const validFieldKeys = new Set(fields.map(f => f.key));
     const layout = {
@@ -249,7 +247,7 @@ function createManifestAndCustomPlugin(deps) {
     if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
     const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || entry.sourceContent || '';
-    const parsed = parseStudioYamlFields(rawBody);
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, rawBody, entry.name || '');
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
     xf.sourceContent = rawBody;
     xf.sourceEntry = entry.rawEntry || entry.sourceEntry || (rawBody ? { comment: entry.comment || entry.title, content: rawBody } : undefined);
@@ -602,7 +600,7 @@ function createManifestAndCustomPlugin(deps) {
 
   function renderManifestSignalSelectorHtml(mf, opts) {
     const allSignals = (opts.api?.authoring?.listDomainSignals ? opts.api.authoring.listDomainSignals() : listDomainSignals()) || [];
-    const presets = (opts.api?.authoring?.getDomainSignalPresets ? opts.api.authoring.getDomainSignalPresets() : DOMAIN_SIGNAL_PRESETS) || {};
+    const presets = authoringApi()?.getDomainSignalPresets?.() || {};
     const enabledSet = new Set(Array.isArray(mf.enabledSignals) ? mf.enabledSignals : DEFAULT_CUSTOM_ENABLED_SIGNALS);
 
     const groups = [
@@ -631,7 +629,7 @@ function createManifestAndCustomPlugin(deps) {
       </div>`;
     }).join('');
 
-    const depsList = deriveDependsOnDomains(Array.from(enabledSet));
+    const depsList = deriveDependsOnDomains(Array.from(enabledSet), getOpts()?.api);
     return `<details class="aw-dev-rule-box" data-aw-dev-m-signals-box="1" open>
       <summary>本域启用的触发条件维度（已选 ${enabledSet.size} 项 · 写词条时自动生成控件）</summary>
       <div class="aw-dev-rule-body">
@@ -819,14 +817,14 @@ function createManifestAndCustomPlugin(deps) {
       };
     });
 
-    const presets = (opts.api?.authoring?.getDomainSignalPresets ? opts.api.authoring.getDomainSignalPresets() : DOMAIN_SIGNAL_PRESETS) || {};
+    const presets = authoringApi()?.getDomainSignalPresets?.() || {};
     formDiv.querySelectorAll('[data-aw-dev-m-preset]').forEach(btn => {
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const pName = btn.getAttribute('data-aw-dev-m-preset');
         if (pName && Array.isArray(presets[pName])) {
           mf.enabledSignals = [...presets[pName]];
-          mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals);
+          mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals, getOpts()?.api);
           rebuildStudio();
         }
       };
@@ -841,7 +839,7 @@ function createManifestAndCustomPlugin(deps) {
         if (chk.checked) set.add(sigId);
         else set.delete(sigId);
         mf.enabledSignals = Array.from(set);
-        mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals);
+        mf.dependsOnDomains = deriveDependsOnDomains(mf.enabledSignals, getOpts()?.api);
         const lbl = chk.parentElement;
         if (lbl && lbl.classList) {
           if (chk.checked) lbl.classList.add('aw-chip--on');

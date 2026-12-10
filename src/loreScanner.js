@@ -1,6 +1,6 @@
 const { weatherLegacyPresets, META_SKIP_NAMES, MICRO_NAMES, SOVEREIGN_NAMES, GRACE_NAMES, CELESTIAL_NAMES, MANA_NAMES, EXAMPLE_PAREN_RE, RHETORICAL_EXAMPLE_RE, MACRO_BROAD_ALIASES, DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, weatherPrunePresetConstraints, weatherMergeDossierRule, parseWeatherEffectFields } = require('./weatherRuleEngine');
-const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR, w3CompileRules } = require('./xsmYamlCompiler');
+const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR, w3CompileRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 const { readWorldbookEnvironmentText } = require('./environmentTextConfig');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
@@ -197,7 +197,7 @@ const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, 
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
-const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频度', '生态族']);
+const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw._isPackedBlock ? raw._packSourceUid ?? String(raw.comment||raw.name||'') : raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
@@ -253,14 +253,15 @@ function w3ReadDossier(raw) {
     const directChildren=children.filter(c=>c.indent===childIndent);
     return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine))};
   }
-  const records=Object.create(null),fields=Object.create(null);
+  const records=Object.create(null),fields=Object.create(null),recordList=[];
   for(const [i,r] of direct.entries()){
     const record = readRecord(r === child && recoveredFirstField ? { ...r, indent } : r, direct[i + 1]?.line ?? lines.length + 1);
     records[r.key]=record;fields[r.key]=record.text;
+    recordList.push({...record,rawText:lines.slice(record.line-1,record.endLine).join('\n').trimEnd()});
   }
   const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
   const w3=['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  const result={w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings};
   if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
   return result;
 }
@@ -300,6 +301,13 @@ function normalizeMacroCategory(rawCategory, entryName = '', fallbackLabel = '�
   return prefix || fallbackLabel;
 }
 
+function loreCreatureMacroCategory(classification) {
+  const [kind, subtype = ''] = String(classification || '').trim().split(/\s*[-－—·]\s*/);
+  if (/^自然/.test(kind)) return /^(亚龙|传说级)/.exec(subtype)?.[1] || '自然';
+  if (/^人造造物/.test(kind)) return '魔造';
+  return /^(亚龙|元素|不死|异种|魔造|传说级)/.exec(kind)?.[1] || null;
+}
+
 function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3ReadDossier(raw)) {
   if(!classification||!dossier.w3&&classification.role==='entry')return null;
   const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
@@ -310,18 +318,23 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   const rawCategory = resourceFallback
     ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
     : fields['植物分类'] || fields['材料分类'] || fields['生物分类'] || '';
-  const admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,defaultChannel:resourceFallback?'impact_only':undefined,hasPoolPrerequisites:entry=>{
+  let admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,subkind,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,hasPoolPrerequisites:()=>{
+    if(subkind==='plant') return true; // The regional resource gates decide local eligibility.
     if(domain==='creature') return Number.isFinite(Number(fields['生命层级']))||Boolean(fields['三维偏好']||fields['三维约束']);
     if(domain==='phenology') return Boolean(compiled?.patch?.slotGates?.length||fields['安全度']||fields['安全']);
     return Boolean(fields['天象层级']||fields['气象层级']||fields['现象分类']||fields['现象归卷']);
-  },classifyChannel:entry=>domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?(/魔宠|使魔|伴生/.test(String(fields['生物分类']||''))?'companion':'wild_encounter'):'impact_only'}):null;
-  const geoScope = role==='entry' ? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
+  }}):null;
+  if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
+  const geoScope = role==='entry' ? compiled.geoScope ?? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
+    ...(compiled?{xsm:compiled,geoDenied:compiled.geoDenied,diagnostics:compiled.diagnostics}:{}),
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
     impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
-    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) } : { category: rawCategory }),
+    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) }
+      : domain === 'creature' && role === 'entry' ? { classification: rawCategory, category: loreCreatureMacroCategory(rawCategory) || rawCategory }
+        : { category: rawCategory }),
     allowedMonths:compiled?.patch.monthSpec?.allowedMonths||[],excludedMonths:compiled?.patch.monthSpec?.excludedMonths||[],
     allowedPeriods:compiled?.patch.periodSpec?.allowedPeriods||[],biomeIds:compiled?.patch.biomeIds||[],
     occultProperty:fields['性质与神秘学定性']||null,
@@ -338,6 +351,25 @@ function readLoreDossier(body, domain, name, naturalSplit) {
   const split=naturalSplit||splitEntrySections(body,domain);
   const normalizedBody = stripWorkshopMeta(split.narrativeBody);
   const parsed = parseIndentedFields(normalizedBody, { indent: split.sections[0]?.indent ?? 0 });
+  const headers = parsed.lineEntries.filter(entry => entry.key);
+  const [intro, shell, child] = headers;
+  const isNamedShell = key => key === name || (domain === 'weather' && /^.+天象[-－]/.test(key));
+  // Pack expansion preserves the authored card verbatim. Reuse the W3 reader's
+  // structure and note extraction, only for a positively identified dossier shell.
+  if (intro?.value && shell && !shell.value && shell.indent === intro.indent && child?.indent > shell.indent
+      && !loreW3IsIndentKey(intro.key) && !loreW3IsIndentKey(shell.key) && isNamedShell(shell.key)) {
+    const dossier = w3ReadDossier(normalizedBody);
+    if (dossier.parent === shell.key && dossier.note && dossier.recordList.length) {
+      const recordList = dossier.recordList;
+      const cardIndent = Math.min(...recordList.map(record => record.indent));
+      const cardMargin = new RegExp(`^[ \\t]{0,${cardIndent}}`, 'gm');
+      const publicBody = recordList.filter(record => !loreScannerPrivateDossierFields.has(record.key))
+        .map(record => record.rawText.replace(cardMargin, '')).join('\n');
+      const sceneText = ['景象', '场景表现', '天象表现', '现象表现', '外观特征', '核心定义'].map(key => dossier.fields[key]).find(Boolean);
+      return { fields: dossier.fields, recordList, summary: firstSentence(sceneText), travelerNoteLabel: dossier.note.label,
+        travelerNote: dossier.note.text, publicBody, parseWarnings: dossier.warnings, unwrapped: true };
+    }
+  }
   const fields = Object.create(null);
   let first = true, afterCategory = false, key, indent, noteLabel = '', note = false;
   const noteLines = [], publicLines = [];
@@ -348,7 +380,7 @@ function readLoreDossier(body, domain, name, naturalSplit) {
     if (m && (key == null || afterCategory || m[1].length <= indent)) {
       key = m[2]; indent = m[1].length;
       // Actual weather books start with 自然天象-流星雨: etc.; generated phenomenon drafts with 名称:.
-      if (first && !m[3].trim() && (key === name || (domain === 'weather' && /^.+天象[-－]/.test(key)))) {
+      if (first && !m[3].trim() && isNamedShell(key)) {
         key = undefined; afterCategory = domain === 'weather'; publicLines.push(line); continue;
       }
       const fieldIndent=split.sections[0]?.indent??0;
@@ -809,7 +841,8 @@ function parseLoreEntries(rawEntries, opts) {
     const dossierScope=compiledDossier?.geo?.dossierScope || w3Entity?.geoScope;
     const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&dossierScope?.declared?dossierScope:null;
     const cadence = Object.fromEntries(loreScannerAdmissionFields.map(key => [key, w3Entity?.fields?.[key] || fields[key] || extractField(body, [key])]));
-    const admission=poolAdmResolve({name,body:content,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
+    let admission=poolAdmResolve({name,body,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
+    if((hasNatural&&natural.hasErrors)||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     if (admission.poolEligible === false) {
       rule.pool = { ...rule.pool, randomEligible: false };
       delete rule.pool.priorityStep;
@@ -932,7 +965,9 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const allEntries = [];
   const books = [];
   const cache = scanOpts.cache && typeof scanOpts.cache === 'object' ? scanOpts.cache : null;
-  let allUnchanged = Boolean(cache?.catalog && cache?.bookNames && cache.bookNames.size === bookNames.size && [...bookNames].every(name => cache.bookNames.has(name)));
+  const cachedNames = cache?.bookNames;
+  let allUnchanged = Boolean(cache?.catalog && cachedNames?.size === bookNames.size
+    && [...bookNames].every(name => cachedNames.has(name)));
   let cacheValid = true;
   const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([
     entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disabled, entry.disable,
@@ -958,12 +993,12 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  if (cache && allUnchanged && typeof onRawEntries !== 'function') {
-    cache.bookNames = new Set(bookNames);
-    report({ status: 'completed', books, rawEntryCount: cache.catalog.all.length, totalCount: cache.catalog.all.length,
-      enabledCount: cache.catalog.enabled.length, firstEnabledNames: cache.catalog.enabled.slice(0, 5).map(entry => entry.name),
-      warnings: cache.catalog.scanWarnings || [] , cached: true });
-    return cache.catalog;
+  if (cache && allUnchanged && (scanOpts.reuseRawProjection || typeof onRawEntries !== 'function')) {
+    const catalog = cache.catalog;
+    report({ status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
+      enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
+      warnings: cache.warnings || catalog.scanWarnings || [], cached: true });
+    return catalog;
   }
   const environmentText = readWorldbookEnvironmentText(allEntries);
   const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, { ...scanOpts, books, environmentText }) : null;
@@ -975,6 +1010,7 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   // The domain callback may return a prebuilt multi-domain catalog, so collect
   // warnings from the same cached dossier objects without reparsing their text.
   const warnings = allEntries.flatMap(raw => w3ReadDossier(raw).warnings || []);
+  if (cache) cache.warnings = warnings;
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
@@ -1042,7 +1078,7 @@ module.exports = {
   DEFAULT_WEATHER_BRACKET,
   extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
   rememberLoreAuthorSource,getLoreAuthorSource,
-  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory,
+  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, loreCreatureMacroCategory,
   parseLoreEntries, expandWorldbookPackRows, loreScannerAliases,
   scanActiveWorldbooks,
   findBracketedLoreTerms, findWinningLoreTerms,

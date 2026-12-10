@@ -7,11 +7,6 @@ const { clientToCanvasPx, canvasPxToNorm, resolveLiveMapTransform } = require('.
 const { bindPointerDragSession, bindUnifiedResizeGrip, renderResizeGripHtml, shieldOverlayEvents } = require('../host/gestureKit');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
 const { renderUiIcon } = require('../../icons');
-const {
-  getEffectiveGeo,
-  locateNormalizedPoint,
-  getSubRegionShape
-} = require('../../effectiveGeo');
 
 const AW_LM_KINDS = Object.freeze([
   { id: 'camp', label: '临时营地', icon: 'campfire', badge: '营', mode: 'delta', val: 15, sanctuary: false },
@@ -96,6 +91,7 @@ function createMapCustomLandmarks(ctx) {
   let mountedDoc = null;
   let storeUnsub = null;
   let rafId = null;
+  const pinDragDisposers = new Set();
   let lastKnownFloor = undefined;
   let lastKnownChatSig = '';
   let cachedItems = [];
@@ -123,42 +119,19 @@ function createMapCustomLandmarks(ctx) {
   }
 
   function queryEffectiveGeo() {
-    const env = getEnvApi();
-    if (env && typeof env.getEffectiveGeo === 'function') {
-      try { return env.getEffectiveGeo(); } catch (e) { /* fallback */ }
-    }
-    if (typeof getEffectiveGeo === 'function') {
-      try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
-    }
-    return {
-      regions: REGIONS,
-      regionById: REGION_BY_ID,
-      subRegionById: SUBREGION_BY_ID,
-      subRegionRedirects: {}
-    };
+    try { return getEnvApi()?.getEffectiveGeo?.() || null; } catch (e) { return null; }
   }
 
   function queryLocatePoint(nx, ny) {
-    const env = getEnvApi();
-    const fn = (env && typeof env.locateNormalizedPoint === 'function')
-      ? env.locateNormalizedPoint
-      : (typeof locateNormalizedPoint === 'function' ? locateNormalizedPoint : null);
-    if (fn) {
-      try { return fn(nx, ny); } catch (e) { /* fallback */ }
-    }
-    const r0 = REGIONS[0] || { id: 'augustium', subRegions: [{ id: 'augustium_capital' }] };
-    return { regionId: r0.id, subRegionId: (r0.subRegions[0] && r0.subRegions[0].id) || '', source: 'anchor' };
+    const fn = getEnvApi()?.locateNormalizedPoint;
+    if (!fn) return null;
+    try { return fn(nx, ny); } catch (e) { return null; }
   }
 
   function querySubRegionShape(subId) {
-    const env = getEnvApi();
-    const fn = (env && typeof env.getSubRegionShape === 'function')
-      ? env.getSubRegionShape
-      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
-    if (fn && subId) {
-      try { return fn(subId); } catch (e) { /* fallback */ }
-    }
-    return null;
+    const fn = getEnvApi()?.getSubRegionShape;
+    if (!fn || !subId) return null;
+    try { return fn(subId); } catch (e) { return null; }
   }
 
   function resolveInteriorPointForSubRegion(subId) {
@@ -400,11 +373,12 @@ function createMapCustomLandmarks(ctx) {
     const doc = UI.doc || mountedDoc;
     if (!hostEl || !doc) return;
 
-    const geo = queryEffectiveGeo();
+    const geo = queryEffectiveGeo() || {};
     const nextIds = new Set(cachedItems.map(x => x.id));
 
     for (const [oldId, el] of pinElById.entries()) {
       if (!nextIds.has(oldId)) {
+        try { if (typeof el._awLmPinDragCleanup === 'function') el._awLmPinDragCleanup(); } catch (e) { /* ignore */ }
         try { if (typeof el.remove === 'function') el.remove(); } catch (e) { /* ignore */ }
         pinElById.delete(oldId);
       }
@@ -468,7 +442,7 @@ function createMapCustomLandmarks(ctx) {
 
   function bindPinEvents(pinEl, lmId) {
     let suppressClickUntil = 0;
-    bindPointerDragSession(pinEl, pinEl, {
+    const disposeDrag = bindPointerDragSession(pinEl, pinEl, {
       enabled: () => {
         const UI = getUI();
         return !(UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) && UI.landmarkDraggingId === lmId;
@@ -498,6 +472,14 @@ function createMapCustomLandmarks(ctx) {
         renderPop(true);
       }
     });
+    let trackedDispose = null;
+    trackedDispose = () => {
+      disposeDrag();
+      pinDragDisposers.delete(trackedDispose);
+      if (pinEl._awLmPinDragCleanup === trackedDispose) pinEl._awLmPinDragCleanup = null;
+    };
+    pinEl._awLmPinDragCleanup = trackedDispose;
+    pinDragDisposers.add(trackedDispose);
     pinEl.onclick = ev => {
       const UI = getUI();
       if (UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) return;
@@ -1445,6 +1427,8 @@ function createMapCustomLandmarks(ctx) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
     mountedCanvas = canvas;
+    if (mountedAnchor && mountedAnchor !== anchor && typeof mountedAnchor._awLmCleanup === 'function') mountedAnchor._awLmCleanup();
+    if (mountedDoc && mountedDoc !== doc && typeof mountedDoc._awLmKeyCleanup === 'function') mountedDoc._awLmKeyCleanup();
     mountedAnchor = anchor;
     mountedDoc = doc;
 
@@ -1549,23 +1533,36 @@ function createMapCustomLandmarks(ctx) {
         state.placementDown = null;
       };
 
-      anchor.addEventListener('pointerdown', ev => {
+      const onAnchorDown = ev => {
         lastDownTs = Date.now();
         onPassiveDown(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('mousedown', ev => {
+      };
+      const onAnchorMouseDown = ev => {
         if (Date.now() - lastDownTs > 50) onPassiveDown(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('pointerup', ev => {
+      };
+      const onAnchorUp = ev => {
         lastUpTs = Date.now();
         onPassiveUp(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('mouseup', ev => {
+      };
+      const onAnchorMouseUp = ev => {
         if (Date.now() - lastUpTs > 50) onPassiveUp(ev);
-      }, { capture: true, passive: true });
-      anchor.addEventListener('pointercancel', onPassiveCancel, { capture: true, passive: true });
+      };
+      const passiveOptions = { capture: true, passive: true };
+      anchor.addEventListener('pointerdown', onAnchorDown, passiveOptions);
+      anchor.addEventListener('mousedown', onAnchorMouseDown, passiveOptions);
+      anchor.addEventListener('pointerup', onAnchorUp, passiveOptions);
+      anchor.addEventListener('mouseup', onAnchorMouseUp, passiveOptions);
+      anchor.addEventListener('pointercancel', onPassiveCancel, passiveOptions);
 
       anchor._awLmCleanup = () => {
+        if (typeof anchor.removeEventListener === 'function') {
+          anchor.removeEventListener('pointerdown', onAnchorDown, passiveOptions);
+          anchor.removeEventListener('mousedown', onAnchorMouseDown, passiveOptions);
+          anchor.removeEventListener('pointerup', onAnchorUp, passiveOptions);
+          anchor.removeEventListener('mouseup', onAnchorMouseUp, passiveOptions);
+          anchor.removeEventListener('pointercancel', onPassiveCancel, passiveOptions);
+        }
+        if (anchor._awLmCleanup) anchor._awLmCleanup = null;
         anchor._awLmAnchorBound = false;
       };
     }
@@ -1573,11 +1570,17 @@ function createMapCustomLandmarks(ctx) {
     // 5. Bind Esc key on doc to cancel placement
     if (!doc._awLmKeyBound && typeof doc.addEventListener === 'function') {
       doc._awLmKeyBound = true;
-      doc.addEventListener('keydown', ev => {
+      const onKeydown = ev => {
         if (ev && ev.key === 'Escape' && UI.landmarkPlacementActive) {
           cancelPlacement();
         }
-      });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc._awLmKeyCleanup = () => {
+        if (typeof doc.removeEventListener === 'function') doc.removeEventListener('keydown', onKeydown);
+        doc._awLmKeyBound = false;
+        doc._awLmKeyCleanup = null;
+      };
     }
 
     // 6. Subscribe to store ['geo', 'landmarks', 'snapshot'] at most once
@@ -1612,6 +1615,10 @@ function createMapCustomLandmarks(ctx) {
       }
       rafId = null;
     }
+    for (const dispose of pinDragDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    pinDragDisposers.clear();
+    if (mountedAnchor && typeof mountedAnchor._awLmCleanup === 'function') mountedAnchor._awLmCleanup();
+    if (mountedDoc && typeof mountedDoc._awLmKeyCleanup === 'function') mountedDoc._awLmKeyCleanup();
     try {
       if (mountedAnchor && typeof mountedAnchor.querySelectorAll === 'function') {
         mountedAnchor.querySelectorAll('#__aw_custom_pins__, #__aw_landmark_pop__, #__aw_landmark_banner__').forEach(el => el.remove());

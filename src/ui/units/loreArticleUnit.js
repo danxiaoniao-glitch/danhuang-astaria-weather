@@ -4,8 +4,7 @@ const {
   unlockAndShareCodexEntry, toggleStoryShareForUnlockedEntry,
   askCodexInStory, openCodexConfirmDialog, readPureChassisGuard, awOverlayWithCodexCache
 } = require('../host/overlayManager');
-const { readLoreDossier, normalizeMacroCategory } = require('../../loreScanner');
-const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
+let awLoreAuthoringApi = null;
 
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
 const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标|编号|状态|刷新模式|入池策略|调度模式)$/;
@@ -48,7 +47,8 @@ function awLoreScheduleCodexCacheWarm(UI, api, signature, fallbacks = {}) {
   UI._codexWarmTimer = setTimeout(() => {
     UI._codexWarmTimer = null;
     if (!UI.codexOpen || UI.destroyed || awLoreCodexCacheSignature(UI) !== signature) { UI._codexWarmSignature = ''; return; }
-    for (const domain of ['phenology']) {
+    const warmDomains = (api.domains?.list?.() || []).filter(domain => domain.capabilities?.includes('inspect')).map(domain => domain.id);
+    for (const domain of warmDomains) {
       try {
         const bucket = awLoreGetCodexCache(UI, domain, signature);
         awLoreWithCodexCache(bucket, () => {
@@ -158,9 +158,8 @@ function loreResolveBuiltinDomain(rawContent, entryOrOpts) {
 function loreSanitizeBuiltinProse(rawContent, entryOrOpts) {
   const str = String(rawContent || '');
   const domain = loreResolveBuiltinDomain(str, entryOrOpts);
-  if (!domain) return str.replace(/<%#[\s\S]*?%>/g, '').trim();
-  if (typeof stripXsmRuleSectionsForProse === 'function') {
-    return stripXsmRuleSectionsForProse(str, domain).trim();
+  if (domain && typeof awLoreAuthoringApi?.authoring?.stripRuleSections === 'function') {
+    try { return awLoreAuthoringApi.authoring.stripRuleSections(domain, str).trim(); } catch (e) { /* conservative prose */ }
   }
   return str.replace(/<%#[\s\S]*?%>/g, '').trim();
 }
@@ -168,42 +167,18 @@ function loreSanitizeBuiltinProse(rawContent, entryOrOpts) {
 function loreDetectDossier(rawContent, entryName, entryOrOpts) {
   const raw = loreSanitizeBuiltinProse(rawContent, entryOrOpts);
   const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
-  const firstLine = (raw.split(/\r?\n/)[0] || '').trim();
-  const hasWeatherHeader = /^.+天象[-－—][^：:]+[：:]\s*$/.test(firstLine);
-  const domainHint = entry
-    ? ((entry.domain === 'phenomena' ? 'phenology' : entry.domain) || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : ((entry.tier || hasWeatherHeader) ? 'weather' : '')))
-    : (typeof entryOrOpts === 'string' ? (entryOrOpts === 'phenomena' ? 'phenology' : entryOrOpts) : (hasWeatherHeader ? 'weather' : ''));
-
+  const domain = loreResolveBuiltinDomain(raw, entryOrOpts);
   let dossier = null;
-  if (domainHint === 'weather' || domainHint === 'phenology') {
-    dossier = readLoreDossier(raw, domainHint, entryName);
+  if (domain && typeof awLoreAuthoringApi?.authoring?.getEntryDossier === 'function') {
+    try { dossier = awLoreAuthoringApi.authoring.getEntryDossier(domain, entry || { name: entryName, content: raw }); } catch (e) { dossier = null; }
   }
-  if (!dossier) {
-    const w = readLoreDossier(raw, 'weather', entryName);
-    if (w.travelerNote || hasWeatherHeader) dossier = w;
-  }
-  if (!dossier) {
-    const p = readLoreDossier(raw, 'phenology', entryName);
-    if (p.travelerNote) dossier = p;
-  }
-  if (!dossier) {
-    dossier = readLoreDossier(raw, domainHint || 'weather', entryName);
-  }
+  dossier = dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '', publicBody: raw };
   const cleanNoteLabel = /^.+天象[-－—]/.test(String(dossier.travelerNoteLabel || '').trim())
     ? ''
     : String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim();
-  const cleanNoteText = cleanNoteLabel
-    ? String((entry && entry.travelerNote) || dossier.travelerNote || '').trim()
-    : '';
-  const cleanPublicBody = dossier.publicBody != null
-    ? loreSanitizeBuiltinProse(dossier.publicBody, entryOrOpts)
-    : raw;
-  return {
-    fields: dossier.fields || {},
-    travelerNoteLabel: cleanNoteLabel,
-    travelerNote: cleanNoteText,
-    publicBody: cleanPublicBody
-  };
+  const cleanNoteText = cleanNoteLabel ? String((entry && entry.travelerNote) || dossier.travelerNote || '').trim() : '';
+  const cleanPublicBody = dossier.publicBody != null ? loreSanitizeBuiltinProse(dossier.publicBody, entryOrOpts) : raw;
+  return { fields: dossier.fields || {}, travelerNoteLabel: cleanNoteLabel, travelerNote: cleanNoteText, publicBody: cleanPublicBody };
 }
 
 function loreParseSections(raw, entryName) {
@@ -905,9 +880,8 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
     || ''
   ).trim();
   const entryName = String(e.name || e.displayName || e.title || '').trim();
-  const rawMacro = typeof normalizeMacroCategory === 'function'
-    ? normalizeMacroCategory(rawCategory, entryName, fallbackLabel)
-    : (rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel);
+  const creatureMacro = dom === 'creature' && /^(?:魔造使魔|魔造生物|人造造物)[-－—]/.test(rawCategory) ? '魔造' : null;
+  const rawMacro = creatureMacro || rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel;
   const macroCategory = String(rawMacro || fallbackLabel)
     .replace(/[（(][^）)]*[）)]/g, '')
     .split(/\s*[-－—~～·/／|｜]\s*/)[0]
@@ -937,6 +911,7 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
 }
 
 function resolveCodexEntryPresentation(api, domain, entry, subkind) {
+  if (api?.authoring) awLoreAuthoringApi = api;
   if (!entry || typeof entry !== 'object') return null;
   const dom = String(domain || entry.domain || '').trim();
   const sk = String(subkind || entry.subkind || entry.subdomain || (dom === 'creature' ? 'monster' : '')).trim();
@@ -1445,6 +1420,7 @@ function bindCodexDetailActions(containerEl, spec) {
 }
 
 function renderCodexDetailCard(spec) {
+  if (spec?.api?.authoring) awLoreAuthoringApi = spec.api;
   const s = spec || {};
   const rootTag = s.rootTag || 'div';
   const rootClass = s.rootClass || 'aw-codex-detail-card';

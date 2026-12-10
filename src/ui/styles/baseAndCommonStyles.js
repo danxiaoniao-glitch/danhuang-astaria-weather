@@ -48,6 +48,7 @@ function getAwBaseAndCommonCss() {
         background: #e11d48;
         border: 1.5px solid var(--theme-card-bg, #fffaf0);
         box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
+        z-index: 1;
         pointer-events: none;
       }
       .aw-tag-pill {

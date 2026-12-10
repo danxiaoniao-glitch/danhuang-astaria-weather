@@ -4,10 +4,7 @@
 
 const { esc, num, setClassFlag } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
-const { parseBracketPair } = require('../../loreScanner');
-const { SCRIPT_VERSION, WORLDBOOK_VERSION, evaluateUpdateState } = require('../../versioning');
 const { isMapViewportVisible } = require('../host/docBridge');
-const { resolveAstariaStorage } = require('../../storageAdapter');
 const { updateWorkbenchShellHeader, renderStudioSubviewIfActive } = require('../units/splitShellUnit');
 
 function createMasterControlCodexPage(ctx) {
@@ -24,7 +21,7 @@ function createMasterControlCodexPage(ctx) {
   const tokenStatsHelper = createTokenStatsHelper({
     getUI,
     getOpts,
-    parseBracketPair,
+    parseBracketPair: raw => getOpts().api?.environment?.parseBracketPair?.(raw),
     pageRegistry: c.pageRegistry
   });
 
@@ -57,36 +54,12 @@ function createMasterControlCodexPage(ctx) {
   function readFrequencyConfig(store, opts) {
     if (typeof store.getTriggerFrequencyConfig === 'function') return store.getTriggerFrequencyConfig();
     if (typeof opts.getTriggerFrequencyConfig === 'function') return opts.getTriggerFrequencyConfig();
-    try {
-      const storage = resolveAstariaStorage(getHost());
-      const saved = JSON.parse(storage?.getItem('aw_freq_regulator_v1') || 'null');
-      if (saved?.version === 1 && FREQUENCY_FIELDS.every(key => Number.isFinite(saved[key]) && saved[key] >= 0 && saved[key] <= 2)) {
-        if (Object.hasOwn(FREQUENCY_PRESETS, saved.preset)) return defaultFrequency(saved.preset);
-        return { version: 1, preset: 'custom', ...Object.fromEntries(FREQUENCY_FIELDS.map(key => [key, saved[key]])) };
-      }
-    } catch (e) { /* use balanced defaults for damaged or unavailable storage */ }
     return defaultFrequency('balanced');
   }
   async function writeFrequencyConfig(store, opts, partial) {
     if (typeof store.setTriggerFrequencyConfig === 'function') return store.setTriggerFrequencyConfig(partial);
     if (typeof opts.setTriggerFrequencyConfig === 'function') return opts.setTriggerFrequencyConfig(partial);
-    const current = readFrequencyConfig({}, {});
-    const preset = partial?.preset;
-    if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(FREQUENCY_PRESETS, preset)) throw new RangeError('未知触发频率档位');
-    const next = preset && preset !== 'custom' ? defaultFrequency(preset) : { ...current };
-    for (const key of FREQUENCY_FIELDS) {
-      if (!Object.hasOwn(partial || {}, key)) continue;
-      const value = Number(partial[key]);
-      if (!Number.isFinite(value) || value < 0 || value > 2) throw new RangeError('触发频率超出有效范围');
-      next[key] = Math.round(value * 10) / 10;
-      next.preset = 'custom';
-    }
-    if (preset === 'custom') next.preset = 'custom';
-    const storage = resolveAstariaStorage(getHost());
-    if (typeof storage?.setItem !== 'function') throw new Error('无法持久化触发频率');
-    storage.setItem('aw_freq_regulator_v1', JSON.stringify(next));
-    await patchSharedPrefs({});
-    return next;
+    throw new Error('当前环境缺少触发频率写入接口');
   }
 
   const WAKE_QUOTA_DEFAULTS = Object.freeze({
@@ -241,10 +214,12 @@ function createMasterControlCodexPage(ctx) {
   }
 
   let _storeUnsubscribe = null;
+  let destroyed = false;
+  const isActive = shell => !destroyed && activeShell === shell;
   function ensureMasterStoreSubscription(store) {
-    if (_storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
+    if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -278,7 +253,7 @@ function createMasterControlCodexPage(ctx) {
   function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }
   function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
   function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
-  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
+  function renderAll(force) { if (destroyed) return; if (typeof c.renderAll === 'function') c.renderAll(force); }
   function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
   function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
   function renderChangelogModal() { if (typeof c.renderChangelogModal === 'function') c.renderChangelogModal(); }
@@ -291,6 +266,8 @@ function createMasterControlCodexPage(ctx) {
     const UI = getUI();
     return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
   }
+  let _fallbackVersionState = null;
+  let _fallbackCheckStarted = false;
   function readVersionState() {
     const opts = getOpts();
     if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
@@ -301,28 +278,47 @@ function createMasterControlCodexPage(ctx) {
       const st = opts.getVersionState();
       if (st && typeof st === 'object') return st;
     }
-    return evaluateUpdateState({
-      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
-      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
-    });
+    if (!_fallbackCheckStarted && typeof opts.checkVersionUpdates === 'function') {
+      _fallbackCheckStarted = true;
+      triggerSilentVersionCheck(false);
+    }
+    if (_fallbackVersionState) return _fallbackVersionState;
+    const info = opts.api?.cdn?.getVersionInfo?.() || {};
+    const fallback = (opts.api?.cdn?.evaluateVersionState?.({
+      scriptVersion: opts.scriptVersion || info.scriptVersion || '',
+      worldbookVersion: opts.worldbookVersion || info.worldbookVersion || '',
+      ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
+      ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
+    }) || { remoteOk: false, remoteError: 'version-api-unavailable' });
+    return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
   let activeShell = null;
   let _silentCheckAt = 0;
+  let _silentCheckPending = null;
   function triggerSilentVersionCheck(force) {
+    if (destroyed) return Promise.resolve(null);
     const opts = getOpts();
     const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-    if (!checkFn) return;
+    if (!checkFn) return Promise.resolve(null);
+    if (_silentCheckPending) return _silentCheckPending;
     const now = Date.now();
-    if (!force && now - _silentCheckAt < 15000) return;
-    _silentCheckAt = now;
-    Promise.resolve(checkFn(Boolean(force))).then(() => {
+    if (!force && now - _silentCheckAt < 15000) return Promise.resolve(null);
+    const request = Promise.resolve().then(() => checkFn(Boolean(force))).then(state => {
+      if (destroyed) return state;
+      if (state && typeof state === 'object') _fallbackVersionState = state;
       const UI = getUI();
       if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
       if (UI.codexOpen && UI.codexDomain === 'master') renderMaster(true);
-    }).catch(() => {});
+      return state;
+    }).catch(() => null).finally(() => {
+      _silentCheckAt = Date.now();
+      _silentCheckPending = null;
+    });
+    _silentCheckPending = request;
+    return request;
   }
 
   function readUiPoolPolicy() {
@@ -338,9 +334,12 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMasterPage(shell, forceRebuild) {
+    if (!isActive(shell)) return;
+    const isActiveContinuation = () => isActive(shell);
     if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
     const UI = getUI();
     const opts = getOpts();
+    triggerSilentVersionCheck(false);
     const host = getHost();
     const mp = shell && shell.bodyDiv;
     if (!mp) return;
@@ -348,12 +347,14 @@ function createMasterControlCodexPage(ctx) {
     const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
 
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
+    const versionInfo = opts.api?.cdn?.getVersionInfo?.() || {};
+    const currentVersion = String(opts.scriptVersion || versionInfo.scriptVersion || '');
     const cdnCfg = opts.api?.cdn?.getConfig
       ? opts.api.cdn.getConfig()
       : (typeof opts.getCdnConfig === 'function'
         ? opts.getCdnConfig()
-        : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION });
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
+        : { enabled: false, repo: defaultRepo, targetVersion: currentVersion, activeVersion: currentVersion });
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || currentVersion);
     updateWorkbenchShellHeader(shell, { ctx: c, domainId: 'master', sharedActions: true, force: true, headKey: `master|${curVer}`, titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>` });
     const verState = readVersionState();
     const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
@@ -902,6 +903,7 @@ function createMasterControlCodexPage(ctx) {
         if (checkUpdatesFn) {
           try {
             const st = await checkUpdatesFn(true);
+            if (!isActiveContinuation()) return;
             if (st && st.remoteOk) {
               UI.cdnNetworkError = '';
               UI.cdnStatusMsg = `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`;
@@ -910,6 +912,7 @@ function createMasterControlCodexPage(ctx) {
               UI.cdnStatusMsg = `版本检查未连接（${UI.cdnNetworkError}），已保留本地世界书检测`;
             }
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnNetworkError = e && e.message ? e.message : '网络异常';
             UI.cdnStatusMsg = '版本检查失败：' + UI.cdnNetworkError;
           }
@@ -934,11 +937,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '切换失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -965,11 +971,14 @@ function createMasterControlCodexPage(ctx) {
         if (applyUpdateFn) {
           try {
             const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
+            if (!isActiveContinuation()) return;
             UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.cdnActionError = e && e.message ? e.message : '网络或版本号有误';
             UI.cdnStatusMsg = '拉取失败：' + UI.cdnActionError;
           } finally {
+            if (!isActiveContinuation()) return;
             UI.cdnSwitching = false;
             if (verInp) verInp.readOnly = false;
             if (repoInp) repoInp.readOnly = false;
@@ -1083,11 +1092,13 @@ function createMasterControlCodexPage(ctx) {
             fd.append('message', formatFeedbackMarkdown(curVer));
             const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
             const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
           } catch (e) {
+            if (!isActiveContinuation()) return;
             UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         };
       }
     }
@@ -1130,7 +1141,9 @@ function createMasterControlCodexPage(ctx) {
       };
     }
     const applyBracketSpec = rawSpec => {
-      const nextPair = parseBracketPair(rawSpec);
+      const parsed = opts.api?.codex?.parseBracketPair?.(rawSpec);
+      const fallback = String(rawSpec || '').match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
+      const nextPair = parsed || (fallback ? { open: fallback[1], close: fallback[2], raw: `${fallback[1]}${fallback[2]}` } : { open: '《', close: '》', raw: '《》' });
       UI.weatherBracket = nextPair.raw;
       UI.bracketDraft = nextPair.raw;
       savePrefs();
@@ -1243,25 +1256,25 @@ function createMasterControlCodexPage(ctx) {
     if (occultBtn) occultBtn.onclick = async ev => {
       ev.stopPropagation();
       occultBtn.disabled = true;
-      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); renderAll(true); }
-      catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { occultBtn.disabled = false; }
+      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); if (isActiveContinuation()) renderAll(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) occultBtn.disabled = false; }
     };
     mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
       btn.onclick = async ev => {
         ev.stopPropagation();
         btn.disabled = true;
-        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); renderMaster(true); }
-        catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-        finally { btn.disabled = false; }
+        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); if (isActiveContinuation()) renderMaster(true); }
+        catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+        finally { if (isActiveContinuation()) btn.disabled = false; }
       };
     });
     const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
     if (frequencyReset) frequencyReset.onclick = async ev => {
       ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); renderMaster(true); }
-      catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
-      finally { frequencyReset.disabled = false; }
+      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); if (isActiveContinuation()) renderMaster(true); }
+      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
+      finally { if (isActiveContinuation()) frequencyReset.disabled = false; }
     };
 
     const wakeDetails = mp.querySelector('[data-aw-wake-quota-details="1"]');
@@ -1284,6 +1297,7 @@ function createMasterControlCodexPage(ctx) {
         const res = isReset
           ? await store.resetWakeQuotaConfig({ expectedRevision })
           : await store.setWakeQuotaConfig(patchObj, { expectedRevision });
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         UI.wakeQuotaStatusErr = false;
         UI.wakeQuotaStatusMsg = isReset
@@ -1292,6 +1306,7 @@ function createMasterControlCodexPage(ctx) {
         renderAll(true);
         renderMaster(true);
       } catch (err) {
+        if (!isActiveContinuation()) return;
         UI.wakeQuotaDraft = null;
         const code = err && err.code ? `[${err.code}] ` : '';
         UI.wakeQuotaStatusErr = true;
@@ -1385,12 +1400,13 @@ function createMasterControlCodexPage(ctx) {
           if (typeof store.patchPrefs === 'function') {
             await store.patchPrefs({ debugInjectionLog: next });
           }
-          renderMaster(true);
+          if (isActiveContinuation()) renderMaster(true);
         } catch (err) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `开关保存失败：${err && err.message ? err.message : String(err)}`;
           renderMaster(true);
         } finally {
-          debugToggleBtn.disabled = false;
+          if (isActiveContinuation()) debugToggleBtn.disabled = false;
         }
       };
     }
@@ -1411,14 +1427,16 @@ function createMasterControlCodexPage(ctx) {
           const nav = (ownerDoc && ownerDoc.defaultView && ownerDoc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
             await nav.clipboard.writeText(jsonText);
+            if (!isActiveContinuation()) return;
             UI.debugCopyStatusMsg = `已复制本轮调试报告（修订 #${latestRep.revision ?? 0} · 楼层 #${latestRep.floor ?? '-'}）`;
           } else {
             UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
           }
         } catch (e) {
+          if (!isActiveContinuation()) return;
           UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
         }
-        renderMaster(true);
+        if (isActiveContinuation()) renderMaster(true);
       };
     }
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
@@ -1432,8 +1450,8 @@ function createMasterControlCodexPage(ctx) {
           const setDomainP = opts.api?.pool?.setDomainEnabled
             ? opts.api.pool.setDomainEnabled(domain, next)
             : opts.setCreatureEnabled(next);
-          Promise.resolve(setDomainP).then(() => renderAll(true)).catch(() => {}).finally(() => {
-            btn.disabled = false;
+          Promise.resolve(setDomainP).then(() => { if (isActiveContinuation()) renderAll(true); }).catch(() => {}).finally(() => {
+            if (isActiveContinuation()) btn.disabled = false;
           });
           return;
         }
@@ -1475,15 +1493,25 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMaster(forceRebuild) {
-    if (activeShell) renderMasterPage(activeShell, forceRebuild);
+    if (!destroyed && activeShell) renderMasterPage(activeShell, forceRebuild);
   }
 
+  function destroyMaster() {
+    if (destroyed) return;
+    destroyed = true;
+    activeShell = null;
+    _silentCheckPending = null;
+    if (typeof _storeUnsubscribe === 'function') { try { _storeUnsubscribe(); } catch (e) { /* ignore */ } }
+    _storeUnsubscribe = null;
+  }
   return {
     id: 'master', label: '总控', order: 90, alignEnd: true,
-    hasRedDot: () => Boolean(readVersionState().showRedDot),
+    hasRedDot: () => !destroyed && Boolean(readVersionState().showRedDot),
     initialState: () => ({}),
-    render(liveCtx, shell) { activeShell = shell; renderMasterPage(shell, true); },
-    triggerSilentVersionCheck
+    render(liveCtx, shell) { if (destroyed) return; activeShell = shell; renderMasterPage(shell, true); },
+    triggerSilentVersionCheck,
+    destroy: destroyMaster,
+    dispose: destroyMaster
   };
 }
 

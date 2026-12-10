@@ -1,20 +1,9 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
-const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioInspectEntry, studioWarmupAuthorSources, studioResolveRawAuthorEntry } = require('../studio/studioShared');
+const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioClearRawSourceCache } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
-const { createWeatherStudioPlugin } = require('../studio/weatherStudioPlugin');
-const { createCreatureStudioPlugin } = require('../studio/creatureStudioPlugin');
-const { createPhenologyStudioPlugin, createW3ResourceStudioPlugin } = require('../studio/phenologyStudioPlugin');
-const { createManifestAndCustomPlugin } = require('../studio/manifestAndCustomPlugin');
-const { REGIONS } = require('../../regions');
-const {
-  DEV_TIER_META,
-  COVENANT_CLAUSES,
-  createDefaultDevForm,
-  buildTavernWorldbookEntry,
-  listAvailableWorldbooks,
-  buildAuthoringGuideText
-} = require('../../devEditor');
+const { createStudioPluginRegistry } = require('../registry/studioPluginRegistry');
+const { registerBuiltinStudioPlugins, studioAuthoringDomainList } = require('../studio/studioBuiltinPlugins');
 
 const STUDIO_WEATHER_TIER_TEXT = {
   region: '大区 自然 奇观 地域',
@@ -36,48 +25,16 @@ function ensureStudioLoadSearchMap(UI) {
 function buildStudioLoadHaystack(domainId, entry, origIdx) {
   if (!entry || typeof entry !== 'object') return '';
   const parts = [
-    entry.name,
-    entry.id,
-    entry.codexId,
-    `#${origIdx}`,
-    entry.category,
-    entry.categoryLabel,
-    entry.summary
+    entry.name, entry.id, entry.codexId, `#${origIdx}`, entry.category, entry.categoryLabel,
+    entry.classification, entry.lineage, entry.levelLabel, entry.tier, entry.rarityLabel,
+    entry.habitat, entry.severityLabel, entry.grade, entry.summary, entry.weatherCondition,
+    entry.body, entry.content, entry.sourceContent,
+    ...(Array.isArray(entry.regionIds) ? entry.regionIds : []),
+    ...(Array.isArray(entry.subRegionIds) ? entry.subRegionIds : []),
+    ...(Array.isArray(entry.tags) ? entry.tags : []),
+    ...(entry.fields && typeof entry.fields === 'object' ? Object.values(entry.fields) : []),
+    ...(entry._manifest ? [entry._manifest.id, entry._manifest.label] : [])
   ];
-  if (domainId === 'weather') {
-    parts.push(entry.tier, STUDIO_WEATHER_TIER_TEXT[entry.tier] || '', entry.weatherCondition);
-    if (Array.isArray(entry.regionIds)) {
-      entry.regionIds.forEach(rid => {
-        parts.push(rid);
-        const r = REGIONS.find(x => x.id === rid);
-        if (r) parts.push(r.name, r.shortName);
-      });
-    }
-    if (Array.isArray(entry.subRegionIds)) parts.push(entry.subRegionIds.join(' '));
-  } else if (domainId === 'creature') {
-    parts.push(entry.classification, entry.lineage, entry.levelLabel, entry.tier, entry.rarityLabel, entry.habitat);
-    const cRegs = (entry.geography && entry.geography.regionIds) || entry.regionIds;
-    if (Array.isArray(cRegs)) {
-      cRegs.forEach(rid => {
-        parts.push(rid);
-        const r = REGIONS.find(x => x.id === rid);
-        if (r) parts.push(r.name, r.shortName);
-      });
-    }
-    const rawC = String(entry.body || entry.content || '');
-    const cMeta = rawC.match(/^\s*(?:生物分类|生命层级|生态频度|罕见度|稀有度|栖息地)\s*[:：]\s*(.+)$/gm);
-    if (cMeta) parts.push(cMeta.join(' '));
-  } else if (domainId === 'phenology') {
-    parts.push(entry.severityLabel, entry.categoryLabel);
-    const rawP = String(entry.body || entry.content || '');
-    const pMeta = rawP.match(/^\s*(?:现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令)\s*[:：]\s*(.+)$/gm);
-    if (pMeta) parts.push(pMeta.join(' '));
-  } else {
-    parts.push(entry.category, entry.classification, entry.grade);
-    if (entry._manifest) parts.push(entry._manifest.id, entry._manifest.label);
-    if (Array.isArray(entry.tags)) parts.push(entry.tags.join(' '));
-    if (entry.fields && typeof entry.fields === 'object') parts.push(Object.values(entry.fields).join(' '));
-  }
   return parts.filter(Boolean).join(' ').toLowerCase();
 }
 
@@ -99,18 +56,18 @@ function createDevStudioController(ctx) {
     else if (typeof c.requestRender === 'function') c.requestRender(force);
   }
 
-  function getAuthoringMeta() {
-    const apiMeta = getOpts().api?.authoring?.getDomainMeta?.('weather');
-    return {
-      DEV_TIER_META: (apiMeta && apiMeta.DEV_TIER_META) || DEV_TIER_META,
-      COVENANT_CLAUSES: (apiMeta && apiMeta.COVENANT_CLAUSES) || COVENANT_CLAUSES,
-      createDefaultDevForm: (apiMeta && apiMeta.createDefaultDevForm) || createDefaultDevForm,
-      buildAuthoringGuideText: (apiMeta && apiMeta.buildAuthoringGuideText) || buildAuthoringGuideText
-    };
+  function getAuthoringMeta(domainId) {
+    const authoring = getOpts().api?.authoring;
+    const apiMeta = authoring?.getDomainMeta?.(domainId || getUI().devActiveDomain || 'weather');
+    const defaults = typeof authoring?.createDefaultDevForm === 'function'
+      ? { createDefaultDevForm: authoring.createDefaultDevForm.bind(authoring) }
+      : {};
+    if (typeof authoring?.buildAuthoringGuideText === 'function') defaults.buildAuthoringGuideText = authoring.buildAuthoringGuideText.bind(authoring);
+    return { ...(apiMeta || {}), ...defaults };
   }
 
   function isDevEditionAvailable() {
-    return Boolean(getOpts().api?.authoring?.previewEntry) || typeof buildTavernWorldbookEntry === 'function';
+    return Boolean(getOpts().api?.authoring?.previewEntry);
   }
 
   function isPlayerEdition() {
@@ -123,18 +80,18 @@ function createDevStudioController(ctx) {
     return UI.devActiveDomain;
   }
 
+  const studioRegistry = createStudioPluginRegistry();
+
+  function resolveStudioPlugin(domainId) {
+    return studioRegistry.resolve(domainId, getOpts());
+  }
+
   function syncSavedEntryToCodex(domainId, entryName) {
     const UI = getUI();
     const clean = String(entryName || '').trim();
     if (!clean) return;
-    if (domainId === 'weather') UI.codexSelectedName = clean;
-    else if (domainId === 'creature' && UI.creatureCodex) UI.creatureCodex.selected = clean;
-    else if (domainId === 'plant' && UI.creatureCodex) {
-      UI.creatureCodex.subkind = 'plant';
-      UI.creatureCodex.selected = clean;
-    } else if (domainId === 'material' && UI.materialCodex) {
-      UI.materialCodex.selected = clean;
-    } else if (domainId === 'phenology') UI.phenologySelectedId = clean;
+    const definition = resolveStudioPlugin(domainId);
+    if (definition && typeof definition.onEntryLoaded === 'function') definition.onEntryLoaded(domainId, clean, UI);
     if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
       const st = c.pageRegistry.getPageState(domainId);
       if (st) st.selectedId = clean;
@@ -148,26 +105,10 @@ function createDevStudioController(ctx) {
     }
   }
 
-  let weatherPlugin;
-  let creaturePlugin;
-  let phenologyPlugin;
-  let plantPlugin;
-  let materialPlugin;
-  let customPlugin;
-
   function setActiveStatus(formDiv, domainId, msg) {
-    const opts = getOpts();
-    if (domainId === 'weather') weatherPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'creature') creaturePlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'phenology') phenologyPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'plant') plantPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === 'material') materialPlugin.ensureDraft().statusMsg = msg;
-    else if (domainId === '__manifest__') customPlugin.ensureManifestDraft().statusMsg = msg;
-    else if (String(domainId).startsWith('custom_')) {
-      let m = {};
-      try { m = opts.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { m = {}; }
-      customPlugin.ensureCustomDomainDraft(domainId, m).statusMsg = msg;
-    }
+    const definition = resolveStudioPlugin(domainId);
+    const draft = definition && typeof definition.getDraft === 'function' ? definition.getDraft(domainId) : null;
+    if (draft) draft.statusMsg = msg;
     const stEl = formDiv && formDiv.querySelector ? formDiv.querySelector('[data-aw-dev-status]') : null;
     if (stEl) stEl.textContent = msg;
   }
@@ -185,102 +126,24 @@ function createDevStudioController(ctx) {
   };
 
   const covenantHelper = createStudioCovenantHelper(sharedDeps);
-  weatherPlugin = createWeatherStudioPlugin(sharedDeps);
-  creaturePlugin = createCreatureStudioPlugin(sharedDeps);
-  phenologyPlugin = createPhenologyStudioPlugin(sharedDeps);
-  plantPlugin = createW3ResourceStudioPlugin('plant', sharedDeps);
-  materialPlugin = createW3ResourceStudioPlugin('material', sharedDeps);
-  customPlugin = createManifestAndCustomPlugin(sharedDeps);
-
-  const builtinPlugins = {
-    weather: weatherPlugin,
-    creature: creaturePlugin,
-    phenology: phenologyPlugin,
-    plant: plantPlugin,
-    material: materialPlugin
-  };
-
-  studioWarmupAuthorSources(getHost(), getOpts());
-  if (ctx.opts && ctx.opts.api && ctx.opts.api.store && typeof ctx.opts.api.store.subscribe === 'function') {
-    try {
-      ctx.opts.api.store.subscribe(['catalog', 'snapshot'], () => {
-        studioWarmupAuthorSources(getHost(), getOpts());
-      });
-    } catch (e) { /* ignore */ }
-  }
+  const unregisterBuiltins = registerBuiltinStudioPlugins(studioRegistry, sharedDeps);
 
   function listCatalogEntriesForDomain(domainId) {
-    const opts = getOpts();
-    const domains = opts.api && opts.api.domains;
-    if (domainId === 'weather') {
-      const cat = (domains && domains.getCatalog && domains.getCatalog('weather'))
-        || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
-      return (cat && (cat.enabled || cat.all)) || [];
-    }
-    if (domainId === 'creature') {
-      const ev = domains && domains.getEvaluatedState && domains.getEvaluatedState('creature');
-      if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
-      const cat = domains && domains.getCatalog && domains.getCatalog('creature');
-      if (cat && (cat.entries || cat.all)) return cat.entries || cat.all;
-      const st = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
-      return (st && st.entries) || [];
-    }
-    if (domainId === 'phenology') {
-      const ev = (domains && domains.getEvaluatedState && domains.getEvaluatedState('phenology'))
-        || (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null);
-      if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
-      const cat = domains && domains.getCatalog && domains.getCatalog('phenology');
-      return (cat && cat.all) || [];
-    }
-    if (domainId === 'plant' || domainId === 'material') {
-      const cat = domains && domains.getCatalog && domains.getCatalog('material');
-      const rows = (cat && (cat.all || cat.entries)) || [];
-      return rows.filter(entry => domainId === 'plant' ? entry.subkind === 'plant' : entry.subkind !== 'plant');
-    }
-    if (domainId === '__manifest__') {
-      const list = (domains && domains.list && domains.list()) || [];
-      return list.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => {
-        const m = opts.api?.authoring?.getDomainMeta?.(d.id) || {};
-        return { name: `${m.label || d.label || d.id} (${d.id})`, _manifest: m };
-      });
-    }
-    if (typeof domainId === 'string' && domainId.startsWith('custom_')) {
-      const cat = domains && domains.getCatalog && domains.getCatalog(domainId);
-      return (cat && cat.all) || [];
-    }
+    const definition = resolveStudioPlugin(domainId);
+    if (definition && typeof definition.listEntries === 'function') return definition.listEntries(domainId, getOpts()) || [];
     return [];
   }
 
   function hydrateEntryIntoDomain(domainId, entry) {
-    const opts = getOpts();
     const UI = getUI();
+    const definition = resolveStudioPlugin(domainId);
+    if (!definition) return;
     UI.devLastExportedJson = '';
-    if (builtinPlugins[domainId]) {
-      const labels = { weather: '天象', creature: '魔物', phenology: '现象', plant: '植物', material: '材料' };
-      const rawAuthor = studioResolveRawAuthorEntry(domainId, entry, opts);
-      builtinPlugins[domainId].applyEntryToDraft(entry);
-      const draft = builtinPlugins[domainId].ensureDraft();
-      draft.statusMsg = `✓ 已载入${labels[domainId]}「${draft.name || entry.name || ''}」`;
-      if (!rawAuthor && entry && typeof entry === 'object' && (entry.rule || entry.ecologicalProfile || entry.fragments)) {
-        studioWarmupAuthorSources(getHost(), opts, () => {
-          const recovered = studioResolveRawAuthorEntry(domainId, entry, opts);
-          if (recovered) {
-            builtinPlugins[domainId].applyEntryToDraft(entry);
-            builtinPlugins[domainId].ensureDraft().statusMsg = `✓ 已载入${labels[domainId]}「${entry.name || ''}」`;
-            triggerRender(true);
-          }
-        });
-      }
-    } else if (domainId === '__manifest__' && entry._manifest) {
-      const mf = customPlugin.ensureManifestDraft();
-      Object.assign(mf, entry._manifest, { statusMsg: `✓ 已载入域定义「${entry._manifest.label || entry._manifest.id}」` });
-    } else if (String(domainId).startsWith('custom_')) {
-      let meta = {};
-      try { meta = opts.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { meta = {}; }
-      customPlugin.applyEntryToCustomDraft(domainId, entry, meta);
-      customPlugin.ensureCustomDomainDraft(domainId, meta).statusMsg = `✓ 已载入词条「${entry.name}」`;
-    }
+    if (typeof definition.hydrate === 'function') definition.hydrate(domainId, entry);
+    const draft = typeof definition.getDraft === 'function' ? definition.getDraft(domainId) : null;
+    if (draft) draft.statusMsg = `✓ 已载入${definition.label || '词条'}「${draft.name || entry.name || ''}」`;
   }
+
 
   function openAndLoadEntry(domainId, entryOrId) {
     if (!isDevEditionAvailable()) return false;
@@ -340,19 +203,16 @@ function createDevStudioController(ctx) {
     const host = getHost();
     const opts = getOpts();
 
-    const rawBooks = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
-      ? UI._devBooksCache
-      : listAvailableWorldbooks(host);
-    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
+    const rawBooks = Array.isArray(UI._devBooksCache) ? UI._devBooksCache : [];
+    const books = rawBooks.filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
 
-    const customDomains = ((opts.api && opts.api.domains && opts.api.domains.list && opts.api.domains.list()) || [])
-      .filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_'));
-
-    const builtinDomains = new Set(['weather', 'creature', 'phenology', 'plant', 'material', '__manifest__']);
+    const customDomains = studioAuthoringDomainList(opts).filter(domain => !studioRegistry.getPlugin(domain.id));
+    const builtinTabs = studioRegistry.list({ tabVisible: true });
+    const activeDefinition = resolveStudioPlugin(getActiveDomain());
     let activeDomain = getActiveDomain();
-    if (!builtinDomains.has(activeDomain) && !customDomains.some(d => d.id === activeDomain)) {
-      activeDomain = 'weather';
-      UI.devActiveDomain = 'weather';
+    if (!activeDefinition && !customDomains.some(d => d.id === activeDomain)) {
+      activeDomain = builtinTabs[0]?.id || '__manifest__';
+      UI.devActiveDomain = activeDomain;
     }
 
     const geoRev = resolveStudioGeoRevision(opts);
@@ -379,7 +239,8 @@ function createDevStudioController(ctx) {
       const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}|geo:${geoRev}`;
       if (shell.bodyDiv._awStudioEnvSig !== envSig) {
         shell.bodyDiv._awStudioEnvSig = envSig;
-        if (builtinPlugins[activeDomain]) builtinPlugins[activeDomain].renderPreview(existingPreviewEl);
+        const activePlugin = resolveStudioPlugin(activeDomain);
+        if (activePlugin && typeof activePlugin.plugin.renderPreview === 'function') activePlugin.plugin.renderPreview(existingPreviewEl);
       }
       return;
     }
@@ -422,21 +283,15 @@ function createDevStudioController(ctx) {
     const loadHaystacks = loadEntries.map((en, idx) => buildStudioLoadHaystack(activeDomain, en, idx));
     const searchMap = ensureStudioLoadSearchMap(UI);
     const curSearch = String(searchMap[activeDomain] || '');
-    const searchPlaceholder = activeDomain === 'weather'
-      ? '筛天象/大区/层级…'
-      : (activeDomain === 'creature'
-        ? '筛魔物/分类/栖息地…'
-        : (activeDomain === 'phenology'
-          ? '筛现象/趋势/地域…'
-          : (activeDomain === 'plant'
-            ? '筛植物/分类/地貌…'
-            : (activeDomain === 'material' ? '筛材料/分类/品质…' : '筛词条/关键词…'))));
+    const activeStudioDefinition = resolveStudioPlugin(activeDomain);
+    const searchPlaceholder = activeStudioDefinition?.searchPlaceholder || '筛词条/关键词…';
 
     const buildLoadEntryOptionsHtml = queryStr => {
       const cleanQ = String(queryStr || '').trim();
-      const activeDraftName = builtinPlugins[activeDomain]
-        ? (builtinPlugins[activeDomain].ensureDraft().name || '')
-        : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name) || '';
+      const activeDraft = activeStudioDefinition && typeof activeStudioDefinition.getDraft === 'function'
+        ? activeStudioDefinition.getDraft(activeDomain)
+        : null;
+      const activeDraftName = activeDraft?.name || '';
       const matched = [];
       loadEntries.forEach((en, origIdx) => {
         if (!cleanQ || matchesStudioLoadQuery(loadHaystacks[origIdx], cleanQ)) {
@@ -462,6 +317,10 @@ function createDevStudioController(ctx) {
 
     const loadOptsHtml = buildLoadEntryOptionsHtml(curSearch);
 
+    const builtinTabsHtml = builtinTabs.map(definition =>
+      `<button type="button" class="aw-chip ${activeDomain === definition.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(definition.id)}">${esc(definition.tabLabel || definition.label || definition.id)}</button>`
+    ).join('');
+
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
       try { meta = opts.api?.authoring?.getDomainMeta?.(d.id) || {}; } catch (e) { meta = {}; }
@@ -472,13 +331,8 @@ function createDevStudioController(ctx) {
 
     topbarDiv.innerHTML = `
       <div class="aw-dev-domain-tabs">
-        <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">天象二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">魔物二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">现象二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'plant' ? 'aw-chip--on' : ''}" data-aw-dev-domain="plant">植物二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'material' ? 'aw-chip--on' : ''}" data-aw-dev-domain="material">材料二创</button>
+        ${builtinTabsHtml}
         ${customTabsHtml}
-        <button type="button" class="aw-chip ${activeDomain === '__manifest__' ? 'aw-chip--on' : ''}" data-aw-dev-domain="__manifest__">＋ 新建/管理图鉴域</button>
       </div>
       <div class="aw-dev-json-bar">
         <div class="aw-dev-load-group" data-aw-dev-load-group="1">
@@ -660,38 +514,30 @@ function createDevStudioController(ctx) {
           return;
         }
         try {
-          let spec;
-          if (builtinPlugins[activeDomain]) {
-            spec = builtinPlugins[activeDomain].buildExportSpec();
-            const draft = builtinPlugins[activeDomain].ensureDraft();
-            const hasActiveErr = draft._lastCanSave === false || (Array.isArray(draft._lastDiagnostics) && draft._lastDiagnostics.some(d => d && d.severity === 'error'));
-            if (hasActiveErr && Array.isArray(spec.entries)) {
-              spec = {
-                ...spec,
-                entries: spec.entries.map(en => ({ ...en, rawEntry: undefined, sourceEntry: undefined }))
-              };
-            }
-          } else if (activeDomain === '__manifest__') {
-            const clean = customPlugin.buildCleanManifest(customPlugin.ensureManifestDraft());
-            spec = { domain: 'weather', entries: [], manifest: clean, fileName: clean.id || 'astaria-domain-manifest' };
-          } else {
-            let meta = null;
-            try { meta = opts.api.authoring.getDomainMeta(activeDomain); } catch (e) { meta = null; }
-            const xf = customPlugin.ensureCustomDomainDraft(activeDomain, meta);
-            spec = { domain: activeDomain, entries: [customPlugin.buildCustomDomainPayload(activeDomain, xf, meta, true)], manifest: meta, fileName: xf.name || activeDomain };
-          }
-          const wbObj = opts.api.authoring.exportWorldbook(spec.domain, spec.entries, spec.manifest);
+          const definition = resolveStudioPlugin(activeDomain);
+          const spec = definition && typeof definition.buildExportSpec === 'function'
+            ? definition.buildExportSpec(activeDomain)
+            : null;
+          if (!spec) throw new Error('当前制作台插件未提供导出规格');
+          const draft = definition && typeof definition.getDraft === 'function' ? definition.getDraft(activeDomain) : null;
+          const hasActiveErr = draft?._lastCanSave === false || (Array.isArray(draft?._lastDiagnostics) && draft._lastDiagnostics.some(d => d && d.severity === 'error'));
+          const exportSpec = hasActiveErr && Array.isArray(spec.entries) ? {
+            ...spec,
+            entries: spec.entries.map(en => ({ ...en, rawEntry: undefined, sourceEntry: undefined }))
+          } : spec;
+          const wbObj = opts.api.authoring.exportWorldbook(exportSpec.domain, exportSpec.entries, exportSpec.manifest);
           const jsonStr = JSON.stringify(wbObj, null, 2);
           UI.devLastExportedJson = jsonStr;
-          triggerStudioJsonDownload(UI, host, String(spec.fileName).replace(/[\\/:*?"<>|]/g, '_'), jsonStr);
+          triggerStudioJsonDownload(UI, host, String(exportSpec.fileName).replace(/[\\/:*?"<>|]/g, '_'), jsonStr);
           setActiveStatus(formDiv, activeDomain, '✓ 已导出标准世界书 JSON');
           rebuildStudio();
         } catch (e) {
           const diags = e && Array.isArray(e.diagnostics) ? e.diagnostics : [];
-          if (builtinPlugins[activeDomain] && diags.length) {
-            const draft = builtinPlugins[activeDomain].ensureDraft();
-            draft._exportErrorDiagnostics = diags;
-            builtinPlugins[activeDomain].renderPreview(previewDiv, draft, true);
+          const definition = resolveStudioPlugin(activeDomain);
+          if (definition && diags.length) {
+            const draft = typeof definition.getDraft === 'function' ? definition.getDraft(activeDomain) : null;
+            if (draft) draft._exportErrorDiagnostics = diags;
+            if (typeof definition.plugin.renderPreview === 'function') definition.plugin.renderPreview(previewDiv, draft, true);
           }
           const firstErr = diags.find(d => d && d.severity === 'error');
           const detailMsg = firstErr ? `${(e && e.message) || '规则错误'}（${firstErr.message}）` : ((e && e.message) || String(e));
@@ -746,11 +592,12 @@ function createDevStudioController(ctx) {
           return;
         }
         try {
-          const importDomain = activeDomain === '__manifest__' ? 'weather' : activeDomain;
+          const definition = resolveStudioPlugin(activeDomain);
+          const importDomain = definition?.importDomain || activeDomain;
           const imported = opts.api.authoring.importWorldbook(importDomain, rawJson);
           const statusParts = [];
           if (imported && imported.manifest) {
-            Object.assign(customPlugin.ensureManifestDraft(), imported.manifest);
+            hydrateEntryIntoDomain('__manifest__', { _manifest: imported.manifest });
             statusParts.push(`域定义「${imported.manifest.label || imported.manifest.id}」`);
           }
           if (imported && Array.isArray(imported.entries) && imported.entries.length > 0) {
@@ -789,14 +636,10 @@ function createDevStudioController(ctx) {
       }).catch(() => {});
     };
 
-    const paneCtx = { formDiv, previewDiv, books, syncBooksAsync, rebuildStudio };
-    if (builtinPlugins[activeDomain]) {
-      builtinPlugins[activeDomain].mountPane(paneCtx);
-    } else if (activeDomain === '__manifest__') {
-      customPlugin.mountManifestPane(paneCtx);
-    } else {
-      customPlugin.mountCustomDomainPane(activeDomain, paneCtx);
-    }
+    const paneCtx = { formDiv, previewDiv, books, syncBooksAsync, rebuildStudio, domainId: activeDomain };
+    const activePaneDefinition = resolveStudioPlugin(activeDomain);
+    if (activePaneDefinition && typeof activePaneDefinition.mount === 'function') activePaneDefinition.mount(activeDomain, paneCtx);
+    else if (activePaneDefinition && typeof activePaneDefinition.plugin.mountPane === 'function') activePaneDefinition.plugin.mountPane(paneCtx);
 
     // Restore grouped subregion search filter query & input focus after geoRevision / domain rebuild
     Object.entries(savedSfSearchByKey).forEach(([sfKey, qVal]) => {
@@ -815,16 +658,29 @@ function createDevStudioController(ctx) {
     }
   }
 
+  const weatherDefinition = studioRegistry.getPlugin('weather');
+  const creatureDefinition = studioRegistry.getPlugin('creature');
+  const phenologyDefinition = studioRegistry.getPlugin('phenology');
+  const customDefinition = studioRegistry.getPlugin('__custom__');
+
   return {
     isDevEditionAvailable,
     isPlayerEdition,
-    ensureDevDraft: weatherPlugin.ensureDraft,
-    applyEntryToDevDraft: weatherPlugin.applyEntryToDraft,
-    applyEntryToCreatureDraft: creaturePlugin.applyEntryToDraft,
-    applyEntryToPhenologyDraft: phenologyPlugin.applyEntryToDraft,
-    applyEntryToCustomDraft: customPlugin.applyEntryToCustomDraft,
+    ensureDevDraft: () => weatherDefinition.getDraft('weather'),
+    applyEntryToDevDraft: entry => weatherDefinition.hydrate('weather', entry),
+    applyEntryToCreatureDraft: entry => creatureDefinition.hydrate('creature', entry),
+    applyEntryToPhenologyDraft: entry => phenologyDefinition.hydrate('phenology', entry),
+    applyEntryToCustomDraft: (domainId, entry, meta) => customDefinition.hydrate(domainId, entry, meta),
     openAndLoadEntry,
-    renderDevPreviewOnly: weatherPlugin.renderPreview,
+    renderDevPreviewOnly: (...args) => weatherDefinition.plugin.renderPreview(...args),
+    getStudioRegistry: () => studioRegistry,
+    destroy: () => {
+      if (typeof ctx.UI._devGeoUnsub === 'function') { try { ctx.UI._devGeoUnsub(); } catch (e) { /* ignore */ } }
+      ctx.UI._devGeoUnsub = null;
+      ctx.UI._devGeoSubHooked = false;
+      studioClearRawSourceCache();
+      unregisterBuiltins();
+    },
     playCurtainReveal: covenantHelper.playCurtainReveal,
     renderDevStudioPane,
     renderCovenantSubview: covenantHelper.renderCovenantSubview

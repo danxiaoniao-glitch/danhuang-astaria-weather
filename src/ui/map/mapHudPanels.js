@@ -5,7 +5,6 @@ const { esc, num } = require('../host/domUtils');
 const { bindUnifiedResizeGrip, renderResizeGripHtml } = require('../host/gestureKit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderWeatherIcon } = require('../../icons');
-const { computeRegionSubRegions, resolveDisplayMoistLabel } = require('../../engine');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
 const { awGeoMatchSubRegionMarkers } = require('./mapSubRegionHighlight');
 const { BUILT_IN_CHANGELOG_V155, createMapChangelogModal } = require('./mapChangelogModal');
@@ -184,7 +183,7 @@ function createMapHudPanels(ctx) {
     const dispTempLabel = (activeSubRow && activeSubRow.tempLabel) || reg.tempLabel;
     const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel)
       || (detailView && detailView.moistLabel)
-      || resolveDisplayMoistLabel(dispBase, activeSubRow ? activeSubRow.axes : ax);
+      || reg.moistLabel || '平稳';
     const dispMagicLabel = (activeSubRow && activeSubRow.magicLabel) || reg.magicLabel || '平稳';
     const dispSpecial = isSanctuaryHere ? null : ((activeSubRow && activeSubRow.special !== undefined) ? activeSubRow.special : reg.special);
 
@@ -502,17 +501,7 @@ function createMapHudPanels(ctx) {
         ? regObj.subRegions
         : (typeof opts.getRegionSubRegions === 'function'
         ? (opts.getRegionSubRegions(targetRid, snap) || [])
-        : computeRegionSubRegions(targetRid, {
-          seed: snap.seed || 'astaria-default',
-          time: snap.time,
-          eternalNight: snap.eternalNight,
-          disasters: snap.disasters,
-          loreCatalog: api?.domains?.getCatalog
-            ? api.domains.getCatalog('weather')
-            : (typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} }),
-          locInfo: snap.location,
-          globalNames: (snap.globalPhenomena || []).map(g => g.name)
-        })));
+        : []));
 
     const subRows = computedFallback;
 

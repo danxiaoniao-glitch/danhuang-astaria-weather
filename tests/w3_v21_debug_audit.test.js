@@ -14,15 +14,9 @@ const { createPoolCodexService } = require('../src/poolCodexService');
 const { createInjectionRegistry } = require('../src/injectionRegistry');
 const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
 const { buildVirtualGreenLightIndex, buildWorldMaterialsPrompt, w3RefKey } = require('../src/virtualGreenLight');
-const worldbook = Object.values(require('../worldbooks/世界的世界书.json').entries);
+const { worldbook, worldbookHost, editPackedDossier } = require('./pack5in1_turn_fixture');
 
-function fixture({ seed = 'v21-causal-5', admitSpringWater = false } = {}) {
-  const rows = worldbook.map(row => {
-    if (row.uid === 0) return { ...row, content: row.content.replace(/^  材料分类:/m, '    材料分类:') };
-    // Exercise the causal channel with an eligible target; the published card is codex-only.
-    if (admitSpringWater && row.uid === 2) return { ...row, content: row.content.replace(/^\s*刷新模式: 仅图鉴\r?\n/m, '') };
-    return row;
-  });
+function fixture({ seed = 'v21-causal-5', rows = worldbook } = {}) {
   const vars = { astaria_weather_seed: seed, stat_data: { 世界: { 地点: '白石镇', 时间: '489年5月5日 12:00' } } };
   const messages = [{ role: 'user', message: '沿石路出发。' }];
   const commits = [];
@@ -31,8 +25,7 @@ function fixture({ seed = 'v21-causal-5', admitSpringWater = false } = {}) {
     getLastMessageId: () => messages.length - 1,
     getChatMessages: () => messages,
     getVariables: opts => opts.type === 'chat' ? vars : {},
-    getGlobalWorldbookNames: () => ['阿斯塔利亚 · 世界'],
-    getWorldbook: () => rows,
+    ...worldbookHost(rows),
     insertOrAssignVariables(patch) {
       if (reject) throw new Error('host rejected commit');
       commits.push(patch);
@@ -48,12 +41,10 @@ function fixture({ seed = 'v21-causal-5', admitSpringWater = false } = {}) {
   const domains = createDomainRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   for (const spec of [createWeatherDomain(), createCreatureDomain(), createPhenologyDomain(phenologyExtensions), createMaterialDomain()]) domains.registerDomain(spec);
-  domains.ingest(rows.map(row => ({ ...row, _world: '阿斯塔利亚 · 世界' })));
   const pools = createPoolCodexService(domains, storage);
   const injection = createInjectionRegistry();
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
-  const STATE = { creature: { entries: domains.getCatalog('creature').all }, catalog: domains.getCatalog('weather'),
-    lastSnapshot: null, bridgeResult: { ok: false, reason: 'no_api' } };
+  const STATE = { creature: { entries: [] }, lastSnapshot: null, bridgeResult: { ok: false, reason: 'no_api' } };
   const runtime = createTurnRuntime({ h: chatVars.host, STATE, chatVars, domains, pools, injection, coordinator, prefsStore,
     readers: createHostReaders(chatVars.host), environmentExtensions: createEnvironmentExtensionRegistry(), phenologyExtensions, isActive: () => true });
   prefsStore.subscribe(() => runtime.publishApi(['prefs']));
@@ -98,8 +89,12 @@ test('default-off preference is normalized, persists with shared keys, and never
 
 test('a committed turn audits actual phenomenon, companion, causal, wake and explicit deliveries', async t => {
   const calls = capture(t);
-  const { runtime, vars, messages, commits } = fixture({ admitSpringWater: true });
+  // Keep the historical indent recovery case explicit: the published pack is clean.
+  const rows = editPackedDossier('[DLC][材料][熔岩火岩]', body =>
+    body.replace(/^  材料分类:/m, '    材料分类:'));
+  const { runtime, vars, messages, commits } = fixture({ rows });
   const api = runtime.astariaApi;
+  await runtime.syncLatest(false);
   await api.store.patchPrefs({ debugInjectionLog: true });
   const catalog = api.domains.getCatalog('material');
   const tell = catalog.all.find(row => row.name === '温银天泪');
@@ -134,12 +129,18 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
   assert.match(row('manual_cue', '温银天泪').reason, /告诉正文/);
   assert.match(row('silent_ask', '日曜石').reason, /问正文/);
   assert.match(row('green_light', '沙之魔晶').reason, /第0楼命中「沙之魔晶」/);
-  assert.match(row('companion_rail').reason, /伴生/);
+  const companion = row('companion_rail');
+  assert.match(companion.reason, /伴生/);
   row('climate_base');
   assert.ok(report.skipped.some(item => /codex_only/.test(item.reason)));
   assert.ok(report.skipped.some(item => /地区或时令/.test(item.reason)));
   assert.ok(report.greenLightHits.some(item => item.term === '沙之魔晶' && item.floor === 0 && item.status === 'delivered'));
-  assert.ok(report.scanWarnings.some(item => item.code === 'W3_DOSSIER_INDENT_RECOVERED' && item.uid === 0));
+  const lava = catalog.all.find(item => item.name === '熔岩火岩');
+  assert.ok(lava);
+  assert.match(lava.sourceUid, /::\d+$/);
+  assert.ok(report.scanWarnings.some(item => item.code === 'W3_DOSSIER_INDENT_RECOVERED' &&
+    item.name === lava.name && item.uid === lava.sourceUid && item.source === lava.sourceWorld &&
+    item.firstIndent === 4 && item.adoptedIndent === 2));
   const patch = commits.findLast(patch => patch.astaria_weather_history);
   const texts = [patch.astaria_weather_inject.text, patch.astaria_creature_inject.text, patch.astaria_inject_material.text];
   assert.equal(report.totals.estimatedChars, texts.reduce((sum, text) => sum + text.length, 0));
@@ -154,7 +155,7 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
   assert.ok(phenoCandidate.picked && phenoDraw.roll < phenoCandidate.probability);
   assert.equal(phenoCandidate.weight, pheno.weight);
   assert.equal(phenoCandidate.probability, pheno.probability);
-  assert.ok(report.poolCandidates.some(item => item.domain === 'companion' && item.picked && item.weight > 0));
+  assert.ok(report.poolCandidates.some(item => item.domain === 'companion' && item.name === companion.name && item.picked && item.weight > 0));
   assert.match(vars.astaria_inject_material.text, /山泉活水/);
   assert.deepEqual(api.debug.diag(), { enabled: true, lastTurn: { revision: 1, floor: 1, timestamp: report.timestamp, totals: report.totals } });
   assert.ok(!JSON.stringify(report).includes('private-text-for-audit-test'));
@@ -168,14 +169,16 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
   const blocks = report.injectedPayloads.flatMap(slot => slot.blocks);
   for (const [channel, name, pattern] of [
     ['random_pool', '清泉涌现', /清泉涌现/],
-    ['companion_rail', '罐装小侍', /罐装小侍/],
+    ['companion_rail', companion.name, companion.name],
     ['impact_guaranteed', '山泉活水', /山泉活水/],
     ['green_light', '沙之魔晶', /沙之魔晶/],
     ['manual_cue', '温银天泪', /温银天泪/],
     ['silent_ask', '日曜石', /玩家询问：有什么外观特征？/]
   ]) {
     const block = blocks.find(item => item.channel === channel && item.name === name);
-    assert.match(block?.text || '', pattern);
+    assert.ok(block, `${channel}: ${name}`);
+    if (typeof pattern === 'string') assert.ok(block.text.includes(pattern), block.text);
+    else assert.match(block.text, pattern);
   }
   assert.deepEqual(calls.filter(call => call[0] === 'info' && call[1] === '%s').map(call => call[2]), blocks.map(block => block.text));
   assert.match(calls[0][1], /^\[Astaria Debug\] 本轮注入审计 \| 白石镇·5月·(?:午|中午) \| 注入 \d+ 条/);

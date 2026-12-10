@@ -5,7 +5,7 @@ const {
   studioNormalizeImageUrlInput,
   studioValidateHttpImageUrl,
   studioRenderImagePreviewHtml,
-  parseStudioYamlFields,
+  studioReadEntryFields,
   studioInspectEntry,
   studioResetAuthoringState,
   studioMarkDirtyPath,
@@ -20,7 +20,6 @@ const {
   xsmYamlEqual
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
-const { readLoreDossier } = require('../../loreScanner');
 const { CALENDAR_SEASON_LABELS } = require('../../catalog/calendarCatalog');
 const { PHENO_VALENCE_OPTIONS, PHENO_VALENCE_CODES, PHENO_VALENCE_DISPLAY, PHENO_SLOT_OPTIONS, PHENO_SLOT_ROWS,
   PHENO_SEVERITY_LABELS, PHENO_SEVERITY_CODES, PHENO_SEVERITY_DISPLAY, PHENO_SEVERITY_WEIGHTS } = require('../../catalog/domainSignalCatalog');
@@ -679,7 +678,7 @@ function phenologyAuthoringCreateAdapter(deps) {
     if (typeof pf.sourceContent === 'string') {
       out.sourceContent = pf.sourceContent;
       out.sourceEntry = pf.sourceEntry;
-      out.content = studioComposeContentWithSourceRules('phenology', pf.sourceContent, builtFlatLines, hasNarrativeDirty);
+      out.content = studioComposeContentWithSourceRules('phenology', pf.sourceContent, builtFlatLines, hasNarrativeDirty, getOpts().api);
     }
     if (ruleObj) {
       out.rule = ruleObj;
@@ -729,10 +728,8 @@ function phenologyAuthoringCreateAdapter(deps) {
     const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
       ? inspected.narrativeContent
       : (entry.body || entry.content || '');
-    const dossier = narrativeSource
-      ? readLoreDossier(narrativeSource, 'phenology', pf.name)
-      : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-    const parsed = parseStudioYamlFields(phenologyAuthoringStripEntryHeader(narrativeSource, pf.name), 'phenology');
+    const parsed = studioReadEntryFields(opts?.api, 'phenology', narrativeSource, pf.name, { fallbackText: phenologyAuthoringStripEntryHeader(narrativeSource, pf.name) });
+    const dossier = parsed.dossier || { fields: {}, travelerNoteLabel: '', travelerNote: '' };
     const fd = Object.assign({}, parsed.fields, dossier.fields || {}, effEntry.fields || {}, entry.fields || {});
     delete fd[pf.name];
     pf.imageUrl = studioNormalizeImageUrlInput(effEntry?.imageUrl || entry?.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');

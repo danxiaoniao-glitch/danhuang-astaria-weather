@@ -112,7 +112,7 @@ function register(test, assert) {
       { entry, litKeys: seven }, { entry: second, litKeys: seven }, { entry: second, litKeys: seven }
     ] });
     assert.doesNotMatch(combined, /霜脊白狼（传闻局部认知）/);
-    assert.equal(combined.match(/次要生物（传闻局部认知）/g).length, 1);
+    assert.equal(combined.match(/次要生物（传闻局部认知）/g)?.length ?? 0, 1);
     assert.equal(combined.match(/<creature_ecology>/g).length, 1);
   });
 

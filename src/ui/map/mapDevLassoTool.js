@@ -18,7 +18,6 @@ const {
   awGeoLoadDraftsMap
 } = require('./mapSubRegionHighlight');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, BASE_REGIONS } = require('../../regions');
-const { applyEffectiveGeoPatches } = require('../../effectiveGeo');
 
 const AW_LASSO_BASE_REGIONS = Array.isArray(BASE_REGIONS) && BASE_REGIONS.length ? BASE_REGIONS : REGIONS;
 const AW_LASSO_BASE_REG_BY_ID = Object.fromEntries(AW_LASSO_BASE_REGIONS.map(r => [r.id, r]));
@@ -409,6 +408,11 @@ function createMapDevLassoTool(ctx) {
   const MAP_IMG_H = Number.isFinite(c.imgH) ? c.imgH : 2774;
   const getUI = () => c.UI || {};
   const getHost = () => c.host || (typeof window !== 'undefined' ? window : null);
+  const scheduledFrames = new Set();
+  const scheduledTimeouts = new Set();
+  const dockDragDisposers = new Set();
+  let boundAnchor = null;
+  let boundDoc = null;
 
   let draftsMap = awGeoLoadDraftsMap(getUiStorage(getHost()));
   const state = {
@@ -1361,6 +1365,9 @@ function createMapDevLassoTool(ctx) {
   function ensureLayers(canvas, anchor, doc) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
+    if (boundAnchor !== anchor && typeof boundAnchor?._awLassoCleanup === 'function') boundAnchor._awLassoCleanup();
+    if (boundDoc !== doc && typeof boundDoc?._awLassoKeyCleanup === 'function') boundDoc._awLassoKeyCleanup();
+    boundAnchor = anchor; boundDoc = doc;
 
     // Mount #__aw_lasso_hit__ inside anchor with pointer-events: none (only child SVG handle circles have pointer-events: all)
     if (!UI.lassoHitLayer || UI.lassoHitLayer.parentElement !== anchor) {
@@ -1387,8 +1394,13 @@ function createMapDevLassoTool(ctx) {
 
       const scheduleSync = () => {
         const Win = (doc && doc.defaultView) || getHost();
-        const raf = (Win && typeof Win.requestAnimationFrame === 'function') ? Win.requestAnimationFrame : (fn => setTimeout(fn, 16));
-        raf(() => { if (typeof c.syncNow === 'function') c.syncNow(); });
+        if (Win && typeof Win.requestAnimationFrame === 'function') {
+          const id = Win.requestAnimationFrame(() => { scheduledFrames.delete(id); if (typeof c.syncNow === 'function') c.syncNow(); });
+          scheduledFrames.add(id);
+        } else {
+          const id = setTimeout(() => { scheduledTimeouts.delete(id); if (typeof c.syncNow === 'function') c.syncNow(); }, 16);
+          scheduledTimeouts.add(id);
+        }
       };
 
       const stopEvent = ev => {
@@ -1634,30 +1646,28 @@ function createMapDevLassoTool(ctx) {
       const bindTargetEvents = targetEl => {
         if (!targetEl || typeof targetEl.addEventListener !== 'function' || targetEl._awLassoTargetBound) return;
         targetEl._awLassoTargetBound = true;
-        targetEl.addEventListener('pointerdown', ev => {
+        const onDown = ev => {
           lastPointerDownTs = Date.now();
           handleDown(ev);
-        }, { capture: true });
-        targetEl.addEventListener('mousedown', ev => {
+        };
+        const onMouseDown = ev => {
           if (Date.now() - lastPointerDownTs > 50) handleDown(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointermove', ev => {
+        };
+        const onMove = ev => {
           lastPointerMoveTs = Date.now();
           handleMove(ev);
-        }, { capture: true });
-        targetEl.addEventListener('mousemove', ev => {
+        };
+        const onMouseMove = ev => {
           if (Date.now() - lastPointerMoveTs > 50) handleMove(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointerup', ev => {
+        };
+        const onUp = ev => {
           lastPointerUpTs = Date.now();
           handleUp(ev);
-        }, { capture: true });
-        targetEl.addEventListener('pointercancel', handleUp, { capture: true });
-        targetEl.addEventListener('mouseup', ev => {
+        };
+        const onMouseUp = ev => {
           if (Date.now() - lastPointerUpTs > 50) handleUp(ev);
-        }, { capture: true });
-        targetEl.addEventListener('wheel', handleWheel, { passive: true, capture: true });
-        targetEl.addEventListener('dblclick', ev => {
+        };
+        const onDblClick = ev => {
           if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
           if (isTargetInsideHudPanel(ev.target)) return;
           if (!state.closed && state.vertices.length >= 3) {
@@ -1669,12 +1679,47 @@ function createMapDevLassoTool(ctx) {
             refreshOverlayAndFade();
             renderDock(true);
           }
-        }, { capture: true });
-        targetEl.addEventListener('contextmenu', ev => {
+        };
+        const onContextMenu = ev => {
           if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
           if (isTargetInsideHudPanel(ev.target)) return;
           if (ev.preventDefault) ev.preventDefault();
-        }, { capture: true });
+        };
+        const captureOptions = { capture: true };
+        targetEl.addEventListener('pointerdown', onDown, captureOptions);
+        targetEl.addEventListener('mousedown', onMouseDown, captureOptions);
+        targetEl.addEventListener('pointermove', onMove, captureOptions);
+        targetEl.addEventListener('mousemove', onMouseMove, captureOptions);
+        targetEl.addEventListener('pointerup', onUp, captureOptions);
+        targetEl.addEventListener('pointercancel', handleUp, captureOptions);
+        targetEl.addEventListener('mouseup', onMouseUp, captureOptions);
+        targetEl.addEventListener('wheel', handleWheel, { passive: true, capture: true });
+        targetEl.addEventListener('dblclick', onDblClick, captureOptions);
+        targetEl.addEventListener('contextmenu', onContextMenu, captureOptions);
+        targetEl._awLassoTargetCleanup = () => {
+          if (typeof targetEl.removeEventListener === 'function') {
+            targetEl.removeEventListener('pointerdown', onDown, captureOptions);
+            targetEl.removeEventListener('mousedown', onMouseDown, captureOptions);
+            targetEl.removeEventListener('pointermove', onMove, captureOptions);
+            targetEl.removeEventListener('mousemove', onMouseMove, captureOptions);
+            targetEl.removeEventListener('pointerup', onUp, captureOptions);
+            targetEl.removeEventListener('pointercancel', handleUp, captureOptions);
+            targetEl.removeEventListener('mouseup', onMouseUp, captureOptions);
+            targetEl.removeEventListener('wheel', handleWheel, { capture: true });
+            targetEl.removeEventListener('dblclick', onDblClick, captureOptions);
+            targetEl.removeEventListener('contextmenu', onContextMenu, captureOptions);
+          }
+          targetEl._awLassoTargetBound = false;
+          targetEl._awLassoTargetCleanup = null;
+        };
+      };
+
+      anchor._awLassoCleanup = () => {
+        for (const targetEl of [anchor, UI.lassoHitLayer]) {
+          if (typeof targetEl?._awLassoTargetCleanup === 'function') targetEl._awLassoTargetCleanup();
+        }
+        anchor._awLassoBindTarget = null;
+        anchor._awLassoEventsBound = false;
       };
 
       bindTargetEvents(anchor);
@@ -1696,7 +1741,7 @@ function createMapDevLassoTool(ctx) {
 
     if (!doc._awLassoKeyBound && typeof doc.addEventListener === 'function') {
       doc._awLassoKeyBound = true;
-      doc.addEventListener('keydown', ev => {
+      const onKeydown = ev => {
         if (!UI.lassoOpen || !UI.lassoMode) return;
         const tag = String((ev.target && ev.target.tagName) || '').toLowerCase();
         if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -1716,13 +1761,23 @@ function createMapDevLassoTool(ctx) {
           refreshOverlayAndFade();
           renderDock(true);
         }
-      });
-      doc.addEventListener('keyup', ev => {
+      };
+      const onKeyup = ev => {
         if (ev.code === 'Space' && UI.lassoSpaceHeld) {
           UI.lassoSpaceHeld = false;
           syncHitLayerInteractivity();
         }
-      });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc.addEventListener('keyup', onKeyup);
+      doc._awLassoKeyCleanup = () => {
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('keydown', onKeydown);
+          doc.removeEventListener('keyup', onKeyup);
+        }
+        doc._awLassoKeyBound = false;
+        doc._awLassoKeyCleanup = null;
+      };
     }
 
     syncHitLayerInteractivity();
@@ -1801,7 +1856,8 @@ function createMapDevLassoTool(ctx) {
     const Win = doc.defaultView || getHost();
     const headEl = dock.querySelector ? dock.querySelector('.aw-subreg-head') : null;
 
-    bindPointerDragSession(headEl || dock, dock, {
+    if (typeof dock._awDockDragDisposer === 'function') dock._awDockDragDisposer();
+    const disposeDockDrag = bindPointerDragSession(headEl || dock, dock, {
       doc,
       host: Win,
       dragCleanupTarget: UI,
@@ -1839,6 +1895,14 @@ function createMapDevLassoTool(ctx) {
       onEnd: persistUiPrefs,
       onCancel: persistUiPrefs
     });
+    let trackedDockDrag = null;
+    trackedDockDrag = () => {
+      disposeDockDrag();
+      dockDragDisposers.delete(trackedDockDrag);
+      if (dock._awDockDragDisposer === trackedDockDrag) dock._awDockDragDisposer = null;
+    };
+    dock._awDockDragDisposer = trackedDockDrag;
+    dockDragDisposers.add(trackedDockDrag);
 
     const resolveContainerMetrics = () => {
       const anchor = dock.parentElement || (UI.canvas && UI.canvas.parentElement) || UI.canvas;
@@ -1879,10 +1943,16 @@ function createMapDevLassoTool(ctx) {
     if (!dock._awDockDragDelegated && typeof dock.addEventListener === 'function') {
       dock._awDockDragDelegated = true;
       dock.addEventListener('dblclick', handleDblClick, false);
+      dock._awDockDblClickCleanup = () => {
+        dock.removeEventListener('dblclick', handleDblClick, false);
+        dock._awDockDblClickCleanup = null;
+        dock._awDockDragDelegated = false;
+      };
     }
     if (headEl && !headEl._awHeadDragBound) {
       headEl._awHeadDragBound = true;
       headEl.ondblclick = handleDblClick;
+      headEl._awHeadDragBoundCleanup = () => { headEl.ondblclick = null; headEl._awHeadDragBound = false; headEl._awHeadDragBoundCleanup = null; };
     }
   }
 
@@ -2479,11 +2549,9 @@ function createMapDevLassoTool(ctx) {
               state.statusMsg = `本地有效地理预览应用失败：${(err && err.message) || err}`;
               renderDock(true);
             });
-          } else if (typeof applyEffectiveGeoPatches === 'function') {
-            const geo = applyEffectiveGeoPatches([], { enabled: true, patch: patchPayload });
-            state.statusMsg = `✓ 已应用至本地有效地理预览（有效大区 ${geo.regions.length} / 有效子区 ${Object.keys(geo.subRegionById).length}）`;
-            if (typeof c.renderAll === 'function') c.renderAll(true);
-            else renderDock(true);
+          } else {
+            state.statusMsg = '当前环境缺少 environment.setLocalGeoPatch 接口';
+            renderDock(true);
           }
         } else if (act === 'toggle-local-geo') {
           const envApi = c.opts && c.opts.api && c.opts.api.environment;
@@ -2511,11 +2579,9 @@ function createMapDevLassoTool(ctx) {
               state.statusMsg = `清空本地预览失败：${(err && err.message) || err}`;
               renderDock(true);
             });
-          } else if (typeof applyEffectiveGeoPatches === 'function') {
-            applyEffectiveGeoPatches([], null);
-            state.statusMsg = '已清空本地有效地理预览层（手绘草稿未删除）';
-            if (typeof c.renderAll === 'function') c.renderAll(true);
-            else renderDock(true);
+          } else {
+            state.statusMsg = '当前环境缺少 environment.setLocalGeoPatch 接口';
+            renderDock(true);
           }
         } else if (act === 'export-audit') {
           const md = awLassoBuildAuditReportMarkdown(audit);
@@ -2556,6 +2622,25 @@ function createMapDevLassoTool(ctx) {
 
   function unmount(canvas) {
     const UI = getUI();
+    const anchor = canvas?.parentElement || UI.lassoDock?.parentElement || UI.lassoHitLayer?.parentElement;
+    if (typeof anchor?._awLassoCleanup === 'function') anchor._awLassoCleanup();
+    if (typeof boundAnchor?._awLassoCleanup === 'function') boundAnchor._awLassoCleanup();
+    if (typeof boundDoc?._awLassoKeyCleanup === 'function') boundDoc._awLassoKeyCleanup();
+    boundAnchor = null; boundDoc = null;
+    const doc = UI.doc || (typeof document !== 'undefined' ? document : null);
+    if (typeof doc?._awLassoKeyCleanup === 'function') doc._awLassoKeyCleanup();
+    const dock = UI.lassoDock;
+    if (typeof dock?._awDockDblClickCleanup === 'function') dock._awDockDblClickCleanup();
+    if (dock) dock.querySelectorAll?.('.aw-subreg-head').forEach(headEl => { if (typeof headEl?._awHeadDragBoundCleanup === 'function') headEl._awHeadDragBoundCleanup(); });
+    for (const dispose of dockDragDisposers) { try { dispose(); } catch (e) { /* ignore */ } }
+    dockDragDisposers.clear();
+    if (UI.dragCleanup) { try { UI.dragCleanup(); } catch (e) { /* ignore */ } UI.dragCleanup = null; }
+    const cancelWin = doc?.defaultView || getHost();
+    for (const id of scheduledFrames) { try { cancelWin?.cancelAnimationFrame?.(id); } catch (e) { /* ignore */ } }
+    scheduledFrames.clear();
+    for (const id of scheduledTimeouts) clearTimeout(id);
+    scheduledTimeouts.clear();
+    state.dragVtxIdx = -1; state.dragSharedPeers = []; state.passiveDown = null; UI.lassoSpaceHeld = false;
     try {
       canvas?.querySelectorAll('#__aw_lasso_hit__').forEach(el => el.remove());
       canvas?.parentElement?.querySelectorAll('#__aw_lasso_hit__, #__aw_lasso_dock__').forEach(el => el.remove());

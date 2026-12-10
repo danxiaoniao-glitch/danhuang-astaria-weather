@@ -10,63 +10,96 @@ const { createMaterialDomain } = require('../src/floraMaterialPool');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, inspectWorldbookCompatibility } = require('../src/versioning');
 const worldbook = Object.values(require('../worldbooks/世界的世界书.json').entries);
 
+// Compact excerpts from the v2.0.0 loose-row export (85f25bf3), before 5-in-1
+// assigned virtual UIDs and renamed 罐装小侍. Pin these original UIDs and shapes.
 const dossierCases = [
-  [0, '材料分类', '特性与用途'], // 沙之魔晶
-  [59, '植物分类', '特性与用途'], // 亮闪闪幻菌
-  [50, '生物分类', '能力'] // 罐装小侍
-];
+  [0, '材料', '沙之魔晶', '材料分类', '特性与用途', [
+    '  材料分类: 矿物-天然属性魔晶',
+    '  品质与层级: 优良至稀有（对应第二层级至第三层级）',
+    '  出现地貌: 沙漠',
+    '  特性与用途:',
+    '    魔力来源与饰品: 增幅火属性、光属性与土属性塑能法术',
+    '    炼金与耐热锻造: 烧制特种耐热陶瓷'
+  ]],
+  [59, '植物', '亮闪闪幻菌', '植物分类', '特性与用途', [
+    '  植物分类: 魔法真菌-致幻发光蕈群',
+    '  品质与层级: 优良至稀有（对应第二层级至第三层级）',
+    '  出现大区: 悲鸣沼泽',
+    '  出现子区: 无尽树海北部、无尽树海中部、冬帷与沉眠之地',
+    '  出现城市/区域: 迷雾村',
+    '  出现地貌: 森林、沼泽',
+    '  时令: -4月、-5月、-6月、-7月、-8月',
+    '  特性与用途:',
+    '    致幻与麻醉炼金: 炼金主材',
+    '    幻象与夜光调墨: 魔纹墨水原料'
+  ]],
+  [50, '魔物', '罐装小侍', '生物分类', '能力', [
+    '  生物分类: 魔造使魔-炼金魔宠',
+    '  生命层级: 第一层级至第二层级',
+    '  生态频率: 奇珍',
+    '  作息偏好: 昼行',
+    '  出现城市/区域: 艾瑟嘉德、白石镇、时钟塔城、翠庭城、林歌城、雾晶港',
+    '  栖息地貌: 城镇、工坊',
+    '  三维偏好:',
+    '    生境安全: [72, 100]',
+    '    魔力浓度: [42, 94]',
+    '    气候剧烈: [0, 24]',
+    '  能力:',
+    '    罐中魔力制药: 冷萃草药',
+    '    草药辨识: 识别药性'
+  ]]
+].map(([uid, domain, name, field, nestedField, body]) => {
+  const preamble = ['背后的故事：“旧版档案。”', `${name}:`];
+  const original = { uid, comment: `[DLC][${domain}][${name}]`, content: [...preamble, ...body].join('\n') };
+  const malformed = { ...original, content: [...preamble, `  ${body[0]}`, ...body.slice(1)].join('\n') };
+  return { uid, name, field, nestedField, original, malformed };
+});
 
-function indentFixture(uid, field) {
-  const original = worldbook.find(row => row.uid === uid);
-  const pattern = new RegExp(`^  ${field}[:：]`, 'm');
-  const content = original.content.replace(pattern, match => `  ${match}`);
-  assert.notEqual(content, original.content, original.comment);
-  return { original, malformed: { ...original, content } };
-}
-
-for (const [uid, field, nestedField] of dossierCases) {
+for (const { uid, name, field, nestedField, original, malformed } of dossierCases) {
   test(`dossier ${uid} recovers the first over-indented ${field} and preserves its nested fields`, () => {
-    const { original, malformed } = indentFixture(uid, field);
     const canonical = w3ReadDossier(original);
     const repaired = w3ReadDossier(malformed);
     assert.equal(canonical.w3, true);
     assert.equal(repaired.w3, true);
     assert.deepEqual(canonical.warnings, []);
     assert.deepEqual(repaired.fields, canonical.fields);
-    assert.ok(canonical.records[nestedField].children.length > 0);
+    assert.equal(canonical.records[nestedField].children.length, 2);
     assert.deepEqual(repaired.records[nestedField], canonical.records[nestedField]);
     assert.equal(repaired.records[field].line, canonical.records[field].line);
     assert.equal(repaired.warnings.length, 1);
     assert.deepEqual(repaired.warnings.map(({ code, uid, name, line, firstIndent, adoptedIndent }) =>
       ({ code, uid, name, line, firstIndent, adoptedIndent })), [{
-      code: 'W3_DOSSIER_INDENT_RECOVERED', uid, name: canonical.parent, line: canonical.records[field].line,
+      code: 'W3_DOSSIER_INDENT_RECOVERED', uid, name, line: canonical.records[field].line,
       firstIndent: 4, adoptedIndent: 2
     }]);
-    assert.equal(w3ReadEntity(malformed)?.name, canonical.parent);
+    assert.equal(w3ReadEntity(malformed)?.name, name);
   });
 }
 
 test('mounted-worldbook scan reports the three recovered entries and ingests them into their production catalogs', async () => {
-  const fixtures = dossierCases.map(([uid, field]) => indentFixture(uid, field).malformed);
-  const book = '阿斯塔利亚 · 世界';
-  const rows = worldbook.map(row => fixtures.find(fixture => row.uid === fixture.uid) || row);
-  const before = JSON.stringify(rows);
+  const rows = dossierCases.map(({ malformed }) => malformed);
+  const book = '阿斯塔利亚 · 世界（v2.0.0 散装夹具）';
+  // Mount the complete current pack separately: the fixtures must neither
+  // replace packed rows nor share source identities with them.
+  const packedBook = '阿斯塔利亚 · 世界';
+  const before = JSON.stringify([rows, worldbook]);
   const registry = createDomainRegistry();
   for (const spec of [createWeatherDomain(), createCreatureDomain(), createPhenologyDomain(createPhenologyExtensions()), createMaterialDomain()]) {
     registry.registerDomain(spec);
   }
   const reports = [];
-  await scanActiveWorldbooks({ getGlobalWorldbookNames: () => [book], getWorldbook: () => rows },
+  await scanActiveWorldbooks({ getGlobalWorldbookNames: () => [book, packedBook],
+    getWorldbook: name => name === book ? rows : worldbook },
     report => reports.push(report), all => {
       registry.ingest(all);
       return parseLoreEntries(all);
     });
-  assert.equal(JSON.stringify(rows), before);
+  assert.equal(JSON.stringify([rows, worldbook]), before);
   const monsters = registry.getCatalog('creature').all;
   const { plants, materials } = registry.getCatalog('material');
   assert.equal(monsters.find(row => row.sourceKey === JSON.stringify([book, 50]))?.admission.channel, 'companion');
-  assert.equal(plants.find(row => row.sourceUid === 59)?.name, '亮闪闪幻菌');
-  assert.equal(materials.find(row => row.sourceUid === 0)?.name, '沙之魔晶');
+  assert.equal(plants.find(row => row.sourceUid === 59 && row.sourceWorld === book)?.name, '亮闪闪幻菌');
+  assert.equal(materials.find(row => row.sourceUid === 0 && row.sourceWorld === book)?.name, '沙之魔晶');
   const warnings = reports[0].warnings;
   assert.deepEqual(warnings.map(warning => warning.uid).sort((a, b) => a - b), [0, 50, 59]);
   assert.ok(warnings.every(warning => warning.source === book && warning.message.includes(warning.name)));
@@ -76,7 +109,7 @@ const v2 = { scriptVersion: '2.0.0', worldbookVersion: '2.0.0', minWorldbookVers
 const entry = (comment, content = '', extra) => ({ comment, content, ...extra });
 
 test('unified overview accepts plain and bracketed titles, and content markers take priority over title suffixes', () => {
-  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.1.2', '2.0.0', '2.0.0']);
+  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.1.4', '2.0.0', '2.0.0']);
   for (const overview of [
     entry('世界总览 v2.0.0'),
     entry('[DLC][世界][世界总览] v2.0.0'),
@@ -90,7 +123,7 @@ test('unified overview accepts plain and bracketed titles, and content markers t
     assert.equal(current.installedWorldbook, '2.0.0', overview.comment);
     assert.equal(current.status, 'matched', overview.comment);
     const legacy = { scriptVersion: '1.9.9', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' };
-    assert.equal(inspectWorldbookCompatibility(rows, legacy).status, 'script_outdated', overview.comment);
+    assert.equal(inspectWorldbookCompatibility(rows, legacy).status, 'matched', overview.comment);
   }
 });
 
@@ -112,19 +145,29 @@ test('every supported DLC domain contributes title and content versions while di
   assert.equal(conflict.installedWorldbook, '2.1.0');
 });
 
-test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade', () => {
-  const overview = worldbook.find(row => row.uid === 125);
-  assert.equal(overview.comment, '[DLC][天气][世界天象总览] v2.0.0');
+test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade and newer books remain compatible', () => {
+  const overview = worldbook.find(row => row.comment === '[DLC][天气][世界天象总览] v2.0.0');
+  assert.ok(overview, 'the pack keeps its versioned overview as a standalone row');
   assert.equal(overview.content.split(/\r?\n/, 1)[0], '// @version v2.0.0');
   const report = inspectWorldbookCompatibility(worldbook);
   assert.equal(report.status, 'matched');
   assert.equal(report.overviewCount, 1);
+  assert.equal(report.enabledOverviewCount, 1);
   assert.equal(report.installedWorldbook, '2.0.0');
+  assert.equal(report.enabledLoreCount, 268);
   const oldRows = [entry('[DLC][天气][世界天象总览] v1.6.0'), entry('[DLC][天气][流星雨]')];
   assert.equal(inspectWorldbookCompatibility(oldRows).status, 'wb_outdated');
   assert.equal(inspectWorldbookCompatibility(oldRows, {
     scriptVersion: '1.9.9', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0'
   }).status, 'matched');
+  for (const version of ['2.1.0', '2.2.0', '3.0.0']) {
+    const newer = [entry(`[DLC][天气][世界天象总览] v${version}`, `// @version v${version}\n总览`),
+      entry(`[DLC][天气][流星雨] v${version}`), entry('前端天象同步注入', '', { _world: '阿斯塔利亚天象同步' })];
+    const report = inspectWorldbookCompatibility(newer, { scriptVersion: '2.1.4', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' });
+    assert.equal(report.status, 'matched', version);
+    assert.equal(report.statusLabel, '与脚本匹配', version);
+    assert.equal(report.detailMessage, '', version);
+  }
 });
 
 test('mutable CDN refs try current and legacy JSON; fixed refs never probe mutable JSON', async () => {
