@@ -6458,11 +6458,11 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.strictEqual(resolvedNoMinimum.compatibleFrontend.tag, 'v2.2.0', 'high worldbook without manifest minimum falls back to the global minimum');
 
   // 2. The real unified release book and current script match without overrides.
-  assert.match(unifiedWorldbook.entries[125].comment, /\bv2\.0\.0\b/);
-  assert.match(unifiedWorldbook.entries[125].content, /^\/\/ @version v2\.0\.0$/m);
+  assert.match(unifiedWorldbook.entries[125].comment, /\bv2\.1\.2\b/);
+  assert.match(unifiedWorldbook.entries[125].content, /^\/\/ @version v2\.1\.2$/m);
   const releaseCatalog = parseLoreEntries(unifiedWorldbook.entries);
   assert.strictEqual(releaseCatalog.worldbookMeta.status, 'matched');
-  assert.strictEqual(releaseCatalog.worldbookMeta.installedWorldbookTag, 'v2.0.0');
+  assert.strictEqual(releaseCatalog.worldbookMeta.installedWorldbookTag, 'v2.1.2');
 
   // 2b. Historical split book: a script-only version bump stays compatible with the unchanged worldbook.
   const wbJson = legacyWeatherBook();

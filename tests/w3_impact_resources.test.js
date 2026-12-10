@@ -26,9 +26,9 @@ function resource(name) {
 }
 
 test('real W3 plant/material catalogs produce stable, non-injecting resource snapshots', () => {
-  assert.equal(plants.length, 42);
-  assert.equal(materials.length, 38);
-  assert.equal(catalogs.all.length, 80);
+  assert.equal(plants.length, 43);
+  assert.equal(materials.length, 41);
+  assert.equal(catalogs.all.length, 84);
   const args = { catalogs, site: site(), seed: 'w3-resource-stability', totalSlots: 11, policy: { allowExclusive: true } };
   const first = buildRegionalResources(args);
   const second = buildRegionalResources(args);
@@ -36,7 +36,7 @@ test('real W3 plant/material catalogs produce stable, non-injecting resource sna
   assert.equal(first.tokenCount, 0);
   assert.equal(first.promptText, '');
   assert.equal(first.empty, false);
-  assert.equal(first.rows.length, 80);
+  assert.equal(first.rows.length, 84);
   for (const { entry } of first.rows) {
     assert.ok(entry.name);
     assert.match(entry.sourceUid, /^\d+::\d+$/);

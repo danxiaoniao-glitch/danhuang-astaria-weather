@@ -55,7 +55,9 @@ test('named weather reaches the pressure kernel in the right direction even with
   assert.ok(delta(blizzard,'cold')>0&&delta(blizzard,'imbalance')>0);
   const hurricane=compareWeather(c,'飓风',{kind:'wind',icon:'wind',label:'起风'});assert.equal(hurricane.weather.icon,'wind');assert.ok(delta(hurricane,'drought')>=0);
   const rain={kind:'rain',icon:'rain',label:'细雨'};
-  const slime=compareWeather(c,'史莱姆雨',rain);assert.equal(slime.weather,rain);assert.equal(delta(slime,'imbalance'),0);
+  const sunshower=compareWeather(c,'太阳雨',rain);
+  assert.equal(Object.values(sunshower.effects?.slotPulses||{}).some(x=>x!==0),false);
+  assert.equal(sunshower.weather,rain);assert.equal(delta(sunshower,'imbalance'),0);
   const storm={kind:'storm',icon:'rain',label:'暴雨'};
   assert.ok(delta(compareWeather(c,'翠雷',storm),'imbalance')<0);
   assert.ok(delta(compareWeather(c,'暖雪',snow),'cold')<0);

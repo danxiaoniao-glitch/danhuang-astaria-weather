@@ -208,6 +208,16 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
   assert.equal(vars.astaria_weather_history.some(row => row.msgId === 2), false);
 });
 
+test('a real monster nickname wakes its canonical dossier without a full-name mention', async () => {
+  const { runtime, vars, messages } = await wakeRuntimeFixture();
+  await runtime.astariaApi.store.setWakeQuotaConfig({ companionMaxPerTurn: 0, greenLightTokenBudget: 2000 });
+  const creature = runtime.astariaApi.domains.getCatalog('creature').all.find(entry => entry.name === '滚沙馋甲兽');
+  assert.ok(creature?.aliases.includes('馋甲兽'));
+  messages.push({ role: 'user', message: '听说过馋甲兽吗？' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.match(vars.astaria_creature_inject.text, /滚沙馋甲兽（传闻局部认知/);
+});
+
 test('real monster and plant blue lights commit base knowledge, then replay precise books_info and floor rollback', async () => {
   const { runtime, vars, messages } = await wakeRuntimeFixture();
   const api = runtime.astariaApi;
@@ -226,7 +236,8 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   const once = prompt => assert.equal(prompt.split(BOOKS_INFO_RULE_TEXT).length, 2);
 
   say('assistant', '<analysis><gametxt>苍白寻狩虎</gametxt></analysis><gametxt>他提起亮闪闪幻菌。</gametxt>');
-  say('user', '听说过河鳄吗？');
+  assert.ok(!creature.aliases.includes('河鳄'), 'v2.1.2 no longer declares this nickname');
+  say('user', '听说过深水河鳄吗？');
   await runtime.syncLatest(false, { skipCodex: true });
   assert.match(creatureText(), /深水河鳄（传闻局部认知/);
   assert.match(creatureText(), /解锁:名未\/貌未/);

@@ -32,12 +32,11 @@ const byName=(rows,name)=>{
 const world=(where,time='489年5月5日 12:00')=>computeWorldWeather({seed:'v21-real',worldLocation:where,worldTime:time,loreCatalog:weather});
 const local=(where,month=5,periodId='noon',kind='clear')=>({...resolveLocation(where),month,periodId,weather:{kind}});
 
-test('the mounted 5-in-1 book ingests all five volumes without dossier or phenomenon diagnostics',async()=>{
-  assert.equal(W.length,8);
-  assert.equal(W.filter(row=>row.enabled!==false&&!row.disable).length,7);
-  const volumes=['天象','现象','生物','植物','材料'];
-  assert.deepEqual(W.filter(row=>row.comment.startsWith('[DLC][总集]')).map(row=>row.comment),
-    volumes.map(name=>`[DLC][总集][${name}]`));
+test('the mounted 5-in-1 book ingests all six packs without dossier or phenomenon diagnostics',async()=>{
+  assert.equal(W.length,9);
+  assert.equal(W.filter(row=>row.enabled!==false&&!row.disable).length,8);
+  const volumes=['[天象]第二卷','[天象]第一卷','[现象]','[生物]','[植物]','[材料]'].map(name=>`[DLC][总集]${name}`);
+  assert.deepEqual(W.filter(row=>row.comment.startsWith('[DLC][总集]')).map(row=>row.comment),volumes);
   const before=JSON.stringify(W);
   const registry=createDomainRegistry();
   for(const spec of [createWeatherDomain(),createCreatureDomain(),createPhenologyDomain(createPhenologyExtensions()),createMaterialDomain()]) registry.registerDomain(spec);
@@ -53,34 +52,36 @@ test('the mounted 5-in-1 book ingests all five volumes without dossier or phenom
   assert.equal(JSON.stringify(W),before);
   const report=reports.find(row=>row.status==='completed');
   assert.deepEqual(report?.warnings,[]);
-  assert.equal(report.rawEntryCount,272);
-  assert.deepEqual(report.books,[{name:book,status:'read',entryCount:272,unchanged:false}]);
-  assert.equal(mounted.length,272);
-  assert.equal(mounted.filter(row=>row.enabled!==false&&!row.disable).length,270);
+  assert.equal(report.rawEntryCount,301);
+  assert.deepEqual(report.books,[{name:book,status:'read',entryCount:301,unchanged:false}]);
+  assert.equal(mounted.length,301);
+  assert.equal(mounted.filter(row=>row.enabled!==false&&!row.disable).length,299);
   assert.deepEqual(mounted.filter(row=>row.enabled===false||row.disable).map(row=>row.comment),
-    ['[DLC][天气][交融天象论]','[DLC][神秘学][七曜星辰与群星司职总则]']);
-  assert.deepEqual(volumes.map(name=>mounted.filter(row=>row._packContainerComment===`[DLC][总集][${name}]`).length),
-    [93,65,31,42,38]);
+    ['[DLC][天气][交融天象论]','[DLC][神秘学][七曜星辰与群星司职总则] v2.1.2']);
+  assert.deepEqual(volumes.map(comment=>mounted.filter(row=>row._packContainerComment===comment).length),
+    [2,100,69,43,43,41]);
   assert.ok(mounted.every(row=>row._world===book));
   const entities=mounted.map(row=>w3ReadEntity(row));
   // Authored weather totals include management/overview rows; the catalog does not.
-  assert.equal(entities.filter(row=>row?.subkind==='weather').length,73);
+  assert.equal(entities.filter(row=>row?.subkind==='weather').length,82);
   assert.equal(entities.filter(row=>row?.subkind==='disaster').length,22);
-  assert.equal(entities.filter(row=>row?.role==='entry').length,268);
+  assert.equal(entities.filter(row=>row?.role==='entry').length,297);
   assert.deepEqual(entities.flatMap(row=>row?.diagnostics||[]),[]);
   const catalog=registry.getCatalog('weather');
-  assert.equal(catalog.all.length,92);
-  assert.equal(catalog.enabled.length,92);
+  assert.equal(catalog.all.length,101);
+  assert.equal(catalog.enabled.length,101);
   assert.equal(catalog.worldbookMeta.status,'matched');
-  assert.equal(catalog.worldbookMeta.enabledLoreCount,268);
+  assert.equal(catalog.worldbookMeta.enabledLoreCount,297);
   assert.equal(catalog.all.filter(row=>row.tier==='disaster').length,21);
   const ingestedPhenomena=registry.getCatalog('phenology').all;
-  assert.equal(ingestedPhenomena.length,65);
-  assert.equal(registry.getCatalog('creature').all.length,31);
+  assert.equal(ingestedPhenomena.length,69);
+  assert.equal(catalog.byName['史莱姆雨'],undefined);
+  assert.ok(byName(ingestedPhenomena,'史莱姆雨'));
+  assert.equal(registry.getCatalog('creature').all.length,43);
   const ingestedResources=registry.getCatalog('material');
-  assert.equal(ingestedResources.all.length,80);
-  assert.equal(ingestedResources.plants.length,42);
-  assert.equal(ingestedResources.materials.length,38);
+  assert.equal(ingestedResources.all.length,84);
+  assert.equal(ingestedResources.plants.length,43);
+  assert.equal(ingestedResources.materials.length,41);
   const dossiers=entities.filter(row=>row?.domain==='phenology');
   for(const name of ['曼德拉草大声唱！','小动物打架','猫咪的午夜会','群星正位之时']){
     const parsed=byName(ingestedPhenomena,name);
@@ -103,7 +104,7 @@ test('real world and illustration catalogs parse every enabled monster dossier a
   for(const [book,entries] of [[W,worldMonsters],[M,monsters.filter(e=>!e.disabled)]]){
     const authored=expandWorldbookPackRows(book).map(raw=>[raw,w3ReadEntity(raw)])
       .filter(([,dossier])=>dossier?.subkind==='monster'&&!dossier.disabled);
-    assert.equal(entries.length,book===W?31:111);
+    assert.equal(entries.length,book===W?43:111);
     assert.equal(authored.length,entries.length);
     for(const [raw,dossier] of authored){
       const row=byName(entries,dossier.name);
@@ -234,8 +235,8 @@ test('packed plants preserve authored seasons, time gates and all three geograph
   const periodByLabel={全天:[], '早晨、中午、黄昏':['morning','noon','dusk'], 夜晚:['night'],
     '黄昏、夜晚':['dusk','night'], '早晨、黄昏、夜晚':['morning','dusk','night'], '早晨、夜晚':['morning','night']};
   const authoredPlants=expandWorldbookPackRows(W).map(row=>w3ReadEntity(row)).filter(row=>row?.subkind==='plant');
-  assert.equal(authoredPlants.length,42);
-  assert.equal(resources.plants.filter(row=>row.allowedPeriods.length).length,21);
+  assert.equal(authoredPlants.length,43);
+  assert.equal(resources.plants.filter(row=>row.allowedPeriods.length).length,22);
   for(const dossier of authoredPlants){
     const label=dossier.fields['出现时段'];
     assert.ok(Object.hasOwn(periodByLabel,label),`${dossier.name}: ${label}`);
@@ -262,7 +263,7 @@ test('packed plants preserve authored seasons, time gates and all three geograph
   }
 });
 
-test('all 187 packed impact directives resolve, including the named guaranteed material and plant links',()=>{
+test('all 211 packed impact directives resolve, including the named guaranteed material and plant links',()=>{
   const index=buildImpactIndex({creature:worldMonsters,plants:resources.plants,material:resources.materials});
   const expected=new Map([
     ['天之泪雨·平息','温银天泪'], ['清泉涌现','山泉活水'], ['曼德拉草大声唱！','曼德拉草']
@@ -290,5 +291,5 @@ test('all 187 packed impact directives resolve, including the named guaranteed m
   }
   assert.deepEqual(checked,new Set(expected.keys()));
   assert.equal(catLinkChecked,true);
-  assert.deepEqual([lines,directives],[81,187]);
+  assert.deepEqual([lines,directives],[87,211]);
 });

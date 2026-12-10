@@ -145,16 +145,19 @@ test('every supported DLC domain contributes title and content versions while di
   assert.equal(conflict.installedWorldbook, '2.1.0');
 });
 
-test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade and newer books remain compatible', () => {
-  const overview = worldbook.find(row => row.comment === '[DLC][天气][世界天象总览] v2.0.0');
+test('the unified 2.1.2 book matches the 2.0.0 baseline while older and newer overviews follow compatibility rules', () => {
+  const overview = worldbook.find(row => row.comment === '[DLC][天气][世界天象总览] v2.1.2');
   assert.ok(overview, 'the pack keeps its versioned overview as a standalone row');
-  assert.equal(overview.content.split(/\r?\n/, 1)[0], '// @version v2.0.0');
+  assert.equal(overview.content.split(/\r?\n/, 1)[0], '// @version v2.1.2');
   const report = inspectWorldbookCompatibility(worldbook);
   assert.equal(report.status, 'matched');
+  assert.match(report.scriptVersion, /^2\.1\./);
+  assert.equal(report.expectedWorldbook, '2.0.0');
+  assert.equal(report.minWorldbook, '2.0.0');
   assert.equal(report.overviewCount, 1);
   assert.equal(report.enabledOverviewCount, 1);
-  assert.equal(report.installedWorldbook, '2.0.0');
-  assert.equal(report.enabledLoreCount, 268);
+  assert.equal(report.installedWorldbook, '2.1.2');
+  assert.equal(report.enabledLoreCount, 297);
   const oldRows = [entry('[DLC][天气][世界天象总览] v1.6.0'), entry('[DLC][天气][流星雨]')];
   assert.equal(inspectWorldbookCompatibility(oldRows).status, 'wb_outdated');
   assert.equal(inspectWorldbookCompatibility(oldRows, {
