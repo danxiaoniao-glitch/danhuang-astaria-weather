@@ -244,6 +244,15 @@
   - 今日四时段当前格只由 DTO 的 `isCurrent` 标识，其 `type` / 图标 / 文案与该地点 `base` 同源；前端不再调用 `buildRegionSchedule` 或独立重算其他子区日程。手动浏览非当前子区时展示该子区 DTO，不套用玩家当前地点实况。
   - 局部偶遇只读所选 `detail.localSurprise`，即使 `overridesBase === false` 也展示名称、层级与简述，并标注未覆写基础天色；绝不回退读取全局 `snapshot.localSurprise`。只有实际覆写（`overridesBase === true` 或 `overrideBy + overriddenFrom` 且原底色不同）才显示「突发覆写 · 原预报」胶囊。
   - 可遇候选只读 `detail.candidates`，保持后端 `probPct` 不变；`channel === 'local' && picked === true` 明确标记「本轮命中」。子区抽屉同样以 DTO 的 `subRegions` / `base` 为准，当前子区可显示本轮局部偶遇。
+- **地图 OSD 缩放/平移实时同步契约**（`mapSubRegionHighlight.js` + `ui.js` + `docBridge.js`）：
+  - `#__aw_geo_svg__` 内层统一采用图像坐标系 `[nx * MAP_IMG_W, ny * MAP_IMG_H]` 与 `<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="translate(ox, oy) scale(k)">` 实时矢量变换，并对标签 `text.aw-geo-cell-label` 字号、描边宽度与 `circle.aw-geo-pin-halo` 半径按 `1/k` 反向补偿，确保滚轮缩放与拖拽平移时子区包络线、标签、气候罩（`mapVeilAndFx.js`）及自建地标 pin（`mapCustomLandmarks.js`）同步缩放定位且字号不失真。
+  - `attachObserver()` 同时监听 `.openseadragon-canvas`（`style` / `class`）、`.openseadragon-overlay-wrapper` 与 `overlayHost`；`tick()` 在 `tickDigest` 未变早退前分离执行 `syncNow()`，通过 `requestAnimationFrame` 合并刷新 `veilAndFx.positionOverlayElements()`（严禁触发全量 `renderAll()`）。
+  - `docBridge.js` 的 Tier4 `estimateMapTransform()` 严禁覆盖 `osd-viewport` / `dom-refs` / `canvas-style` / `img-rect` 在 1500ms 内有效观测到的 `UI.k / UI.ox / UI.oy`（有效期内仅写入旁路 `UI.estK / UI.estOx / UI.estOy`）。
+- **图鉴全中文枚举、魔物第一视角手记门控、左栏舒适字号与植物/材料详情折叠收束**：
+  - 全域图鉴清零后端英文枚举直出（`creatureMonsterCompanionStatus` 映射 `CREATURE_COMPANION_REASON_CN`，`formatCodexMonthsDisplay` / `formatCodexPeriodsDisplay` / `formatCodexBiomesDisplay` / `formatCodexEntryIdentity` 统一将 `all / any / every / geography / site / not_evaluated / macroCategory` 及未知地貌 ID 转为纯中文）。
+  - `formatCreatureSections` 补齐魔物第一视角手记引用块（优先使用 `entry.travelerNoteLabel || '旅人手记'`，如 `水手手记`、`猎魔人手记`、`捕雾者手记`，`.aw-lore-quote.aw-creature-note`）：严格受防剧透门控保护，未收录且未处于 `[全览]`（`browseAll`）或 `[偷偷看]`（`peek`）时渲染斜线遮罩按钮（`data-aw-codex-fragment="travelerNote"`），绝不泄露手记原文；已收录、全览或偷看时完整展示第一视角叙述。
+  - 左栏目录 `.aw-codex-item > .aw-codex-item-main` 恢复至 `calc(13.5px * var(--aw-font-scale, 1))`（副信息与胶囊 `calc(11.5px * var(--aw-font-scale, 1))`，窄屏等比缩放不缩水）；`splitShellUnit.js`、`masterControlCodexPage.js` 与 `mapModulesAndSettings.js` 三处统一复用四档字号预设（`0.9 小 / 1 标准 / 1.12 大 / 1.25 特大`）及 `applyCodexFontScale` / `isCodexFontScalePresetMatch`。
+  - `creatureResourceBuildPublicSummaryHtml` 默认可见区收束为单组紧凑摘要（池状态行 + `.aw-resource-compact-summary`「出没范围 · 地貌 · 时令 · 频度」），将完整「出现大区 / 出现子区 / 出现城市/区域 / 出现地貌 / 时令 / 地貌软加权 / 生态频率」收进默认折叠的 `<details class="aw-lore-details aw-resource-geo-details" data-aw-resource-geo-details="1"><summary class="aw-resource-geo-summary">...展开产地与演算详情...</summary><div class="aw-lore-meta">...</div></details>`。
 - **更新日志弹窗**（`mapChangelogModal.js`）：内置 `v2.1.4` 公告，经 `mountOverlayPortal(..., { zLayer: 'CHANGELOG_MODAL' })` 挂载，版本切换时仅备份旧自定义覆盖稿而不强覆盖未变版本，受限 Markdown 先 `esc` 再解析。
 
 ---

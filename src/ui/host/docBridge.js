@@ -833,32 +833,70 @@ function collectMapRefs(UI) {
   }).filter(r => r.left != null && r.top != null);
 }
 
-function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
-  const canvas = UI && UI.canvas;
+function awParseCssTransform2d(rawTransform) {
+  const s = String(rawTransform || '').trim();
+  if (!s || s === 'none') return null;
+  let scale = 1, tx = 0, ty = 0, matched = false;
+  const mat = s.match(/matrix\(\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*\)/i);
+  if (mat) {
+    const a = Number(mat[1]), b = Number(mat[2]), e = Number(mat[5]), f = Number(mat[6]);
+    const sc = Math.hypot(a, b);
+    if (Number.isFinite(sc) && sc > 0 && Number.isFinite(e) && Number.isFinite(f)) {
+      scale = sc; tx = e; ty = f; matched = true;
+    }
+  }
+  const tr = s.match(/translate(?:3d)?\(\s*([+-]?\d*\.?\d+)px(?:\s*,\s*([+-]?\d*\.?\d+)px)?/i);
+  if (tr) {
+    const x = Number(tr[1]), y = tr[2] != null ? Number(tr[2]) : 0;
+    if (Number.isFinite(x) && Number.isFinite(y)) { tx = x; ty = y; matched = true; }
+  }
+  const scMatch = s.match(/scale\(\s*([+-]?\d*\.?\d+)/i);
+  if (scMatch) {
+    const sc = Number(scMatch[1]);
+    if (Number.isFinite(sc) && sc > 0) { scale = sc; matched = true; }
+  }
+  if (!matched) return null;
+  return { scale, tx, ty, isIdentity: Math.abs(scale - 1) < 1e-4 && Math.abs(tx) < 0.05 && Math.abs(ty) < 0.05 };
+}
+
+function awComputeContainFit(canvas, imgW = 4864, imgH = 2774) {
   let W = (canvas && (canvas.clientWidth || canvas.offsetWidth)) || 0;
   let H = (canvas && (canvas.clientHeight || canvas.offsetHeight)) || 0;
   if ((!W || !H) && canvas && typeof canvas.getBoundingClientRect === 'function') {
     try {
       const r = canvas.getBoundingClientRect();
-      if (r && r.width > 0 && r.height > 0) {
-        W = r.width;
-        H = r.height;
-      }
+      if (r && r.width > 0 && r.height > 0) { W = r.width; H = r.height; }
     } catch (e) { /* ignore */ }
   }
-  if (!W || !H) {
-    W = 1200;
-    H = 800;
-  }
+  if (!W || !H) { W = 1200; H = 800; }
   const aspect = imgW / imgH;
   const fitW = Math.min(W, H * aspect);
   const fitH = fitW / aspect;
   const k = fitW / imgW;
-  if (!isFinite(k) || k <= 0) return false;
-  UI.k = k;
-  UI.ox = (W - fitW) / 2;
-  UI.oy = (H - fitH) / 2;
-  UI.estSize = { w: W, h: H };
+  return { W, H, k, ox: (W - fitW) / 2, oy: (H - fitH) / 2 };
+}
+
+function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
+  if (!UI) return false;
+  const fit = awComputeContainFit(UI.canvas, imgW, imgH);
+  if (!isFinite(fit.k) || fit.k <= 0) return false;
+  UI.estK = fit.k;
+  UI.estOx = fit.ox;
+  UI.estOy = fit.oy;
+  UI.estSize = { w: fit.W, h: fit.H };
+  const hasRecentLive = Boolean(
+    !UI.estimated &&
+    (UI.transformMode === 'osd-viewport' || UI.transformMode === 'dom-refs' || UI.transformMode === 'img-rect' || UI.transformMode === 'canvas-style') &&
+    Number.isFinite(UI.k) && UI.k > 0 &&
+    Number.isFinite(UI.ox) && Number.isFinite(UI.oy) &&
+    (!UI._lastLiveTransformAt || (Date.now() - UI._lastLiveTransformAt) <= 1500)
+  );
+  if (hasRecentLive) {
+    return false;
+  }
+  UI.k = fit.k;
+  UI.ox = fit.ox;
+  UI.oy = fit.oy;
   return true;
 }
 
@@ -867,6 +905,7 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   const canvas = UI.canvas;
   const anchor = canvas && canvas.parentElement;
   const win = (UI.doc && UI.doc.defaultView) || host || null;
+  const canvasCssTf = canvas && canvas.style ? awParseCssTransform2d(canvas.style.transform) : null;
 
   // Tier 1: OpenSeadragon Viewer instance direct read
   const viewerCandidates = [
@@ -915,6 +954,7 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
         UI.oy = p0.y;
         UI.estimated = false;
         UI.transformMode = 'osd-viewport';
+        UI._lastLiveTransformAt = Date.now();
         return true;
       }
     } catch (e) { /* try next tier */ }
@@ -925,11 +965,32 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   if (rs.length >= 2) {
     const solved = solveOsdLinear(rs, { imgW, imgH });
     if (solved && Number.isFinite(solved.k) && solved.k > 0) {
-      UI.k = solved.k;
-      UI.ox = solved.ox;
-      UI.oy = solved.oy;
+      if (canvasCssTf && !canvasCssTf.isIdentity) {
+        UI.k = solved.k * canvasCssTf.scale;
+        UI.ox = solved.ox * canvasCssTf.scale + canvasCssTf.tx;
+        UI.oy = solved.oy * canvasCssTf.scale + canvasCssTf.ty;
+      } else {
+        UI.k = solved.k;
+        UI.ox = solved.ox;
+        UI.oy = solved.oy;
+      }
       UI.estimated = false;
       UI.transformMode = 'dom-refs';
+      UI._lastLiveTransformAt = Date.now();
+      return true;
+    }
+  }
+
+  // Tier 2.5: Explicit CSS transform on .openseadragon-canvas
+  if (canvasCssTf && !canvasCssTf.isIdentity) {
+    const fit = awComputeContainFit(canvas, imgW, imgH);
+    if (Number.isFinite(fit.k) && fit.k > 0) {
+      UI.k = fit.k * canvasCssTf.scale;
+      UI.ox = fit.ox * canvasCssTf.scale + canvasCssTf.tx;
+      UI.oy = fit.oy * canvasCssTf.scale + canvasCssTf.ty;
+      UI.estimated = false;
+      UI.transformMode = 'canvas-style';
+      UI._lastLiveTransformAt = Date.now();
       return true;
     }
   }
@@ -951,16 +1012,20 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
           UI.oy = (iRect.top - cRect.top) * sy;
           UI.estimated = false;
           UI.transformMode = 'img-rect';
+          UI._lastLiveTransformAt = Date.now();
           return true;
         }
       }
     } catch (e) { /* try next tier */ }
   }
 
-  // Tier 4: Real-time container contain-fit fallback (never locks on stale cache)
+  // Tier 4: Real-time container contain-fit fallback (never overwrites recent live transform)
   if (estimateMapTransform(UI, imgW, imgH)) {
     UI.estimated = true;
     UI.transformMode = 'estimated-fit';
+    return true;
+  }
+  if (!UI.estimated && Number.isFinite(UI.k) && UI.k > 0) {
     return true;
   }
   return false;
@@ -1031,6 +1096,7 @@ module.exports = {
   findMapInHost,
   solveOsdLinear,
   setupMapRefs,
+  estimateMapTransform,
   resolveLiveMapTransform,
   releaseLiveMapTransformHook,
   detectMapMessageId,

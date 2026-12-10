@@ -102,19 +102,58 @@ function createCreatureCodexPage(ctx) {
     if (row && Number.isFinite(Number(row.probability))) return Number(row.probability);
     return 0;
   }
+  const CREATURE_COMPANION_REASON_CN = {
+    muted: '手动屏蔽',
+    sanctuary: '结界庇护暂不显现',
+    geography: '当前地理未覆盖',
+    region: '当前大区未覆盖',
+    subRegion: '当前子区未覆盖',
+    sub_region: '当前子区未覆盖',
+    site: '当前地点未命中',
+    place: '当前地点未命中',
+    city: '当前城市未命中',
+    terrain: '地貌条件未满足',
+    biome: '地貌条件未满足',
+    season: '时令月份未命中',
+    month: '时令月份未命中',
+    period: '昼夜时段未命中',
+    time: '昼夜时段未命中',
+    weather: '缺乏牵引天象',
+    phenology: '缺乏牵引现象',
+    impact: '缺乏牵引天象或现象',
+    cooldown: '伴生冷却休眠中',
+    quota: '当轮伴生配额已满',
+    cap: '当轮伴生配额已满',
+    pool_disabled: '生物生态暂未开启',
+    disabled: '生物生态暂未开启',
+    codex_only: '仅图鉴收录（不随机刷新）',
+    not_in_random_pool: '不进入随机池'
+  };
   function creatureMonsterGeoText(presentation) {
     const geo = presentation && presentation.authoredGeo;
     if (!geo) return '';
-    const pick = key => Array.isArray(geo[key]) ? geo[key].map(value => String(value || '').trim()).filter(Boolean) : [];
-    return [...pick('places'), ...pick('subRegions'), ...pick('regions'), ...pick('macroScopes')].slice(0, 6).join('、');
+    const pick = key => Array.isArray(geo[key])
+      ? geo[key]
+        .map(value => String(value || '').trim())
+        .map(v => (/^(?:all|any|every|\*)$/i.test(v) ? '全大陆' : (/^[A-Za-z0-9_:-]+$/.test(v) ? '' : v)))
+        .filter(Boolean)
+      : [];
+    return [...new Set([...pick('places'), ...pick('subRegions'), ...pick('regions'), ...pick('macroScopes')])].slice(0, 6).join('、');
   }
   function creatureMonsterCompanionStatus(presentation, legacyCompanion = null) {
     if (!presentation || presentation.poolSource !== 'companion') {
       if (!legacyCompanion) return '';
       return legacyCompanion.eligible === true ? '伴生轨门控通过' : '伴生轨门控未通过';
     }
-    if (presentation.companionReason === 'not_evaluated' || presentation.activeHere == null) return '待演算 · 暂无本区伴生评估';
-    if (presentation.companionReason) return `伴生轨暂缓：${presentation.companionReason}`;
+    const rawReason = String(presentation.companionReason || '').trim();
+    if (rawReason === 'not_evaluated' || presentation.activeHere == null) return '待演算 · 暂无本区伴生评估';
+    if (/^(?:eligible|active|matched|pass|passed|ok)$/i.test(rawReason)) return '伴生轨门控通过';
+    if (rawReason) {
+      const cnReason = CREATURE_COMPANION_REASON_CN[rawReason]
+        || CREATURE_COMPANION_REASON_CN[rawReason.toLowerCase()]
+        || (/^[A-Za-z0-9_:-]+$/.test(rawReason) ? '当前条件暂未满足' : rawReason);
+      return `伴生轨暂缓：${cnReason}`;
+    }
     return presentation.activeHere === true ? '伴生轨门控通过' : '伴生轨门控未通过';
   }
   function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0, plantPoolSummary = null) {
@@ -575,7 +614,8 @@ function createCreatureCodexPage(ctx) {
       const isMonsterPeeked = Boolean(concealed && cItem === selectedWrapper && (peekView.title || peekView.full));
       const showDirTitle = !concealed || isMonsterPeeked;
       const idInfo = formatCodexEntryIdentity(entry, 'creature', showDirTitle);
-      const catBadge = ({ 传说级: '传说', 事件总纲: '总纲' })[idInfo.macroCategory] || idInfo.macroCategory;
+      const safeMacro = idInfo.macroCategory && !/^[A-Za-z0-9_:-]+$/.test(idInfo.macroCategory) ? idInfo.macroCategory : '未知生物';
+      const catBadge = ({ 传说级: '传说', 事件总纲: '总纲' })[safeMacro] || safeMacro;
       const presentation = creatureMonsterPresentation(entry, api);
       const monsterAdm = (presentation && presentation.admission) || entry.admission || null;
       const poolSource = creatureMonsterPoolSource(entry, api, presentation);
@@ -583,8 +623,10 @@ function createCreatureCodexPage(ctx) {
       const isCodexOnlyRow = poolSource === 'codex_only' || creatureMonsterCodexOnly(monsterAdm);
       const monsterProb = creatureMonsterProbability(entry, rows.get(entry.codexId), state, api, presentation);
       const monsterPending = isCompanionRow && presentation?.companionReason === 'not_evaluated';
+      const rawBadgeText = String(monsterAdm?.badgeText || '').trim();
+      const safeCodexOnlyBadge = (!rawBadgeText || /^[A-Za-z0-9_:-]+$/.test(rawBadgeText)) ? '仅图鉴 · 不随机刷新' : rawBadgeText;
       const monsterBadgeHtml = isCodexOnlyRow
-        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm?.badgeText || '仅图鉴 · 不随机刷新')}</span>`
+        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(safeCodexOnlyBadge)}</span>`
         : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">${monsterPending ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(monsterProb))}`}</span>`;
       return {
         id: cItem.pickKey,
@@ -593,7 +635,7 @@ function createCreatureCodexPage(ctx) {
         pickAttrValue: cItem.pickKey,
         active: cItem === selectedWrapper,
         locked: !showDirTitle,
-        title: showDirTitle ? entry.name : `??? · 未知${idInfo.macroCategory}`,
+        title: showDirTitle ? entry.name : `??? · 未知${safeMacro}`,
         subtitle: `[${catBadge}] · ${tierLabel(entry)}`,
         badgeHtml: monsterBadgeHtml
       };
@@ -769,6 +811,7 @@ function createCreatureCodexPage(ctx) {
         dossierHtml: formatCreatureSections(selected, UI.codexTheme, {
           mode: 'peek',
           canReveal,
+          unlocked: !concealed,
           manual,
           encounter,
           peek: peekView.fields,
@@ -860,7 +903,8 @@ function createCreatureCodexPage(ctx) {
     const bindEntryLights = lights[selected.codexId] || {};
     const bindBaseVisual = Boolean(bindUnlockedCard) && (bindExplicitUnmasked !== false || Boolean(bindEntryLights?.manual?.appearance || bindEntryLights?.encounter?.appearance));
     const concealedImg = !Boolean(view.browseAll || bindBaseVisual);
-    const allFragKeys = (selected.fragments || []).map(f => f && f.key).filter(Boolean);
+    const hasMonsterNote = Boolean(selected.travelerNote || (selected.fields && Object.keys(selected.fields).some(k => /(?:手记|背后的故事|传闻|目击记)$/.test(k) && selected.fields[k])));
+    const allFragKeys = [...(selected.fragments || []).map(f => f && f.key).filter(Boolean), ...(hasMonsterNote ? ['travelerNote'] : [])];
     bindDetailEditEntryAction(readerDiv, c, {
       domain: 'creature',
       entry: selected,
@@ -871,7 +915,7 @@ function createCreatureCodexPage(ctx) {
       UI, opts, domain: 'creature', domainTitle: selected.category || '生物', pageState,
       entryId: selected.codexId || selected.name, entry: selected, name: selected.name, title: selected.name,
       cuePayload: { domain: 'creature', subkind: 'monster', id: selected.codexId, entry: selected, name: selected.name },
-      masked: concealedImg, onRender: triggerRender, fragmentSelector: '[data-aw-creature-fragment]',
+      masked: concealedImg, onRender: triggerRender, fragmentSelector: '[data-aw-creature-fragment], [data-aw-codex-fragment]',
       onReset: () => {
         if (UI.codexConfirmDialog) return;
         updateFragments(() => {
@@ -892,8 +936,8 @@ function createCreatureCodexPage(ctx) {
         const key = button.getAttribute('data-aw-creature-fragment') || button.getAttribute('data-aw-codex-fragment');
         if (!key) return;
         togglePageEntryFragmentPeek(pageState, selected.codexId, key, allFragKeys);
-        setTimeout(() => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
-          .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true }), 0);
+        setTimeout(() => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment], [data-aw-codex-fragment]'))
+          .find(control => String(control.tagName || '').toLowerCase() === 'button' && (control.getAttribute('data-aw-creature-fragment') === key || control.getAttribute('data-aw-codex-fragment') === key))?.focus?.({ preventScroll: true }), 0);
       },
       onShare: () => {
         if (!unlocked[selected.codexId] && !built.creatureCueActive) {

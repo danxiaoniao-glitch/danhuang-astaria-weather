@@ -75,7 +75,7 @@ function codexNarrowLayoutCss(scope) {
           padding: 5px 36px 5px 8px;
         }
         ${S} .aw-codex-head::before { display: none; }
-        ${S} .aw-codex-head > .aw-card-title { flex: 1 1 100%; min-width: 0; font-size: 12px; gap: 4px; }
+        ${S} .aw-codex-head > .aw-card-title { flex: 1 1 100%; min-width: 0; font-size: calc(13px * var(--aw-font-scale, 1)); gap: 4px; }
         ${S} .aw-codex-head-actions {
           flex: 1 1 100%; min-width: 0; max-width: 100%;
           flex-wrap: nowrap !important; gap: 4px !important;
@@ -394,7 +394,7 @@ function getAwCodexCss() {
         width: 28px; min-height: 54px; height: auto; margin: 0 0 0 -2px; padding: 9px 4px 9px 2px;
         display: flex; align-items: center; justify-content: center;
         writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 2px;
-        font: 600 12px/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
+        font: 600 calc(12px * var(--aw-font-scale, 1))/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
         border-radius: 0 6px 6px 0; border: 1px solid color-mix(in srgb, var(--aw-book-brass-light) 52%, var(--aw-book-line)); border-left: 0;
         background: linear-gradient(90deg, color-mix(in srgb, var(--aw-book-jacket-solid) 34%, var(--aw-book-page-deep)) 0%, var(--aw-book-page-deep) 42%, color-mix(in srgb, var(--aw-book-page-bg) 86%, var(--aw-book-brass-light)) 100%);
         color: var(--aw-book-muted);
@@ -448,8 +448,11 @@ function getAwCodexCss() {
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-codex-item--sel { border-color: var(--theme-primary-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg) 40%, transparent); }
-      .aw-codex-item > .aw-codex-item-main { flex: 1 1 auto; min-width: 0; font-size: calc(12px * var(--aw-font-scale, 1)); }
+      .aw-codex-item > .aw-codex-item-main { flex: 1 1 auto; min-width: 0; font-size: calc(13.5px * var(--aw-font-scale, 1)); line-height: 1.45; }
+      .aw-codex-item > .aw-codex-item-main > b { font-size: calc(13.5px * var(--aw-font-scale, 1)); font-weight: 700; }
+      .aw-codex-item > .aw-codex-item-main > .aw-note-muted { font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.38; margin-top: 1px; }
       .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; display: inline-flex; align-items: center; min-width: 0; }
+      .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { font-size: calc(11.5px * var(--aw-font-scale, 1)); }
       .aw-book-ribbon-grip, .aw-book-ribbon {
         position: absolute; z-index: 30; left: calc((100% - 28px) / 2); bottom: -19px;
         width: 24px; height: 20px; transform: translateX(-50%); cursor: grab; touch-action: none;
@@ -488,7 +491,33 @@ function getAwCodexCss() {
         margin-top: 8px; padding: 7px 9px; border-radius: 8px; display: flex; flex-direction: column; gap: 4px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 65%, transparent);
-        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.55;
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.55;
+      }
+      .aw-resource-compact-summary {
+        margin-top: 5px; padding: 5px 9px; border-radius: 7px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 68%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.5;
+      }
+      .aw-resource-geo-details {
+        margin-top: 6px; border-radius: 8px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 34%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.05)) 55%, transparent);
+      }
+      .aw-resource-geo-details:not([open]) > .aw-lore-meta { display: none !important; }
+      .aw-resource-geo-summary {
+        cursor: pointer; user-select: none; list-style: none;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 4px 9px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700;
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-resource-geo-summary::-webkit-details-marker { display: none; }
+      .aw-resource-geo-summary::after { content: '▾'; font-size: calc(11px * var(--aw-font-scale, 1)); opacity: 0.78; transition: transform 150ms ease; }
+      .aw-resource-geo-details[open] > .aw-resource-geo-summary::after { transform: rotate(180deg); }
+      .aw-resource-geo-details > .aw-lore-meta {
+        margin-top: 0; border: 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        border-radius: 0 0 8px 8px; background: transparent;
       }
       .aw-lore-chip {
         display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; margin-right: 5px;

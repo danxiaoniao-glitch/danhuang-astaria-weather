@@ -97,16 +97,13 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f); veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f);
     if (UI.codexOpen || (UI.codexModal && UI.codexModal.style.display !== 'none')) renderCodexModal(f); hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
-  function syncNow() {
-    if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
-  }
-  function disconnectMapObserver() { if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } }
+  function scheduleOverlayPosition() { if (UI.destroyed || !UI.doc || !UI.canvas) return; const raf = UI.doc?.defaultView?.requestAnimationFrame || host?.requestAnimationFrame; if (typeof raf === 'function') { if (UI._rafSyncId == null) UI._rafSyncId = raf(() => { UI._rafSyncId = null; if (!UI.destroyed && UI.doc && UI.canvas) veilAndFx.positionOverlayElements(); }); } else veilAndFx.positionOverlayElements(); }
+  function syncNow() { if (UI.destroyed || !UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; const pK = UI.k, pX = UI.ox, pY = UI.oy; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow) && (pK !== UI.k || pX !== UI.ox || pY !== UI.oy || !UI._hasPositionedOnce)) { UI._hasPositionedOnce = true; scheduleOverlayPosition(); } }
+  function disconnectMapObserver() { if (UI._rafSyncId != null) { const caf = UI.doc?.defaultView?.cancelAnimationFrame || host?.cancelAnimationFrame; if (typeof caf === 'function') { try { caf(UI._rafSyncId); } catch (e) { /* ignore */ } } UI._rafSyncId = null; } if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } }
   function attachObserver() {
-    disconnectMapObserver();
-    const ov = UI.overlayHost, Win = UI.doc?.defaultView; if (!ov || !Win?.MutationObserver) return;
-    UI.observer = new Win.MutationObserver(() => syncNow());
-    for (const r of UI.refEls) { try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } }
-    try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
+    disconnectMapObserver(); const cv = UI.canvas, ov = UI.overlayHost, Win = UI.doc?.defaultView; if ((!cv && !ov) || !Win?.MutationObserver) return;
+    UI.observer = new Win.MutationObserver(() => syncNow()); if (cv) { try { UI.observer.observe(cv, { attributes: true, attributeFilter: ['style', 'class'] }); } catch (e) { /* ignore */ } }
+    for (const r of UI.refEls) { try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } } if (ov) { try { UI.observer.observe(ov, { childList: true, attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } }
   } function resetMap() {
     veilAndFx.stopFxLoop(); disconnectMapObserver(); veilAndFx.unmountFrom(UI.canvas);
     const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex && UI.codexModal) { destroyWorkbenchShell(UI.codexModal._awShell); disposeCodexModalHost(UI.codexModal); UI.codexModal.remove?.(); } Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
@@ -132,7 +129,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const m = findMap(), mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
     const mapLost = Boolean((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected));
     const tickDigest = JSON.stringify([UI.codexOpen, UI.msgId, UI.codexOpen ? UI.codexDomain : 'closed', UI.snapshot?.awaitingWorldTime, UI.snapshot?.time, UI.snapshot?.ephemeris?.benchmark?.timeText, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]);
-    if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { schedule(); return; }
+    if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { if (UI.doc && UI.canvas) syncNow(); schedule(); return; }
     UI._lastTickDigest = tickDigest; hudRegistry.syncHostCodexShortcuts(ctx);
     try {
       if (mapLost) resetMap();
@@ -147,7 +144,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
         if (UI.codexOpen || !UI.codexModal || mapChanged) ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
-          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI, opts.api); if (UI.refEls.length >= 2) attachObserver(); }
+          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI, opts.api); attachObserver(); } else if (!UI.observer) attachObserver();
           resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow); renderAll(false);
         }
       } else if (UI.codexOpen) renderCodexModal(false);

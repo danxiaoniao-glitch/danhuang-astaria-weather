@@ -243,10 +243,44 @@ function creatureResourcePublicSearchText(entry, domainHint) {
   ].filter(Boolean).join(' ');
 }
 
+function creatureResourceSanitizeBadgeLabel(rawText, fallbackCn = '按需唤醒 · 天象伴生') {
+  const s = String(rawText || '').trim();
+  if (!s) return fallbackCn;
+  const MAP = {
+    codex_only: '仅图鉴 · 不随机刷新',
+    plant_pool: '植物随机池',
+    impact_only: '按需唤醒 · 天象伴生',
+    companion: '天象伴生',
+    wild: '野外随机池',
+    all: fallbackCn,
+    any: fallbackCn,
+    none: fallbackCn
+  };
+  if (MAP[s.toLowerCase()]) return MAP[s.toLowerCase()];
+  if (/^[A-Za-z0-9_:-]+$/.test(s)) return fallbackCn;
+  return s;
+}
+
+function creatureResourceSanitizeGeoFieldText(rawText) {
+  const s = String(rawText || '').trim();
+  if (!s || /^(?:none|null|undefined|无)$/i.test(s)) return '';
+  if (/^(?:all|any|every|\*)$/i.test(s)) return '全大陆';
+  const tokens = s.split(/[、,，;；/／]+/).map(t => {
+    const clean = t.trim();
+    if (!clean || /^(?:none|null|undefined)$/i.test(clean)) return '';
+    if (/^(?:all|any|every|\*)$/i.test(clean)) return '全大陆';
+    return /^[A-Za-z0-9_:-]+$/.test(clean) ? '' : clean;
+  }).filter(Boolean);
+  return [...new Set(tokens)].join('、');
+}
+
 function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, revealed, idInfo, pres, api) {
   const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
   const info = idInfo || formatCodexEntryIdentity(entry, isPlant ? 'plant' : 'material', revealed);
   const metaRows = [];
+  const geoTokens = [];
+  let compactBiomeText = '';
+  let compactSeasonText = '';
   const authoredGeo = pres && pres.authoredGeo;
   const geoFieldMap = { '出现大区': 'regions', '出现子区': 'subRegions', '出现城市/区域': 'places' };
   for (const key of creatureResourcePublicFields) {
@@ -257,25 +291,35 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
       if (key === '出现大区' && !val) val = creatureResourceAuthoredGeoValue(pres, 'macroScopes');
       if (!val) continue;
     }
-    if ((!val || val === '无') && key !== '时令' && key !== '出现地貌') continue;
     if (key === '时令') {
       const displayVal = creatureResourceFormatPublicSeason(val, entry, pres);
-      if (displayVal) metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(displayVal)}</span></div>`);
+      if (displayVal) {
+        compactSeasonText = displayVal;
+        metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(displayVal)}</span></div>`);
+      }
       continue;
     }
     if (key === '出现地貌') {
       const biomeDisp = formatCodexBiomesDisplay((pres && pres.biomeIds) || (entry && entry.biomeIds), api, val);
-      if (biomeDisp && biomeDisp !== '无') metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(biomeDisp)}</span></div>`);
+      if (biomeDisp && biomeDisp !== '无') {
+        compactBiomeText = biomeDisp;
+        metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(biomeDisp)}</span></div>`);
+      }
       continue;
     }
-    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(val)}</span></div>`);
+    const cleanVal = creatureResourceSanitizeGeoFieldText(val);
+    if (!cleanVal || cleanVal === '无') continue;
+    cleanVal.split('、').forEach(tok => {
+      if (tok && !geoTokens.includes(tok)) geoTokens.push(tok);
+    });
+    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(cleanVal)}</span></div>`);
   }
   const displayTarget = revealed
     ? (resourceRow && (resourceRow.displayName || resourceRow.name) || entry && entry.name || info.displayTitle)
     : info.displayTitle;
   const isGuaranteedHere = creatureResourceHasPresentationDto(pres) && typeof pres.guaranteedHere === 'boolean' ? pres.guaranteedHere : Boolean(resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed));
   const isEligibleHere = creatureResourceHasPresentationDto(pres) && typeof pres.activeHere === 'boolean' ? pres.activeHere : Boolean(resourceRow && resourceRow.eligibleHere !== false);
-  const admBadge = (pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生';
+  const admBadge = creatureResourceSanitizeBadgeLabel(pres && pres.admission && pres.admission.badgeText, '按需唤醒 · 天象伴生');
   const channel = creatureResourceChannelBadge(isPlant, pres, resourceRow, entry);
   const reasonText = isPlant ? creatureResourceProbabilityReasonText(pres) : '';
   const randomOdds = isPlant && pres && pres.randomPoolEligible === true && pres.probabilityReason !== 'impact_guaranteed'
@@ -296,8 +340,21 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
     ? `<div><span class="aw-lore-chip">生态频率</span><span data-aw-rarity-source="${esc(pres.rarityLabelSource || 'inferred')}">${esc(rarityLabel)}${raritySourceText[pres.rarityLabelSource] ? ` · ${raritySourceText[pres.rarityLabelSource]}` : ''}</span></div>`
     : '';
   if (rarityRow) metaRows.push(rarityRow);
-  const metaBlock = metaRows.length ? `<div class="aw-lore-meta">${metaRows.join('')}</div>` : '';
-  return `${poolLine}${metaBlock}`;
+
+  const compactParts = [];
+  if (geoTokens.length) compactParts.push(`出没范围：${geoTokens.slice(0, 4).join('、')}`);
+  if (compactBiomeText) compactParts.push(`地貌：${compactBiomeText}`);
+  if (compactSeasonText) compactParts.push(`时令：${compactSeasonText}`);
+  if (isPlant && revealed && rarityLabel && !/^[A-Za-z0-9_:-]+$/.test(String(rarityLabel))) {
+    compactParts.push(`频度：${rarityLabel}`);
+  }
+  const compactLine = compactParts.length
+    ? `<div class="aw-resource-compact-summary" data-aw-resource-compact-summary="1">${esc(compactParts.join(' · '))}</div>`
+    : '';
+  const metaBlock = metaRows.length
+    ? `<details class="aw-lore-details aw-resource-geo-details" data-aw-resource-geo-details="1"><summary class="aw-resource-geo-summary"><span class="aw-resource-geo-summary-title">展开产地与演算详情</span></summary><div class="aw-lore-meta">${metaRows.join('')}</div></details>`
+    : '';
+  return `${poolLine}${compactLine}${metaBlock}`;
 }
 
 function creatureResourceRenderCrossLinkChips(rawVal, attrName = 'data-aw-material-link') {
@@ -391,7 +448,12 @@ function creatureResourceProbability(resource, presentation) {
 function creatureResourceAuthoredGeoValue(presentation, key) {
   const geo = presentation && presentation.authoredGeo;
   if (!geo || !Array.isArray(geo[key])) return '';
-  return geo[key].map(value => String(value || '').trim()).filter(Boolean).join('、');
+  return [...new Set(geo[key].map(value => {
+    const s = String(value || '').trim();
+    if (!s || /^(?:none|null|undefined)$/i.test(s)) return '';
+    if (/^(?:all|any|every|\*)$/i.test(s)) return '全大陆';
+    return /^[A-Za-z0-9_:-]+$/.test(s) ? '' : s;
+  }).filter(Boolean))].join('、');
 }
 
 function creatureResourceChineseTerrainLabels(values) {
@@ -416,11 +478,27 @@ function creatureResourceTerrainAffinityText(presentation) {
 }
 
 function creatureResourceProbabilityReasonText(presentation) {
-  const reason = presentation && presentation.probabilityReason;
-  if (reason === 'impact_guaranteed') return '伴生必现';
-  if (reason === 'wild_gate_closed') return '野外触发未开启';
-  if (reason === 'not_in_random_pool') return '不进入随机池';
-  if (reason === 'wild_random') return '随机池内';
+  const reason = String((presentation && presentation.probabilityReason) || '').trim();
+  const REASON_CN = {
+    impact_guaranteed: '伴生必现',
+    wild_gate_closed: '野外触发未开启',
+    not_in_random_pool: '不进入随机池',
+    wild_random: '随机池内',
+    geography: '当前地理未覆盖',
+    site: '当前地点未命中',
+    season: '时令月份未命中',
+    period: '昼夜时段未命中',
+    sanctuary: '结界庇护暂不刷新',
+    muted: '手动屏蔽',
+    codex_only: '仅图鉴收录',
+    not_evaluated: '待演算',
+    pool_disabled: '随机池未开启',
+    cooldown: '冷却休眠中',
+    quota: '当轮配额已满'
+  };
+  if (REASON_CN[reason] || REASON_CN[reason.toLowerCase()]) {
+    return REASON_CN[reason] || REASON_CN[reason.toLowerCase()];
+  }
   return '';
 }
 
