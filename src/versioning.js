@@ -4,7 +4,7 @@
 
 const { expandWorldbookPackRows } = require('./lorePack');
 
-const SCRIPT_VERSION = '2.1.5';
+const SCRIPT_VERSION = '2.1.6';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';

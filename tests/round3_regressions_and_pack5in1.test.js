@@ -391,7 +391,7 @@ test('official HTML converter: five domain DTOs, compatibility and byte-bounded 
     }));
   }
   assert.deepEqual(inspectWorldbookCompatibility(packedRows), inspectWorldbookCompatibility(flatRows));
-  assert.equal(SCRIPT_VERSION, '2.1.5');
+  assert.equal(SCRIPT_VERSION, '2.1.6');
   const candidate = virtual.find(r => r._isPackedBlock && r.comment === '[DLC][天气][夜之眼]');
   const source = packedRows.find(r => r.uid === candidate._packContainerUid);
   let saved;

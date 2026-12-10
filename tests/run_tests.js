@@ -4519,7 +4519,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: '2.1.5', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: '2.1.6', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -6424,7 +6424,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 }));
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '2.1.5');
+  assert.strictEqual(SCRIPT_VERSION, '2.1.6');
   assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');

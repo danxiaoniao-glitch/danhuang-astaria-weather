@@ -1,7 +1,7 @@
-// @version v2.1.5
+// @version v2.1.6
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 (内核 v2.1.5)
+// 阿斯塔利亚 · 世界 (内核 v2.1.6)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本 · jsDelivr云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.5-player-33b7235d';
+  const ASTARIA_BUILD_TOKEN = '2.1.6-player-b571ba41';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -4474,7 +4474,7 @@ for (const [i,slot] of slots.entries()) expanded[slot]= byIndex.get(i)?? rest.sh
 return expanded;
 }
 // ---- versioning.js ----
-const SCRIPT_VERSION= '2.1.5';
+const SCRIPT_VERSION= '2.1.6';
 const WORLDBOOK_VERSION= '2.0.0';
 const MIN_WORLDBOOK_VERSION= '2.0.0';
 const REMOTE_TAGS_CACHE_KEY= '__astaria_weather_remote_tags_cache__';
