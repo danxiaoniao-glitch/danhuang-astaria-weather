@@ -58,7 +58,7 @@ test('data-driven codex admission blocks every weather draw, projection, radar a
     assert.equal(radar.inCandidatePool, false);
   }
   assert.equal(catalog.byName.流星雨.admission.poolEligible, true);
-  const original = rows.find(row => row.comment === '[DLC][天气][彩影之夜]');
+  const original = expandWorldbookPackRows(rows).find(row => row.comment === '[DLC][天气][彩影之夜]');
   assert.ok(parseLoreEntries([{ ...original, content: original.content.replace(/^\s*刷新模式: 仅图鉴\n/mu, '') }]).all[0].rule.pool.priorityStep);
   assert.ok(extractChasedPhenomena([...names].map(name => `我想追逐${name}`), catalog).every(name => !names.has(name)));
   for (const region of REGIONS) for (const site of [null, ...region.subRegions]) {
@@ -365,17 +365,32 @@ test('official HTML converter: five domain DTOs, compatibility and byte-bounded 
   const html = fs.readFileSync(converterPath, 'utf8');
   const core = html.match(/<script id="worldbook-core">([\s\S]*?)<\/script>/u)[1];
   const tool = vm.runInNewContext(`${core}\ncreateWorldbookTools()`);
-  const packed = JSON.parse(JSON.stringify(tool.pack(book).book));
+  const unpacked = tool.unpack(book).book;
+  const flatRows = Object.values(unpacked.entries);
+  const packed = JSON.parse(JSON.stringify(tool.pack(unpacked).book));
   const packedRows = Object.values(packed.entries);
   const virtual = expandWorldbookPackRows(packedRows);
-  assert.deepEqual(virtual.map(item => [item.comment, item.content]), rows.map(item => [item.comment, item.content]));
+  assert.deepEqual(virtual.map(item => [item.comment, item.content]), flatRows.map(item => [item.comment, item.content]));
   const select = ({ name, sourceKey, aliases, rule, summary, admission }) => ({ name, sourceKey, aliases, rule, summary, admission });
+  const nativePacked = expandWorldbookPackRows(rows);
   for (const parse of [r => parseLoreEntries(r).all, parseCreatureEntries, parsePhenomenaEntries, r => parseW3ResourceEntries(r).plants, r => parseW3ResourceEntries(r).materials]) {
-    const original = parse(rows);
+    const original = parse(flatRows);
     assert.ok(original.length > 0);
-    assert.deepEqual(parse(packedRows).map(select), original.map(select));
+    const converted = parse(packedRows).map(select);
+    const native = parse(rows).map(select);
+    assert.equal(new Set(converted.map(entry => entry.sourceKey)).size, original.length);
+    assert.deepEqual(converted, native);
+    // The official converter deliberately reallocates UID on unpack; absent a preserved
+    // source UID both packed forms key by title. Compare flat DTOs on the packed identity.
+    const titleByUid = new Map(flatRows.map(row => [row.uid, row.comment]));
+    const packedTitles = new Set(nativePacked.filter(row => row._isPackedBlock).map(row => row.comment));
+    assert.deepEqual(converted, original.map(select).map(entry => {
+      const [world, uid] = JSON.parse(entry.sourceKey);
+      const title = titleByUid.get(uid);
+      return packedTitles.has(title) ? { ...entry, sourceKey: JSON.stringify([world, title]) } : entry;
+    }));
   }
-  assert.deepEqual(inspectWorldbookCompatibility(packedRows), inspectWorldbookCompatibility(rows));
+  assert.deepEqual(inspectWorldbookCompatibility(packedRows), inspectWorldbookCompatibility(flatRows));
   assert.equal(SCRIPT_VERSION, '2.1.4');
   const candidate = virtual.find(r => r._isPackedBlock && r.comment === '[DLC][天气][夜之眼]');
   const source = packedRows.find(r => r.uid === candidate._packContainerUid);

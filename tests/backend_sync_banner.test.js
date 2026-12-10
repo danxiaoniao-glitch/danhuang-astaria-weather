@@ -4,7 +4,7 @@ const { computeWorldWeather, createWeatherDomain } = require('../src/engine');
 const { buildPromptText } = require('../src/bridge');
 const { createPhenologyDomain, createPhenologyExtensions, evaluatePhenology } = require('../src/phenology');
 const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
-const { parseLoreEntries } = require('../src/loreScanner');
+const { expandWorldbookPackRows, parseLoreEntries } = require('../src/loreScanner');
 const { compileXsmNaturalYaml } = require('../src/xsmYamlCompiler');
 const { getEffectiveGeo } = require('../src/effectiveGeo');
 const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
@@ -16,11 +16,13 @@ const { createInjectionRegistry } = require('../src/injectionRegistry');
 const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
 const { createCreatureDomain } = require('../src/creaturePool');
 const { createMaterialDomain } = require('../src/floraMaterialPool');
-const book = require('../worldbooks/世界的世界书.json').entries;
+const book = Object.values(require('../worldbooks/世界的世界书.json').entries);
 const time = '489年5月5日 12:00';
 const where = '风信子城';
 const seed = 'banner-sync-gold-19';
 const localName = '旅者的金风';
+const treeName = '世界树盛放';
+const treeTitle = `[DLC][现象][${treeName}]`;
 
 function fixture(entries, text = '出发', { suppressWeather = false } = {}) {
   const vars = { astaria_weather_seed: seed };
@@ -64,7 +66,10 @@ function assertWeatherAlignment(snapshot, api, prompt) {
 }
 
 test('B1/B2: only a drawn extreme phenomenon gets a banner, not an active continent-wide or high-salience row', () => {
-  const [tree, animal] = parsePhenomenaEntries([book[80], book[246]]);
+  const phenomena = parsePhenomenaEntries(book);
+  const tree = phenomena.find(row => row.name === treeName);
+  const animal = phenomena.find(row => row.name === '小动物打架');
+  assert.ok(tree && animal, 'the real phenomena pack contains both sampling controls');
   assert.equal(animal.rule.severity, 'trace');
   assert.equal(animal.scopeText, '全大陆');
   assert.equal(tree.rule.severity, 'extreme');
@@ -87,25 +92,29 @@ test('B1/B2: only a drawn extreme phenomenon gets a banner, not an active contin
 });
 
 test('B2: only committed weather cue text authorizes a phenology banner; weather globals stay independent', async () => {
-  const tree = { ...book[80], content: '现象分类: 良性\n现象烈度: 极度剧烈\n影响广度: 全大陆\n稀有权重: 999999\n安全度: [0, 100]\n景象: 花尘入风。' };
+  // Keep this a controlled draw: use one packed card without the live tree's restrictive gates.
+  const tree = { uid: 2, comment: '[DLC][总集][现象]', content: [
+    `=== ${treeTitle} ===`, `${treeName}:`, '  现象分类: 良性', '  现象烈度: 极端剧烈',
+    '  出现大区: 全大陆', '  稀有权重: 999999', '  安全度: [0, 100]', '  景象: 花尘入风。',
+  ].join('\n') };
   const global = { uid: -1, comment: '[DLC][天气][测试全球天象]', content: '景象: 全天有光。\n<%# astaria-rules:v1\n{"tier":"mana","pool":{"channel":"global_fixed"},"effects":{"globalScope":"always"}}\n%>' };
   for (const suppressWeather of [false,true]) {
     const { api, runtime, vars } = fixture([tree, global], '出发', { suppressWeather });
     await runtime.syncLatest(true);
     const snapshot = api.store.getSnapshot();
     const state = api.domains.getEvaluatedState('phenology');
-    assert.equal(state.picked?.name, '世界树盛放');
+    assert.equal(state.picked?.name, treeName);
     assert.ok(snapshot.globalPhenomena.some(x => x.name === '测试全球天象'));
     assert.ok(!snapshot.globalPhenomena.some(x => x.name === state.picked.name));
     assert.equal(state.bannerItems.length, suppressWeather ? 0 : 1);
     const prompt = vars.astaria_weather_inject.text.split('</weather_current>')[0];
-    assert.equal(prompt.includes('【现象】世界树盛放'), !suppressWeather);
+    assert.equal(prompt.includes(`【现象】${treeName}`), !suppressWeather);
     assert.equal(prompt.includes('全大陆共鸣: 测试全球天象'), !suppressWeather);
   }
 });
 
 test('B3/B4: a real local hit without an override is visible in the committed DTO and historical floor', async () => {
-  const { vars, runtime, api } = fixture([book[182]], `追寻${localName}`);
+  const { vars, runtime, api } = fixture(book, `追寻${localName}`);
   await runtime.syncLatest(true);
   const snapshot = api.store.getSnapshot();
   const hit = snapshot.localSurprise;
@@ -149,25 +158,41 @@ test('B3/B4: an overriding local hit updates only the current site and period; a
   for (const [id, row] of Object.entries(hit.regions)) if (id !== hit.currentRegion.id) assert.deepEqual(row.base, raw.regions[id].base);
 });
 
-test('B5: real uid 182 compiles the author note + weather wrapper through IR without changing three-level union semantics', () => {
-  const row = book[182], geo = getEffectiveGeo();
-  const compiled = compileXsmNaturalYaml(row.content, 'weather', geo);
-  assert.equal(compiled.split.hasNatural, true);
-  assert.deepEqual(compiled.diagnostics, []);
-  assert.deepEqual(compiled.patch.axes, { temp: [36,74], moist: [16,58], magic: [42,90] });
-  assert.deepEqual(compiled.patch.time.periods, ['morning','noon','dusk']);
-  assert.deepEqual(compiled.patch.sky.groups.map(group => group.map(x => [x.value, x.not])), [[['雨雪',true]],[['风暴',true]]]);
-  assert.ok(compiled.patch.geo.dossierScope.wholeRegionIds.includes('augustium'));
-  assert.ok(compiled.patch.geo.dossierScope.wholeRegionIds.includes('solentis'));
-  assert.equal(compiled.patch.geo.dossierScope.subRegionIds.length, 4);
-  assert.equal(compiled.patch.geo.dossierScope.places[0].term, where);
-  assert.ok(compiled.ir.items.some(x => x.fieldPath === '三维约束.寒暑' && x.status === 'valid'));
-  assert.doesNotMatch(compiled.split.narrativeBody, /三维约束|天色前提|出现大区/);
-  assert.match(compiled.split.narrativeBody, /旅人手记[：:]|景象[：:]/);
-  const runtime = parseLoreEntries([row]).byName[localName];
-  assert.deepEqual(runtime.v2GeoScope, compiled.patch.geo.dossierScope);
-  assert.deepEqual(runtime.rule.axes, compiled.patch.axes);
-  assert.deepEqual(runtime.rule.sky.groups, compiled.patch.sky.groups);
+test('B5: historical UID 182 and the current packed card compile through IR with a three-level geo union', () => {
+  const comment = `[DLC][天气][${localName}]`;
+  // Minimal extract of the former loose UID 182; retain the wrapper, old field names and values.
+  const old = { uid: 182, comment, content: [
+    '旅人手记: “腿脚正发沉，身后却忽然托起一阵温暖轻快的风。”',
+    `神恩天象-${localName}:`, '  天象层级: 神恩', '  气象图标: 神恩',
+    '  出现大区: 奥古斯提姆帝国、索伦蒂斯',
+    '  出现子区: 鎏金沃土地带、诺斯加德腹地、雾晶港湾与照雾台地、瓦伦蒂亚区域',
+    `  出现城市/区域: ${where}`, '  出现地貌: 草原、农田、城镇、海岸', '  时令: 全年皆可',
+    '  触发时段: 清晨、正午、黄昏', '  天色前提: 无雨雪 + 无风暴',
+    '  三维约束:', '    寒暑: [36, 74]', '    水汽: [16, 58]', '    魔力: [42, 90]',
+    '  景象: 晴朗或微阴的道路上无端吹起一阵柔和明亮的暖金色顺风。',
+  ].join('\n') };
+  const packed = expandWorldbookPackRows(book).find(row => row.comment === comment);
+  assert.ok(packed?._isPackedBlock);
+  const geo = getEffectiveGeo();
+  for (const [row, source] of [[old, [old]], [packed, book]]) {
+    const compiled = compileXsmNaturalYaml(row.content, 'weather', geo);
+    assert.equal(compiled.split.hasNatural, true);
+    assert.deepEqual(compiled.diagnostics, []);
+    assert.deepEqual(compiled.patch.axes, { temp: [36,74], moist: [16,58], magic: [42,90] });
+    assert.deepEqual(compiled.patch.time.periods, ['morning','noon','dusk']);
+    assert.deepEqual(compiled.patch.sky.groups.map(group => group.map(x => [x.value, x.not])), [[['雨雪',true]],[['风暴',true]]]);
+    assert.ok(compiled.patch.geo.dossierScope.wholeRegionIds.includes('augustium'));
+    assert.ok(compiled.patch.geo.dossierScope.wholeRegionIds.includes('solentis'));
+    assert.equal(compiled.patch.geo.dossierScope.subRegionIds.length, 4);
+    assert.equal(compiled.patch.geo.dossierScope.places[0].term, where);
+    assert.ok(compiled.ir.items.some(x => x.fieldPath === '三维约束.寒暑' && x.status === 'valid'));
+    assert.doesNotMatch(compiled.split.narrativeBody, /三维约束|天色前提|出现大区/);
+    assert.match(compiled.split.narrativeBody, /旅人手记[：:]|景象[：:]/);
+    const runtime = parseLoreEntries(source).byName[localName];
+    assert.deepEqual(runtime.v2GeoScope, compiled.patch.geo.dossierScope);
+    assert.deepEqual(runtime.rule.axes, compiled.patch.axes);
+    assert.deepEqual(runtime.rule.sky.groups, compiled.patch.sky.groups);
+  }
   for (const prefix of ['自然','元素','星穹','魔力','神恩','尊位','灾厄','微观']) {
     for (const note of ['', '盐工手记：“海风。”\r\n']) {
       assert.equal(compileXsmNaturalYaml(`${note}${prefix}天象－测试：\r\n  三维约束：\r\n    寒暑: [1, 2]`, 'weather', geo).split.hasNatural, true);

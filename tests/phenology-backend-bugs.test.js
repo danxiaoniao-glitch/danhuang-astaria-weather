@@ -2,11 +2,13 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createAuthoringRegistry } = require('../src/authoringRegistry');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
-const { computeWorldWeather, isManaResonanceConflict } = require('../src/engine');
+const { computeWorldWeather, evaluateEntryRadar, isManaResonanceConflict } = require('../src/engine');
+const { expandWorldbookPackRows, parseLoreEntries } = require('../src/loreScanner');
 const { migrateChatVarsOnce } = require('../src/saveMigration');
 const { buildPromptResult, getRealismTokenStats, estimateTextTokens, saveWeatherToChat } = require('../src/bridge');
 const { REGIONS, SUBREGION_BY_ID } = require('../src/regions');
 const directorBoundary = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
+const packedWorldbook = Object.values(require('../worldbooks/世界的世界书.json').entries);
 const book = require('./historical-worldbooks').readHistoricalWorldbook('phenology');
 const entries = parsePhenomenaEntries(book);
 const byUid = uid => entries.find(e=>book.entries[uid].comment.endsWith(`[${e.name}]`));
@@ -132,8 +134,8 @@ test('studio cue matches the delivered worldbook fragment, even when optional fi
 });
 
 test('season matrix probes real night, coastal subregion, weather prerequisites and fixed moon broadcasts',()=>{
-  const rows=Object.values(require('../worldbooks/世界的世界书.json').entries);
-  const catalog=require('../src/loreScanner').parseLoreEntries(rows);
+  const rows=expandWorldbookPackRows(packedWorldbook);
+  const catalog=parseLoreEntries(packedWorldbook);
   const snap=computeWorldWeather({seed:'astaria-default',worldLocation:'奥古斯提姆帝国',loreCatalog:catalog});
   const a=createAuthoringRegistry({},()=>{},()=>snap,()=>catalog);
   const legacySandstorm=Object.values(require('./historical-worldbooks').readHistoricalWorldbook('weather').entries)
@@ -142,12 +144,26 @@ test('season matrix probes real night, coastal subregion, weather prerequisites 
   // cells in this fixed matrix. Retain the original Sahra positive-control card.
   for(const [name,regions] of [['流星雨',[]],['雾天',[]],['沙尘暴',['sahra']],['极光爆发',[]],['绿闪',['augustium']],
     ['虚海倒影',['exile_frozen','bernes_fog','elven_court','wailing_swamp','solentis']],['魔力落潮',[]]]) {
-    const raw=name==='沙尘暴'?legacySandstorm:rows.find(r=>r.comment.endsWith(`[${name}]`));
+    const raw=name==='沙尘暴'?legacySandstorm:rows.find(r=>r._isPackedBlock&&r.comment===`[DLC][天气][${name}]`);
+    assert.ok(raw,`missing weather card: ${name}`);
     const {heatmap}=a.evaluateDraftLive('weather',{name,content:raw.content,comment:raw.comment});
     assert.ok(heatmap.some(r=>r.seasons.some(p=>p>0)),name);
     for(const id of regions)assert.ok(heatmap.find(r=>r.regionId===id).seasons.some(p=>p>0),name+'/'+id);
     if(name==='魔力落潮')assert.ok(heatmap.some(r=>r.seasons[3]===100));
     if(name==='虚海倒影')for(const id of ['augustium','vania_peaks'])assert.ok(heatmap.find(r=>r.regionId===id).seasons.every(p=>p===0),name+'/'+id);
+  }
+});
+
+test('packed mana ebb broadcasts with 100% radar probability on new moon only',()=>{
+  const name='魔力落潮', loreCatalog=parseLoreEntries(packedWorldbook);
+  const entry=loreCatalog.byName[name];
+  assert.ok(entry);
+  assert.equal(entry.rule.pool.channel,'global_fixed');
+  for(const [day,expected] of [[1,true],[2,false],[15,false],[30,true]]){
+    const snap=computeWorldWeather({seed:'astaria-default',worldLocation:'奥古斯提姆帝国',
+      worldTime:`488年11月${day}日 12:00`,loreCatalog});
+    assert.equal(snap.globalPhenomena.some(row=>row.name===name),expected,`day ${day}`);
+    assert.equal(evaluateEntryRadar(entry,snap).probPct,expected?100:0,`day ${day}`);
   }
 });
 
@@ -198,7 +214,7 @@ test('missing historical mana readings follow the symmetric 30-day lunar cycle; 
 });
 
 test('positional notes are available to codex without entering rules, scene, prompt or brief',()=>{
-  const {readLoreDossier,parseLoreEntries}=require('../src/loreScanner'); const {distillBrief}=require('../src/textFloat');
+  const {readLoreDossier}=require('../src/loreScanner'); const {distillBrief}=require('../src/textFloat');
   const {formatWeatherLoreForPrompt}=require('../src/bridge');
   const note='我听见私语\n暴雨将至', fields='景象：\n旅途钩子：公开线索';
   for(const label of ['未知留名','街角传单','星象纪要']) {

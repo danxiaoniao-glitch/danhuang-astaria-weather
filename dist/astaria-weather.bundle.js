@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.4-player-b12ed5fb';
+  const ASTARIA_BUILD_TOKEN = '2.1.4-player-1032b3fa';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -13783,7 +13783,7 @@ return function sample(entry,catalog,snap){
 const year= snap.environment.time.year|| 488,seed= snap.seed|| 'astaria-default';
 const key= JSON.stringify([getGeoRevision(),seed,year]);
 if (scope !== key){rawSites.clear();scope= key;}
-const periods= entry.periods?.length? entry.periods:Object.keys(hours);
+const periods= entry.periods?.length&& !entry.periods.includes('all')? entry.periods:Object.keys(hours);
 const dates= new Map();
 const fixed= entry.rule.effects?.globalScope=== 'always';
 const sitesOf= r=>{

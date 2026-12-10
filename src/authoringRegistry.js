@@ -124,7 +124,8 @@ function createAuthoringWeatherSampler() {
     const year = snap.environment.time.year || 488, seed = snap.seed || 'astaria-default';
     const key = JSON.stringify([getGeoRevision(),seed,year]);
     if (scope !== key) { rawSites.clear(); scope = key; }
-    const periods = entry.periods?.length ? entry.periods : Object.keys(hours);
+    // The runtime treats the compiled `all` sentinel as unrestricted, not an hour key.
+    const periods = entry.periods?.length && !entry.periods.includes('all') ? entry.periods : Object.keys(hours);
     const dates = new Map();
     const fixed = entry.rule.effects?.globalScope === 'always';
     const sitesOf = r => {

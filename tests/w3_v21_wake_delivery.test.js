@@ -14,7 +14,7 @@ const { createDomainRegistry } = require('../src/domainRegistry');
 const { createPoolCodexService } = require('../src/poolCodexService');
 const { createInjectionRegistry } = require('../src/injectionRegistry');
 const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
-const worldbook = Object.values(require('../worldbooks/世界的世界书.json').entries);
+const { worldbook, worldbookHost, scanFixtureCatalog, editPackedDossier } = require('./pack5in1_turn_fixture');
 
 const monster = {
   id: '50', codexId: 'creature:monster:50', w3Id: 'creature:monster:source-50', name: '测试魔物', domain: 'creature', subkind: 'monster',
@@ -135,12 +135,13 @@ test('two settings writers serialize fresh disk reads, migrate old leaves and fa
   assert.equal(refused.getWakeQuotaConfig().revision, 0);
 });
 
-function wakeRuntimeFixture({ seed = 'v21-wake', location = '迷雾村', rows = worldbook, native = false } = {}) {
+async function wakeRuntimeFixture({ seed = 'v21-wake', location = '迷雾村', rows = worldbook, native = false } = {}) {
   const vars = { astaria_weather_seed: seed, stat_data: { 世界: { 地点: location, 时间: '489年5月5日 12:00' }, 主角: { 背包: ['原有物品'] } } }; 
   const messages = [native ? { mes: '出发。', is_user: true, is_system: false } : { role: 'user', message: '出发。' }];
   const commits = [];
   let rejectCommit = false;
   const host = {
+    ...worldbookHost(rows),
     ...(native ? { SillyTavern: { getContext: () => ({ chat: messages }) } } : {
       getLastMessageId: () => messages.length - 1,
       getChatMessages: () => messages
@@ -156,7 +157,7 @@ function wakeRuntimeFixture({ seed = 'v21-wake', location = '迷雾村', rows = 
   const domains = createDomainRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   for (const spec of [createWeatherDomain(), createCreatureDomain(), createPhenologyDomain(phenologyExtensions), createMaterialDomain()]) domains.registerDomain(spec);
-  domains.ingest(rows);
+  await scanFixtureCatalog(host, domains);
   const storage = memoryStorage();
   const prefsStore = createSharedPrefsStore(createUiLayoutVault(storage), {});
   const pools = createPoolCodexService(domains, storage);
@@ -171,7 +172,7 @@ function wakeRuntimeFixture({ seed = 'v21-wake', location = '迷雾村', rows = 
 }
 
 test('host runtime scans beyond the old tail limit, atomically delivers a cue and requeues it on rollback', async () => {
-  const { runtime, vars, messages, commits, reject } = wakeRuntimeFixture();
+  const { runtime, vars, messages, commits, reject } = await wakeRuntimeFixture();
   const api = runtime.astariaApi;
   const material = api.domains.getCatalog('material').all.find(row => row.name === '温银天泪');
   const plant = api.domains.getCatalog('material').plants.find(row => row.name === '亮闪闪幻菌');
@@ -208,7 +209,7 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
 });
 
 test('real monster and plant blue lights commit base knowledge, then replay precise books_info and floor rollback', async () => {
-  const { runtime, vars, messages } = wakeRuntimeFixture();
+  const { runtime, vars, messages } = await wakeRuntimeFixture();
   const api = runtime.astariaApi;
   await api.store.setWakeQuotaConfig({ companionMaxPerTurn: 0, greenLightTokenBudget: 2000 });
   const creature = api.domains.getCatalog('creature').all.find(entry => entry.name === '深水河鳄');
@@ -286,23 +287,16 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
 });
 
 test('native context-only chat collects multiline disclosures and blue lights only from completed messages', async () => {
-  // This name is not in the checked-in book; reuse a real monster's dossier shape without editing the book.
-  const monsterRow = worldbook.find(row => row.comment.includes('深水河鳄') && /^深水河鳄:/m.test(row.content));
-  assert.ok(monsterRow);
-  const rows = worldbook.map(row => row === monsterRow
-    ? { ...row, comment: row.comment.replaceAll('深水河鳄', '余烬跳火'), content: row.content.replaceAll('深水河鳄', '余烬跳火'),
-      key: (row.key || []).map(name => name.replaceAll('深水河鳄', '余烬跳火')) }
-    : row);
-  const { runtime, readers, vars, messages } = wakeRuntimeFixture({ rows, native: true });
+  const { runtime, readers, vars, messages } = await wakeRuntimeFixture({ native: true });
   const api = runtime.astariaApi;
   await api.store.setWakeQuotaConfig({ companionMaxPerTurn: 0, greenLightTokenBudget: 2000 });
-  const creature = api.domains.getCatalog('creature').all.find(entry => entry.name === '余烬跳火');
-  const plant = api.domains.getCatalog('material').plants.find(entry => entry.name === '颠茄');
+  const creature = api.domains.getCatalog('creature').all.find(entry => entry.name === '深水河鳄');
+  const plant = api.domains.getCatalog('material').plants.find(entry => entry.name === '暗影颠茄');
   const passivePlant = api.domains.getCatalog('material').plants.find(entry => entry.name === '亮闪闪幻菌');
   assert.ok(creature && plant && passivePlant);
-  const disclosure = '<world_appear>\n余烬跳火\n</world_appear><world_appear>植物|暗影颠茄</world_appear>' +
-    '<books_info>\n魔物|余烬跳火|外观特征\n</books_info><books_info>\n植物|颠茄|外观特征\n</books_info>' +
-    '<books_info><b>怪物</b>|余烬<b>跳火</b>|生态与习性<br>暗影颠茄|外观特征</books_info>';
+  const disclosure = '<world_appear>\n深水河鳄\n</world_appear><world_appear>植物|颠茄</world_appear>' +
+    '<books_info>\n魔物|深水河鳄|外观特征\n</books_info><books_info>\n植物|暗影颠茄|外观特征\n</books_info>' +
+    '<books_info><b>怪物</b>|深水<b>河鳄</b>|生态与习性<br>颠茄|外观特征</books_info>';
   const role = { is_user: false, is_system: false };
   messages.push(Object.freeze({ ...role, mes: `${disclosure}<gametxt>『颠茄』亮闪闪幻菌。</gametxt>`, complete: false }));
   await runtime.syncLatest(false);
@@ -340,11 +334,12 @@ test('native context-only chat collects multiline disclosures and blue lights on
 });
 
 test('runtime domains near inspection persists both journals and rolls back on swipe and truncation', async () => {
-  const { runtime, vars, messages } = wakeRuntimeFixture();
+  const { runtime, vars, messages } = await wakeRuntimeFixture();
   const api = runtime.astariaApi;
   const creature = api.domains.getCatalog('creature').all.find(row => row.name === '深水河鳄');
-  const plant = api.domains.getCatalog('material').plants.find(row => row.name === '颠茄');
-  assert.ok(plant.aliases.includes('暗影颠茄'));
+  const plant = api.domains.getCatalog('material').plants.find(row => row.name === '暗影颠茄');
+  assert.ok(creature && plant);
+  assert.ok(plant.aliases.includes('颠茄'));
   assert.equal(typeof api.codex.triggerNearInspection, 'function');
   assert.equal(typeof runtime.operations.triggerNearInspection, 'function');
   messages.push({ role: 'assistant', message: '远处依稀有痕迹。' });
@@ -355,7 +350,7 @@ test('runtime domains near inspection persists both journals and rolls back on s
 
   const inspectBoth = async () => {
     await api.domains.triggerNearInspection(creature.name, 1);
-    await api.domains.triggerNearInspection('暗影颠茄', 1);
+    await api.domains.triggerNearInspection('颠茄', 1);
     assert.equal(api.domains.getPendingNearInspections().length, 2);
     assert.ok(!(vars.astaria_creature_journal || []).some(event => event.op === 'near'));
     assert.ok(!(vars.astaria_domain_material_journal || []).some(event => event.op === 'near'));
@@ -372,7 +367,7 @@ test('runtime domains near inspection persists both journals and rolls back on s
   await api.store.setWakeQuotaConfig({ capPlant: 0, greenLightTokenBudget: 200 });
   messages.push({ role: 'user', message: '继续。' });
   await runtime.syncLatest(false);
-  assert.match(vars.astaria_inject_material.text, /植物近距观察[\s\S]*颠茄/);
+  assert.match(vars.astaria_inject_material.text, /植物近距观察[\s\S]*暗影颠茄/);
   assert.doesNotMatch(vars.astaria_inject_material.text, /外观特征：尚未解锁/);
   const creatures = api.codex.getDomainCodex('creature');
   const plants = api.codex.getDomainCodex('plant');
@@ -397,7 +392,7 @@ test('runtime domains near inspection persists both journals and rolls back on s
 });
 
 test('a real ordinary plant gets a dedicated far slot without a name mention, cannot double-deliver, and records only appearance', async () => {
-  const { runtime, messages, vars } = wakeRuntimeFixture({ seed: 'p1-land-5', location: '世界树地区' });
+  const { runtime, messages, vars } = await wakeRuntimeFixture({ seed: 'p1-land-5', location: '世界树地区' });
   const api = runtime.astariaApi;
   await api.store.setWakeQuotaConfig({ companionMaxPerTurn: 0, greenLightTokenBudget: 4000 });
   messages.push({ role: 'assistant', message: '只听见风声。' });
@@ -453,9 +448,9 @@ test('native top-context history keeps absolute floors without annotating source
 });
 
 test('codex_only creature remains out of the random encounter pool', async () => {
-  const rows = worldbook.map(row => row.comment.includes('深水河鳄')
-    ? { ...row, content: row.content.replace(/^(\s*生物分类:)/m, '  刷新模式: 仅图鉴\n$1') } : row);
-  const { runtime } = wakeRuntimeFixture({ rows });
+  const rows = editPackedDossier('[DLC][魔物][深水河鳄]', body =>
+    body.replace(/^(  生物分类:)/m, '  刷新模式: 仅图鉴\n$1'));
+  const { runtime } = await wakeRuntimeFixture({ rows });
   const api = runtime.astariaApi;
   const creatures = api.domains.getCatalog('creature').all;
   const blocked = creatures.find(entry => entry.name === '深水河鳄');
@@ -469,11 +464,12 @@ test('codex_only creature remains out of the random encounter pool', async () =>
 });
 
 test('a 清泉涌现 pick cannot deliver an explicitly codex-only target', async () => {
-  const rows = worldbook.map(row => row.uid === 2
-    ? { ...row, content: row.content.replace(/^(  材料分类:)/m, '  刷新模式: 仅图鉴\n$1') } : row);
-  const { runtime, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇', rows });
+  const rows = editPackedDossier('[DLC][材料][山泉活水]', body =>
+    body.replace(/^(  材料分类:)/m, '  刷新模式: 仅图鉴\n$1'));
+  const { runtime, messages, commits } = await wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇', rows });
   const api = runtime.astariaApi;
-  const target = api.domains.getCatalog('material').all.find(row => row.sourceUid === 2);
+  const target = api.domains.getCatalog('material').all.find(row => row.name === '山泉活水');
+  assert.ok(target);
   assert.equal(target.admission.reason, 'explicit_codex_only');
   messages.push({ role: 'assistant', message: '沿着石路前行。' });
   await runtime.syncLatest(false);
@@ -485,9 +481,10 @@ test('a 清泉涌现 pick cannot deliver an explicitly codex-only target', async
 });
 
 test('a real 清泉涌现 pick stages one bounded causal card and journal entry together', async () => {
-  const { runtime, vars, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇' });
+  const { runtime, vars, messages, commits } = await wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇' });
   const api = runtime.astariaApi;
-  const target = api.domains.getCatalog('material').all.find(row => row.sourceUid === 2);
+  const target = api.domains.getCatalog('material').all.find(row => row.name === '山泉活水');
+  assert.ok(target);
   assert.equal(target.admission.channel, 'impact_only');
   assert.equal(target.admission.reason, 'domain_on_demand');
   messages.push({ role: 'assistant', message: '沿着石路前行。' });

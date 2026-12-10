@@ -2768,7 +2768,7 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
 });
 
 runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation', 'switching from 10/11/12月 + 晴朗 entry to 虚海倒影 resets stale months/weatherPremise, preserves subRegionIds, and produces non-zero 15x4 heatmap', () => {
-  const { parseLoreEntries } = require('../src/loreScanner');
+  const { parseLoreEntries, expandWorldbookPackRows } = require('../src/loreScanner');
   const { computeWorldWeather } = require('../src/engine');
   const { createAuthoringRegistry } = require('../src/authoringRegistry');
   const fs = require('fs');
@@ -2777,7 +2777,7 @@ runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation'
   const wbRows = fs.existsSync(legacyWbPath)
     ? Object.values(require(legacyWbPath).entries)
     : [
-      ...Object.values(require('../worldbooks/世界的世界书.json').entries).filter(e => !String(e && e.comment || '').includes('[虚海倒影]')),
+      ...expandWorldbookPackRows(require('../worldbooks/世界的世界书.json').entries).filter(e => !String(e && e.comment || '').includes('[虚海倒影]')),
       {
         uid: 180,
         comment: '[DLC][天气][虚海倒影]',

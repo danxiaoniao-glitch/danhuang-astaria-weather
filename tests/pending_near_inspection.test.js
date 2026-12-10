@@ -12,7 +12,7 @@ const { createDomainRegistry } = require('../src/domainRegistry');
 const { createPoolCodexService } = require('../src/poolCodexService');
 const { createInjectionRegistry } = require('../src/injectionRegistry');
 const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
-const worldbook = Object.values(require('../worldbooks/世界的世界书.json').entries);
+const { worldbookHost, scanFixtureCatalog } = require('./pack5in1_turn_fixture');
 
 function createChat() {
   return {
@@ -21,7 +21,7 @@ function createChat() {
   };
 }
 
-function fixture() {
+async function fixture() {
   const initial = createChat();
   let chat = initial, active = true, rejectCommit = false;
   const writes = [];
@@ -33,8 +33,7 @@ function fixture() {
       writes.push(patch);
       Object.assign(chat.vars, patch);
     },
-    getChatWorldbookName: () => '世界的世界书',
-    getWorldbook: () => worldbook
+    ...worldbookHost()
   };
   const map = new Map();
   const storage = { getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value) };
@@ -42,7 +41,7 @@ function fixture() {
   const domains = createDomainRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   for (const spec of [createWeatherDomain(), createCreatureDomain(), createPhenologyDomain(phenologyExtensions), createMaterialDomain()]) domains.registerDomain(spec);
-  domains.ingest(worldbook.map(row => ({ ...row, _world: '世界的世界书' })));
+  await scanFixtureCatalog(host, domains);
   const prefsStore = createSharedPrefsStore(createUiLayoutVault(storage), {});
   const pools = createPoolCodexService(domains, storage);
   const injection = createInjectionRegistry();
@@ -53,7 +52,9 @@ function fixture() {
     readers: createHostReaders(chatVars.host), environmentExtensions: createEnvironmentExtensionRegistry(), phenologyExtensions, isActive: () => active });
   const api = runtime.astariaApi;
   const creature = api.domains.getCatalog('creature').all.find(row => row.name === '深水河鳄');
-  const plant = api.domains.getCatalog('material').plants.find(row => row.name === '颠茄');
+  const plant = api.domains.getCatalog('material').plants.find(row => row.name === '暗影颠茄');
+  assert.ok(creature && plant);
+  assert.ok(plant.aliases.includes('颠茄'));
   const pending = () => api.domains.getPendingNearInspections();
   const nearEvents = () => [chat.vars.astaria_creature_journal || [], chat.vars.astaria_domain_material_journal || []]
     .flat().filter(row => row.op === 'near');
@@ -67,7 +68,7 @@ function fixture() {
 const send = runtime => runtime.syncLatest(false, { skipCodex: true, auditPreSend: true });
 
 test('clicks only reserve; aliases dedupe, revoke is scoped, and no refresh or assistant floor reveals either entry', async () => {
-  const { api, runtime, messages, vars, creature, plant, pending, nearEvents, unmasked, writes } = fixture();
+  const { api, runtime, messages, vars, creature, plant, pending, nearEvents, unmasked, writes } = await fixture();
   await runtime.syncLatest(false);
   const updates = [];
   api.store.subscribe(['pendingNear'], topics => updates.push(topics));
@@ -75,14 +76,14 @@ test('clicks only reserve; aliases dedupe, revoke is scoped, and no refresh or a
   assert.deepEqual(requested, { domain: 'creature', entryId: creature.codexId, name: creature.name,
     originFloor: 1, requestedAtFloor: 1, status: 'pendingNear' });
   assert.ok(Object.isFrozen(requested));
-  await api.codex.triggerNearInspection('暗影颠茄', '1');
+  await api.codex.triggerNearInspection('颠茄', '1');
   assert.equal(writes.at(-1)[PENDING_NEAR_INSPECTIONS_KEY].length, 2);
   const nWrites = writes.length;
   await api.domains.triggerNearInspection(plant.name, 1);
   assert.equal(writes.length, nWrites);
   assert.equal(api.domains.triggerNearInspection('不存在的条目', 1), null);
   assert.equal(api.domains.triggerNearInspection(plant.name, 2), null);
-  assert.equal(api.codex.isNearInspectionPending('暗影颠茄', 1), true);
+  assert.equal(api.codex.isNearInspectionPending('颠茄', 1), true);
   assert.ok(Object.isFrozen(api.codex.getPendingNearInspections()));
   assert.deepEqual(unmasked(), [false, false]);
   assert.deepEqual(nearEvents(), []);
@@ -98,7 +99,7 @@ test('clicks only reserve; aliases dedupe, revoke is scoped, and no refresh or a
   assert.doesNotMatch(vars.astaria_inject_material.text, /植物近距观察/);
 
   assert.equal(await api.codex.revokeNearInspection(plant.name, 1), true);
-  assert.equal(await api.domains.revokeNearInspection('暗影颠茄', 1), false);
+  assert.equal(await api.domains.revokeNearInspection('颠茄', 1), false);
   assert.equal(api.domains.isNearInspectionPending(plant.name, 1), false);
   assert.equal(api.domains.isNearInspectionPending(creature.name, 1), true);
   assert.equal(await api.domains.revokeNearInspection(creature.name, 1), true);
@@ -117,7 +118,7 @@ test('clicks only reserve; aliases dedupe, revoke is scoped, and no refresh or a
 });
 
 test('both journals and prompts advance atomically on the next completed user floor, and rollback requeues', async () => {
-  const { api, runtime, messages, vars, creature, plant, pending, nearEvents, unmasked, writes, reject } = fixture();
+  const { api, runtime, messages, vars, creature, plant, pending, nearEvents, unmasked, writes, reject } = await fixture();
   await runtime.syncLatest(false);
   messages.push({ is_user: false, mes: '我们还有其他事情要办。' });
   await runtime.syncLatest(false);
@@ -142,7 +143,7 @@ test('both journals and prompts advance atomically on the next completed user fl
   assert.ok(patch.astaria_creature_journal.some(row => row.op === 'near' && row.floor === 3));
   assert.ok(patch.astaria_domain_material_journal.some(row => row.op === 'near' && row.floor === 3));
   assert.match(vars.astaria_creature_inject.text, /深水河鳄.*近距遭遇/);
-  assert.match(vars.astaria_inject_material.text, /植物近距观察[\s\S]*颠茄/);
+  assert.match(vars.astaria_inject_material.text, /植物近距观察[\s\S]*暗影颠茄/);
   assert.deepEqual(unmasked(), [true, true]);
   assert.deepEqual(pending(), []);
   await send(runtime);
@@ -161,7 +162,7 @@ test('both journals and prompts advance atomically on the next completed user fl
 });
 
 test('missed user turns, stale source floors, and unloaded or disabled domains do not disclose', async () => {
-  const { api, runtime, domains, messages, vars, creature, plant, pending, nearEvents, unmasked } = fixture();
+  const { api, runtime, domains, messages, vars, creature, plant, pending, nearEvents, unmasked } = await fixture();
   await runtime.syncLatest(false);
   await api.domains.triggerNearInspection(creature.name, 1);
   await api.domains.triggerNearInspection(plant.name, 1);
@@ -196,7 +197,7 @@ test('missed user turns, stale source floors, and unloaded or disabled domains d
 });
 
 test('queued work cannot cross chats or teardown, and existing near journals still replay', async () => {
-  const { api, runtime, switchChat, initial, creature, plant, pending, nearEvents, stop, unmasked } = fixture();
+  const { api, runtime, switchChat, initial, creature, plant, pending, nearEvents, stop, unmasked } = await fixture();
   await runtime.syncLatest(false);
   await api.domains.triggerNearInspection(plant.name, 1);
   const queued = api.domains.triggerNearInspection(creature.name, 1);
@@ -218,7 +219,7 @@ test('queued work cannot cross chats or teardown, and existing near journals sti
   assert.deepEqual(pending(), []);
   assert.equal(initial.vars[PENDING_NEAR_INSPECTIONS_KEY][0].resolvedAtFloor, undefined);
 
-  const legacy = fixture();
+  const legacy = await fixture();
   legacy.vars.astaria_creature_journal = [{ op: 'near', id: legacy.creature.codexId, floor: 1, imageUnmasked: true }];
   legacy.vars.astaria_domain_material_journal = [{ op: 'near', domain: 'material', entryId: legacy.plant.id, floor: 1, imageUnmasked: true }];
   await legacy.runtime.syncLatest(false);

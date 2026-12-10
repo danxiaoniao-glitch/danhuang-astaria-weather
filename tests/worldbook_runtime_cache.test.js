@@ -15,8 +15,10 @@ const entryName = '流星雨';
 
 function createFixture(t) {
   const rows = structuredClone(Object.values(worldbook.entries));
-  const row = rows.find(entry => entry.comment === `[DLC][天气][${entryName}]`);
-  assert.ok(row, 'the real fixture contains the weather entry');
+  const row = rows.find(entry => entry.comment === '[DLC][总集][天象]');
+  assert.ok(row, 'the real fixture contains the weather pack');
+  assert.ok(row.content.split(/\r?\n/).includes(`=== [DLC][天气][${entryName}] ===`),
+    'the weather pack contains the target card');
 
   let vars = {};
   let reads = 0;
@@ -109,8 +111,15 @@ test('runtime recompiles when only worldbook content changes', async t => {
 
   const editedSummary = '银色流星映亮了整个山谷';
   const originalContent = fixture.row.content;
-  fixture.row.content = originalContent.replace(/^(\s*景象: ).+$/m, `$1${editedSummary}`);
-  assert.notEqual(fixture.row.content, originalContent);
+  const delimiter = `=== [DLC][天气][${entryName}] ===`;
+  const start = originalContent.indexOf(delimiter) + delimiter.length;
+  const next = originalContent.indexOf('\n=== ', start);
+  const end = next === -1 ? originalContent.length : next;
+  const block = originalContent.slice(start, end);
+  const editedBlock = block.replace(/^([ \t]*景象[:：][ \t]*).+$/m, `$1${editedSummary}`);
+  assert.notEqual(editedBlock, block);
+  // Change only this embedded card's body, not metadata or adjacent cards.
+  fixture.row.content = originalContent.slice(0, start) + editedBlock + originalContent.slice(end);
   fixture.STATE.lastScanAt = 0;
   await fixture.sync();
   assert.equal(fixture.reads, 2);
