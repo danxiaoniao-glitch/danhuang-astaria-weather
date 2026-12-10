@@ -161,6 +161,7 @@ function createInitialUiState(defaultBracket) {
     settingsWidth: 256, settingsMaxHeightPct: 62,
     windowScales: { subreg: 1, settings: 1 }, hudPos: {}, hudEditMode: false,
     hudEditTarget: 'toolbar', hudEditor: null, codexOpen: false, codexDomain: 'weather',
+    codexW: null, codexH: null, codexDx: 0, codexDy: 0, codexMaximized: false, codexRestoreBox: null,
     creatureCodex: {
       category: 'all', level: 'all', status: 'all', search: '', selected: '', browseAll: false, radarOpen: false,
       chatRevision: 0, peekEntry: '', peekFields: new Set(), lightbox: null, pending: false
@@ -248,6 +249,64 @@ function loadUiPrefs(host, UI, helpers) {
       UI.landmarkPos = { left: Math.round(Number(o.landmarkPos.left)), top: Math.round(Number(o.landmarkPos.top)) };
     }
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
+    if (Number.isFinite(o.codexW) && o.codexW > 0) {
+      let cw = Math.max(480, Math.min(4096, Math.round(o.codexW)));
+      if (cw % 2 !== 0) cw -= 1;
+      UI.codexW = cw;
+    } else if (o.codexW === null) {
+      UI.codexW = null;
+    }
+    if (Number.isFinite(o.codexH) && o.codexH > 0) {
+      UI.codexH = Math.max(340, Math.min(4096, Math.round(o.codexH)));
+    } else if (o.codexH === null) {
+      UI.codexH = null;
+    }
+    if (Number.isFinite(o.codexDx)) UI.codexDx = Math.max(-4096, Math.min(4096, Math.round(o.codexDx)));
+    if (Number.isFinite(o.codexDy)) UI.codexDy = Math.max(-4096, Math.min(4096, Math.round(o.codexDy)));
+    if (typeof o.codexMaximized === 'boolean') UI.codexMaximized = o.codexMaximized;
+    if (o.codexRestoreBox && typeof o.codexRestoreBox === 'object') {
+      const rb = o.codexRestoreBox;
+      const rw = Number.isFinite(Number(rb.w)) && Number(rb.w) > 0 ? Math.max(480, Math.min(4096, Math.round(Number(rb.w)))) : null;
+      const rh = Number.isFinite(Number(rb.h)) && Number(rb.h) > 0 ? Math.max(340, Math.min(4096, Math.round(Number(rb.h)))) : null;
+      UI.codexRestoreBox = {
+        w: rw && rw % 2 !== 0 ? rw - 1 : rw,
+        h: rh,
+        dx: Number.isFinite(Number(rb.dx)) ? Math.max(-4096, Math.min(4096, Math.round(Number(rb.dx)))) : 0,
+        dy: Number.isFinite(Number(rb.dy)) ? Math.max(-4096, Math.min(4096, Math.round(Number(rb.dy)))) : 0
+      };
+    } else if (o.codexRestoreBox === null) {
+      UI.codexRestoreBox = null;
+    }
+    try {
+      const vpWin = (host && host.visualViewport ? host : null)
+        || (UI && UI.topWin)
+        || (UI && UI.hostDoc && UI.hostDoc.defaultView)
+        || (host && host.defaultView)
+        || (host && Number(host.innerWidth) > 0 ? host : null)
+        || (typeof window !== 'undefined' ? window : null);
+      const vw = Number(vpWin && vpWin.visualViewport && vpWin.visualViewport.width)
+        || Number(vpWin && vpWin.document && vpWin.document.documentElement && vpWin.document.documentElement.clientWidth)
+        || Number(vpWin && vpWin.innerWidth) || 0;
+      const vh = Number(vpWin && vpWin.visualViewport && vpWin.visualViewport.height)
+        || Number(vpWin && vpWin.document && vpWin.document.documentElement && vpWin.document.documentElement.clientHeight)
+        || Number(vpWin && vpWin.innerHeight) || 0;
+      if (vw >= 760 && vh >= 400) {
+        let maxW = Math.max(480, Math.floor(vw - 24));
+        if (maxW % 2 !== 0) maxW -= 1;
+        const maxH = Math.max(340, Math.floor(vh - 24));
+        if (UI.codexMaximized) {
+          let mw = Math.min(maxW, Math.max(480, Math.round(vw * 0.92)));
+          if (mw % 2 !== 0) mw = mw + 1 <= maxW ? mw + 1 : mw - 1;
+          UI.codexW = mw;
+          UI.codexH = Math.min(maxH, Math.max(340, Math.round(vh * 0.90)));
+          UI.codexDx = 0;
+          UI.codexDy = 0;
+        } else {
+          if (Number.isFinite(UI.codexW) && UI.codexW > maxW) UI.codexW = maxW;
+          if (Number.isFinite(UI.codexH) && UI.codexH > maxH) UI.codexH = maxH;
+        }
+      }
+    } catch (e) { /* ignore viewport clamp errors */ }
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
     if (['journal', 'parchment', 'archive', 'minimal'].includes(o.codexTheme)) UI.codexTheme = o.codexTheme;
@@ -304,6 +363,12 @@ function saveUiPrefs(host, UI) {
       subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,
       settingsWidth: UI.settingsWidth, settingsMaxHeightPct: UI.settingsMaxHeightPct,
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
+      codexW: Number.isFinite(UI.codexW) && UI.codexW > 0 ? Math.round(UI.codexW) : null,
+      codexH: Number.isFinite(UI.codexH) && UI.codexH > 0 ? Math.round(UI.codexH) : null,
+      codexDx: Number.isFinite(UI.codexDx) ? Math.round(UI.codexDx) : 0,
+      codexDy: Number.isFinite(UI.codexDy) ? Math.round(UI.codexDy) : 0,
+      codexMaximized: Boolean(UI.codexMaximized),
+      codexRestoreBox: UI.codexRestoreBox && typeof UI.codexRestoreBox === 'object' ? UI.codexRestoreBox : null,
       codexSortByDomain: UI.codexSortByDomain,
       modMapView: UI.modMapView, modTextFloat: UI.modTextFloat, modMemoBook: UI.modMemoBook,
       memoExplicit: UI.memoExplicit, modMemoAutoCollect: UI.modMemoAutoCollect, toolbarCollapsed: UI.toolbarCollapsed,

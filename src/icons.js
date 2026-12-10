@@ -34,6 +34,8 @@ const UI_ICON_PATHS = {
   tell_story: '<path d="m3 11 18-8-7 18-2-8-9-2ZM11 13 21 3"/>',
   peek_eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
   peek_eye_off: '<path d="m3 3 18 18M10 5c7-1 12 7 12 7a20 20 0 0 1-4 5M6 6a20 20 0 0 0-4 6s4 7 10 7a12 12 0 0 0 4-1M10 10a3 3 0 0 0 4 4"/>',
+  codex_expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  codex_restore: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
   pin: '<path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
   castle: '<path d="M4 21V7h3V3h3v4h4V3h3v4h3v14H4ZM4 12h16M9 21v-5h6v5"/>',
   anchor: '<circle cx="12" cy="4" r="2"/><path d="M12 6v15M8 10h8M3 14v3c0 3 5 5 9 5s9-2 9-5v-3M3 14l3 2M21 14l-3 2"/>',

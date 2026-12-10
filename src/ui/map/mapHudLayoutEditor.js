@@ -123,6 +123,15 @@ function createMapHudLayoutEditor(ctx) {
     UI.settingsMaxHeightPct = 62;
     UI.cardWidth = 350;
     UI.cardMaxHeightPct = 76;
+    UI.codexW = null;
+    UI.codexH = null;
+    UI.codexDx = 0;
+    UI.codexDy = 0;
+    UI.codexMaximized = false;
+    UI.codexRestoreBox = null;
+    if (UI.codexModal && typeof UI.codexModal._awReapply === 'function') {
+      UI.codexModal._awReapply();
+    }
     savePrefs();
     applyCardSizing();
     applyHudLayout();

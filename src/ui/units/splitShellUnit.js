@@ -2,6 +2,7 @@ const { esc, isCovenantSignedForCurrentVersion, getUiStorage } = require('../hos
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
 const { COVENANT_CLAUSES } = require('../../catalog/authoringCatalog');
+const { renderUiIcon } = require('../../icons');
 
 const CODEX_THEMES = [
   ['journal', '手札'],
@@ -9,6 +10,23 @@ const CODEX_THEMES = [
   ['archive', '星穹'],
   ['minimal', '纯文']
 ];
+
+const CODEX_SIZE_PRESETS = [
+  { id: 'default', label: '标准', width: null, height: null },
+  { id: 'wide', label: '宽屏', width: 1040, height: 700 },
+  { id: 'large', label: '巨幅', width: 1280, height: 840 },
+  { id: 'max', label: '铺满', width: 'max', height: 'max' },
+  { id: 'center', label: '居中', width: 'keep', height: 'keep' }
+];
+
+const CODEX_FONT_SCALE_PRESETS = [
+  [0.9, '小'],
+  [1, '标准'],
+  [1.12, '大'],
+  [1.25, '特大']
+];
+
+const CODEX_RESIZE_EDGES = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
 
 const CODEX_HERO_SEEN_KEY = 'aw_codex_hero_seen_v2_0_0';
 const CODEX_NARROW_MAX_WIDTH = 760;
@@ -495,6 +513,133 @@ function codexEnforceFullscreen(codexModal) {
   return true;
 }
 
+function codexComputeMaxSize(viewport) {
+  const vw = Number(viewport && viewport.width) || 1200;
+  const vh = Number(viewport && viewport.height) || 800;
+  const capW = Math.max(480, Math.floor(vw - 24));
+  const capH = Math.max(340, Math.floor(vh - 24));
+  const targetW = Math.min(capW, Math.max(480, Math.round(vw * 0.92)));
+  const targetH = Math.min(capH, Math.max(340, Math.round(vh * 0.90)));
+  return codexNormalizeDesktopSize(targetW, targetH, capW);
+}
+
+function codexClampDesktopSizeToViewport(doc, UI) {
+  if (!UI) return;
+  const viewport = codexViewportMetrics(doc);
+  if (!(viewport.width >= CODEX_NARROW_MAX_WIDTH && viewport.height >= 400)) return;
+  const capW = codexNormalizeDesktopSize(Math.max(480, Math.floor(viewport.width - 24)), 0, Math.max(480, Math.floor(viewport.width - 24))).width;
+  const capH = Math.max(340, Math.floor(viewport.height - 24));
+  if (UI.codexMaximized) {
+    const maxed = codexComputeMaxSize(viewport);
+    UI.codexW = maxed.width;
+    UI.codexH = maxed.height;
+    UI.codexDx = 0;
+    UI.codexDy = 0;
+    return;
+  }
+  if (Number.isFinite(UI.codexW) && UI.codexW > capW) UI.codexW = capW;
+  if (Number.isFinite(UI.codexH) && UI.codexH > capH) UI.codexH = capH;
+}
+
+function codexResolveSizePresetId(UI) {
+  if (!UI) return 'default';
+  if (UI.codexMaximized) return 'max';
+  if (!Number.isFinite(UI.codexW) && !Number.isFinite(UI.codexH)) return 'default';
+  if (Math.abs((UI.codexW || 0) - 1040) <= 6 && Math.abs((UI.codexH || 0) - 700) <= 6) return 'wide';
+  if (Math.abs((UI.codexW || 0) - 1280) <= 6 && Math.abs((UI.codexH || 0) - 840) <= 6) return 'large';
+  return 'custom';
+}
+
+function applyCodexSizePreset(codexModal, UI, presetId, opts) {
+  if (!UI) return;
+  const o = opts || {};
+  const doc = o.doc || (codexModal && codexModal.ownerDocument) || UI.hostDoc || UI.doc;
+  const viewport = codexViewportMetrics(doc);
+  const capW = codexNormalizeDesktopSize(Math.max(480, Math.floor(viewport.width - 24)), 0, Math.max(480, Math.floor(viewport.width - 24))).width;
+  const capH = Math.max(340, Math.floor(viewport.height - 24));
+  if (presetId === 'center') {
+    UI.codexDx = 0;
+    UI.codexDy = 0;
+  } else if (presetId === 'default') {
+    UI.codexW = null;
+    UI.codexH = null;
+    UI.codexDx = 0;
+    UI.codexDy = 0;
+    UI.codexMaximized = false;
+    UI.codexRestoreBox = null;
+  } else if (presetId === 'max') {
+    if (!UI.codexMaximized) {
+      UI.codexRestoreBox = {
+        w: Number.isFinite(UI.codexW) && UI.codexW > 0 ? UI.codexW : null,
+        h: Number.isFinite(UI.codexH) && UI.codexH > 0 ? UI.codexH : null,
+        dx: Number.isFinite(UI.codexDx) ? UI.codexDx : 0,
+        dy: Number.isFinite(UI.codexDy) ? UI.codexDy : 0
+      };
+    }
+    const maxed = codexComputeMaxSize(viewport);
+    UI.codexW = maxed.width;
+    UI.codexH = maxed.height;
+    UI.codexDx = 0;
+    UI.codexDy = 0;
+    UI.codexMaximized = true;
+  } else {
+    const preset = CODEX_SIZE_PRESETS.find(p => p.id === presetId && Number.isFinite(p.width) && Number.isFinite(p.height));
+    if (preset) {
+      const sz = codexNormalizeDesktopSize(
+        Math.max(480, Math.min(capW, preset.width)),
+        Math.max(340, Math.min(capH, preset.height)),
+        capW
+      );
+      UI.codexW = sz.width;
+      UI.codexH = sz.height;
+      UI.codexDx = 0;
+      UI.codexDy = 0;
+      UI.codexMaximized = false;
+      UI.codexRestoreBox = null;
+    }
+  }
+  if (codexModal) applyCodexModalTransform(codexModal, UI);
+  const saveFn = o.savePrefs || (o.ctx && o.ctx.savePrefs);
+  if (typeof saveFn === 'function') saveFn();
+}
+
+function toggleCodexMaximize(codexModal, UI, opts) {
+  if (!UI) return false;
+  const o = opts || {};
+  const doc = o.doc || (codexModal && codexModal.ownerDocument) || UI.hostDoc || UI.doc;
+  if (UI.codexMaximized) {
+    const rb = UI.codexRestoreBox;
+    UI.codexMaximized = false;
+    UI.codexW = rb && Number.isFinite(rb.w) && rb.w > 0 ? rb.w : null;
+    UI.codexH = rb && Number.isFinite(rb.h) && rb.h > 0 ? rb.h : null;
+    UI.codexDx = rb && Number.isFinite(rb.dx) ? rb.dx : 0;
+    UI.codexDy = rb && Number.isFinite(rb.dy) ? rb.dy : 0;
+    UI.codexRestoreBox = null;
+    codexClampDesktopSizeToViewport(doc, UI);
+    if (codexModal) applyCodexModalTransform(codexModal, UI);
+    const saveFn = o.savePrefs || (o.ctx && o.ctx.savePrefs);
+    if (typeof saveFn === 'function') saveFn();
+    return false;
+  }
+  applyCodexSizePreset(codexModal, UI, 'max', o);
+  return true;
+}
+
+function applyCodexFontScale(codexModal, UI, scale, opts) {
+  if (!UI || !Number.isFinite(Number(scale))) return;
+  const o = opts || {};
+  const clamped = Math.max(0.85, Math.min(1.25, Number(Number(scale).toFixed(2))));
+  UI.fontScale = clamped;
+  if (codexModal && codexModal.style && typeof codexModal.style.setProperty === 'function') {
+    codexModal.style.setProperty('--aw-font-scale', String(clamped));
+  }
+  if (UI.overlayHost && UI.overlayHost.style && typeof UI.overlayHost.style.setProperty === 'function') {
+    UI.overlayHost.style.setProperty('--aw-font-scale', String(clamped));
+  }
+  const saveFn = o.savePrefs || (o.ctx && o.ctx.savePrefs);
+  if (typeof saveFn === 'function') saveFn();
+}
+
 function applyCodexModalTransform(codexModal, UI, sizeOverride) {
   if (!codexModal || !codexModal.style || typeof codexModal.style.setProperty !== 'function' || !UI) return;
   const doc = codexModal.ownerDocument;
@@ -505,7 +650,10 @@ function applyCodexModalTransform(codexModal, UI, sizeOverride) {
   if (!codexModal._awViewportClampBound) {
     const win = doc && doc.defaultView;
     const vv = win && win.visualViewport;
-    const onResize = () => applyCodexModalTransform(codexModal, codexModal._awCodexUi);
+    const onResize = () => {
+      codexClampDesktopSizeToViewport(doc, codexModal._awCodexUi);
+      applyCodexModalTransform(codexModal, codexModal._awCodexUi);
+    };
     const verify = () => {
       if (codexModal._awCodexUi && codexModal.getAttribute('data-aw-narrow') === '1') codexEnforceFullscreen(codexModal);
     };
@@ -609,14 +757,21 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     while (cur && cur !== codexModal && cur !== shell.headDiv && cur !== shell.domainTabs) {
       const tag = String(cur.tagName || '').toUpperCase();
       if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'A' || tag === 'LABEL') return true;
-      if (cur.getAttribute && (cur.getAttribute('data-aw-cx') || cur.getAttribute('data-aw-cx-domain'))) return true;
+      if (cur.getAttribute && (cur.getAttribute('data-aw-cx') || cur.getAttribute('data-aw-cx-domain') || cur.getAttribute('data-aw-cx-style-menu'))) return true;
       cur = cur.parentElement || cur.parentNode;
     }
     return false;
   };
 
   const dragDisposers = [];
-  [shell.headDiv, shell.domainTabs, shell.bookRibbonGrip].forEach(bar => {
+  const refreshHeaderAfterResize = () => {
+    const liveCtx = shell._ctx || {};
+    if (shell.headDiv) shell.headDiv._awKey = null;
+    if (typeof liveCtx.renderCodexModal === 'function') liveCtx.renderCodexModal(true);
+    else if (typeof liveCtx.requestRender === 'function') liveCtx.requestRender(true);
+  };
+
+  [shell.headDiv, shell.bookRibbonGrip].forEach(bar => {
     if (!bar) return;
     dragDisposers.push(bindPointerDragSession(bar, codexModal, {
       doc,
@@ -626,7 +781,6 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
       },
       onStart: (pt, ev, session) => {
         const UI = (shell._ctx && shell._ctx.UI) || {};
-        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
         session.startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
         session.startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
         session.bounds = codexOffsetBounds(codexModal, UI, doc);
@@ -636,14 +790,25 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
         session.UI.codexDx = Math.round(Math.max(session.bounds.minDx, Math.min(session.bounds.maxDx, session.startDx + dx)));
         session.UI.codexDy = Math.round(Math.max(session.bounds.minDy, Math.min(session.bounds.maxDy, session.startDy + dy)));
         applyCodexModalTransform(codexModal, session.UI);
+      },
+      onEnd: () => {
+        if (shell._ctx && typeof shell._ctx.savePrefs === 'function') shell._ctx.savePrefs();
       }
     }));
     bar.ondblclick = ev => {
       if (ev && isInteractiveTarget(ev.target)) return;
       const UI = (shell._ctx && shell._ctx.UI) || {};
-      UI.codexDx = 0;
-      UI.codexDy = 0;
-      applyCodexModalTransform(codexModal, UI);
+      if (bar === shell.headDiv) {
+        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+        if (win && Number(win.innerWidth) > 0 && Number(win.innerWidth) < CODEX_NARROW_MAX_WIDTH) return;
+        toggleCodexMaximize(codexModal, UI, { doc, ctx: shell._ctx });
+        refreshHeaderAfterResize();
+      } else {
+        UI.codexDx = 0;
+        UI.codexDy = 0;
+        applyCodexModalTransform(codexModal, UI);
+        if (shell._ctx && typeof shell._ctx.savePrefs === 'function') shell._ctx.savePrefs();
+      }
     };
   });
 
@@ -685,47 +850,130 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
   shell._awCleanupBookKeydown = cleanupBookKeydown;
   codexModal._awCleanupBookKeydown = cleanupBookKeydown;
 
-  if (shell.resizeGrip) {
-    dragDisposers.push(bindPointerDragSession(shell.resizeGrip, codexModal, {
+  const bindCodexResizeHandle = (handleEl, direction) => {
+    if (!handleEl) return;
+    const hasE = direction.includes('e');
+    const hasW = direction.includes('w');
+    const hasS = direction.includes('s');
+    const hasN = direction.includes('n');
+    dragDisposers.push(bindPointerDragSession(handleEl, codexModal, {
       doc,
+      enabled: () => {
+        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+        return !(win && Number(win.innerWidth) > 0 && Number(win.innerWidth) < CODEX_NARROW_MAX_WIDTH);
+      },
       onStart: (pt, ev, session) => {
         const UI = (shell._ctx && shell._ctx.UI) || {};
         const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : null;
         const viewport = codexViewportMetrics(doc);
+        const startW = (mRect && mRect.width > 0) ? Math.round(mRect.width) : (Number(UI.codexW) || 760);
+        const startH = (mRect && mRect.height > 0) ? Math.round(mRect.height) : (Number(UI.codexH) || 540);
+        const startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
+        const startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
+        const startLeft = (mRect && mRect.width > 0)
+          ? Math.round(mRect.left)
+          : Math.round(viewport.left + (viewport.width - startW) / 2 + startDx);
+        const startTop = (mRect && mRect.height > 0)
+          ? Math.round(mRect.top)
+          : Math.round(viewport.top + (viewport.height - startH) / 2 + startDy);
+        const capW = codexNormalizeDesktopSize(Math.max(480, Math.floor(viewport.width - 24)), 0, Math.max(480, Math.floor(viewport.width - 24))).width;
+        const capH = Math.max(340, Math.floor(viewport.height - 24));
         Object.assign(session, {
           UI,
-          startW: (mRect && mRect.width > 0) ? mRect.width : (Number(UI.codexW) || 760),
-          startH: (mRect && mRect.height > 0) ? mRect.height : (Number(UI.codexH) || 540),
-          startDx: Number.isFinite(UI.codexDx) ? UI.codexDx : 0,
-          startDy: Number.isFinite(UI.codexDy) ? UI.codexDy : 0,
-          maxW: Math.max(480, viewport.width - 16),
-          maxH: Math.max(340, viewport.height - 16)
+          viewport,
+          startW,
+          startH,
+          startLeft,
+          startTop,
+          startRight: startLeft + startW,
+          startBottom: startTop + startH,
+          capW,
+          capH,
+          minW: 480,
+          minH: 340,
+          wasMaximized: Boolean(UI.codexMaximized)
         });
       },
       onMove: (pt, dx, dy, ev, session) => {
-        const nextSize = codexNormalizeDesktopSize(
-          Math.max(420, Math.min(session.maxW, session.startW + dx)),
-          Math.max(300, Math.min(session.maxH, session.startH + dy))
-        );
-        const nextW = nextSize.width;
-        const nextH = nextSize.height;
+        const vp = session.viewport;
+        let nextW = session.startW;
+        let nextLeft = session.startLeft;
+        if (hasE) {
+          const availW = Math.min(session.capW, Math.max(session.minW, Math.floor(vp.left + vp.width - 8 - session.startLeft)));
+          const rawW = Math.max(session.minW, Math.min(availW, session.startW + dx));
+          nextW = codexNormalizeDesktopSize(rawW, 0, availW).width;
+          nextLeft = session.startLeft;
+        } else if (hasW) {
+          const availW = Math.min(session.capW, Math.max(session.minW, Math.floor(session.startRight - (vp.left + 8))));
+          const rawW = Math.max(session.minW, Math.min(availW, session.startW - dx));
+          nextW = codexNormalizeDesktopSize(rawW, 0, availW).width;
+          nextLeft = session.startRight - nextW;
+        } else {
+          nextW = codexNormalizeDesktopSize(session.startW, 0, session.capW).width;
+          nextLeft = session.startLeft;
+        }
+
+        let nextH = session.startH;
+        let nextTop = session.startTop;
+        if (hasS) {
+          const availH = Math.min(session.capH, Math.max(session.minH, Math.floor(vp.top + vp.height - 8 - session.startTop)));
+          nextH = Math.round(Math.max(session.minH, Math.min(availH, session.startH + dy)));
+          nextTop = session.startTop;
+        } else if (hasN) {
+          const availH = Math.min(session.capH, Math.max(session.minH, Math.floor(session.startBottom - (vp.top + 8))));
+          nextH = Math.round(Math.max(session.minH, Math.min(availH, session.startH - dy)));
+          nextTop = session.startBottom - nextH;
+        } else {
+          nextH = Math.round(Math.min(session.capH, session.startH));
+          nextTop = session.startTop;
+        }
+
         session.UI.codexW = nextW;
         session.UI.codexH = nextH;
-        session.UI.codexDx = Math.round(session.startDx + (nextW - session.startW) / 2);
-        session.UI.codexDy = Math.round(session.startDy + (nextH - session.startH) / 2);
+        session.UI.codexMaximized = false;
+        session.UI.codexRestoreBox = null;
+        session.UI.codexDx = nextLeft - Math.round(vp.left + (vp.width - nextW) / 2);
+        session.UI.codexDy = nextTop - Math.round(vp.top + (vp.height - nextH) / 2);
         applyCodexModalTransform(codexModal, session.UI, { width: nextW, height: nextH });
+      },
+      onEnd: (session, ev) => {
+        void ev;
+        if (shell._ctx && typeof shell._ctx.savePrefs === 'function') shell._ctx.savePrefs();
+        if (session && session.wasMaximized) refreshHeaderAfterResize();
       }
     }));
-    shell.resizeGrip.ondblclick = ev => {
+    handleEl.ondblclick = ev => {
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
       const UI = (shell._ctx && shell._ctx.UI) || {};
-      UI.codexW = null;
-      UI.codexH = null;
-      UI.codexDx = 0;
-      UI.codexDy = 0;
-      applyCodexModalTransform(codexModal, UI);
+      applyCodexSizePreset(codexModal, UI, 'default', { doc, ctx: shell._ctx });
+      refreshHeaderAfterResize();
     };
+  };
+
+  if (shell.resizeEdges && typeof shell.resizeEdges === 'object') {
+    CODEX_RESIZE_EDGES.forEach(dir => bindCodexResizeHandle(shell.resizeEdges[dir], dir));
   }
+  if (shell.resizeGrip) bindCodexResizeHandle(shell.resizeGrip, 'se');
+
+  if (typeof codexModal.addEventListener === 'function') {
+    const onModalPointerDown = ev => {
+      const liveCtx = shell._ctx || {};
+      const UI = liveCtx.UI || {};
+      if (!UI.codexStyleMenuOpen) return;
+      let cur = ev && ev.target;
+      while (cur && cur !== codexModal) {
+        if (cur.getAttribute && (cur.getAttribute('data-aw-cx') === 'toggle-style-menu' || cur.getAttribute('data-aw-cx-style-menu') === '1')) {
+          return;
+        }
+        cur = cur.parentElement || cur.parentNode;
+      }
+      UI.codexStyleMenuOpen = false;
+      refreshHeaderAfterResize();
+    };
+    codexModal.addEventListener('pointerdown', onModalPointerDown, true);
+    shell._awCleanupStyleDismiss = () => codexModal.removeEventListener?.('pointerdown', onModalPointerDown, true);
+  }
+
   shell._awCleanupDragSessions = () => {
     dragDisposers.splice(0).forEach(dispose => { try { dispose?.(); } catch (e) { /* best-effort gesture cleanup */ } });
   };
@@ -739,6 +987,8 @@ function destroyWorkbenchShell(shell) {
   shell._awCleanupBookKeydown = null;
   try { shell._awCleanupDragSessions?.(); } catch (e) { /* best-effort drag cleanup */ }
   shell._awCleanupDragSessions = null;
+  try { shell._awCleanupStyleDismiss?.(); } catch (e) { /* best-effort style popover cleanup */ }
+  shell._awCleanupStyleDismiss = null;
   try { shell._awCleanupBodyClick?.(); } catch (e) { /* best-effort delegated click cleanup */ }
   shell._awCleanupBodyClick = null;
   shell._awRefreshBookBar = null;
@@ -837,6 +1087,16 @@ function ensureWorkbenchShell(codexModal, ctx) {
   resizeGrip.textContent = '↘';
   bookFoot.appendChild(resizeGrip);
 
+  const resizeEdges = {};
+  CODEX_RESIZE_EDGES.forEach(dir => {
+    const edgeEl = doc.createElement('div');
+    edgeEl.setAttribute('class', `aw-codex-resize-edge aw-codex-resize-edge--${dir}`);
+    edgeEl.setAttribute('data-aw-codex-edge', dir);
+    edgeEl.setAttribute('title', '按住拖拽缩放图鉴窗口 · 双击还原默认尺寸');
+    edgeEl.setAttribute('aria-hidden', 'true');
+    resizeEdges[dir] = edgeEl;
+  });
+
   let composing = false;
   const shell = {
     domainTabs,
@@ -853,6 +1113,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     drawerScrim,
     bookRibbonGrip,
     resizeGrip,
+    resizeEdges,
     composing: false,
     isComposing: () => composing,
     syncTabs: nextCtx => splitShellSync(codexModal, shell, nextCtx || shell._ctx),
@@ -909,6 +1170,9 @@ function ensureWorkbenchShell(codexModal, ctx) {
   bookSpread.appendChild(drawerScrim);
   bookCase.appendChild(bookSpread);
   bookCase.appendChild(bookFoot);
+  CODEX_RESIZE_EDGES.forEach(dir => {
+    if (resizeEdges[dir]) bookCase.appendChild(resizeEdges[dir]);
+  });
 
   codexModal.appendChild(bookCase);
   codexModal.appendChild(domainTabs);
@@ -1022,7 +1286,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
   const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
   const effectiveKey = headerCfg.headKey != null
     ? (useShared
-      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}`
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
       : String(headerCfg.headKey))
     : null;
 
@@ -1051,10 +1315,22 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
       `<button type="button" class="aw-chip ${(UI.codexTheme || 'journal') === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
     ).join('');
-    const styleMenuHtml = showStyleMenu
-      ? `<div class="aw-codex-pop-wrap">
-          <button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版风格">样式 ▾</button>
-          ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
+    const curPresetId = codexResolveSizePresetId(UI);
+    const sizeChips = CODEX_SIZE_PRESETS.map(p =>
+      `<button type="button" class="aw-chip ${p.id !== 'center' && curPresetId === p.id ? 'aw-chip--on' : ''}" data-aw-cx="size-${p.id}">${p.label}</button>`
+    ).join('');
+    const curFs = Number.isFinite(UI.fontScale) ? UI.fontScale : 1;
+    const fscaleChips = CODEX_FONT_SCALE_PRESETS.map(([sc, lbl]) =>
+      `<button type="button" class="aw-chip ${Math.abs(curFs - sc) < 0.025 ? 'aw-chip--on' : ''}" data-aw-cx="fscale-${sc}">${lbl}</button>`
+    ).join('');
+    const styleMenuBtnHtml = showStyleMenu
+      ? `<div class="aw-codex-pop-wrap"><button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版、窗口尺寸与阅读字号">样式 ▾</button></div>`
+      : '';
+    const styleMenuPopHtml = showStyleMenu && UI.codexStyleMenuOpen
+      ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">
+          <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">排版</span><span class="aw-codex-pop-btns">${themeChips}</span></div>
+          <div class="aw-codex-pop-row aw-codex-pop-row--desktop"><span class="aw-codex-pop-lbl">窗体</span><span class="aw-codex-pop-btns">${sizeChips}</span></div>
+          <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">字号</span><span class="aw-codex-pop-btns">${fscaleChips}</span></div>
         </div>`
       : '';
     const browseToggle = headerCfg.browseToggle || null;
@@ -1062,10 +1338,12 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
       ? `<button type="button" class="aw-chip ${browseToggle.pressed ? 'aw-chip--on' : ''}" data-aw-cx="toggle-browse-all" ${browseToggle.dataAttribute || ''} aria-pressed="${browseToggle.pressed ? 'true' : 'false'}" title="${esc(browseToggle.title || '开启全览后完整查阅全部资料，不写入聊天变量或故事正文')}">全览</button>`
       : '';
     const pageActionsHtml = headerCfg.pageActionsHtml || '';
+    const maxBtnTitle = UI.codexMaximized ? '还原窗口尺寸（亦可双击顶栏空白处）' : '展开大窗铺满视野（亦可双击顶栏空白处）';
+    const maxBtnHtml = `<button type="button" class="aw-close-btn aw-codex-max-btn" data-aw-cx="toggle-maximize" aria-pressed="${UI.codexMaximized ? 'true' : 'false'}" aria-label="${UI.codexMaximized ? '还原图鉴窗口' : '展开图鉴大窗'}" title="${maxBtnTitle}">${renderUiIcon(UI.codexMaximized ? 'codex_restore' : 'codex_expand', 13)}</button>`;
     const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
     const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
     const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : ' class="aw-codex-head-actions"';
-    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuHtml}${browseToggleHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuBtnHtml}${browseToggleHtml}${pageActionsHtml}${maxBtnHtml}${closeBtnHtml}</div>${styleMenuPopHtml}`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
@@ -1105,6 +1383,16 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
         }
       };
     }
+    const togMax = headDiv.querySelector('[data-aw-cx="toggle-maximize"]');
+    if (togMax) {
+      togMax.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        const modal = shell._codexModal || UI.codexModal;
+        toggleCodexMaximize(modal, UI, { ctx: c });
+        triggerRender(true);
+      };
+    }
     const togStyle = headDiv.querySelector('[data-aw-cx="toggle-style-menu"]');
     if (togStyle) {
       togStyle.onclick = ev => {
@@ -1127,6 +1415,30 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
             if (api && api.store && typeof api.store.patchPrefs === 'function') {
               api.store.patchPrefs({ codexTheme: tid });
             }
+            triggerRender(true);
+          }
+        };
+      });
+      headDiv.querySelectorAll('[data-aw-cx^="size-"]').forEach(sb => {
+        sb.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (isLocked()) return;
+          const pid = sb.getAttribute('data-aw-cx').slice(5);
+          if (pid) {
+            const modal = shell._codexModal || UI.codexModal;
+            applyCodexSizePreset(modal, UI, pid, { ctx: c });
+            triggerRender(true);
+          }
+        };
+      });
+      headDiv.querySelectorAll('[data-aw-cx^="fscale-"]').forEach(fb => {
+        fb.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (isLocked()) return;
+          const sc = Number(fb.getAttribute('data-aw-cx').slice(7));
+          if (Number.isFinite(sc)) {
+            const modal = shell._codexModal || UI.codexModal;
+            applyCodexFontScale(modal, UI, sc, { ctx: c });
             triggerRender(true);
           }
         };
@@ -1265,5 +1577,10 @@ module.exports = {
   codexIsNarrowViewport,
   codexSyncNarrowFlags,
   codexEnforceFullscreen,
+  applyCodexSizePreset,
+  toggleCodexMaximize,
+  applyCodexFontScale,
+  CODEX_SIZE_PRESETS,
+  CODEX_FONT_SCALE_PRESETS,
   CODEX_HERO_SEEN_KEY
 };
