@@ -1,5 +1,5 @@
 {
-  "count": 42,
+  "count": 43,
   "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants",
   "items": [
     {
@@ -337,6 +337,14 @@
       "file": "042.webp",
       "bytes": 752861,
       "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/042.webp"
+    },
+    {
+      "id": "043",
+      "name": "海尔菲雅的玫瑰",
+      "sourceFilename": "043_海尔菲雅的玫瑰.webp",
+      "file": "043.webp",
+      "bytes": 113994,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/043.webp"
     }
   ]
 }
