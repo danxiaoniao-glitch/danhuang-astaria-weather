@@ -682,6 +682,10 @@ function createMapSubRegionHighlight(ctx) {
     ];
   }
 
+  function toImagePx(nx, ny) {
+    return [nx * MAP_IMG_W, ny * MAP_IMG_H];
+  }
+
   function ensureGeoSvgLayer() {
     const UI = getUI();
     const doc = UI.doc, canvas = UI.canvas;
@@ -778,20 +782,64 @@ function createMapSubRegionHighlight(ctx) {
 
     if (!awGeoHasHighlightOverlay(UI)) {
       if (svg.innerHTML) svg.innerHTML = '';
+      svg._awGeoStructKey = '';
       svg.style.display = 'none';
       return;
     }
     svg.style.display = 'block';
 
     if (c.geoDevTool && (UI.lassoMode || UI.geoAuditMode || UI.lassoOpen) && typeof c.geoDevTool.renderSvgOverlay === 'function') {
+      svg._awGeoStructKey = '';
       c.geoDevTool.renderSvgOverlay(svg);
       return;
     }
 
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
+    const geoRev = c.opts?.api?.environment?.getGeoRevision?.() || 0;
+    const effK = Math.max(1e-4, Number(UI.k) || 0.25);
+    const ox = Number.isFinite(Number(UI.ox)) ? Number(UI.ox) : 0;
+    const oy = Number.isFinite(Number(UI.oy)) ? Number(UI.oy) : 0;
+    const screenK = Math.max(1e-4, Number(UI.anchorK) || effK);
+    const invK = 1 / screenK;
+    const activeRid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
+    const structKey = `${geoRev}|${UI.continentalMeshOn ? 1 : 0}|${UI.activeHighlightSubId || ''}|${UI.activeHighlightRegionAll ? activeRid : ''}|${markers.length}`;
+    const existingG = typeof svg.querySelector === 'function' ? svg.querySelector('g[data-aw-geo-transform="1"]') : null;
+
+    // Fast 60fps in-place transform path (real DOM): zero innerHTML teardown during pan/zoom!
+    if (existingG && svg._awGeoStructKey === structKey) {
+      const nextTf = `translate(${ox.toFixed(2)}, ${oy.toFixed(2)}) scale(${effK.toFixed(6)})`;
+      if (existingG._awLastTf !== nextTf) {
+        existingG._awLastTf = nextTf;
+        existingG.setAttribute('transform', nextTf);
+      }
+      const prevInvK = Number(svg._awGeoInvK) || 0;
+      if (Math.abs(invK - prevInvK) > 1e-3) {
+        svg._awGeoInvK = invK;
+        if (typeof existingG.querySelectorAll === 'function') {
+          existingG.querySelectorAll('path.aw-geo-envelope').forEach(el => {
+            const isPrim = el.getAttribute('data-aw-geo-primary') === '1';
+            const kind = el.getAttribute('data-aw-geo-kind') || '';
+            el.setAttribute('stroke-width', ((isPrim ? 2.4 : 1.3) * invK).toFixed(2));
+            if (kind === 'empty-warning') el.setAttribute('stroke-dasharray', `${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}`);
+            else if (!isPrim) el.setAttribute('stroke-dasharray', `${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}`);
+          });
+          existingG.querySelectorAll('text.aw-geo-cell-label').forEach(el => {
+            const baseFont = Number(el.getAttribute('data-aw-base-font')) || 9.5;
+            el.setAttribute('font-size', (baseFont * invK).toFixed(2));
+            if (el.style) el.style.strokeWidth = `${(2.6 * invK).toFixed(2)}px`;
+          });
+          existingG.querySelectorAll('circle.aw-geo-pin-halo').forEach(el => {
+            el.setAttribute('r', (7 * invK).toFixed(2));
+            el.setAttribute('stroke-width', (1.6 * invK).toFixed(2));
+          });
+        }
+      }
+      return;
+    }
+
     const draftsMap = getActiveDevDraftsIfEditing();
-    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, c.opts?.api?.environment?.getGeoRevision?.() || 0);
-    const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, geoRev);
+    const padR = clampUi(105 * effK, 26, 58) / effK;
 
     const specsToDraw = [];
     if (UI.continentalMeshOn) {
@@ -843,42 +891,57 @@ function createMapSubRegionHighlight(ctx) {
     specsToDraw.forEach(({ sr, subIdx, isPrimary, showLabel, showPins }) => {
       const col = awGeoGetSubRegionColorStyle(sr.regionId, subIdx, isPrimary);
       const matched = awGeoMatchSubRegionMarkers(sr, markers);
+      const ptsImg = matched.map(m => toImagePx(m.nx, m.ny));
+      const polyImg = (Array.isArray(sr.polygon) && sr.polygon.length >= 3)
+        ? sr.polygon.map(pt => toImagePx(pt[0], pt[1]))
+        : null;
+      const parentReg = REGION_BY_ID[sr.regionId] || REGIONS[0];
+      const anchorImg = parentReg ? toImagePx(parentReg.nx, parentReg.ny) : [120 * invK, 120 * invK];
+      const env = awGeoComputeSubRegionEnvelopePath(ptsImg, padR, { polygonPx: polyImg, anchorPx: anchorImg });
+
       const ptsPx = matched.map(m => toCanvasPx(m.nx, m.ny));
       const polyPx = (Array.isArray(sr.polygon) && sr.polygon.length >= 3)
         ? sr.polygon.map(pt => toCanvasPx(pt[0], pt[1]))
         : null;
-      const parentReg = REGION_BY_ID[sr.regionId] || REGIONS[0];
       const anchorPx = parentReg ? toCanvasPx(parentReg.nx, parentReg.ny) : [120, 120];
-      const env = awGeoComputeSubRegionEnvelopePath(ptsPx, padR, { polygonPx: polyPx, anchorPx });
+      const envScreen = awGeoComputeSubRegionEnvelopePath(ptsPx, clampUi(105 * effK, 26, 58), { polygonPx: polyPx, anchorPx });
 
-      const dashAttr = env.kind === 'empty-warning' ? ' stroke-dasharray="5,4"' : (isPrimary ? '' : ' stroke-dasharray="4,2"');
+      const dashAttr = env.kind === 'empty-warning'
+        ? ` stroke-dasharray="${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}"`
+        : (isPrimary ? '' : ` stroke-dasharray="${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}"`);
       const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : col.fill;
-      const strokeW = isPrimary ? '2.4' : '1.3';
+      const strokeW = ((isPrimary ? 2.4 : 1.3) * invK).toFixed(2);
 
       parts.push(
-        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" data-aw-geo-primary="${isPrimary ? '1' : '0'}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
       );
 
       if (showLabel && Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
         const [cxNorm, cyNorm] = awGeoPolygonCentroid(sr.polygon);
-        const [cxPx, cyPx] = toCanvasPx(cxNorm, cyNorm);
+        const [cxImg, cyImg] = toImagePx(cxNorm, cyNorm);
         const shortName = String(sr.name || sr.id).split(/[与及·(（]/)[0].slice(0, 7);
+        const baseFont = isPrimary ? 11.5 : 9.5;
+        const fontSize = (baseFont * invK).toFixed(2);
+        const haloW = (2.6 * invK).toFixed(2);
         parts.push(
-          `<text class="aw-geo-cell-label" data-aw-geo-label="${esc(sr.id)}" x="${cxPx.toFixed(1)}" y="${cyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="${isPrimary ? '11.5' : '9.5'}" font-weight="${isPrimary ? '800' : '600'}" style="paint-order:stroke;stroke:rgba(255,250,240,0.88);stroke-width:2.6px">${esc(shortName)}</text>`
+          `<text class="aw-geo-cell-label" data-aw-geo-label="${esc(sr.id)}" data-aw-base-font="${baseFont}" x="${cxImg.toFixed(1)}" y="${cyImg.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="${fontSize}" font-weight="${isPrimary ? '800' : '600'}" style="paint-order:stroke;stroke:rgba(255,250,240,0.88);stroke-width:${haloW}px">${esc(shortName)}</text>`
         );
       }
 
       if (showPins) {
         matched.forEach(m => {
-          const [mx, my] = toCanvasPx(m.nx, m.ny);
+          const [mxImg, myImg] = toImagePx(m.nx, m.ny);
           parts.push(
-            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="1.6"/>`
+            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mxImg.toFixed(1)}" cy="${myImg.toFixed(1)}" r="${(7 * invK).toFixed(2)}" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="${(1.6 * invK).toFixed(2)}"/>`
           );
         });
       }
     });
 
-    svg.innerHTML = parts.join('');
+    const tfStr = `translate(${ox.toFixed(2)}, ${oy.toFixed(2)}) scale(${effK.toFixed(6)})`;
+    svg.innerHTML = `<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="${tfStr}">${parts.join('')}</g>`;
+    svg._awGeoStructKey = structKey;
+    svg._awGeoInvK = invK;
   }
 
   return {

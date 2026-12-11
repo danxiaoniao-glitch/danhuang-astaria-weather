@@ -326,7 +326,7 @@ function createMapModulesAndSettings(ctx) {
     const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
     const lmMode = UI.landmarkDisplayMode || 'always';
     const lmModeText = lmMode === 'hidden' ? '隐藏' : (lmMode === 'near' ? '仅近景 (>=1.5x)' : '常显');
-    const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
+    const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale >= 1.19 ? '特大' : (UI.fontScale >= 1.06 ? '大' : '标准'));
     let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">世界视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
 
     html += `<div class="aw-set-row">
@@ -369,8 +369,9 @@ function createMapModulesAndSettings(ctx) {
       <div class="aw-set-head"><span>窗口文字大小</span><span class="aw-set-val">${fontText}</span></div>
       <div class="aw-chip-row">
         <button type="button" class="aw-chip ${UI.fontScale < 0.95 ? 'aw-chip--on' : ''}" data-aw-act="font-0.9">小</button>
-        <button type="button" class="aw-chip ${UI.fontScale >= 0.95 && UI.fontScale <= 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1">适中</button>
-        <button type="button" class="aw-chip ${UI.fontScale > 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1.15">大</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 0.95 && UI.fontScale < 1.06 ? 'aw-chip--on' : ''}" data-aw-act="font-1">标准</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 1.06 && UI.fontScale < 1.19 ? 'aw-chip--on' : ''}" data-aw-act="font-1.12">大</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 1.19 ? 'aw-chip--on' : ''}" data-aw-act="font-1.25">特大</button>
       </div>
     </div>`;
 
@@ -473,7 +474,14 @@ function createMapModulesAndSettings(ctx) {
             renderSettingsPop(true);
           }
         } else if (act.startsWith('font-')) {
-          UI.fontScale = Number(act.slice(5)) || 1;
+          const nextScale = Number(act.slice(5)) || 1;
+          UI.fontScale = nextScale;
+          if (UI.codexModal && UI.codexModal.style && typeof UI.codexModal.style.setProperty === 'function') {
+            UI.codexModal.style.setProperty('--aw-font-scale', String(nextScale));
+          }
+          if (UI.overlayHost && UI.overlayHost.style && typeof UI.overlayHost.style.setProperty === 'function') {
+            UI.overlayHost.style.setProperty('--aw-font-scale', String(nextScale));
+          }
           savePrefs();
           applyCardSizing();
           renderSettingsPop(true);

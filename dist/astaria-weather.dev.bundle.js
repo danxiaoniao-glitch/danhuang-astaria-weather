@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.6-dev-63ebdf5c';
+  const ASTARIA_BUILD_TOKEN = '2.1.6-dev-d00f12b8';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -6897,6 +6897,8 @@ for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响�
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
 const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
+const loreW3AcquisitionSections = new Set(['获取与生长环境', '获取与保存方式']);
+const loreW3UsageSections = new Set(['特性与用途', '特性', '用途']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw._isPackedBlock ? raw._packSourceUid ?? String(raw.comment||raw.name||'') : raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
@@ -6943,8 +6945,22 @@ function w3ReadDossier(raw) {
     }
   }
   const recoveredFirstField = parent && child.indent > indent;
-  const direct = rows.filter(r => r !== noteRow && r !== parent && (r.indent === indent || (r === child && recoveredFirstField))
-    && (!parent || r.line > parent.line));
+  const direct = [];
+  for (const [i, row] of rows.entries()) {
+    if (row === noteRow || row === parent || (parent && row.line <= parent.line)) continue;
+    if (row.indent === indent || (row === child && recoveredFirstField)) {
+      direct.push(row === child && recoveredFirstField ? { ...row, indent } : row);
+      continue;
+    }
+    // This is a resource prose boundary, not a general unindent rule for system keys inside mappings.
+    const previous = direct.at(-1);
+    const next = rows[i + 1];
+    if (row.indent === indent + 2 && loreW3AcquisitionSections.has(previous?.key)
+        && (previous.value || rows[i - 1]?.line === previous.line)
+        && loreW3UsageSections.has(row.key) && (!row.value || (next?.line === row.line + 1 && next.indent >= row.indent))) {
+      direct.push({ ...row, indent });
+    }
+  }
   function readRecord(row,endLine){
     const continuation=lines.slice(row.line,endLine-1).join('\n').trimEnd();
     const children=rows.filter(r=>r.line>row.line&&r.line<endLine&&r.indent>row.indent);
@@ -6954,7 +6970,7 @@ function w3ReadDossier(raw) {
   }
   const records=Object.create(null),fields=Object.create(null),recordList=[];
   for(const [i,r] of direct.entries()){
-    const record = readRecord(r === child && recoveredFirstField ? { ...r, indent } : r, direct[i + 1]?.line ?? lines.length + 1);
+    const record = readRecord(r, direct[i + 1]?.line ?? lines.length + 1);
     records[r.key]=record;fields[r.key]=record.text;
     recordList.push({...record,rawText:lines.slice(record.line-1,record.endLine).join('\n').trimEnd()});
   }
@@ -12541,6 +12557,14 @@ function occultHostEntryKey(bookName, row, index) {
 function occultHostIsManaged(row) {
   return /^\s*\[DLC\]\[神秘学\]/.test(String(row?.comment || row?.name || ''));
 }
+function occultHostRowMatchesTarget(row, target) {
+  const nextEnabled = target === true;
+  const nextDisable = !nextEnabled;
+  const hasEnabled = typeof row?.enabled === 'boolean';
+  const hasDisable = typeof row?.disable === 'boolean';
+  if (!hasEnabled && !hasDisable) return false;
+  return (!hasEnabled || row.enabled === nextEnabled) && (!hasDisable || row.disable === nextDisable);
+}
 async function syncOccultWorldbooks(host, enabled) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
@@ -12564,6 +12588,7 @@ async function syncOccultWorldbooks(host, enabled) {
     names = [...new Set(names.map(String).filter(Boolean))];
   } catch (error) { return { hostStatus: 'error', error: error.message, changedBooks: [], entries: 0 }; }
   const report = [], target = enabled !== false;
+  const nextEnabled = target, nextDisable = !target;
   for (const bookName of names) {
     let source;
     try { source = await Promise.resolve(h.getWorldbook(bookName)); }
@@ -12576,19 +12601,14 @@ async function syncOccultWorldbooks(host, enabled) {
       count++;
       const key = occultHostEntryKey(bookName, row, index);
       if (!occultHostOriginalState.has(key)) occultHostOriginalState.set(key, { enabled: row.enabled, disable: row.disable });
-      const original = occultHostOriginalState.get(key);
-      const nextEnabled = target ? (original.enabled ?? true) : false;
-      const nextDisable = target ? (original.disable ?? false) : true;
-      if (row.enabled !== nextEnabled || row.disable !== nextDisable) { row.enabled = nextEnabled; row.disable = nextDisable; changed = true; }
+      if (!occultHostRowMatchesTarget(row, target)) { row.enabled = nextEnabled; row.disable = nextDisable; changed = true; }
     });
     if (!count) continue;
     if (changed) {
       try {
         await h.createOrReplaceWorldbook(bookName, rows);
         const verify = await Promise.resolve(h.getWorldbook(bookName));
-        const valid = Array.isArray(verify) && verify.every((row, index) => !occultHostIsManaged(row) ||
-          (row.enabled === (target ? (occultHostOriginalState.get(occultHostEntryKey(bookName, row, index))?.enabled ?? true) : false) &&
-           row.disable === (target ? (occultHostOriginalState.get(occultHostEntryKey(bookName, row, index))?.disable ?? false) : true)));
+        const valid = Array.isArray(verify) && verify.every(row => !occultHostIsManaged(row) || occultHostRowMatchesTarget(row, target));
         if (!valid) { report.push({ book: bookName, status: 'conflict', entries: count }); continue; }
         report.push({ book: bookName, status: 'updated', entries: count });
       } catch (error) { report.push({ book: bookName, status: 'error', entries: count, error: error.message }); }
@@ -15493,13 +15513,16 @@ function floraMaterialParseW3ResourceEntries(rows) {
       entry.classification = rule.category;
       entry.category = normalizeMacroCategory(rule.category, entry.name, domain === 'plant' ? '奇异植物' : '超凡材料');
     }
+    const usage = entry.usage ? [{ key: 'usage', label: '特性与用途', text: entry.usage }] : [];
     if (domain === 'plant') {
-      const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境'], ['usage', '特性与用途']]
+      const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境']]
         .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
-      Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments });
+      Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments: [...fragments, ...usage] });
       plants.push(entry);
+    } else if (entry.domain === 'material') {
+      if (usage.length) entry.fragments = usage;
+      materials.push(entry);
     }
-    else if (entry.domain === 'material') materials.push(entry);
   }
   return { all: [...plants, ...materials], plants, materials,
     enabled: [...plants, ...materials].filter(entry => !entry.disabled),
@@ -18411,6 +18434,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           STATE.creature.enabled = prefsStore.get('modCreature');
           STATE.textFloatCtrl?.refresh();
           STATE.memoBookCtrl?.refresh();
+          if (partial && Object.prototype.hasOwnProperty.call(partial, 'occultSystemEnabled')) {
+            await syncOccultWorldbooks(h, prefsStore.get('occultSystemEnabled') === true);
+          }
           await resync();
           return prefsStore.snapshot();
         }
@@ -20930,9 +20956,37 @@ function setupMapRefs(host, UI, api) {
   const hostEl = UI.overlayHost;
   const doc = UI.doc;
   let markers = [];
+  const seenMarkerIds = new Set();
+  const seenMarkerKeys = new Set();
+  const pushMarkerRows = rows => {
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const rid = row.id ? String(row.id) : '';
+      const pos = row.position && typeof row.position === 'object' ? row.position : row;
+      const rnx = num(pos.nx), rny = num(pos.ny);
+      const rKey = `${String(row.name || '').trim()}|${rnx != null ? rnx.toFixed(5) : ''}|${rny != null ? rny.toFixed(5) : ''}`;
+      if (rid && seenMarkerIds.has(rid)) continue;
+      if (!rid && rKey && seenMarkerKeys.has(rKey)) continue;
+      if (rid) seenMarkerIds.add(rid);
+      if (rKey) seenMarkerKeys.add(rKey);
+      markers.push(row);
+    }
+  };
+  try { pushMarkerRows(api?.environment?.listMapMarkers?.()); } catch (e) { /* ignore */ }
   try {
-    markers = api?.environment?.listLandmarks?.() || [];
-  } catch (e) { markers = []; }
+    const win = (doc && doc.defaultView) || null;
+    const getVarsFn = (host && typeof host.getVariables === 'function' && host.getVariables)
+      || (host && host.TavernHelper && typeof host.TavernHelper.getVariables === 'function' && host.TavernHelper.getVariables)
+      || (win && typeof win.getVariables === 'function' && win.getVariables)
+      || (win && win.TavernHelper && typeof win.TavernHelper.getVariables === 'function' && win.TavernHelper.getVariables)
+      || null;
+    if (getVarsFn) {
+      const charVars = getVarsFn({ type: 'character' });
+      if (charVars && Array.isArray(charVars.map_markers)) pushMarkerRows(charVars.map_markers);
+    }
+  } catch (e) { /* ignore */ }
+  try { pushMarkerRows(api?.environment?.listLandmarks?.()); } catch (e) { /* ignore */ }
 
   const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')
     ? Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'))
@@ -20967,8 +21021,9 @@ function setupMapRefs(host, UI, api) {
   const usedDomEls = new Set();
   for (let idx = 0; idx < markers.length; idx++) {
     const m = markers[idx];
-    if (!m || !m.name || !m.position) continue;
-    const nx = num(m.position.nx), ny = num(m.position.ny);
+    if (!m || !m.name) continue;
+    const pos = m.position && typeof m.position === 'object' ? m.position : m;
+    const nx = num(pos.nx), ny = num(pos.ny);
     if (nx == null || ny == null) continue;
     const rawName = String(m.name);
     const rawStem = stripParen(rawName);
@@ -21050,39 +21105,289 @@ function collectMapRefs(UI) {
     if (UI) UI.refEls = [];
     return [];
   }
+  const canvas = UI.canvas;
+  let cRect = null, cw = 0, ch = 0, rectReady = false;
+  const ensureCanvasRect = () => {
+    if (rectReady) return Boolean(cRect);
+    rectReady = true;
+    if (canvas && typeof canvas.getBoundingClientRect === 'function') {
+      try {
+        const r = canvas.getBoundingClientRect();
+        cw = canvas.clientWidth || canvas.offsetWidth || (r ? r.width : 0);
+        ch = canvas.clientHeight || canvas.offsetHeight || (r ? r.height : 0);
+        if (r && r.width > 0 && r.height > 0 && cw > 0 && ch > 0) cRect = r;
+      } catch (e) { /* ignore */ }
+    }
+    return Boolean(cRect);
+  };
   return UI.refEls.map(r => {
-    r.left = num(r.el.style.left);
-    r.top = num(r.el.style.top);
+    const el = r.el;
+    const rawLeft = el && el.style ? num(el.style.left) : null;
+    const rawTop = el && el.style ? num(el.style.top) : null;
+    const tf = el && el.style ? awParseCssTransform2d(el.style.transform) : null;
+    // Fast zero-reflow path: pure inline left/top and/or translate transform
+    if (rawLeft != null || rawTop != null || tf) {
+      r.left = (rawLeft != null ? rawLeft : 0) + (tf ? tf.tx : 0);
+      r.top = (rawTop != null ? rawTop : 0) + (tf ? tf.ty : 0);
+      return r;
+    }
+    // Fallback when markers are positioned via CSS classes without inline left/top/transform
+    if (ensureCanvasRect() && el && typeof el.getBoundingClientRect === 'function') {
+      try {
+        const rr = el.getBoundingClientRect();
+        const looksReal = rr && rr.width > 0 && rr.height > 0 && rr.width < cRect.width * 0.5 && rr.height < cRect.height * 0.5;
+        if (looksReal) {
+          const cx = (rr.left + rr.width / 2 - cRect.left) * (cw / cRect.width);
+          const cy = (rr.top + rr.height / 2 - cRect.top) * (ch / cRect.height);
+          r.left = cx - (r.hw || 0);
+          r.top = cy - (r.hh || 0);
+          return r;
+        }
+      } catch (e) { /* ignore */ }
+    }
+    r.left = null;
+    r.top = null;
     return r;
-  }).filter(r => r.left != null && r.top != null);
+  }).filter(r => r.left != null && r.top != null && Number.isFinite(r.left) && Number.isFinite(r.top));
 }
 
-function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
+function awParseCssTransform2d(rawTransform) {
+  const s = String(rawTransform || '').trim();
+  if (!s || s === 'none') return null;
+  let scale = 1, tx = 0, ty = 0, matched = false;
+  const mat3d = s.match(/matrix3d\(\s*([^)]+)\)/i);
+  if (mat3d) {
+    const vals = mat3d[1].split(',').map(v => Number(v.trim()));
+    if (vals.length === 16 && vals.every(Number.isFinite)) {
+      const sc = Math.hypot(vals[0], vals[1]);
+      if (sc > 0) {
+        scale = sc; tx = vals[12]; ty = vals[13]; matched = true;
+      }
+    }
+  }
+  const mat = !matched && s.match(/matrix\(\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*\)/i);
+  if (mat) {
+    const a = Number(mat[1]), b = Number(mat[2]), e = Number(mat[5]), f = Number(mat[6]);
+    const sc = Math.hypot(a, b);
+    if (Number.isFinite(sc) && sc > 0 && Number.isFinite(e) && Number.isFinite(f)) {
+      scale = sc; tx = e; ty = f; matched = true;
+    }
+  }
+  if (!matched) {
+    const tr = s.match(/translate(?:3d)?\(\s*([+-]?\d*\.?\d+)px(?:\s*,\s*([+-]?\d*\.?\d+)px)?/i);
+    const scMatch = s.match(/scale\(\s*([+-]?\d*\.?\d+)/i);
+    if (scMatch) {
+      const sc = Number(scMatch[1]);
+      if (Number.isFinite(sc) && sc > 0) { scale = sc; matched = true; }
+    }
+    if (tr) {
+      const x = Number(tr[1]), y = tr[2] != null ? Number(tr[2]) : 0;
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        const scaleBeforeTranslate = Boolean(scMatch && scMatch.index < tr.index);
+        tx = scaleBeforeTranslate ? x * scale : x;
+        ty = scaleBeforeTranslate ? y * scale : y;
+        matched = true;
+      }
+    }
+  }
+  if (!matched) return null;
+  return { scale, tx, ty, isIdentity: Math.abs(scale - 1) < 1e-4 && Math.abs(tx) < 0.05 && Math.abs(ty) < 0.05 };
+}
+
+function awParseTransformOriginAxis(token, size) {
+  const t = String(token || '').trim().toLowerCase();
+  if (!t || t === 'center') return size / 2;
+  if (t === 'left' || t === 'top') return 0;
+  if (t === 'right' || t === 'bottom') return size;
+  if (t.endsWith('%')) {
+    const p = parseFloat(t);
+    return Number.isFinite(p) ? (size * p) / 100 : size / 2;
+  }
+  const px = parseFloat(t);
+  return Number.isFinite(px) ? px : size / 2;
+}
+
+function awParseTransformOrigin(rawOrigin, w, h) {
+  const s = String(rawOrigin || '').trim();
+  if (!s) return [w / 2, h / 2];
+  const parts = s.split(/\s+/);
+  return [
+    awParseTransformOriginAxis(parts[0], w),
+    awParseTransformOriginAxis(parts.length > 1 ? parts[1] : parts[0], h)
+  ];
+}
+
+function getCanvasToAnchorTransform(UI) {
   const canvas = UI && UI.canvas;
+  if (!canvas) return { sx: 1, sy: 1, tx: 0, ty: 0, offX: 0, offY: 0, cssScale: 1 };
+  const anchor = canvas.parentElement;
+  const rawOffX = Number.isFinite(canvas.offsetLeft) ? canvas.offsetLeft : 0;
+  const rawOffY = Number.isFinite(canvas.offsetTop) ? canvas.offsetTop : 0;
+  const cw = canvas.clientWidth || canvas.offsetWidth || 0;
+  const ch = canvas.clientHeight || canvas.offsetHeight || 0;
+  const rawCss = (canvas.style && canvas.style.transform) || '';
+  const cssTf = awParseCssTransform2d(rawCss);
+
+  // Fast zero-reflow path: standard OSD canvas with no CSS transform and anchor as offsetParent
+  if ((!cssTf || cssTf.isIdentity) && (!anchor || canvas.offsetParent === anchor || !canvas.offsetParent)) {
+    return { sx: 1, sy: 1, tx: rawOffX, ty: rawOffY, offX: rawOffX, offY: rawOffY, cssScale: 1 };
+  }
+
+  if (anchor && typeof canvas.getBoundingClientRect === 'function' && typeof anchor.getBoundingClientRect === 'function') {
+    try {
+      const cRect = canvas.getBoundingClientRect();
+      const aRect = anchor.getBoundingClientRect();
+      if (cRect && aRect && cRect.width > 0 && cRect.height > 0 && aRect.width > 0 && aRect.height > 0) {
+        const effCw = cw || cRect.width;
+        const effCh = ch || cRect.height;
+        const aw = anchor.clientWidth || anchor.offsetWidth || aRect.width;
+        const ah = anchor.clientHeight || anchor.offsetHeight || aRect.height;
+        const aInvX = aw / aRect.width;
+        const aInvY = ah / aRect.height;
+        const rectSx = (cRect.width / effCw) * aInvX;
+        const rectSy = (cRect.height / effCh) * aInvY;
+        const rectTx = (cRect.left - aRect.left) * aInvX;
+        const rectTy = (cRect.top - aRect.top) * aInvY;
+        const mockIgnoredCss = Boolean(cssTf && !cssTf.isIdentity && Math.abs(rectSx - 1) < 1e-4 && Math.abs(rectSy - 1) < 1e-4 && Math.abs(rectTx) < 0.05 && Math.abs(rectTy) < 0.05);
+        const mockIgnoredOff = Boolean((rawOffX !== 0 || rawOffY !== 0) && (!cssTf || cssTf.isIdentity) && Math.abs(rectTx) < 0.05 && Math.abs(rectTy) < 0.05);
+        if (!mockIgnoredCss && !mockIgnoredOff && Number.isFinite(rectSx) && Number.isFinite(rectSy) && rectSx > 0 && rectSy > 0) {
+          return { sx: rectSx, sy: rectSy, tx: rectTx, ty: rectTy, offX: rawOffX, offY: rawOffY, cssScale: (rectSx + rectSy) / 2 };
+        }
+      }
+    } catch (e) { /* fall through to analytic transform */ }
+  }
+
+  if (cssTf && !cssTf.isIdentity) {
+    const [origX, origY] = awParseTransformOrigin(canvas.style && canvas.style.transformOrigin, cw, ch);
+    const s = cssTf.scale;
+    const tx = rawOffX + origX * (1 - s) + cssTf.tx;
+    const ty = rawOffY + origY * (1 - s) + cssTf.ty;
+    return { sx: s, sy: s, tx, ty, offX: rawOffX, offY: rawOffY, cssScale: s };
+  }
+  return { sx: 1, sy: 1, tx: rawOffX, ty: rawOffY, offX: rawOffX, offY: rawOffY, cssScale: 1 };
+}
+
+function awSyncAnchorTransform(UI) {
+  if (!UI) return null;
+  const at = getCanvasToAnchorTransform(UI);
+  UI.anchorTransform = at;
+  const k = Number(UI.k) || 0;
+  const ox = Number(UI.ox) || 0;
+  const oy = Number(UI.oy) || 0;
+  UI.anchorK = k * ((at.sx + at.sy) / 2);
+  UI.anchorOx = at.tx + ox * at.sx;
+  UI.anchorOy = at.ty + oy * at.sy;
+  return at;
+}
+
+function getMapTransformSignature(UI) {
+  if (!UI) return '';
+  const at = UI.anchorTransform || getCanvasToAnchorTransform(UI);
+  return [
+    (Number(UI.k) || 0).toFixed(5),
+    (Number(UI.ox) || 0).toFixed(2),
+    (Number(UI.oy) || 0).toFixed(2),
+    (Number(at.sx) || 1).toFixed(4),
+    (Number(at.sy) || 1).toFixed(4),
+    (Number(at.tx) || 0).toFixed(2),
+    (Number(at.ty) || 0).toFixed(2)
+  ].join('|');
+}
+
+function awQueryMapStageImage(canvas) {
+  if (!canvas || typeof canvas.querySelector !== 'function') return null;
+  try {
+    return canvas.querySelector('img[data-aw-map-img], .osd-world-image, .host-world-image, .map-stage-img');
+  } catch (e) {
+    return null;
+  }
+}
+
+function awIsOwnOverlayNode(node) {
+  let el = node;
+  let guard = 0;
+  while (el && guard++ < 8) {
+    const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
+    if (typeof id === 'string' && id.startsWith('__aw_')) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function observeMapTransformTargets(UI, onSync) {
+  if (!UI || typeof onSync !== 'function') return null;
+  const cv = UI.canvas, ov = UI.overlayHost, Win = UI.doc && UI.doc.defaultView;
+  if ((!cv && !ov) || !Win || typeof Win.MutationObserver !== 'function') return null;
+  const observer = new Win.MutationObserver(mutations => {
+    if (Array.isArray(mutations) && mutations.length > 0 && mutations.every(m => awIsOwnOverlayNode(m.target))) return;
+    onSync();
+  });
+  const observed = new Set();
+  const watch = (el, opts) => {
+    if (!el || observed.has(el)) return;
+    observed.add(el);
+    try { observer.observe(el, opts); } catch (e) { /* ignore */ }
+  };
+  watch(cv, { attributes: true, attributeFilter: ['style', 'class'] });
+  const hasRefEls = Array.isArray(UI.refEls) && UI.refEls.length >= 2;
+  if (hasRefEls) {
+    for (const r of UI.refEls) {
+      if (r && r.el) watch(r.el, { attributes: true, attributeFilter: ['style'] });
+    }
+    if (ov) watch(ov, { childList: true, attributes: true, attributeFilter: ['style'] });
+  } else if (ov) {
+    watch(ov, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+  }
+  const stageImg = awQueryMapStageImage(cv);
+  if (stageImg) {
+    watch(stageImg, { attributes: true, attributeFilter: ['style', 'class'] });
+    if (stageImg.parentElement && stageImg.parentElement !== cv && stageImg.parentElement !== ov) {
+      watch(stageImg.parentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+  }
+  return observer;
+}
+
+function awComputeContainFit(canvas, imgW = 4864, imgH = 2774) {
   let W = (canvas && (canvas.clientWidth || canvas.offsetWidth)) || 0;
   let H = (canvas && (canvas.clientHeight || canvas.offsetHeight)) || 0;
   if ((!W || !H) && canvas && typeof canvas.getBoundingClientRect === 'function') {
     try {
       const r = canvas.getBoundingClientRect();
-      if (r && r.width > 0 && r.height > 0) {
-        W = r.width;
-        H = r.height;
-      }
+      if (r && r.width > 0 && r.height > 0) { W = r.width; H = r.height; }
     } catch (e) { /* ignore */ }
   }
-  if (!W || !H) {
-    W = 1200;
-    H = 800;
-  }
+  if (!W || !H) { W = 1200; H = 800; }
   const aspect = imgW / imgH;
   const fitW = Math.min(W, H * aspect);
   const fitH = fitW / aspect;
   const k = fitW / imgW;
-  if (!isFinite(k) || k <= 0) return false;
-  UI.k = k;
-  UI.ox = (W - fitW) / 2;
-  UI.oy = (H - fitH) / 2;
-  UI.estSize = { w: W, h: H };
+  return { W, H, k, ox: (W - fitW) / 2, oy: (H - fitH) / 2 };
+}
+
+function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
+  if (!UI) return false;
+  const fit = awComputeContainFit(UI.canvas, imgW, imgH);
+  if (!isFinite(fit.k) || fit.k <= 0) return false;
+  UI.estK = fit.k;
+  UI.estOx = fit.ox;
+  UI.estOy = fit.oy;
+  UI.estSize = { w: fit.W, h: fit.H };
+  const hasRecentLive = Boolean(
+    !UI.estimated &&
+    (UI.transformMode === 'osd-viewport' || UI.transformMode === 'dom-refs' || UI.transformMode === 'img-rect' || UI.transformMode === 'canvas-style') &&
+    Number.isFinite(UI.k) && UI.k > 0 &&
+    Number.isFinite(UI.ox) && Number.isFinite(UI.oy) &&
+    (!UI._lastLiveTransformAt || (Date.now() - UI._lastLiveTransformAt) <= 1500)
+  );
+  if (hasRecentLive) {
+    awSyncAnchorTransform(UI);
+    return false;
+  }
+  UI.k = fit.k;
+  UI.ox = fit.ox;
+  UI.oy = fit.oy;
+  awSyncAnchorTransform(UI);
   return true;
 }
 
@@ -21091,8 +21396,16 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   const canvas = UI.canvas;
   const anchor = canvas && canvas.parentElement;
   const win = (UI.doc && UI.doc.defaultView) || host || null;
+  const canvasCssTf = canvas && canvas.style ? awParseCssTransform2d(canvas.style.transform) : null;
+  const fit = awComputeContainFit(canvas, imgW, imgH);
+  if (Number.isFinite(fit.k) && fit.k > 0) {
+    UI.estK = fit.k;
+    UI.estOx = fit.ox;
+    UI.estOy = fit.oy;
+    UI.estSize = { w: fit.W, h: fit.H };
+  }
 
-  // Tier 1: OpenSeadragon Viewer instance direct read
+  // Tier 1: OpenSeadragon Viewer instance direct read (canvas-local coordinates)
   const viewerCandidates = [
     UI.osdViewer,
     canvas && canvas._osdViewer,
@@ -21139,33 +21452,64 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
         UI.oy = p0.y;
         UI.estimated = false;
         UI.transformMode = 'osd-viewport';
+        UI._lastLiveTransformAt = Date.now();
+        awSyncAnchorTransform(UI);
         return true;
       }
     } catch (e) { /* try next tier */ }
   }
 
-  // Tier 2: DOM landmark references least-squares fit
+  // Tier 2: DOM landmark references least-squares fit (canvas-local space; never pre-multiply canvasCssTf)
   const rs = collectMapRefs(UI);
   if (rs.length >= 2) {
     const solved = solveOsdLinear(rs, { imgW, imgH });
     if (solved && Number.isFinite(solved.k) && solved.k > 0) {
-      UI.k = solved.k;
-      UI.ox = solved.ox;
-      UI.oy = solved.oy;
+      // Cross-check against stage image when available (guards against hosts setting both left/top & transform on markers)
+      let usedStageImg = false;
+      const stageImg = awQueryMapStageImage(canvas);
+      if (stageImg && typeof stageImg.getBoundingClientRect === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+        try {
+          const cRect = canvas.getBoundingClientRect();
+          const iRect = stageImg.getBoundingClientRect();
+          if (cRect && iRect && cRect.width > 0 && cRect.height > 0 && iRect.width > 20) {
+            const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
+            const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
+            const sx = cw / cRect.width;
+            const sy = ch / cRect.height;
+            const imgK = (iRect.width * sx) / imgW;
+            const imgOx = (iRect.left - cRect.left) * sx;
+            const imgOy = (iRect.top - cRect.top) * sy;
+            if (Number.isFinite(imgK) && imgK > 0 && (Math.abs(imgK - solved.k) / Math.max(imgK, 1e-4) > 0.02 || Math.hypot(imgOx - solved.ox, imgOy - solved.oy) > 4)) {
+              UI.k = imgK;
+              UI.ox = imgOx;
+              UI.oy = imgOy;
+              UI.transformMode = 'img-rect';
+              usedStageImg = true;
+            }
+          }
+        } catch (e) { /* keep solved */ }
+      }
+      if (!usedStageImg) {
+        UI.k = solved.k;
+        UI.ox = solved.ox;
+        UI.oy = solved.oy;
+        UI.transformMode = 'dom-refs';
+      }
       UI.estimated = false;
-      UI.transformMode = 'dom-refs';
+      UI._lastLiveTransformAt = Date.now();
+      awSyncAnchorTransform(UI);
       return true;
     }
   }
 
-  // Tier 3: Map stage image bounding rect direct measurement
-  if (canvas && typeof canvas.querySelector === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+  // Tier 3: Map stage image bounding rect direct measurement (canvas-local coordinates)
+  if (canvas && typeof canvas.getBoundingClientRect === 'function') {
     try {
-      const stageImg = canvas.querySelector('img[data-aw-map-img], .osd-world-image, .map-stage-img');
+      const stageImg = awQueryMapStageImage(canvas);
       if (stageImg && typeof stageImg.getBoundingClientRect === 'function') {
         const cRect = canvas.getBoundingClientRect();
         const iRect = stageImg.getBoundingClientRect();
-        if (cRect && iRect && cRect.width > 0 && iRect.width > 20) {
+        if (cRect && iRect && cRect.width > 0 && cRect.height > 0 && iRect.width > 20) {
           const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
           const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
           const sx = cw / cRect.width;
@@ -21175,16 +21519,36 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
           UI.oy = (iRect.top - cRect.top) * sy;
           UI.estimated = false;
           UI.transformMode = 'img-rect';
+          UI._lastLiveTransformAt = Date.now();
+          awSyncAnchorTransform(UI);
           return true;
         }
       }
     } catch (e) { /* try next tier */ }
   }
 
-  // Tier 4: Real-time container contain-fit fallback (never locks on stale cache)
+  // Tier 2.5: Explicit CSS transform on .openseadragon-canvas (canvas-local stays contain-fit; anchorTransform carries CSS transform)
+  if (canvasCssTf && !canvasCssTf.isIdentity) {
+    if (Number.isFinite(fit.k) && fit.k > 0) {
+      UI.k = fit.k;
+      UI.ox = fit.ox;
+      UI.oy = fit.oy;
+      UI.estimated = false;
+      UI.transformMode = 'canvas-style';
+      UI._lastLiveTransformAt = Date.now();
+      awSyncAnchorTransform(UI);
+      return true;
+    }
+  }
+
+  // Tier 4: Real-time container contain-fit fallback (never overwrites recent live transform)
   if (estimateMapTransform(UI, imgW, imgH)) {
     UI.estimated = true;
     UI.transformMode = 'estimated-fit';
+    return true;
+  }
+  if (!UI.estimated && Number.isFinite(UI.k) && UI.k > 0) {
+    awSyncAnchorTransform(UI);
     return true;
   }
   return false;
@@ -21215,6 +21579,20 @@ function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
   const ox = Number(UI && UI.ox) || 0;
   const oy = Number(UI && UI.oy) || 0;
   return [k * (Number(nx) * imgW) + ox, k * (Number(ny) * imgH) + oy];
+}
+
+function normToCanvasLocalPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  return normToCanvasPx(UI, nx, ny, imgW, imgH);
+}
+
+function canvasLocalToAnchorPx(UI, cx, cy) {
+  const at = getCanvasToAnchorTransform(UI);
+  return [at.tx + cx * at.sx, at.ty + cy * at.sy];
+}
+
+function normToAnchorPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  const [cx, cy] = normToCanvasLocalPx(UI, nx, ny, imgW, imgH);
+  return canvasLocalToAnchorPx(UI, cx, cy);
 }
 
 function clientToCanvasPx(UI, clientX, clientY) {
@@ -22882,7 +23260,7 @@ function getAwBaseAndCommonCss() {
         position: relative;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 5px 11px; border-radius: 999px; cursor: pointer;
-        font-size: 12px; font-weight: 600; letter-spacing: 0.3px;
+        font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 600; letter-spacing: 0.3px;
         border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
         background: var(--theme-card-bg, rgba(246, 238, 220, 0.96));
         color: var(--theme-text-primary, #2e2216);
@@ -22916,7 +23294,7 @@ function getAwBaseAndCommonCss() {
       }
       .aw-tag-pill {
         display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
-        padding: 1px 6px; border-radius: 999px; font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 600; line-height: 1.2;
+        padding: 1px 6px; border-radius: 999px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600; line-height: 1.2;
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
         color: var(--theme-primary-bg, #8b3a2b);
@@ -22939,11 +23317,11 @@ function getAwBaseAndCommonCss() {
       .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .aw-close-btn {
         background: transparent; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent);
-        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: 11px; flex-shrink: 0;
+        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: calc(11.5px * var(--aw-font-scale, 1)); flex-shrink: 0;
       }
       .aw-card-sec { margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); }
-      .aw-sec-label { font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
-      .aw-note-muted { font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
+      .aw-sec-label { font-size: calc(11.5px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
+      .aw-note-muted { font-size: calc(11.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
       .aw-mod-token-details { margin: 0 0 4px; }
       .aw-mod-token-stats {
         margin: 3px 0 0; padding: 5px 7px; border-radius: 6px;
@@ -22957,7 +23335,7 @@ function getAwBaseAndCommonCss() {
       }
       .aw-token-details > summary::-webkit-details-marker { display: none; }
       .aw-token-summary-hint {
-        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: calc(10.5px * var(--aw-font-scale, 1));
+        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: calc(11px * var(--aw-font-scale, 1));
       }
       .aw-token-breakdown {
         margin-top: 5px; padding-top: 5px;
@@ -23125,7 +23503,7 @@ function getAwMapHudCss() {
         position: absolute; inset: 0; pointer-events: none; z-index: 8820; overflow: hidden;
       }
       .aw-region-badge {
-        position: absolute; transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1));
+        position: absolute; transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1)));
         pointer-events: auto; cursor: pointer;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 3px 9px; border-radius: 999px;
@@ -23136,7 +23514,7 @@ function getAwMapHudCss() {
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
         backdrop-filter: blur(4px);
         white-space: nowrap;
-        transition: transform 0.14s ease, border-color 0.14s ease;
+        transition: border-color 0.14s ease, box-shadow 0.14s ease;
       }
       .aw-badges--serif .aw-badge-name { letter-spacing: 0.6px; font-size: 11px; }
       .aw-badges--scroll .aw-region-badge {
@@ -23161,7 +23539,7 @@ function getAwMapHudCss() {
       }
       .aw-badges--clean .aw-badge-name { letter-spacing: 0.2px; font-size: 10.5px; }
       .aw-region-badge:hover {
-        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * 1.05));
+        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.05));
         z-index: 8850;
       }
       .aw-region-badge--selected {
@@ -23309,8 +23687,9 @@ function getAwMapHudCss() {
       }
       #__aw_detail_card__ {
         position: absolute; top: 48px; right: 10px; z-index: 8930;
+        box-sizing: border-box;
         width: min(var(--aw-card-w, 350px), calc(100% - 20px));
-        max-height: min(var(--aw-card-mh, 76%), calc(100% - 62px));
+        max-height: min(var(--aw-card-mh, 76%), calc(100% - var(--aw-detail-bottom-clear, 62px)));
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
         border-radius: 10px;
@@ -23689,9 +24068,13 @@ function getAwMapHudCss() {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
         #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
+        .aw-region-badge { padding: 2px 6px; gap: 3px; }
+        .aw-badge-name { font-size: 10px; }
+        .aw-badge-weather { font-size: 9.5px; }
+        .aw-badge-spec { font-size: 9px; }
         .aw-corner-pop { --aw-window-right: 8px; }
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
-        #__aw_detail_card__ { top: 46px; right: 8px; }
+        #__aw_detail_card__ { top: 46px; right: 8px; max-height: min(var(--aw-card-mh, 76%), calc(100% - var(--aw-detail-bottom-clear, 232px))); }
       }`;
 }
 
@@ -23773,7 +24156,7 @@ function codexNarrowLayoutCss(scope) {
           padding: 5px 36px 5px 8px;
         }
         ${S} .aw-codex-head::before { display: none; }
-        ${S} .aw-codex-head > .aw-card-title { flex: 1 1 100%; min-width: 0; font-size: 12px; gap: 4px; }
+        ${S} .aw-codex-head > .aw-card-title { flex: 1 1 100%; min-width: 0; font-size: calc(13px * var(--aw-font-scale, 1)); gap: 4px; }
         ${S} .aw-codex-head-actions {
           flex: 1 1 100%; min-width: 0; max-width: 100%;
           flex-wrap: nowrap !important; gap: 4px !important;
@@ -23833,12 +24216,12 @@ function codexNarrowLayoutCss(scope) {
         }
         ${S}[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
         ${S} .aw-codex-list .aw-codex-item {
-          flex-wrap: wrap; align-items: flex-start; row-gap: 3px; column-gap: 6px; padding: 6px 8px;
+          flex-wrap: wrap; align-items: flex-start; row-gap: 4px; column-gap: 8px; padding: 8px 10px;
         }
         ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-main { flex: 1 1 100%; min-width: 0; }
         ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-main > b { display: block; overflow-wrap: anywhere; }
         ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; max-width: 100%; display: inline-flex; }
-        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { max-width: 100%; }
+        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { max-width: 100%; white-space: normal; }
         ${S} .aw-codex-foot, ${S} .aw-codex-resize-grip, ${S} .aw-codex-resize-edge, ${S} .aw-codex-max-btn, ${S} .aw-codex-pop-row--desktop, ${S} .aw-master-codex-size-row { display: none !important; }
         ${S} .aw-codex-pop-menu { right: 8px; left: auto; max-width: calc(100vw - 16px); }
         ${S} .aw-phenology-columns { gap: 3px; }
@@ -23970,7 +24353,7 @@ function getAwCodexCss() {
         min-height: 0; min-width: 0;
         overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px;
         border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
-        display: flex; flex-direction: column; gap: 5px;
+        display: flex; flex-direction: column; gap: 6px;
       }
       .aw-codex-reader {
         min-height: 0; min-width: 0;
@@ -24092,7 +24475,7 @@ function getAwCodexCss() {
         width: 28px; min-height: 54px; height: auto; margin: 0 0 0 -2px; padding: 9px 4px 9px 2px;
         display: flex; align-items: center; justify-content: center;
         writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 2px;
-        font: 600 12px/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
+        font: 600 calc(12px * var(--aw-font-scale, 1))/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
         border-radius: 0 6px 6px 0; border: 1px solid color-mix(in srgb, var(--aw-book-brass-light) 52%, var(--aw-book-line)); border-left: 0;
         background: linear-gradient(90deg, color-mix(in srgb, var(--aw-book-jacket-solid) 34%, var(--aw-book-page-deep)) 0%, var(--aw-book-page-deep) 42%, color-mix(in srgb, var(--aw-book-page-bg) 86%, var(--aw-book-brass-light)) 100%);
         color: var(--aw-book-muted);
@@ -24139,15 +24522,19 @@ function getAwCodexCss() {
       @keyframes awBookPageTurnFade { from { opacity: .35; } to { opacity: 1; } }
       .aw-codex-item {
         content-visibility: auto; contain-intrinsic-size: auto 42px;
+        contain-intrinsic-size: auto 56px;
         flex-shrink: 0;
-        display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
+        display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; cursor: pointer; text-align: left;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-codex-item--sel { border-color: var(--theme-primary-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg) 40%, transparent); }
-      .aw-codex-item > .aw-codex-item-main { flex: 1 1 auto; min-width: 0; font-size: calc(12px * var(--aw-font-scale, 1)); }
-      .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; display: inline-flex; align-items: center; min-width: 0; }
+      .aw-codex-item > .aw-codex-item-main { flex: 1 1 auto; min-width: 0; font-size: calc(14px * var(--aw-font-scale, 1)); line-height: 1.48; }
+      .aw-codex-item > .aw-codex-item-main > b { display: block; font-size: calc(14px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.48; overflow-wrap: anywhere; }
+      .aw-codex-item > .aw-codex-item-main > .aw-note-muted { display: block; font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.45; margin-top: 3px; overflow-wrap: anywhere; }
+      .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; display: inline-flex; align-items: center; min-width: 0; white-space: nowrap; }
+      .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { font-size: calc(11.5px * var(--aw-font-scale, 1)); white-space: nowrap; }
       .aw-book-ribbon-grip, .aw-book-ribbon {
         position: absolute; z-index: 30; left: calc((100% - 28px) / 2); bottom: -19px;
         width: 24px; height: 20px; transform: translateX(-50%); cursor: grab; touch-action: none;
@@ -24186,7 +24573,33 @@ function getAwCodexCss() {
         margin-top: 8px; padding: 7px 9px; border-radius: 8px; display: flex; flex-direction: column; gap: 4px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 65%, transparent);
-        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.55;
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.55;
+      }
+      .aw-resource-compact-summary {
+        margin-top: 5px; padding: 5px 9px; border-radius: 7px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 68%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.5;
+      }
+      .aw-resource-geo-details {
+        margin-top: 6px; border-radius: 8px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 34%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.05)) 55%, transparent);
+      }
+      .aw-resource-geo-details:not([open]) > .aw-lore-meta { display: none !important; }
+      .aw-resource-geo-summary {
+        cursor: pointer; user-select: none; list-style: none;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 4px 9px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700;
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-resource-geo-summary::-webkit-details-marker { display: none; }
+      .aw-resource-geo-summary::after { content: '▾'; font-size: calc(11px * var(--aw-font-scale, 1)); opacity: 0.78; transition: transform 150ms ease; }
+      .aw-resource-geo-details[open] > .aw-resource-geo-summary::after { transform: rotate(180deg); }
+      .aw-resource-geo-details > .aw-lore-meta {
+        margin-top: 0; border: 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        border-radius: 0 0 8px 8px; background: transparent;
       }
       .aw-lore-chip {
         display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; margin-right: 5px;
@@ -24687,13 +25100,14 @@ function getAwCodexCss() {
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         width: 100%; box-sizing: border-box;
-        padding: 4px 8px; margin-top: 3px; border-radius: 7px; cursor: pointer;
+        padding: 5px 10px; margin-top: 4px; border-radius: 7px; cursor: pointer;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
         color: var(--theme-text-secondary, #5c4935);
-        font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; text-align: left;
+        font: inherit; font-size: calc(12.5px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.38; text-align: left;
         transition: background-color 0.14s ease, border-color 0.14s ease;
       }
+      .aw-dir-group-hdr > .aw-pill { flex-shrink: 0; font-size: calc(11.5px * var(--aw-font-scale, 1)); opacity: 0.85; }
       .aw-dir-group-hdr:hover {
         border-color: color-mix(in srgb, var(--theme-primary-bg) 55%, transparent);
         background: color-mix(in srgb, var(--theme-primary-bg) 8%, transparent);
@@ -25716,16 +26130,32 @@ function toggleCodexMaximize(codexModal, UI, opts) {
   return true;
 }
 
+function isCodexFontScalePresetMatch(curScale, presetScale) {
+  const cur = Number.isFinite(Number(curScale)) ? Number(curScale) : 1;
+  const target = Number(presetScale);
+  if (Math.abs(target - 0.9) < 0.01) return cur < 0.95;
+  if (Math.abs(target - 1) < 0.01) return cur >= 0.95 && cur < 1.06;
+  if (Math.abs(target - 1.12) < 0.01) return cur >= 1.06 && cur < 1.19;
+  if (Math.abs(target - 1.25) < 0.01) return cur >= 1.19;
+  return Math.abs(cur - target) < 0.03;
+}
+
 function applyCodexFontScale(codexModal, UI, scale, opts) {
   if (!UI || !Number.isFinite(Number(scale))) return;
   const o = opts || {};
-  const clamped = Math.max(0.85, Math.min(1.25, Number(Number(scale).toFixed(2))));
+  const rawNum = Number(scale);
+  const normalized = Math.abs(rawNum - 1.15) < 0.01 ? 1.12 : rawNum;
+  const clamped = Math.max(0.85, Math.min(1.25, Number(normalized.toFixed(2))));
   UI.fontScale = clamped;
-  if (codexModal && codexModal.style && typeof codexModal.style.setProperty === 'function') {
-    codexModal.style.setProperty('--aw-font-scale', String(clamped));
+  const modalEl = codexModal || UI.codexModal;
+  if (modalEl && modalEl.style && typeof modalEl.style.setProperty === 'function') {
+    modalEl.style.setProperty('--aw-font-scale', String(clamped));
   }
   if (UI.overlayHost && UI.overlayHost.style && typeof UI.overlayHost.style.setProperty === 'function') {
     UI.overlayHost.style.setProperty('--aw-font-scale', String(clamped));
+  }
+  if (o.ctx && typeof o.ctx.patchSharedPrefs === 'function') {
+    try { o.ctx.patchSharedPrefs({ fontScale: clamped }); } catch (e) { /* ignore */ }
   }
   const saveFn = o.savePrefs || (o.ctx && o.ctx.savePrefs);
   if (typeof saveFn === 'function') saveFn();
@@ -26412,7 +26842,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     ).join('');
     const curFs = Number.isFinite(UI.fontScale) ? UI.fontScale : 1;
     const fscaleChips = CODEX_FONT_SCALE_PRESETS.map(([sc, lbl]) =>
-      `<button type="button" class="aw-chip ${Math.abs(curFs - sc) < 0.025 ? 'aw-chip--on' : ''}" data-aw-cx="fscale-${sc}">${lbl}</button>`
+      `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFs, sc) ? 'aw-chip--on' : ''}" data-aw-cx="fscale-${sc}">${lbl}</button>`
     ).join('');
     const styleMenuBtnHtml = showStyleMenu
       ? `<div class="aw-codex-pop-wrap"><button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版、窗口尺寸与阅读字号">样式 ▾</button></div>`
@@ -28097,7 +28527,26 @@ function loreDistillFallbackBrief(entry) {
   return pub || cleanSummary || `${entry.name || '词条'}已显现。`;
 }
 
-function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false, occultEnabled = true, occultProperty = undefined } = {}) {
+function resolveCreatureTravelerNote(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const fields = (entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
+  let text = String(entry.travelerNote || '').trim();
+  let label = String(entry.travelerNoteLabel || '').trim();
+  if (!text) {
+    for (const [k, v] of Object.entries(fields)) {
+      if (/(?:手记|背后的故事|传闻|目击记)$/.test(String(k || '').trim()) && String(v || '').trim()) {
+        label = label || String(k || '').trim();
+        text = String(v || '').trim();
+        break;
+      }
+    }
+  }
+  if (!text) return null;
+  const cleanLabel = (!label || /^.+天象[-－—]/.test(label) || /^[A-Za-z0-9_:-]+$/.test(label)) ? '旅人手记' : label;
+  return { label: cleanLabel, text };
+}
+
+function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, unlocked = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false, occultEnabled = true, occultProperty = undefined } = {}) {
   const theme = ['journal', 'parchment', 'archive', 'minimal'].includes(themeId) ? themeId : 'journal';
   const treatments = {
     核心定义: ['aw-lore-quote aw-creature-definition', '✦'],
@@ -28109,6 +28558,41 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
     互动与用途: ['aw-creature-taming', '⚒'],
     材料价值: ['aw-lore-hook aw-creature-materials', '⚑']
   };
+  const peekSet = peek instanceof Set ? peek : new Set(Array.isArray(peek) ? peek : []);
+  const note = resolveCreatureTravelerNote(entry);
+  let noteSectionHtml = '';
+  if (note) {
+    const allFrags = Array.isArray(entry?.fragments) ? entry.fragments : [];
+    const allFragsPeeked = allFrags.length > 0 && allFrags.every(f => f && peekSet.has(f.key));
+    const isNoteEncounter = Boolean(unlocked) || Object.hasOwn(encounter, 'travelerNote') || Object.hasOwn(encounter, 'story');
+    const isNoteManual = Object.hasOwn(manual, 'travelerNote') || Object.hasOwn(manual, 'story');
+    const isNotePeek = !isNoteEncounter && !isNoteManual && mode === 'peek' && (peekSet.has('travelerNote') || peekSet.has('story') || peekSet.has('__all__') || allFragsPeeked);
+    const isNoteBrowse = !isNoteEncounter && !isNoteManual && !isNotePeek && Boolean(browseAll);
+    const noteState = isNoteEncounter ? 'encounter' : isNoteManual ? 'manual' : (isNotePeek || isNoteBrowse) ? 'peek' : 'hidden';
+    const noteAttrs = `data-aw-codex-fragment="travelerNote" data-aw-codex-fragment-state="${noteState}"`;
+    const noteClickable = canReveal && !isNoteEncounter && (!isNoteManual || mode === 'story') && !isNoteBrowse;
+    let noteItemHtml = '';
+    if (noteState === 'hidden') {
+      const length = Array.from(note.text.replace(/\s/g, '')).length;
+      const width = Math.max(8, Math.min(28, 4 + Math.ceil(length / 4) * 2));
+      const lines = Math.max(1, Math.min(4, Math.ceil(length / 45)));
+      const mask = `<span class="aw-creature-mask" aria-hidden="true" style="--aw-mask-width:${width}em;--aw-mask-lines:${lines}"></span>`;
+      const actionDesc = mode === 'story' ? '告诉故事正文' : '临时偷看';
+      noteItemHtml = noteClickable
+        ? `<button type="button" class="aw-creature-fragment" ${noteAttrs} aria-pressed="false" aria-label="${esc(note.label)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
+        : `<div class="aw-creature-fragment" ${noteAttrs}>${mask}</div>`;
+    } else {
+      const content = `<div class="aw-creature-child"><div class="aw-lore-txt">${esc(note.text)}</div></div>`;
+      const titleHint = isNotePeek ? '仅临时偷看 · 点击盖回遮罩' : isNoteManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
+      noteItemHtml = noteClickable
+        ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs} aria-pressed="true" aria-label="${esc(note.label)}：${isNotePeek ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
+        : `<div class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
+    }
+    noteSectionHtml = `<section class="aw-lore-quote aw-creature-note" data-aw-creature-section="${esc(note.label)}" data-aw-creature-note="1">
+      <h3 class="aw-lore-lbl aw-creature-heading"><span aria-hidden="true">✦</span> ${esc(note.label)}</h3>
+      <div class="aw-creature-items">${noteItemHtml}</div>
+    </section>`;
+  }
   const groups = new Map();
   for (const fragment of entry?.fragments || []) {
     const { key, label, group, name } = fragment;
@@ -28154,6 +28638,7 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
   }
   const sections = [];
   if (theme === 'parchment') sections.push('<div class="aw-lore-scroll-div" aria-hidden="true">══ ✦ ══</div>');
+  if (noteSectionHtml) sections.push(noteSectionHtml);
   for (const [label, items] of groups) {
     const [style, icon] = Object.hasOwn(treatments, label) ? treatments[label] : ['aw-lore-sec', ''];
     sections.push(`<section class="${style}" data-aw-creature-section="${esc(label)}">
@@ -28161,7 +28646,7 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
       <div class="aw-creature-items">${items.join('')}</div>
     </section>`);
   }
-  if (!groups.size) sections.push('<div class="aw-lore-para">暂无可点亮的档案字段。</div>');
+  if (!groups.size && !noteSectionHtml) sections.push('<div class="aw-lore-para">暂无可点亮的档案字段。</div>');
   return `<div class="aw-creature-dossier" data-aw-creature-theme="${theme}">${sections.join('')}</div>`;
 }
 
@@ -28735,18 +29220,36 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
     || ''
   ).trim();
   const entryName = String(e.name || e.displayName || e.title || '').trim();
+  const EN_CATEGORY_MAP = {
+    monster: '魔物', creature: '生物', plant: '奇异植物', material: '超凡材料',
+    weather: '特殊天象', celestial: '星穹天象', phenology: '世界现象',
+    natural: '自然', beast: '野兽', construct: '魔造', elemental: '元素',
+    undead: '亡灵', aberration: '异怪', dragon: '龙裔', legendary: '传说级',
+    herb: '草本', mineral: '矿物', ore: '矿石', crystal: '晶石'
+  };
+  const sanitizeCategoryToken = (token, fb) => {
+    const clean = String(token || '').trim();
+    if (!clean) return fb;
+    const lower = clean.toLowerCase();
+    if (EN_CATEGORY_MAP[lower]) return EN_CATEGORY_MAP[lower];
+    if (/^(?:all|any|none|null|undefined|unknown|default|macrocategory|category|classification)$/i.test(clean)) return fb;
+    if (/^[A-Za-z0-9_:-]+$/.test(clean)) return fb;
+    return clean;
+  };
   const creatureMacro = dom === 'creature' && /^(?:魔造使魔|魔造生物|人造造物)[-－—]/.test(rawCategory) ? '魔造' : null;
   const rawMacro = creatureMacro || rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel;
-  const macroCategory = String(rawMacro || fallbackLabel)
+  const parsedMacro = String(rawMacro || fallbackLabel)
     .replace(/[（(][^）)]*[）)]/g, '')
     .split(/\s*[-－—~～·/／|｜]\s*/)[0]
     .trim() || fallbackLabel;
-  const rawFull = String(
+  const macroCategory = sanitizeCategoryToken(parsedMacro, fallbackLabel);
+  const rawFullCandidate = String(
     e.classification
     || (e.fields && (e.fields['植物分类'] || e.fields['材料分类'] || e.fields['生物分类']))
     || rawCategory
     || macroCategory
   ).trim() || macroCategory;
+  const rawFull = /^[A-Za-z0-9_:-]+$/.test(rawFullCandidate) ? sanitizeCategoryToken(rawFullCandidate, macroCategory) : rawFullCandidate;
   const shortGrade = extractShortGradeLabel(e, isPlant ? 'plant' : dom);
   const isRev = Boolean(revealed);
   return {
@@ -28828,7 +29331,7 @@ function formatCodexMonthsDisplay(allowedMonths, excludedMonths, rawFallback = '
   if (allowedStr) return allowedStr;
   if (excludedStr) return `全年（不含 ${excludedStr}）`;
   const text = String(rawFallback || '').trim();
-  if (!text || text === '全年皆可' || text === '全年' || text === '无') return '全年皆可';
+  if (!text || text === '全年皆可' || text === '全年' || text === '无' || /^(?:all|any|every|\*|none|null|undefined|default|always|full)$/i.test(text)) return '全年皆可';
   const isExplicitExclude = /^(?:排除|不含|除)/.test(text);
   const posMatches = [...text.matchAll(/(?:^|[、,，;；\s])[-−]?(\d{1,2})\s*月/g)].map(m => Number(m[1])).filter(n => n >= 1 && n <= 12);
   if (posMatches.length > 0 && !isExplicitExclude) {
@@ -28837,17 +29340,53 @@ function formatCodexMonthsDisplay(allowedMonths, excludedMonths, rawFallback = '
   if (posMatches.length > 0 && isExplicitExclude) {
     return `全年（不含 ${formatMonthListCompact(posMatches)}）`;
   }
+  if (/^[A-Za-z0-9_:-]+$/.test(text)) return '全年皆可';
   return text;
 }
 
 function formatCodexPeriodsDisplay(allowedPeriods, rawFallback = '') {
-  const PERIOD_CN = { morning: '清晨', noon: '正午', dusk: '黄昏', night: '夜晚' };
-  const list = (Array.isArray(allowedPeriods) ? allowedPeriods : []).map(p => PERIOD_CN[p] || p).filter(Boolean);
+  const PERIOD_CN = {
+    dawn: '破晓', morning: '清晨', day: '白昼', daytime: '白昼',
+    noon: '正午', afternoon: '午后', dusk: '黄昏', evening: '傍晚',
+    night: '夜晚', midnight: '午夜',
+    all: '全天', any: '全天', every: '全天', always: '全天'
+  };
+  const rawList = Array.isArray(allowedPeriods) ? allowedPeriods : (allowedPeriods ? [allowedPeriods] : []);
+  if (rawList.some(p => /^(?:all|any|every|\*|always|全天|昼夜皆可)$/i.test(String(p || '').trim()))) {
+    return '昼夜皆可';
+  }
+  const list = rawList
+    .map(p => {
+      const k = String(p || '').trim();
+      return PERIOD_CN[k.toLowerCase()] || (/^[A-Za-z0-9_:-]+$/.test(k) ? '' : k);
+    })
+    .filter(Boolean);
   if (list.length > 0 && list.length < 4) return list.join('、');
   if (list.length >= 4) return '昼夜皆可';
   const raw = String(rawFallback || '').trim();
-  return raw && raw !== '无' ? raw : '昼夜皆可';
+  if (!raw || raw === '无' || /^(?:all|any|every|\*|none|null|undefined|default|always)$/i.test(raw) || /^[A-Za-z0-9_:-]+$/.test(raw)) {
+    return '昼夜皆可';
+  }
+  return raw;
 }
+
+const CODEX_BIOME_CN_FALLBACK = {
+  forest: '森林', woodland: '林地', woods: '森林', jungle: '雨林',
+  mountain: '山地', mountains: '山地', alpine: '高山', peak: '山峰', cliff: '崖壁',
+  highland: '高原', plateau: '高原', hill: '丘陵', hills: '丘陵',
+  plain: '平原', plains: '平原', grassland: '草原', meadow: '草甸', steppe: '荒原',
+  desert: '荒漠', sand: '沙地', wasteland: '荒原', badlands: '恶地',
+  swamp: '沼泽', marsh: '湿地', wetland: '湿地', bog: '泥沼',
+  river: '河湖', lake: '河湖', water: '水域', stream: '溪流',
+  coast: '海岸', coastal: '海岸', sea: '海洋', ocean: '海洋', island: '海岛', beach: '滩涂',
+  cave: '洞穴', cavern: '洞穴', underground: '地下', subterranean: '地下', mine: '矿道',
+  snow: '雪原', ice: '冰川', glacier: '冰川', tundra: '冻土', frost: '霜原',
+  volcano: '火山', volcanic: '火山', lava: '熔岩', ash: '灰烬地',
+  ruin: '遗迹', ruins: '遗迹', ancient_ruins: '古迹', battlefield: '古战场',
+  urban: '聚落', city: '城镇', town: '村镇', village: '村落', farmland: '农田',
+  canyon: '峡谷', valley: '山谷', gorge: '峡谷', oasis: '绿洲',
+  all: '全地貌', any: '全地貌', every: '全地貌'
+};
 
 function formatCodexBiomesDisplay(biomeIds, api, rawFallback = '') {
   const ids = Array.isArray(biomeIds) ? biomeIds.filter(Boolean) : [];
@@ -28856,10 +29395,20 @@ function formatCodexBiomesDisplay(biomeIds, api, rawFallback = '') {
       ? api.environment.getBiomeLexicon()
       : null;
     const byId = new Map(Array.isArray(lex) ? lex.map(r => [r.id, r.label]) : []);
-    const labels = ids.map(id => byId.get(id) || id).filter(Boolean);
+    const labels = [...new Set(ids.map(id => {
+      const k = String(id || '').trim();
+      const mapped = byId.get(k) || CODEX_BIOME_CN_FALLBACK[k.toLowerCase()];
+      if (mapped) return mapped;
+      return /^[A-Za-z0-9_:-]+$/.test(k) ? '' : k;
+    }).filter(Boolean))];
     if (labels.length > 0) return labels.join('、');
   }
-  return String(rawFallback || '').trim();
+  const fb = String(rawFallback || '').trim();
+  if (!fb || /^(?:none|null|undefined)$/i.test(fb)) return '';
+  if (/^(?:all|any|every|\*)$/i.test(fb)) return '全地貌';
+  if (CODEX_BIOME_CN_FALLBACK[fb.toLowerCase()]) return CODEX_BIOME_CN_FALLBACK[fb.toLowerCase()];
+  if (/^[A-Za-z0-9_:-]+$/.test(fb)) return '';
+  return fb;
 }
 
 function stripOccultClause(text, occultEnabled = true) {
@@ -33470,9 +34019,39 @@ function createHudAppletRegistry(initialOpts) {
 
     const dc = UI.detailCard;
     if (dc && dc.style) {
+      let bottomClear = 62;
+      const anchor = dc.parentElement || (UI.canvas && UI.canvas.parentElement) || null;
+      const hostW = (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 0;
+      if (hostW > 0 && hostW <= 720) {
+        const ab = UI.astroBar;
+        const hostH = (anchor && (anchor.clientHeight || anchor.offsetHeight)) || 0;
+        const dcTop = 46;
+        let astroH = 0;
+        let astroTopRel = null;
+        if (ab && ab.style && ab.style.display !== 'none') {
+          try {
+            const abRect = typeof ab.getBoundingClientRect === 'function' ? ab.getBoundingClientRect() : null;
+            const aRect = (anchor && typeof anchor.getBoundingClientRect === 'function') ? anchor.getBoundingClientRect() : null;
+            if (abRect && Number.isFinite(abRect.height) && abRect.height > 0) {
+              astroH = Math.ceil(abRect.height);
+              if (aRect && Number.isFinite(aRect.top) && Number.isFinite(abRect.top) && abRect.top > aRect.top) {
+                astroTopRel = abRect.top - aRect.top;
+              }
+            }
+          } catch (e) { /* ignore */ }
+          if (!astroH) astroH = Math.ceil(ab.offsetHeight || 0);
+        }
+        if (astroTopRel != null && hostH > 0) {
+          const maxDetailH = Math.max(140, Math.floor(astroTopRel - dcTop - 10));
+          bottomClear = Math.max(dcTop + 16, Math.ceil(hostH - maxDetailH));
+        } else {
+          bottomClear = dcTop + (astroH > 0 ? astroH + 22 : 16);
+        }
+      }
       if (typeof dc.style.setProperty === 'function') {
         dc.style.setProperty('--aw-card-w', UI.cardWidth + 'px');
         dc.style.setProperty('--aw-card-mh', UI.cardMaxHeightPct + '%');
+        dc.style.setProperty('--aw-detail-bottom-clear', `${bottomClear}px`);
         dc.style.setProperty('--aw-font-scale', String(UI.fontScale));
       } else {
         dc.style.width = UI.cardWidth + 'px';
@@ -41622,10 +42201,44 @@ function creatureResourcePublicSearchText(entry, domainHint) {
   ].filter(Boolean).join(' ');
 }
 
+function creatureResourceSanitizeBadgeLabel(rawText, fallbackCn = '按需唤醒 · 天象伴生') {
+  const s = String(rawText || '').trim();
+  if (!s) return fallbackCn;
+  const MAP = {
+    codex_only: '仅图鉴 · 不随机刷新',
+    plant_pool: '植物随机池',
+    impact_only: '按需唤醒 · 天象伴生',
+    companion: '天象伴生',
+    wild: '野外随机池',
+    all: fallbackCn,
+    any: fallbackCn,
+    none: fallbackCn
+  };
+  if (MAP[s.toLowerCase()]) return MAP[s.toLowerCase()];
+  if (/^[A-Za-z0-9_:-]+$/.test(s)) return fallbackCn;
+  return s;
+}
+
+function creatureResourceSanitizeGeoFieldText(rawText) {
+  const s = String(rawText || '').trim();
+  if (!s || /^(?:none|null|undefined|无)$/i.test(s)) return '';
+  if (/^(?:all|any|every|\*)$/i.test(s)) return '全大陆';
+  const tokens = s.split(/[、,，;；/／]+/).map(t => {
+    const clean = t.trim();
+    if (!clean || /^(?:none|null|undefined)$/i.test(clean)) return '';
+    if (/^(?:all|any|every|\*)$/i.test(clean)) return '全大陆';
+    return /^[A-Za-z0-9_:-]+$/.test(clean) ? '' : clean;
+  }).filter(Boolean);
+  return [...new Set(tokens)].join('、');
+}
+
 function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, revealed, idInfo, pres, api) {
   const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
   const info = idInfo || formatCodexEntryIdentity(entry, isPlant ? 'plant' : 'material', revealed);
   const metaRows = [];
+  const geoTokens = [];
+  let compactBiomeText = '';
+  let compactSeasonText = '';
   const authoredGeo = pres && pres.authoredGeo;
   const geoFieldMap = { '出现大区': 'regions', '出现子区': 'subRegions', '出现城市/区域': 'places' };
   for (const key of creatureResourcePublicFields) {
@@ -41636,25 +42249,35 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
       if (key === '出现大区' && !val) val = creatureResourceAuthoredGeoValue(pres, 'macroScopes');
       if (!val) continue;
     }
-    if ((!val || val === '无') && key !== '时令' && key !== '出现地貌') continue;
     if (key === '时令') {
       const displayVal = creatureResourceFormatPublicSeason(val, entry, pres);
-      if (displayVal) metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(displayVal)}</span></div>`);
+      if (displayVal) {
+        compactSeasonText = displayVal;
+        metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(displayVal)}</span></div>`);
+      }
       continue;
     }
     if (key === '出现地貌') {
       const biomeDisp = formatCodexBiomesDisplay((pres && pres.biomeIds) || (entry && entry.biomeIds), api, val);
-      if (biomeDisp && biomeDisp !== '无') metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(biomeDisp)}</span></div>`);
+      if (biomeDisp && biomeDisp !== '无') {
+        compactBiomeText = biomeDisp;
+        metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(biomeDisp)}</span></div>`);
+      }
       continue;
     }
-    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(val)}</span></div>`);
+    const cleanVal = creatureResourceSanitizeGeoFieldText(val);
+    if (!cleanVal || cleanVal === '无') continue;
+    cleanVal.split('、').forEach(tok => {
+      if (tok && !geoTokens.includes(tok)) geoTokens.push(tok);
+    });
+    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(cleanVal)}</span></div>`);
   }
   const displayTarget = revealed
     ? (resourceRow && (resourceRow.displayName || resourceRow.name) || entry && entry.name || info.displayTitle)
     : info.displayTitle;
   const isGuaranteedHere = creatureResourceHasPresentationDto(pres) && typeof pres.guaranteedHere === 'boolean' ? pres.guaranteedHere : Boolean(resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed));
   const isEligibleHere = creatureResourceHasPresentationDto(pres) && typeof pres.activeHere === 'boolean' ? pres.activeHere : Boolean(resourceRow && resourceRow.eligibleHere !== false);
-  const admBadge = (pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生';
+  const admBadge = creatureResourceSanitizeBadgeLabel(pres && pres.admission && pres.admission.badgeText, '按需唤醒 · 天象伴生');
   const channel = creatureResourceChannelBadge(isPlant, pres, resourceRow, entry);
   const reasonText = isPlant ? creatureResourceProbabilityReasonText(pres) : '';
   const randomOdds = isPlant && pres && pres.randomPoolEligible === true && pres.probabilityReason !== 'impact_guaranteed'
@@ -41675,8 +42298,21 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
     ? `<div><span class="aw-lore-chip">生态频率</span><span data-aw-rarity-source="${esc(pres.rarityLabelSource || 'inferred')}">${esc(rarityLabel)}${raritySourceText[pres.rarityLabelSource] ? ` · ${raritySourceText[pres.rarityLabelSource]}` : ''}</span></div>`
     : '';
   if (rarityRow) metaRows.push(rarityRow);
-  const metaBlock = metaRows.length ? `<div class="aw-lore-meta">${metaRows.join('')}</div>` : '';
-  return `${poolLine}${metaBlock}`;
+
+  const compactParts = [];
+  if (geoTokens.length) compactParts.push(`出没范围：${geoTokens.slice(0, 4).join('、')}`);
+  if (compactBiomeText) compactParts.push(`地貌：${compactBiomeText}`);
+  if (compactSeasonText) compactParts.push(`时令：${compactSeasonText}`);
+  if (isPlant && revealed && rarityLabel && !/^[A-Za-z0-9_:-]+$/.test(String(rarityLabel))) {
+    compactParts.push(`频度：${rarityLabel}`);
+  }
+  const compactLine = compactParts.length
+    ? `<div class="aw-resource-compact-summary" data-aw-resource-compact-summary="1">${esc(compactParts.join(' · '))}</div>`
+    : '';
+  const metaBlock = metaRows.length
+    ? `<details class="aw-lore-details aw-resource-geo-details" data-aw-resource-geo-details="1"><summary class="aw-resource-geo-summary"><span class="aw-resource-geo-summary-title">展开产地与演算详情</span></summary><div class="aw-lore-meta">${metaRows.join('')}</div></details>`
+    : '';
+  return `${poolLine}${compactLine}${metaBlock}`;
 }
 
 function creatureResourceRenderCrossLinkChips(rawVal, attrName = 'data-aw-material-link') {
@@ -41770,7 +42406,12 @@ function creatureResourceProbability(resource, presentation) {
 function creatureResourceAuthoredGeoValue(presentation, key) {
   const geo = presentation && presentation.authoredGeo;
   if (!geo || !Array.isArray(geo[key])) return '';
-  return geo[key].map(value => String(value || '').trim()).filter(Boolean).join('、');
+  return [...new Set(geo[key].map(value => {
+    const s = String(value || '').trim();
+    if (!s || /^(?:none|null|undefined)$/i.test(s)) return '';
+    if (/^(?:all|any|every|\*)$/i.test(s)) return '全大陆';
+    return /^[A-Za-z0-9_:-]+$/.test(s) ? '' : s;
+  }).filter(Boolean))].join('、');
 }
 
 function creatureResourceChineseTerrainLabels(values) {
@@ -41795,11 +42436,27 @@ function creatureResourceTerrainAffinityText(presentation) {
 }
 
 function creatureResourceProbabilityReasonText(presentation) {
-  const reason = presentation && presentation.probabilityReason;
-  if (reason === 'impact_guaranteed') return '伴生必现';
-  if (reason === 'wild_gate_closed') return '野外触发未开启';
-  if (reason === 'not_in_random_pool') return '不进入随机池';
-  if (reason === 'wild_random') return '随机池内';
+  const reason = String((presentation && presentation.probabilityReason) || '').trim();
+  const REASON_CN = {
+    impact_guaranteed: '伴生必现',
+    wild_gate_closed: '野外触发未开启',
+    not_in_random_pool: '不进入随机池',
+    wild_random: '随机池内',
+    geography: '当前地理未覆盖',
+    site: '当前地点未命中',
+    season: '时令月份未命中',
+    period: '昼夜时段未命中',
+    sanctuary: '结界庇护暂不刷新',
+    muted: '手动屏蔽',
+    codex_only: '仅图鉴收录',
+    not_evaluated: '待演算',
+    pool_disabled: '随机池未开启',
+    cooldown: '冷却休眠中',
+    quota: '当轮配额已满'
+  };
+  if (REASON_CN[reason] || REASON_CN[reason.toLowerCase()]) {
+    return REASON_CN[reason] || REASON_CN[reason.toLowerCase()];
+  }
   return '';
 }
 
@@ -42508,19 +43165,58 @@ function createCreatureCodexPage(ctx) {
     if (row && Number.isFinite(Number(row.probability))) return Number(row.probability);
     return 0;
   }
+  const CREATURE_COMPANION_REASON_CN = {
+    muted: '手动屏蔽',
+    sanctuary: '结界庇护暂不显现',
+    geography: '当前地理未覆盖',
+    region: '当前大区未覆盖',
+    subRegion: '当前子区未覆盖',
+    sub_region: '当前子区未覆盖',
+    site: '当前地点未命中',
+    place: '当前地点未命中',
+    city: '当前城市未命中',
+    terrain: '地貌条件未满足',
+    biome: '地貌条件未满足',
+    season: '时令月份未命中',
+    month: '时令月份未命中',
+    period: '昼夜时段未命中',
+    time: '昼夜时段未命中',
+    weather: '缺乏牵引天象',
+    phenology: '缺乏牵引现象',
+    impact: '缺乏牵引天象或现象',
+    cooldown: '伴生冷却休眠中',
+    quota: '当轮伴生配额已满',
+    cap: '当轮伴生配额已满',
+    pool_disabled: '生物生态暂未开启',
+    disabled: '生物生态暂未开启',
+    codex_only: '仅图鉴收录（不随机刷新）',
+    not_in_random_pool: '不进入随机池'
+  };
   function creatureMonsterGeoText(presentation) {
     const geo = presentation && presentation.authoredGeo;
     if (!geo) return '';
-    const pick = key => Array.isArray(geo[key]) ? geo[key].map(value => String(value || '').trim()).filter(Boolean) : [];
-    return [...pick('places'), ...pick('subRegions'), ...pick('regions'), ...pick('macroScopes')].slice(0, 6).join('、');
+    const pick = key => Array.isArray(geo[key])
+      ? geo[key]
+        .map(value => String(value || '').trim())
+        .map(v => (/^(?:all|any|every|\*)$/i.test(v) ? '全大陆' : (/^[A-Za-z0-9_:-]+$/.test(v) ? '' : v)))
+        .filter(Boolean)
+      : [];
+    return [...new Set([...pick('places'), ...pick('subRegions'), ...pick('regions'), ...pick('macroScopes')])].slice(0, 6).join('、');
   }
   function creatureMonsterCompanionStatus(presentation, legacyCompanion = null) {
     if (!presentation || presentation.poolSource !== 'companion') {
       if (!legacyCompanion) return '';
       return legacyCompanion.eligible === true ? '伴生轨门控通过' : '伴生轨门控未通过';
     }
-    if (presentation.companionReason === 'not_evaluated' || presentation.activeHere == null) return '待演算 · 暂无本区伴生评估';
-    if (presentation.companionReason) return `伴生轨暂缓：${presentation.companionReason}`;
+    const rawReason = String(presentation.companionReason || '').trim();
+    if (rawReason === 'not_evaluated' || presentation.activeHere == null) return '待演算 · 暂无本区伴生评估';
+    if (/^(?:eligible|active|matched|pass|passed|ok)$/i.test(rawReason)) return '伴生轨门控通过';
+    if (rawReason) {
+      const cnReason = CREATURE_COMPANION_REASON_CN[rawReason]
+        || CREATURE_COMPANION_REASON_CN[rawReason.toLowerCase()]
+        || (/^[A-Za-z0-9_:-]+$/.test(rawReason) ? '当前条件暂未满足' : rawReason);
+      return `伴生轨暂缓：${cnReason}`;
+    }
     return presentation.activeHere === true ? '伴生轨门控通过' : '伴生轨门控未通过';
   }
   function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0, plantPoolSummary = null) {
@@ -42981,7 +43677,8 @@ function createCreatureCodexPage(ctx) {
       const isMonsterPeeked = Boolean(concealed && cItem === selectedWrapper && (peekView.title || peekView.full));
       const showDirTitle = !concealed || isMonsterPeeked;
       const idInfo = formatCodexEntryIdentity(entry, 'creature', showDirTitle);
-      const catBadge = ({ 传说级: '传说', 事件总纲: '总纲' })[idInfo.macroCategory] || idInfo.macroCategory;
+      const safeMacro = idInfo.macroCategory && !/^[A-Za-z0-9_:-]+$/.test(idInfo.macroCategory) ? idInfo.macroCategory : '未知生物';
+      const catBadge = ({ 传说级: '传说', 事件总纲: '总纲' })[safeMacro] || safeMacro;
       const presentation = creatureMonsterPresentation(entry, api);
       const monsterAdm = (presentation && presentation.admission) || entry.admission || null;
       const poolSource = creatureMonsterPoolSource(entry, api, presentation);
@@ -42989,8 +43686,10 @@ function createCreatureCodexPage(ctx) {
       const isCodexOnlyRow = poolSource === 'codex_only' || creatureMonsterCodexOnly(monsterAdm);
       const monsterProb = creatureMonsterProbability(entry, rows.get(entry.codexId), state, api, presentation);
       const monsterPending = isCompanionRow && presentation?.companionReason === 'not_evaluated';
+      const rawBadgeText = String(monsterAdm?.badgeText || '').trim();
+      const safeCodexOnlyBadge = (!rawBadgeText || /^[A-Za-z0-9_:-]+$/.test(rawBadgeText)) ? '仅图鉴 · 不随机刷新' : rawBadgeText;
       const monsterBadgeHtml = isCodexOnlyRow
-        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm?.badgeText || '仅图鉴 · 不随机刷新')}</span>`
+        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(safeCodexOnlyBadge)}</span>`
         : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">${monsterPending ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(monsterProb))}`}</span>`;
       return {
         id: cItem.pickKey,
@@ -42999,7 +43698,7 @@ function createCreatureCodexPage(ctx) {
         pickAttrValue: cItem.pickKey,
         active: cItem === selectedWrapper,
         locked: !showDirTitle,
-        title: showDirTitle ? entry.name : `??? · 未知${idInfo.macroCategory}`,
+        title: showDirTitle ? entry.name : `??? · 未知${safeMacro}`,
         subtitle: `[${catBadge}] · ${tierLabel(entry)}`,
         badgeHtml: monsterBadgeHtml
       };
@@ -43175,6 +43874,7 @@ function createCreatureCodexPage(ctx) {
         dossierHtml: formatCreatureSections(selected, UI.codexTheme, {
           mode: 'peek',
           canReveal,
+          unlocked: !concealed,
           manual,
           encounter,
           peek: peekView.fields,
@@ -43266,7 +43966,8 @@ function createCreatureCodexPage(ctx) {
     const bindEntryLights = lights[selected.codexId] || {};
     const bindBaseVisual = Boolean(bindUnlockedCard) && (bindExplicitUnmasked !== false || Boolean(bindEntryLights?.manual?.appearance || bindEntryLights?.encounter?.appearance));
     const concealedImg = !Boolean(view.browseAll || bindBaseVisual);
-    const allFragKeys = (selected.fragments || []).map(f => f && f.key).filter(Boolean);
+    const hasMonsterNote = Boolean(selected.travelerNote || (selected.fields && Object.keys(selected.fields).some(k => /(?:手记|背后的故事|传闻|目击记)$/.test(k) && selected.fields[k])));
+    const allFragKeys = [...(selected.fragments || []).map(f => f && f.key).filter(Boolean), ...(hasMonsterNote ? ['travelerNote'] : [])];
     bindDetailEditEntryAction(readerDiv, c, {
       domain: 'creature',
       entry: selected,
@@ -43277,7 +43978,7 @@ function createCreatureCodexPage(ctx) {
       UI, opts, domain: 'creature', domainTitle: selected.category || '生物', pageState,
       entryId: selected.codexId || selected.name, entry: selected, name: selected.name, title: selected.name,
       cuePayload: { domain: 'creature', subkind: 'monster', id: selected.codexId, entry: selected, name: selected.name },
-      masked: concealedImg, onRender: triggerRender, fragmentSelector: '[data-aw-creature-fragment]',
+      masked: concealedImg, onRender: triggerRender, fragmentSelector: '[data-aw-creature-fragment], [data-aw-codex-fragment]',
       onReset: () => {
         if (UI.codexConfirmDialog) return;
         updateFragments(() => {
@@ -43298,8 +43999,8 @@ function createCreatureCodexPage(ctx) {
         const key = button.getAttribute('data-aw-creature-fragment') || button.getAttribute('data-aw-codex-fragment');
         if (!key) return;
         togglePageEntryFragmentPeek(pageState, selected.codexId, key, allFragKeys);
-        setTimeout(() => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
-          .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true }), 0);
+        setTimeout(() => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment], [data-aw-codex-fragment]'))
+          .find(control => String(control.tagName || '').toLowerCase() === 'button' && (control.getAttribute('data-aw-creature-fragment') === key || control.getAttribute('data-aw-codex-fragment') === key))?.focus?.({ preventScroll: true }), 0);
       },
       onShare: () => {
         if (!unlocked[selected.codexId] && !built.creatureCueActive) {
@@ -44525,7 +45226,7 @@ function createMasterControlCodexPage(ctx) {
           ? 'wide'
           : (Math.abs((UI.codexW || 0) - 1280) <= 6 && Math.abs((UI.codexH || 0) - 840) <= 6 ? 'large' : 'custom')));
     const curFontScale = Number.isFinite(UI.fontScale) ? UI.fontScale : 1;
-    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row aw-master-codex-size-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴窗体</span>${[['default','标准'],['wide','宽屏'],['large','巨幅'],['max','铺满'],['center','居中']].map(([id,label]) => `<button type="button" class="aw-chip ${curCodexSizeId === id ? 'aw-chip--on' : ''}" data-aw-master-codex-size="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">全局字号</span>${CODEX_FONT_SCALE_PRESETS.map(([sc,label]) => `<button type="button" class="aw-chip ${Math.abs(curFontScale - sc) < 0.025 ? 'aw-chip--on' : ''}" data-aw-master-fscale="${sc}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode === 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
+    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row aw-master-codex-size-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴窗体</span>${[['default','标准'],['wide','宽屏'],['large','巨幅'],['max','铺满'],['center','居中']].map(([id,label]) => `<button type="button" class="aw-chip ${curCodexSizeId === id ? 'aw-chip--on' : ''}" data-aw-master-codex-size="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">全局字号</span>${CODEX_FONT_SCALE_PRESETS.map(([sc,label]) => `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFontScale, sc) ? 'aw-chip--on' : ''}" data-aw-master-fscale="${sc}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode === 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
       <span class="aw-mod-name">界面布局编辑</span>
       <span class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
@@ -46286,6 +46987,10 @@ function createMapSubRegionHighlight(ctx) {
     ];
   }
 
+  function toImagePx(nx, ny) {
+    return [nx * MAP_IMG_W, ny * MAP_IMG_H];
+  }
+
   function ensureGeoSvgLayer() {
     const UI = getUI();
     const doc = UI.doc, canvas = UI.canvas;
@@ -46382,20 +47087,64 @@ function createMapSubRegionHighlight(ctx) {
 
     if (!awGeoHasHighlightOverlay(UI)) {
       if (svg.innerHTML) svg.innerHTML = '';
+      svg._awGeoStructKey = '';
       svg.style.display = 'none';
       return;
     }
     svg.style.display = 'block';
 
     if (c.geoDevTool && (UI.lassoMode || UI.geoAuditMode || UI.lassoOpen) && typeof c.geoDevTool.renderSvgOverlay === 'function') {
+      svg._awGeoStructKey = '';
       c.geoDevTool.renderSvgOverlay(svg);
       return;
     }
 
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
+    const geoRev = c.opts?.api?.environment?.getGeoRevision?.() || 0;
+    const effK = Math.max(1e-4, Number(UI.k) || 0.25);
+    const ox = Number.isFinite(Number(UI.ox)) ? Number(UI.ox) : 0;
+    const oy = Number.isFinite(Number(UI.oy)) ? Number(UI.oy) : 0;
+    const screenK = Math.max(1e-4, Number(UI.anchorK) || effK);
+    const invK = 1 / screenK;
+    const activeRid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
+    const structKey = `${geoRev}|${UI.continentalMeshOn ? 1 : 0}|${UI.activeHighlightSubId || ''}|${UI.activeHighlightRegionAll ? activeRid : ''}|${markers.length}`;
+    const existingG = typeof svg.querySelector === 'function' ? svg.querySelector('g[data-aw-geo-transform="1"]') : null;
+
+    // Fast 60fps in-place transform path (real DOM): zero innerHTML teardown during pan/zoom!
+    if (existingG && svg._awGeoStructKey === structKey) {
+      const nextTf = `translate(${ox.toFixed(2)}, ${oy.toFixed(2)}) scale(${effK.toFixed(6)})`;
+      if (existingG._awLastTf !== nextTf) {
+        existingG._awLastTf = nextTf;
+        existingG.setAttribute('transform', nextTf);
+      }
+      const prevInvK = Number(svg._awGeoInvK) || 0;
+      if (Math.abs(invK - prevInvK) > 1e-3) {
+        svg._awGeoInvK = invK;
+        if (typeof existingG.querySelectorAll === 'function') {
+          existingG.querySelectorAll('path.aw-geo-envelope').forEach(el => {
+            const isPrim = el.getAttribute('data-aw-geo-primary') === '1';
+            const kind = el.getAttribute('data-aw-geo-kind') || '';
+            el.setAttribute('stroke-width', ((isPrim ? 2.4 : 1.3) * invK).toFixed(2));
+            if (kind === 'empty-warning') el.setAttribute('stroke-dasharray', `${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}`);
+            else if (!isPrim) el.setAttribute('stroke-dasharray', `${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}`);
+          });
+          existingG.querySelectorAll('text.aw-geo-cell-label').forEach(el => {
+            const baseFont = Number(el.getAttribute('data-aw-base-font')) || 9.5;
+            el.setAttribute('font-size', (baseFont * invK).toFixed(2));
+            if (el.style) el.style.strokeWidth = `${(2.6 * invK).toFixed(2)}px`;
+          });
+          existingG.querySelectorAll('circle.aw-geo-pin-halo').forEach(el => {
+            el.setAttribute('r', (7 * invK).toFixed(2));
+            el.setAttribute('stroke-width', (1.6 * invK).toFixed(2));
+          });
+        }
+      }
+      return;
+    }
+
     const draftsMap = getActiveDevDraftsIfEditing();
-    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, c.opts?.api?.environment?.getGeoRevision?.() || 0);
-    const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers, geoRev);
+    const padR = clampUi(105 * effK, 26, 58) / effK;
 
     const specsToDraw = [];
     if (UI.continentalMeshOn) {
@@ -46447,42 +47196,57 @@ function createMapSubRegionHighlight(ctx) {
     specsToDraw.forEach(({ sr, subIdx, isPrimary, showLabel, showPins }) => {
       const col = awGeoGetSubRegionColorStyle(sr.regionId, subIdx, isPrimary);
       const matched = awGeoMatchSubRegionMarkers(sr, markers);
+      const ptsImg = matched.map(m => toImagePx(m.nx, m.ny));
+      const polyImg = (Array.isArray(sr.polygon) && sr.polygon.length >= 3)
+        ? sr.polygon.map(pt => toImagePx(pt[0], pt[1]))
+        : null;
+      const parentReg = REGION_BY_ID[sr.regionId] || REGIONS[0];
+      const anchorImg = parentReg ? toImagePx(parentReg.nx, parentReg.ny) : [120 * invK, 120 * invK];
+      const env = awGeoComputeSubRegionEnvelopePath(ptsImg, padR, { polygonPx: polyImg, anchorPx: anchorImg });
+
       const ptsPx = matched.map(m => toCanvasPx(m.nx, m.ny));
       const polyPx = (Array.isArray(sr.polygon) && sr.polygon.length >= 3)
         ? sr.polygon.map(pt => toCanvasPx(pt[0], pt[1]))
         : null;
-      const parentReg = REGION_BY_ID[sr.regionId] || REGIONS[0];
       const anchorPx = parentReg ? toCanvasPx(parentReg.nx, parentReg.ny) : [120, 120];
-      const env = awGeoComputeSubRegionEnvelopePath(ptsPx, padR, { polygonPx: polyPx, anchorPx });
+      const envScreen = awGeoComputeSubRegionEnvelopePath(ptsPx, clampUi(105 * effK, 26, 58), { polygonPx: polyPx, anchorPx });
 
-      const dashAttr = env.kind === 'empty-warning' ? ' stroke-dasharray="5,4"' : (isPrimary ? '' : ' stroke-dasharray="4,2"');
+      const dashAttr = env.kind === 'empty-warning'
+        ? ` stroke-dasharray="${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}"`
+        : (isPrimary ? '' : ` stroke-dasharray="${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}"`);
       const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : col.fill;
-      const strokeW = isPrimary ? '2.4' : '1.3';
+      const strokeW = ((isPrimary ? 2.4 : 1.3) * invK).toFixed(2);
 
       parts.push(
-        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" data-aw-geo-primary="${isPrimary ? '1' : '0'}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
       );
 
       if (showLabel && Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
         const [cxNorm, cyNorm] = awGeoPolygonCentroid(sr.polygon);
-        const [cxPx, cyPx] = toCanvasPx(cxNorm, cyNorm);
+        const [cxImg, cyImg] = toImagePx(cxNorm, cyNorm);
         const shortName = String(sr.name || sr.id).split(/[与及·(（]/)[0].slice(0, 7);
+        const baseFont = isPrimary ? 11.5 : 9.5;
+        const fontSize = (baseFont * invK).toFixed(2);
+        const haloW = (2.6 * invK).toFixed(2);
         parts.push(
-          `<text class="aw-geo-cell-label" data-aw-geo-label="${esc(sr.id)}" x="${cxPx.toFixed(1)}" y="${cyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="${isPrimary ? '11.5' : '9.5'}" font-weight="${isPrimary ? '800' : '600'}" style="paint-order:stroke;stroke:rgba(255,250,240,0.88);stroke-width:2.6px">${esc(shortName)}</text>`
+          `<text class="aw-geo-cell-label" data-aw-geo-label="${esc(sr.id)}" data-aw-base-font="${baseFont}" x="${cxImg.toFixed(1)}" y="${cyImg.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="${fontSize}" font-weight="${isPrimary ? '800' : '600'}" style="paint-order:stroke;stroke:rgba(255,250,240,0.88);stroke-width:${haloW}px">${esc(shortName)}</text>`
         );
       }
 
       if (showPins) {
         matched.forEach(m => {
-          const [mx, my] = toCanvasPx(m.nx, m.ny);
+          const [mxImg, myImg] = toImagePx(m.nx, m.ny);
           parts.push(
-            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="1.6"/>`
+            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mxImg.toFixed(1)}" cy="${myImg.toFixed(1)}" r="${(7 * invK).toFixed(2)}" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="${(1.6 * invK).toFixed(2)}"/>`
           );
         });
       }
     });
 
-    svg.innerHTML = parts.join('');
+    const tfStr = `translate(${ox.toFixed(2)}, ${oy.toFixed(2)}) scale(${effK.toFixed(6)})`;
+    svg.innerHTML = `<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="${tfStr}">${parts.join('')}</g>`;
+    svg._awGeoStructKey = structKey;
+    svg._awGeoInvK = invK;
   }
 
   return {
@@ -49508,10 +50272,8 @@ function createMapCustomLandmarks(ctx) {
       hostEl.style.display = 'block';
     }
 
-    const canvas = UI.canvas || mountedCanvas;
-    const offX = (canvas && Number.isFinite(canvas.offsetLeft)) ? canvas.offsetLeft : 0;
-    const offY = (canvas && Number.isFinite(canvas.offsetTop)) ? canvas.offsetTop : 0;
-
+    const at = getCanvasToAnchorTransform(UI);
+    UI.anchorTransform = at;
     for (let i = 0; i < cachedItems.length; i++) {
       const lm = cachedItems[i];
       const pinEl = pinElById.get(lm.id);
@@ -49520,8 +50282,8 @@ function createMapCustomLandmarks(ctx) {
       const nx = isDraggingThis ? state.dragPreviewNorm[0] : lm.nx;
       const ny = isDraggingThis ? state.dragPreviewNorm[1] : lm.ny;
       const [cx, cy] = toCanvasPx(nx, ny);
-      const px = cx + offX;
-      const py = cy + offY;
+      const px = at.tx + cx * at.sx;
+      const py = at.ty + cy * at.sy;
       const tf = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`;
       if (pinEl._awLastTf !== tf) {
         pinEl._awLastTf = tf;
@@ -50855,6 +51617,29 @@ function createMapVeilAndFx(ctx) {
     ];
   }
 
+  function toAnchorPx(nx, ny) {
+    if (typeof c.toAnchorPx === 'function') return c.toAnchorPx(nx, ny);
+    return normToAnchorPx(getUI(), nx, ny, MAP_IMG_W, MAP_IMG_H);
+  }
+
+  function computeBadgeMapScale(UI) {
+    const canvas = UI && UI.canvas;
+    const anchor = (canvas && canvas.parentElement) || canvas;
+    const hostW = (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 1200;
+    const isNarrow = hostW > 0 && hostW <= 720;
+    const baseK = (Number.isFinite(UI && UI.estK) && UI.estK > 0)
+      ? UI.estK
+      : awComputeContainFit(canvas, MAP_IMG_W, MAP_IMG_H).k;
+    const effK = (Number.isFinite(UI && UI.anchorK) && UI.anchorK > 0)
+      ? UI.anchorK
+      : (Number.isFinite(UI && UI.k) && UI.k > 0 ? UI.k : baseK);
+    const ratio = baseK > 0 ? (effK / baseK) : 1;
+    const raw = (isNarrow ? 0.78 : 1) * Math.pow(Math.max(0.25, ratio), 0.55);
+    const minS = isNarrow ? 0.64 : 0.72;
+    const maxS = isNarrow ? 1.35 : 1.45;
+    return Number(Math.max(minS, Math.min(maxS, raw)).toFixed(3));
+  }
+
   function closeOtherPanels(keepKey) {
     if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey);
   }
@@ -50972,8 +51757,10 @@ function createMapVeilAndFx(ctx) {
     const UI = getUI();
     const bh = UI.badgesHost;
     if (!bh) return;
+    const mapScale = computeBadgeMapScale(UI);
     if (bh.style && typeof bh.style.setProperty === 'function') {
       bh.style.setProperty('--aw-badge-scale', String(UI.badgeScale));
+      bh.style.setProperty('--aw-badge-map-scale', String(mapScale));
     }
     const theme = UI.badgeTheme || 'serif';
     if (typeof bh.setAttribute === 'function') {
@@ -51383,27 +52170,59 @@ function createMapVeilAndFx(ctx) {
     }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
+    // Read phase: snapshot canvas->anchor transform and viewport bounds ONCE before writing styles
+    const at = getCanvasToAnchorTransform(UI);
+    UI.anchorTransform = at;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
+    const bh = UI.badgesHost;
+    const mapScale = computeBadgeMapScale(UI);
+    const mapScaleStr = String(mapScale);
+    if (bh && bh.style && typeof bh.style.setProperty === 'function' && bh._awLastMapScale !== mapScaleStr) {
+      bh._awLastMapScale = mapScaleStr;
+      bh.style.setProperty('--aw-badge-map-scale', mapScaleStr);
+    }
+    const anchor = (UI.canvas && UI.canvas.parentElement) || null;
+    const anchorW = anchor ? (anchor.clientWidth || anchor.offsetWidth || 0) : 0;
+    const anchorH = anchor ? (anchor.clientHeight || anchor.offsetHeight || 0) : 0;
+    const isNarrowAnchor = anchorW > 0 && anchorW <= 720;
+    const clipPad = isNarrowAnchor ? 16 : 0;
 
+    // Pure write phase: zero layout reads inside loop
     for (const [rid, reg] of Object.entries(snap.regions)) {
       const [px, py] = toCanvasPx(reg.nx, reg.ny);
       const r = reg.hasDisaster ? radiusPx * 1.15 : radiusPx;
+      const pxS = px.toFixed(1), pyS = py.toFixed(1), rS = r.toFixed(1);
       const veil = UI.veilMap[rid];
       if (veil) {
-        veil.setAttribute('cx', px.toFixed(1));
-        veil.setAttribute('cy', py.toFixed(1));
-        veil.setAttribute('r', r.toFixed(1));
+        if (veil._awCx !== pxS) { veil._awCx = pxS; veil.setAttribute('cx', pxS); }
+        if (veil._awCy !== pyS) { veil._awCy = pyS; veil.setAttribute('cy', pyS); }
+        if (veil._awR !== rS) { veil._awR = rS; veil.setAttribute('r', rS); }
       }
       const ring = UI.ringMap[rid];
       if (ring) {
-        ring.setAttribute('cx', px.toFixed(1));
-        ring.setAttribute('cy', py.toFixed(1));
-        ring.setAttribute('r', (r * 0.72).toFixed(1));
+        const rrS = (r * 0.72).toFixed(1);
+        if (ring._awCx !== pxS) { ring._awCx = pxS; ring.setAttribute('cx', pxS); }
+        if (ring._awCy !== pyS) { ring._awCy = pyS; ring.setAttribute('cy', pyS); }
+        if (ring._awR !== rrS) { ring._awR = rrS; ring.setAttribute('r', rrS); }
       }
       const badge = UI.badgeMap[rid];
       if (badge) {
-        badge.style.left = px.toFixed(1) + 'px';
-        badge.style.top = py.toFixed(1) + 'px';
+        const ax = at.tx + px * at.sx;
+        const ay = at.ty + py * at.sy;
+        const lx = ax.toFixed(1) + 'px';
+        const ty = ay.toFixed(1) + 'px';
+        if (badge._awL !== lx) { badge._awL = lx; badge.style.left = lx; }
+        if (badge._awT !== ty) { badge._awT = ty; badge.style.top = ty; }
+        if (anchorW > 0 && anchorH > 0) {
+          const outOfView = ax < clipPad || ax > anchorW - clipPad || ay < clipPad || ay > anchorH - clipPad;
+          const nextVis = outOfView ? 'hidden' : '';
+          if (badge._awVis !== nextVis) {
+            badge._awVis = nextVis;
+            badge.style.visibility = nextVis;
+            if (outOfView) badge.style.pointerEvents = 'none';
+            else if (!UI.lassoOpen) badge.style.pointerEvents = '';
+          }
+        }
       }
     }
   }
@@ -51803,6 +52622,7 @@ function createMapVeilAndFx(ctx) {
         renderAstroBar();
       };
     }
+    if (typeof c.applyCardSizing === 'function') c.applyCardSizing();
   }
 
   function unmountFrom(canvas) {
@@ -53095,7 +53915,7 @@ function createMapModulesAndSettings(ctx) {
     const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
     const lmMode = UI.landmarkDisplayMode || 'always';
     const lmModeText = lmMode === 'hidden' ? '隐藏' : (lmMode === 'near' ? '仅近景 (>=1.5x)' : '常显');
-    const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
+    const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale >= 1.19 ? '特大' : (UI.fontScale >= 1.06 ? '大' : '标准'));
     let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">世界视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
 
     html += `<div class="aw-set-row">
@@ -53138,8 +53958,9 @@ function createMapModulesAndSettings(ctx) {
       <div class="aw-set-head"><span>窗口文字大小</span><span class="aw-set-val">${fontText}</span></div>
       <div class="aw-chip-row">
         <button type="button" class="aw-chip ${UI.fontScale < 0.95 ? 'aw-chip--on' : ''}" data-aw-act="font-0.9">小</button>
-        <button type="button" class="aw-chip ${UI.fontScale >= 0.95 && UI.fontScale <= 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1">适中</button>
-        <button type="button" class="aw-chip ${UI.fontScale > 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1.15">大</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 0.95 && UI.fontScale < 1.06 ? 'aw-chip--on' : ''}" data-aw-act="font-1">标准</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 1.06 && UI.fontScale < 1.19 ? 'aw-chip--on' : ''}" data-aw-act="font-1.12">大</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 1.19 ? 'aw-chip--on' : ''}" data-aw-act="font-1.25">特大</button>
       </div>
     </div>`;
 
@@ -53242,7 +54063,14 @@ function createMapModulesAndSettings(ctx) {
             renderSettingsPop(true);
           }
         } else if (act.startsWith('font-')) {
-          UI.fontScale = Number(act.slice(5)) || 1;
+          const nextScale = Number(act.slice(5)) || 1;
+          UI.fontScale = nextScale;
+          if (UI.codexModal && UI.codexModal.style && typeof UI.codexModal.style.setProperty === 'function') {
+            UI.codexModal.style.setProperty('--aw-font-scale', String(nextScale));
+          }
+          if (UI.overlayHost && UI.overlayHost.style && typeof UI.overlayHost.style.setProperty === 'function') {
+            UI.overlayHost.style.setProperty('--aw-font-scale', String(nextScale));
+          }
           savePrefs();
           applyCardSizing();
           renderSettingsPop(true);
@@ -58900,7 +59728,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const savePrefs = () => saveUiPrefs(host, UI);
   const normalizeTab = id => (id === 'phenomena' ? 'phenology' : id);
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
-  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
+  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, IMG_W, IMG_H), renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
   registerBuiltinCodexPages(ctx, pageRegistry);
@@ -58966,17 +59794,9 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f); veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f);
     if (UI.codexOpen || (UI.codexModal && UI.codexModal.style.display !== 'none')) renderCodexModal(f); hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
-  function syncNow() {
-    if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
-  }
+  function syncNow() { if (UI.destroyed || !UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; const pSig = UI._lastTransformSig || ''; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) { const nSig = getMapTransformSignature(UI); if (nSig !== pSig || !UI._hasPositionedOnce) { UI._lastTransformSig = nSig; UI._hasPositionedOnce = true; veilAndFx.positionOverlayElements(); } } }
   function disconnectMapObserver() { if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } }
-  function attachObserver() {
-    disconnectMapObserver();
-    const ov = UI.overlayHost, Win = UI.doc?.defaultView; if (!ov || !Win?.MutationObserver) return;
-    UI.observer = new Win.MutationObserver(() => syncNow());
-    for (const r of UI.refEls) { try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } }
-    try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
-  } function resetMap() {
+  function attachObserver() { disconnectMapObserver(); UI.observer = observeMapTransformTargets(UI, syncNow); } function resetMap() {
     veilAndFx.stopFxLoop(); disconnectMapObserver(); veilAndFx.unmountFrom(UI.canvas);
     const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex && UI.codexModal) { destroyWorkbenchShell(UI.codexModal._awShell); disposeCodexModalHost(UI.codexModal); UI.codexModal.remove?.(); } Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   } const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
@@ -59001,7 +59821,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const m = findMap(), mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
     const mapLost = Boolean((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected));
     const tickDigest = JSON.stringify([UI.codexOpen, UI.msgId, UI.codexOpen ? UI.codexDomain : 'closed', UI.snapshot?.awaitingWorldTime, UI.snapshot?.time, UI.snapshot?.ephemeris?.benchmark?.timeText, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]);
-    if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { schedule(); return; }
+    if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { if (UI.doc && UI.canvas) syncNow(); schedule(); return; }
     UI._lastTickDigest = tickDigest; hudRegistry.syncHostCodexShortcuts(ctx);
     try {
       if (mapLost) resetMap();
@@ -59016,7 +59836,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
         if (UI.codexOpen || !UI.codexModal || mapChanged) ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
-          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI, opts.api); if (UI.refEls.length >= 2) attachObserver(); }
+          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI, opts.api); attachObserver(); } else if (!UI.observer) attachObserver();
           resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow); renderAll(false);
         }
       } else if (UI.codexOpen) renderCodexModal(false);

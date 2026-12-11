@@ -706,9 +706,37 @@ function setupMapRefs(host, UI, api) {
   const hostEl = UI.overlayHost;
   const doc = UI.doc;
   let markers = [];
+  const seenMarkerIds = new Set();
+  const seenMarkerKeys = new Set();
+  const pushMarkerRows = rows => {
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const rid = row.id ? String(row.id) : '';
+      const pos = row.position && typeof row.position === 'object' ? row.position : row;
+      const rnx = num(pos.nx), rny = num(pos.ny);
+      const rKey = `${String(row.name || '').trim()}|${rnx != null ? rnx.toFixed(5) : ''}|${rny != null ? rny.toFixed(5) : ''}`;
+      if (rid && seenMarkerIds.has(rid)) continue;
+      if (!rid && rKey && seenMarkerKeys.has(rKey)) continue;
+      if (rid) seenMarkerIds.add(rid);
+      if (rKey) seenMarkerKeys.add(rKey);
+      markers.push(row);
+    }
+  };
+  try { pushMarkerRows(api?.environment?.listMapMarkers?.()); } catch (e) { /* ignore */ }
   try {
-    markers = api?.environment?.listLandmarks?.() || [];
-  } catch (e) { markers = []; }
+    const win = (doc && doc.defaultView) || null;
+    const getVarsFn = (host && typeof host.getVariables === 'function' && host.getVariables)
+      || (host && host.TavernHelper && typeof host.TavernHelper.getVariables === 'function' && host.TavernHelper.getVariables)
+      || (win && typeof win.getVariables === 'function' && win.getVariables)
+      || (win && win.TavernHelper && typeof win.TavernHelper.getVariables === 'function' && win.TavernHelper.getVariables)
+      || null;
+    if (getVarsFn) {
+      const charVars = getVarsFn({ type: 'character' });
+      if (charVars && Array.isArray(charVars.map_markers)) pushMarkerRows(charVars.map_markers);
+    }
+  } catch (e) { /* ignore */ }
+  try { pushMarkerRows(api?.environment?.listLandmarks?.()); } catch (e) { /* ignore */ }
 
   const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')
     ? Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'))
@@ -743,8 +771,9 @@ function setupMapRefs(host, UI, api) {
   const usedDomEls = new Set();
   for (let idx = 0; idx < markers.length; idx++) {
     const m = markers[idx];
-    if (!m || !m.name || !m.position) continue;
-    const nx = num(m.position.nx), ny = num(m.position.ny);
+    if (!m || !m.name) continue;
+    const pos = m.position && typeof m.position === 'object' ? m.position : m;
+    const nx = num(pos.nx), ny = num(pos.ny);
     if (nx == null || ny == null) continue;
     const rawName = String(m.name);
     const rawStem = stripParen(rawName);
@@ -826,39 +855,289 @@ function collectMapRefs(UI) {
     if (UI) UI.refEls = [];
     return [];
   }
+  const canvas = UI.canvas;
+  let cRect = null, cw = 0, ch = 0, rectReady = false;
+  const ensureCanvasRect = () => {
+    if (rectReady) return Boolean(cRect);
+    rectReady = true;
+    if (canvas && typeof canvas.getBoundingClientRect === 'function') {
+      try {
+        const r = canvas.getBoundingClientRect();
+        cw = canvas.clientWidth || canvas.offsetWidth || (r ? r.width : 0);
+        ch = canvas.clientHeight || canvas.offsetHeight || (r ? r.height : 0);
+        if (r && r.width > 0 && r.height > 0 && cw > 0 && ch > 0) cRect = r;
+      } catch (e) { /* ignore */ }
+    }
+    return Boolean(cRect);
+  };
   return UI.refEls.map(r => {
-    r.left = num(r.el.style.left);
-    r.top = num(r.el.style.top);
+    const el = r.el;
+    const rawLeft = el && el.style ? num(el.style.left) : null;
+    const rawTop = el && el.style ? num(el.style.top) : null;
+    const tf = el && el.style ? awParseCssTransform2d(el.style.transform) : null;
+    // Fast zero-reflow path: pure inline left/top and/or translate transform
+    if (rawLeft != null || rawTop != null || tf) {
+      r.left = (rawLeft != null ? rawLeft : 0) + (tf ? tf.tx : 0);
+      r.top = (rawTop != null ? rawTop : 0) + (tf ? tf.ty : 0);
+      return r;
+    }
+    // Fallback when markers are positioned via CSS classes without inline left/top/transform
+    if (ensureCanvasRect() && el && typeof el.getBoundingClientRect === 'function') {
+      try {
+        const rr = el.getBoundingClientRect();
+        const looksReal = rr && rr.width > 0 && rr.height > 0 && rr.width < cRect.width * 0.5 && rr.height < cRect.height * 0.5;
+        if (looksReal) {
+          const cx = (rr.left + rr.width / 2 - cRect.left) * (cw / cRect.width);
+          const cy = (rr.top + rr.height / 2 - cRect.top) * (ch / cRect.height);
+          r.left = cx - (r.hw || 0);
+          r.top = cy - (r.hh || 0);
+          return r;
+        }
+      } catch (e) { /* ignore */ }
+    }
+    r.left = null;
+    r.top = null;
     return r;
-  }).filter(r => r.left != null && r.top != null);
+  }).filter(r => r.left != null && r.top != null && Number.isFinite(r.left) && Number.isFinite(r.top));
 }
 
-function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
+function awParseCssTransform2d(rawTransform) {
+  const s = String(rawTransform || '').trim();
+  if (!s || s === 'none') return null;
+  let scale = 1, tx = 0, ty = 0, matched = false;
+  const mat3d = s.match(/matrix3d\(\s*([^)]+)\)/i);
+  if (mat3d) {
+    const vals = mat3d[1].split(',').map(v => Number(v.trim()));
+    if (vals.length === 16 && vals.every(Number.isFinite)) {
+      const sc = Math.hypot(vals[0], vals[1]);
+      if (sc > 0) {
+        scale = sc; tx = vals[12]; ty = vals[13]; matched = true;
+      }
+    }
+  }
+  const mat = !matched && s.match(/matrix\(\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*\)/i);
+  if (mat) {
+    const a = Number(mat[1]), b = Number(mat[2]), e = Number(mat[5]), f = Number(mat[6]);
+    const sc = Math.hypot(a, b);
+    if (Number.isFinite(sc) && sc > 0 && Number.isFinite(e) && Number.isFinite(f)) {
+      scale = sc; tx = e; ty = f; matched = true;
+    }
+  }
+  if (!matched) {
+    const tr = s.match(/translate(?:3d)?\(\s*([+-]?\d*\.?\d+)px(?:\s*,\s*([+-]?\d*\.?\d+)px)?/i);
+    const scMatch = s.match(/scale\(\s*([+-]?\d*\.?\d+)/i);
+    if (scMatch) {
+      const sc = Number(scMatch[1]);
+      if (Number.isFinite(sc) && sc > 0) { scale = sc; matched = true; }
+    }
+    if (tr) {
+      const x = Number(tr[1]), y = tr[2] != null ? Number(tr[2]) : 0;
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        const scaleBeforeTranslate = Boolean(scMatch && scMatch.index < tr.index);
+        tx = scaleBeforeTranslate ? x * scale : x;
+        ty = scaleBeforeTranslate ? y * scale : y;
+        matched = true;
+      }
+    }
+  }
+  if (!matched) return null;
+  return { scale, tx, ty, isIdentity: Math.abs(scale - 1) < 1e-4 && Math.abs(tx) < 0.05 && Math.abs(ty) < 0.05 };
+}
+
+function awParseTransformOriginAxis(token, size) {
+  const t = String(token || '').trim().toLowerCase();
+  if (!t || t === 'center') return size / 2;
+  if (t === 'left' || t === 'top') return 0;
+  if (t === 'right' || t === 'bottom') return size;
+  if (t.endsWith('%')) {
+    const p = parseFloat(t);
+    return Number.isFinite(p) ? (size * p) / 100 : size / 2;
+  }
+  const px = parseFloat(t);
+  return Number.isFinite(px) ? px : size / 2;
+}
+
+function awParseTransformOrigin(rawOrigin, w, h) {
+  const s = String(rawOrigin || '').trim();
+  if (!s) return [w / 2, h / 2];
+  const parts = s.split(/\s+/);
+  return [
+    awParseTransformOriginAxis(parts[0], w),
+    awParseTransformOriginAxis(parts.length > 1 ? parts[1] : parts[0], h)
+  ];
+}
+
+function getCanvasToAnchorTransform(UI) {
   const canvas = UI && UI.canvas;
+  if (!canvas) return { sx: 1, sy: 1, tx: 0, ty: 0, offX: 0, offY: 0, cssScale: 1 };
+  const anchor = canvas.parentElement;
+  const rawOffX = Number.isFinite(canvas.offsetLeft) ? canvas.offsetLeft : 0;
+  const rawOffY = Number.isFinite(canvas.offsetTop) ? canvas.offsetTop : 0;
+  const cw = canvas.clientWidth || canvas.offsetWidth || 0;
+  const ch = canvas.clientHeight || canvas.offsetHeight || 0;
+  const rawCss = (canvas.style && canvas.style.transform) || '';
+  const cssTf = awParseCssTransform2d(rawCss);
+
+  // Fast zero-reflow path: standard OSD canvas with no CSS transform and anchor as offsetParent
+  if ((!cssTf || cssTf.isIdentity) && (!anchor || canvas.offsetParent === anchor || !canvas.offsetParent)) {
+    return { sx: 1, sy: 1, tx: rawOffX, ty: rawOffY, offX: rawOffX, offY: rawOffY, cssScale: 1 };
+  }
+
+  if (anchor && typeof canvas.getBoundingClientRect === 'function' && typeof anchor.getBoundingClientRect === 'function') {
+    try {
+      const cRect = canvas.getBoundingClientRect();
+      const aRect = anchor.getBoundingClientRect();
+      if (cRect && aRect && cRect.width > 0 && cRect.height > 0 && aRect.width > 0 && aRect.height > 0) {
+        const effCw = cw || cRect.width;
+        const effCh = ch || cRect.height;
+        const aw = anchor.clientWidth || anchor.offsetWidth || aRect.width;
+        const ah = anchor.clientHeight || anchor.offsetHeight || aRect.height;
+        const aInvX = aw / aRect.width;
+        const aInvY = ah / aRect.height;
+        const rectSx = (cRect.width / effCw) * aInvX;
+        const rectSy = (cRect.height / effCh) * aInvY;
+        const rectTx = (cRect.left - aRect.left) * aInvX;
+        const rectTy = (cRect.top - aRect.top) * aInvY;
+        const mockIgnoredCss = Boolean(cssTf && !cssTf.isIdentity && Math.abs(rectSx - 1) < 1e-4 && Math.abs(rectSy - 1) < 1e-4 && Math.abs(rectTx) < 0.05 && Math.abs(rectTy) < 0.05);
+        const mockIgnoredOff = Boolean((rawOffX !== 0 || rawOffY !== 0) && (!cssTf || cssTf.isIdentity) && Math.abs(rectTx) < 0.05 && Math.abs(rectTy) < 0.05);
+        if (!mockIgnoredCss && !mockIgnoredOff && Number.isFinite(rectSx) && Number.isFinite(rectSy) && rectSx > 0 && rectSy > 0) {
+          return { sx: rectSx, sy: rectSy, tx: rectTx, ty: rectTy, offX: rawOffX, offY: rawOffY, cssScale: (rectSx + rectSy) / 2 };
+        }
+      }
+    } catch (e) { /* fall through to analytic transform */ }
+  }
+
+  if (cssTf && !cssTf.isIdentity) {
+    const [origX, origY] = awParseTransformOrigin(canvas.style && canvas.style.transformOrigin, cw, ch);
+    const s = cssTf.scale;
+    const tx = rawOffX + origX * (1 - s) + cssTf.tx;
+    const ty = rawOffY + origY * (1 - s) + cssTf.ty;
+    return { sx: s, sy: s, tx, ty, offX: rawOffX, offY: rawOffY, cssScale: s };
+  }
+  return { sx: 1, sy: 1, tx: rawOffX, ty: rawOffY, offX: rawOffX, offY: rawOffY, cssScale: 1 };
+}
+
+function awSyncAnchorTransform(UI) {
+  if (!UI) return null;
+  const at = getCanvasToAnchorTransform(UI);
+  UI.anchorTransform = at;
+  const k = Number(UI.k) || 0;
+  const ox = Number(UI.ox) || 0;
+  const oy = Number(UI.oy) || 0;
+  UI.anchorK = k * ((at.sx + at.sy) / 2);
+  UI.anchorOx = at.tx + ox * at.sx;
+  UI.anchorOy = at.ty + oy * at.sy;
+  return at;
+}
+
+function getMapTransformSignature(UI) {
+  if (!UI) return '';
+  const at = UI.anchorTransform || getCanvasToAnchorTransform(UI);
+  return [
+    (Number(UI.k) || 0).toFixed(5),
+    (Number(UI.ox) || 0).toFixed(2),
+    (Number(UI.oy) || 0).toFixed(2),
+    (Number(at.sx) || 1).toFixed(4),
+    (Number(at.sy) || 1).toFixed(4),
+    (Number(at.tx) || 0).toFixed(2),
+    (Number(at.ty) || 0).toFixed(2)
+  ].join('|');
+}
+
+function awQueryMapStageImage(canvas) {
+  if (!canvas || typeof canvas.querySelector !== 'function') return null;
+  try {
+    return canvas.querySelector('img[data-aw-map-img], .osd-world-image, .host-world-image, .map-stage-img');
+  } catch (e) {
+    return null;
+  }
+}
+
+function awIsOwnOverlayNode(node) {
+  let el = node;
+  let guard = 0;
+  while (el && guard++ < 8) {
+    const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
+    if (typeof id === 'string' && id.startsWith('__aw_')) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function observeMapTransformTargets(UI, onSync) {
+  if (!UI || typeof onSync !== 'function') return null;
+  const cv = UI.canvas, ov = UI.overlayHost, Win = UI.doc && UI.doc.defaultView;
+  if ((!cv && !ov) || !Win || typeof Win.MutationObserver !== 'function') return null;
+  const observer = new Win.MutationObserver(mutations => {
+    if (Array.isArray(mutations) && mutations.length > 0 && mutations.every(m => awIsOwnOverlayNode(m.target))) return;
+    onSync();
+  });
+  const observed = new Set();
+  const watch = (el, opts) => {
+    if (!el || observed.has(el)) return;
+    observed.add(el);
+    try { observer.observe(el, opts); } catch (e) { /* ignore */ }
+  };
+  watch(cv, { attributes: true, attributeFilter: ['style', 'class'] });
+  const hasRefEls = Array.isArray(UI.refEls) && UI.refEls.length >= 2;
+  if (hasRefEls) {
+    for (const r of UI.refEls) {
+      if (r && r.el) watch(r.el, { attributes: true, attributeFilter: ['style'] });
+    }
+    if (ov) watch(ov, { childList: true, attributes: true, attributeFilter: ['style'] });
+  } else if (ov) {
+    watch(ov, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+  }
+  const stageImg = awQueryMapStageImage(cv);
+  if (stageImg) {
+    watch(stageImg, { attributes: true, attributeFilter: ['style', 'class'] });
+    if (stageImg.parentElement && stageImg.parentElement !== cv && stageImg.parentElement !== ov) {
+      watch(stageImg.parentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+  }
+  return observer;
+}
+
+function awComputeContainFit(canvas, imgW = 4864, imgH = 2774) {
   let W = (canvas && (canvas.clientWidth || canvas.offsetWidth)) || 0;
   let H = (canvas && (canvas.clientHeight || canvas.offsetHeight)) || 0;
   if ((!W || !H) && canvas && typeof canvas.getBoundingClientRect === 'function') {
     try {
       const r = canvas.getBoundingClientRect();
-      if (r && r.width > 0 && r.height > 0) {
-        W = r.width;
-        H = r.height;
-      }
+      if (r && r.width > 0 && r.height > 0) { W = r.width; H = r.height; }
     } catch (e) { /* ignore */ }
   }
-  if (!W || !H) {
-    W = 1200;
-    H = 800;
-  }
+  if (!W || !H) { W = 1200; H = 800; }
   const aspect = imgW / imgH;
   const fitW = Math.min(W, H * aspect);
   const fitH = fitW / aspect;
   const k = fitW / imgW;
-  if (!isFinite(k) || k <= 0) return false;
-  UI.k = k;
-  UI.ox = (W - fitW) / 2;
-  UI.oy = (H - fitH) / 2;
-  UI.estSize = { w: W, h: H };
+  return { W, H, k, ox: (W - fitW) / 2, oy: (H - fitH) / 2 };
+}
+
+function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
+  if (!UI) return false;
+  const fit = awComputeContainFit(UI.canvas, imgW, imgH);
+  if (!isFinite(fit.k) || fit.k <= 0) return false;
+  UI.estK = fit.k;
+  UI.estOx = fit.ox;
+  UI.estOy = fit.oy;
+  UI.estSize = { w: fit.W, h: fit.H };
+  const hasRecentLive = Boolean(
+    !UI.estimated &&
+    (UI.transformMode === 'osd-viewport' || UI.transformMode === 'dom-refs' || UI.transformMode === 'img-rect' || UI.transformMode === 'canvas-style') &&
+    Number.isFinite(UI.k) && UI.k > 0 &&
+    Number.isFinite(UI.ox) && Number.isFinite(UI.oy) &&
+    (!UI._lastLiveTransformAt || (Date.now() - UI._lastLiveTransformAt) <= 1500)
+  );
+  if (hasRecentLive) {
+    awSyncAnchorTransform(UI);
+    return false;
+  }
+  UI.k = fit.k;
+  UI.ox = fit.ox;
+  UI.oy = fit.oy;
+  awSyncAnchorTransform(UI);
   return true;
 }
 
@@ -867,8 +1146,16 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   const canvas = UI.canvas;
   const anchor = canvas && canvas.parentElement;
   const win = (UI.doc && UI.doc.defaultView) || host || null;
+  const canvasCssTf = canvas && canvas.style ? awParseCssTransform2d(canvas.style.transform) : null;
+  const fit = awComputeContainFit(canvas, imgW, imgH);
+  if (Number.isFinite(fit.k) && fit.k > 0) {
+    UI.estK = fit.k;
+    UI.estOx = fit.ox;
+    UI.estOy = fit.oy;
+    UI.estSize = { w: fit.W, h: fit.H };
+  }
 
-  // Tier 1: OpenSeadragon Viewer instance direct read
+  // Tier 1: OpenSeadragon Viewer instance direct read (canvas-local coordinates)
   const viewerCandidates = [
     UI.osdViewer,
     canvas && canvas._osdViewer,
@@ -915,33 +1202,64 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
         UI.oy = p0.y;
         UI.estimated = false;
         UI.transformMode = 'osd-viewport';
+        UI._lastLiveTransformAt = Date.now();
+        awSyncAnchorTransform(UI);
         return true;
       }
     } catch (e) { /* try next tier */ }
   }
 
-  // Tier 2: DOM landmark references least-squares fit
+  // Tier 2: DOM landmark references least-squares fit (canvas-local space; never pre-multiply canvasCssTf)
   const rs = collectMapRefs(UI);
   if (rs.length >= 2) {
     const solved = solveOsdLinear(rs, { imgW, imgH });
     if (solved && Number.isFinite(solved.k) && solved.k > 0) {
-      UI.k = solved.k;
-      UI.ox = solved.ox;
-      UI.oy = solved.oy;
+      // Cross-check against stage image when available (guards against hosts setting both left/top & transform on markers)
+      let usedStageImg = false;
+      const stageImg = awQueryMapStageImage(canvas);
+      if (stageImg && typeof stageImg.getBoundingClientRect === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+        try {
+          const cRect = canvas.getBoundingClientRect();
+          const iRect = stageImg.getBoundingClientRect();
+          if (cRect && iRect && cRect.width > 0 && cRect.height > 0 && iRect.width > 20) {
+            const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
+            const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
+            const sx = cw / cRect.width;
+            const sy = ch / cRect.height;
+            const imgK = (iRect.width * sx) / imgW;
+            const imgOx = (iRect.left - cRect.left) * sx;
+            const imgOy = (iRect.top - cRect.top) * sy;
+            if (Number.isFinite(imgK) && imgK > 0 && (Math.abs(imgK - solved.k) / Math.max(imgK, 1e-4) > 0.02 || Math.hypot(imgOx - solved.ox, imgOy - solved.oy) > 4)) {
+              UI.k = imgK;
+              UI.ox = imgOx;
+              UI.oy = imgOy;
+              UI.transformMode = 'img-rect';
+              usedStageImg = true;
+            }
+          }
+        } catch (e) { /* keep solved */ }
+      }
+      if (!usedStageImg) {
+        UI.k = solved.k;
+        UI.ox = solved.ox;
+        UI.oy = solved.oy;
+        UI.transformMode = 'dom-refs';
+      }
       UI.estimated = false;
-      UI.transformMode = 'dom-refs';
+      UI._lastLiveTransformAt = Date.now();
+      awSyncAnchorTransform(UI);
       return true;
     }
   }
 
-  // Tier 3: Map stage image bounding rect direct measurement
-  if (canvas && typeof canvas.querySelector === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+  // Tier 3: Map stage image bounding rect direct measurement (canvas-local coordinates)
+  if (canvas && typeof canvas.getBoundingClientRect === 'function') {
     try {
-      const stageImg = canvas.querySelector('img[data-aw-map-img], .osd-world-image, .map-stage-img');
+      const stageImg = awQueryMapStageImage(canvas);
       if (stageImg && typeof stageImg.getBoundingClientRect === 'function') {
         const cRect = canvas.getBoundingClientRect();
         const iRect = stageImg.getBoundingClientRect();
-        if (cRect && iRect && cRect.width > 0 && iRect.width > 20) {
+        if (cRect && iRect && cRect.width > 0 && cRect.height > 0 && iRect.width > 20) {
           const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
           const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
           const sx = cw / cRect.width;
@@ -951,16 +1269,36 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
           UI.oy = (iRect.top - cRect.top) * sy;
           UI.estimated = false;
           UI.transformMode = 'img-rect';
+          UI._lastLiveTransformAt = Date.now();
+          awSyncAnchorTransform(UI);
           return true;
         }
       }
     } catch (e) { /* try next tier */ }
   }
 
-  // Tier 4: Real-time container contain-fit fallback (never locks on stale cache)
+  // Tier 2.5: Explicit CSS transform on .openseadragon-canvas (canvas-local stays contain-fit; anchorTransform carries CSS transform)
+  if (canvasCssTf && !canvasCssTf.isIdentity) {
+    if (Number.isFinite(fit.k) && fit.k > 0) {
+      UI.k = fit.k;
+      UI.ox = fit.ox;
+      UI.oy = fit.oy;
+      UI.estimated = false;
+      UI.transformMode = 'canvas-style';
+      UI._lastLiveTransformAt = Date.now();
+      awSyncAnchorTransform(UI);
+      return true;
+    }
+  }
+
+  // Tier 4: Real-time container contain-fit fallback (never overwrites recent live transform)
   if (estimateMapTransform(UI, imgW, imgH)) {
     UI.estimated = true;
     UI.transformMode = 'estimated-fit';
+    return true;
+  }
+  if (!UI.estimated && Number.isFinite(UI.k) && UI.k > 0) {
+    awSyncAnchorTransform(UI);
     return true;
   }
   return false;
@@ -991,6 +1329,20 @@ function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
   const ox = Number(UI && UI.ox) || 0;
   const oy = Number(UI && UI.oy) || 0;
   return [k * (Number(nx) * imgW) + ox, k * (Number(ny) * imgH) + oy];
+}
+
+function normToCanvasLocalPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  return normToCanvasPx(UI, nx, ny, imgW, imgH);
+}
+
+function canvasLocalToAnchorPx(UI, cx, cy) {
+  const at = getCanvasToAnchorTransform(UI);
+  return [at.tx + cx * at.sx, at.ty + cy * at.sy];
+}
+
+function normToAnchorPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  const [cx, cy] = normToCanvasLocalPx(UI, nx, ny, imgW, imgH);
+  return canvasLocalToAnchorPx(UI, cx, cy);
 }
 
 function clientToCanvasPx(UI, clientX, clientY) {
@@ -1031,6 +1383,7 @@ module.exports = {
   findMapInHost,
   solveOsdLinear,
   setupMapRefs,
+  estimateMapTransform,
   resolveLiveMapTransform,
   releaseLiveMapTransformHook,
   detectMapMessageId,
@@ -1039,6 +1392,13 @@ module.exports = {
   mountOverlayPortal,
   syncThemeVariablesTo,
   normToCanvasPx,
+  normToCanvasLocalPx,
+  canvasLocalToAnchorPx,
+  normToAnchorPx,
+  getCanvasToAnchorTransform,
+  getMapTransformSignature,
+  observeMapTransformTargets,
+  awComputeContainFit,
   clientToCanvasPx,
   canvasPxToNorm
 };

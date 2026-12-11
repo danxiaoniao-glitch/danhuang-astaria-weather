@@ -15,7 +15,7 @@ const entryName = '流星雨';
 
 function createFixture(t) {
   const rows = structuredClone(Object.values(worldbook.entries));
-  const row = rows.find(entry => entry.comment === '[DLC][总集][天象]');
+  const row = rows.find(entry => /^\[DLC\]\[总集\]\[天象\](?:第一卷)?$/.test(entry.comment));
   assert.ok(row, 'the real fixture contains the weather pack');
   assert.ok(row.content.split(/\r?\n/).includes(`=== [DLC][天气][${entryName}] ===`),
     'the weather pack contains the target card');

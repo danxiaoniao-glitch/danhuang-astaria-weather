@@ -1144,6 +1144,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           STATE.creature.enabled = prefsStore.get('modCreature');
           STATE.textFloatCtrl?.refresh();
           STATE.memoBookCtrl?.refresh();
+          if (partial && Object.prototype.hasOwnProperty.call(partial, 'occultSystemEnabled')) {
+            await syncOccultWorldbooks(h, prefsStore.get('occultSystemEnabled') === true);
+          }
           await resync();
           return prefsStore.snapshot();
         }

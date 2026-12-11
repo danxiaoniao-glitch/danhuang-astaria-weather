@@ -242,7 +242,26 @@ function loreDistillFallbackBrief(entry) {
   return pub || cleanSummary || `${entry.name || '词条'}已显现。`;
 }
 
-function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false, occultEnabled = true, occultProperty = undefined } = {}) {
+function resolveCreatureTravelerNote(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const fields = (entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
+  let text = String(entry.travelerNote || '').trim();
+  let label = String(entry.travelerNoteLabel || '').trim();
+  if (!text) {
+    for (const [k, v] of Object.entries(fields)) {
+      if (/(?:手记|背后的故事|传闻|目击记)$/.test(String(k || '').trim()) && String(v || '').trim()) {
+        label = label || String(k || '').trim();
+        text = String(v || '').trim();
+        break;
+      }
+    }
+  }
+  if (!text) return null;
+  const cleanLabel = (!label || /^.+天象[-－—]/.test(label) || /^[A-Za-z0-9_:-]+$/.test(label)) ? '旅人手记' : label;
+  return { label: cleanLabel, text };
+}
+
+function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, unlocked = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false, occultEnabled = true, occultProperty = undefined } = {}) {
   const theme = ['journal', 'parchment', 'archive', 'minimal'].includes(themeId) ? themeId : 'journal';
   const treatments = {
     核心定义: ['aw-lore-quote aw-creature-definition', '✦'],
@@ -254,6 +273,41 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
     互动与用途: ['aw-creature-taming', '⚒'],
     材料价值: ['aw-lore-hook aw-creature-materials', '⚑']
   };
+  const peekSet = peek instanceof Set ? peek : new Set(Array.isArray(peek) ? peek : []);
+  const note = resolveCreatureTravelerNote(entry);
+  let noteSectionHtml = '';
+  if (note) {
+    const allFrags = Array.isArray(entry?.fragments) ? entry.fragments : [];
+    const allFragsPeeked = allFrags.length > 0 && allFrags.every(f => f && peekSet.has(f.key));
+    const isNoteEncounter = Boolean(unlocked) || Object.hasOwn(encounter, 'travelerNote') || Object.hasOwn(encounter, 'story');
+    const isNoteManual = Object.hasOwn(manual, 'travelerNote') || Object.hasOwn(manual, 'story');
+    const isNotePeek = !isNoteEncounter && !isNoteManual && mode === 'peek' && (peekSet.has('travelerNote') || peekSet.has('story') || peekSet.has('__all__') || allFragsPeeked);
+    const isNoteBrowse = !isNoteEncounter && !isNoteManual && !isNotePeek && Boolean(browseAll);
+    const noteState = isNoteEncounter ? 'encounter' : isNoteManual ? 'manual' : (isNotePeek || isNoteBrowse) ? 'peek' : 'hidden';
+    const noteAttrs = `data-aw-codex-fragment="travelerNote" data-aw-codex-fragment-state="${noteState}"`;
+    const noteClickable = canReveal && !isNoteEncounter && (!isNoteManual || mode === 'story') && !isNoteBrowse;
+    let noteItemHtml = '';
+    if (noteState === 'hidden') {
+      const length = Array.from(note.text.replace(/\s/g, '')).length;
+      const width = Math.max(8, Math.min(28, 4 + Math.ceil(length / 4) * 2));
+      const lines = Math.max(1, Math.min(4, Math.ceil(length / 45)));
+      const mask = `<span class="aw-creature-mask" aria-hidden="true" style="--aw-mask-width:${width}em;--aw-mask-lines:${lines}"></span>`;
+      const actionDesc = mode === 'story' ? '告诉故事正文' : '临时偷看';
+      noteItemHtml = noteClickable
+        ? `<button type="button" class="aw-creature-fragment" ${noteAttrs} aria-pressed="false" aria-label="${esc(note.label)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
+        : `<div class="aw-creature-fragment" ${noteAttrs}>${mask}</div>`;
+    } else {
+      const content = `<div class="aw-creature-child"><div class="aw-lore-txt">${esc(note.text)}</div></div>`;
+      const titleHint = isNotePeek ? '仅临时偷看 · 点击盖回遮罩' : isNoteManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
+      noteItemHtml = noteClickable
+        ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs} aria-pressed="true" aria-label="${esc(note.label)}：${isNotePeek ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
+        : `<div class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
+    }
+    noteSectionHtml = `<section class="aw-lore-quote aw-creature-note" data-aw-creature-section="${esc(note.label)}" data-aw-creature-note="1">
+      <h3 class="aw-lore-lbl aw-creature-heading"><span aria-hidden="true">✦</span> ${esc(note.label)}</h3>
+      <div class="aw-creature-items">${noteItemHtml}</div>
+    </section>`;
+  }
   const groups = new Map();
   for (const fragment of entry?.fragments || []) {
     const { key, label, group, name } = fragment;
@@ -299,6 +353,7 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
   }
   const sections = [];
   if (theme === 'parchment') sections.push('<div class="aw-lore-scroll-div" aria-hidden="true">══ ✦ ══</div>');
+  if (noteSectionHtml) sections.push(noteSectionHtml);
   for (const [label, items] of groups) {
     const [style, icon] = Object.hasOwn(treatments, label) ? treatments[label] : ['aw-lore-sec', ''];
     sections.push(`<section class="${style}" data-aw-creature-section="${esc(label)}">
@@ -306,7 +361,7 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
       <div class="aw-creature-items">${items.join('')}</div>
     </section>`);
   }
-  if (!groups.size) sections.push('<div class="aw-lore-para">暂无可点亮的档案字段。</div>');
+  if (!groups.size && !noteSectionHtml) sections.push('<div class="aw-lore-para">暂无可点亮的档案字段。</div>');
   return `<div class="aw-creature-dossier" data-aw-creature-theme="${theme}">${sections.join('')}</div>`;
 }
 
@@ -880,18 +935,36 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
     || ''
   ).trim();
   const entryName = String(e.name || e.displayName || e.title || '').trim();
+  const EN_CATEGORY_MAP = {
+    monster: '魔物', creature: '生物', plant: '奇异植物', material: '超凡材料',
+    weather: '特殊天象', celestial: '星穹天象', phenology: '世界现象',
+    natural: '自然', beast: '野兽', construct: '魔造', elemental: '元素',
+    undead: '亡灵', aberration: '异怪', dragon: '龙裔', legendary: '传说级',
+    herb: '草本', mineral: '矿物', ore: '矿石', crystal: '晶石'
+  };
+  const sanitizeCategoryToken = (token, fb) => {
+    const clean = String(token || '').trim();
+    if (!clean) return fb;
+    const lower = clean.toLowerCase();
+    if (EN_CATEGORY_MAP[lower]) return EN_CATEGORY_MAP[lower];
+    if (/^(?:all|any|none|null|undefined|unknown|default|macrocategory|category|classification)$/i.test(clean)) return fb;
+    if (/^[A-Za-z0-9_:-]+$/.test(clean)) return fb;
+    return clean;
+  };
   const creatureMacro = dom === 'creature' && /^(?:魔造使魔|魔造生物|人造造物)[-－—]/.test(rawCategory) ? '魔造' : null;
   const rawMacro = creatureMacro || rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel;
-  const macroCategory = String(rawMacro || fallbackLabel)
+  const parsedMacro = String(rawMacro || fallbackLabel)
     .replace(/[（(][^）)]*[）)]/g, '')
     .split(/\s*[-－—~～·/／|｜]\s*/)[0]
     .trim() || fallbackLabel;
-  const rawFull = String(
+  const macroCategory = sanitizeCategoryToken(parsedMacro, fallbackLabel);
+  const rawFullCandidate = String(
     e.classification
     || (e.fields && (e.fields['植物分类'] || e.fields['材料分类'] || e.fields['生物分类']))
     || rawCategory
     || macroCategory
   ).trim() || macroCategory;
+  const rawFull = /^[A-Za-z0-9_:-]+$/.test(rawFullCandidate) ? sanitizeCategoryToken(rawFullCandidate, macroCategory) : rawFullCandidate;
   const shortGrade = extractShortGradeLabel(e, isPlant ? 'plant' : dom);
   const isRev = Boolean(revealed);
   return {
@@ -973,7 +1046,7 @@ function formatCodexMonthsDisplay(allowedMonths, excludedMonths, rawFallback = '
   if (allowedStr) return allowedStr;
   if (excludedStr) return `全年（不含 ${excludedStr}）`;
   const text = String(rawFallback || '').trim();
-  if (!text || text === '全年皆可' || text === '全年' || text === '无') return '全年皆可';
+  if (!text || text === '全年皆可' || text === '全年' || text === '无' || /^(?:all|any|every|\*|none|null|undefined|default|always|full)$/i.test(text)) return '全年皆可';
   const isExplicitExclude = /^(?:排除|不含|除)/.test(text);
   const posMatches = [...text.matchAll(/(?:^|[、,，;；\s])[-−]?(\d{1,2})\s*月/g)].map(m => Number(m[1])).filter(n => n >= 1 && n <= 12);
   if (posMatches.length > 0 && !isExplicitExclude) {
@@ -982,17 +1055,53 @@ function formatCodexMonthsDisplay(allowedMonths, excludedMonths, rawFallback = '
   if (posMatches.length > 0 && isExplicitExclude) {
     return `全年（不含 ${formatMonthListCompact(posMatches)}）`;
   }
+  if (/^[A-Za-z0-9_:-]+$/.test(text)) return '全年皆可';
   return text;
 }
 
 function formatCodexPeriodsDisplay(allowedPeriods, rawFallback = '') {
-  const PERIOD_CN = { morning: '清晨', noon: '正午', dusk: '黄昏', night: '夜晚' };
-  const list = (Array.isArray(allowedPeriods) ? allowedPeriods : []).map(p => PERIOD_CN[p] || p).filter(Boolean);
+  const PERIOD_CN = {
+    dawn: '破晓', morning: '清晨', day: '白昼', daytime: '白昼',
+    noon: '正午', afternoon: '午后', dusk: '黄昏', evening: '傍晚',
+    night: '夜晚', midnight: '午夜',
+    all: '全天', any: '全天', every: '全天', always: '全天'
+  };
+  const rawList = Array.isArray(allowedPeriods) ? allowedPeriods : (allowedPeriods ? [allowedPeriods] : []);
+  if (rawList.some(p => /^(?:all|any|every|\*|always|全天|昼夜皆可)$/i.test(String(p || '').trim()))) {
+    return '昼夜皆可';
+  }
+  const list = rawList
+    .map(p => {
+      const k = String(p || '').trim();
+      return PERIOD_CN[k.toLowerCase()] || (/^[A-Za-z0-9_:-]+$/.test(k) ? '' : k);
+    })
+    .filter(Boolean);
   if (list.length > 0 && list.length < 4) return list.join('、');
   if (list.length >= 4) return '昼夜皆可';
   const raw = String(rawFallback || '').trim();
-  return raw && raw !== '无' ? raw : '昼夜皆可';
+  if (!raw || raw === '无' || /^(?:all|any|every|\*|none|null|undefined|default|always)$/i.test(raw) || /^[A-Za-z0-9_:-]+$/.test(raw)) {
+    return '昼夜皆可';
+  }
+  return raw;
 }
+
+const CODEX_BIOME_CN_FALLBACK = {
+  forest: '森林', woodland: '林地', woods: '森林', jungle: '雨林',
+  mountain: '山地', mountains: '山地', alpine: '高山', peak: '山峰', cliff: '崖壁',
+  highland: '高原', plateau: '高原', hill: '丘陵', hills: '丘陵',
+  plain: '平原', plains: '平原', grassland: '草原', meadow: '草甸', steppe: '荒原',
+  desert: '荒漠', sand: '沙地', wasteland: '荒原', badlands: '恶地',
+  swamp: '沼泽', marsh: '湿地', wetland: '湿地', bog: '泥沼',
+  river: '河湖', lake: '河湖', water: '水域', stream: '溪流',
+  coast: '海岸', coastal: '海岸', sea: '海洋', ocean: '海洋', island: '海岛', beach: '滩涂',
+  cave: '洞穴', cavern: '洞穴', underground: '地下', subterranean: '地下', mine: '矿道',
+  snow: '雪原', ice: '冰川', glacier: '冰川', tundra: '冻土', frost: '霜原',
+  volcano: '火山', volcanic: '火山', lava: '熔岩', ash: '灰烬地',
+  ruin: '遗迹', ruins: '遗迹', ancient_ruins: '古迹', battlefield: '古战场',
+  urban: '聚落', city: '城镇', town: '村镇', village: '村落', farmland: '农田',
+  canyon: '峡谷', valley: '山谷', gorge: '峡谷', oasis: '绿洲',
+  all: '全地貌', any: '全地貌', every: '全地貌'
+};
 
 function formatCodexBiomesDisplay(biomeIds, api, rawFallback = '') {
   const ids = Array.isArray(biomeIds) ? biomeIds.filter(Boolean) : [];
@@ -1001,10 +1110,20 @@ function formatCodexBiomesDisplay(biomeIds, api, rawFallback = '') {
       ? api.environment.getBiomeLexicon()
       : null;
     const byId = new Map(Array.isArray(lex) ? lex.map(r => [r.id, r.label]) : []);
-    const labels = ids.map(id => byId.get(id) || id).filter(Boolean);
+    const labels = [...new Set(ids.map(id => {
+      const k = String(id || '').trim();
+      const mapped = byId.get(k) || CODEX_BIOME_CN_FALLBACK[k.toLowerCase()];
+      if (mapped) return mapped;
+      return /^[A-Za-z0-9_:-]+$/.test(k) ? '' : k;
+    }).filter(Boolean))];
     if (labels.length > 0) return labels.join('、');
   }
-  return String(rawFallback || '').trim();
+  const fb = String(rawFallback || '').trim();
+  if (!fb || /^(?:none|null|undefined)$/i.test(fb)) return '';
+  if (/^(?:all|any|every|\*)$/i.test(fb)) return '全地貌';
+  if (CODEX_BIOME_CN_FALLBACK[fb.toLowerCase()]) return CODEX_BIOME_CN_FALLBACK[fb.toLowerCase()];
+  if (/^[A-Za-z0-9_:-]+$/.test(fb)) return '';
+  return fb;
 }
 
 function stripOccultClause(text, occultEnabled = true) {

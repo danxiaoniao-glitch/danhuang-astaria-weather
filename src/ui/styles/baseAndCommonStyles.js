@@ -19,7 +19,7 @@ function getAwBaseAndCommonCss() {
         position: relative;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 5px 11px; border-radius: 999px; cursor: pointer;
-        font-size: 12px; font-weight: 600; letter-spacing: 0.3px;
+        font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 600; letter-spacing: 0.3px;
         border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
         background: var(--theme-card-bg, rgba(246, 238, 220, 0.96));
         color: var(--theme-text-primary, #2e2216);
@@ -53,7 +53,7 @@ function getAwBaseAndCommonCss() {
       }
       .aw-tag-pill {
         display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
-        padding: 1px 6px; border-radius: 999px; font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 600; line-height: 1.2;
+        padding: 1px 6px; border-radius: 999px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600; line-height: 1.2;
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
         color: var(--theme-primary-bg, #8b3a2b);
@@ -76,11 +76,11 @@ function getAwBaseAndCommonCss() {
       .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .aw-close-btn {
         background: transparent; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent);
-        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: 11px; flex-shrink: 0;
+        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: calc(11.5px * var(--aw-font-scale, 1)); flex-shrink: 0;
       }
       .aw-card-sec { margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); }
-      .aw-sec-label { font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
-      .aw-note-muted { font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
+      .aw-sec-label { font-size: calc(11.5px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
+      .aw-note-muted { font-size: calc(11.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
       .aw-mod-token-details { margin: 0 0 4px; }
       .aw-mod-token-stats {
         margin: 3px 0 0; padding: 5px 7px; border-radius: 6px;
@@ -94,7 +94,7 @@ function getAwBaseAndCommonCss() {
       }
       .aw-token-details > summary::-webkit-details-marker { display: none; }
       .aw-token-summary-hint {
-        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: calc(10.5px * var(--aw-font-scale, 1));
+        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: calc(11px * var(--aw-font-scale, 1));
       }
       .aw-token-breakdown {
         margin-top: 5px; padding-top: 5px;

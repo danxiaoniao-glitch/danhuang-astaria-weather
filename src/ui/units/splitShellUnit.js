@@ -625,16 +625,32 @@ function toggleCodexMaximize(codexModal, UI, opts) {
   return true;
 }
 
+function isCodexFontScalePresetMatch(curScale, presetScale) {
+  const cur = Number.isFinite(Number(curScale)) ? Number(curScale) : 1;
+  const target = Number(presetScale);
+  if (Math.abs(target - 0.9) < 0.01) return cur < 0.95;
+  if (Math.abs(target - 1) < 0.01) return cur >= 0.95 && cur < 1.06;
+  if (Math.abs(target - 1.12) < 0.01) return cur >= 1.06 && cur < 1.19;
+  if (Math.abs(target - 1.25) < 0.01) return cur >= 1.19;
+  return Math.abs(cur - target) < 0.03;
+}
+
 function applyCodexFontScale(codexModal, UI, scale, opts) {
   if (!UI || !Number.isFinite(Number(scale))) return;
   const o = opts || {};
-  const clamped = Math.max(0.85, Math.min(1.25, Number(Number(scale).toFixed(2))));
+  const rawNum = Number(scale);
+  const normalized = Math.abs(rawNum - 1.15) < 0.01 ? 1.12 : rawNum;
+  const clamped = Math.max(0.85, Math.min(1.25, Number(normalized.toFixed(2))));
   UI.fontScale = clamped;
-  if (codexModal && codexModal.style && typeof codexModal.style.setProperty === 'function') {
-    codexModal.style.setProperty('--aw-font-scale', String(clamped));
+  const modalEl = codexModal || UI.codexModal;
+  if (modalEl && modalEl.style && typeof modalEl.style.setProperty === 'function') {
+    modalEl.style.setProperty('--aw-font-scale', String(clamped));
   }
   if (UI.overlayHost && UI.overlayHost.style && typeof UI.overlayHost.style.setProperty === 'function') {
     UI.overlayHost.style.setProperty('--aw-font-scale', String(clamped));
+  }
+  if (o.ctx && typeof o.ctx.patchSharedPrefs === 'function') {
+    try { o.ctx.patchSharedPrefs({ fontScale: clamped }); } catch (e) { /* ignore */ }
   }
   const saveFn = o.savePrefs || (o.ctx && o.ctx.savePrefs);
   if (typeof saveFn === 'function') saveFn();
@@ -1321,7 +1337,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     ).join('');
     const curFs = Number.isFinite(UI.fontScale) ? UI.fontScale : 1;
     const fscaleChips = CODEX_FONT_SCALE_PRESETS.map(([sc, lbl]) =>
-      `<button type="button" class="aw-chip ${Math.abs(curFs - sc) < 0.025 ? 'aw-chip--on' : ''}" data-aw-cx="fscale-${sc}">${lbl}</button>`
+      `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFs, sc) ? 'aw-chip--on' : ''}" data-aw-cx="fscale-${sc}">${lbl}</button>`
     ).join('');
     const styleMenuBtnHtml = showStyleMenu
       ? `<div class="aw-codex-pop-wrap"><button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版、窗口尺寸与阅读字号">样式 ▾</button></div>`
@@ -1580,6 +1596,7 @@ module.exports = {
   applyCodexSizePreset,
   toggleCodexMaximize,
   applyCodexFontScale,
+  isCodexFontScalePresetMatch,
   CODEX_SIZE_PRESETS,
   CODEX_FONT_SCALE_PRESETS,
   CODEX_HERO_SEEN_KEY

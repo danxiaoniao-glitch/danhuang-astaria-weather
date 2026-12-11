@@ -201,6 +201,8 @@ for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响�
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
 const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
+const loreW3AcquisitionSections = new Set(['获取与生长环境', '获取与保存方式']);
+const loreW3UsageSections = new Set(['特性与用途', '特性', '用途']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw._isPackedBlock ? raw._packSourceUid ?? String(raw.comment||raw.name||'') : raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
@@ -247,8 +249,22 @@ function w3ReadDossier(raw) {
     }
   }
   const recoveredFirstField = parent && child.indent > indent;
-  const direct = rows.filter(r => r !== noteRow && r !== parent && (r.indent === indent || (r === child && recoveredFirstField))
-    && (!parent || r.line > parent.line));
+  const direct = [];
+  for (const [i, row] of rows.entries()) {
+    if (row === noteRow || row === parent || (parent && row.line <= parent.line)) continue;
+    if (row.indent === indent || (row === child && recoveredFirstField)) {
+      direct.push(row === child && recoveredFirstField ? { ...row, indent } : row);
+      continue;
+    }
+    // This is a resource prose boundary, not a general unindent rule for system keys inside mappings.
+    const previous = direct.at(-1);
+    const next = rows[i + 1];
+    if (row.indent === indent + 2 && loreW3AcquisitionSections.has(previous?.key)
+        && (previous.value || rows[i - 1]?.line === previous.line)
+        && loreW3UsageSections.has(row.key) && (!row.value || (next?.line === row.line + 1 && next.indent >= row.indent))) {
+      direct.push({ ...row, indent });
+    }
+  }
   function readRecord(row,endLine){
     const continuation=lines.slice(row.line,endLine-1).join('\n').trimEnd();
     const children=rows.filter(r=>r.line>row.line&&r.line<endLine&&r.indent>row.indent);
@@ -258,7 +274,7 @@ function w3ReadDossier(raw) {
   }
   const records=Object.create(null),fields=Object.create(null),recordList=[];
   for(const [i,r] of direct.entries()){
-    const record = readRecord(r === child && recoveredFirstField ? { ...r, indent } : r, direct[i + 1]?.line ?? lines.length + 1);
+    const record = readRecord(r, direct[i + 1]?.line ?? lines.length + 1);
     records[r.key]=record;fields[r.key]=record.text;
     recordList.push({...record,rawText:lines.slice(record.line-1,record.endLine).join('\n').trimEnd()});
   }

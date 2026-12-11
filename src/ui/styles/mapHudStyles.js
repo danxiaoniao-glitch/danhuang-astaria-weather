@@ -144,7 +144,7 @@ function getAwMapHudCss() {
         position: absolute; inset: 0; pointer-events: none; z-index: 8820; overflow: hidden;
       }
       .aw-region-badge {
-        position: absolute; transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1));
+        position: absolute; transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1)));
         pointer-events: auto; cursor: pointer;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 3px 9px; border-radius: 999px;
@@ -155,7 +155,7 @@ function getAwMapHudCss() {
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
         backdrop-filter: blur(4px);
         white-space: nowrap;
-        transition: transform 0.14s ease, border-color 0.14s ease;
+        transition: border-color 0.14s ease, box-shadow 0.14s ease;
       }
       .aw-badges--serif .aw-badge-name { letter-spacing: 0.6px; font-size: 11px; }
       .aw-badges--scroll .aw-region-badge {
@@ -180,7 +180,7 @@ function getAwMapHudCss() {
       }
       .aw-badges--clean .aw-badge-name { letter-spacing: 0.2px; font-size: 10.5px; }
       .aw-region-badge:hover {
-        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * 1.05));
+        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.05));
         z-index: 8850;
       }
       .aw-region-badge--selected {
@@ -328,8 +328,9 @@ function getAwMapHudCss() {
       }
       #__aw_detail_card__ {
         position: absolute; top: 48px; right: 10px; z-index: 8930;
+        box-sizing: border-box;
         width: min(var(--aw-card-w, 350px), calc(100% - 20px));
-        max-height: min(var(--aw-card-mh, 76%), calc(100% - 62px));
+        max-height: min(var(--aw-card-mh, 76%), calc(100% - var(--aw-detail-bottom-clear, 62px)));
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
         border-radius: 10px;
@@ -708,9 +709,13 @@ function getAwMapHudCss() {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
         #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
+        .aw-region-badge { padding: 2px 6px; gap: 3px; }
+        .aw-badge-name { font-size: 10px; }
+        .aw-badge-weather { font-size: 9.5px; }
+        .aw-badge-spec { font-size: 9px; }
         .aw-corner-pop { --aw-window-right: 8px; }
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
-        #__aw_detail_card__ { top: 46px; right: 8px; }
+        #__aw_detail_card__ { top: 46px; right: 8px; max-height: min(var(--aw-card-mh, 76%), calc(100% - var(--aw-detail-bottom-clear, 232px))); }
       }`;
 }
 
