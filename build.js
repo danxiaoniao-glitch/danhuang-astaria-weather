@@ -3,6 +3,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION } = require('./src/versioning');
+const { version: PACKAGE_VERSION } = require('./package.json');
+
+if (PACKAGE_VERSION !== SCRIPT_VERSION) {
+  throw new Error(`[build.js] package.json version (${PACKAGE_VERSION}) must match src/versioning.js SCRIPT_VERSION (${SCRIPT_VERSION})`);
+}
 
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'src');

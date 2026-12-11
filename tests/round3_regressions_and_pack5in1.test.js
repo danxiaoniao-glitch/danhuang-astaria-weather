@@ -83,6 +83,7 @@ test('Stage C: full text float, plain changelog, and astro fallback/banner rende
     assert.ok(brief.startsWith(longField.slice(0, 20)), `${name} brief must preserve the complete field start`);
     assert.ok(brief.length >= longField.length - 2, `${name} brief must not materially shorten the field`);
   }
+  assert.match(BUILT_IN_CHANGELOG_V155, /## v2\.1\.8 地图坐标统一、图鉴阅读优化与世界书神秘学联动修复/u);
   assert.match(BUILT_IN_CHANGELOG_V155, /## v2\.1\.4 性能大跃迁、远景交互完善与全链路解耦加固/u);
   assert.match(BUILT_IN_CHANGELOG_V155, /\[object Object\]/u);
   assert.match(BUILT_IN_CHANGELOG_V155, /下轮近观预约/u);
@@ -391,7 +392,7 @@ test('official HTML converter: five domain DTOs, compatibility and byte-bounded 
     }));
   }
   assert.deepEqual(inspectWorldbookCompatibility(packedRows), inspectWorldbookCompatibility(flatRows));
-  assert.equal(SCRIPT_VERSION, '2.1.6');
+  assert.equal(SCRIPT_VERSION, '2.1.8');
   const candidate = virtual.find(r => r._isPackedBlock && r.comment === '[DLC][天气][夜之眼]');
   const source = packedRows.find(r => r.uid === candidate._packContainerUid);
   let saved;

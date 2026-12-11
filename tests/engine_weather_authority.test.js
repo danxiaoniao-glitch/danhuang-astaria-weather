@@ -55,7 +55,8 @@ test('legacy sync metadata is ignored by the prompt and not carried into new com
 
 test('release versions are numeric SemVer and the bundled worldbook meets the minimum', () => {
   for (const version of [SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION]) assert.match(version,/^\d+\.\d+\.\d+$/);
-  assert.deepEqual([SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION],['2.1.6','2.0.0','2.0.0']);
+  assert.deepEqual([SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION],['2.1.8','2.0.0','2.0.0']);
+  assert.strictEqual(require('../package.json').version, SCRIPT_VERSION, 'package.json version mirrors the runtime version SSOT');
   const manifest=require('../version.json');
   assert.deepEqual([manifest.scriptVersion,manifest.worldbookVersion,manifest.minWorldbookVersion],
     [SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION]);
