@@ -319,7 +319,10 @@ test('Zero English enum leaks (#2) & Monster first-person traveler notes under s
 test('Left-column directory font scale (#4) & Plant/material compact summary + collapsible details (#5)', () => {
   const codexCss = getAwCodexCss();
   const baseCss = getAwBaseAndCommonCss();
-  assert.match(codexCss, /\.aw-codex-item > \.aw-codex-item-main \{[^}]*font-size: calc\(13\.5px \* var\(--aw-font-scale, 1\)\)/);
+  assert.match(codexCss, /\.aw-dir-group-hdr \{[^}]*padding: 5px 10px;[^}]*margin-top: 4px;[^}]*font-size: calc\(12\.5px \* var\(--aw-font-scale, 1\)\)/);
+  assert.match(codexCss, /\.aw-codex-item \{[^}]*contain-intrinsic-size: auto 56px;[^}]*gap: 8px;[^}]*padding: 8px 10px;/);
+  assert.match(codexCss, /\.aw-codex-item > \.aw-codex-item-main \{[^}]*font-size: calc\(14px \* var\(--aw-font-scale, 1\)\);[^}]*line-height: 1\.48;/);
+  assert.match(codexCss, /\.aw-codex-item > \.aw-codex-item-main > \.aw-note-muted \{[^}]*display: block;[^}]*font-size: calc\(12px \* var\(--aw-font-scale, 1\)\);[^}]*line-height: 1\.45;[^}]*margin-top: 3px;/);
   assert.match(baseCss, /\.aw-tag-pill \{[^}]*font-size: calc\(11px \* var\(--aw-font-scale, 1\)\)/);
 
   // Font scale presets unified across splitShellUnit, masterControlCodexPage, and mapModulesAndSettings

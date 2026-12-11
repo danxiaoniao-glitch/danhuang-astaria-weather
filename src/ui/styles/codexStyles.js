@@ -135,12 +135,12 @@ function codexNarrowLayoutCss(scope) {
         }
         ${S}[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
         ${S} .aw-codex-list .aw-codex-item {
-          flex-wrap: wrap; align-items: flex-start; row-gap: 3px; column-gap: 6px; padding: 6px 8px;
+          flex-wrap: wrap; align-items: flex-start; row-gap: 4px; column-gap: 8px; padding: 8px 10px;
         }
         ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-main { flex: 1 1 100%; min-width: 0; }
         ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-main > b { display: block; overflow-wrap: anywhere; }
         ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; max-width: 100%; display: inline-flex; }
-        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { max-width: 100%; }
+        ${S} .aw-codex-list .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { max-width: 100%; white-space: normal; }
         ${S} .aw-codex-foot, ${S} .aw-codex-resize-grip, ${S} .aw-codex-resize-edge, ${S} .aw-codex-max-btn, ${S} .aw-codex-pop-row--desktop, ${S} .aw-master-codex-size-row { display: none !important; }
         ${S} .aw-codex-pop-menu { right: 8px; left: auto; max-width: calc(100vw - 16px); }
         ${S} .aw-phenology-columns { gap: 3px; }
@@ -272,7 +272,7 @@ function getAwCodexCss() {
         min-height: 0; min-width: 0;
         overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px;
         border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
-        display: flex; flex-direction: column; gap: 5px;
+        display: flex; flex-direction: column; gap: 6px;
       }
       .aw-codex-reader {
         min-height: 0; min-width: 0;
@@ -441,18 +441,19 @@ function getAwCodexCss() {
       @keyframes awBookPageTurnFade { from { opacity: .35; } to { opacity: 1; } }
       .aw-codex-item {
         content-visibility: auto; contain-intrinsic-size: auto 42px;
+        contain-intrinsic-size: auto 56px;
         flex-shrink: 0;
-        display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
+        display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; cursor: pointer; text-align: left;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-codex-item--sel { border-color: var(--theme-primary-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg) 40%, transparent); }
-      .aw-codex-item > .aw-codex-item-main { flex: 1 1 auto; min-width: 0; font-size: calc(13.5px * var(--aw-font-scale, 1)); line-height: 1.45; }
-      .aw-codex-item > .aw-codex-item-main > b { font-size: calc(13.5px * var(--aw-font-scale, 1)); font-weight: 700; }
-      .aw-codex-item > .aw-codex-item-main > .aw-note-muted { font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.38; margin-top: 1px; }
-      .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; display: inline-flex; align-items: center; min-width: 0; }
-      .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { font-size: calc(11.5px * var(--aw-font-scale, 1)); }
+      .aw-codex-item > .aw-codex-item-main { flex: 1 1 auto; min-width: 0; font-size: calc(14px * var(--aw-font-scale, 1)); line-height: 1.48; }
+      .aw-codex-item > .aw-codex-item-main > b { display: block; font-size: calc(14px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.48; overflow-wrap: anywhere; }
+      .aw-codex-item > .aw-codex-item-main > .aw-note-muted { display: block; font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.45; margin-top: 3px; overflow-wrap: anywhere; }
+      .aw-codex-item > .aw-codex-item-badge { flex: 0 0 auto; display: inline-flex; align-items: center; min-width: 0; white-space: nowrap; }
+      .aw-codex-item > .aw-codex-item-badge .aw-tag-pill { font-size: calc(11.5px * var(--aw-font-scale, 1)); white-space: nowrap; }
       .aw-book-ribbon-grip, .aw-book-ribbon {
         position: absolute; z-index: 30; left: calc((100% - 28px) / 2); bottom: -19px;
         width: 24px; height: 20px; transform: translateX(-50%); cursor: grab; touch-action: none;
@@ -1018,13 +1019,14 @@ function getAwCodexCss() {
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         width: 100%; box-sizing: border-box;
-        padding: 4px 8px; margin-top: 3px; border-radius: 7px; cursor: pointer;
+        padding: 5px 10px; margin-top: 4px; border-radius: 7px; cursor: pointer;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
         color: var(--theme-text-secondary, #5c4935);
-        font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 700; text-align: left;
+        font: inherit; font-size: calc(12.5px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.38; text-align: left;
         transition: background-color 0.14s ease, border-color 0.14s ease;
       }
+      .aw-dir-group-hdr > .aw-pill { flex-shrink: 0; font-size: calc(11.5px * var(--aw-font-scale, 1)); opacity: 0.85; }
       .aw-dir-group-hdr:hover {
         border-color: color-mix(in srgb, var(--theme-primary-bg) 55%, transparent);
         background: color-mix(in srgb, var(--theme-primary-bg) 8%, transparent);
