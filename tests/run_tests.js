@@ -3229,7 +3229,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   master.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   assert.strictEqual(uiCtrl.UI.codexModal.style.display, 'none', 'Opening changelog closes the overlapping codex window');
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.1.8') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.8') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + current and historical release notes');
+  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes(`v${SCRIPT_VERSION}`) && clModal.innerHTML.includes(`阿斯塔利亚 · 世界 ${SCRIPT_VERSION}`) && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording + current and historical release notes');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
   const clEd = clModal.querySelector('[data-aw-cl-editor]');
   assert.ok(clEd && uiCtrl.UI.changelogDraft.includes('# 【版本安装须知】'), 'Changelog editor includes 【版本安装须知】 so author can customize both notice & changelog');
@@ -3237,7 +3237,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.querySelector('[data-aw-cl-save]').onclick({ stopPropagation() {} });
   assert.ok(clModal.innerHTML.includes('<strong>自定义公告母版测试</strong>') && clModal.querySelector('[data-aw-cl-restore]'), 'Saves custom Markdown as master & offers restore-previous button');
   clModal.querySelector('[data-aw-cl-restore]').onclick({ stopPropagation() {} });
-  assert.ok(clModal.innerHTML.includes('v2.1.8') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.1.8'), 'Restores previous changelog cleanly');
+  assert.ok(clModal.innerHTML.includes(`v${SCRIPT_VERSION}`) && clModal.innerHTML.includes(`阿斯塔利亚 · 世界 ${SCRIPT_VERSION}`), 'Restores previous changelog cleanly');
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
@@ -3892,7 +3892,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgMaster.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.1.8', 'v2.1.8', 'v2.1.4', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the current 2.1.8 announcement while retaining v2.1.4 and older history');
+  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', `阿斯塔利亚 · 世界 ${SCRIPT_VERSION}`, `v${SCRIPT_VERSION}`, 'v2.1.4', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the current runtime announcement while retaining historical release notes');
   assert.ok(!clUpd.innerHTML.includes('旧缓存公告'), 'The old announcement is no longer the visible master');
   assert.strictEqual(upgStore['__astaria_weather_changelog_built_ver__'], SCRIPT_VERSION);
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
@@ -4519,7 +4519,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: '2.1.8', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: SCRIPT_VERSION, worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -6424,7 +6424,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 }));
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '2.1.8');
+  assert.strictEqual(require('../package.json').version, SCRIPT_VERSION, 'package.json version mirrors the runtime version SSOT');
   assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');

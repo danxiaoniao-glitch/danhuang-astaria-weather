@@ -1,6 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { computeWorldWeather, evaluateEntryRadar } = require('../src/engine');
 const { parseLoreEntries } = require('../src/loreScanner');
 const { buildPromptText, buildCompactSnapshot } = require('../src/bridge');
@@ -55,12 +58,26 @@ test('legacy sync metadata is ignored by the prompt and not carried into new com
 
 test('release versions are numeric SemVer and the bundled worldbook meets the minimum', () => {
   for (const version of [SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION]) assert.match(version,/^\d+\.\d+\.\d+$/);
-  assert.deepEqual([SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION],['2.1.8','2.0.0','2.0.0']);
   assert.strictEqual(require('../package.json').version, SCRIPT_VERSION, 'package.json version mirrors the runtime version SSOT');
+  assert.deepEqual([WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.0.0', '2.0.0']);
   const manifest=require('../version.json');
   assert.deepEqual([manifest.scriptVersion,manifest.worldbookVersion,manifest.minWorldbookVersion],
     [SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION]);
   assert.ok(compareSemVer(WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION)>=0);
   assert.ok(compareSemVer('1.10.0','1.9.9')>0);
   assert.ok(compareSemVer('1.9.9','1.6.2')>0);
+});
+
+test('formal build syncs a stale package.json version from the runtime SSOT', () => {
+  const { syncPackageVersion } = require('../build');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-version-sync-'));
+  const packagePath = path.join(dir, 'package.json');
+  try {
+    fs.writeFileSync(packagePath, JSON.stringify({ name: 'version-sync-fixture', version: '0.0.0' }, null, 2) + '\n');
+    assert.equal(syncPackageVersion(packagePath), true);
+    assert.equal(JSON.parse(fs.readFileSync(packagePath, 'utf8')).version, SCRIPT_VERSION);
+    assert.equal(syncPackageVersion(packagePath), false, 'an already synchronized package is not rewritten');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

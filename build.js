@@ -3,11 +3,6 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION } = require('./src/versioning');
-const { version: PACKAGE_VERSION } = require('./package.json');
-
-if (PACKAGE_VERSION !== SCRIPT_VERSION) {
-  throw new Error(`[build.js] package.json version (${PACKAGE_VERSION}) must match src/versioning.js SCRIPT_VERSION (${SCRIPT_VERSION})`);
-}
 
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'src');
@@ -879,9 +874,20 @@ function buildVersionManifest(opts) {
   return manifest;
 }
 
+function syncPackageVersion(packagePath = path.join(ROOT, 'package.json')) {
+  const pkg = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+  if (pkg.version === SCRIPT_VERSION) return false;
+  const previous = pkg.version || '(missing)';
+  pkg.version = SCRIPT_VERSION;
+  fs.writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+  console.log(`Synced package.json version: ${previous} -> ${SCRIPT_VERSION}`);
+  return true;
+}
+
 function build(opts) {
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+  if (path.resolve(outputDir) === path.resolve(DIST)) syncPackageVersion();
   const player = buildEdition({ isDev: false, outputDir });
   const dev = buildEdition({ isDev: true, outputDir });
   const loader = buildCdnLoader({ outputDir });
@@ -904,6 +910,6 @@ function build(opts) {
   return { player, dev, loader, manifest, outputDir };
 }
 
-module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, stripCommonJs, scanTopLevelDeclarations, parseLocalModuleContract, assertImportedSymbolsExist, assertNoTopLevelCollisions, UI_MODULES, CATALOG_MODULES, ORDER_PLAYER, ORDER_DEV, createDevOrder };
+module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, syncPackageVersion, stripCommonJs, scanTopLevelDeclarations, parseLocalModuleContract, assertImportedSymbolsExist, assertNoTopLevelCollisions, UI_MODULES, CATALOG_MODULES, ORDER_PLAYER, ORDER_DEV, createDevOrder };
 
 if (require.main === module) build();
