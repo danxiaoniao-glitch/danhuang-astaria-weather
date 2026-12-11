@@ -3,7 +3,7 @@
 
 const { esc, norm, stripParen } = require('../host/domUtils');
 const { shieldOverlayEvents } = require('../host/gestureKit');
-const { releaseLiveMapTransformHook } = require('../host/docBridge');
+const { releaseLiveMapTransformHook, normToAnchorPx, awComputeContainFit } = require('../host/docBridge');
 const { ensureUiStyles } = require('../styles/uiStyles');
 const { createMapCustomLandmarks } = require('./mapCustomLandmarks');
 const { renderWeatherIcon, renderMoonDot } = require('../../icons');
@@ -42,6 +42,29 @@ function createMapVeilAndFx(ctx) {
       (UI.k || 0) * (nx * MAP_IMG_W) + (UI.ox || 0),
       (UI.k || 0) * (ny * MAP_IMG_H) + (UI.oy || 0)
     ];
+  }
+
+  function toAnchorPx(nx, ny) {
+    if (typeof c.toAnchorPx === 'function') return c.toAnchorPx(nx, ny);
+    return normToAnchorPx(getUI(), nx, ny, MAP_IMG_W, MAP_IMG_H);
+  }
+
+  function computeBadgeMapScale(UI) {
+    const canvas = UI && UI.canvas;
+    const anchor = (canvas && canvas.parentElement) || canvas;
+    const hostW = (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 1200;
+    const isNarrow = hostW > 0 && hostW <= 720;
+    const baseK = (Number.isFinite(UI && UI.estK) && UI.estK > 0)
+      ? UI.estK
+      : awComputeContainFit(canvas, MAP_IMG_W, MAP_IMG_H).k;
+    const effK = (Number.isFinite(UI && UI.anchorK) && UI.anchorK > 0)
+      ? UI.anchorK
+      : (Number.isFinite(UI && UI.k) && UI.k > 0 ? UI.k : baseK);
+    const ratio = baseK > 0 ? (effK / baseK) : 1;
+    const raw = (isNarrow ? 0.78 : 1) * Math.pow(Math.max(0.25, ratio), 0.55);
+    const minS = isNarrow ? 0.64 : 0.72;
+    const maxS = isNarrow ? 1.35 : 1.45;
+    return Number(Math.max(minS, Math.min(maxS, raw)).toFixed(3));
   }
 
   function closeOtherPanels(keepKey) {
@@ -161,8 +184,10 @@ function createMapVeilAndFx(ctx) {
     const UI = getUI();
     const bh = UI.badgesHost;
     if (!bh) return;
+    const mapScale = computeBadgeMapScale(UI);
     if (bh.style && typeof bh.style.setProperty === 'function') {
       bh.style.setProperty('--aw-badge-scale', String(UI.badgeScale));
+      bh.style.setProperty('--aw-badge-map-scale', String(mapScale));
     }
     const theme = UI.badgeTheme || 'serif';
     if (typeof bh.setAttribute === 'function') {
@@ -573,6 +598,16 @@ function createMapVeilAndFx(ctx) {
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
+    const bh = UI.badgesHost;
+    const mapScale = computeBadgeMapScale(UI);
+    if (bh && bh.style && typeof bh.style.setProperty === 'function') {
+      bh.style.setProperty('--aw-badge-map-scale', String(mapScale));
+    }
+    const anchor = (UI.canvas && UI.canvas.parentElement) || null;
+    const anchorW = anchor ? (anchor.clientWidth || anchor.offsetWidth || 0) : 0;
+    const anchorH = anchor ? (anchor.clientHeight || anchor.offsetHeight || 0) : 0;
+    const isNarrowAnchor = anchorW > 0 && anchorW <= 720;
+    const clipPad = isNarrowAnchor ? 16 : 0;
 
     for (const [rid, reg] of Object.entries(snap.regions)) {
       const [px, py] = toCanvasPx(reg.nx, reg.ny);
@@ -591,8 +626,15 @@ function createMapVeilAndFx(ctx) {
       }
       const badge = UI.badgeMap[rid];
       if (badge) {
-        badge.style.left = px.toFixed(1) + 'px';
-        badge.style.top = py.toFixed(1) + 'px';
+        const [ax, ay] = toAnchorPx(reg.nx, reg.ny);
+        badge.style.left = ax.toFixed(1) + 'px';
+        badge.style.top = ay.toFixed(1) + 'px';
+        if (anchorW > 0 && anchorH > 0) {
+          const outOfView = ax < clipPad || ax > anchorW - clipPad || ay < clipPad || ay > anchorH - clipPad;
+          badge.style.visibility = outOfView ? 'hidden' : '';
+          if (outOfView) badge.style.pointerEvents = 'none';
+          else if (!UI.lassoOpen) badge.style.pointerEvents = '';
+        }
       }
     }
   }
@@ -992,6 +1034,7 @@ function createMapVeilAndFx(ctx) {
         renderAstroBar();
       };
     }
+    if (typeof c.applyCardSizing === 'function') c.applyCardSizing();
   }
 
   function unmountFrom(canvas) {

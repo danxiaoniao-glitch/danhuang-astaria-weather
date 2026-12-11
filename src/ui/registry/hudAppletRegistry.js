@@ -751,9 +751,39 @@ function createHudAppletRegistry(initialOpts) {
 
     const dc = UI.detailCard;
     if (dc && dc.style) {
+      let bottomClear = 62;
+      const anchor = dc.parentElement || (UI.canvas && UI.canvas.parentElement) || null;
+      const hostW = (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 0;
+      if (hostW > 0 && hostW <= 720) {
+        const ab = UI.astroBar;
+        const hostH = (anchor && (anchor.clientHeight || anchor.offsetHeight)) || 0;
+        const dcTop = 46;
+        let astroH = 0;
+        let astroTopRel = null;
+        if (ab && ab.style && ab.style.display !== 'none') {
+          try {
+            const abRect = typeof ab.getBoundingClientRect === 'function' ? ab.getBoundingClientRect() : null;
+            const aRect = (anchor && typeof anchor.getBoundingClientRect === 'function') ? anchor.getBoundingClientRect() : null;
+            if (abRect && Number.isFinite(abRect.height) && abRect.height > 0) {
+              astroH = Math.ceil(abRect.height);
+              if (aRect && Number.isFinite(aRect.top) && Number.isFinite(abRect.top) && abRect.top > aRect.top) {
+                astroTopRel = abRect.top - aRect.top;
+              }
+            }
+          } catch (e) { /* ignore */ }
+          if (!astroH) astroH = Math.ceil(ab.offsetHeight || 0);
+        }
+        if (astroTopRel != null && hostH > 0) {
+          const maxDetailH = Math.max(140, Math.floor(astroTopRel - dcTop - 10));
+          bottomClear = Math.max(dcTop + 16, Math.ceil(hostH - maxDetailH));
+        } else {
+          bottomClear = dcTop + (astroH > 0 ? astroH + 22 : 16);
+        }
+      }
       if (typeof dc.style.setProperty === 'function') {
         dc.style.setProperty('--aw-card-w', UI.cardWidth + 'px');
         dc.style.setProperty('--aw-card-mh', UI.cardMaxHeightPct + '%');
+        dc.style.setProperty('--aw-detail-bottom-clear', `${bottomClear}px`);
         dc.style.setProperty('--aw-font-scale', String(UI.fontScale));
       } else {
         dc.style.width = UI.cardWidth + 'px';

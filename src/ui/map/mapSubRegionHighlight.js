@@ -798,8 +798,9 @@ function createMapSubRegionHighlight(ctx) {
     const effK = Math.max(1e-4, Number(UI.k) || 0.25);
     const ox = Number.isFinite(Number(UI.ox)) ? Number(UI.ox) : 0;
     const oy = Number.isFinite(Number(UI.oy)) ? Number(UI.oy) : 0;
-    const invK = 1 / effK;
-    const padR = clampUi(105 * effK, 26, 58) * invK;
+    const screenK = Math.max(1e-4, Number(UI.anchorK) || effK);
+    const invK = 1 / screenK;
+    const padR = clampUi(105 * effK, 26, 58) / effK;
 
     const specsToDraw = [];
     if (UI.continentalMeshOn) {

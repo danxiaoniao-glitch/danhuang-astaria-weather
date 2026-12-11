@@ -3,10 +3,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { estimateMapTransform, resolveLiveMapTransform } = require('../src/ui/host/docBridge');
+const {
+  estimateMapTransform,
+  resolveLiveMapTransform,
+  normToCanvasLocalPx,
+  normToAnchorPx,
+  getCanvasToAnchorTransform
+} = require('../src/ui/host/docBridge');
 const { createMapSubRegionHighlight } = require('../src/ui/map/mapSubRegionHighlight');
 const { createMapVeilAndFx } = require('../src/ui/map/mapVeilAndFx');
 const { createMapCustomLandmarks } = require('../src/ui/map/mapCustomLandmarks');
+const { createHudAppletRegistry } = require('../src/ui/registry/hudAppletRegistry');
+const { getAwMapHudCss } = require('../src/ui/styles/mapHudStyles');
 const {
   formatCreatureSections,
   formatCodexEntryIdentity,
@@ -242,7 +250,7 @@ test('Map transform Tier 4 guard (#1): estimateMapTransform never overwrites rec
   assert.strictEqual(UI.k, UI.estK);
 });
 
-test('Map transform CSS canvas-style (#1): resolveLiveMapTransform tracks .openseadragon-canvas style.transform zoom and pan', () => {
+test('Map transform CSS canvas-style (#1): resolveLiveMapTransform tracks .openseadragon-canvas style.transform without double-transforming canvas-local UI.k', () => {
   const doc = createSimpleMockDoc();
   const canvas = doc.createElement('div');
   canvas.clientWidth = 1200;
@@ -256,7 +264,8 @@ test('Map transform CSS canvas-style (#1): resolveLiveMapTransform tracks .opens
   canvas.style.transform = 'translate(-120px, -60px) scale(1.8)';
   assert.strictEqual(resolveLiveMapTransform({}, UI, 4864, 2774), true);
   assert.strictEqual(UI.transformMode, 'canvas-style');
-  assert.ok(Math.abs(UI.k - baseK * 1.8) < 1e-5, 'canvas CSS scale(1.8) multiplies k by 1.8');
+  assert.ok(Math.abs(UI.k - baseK) < 1e-5, 'canvas-local UI.k stays un-multiplied to prevent double transform on canvas children');
+  assert.ok(Math.abs(UI.anchorK - baseK * 1.8) < 1e-5, 'anchor-space UI.anchorK multiplies baseK by CSS scale(1.8)');
 });
 
 test('Zero English enum leaks (#2) & Monster first-person traveler notes under spoiler gate (#3)', () => {
@@ -370,4 +379,246 @@ test('Left-column directory font scale (#4) & Plant/material compact summary + c
   assert.ok(summaryHtml.includes('展开产地与演算详情'), 'collapsible summary label is pure Chinese');
   const visibleText = summaryHtml.replace(/<[^>]+>/g, ' ');
   assert.ok(!/[A-Za-z]/.test(visibleText), `visible text must have zero English leaks, got: ${visibleText}`);
+});
+
+test('Map dual coordinate spaces (#1 & #2): canvas.offsetTop != 0 and canvas CSS transform keep all 4 overlay layers aligned with zero double-transform', () => {
+  const doc = createSimpleMockDoc();
+  const anchor = doc.createElement('div');
+  anchor.clientWidth = 1280;
+  anchor.clientHeight = 800;
+  anchor.offsetWidth = 1280;
+  anchor.offsetHeight = 800;
+
+  const canvas = doc.createElement('div');
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 680;
+  canvas.offsetWidth = 1280;
+  canvas.offsetHeight = 680;
+  canvas.offsetLeft = 0;
+  canvas.offsetTop = 120;
+  anchor.appendChild(canvas);
+
+  const overlayHost = doc.createElement('div');
+  canvas.appendChild(overlayHost);
+
+  const UI = {
+    doc,
+    canvas,
+    overlayHost,
+    refEls: [],
+    k: 0,
+    ox: 0,
+    oy: 0,
+    estK: 0,
+    forecastMode: true,
+    continentalMeshOn: true,
+    activeHighlightSubId: 'nosgard_whiteport',
+    landmarkDisplayMode: 'always',
+    mapMarkers: [{ id: 'm1', name: '白港', normName: '白港', normStem: '白港', nx: 0.52, ny: 0.14 }],
+    veilMap: {},
+    ringMap: {},
+    badgeMap: {},
+    gradMap: {},
+    badgesHost: doc.createElement('div'),
+    snapshot: {
+      regions: {
+        nosgard: { id: 'nosgard', name: '诺斯加德', nx: 0.5, ny: 0.25, hasDisaster: false }
+      }
+    }
+  };
+  anchor.appendChild(UI.badgesHost);
+  const veilEl = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  const ringEl = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  const badgeEl = doc.createElement('div');
+  UI.veilMap.nosgard = veilEl;
+  UI.ringMap.nosgard = ringEl;
+  UI.badgeMap.nosgard = badgeEl;
+
+  const host = {
+    viewer: {
+      viewport: {
+        imageToViewerElementCoordinates: pt => ({ x: pt.x * 0.24 + 56, y: pt.y * 0.24 + 12 })
+      }
+    }
+  };
+
+  assert.strictEqual(resolveLiveMapTransform(host, UI, 4864, 2774), true);
+
+  const ctx = {
+    UI,
+    getUI: () => UI,
+    toCanvasPx: (nx, ny) => normToCanvasLocalPx(UI, nx, ny, 4864, 2774),
+    toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, 4864, 2774),
+    opts: {
+      api: {
+        environment: {
+          getGeoRevision: () => 1,
+          listCustomLandmarks: () => [{ id: 'lm_1', name: '白港灯塔', nx: 0.5, ny: 0.25, pinnedPermanent: true }]
+        }
+      }
+    }
+  };
+  const subRegionHighlight = createMapSubRegionHighlight(ctx);
+  ctx.subRegionHighlight = subRegionHighlight;
+  const veilAndFx = createMapVeilAndFx(ctx);
+  const customLandmarks = createMapCustomLandmarks(ctx);
+  customLandmarks.mount(canvas);
+
+  // Case A: canvas.offsetTop = 120, no CSS transform
+  veilAndFx.positionOverlayElements();
+  customLandmarks.position();
+
+  const expectedLocalX = 0.24 * 0.5 * 4864 + 56;
+  const expectedLocalY = 0.24 * 0.25 * 2774 + 12;
+  assert.ok(Math.abs(Number(veilEl.getAttribute('cx')) - expectedLocalX) < 0.2, 'climate veil stays in canvas-local space');
+  assert.ok(Math.abs(Number(veilEl.getAttribute('cy')) - expectedLocalY) < 0.2, 'climate veil y stays in canvas-local space');
+  assert.ok(Math.abs(parseFloat(badgeEl.style.left) - expectedLocalX) < 0.2, 'badge left matches anchor x');
+  assert.ok(Math.abs(parseFloat(badgeEl.style.top) - (expectedLocalY + 120)) < 0.2, 'badge top includes canvas.offsetTop=120');
+
+  // Case B: canvas.style.transform = translate(-30px, -20px) scale(1.2) with transformOrigin = '0 0'
+  canvas.style.transformOrigin = '0 0';
+  canvas.style.transform = 'translate(-30px, -20px) scale(1.2)';
+  resolveLiveMapTransform(host, UI, 4864, 2774);
+  veilAndFx.positionOverlayElements();
+  customLandmarks.position();
+
+  // Canvas children (geoSvg, veilEl) MUST stay canvas-local (no double transform!)
+  assert.match(
+    UI.geoSvg.innerHTML,
+    /<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="translate\(56\.00, 12\.00\) scale\(0\.240000\)">/,
+    'geoSvg <g> does NOT double-multiply canvas CSS transform'
+  );
+  assert.ok(Math.abs(Number(veilEl.getAttribute('cx')) - expectedLocalX) < 0.2, 'veilEl cx does NOT double-multiply canvas CSS transform');
+
+  // Anchor children (badgeEl, custom pin) MUST apply canvas offset + canvas CSS transform exactly once
+  const expectedAnchorX = expectedLocalX * 1.2 - 30;
+  const expectedAnchorY = 120 + expectedLocalY * 1.2 - 20;
+  assert.ok(Math.abs(parseFloat(badgeEl.style.left) - expectedAnchorX) < 0.25, 'badge left matches canvas-to-anchor CSS transform');
+  assert.ok(Math.abs(parseFloat(badgeEl.style.top) - expectedAnchorY) < 0.25, 'badge top matches canvas.offsetTop + CSS transform');
+
+  const at = getCanvasToAnchorTransform(UI);
+  assert.ok(Math.abs(at.sx - 1.2) < 1e-4 && Math.abs(at.tx - (-30)) < 0.1 && Math.abs(at.ty - 100) < 0.1);
+});
+
+test('Map viewer-less sync (#3): collectMapRefs resolves both marker style.left/top and marker style.transform', () => {
+  const doc = createSimpleMockDoc();
+  const canvas = doc.createElement('div');
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 800;
+
+  const mk1 = doc.createElement('div');
+  const mk2 = doc.createElement('div');
+  const mk3 = doc.createElement('div');
+
+  const kTrue = 0.42, oxTrue = -140, oyTrue = -75;
+  const pts = [
+    { el: mk1, nx: 0.2, ny: 0.2, hw: 9, hh: 9 },
+    { el: mk2, nx: 0.8, ny: 0.25, hw: 9, hh: 9 },
+    { el: mk3, nx: 0.5, ny: 0.78, hw: 9, hh: 9 }
+  ];
+
+  // Subcase 1: style.left / style.top only
+  for (const p of pts) {
+    p.el.style.left = `${(kTrue * p.nx * 4864 + oxTrue - p.hw).toFixed(2)}px`;
+    p.el.style.top = `${(kTrue * p.ny * 2774 + oyTrue - p.hh).toFixed(2)}px`;
+    p.el.style.transform = '';
+  }
+  const UI = { doc, canvas, overlayHost: null, refEls: pts, k: 0, ox: 0, oy: 0, transformMode: 'none' };
+  assert.strictEqual(resolveLiveMapTransform({}, UI, 4864, 2774), true);
+  assert.strictEqual(UI.transformMode, 'dom-refs');
+  assert.ok(Math.abs(UI.k - kTrue) < 1e-3, 'left/top mode solves exact k');
+  assert.ok(Math.abs(UI.ox - oxTrue) < 0.5, 'left/top mode solves exact ox');
+  assert.ok(Math.abs(UI.oy - oyTrue) < 0.5, 'left/top mode solves exact oy');
+
+  // Subcase 2: style.transform translate(...) only (left/top = 0px)
+  const kTrue2 = 0.65, oxTrue2 = -310, oyTrue2 = -190;
+  for (const p of pts) {
+    p.el.style.left = '0px';
+    p.el.style.top = '0px';
+    const tx = kTrue2 * p.nx * 4864 + oxTrue2 - p.hw;
+    const ty = kTrue2 * p.ny * 2774 + oyTrue2 - p.hh;
+    p.el.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px)`;
+  }
+  assert.strictEqual(resolveLiveMapTransform({}, UI, 4864, 2774), true);
+  assert.strictEqual(UI.transformMode, 'dom-refs');
+  assert.ok(Math.abs(UI.k - kTrue2) < 1e-3, 'transform-only mode solves exact k');
+  assert.ok(Math.abs(UI.ox - oxTrue2) < 0.5, 'transform-only mode solves exact ox');
+  assert.ok(Math.abs(UI.oy - oyTrue2) < 0.5, 'transform-only mode solves exact oy');
+});
+
+test('Weather badge dynamic zoom scale & mobile 390x844 bottom-bar clearance (#4)', () => {
+  const doc = createSimpleMockDoc();
+  const anchor = doc.createElement('div');
+  anchor.clientWidth = 1280;
+  anchor.clientHeight = 800;
+  const canvas = doc.createElement('div');
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 800;
+  anchor.appendChild(canvas);
+
+  const badgesHost = doc.createElement('div');
+  anchor.appendChild(badgesHost);
+  const badgeEl = doc.createElement('div');
+  const UI = {
+    doc,
+    canvas,
+    badgesHost,
+    forecastMode: true,
+    badgeScale: 1,
+    k: 0.2632,
+    estK: 0.2632,
+    anchorK: 0.2632,
+    ox: 0,
+    oy: 35,
+    veilMap: {},
+    ringMap: {},
+    badgeMap: { nosgard: badgeEl },
+    gradMap: {},
+    snapshot: { regions: { nosgard: { id: 'nosgard', name: '诺斯加德', nx: 0.5, ny: 0.25 } } }
+  };
+
+  const veilAndFx = createMapVeilAndFx({
+    UI,
+    getUI: () => UI,
+    toCanvasPx: (nx, ny) => normToCanvasLocalPx(UI, nx, ny, 4864, 2774),
+    toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, 4864, 2774)
+  });
+
+  veilAndFx.positionOverlayElements();
+  const scale1 = Number(badgesHost.style.getPropertyValue('--aw-badge-map-scale'));
+  assert.ok(Math.abs(scale1 - 1) < 0.02, `initial desktop map scale should be ~1.0, got ${scale1}`);
+
+  // Zoom in 1.8x -> badge map scale grows smoothly and stays bounded <= 1.45
+  UI.k = 0.2632 * 1.8;
+  UI.anchorK = UI.k;
+  veilAndFx.positionOverlayElements();
+  const scaleZoomIn = Number(badgesHost.style.getPropertyValue('--aw-badge-map-scale'));
+  assert.ok(scaleZoomIn > scale1 + 0.2 && scaleZoomIn <= 1.45, `zoomed-in badge scale should grow within (1.2, 1.45], got ${scaleZoomIn}`);
+
+  // Mobile 390x844: detailCard dynamically reserves astroBar height so overlap area === 0
+  const mAnchor = doc.createElement('div');
+  mAnchor.clientWidth = 390;
+  mAnchor.clientHeight = 844;
+  mAnchor.offsetWidth = 390;
+  mAnchor.offsetHeight = 844;
+  const detailCard = doc.createElement('div');
+  const astroBar = doc.createElement('div');
+  astroBar.style.display = 'flex';
+  astroBar.offsetHeight = 186;
+  astroBar.getBoundingClientRect = () => ({ left: 10, top: 648, width: 370, height: 186, right: 380, bottom: 834 });
+  mAnchor.appendChild(detailCard);
+  mAnchor.appendChild(astroBar);
+
+  const hudReg = createHudAppletRegistry();
+  hudReg.applyCardSizing({
+    UI: { detailCard, astroBar, cardWidth: 350, cardMaxHeightPct: 76, fontScale: 1 }
+  });
+  const bottomClear = parseInt(detailCard.style.getPropertyValue('--aw-detail-bottom-clear'), 10);
+  const maxDetailBottom = 46 + (844 - bottomClear);
+  const astroTop = 844 - 10 - 186;
+  assert.ok(maxDetailBottom <= astroTop, `mobile detail card bottom (${maxDetailBottom}) must stay above astroBar top (${astroTop})`);
+
+  const mapCss = getAwMapHudCss();
+  assert.match(mapCss, /--aw-badge-map-scale/, 'mapHudStyles multiplies --aw-badge-scale by --aw-badge-map-scale');
+  assert.match(mapCss, /--aw-detail-bottom-clear/, 'mapHudStyles uses --aw-detail-bottom-clear for detail card max-height');
 });

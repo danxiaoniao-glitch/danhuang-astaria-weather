@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.6-dev-3e682666';
+  const ASTARIA_BUILD_TOKEN = '2.1.6-dev-bd60fc24';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -20956,9 +20956,37 @@ function setupMapRefs(host, UI, api) {
   const hostEl = UI.overlayHost;
   const doc = UI.doc;
   let markers = [];
+  const seenMarkerIds = new Set();
+  const seenMarkerKeys = new Set();
+  const pushMarkerRows = rows => {
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const rid = row.id ? String(row.id) : '';
+      const pos = row.position && typeof row.position === 'object' ? row.position : row;
+      const rnx = num(pos.nx), rny = num(pos.ny);
+      const rKey = `${String(row.name || '').trim()}|${rnx != null ? rnx.toFixed(5) : ''}|${rny != null ? rny.toFixed(5) : ''}`;
+      if (rid && seenMarkerIds.has(rid)) continue;
+      if (!rid && rKey && seenMarkerKeys.has(rKey)) continue;
+      if (rid) seenMarkerIds.add(rid);
+      if (rKey) seenMarkerKeys.add(rKey);
+      markers.push(row);
+    }
+  };
+  try { pushMarkerRows(api?.environment?.listMapMarkers?.()); } catch (e) { /* ignore */ }
   try {
-    markers = api?.environment?.listLandmarks?.() || [];
-  } catch (e) { markers = []; }
+    const win = (doc && doc.defaultView) || null;
+    const getVarsFn = (host && typeof host.getVariables === 'function' && host.getVariables)
+      || (host && host.TavernHelper && typeof host.TavernHelper.getVariables === 'function' && host.TavernHelper.getVariables)
+      || (win && typeof win.getVariables === 'function' && win.getVariables)
+      || (win && win.TavernHelper && typeof win.TavernHelper.getVariables === 'function' && win.TavernHelper.getVariables)
+      || null;
+    if (getVarsFn) {
+      const charVars = getVarsFn({ type: 'character' });
+      if (charVars && Array.isArray(charVars.map_markers)) pushMarkerRows(charVars.map_markers);
+    }
+  } catch (e) { /* ignore */ }
+  try { pushMarkerRows(api?.environment?.listLandmarks?.()); } catch (e) { /* ignore */ }
 
   const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')
     ? Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'))
@@ -20993,8 +21021,9 @@ function setupMapRefs(host, UI, api) {
   const usedDomEls = new Set();
   for (let idx = 0; idx < markers.length; idx++) {
     const m = markers[idx];
-    if (!m || !m.name || !m.position) continue;
-    const nx = num(m.position.nx), ny = num(m.position.ny);
+    if (!m || !m.name) continue;
+    const pos = m.position && typeof m.position === 'object' ? m.position : m;
+    const nx = num(pos.nx), ny = num(pos.ny);
     if (nx == null || ny == null) continue;
     const rawName = String(m.name);
     const rawStem = stripParen(rawName);
@@ -21076,18 +21105,64 @@ function collectMapRefs(UI) {
     if (UI) UI.refEls = [];
     return [];
   }
+  const canvas = UI.canvas;
+  let cRect = null, cw = 0, ch = 0, useRect = false;
+  if (canvas && typeof canvas.getBoundingClientRect === 'function') {
+    try {
+      cRect = canvas.getBoundingClientRect();
+      cw = canvas.clientWidth || canvas.offsetWidth || (cRect ? cRect.width : 0);
+      ch = canvas.clientHeight || canvas.offsetHeight || (cRect ? cRect.height : 0);
+      if (cRect && cRect.width > 0 && cRect.height > 0 && cw > 0 && ch > 0) useRect = true;
+    } catch (e) { /* ignore */ }
+  }
   return UI.refEls.map(r => {
-    r.left = num(r.el.style.left);
-    r.top = num(r.el.style.top);
+    const el = r.el;
+    const rawLeft = el && el.style ? num(el.style.left) : null;
+    const rawTop = el && el.style ? num(el.style.top) : null;
+    const tf = el && el.style ? awParseCssTransform2d(el.style.transform) : null;
+    let resolved = false;
+    if (useRect && el && typeof el.getBoundingClientRect === 'function') {
+      try {
+        const rr = el.getBoundingClientRect();
+        // Exclude stubbed mock-DOM rects where every element returns canvas-sized rect at (0,0)
+        const looksReal = rr && rr.width > 0 && rr.height > 0 && rr.width < cRect.width * 0.5 && rr.height < cRect.height * 0.5;
+        if (looksReal) {
+          const cx = (rr.left + rr.width / 2 - cRect.left) * (cw / cRect.width);
+          const cy = (rr.top + rr.height / 2 - cRect.top) * (ch / cRect.height);
+          r.left = cx - (r.hw || 0);
+          r.top = cy - (r.hh || 0);
+          resolved = Number.isFinite(r.left) && Number.isFinite(r.top);
+        }
+      } catch (e) { /* fallback to inline style */ }
+    }
+    if (!resolved) {
+      if (rawLeft != null || rawTop != null || tf) {
+        r.left = (rawLeft != null ? rawLeft : 0) + (tf ? tf.tx : 0);
+        r.top = (rawTop != null ? rawTop : 0) + (tf ? tf.ty : 0);
+      } else {
+        r.left = null;
+        r.top = null;
+      }
+    }
     return r;
-  }).filter(r => r.left != null && r.top != null);
+  }).filter(r => r.left != null && r.top != null && Number.isFinite(r.left) && Number.isFinite(r.top));
 }
 
 function awParseCssTransform2d(rawTransform) {
   const s = String(rawTransform || '').trim();
   if (!s || s === 'none') return null;
   let scale = 1, tx = 0, ty = 0, matched = false;
-  const mat = s.match(/matrix\(\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*\)/i);
+  const mat3d = s.match(/matrix3d\(\s*([^)]+)\)/i);
+  if (mat3d) {
+    const vals = mat3d[1].split(',').map(v => Number(v.trim()));
+    if (vals.length === 16 && vals.every(Number.isFinite)) {
+      const sc = Math.hypot(vals[0], vals[1]);
+      if (sc > 0) {
+        scale = sc; tx = vals[12]; ty = vals[13]; matched = true;
+      }
+    }
+  }
+  const mat = !matched && s.match(/matrix\(\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*,\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*\)/i);
   if (mat) {
     const a = Number(mat[1]), b = Number(mat[2]), e = Number(mat[5]), f = Number(mat[6]);
     const sc = Math.hypot(a, b);
@@ -21095,18 +21170,175 @@ function awParseCssTransform2d(rawTransform) {
       scale = sc; tx = e; ty = f; matched = true;
     }
   }
-  const tr = s.match(/translate(?:3d)?\(\s*([+-]?\d*\.?\d+)px(?:\s*,\s*([+-]?\d*\.?\d+)px)?/i);
-  if (tr) {
-    const x = Number(tr[1]), y = tr[2] != null ? Number(tr[2]) : 0;
-    if (Number.isFinite(x) && Number.isFinite(y)) { tx = x; ty = y; matched = true; }
-  }
-  const scMatch = s.match(/scale\(\s*([+-]?\d*\.?\d+)/i);
-  if (scMatch) {
-    const sc = Number(scMatch[1]);
-    if (Number.isFinite(sc) && sc > 0) { scale = sc; matched = true; }
+  if (!matched) {
+    const tr = s.match(/translate(?:3d)?\(\s*([+-]?\d*\.?\d+)px(?:\s*,\s*([+-]?\d*\.?\d+)px)?/i);
+    const scMatch = s.match(/scale\(\s*([+-]?\d*\.?\d+)/i);
+    if (scMatch) {
+      const sc = Number(scMatch[1]);
+      if (Number.isFinite(sc) && sc > 0) { scale = sc; matched = true; }
+    }
+    if (tr) {
+      const x = Number(tr[1]), y = tr[2] != null ? Number(tr[2]) : 0;
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        const scaleBeforeTranslate = Boolean(scMatch && scMatch.index < tr.index);
+        tx = scaleBeforeTranslate ? x * scale : x;
+        ty = scaleBeforeTranslate ? y * scale : y;
+        matched = true;
+      }
+    }
   }
   if (!matched) return null;
   return { scale, tx, ty, isIdentity: Math.abs(scale - 1) < 1e-4 && Math.abs(tx) < 0.05 && Math.abs(ty) < 0.05 };
+}
+
+function awParseTransformOriginAxis(token, size) {
+  const t = String(token || '').trim().toLowerCase();
+  if (!t || t === 'center') return size / 2;
+  if (t === 'left' || t === 'top') return 0;
+  if (t === 'right' || t === 'bottom') return size;
+  if (t.endsWith('%')) {
+    const p = parseFloat(t);
+    return Number.isFinite(p) ? (size * p) / 100 : size / 2;
+  }
+  const px = parseFloat(t);
+  return Number.isFinite(px) ? px : size / 2;
+}
+
+function awParseTransformOrigin(rawOrigin, w, h) {
+  const s = String(rawOrigin || '').trim();
+  if (!s) return [w / 2, h / 2];
+  const parts = s.split(/\s+/);
+  return [
+    awParseTransformOriginAxis(parts[0], w),
+    awParseTransformOriginAxis(parts.length > 1 ? parts[1] : parts[0], h)
+  ];
+}
+
+function getCanvasToAnchorTransform(UI) {
+  const canvas = UI && UI.canvas;
+  if (!canvas) return { sx: 1, sy: 1, tx: 0, ty: 0, offX: 0, offY: 0, cssScale: 1 };
+  const anchor = canvas.parentElement;
+  const rawOffX = Number.isFinite(canvas.offsetLeft) ? canvas.offsetLeft : 0;
+  const rawOffY = Number.isFinite(canvas.offsetTop) ? canvas.offsetTop : 0;
+  const cw = canvas.clientWidth || canvas.offsetWidth || 0;
+  const ch = canvas.clientHeight || canvas.offsetHeight || 0;
+  const rawCss = (canvas.style && canvas.style.transform) || '';
+  const cssTf = awParseCssTransform2d(rawCss);
+
+  if (anchor && typeof canvas.getBoundingClientRect === 'function' && typeof anchor.getBoundingClientRect === 'function') {
+    try {
+      const cRect = canvas.getBoundingClientRect();
+      const aRect = anchor.getBoundingClientRect();
+      if (cRect && aRect && cRect.width > 0 && cRect.height > 0 && aRect.width > 0 && aRect.height > 0) {
+        const effCw = cw || cRect.width;
+        const effCh = ch || cRect.height;
+        const aw = anchor.clientWidth || anchor.offsetWidth || aRect.width;
+        const ah = anchor.clientHeight || anchor.offsetHeight || aRect.height;
+        const aInvX = aw / aRect.width;
+        const aInvY = ah / aRect.height;
+        const rectSx = (cRect.width / effCw) * aInvX;
+        const rectSy = (cRect.height / effCh) * aInvY;
+        const rectTx = (cRect.left - aRect.left) * aInvX;
+        const rectTy = (cRect.top - aRect.top) * aInvY;
+        const mockIgnoredCss = Boolean(cssTf && !cssTf.isIdentity && Math.abs(rectSx - 1) < 1e-4 && Math.abs(rectSy - 1) < 1e-4 && Math.abs(rectTx) < 0.05 && Math.abs(rectTy) < 0.05);
+        const mockIgnoredOff = Boolean((rawOffX !== 0 || rawOffY !== 0) && (!cssTf || cssTf.isIdentity) && Math.abs(rectTx) < 0.05 && Math.abs(rectTy) < 0.05);
+        if (!mockIgnoredCss && !mockIgnoredOff && Number.isFinite(rectSx) && Number.isFinite(rectSy) && rectSx > 0 && rectSy > 0) {
+          return { sx: rectSx, sy: rectSy, tx: rectTx, ty: rectTy, offX: rawOffX, offY: rawOffY, cssScale: (rectSx + rectSy) / 2 };
+        }
+      }
+    } catch (e) { /* fall through to analytic transform */ }
+  }
+
+  if (cssTf && !cssTf.isIdentity) {
+    const [origX, origY] = awParseTransformOrigin(canvas.style && canvas.style.transformOrigin, cw, ch);
+    const s = cssTf.scale;
+    const tx = rawOffX + origX * (1 - s) + cssTf.tx;
+    const ty = rawOffY + origY * (1 - s) + cssTf.ty;
+    return { sx: s, sy: s, tx, ty, offX: rawOffX, offY: rawOffY, cssScale: s };
+  }
+  return { sx: 1, sy: 1, tx: rawOffX, ty: rawOffY, offX: rawOffX, offY: rawOffY, cssScale: 1 };
+}
+
+function awSyncAnchorTransform(UI) {
+  if (!UI) return null;
+  const at = getCanvasToAnchorTransform(UI);
+  UI.anchorTransform = at;
+  const k = Number(UI.k) || 0;
+  const ox = Number(UI.ox) || 0;
+  const oy = Number(UI.oy) || 0;
+  UI.anchorK = k * ((at.sx + at.sy) / 2);
+  UI.anchorOx = at.tx + ox * at.sx;
+  UI.anchorOy = at.ty + oy * at.sy;
+  return at;
+}
+
+function getMapTransformSignature(UI) {
+  if (!UI) return '';
+  const at = UI.anchorTransform || getCanvasToAnchorTransform(UI);
+  return [
+    (Number(UI.k) || 0).toFixed(5),
+    (Number(UI.ox) || 0).toFixed(2),
+    (Number(UI.oy) || 0).toFixed(2),
+    (Number(at.sx) || 1).toFixed(4),
+    (Number(at.sy) || 1).toFixed(4),
+    (Number(at.tx) || 0).toFixed(2),
+    (Number(at.ty) || 0).toFixed(2)
+  ].join('|');
+}
+
+function awQueryMapStageImage(canvas) {
+  if (!canvas || typeof canvas.querySelector !== 'function') return null;
+  try {
+    return canvas.querySelector('img[data-aw-map-img], .osd-world-image, .host-world-image, .map-stage-img');
+  } catch (e) {
+    return null;
+  }
+}
+
+function awIsOwnOverlayNode(node) {
+  let el = node;
+  let guard = 0;
+  while (el && guard++ < 8) {
+    const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
+    if (typeof id === 'string' && id.startsWith('__aw_')) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function observeMapTransformTargets(UI, onSync) {
+  if (!UI || typeof onSync !== 'function') return null;
+  const cv = UI.canvas, ov = UI.overlayHost, Win = UI.doc && UI.doc.defaultView;
+  if ((!cv && !ov) || !Win || typeof Win.MutationObserver !== 'function') return null;
+  const observer = new Win.MutationObserver(mutations => {
+    if (Array.isArray(mutations) && mutations.length > 0 && mutations.every(m => awIsOwnOverlayNode(m.target))) return;
+    onSync();
+  });
+  const observed = new Set();
+  const watch = (el, opts) => {
+    if (!el || observed.has(el)) return;
+    observed.add(el);
+    try { observer.observe(el, opts); } catch (e) { /* ignore */ }
+  };
+  watch(cv, { attributes: true, attributeFilter: ['style', 'class'] });
+  if (ov) {
+    watch(ov, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+  }
+  const stageImg = awQueryMapStageImage(cv);
+  if (stageImg) {
+    watch(stageImg, { attributes: true, attributeFilter: ['style', 'class'] });
+    if (stageImg.parentElement && stageImg.parentElement !== cv && stageImg.parentElement !== ov) {
+      watch(stageImg.parentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+  }
+  if (Array.isArray(UI.refEls)) {
+    for (const r of UI.refEls) {
+      if (r && r.el && (!ov || (typeof ov.contains === 'function' ? !ov.contains(r.el) : true))) {
+        watch(r.el, { attributes: true, attributeFilter: ['style', 'class'] });
+      }
+    }
+  }
+  return observer;
 }
 
 function awComputeContainFit(canvas, imgW = 4864, imgH = 2774) {
@@ -21142,11 +21374,13 @@ function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
     (!UI._lastLiveTransformAt || (Date.now() - UI._lastLiveTransformAt) <= 1500)
   );
   if (hasRecentLive) {
+    awSyncAnchorTransform(UI);
     return false;
   }
   UI.k = fit.k;
   UI.ox = fit.ox;
   UI.oy = fit.oy;
+  awSyncAnchorTransform(UI);
   return true;
 }
 
@@ -21156,8 +21390,15 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   const anchor = canvas && canvas.parentElement;
   const win = (UI.doc && UI.doc.defaultView) || host || null;
   const canvasCssTf = canvas && canvas.style ? awParseCssTransform2d(canvas.style.transform) : null;
+  const fit = awComputeContainFit(canvas, imgW, imgH);
+  if (Number.isFinite(fit.k) && fit.k > 0) {
+    UI.estK = fit.k;
+    UI.estOx = fit.ox;
+    UI.estOy = fit.oy;
+    UI.estSize = { w: fit.W, h: fit.H };
+  }
 
-  // Tier 1: OpenSeadragon Viewer instance direct read
+  // Tier 1: OpenSeadragon Viewer instance direct read (canvas-local coordinates)
   const viewerCandidates = [
     UI.osdViewer,
     canvas && canvas._osdViewer,
@@ -21205,54 +21446,63 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
         UI.estimated = false;
         UI.transformMode = 'osd-viewport';
         UI._lastLiveTransformAt = Date.now();
+        awSyncAnchorTransform(UI);
         return true;
       }
     } catch (e) { /* try next tier */ }
   }
 
-  // Tier 2: DOM landmark references least-squares fit
+  // Tier 2: DOM landmark references least-squares fit (canvas-local space; never pre-multiply canvasCssTf)
   const rs = collectMapRefs(UI);
   if (rs.length >= 2) {
     const solved = solveOsdLinear(rs, { imgW, imgH });
     if (solved && Number.isFinite(solved.k) && solved.k > 0) {
-      if (canvasCssTf && !canvasCssTf.isIdentity) {
-        UI.k = solved.k * canvasCssTf.scale;
-        UI.ox = solved.ox * canvasCssTf.scale + canvasCssTf.tx;
-        UI.oy = solved.oy * canvasCssTf.scale + canvasCssTf.ty;
-      } else {
+      // Cross-check against stage image when available (guards against hosts setting both left/top & transform on markers)
+      let usedStageImg = false;
+      const stageImg = awQueryMapStageImage(canvas);
+      if (stageImg && typeof stageImg.getBoundingClientRect === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+        try {
+          const cRect = canvas.getBoundingClientRect();
+          const iRect = stageImg.getBoundingClientRect();
+          if (cRect && iRect && cRect.width > 0 && cRect.height > 0 && iRect.width > 20) {
+            const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
+            const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
+            const sx = cw / cRect.width;
+            const sy = ch / cRect.height;
+            const imgK = (iRect.width * sx) / imgW;
+            const imgOx = (iRect.left - cRect.left) * sx;
+            const imgOy = (iRect.top - cRect.top) * sy;
+            if (Number.isFinite(imgK) && imgK > 0 && (Math.abs(imgK - solved.k) / Math.max(imgK, 1e-4) > 0.02 || Math.hypot(imgOx - solved.ox, imgOy - solved.oy) > 4)) {
+              UI.k = imgK;
+              UI.ox = imgOx;
+              UI.oy = imgOy;
+              UI.transformMode = 'img-rect';
+              usedStageImg = true;
+            }
+          }
+        } catch (e) { /* keep solved */ }
+      }
+      if (!usedStageImg) {
         UI.k = solved.k;
         UI.ox = solved.ox;
         UI.oy = solved.oy;
+        UI.transformMode = 'dom-refs';
       }
       UI.estimated = false;
-      UI.transformMode = 'dom-refs';
       UI._lastLiveTransformAt = Date.now();
+      awSyncAnchorTransform(UI);
       return true;
     }
   }
 
-  // Tier 2.5: Explicit CSS transform on .openseadragon-canvas
-  if (canvasCssTf && !canvasCssTf.isIdentity) {
-    const fit = awComputeContainFit(canvas, imgW, imgH);
-    if (Number.isFinite(fit.k) && fit.k > 0) {
-      UI.k = fit.k * canvasCssTf.scale;
-      UI.ox = fit.ox * canvasCssTf.scale + canvasCssTf.tx;
-      UI.oy = fit.oy * canvasCssTf.scale + canvasCssTf.ty;
-      UI.estimated = false;
-      UI.transformMode = 'canvas-style';
-      UI._lastLiveTransformAt = Date.now();
-      return true;
-    }
-  }
-
-  // Tier 3: Map stage image bounding rect direct measurement
-  if (canvas && typeof canvas.querySelector === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+  // Tier 3: Map stage image bounding rect direct measurement (canvas-local coordinates)
+  if (canvas && typeof canvas.getBoundingClientRect === 'function') {
     try {
-      const stageImg = canvas.querySelector('img[data-aw-map-img], .osd-world-image, .map-stage-img');
+      const stageImg = awQueryMapStageImage(canvas);
       if (stageImg && typeof stageImg.getBoundingClientRect === 'function') {
         const cRect = canvas.getBoundingClientRect();
         const iRect = stageImg.getBoundingClientRect();
-        if (cRect && iRect && cRect.width > 0 && iRect.width > 20) {
+        if (cRect && iRect && cRect.width > 0 && cRect.height > 0 && iRect.width > 20) {
           const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
           const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
           const sx = cw / cRect.width;
@@ -21263,10 +21513,25 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
           UI.estimated = false;
           UI.transformMode = 'img-rect';
           UI._lastLiveTransformAt = Date.now();
+          awSyncAnchorTransform(UI);
           return true;
         }
       }
     } catch (e) { /* try next tier */ }
+  }
+
+  // Tier 2.5: Explicit CSS transform on .openseadragon-canvas (canvas-local stays contain-fit; anchorTransform carries CSS transform)
+  if (canvasCssTf && !canvasCssTf.isIdentity) {
+    if (Number.isFinite(fit.k) && fit.k > 0) {
+      UI.k = fit.k;
+      UI.ox = fit.ox;
+      UI.oy = fit.oy;
+      UI.estimated = false;
+      UI.transformMode = 'canvas-style';
+      UI._lastLiveTransformAt = Date.now();
+      awSyncAnchorTransform(UI);
+      return true;
+    }
   }
 
   // Tier 4: Real-time container contain-fit fallback (never overwrites recent live transform)
@@ -21276,6 +21541,7 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
     return true;
   }
   if (!UI.estimated && Number.isFinite(UI.k) && UI.k > 0) {
+    awSyncAnchorTransform(UI);
     return true;
   }
   return false;
@@ -21306,6 +21572,20 @@ function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
   const ox = Number(UI && UI.ox) || 0;
   const oy = Number(UI && UI.oy) || 0;
   return [k * (Number(nx) * imgW) + ox, k * (Number(ny) * imgH) + oy];
+}
+
+function normToCanvasLocalPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  return normToCanvasPx(UI, nx, ny, imgW, imgH);
+}
+
+function canvasLocalToAnchorPx(UI, cx, cy) {
+  const at = getCanvasToAnchorTransform(UI);
+  return [at.tx + cx * at.sx, at.ty + cy * at.sy];
+}
+
+function normToAnchorPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  const [cx, cy] = normToCanvasLocalPx(UI, nx, ny, imgW, imgH);
+  return canvasLocalToAnchorPx(UI, cx, cy);
 }
 
 function clientToCanvasPx(UI, clientX, clientY) {
@@ -23216,7 +23496,7 @@ function getAwMapHudCss() {
         position: absolute; inset: 0; pointer-events: none; z-index: 8820; overflow: hidden;
       }
       .aw-region-badge {
-        position: absolute; transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1));
+        position: absolute; transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1)));
         pointer-events: auto; cursor: pointer;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 3px 9px; border-radius: 999px;
@@ -23252,7 +23532,7 @@ function getAwMapHudCss() {
       }
       .aw-badges--clean .aw-badge-name { letter-spacing: 0.2px; font-size: 10.5px; }
       .aw-region-badge:hover {
-        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * 1.05));
+        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.05));
         z-index: 8850;
       }
       .aw-region-badge--selected {
@@ -23400,8 +23680,9 @@ function getAwMapHudCss() {
       }
       #__aw_detail_card__ {
         position: absolute; top: 48px; right: 10px; z-index: 8930;
+        box-sizing: border-box;
         width: min(var(--aw-card-w, 350px), calc(100% - 20px));
-        max-height: min(var(--aw-card-mh, 76%), calc(100% - 62px));
+        max-height: min(var(--aw-card-mh, 76%), calc(100% - var(--aw-detail-bottom-clear, 62px)));
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
         border-radius: 10px;
@@ -23780,9 +24061,13 @@ function getAwMapHudCss() {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
         #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
+        .aw-region-badge { padding: 2px 6px; gap: 3px; }
+        .aw-badge-name { font-size: 10px; }
+        .aw-badge-weather { font-size: 9.5px; }
+        .aw-badge-spec { font-size: 9px; }
         .aw-corner-pop { --aw-window-right: 8px; }
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
-        #__aw_detail_card__ { top: 46px; right: 8px; }
+        #__aw_detail_card__ { top: 46px; right: 8px; max-height: min(var(--aw-card-mh, 76%), calc(100% - var(--aw-detail-bottom-clear, 232px))); }
       }`;
 }
 
@@ -33727,9 +34012,39 @@ function createHudAppletRegistry(initialOpts) {
 
     const dc = UI.detailCard;
     if (dc && dc.style) {
+      let bottomClear = 62;
+      const anchor = dc.parentElement || (UI.canvas && UI.canvas.parentElement) || null;
+      const hostW = (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 0;
+      if (hostW > 0 && hostW <= 720) {
+        const ab = UI.astroBar;
+        const hostH = (anchor && (anchor.clientHeight || anchor.offsetHeight)) || 0;
+        const dcTop = 46;
+        let astroH = 0;
+        let astroTopRel = null;
+        if (ab && ab.style && ab.style.display !== 'none') {
+          try {
+            const abRect = typeof ab.getBoundingClientRect === 'function' ? ab.getBoundingClientRect() : null;
+            const aRect = (anchor && typeof anchor.getBoundingClientRect === 'function') ? anchor.getBoundingClientRect() : null;
+            if (abRect && Number.isFinite(abRect.height) && abRect.height > 0) {
+              astroH = Math.ceil(abRect.height);
+              if (aRect && Number.isFinite(aRect.top) && Number.isFinite(abRect.top) && abRect.top > aRect.top) {
+                astroTopRel = abRect.top - aRect.top;
+              }
+            }
+          } catch (e) { /* ignore */ }
+          if (!astroH) astroH = Math.ceil(ab.offsetHeight || 0);
+        }
+        if (astroTopRel != null && hostH > 0) {
+          const maxDetailH = Math.max(140, Math.floor(astroTopRel - dcTop - 10));
+          bottomClear = Math.max(dcTop + 16, Math.ceil(hostH - maxDetailH));
+        } else {
+          bottomClear = dcTop + (astroH > 0 ? astroH + 22 : 16);
+        }
+      }
       if (typeof dc.style.setProperty === 'function') {
         dc.style.setProperty('--aw-card-w', UI.cardWidth + 'px');
         dc.style.setProperty('--aw-card-mh', UI.cardMaxHeightPct + '%');
+        dc.style.setProperty('--aw-detail-bottom-clear', `${bottomClear}px`);
         dc.style.setProperty('--aw-font-scale', String(UI.fontScale));
       } else {
         dc.style.width = UI.cardWidth + 'px';
@@ -46781,8 +47096,9 @@ function createMapSubRegionHighlight(ctx) {
     const effK = Math.max(1e-4, Number(UI.k) || 0.25);
     const ox = Number.isFinite(Number(UI.ox)) ? Number(UI.ox) : 0;
     const oy = Number.isFinite(Number(UI.oy)) ? Number(UI.oy) : 0;
-    const invK = 1 / effK;
-    const padR = clampUi(105 * effK, 26, 58) * invK;
+    const screenK = Math.max(1e-4, Number(UI.anchorK) || effK);
+    const invK = 1 / screenK;
+    const padR = clampUi(105 * effK, 26, 58) / effK;
 
     const specsToDraw = [];
     if (UI.continentalMeshOn) {
@@ -49907,10 +50223,6 @@ function createMapCustomLandmarks(ctx) {
       hostEl.style.display = 'block';
     }
 
-    const canvas = UI.canvas || mountedCanvas;
-    const offX = (canvas && Number.isFinite(canvas.offsetLeft)) ? canvas.offsetLeft : 0;
-    const offY = (canvas && Number.isFinite(canvas.offsetTop)) ? canvas.offsetTop : 0;
-
     for (let i = 0; i < cachedItems.length; i++) {
       const lm = cachedItems[i];
       const pinEl = pinElById.get(lm.id);
@@ -49918,9 +50230,7 @@ function createMapCustomLandmarks(ctx) {
       const isDraggingThis = UI.landmarkDraggingId === lm.id && Array.isArray(state.dragPreviewNorm);
       const nx = isDraggingThis ? state.dragPreviewNorm[0] : lm.nx;
       const ny = isDraggingThis ? state.dragPreviewNorm[1] : lm.ny;
-      const [cx, cy] = toCanvasPx(nx, ny);
-      const px = cx + offX;
-      const py = cy + offY;
+      const [px, py] = normToAnchorPx(UI, nx, ny, MAP_IMG_W, MAP_IMG_H);
       const tf = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`;
       if (pinEl._awLastTf !== tf) {
         pinEl._awLastTf = tf;
@@ -51254,6 +51564,29 @@ function createMapVeilAndFx(ctx) {
     ];
   }
 
+  function toAnchorPx(nx, ny) {
+    if (typeof c.toAnchorPx === 'function') return c.toAnchorPx(nx, ny);
+    return normToAnchorPx(getUI(), nx, ny, MAP_IMG_W, MAP_IMG_H);
+  }
+
+  function computeBadgeMapScale(UI) {
+    const canvas = UI && UI.canvas;
+    const anchor = (canvas && canvas.parentElement) || canvas;
+    const hostW = (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 1200;
+    const isNarrow = hostW > 0 && hostW <= 720;
+    const baseK = (Number.isFinite(UI && UI.estK) && UI.estK > 0)
+      ? UI.estK
+      : awComputeContainFit(canvas, MAP_IMG_W, MAP_IMG_H).k;
+    const effK = (Number.isFinite(UI && UI.anchorK) && UI.anchorK > 0)
+      ? UI.anchorK
+      : (Number.isFinite(UI && UI.k) && UI.k > 0 ? UI.k : baseK);
+    const ratio = baseK > 0 ? (effK / baseK) : 1;
+    const raw = (isNarrow ? 0.78 : 1) * Math.pow(Math.max(0.25, ratio), 0.55);
+    const minS = isNarrow ? 0.64 : 0.72;
+    const maxS = isNarrow ? 1.35 : 1.45;
+    return Number(Math.max(minS, Math.min(maxS, raw)).toFixed(3));
+  }
+
   function closeOtherPanels(keepKey) {
     if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey);
   }
@@ -51371,8 +51704,10 @@ function createMapVeilAndFx(ctx) {
     const UI = getUI();
     const bh = UI.badgesHost;
     if (!bh) return;
+    const mapScale = computeBadgeMapScale(UI);
     if (bh.style && typeof bh.style.setProperty === 'function') {
       bh.style.setProperty('--aw-badge-scale', String(UI.badgeScale));
+      bh.style.setProperty('--aw-badge-map-scale', String(mapScale));
     }
     const theme = UI.badgeTheme || 'serif';
     if (typeof bh.setAttribute === 'function') {
@@ -51783,6 +52118,16 @@ function createMapVeilAndFx(ctx) {
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
+    const bh = UI.badgesHost;
+    const mapScale = computeBadgeMapScale(UI);
+    if (bh && bh.style && typeof bh.style.setProperty === 'function') {
+      bh.style.setProperty('--aw-badge-map-scale', String(mapScale));
+    }
+    const anchor = (UI.canvas && UI.canvas.parentElement) || null;
+    const anchorW = anchor ? (anchor.clientWidth || anchor.offsetWidth || 0) : 0;
+    const anchorH = anchor ? (anchor.clientHeight || anchor.offsetHeight || 0) : 0;
+    const isNarrowAnchor = anchorW > 0 && anchorW <= 720;
+    const clipPad = isNarrowAnchor ? 16 : 0;
 
     for (const [rid, reg] of Object.entries(snap.regions)) {
       const [px, py] = toCanvasPx(reg.nx, reg.ny);
@@ -51801,8 +52146,15 @@ function createMapVeilAndFx(ctx) {
       }
       const badge = UI.badgeMap[rid];
       if (badge) {
-        badge.style.left = px.toFixed(1) + 'px';
-        badge.style.top = py.toFixed(1) + 'px';
+        const [ax, ay] = toAnchorPx(reg.nx, reg.ny);
+        badge.style.left = ax.toFixed(1) + 'px';
+        badge.style.top = ay.toFixed(1) + 'px';
+        if (anchorW > 0 && anchorH > 0) {
+          const outOfView = ax < clipPad || ax > anchorW - clipPad || ay < clipPad || ay > anchorH - clipPad;
+          badge.style.visibility = outOfView ? 'hidden' : '';
+          if (outOfView) badge.style.pointerEvents = 'none';
+          else if (!UI.lassoOpen) badge.style.pointerEvents = '';
+        }
       }
     }
   }
@@ -52202,6 +52554,7 @@ function createMapVeilAndFx(ctx) {
         renderAstroBar();
       };
     }
+    if (typeof c.applyCardSizing === 'function') c.applyCardSizing();
   }
 
   function unmountFrom(canvas) {
@@ -59307,7 +59660,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const savePrefs = () => saveUiPrefs(host, UI);
   const normalizeTab = id => (id === 'phenomena' ? 'phenology' : id);
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
-  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
+  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, IMG_W, IMG_H), renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
   registerBuiltinCodexPages(ctx, pageRegistry);
@@ -59374,13 +59727,9 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     if (UI.codexOpen || (UI.codexModal && UI.codexModal.style.display !== 'none')) renderCodexModal(f); hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
   function scheduleOverlayPosition() { if (UI.destroyed || !UI.doc || !UI.canvas) return; const raf = UI.doc?.defaultView?.requestAnimationFrame || host?.requestAnimationFrame; if (typeof raf === 'function') { if (UI._rafSyncId == null) UI._rafSyncId = raf(() => { UI._rafSyncId = null; if (!UI.destroyed && UI.doc && UI.canvas) veilAndFx.positionOverlayElements(); }); } else veilAndFx.positionOverlayElements(); }
-  function syncNow() { if (UI.destroyed || !UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; const pK = UI.k, pX = UI.ox, pY = UI.oy; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow) && (pK !== UI.k || pX !== UI.ox || pY !== UI.oy || !UI._hasPositionedOnce)) { UI._hasPositionedOnce = true; scheduleOverlayPosition(); } }
+  function syncNow() { if (UI.destroyed || !UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return; const pSig = UI._lastTransformSig || ''; if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) { const nSig = getMapTransformSignature(UI); if (nSig !== pSig || !UI._hasPositionedOnce) { UI._lastTransformSig = nSig; UI._hasPositionedOnce = true; scheduleOverlayPosition(); } } }
   function disconnectMapObserver() { if (UI._rafSyncId != null) { const caf = UI.doc?.defaultView?.cancelAnimationFrame || host?.cancelAnimationFrame; if (typeof caf === 'function') { try { caf(UI._rafSyncId); } catch (e) { /* ignore */ } } UI._rafSyncId = null; } if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; } }
-  function attachObserver() {
-    disconnectMapObserver(); const cv = UI.canvas, ov = UI.overlayHost, Win = UI.doc?.defaultView; if ((!cv && !ov) || !Win?.MutationObserver) return;
-    UI.observer = new Win.MutationObserver(() => syncNow()); if (cv) { try { UI.observer.observe(cv, { attributes: true, attributeFilter: ['style', 'class'] }); } catch (e) { /* ignore */ } }
-    for (const r of UI.refEls) { try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } } if (ov) { try { UI.observer.observe(ov, { childList: true, attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } }
-  } function resetMap() {
+  function attachObserver() { disconnectMapObserver(); UI.observer = observeMapTransformTargets(UI, syncNow); } function resetMap() {
     veilAndFx.stopFxLoop(); disconnectMapObserver(); veilAndFx.unmountFrom(UI.canvas);
     const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; if (!keepTopCodex && UI.codexModal) { destroyWorkbenchShell(UI.codexModal._awShell); disposeCodexModalHost(UI.codexModal); UI.codexModal.remove?.(); } Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   } const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
