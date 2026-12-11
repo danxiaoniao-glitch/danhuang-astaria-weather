@@ -325,6 +325,59 @@ test('occult host management patches only mounted occult entries and restores or
   assert.equal(books[1].extra, 'keep');
 });
 
+test('occult host management genuinely enables default-disabled [DLC][神秘学] entries and supports TavernHelper readback', async () => {
+  const rawDisabled = { uid: 38, comment: '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.2', disable: true, constant: true, extra: 'keep38' };
+  const bothDisabled = { uid: 39, comment: '[DLC][神秘学][扩展总则]', enabled: false, disable: true, extra: 'keep39' };
+  const books = [rawDisabled, bothDisabled];
+  let writes = 0;
+  const host = {
+    getWorldbookNames: () => ['book-default-disabled'],
+    getWorldbook: () => books.map(row => ({ ...row })),
+    createOrReplaceWorldbook: (_name, rows) => {
+      writes++;
+      books.splice(0, books.length, ...rows.map(row => ({ ...row })));
+    },
+  };
+  const coldOff = await syncOccultWorldbooks(host, false);
+  assert.equal(coldOff.hostStatus, 'ok');
+  assert.equal(writes, 0);
+  assert.equal(coldOff.report[0].status, 'unchanged');
+
+  const on = await syncOccultWorldbooks(host, true);
+  assert.equal(on.hostStatus, 'ok');
+  assert.equal(writes, 1);
+  assert.equal(books[0].enabled, true);
+  assert.equal(books[0].disable, false);
+  assert.equal(books[0].extra, 'keep38');
+  assert.equal(books[1].enabled, true);
+  assert.equal(books[1].disable, false);
+  assert.equal(books[1].extra, 'keep39');
+
+  const off = await syncOccultWorldbooks(host, false);
+  assert.equal(off.hostStatus, 'ok');
+  assert.equal(writes, 2);
+  assert.equal(books[0].enabled, false);
+  assert.equal(books[0].disable, true);
+  assert.equal(books[1].enabled, false);
+  assert.equal(books[1].disable, true);
+
+  // TavernHelper normalized host returning only `enabled` (omitting `disable` on readback)
+  const thBooks = [{ uid: 38, name: '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.2', enabled: false }];
+  const thHost = {
+    getWorldbookNames: () => ['book-th-normalized'],
+    getWorldbook: () => thBooks.map(row => ({ ...row })),
+    createOrReplaceWorldbook: (_name, rows) => {
+      thBooks.splice(0, thBooks.length, ...rows.map(({ disable: _drop, ...rest }) => ({ ...rest })));
+    },
+  };
+  const thOn = await syncOccultWorldbooks(thHost, true);
+  assert.equal(thOn.hostStatus, 'ok');
+  assert.equal(thBooks[0].enabled, true);
+  const thOff = await syncOccultWorldbooks(thHost, false);
+  assert.equal(thOff.hostStatus, 'ok');
+  assert.equal(thBooks[0].enabled, false);
+});
+
 test('material domain reads real recentUserTexts and records resource events', () => {
   const domain = createMaterialDomain();
   const result = domain.evaluate({

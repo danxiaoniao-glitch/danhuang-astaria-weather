@@ -162,6 +162,7 @@
 - **开场待机**（`src/turnCoordinator.js:1629-1648`）：当 `timing.timeProvisional === true`（首楼尚无真实世界时间）时生成 `awaitingWorldTime: true` 待机快照，不强行写入伪天气。
 - **现象横幅与实际注入同源**（`phenology.js:535-539,651-653`；`bridge.js:407-418,474`；`turnCoordinator.js:1683-1685,1718-1721`）：仅 `picked.rule.severity === 'extreme'`（极端剧烈／极度剧烈）产生 `bannerItems` 候选；出站再验证实际 weather 注入文本含同一条 `<weather_current>` 现象提示，续效也按实际提示验收。供 HUD 消费的 `domains.getEvaluatedState('phenology').bannerItems` 项为 `{ name, durationText, scopeText, salienceText, summary, icon }`，范围仅是原始展示元数据，不能放行非极端现象；`active/eligible/slots` 不再参与横幅投影。`snapshot.globalPhenomena` 始终只属于天象域，不合并现象横幅，也不送进 `全大陆共鸣:`。虚拟唤醒条目不生成随机显现横幅。
 - **本轮注入审计**（`src/turnCoordinator.js:96,1658-1704,1812`）：开启 `debugInjectionLog` 后仅在存在真实非空注入槽时产出内存冻结报告，通过 `astariaApi.debug.getLastTurnReport()` 暴露。
+- **神秘学世界书联动开关**（`src/bridge.js:65-128`、`src/turnCoordinator.js:1147-1149,2451-2459`）：`syncOccultWorldbooks(host, enabled)` 仅管理标题匹配 `/^\s*\[DLC\]\[神秘学\]/` 的世界书条目，由 `setOccultSystemEnabled` 与 `api.store.patchPrefs({ occultSystemEnabled })` 同步驱动。开启（`enabled !== false`）时统一启用为 `enabled: true, disable: false`（不受初始默认 `disable: true` 阻断），关闭（`enabled === false`）时统一停用为 `enabled: false, disable: true`；通过 `occultHostRowMatchesTarget` 兼容原生 ST（仅 `disable`）、TavernHelper 归一化（仅 `enabled`）及双字段形态，条目已符合目标状态时保持只读不覆写。
 
 ### 3.4 三层存储与楼层回退重放（`floor <= cutoff`）
 - **三层存储**（`src/storageAdapter.js`）：`ChatVarVault`（聊天变量批写与 merge-only 兼容）、`SharedPrefsStore`（共享偏好）、`UiLayoutVault`（界面布局态）。

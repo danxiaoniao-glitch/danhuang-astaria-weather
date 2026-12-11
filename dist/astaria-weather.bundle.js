@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.6-player-be21f8f4';
+  const ASTARIA_BUILD_TOKEN = '2.1.6-player-625ffe30';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -11613,6 +11613,14 @@ return `${bookName}::${row?.uid?? index}`;
 function occultHostIsManaged(row){
 return /^\s*\[DLC\]\[神秘学\]/.test(String(row?.comment|| row?.name|| ''));
 }
+function occultHostRowMatchesTarget(row,target){
+const nextEnabled= target=== true;
+const nextDisable= !nextEnabled;
+const hasEnabled= typeof row?.enabled=== 'boolean';
+const hasDisable= typeof row?.disable=== 'boolean';
+if (!hasEnabled&& !hasDisable) return false;
+return (!hasEnabled|| row.enabled=== nextEnabled)&&(!hasDisable|| row.disable=== nextDisable);
+}
 async function syncOccultWorldbooks(host,enabled){
 const h= host||(typeof globalThis !== 'undefined'? globalThis:{});
 if (typeof h.getWorldbook !== 'function'|| typeof h.createOrReplaceWorldbook !== 'function'){
@@ -11636,6 +11644,7 @@ names.push(...(Array.isArray(globalBooks)? globalBooks:[]));
 names= [...new Set(names.map(String).filter(Boolean))];
 } catch (error){return{hostStatus:'error',error:error.message,changedBooks:[],entries:0};}
 const report= [],target= enabled !== false;
+const nextEnabled= target,nextDisable= !target;
 for (const bookName of names){
 let source;
 try{source= await Promise.resolve(h.getWorldbook(bookName));}
@@ -11648,19 +11657,14 @@ if (!occultHostIsManaged(row)) return;
 count++;
 const key= occultHostEntryKey(bookName,row,index);
 if (!occultHostOriginalState.has(key)) occultHostOriginalState.set(key,{enabled:row.enabled,disable:row.disable});
-const original= occultHostOriginalState.get(key);
-const nextEnabled= target?(original.enabled?? true):false;
-const nextDisable= target?(original.disable?? false):true;
-if (row.enabled !== nextEnabled|| row.disable !== nextDisable){row.enabled= nextEnabled;row.disable= nextDisable;changed= true;}
+if (!occultHostRowMatchesTarget(row,target)){row.enabled= nextEnabled;row.disable= nextDisable;changed= true;}
 });
 if (!count) continue;
 if (changed){
 try{
 await h.createOrReplaceWorldbook(bookName,rows);
 const verify= await Promise.resolve(h.getWorldbook(bookName));
-const valid= Array.isArray(verify)&& verify.every((row,index)=> !occultHostIsManaged(row)||
-(row.enabled===(target?(occultHostOriginalState.get(occultHostEntryKey(bookName,row,index))?.enabled?? true):false)&&
-row.disable===(target?(occultHostOriginalState.get(occultHostEntryKey(bookName,row,index))?.disable?? false):true)));
+const valid= Array.isArray(verify)&& verify.every(row=> !occultHostIsManaged(row)|| occultHostRowMatchesTarget(row,target));
 if (!valid){report.push({book:bookName,status:'conflict',entries:count});continue;}
 report.push({book:bookName,status:'updated',entries:count});
 } catch (error){report.push({book:bookName,status:'error',entries:count,error:error.message});}
@@ -17208,6 +17212,9 @@ if (Object.keys(partial).every(key=> key=== 'debugInjectionLog')) return prefsSt
 STATE.creature.enabled= prefsStore.get('modCreature');
 STATE.textFloatCtrl?.refresh();
 STATE.memoBookCtrl?.refresh();
+if (partial&& Object.prototype.hasOwnProperty.call(partial,'occultSystemEnabled')){
+await syncOccultWorldbooks(h,prefsStore.get('occultSystemEnabled')=== true);
+}
 await resync();
 return prefsStore.snapshot();
 }
