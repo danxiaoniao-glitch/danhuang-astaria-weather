@@ -3,7 +3,7 @@
 // Shared across Player and Dev Editions; zero mutation of host chr.map_markers or .openseadragon-overlay-wrapper.
 
 const { esc, num, clampUi, saveUiPrefs } = require('../host/domUtils');
-const { clientToCanvasPx, canvasPxToNorm, resolveLiveMapTransform, normToAnchorPx } = require('../host/docBridge');
+const { clientToCanvasPx, canvasPxToNorm, resolveLiveMapTransform, getCanvasToAnchorTransform } = require('../host/docBridge');
 const { bindPointerDragSession, bindUnifiedResizeGrip, renderResizeGripHtml, shieldOverlayEvents } = require('../host/gestureKit');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
 const { renderUiIcon } = require('../../icons');
@@ -345,6 +345,8 @@ function createMapCustomLandmarks(ctx) {
       hostEl.style.display = 'block';
     }
 
+    const at = getCanvasToAnchorTransform(UI);
+    UI.anchorTransform = at;
     for (let i = 0; i < cachedItems.length; i++) {
       const lm = cachedItems[i];
       const pinEl = pinElById.get(lm.id);
@@ -352,7 +354,9 @@ function createMapCustomLandmarks(ctx) {
       const isDraggingThis = UI.landmarkDraggingId === lm.id && Array.isArray(state.dragPreviewNorm);
       const nx = isDraggingThis ? state.dragPreviewNorm[0] : lm.nx;
       const ny = isDraggingThis ? state.dragPreviewNorm[1] : lm.ny;
-      const [px, py] = normToAnchorPx(UI, nx, ny, MAP_IMG_W, MAP_IMG_H);
+      const [cx, cy] = toCanvasPx(nx, ny);
+      const px = at.tx + cx * at.sx;
+      const py = at.ty + cy * at.sy;
       const tf = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`;
       if (pinEl._awLastTf !== tf) {
         pinEl._awLastTf = tf;

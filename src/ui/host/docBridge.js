@@ -856,44 +856,47 @@ function collectMapRefs(UI) {
     return [];
   }
   const canvas = UI.canvas;
-  let cRect = null, cw = 0, ch = 0, useRect = false;
-  if (canvas && typeof canvas.getBoundingClientRect === 'function') {
-    try {
-      cRect = canvas.getBoundingClientRect();
-      cw = canvas.clientWidth || canvas.offsetWidth || (cRect ? cRect.width : 0);
-      ch = canvas.clientHeight || canvas.offsetHeight || (cRect ? cRect.height : 0);
-      if (cRect && cRect.width > 0 && cRect.height > 0 && cw > 0 && ch > 0) useRect = true;
-    } catch (e) { /* ignore */ }
-  }
+  let cRect = null, cw = 0, ch = 0, rectReady = false;
+  const ensureCanvasRect = () => {
+    if (rectReady) return Boolean(cRect);
+    rectReady = true;
+    if (canvas && typeof canvas.getBoundingClientRect === 'function') {
+      try {
+        const r = canvas.getBoundingClientRect();
+        cw = canvas.clientWidth || canvas.offsetWidth || (r ? r.width : 0);
+        ch = canvas.clientHeight || canvas.offsetHeight || (r ? r.height : 0);
+        if (r && r.width > 0 && r.height > 0 && cw > 0 && ch > 0) cRect = r;
+      } catch (e) { /* ignore */ }
+    }
+    return Boolean(cRect);
+  };
   return UI.refEls.map(r => {
     const el = r.el;
     const rawLeft = el && el.style ? num(el.style.left) : null;
     const rawTop = el && el.style ? num(el.style.top) : null;
     const tf = el && el.style ? awParseCssTransform2d(el.style.transform) : null;
-    let resolved = false;
-    if (useRect && el && typeof el.getBoundingClientRect === 'function') {
+    // Fast zero-reflow path: pure inline left/top and/or translate transform
+    if (rawLeft != null || rawTop != null || tf) {
+      r.left = (rawLeft != null ? rawLeft : 0) + (tf ? tf.tx : 0);
+      r.top = (rawTop != null ? rawTop : 0) + (tf ? tf.ty : 0);
+      return r;
+    }
+    // Fallback when markers are positioned via CSS classes without inline left/top/transform
+    if (ensureCanvasRect() && el && typeof el.getBoundingClientRect === 'function') {
       try {
         const rr = el.getBoundingClientRect();
-        // Exclude stubbed mock-DOM rects where every element returns canvas-sized rect at (0,0)
         const looksReal = rr && rr.width > 0 && rr.height > 0 && rr.width < cRect.width * 0.5 && rr.height < cRect.height * 0.5;
         if (looksReal) {
           const cx = (rr.left + rr.width / 2 - cRect.left) * (cw / cRect.width);
           const cy = (rr.top + rr.height / 2 - cRect.top) * (ch / cRect.height);
           r.left = cx - (r.hw || 0);
           r.top = cy - (r.hh || 0);
-          resolved = Number.isFinite(r.left) && Number.isFinite(r.top);
+          return r;
         }
-      } catch (e) { /* fallback to inline style */ }
+      } catch (e) { /* ignore */ }
     }
-    if (!resolved) {
-      if (rawLeft != null || rawTop != null || tf) {
-        r.left = (rawLeft != null ? rawLeft : 0) + (tf ? tf.tx : 0);
-        r.top = (rawTop != null ? rawTop : 0) + (tf ? tf.ty : 0);
-      } else {
-        r.left = null;
-        r.top = null;
-      }
-    }
+    r.left = null;
+    r.top = null;
     return r;
   }).filter(r => r.left != null && r.top != null && Number.isFinite(r.left) && Number.isFinite(r.top));
 }
@@ -974,6 +977,11 @@ function getCanvasToAnchorTransform(UI) {
   const ch = canvas.clientHeight || canvas.offsetHeight || 0;
   const rawCss = (canvas.style && canvas.style.transform) || '';
   const cssTf = awParseCssTransform2d(rawCss);
+
+  // Fast zero-reflow path: standard OSD canvas with no CSS transform and anchor as offsetParent
+  if ((!cssTf || cssTf.isIdentity) && (!anchor || canvas.offsetParent === anchor || !canvas.offsetParent)) {
+    return { sx: 1, sy: 1, tx: rawOffX, ty: rawOffY, offX: rawOffX, offY: rawOffY, cssScale: 1 };
+  }
 
   if (anchor && typeof canvas.getBoundingClientRect === 'function' && typeof anchor.getBoundingClientRect === 'function') {
     try {
@@ -1071,21 +1079,20 @@ function observeMapTransformTargets(UI, onSync) {
     try { observer.observe(el, opts); } catch (e) { /* ignore */ }
   };
   watch(cv, { attributes: true, attributeFilter: ['style', 'class'] });
-  if (ov) {
-    watch(ov, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+  const hasRefEls = Array.isArray(UI.refEls) && UI.refEls.length >= 2;
+  if (hasRefEls) {
+    for (const r of UI.refEls) {
+      if (r && r.el) watch(r.el, { attributes: true, attributeFilter: ['style'] });
+    }
+    if (ov) watch(ov, { childList: true, attributes: true, attributeFilter: ['style'] });
+  } else if (ov) {
+    watch(ov, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
   }
   const stageImg = awQueryMapStageImage(cv);
   if (stageImg) {
     watch(stageImg, { attributes: true, attributeFilter: ['style', 'class'] });
     if (stageImg.parentElement && stageImg.parentElement !== cv && stageImg.parentElement !== ov) {
       watch(stageImg.parentElement, { attributes: true, attributeFilter: ['style', 'class'] });
-    }
-  }
-  if (Array.isArray(UI.refEls)) {
-    for (const r of UI.refEls) {
-      if (r && r.el && (!ov || (typeof ov.contains === 'function' ? !ov.contains(r.el) : true))) {
-        watch(r.el, { attributes: true, attributeFilter: ['style', 'class'] });
-      }
     }
   }
   return observer;

@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.6-player-75178c9e';
+  const ASTARIA_BUILD_TOKEN = '2.1.6-player-220642ad';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -19789,22 +19789,31 @@ if (UI) UI.refEls= [];
 return [];
 }
 const canvas= UI.canvas;
-let cRect= null,cw= 0,ch= 0,useRect= false;
+let cRect= null,cw= 0,ch= 0,rectReady= false;
+const ensureCanvasRect=()=>{
+if (rectReady) return Boolean(cRect);
+rectReady= true;
 if (canvas&& typeof canvas.getBoundingClientRect=== 'function'){
 try{
-cRect= canvas.getBoundingClientRect();
-cw= canvas.clientWidth|| canvas.offsetWidth||(cRect? cRect.width:0);
-ch= canvas.clientHeight|| canvas.offsetHeight||(cRect? cRect.height:0);
-if (cRect&& cRect.width > 0&& cRect.height > 0&& cw > 0&& ch > 0) useRect= true;
+const r= canvas.getBoundingClientRect();
+cw= canvas.clientWidth|| canvas.offsetWidth||(r? r.width:0);
+ch= canvas.clientHeight|| canvas.offsetHeight||(r? r.height:0);
+if (r&& r.width > 0&& r.height > 0&& cw > 0&& ch > 0) cRect= r;
 } catch (e){}
 }
+return Boolean(cRect);
+};
 return UI.refEls.map(r=>{
 const el= r.el;
 const rawLeft= el&& el.style? num(el.style.left):null;
 const rawTop= el&& el.style? num(el.style.top):null;
 const tf= el&& el.style? awParseCssTransform2d(el.style.transform):null;
-let resolved= false;
-if (useRect&& el&& typeof el.getBoundingClientRect=== 'function'){
+if (rawLeft != null|| rawTop != null|| tf){
+r.left=(rawLeft != null? rawLeft:0) +(tf? tf.tx:0);
+r.top=(rawTop != null? rawTop:0) +(tf? tf.ty:0);
+return r;
+}
+if (ensureCanvasRect()&& el&& typeof el.getBoundingClientRect=== 'function'){
 try{
 const rr= el.getBoundingClientRect();
 const looksReal= rr&& rr.width > 0&& rr.height > 0&& rr.width < cRect.width * 0.5&& rr.height < cRect.height * 0.5;
@@ -19813,19 +19822,12 @@ const cx=(rr.left + rr.width / 2 - cRect.left) *(cw / cRect.width);
 const cy=(rr.top + rr.height / 2 - cRect.top) *(ch / cRect.height);
 r.left= cx -(r.hw|| 0);
 r.top= cy -(r.hh|| 0);
-resolved= Number.isFinite(r.left)&& Number.isFinite(r.top);
+return r;
 }
 } catch (e){}
 }
-if (!resolved){
-if (rawLeft != null|| rawTop != null|| tf){
-r.left=(rawLeft != null? rawLeft:0) +(tf? tf.tx:0);
-r.top=(rawTop != null? rawTop:0) +(tf? tf.ty:0);
-} else{
 r.left= null;
 r.top= null;
-}
-}
 return r;
 }).filter(r=> r.left != null&& r.top != null&& Number.isFinite(r.left)&& Number.isFinite(r.top));
 }
@@ -19902,6 +19904,9 @@ const cw= canvas.clientWidth|| canvas.offsetWidth|| 0;
 const ch= canvas.clientHeight|| canvas.offsetHeight|| 0;
 const rawCss=(canvas.style&& canvas.style.transform)|| '';
 const cssTf= awParseCssTransform2d(rawCss);
+if ((!cssTf|| cssTf.isIdentity)&&(!anchor|| canvas.offsetParent=== anchor|| !canvas.offsetParent)){
+return{sx:1,sy:1,tx:rawOffX,ty:rawOffY,offX:rawOffX,offY:rawOffY,cssScale:1};
+}
 if (anchor&& typeof canvas.getBoundingClientRect=== 'function'&& typeof anchor.getBoundingClientRect=== 'function'){
 try{
 const cRect= canvas.getBoundingClientRect();
@@ -19992,21 +19997,20 @@ observed.add(el);
 try{observer.observe(el,opts);} catch (e){}
 };
 watch(cv,{attributes:true,attributeFilter:['style','class']});
-if (ov){
-watch(ov,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});
+const hasRefEls= Array.isArray(UI.refEls)&& UI.refEls.length >= 2;
+if (hasRefEls){
+for (const r of UI.refEls){
+if (r&& r.el) watch(r.el,{attributes:true,attributeFilter:['style']});
+}
+if (ov) watch(ov,{childList:true,attributes:true,attributeFilter:['style']});
+} else if (ov){
+watch(ov,{childList:true,subtree:true,attributes:true,attributeFilter:['style']});
 }
 const stageImg= awQueryMapStageImage(cv);
 if (stageImg){
 watch(stageImg,{attributes:true,attributeFilter:['style','class']});
 if (stageImg.parentElement&& stageImg.parentElement !== cv&& stageImg.parentElement !== ov){
 watch(stageImg.parentElement,{attributes:true,attributeFilter:['style','class']});
-}
-}
-if (Array.isArray(UI.refEls)){
-for (const r of UI.refEls){
-if (r&& r.el&&(!ov||(typeof ov.contains=== 'function'? !ov.contains(r.el):true))){
-watch(r.el,{attributes:true,attributeFilter:['style','class']});
-}
 }
 }
 return observer;
@@ -22048,7 +22052,7 @@ font: 11px/1.3 "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Ge
 box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
 backdrop-filter: blur(4px);
 white-space: nowrap;
-transition: transform 0.14s ease, border-color 0.14s ease;
+transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 .aw-badges--serif .aw-badge-name { letter-spacing: 0.6px; font-size: 11px; }
 .aw-badges--scroll .aw-region-badge {
@@ -44246,22 +44250,58 @@ const svg= ensureGeoSvgLayer();
 if (!svg) return;
 if (!awGeoHasHighlightOverlay(UI)){
 if (svg.innerHTML) svg.innerHTML= '';
+svg._awGeoStructKey= '';
 svg.style.display= 'none';
 return;
 }
 svg.style.display= 'block';
 if (c.geoDevTool&&(UI.lassoMode|| UI.geoAuditMode|| UI.lassoOpen)&& typeof c.geoDevTool.renderSvgOverlay=== 'function'){
+svg._awGeoStructKey= '';
 c.geoDevTool.renderSvgOverlay(svg);
 return;
 }
 const markers= Array.isArray(UI.mapMarkers)? UI.mapMarkers:[];
-const draftsMap= getActiveDevDraftsIfEditing();
-const voronoi= awGeoComputeVoronoiCells(REGIONS,markers,c.opts?.api?.environment?.getGeoRevision?.()|| 0);
+const geoRev= c.opts?.api?.environment?.getGeoRevision?.()|| 0;
 const effK= Math.max(1e-4,Number(UI.k)|| 0.25);
 const ox= Number.isFinite(Number(UI.ox))? Number(UI.ox):0;
 const oy= Number.isFinite(Number(UI.oy))? Number(UI.oy):0;
 const screenK= Math.max(1e-4,Number(UI.anchorK)|| effK);
 const invK= 1 / screenK;
+const activeRid= UI.subRegRegionId|| UI.selectedRegionId||(UI.snapshot&& UI.snapshot.currentRegion&& UI.snapshot.currentRegion.id)|| '';
+const structKey= `${geoRev}|${UI.continentalMeshOn? 1:0}|${UI.activeHighlightSubId|| ''}|${UI.activeHighlightRegionAll? activeRid:''}|${markers.length}`;
+const existingG= typeof svg.querySelector=== 'function'? svg.querySelector('g[data-aw-geo-transform="1"]'):null;
+if (existingG&& svg._awGeoStructKey=== structKey){
+const nextTf= `translate(${ox.toFixed(2)}, ${oy.toFixed(2)}) scale(${effK.toFixed(6)})`;
+if (existingG._awLastTf !== nextTf){
+existingG._awLastTf= nextTf;
+existingG.setAttribute('transform',nextTf);
+}
+const prevInvK= Number(svg._awGeoInvK)|| 0;
+if (Math.abs(invK - prevInvK) > 1e-3){
+svg._awGeoInvK= invK;
+if (typeof existingG.querySelectorAll=== 'function'){
+existingG.querySelectorAll('path.aw-geo-envelope').forEach(el=>{
+const isPrim= el.getAttribute('data-aw-geo-primary')=== '1';
+const kind= el.getAttribute('data-aw-geo-kind')|| '';
+el.setAttribute('stroke-width',((isPrim? 2.4:1.3) * invK).toFixed(2));
+if (kind=== 'empty-warning') el.setAttribute('stroke-dasharray',`${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}`);
+else if (!isPrim) el.setAttribute('stroke-dasharray',`${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}`);
+});
+existingG.querySelectorAll('text.aw-geo-cell-label').forEach(el=>{
+const baseFont= Number(el.getAttribute('data-aw-base-font'))|| 9.5;
+el.setAttribute('font-size',(baseFont * invK).toFixed(2));
+if (el.style) el.style.strokeWidth= `${(2.6 * invK).toFixed(2)}px`;
+});
+existingG.querySelectorAll('circle.aw-geo-pin-halo').forEach(el=>{
+el.setAttribute('r',(7 * invK).toFixed(2));
+el.setAttribute('stroke-width',(1.6 * invK).toFixed(2));
+});
+}
+}
+return;
+}
+const draftsMap= getActiveDevDraftsIfEditing();
+const voronoi= awGeoComputeVoronoiCells(REGIONS,markers,geoRev);
 const padR= clampUi(105 * effK,26,58) / effK;
 const specsToDraw= [];
 if (UI.continentalMeshOn){
@@ -44330,7 +44370,7 @@ const dashAttr= env.kind=== 'empty-warning'
 const fillCol= env.kind=== 'empty-warning'? 'rgba(245, 158, 11, 0.06)':col.fill;
 const strokeW=((isPrimary? 2.4:1.3) * invK).toFixed(2);
 parts.push(
-`<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+`<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" data-aw-geo-primary="${isPrimary? '1':'0'}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
 );
 if (showLabel&& Array.isArray(sr.polygon)&& sr.polygon.length >= 3){
 const [cxNorm,cyNorm]= awGeoPolygonCentroid(sr.polygon);
@@ -44352,7 +44392,10 @@ parts.push(
 });
 }
 });
-svg.innerHTML= `<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="translate(${ox.toFixed(2)}, ${oy.toFixed(2)}) scale(${effK.toFixed(6)})">${parts.join('')}</g>`;
+const tfStr= `translate(${ox.toFixed(2)}, ${oy.toFixed(2)}) scale(${effK.toFixed(6)})`;
+svg.innerHTML= `<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="${tfStr}">${parts.join('')}</g>`;
+svg._awGeoStructKey= structKey;
+svg._awGeoInvK= invK;
 }
 return{
 ensureGeoSvgLayer,
@@ -44679,6 +44722,8 @@ return;
 if (hostEl.style&& hostEl.style.display !== 'block'){
 hostEl.style.display= 'block';
 }
+const at= getCanvasToAnchorTransform(UI);
+UI.anchorTransform= at;
 for (let i= 0;i < cachedItems.length;i++){
 const lm= cachedItems[i];
 const pinEl= pinElById.get(lm.id);
@@ -44686,7 +44731,9 @@ if (!pinEl) continue;
 const isDraggingThis= UI.landmarkDraggingId=== lm.id&& Array.isArray(state.dragPreviewNorm);
 const nx= isDraggingThis? state.dragPreviewNorm[0]:lm.nx;
 const ny= isDraggingThis? state.dragPreviewNorm[1]:lm.ny;
-const [px,py]= normToAnchorPx(UI,nx,ny,MAP_IMG_W,MAP_IMG_H);
+const [cx,cy]= toCanvasPx(nx,ny);
+const px= at.tx + cx * at.sx;
+const py= at.ty + cy * at.sy;
 const tf= `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`;
 if (pinEl._awLastTf !== tf){
 pinEl._awLastTf= tf;
@@ -46419,11 +46466,15 @@ c.customLandmarks.position();
 }
 const snap= UI.snapshot;
 if (!UI.forecastMode|| !snap|| !snap.regions) return;
+const at= getCanvasToAnchorTransform(UI);
+UI.anchorTransform= at;
 const radiusPx= Math.max(46,Math.min(150,350 *(UI.k|| 0.25)));
 const bh= UI.badgesHost;
 const mapScale= computeBadgeMapScale(UI);
-if (bh&& bh.style&& typeof bh.style.setProperty=== 'function'){
-bh.style.setProperty('--aw-badge-map-scale',String(mapScale));
+const mapScaleStr= String(mapScale);
+if (bh&& bh.style&& typeof bh.style.setProperty=== 'function'&& bh._awLastMapScale !== mapScaleStr){
+bh._awLastMapScale= mapScaleStr;
+bh.style.setProperty('--aw-badge-map-scale',mapScaleStr);
 }
 const anchor=(UI.canvas&& UI.canvas.parentElement)|| null;
 const anchorW= anchor?(anchor.clientWidth|| anchor.offsetWidth|| 0):0;
@@ -46433,28 +46484,37 @@ const clipPad= isNarrowAnchor? 16:0;
 for (const [rid,reg] of Object.entries(snap.regions)){
 const [px,py]= toCanvasPx(reg.nx,reg.ny);
 const r= reg.hasDisaster? radiusPx * 1.15:radiusPx;
+const pxS= px.toFixed(1),pyS= py.toFixed(1),rS= r.toFixed(1);
 const veil= UI.veilMap[rid];
 if (veil){
-veil.setAttribute('cx',px.toFixed(1));
-veil.setAttribute('cy',py.toFixed(1));
-veil.setAttribute('r',r.toFixed(1));
+if (veil._awCx !== pxS){veil._awCx= pxS;veil.setAttribute('cx',pxS);}
+if (veil._awCy !== pyS){veil._awCy= pyS;veil.setAttribute('cy',pyS);}
+if (veil._awR !== rS){veil._awR= rS;veil.setAttribute('r',rS);}
 }
 const ring= UI.ringMap[rid];
 if (ring){
-ring.setAttribute('cx',px.toFixed(1));
-ring.setAttribute('cy',py.toFixed(1));
-ring.setAttribute('r',(r * 0.72).toFixed(1));
+const rrS=(r * 0.72).toFixed(1);
+if (ring._awCx !== pxS){ring._awCx= pxS;ring.setAttribute('cx',pxS);}
+if (ring._awCy !== pyS){ring._awCy= pyS;ring.setAttribute('cy',pyS);}
+if (ring._awR !== rrS){ring._awR= rrS;ring.setAttribute('r',rrS);}
 }
 const badge= UI.badgeMap[rid];
 if (badge){
-const [ax,ay]= toAnchorPx(reg.nx,reg.ny);
-badge.style.left= ax.toFixed(1) + 'px';
-badge.style.top= ay.toFixed(1) + 'px';
+const ax= at.tx + px * at.sx;
+const ay= at.ty + py * at.sy;
+const lx= ax.toFixed(1) + 'px';
+const ty= ay.toFixed(1) + 'px';
+if (badge._awL !== lx){badge._awL= lx;badge.style.left= lx;}
+if (badge._awT !== ty){badge._awT= ty;badge.style.top= ty;}
 if (anchorW > 0&& anchorH > 0){
 const outOfView= ax < clipPad|| ax > anchorW - clipPad|| ay < clipPad|| ay > anchorH - clipPad;
-badge.style.visibility= outOfView? 'hidden':'';
+const nextVis= outOfView? 'hidden':'';
+if (badge._awVis !== nextVis){
+badge._awVis= nextVis;
+badge.style.visibility= nextVis;
 if (outOfView) badge.style.pointerEvents= 'none';
 else if (!UI.lassoOpen) badge.style.pointerEvents= '';
+}
 }
 }
 }
@@ -53812,9 +53872,8 @@ const f= Boolean(forceRebuild);
 veilAndFx.applyForecastMarkerFade();hudPanels.renderToolbar();hudPanels.renderSettingsPop(f);hudPanels.renderSubRegionPop(f);veilAndFx.renderVeilAndBadges();subRegionHighlight.renderGeoOverlay();geoDevTool?.renderDock?.(f);veilAndFx.renderAstroBar();hudPanels.renderDetailCard(f);
 if (UI.codexOpen||(UI.codexModal&& UI.codexModal.style.display !== 'none')) renderCodexModal(f);hudRegistry.renderCustomApplets(ctx,f);hudRegistry.applyCardSizing(ctx);hudLayout.applyHudLayout();hudLayout.renderHudEditor();
 }
-function scheduleOverlayPosition(){if (UI.destroyed|| !UI.doc|| !UI.canvas) return;const raf= UI.doc?.defaultView?.requestAnimationFrame|| host?.requestAnimationFrame;if (typeof raf=== 'function'){if (UI._rafSyncId== null) UI._rafSyncId= raf(()=>{UI._rafSyncId= null;if (!UI.destroyed&& UI.doc&& UI.canvas) veilAndFx.positionOverlayElements();});} else veilAndFx.positionOverlayElements();}
-function syncNow(){if (UI.destroyed|| !UI.doc|| !UI.canvas||(!UI.forecastMode&& !awGeoHasActiveOverlay(UI))) return;const pSig= UI._lastTransformSig|| '';if (resolveLiveMapTransform(host,UI,IMG_W,IMG_H,syncNow)){const nSig= getMapTransformSignature(UI);if (nSig !== pSig|| !UI._hasPositionedOnce){UI._lastTransformSig= nSig;UI._hasPositionedOnce= true;scheduleOverlayPosition();}}}
-function disconnectMapObserver(){if (UI._rafSyncId != null){const caf= UI.doc?.defaultView?.cancelAnimationFrame|| host?.cancelAnimationFrame;if (typeof caf=== 'function'){try{caf(UI._rafSyncId);} catch (e){}} UI._rafSyncId= null;} if (UI.observer){try{UI.observer.disconnect();} catch (e){} UI.observer= null;}}
+function syncNow(){if (UI.destroyed|| !UI.doc|| !UI.canvas||(!UI.forecastMode&& !awGeoHasActiveOverlay(UI))) return;const pSig= UI._lastTransformSig|| '';if (resolveLiveMapTransform(host,UI,IMG_W,IMG_H,syncNow)){const nSig= getMapTransformSignature(UI);if (nSig !== pSig|| !UI._hasPositionedOnce){UI._lastTransformSig= nSig;UI._hasPositionedOnce= true;veilAndFx.positionOverlayElements();}}}
+function disconnectMapObserver(){if (UI.observer){try{UI.observer.disconnect();} catch (e){} UI.observer= null;}}
 function attachObserver(){disconnectMapObserver();UI.observer= observeMapTransformTargets(UI,syncNow);} function resetMap(){
 veilAndFx.stopFxLoop();disconnectMapObserver();veilAndFx.unmountFrom(UI.canvas);
 const keepTopCodex= UI.codexModal?.getAttribute?.('data-aw-top-portal')=== '1';if (!keepTopCodex&& UI.codexModal){destroyWorkbenchShell(UI.codexModal._awShell);disposeCodexModalHost(UI.codexModal);UI.codexModal.remove?.();} Object.assign(UI,{doc:null,canvas:null,overlayHost:null,svg:null,eternalVeil:null,fxCanvas:null,badgesHost:null,toolbar:null,settingsPop:null,astroBar:null,detailCard:null,codexModal:keepTopCodex? UI.codexModal:null,subRegPop:null,refEls:[],mapMarkersLoaded:false,transformMode:'none',badgeMap:{},veilMap:{},ringMap:{},gradMap:{}});

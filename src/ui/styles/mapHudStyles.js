@@ -155,7 +155,7 @@ function getAwMapHudCss() {
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
         backdrop-filter: blur(4px);
         white-space: nowrap;
-        transition: transform 0.14s ease, border-color 0.14s ease;
+        transition: border-color 0.14s ease, box-shadow 0.14s ease;
       }
       .aw-badges--serif .aw-badge-name { letter-spacing: 0.6px; font-size: 11px; }
       .aw-badges--scroll .aw-region-badge {

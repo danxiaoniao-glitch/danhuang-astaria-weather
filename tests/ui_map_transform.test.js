@@ -621,4 +621,79 @@ test('Weather badge dynamic zoom scale & mobile 390x844 bottom-bar clearance (#4
   const mapCss = getAwMapHudCss();
   assert.match(mapCss, /--aw-badge-map-scale/, 'mapHudStyles multiplies --aw-badge-scale by --aw-badge-map-scale');
   assert.match(mapCss, /--aw-detail-bottom-clear/, 'mapHudStyles uses --aw-detail-bottom-clear for detail card max-height');
+  const badgeRuleMatch = mapCss.match(/\.aw-region-badge\s*\{[^}]*\}/);
+  assert.ok(badgeRuleMatch, 'mapHudStyles defines .aw-region-badge rule');
+  assert.doesNotMatch(badgeRuleMatch[0], /transition:[^;]*transform/i, '.aw-region-badge must NOT transition transform during map zoom/pan (prevents rubber-band jitter)');
 });
+
+test('map pan/zoom anti-jitter: in-place SVG <g> transform update avoids innerHTML teardown and synchronous syncNow avoids +1 frame rAF lag', () => {
+  const doc = createSimpleMockDoc();
+  const canvas = doc.createElement('div');
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 800;
+  canvas.offsetWidth = 1280;
+  canvas.offsetHeight = 800;
+
+  const UI = {
+    doc,
+    canvas,
+    overlayHost: null,
+    k: 0.24,
+    anchorK: 0.24,
+    ox: 20,
+    oy: 15,
+    continentalMeshOn: true,
+    activeHighlightSubId: 'nosgard_whiteport',
+    mapMarkers: [
+      { name: '白港', normName: '白港', normStem: '白港', nx: 0.20, ny: 0.25 }
+    ],
+    snapshot: { currentRegion: { id: 'nw' } }
+  };
+
+  const subRegionHighlight = createMapSubRegionHighlight({
+    UI,
+    getUI: () => UI,
+    toCanvasPx: (nx, ny) => [UI.k * nx * 4864 + UI.ox, UI.k * ny * 2774 + UI.oy],
+    opts: { api: { environment: { getGeoRevision: () => 1 } } }
+  });
+
+  // First render builds SVG DOM
+  subRegionHighlight.renderGeoOverlay();
+  const svg = UI.geoSvg;
+  assert.ok(svg && svg.innerHTML.includes('aw-geo-transform-group'), 'initial render creates transform group');
+
+  // Simulate real browser DOM where svg.querySelector('g[data-aw-geo-transform="1"]') returns a live <g>
+  let innerHtmlWrites = 0;
+  const originalHtml = svg.innerHTML;
+  const liveG = doc.createElement('g');
+  liveG.setAttribute('transform', 'translate(20.00, 15.00) scale(0.240000)');
+  const liveLabel = doc.createElement('text');
+  liveLabel.setAttribute('data-aw-base-font', '11.5');
+  liveG.querySelectorAll = sel => (sel.includes('label') ? [liveLabel] : []);
+  svg.querySelector = sel => (sel === 'g[data-aw-geo-transform="1"]' ? liveG : null);
+  Object.defineProperty(svg, 'innerHTML', {
+    get: () => originalHtml,
+    set: () => { innerHtmlWrites += 1; },
+    configurable: true
+  });
+
+  // 10 continuous pan + zoom frames must update <g transform> in-place with ZERO innerHTML teardowns
+  for (let i = 1; i <= 10; i++) {
+    UI.k = 0.24 + i * 0.03;
+    UI.anchorK = UI.k;
+    UI.ox = 20 - i * 18;
+    UI.oy = 15 - i * 11;
+    subRegionHighlight.renderGeoOverlay();
+  }
+  assert.strictEqual(innerHtmlWrites, 0, 'continuous pan/zoom frames must NOT rebuild svg.innerHTML');
+  assert.strictEqual(liveG.getAttribute('transform'), 'translate(-160.00, -95.00) scale(0.540000)', 'live <g> transform tracks latest frame in-place');
+  assert.strictEqual(liveLabel.getAttribute('font-size'), (11.5 / 0.54).toFixed(2), 'label font-size updates in-place on zoom');
+
+  // Verify src/ui.js syncNow positions overlays synchronously (no +1 frame rAF deferral behind OSD animation)
+  const fs = require('fs');
+  const path = require('path');
+  const uiSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui.js'), 'utf8');
+  assert.match(uiSrc, /function syncNow\(\)[^}]*veilAndFx\.positionOverlayElements\(\)/, 'syncNow calls veilAndFx.positionOverlayElements() synchronously in the same VSync frame');
+  assert.doesNotMatch(uiSrc, /scheduleOverlayPosition/, 'syncNow does not defer overlay positioning to a next-frame requestAnimationFrame');
+});
+

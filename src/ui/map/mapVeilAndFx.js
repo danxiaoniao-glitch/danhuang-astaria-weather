@@ -3,7 +3,7 @@
 
 const { esc, norm, stripParen } = require('../host/domUtils');
 const { shieldOverlayEvents } = require('../host/gestureKit');
-const { releaseLiveMapTransformHook, normToAnchorPx, awComputeContainFit } = require('../host/docBridge');
+const { releaseLiveMapTransformHook, normToAnchorPx, getCanvasToAnchorTransform, awComputeContainFit } = require('../host/docBridge');
 const { ensureUiStyles } = require('../styles/uiStyles');
 const { createMapCustomLandmarks } = require('./mapCustomLandmarks');
 const { renderWeatherIcon, renderMoonDot } = require('../../icons');
@@ -597,11 +597,16 @@ function createMapVeilAndFx(ctx) {
     }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
+    // Read phase: snapshot canvas->anchor transform and viewport bounds ONCE before writing styles
+    const at = getCanvasToAnchorTransform(UI);
+    UI.anchorTransform = at;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
     const bh = UI.badgesHost;
     const mapScale = computeBadgeMapScale(UI);
-    if (bh && bh.style && typeof bh.style.setProperty === 'function') {
-      bh.style.setProperty('--aw-badge-map-scale', String(mapScale));
+    const mapScaleStr = String(mapScale);
+    if (bh && bh.style && typeof bh.style.setProperty === 'function' && bh._awLastMapScale !== mapScaleStr) {
+      bh._awLastMapScale = mapScaleStr;
+      bh.style.setProperty('--aw-badge-map-scale', mapScaleStr);
     }
     const anchor = (UI.canvas && UI.canvas.parentElement) || null;
     const anchorW = anchor ? (anchor.clientWidth || anchor.offsetWidth || 0) : 0;
@@ -609,31 +614,41 @@ function createMapVeilAndFx(ctx) {
     const isNarrowAnchor = anchorW > 0 && anchorW <= 720;
     const clipPad = isNarrowAnchor ? 16 : 0;
 
+    // Pure write phase: zero layout reads inside loop
     for (const [rid, reg] of Object.entries(snap.regions)) {
       const [px, py] = toCanvasPx(reg.nx, reg.ny);
       const r = reg.hasDisaster ? radiusPx * 1.15 : radiusPx;
+      const pxS = px.toFixed(1), pyS = py.toFixed(1), rS = r.toFixed(1);
       const veil = UI.veilMap[rid];
       if (veil) {
-        veil.setAttribute('cx', px.toFixed(1));
-        veil.setAttribute('cy', py.toFixed(1));
-        veil.setAttribute('r', r.toFixed(1));
+        if (veil._awCx !== pxS) { veil._awCx = pxS; veil.setAttribute('cx', pxS); }
+        if (veil._awCy !== pyS) { veil._awCy = pyS; veil.setAttribute('cy', pyS); }
+        if (veil._awR !== rS) { veil._awR = rS; veil.setAttribute('r', rS); }
       }
       const ring = UI.ringMap[rid];
       if (ring) {
-        ring.setAttribute('cx', px.toFixed(1));
-        ring.setAttribute('cy', py.toFixed(1));
-        ring.setAttribute('r', (r * 0.72).toFixed(1));
+        const rrS = (r * 0.72).toFixed(1);
+        if (ring._awCx !== pxS) { ring._awCx = pxS; ring.setAttribute('cx', pxS); }
+        if (ring._awCy !== pyS) { ring._awCy = pyS; ring.setAttribute('cy', pyS); }
+        if (ring._awR !== rrS) { ring._awR = rrS; ring.setAttribute('r', rrS); }
       }
       const badge = UI.badgeMap[rid];
       if (badge) {
-        const [ax, ay] = toAnchorPx(reg.nx, reg.ny);
-        badge.style.left = ax.toFixed(1) + 'px';
-        badge.style.top = ay.toFixed(1) + 'px';
+        const ax = at.tx + px * at.sx;
+        const ay = at.ty + py * at.sy;
+        const lx = ax.toFixed(1) + 'px';
+        const ty = ay.toFixed(1) + 'px';
+        if (badge._awL !== lx) { badge._awL = lx; badge.style.left = lx; }
+        if (badge._awT !== ty) { badge._awT = ty; badge.style.top = ty; }
         if (anchorW > 0 && anchorH > 0) {
           const outOfView = ax < clipPad || ax > anchorW - clipPad || ay < clipPad || ay > anchorH - clipPad;
-          badge.style.visibility = outOfView ? 'hidden' : '';
-          if (outOfView) badge.style.pointerEvents = 'none';
-          else if (!UI.lassoOpen) badge.style.pointerEvents = '';
+          const nextVis = outOfView ? 'hidden' : '';
+          if (badge._awVis !== nextVis) {
+            badge._awVis = nextVis;
+            badge.style.visibility = nextVis;
+            if (outOfView) badge.style.pointerEvents = 'none';
+            else if (!UI.lassoOpen) badge.style.pointerEvents = '';
+          }
         }
       }
     }
