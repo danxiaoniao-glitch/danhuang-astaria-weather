@@ -326,7 +326,7 @@ test('occult host management patches only mounted occult entries and restores or
 });
 
 test('occult host management genuinely enables default-disabled [DLC][神秘学] entries and supports TavernHelper readback', async () => {
-  const rawDisabled = { uid: 38, comment: '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.2', disable: true, constant: true, extra: 'keep38' };
+  const rawDisabled = { uid: 38, comment: '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.4', disable: true, constant: true, extra: 'keep38' };
   const bothDisabled = { uid: 39, comment: '[DLC][神秘学][扩展总则]', enabled: false, disable: true, extra: 'keep39' };
   const books = [rawDisabled, bothDisabled];
   let writes = 0;
@@ -362,7 +362,7 @@ test('occult host management genuinely enables default-disabled [DLC][神秘学]
   assert.equal(books[1].disable, true);
 
   // TavernHelper normalized host returning only `enabled` (omitting `disable` on readback)
-  const thBooks = [{ uid: 38, name: '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.2', enabled: false }];
+  const thBooks = [{ uid: 38, name: '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.4', enabled: false }];
   const thHost = {
     getWorldbookNames: () => ['book-th-normalized'],
     getWorldbook: () => thBooks.map(row => ({ ...row })),

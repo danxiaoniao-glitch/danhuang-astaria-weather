@@ -57,7 +57,7 @@ test('the mounted 5-in-1 book ingests all six packs without dossier or phenomeno
   assert.equal(mounted.length,301);
   assert.equal(mounted.filter(row=>row.enabled!==false&&!row.disable).length,299);
   assert.deepEqual(mounted.filter(row=>row.enabled===false||row.disable).map(row=>row.comment),
-    ['[DLC][天气][交融天象论]','[DLC][神秘学][七曜星辰与群星司职总则] v2.1.2']);
+    ['[DLC][天气][交融天象论]','[DLC][神秘学][七曜星辰与群星司职总则] v2.1.4']);
   assert.deepEqual(volumes.map(comment=>mounted.filter(row=>row._packContainerComment===comment).length),
     [2,100,69,43,43,41]);
   assert.ok(mounted.every(row=>row._world===book));
