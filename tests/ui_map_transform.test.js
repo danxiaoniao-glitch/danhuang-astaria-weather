@@ -203,7 +203,7 @@ test('Map transform sync (#1): multi-step OSD zoom & pan updates #__aw_geo_svg__
   const veilR2 = Number(veilEl.getAttribute('r'));
   assert.ok(Math.abs(veilCx2 - (0.60 * 0.5 * 4864 - 180)) < 0.2, 'climate veil cx updates synchronously on zoom/pan');
   assert.ok(veilR2 > veilR1, 'climate veil radius scales up on zoom-in');
-  assert.strictEqual(badgeEl.style.left, `${(0.60 * 0.5 * 4864 - 180).toFixed(1)}px`, 'region badge left updates synchronously');
+  assert.strictEqual(badgeEl.style.getPropertyValue('--aw-bx'), `${(0.60 * 0.5 * 4864 - 180).toFixed(1)}px`, 'region badge compositor offset updates synchronously');
 });
 
 test('Map transform Tier 4 guard (#1): estimateMapTransform never overwrites recent live osd-viewport / dom-refs transform', () => {
@@ -472,8 +472,8 @@ test('Map dual coordinate spaces (#1 & #2): canvas.offsetTop != 0 and canvas CSS
   const expectedLocalY = 0.24 * 0.25 * 2774 + 12;
   assert.ok(Math.abs(Number(veilEl.getAttribute('cx')) - expectedLocalX) < 0.2, 'climate veil stays in canvas-local space');
   assert.ok(Math.abs(Number(veilEl.getAttribute('cy')) - expectedLocalY) < 0.2, 'climate veil y stays in canvas-local space');
-  assert.ok(Math.abs(parseFloat(badgeEl.style.left) - expectedLocalX) < 0.2, 'badge left matches anchor x');
-  assert.ok(Math.abs(parseFloat(badgeEl.style.top) - (expectedLocalY + 120)) < 0.2, 'badge top includes canvas.offsetTop=120');
+  assert.ok(Math.abs(parseFloat(badgeEl.style.getPropertyValue('--aw-bx')) - expectedLocalX) < 0.2, 'badge --aw-bx matches anchor x');
+  assert.ok(Math.abs(parseFloat(badgeEl.style.getPropertyValue('--aw-by')) - (expectedLocalY + 120)) < 0.2, 'badge --aw-by includes canvas.offsetTop=120');
 
   // Case B: canvas.style.transform = translate(-30px, -20px) scale(1.2) with transformOrigin = '0 0'
   canvas.style.transformOrigin = '0 0';
@@ -493,8 +493,8 @@ test('Map dual coordinate spaces (#1 & #2): canvas.offsetTop != 0 and canvas CSS
   // Anchor children (badgeEl, custom pin) MUST apply canvas offset + canvas CSS transform exactly once
   const expectedAnchorX = expectedLocalX * 1.2 - 30;
   const expectedAnchorY = 120 + expectedLocalY * 1.2 - 20;
-  assert.ok(Math.abs(parseFloat(badgeEl.style.left) - expectedAnchorX) < 0.25, 'badge left matches canvas-to-anchor CSS transform');
-  assert.ok(Math.abs(parseFloat(badgeEl.style.top) - expectedAnchorY) < 0.25, 'badge top matches canvas.offsetTop + CSS transform');
+  assert.ok(Math.abs(parseFloat(badgeEl.style.getPropertyValue('--aw-bx')) - expectedAnchorX) < 0.25, 'badge --aw-bx matches canvas-to-anchor CSS transform');
+  assert.ok(Math.abs(parseFloat(badgeEl.style.getPropertyValue('--aw-by')) - expectedAnchorY) < 0.25, 'badge --aw-by matches canvas.offsetTop + CSS transform');
 
   const at = getCanvasToAnchorTransform(UI);
   assert.ok(Math.abs(at.sx - 1.2) < 1e-4 && Math.abs(at.tx - (-30)) < 0.1 && Math.abs(at.ty - 100) < 0.1);

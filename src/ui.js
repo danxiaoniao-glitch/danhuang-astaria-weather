@@ -109,26 +109,36 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
   }; function syncSharedPrefsFromApi() {
     const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
-  } let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
+  }
+  const themeSig = () => ['iconMode', 'codexTheme', 'fontScale'].map(k => String(UI[k])).join('|');
+  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     UI._tickRevision = (UI._tickRevision || 0) + 1;
     if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
-    if (list.includes('prefs')) syncSharedPrefsFromApi();
-    if (list.includes('catalog')) syncManifestCodexPages();
-    if (list.includes('snapshot')) refreshSnapshot();
-    if (UI.doc && UI.canvas) renderAll(true); else if (UI.codexOpen) renderCodexModal(true);
+    const before = themeSig(); if (list.includes('prefs')) syncSharedPrefsFromApi();
+    const force = list.includes('catalog') || themeSig() !== before; // Perf: only catalog/theme/icon swaps may bypass the _awKey/_awLastHtml caches
+    if (list.includes('catalog')) syncManifestCodexPages(); if (list.includes('snapshot')) refreshSnapshot(); if (list.includes('version')) hudRegistry.syncHostCodexShortcuts(ctx);
+    UI._storeRenderedJustNow = true; UI._skipNextTickRender = true;
+    if (UI.doc && UI.canvas) renderAll(force); else if (UI.codexOpen) renderCodexModal(force);
   }) : null;
   function tick() {
     if (UI.destroyed) return;
-    const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
-    const m = findMap(), mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
+    // Perf: cap the 300ms "waiting for landmark refs" fast retry at 6 rounds so a world book without named-city landmarks cannot lock the UI into a permanent high-frequency sweep.
+    const wantFast = UI.forecastMode && !UI.refEls.length && (UI._fastRetryCount = (UI._fastRetryCount || 0) + 1) <= 6; if (!wantFast) UI._fastRetryCount = 0;
+    const schedule = () => { UI.mountedTimer = setTimeout(tick, wantFast ? 300 : 850); };
+    // Perf: findMapInHost() walks every tavern iframe + getBoundingClientRect. While our own canvas/toolbar are still connected only probe every 6th tick as a safety net.
+    const mapAlive = Boolean(UI.canvas && UI.canvas.isConnected && UI.toolbar && UI.toolbar.isConnected);
+    const probeMap = !mapAlive || ((UI._mapProbeTick = (UI._mapProbeTick || 0) + 1) % 6 === 1);
+    const m = probeMap ? findMap() : null, mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
     const mapLost = Boolean((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected));
     const tickDigest = JSON.stringify([UI.codexOpen, UI.msgId, UI.codexOpen ? UI.codexDomain : 'closed', UI.snapshot?.awaitingWorldTime, UI.snapshot?.time, UI.snapshot?.ephemeris?.benchmark?.timeText, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]);
+    UI._storeRenderedJustNow = false;
+    if (UI._skipNextTickRender && !mapChanged && !mapLost) { UI._skipNextTickRender = false; UI._lastTickDigest = tickDigest; if (UI.doc && UI.canvas) syncNow(); schedule(); return; }
     if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { if (UI.doc && UI.canvas) syncNow(); schedule(); return; }
     UI._lastTickDigest = tickDigest; hudRegistry.syncHostCodexShortcuts(ctx);
     try {
       if (mapLost) resetMap();
-      const cur = findMap();
+      const cur = m;
       if (cur && (!UI.canvas || !UI.toolbar || cur.doc !== UI.doc || cur.canvas !== UI.canvas || cur.overlayHost !== UI.overlayHost)) {
         disconnectMapObserver();
         if (cur.doc !== UI.doc || cur.canvas !== UI.canvas) { const keepTopCodex = Boolean(UI.codexModal && (UI.codexModal.getAttribute?.('data-aw-top-portal') === '1' || cur.doc === UI.doc)); veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
@@ -160,7 +170,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   globalRoot.AstariaWeather.ui = uiSdk;
   return {
     UI, setActiveTab, start() { if (UI.destroyed) return; loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
-    notifyUpdated() { if (UI.destroyed) return; refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
+    notifyUpdated() { if (UI.destroyed) return; if (UI._storeRenderedJustNow === true) { UI._storeRenderedJustNow = false; return; } refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
     renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => { if (UI.destroyed) return null; return pageRegistry.openCodexForTerm(termName, normalizeTab(domain)); }, closePanelsForMemo() { if (UI.destroyed) return; hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
     destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
     findMap, detectMessageId };

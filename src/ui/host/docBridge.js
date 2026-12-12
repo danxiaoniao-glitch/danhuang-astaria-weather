@@ -449,26 +449,30 @@ function ensureCodexModalHost(host, UI, helpers) {
     const topFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
     UI.codexModal.style?.setProperty?.('--aw-font-scale', String(topFontScale));
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
-    if (!UI.codexModal._awThemeSyncBound) {
+    if (UI.codexOpen && !UI.codexModal._awThemeSyncBound) {
+      // Perf: the theme resync used to be bound unconditionally (and used to include an
+      // unfiltered top-window 'message' listener plus a pointerdown rescan). That swept
+      // every floor iframe with getComputedStyle on every postMessage even while the codex
+      // was closed. It is now bound only while the codex is open, and throttled to 1s.
       const topWin = topDoc.defaultView || (host && (host.top || host)) || null;
+      let lastSyncAt = 0;
       const resync = () => {
+        const now = Date.now();
+        if (now - lastSyncAt < 1000) return;
+        lastSyncAt = now;
         if (UI.codexModal) syncThemeVariablesTo(UI.codexModal, UI.doc, host);
       };
       if (topWin && typeof topWin.addEventListener === 'function') {
         topWin.addEventListener('storage', resync);
         topWin.addEventListener('focus', resync);
-        topWin.addEventListener('message', resync);
       }
       const boundModal = UI.codexModal;
-      boundModal.addEventListener?.('pointerdown', resync, true);
       boundModal._awThemeSyncBound = true;
       boundModal._awThemeSyncCleanup = () => {
         if (topWin && typeof topWin.removeEventListener === 'function') {
           topWin.removeEventListener('storage', resync);
           topWin.removeEventListener('focus', resync);
-          topWin.removeEventListener('message', resync);
         }
-        boundModal.removeEventListener?.('pointerdown', resync, true);
         boundModal._awThemeSyncBound = false;
         boundModal._awThemeSyncCleanup = null;
       };
@@ -1147,13 +1151,24 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   const anchor = canvas && canvas.parentElement;
   const win = (UI.doc && UI.doc.defaultView) || host || null;
   const canvasCssTf = canvas && canvas.style ? awParseCssTransform2d(canvas.style.transform) : null;
-  const fit = awComputeContainFit(canvas, imgW, imgH);
-  if (Number.isFinite(fit.k) && fit.k > 0) {
-    UI.estK = fit.k;
-    UI.estOx = fit.ox;
-    UI.estOy = fit.oy;
-    UI.estSize = { w: fit.W, h: fit.H };
-  }
+  // Perf: awComputeContainFit() reads canvas.clientWidth/clientHeight, i.e. a synchronous
+  // layout read. It used to run on EVERY call, including the Tier-1 (OSD viewer) hot path
+  // that fires once per animation frame while panning/zooming. Compute it lazily instead:
+  // the hot path never needs it, and resizeFxCanvas() flags staleness when the size moves.
+  let fitCache = null;
+  const getFit = () => {
+    if (fitCache) return fitCache;
+    fitCache = awComputeContainFit(canvas, imgW, imgH);
+    if (Number.isFinite(fitCache.k) && fitCache.k > 0) {
+      UI.estK = fitCache.k;
+      UI.estOx = fitCache.ox;
+      UI.estOy = fitCache.oy;
+      UI.estSize = { w: fitCache.W, h: fitCache.H };
+      UI._estSizeStale = false;
+    }
+    return fitCache;
+  };
+  if (UI.estSize == null || UI._estSizeStale === true) getFit();
 
   // Tier 1: OpenSeadragon Viewer instance direct read (canvas-local coordinates)
   const viewerCandidates = [
@@ -1182,7 +1197,6 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
           }
           v._awViewportHandler = onViewportSync;
           v._awViewportHooked = true;
-          v.addHandler('animation', onViewportSync);
           v.addHandler('update-viewport', onViewportSync);
         }
         UI._hookedOsdViewer = v;
@@ -1279,6 +1293,7 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
 
   // Tier 2.5: Explicit CSS transform on .openseadragon-canvas (canvas-local stays contain-fit; anchorTransform carries CSS transform)
   if (canvasCssTf && !canvasCssTf.isIdentity) {
+    const fit = getFit();
     if (Number.isFinite(fit.k) && fit.k > 0) {
       UI.k = fit.k;
       UI.ox = fit.ox;

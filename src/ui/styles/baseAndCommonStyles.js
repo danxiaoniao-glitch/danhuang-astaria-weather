@@ -3,8 +3,13 @@
 function getAwBaseAndCommonCss() {
   return `
       @keyframes awPulseDisaster {
-        0%, 100% { transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1)); box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }
-        50% { transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * 1.04)); box-shadow: 0 0 0 7px rgba(220,38,38,0); }
+        0%, 100% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1))); }
+        50% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.04)); }
+      }
+      /* Compositor-only disaster ring: opacity + transform only, zero paint. */
+      @keyframes awPulseDisasterRing {
+        0%, 100% { opacity: 0.95; transform: scale(1); }
+        50% { opacity: 0; transform: scale(1.09); }
       }
       @keyframes awHereRing {
         0% { transform: rotate(45deg) scale(0.85); opacity: 0.72; }

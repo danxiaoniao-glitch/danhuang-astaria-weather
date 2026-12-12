@@ -1,4 +1,7 @@
 const { domainFrozenDto } = require('./domainRegistry');
+// Perf memoization for read-only replay paths (WeakMap keys die with their source object).
+const AW_THIN_REPLAY_CACHE = new WeakMap();
+const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 const { hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety, isEnvironmentCrossTickAxis } = require('./envKernel');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION } = require('./versioning');
@@ -1094,24 +1097,38 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         getSnapshot: () => STATE.lastSnapshot,
         getFloorSnapshot(id, { computeFallback = false } = {}) {
           if (id == null || id === '' || !Number.isSafeInteger(Number(id)) || Number(id) < 0) return null;
+          // Perf: the map UI re-requests its own floor on every store/tick refresh. The live
+          // snapshot for that floor is already computed and deep-frozen, so hand it back
+          // instead of running computeForMessage -> computeWorldWeather for the whole
+          // continent again. Never short-circuits the awaitingWorldTime standby shape.
+          const latestSnap = STATE.lastSnapshot;
+          if (latestSnap && latestSnap.awaitingWorldTime !== true && Number.isSafeInteger(STATE.lastSnapshotFloor)
+            && Number(STATE.lastSnapshotFloor) === Number(id)) return latestSnap;
           const row=readWeatherHistory(varsNow()).find(item=>Number(item.msgId)===Number(id));
           if(row?.thinVersion===2){
             const thin=row.snapshot||{};
-            const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved:thin});
-            const sameSite=thin.location?.regionId===live.location.regionId&&thin.location?.subRegionId===live.location.subRegionId;
-            const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,...thin.environment,time:thin.environment.time||live.environment?.time,
-              location:sameSite?thin.environment.location||live.environment?.location:live.environment.location,axes:thin.environment.axes||live.environment?.axes,
-              ecology:sameSite?thin.environment.ecology||live.environment?.ecology:live.environment.ecology,weather:thin.environment.weather||live.environment?.weather,
-              celestial:sameSite?thin.environment.celestial||live.environment?.celestial:live.environment.celestial}):live.environment;
+            const replayKey = `${Number(id)}|${thin.seed || ''}|${thin.time?.year ?? ''}-${thin.time?.month ?? ''}-${thin.time?.day ?? ''}-${thin.time?.period ?? ''}`
+              + `|${JSON.stringify(getMageBias() || {})}|${String(getEternalOverride())}|${JSON.stringify(loadPoolPolicy(h) || {})}`;
+            const perThin = AW_THIN_REPLAY_CACHE.get(thin) || (AW_THIN_REPLAY_CACHE.set(thin, new Map()), AW_THIN_REPLAY_CACHE.get(thin));
+            const memo = perThin.get(replayKey);
+            if (memo) return memo;
+            const liveReplay=computeForMessage(Number(id),{persistSeed:false,historical:true,saved:thin});
+            const sameSite=thin.location?.regionId===liveReplay.location.regionId&&thin.location?.subRegionId===liveReplay.location.subRegionId;
+            const restoredEnvironment=thin.environment?domainFrozenDto({...liveReplay.environment,...thin.environment,time:thin.environment.time||liveReplay.environment?.time,
+              location:sameSite?thin.environment.location||liveReplay.environment?.location:liveReplay.environment.location,axes:thin.environment.axes||liveReplay.environment?.axes,
+              ecology:sameSite?thin.environment.ecology||liveReplay.environment?.ecology:liveReplay.environment.ecology,weather:thin.environment.weather||liveReplay.environment?.weather,
+              celestial:sameSite?thin.environment.celestial||liveReplay.environment?.celestial:liveReplay.environment.celestial}):liveReplay.environment;
             const localSurprise = thin.localSurprise ?? null;
             const savedBase = thin.currentBase || thin.environment?.weather;
             const base = savedBase ? { ...savedBase, ...(localSurprise ? {localSurpriseName:localSurprise.name,
-              localSurpriseTier:localSurprise.tier ?? localSurprise.kind} : {}) } : live.currentRegion.base;
-            const currentRegion = { ...weatherProjectCurrentObservation(live.currentRegion, base, localSurprise, thin.localCandidate), environment:restoredEnvironment };
+              localSurpriseTier:localSurprise.tier ?? localSurprise.kind} : {}) } : liveReplay.currentRegion.base;
+            const currentRegion = { ...weatherProjectCurrentObservation(liveReplay.currentRegion, base, localSurprise, thin.localCandidate), environment:restoredEnvironment };
             const currentSubRegion = currentRegion.subRegions.find(sub => sub.id === currentRegion.activeSubRegionId) || null;
-            return domainFrozenDto({...live,time:thin.time||live.time,location:sameSite?{...live.location,...thin.location}:live.location,environment:restoredEnvironment,
-              regions:{...live.regions,[currentRegion.id]:currentRegion},currentRegion,currentSubRegion,
-              celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise,seed:thin.seed||live.seed});
+            const replayDto = domainFrozenDto({...liveReplay,time:thin.time||liveReplay.time,location:sameSite?{...liveReplay.location,...thin.location}:liveReplay.location,environment:restoredEnvironment,
+              regions:{...liveReplay.regions,[currentRegion.id]:currentRegion},currentRegion,currentSubRegion,
+              celestial:sameSite?thin.celestial||liveReplay.celestial:liveReplay.celestial,hasDisaster:thin.hasDisaster??liveReplay.hasDisaster,localSurprise,seed:thin.seed||liveReplay.seed});
+            perThin.set(replayKey, replayDto);
+            return replayDto;
           }
           if(row?.snapshot){
             const saved=row.snapshot;
@@ -1531,15 +1548,25 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
           const row = snapOverride?.regions?.[regionId];
           if (!row) return null;
+          // Perf: renderDetailCard / renderSubRegionPop re-request the same view on every
+          // refresh. Cache the frozen DTO per (snapshot object, region, subRegion) so the
+          // hit path is a WeakMap lookup with zero object assembly and zero DOMAIN_FROZEN_DTO_SET work.
+          let byRegion = AW_REGION_DETAIL_VIEW_CACHE.get(snapOverride);
+          if (!byRegion) { byRegion = new Map(); AW_REGION_DETAIL_VIEW_CACHE.set(snapOverride, byRegion); }
+          const cacheKey = `${String(regionId)}|${String(subRegionId ?? '')}`;
+          const memo = byRegion.get(cacheKey);
+          if (memo) return memo;
           const subRegions = operations.getRegionSubRegions(regionId, snapOverride);
           const subRegion = subRegions.find(sub => sub.id === subRegionId) || null;
           const site = subRegion || row;
           const schedule = !subRegion || subRegion.id === row.activeSubRegionId ? row : subRegion;
           const isCurrentSite = regionId === snapOverride.location?.regionId && (!subRegionId || subRegion?.id === row.activeSubRegionId);
-          return { ...row, subRegions, subRegion, base: site.base, moistLabel: resolveDisplayMoistLabel(site.base, site.axes),
+          const view = domainFrozenDto({ ...row, subRegions, subRegion, base: site.base, moistLabel: resolveDisplayMoistLabel(site.base, site.axes),
             localSurprise: isCurrentSite ? snapOverride.localSurprise ?? null : null,
             candidates: isCurrentSite ? row.candidates : (subRegion?.macroCandidates || row.candidates?.filter(candidate => !candidate.isLocalOnly) || []),
-            schedule: { todayPeriods: schedule.todayPeriods || [], forecast: schedule.forecast || [], forecastNext: schedule.forecastNext || [] } };
+            schedule: { todayPeriods: schedule.todayPeriods || [], forecast: schedule.forecast || [], forecastNext: schedule.forecastNext || [] } });
+          byRegion.set(cacheKey, view);
+          return view;
         },
         evaluateItemNDim(id, itemId, opts = {}) {
           const snapshot = STATE.lastSnapshot;
@@ -2076,7 +2103,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
             const vars = varsNow();
             if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
-            return { standbySnap, stamp };
+            return { standbySnap, stamp, floor: msgId };
           }
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const completedAssistant = hostIsCompletedAssistant(message);
@@ -2213,7 +2240,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             if (hasNewGrant || (!isTurnAcked && hasActivePhenom)) glow = true;
             else if (isTurnAcked) glow = false;
           }
-          return { snap, stamp, reduced, breakdown, auditReport, preSendStamp };
+          return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId };
         });
       } catch (e) {
         for (const key of Object.keys(STATE.creature)) {
@@ -2227,6 +2254,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         firstInvalidFloor = null;
         clearShareOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
+        STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
         STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
@@ -2239,7 +2267,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       firstInvalidFloor = null;
       clearShareOnSync = false;
       STATE.creatureFloorStamp = turn.stamp;
-      STATE.lastSnapshot = turn.snap;
+      STATE.lastSnapshot = domainFrozenDto(turn.snap);
+      STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
       STATE.phenology = nextPhenology;
       const creatureView = turn.reduced.views.creature?.view;
       if (creatureView && policyFor('creature').enabled) Object.assign(STATE.creature, creatureView, { enabled: true, encountered: new Set(creatureView.encountered) });
@@ -2556,7 +2585,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
       const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
       environmentExtensions.setWorldbookEnvironmentText?.();
-      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
       catalogScanCache = {};
       ingestGeoRows([]);
       const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear']:['landmarks','snapshot','catalog','debug','pendingNear'];

@@ -129,11 +129,20 @@ test('R3 P1 docBridge theme listeners are removed by identity', () => {
   const doc = createFakeDocument();
   const { win } = createFakeWindow(doc);
   const host = { document: doc, top: win };
-  const UI = { doc: null, codexModal: null };
+  const UI = { doc: null, codexModal: null, codexOpen: false };
   const modal = ensureCodexModalHost(host, UI, { ensureStyles() {}, refreshSnapshot() {} });
   assert.ok(modal);
-  for (const type of ['storage', 'focus', 'message']) assert.equal(win.listenerCount(type), 1, `${type} is bound once`);
-  assert.equal(modal.listenerCount('pointerdown'), 2, 'modal shield and theme resync are both bound');
+  // Perf: no global theme listeners (and never a top-window 'message' listener) while the
+  // codex is closed — that used to sweep every floor iframe on every postMessage.
+  for (const type of ['storage', 'focus', 'message']) assert.equal(win.listenerCount(type), 0, `${type} must stay unbound while the codex is closed`);
+  assert.equal(modal.listenerCount('pointerdown'), 1, 'only the persistent modal shield is bound');
+
+  UI.codexOpen = true;
+  ensureCodexModalHost(host, UI, { ensureStyles() {}, refreshSnapshot() {} });
+  for (const type of ['storage', 'focus']) assert.equal(win.listenerCount(type), 1, `${type} is bound once while the codex is open`);
+  assert.equal(win.listenerCount('message'), 0, 'top-window message listener is never registered');
+  assert.equal(modal.listenerCount('pointerdown'), 1, 'theme resync no longer rides on pointerdown');
+
   disposeCodexModalHost(modal);
   for (const type of ['storage', 'focus', 'message']) assert.equal(win.listenerCount(type), 0, `${type} is removed`);
   assert.equal(modal.listenerCount('pointerdown'), 1, 'only the persistent modal shield remains');

@@ -144,7 +144,6 @@ function createMapHudPanels(ctx) {
       return;
     }
 
-    applyCardSizing();
     const reg = snap.regions[rid];
     const isHere = snap.location && snap.location.regionId === rid;
     const meta = REGION_BY_ID[rid];
@@ -201,6 +200,8 @@ function createMapHudPanels(ctx) {
     dc.style.display = 'flex';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
     dc._awKey = cardKey;
+    // Perf: sizing was measured before the _awKey short-circuit on every refresh.
+    applyCardSizing();
 
     const prevScrollEl = dc.querySelector ? dc.querySelector('.aw-detail-scroll') : null;
     const prevScrollTop = prevScrollEl ? (prevScrollEl.scrollTop || 0) : 0;
@@ -485,7 +486,6 @@ function createMapHudPanels(ctx) {
       return;
     }
     pop.style.display = 'flex';
-    applyCardSizing();
     const targetRid = (UI.subRegRegionId && snap.regions[UI.subRegRegionId])
       ? UI.subRegRegionId
       : ((snap.location && snap.location.regionId) || 'augustium');
@@ -518,6 +518,8 @@ function createMapHudPanels(ctx) {
     const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${rowSurpriseSig}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
+    // Perf: sizing was measured before the _awKey short-circuit on every refresh.
+    applyCardSizing();
 
     const tabsHtml = REGIONS.map(r =>
       `<button type="button" class="aw-chip ${r.id === targetRid ? 'aw-chip--on' : ''}" data-aw-sr-tab="${esc(r.id)}">${esc(r.shortName)}</button>`

@@ -3,7 +3,7 @@
 
 const { esc, norm, stripParen } = require('../host/domUtils');
 const { shieldOverlayEvents } = require('../host/gestureKit');
-const { releaseLiveMapTransformHook, normToAnchorPx, getCanvasToAnchorTransform, awComputeContainFit } = require('../host/docBridge');
+const { releaseLiveMapTransformHook, normToAnchorPx, getCanvasToAnchorTransform, awComputeContainFit, isMapViewportVisible } = require('../host/docBridge');
 const { ensureUiStyles } = require('../styles/uiStyles');
 const { createMapCustomLandmarks } = require('./mapCustomLandmarks');
 const { renderWeatherIcon, renderMoonDot } = require('../../icons');
@@ -203,6 +203,13 @@ function createMapVeilAndFx(ctx) {
     if (!canvas) return;
     const w = canvas.clientWidth || canvas.offsetWidth || 1;
     const h = canvas.clientHeight || canvas.offsetHeight || 1;
+    if (UI._lastCanvasSizeW !== w || UI._lastCanvasSizeH !== h) {
+      UI._lastCanvasSizeW = w;
+      UI._lastCanvasSizeH = h;
+      // Container size moved: let the next resolveLiveMapTransform() refresh the
+      // cached contain-fit (estK/estSize) even on the Tier-1 hot path.
+      UI._estSizeStale = true;
+    }
     if (UI.svg && (+UI.svg.getAttribute('width') !== w || +UI.svg.getAttribute('height') !== h)) {
       UI.svg.setAttribute('width', w);
       UI.svg.setAttribute('height', h);
@@ -376,6 +383,10 @@ function createMapVeilAndFx(ctx) {
     const snap = UI.snapshot;
     if (UI.destroyed || !UI.forecastMode || UI.fxLevel !== 'dynamic' || !cvs || !snap || !snap.regions) return;
     if (typeof cvs.getContext !== 'function') return;
+    // Perf: stop burning frames when the tab is hidden or the map scrolled out of view.
+    // tick()/positionOverlayElements() call wakeFxLoop() to resume.
+    if (!isFxViewportActive(UI)) { UI.fxPaused = true; return; }
+    UI.fxPaused = false;
 
     const Win = (UI.doc && UI.doc.defaultView) || getHost();
     const nowTs = ts || Date.now();
@@ -422,10 +433,10 @@ function createMapVeilAndFx(ctx) {
       if (px < -R || py < -R || px > w + R || py > h + R) continue;
       const iconKey = reg.special ? reg.special.icon : reg.base.icon;
 
+      // Perf: no per-region ctx2d.clip() any more. Every primitive below is either already
+      // confined inside R*0.92 or fades out before it reaches the disc edge, so the 13
+      // non-rectangular raster clips per frame are gone.
       ctx2d.save();
-      ctx2d.beginPath();
-      ctx2d.arc(px, py, R * 0.92, 0, Math.PI * 2);
-      ctx2d.clip();
 
       if (iconKey === 'sun') {
         const pulse = 0.5 + 0.5 * Math.sin(sec * 1.2 + reg.nx * 10);
@@ -447,13 +458,20 @@ function createMapVeilAndFx(ctx) {
       if (iconKey === 'cloudy' || iconKey === 'partly' || iconKey === 'fog' || iconKey === 'rain' || iconKey === 'thunder') {
         const darkCloud = iconKey === 'rain' || iconKey === 'thunder';
         const isFog = iconKey === 'fog';
-        ctx2d.fillStyle = darkCloud ? 'rgba(51, 65, 85, 0.24)' : (isFog ? 'rgba(226, 232, 240, 0.26)' : 'rgba(255, 255, 255, 0.24)');
+        const cloudRgb = darkCloud ? '51, 65, 85' : (isFog ? '226, 232, 240' : '255, 255, 255');
+        const cloudAlpha = darkCloud ? 0.24 : (isFog ? 0.26 : 0.24);
         for (let ci = 0; ci < 3; ci++) {
           const prog = (sec * (0.045 + ci * 0.015) + ci * 0.33 + reg.nx * 0.7) % 1;
           const dx = (prog - 0.5) * R * 1.9;
           const cy = py + (ci - 1) * R * 0.26;
+          const rx = R * (isFog ? 0.42 : 0.32 + ci * 0.04);
+          // Soft edge fade replaces the hard circular clip (and looks better than a cut).
+          const edge = R * 0.92 - (Math.abs(dx) + rx);
+          const fade = Math.max(0, Math.min(1, edge / (R * 0.22)));
+          if (fade <= 0) continue;
+          ctx2d.fillStyle = `rgba(${cloudRgb}, ${(cloudAlpha * fade).toFixed(3)})`;
           ctx2d.beginPath();
-          ctx2d.ellipse(px + dx, cy, R * (isFog ? 0.42 : 0.32 + ci * 0.04), R * (isFog ? 0.10 : 0.14), 0, 0, Math.PI * 2);
+          ctx2d.ellipse(px + dx, cy, rx, R * (isFog ? 0.10 : 0.14), 0, 0, Math.PI * 2);
           ctx2d.fill();
         }
       }
@@ -475,7 +493,10 @@ function createMapVeilAndFx(ctx) {
         }
         if (isThunder && Math.sin(sec * 6.3 + reg.nx * 31) > 0.92) {
           ctx2d.fillStyle = emerald ? 'rgba(167, 243, 208, 0.20)' : 'rgba(233, 213, 255, 0.20)';
-          ctx2d.fillRect(px - R, py - R, R * 2, R * 2);
+          // Filled disc instead of a clip()-bounded square: identical result, no clip.
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, R * 0.92, 0, Math.PI * 2);
+          ctx2d.fill();
         }
       } else if (iconKey === 'snow') {
         ctx2d.fillStyle = 'rgba(240, 249, 255, 0.78)';
@@ -490,12 +511,15 @@ function createMapVeilAndFx(ctx) {
         }
       } else if (iconKey === 'wind' || iconKey === 'sand_heat') {
         const isSand = iconKey === 'sand_heat';
-        ctx2d.strokeStyle = isSand ? 'rgba(251, 191, 36, 0.50)' : 'rgba(153, 246, 228, 0.50)';
         ctx2d.lineWidth = 1.4;
         for (let wi = 0; wi < 3; wi++) {
           const prog = (sec * (0.34 + wi * 0.06) + wi * 0.33 + reg.ny * 0.5) % 1;
           const shift = (prog - 0.5) * R * 1.7;
           const wy = py + (wi - 1) * R * 0.25;
+          const edge = R * 0.92 - (Math.abs(shift) + R * 0.28);
+          const fade = Math.max(0, Math.min(1, edge / (R * 0.2)));
+          if (fade <= 0) continue;
+          ctx2d.strokeStyle = isSand ? `rgba(251, 191, 36, ${(0.50 * fade).toFixed(3)})` : `rgba(153, 246, 228, ${(0.50 * fade).toFixed(3)})`;
           ctx2d.beginPath();
           ctx2d.moveTo(px + shift - R * 0.26, wy);
           ctx2d.quadraticCurveTo(px + shift, wy - R * 0.08 * Math.sin(sec * 2.4 + wi), px + shift + R * 0.28, wy);
@@ -555,6 +579,37 @@ function createMapVeilAndFx(ctx) {
     }
   }
 
+  function canRunFxLoop(UI) {
+    if (!UI || UI.destroyed) return false;
+    if (!UI.forecastMode || UI.fxLevel !== 'dynamic') return false;
+    const cvs = UI.fxCanvas;
+    return Boolean(cvs && typeof cvs.getContext === 'function');
+  }
+
+  // Throttled viewport probe. isMapViewportVisible() reads getBoundingClientRect() up the
+  // frame chain, which would force a synchronous layout on every FX frame while OpenSeadragon
+  // is writing transforms. Probe at most ~2.5x/second and reuse the verdict in between.
+  function isFxViewportActive(UI) {
+    const doc = UI.doc;
+    if (doc && doc.hidden === true) return false;
+    const now = Date.now();
+    if (typeof UI._fxVisAt === 'number' && now - UI._fxVisAt < 400) return UI._fxVisVisible !== false;
+    let visible = true;
+    try { visible = isMapViewportVisible(getHost(), UI); } catch (e) { visible = true; }
+    UI._fxVisAt = now;
+    UI._fxVisVisible = visible;
+    return visible;
+  }
+
+  // Re-arm the rAF loop after a pause (tab hidden / map scrolled out of view / cold mount).
+  function wakeFxLoop() {
+    const UI = getUI();
+    if (UI.rafId) return;
+    if (!canRunFxLoop(UI)) return;
+    if (!isFxViewportActive(UI)) return;
+    startFxLoop();
+  }
+
   function rgbaWithAlpha(rgbaStr, newAlpha) {
     const m = /rgba?\(([^)]+)\)/.exec(String(rgbaStr || ''));
     if (!m) return `rgba(148, 163, 184, ${newAlpha})`;
@@ -592,14 +647,18 @@ function createMapVeilAndFx(ctx) {
     if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
       c.subRegionHighlight.renderGeoOverlay();
     }
+    // Read phase: measure canvas->anchor ONCE, here, right after the geo overlay writes.
+    // Measured in headless Chrome: this synchronous layout read is NOT removable. Without it
+    // the 53 SVG <text> font-size rewrites collapse into one deferred layout and main-thread
+    // layout time grows ~16x (49ms -> 830ms per 60 zoom frames). customLandmarks.position(at)
+    // still reuses this single measurement instead of taking a second one.
+    const at = getCanvasToAnchorTransform(UI);
+    UI.anchorTransform = at;
     if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
-      c.customLandmarks.position();
+      c.customLandmarks.position(at);
     }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
-    // Read phase: snapshot canvas->anchor transform and viewport bounds ONCE before writing styles
-    const at = getCanvasToAnchorTransform(UI);
-    UI.anchorTransform = at;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
     const bh = UI.badgesHost;
     const mapScale = computeBadgeMapScale(UI);
@@ -638,8 +697,16 @@ function createMapVeilAndFx(ctx) {
         const ay = at.ty + py * at.sy;
         const lx = ax.toFixed(1) + 'px';
         const ty = ay.toFixed(1) + 'px';
-        if (badge._awL !== lx) { badge._awL = lx; badge.style.left = lx; }
-        if (badge._awT !== ty) { badge._awT = ty; badge.style.top = ty; }
+        // Compositor-only positioning: rewrite CSS custom properties consumed by the
+        // .aw-region-badge translate3d() rule. Never touch left/top (layout thrash).
+        const bStyle = badge.style;
+        if (bStyle && typeof bStyle.setProperty === 'function') {
+          if (badge._awL !== lx) { badge._awL = lx; bStyle.setProperty('--aw-bx', lx); }
+          if (badge._awT !== ty) { badge._awT = ty; bStyle.setProperty('--aw-by', ty); }
+        } else {
+          if (badge._awL !== lx) { badge._awL = lx; bStyle.left = lx; }
+          if (badge._awT !== ty) { badge._awT = ty; bStyle.top = ty; }
+        }
         if (anchorW > 0 && anchorH > 0) {
           const outOfView = ax < clipPad || ax > anchorW - clipPad || ay < clipPad || ay > anchorH - clipPad;
           const nextVis = outOfView ? 'hidden' : '';
@@ -652,6 +719,8 @@ function createMapVeilAndFx(ctx) {
         }
       }
     }
+    // Cheap re-arm: resumes the FX rAF loop after a visibility pause.
+    wakeFxLoop();
   }
 
   function syncVeilTransform() {
@@ -810,7 +879,7 @@ function createMapVeilAndFx(ctx) {
 
     renderBadgesContent(defs);
     positionOverlayElements();
-    if (UI.fxLevel === 'dynamic') startFxLoop();
+    if (UI.fxLevel === 'dynamic') wakeFxLoop();
     else stopFxLoop();
   }
 
@@ -866,7 +935,7 @@ function createMapVeilAndFx(ctx) {
     const ephemeris = readCurrentEphemeris(snap, getOpts());
     const standby = snap?.awaitingWorldTime === true;
     if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || standby) {
-      ab.innerHTML = '';
+      if (ab._awLastHtml !== '') { ab._awLastHtml = ''; ab.innerHTML = ''; }
       ab.style.display = 'none';
       return;
     }
@@ -1003,11 +1072,15 @@ function createMapVeilAndFx(ctx) {
       html += '</div>';
     }
     if (!html.trim()) {
-      ab.innerHTML = '';
+      if (ab._awLastHtml !== '') { ab._awLastHtml = ''; ab.innerHTML = ''; }
       ab.style.display = 'none';
       return;
     }
     ab.style.display = 'flex';
+    // Same-HTML guard: identical markup must not tear down and rebuild the DOM
+    // (renderAll runs this on every store/tick refresh). Handlers stay bound.
+    if (ab._awLastHtml === html) return;
+    ab._awLastHtml = html;
     ab.innerHTML = html;
     const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
     if (sovPill) {
@@ -1046,10 +1119,10 @@ function createMapVeilAndFx(ctx) {
         ev.stopPropagation();
         UI.astroCollapsed = !UI.astroCollapsed;
         savePrefs();
-        renderAstroBar();
+        // Layout is measured once at the end of renderAll(), so go through it.
+        renderAll(false);
       };
     }
-    if (typeof c.applyCardSizing === 'function') c.applyCardSizing();
   }
 
   function unmountFrom(canvas) {
@@ -1107,6 +1180,7 @@ function createMapVeilAndFx(ctx) {
     ensureLayers,
     resizeFxCanvas,
     startFxLoop,
+    wakeFxLoop,
     stopFxLoop,
     stepFx,
     renderVeilAndBadges,

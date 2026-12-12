@@ -310,3 +310,39 @@ node tests/creature-fragment-prompts.js
    - **成因真相**：`TauriTavern` v2.5.1（`tauri.conf.json` 中 `security.csp: null`）并无 CSP 外链封锁，但独立 WebView2 客户端不继承浏览器代理扩展，访问 `i.ibb.co` 等受限图床或遇 CDN 抖动时会触发图片加载失败；旧版 `bindCodexIllustrationEvents` 在 `img.onerror` 中直接执行 `wrap.remove()` + `box.remove()`，把整个图片容器与「点击黑影偷偷看一眼」按钮连根销毁，造成“图鉴压根没抓到图链”的误判假象。
    - **防坑铁律**：严禁在图鉴 `img.onerror` 中静默 `.remove()` 删除 `.aw-codex-img-box` / `.aw-codex-img-wrap`！必须原地切换为单色可观测降级提示块并提供「重试/重试加载」按钮：未收录剪影态（`concealed && !isPeekedImage`）显示「未收录剪影加载失败（宿主网络或图床受限）」、清空失败 `img[src]` 且**严禁泄露图片 URL、图床域名、文件号或条目真名**，同时保留下方「点击黑影偷偷看一眼」入口；已收录或偷看原图态显示「配图加载失败（宿主网络或图床受限）」（可附注图床主机域名）与「重试加载」按钮。后端 `extractImageUrls` 仅在配图专属字段（`图鉴配图 / 配图 / 插图 / 图片`）及缩进续行内同时兼容纯 URL、Markdown `![...](url)` 与 `<img src="url">`。
 
+
+---
+
+## 8. 地图 / 天气 HUD 性能铁律（P0 → P2，回归见 `tests/perf_map_weather_opt.test.js`）
+
+本节记录已落地的性能契约，**任何后续改动不得把下列开销放回热路径**。
+
+### 8.1 合成层与逐帧 GPU 预算
+1. **`.aw-region-badge` 严禁 `backdrop-filter`**：13 个大区胶囊随平移/缩放每帧移动，每个模糊合成层都会击穿整帧 backdrop。胶囊背景本身已 ~92% 不透明，去掉模糊后视觉无损。`.aw-global-banner` 同理（它叠在实时 FX Canvas 之上）。
+2. **徽章定位走纯合成属性**：CSS 固定 `left:0; top:0; will-change: transform`，`transform: translate3d(var(--aw-bx), var(--aw-by), 0) translate(-50%,-50%) scale(...)`；`positionOverlayElements()` **只写 `--aw-bx` / `--aw-by`，永不写 `left` / `top`**（避免 layout）。`tests/ui_map_transform.test.js` 断言同步改为读取这两个 CSS 变量。
+3. **装饰性脉冲必须是合成属性**：`awPulseDisaster` 不再动画 `box-shadow`；灾难光圈改由 `.aw-region-badge--disaster::after` 承担，`awPulseDisasterRing` 只动 `opacity` / `transform`。`@keyframes awPulseDisaster` 内的缩放必须乘全 `var(--aw-badge-scale) * var(--aw-badge-map-scale)`（历史版本漏乘 map-scale）。`@media (prefers-reduced-motion: reduce)` 下暂停 `.aw-region-badge--disaster::after` / `.aw-here-pulse` / `.aw-here-dot`。
+
+### 8.2 动态天气 FX 循环
+1. **`stepFx()` 入口守卫**：`doc.hidden` 或 `isMapViewportVisible()` 为假时立即返回且**不再重排 rAF**（置 `UI.fxPaused = true`）；`tick()` / `positionOverlayElements()` 通过 `wakeFxLoop()` 重新唤醒。视口探针按 400ms 节流，避免每帧 `getBoundingClientRect()`。
+2. **零 `ctx2d.clip()`**：13 个大区的 `ctx2d.arc(...) + ctx2d.clip()` 已移除。云团 / 风线改为边缘透明度渐隐（`fade`），雷暴闪光由 `fillRect` 改为等半径 `arc + fill`。
+3. 新用户默认 `fxLevel: 'dynamic'` 保持不变。
+
+### 8.3 拖拽 / 缩放热路径的布局读取（实测修正）
+1. **`awComputeContainFit()` 惰性化**：只有 `UI.estSize` 未初始化、`UI._estSizeStale === true`（`resizeFxCanvas()` 检测到容器尺寸变化）或真正进入 fallback / canvas-style 分支时才读 `clientWidth/clientHeight`，Tier 1 热帧不再每次重算 contain-fit。
+2. **OSD 挂钩只监听 `'update-viewport'`**（历史上 `'animation'` + `'update-viewport'` 同帧双触发）；当 `UI._hookedOsdViewer` 生效时，`observeMapTransformTargets` 的 `MutationObserver` 回调降级为每帧最多一次（rAF 去抖）。
+3. **⚠️ `positionOverlayElements()` 内那一次 `getCanvasToAnchorTransform(UI)` 绝对不能删（审计原方案要求删，已实测推翻）**：
+   - 该读取必须留在 `renderGeoOverlay()` 之后。它是每帧唯一一次同步布局刷新；删掉后（无论是把 anchor transform 缓存到热帧复用，还是把它透传给 `customLandmarks.position(at)` 而不再测量）53 个 SVG `<text>` 的 `font-size` 改写会全部堆进帧末的一次延迟布局。
+   - 无头 Chrome 实测（390×844，60 帧平移+缩放，CDP `Performance.getMetrics`）：`LayoutDuration` 由 **49ms 暴涨到 830ms（约 16×）**，主线程 `TaskDuration` 由 290ms 涨到 1050ms；rAF 帧间隔由 16.6ms 劣化到 19.2ms。
+   - 结论：保留一次测量，`customLandmarks.position(at)` 复用这唯一一次测量结果（不再自己再测一遍），既不重复求解也不破坏布局分批。
+4. **子区描边**：`path.aw-geo-envelope` / `circle.aw-geo-pin-halo` 使用 `vector-effect="non-scaling-stroke"`，描边宽与虚线为常量屏幕像素，缩放时**不再逐帧重写 53 个多边形**；pin 光圈改用 8% 相对阈值 + 140ms 停稳补齐。
+
+### 8.4 轮询、主题同步与渲染缓存
+
+> 验收脚本：`roming/perf-map-weather-opt/e2e-perf.cjs`（真实 `dist/` 包 + HEAD 基线包同场 A/B，无头 Chrome，0 Page Error / 0 Console Error）。
+> 实测 180 帧平移+缩放帧间隔（桌面 1280×800）：均值 **26.9ms → 21.2ms**、p95 **49.9ms → 33.8ms**、最大 **57.7ms → 38.3ms**；手机 390×844 两版均稳定 16.6ms（60fps），最大帧 53.6ms → 20.0ms。
+
+1. **顶层 `message` 主题监听已拔除**：`ensureCodexModalHost()` 只在 `UI.codexOpen` 为真时绑定 `storage` / `focus`（并按 1s 节流），不再注册无过滤顶层 `message` 监听，也不再挂 `pointerdown` 重扫。`tests/ui_teardown_closure.test.js` 断言同步更新。
+2. **`tick()` 降频**：自有 `UI.canvas` / `UI.toolbar` 仍连接时，每 6 拍才跑一次跨 iframe `findMapInHost()` 全扫，且同轮只调用一次 `findMap()`；`!UI.refEls.length` 的 300ms 快重试上限 6 次后回落到 850ms。
+3. **`store.subscribe` 按 topic 分发 force**：仅 `catalog` 变更或主题 / 图标模式（`iconMode` / `codexTheme` / `fontScale`）实际变化才 `renderAll(true)`，其余 `'snapshot' | 'pool' | 'codex' | 'cues' | 'version'` 一律 `renderAll(false)`；渲染后置 `_skipNextTickRender`，避免下一拍 `tick()` 重复再渲染；`notifyUpdated()` 消费 `_storeRenderedJustNow` 去重「先 publish 再 notifyUpdated」的双刷。
+4. **`renderAstroBar()` 同 HTML 短路**：`ab._awLastHtml === html` 时直接返回，不再重建 DOM；内部不再调用 `applyCardSizing()`（统一由 `renderAll` 末尾算一次）。
+5. **`applyCardSizing()` 后置**：`renderDetailCard()` / `renderSubRegionPop()` 只在 `_awKey` 未命中（真正重建）之后才测布局。

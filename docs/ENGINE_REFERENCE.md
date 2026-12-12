@@ -231,3 +231,9 @@ node tests/ui_units_registry.test.js
 node tests/creature-fragment-prompts.js
 ```
 （注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 36 个 `*.test.js` 模块级与回归契约测试。）
+
+### 5.3 读路径缓存与快照复用（回归见 `tests/perf_map_weather_opt.test.js`）
+- **`STATE.lastSnapshot` 是深度冻结 DTO**：`runSyncLatest` 以 `domainFrozenDto(turn.snap)` 落库，因此 `api.store.getSnapshot()` 经 `wrapMethods` 的二次 `domainFrozenDto` 时命中 `DOMAIN_FROZEN_DTO_SET` 零拷贝返回同一对象，不再每次深拷贝整份大陆快照。
+- **`store.getFloorSnapshot(id)` 当前楼层短路**：新增 `STATE.lastSnapshotFloor`（`turn.floor` / `turn.standbyFloor`）。当 `id` 等于该楼层且快照非 `awaitingWorldTime` 时直接返回 `STATE.lastSnapshot`，**不再触发 `computeForMessage → computeWorldWeather` 全大陆重算**；`awaitingWorldTime` 待命态与未知楼层行为不变。
+- **`thinVersion: 2` 历史回放记忆化**：`AW_THIN_REPLAY_CACHE`（`WeakMap<thin, Map<replayKey, dto>>`），键含楼层、seed、时间、`getMageBias()`、`getEternalOverride()` 与 `loadPoolPolicy(h)` 签名，命中即返回已冻结 DTO。
+- **`environment.getRegionDetailView()` 记忆化**：`AW_REGION_DETAIL_VIEW_CACHE`（`WeakMap<snapshot, Map<'region|sub', dto>>`），返回值为 `domainFrozenDto` 冻结对象；`renderDetailCard` / `renderSubRegionPop` 的重复读取走零拷贝快路径。

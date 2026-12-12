@@ -330,7 +330,9 @@ function createMapCustomLandmarks(ctx) {
   }
 
   // 60fps hot path: ONLY updates transform / visibility from cached items & UI.k / UI.ox / UI.oy
-  function position() {
+  // atOverride: reuse a canvas->anchor transform already measured by the caller in this
+  // synchronous cycle (avoids a duplicate getBoundingClientRect()/offsetLeft read).
+  function position(atOverride) {
     const UI = getUI();
     const hostEl = UI.customPinsHost;
     if (!hostEl) return;
@@ -345,8 +347,8 @@ function createMapCustomLandmarks(ctx) {
       hostEl.style.display = 'block';
     }
 
-    const at = getCanvasToAnchorTransform(UI);
-    UI.anchorTransform = at;
+    const at = (atOverride && typeof atOverride === 'object' && Number.isFinite(atOverride.sx)) ? atOverride : getCanvasToAnchorTransform(UI);
+    if (!atOverride) UI.anchorTransform = at;
     for (let i = 0; i < cachedItems.length; i++) {
       const lm = cachedItems[i];
       const pinEl = pinElById.get(lm.id);

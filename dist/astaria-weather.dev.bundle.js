@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.1.8-dev-d672b407';
+  const ASTARIA_BUILD_TOKEN = '2.1.8-dev-c852b534';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -17334,6 +17334,9 @@ function extractBundleHeaderVersion(code) {
 }
 
 // ---- turnCoordinator.js ----
+// Perf memoization for read-only replay paths (WeakMap keys die with their source object).
+const AW_THIN_REPLAY_CACHE = new WeakMap();
+const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 function turnApiNormalizeCreatureRarity(value) {
   if (typeof value !== 'string') throw new TypeError('Invalid creature rarity');
   return normalizeCreatureRarity(value);
@@ -18384,24 +18387,38 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         getSnapshot: () => STATE.lastSnapshot,
         getFloorSnapshot(id, { computeFallback = false } = {}) {
           if (id == null || id === '' || !Number.isSafeInteger(Number(id)) || Number(id) < 0) return null;
+          // Perf: the map UI re-requests its own floor on every store/tick refresh. The live
+          // snapshot for that floor is already computed and deep-frozen, so hand it back
+          // instead of running computeForMessage -> computeWorldWeather for the whole
+          // continent again. Never short-circuits the awaitingWorldTime standby shape.
+          const latestSnap = STATE.lastSnapshot;
+          if (latestSnap && latestSnap.awaitingWorldTime !== true && Number.isSafeInteger(STATE.lastSnapshotFloor)
+            && Number(STATE.lastSnapshotFloor) === Number(id)) return latestSnap;
           const row=readWeatherHistory(varsNow()).find(item=>Number(item.msgId)===Number(id));
           if(row?.thinVersion===2){
             const thin=row.snapshot||{};
-            const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved:thin});
-            const sameSite=thin.location?.regionId===live.location.regionId&&thin.location?.subRegionId===live.location.subRegionId;
-            const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,...thin.environment,time:thin.environment.time||live.environment?.time,
-              location:sameSite?thin.environment.location||live.environment?.location:live.environment.location,axes:thin.environment.axes||live.environment?.axes,
-              ecology:sameSite?thin.environment.ecology||live.environment?.ecology:live.environment.ecology,weather:thin.environment.weather||live.environment?.weather,
-              celestial:sameSite?thin.environment.celestial||live.environment?.celestial:live.environment.celestial}):live.environment;
+            const replayKey = `${Number(id)}|${thin.seed || ''}|${thin.time?.year ?? ''}-${thin.time?.month ?? ''}-${thin.time?.day ?? ''}-${thin.time?.period ?? ''}`
+              + `|${JSON.stringify(getMageBias() || {})}|${String(getEternalOverride())}|${JSON.stringify(loadPoolPolicy(h) || {})}`;
+            const perThin = AW_THIN_REPLAY_CACHE.get(thin) || (AW_THIN_REPLAY_CACHE.set(thin, new Map()), AW_THIN_REPLAY_CACHE.get(thin));
+            const memo = perThin.get(replayKey);
+            if (memo) return memo;
+            const liveReplay=computeForMessage(Number(id),{persistSeed:false,historical:true,saved:thin});
+            const sameSite=thin.location?.regionId===liveReplay.location.regionId&&thin.location?.subRegionId===liveReplay.location.subRegionId;
+            const restoredEnvironment=thin.environment?domainFrozenDto({...liveReplay.environment,...thin.environment,time:thin.environment.time||liveReplay.environment?.time,
+              location:sameSite?thin.environment.location||liveReplay.environment?.location:liveReplay.environment.location,axes:thin.environment.axes||liveReplay.environment?.axes,
+              ecology:sameSite?thin.environment.ecology||liveReplay.environment?.ecology:liveReplay.environment.ecology,weather:thin.environment.weather||liveReplay.environment?.weather,
+              celestial:sameSite?thin.environment.celestial||liveReplay.environment?.celestial:liveReplay.environment.celestial}):liveReplay.environment;
             const localSurprise = thin.localSurprise ?? null;
             const savedBase = thin.currentBase || thin.environment?.weather;
             const base = savedBase ? { ...savedBase, ...(localSurprise ? {localSurpriseName:localSurprise.name,
-              localSurpriseTier:localSurprise.tier ?? localSurprise.kind} : {}) } : live.currentRegion.base;
-            const currentRegion = { ...weatherProjectCurrentObservation(live.currentRegion, base, localSurprise, thin.localCandidate), environment:restoredEnvironment };
+              localSurpriseTier:localSurprise.tier ?? localSurprise.kind} : {}) } : liveReplay.currentRegion.base;
+            const currentRegion = { ...weatherProjectCurrentObservation(liveReplay.currentRegion, base, localSurprise, thin.localCandidate), environment:restoredEnvironment };
             const currentSubRegion = currentRegion.subRegions.find(sub => sub.id === currentRegion.activeSubRegionId) || null;
-            return domainFrozenDto({...live,time:thin.time||live.time,location:sameSite?{...live.location,...thin.location}:live.location,environment:restoredEnvironment,
-              regions:{...live.regions,[currentRegion.id]:currentRegion},currentRegion,currentSubRegion,
-              celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise,seed:thin.seed||live.seed});
+            const replayDto = domainFrozenDto({...liveReplay,time:thin.time||liveReplay.time,location:sameSite?{...liveReplay.location,...thin.location}:liveReplay.location,environment:restoredEnvironment,
+              regions:{...liveReplay.regions,[currentRegion.id]:currentRegion},currentRegion,currentSubRegion,
+              celestial:sameSite?thin.celestial||liveReplay.celestial:liveReplay.celestial,hasDisaster:thin.hasDisaster??liveReplay.hasDisaster,localSurprise,seed:thin.seed||liveReplay.seed});
+            perThin.set(replayKey, replayDto);
+            return replayDto;
           }
           if(row?.snapshot){
             const saved=row.snapshot;
@@ -18821,15 +18838,25 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
           const row = snapOverride?.regions?.[regionId];
           if (!row) return null;
+          // Perf: renderDetailCard / renderSubRegionPop re-request the same view on every
+          // refresh. Cache the frozen DTO per (snapshot object, region, subRegion) so the
+          // hit path is a WeakMap lookup with zero object assembly and zero DOMAIN_FROZEN_DTO_SET work.
+          let byRegion = AW_REGION_DETAIL_VIEW_CACHE.get(snapOverride);
+          if (!byRegion) { byRegion = new Map(); AW_REGION_DETAIL_VIEW_CACHE.set(snapOverride, byRegion); }
+          const cacheKey = `${String(regionId)}|${String(subRegionId ?? '')}`;
+          const memo = byRegion.get(cacheKey);
+          if (memo) return memo;
           const subRegions = operations.getRegionSubRegions(regionId, snapOverride);
           const subRegion = subRegions.find(sub => sub.id === subRegionId) || null;
           const site = subRegion || row;
           const schedule = !subRegion || subRegion.id === row.activeSubRegionId ? row : subRegion;
           const isCurrentSite = regionId === snapOverride.location?.regionId && (!subRegionId || subRegion?.id === row.activeSubRegionId);
-          return { ...row, subRegions, subRegion, base: site.base, moistLabel: resolveDisplayMoistLabel(site.base, site.axes),
+          const view = domainFrozenDto({ ...row, subRegions, subRegion, base: site.base, moistLabel: resolveDisplayMoistLabel(site.base, site.axes),
             localSurprise: isCurrentSite ? snapOverride.localSurprise ?? null : null,
             candidates: isCurrentSite ? row.candidates : (subRegion?.macroCandidates || row.candidates?.filter(candidate => !candidate.isLocalOnly) || []),
-            schedule: { todayPeriods: schedule.todayPeriods || [], forecast: schedule.forecast || [], forecastNext: schedule.forecastNext || [] } };
+            schedule: { todayPeriods: schedule.todayPeriods || [], forecast: schedule.forecast || [], forecastNext: schedule.forecastNext || [] } });
+          byRegion.set(cacheKey, view);
+          return view;
         },
         evaluateItemNDim(id, itemId, opts = {}) {
           const snapshot = STATE.lastSnapshot;
@@ -19366,7 +19393,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
             const vars = varsNow();
             if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
-            return { standbySnap, stamp };
+            return { standbySnap, stamp, floor: msgId };
           }
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const completedAssistant = hostIsCompletedAssistant(message);
@@ -19503,7 +19530,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             if (hasNewGrant || (!isTurnAcked && hasActivePhenom)) glow = true;
             else if (isTurnAcked) glow = false;
           }
-          return { snap, stamp, reduced, breakdown, auditReport, preSendStamp };
+          return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId };
         });
       } catch (e) {
         for (const key of Object.keys(STATE.creature)) {
@@ -19517,6 +19544,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         firstInvalidFloor = null;
         clearShareOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
+        STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
         STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
@@ -19529,7 +19557,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       firstInvalidFloor = null;
       clearShareOnSync = false;
       STATE.creatureFloorStamp = turn.stamp;
-      STATE.lastSnapshot = turn.snap;
+      STATE.lastSnapshot = domainFrozenDto(turn.snap);
+      STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
       STATE.phenology = nextPhenology;
       const creatureView = turn.reduced.views.creature?.view;
       if (creatureView && policyFor('creature').enabled) Object.assign(STATE.creature, creatureView, { enabled: true, encountered: new Set(creatureView.encountered) });
@@ -19846,7 +19875,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
       const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
       environmentExtensions.setWorldbookEnvironmentText?.();
-      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
       catalogScanCache = {};
       ingestGeoRows([]);
       const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear']:['landmarks','snapshot','catalog','debug','pendingNear'];
@@ -20699,26 +20728,30 @@ function ensureCodexModalHost(host, UI, helpers) {
     const topFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
     UI.codexModal.style?.setProperty?.('--aw-font-scale', String(topFontScale));
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
-    if (!UI.codexModal._awThemeSyncBound) {
+    if (UI.codexOpen && !UI.codexModal._awThemeSyncBound) {
+      // Perf: the theme resync used to be bound unconditionally (and used to include an
+      // unfiltered top-window 'message' listener plus a pointerdown rescan). That swept
+      // every floor iframe with getComputedStyle on every postMessage even while the codex
+      // was closed. It is now bound only while the codex is open, and throttled to 1s.
       const topWin = topDoc.defaultView || (host && (host.top || host)) || null;
+      let lastSyncAt = 0;
       const resync = () => {
+        const now = Date.now();
+        if (now - lastSyncAt < 1000) return;
+        lastSyncAt = now;
         if (UI.codexModal) syncThemeVariablesTo(UI.codexModal, UI.doc, host);
       };
       if (topWin && typeof topWin.addEventListener === 'function') {
         topWin.addEventListener('storage', resync);
         topWin.addEventListener('focus', resync);
-        topWin.addEventListener('message', resync);
       }
       const boundModal = UI.codexModal;
-      boundModal.addEventListener?.('pointerdown', resync, true);
       boundModal._awThemeSyncBound = true;
       boundModal._awThemeSyncCleanup = () => {
         if (topWin && typeof topWin.removeEventListener === 'function') {
           topWin.removeEventListener('storage', resync);
           topWin.removeEventListener('focus', resync);
-          topWin.removeEventListener('message', resync);
         }
-        boundModal.removeEventListener?.('pointerdown', resync, true);
         boundModal._awThemeSyncBound = false;
         boundModal._awThemeSyncCleanup = null;
       };
@@ -21397,13 +21430,24 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   const anchor = canvas && canvas.parentElement;
   const win = (UI.doc && UI.doc.defaultView) || host || null;
   const canvasCssTf = canvas && canvas.style ? awParseCssTransform2d(canvas.style.transform) : null;
-  const fit = awComputeContainFit(canvas, imgW, imgH);
-  if (Number.isFinite(fit.k) && fit.k > 0) {
-    UI.estK = fit.k;
-    UI.estOx = fit.ox;
-    UI.estOy = fit.oy;
-    UI.estSize = { w: fit.W, h: fit.H };
-  }
+  // Perf: awComputeContainFit() reads canvas.clientWidth/clientHeight, i.e. a synchronous
+  // layout read. It used to run on EVERY call, including the Tier-1 (OSD viewer) hot path
+  // that fires once per animation frame while panning/zooming. Compute it lazily instead:
+  // the hot path never needs it, and resizeFxCanvas() flags staleness when the size moves.
+  let fitCache = null;
+  const getFit = () => {
+    if (fitCache) return fitCache;
+    fitCache = awComputeContainFit(canvas, imgW, imgH);
+    if (Number.isFinite(fitCache.k) && fitCache.k > 0) {
+      UI.estK = fitCache.k;
+      UI.estOx = fitCache.ox;
+      UI.estOy = fitCache.oy;
+      UI.estSize = { w: fitCache.W, h: fitCache.H };
+      UI._estSizeStale = false;
+    }
+    return fitCache;
+  };
+  if (UI.estSize == null || UI._estSizeStale === true) getFit();
 
   // Tier 1: OpenSeadragon Viewer instance direct read (canvas-local coordinates)
   const viewerCandidates = [
@@ -21432,7 +21476,6 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
           }
           v._awViewportHandler = onViewportSync;
           v._awViewportHooked = true;
-          v.addHandler('animation', onViewportSync);
           v.addHandler('update-viewport', onViewportSync);
         }
         UI._hookedOsdViewer = v;
@@ -21529,6 +21572,7 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
 
   // Tier 2.5: Explicit CSS transform on .openseadragon-canvas (canvas-local stays contain-fit; anchorTransform carries CSS transform)
   if (canvasCssTf && !canvasCssTf.isIdentity) {
+    const fit = getFit();
     if (Number.isFinite(fit.k) && fit.k > 0) {
       UI.k = fit.k;
       UI.ox = fit.ox;
@@ -23244,8 +23288,13 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
 function getAwBaseAndCommonCss() {
   return `
       @keyframes awPulseDisaster {
-        0%, 100% { transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1)); box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }
-        50% { transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * 1.04)); box-shadow: 0 0 0 7px rgba(220,38,38,0); }
+        0%, 100% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1))); }
+        50% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.04)); }
+      }
+      /* Compositor-only disaster ring: opacity + transform only, zero paint. */
+      @keyframes awPulseDisasterRing {
+        0%, 100% { opacity: 0.95; transform: scale(1); }
+        50% { opacity: 0; transform: scale(1.09); }
       }
       @keyframes awHereRing {
         0% { transform: rotate(45deg) scale(0.85); opacity: 0.72; }
@@ -23503,7 +23552,10 @@ function getAwMapHudCss() {
         position: absolute; inset: 0; pointer-events: none; z-index: 8820; overflow: hidden;
       }
       .aw-region-badge {
-        position: absolute; transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1)));
+        position: absolute; left: 0; top: 0;
+        /* GPU-composited positioning: JS only rewrites --aw-bx / --aw-by, never left/top. */
+        transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1)));
+        will-change: transform;
         pointer-events: auto; cursor: pointer;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 3px 9px; border-radius: 999px;
@@ -23512,7 +23564,8 @@ function getAwMapHudCss() {
         color: var(--theme-text-primary, #2b2015);
         font: 11px/1.3 "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
-        backdrop-filter: blur(4px);
+        /* Perf: no blur layer here — 13 badges pan/zoom every frame and each blurred
+           backdrop forces a full-frame re-composite. The pill background is already ~92% opaque. */
         white-space: nowrap;
         transition: border-color 0.14s ease, box-shadow 0.14s ease;
       }
@@ -23539,7 +23592,7 @@ function getAwMapHudCss() {
       }
       .aw-badges--clean .aw-badge-name { letter-spacing: 0.2px; font-size: 10.5px; }
       .aw-region-badge:hover {
-        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.05));
+        transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.05));
         z-index: 8850;
       }
       .aw-region-badge--selected {
@@ -23555,7 +23608,23 @@ function getAwMapHudCss() {
         border-color: #dc2626;
         background: rgba(65, 16, 16, 0.92);
         color: #fee2e2;
-        animation: awPulseDisaster 2.2s ease-in-out infinite;
+      }
+      /* Disaster pulse lives on a pseudo-element so the animation only touches
+         compositor-only properties (opacity/transform) and never repaints the badge itself. */
+      .aw-region-badge.aw-region-badge--disaster::after {
+        content: ''; position: absolute; inset: 0; border-radius: inherit;
+        box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.55);
+        pointer-events: none;
+        will-change: opacity, transform;
+        animation: awPulseDisasterRing 2.2s ease-in-out infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .aw-region-badge.aw-region-badge--disaster::after,
+        .aw-here-pulse,
+        .aw-here-dot {
+          animation: none !important;
+        }
+        .aw-region-badge.aw-region-badge--disaster::after { opacity: 0.6; }
       }
       .aw-here-beacon {
         position: relative; display: inline-flex; align-items: center; justify-content: center;
@@ -23600,7 +23669,7 @@ function getAwMapHudCss() {
         background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.94)) 92%, transparent);
         color: var(--theme-text-primary, #2b2015);
         box-shadow: 0 3px 12px rgba(0,0,0,0.24);
-        backdrop-filter: blur(5px);
+        /* Perf: no blur layer — these banners sit on top of the live FX canvas. */
         pointer-events: auto; cursor: pointer;
       }
       .aw-global-banner--warn {
@@ -47118,26 +47187,40 @@ function createMapSubRegionHighlight(ctx) {
         existingG.setAttribute('transform', nextTf);
       }
       const prevInvK = Number(svg._awGeoInvK) || 0;
-      if (Math.abs(invK - prevInvK) > 1e-3) {
+      const relDelta = prevInvK > 0 ? Math.abs(invK - prevInvK) / prevInvK : 1;
+      // Perf: envelope <path> strokes use vector-effect="non-scaling-stroke", so their
+      // stroke-width/dasharray are constant screen pixels and never need rewriting during
+      // pan/zoom (that used to re-rasterize all 53 polygons every frame).
+      // Labels keep exact per-frame font-size compensation (measured faster than a
+      // per-label counter-scale transform); pin halos use an 8% threshold plus a settle
+      // pass so a long zoom gesture does not rewrite them on every frame.
+      const needsExact = prevInvK <= 0 || relDelta > 1e-3;
+      if (needsExact) {
         svg._awGeoInvK = invK;
         if (typeof existingG.querySelectorAll === 'function') {
-          existingG.querySelectorAll('path.aw-geo-envelope').forEach(el => {
-            const isPrim = el.getAttribute('data-aw-geo-primary') === '1';
-            const kind = el.getAttribute('data-aw-geo-kind') || '';
-            el.setAttribute('stroke-width', ((isPrim ? 2.4 : 1.3) * invK).toFixed(2));
-            if (kind === 'empty-warning') el.setAttribute('stroke-dasharray', `${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}`);
-            else if (!isPrim) el.setAttribute('stroke-dasharray', `${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}`);
-          });
           existingG.querySelectorAll('text.aw-geo-cell-label').forEach(el => {
             const baseFont = Number(el.getAttribute('data-aw-base-font')) || 9.5;
             el.setAttribute('font-size', (baseFont * invK).toFixed(2));
             if (el.style) el.style.strokeWidth = `${(2.6 * invK).toFixed(2)}px`;
           });
-          existingG.querySelectorAll('circle.aw-geo-pin-halo').forEach(el => {
-            el.setAttribute('r', (7 * invK).toFixed(2));
-            el.setAttribute('stroke-width', (1.6 * invK).toFixed(2));
-          });
         }
+      }
+      const applyHaloExact = () => {
+        svg._awGeoHaloInvK = invK;
+        if (typeof existingG.querySelectorAll !== 'function') return;
+        existingG.querySelectorAll('circle.aw-geo-pin-halo').forEach(el => {
+          el.setAttribute('r', (7 * invK).toFixed(2));
+          el.setAttribute('stroke-width', '1.6');
+        });
+      };
+      const prevHaloInvK = Number(svg._awGeoHaloInvK) || 0;
+      if (prevHaloInvK <= 0 || relDelta > 0.08) applyHaloExact();
+      else if (prevHaloInvK !== invK) {
+        if (svg._awGeoHaloTimer) clearTimeout(svg._awGeoHaloTimer);
+        svg._awGeoHaloTimer = setTimeout(() => {
+          svg._awGeoHaloTimer = null;
+          try { applyHaloExact(); } catch (e) { /* overlay gone */ }
+        }, 140);
       }
       return;
     }
@@ -47212,13 +47295,15 @@ function createMapSubRegionHighlight(ctx) {
       const envScreen = awGeoComputeSubRegionEnvelopePath(ptsPx, clampUi(105 * effK, 26, 58), { polygonPx: polyPx, anchorPx });
 
       const dashAttr = env.kind === 'empty-warning'
-        ? ` stroke-dasharray="${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}"`
-        : (isPrimary ? '' : ` stroke-dasharray="${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}"`);
+        ? ' stroke-dasharray="5,4"'
+        : (isPrimary ? '' : ' stroke-dasharray="4,2"');
       const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : col.fill;
-      const strokeW = ((isPrimary ? 2.4 : 1.3) * invK).toFixed(2);
+      // vector-effect="non-scaling-stroke" => stroke-width / dasharray stay in screen pixels,
+      // so they never have to be re-written while the <g> scale changes during pan/zoom.
+      const strokeW = isPrimary ? '2.4' : '1.3';
 
       parts.push(
-        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" data-aw-geo-primary="${isPrimary ? '1' : '0'}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" data-aw-geo-primary="${isPrimary ? '1' : '0'}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" vector-effect="non-scaling-stroke" stroke-linejoin="round"${dashAttr}/>`
       );
 
       if (showLabel && Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
@@ -47237,7 +47322,7 @@ function createMapSubRegionHighlight(ctx) {
         matched.forEach(m => {
           const [mxImg, myImg] = toImagePx(m.nx, m.ny);
           parts.push(
-            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mxImg.toFixed(1)}" cy="${myImg.toFixed(1)}" r="${(7 * invK).toFixed(2)}" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="${(1.6 * invK).toFixed(2)}"/>`
+            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mxImg.toFixed(1)}" cy="${myImg.toFixed(1)}" r="${(7 * invK).toFixed(2)}" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`
           );
         });
       }
@@ -47247,6 +47332,7 @@ function createMapSubRegionHighlight(ctx) {
     svg.innerHTML = `<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="${tfStr}">${parts.join('')}</g>`;
     svg._awGeoStructKey = structKey;
     svg._awGeoInvK = invK;
+    svg._awGeoHaloInvK = invK;
   }
 
   return {
@@ -50257,7 +50343,9 @@ function createMapCustomLandmarks(ctx) {
   }
 
   // 60fps hot path: ONLY updates transform / visibility from cached items & UI.k / UI.ox / UI.oy
-  function position() {
+  // atOverride: reuse a canvas->anchor transform already measured by the caller in this
+  // synchronous cycle (avoids a duplicate getBoundingClientRect()/offsetLeft read).
+  function position(atOverride) {
     const UI = getUI();
     const hostEl = UI.customPinsHost;
     if (!hostEl) return;
@@ -50272,8 +50360,8 @@ function createMapCustomLandmarks(ctx) {
       hostEl.style.display = 'block';
     }
 
-    const at = getCanvasToAnchorTransform(UI);
-    UI.anchorTransform = at;
+    const at = (atOverride && typeof atOverride === 'object' && Number.isFinite(atOverride.sx)) ? atOverride : getCanvasToAnchorTransform(UI);
+    if (!atOverride) UI.anchorTransform = at;
     for (let i = 0; i < cachedItems.length; i++) {
       const lm = cachedItems[i];
       const pinEl = pinElById.get(lm.id);
@@ -51776,6 +51864,13 @@ function createMapVeilAndFx(ctx) {
     if (!canvas) return;
     const w = canvas.clientWidth || canvas.offsetWidth || 1;
     const h = canvas.clientHeight || canvas.offsetHeight || 1;
+    if (UI._lastCanvasSizeW !== w || UI._lastCanvasSizeH !== h) {
+      UI._lastCanvasSizeW = w;
+      UI._lastCanvasSizeH = h;
+      // Container size moved: let the next resolveLiveMapTransform() refresh the
+      // cached contain-fit (estK/estSize) even on the Tier-1 hot path.
+      UI._estSizeStale = true;
+    }
     if (UI.svg && (+UI.svg.getAttribute('width') !== w || +UI.svg.getAttribute('height') !== h)) {
       UI.svg.setAttribute('width', w);
       UI.svg.setAttribute('height', h);
@@ -51949,6 +52044,10 @@ function createMapVeilAndFx(ctx) {
     const snap = UI.snapshot;
     if (UI.destroyed || !UI.forecastMode || UI.fxLevel !== 'dynamic' || !cvs || !snap || !snap.regions) return;
     if (typeof cvs.getContext !== 'function') return;
+    // Perf: stop burning frames when the tab is hidden or the map scrolled out of view.
+    // tick()/positionOverlayElements() call wakeFxLoop() to resume.
+    if (!isFxViewportActive(UI)) { UI.fxPaused = true; return; }
+    UI.fxPaused = false;
 
     const Win = (UI.doc && UI.doc.defaultView) || getHost();
     const nowTs = ts || Date.now();
@@ -51995,10 +52094,10 @@ function createMapVeilAndFx(ctx) {
       if (px < -R || py < -R || px > w + R || py > h + R) continue;
       const iconKey = reg.special ? reg.special.icon : reg.base.icon;
 
+      // Perf: no per-region ctx2d.clip() any more. Every primitive below is either already
+      // confined inside R*0.92 or fades out before it reaches the disc edge, so the 13
+      // non-rectangular raster clips per frame are gone.
       ctx2d.save();
-      ctx2d.beginPath();
-      ctx2d.arc(px, py, R * 0.92, 0, Math.PI * 2);
-      ctx2d.clip();
 
       if (iconKey === 'sun') {
         const pulse = 0.5 + 0.5 * Math.sin(sec * 1.2 + reg.nx * 10);
@@ -52020,13 +52119,20 @@ function createMapVeilAndFx(ctx) {
       if (iconKey === 'cloudy' || iconKey === 'partly' || iconKey === 'fog' || iconKey === 'rain' || iconKey === 'thunder') {
         const darkCloud = iconKey === 'rain' || iconKey === 'thunder';
         const isFog = iconKey === 'fog';
-        ctx2d.fillStyle = darkCloud ? 'rgba(51, 65, 85, 0.24)' : (isFog ? 'rgba(226, 232, 240, 0.26)' : 'rgba(255, 255, 255, 0.24)');
+        const cloudRgb = darkCloud ? '51, 65, 85' : (isFog ? '226, 232, 240' : '255, 255, 255');
+        const cloudAlpha = darkCloud ? 0.24 : (isFog ? 0.26 : 0.24);
         for (let ci = 0; ci < 3; ci++) {
           const prog = (sec * (0.045 + ci * 0.015) + ci * 0.33 + reg.nx * 0.7) % 1;
           const dx = (prog - 0.5) * R * 1.9;
           const cy = py + (ci - 1) * R * 0.26;
+          const rx = R * (isFog ? 0.42 : 0.32 + ci * 0.04);
+          // Soft edge fade replaces the hard circular clip (and looks better than a cut).
+          const edge = R * 0.92 - (Math.abs(dx) + rx);
+          const fade = Math.max(0, Math.min(1, edge / (R * 0.22)));
+          if (fade <= 0) continue;
+          ctx2d.fillStyle = `rgba(${cloudRgb}, ${(cloudAlpha * fade).toFixed(3)})`;
           ctx2d.beginPath();
-          ctx2d.ellipse(px + dx, cy, R * (isFog ? 0.42 : 0.32 + ci * 0.04), R * (isFog ? 0.10 : 0.14), 0, 0, Math.PI * 2);
+          ctx2d.ellipse(px + dx, cy, rx, R * (isFog ? 0.10 : 0.14), 0, 0, Math.PI * 2);
           ctx2d.fill();
         }
       }
@@ -52048,7 +52154,10 @@ function createMapVeilAndFx(ctx) {
         }
         if (isThunder && Math.sin(sec * 6.3 + reg.nx * 31) > 0.92) {
           ctx2d.fillStyle = emerald ? 'rgba(167, 243, 208, 0.20)' : 'rgba(233, 213, 255, 0.20)';
-          ctx2d.fillRect(px - R, py - R, R * 2, R * 2);
+          // Filled disc instead of a clip()-bounded square: identical result, no clip.
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, R * 0.92, 0, Math.PI * 2);
+          ctx2d.fill();
         }
       } else if (iconKey === 'snow') {
         ctx2d.fillStyle = 'rgba(240, 249, 255, 0.78)';
@@ -52063,12 +52172,15 @@ function createMapVeilAndFx(ctx) {
         }
       } else if (iconKey === 'wind' || iconKey === 'sand_heat') {
         const isSand = iconKey === 'sand_heat';
-        ctx2d.strokeStyle = isSand ? 'rgba(251, 191, 36, 0.50)' : 'rgba(153, 246, 228, 0.50)';
         ctx2d.lineWidth = 1.4;
         for (let wi = 0; wi < 3; wi++) {
           const prog = (sec * (0.34 + wi * 0.06) + wi * 0.33 + reg.ny * 0.5) % 1;
           const shift = (prog - 0.5) * R * 1.7;
           const wy = py + (wi - 1) * R * 0.25;
+          const edge = R * 0.92 - (Math.abs(shift) + R * 0.28);
+          const fade = Math.max(0, Math.min(1, edge / (R * 0.2)));
+          if (fade <= 0) continue;
+          ctx2d.strokeStyle = isSand ? `rgba(251, 191, 36, ${(0.50 * fade).toFixed(3)})` : `rgba(153, 246, 228, ${(0.50 * fade).toFixed(3)})`;
           ctx2d.beginPath();
           ctx2d.moveTo(px + shift - R * 0.26, wy);
           ctx2d.quadraticCurveTo(px + shift, wy - R * 0.08 * Math.sin(sec * 2.4 + wi), px + shift + R * 0.28, wy);
@@ -52128,6 +52240,37 @@ function createMapVeilAndFx(ctx) {
     }
   }
 
+  function canRunFxLoop(UI) {
+    if (!UI || UI.destroyed) return false;
+    if (!UI.forecastMode || UI.fxLevel !== 'dynamic') return false;
+    const cvs = UI.fxCanvas;
+    return Boolean(cvs && typeof cvs.getContext === 'function');
+  }
+
+  // Throttled viewport probe. isMapViewportVisible() reads getBoundingClientRect() up the
+  // frame chain, which would force a synchronous layout on every FX frame while OpenSeadragon
+  // is writing transforms. Probe at most ~2.5x/second and reuse the verdict in between.
+  function isFxViewportActive(UI) {
+    const doc = UI.doc;
+    if (doc && doc.hidden === true) return false;
+    const now = Date.now();
+    if (typeof UI._fxVisAt === 'number' && now - UI._fxVisAt < 400) return UI._fxVisVisible !== false;
+    let visible = true;
+    try { visible = isMapViewportVisible(getHost(), UI); } catch (e) { visible = true; }
+    UI._fxVisAt = now;
+    UI._fxVisVisible = visible;
+    return visible;
+  }
+
+  // Re-arm the rAF loop after a pause (tab hidden / map scrolled out of view / cold mount).
+  function wakeFxLoop() {
+    const UI = getUI();
+    if (UI.rafId) return;
+    if (!canRunFxLoop(UI)) return;
+    if (!isFxViewportActive(UI)) return;
+    startFxLoop();
+  }
+
   function rgbaWithAlpha(rgbaStr, newAlpha) {
     const m = /rgba?\(([^)]+)\)/.exec(String(rgbaStr || ''));
     if (!m) return `rgba(148, 163, 184, ${newAlpha})`;
@@ -52165,14 +52308,18 @@ function createMapVeilAndFx(ctx) {
     if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
       c.subRegionHighlight.renderGeoOverlay();
     }
+    // Read phase: measure canvas->anchor ONCE, here, right after the geo overlay writes.
+    // Measured in headless Chrome: this synchronous layout read is NOT removable. Without it
+    // the 53 SVG <text> font-size rewrites collapse into one deferred layout and main-thread
+    // layout time grows ~16x (49ms -> 830ms per 60 zoom frames). customLandmarks.position(at)
+    // still reuses this single measurement instead of taking a second one.
+    const at = getCanvasToAnchorTransform(UI);
+    UI.anchorTransform = at;
     if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
-      c.customLandmarks.position();
+      c.customLandmarks.position(at);
     }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
-    // Read phase: snapshot canvas->anchor transform and viewport bounds ONCE before writing styles
-    const at = getCanvasToAnchorTransform(UI);
-    UI.anchorTransform = at;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
     const bh = UI.badgesHost;
     const mapScale = computeBadgeMapScale(UI);
@@ -52211,8 +52358,16 @@ function createMapVeilAndFx(ctx) {
         const ay = at.ty + py * at.sy;
         const lx = ax.toFixed(1) + 'px';
         const ty = ay.toFixed(1) + 'px';
-        if (badge._awL !== lx) { badge._awL = lx; badge.style.left = lx; }
-        if (badge._awT !== ty) { badge._awT = ty; badge.style.top = ty; }
+        // Compositor-only positioning: rewrite CSS custom properties consumed by the
+        // .aw-region-badge translate3d() rule. Never touch left/top (layout thrash).
+        const bStyle = badge.style;
+        if (bStyle && typeof bStyle.setProperty === 'function') {
+          if (badge._awL !== lx) { badge._awL = lx; bStyle.setProperty('--aw-bx', lx); }
+          if (badge._awT !== ty) { badge._awT = ty; bStyle.setProperty('--aw-by', ty); }
+        } else {
+          if (badge._awL !== lx) { badge._awL = lx; bStyle.left = lx; }
+          if (badge._awT !== ty) { badge._awT = ty; bStyle.top = ty; }
+        }
         if (anchorW > 0 && anchorH > 0) {
           const outOfView = ax < clipPad || ax > anchorW - clipPad || ay < clipPad || ay > anchorH - clipPad;
           const nextVis = outOfView ? 'hidden' : '';
@@ -52225,6 +52380,8 @@ function createMapVeilAndFx(ctx) {
         }
       }
     }
+    // Cheap re-arm: resumes the FX rAF loop after a visibility pause.
+    wakeFxLoop();
   }
 
   function syncVeilTransform() {
@@ -52383,7 +52540,7 @@ function createMapVeilAndFx(ctx) {
 
     renderBadgesContent(defs);
     positionOverlayElements();
-    if (UI.fxLevel === 'dynamic') startFxLoop();
+    if (UI.fxLevel === 'dynamic') wakeFxLoop();
     else stopFxLoop();
   }
 
@@ -52439,7 +52596,7 @@ function createMapVeilAndFx(ctx) {
     const ephemeris = readCurrentEphemeris(snap, getOpts());
     const standby = snap?.awaitingWorldTime === true;
     if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || standby) {
-      ab.innerHTML = '';
+      if (ab._awLastHtml !== '') { ab._awLastHtml = ''; ab.innerHTML = ''; }
       ab.style.display = 'none';
       return;
     }
@@ -52576,11 +52733,15 @@ function createMapVeilAndFx(ctx) {
       html += '</div>';
     }
     if (!html.trim()) {
-      ab.innerHTML = '';
+      if (ab._awLastHtml !== '') { ab._awLastHtml = ''; ab.innerHTML = ''; }
       ab.style.display = 'none';
       return;
     }
     ab.style.display = 'flex';
+    // Same-HTML guard: identical markup must not tear down and rebuild the DOM
+    // (renderAll runs this on every store/tick refresh). Handlers stay bound.
+    if (ab._awLastHtml === html) return;
+    ab._awLastHtml = html;
     ab.innerHTML = html;
     const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
     if (sovPill) {
@@ -52619,10 +52780,10 @@ function createMapVeilAndFx(ctx) {
         ev.stopPropagation();
         UI.astroCollapsed = !UI.astroCollapsed;
         savePrefs();
-        renderAstroBar();
+        // Layout is measured once at the end of renderAll(), so go through it.
+        renderAll(false);
       };
     }
-    if (typeof c.applyCardSizing === 'function') c.applyCardSizing();
   }
 
   function unmountFrom(canvas) {
@@ -52680,6 +52841,7 @@ function createMapVeilAndFx(ctx) {
     ensureLayers,
     resizeFxCanvas,
     startFxLoop,
+    wakeFxLoop,
     stopFxLoop,
     stepFx,
     renderVeilAndBadges,
@@ -54260,7 +54422,6 @@ function createMapHudPanels(ctx) {
       return;
     }
 
-    applyCardSizing();
     const reg = snap.regions[rid];
     const isHere = snap.location && snap.location.regionId === rid;
     const meta = REGION_BY_ID[rid];
@@ -54317,6 +54478,8 @@ function createMapHudPanels(ctx) {
     dc.style.display = 'flex';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
     dc._awKey = cardKey;
+    // Perf: sizing was measured before the _awKey short-circuit on every refresh.
+    applyCardSizing();
 
     const prevScrollEl = dc.querySelector ? dc.querySelector('.aw-detail-scroll') : null;
     const prevScrollTop = prevScrollEl ? (prevScrollEl.scrollTop || 0) : 0;
@@ -54601,7 +54764,6 @@ function createMapHudPanels(ctx) {
       return;
     }
     pop.style.display = 'flex';
-    applyCardSizing();
     const targetRid = (UI.subRegRegionId && snap.regions[UI.subRegRegionId])
       ? UI.subRegRegionId
       : ((snap.location && snap.location.regionId) || 'augustium');
@@ -54634,6 +54796,8 @@ function createMapHudPanels(ctx) {
     const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${rowSurpriseSig}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
+    // Perf: sizing was measured before the _awKey short-circuit on every refresh.
+    applyCardSizing();
 
     const tabsHtml = REGIONS.map(r =>
       `<button type="button" class="aw-chip ${r.id === targetRid ? 'aw-chip--on' : ''}" data-aw-sr-tab="${esc(r.id)}">${esc(r.shortName)}</button>`
@@ -59817,26 +59981,36 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
   }; function syncSharedPrefsFromApi() {
     const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
-  } let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
+  }
+  const themeSig = () => ['iconMode', 'codexTheme', 'fontScale'].map(k => String(UI[k])).join('|');
+  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     UI._tickRevision = (UI._tickRevision || 0) + 1;
     if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
-    if (list.includes('prefs')) syncSharedPrefsFromApi();
-    if (list.includes('catalog')) syncManifestCodexPages();
-    if (list.includes('snapshot')) refreshSnapshot();
-    if (UI.doc && UI.canvas) renderAll(true); else if (UI.codexOpen) renderCodexModal(true);
+    const before = themeSig(); if (list.includes('prefs')) syncSharedPrefsFromApi();
+    const force = list.includes('catalog') || themeSig() !== before; // Perf: only catalog/theme/icon swaps may bypass the _awKey/_awLastHtml caches
+    if (list.includes('catalog')) syncManifestCodexPages(); if (list.includes('snapshot')) refreshSnapshot(); if (list.includes('version')) hudRegistry.syncHostCodexShortcuts(ctx);
+    UI._storeRenderedJustNow = true; UI._skipNextTickRender = true;
+    if (UI.doc && UI.canvas) renderAll(force); else if (UI.codexOpen) renderCodexModal(force);
   }) : null;
   function tick() {
     if (UI.destroyed) return;
-    const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
-    const m = findMap(), mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
+    // Perf: cap the 300ms "waiting for landmark refs" fast retry at 6 rounds so a world book without named-city landmarks cannot lock the UI into a permanent high-frequency sweep.
+    const wantFast = UI.forecastMode && !UI.refEls.length && (UI._fastRetryCount = (UI._fastRetryCount || 0) + 1) <= 6; if (!wantFast) UI._fastRetryCount = 0;
+    const schedule = () => { UI.mountedTimer = setTimeout(tick, wantFast ? 300 : 850); };
+    // Perf: findMapInHost() walks every tavern iframe + getBoundingClientRect. While our own canvas/toolbar are still connected only probe every 6th tick as a safety net.
+    const mapAlive = Boolean(UI.canvas && UI.canvas.isConnected && UI.toolbar && UI.toolbar.isConnected);
+    const probeMap = !mapAlive || ((UI._mapProbeTick = (UI._mapProbeTick || 0) + 1) % 6 === 1);
+    const m = probeMap ? findMap() : null, mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
     const mapLost = Boolean((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected));
     const tickDigest = JSON.stringify([UI.codexOpen, UI.msgId, UI.codexOpen ? UI.codexDomain : 'closed', UI.snapshot?.awaitingWorldTime, UI.snapshot?.time, UI.snapshot?.ephemeris?.benchmark?.timeText, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]);
+    UI._storeRenderedJustNow = false;
+    if (UI._skipNextTickRender && !mapChanged && !mapLost) { UI._skipNextTickRender = false; UI._lastTickDigest = tickDigest; if (UI.doc && UI.canvas) syncNow(); schedule(); return; }
     if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { if (UI.doc && UI.canvas) syncNow(); schedule(); return; }
     UI._lastTickDigest = tickDigest; hudRegistry.syncHostCodexShortcuts(ctx);
     try {
       if (mapLost) resetMap();
-      const cur = findMap();
+      const cur = m;
       if (cur && (!UI.canvas || !UI.toolbar || cur.doc !== UI.doc || cur.canvas !== UI.canvas || cur.overlayHost !== UI.overlayHost)) {
         disconnectMapObserver();
         if (cur.doc !== UI.doc || cur.canvas !== UI.canvas) { const keepTopCodex = Boolean(UI.codexModal && (UI.codexModal.getAttribute?.('data-aw-top-portal') === '1' || cur.doc === UI.doc)); veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
@@ -59868,7 +60042,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   globalRoot.AstariaWeather.ui = uiSdk;
   return {
     UI, setActiveTab, start() { if (UI.destroyed) return; loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
-    notifyUpdated() { if (UI.destroyed) return; refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
+    notifyUpdated() { if (UI.destroyed) return; if (UI._storeRenderedJustNow === true) { UI._storeRenderedJustNow = false; return; } refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
     renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => { if (UI.destroyed) return null; return pageRegistry.openCodexForTerm(termName, normalizeTab(domain)); }, closePanelsForMemo() { if (UI.destroyed) return; hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
     destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
     findMap, detectMessageId };

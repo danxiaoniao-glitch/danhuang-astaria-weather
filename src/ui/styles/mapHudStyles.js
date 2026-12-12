@@ -144,7 +144,10 @@ function getAwMapHudCss() {
         position: absolute; inset: 0; pointer-events: none; z-index: 8820; overflow: hidden;
       }
       .aw-region-badge {
-        position: absolute; transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1)));
+        position: absolute; left: 0; top: 0;
+        /* GPU-composited positioning: JS only rewrites --aw-bx / --aw-by, never left/top. */
+        transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1)));
+        will-change: transform;
         pointer-events: auto; cursor: pointer;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 3px 9px; border-radius: 999px;
@@ -153,7 +156,8 @@ function getAwMapHudCss() {
         color: var(--theme-text-primary, #2b2015);
         font: 11px/1.3 "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
-        backdrop-filter: blur(4px);
+        /* Perf: no blur layer here — 13 badges pan/zoom every frame and each blurred
+           backdrop forces a full-frame re-composite. The pill background is already ~92% opaque. */
         white-space: nowrap;
         transition: border-color 0.14s ease, box-shadow 0.14s ease;
       }
@@ -180,7 +184,7 @@ function getAwMapHudCss() {
       }
       .aw-badges--clean .aw-badge-name { letter-spacing: 0.2px; font-size: 10.5px; }
       .aw-region-badge:hover {
-        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.05));
+        transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.05));
         z-index: 8850;
       }
       .aw-region-badge--selected {
@@ -196,7 +200,23 @@ function getAwMapHudCss() {
         border-color: #dc2626;
         background: rgba(65, 16, 16, 0.92);
         color: #fee2e2;
-        animation: awPulseDisaster 2.2s ease-in-out infinite;
+      }
+      /* Disaster pulse lives on a pseudo-element so the animation only touches
+         compositor-only properties (opacity/transform) and never repaints the badge itself. */
+      .aw-region-badge.aw-region-badge--disaster::after {
+        content: ''; position: absolute; inset: 0; border-radius: inherit;
+        box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.55);
+        pointer-events: none;
+        will-change: opacity, transform;
+        animation: awPulseDisasterRing 2.2s ease-in-out infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .aw-region-badge.aw-region-badge--disaster::after,
+        .aw-here-pulse,
+        .aw-here-dot {
+          animation: none !important;
+        }
+        .aw-region-badge.aw-region-badge--disaster::after { opacity: 0.6; }
       }
       .aw-here-beacon {
         position: relative; display: inline-flex; align-items: center; justify-content: center;
@@ -241,7 +261,7 @@ function getAwMapHudCss() {
         background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.94)) 92%, transparent);
         color: var(--theme-text-primary, #2b2015);
         box-shadow: 0 3px 12px rgba(0,0,0,0.24);
-        backdrop-filter: blur(5px);
+        /* Perf: no blur layer — these banners sit on top of the live FX canvas. */
         pointer-events: auto; cursor: pointer;
       }
       .aw-global-banner--warn {

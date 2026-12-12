@@ -813,26 +813,40 @@ function createMapSubRegionHighlight(ctx) {
         existingG.setAttribute('transform', nextTf);
       }
       const prevInvK = Number(svg._awGeoInvK) || 0;
-      if (Math.abs(invK - prevInvK) > 1e-3) {
+      const relDelta = prevInvK > 0 ? Math.abs(invK - prevInvK) / prevInvK : 1;
+      // Perf: envelope <path> strokes use vector-effect="non-scaling-stroke", so their
+      // stroke-width/dasharray are constant screen pixels and never need rewriting during
+      // pan/zoom (that used to re-rasterize all 53 polygons every frame).
+      // Labels keep exact per-frame font-size compensation (measured faster than a
+      // per-label counter-scale transform); pin halos use an 8% threshold plus a settle
+      // pass so a long zoom gesture does not rewrite them on every frame.
+      const needsExact = prevInvK <= 0 || relDelta > 1e-3;
+      if (needsExact) {
         svg._awGeoInvK = invK;
         if (typeof existingG.querySelectorAll === 'function') {
-          existingG.querySelectorAll('path.aw-geo-envelope').forEach(el => {
-            const isPrim = el.getAttribute('data-aw-geo-primary') === '1';
-            const kind = el.getAttribute('data-aw-geo-kind') || '';
-            el.setAttribute('stroke-width', ((isPrim ? 2.4 : 1.3) * invK).toFixed(2));
-            if (kind === 'empty-warning') el.setAttribute('stroke-dasharray', `${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}`);
-            else if (!isPrim) el.setAttribute('stroke-dasharray', `${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}`);
-          });
           existingG.querySelectorAll('text.aw-geo-cell-label').forEach(el => {
             const baseFont = Number(el.getAttribute('data-aw-base-font')) || 9.5;
             el.setAttribute('font-size', (baseFont * invK).toFixed(2));
             if (el.style) el.style.strokeWidth = `${(2.6 * invK).toFixed(2)}px`;
           });
-          existingG.querySelectorAll('circle.aw-geo-pin-halo').forEach(el => {
-            el.setAttribute('r', (7 * invK).toFixed(2));
-            el.setAttribute('stroke-width', (1.6 * invK).toFixed(2));
-          });
         }
+      }
+      const applyHaloExact = () => {
+        svg._awGeoHaloInvK = invK;
+        if (typeof existingG.querySelectorAll !== 'function') return;
+        existingG.querySelectorAll('circle.aw-geo-pin-halo').forEach(el => {
+          el.setAttribute('r', (7 * invK).toFixed(2));
+          el.setAttribute('stroke-width', '1.6');
+        });
+      };
+      const prevHaloInvK = Number(svg._awGeoHaloInvK) || 0;
+      if (prevHaloInvK <= 0 || relDelta > 0.08) applyHaloExact();
+      else if (prevHaloInvK !== invK) {
+        if (svg._awGeoHaloTimer) clearTimeout(svg._awGeoHaloTimer);
+        svg._awGeoHaloTimer = setTimeout(() => {
+          svg._awGeoHaloTimer = null;
+          try { applyHaloExact(); } catch (e) { /* overlay gone */ }
+        }, 140);
       }
       return;
     }
@@ -907,13 +921,15 @@ function createMapSubRegionHighlight(ctx) {
       const envScreen = awGeoComputeSubRegionEnvelopePath(ptsPx, clampUi(105 * effK, 26, 58), { polygonPx: polyPx, anchorPx });
 
       const dashAttr = env.kind === 'empty-warning'
-        ? ` stroke-dasharray="${(5 * invK).toFixed(2)},${(4 * invK).toFixed(2)}"`
-        : (isPrimary ? '' : ` stroke-dasharray="${(4 * invK).toFixed(2)},${(2 * invK).toFixed(2)}"`);
+        ? ' stroke-dasharray="5,4"'
+        : (isPrimary ? '' : ' stroke-dasharray="4,2"');
       const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : col.fill;
-      const strokeW = ((isPrimary ? 2.4 : 1.3) * invK).toFixed(2);
+      // vector-effect="non-scaling-stroke" => stroke-width / dasharray stay in screen pixels,
+      // so they never have to be re-written while the <g> scale changes during pan/zoom.
+      const strokeW = isPrimary ? '2.4' : '1.3';
 
       parts.push(
-        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" data-aw-geo-primary="${isPrimary ? '1' : '0'}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" data-aw-geo-primary="${isPrimary ? '1' : '0'}" d="${env.path}" data-aw-screen-d="${envScreen.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" vector-effect="non-scaling-stroke" stroke-linejoin="round"${dashAttr}/>`
       );
 
       if (showLabel && Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
@@ -932,7 +948,7 @@ function createMapSubRegionHighlight(ctx) {
         matched.forEach(m => {
           const [mxImg, myImg] = toImagePx(m.nx, m.ny);
           parts.push(
-            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mxImg.toFixed(1)}" cy="${myImg.toFixed(1)}" r="${(7 * invK).toFixed(2)}" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="${(1.6 * invK).toFixed(2)}"/>`
+            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mxImg.toFixed(1)}" cy="${myImg.toFixed(1)}" r="${(7 * invK).toFixed(2)}" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`
           );
         });
       }
@@ -942,6 +958,7 @@ function createMapSubRegionHighlight(ctx) {
     svg.innerHTML = `<g class="aw-geo-transform-group" data-aw-geo-transform="1" transform="${tfStr}">${parts.join('')}</g>`;
     svg._awGeoStructKey = structKey;
     svg._awGeoInvK = invK;
+    svg._awGeoHaloInvK = invK;
   }
 
   return {
