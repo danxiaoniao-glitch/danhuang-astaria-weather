@@ -13,7 +13,14 @@ const {
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
-const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
+const {
+  sortCodexDirectoryEntries,
+  resolveCodexDomainSortMode,
+  setCodexDomainSortMode,
+  codexSearchEntryAliases,
+  codexSearchBuildGeoTokens,
+  codexSearchEvaluate
+} = require('../units/directorySortUnit');
 const {
   renderSegmentedPolicyHtml,
   bindSegmentedPolicyEvents
@@ -241,6 +248,130 @@ function creatureResourcePublicSearchText(entry, domainHint) {
     idInfo.shortGrade,
     ...creatureResourcePublicFields.map(key => fields[key] || '')
   ].filter(Boolean).join(' ');
+}
+
+function creatureResourceSafeOpaqueId(entry) {
+  const rawId = String((entry && entry.id) || '').trim();
+  if (!rawId || !/^[A-Za-z0-9_:-]+$/.test(rawId)) return '';
+  const lowId = rawId.toLowerCase();
+  const forbidden = [entry && entry.name, ...codexSearchEntryAliases(entry)]
+    .map(v => String(v || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (forbidden.some(f => lowId === f || lowId.endsWith(':' + f) || lowId.includes(f))) return '';
+  return rawId;
+}
+
+function creatureResourceBuildSearchTiers(entry, cfg) {
+  const c = cfg || {};
+  const spec = creatureResourceKindSpec(c.kind || 'material');
+  const isPlant = spec.kind === 'plant';
+  const UI = c.UI || {};
+  const api = c.api;
+  const entryId = c.entryId || creatureResourceEntryId(entry);
+  const peek = c.peek || creatureResourcePeekState(UI, c.pageState, spec.kind, entryId);
+  const known = Boolean(c.known);
+  const browseAll = Boolean(c.browseAll);
+  const matCodex = awLoreCachedDomainCodex(api, 'material', null) || {};
+  const rawPlantCodex = isPlant ? (awLoreCachedDomainCodex(api, 'plant', null) || {}) : {};
+  const domCodex = isPlant && Object.keys(rawPlantCodex).length ? rawPlantCodex : matCodex;
+  const gateKeys = creatureResourcePlantGateKeys(entry, entryId);
+  const maskBag = creatureResourceBagHasKey(domCodex.imageUnmasked, gateKeys)
+    ? domCodex.imageUnmasked
+    : (creatureResourceBagHasKey(matCodex.imageUnmasked, gateKeys) ? matCodex.imageUnmasked : null);
+  const explicitMask = maskBag ? Boolean(creatureResourceBagPickValue(maskBag, gateKeys)) : undefined;
+  const sectionFloorsProvided = Boolean(
+    (domCodex.sectionFloors && typeof domCodex.sectionFloors === 'object')
+    || (isPlant && matCodex.sectionFloors && typeof matCodex.sectionFloors === 'object')
+  );
+  const hasEntrySectionKey = Boolean(
+    creatureResourceBagHasKey(domCodex.sectionFloors, gateKeys)
+    || (isPlant && creatureResourceBagHasKey(matCodex.sectionFloors, gateKeys))
+  );
+  const sectionFloors = creatureResourceBagPickValue(domCodex.sectionFloors, gateKeys)
+    || (isPlant ? creatureResourceBagPickValue(matCodex.sectionFloors, gateKeys) : null)
+    || {};
+  const manualLights = UI[spec.manualLightsKey] || {};
+  const manualEntryLights = manualLights[entryId] || {};
+  const wholeManual = Boolean(c.manual && !Object.keys(manualEntryLights).length);
+
+  const isSecOpen = secKey => {
+    if (browseAll || (peek.target && (peek.full || peek.fields.has(secKey)))) return true;
+    if (!known) return false;
+    if (wholeManual) return true;
+    if (isPlant && sectionFloorsProvided) {
+      return creatureResourcePlantSectionUnlocked(secKey, sectionFloors, manualEntryLights);
+    }
+    if (!isPlant && hasEntrySectionKey) {
+      return creatureResourcePlantSectionUnlocked(secKey, sectionFloors, manualEntryLights);
+    }
+    return Boolean(c.natural || c.manual);
+  };
+
+  const secKeys = creatureResourcePlantSectionKeys(entry);
+  const anySecOpen = secKeys.some(isSecOpen);
+  const gateProvided = isPlant
+    ? (explicitMask !== undefined || sectionFloorsProvided)
+    : (explicitMask !== undefined || hasEntrySectionKey);
+  const visualOpen = Boolean(known && (gateProvided
+    ? (Boolean(explicitMask) || isSecOpen('appearance') || wholeManual)
+    : explicitMask !== false));
+  const cardGateOpen = Boolean(known && (!gateProvided || visualOpen || anySecOpen));
+  const nameRevealed = Boolean(browseAll || cardGateOpen || (peek.target && (peek.full || peek.title)));
+  const geoRevealed = Boolean(browseAll || cardGateOpen || (peek.target && (peek.full || peek.fields.has('harvest'))));
+  const idInfo = formatCodexEntryIdentity(entry, spec.domainHint, nameRevealed);
+  const pres = c.presentation || resolveCodexEntryPresentation(api, spec.domain, entry, spec.cueSubkind);
+  const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
+
+  const titles = [idInfo.macroCategory, idInfo.shortGrade, idInfo.displayTitle];
+  if (nameRevealed) titles.push(idInfo.fullClassification, idInfo.fullGrade);
+  if (!isPlant) {
+    const opaqueId = creatureResourceSafeOpaqueId(entry);
+    if (opaqueId) titles.push(opaqueId);
+  }
+
+  let geo = [];
+  if (geoRevealed) {
+    const harvestText = isSecOpen('harvest')
+      ? String(fields['获取与生长环境'] || fields['获取与保存方式'] || '').trim()
+      : '';
+    geo = codexSearchBuildGeoTokens(entry, pres, api, {
+      extraGeoTexts: harvestText ? [harvestText] : []
+    });
+  }
+
+  const extra = [];
+  if (isSecOpen('story')) extra.push(entry.travelerNote || '', fields['背后的故事'] || '', fields['旅人手记'] || '');
+  if (isSecOpen('definition')) extra.push(fields['核心定义'] || '', entry.summary || '');
+  if (isSecOpen('appearance')) extra.push(fields['外观特征'] || '', fields['外形'] || '', entry.appearance || '');
+  if (c.occultEnabled && isSecOpen('occult')) {
+    extra.push((pres && pres.occultProperty) || entry.occultProperty || fields['性质与神秘学定性'] || '');
+  }
+  if (isSecOpen('links')) {
+    extra.push(
+      fields['来源生物'] || entry.sourceCreature || '',
+      fields['来源植物'] || '',
+      fields['伴生材料'] || '',
+      fields['影响'] || entry.impactText || ''
+    );
+  }
+  let usageKids = [];
+  try { usageKids = extractResourceUsageChildren(entry); } catch (e) { usageKids = []; }
+  for (let i = 0; i < Math.min(usageKids.length, 8); i++) {
+    if (isSecOpen(`use_${i}`)) extra.push(usageKids[i].name || '', usageKids[i].text || '');
+  }
+  if (geoRevealed) {
+    extra.push(creatureResourceFormatPublicSeason(fields['时令'] || '', entry, pres));
+  }
+
+  return {
+    nameRevealed,
+    geoRevealed,
+    primaryNames: nameRevealed ? [entry.name] : [],
+    aliases: nameRevealed ? codexSearchEntryAliases(entry) : [],
+    titles,
+    geo,
+    extra
+  };
 }
 
 function creatureResourceSanitizeBadgeLabel(rawText, fallbackCn = '按需唤醒 · 天象伴生') {
@@ -538,6 +669,8 @@ function creatureResourceBuildSortMeta(entry, cfg, catalogIndex) {
     publicTitle: revealed ? String(entry.name || entry.id || entry.codexId || '') : '',
     macroCategory: formatCodexEntryIdentity(entry, c.domainHint || 'material', false).macroCategory,
     subkindRank: Number(c.subkindRank) || 0,
+    searchTier: Number(c.searchTier) || 0,
+    searchRank: Number(c.searchRank) || 0,
     catalogIndex
   };
 }
@@ -904,16 +1037,21 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     const resources = [...(state.materials || []), ...(state.rows || []).filter(row => row && (!row.domain || row.domain === 'material'))];
     const resourceMap = new Map(resources.map(row => [row.name || row.entry && row.entry.name || row.id, row]));
 
-    const q = String(stateBag.search || '').trim().toLowerCase();
+    const rawSearch = String(stateBag.search || '');
+    const q = rawSearch.trim().toLowerCase();
+    const hasSearch = Boolean(q);
     const status = stateBag.filterValues.status || 'all';
     const categoryFilter = stateBag.filterValues.category || 'all';
     const gradeFilter = stateBag.filterValues.grade || 'all';
     const categories = [...new Set(entries.map(entry => formatCodexEntryIdentity(entry, 'material', false).macroCategory).filter(Boolean))];
     const grades = [...new Set(entries.map(entry => formatCodexEntryIdentity(entry, 'material', false).shortGrade || entry.grade || entry.fields && entry.fields['品质与层级']).filter(Boolean))];
-    const terms = q.split(/\s+/).filter(Boolean);
+    const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
+    const searchScores = new Map();
 
     const listSource = entries.filter(entry => {
-      const known = isMaterialKnown(entry);
+      const record = recordOf(entry);
+      const known = record.known;
+      const entryId = creatureResourceEntryId(entry);
       const idInfo = formatCodexEntryIdentity(entry, 'material', known || Boolean(stateBag.browseAll));
       if (status === 'seen' && !known) return false;
       if (status === 'locked' && known) return false;
@@ -921,11 +1059,23 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       if (categoryFilter !== 'all' && idInfo.macroCategory !== categoryFilter) return false;
       const entryGrade = idInfo.shortGrade || entry.grade || entry.fields && entry.fields['品质与层级'] || '';
       if (gradeFilter !== 'all' && entryGrade !== gradeFilter && (entry.grade || entry.fields && entry.fields['品质与层级']) !== gradeFilter) return false;
-      if (!terms.length) return true;
-      const hay = (known || stateBag.browseAll)
-        ? `${entry.name} ${idInfo.fullClassification} ${entry.summary || ''} ${entry.body || ''} ${creatureResourcePublicSearchText(entry, 'material')}`
-        : `${creatureResourcePublicSearchText(entry, 'material')} ${entry.id || ''}`;
-      return terms.every(term => hay.toLowerCase().includes(term));
+      if (!hasSearch) return true;
+      const tiers = creatureResourceBuildSearchTiers(entry, {
+        kind: 'material',
+        api,
+        UI,
+        pageState: stateBag,
+        entryId,
+        known,
+        natural: record.natural,
+        manual: record.manual,
+        browseAll: Boolean(stateBag.browseAll),
+        occultEnabled
+      });
+      const match = codexSearchEvaluate(rawSearch, tiers);
+      if (!match.matched) return false;
+      searchScores.set(entry, match);
+      return true;
     });
     const list = sortCodexDirectoryEntries(listSource, {
       mode: sortMode,
@@ -933,12 +1083,16 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
         const entryId = creatureResourceEntryId(entry);
         const record = recordOf(entry);
         const peek = creatureResourcePeekState(UI, stateBag, 'material', entryId);
+        const score = searchScores.get(entry);
         return creatureResourceBuildSortMeta(entry, {
+          api,
           domainHint: 'material',
           known: record.known,
           browseAll: stateBag.browseAll,
           peeked: !record.known && peek.target && (peek.full || peek.title),
-          resource: resourceMap.get(entry.name)
+          resource: resourceMap.get(entry.name),
+          searchTier: score ? score.tier : 0,
+          searchRank: score ? score.rank : 0
         }, catalogIndex);
       }
     });
@@ -952,7 +1106,6 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       stateBag.selectedId = selectedId;
     }
     const pureChassis = readPureChassisGuard(opts);
-    const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
     const collectedCount = entries.filter(entry => isMaterialKnown(entry)).length;
     const eligibleMatCount = Number.isFinite(Number(state && state.eligibleCounts && state.eligibleCounts.material))
       ? Number(state.eligibleCounts.material)
@@ -1052,7 +1205,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
         }]
       }),
       filters: (d, stateBag, liveCtx, extraOpts) => ({
-        filterKey: `material|${d.status}|${d.categoryFilter}|${d.gradeFilter}|${d.q}|${d.categories.join(',')}|${d.grades.join(',')}|sort:${d.sortMode}`,
+        filterKey: `material|${d.status}|${d.categoryFilter}|${d.gradeFilter}|${d.categories.join(',')}|${d.grades.join(',')}|sort:${d.sortMode}`,
         force: Boolean(extraOpts && extraOpts.domainChanged),
         searchPlaceholder: '搜材料、大区、子区或城名…',
         chipAttr: 'data-aw-material-status',
@@ -1166,6 +1319,7 @@ module.exports = {
   creatureResourcePeekState,
   creatureResourceReadOccultEnabledFlag,
   creatureResourcePublicSearchText,
+  creatureResourceBuildSearchTiers,
   creatureResourceExtractPlantLifeLevels,
   creatureResourceCollectPlants,
   creatureResourceProbability,

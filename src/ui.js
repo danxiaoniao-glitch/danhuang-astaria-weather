@@ -11,7 +11,7 @@ const { findMapInHost, solveOsdLinear, setupMapRefs, resolveLiveMapTransform, de
 const { ensureUiStyles } = require('./ui/styles/uiStyles');
 const { ensureWorkbenchShell, destroyWorkbenchShell } = require('./ui/units/splitShellUnit');
 const { renderDirectoryTreeHtml, mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
-const { sortCodexDirectoryEntries } = require('./ui/units/directorySortUnit');
+const { sortCodexDirectoryEntries, codexSearchNormalize, codexSearchBuildGeoTokens, codexSearchEvaluate } = require('./ui/units/directorySortUnit');
 const { computePolygonRadarGeometry, renderNDimViewHtml } = require('./ui/units/ndimViewUnit');
 const { renderSegmentedPolicyHtml } = require('./ui/units/filterToolbarUnit');
 const { formatCreatureSections, formatLoreSections, formatLoreJournalHtml, awLoreCodexCacheSignature, awLoreGetCodexCache, awLoreScheduleCodexCacheWarm, awLoreCancelCodexCacheWarm, awLoreWithCodexCache, awLoreCachedDomainState, awLoreCachedEvaluatedState } = require('./ui/units/loreArticleUnit');
@@ -165,7 +165,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     unregisterHudApplet: id => { if (UI.destroyed) return false; const ok = hudRegistry.unregisterApplet(id, UI.doc); unregisterGlobalHudApplet(id); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
     registerChatPortal: def => { if (UI.destroyed) return false; registerGlobalChatPortal(def); return hudRegistry.registerChatPortal(def); },
     unregisterChatPortal: id => { if (UI.destroyed) return false; unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); }, registerStudioPlugin: def => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().registerPlugin(def); }, unregisterStudioPlugin: id => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().unregisterPlugin(id); },
-    units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, sortCodexDirectoryEntries, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
+    units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, sortCodexDirectoryEntries, codexSearchNormalize, codexSearchBuildGeoTokens, codexSearchEvaluate, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
   };
   globalRoot.AstariaWeather.ui = uiSdk;
   return {

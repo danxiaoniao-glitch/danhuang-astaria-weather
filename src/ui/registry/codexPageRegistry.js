@@ -11,7 +11,15 @@ const {
   revokeCodexManualEntries
 } = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes, updateCodexReaderSelection } = require('../units/directoryTreeUnit');
-const { sortCodexDirectoryEntries, sortCodexDirectoryGroups, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
+const {
+  sortCodexDirectoryEntries,
+  sortCodexDirectoryGroups,
+  resolveCodexDomainSortMode,
+  setCodexDomainSortMode,
+  codexSearchEntryAliases,
+  codexSearchBuildGeoTokens,
+  codexSearchEvaluate
+} = require('../units/directorySortUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,
@@ -489,12 +497,18 @@ function createCodexPageRegistry(ctx) {
     const domain = (liveCtx.UI && liveCtx.UI.codexDomain) || 'weather';
     const st = getPageState(domain);
     st.search = text;
+    st._lastSyncedSearch = text;
     if (liveCtx.UI) {
       if (domain === 'creature' && liveCtx.UI.creatureCodex) {
         liveCtx.UI.creatureCodex.search = text;
       } else if (domain === 'weather') {
         liveCtx.UI.codexSearch = text;
       }
+    }
+    const sInp = lastShell && (lastShell.searchInp || lastShell.searchInput);
+    const composing = Boolean(lastShell && typeof lastShell.isComposing === 'function' && lastShell.isComposing());
+    if (sInp && !composing && sInp.value !== text) {
+      sInp.value = text;
     }
     requestRender(true);
   }
@@ -731,8 +745,11 @@ function createCodexPageRegistry(ctx) {
         : (fltSpec && Array.isArray(fltSpec.controls) ? fltSpec.controls : []);
       updateWorkbenchFilterBar(shell, {
         visible: true,
+        domainChanged: Boolean(extraOpts && extraOpts.domainChanged),
         filterKey: fltSpec && fltSpec.filterKey,
-        force: fltSpec && fltSpec.force != null ? Boolean(fltSpec.force) : true,
+        force: fltSpec && fltSpec.force != null
+          ? Boolean(fltSpec.force)
+          : (fltSpec && fltSpec.filterKey != null ? Boolean(extraOpts && extraOpts.domainChanged) : true),
         searchPlaceholder: (fltSpec && fltSpec.searchPlaceholder) || `搜${page.label || page.title || '条目'}/关键词…`,
         searchValue: String((fltSpec && fltSpec.searchValue != null ? fltSpec.searchValue : pageState.search) || ''),
         sort: (fltSpec && fltSpec.sort === false) ? false : {
@@ -802,6 +819,8 @@ function createCodexPageRegistry(ctx) {
         publicTitle: isRevealed ? String(meta.publicTitle !== undefined ? meta.publicTitle : (item && (item.title || item.name)) || '') : '',
         macroCategory: String(meta.macroCategory !== undefined ? meta.macroCategory : (item && (item.groupId || item.macroCategory)) || ''),
         subkindRank: Number(meta.subkindRank !== undefined ? meta.subkindRank : (item && item.subkindRank)) || 0,
+        searchTier: Number(meta.searchTier !== undefined ? meta.searchTier : (item && item.searchTier)) || 0,
+        searchRank: Number(meta.searchRank !== undefined ? meta.searchRank : (item && item.searchRank)) || 0,
         catalogIndex: Number(meta.catalogIndex !== undefined ? meta.catalogIndex : catalogIndex) || 0
       };
     };
@@ -1181,6 +1200,12 @@ function createCodexPageRegistry(ctx) {
   function renderActivePage(shell, extraOpts) {
     if (!shell) return;
     lastShell = shell;
+    const prevInp = shell.searchInp || shell.searchInput;
+    const inpDoc = prevInp && prevInp.ownerDocument;
+    const hadSearchFocus = Boolean(prevInp && inpDoc && inpDoc.activeElement === prevInp);
+    const savedSelStart = hadSearchFocus ? prevInp.selectionStart : null;
+    const savedSelEnd = hadSearchFocus ? prevInp.selectionEnd : null;
+    const savedSelDir = hadSearchFocus ? prevInp.selectionDirection : null;
     const domain = (liveCtx.UI && liveCtx.UI.codexDomain) || 'weather';
     let page = pages.get(domain);
     if (!page || !isPageVisible(page, liveCtx)) {
@@ -1213,6 +1238,23 @@ function createCodexPageRegistry(ctx) {
         if (shell.bodyDiv?.setAttribute) shell.bodyDiv.setAttribute('data-aw-rendered-domain', page.id);
         shell.domain = page.id;
       });
+      const UI = liveCtx.UI || {};
+      const curInp = shell.searchInp || shell.searchInput;
+      if (hadSearchFocus && curInp && !UI.codexDevOpen && !UI.codexCovenantOpen && page.id !== 'master' && shell.filtersDiv && shell.filtersDiv.style?.display !== 'none') {
+        const curDoc = curInp.ownerDocument || inpDoc;
+        if (curDoc && curDoc.activeElement !== curInp && typeof curInp.focus === 'function') {
+          try { curInp.focus({ preventScroll: true }); } catch (e) { curInp.focus(); }
+        }
+        const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
+        if (!composing && savedSelStart != null && savedSelEnd != null && typeof curInp.setSelectionRange === 'function') {
+          const maxLen = String(curInp.value || '').length;
+          const nextStart = Math.min(savedSelStart, maxLen);
+          const nextEnd = Math.min(savedSelEnd, maxLen);
+          if (curInp.selectionStart !== nextStart || curInp.selectionEnd !== nextEnd) {
+            try { curInp.setSelectionRange(nextStart, nextEnd, savedSelDir || 'none'); } catch (e) { /* mock input */ }
+          }
+        }
+      }
     } catch (err) {
       renderErrorBoundary(shell, page, err);
     }
@@ -1361,7 +1403,9 @@ function createCodexPageRegistry(ctx) {
         }
         const chipOptions = Array.from(chipOptionSet);
         const activeChip = (st && st.filterValues && st.filterValues.chip) || 'all';
-        const q = String(st?.search || '').trim().toLowerCase();
+        const rawSearch = String(st?.search || '');
+        const hasSearch = Boolean(rawSearch.trim());
+        const sortMode = resolveCodexDomainSortMode(liveCtx.UI, domainId, st);
 
         const domCodex = awLoreCachedDomainCodex(opts.api, domainId, null) || {};
         const customBag = (liveCtx.UI && liveCtx.UI.customManualUnlocked && liveCtx.UI.customManualUnlocked[domainId]) || {};
@@ -1369,26 +1413,78 @@ function createCodexPageRegistry(ctx) {
           (it && domCodex.manualUnlocked && (domCodex.manualUnlocked[it.id] || domCodex.manualUnlocked[it.name]))
           || (it && customBag[it.id])
         );
+        const dPicked = picked;
         const isItemUnlocked = it => Boolean(
           it && (dPicked.has(it.id) || (domCodex.unlocked && (domCodex.unlocked[it.id] || domCodex.unlocked[it.name])) || isItemManualUnlocked(it))
         );
-        const dPicked = picked;
+        const searchScoreByItem = new Map();
+        const geoFieldKeyRe = /(?:地区|大区|子区|城市|地点|地貌|生境|产地|地带|区域|region|subregion|place|biome|habitat)/i;
 
-        const list = all.filter(it => {
+        const filteredRaw = all.filter(it => {
+          if (!it) return false;
           if (chipFieldSpec && activeChip && activeChip !== 'all') {
-            const fv = String((it && it.fields && it.fields[chipFieldSpec.key]) || '未分类').trim() || '未分类';
+            const fv = String((it.fields && it.fields[chipFieldSpec.key]) || '未分类').trim() || '未分类';
             if (fv !== activeChip) return false;
           }
-          if (!q) return true;
-          const isLocked = Boolean(layout.hideWhenLocked && !isItemUnlocked(it));
-          if (isLocked) {
-            const grpVal = chipFieldSpec ? String((it.fields && it.fields[chipFieldSpec.key]) || '') : '';
-            return grpVal.toLowerCase().includes(q);
+          if (!hasSearch) return true;
+          const isUnlocked = isItemUnlocked(it);
+          const isLockedBase = Boolean(layout.hideWhenLocked && !isUnlocked);
+          const peekView = resolveEntryPeekView(st, it.id, !isLockedBase, Boolean(st && st.browseAll));
+          const isRevealed = !isLockedBase || peekView.isRevealed;
+          const grpVal = chipFieldSpec ? String((it.fields && it.fields[chipFieldSpec.key]) || '') : '';
+          if (!isRevealed) {
+            const lockedMatch = codexSearchEvaluate(rawSearch, {
+              titles: [grpVal, `未知${title}`]
+            });
+            if (!lockedMatch.matched) return false;
+            searchScoreByItem.set(it, lockedMatch);
+            return true;
           }
-          const visibleValues = layout.fields
-            .filter(fd => fd.slot !== 'prompt-only')
-            .map(fd => (it.fields && it.fields[fd.key]) || '');
-          return `${it.name || ''} ${visibleValues.join(' ')}`.toLowerCase().includes(q);
+          const subVal = (layout.subtitleField && it.fields) ? String(it.fields[layout.subtitleField] || '').trim() : '';
+          const geoValues = (!isLockedBase || peekView.full) ? codexSearchBuildGeoTokens(it, null, opts.api) : [];
+          const extraValues = [];
+          if (!isLockedBase || peekView.full) {
+            layout.fields.filter(fd => fd.slot !== 'prompt-only').forEach(fd => {
+              const val = String((it.fields && it.fields[fd.key]) || '').trim();
+              if (!val) return;
+              if (geoFieldKeyRe.test(String(fd.key || '')) || geoFieldKeyRe.test(String(fd.label || ''))) geoValues.push(val);
+              else extraValues.push(val);
+            });
+          }
+          const match = codexSearchEvaluate(rawSearch, {
+            primaryNames: [it.name],
+            aliases: codexSearchEntryAliases(it),
+            titles: [subVal, grpVal],
+            geo: geoValues,
+            extra: extraValues
+          });
+          if (!match.matched) return false;
+          searchScoreByItem.set(it, match);
+          return true;
+        });
+
+        const list = sortCodexDirectoryEntries(filteredRaw, {
+          mode: sortMode,
+          extractMeta: (it, catalogIndex) => {
+            const isUnlocked = isItemUnlocked(it);
+            const isLockedBase = Boolean(layout.hideWhenLocked && !isUnlocked);
+            const peekView = resolveEntryPeekView(st, it.id, !isLockedBase, Boolean(st && st.browseAll));
+            const isRevealed = !isLockedBase || peekView.isRevealed;
+            const grpVal = (layout.groupByField && it.fields) ? (String(it.fields[layout.groupByField] || '').trim() || '未分类') : '';
+            const admission = it.admission || null;
+            const score = searchScoreByItem.get(it);
+            return {
+              pinTop: dPicked.has(it.id),
+              codexOnly: Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only')),
+              isRevealed,
+              isCollected: isUnlocked,
+              publicTitle: isRevealed ? String(it.name || '') : '',
+              macroCategory: grpVal,
+              searchTier: score ? score.tier : 0,
+              searchRank: score ? score.rank : 0,
+              catalogIndex
+            };
+          }
         });
 
         const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
@@ -1399,7 +1495,7 @@ function createCodexPageRegistry(ctx) {
         const pol = sel && opts.api?.pool?.getItemPolicy
           ? (awLoreCachedPoolPolicy(opts.api, domainId, sel.id, null) || { mode: 'normal', muted: false })
           : { mode: 'normal', muted: false };
-        return { meta, title, layout, all, list, picked, sel, pol, chipFieldSpec, chipOptions, activeChip, isItemUnlocked, isItemManualUnlocked };
+        return { meta, title, layout, all, list, picked, sel, pol, chipFieldSpec, chipOptions, activeChip, isItemUnlocked, isItemManualUnlocked, searchScoreByItem };
       },
       units: {
         header: d => ({
@@ -1465,8 +1561,11 @@ function createCodexPageRegistry(ctx) {
                 pinTop: d.picked.has(it.id),
                 codexOnly: Boolean(admission && (admission.poolEligible === false || admission.channel === 'codex_only')),
                 isRevealed,
+                isCollected: isUnlocked,
                 publicTitle: isRevealed ? String(it.name || '') : '',
                 macroCategory: grpVal,
+                searchTier: d.searchScoreByItem && d.searchScoreByItem.get(it) ? d.searchScoreByItem.get(it).tier : 0,
+                searchRank: d.searchScoreByItem && d.searchScoreByItem.get(it) ? d.searchScoreByItem.get(it).rank : 0,
                 catalogIndex
               },
               badgeHtml: d.picked.has(it.id)

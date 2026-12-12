@@ -48,7 +48,7 @@ function createPhenologyCodexPage(ctx) {
 
   function phenologyCodexSelectRow(view, pageState) {
     const requested = String(view.UI.phenologySelectedId || (pageState && pageState.selectedId) || '');
-    const selected = view.filtered.find(row => row.id === requested) || view.filtered[0] || null;
+    const selected = view.filtered.find(row => row.id === requested || (row.entry && row.entry.name === requested)) || view.filtered[0] || null;
     if (selected) {
       pageState.selectedId = selected.id;
       view.UI.phenologySelectedId = selected.id;
@@ -322,7 +322,11 @@ function createPhenologyCodexPage(ctx) {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const name = String(termName || '');
       if (UI) UI.phenologySelectedId = name;
-      if (pageState) pageState.selectedId = name;
+      if (pageState) {
+        pageState.selectedId = name;
+        pageState.search = '';
+        pageState._lastSyncedSearch = '';
+      }
     },
     applySelection(derived, pageState, liveCtx, selectedId) {
       const view = derived && derived.view;

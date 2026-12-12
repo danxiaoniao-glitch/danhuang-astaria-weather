@@ -8,7 +8,13 @@ const { formatLoreJournalHtml, formatCreatureSections, formatResourceFragmentSec
 const { syncThemeVariablesTo, collectAccessibleDocs, findTavernChatInput, writeTavernChatInput, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
 const { wireBoxCornerResize, bindPointerDragSession } = require('./ui/host/gestureKit');
 const { mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
-const { sortCodexDirectoryEntries, resolveCodexDomainSortMode } = require('./ui/units/directorySortUnit');
+const {
+  sortCodexDirectoryEntries,
+  resolveCodexDomainSortMode,
+  codexSearchEntryAliases,
+  codexSearchBuildGeoTokens,
+  codexSearchEvaluate
+} = require('./ui/units/directorySortUnit');
 const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
@@ -958,10 +964,22 @@ function createTextFloatController(host, options) {
     ensureStyle(); const shell = ensureMiniCodexShell(doc); const mc = TF.miniCodex; syncThemeVarsTo(mc); applySizeVars(mc, 'mini'); if (shell.bodyDiv.classList) {
       if (TF.prefs.miniWidth < 370) shell.bodyDiv.classList.add('aw-mini-body--stack'); else shell.bodyDiv.classList.remove('aw-mini-body--stack');
     }
-    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = tfNormalizeMiniDomain(TF.miniDomain); TF.miniDomain = domain; const domainLabel = tfMiniDomainLabel(index, domain); const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; shell.searchInp.setAttribute('placeholder', `搜${domainLabel}…`); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const searchLow = String(TF.miniSearch || '').trim().toLowerCase(); const filteredSource = entries.filter(row => {
+    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = tfNormalizeMiniDomain(TF.miniDomain); TF.miniDomain = domain; const domainLabel = tfMiniDomainLabel(index, domain); const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; const nextMiniPh = `搜${domainLabel}…`; if (shell.searchInp.getAttribute('placeholder') !== nextMiniPh) shell.searchInp.setAttribute('placeholder', nextMiniPh); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const rawMiniSearch = String(TF.miniSearch || ''); const hasMiniSearch = Boolean(rawMiniSearch.trim()); const miniScores = new Map(); const filteredSource = entries.filter(row => {
       if (domain === 'weather' && TF.miniFilterTier !== 'all' && row.entry.tier !== TF.miniFilterTier) return false; if (TF.miniFilterStatus === 'unlocked' && !row.unlocked) return false;
-      // Browse-all reveals display text only; it never makes hidden DTO fields searchable.
-      const hay = `${row.unlocked ? row.searchText : ''} ${index.labels[domain]} ${row.domain === 'weather' ? (TF_TIER_LABELS[row.entry.tier] || '') : ''}`.toLowerCase(); return !searchLow || hay.includes(searchLow);
+      if (!hasMiniSearch) return true;
+      const revealed = Boolean(row.unlocked || TF.miniBrowseAll);
+      const allowGeo = Boolean(row.unlocked || TF.miniBrowseAll || row.domain === 'weather' || row.domain === 'phenology');
+      const tierLbl = row.domain === 'weather' ? (TF_TIER_LABELS[row.entry.tier] || '') : '';
+      const match = codexSearchEvaluate(rawMiniSearch, {
+        primaryNames: revealed ? [row.entry.name] : [],
+        aliases: revealed ? codexSearchEntryAliases(row.entry) : [],
+        titles: [index.labels[domain], tierLbl],
+        geo: allowGeo ? [...codexSearchBuildGeoTokens(row.entry, null, opts.api), row.scopeText || ''] : [],
+        extra: row.unlocked ? [row.searchText || ''] : []
+      });
+      if (!match.matched) return false;
+      miniScores.set(row, match);
+      return true;
     });
     const sortDomainId = domain === 'monster' || domain === 'plant' ? 'creature' : domain;
     const sharedPrefs = readSharedPrefs();
@@ -973,18 +991,20 @@ function createTextFloatController(host, options) {
       mode: sortMode,
       extractMeta: (row, catalogIndex) => {
         const revealed = Boolean(row.unlocked || TF.miniBrowseAll);
+        const score = miniScores.get(row);
         return {
-          rawName: String(row.entry && row.entry.name || ''),
-          isKnown: Boolean(row.unlocked),
+          publicTitle: revealed ? String(row.entry && row.entry.name || '') : '',
+          isCollected: Boolean(row.unlocked),
           isRevealed: revealed,
-          currentProb: Number(row.entry && (row.entry.currentProb != null ? row.entry.currentProb : row.entry.weight)) || 0,
-          tierRank: 0,
+          probFrac: Number(row.entry && (row.entry.currentProb != null ? row.entry.currentProb : row.entry.weight)) || 0,
+          searchTier: score ? score.tier : 0,
+          searchRank: score ? score.rank : 0,
           catalogIndex
         };
       }
     });
     const selected = filtered.find(row => row.entry.name === TF.miniSelectedName && row.domain === domain)
-      || entries.find(row => row.entry.name === TF.miniSelectedName) || filtered[0] || null; if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.entry.name; const domainTabs = index.domains.map(id => `<button type="button" class="aw-mini-chip ${domain === id ? 'aw-mini-chip--on' : ''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
+      || (!hasMiniSearch ? entries.find(row => row.entry.name === TF.miniSelectedName) : null) || filtered[0] || null; if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.entry.name; const domainTabs = index.domains.map(id => `<button type="button" class="aw-mini-chip ${domain === id ? 'aw-mini-chip--on' : ''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
     shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
         <span data-aw-mc-title="1">${domainLabel}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
         <span style="display:inline-flex;gap:3px;flex-wrap:wrap">${domainTabs}</span>

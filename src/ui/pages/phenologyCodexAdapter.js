@@ -11,6 +11,13 @@ const {
 } = require('../units/loreArticleUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { ensureCanonicalPageState, clearPagePeek, resolveEntryPeekView } = require('../registry/codexPageRegistry');
+const {
+  sortCodexDirectoryEntries,
+  resolveCodexDomainSortMode,
+  codexSearchEntryAliases,
+  codexSearchBuildGeoTokens,
+  codexSearchEvaluate
+} = require('../units/directorySortUnit');
 const { PHENO_SLOT_IDS, PHENO_SLOT_SHORT_LABELS, PHENO_SEVERITY_CODES, PHENO_SEVERITY_DISPLAY, PHENO_VALENCE_DISPLAY } = require('../../catalog/domainSignalCatalog');
 const { CALENDAR_OPENING_SEASONS } = require('../../catalog/calendarCatalog');
 
@@ -144,44 +151,21 @@ function phenologyCodexAdapterGeo(api) {
   return { regions: [], regionById: {}, subRegionById: {}, subRegionRedirects: {}, legacyGeoRedirects: {} };
 }
 
-function phenologyCodexAdapterGeoTokens(entry, geo) {
-  // Formatting only: resolve IDs already supplied by the backend/rule DTO. Never expand coverage or eligibility here.
-  const rule = entry && entry.rule || {};
-  const scope = entry && (entry.v2GeoScope || entry.geoScope) || rule.v2GeoScope || rule.geoScope || {};
-  const values = [
-    ...(Array.isArray(entry.regionIds) ? entry.regionIds : []), ...(Array.isArray(rule.regions) ? rule.regions : []), ...(Array.isArray(scope.regionIds) ? scope.regionIds : []),
-    ...(Array.isArray(entry.subRegionIds) ? entry.subRegionIds : []), ...(Array.isArray(rule.subRegions) ? rule.subRegions : []), ...(Array.isArray(scope.subRegions) ? scope.subRegions : []),
-    ...(Array.isArray(entry.wholeRegionIds) ? entry.wholeRegionIds : []), ...(Array.isArray(rule.wholeRegionIds) ? rule.wholeRegionIds : []), ...(Array.isArray(scope.wholeRegionIds) ? scope.wholeRegionIds : [])
-  ];
-  const excluded = new Set([
-    ...(Array.isArray(entry.excludedSubRegionIds) ? entry.excludedSubRegionIds : []),
-    ...(Array.isArray(rule.excludedSubRegions) ? rule.excludedSubRegions : []),
-    ...(Array.isArray(scope.excludedSubRegionIds) ? scope.excludedSubRegionIds : [])
-  ]);
-  const excludedTerms = new Set();
-  excluded.forEach(id => {
-    const sub = geo.subRegionById && geo.subRegionById[id];
-    if (!sub) return;
-    excludedTerms.add(sub.name || '');
-    (Array.isArray(sub.keywords) ? sub.keywords : []).forEach(keyword => excludedTerms.add(keyword));
+function phenologyCodexAdapterGeoList(entry, geo, presentation, api) {
+  const geoLines = [];
+  const rawBody = String(entry && (entry.body || entry.content) || '');
+  for (const m of rawBody.matchAll(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|适用子区|常见地带|出现地貌)\s*[:：]\s*([^\r\n]+)/gm)) {
+    const v = String(m[1] || '').trim();
+    if (v && !/^(?:无|none|null|undefined)$/i.test(v)) geoLines.push(v);
+  }
+  return codexSearchBuildGeoTokens(entry, presentation, api, {
+    effectiveGeo: geo,
+    extraGeoTexts: geoLines
   });
-  const terms = [];
-  values.forEach(raw => {
-    const id = String(raw || '');
-    if (!id || excluded.has(id)) return;
-    const sub = geo.subRegionById && geo.subRegionById[id];
-    const region = geo.regionById && geo.regionById[id];
-    if (sub) {
-      terms.push(sub.name || '', ...(Array.isArray(sub.keywords) ? sub.keywords : []));
-      const parent = geo.regionById && geo.regionById[sub.regionId];
-      if (parent) terms.push(parent.name || '', parent.shortName || '');
-    }
-    if (region) terms.push(region.name || '', region.shortName || '', ...(Array.isArray(region.keywords) ? region.keywords : []));
-  });
-  (Array.isArray(scope.places) ? scope.places : []).forEach(place => { if (place) terms.push(place.term || place.raw || place.name || ''); });
-  const geoLines = String(entry && (entry.body || entry.content) || '').match(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|适用子区|常见地带)\s*[:：]\s*([^\r\n]+)/gm);
-  if (geoLines) terms.push(...geoLines);
-  return Array.from(new Set(terms.filter(term => term && !excludedTerms.has(term)))).join(' ');
+}
+
+function phenologyCodexAdapterGeoTokens(entry, geo, presentation, api) {
+  return phenologyCodexAdapterGeoList(entry, geo, presentation, api).join(' ');
 }
 
 function phenologyCodexAdapterSeason(entry, presentation) {
@@ -308,7 +292,9 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const severity = pageState && pageState.severity || UI.phenologySeverityFilter || 'all';
   const trend = pageState && pageState.trend || UI.phenologyTrendFilter || 'all';
   const onlyHere = pageState && pageState.onlyHere !== undefined ? Boolean(pageState.onlyHere) : Boolean(UI.phenologyOnlyHere);
-  const tokens = String(pageState && pageState.search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rawSearch = String(pageState && pageState.search || '');
+  const hasSearch = Boolean(rawSearch.trim());
+  const sortMode = resolveCodexDomainSortMode(UI, 'phenology', pageState);
   const rows = entries.map((entry, catalogIndex) => {
     const id = phenologyCodexAdapterIdentity(entry);
     const presentation = phenologyCodexAdapterPresentation(opts.api, entry) || {};
@@ -322,21 +308,45 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
       : (typeof entry.activeHere === 'boolean' ? entry.activeHere : (Array.isArray(result.eligible) ? eligibleIds.has(id) : Boolean(entry.active)));
     const peekView = resolveEntryPeekView(pageState, id, encountered, browseAll);
     const peeked = Boolean(peekView.full || peekView.title);
-    const revealed = Boolean(browseAll || encountered || peekView.isRevealed || !entry.rule && !entry.body && !entry.content && !entry.w3);
+    const unmaskedFallback = !entry.rule && !entry.body && !entry.content && !entry.w3;
+    const revealed = Boolean(browseAll || encountered || peekView.isRevealed || unmaskedFallback);
+    const fullBody = Boolean(browseAll || encountered || peekView.full || unmaskedFallback);
     const volumeLabel = phenologyCodexAdapterVolume(entry);
     const valenceLabel = phenologyCodexAdapterValence(entry) || '现象';
     const requirements = phenologyCodexAdapterRequirements(entry);
     const season = phenologyCodexAdapterSeason(entry, presentation);
-    const geoTokens = phenologyCodexAdapterGeoTokens(entry, geo);
-    const publicParts = [volumeLabel, valenceLabel, phenologyCodexAdapterSeverityLabel(entry.rule && entry.rule.severity), requirements.map(row => `${row.slotLabel} ${row.stageLabel}`).join(' '), geoTokens, season, ...(entry.worldTags || [])];
-    if (revealed) publicParts.push(entry.name || '', entry.summary || '', entry.body || entry.content || '');
-    const haystack = publicParts.join(' ').toLowerCase();
-    const visible = (volume === 'all' || volumeLabel === volume)
+    const geoList = phenologyCodexAdapterGeoList(entry, geo, presentation, opts.api);
+    const geoTokens = geoList.join(' ');
+    const filterPass = (volume === 'all' || volumeLabel === volume)
       && (valence === 'all' || valenceLabel === valence)
       && (!onlyHere || activeHere)
       && (severity === 'all' || phenologyCodexAdapterSeverityCode(entry) === severity)
-      && phenologyCodexAdapterMatchesTrend(entry, trend)
-      && tokens.every(token => haystack.includes(token));
+      && phenologyCodexAdapterMatchesTrend(entry, trend);
+    let searchMatch = { matched: true, tier: 0, rank: 0 };
+    if (filterPass && hasSearch) {
+      const manualMap = (UI.phenologyManualLights && UI.phenologyManualLights[id]) || {};
+      const extraParts = [
+        phenologyCodexAdapterSeverityLabel(entry.rule && entry.rule.severity),
+        requirements.map(row => `${row.slotLabel} ${row.stageLabel}`).join(' '),
+        season,
+        ...(entry.worldTags || [])
+      ];
+      if (fullBody) {
+        extraParts.push(entry.summary || '', entry.body || entry.content || '');
+      } else if (Object.keys(manualMap).length > 0 || peekView.fields.size > 0) {
+        extractLoreFragmentList(entry.body || entry.content || '', entry.name, entry.summary, entry).forEach(frag => {
+          if (frag && (manualMap[frag.key] || peekView.fields.has(frag.key))) extraParts.push(frag.label || '', frag.text || '');
+        });
+      }
+      searchMatch = codexSearchEvaluate(rawSearch, {
+        primaryNames: revealed ? [entry.name] : [],
+        aliases: revealed ? codexSearchEntryAliases(entry) : [],
+        titles: revealed ? [volumeLabel, valenceLabel] : [volumeLabel, valenceLabel, `未知${volumeLabel || valenceLabel}现象`],
+        geo: geoList,
+        extra: extraParts
+      });
+    }
+    const visible = filterPass && searchMatch.matched;
     const admissionForSort = presentation?.admission || entry.admission || null;
     return {
       entry, id, presentation, encountered, probability, activeHere, revealed, peeked, volumeLabel, valenceLabel,
@@ -351,11 +361,16 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
         isCollected: encountered,
         publicTitle: revealed ? String(entry.name || id) : '',
         macroCategory: volumeLabel || valenceLabel,
+        searchTier: searchMatch.tier,
+        searchRank: searchMatch.rank,
         catalogIndex
       }
     };
   });
-  const filtered = rows.filter(row => row.visible);
+  const filtered = sortCodexDirectoryEntries(rows.filter(row => row.visible), {
+    mode: sortMode,
+    extractMeta: row => row.sortMeta
+  });
   const probabilityTotal = rows.reduce((sum, row) => sum + row.probability, 0);
   const passCount = rows.filter(row => row.probability > 0 || (!hasProbabilityMap && eligibleIds.has(row.id))).length;
   const emptyProbability = Number(result.auditDraw && result.auditDraw.emptyProbability);

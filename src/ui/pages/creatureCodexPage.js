@@ -14,7 +14,14 @@ const {
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
-const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
+const {
+  sortCodexDirectoryEntries,
+  resolveCodexDomainSortMode,
+  setCodexDomainSortMode,
+  codexSearchEntryAliases,
+  codexSearchBuildGeoTokens,
+  codexSearchEvaluate
+} = require('../units/directorySortUnit');
 const {
   creatureResourceEnsureBags,
   creatureResourceEntryId,
@@ -22,6 +29,7 @@ const {
   creatureResourcePeekState,
   creatureResourceReadOccultEnabledFlag,
   creatureResourcePublicSearchText,
+  creatureResourceBuildSearchTiers,
   creatureResourceExtractPlantLifeLevels,
   creatureResourceCollectPlants,
   creatureResourceBuildSortMeta,
@@ -434,47 +442,99 @@ function createCreatureCodexPage(ctx) {
       ? plantCount
       : (activeSubkind === 'monster' ? monsterCount : totalCount);
     const curRarityFilter = view.rarity || 'all';
-    const needle = String(view.search || '').trim().toLowerCase();
-    const terms = needle.split(/\s+/).filter(Boolean);
+    const rawSearch = String(view.search || '');
+    const hasSearch = Boolean(rawSearch.trim());
+    const creatureCodexState = awLoreCachedDomainCodex(api, 'creature', null) || {};
+    const monsterExplicitMaskMap = creatureCodexState.imageUnmasked || state.imageUnmasked || null;
     let unifiedCandidates = [];
     if (activeSubkind === 'all' || activeSubkind === 'monster') {
       for (const entry of monsters) {
-        const idInfo = formatCodexEntryIdentity(entry, 'creature', !hiddenMonster(entry) || view.browseAll);
+        const unlockedCard = unlocked[entry.codexId];
+        const explicitUnmasked = monsterExplicitMaskMap && Object.prototype.hasOwnProperty.call(monsterExplicitMaskMap, entry.codexId)
+          ? monsterExplicitMaskMap[entry.codexId]
+          : (unlockedCard && typeof unlockedCard === 'object' && Object.prototype.hasOwnProperty.call(unlockedCard, 'imageUnmasked')
+            ? unlockedCard.imageUnmasked
+            : undefined);
+        const light = lights[entry.codexId] || {};
+        const litKeys = new Set([
+          ...Object.keys(light.manual || {}),
+          ...Object.keys(light.encounter || {})
+        ]);
+        const hasMonsterGateOpen = Boolean(unlockedCard) && (explicitUnmasked !== false || litKeys.size > 0);
+        const peekView = resolveEntryPeekView(pageState, entry.codexId, hasMonsterGateOpen, Boolean(view.browseAll));
+        const nameRevealed = Boolean(view.browseAll || Boolean(unlockedCard) || peekView.isRevealed);
+        const geoRevealed = Boolean(view.browseAll || hasMonsterGateOpen || peekView.full || peekView.fields.has('habitat'));
+        const idInfo = formatCodexEntryIdentity(entry, 'creature', nameRevealed);
         const entryCat = entry.category || idInfo.macroCategory;
         if (view.category !== 'all' && entryCat !== view.category && idInfo.macroCategory !== view.category) continue;
         if (view.level !== 'all' && !(entry.lifeLevels || []).includes(Number(view.level))) continue;
-        if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) continue;
+        if (view.status !== 'all' && Boolean(unlockedCard) !== (view.status === 'unlocked')) continue;
         if (curRarityFilter !== 'all') {
           const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
-        if (terms.length) {
-          const light = lights[entry.codexId];
-          const visibleFragments = view.browseAll
-            ? (entry.fragments || [])
-            : unlocked[entry.codexId]
-              ? (entry.fragments || []).filter(fragment =>
-                Object.hasOwn(light?.manual || {}, fragment.key) || Object.hasOwn(light?.encounter || {}, fragment.key))
-              : [];
-          const haystack = (hiddenMonster(entry) && !view.browseAll)
-            ? `${entryCat} ${idInfo.macroCategory}`
-            : [entry.name, entryCat, ...visibleFragments.map(item => `${item.name || ''} ${item.text || ''}`)].join(' ');
-          const lower = haystack.toLowerCase();
-          if (!terms.every(t => lower.includes(t))) continue;
+        let searchTier = 0;
+        let searchRank = 0;
+        if (hasSearch) {
+          const presentation = creatureMonsterPresentation(entry, api);
+          const isFragOpen = key => Boolean(
+            view.browseAll
+            || peekView.full
+            || peekView.fields.has(key)
+            || (Boolean(unlockedCard) && litKeys.has(key))
+          );
+          const visibleFragments = (entry.fragments || []).filter(f =>
+            f && isFragOpen(f.key) && (occultEnabled || f.key !== 'occultProperty')
+          );
+          const habitatFrags = visibleFragments.filter(f =>
+            f.key === 'habitat' || /(?:栖息|生境|分布|出没|区域)/.test(String(f.label || f.name || ''))
+          );
+          const noteOpen = Boolean(view.browseAll || peekView.full || peekView.fields.has('travelerNote') || hasMonsterGateOpen);
+          const noteTexts = noteOpen
+            ? [
+              entry.travelerNote || '',
+              ...(entry.fields ? Object.entries(entry.fields).filter(([k]) => /(?:手记|背后的故事|传闻|目击记)$/.test(k)).map(([, v]) => v || '') : [])
+            ]
+            : [];
+          const match = codexSearchEvaluate(rawSearch, {
+            primaryNames: nameRevealed ? [entry.name] : [],
+            aliases: nameRevealed ? codexSearchEntryAliases(entry) : [],
+            titles: nameRevealed
+              ? [idInfo.fullClassification, idInfo.macroCategory, entryCat]
+              : [idInfo.macroCategory, idInfo.displayTitle],
+            geo: geoRevealed
+              ? codexSearchBuildGeoTokens(entry, presentation, api, {
+                extraGeoTexts: habitatFrags.map(f => f.text || '')
+              })
+              : [],
+            extra: [
+              ...visibleFragments.map(item => `${item.label || ''} ${item.name || ''} ${item.text || ''}`),
+              ...noteTexts,
+              ...(occultEnabled && isFragOpen('occultProperty')
+                ? [(presentation && presentation.occultProperty) || entry.occultProperty || '']
+                : [])
+            ]
+          });
+          if (!match.matched) continue;
+          searchTier = match.tier;
+          searchRank = match.rank;
         }
         unifiedCandidates.push({
           kind: 'monster',
           entry,
           itemId: entry.codexId,
           pickKey: monsterPickKeys.get(entry),
-          known: Boolean(unlocked[entry.codexId])
+          known: Boolean(unlockedCard),
+          searchTier,
+          searchRank
         });
       }
     }
     if (activeSubkind === 'all' || activeSubkind === 'plant') {
       for (const entry of plants) {
         const pid = String(entry.id || entry.codexId || entry.name || '');
-        const known = isPlantKnown(entry);
+        const record = plantRecord(entry);
+        const known = Boolean(record.known);
         const idInfo = formatCodexEntryIdentity(entry, 'plant', known || view.browseAll);
         if (view.category !== 'all' && idInfo.macroCategory !== view.category) continue;
         if (view.level !== 'all') {
@@ -486,19 +546,36 @@ function createCreatureCodexPage(ctx) {
           const entryRarity = normalizeRarity(entry.rarityLabel) || entry.rarityLabel || '';
           if (entryRarity !== curRarityFilter) continue;
         }
-        if (terms.length) {
-          const hay = (known || view.browseAll)
-            ? `${entry.name} ${idInfo.fullClassification} ${entry.body || ''} ${entry.summary || ''} ${creatureResourcePublicSearchText(entry, 'plant')}`
-            : creatureResourcePublicSearchText(entry, 'plant');
-          const lower = hay.toLowerCase();
-          if (!terms.every(t => lower.includes(t))) continue;
+        let searchTier = 0;
+        let searchRank = 0;
+        if (hasSearch) {
+          const presentation = resolveCodexEntryPresentation(api, 'creature', entry, 'plant');
+          const tiers = creatureResourceBuildSearchTiers(entry, {
+            kind: 'plant',
+            api,
+            UI,
+            pageState,
+            entryId: pid,
+            known,
+            natural: record.natural,
+            manual: record.manual,
+            browseAll: Boolean(view.browseAll),
+            occultEnabled,
+            presentation
+          });
+          const match = codexSearchEvaluate(rawSearch, tiers);
+          if (!match.matched) continue;
+          searchTier = match.tier;
+          searchRank = match.rank;
         }
         unifiedCandidates.push({
           kind: 'plant',
           entry,
           itemId: pid,
           pickKey: pid,
-          known
+          known,
+          searchTier,
+          searchRank
         });
       }
     }
@@ -509,12 +586,12 @@ function createCreatureCodexPage(ctx) {
         const entry = candidate.entry;
         if (candidate.kind === 'monster') {
           const row = rows.get(entry.codexId);
-          const presentation = creatureMonsterPresentation(entry, c.api);
+          const presentation = creatureMonsterPresentation(entry, api);
           const admission = (presentation && presentation.admission) || entry.admission || null;
-          const poolSource = creatureMonsterPoolSource(entry, c.api, presentation);
+          const poolSource = creatureMonsterPoolSource(entry, api, presentation);
           const codexOnly = poolSource === 'codex_only' || creatureMonsterCodexOnly(admission);
           const companion = poolSource === 'companion';
-          const probFrac = creatureMonsterProbability(entry, row, state, c.api, presentation);
+          const probFrac = creatureMonsterProbability(entry, row, state, api, presentation);
           const activeHere = presentation && presentation.poolSource && typeof presentation.activeHere === 'boolean' ? presentation.activeHere : Boolean(companion
             ? creatureMonsterCompanionRow(entry, state, admission)?.eligible
             : row && (row.eligibleHere || row.weight > 0));
@@ -530,6 +607,8 @@ function createCreatureCodexPage(ctx) {
             publicTitle: revealed ? String(entry.name || entry.codexId || '') : '',
             macroCategory: formatCodexEntryIdentity(entry, 'creature', false).macroCategory,
             subkindRank: 0,
+            searchTier: candidate.searchTier || 0,
+            searchRank: candidate.searchRank || 0,
             catalogIndex
           };
         }
@@ -537,13 +616,16 @@ function createCreatureCodexPage(ctx) {
         const resRow = plantResourceMap.get(entry.name) || plantResourceMap.get(pid);
         const peekView = resolveEntryPeekView(pageState, pid, candidate.known, view.browseAll);
         return creatureResourceBuildSortMeta(entry, {
+          api,
           domainHint: 'plant',
           known: candidate.known,
           browseAll: view.browseAll,
           peeked: !candidate.known && peekView.target && (peekView.full || peekView.title),
           resource: resRow,
-          presentation: resolveCodexEntryPresentation(c.api, 'creature', entry, 'plant'),
-          subkindRank: 1
+          presentation: resolveCodexEntryPresentation(api, 'creature', entry, 'plant'),
+          subkindRank: 1,
+          searchTier: candidate.searchTier || 0,
+          searchRank: candidate.searchRank || 0
         }, catalogIndex);
       }
     });
@@ -571,7 +653,7 @@ function createCreatureCodexPage(ctx) {
     const setupKey = JSON.stringify([
       activeSubkind, view.category, view.level, view.status, curRarityFilter, view.rarityOpen,
       state.enabled, headerCollected, headerTotal, monsterCount, plantCount, view.browseAll,
-      pureChassis, chatRevision, unifiedCandidates.length, sortMode
+      pureChassis, chatRevision, Boolean(filteredMonsters.length), sortMode
     ]);
 
     return {
@@ -1143,9 +1225,6 @@ function createCreatureCodexPage(ctx) {
             onToggle: () => {
               clearCreaturePeek(d.UI, d.pageState);
               d.view.browseAll = !d.view.browseAll;
-              d.view.search = '';
-              d.pageState.search = '';
-              d.pageState._lastSyncedSearch = '';
               d.triggerRender(true);
               d.UI.codexModal?.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
             }

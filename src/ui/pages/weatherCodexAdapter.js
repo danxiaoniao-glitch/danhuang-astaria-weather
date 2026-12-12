@@ -24,7 +24,14 @@ const {
   setPageEntryImagePeek,
   resolveEntryPeekView
 } = require('../registry/codexPageRegistry');
-const { resolveCodexDomainSortMode, setCodexDomainSortMode, sortCodexDirectoryEntries } = require('../units/directorySortUnit');
+const {
+  resolveCodexDomainSortMode,
+  setCodexDomainSortMode,
+  sortCodexDirectoryEntries,
+  codexSearchEntryAliases,
+  codexSearchBuildGeoTokens,
+  codexSearchEvaluate
+} = require('../units/directorySortUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderSegmentedPolicyHtml } = require('../units/filterToolbarUnit');
 const {
@@ -88,10 +95,11 @@ function weatherCodexAdapterGeoInfo(entry, api) {
   } else if (fineNames.length) {
     regionHint = fineNames.slice(0, 5).join('、') + (fineNames.length > 5 ? ' 等地' : '');
   }
-  const subKeywords = subIds.flatMap(sid => subById[sid]?.keywords || []);
+  const searchGeoList = codexSearchBuildGeoTokens(entry, null, api);
   return {
     regIds, regNames, regionHint,
-    searchTokens: [...regNames, ...regIds, ...subNames, ...subKeywords, ...placeNames].filter(Boolean).join(' ')
+    searchGeoList,
+    searchTokens: searchGeoList.join(' ')
   };
 }
 
@@ -203,17 +211,28 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const curReg = snap?.currentRegion;
     const candMap = {};
     (curReg?.candidates || []).forEach(cand => { candMap[cand.name] = cand; });
-    const activeSearch = UI.codexSearch !== undefined ? String(UI.codexSearch || '') : String(pageState.search || '');
+    let activeSearch = '';
+    if (pageState._lastSyncedSearch !== undefined && String(pageState.search || '') !== pageState._lastSyncedSearch) {
+      activeSearch = String(pageState.search || '');
+    } else if (UI.codexSearch !== undefined && String(UI.codexSearch || '') !== String(pageState.search || '')) {
+      activeSearch = pageState._lastSyncedSearch === undefined && pageState.search
+        ? String(pageState.search || '')
+        : String(UI.codexSearch || '');
+    } else {
+      activeSearch = String(UI.codexSearch !== undefined ? (UI.codexSearch || '') : (pageState.search || ''));
+    }
     pageState.search = activeSearch;
+    pageState._lastSyncedSearch = activeSearch;
     UI.codexSearch = activeSearch;
+    const hasActiveSearch = Boolean(activeSearch.trim());
+    const searchScores = new Map();
     const d = {
       c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis,
       blacklistArr, mutedArr, chasedArr, blacklistSet, mutedSet, chasedSet, curReg, candMap,
-      poolPolicy: poolPolicy(c, api), nextTurnCueSig, ...ed,
+      poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, ...ed,
       sortMode: resolveCodexDomainSortMode(UI, 'weather', pageState)
     };
-    const searchTerms = activeSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const filtered = entries.filter(entry => {
+    const filteredRaw = entries.filter(entry => {
       if (UI.codexFilterTier !== 'all' && entry.tier !== UI.codexFilterTier) return false;
       const isUnl = Boolean(unlocked[entry.name]);
       const status = rowStatus(entry, d);
@@ -222,26 +241,68 @@ function weatherCodexAdapterPageDefinition(ctx) {
       if (UI.codexFilterStatus === 'chased' && !chasedSet.has(entry.name)) return false;
       if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(entry.name)) return false;
       if (UI.codexFilterStatus === 'muted' && !mutedSet.has(entry.name)) return false;
-      if (searchTerms.length) {
-        const geo = weatherCodexAdapterGeoInfo(entry, api);
-        const hay = (isUnl
-          ? `${entry.name} ${entry.summary} ${entry.content} ${geo.searchTokens}`
-          : `${weatherCodexAdapterTierNames[entry.tier] || ''} ${geo.searchTokens}`).toLowerCase();
-        if (!searchTerms.every(term => hay.includes(term))) return false;
+      if (hasActiveSearch) {
+        const peekView = resolveEntryPeekView(pageState, entry.name, isUnl, Boolean(UI.codexBrowseAll));
+        const revealed = Boolean(peekView.isRevealed);
+        const manualMap = UI.weatherManualLights?.[entry.name] || {};
+        const hasManualFields = Object.keys(manualMap).length > 0;
+        const isNaturalEnc = Boolean(naturalUnlocked[entry.name] && !unlocked[entry.name]?.syncedFromMemo && !unlocked[entry.name]?.manualUnlocked && !UI.weatherManualUnlocked?.[entry.name]);
+        const fullBody = Boolean(isNaturalEnc || UI.codexBrowseAll || peekView.full || (isUnl && !hasManualFields));
+        const tierLabel = weatherCodexAdapterTierNames[entry.tier] || formatCodexEntryIdentity(entry, 'weather', false).macroCategory || '天象';
+        const pres = resolveCodexEntryPresentation(api, 'weather', entry);
+        const geoTokens = codexSearchBuildGeoTokens(entry, pres, api);
+        const monthHint = formatCodexMonthsDisplay(pres?.allowedMonths || entry.allowedMonths || entry.months, pres?.excludedMonths || entry.excludedMonths);
+        const periodHint = formatCodexPeriodsDisplay(pres?.allowedPeriods || entry.allowedPeriods || entry.periods);
+        const extraTexts = [monthHint, periodHint];
+        if (fullBody) {
+          extraTexts.push(entry.summary || '', entry.content || '');
+        } else if (hasManualFields || peekView.fields.size > 0) {
+          extractLoreFragmentList(entry.content, entry.name, entry.summary, entry).forEach(frag => {
+            if (frag && (manualMap[frag.key] || peekView.fields.has(frag.key))) extraTexts.push(frag.label || '', frag.text || '');
+          });
+        }
+        const match = codexSearchEvaluate(activeSearch, {
+          primaryNames: revealed ? [entry.name] : [],
+          aliases: revealed ? codexSearchEntryAliases(entry) : [],
+          titles: revealed ? [tierLabel, entry.tierLabel] : [tierLabel, `未知${tierLabel}`],
+          geo: geoTokens,
+          extra: extraTexts
+        });
+        if (!match.matched) return false;
+        searchScores.set(entry, match);
       }
       return true;
+    });
+    const filtered = sortCodexDirectoryEntries(filteredRaw, {
+      mode: d.sortMode,
+      extractMeta: entry => {
+        const isUnl = Boolean(unlocked[entry.name]);
+        const peekView = resolveEntryPeekView(pageState, entry.name, isUnl, Boolean(UI.codexBrowseAll));
+        const revealed = peekView.isRevealed;
+        const status = rowStatus(entry, d);
+        const score = searchScores.get(entry);
+        return {
+          pinTop: status.isGlobalActive, codexOnly: status.isCodexOnly, inHerePool: status.inHerePool, probFrac: status.probFrac,
+          isRevealed: revealed, isCollected: isUnl, publicTitle: revealed ? entry.name : '',
+          macroCategory: weatherCodexAdapterTierNames[entry.tier] || entry.tier || '',
+          searchTier: score ? score.tier : 0,
+          searchRank: score ? score.rank : 0,
+          catalogIndex: entries.indexOf(entry)
+        };
+      }
     });
     d.totalCount = entries.length;
     d.unlockedCount = entries.filter(e => unlocked[e.name]).length;
     d.filtered = filtered;
     const wantedName = UI.codexSelectedName || pageState.selectedId || '';
     d.selected = filtered.find(e => e.name === wantedName)
-      || entries.find(e => e.name === wantedName) || filtered[0] || null;
-    if (d.selected && !wantedName) UI.codexSelectedName = d.selected.name;
+      || (!hasActiveSearch ? entries.find(e => e.name === wantedName) : null)
+      || filtered[0] || null;
+    if (d.selected && (!wantedName || !hasActiveSearch)) UI.codexSelectedName = d.selected.name;
     if (UI._weatherLastSelectedName && UI._weatherLastSelectedName !== d.selected?.name) clearPagePeek(pageState);
     UI._weatherLastSelectedName = d.selected?.name || '';
     if (pageState.peek.entryId && pageState.peek.entryId !== d.selected?.name) clearPagePeek(pageState);
-    pageState.selectedId = UI.codexSelectedName || (d.selected?.name || '');
+    pageState.selectedId = d.selected ? d.selected.name : (hasActiveSearch ? '' : (UI.codexSelectedName || ''));
     d.poolBannerHtml = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(UI.codexTheme || 'journal')}" data-aw-weather-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolExplanation(d))}</div>`;
     return d;
   }
@@ -359,6 +420,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
             pinTop: status.isGlobalActive, codexOnly: status.isCodexOnly, inHerePool: status.inHerePool, probFrac: status.probFrac,
             isRevealed: revealed, isCollected: isUnl, publicTitle: revealed ? entry.name : '',
             macroCategory: weatherCodexAdapterTierNames[entry.tier] || entry.tier || '',
+            searchTier: d.searchScores && d.searchScores.get(entry) ? d.searchScores.get(entry).tier : 0,
+            searchRank: d.searchScores && d.searchScores.get(entry) ? d.searchScores.get(entry).rank : 0,
             catalogIndex: d.entries.indexOf(entry)
           }
         };
@@ -368,6 +431,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       headerSlotHtml: d.poolBannerHtml, pickAttrName: 'data-aw-cx-pick',
       emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
       items: sortedItems,
+      skipAutoSort: true,
       onSelect: name => {
         if (name !== d.UI.codexSelectedName) clearPagePeek(d.pageState);
         d.UI.codexSelectedName = name || '';
@@ -482,7 +546,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
 
   function articleSpec(d) {
     const { UI, selected, pageState } = d;
-    if (!selected) return '';
+    if (!selected) return { emptyHtml: '<div class="aw-note-muted">当前筛选条件下暂无匹配的天象词条。</div>', entry: null };
     const unlEntry = d.unlocked[selected.name];
     const isUnl = Boolean(unlEntry);
     const isManualEntry = Boolean(UI.weatherManualUnlocked?.[selected.name]
@@ -662,6 +726,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       if (pageState) {
         pageState.selectedId = name;
         pageState.search = '';
+        pageState._lastSyncedSearch = '';
       }
     },
     resolveContext,

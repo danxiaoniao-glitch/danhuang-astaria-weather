@@ -235,13 +235,20 @@ function updateWorkbenchFilterBar(shell, spec) {
   const sInp = shell.searchInp || shell.searchInput;
   if (sInp) {
     if (s.searchPlaceholder) {
-      if (typeof sInp.setAttribute === 'function') sInp.setAttribute('placeholder', s.searchPlaceholder);
-      sInp.placeholder = s.searchPlaceholder;
+      const prevPh = typeof sInp.getAttribute === 'function' ? sInp.getAttribute('placeholder') : sInp.placeholder;
+      if (prevPh !== s.searchPlaceholder) {
+        if (typeof sInp.setAttribute === 'function') sInp.setAttribute('placeholder', s.searchPlaceholder);
+        sInp.placeholder = s.searchPlaceholder;
+      }
     }
     if (s.searchValue !== undefined) {
       const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
+      const ownerDoc = sInp.ownerDocument;
+      const isFocused = Boolean(ownerDoc && ownerDoc.activeElement === sInp);
       const curVal = String(s.searchValue || '');
-      if (!composing && sInp.value !== curVal) sInp.value = curVal;
+      if (!composing && sInp.value !== curVal && (!isFocused || s.domainChanged)) {
+        sInp.value = curVal;
+      }
     }
   }
 

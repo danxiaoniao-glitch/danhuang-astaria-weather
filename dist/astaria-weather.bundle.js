@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.1.8-player-a64ced7e';
+  const ASTARIA_BUILD_TOKEN = '2.1.8-player-0fa20db8';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -25898,6 +25898,374 @@ const CODEX_SORT_OPTIONS= Object.freeze([
 ['collected_first','已录优先'],
 ['source_order','图鉴原序']
 ]);
+const CODEX_SEARCH_STRIP_RE= /[ \t\r\n\u200b-\u200d\ufeff·•・‧∙⋅\-－—–_~～:：,，.。!！?？;；/／\\|｜'‘’"“”`´《》〈〉〔〕【】〖〗（）()\[\]{}]+/g;
+const CODEX_SEARCH_BIOME_FALLBACK= Object.freeze({
+forest:'森林',woodland:'林地',woods:'森林',jungle:'雨林',
+mountain:'山地',mountains:'山地',alpine:'高山',peak:'山峰',cliff:'崖壁',
+highland:'高原',plateau:'高原',hill:'丘陵',hills:'丘陵',
+plain:'平原',plains:'平原',grassland:'草原',meadow:'草甸',steppe:'荒原',
+desert:'荒漠',sand:'沙地',wasteland:'荒原',badlands:'恶地',
+swamp:'沼泽',marsh:'湿地',wetland:'湿地',bog:'泥沼',
+river:'河湖',lake:'河湖',water:'水域',stream:'溪流',
+coast:'海岸',coastal:'海岸',sea:'海洋',ocean:'海洋',island:'海岛',beach:'滩涂',
+cave:'洞穴',cavern:'洞穴',underground:'地下',subterranean:'地下',mine:'矿道',
+snow:'雪原',ice:'冰川',glacier:'冰川',tundra:'冻土',frost:'霜原',
+volcano:'火山',volcanic:'火山',lava:'熔岩',ash:'灰烬地',
+ruin:'遗迹',ruins:'遗迹',ancient_ruins:'古迹',battlefield:'古战场',
+urban:'聚落',city:'城镇',town:'村镇',village:'村落',farmland:'农田',
+canyon:'峡谷',valley:'山谷',gorge:'峡谷',oasis:'绿洲',
+sanctuary:'圣地',shrine:'圣地'
+});
+const CODEX_SEARCH_GEO_CACHE= new WeakMap();
+const CODEX_SEARCH_STATIC_GEO_KEY= Object.freeze({staticFallback:true});
+function codexSearchFold(raw){
+const s= String(raw== null? '':raw);
+const norm= typeof s.normalize=== 'function'? s.normalize('NFKC'):s;
+return norm.toLowerCase().trim();
+}
+function codexSearchNormalize(raw){
+return codexSearchFold(raw).replace(CODEX_SEARCH_STRIP_RE,'');
+}
+function codexSearchParseQuery(rawQuery){
+const folded= codexSearchFold(rawQuery);
+if (!folded){
+return{active:false,fullCompact:'',tokens:[],rawTokens:[],punctuationOnly:false};
+}
+const rawParts= folded.split(/\s+/).filter(Boolean);
+const compactParts= rawParts.map(part=> part.replace(CODEX_SEARCH_STRIP_RE,'')).filter(Boolean);
+const fullCompact= folded.replace(CODEX_SEARCH_STRIP_RE,'');
+if (compactParts.length > 0){
+return{active:true,fullCompact,tokens:compactParts,rawTokens:rawParts,punctuationOnly:false};
+}
+return{active:true,fullCompact:folded,tokens:rawParts,rawTokens:rawParts,punctuationOnly:true};
+}
+function codexSearchEntryAliases(entry){
+if (!entry|| typeof entry !== 'object') return [];
+const fields=(entry.fields&& typeof entry.fields=== 'object')? entry.fields:{};
+const rawSources= [
+...(Array.isArray(entry.aliases)? entry.aliases:[entry.aliases]),
+entry.nickname,
+entry.alias,
+fields['外号'],
+fields['别名'],
+fields['别称'],
+fields['俗称']
+];
+const out= [];
+const seen= new Set();
+for (const item of rawSources){
+if (item== null) continue;
+const parts= String(item).split(/[、,，;；/／|｜\r\n]+/);
+for (const part of parts){
+const clean= part.trim();
+if (!clean|| /^(?:无|none|null|undefined)$/i.test(clean)) continue;
+if (!seen.has(clean)){
+seen.add(clean);
+out.push(clean);
+}
+}
+}
+return out;
+}
+function codexSearchResolveGeoIndex(api,explicitGeo){
+let effGeo= explicitGeo&& Array.isArray(explicitGeo.regions)? explicitGeo:null;
+if (!effGeo&& api&& api.environment&& typeof api.environment.getEffectiveGeo=== 'function'){
+try{
+const candidate= api.environment.getEffectiveGeo();
+if (candidate&&(Array.isArray(candidate.regions)|| candidate.regionById|| candidate.subRegionById)){
+effGeo= candidate;
+}
+} catch (e){}
+}
+const cacheKey= effGeo|| CODEX_SEARCH_STATIC_GEO_KEY;
+if (CODEX_SEARCH_GEO_CACHE.has(cacheKey)) return CODEX_SEARCH_GEO_CACHE.get(cacheKey);
+const regions=(effGeo&& Array.isArray(effGeo.regions)&& effGeo.regions.length)? effGeo.regions:REGIONS;
+const regionById= Object.assign({},REGION_BY_ID,(effGeo&& effGeo.regionById)||{});
+const subRegionById= Object.assign({},SUBREGION_BY_ID,(effGeo&& effGeo.subRegionById)||{});
+const termToParentRegions= new Map();
+const knownTermPairs= [];
+const registerTerm=(term,parentNames)=>{
+const key= codexSearchNormalize(term);
+if (!key|| key.length < 2) return;
+let bucket= termToParentRegions.get(key);
+if (!bucket){
+bucket= new Set();
+termToParentRegions.set(key,bucket);
+knownTermPairs.push([key,bucket]);
+}
+for (const pName of parentNames){
+if (pName) bucket.add(pName);
+}
+};
+for (const reg of regions){
+if (!reg|| !reg.id) continue;
+if (!regionById[reg.id]) regionById[reg.id]= reg;
+const parentNames= [reg.name,reg.shortName].map(v=> String(v|| '').trim()).filter(Boolean);
+registerTerm(reg.name,parentNames);
+registerTerm(reg.shortName,parentNames);
+for (const kw of (Array.isArray(reg.keywords)? reg.keywords:[])){
+registerTerm(kw,parentNames);
+}
+for (const sub of (Array.isArray(reg.subRegions)? reg.subRegions:[])){
+if (!sub|| !sub.id) continue;
+if (!subRegionById[sub.id]) subRegionById[sub.id]= sub;
+registerTerm(sub.name,parentNames);
+for (const kw of (Array.isArray(sub.keywords)? sub.keywords:[])){
+registerTerm(kw,parentNames);
+}
+}
+}
+for (const sub of Object.values(subRegionById)){
+if (!sub|| !sub.regionId) continue;
+const parent= regionById[sub.regionId];
+if (!parent) continue;
+const parentNames= [parent.name,parent.shortName].map(v=> String(v|| '').trim()).filter(Boolean);
+registerTerm(sub.name,parentNames);
+for (const kw of (Array.isArray(sub.keywords)? sub.keywords:[])){
+registerTerm(kw,parentNames);
+}
+}
+const built={regions,regionById,subRegionById,termToParentRegions,knownTermPairs};
+CODEX_SEARCH_GEO_CACHE.set(cacheKey,built);
+return built;
+}
+function codexSearchBuildGeoTokens(entry,presentation,api,options){
+if (!entry|| typeof entry !== 'object') return [];
+const opts= options||{};
+const geoIdx= codexSearchResolveGeoIndex(api,opts.effectiveGeo);
+const rule=(entry.rule&& typeof entry.rule=== 'object')? entry.rule:{};
+const scope= entry.v2GeoScope|| entry.geoScope|| rule.v2GeoScope|| rule.geoScope||{};
+const authoredGeo=(presentation&& presentation.authoredGeo)|| scope.authoredGeo|| null;
+const fields=(entry.fields&& typeof entry.fields=== 'object')? entry.fields:{};
+const excludedIds= new Set([
+...(Array.isArray(entry.excludedRegionIds)? entry.excludedRegionIds:[]),
+...(Array.isArray(entry.excludedSubRegionIds)? entry.excludedSubRegionIds:[]),
+...(Array.isArray(rule.excludedRegions)? rule.excludedRegions:[]),
+...(Array.isArray(rule.excludedSubRegions)? rule.excludedSubRegions:[]),
+...(Array.isArray(scope.excludedRegionIds)? scope.excludedRegionIds:[]),
+...(Array.isArray(scope.excludedSubRegionIds)? scope.excludedSubRegionIds:[])
+].map(v=> String(v|| '').trim()).filter(Boolean));
+const excludedTerms= new Set();
+excludedIds.forEach(id=>{
+const sub= geoIdx.subRegionById[id];
+if (sub){
+if (sub.name) excludedTerms.add(sub.name);
+(Array.isArray(sub.keywords)? sub.keywords:[]).forEach(kw=>{if (kw) excludedTerms.add(kw);});
+}
+const reg= geoIdx.regionById[id];
+if (reg){
+if (reg.name) excludedTerms.add(reg.name);
+if (reg.shortName) excludedTerms.add(reg.shortName);
+}
+});
+const wholeIds= [...new Set([
+...(Array.isArray(entry.wholeRegionIds)? entry.wholeRegionIds:[]),
+...(Array.isArray(rule.wholeRegionIds)? rule.wholeRegionIds:[]),
+...(Array.isArray(scope.wholeRegionIds)? scope.wholeRegionIds:[])
+].map(v=> String(v|| '').trim()).filter(Boolean))];
+const regIds= [...new Set([
+...(Array.isArray(entry.regionIds)? entry.regionIds:[]),
+...(Array.isArray(rule.regions)? rule.regions:[]),
+...(Array.isArray(scope.regionIds)? scope.regionIds:[])
+].map(v=> String(v|| '').trim()).filter(Boolean))];
+const subIds= [...new Set([
+...(Array.isArray(entry.subRegionIds)? entry.subRegionIds:[]),
+...(Array.isArray(rule.subRegions)? rule.subRegions:[]),
+...(Array.isArray(scope.subRegionIds)? scope.subRegionIds:[]),
+...(Array.isArray(scope.subRegions)? scope.subRegions:[])
+].map(v=> String(v|| '').trim()).filter(Boolean))];
+const scopePlaces=(Array.isArray(scope.places)? scope.places:[])
+.map(p=> String((p&&(p.term|| p.raw|| p.name))|| p|| '').trim())
+.filter(Boolean);
+let hasAllContinentToken= false;
+const explicitAuthoredTerms= [];
+const collectAuthoredText= rawVal=>{
+if (rawVal== null) return;
+const list= Array.isArray(rawVal)? rawVal:[rawVal];
+for (const item of list){
+const parts= String(item== null? '':item).split(/[、,，;；/／|｜\r\n]+/);
+for (const part of parts){
+const clean= part.trim();
+if (!clean|| /^(?:无|none|null|undefined)$/i.test(clean)) continue;
+if (/^(?:全大陆|全大陆广域|all|any|every|\*)$/i.test(clean)|| /^全大陆/.test(clean)){
+hasAllContinentToken= true;
+continue;
+}
+if (/^[A-Za-z0-9_:-]+$/.test(clean)) continue;
+explicitAuthoredTerms.push(clean);
+}
+}
+};
+if (authoredGeo&& typeof authoredGeo=== 'object'){
+collectAuthoredText(authoredGeo.places);
+collectAuthoredText(authoredGeo.subRegions);
+collectAuthoredText(authoredGeo.regions);
+collectAuthoredText(authoredGeo.macroScopes);
+}
+for (const fk of ['出现大区','出现子区','出现城市/区域','常见地带','显现地带','适用大区','适用子区']){
+collectAuthoredText(fields[fk]);
+}
+if (Array.isArray(opts.extraGeoTexts)){
+opts.extraGeoTexts.forEach(collectAuthoredText);
+}
+const out= [];
+const seen= new Set();
+const pushTerm= raw=>{
+const val= String(raw|| '').trim();
+if (!val|| excludedTerms.has(val)) return;
+if (!seen.has(val)){
+seen.add(val);
+out.push(val);
+}
+};
+const isGlobalScope= Boolean(scope.unrestricted)|| regIds.length >= 13|| wholeIds.length >= 13;
+if (isGlobalScope){
+if (hasAllContinentToken|| scope.unrestricted||(subIds.length=== 0&& scopePlaces.length=== 0&& explicitAuthoredTerms.length=== 0)){
+pushTerm('全大陆');
+pushTerm('全大陆广域');
+}
+}
+for (const sid of subIds){
+if (excludedIds.has(sid)) continue;
+const sub= geoIdx.subRegionById[sid];
+if (sub){
+pushTerm(sub.name);
+for (const kw of (Array.isArray(sub.keywords)? sub.keywords:[])) pushTerm(kw);
+const parent= geoIdx.regionById[sub.regionId];
+if (parent&& !excludedIds.has(parent.id)){
+pushTerm(parent.name);
+pushTerm(parent.shortName);
+}
+}
+}
+if (!isGlobalScope){
+const regionsNarrowedBySub= new Set(
+subIds.map(sid=> geoIdx.subRegionById[sid]&& geoIdx.subRegionById[sid].regionId).filter(Boolean)
+);
+const hasSpecificPlaces= scopePlaces.length > 0
+|| Boolean(authoredGeo&& Array.isArray(authoredGeo.places)&& authoredGeo.places.length > 0);
+for (const rid of [...new Set([...wholeIds,...regIds])]){
+if (excludedIds.has(rid)) continue;
+const reg= geoIdx.regionById[rid];
+const subAsReg= !reg? geoIdx.subRegionById[rid]:null;
+if (reg){
+pushTerm(reg.name);
+pushTerm(reg.shortName);
+if (wholeIds.includes(rid)||(!regionsNarrowedBySub.has(rid)&& !hasSpecificPlaces)){
+for (const kw of (Array.isArray(reg.keywords)? reg.keywords:[])) pushTerm(kw);
+}
+} else if (subAsReg){
+pushTerm(subAsReg.name);
+for (const kw of (Array.isArray(subAsReg.keywords)? subAsReg.keywords:[])) pushTerm(kw);
+const parent= geoIdx.regionById[subAsReg.regionId];
+if (parent&& !excludedIds.has(parent.id)){
+pushTerm(parent.name);
+pushTerm(parent.shortName);
+}
+}
+}
+}
+const rollupTermToParent= term=>{
+const norm= codexSearchNormalize(term);
+if (!norm) return;
+const directParents= geoIdx.termToParentRegions.get(norm);
+if (directParents){
+directParents.forEach(pushTerm);
+return;
+}
+if (norm.length >= 3){
+for (const [knownKey,parents] of geoIdx.knownTermPairs){
+if (knownKey.length >= 2&& norm.includes(knownKey)){
+parents.forEach(pushTerm);
+}
+}
+}
+};
+for (const place of scopePlaces){
+pushTerm(place);
+rollupTermToParent(place);
+}
+for (const term of explicitAuthoredTerms){
+pushTerm(term);
+rollupTermToParent(term);
+}
+const biomeLex= api&& api.environment&& typeof api.environment.getBiomeLexicon=== 'function'
+? api.environment.getBiomeLexicon()
+:null;
+const lexById= new Map(Array.isArray(biomeLex)? biomeLex.map(r=> [r.id,r.label]):[]);
+const rawBiomes= [
+...(Array.isArray(presentation&& presentation.biomeIds)? presentation.biomeIds:[]),
+...(Array.isArray(entry.biomeIds)? entry.biomeIds:[]),
+...(Array.isArray(entry.terrainTags)? entry.terrainTags:[]),
+...(Array.isArray(rule.biomes)? rule.biomes:[]),
+...(Array.isArray(rule.terrainTags)? rule.terrainTags:[]),
+...(Array.isArray(entry.terrain)? entry.terrain:(entry.terrain? [entry.terrain]:[])),
+fields['出现地貌']|| '',
+fields['亲和地貌']|| '',
+...(Array.isArray(presentation?.terrainAffinity?.requiredLabels)? presentation.terrainAffinity.requiredLabels:[]),
+...(Array.isArray(presentation?.terrainAffinity?.requested)? presentation.terrainAffinity.requested:[])
+];
+for (const bRaw of rawBiomes){
+for (const part of String(bRaw== null? '':bRaw).split(/[、,，;；/／|｜\s]+/)){
+const k= part.trim();
+if (!k|| /^(?:无|none|null|undefined)$/i.test(k)) continue;
+if (/^(?:all|any|every|\*)$/i.test(k)){pushTerm('全地貌');continue;}
+const mapped= lexById.get(k)
+||(GEO_BIOME_LABELS&& GEO_BIOME_LABELS[k])
+|| CODEX_SEARCH_BIOME_FALLBACK[k.toLowerCase()];
+if (mapped) pushTerm(mapped);
+else if (!/^[A-Za-z0-9_:-]+$/.test(k)) pushTerm(k);
+}
+}
+return out;
+}
+function codexSearchEvaluate(rawQuery,tiers){
+const q= codexSearchParseQuery(rawQuery);
+if (!q.active) return{matched:true,tier:0,rank:0};
+const t= tiers&& typeof tiers=== 'object'? tiers:{};
+const norm= q.punctuationOnly? codexSearchFold:codexSearchNormalize;
+const toList= arr=>(Array.isArray(arr)? arr:(arr != null? [arr]:[]))
+.map(norm)
+.filter(Boolean);
+const pList= toList(t.primaryNames);
+const aList= toList(t.aliases);
+const titleList= toList(t.titles);
+const tier1List= [...pList,...aList,...titleList];
+const gList= toList(t.geo);
+const eList= toList(t.extra);
+if (q.fullCompact){
+if (pList.some(s=> s=== q.fullCompact)) return{matched:true,tier:1,rank:1};
+if (aList.some(s=> s=== q.fullCompact)|| pList.some(s=> s.startsWith(q.fullCompact))){
+return{matched:true,tier:1,rank:2};
+}
+if (tier1List.some(s=> s.includes(q.fullCompact))){
+return{matched:true,tier:1,rank:3};
+}
+}
+let hitTier1= 0;
+let hitTier2= 0;
+let hitTier3= 0;
+for (const tok of q.tokens){
+if (tier1List.some(s=> s.includes(tok))){
+hitTier1 += 1;
+} else if (gList.some(s=> s.includes(tok))){
+hitTier2 += 1;
+} else if (eList.some(s=> s.includes(tok))){
+hitTier3 += 1;
+} else{
+return{matched:false,tier:0,rank:99};
+}
+}
+const totalTokens= q.tokens.length;
+if (hitTier1=== totalTokens) return{matched:true,tier:1,rank:3};
+if (hitTier1 > 0) return{matched:true,tier:1,rank:4};
+if (hitTier2=== totalTokens){
+const exactOrPrefixGeo= Boolean(q.fullCompact&& gList.some(s=> s=== q.fullCompact|| s.startsWith(q.fullCompact)));
+return{matched:true,tier:2,rank:exactOrPrefixGeo? 5:6};
+}
+if (hitTier2 > 0) return{matched:true,tier:2,rank:7};
+return{matched:true,tier:3,rank:8};
+}
 const dirSortValidModes= new Set(CODEX_SORT_OPTIONS.map(([mode])=> mode));
 const dirSortCollator=(()=>{
 try{
@@ -25931,6 +26299,8 @@ isCollected:dirSortBool(meta.isCollected),
 publicTitle:String(meta.publicTitle== null? '':meta.publicTitle),
 macroCategory:String(meta.macroCategory== null? '':meta.macroCategory),
 subkindRank:dirSortNum(meta.subkindRank),
+searchTier:Math.max(0,dirSortNum(meta.searchTier,0)),
+searchRank:Math.max(0,dirSortNum(meta.searchRank,0)),
 catalogIndex:dirSortNum(meta.catalogIndex,catalogIndex)
 };
 }
@@ -25968,6 +26338,12 @@ if (pageState&& typeof pageState=== 'object') pageState.sortMode= mode;
 return mode;
 }
 function dirSortCompareNormalized(sortMode,left,right){
+if (left.searchTier > 0|| right.searchTier > 0){
+const lt= left.searchTier > 0? left.searchTier:99;
+const rt= right.searchTier > 0? right.searchTier:99;
+if (lt !== rt) return lt - rt;
+if (left.searchRank !== right.searchRank) return left.searchRank - right.searchRank;
+}
 if (left.codexOnly !== right.codexOnly) return left.codexOnly? 1:-1;
 if (sortMode=== 'source_order') return dirSortCompareSource(left,right);
 if (sortMode=== 'name_asc'|| sortMode=== 'name_desc'){
@@ -26549,13 +26925,20 @@ syncMobileFiltersHeight();
 const sInp= shell.searchInp|| shell.searchInput;
 if (sInp){
 if (s.searchPlaceholder){
+const prevPh= typeof sInp.getAttribute=== 'function'? sInp.getAttribute('placeholder'):sInp.placeholder;
+if (prevPh !== s.searchPlaceholder){
 if (typeof sInp.setAttribute=== 'function') sInp.setAttribute('placeholder',s.searchPlaceholder);
 sInp.placeholder= s.searchPlaceholder;
 }
+}
 if (s.searchValue !== undefined){
 const composing= typeof shell.isComposing=== 'function'? shell.isComposing():false;
+const ownerDoc= sInp.ownerDocument;
+const isFocused= Boolean(ownerDoc&& ownerDoc.activeElement=== sInp);
 const curVal= String(s.searchValue|| '');
-if (!composing&& sInp.value !== curVal) sInp.value= curVal;
+if (!composing&& sInp.value !== curVal&&(!isFocused|| s.domainChanged)){
+sInp.value= curVal;
+}
 }
 }
 const span= shell.filterBtnsSpan;
@@ -30115,12 +30498,18 @@ const text= String(val== null? '':val);
 const domain=(liveCtx.UI&& liveCtx.UI.codexDomain)|| 'weather';
 const st= getPageState(domain);
 st.search= text;
+st._lastSyncedSearch= text;
 if (liveCtx.UI){
 if (domain=== 'creature'&& liveCtx.UI.creatureCodex){
 liveCtx.UI.creatureCodex.search= text;
 } else if (domain=== 'weather'){
 liveCtx.UI.codexSearch= text;
 }
+}
+const sInp= lastShell&&(lastShell.searchInp|| lastShell.searchInput);
+const composing= Boolean(lastShell&& typeof lastShell.isComposing=== 'function'&& lastShell.isComposing());
+if (sInp&& !composing&& sInp.value !== text){
+sInp.value= text;
 }
 requestRender(true);
 }
@@ -30341,8 +30730,11 @@ const controls= Array.isArray(fltSpec)
 :(fltSpec&& Array.isArray(fltSpec.controls)? fltSpec.controls:[]);
 updateWorkbenchFilterBar(shell,{
 visible:true,
+domainChanged:Boolean(extraOpts&& extraOpts.domainChanged),
 filterKey:fltSpec&& fltSpec.filterKey,
-force:fltSpec&& fltSpec.force != null? Boolean(fltSpec.force):true,
+force:fltSpec&& fltSpec.force != null
+? Boolean(fltSpec.force)
+:(fltSpec&& fltSpec.filterKey != null? Boolean(extraOpts&& extraOpts.domainChanged):true),
 searchPlaceholder:(fltSpec&& fltSpec.searchPlaceholder)|| `搜${page.label|| page.title|| '条目'}/关键词…`,
 searchValue:String((fltSpec&& fltSpec.searchValue != null? fltSpec.searchValue:pageState.search)|| ''),
 sort:(fltSpec&& fltSpec.sort=== false)? false:{
@@ -30410,6 +30802,8 @@ isCollected:Boolean(meta.isCollected !== undefined? meta.isCollected:item&& item
 publicTitle:isRevealed? String(meta.publicTitle !== undefined? meta.publicTitle:(item&&(item.title|| item.name))|| ''):'',
 macroCategory:String(meta.macroCategory !== undefined? meta.macroCategory:(item&&(item.groupId|| item.macroCategory))|| ''),
 subkindRank:Number(meta.subkindRank !== undefined? meta.subkindRank:(item&& item.subkindRank))|| 0,
+searchTier:Number(meta.searchTier !== undefined? meta.searchTier:(item&& item.searchTier))|| 0,
+searchRank:Number(meta.searchRank !== undefined? meta.searchRank:(item&& item.searchRank))|| 0,
 catalogIndex:Number(meta.catalogIndex !== undefined? meta.catalogIndex:catalogIndex)|| 0
 };
 };
@@ -30776,6 +31170,12 @@ try{page.resolveContext(ctx,getPageState(domain));} catch (e){}
 function renderActivePage(shell,extraOpts){
 if (!shell) return;
 lastShell= shell;
+const prevInp= shell.searchInp|| shell.searchInput;
+const inpDoc= prevInp&& prevInp.ownerDocument;
+const hadSearchFocus= Boolean(prevInp&& inpDoc&& inpDoc.activeElement=== prevInp);
+const savedSelStart= hadSearchFocus? prevInp.selectionStart:null;
+const savedSelEnd= hadSearchFocus? prevInp.selectionEnd:null;
+const savedSelDir= hadSearchFocus? prevInp.selectionDirection:null;
 const domain=(liveCtx.UI&& liveCtx.UI.codexDomain)|| 'weather';
 let page= pages.get(domain);
 if (!page|| !isPageVisible(page,liveCtx)){
@@ -30807,6 +31207,23 @@ bindLoreLinkButtons(shell);
 if (shell.bodyDiv?.setAttribute) shell.bodyDiv.setAttribute('data-aw-rendered-domain',page.id);
 shell.domain= page.id;
 });
+const UI= liveCtx.UI||{};
+const curInp= shell.searchInp|| shell.searchInput;
+if (hadSearchFocus&& curInp&& !UI.codexDevOpen&& !UI.codexCovenantOpen&& page.id !== 'master'&& shell.filtersDiv&& shell.filtersDiv.style?.display !== 'none'){
+const curDoc= curInp.ownerDocument|| inpDoc;
+if (curDoc&& curDoc.activeElement !== curInp&& typeof curInp.focus=== 'function'){
+try{curInp.focus({preventScroll:true});} catch (e){curInp.focus();}
+}
+const composing= typeof shell.isComposing=== 'function'? shell.isComposing():false;
+if (!composing&& savedSelStart != null&& savedSelEnd != null&& typeof curInp.setSelectionRange=== 'function'){
+const maxLen= String(curInp.value|| '').length;
+const nextStart= Math.min(savedSelStart,maxLen);
+const nextEnd= Math.min(savedSelEnd,maxLen);
+if (curInp.selectionStart !== nextStart|| curInp.selectionEnd !== nextEnd){
+try{curInp.setSelectionRange(nextStart,nextEnd,savedSelDir|| 'none');} catch (e){}
+}
+}
+}
 } catch (err){
 renderErrorBoundary(shell,page,err);
 }
@@ -30948,32 +31365,85 @@ if (v) chipOptionSet.add(v);
 }
 const chipOptions= Array.from(chipOptionSet);
 const activeChip=(st&& st.filterValues&& st.filterValues.chip)|| 'all';
-const q= String(st?.search|| '').trim().toLowerCase();
+const rawSearch= String(st?.search|| '');
+const hasSearch= Boolean(rawSearch.trim());
+const sortMode= resolveCodexDomainSortMode(liveCtx.UI,domainId,st);
 const domCodex= awLoreCachedDomainCodex(opts.api,domainId,null)||{};
 const customBag=(liveCtx.UI&& liveCtx.UI.customManualUnlocked&& liveCtx.UI.customManualUnlocked[domainId])||{};
 const isItemManualUnlocked= it=> Boolean(
 (it&& domCodex.manualUnlocked&&(domCodex.manualUnlocked[it.id]|| domCodex.manualUnlocked[it.name]))
 ||(it&& customBag[it.id])
 );
+const dPicked= picked;
 const isItemUnlocked= it=> Boolean(
 it&&(dPicked.has(it.id)||(domCodex.unlocked&&(domCodex.unlocked[it.id]|| domCodex.unlocked[it.name]))|| isItemManualUnlocked(it))
 );
-const dPicked= picked;
-const list= all.filter(it=>{
+const searchScoreByItem= new Map();
+const geoFieldKeyRe= /(?:地区|大区|子区|城市|地点|地貌|生境|产地|地带|区域|region|subregion|place|biome|habitat)/i;
+const filteredRaw= all.filter(it=>{
+if (!it) return false;
 if (chipFieldSpec&& activeChip&& activeChip !== 'all'){
-const fv= String((it&& it.fields&& it.fields[chipFieldSpec.key])|| '未分类').trim()|| '未分类';
+const fv= String((it.fields&& it.fields[chipFieldSpec.key])|| '未分类').trim()|| '未分类';
 if (fv !== activeChip) return false;
 }
-if (!q) return true;
-const isLocked= Boolean(layout.hideWhenLocked&& !isItemUnlocked(it));
-if (isLocked){
+if (!hasSearch) return true;
+const isUnlocked= isItemUnlocked(it);
+const isLockedBase= Boolean(layout.hideWhenLocked&& !isUnlocked);
+const peekView= resolveEntryPeekView(st,it.id,!isLockedBase,Boolean(st&& st.browseAll));
+const isRevealed= !isLockedBase|| peekView.isRevealed;
 const grpVal= chipFieldSpec? String((it.fields&& it.fields[chipFieldSpec.key])|| ''):'';
-return grpVal.toLowerCase().includes(q);
+if (!isRevealed){
+const lockedMatch= codexSearchEvaluate(rawSearch,{
+titles:[grpVal,`未知${title}`]
+});
+if (!lockedMatch.matched) return false;
+searchScoreByItem.set(it,lockedMatch);
+return true;
 }
-const visibleValues= layout.fields
-.filter(fd=> fd.slot !== 'prompt-only')
-.map(fd=>(it.fields&& it.fields[fd.key])|| '');
-return `${it.name|| ''} ${visibleValues.join(' ')}`.toLowerCase().includes(q);
+const subVal=(layout.subtitleField&& it.fields)? String(it.fields[layout.subtitleField]|| '').trim():'';
+const geoValues=(!isLockedBase|| peekView.full)? codexSearchBuildGeoTokens(it,null,opts.api):[];
+const extraValues= [];
+if (!isLockedBase|| peekView.full){
+layout.fields.filter(fd=> fd.slot !== 'prompt-only').forEach(fd=>{
+const val= String((it.fields&& it.fields[fd.key])|| '').trim();
+if (!val) return;
+if (geoFieldKeyRe.test(String(fd.key|| ''))|| geoFieldKeyRe.test(String(fd.label|| ''))) geoValues.push(val);
+else extraValues.push(val);
+});
+}
+const match= codexSearchEvaluate(rawSearch,{
+primaryNames:[it.name],
+aliases:codexSearchEntryAliases(it),
+titles:[subVal,grpVal],
+geo:geoValues,
+extra:extraValues
+});
+if (!match.matched) return false;
+searchScoreByItem.set(it,match);
+return true;
+});
+const list= sortCodexDirectoryEntries(filteredRaw,{
+mode:sortMode,
+extractMeta:(it,catalogIndex)=>{
+const isUnlocked= isItemUnlocked(it);
+const isLockedBase= Boolean(layout.hideWhenLocked&& !isUnlocked);
+const peekView= resolveEntryPeekView(st,it.id,!isLockedBase,Boolean(st&& st.browseAll));
+const isRevealed= !isLockedBase|| peekView.isRevealed;
+const grpVal=(layout.groupByField&& it.fields)?(String(it.fields[layout.groupByField]|| '').trim()|| '未分类'):'';
+const admission= it.admission|| null;
+const score= searchScoreByItem.get(it);
+return{
+pinTop:dPicked.has(it.id),
+codexOnly:Boolean(admission&&(admission.poolEligible=== false|| admission.channel=== 'codex_only')),
+isRevealed,
+isCollected:isUnlocked,
+publicTitle:isRevealed? String(it.name|| ''):'',
+macroCategory:grpVal,
+searchTier:score? score.tier:0,
+searchRank:score? score.rank:0,
+catalogIndex
+};
+}
 });
 const sel= list.find(it=> it.id=== st.selectedId|| it.name=== st.selectedId)|| list[0]|| null;
 if (sel&& st){
@@ -30983,7 +31453,7 @@ st.selectedId= sel.id;
 const pol= sel&& opts.api?.pool?.getItemPolicy
 ?(awLoreCachedPoolPolicy(opts.api,domainId,sel.id,null)||{mode:'normal',muted:false})
 :{mode:'normal',muted:false};
-return{meta,title,layout,all,list,picked,sel,pol,chipFieldSpec,chipOptions,activeChip,isItemUnlocked,isItemManualUnlocked};
+return{meta,title,layout,all,list,picked,sel,pol,chipFieldSpec,chipOptions,activeChip,isItemUnlocked,isItemManualUnlocked,searchScoreByItem};
 },
 units:{
 header:d=>({
@@ -31049,8 +31519,11 @@ sortMeta:{
 pinTop:d.picked.has(it.id),
 codexOnly:Boolean(admission&&(admission.poolEligible=== false|| admission.channel=== 'codex_only')),
 isRevealed,
+isCollected:isUnlocked,
 publicTitle:isRevealed? String(it.name|| ''):'',
 macroCategory:grpVal,
+searchTier:d.searchScoreByItem&& d.searchScoreByItem.get(it)? d.searchScoreByItem.get(it).tier:0,
+searchRank:d.searchScoreByItem&& d.searchScoreByItem.get(it)? d.searchScoreByItem.get(it).rank:0,
 catalogIndex
 },
 badgeHtml:d.picked.has(it.id)
@@ -38348,10 +38821,11 @@ regionHint= fineNames.length
 } else if (fineNames.length){
 regionHint= fineNames.slice(0,5).join('、') +(fineNames.length > 5? ' 等地':'');
 }
-const subKeywords= subIds.flatMap(sid=> subById[sid]?.keywords|| []);
+const searchGeoList= codexSearchBuildGeoTokens(entry,null,api);
 return{
 regIds,regNames,regionHint,
-searchTokens:[...regNames,...regIds,...subNames,...subKeywords,...placeNames].filter(Boolean).join(' ')
+searchGeoList,
+searchTokens:searchGeoList.join(' ')
 };
 }
 function weatherCodexAdapterPageDefinition(ctx){
@@ -38461,17 +38935,28 @@ const chasedSet= new Set(chasedArr);
 const curReg= snap?.currentRegion;
 const candMap={};
 (curReg?.candidates|| []).forEach(cand=>{candMap[cand.name]= cand;});
-const activeSearch= UI.codexSearch !== undefined? String(UI.codexSearch|| ''):String(pageState.search|| '');
+let activeSearch= '';
+if (pageState._lastSyncedSearch !== undefined&& String(pageState.search|| '') !== pageState._lastSyncedSearch){
+activeSearch= String(pageState.search|| '');
+} else if (UI.codexSearch !== undefined&& String(UI.codexSearch|| '') !== String(pageState.search|| '')){
+activeSearch= pageState._lastSyncedSearch=== undefined&& pageState.search
+? String(pageState.search|| '')
+:String(UI.codexSearch|| '');
+} else{
+activeSearch= String(UI.codexSearch !== undefined?(UI.codexSearch|| ''):(pageState.search|| ''));
+}
 pageState.search= activeSearch;
+pageState._lastSyncedSearch= activeSearch;
 UI.codexSearch= activeSearch;
+const hasActiveSearch= Boolean(activeSearch.trim());
+const searchScores= new Map();
 const d={
 c,UI,pageState,opts,api,snap,entries,codex,unlocked,naturalUnlocked,pureChassis,
 blacklistArr,mutedArr,chasedArr,blacklistSet,mutedSet,chasedSet,curReg,candMap,
-poolPolicy:poolPolicy(c,api),nextTurnCueSig,...ed,
+poolPolicy:poolPolicy(c,api),nextTurnCueSig,searchScores,...ed,
 sortMode:resolveCodexDomainSortMode(UI,'weather',pageState)
 };
-const searchTerms= activeSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
-const filtered= entries.filter(entry=>{
+const filteredRaw= entries.filter(entry=>{
 if (UI.codexFilterTier !== 'all'&& entry.tier !== UI.codexFilterTier) return false;
 const isUnl= Boolean(unlocked[entry.name]);
 const status= rowStatus(entry,d);
@@ -38480,26 +38965,68 @@ if (UI.codexFilterStatus=== 'here'&& !status.inHerePool) return false;
 if (UI.codexFilterStatus=== 'chased'&& !chasedSet.has(entry.name)) return false;
 if (UI.codexFilterStatus=== 'blacklisted'&& !blacklistSet.has(entry.name)) return false;
 if (UI.codexFilterStatus=== 'muted'&& !mutedSet.has(entry.name)) return false;
-if (searchTerms.length){
-const geo= weatherCodexAdapterGeoInfo(entry,api);
-const hay=(isUnl
-? `${entry.name} ${entry.summary} ${entry.content} ${geo.searchTokens}`
-:`${weatherCodexAdapterTierNames[entry.tier]|| ''} ${geo.searchTokens}`).toLowerCase();
-if (!searchTerms.every(term=> hay.includes(term))) return false;
+if (hasActiveSearch){
+const peekView= resolveEntryPeekView(pageState,entry.name,isUnl,Boolean(UI.codexBrowseAll));
+const revealed= Boolean(peekView.isRevealed);
+const manualMap= UI.weatherManualLights?.[entry.name]||{};
+const hasManualFields= Object.keys(manualMap).length > 0;
+const isNaturalEnc= Boolean(naturalUnlocked[entry.name]&& !unlocked[entry.name]?.syncedFromMemo&& !unlocked[entry.name]?.manualUnlocked&& !UI.weatherManualUnlocked?.[entry.name]);
+const fullBody= Boolean(isNaturalEnc|| UI.codexBrowseAll|| peekView.full||(isUnl&& !hasManualFields));
+const tierLabel= weatherCodexAdapterTierNames[entry.tier]|| formatCodexEntryIdentity(entry,'weather',false).macroCategory|| '天象';
+const pres= resolveCodexEntryPresentation(api,'weather',entry);
+const geoTokens= codexSearchBuildGeoTokens(entry,pres,api);
+const monthHint= formatCodexMonthsDisplay(pres?.allowedMonths|| entry.allowedMonths|| entry.months,pres?.excludedMonths|| entry.excludedMonths);
+const periodHint= formatCodexPeriodsDisplay(pres?.allowedPeriods|| entry.allowedPeriods|| entry.periods);
+const extraTexts= [monthHint,periodHint];
+if (fullBody){
+extraTexts.push(entry.summary|| '',entry.content|| '');
+} else if (hasManualFields|| peekView.fields.size > 0){
+extractLoreFragmentList(entry.content,entry.name,entry.summary,entry).forEach(frag=>{
+if (frag&&(manualMap[frag.key]|| peekView.fields.has(frag.key))) extraTexts.push(frag.label|| '',frag.text|| '');
+});
+}
+const match= codexSearchEvaluate(activeSearch,{
+primaryNames:revealed? [entry.name]:[],
+aliases:revealed? codexSearchEntryAliases(entry):[],
+titles:revealed? [tierLabel,entry.tierLabel]:[tierLabel,`未知${tierLabel}`],
+geo:geoTokens,
+extra:extraTexts
+});
+if (!match.matched) return false;
+searchScores.set(entry,match);
 }
 return true;
+});
+const filtered= sortCodexDirectoryEntries(filteredRaw,{
+mode:d.sortMode,
+extractMeta:entry=>{
+const isUnl= Boolean(unlocked[entry.name]);
+const peekView= resolveEntryPeekView(pageState,entry.name,isUnl,Boolean(UI.codexBrowseAll));
+const revealed= peekView.isRevealed;
+const status= rowStatus(entry,d);
+const score= searchScores.get(entry);
+return{
+pinTop:status.isGlobalActive,codexOnly:status.isCodexOnly,inHerePool:status.inHerePool,probFrac:status.probFrac,
+isRevealed:revealed,isCollected:isUnl,publicTitle:revealed? entry.name:'',
+macroCategory:weatherCodexAdapterTierNames[entry.tier]|| entry.tier|| '',
+searchTier:score? score.tier:0,
+searchRank:score? score.rank:0,
+catalogIndex:entries.indexOf(entry)
+};
+}
 });
 d.totalCount= entries.length;
 d.unlockedCount= entries.filter(e=> unlocked[e.name]).length;
 d.filtered= filtered;
 const wantedName= UI.codexSelectedName|| pageState.selectedId|| '';
 d.selected= filtered.find(e=> e.name=== wantedName)
-|| entries.find(e=> e.name=== wantedName)|| filtered[0]|| null;
-if (d.selected&& !wantedName) UI.codexSelectedName= d.selected.name;
+||(!hasActiveSearch? entries.find(e=> e.name=== wantedName):null)
+|| filtered[0]|| null;
+if (d.selected&&(!wantedName|| !hasActiveSearch)) UI.codexSelectedName= d.selected.name;
 if (UI._weatherLastSelectedName&& UI._weatherLastSelectedName !== d.selected?.name) clearPagePeek(pageState);
 UI._weatherLastSelectedName= d.selected?.name|| '';
 if (pageState.peek.entryId&& pageState.peek.entryId !== d.selected?.name) clearPagePeek(pageState);
-pageState.selectedId= UI.codexSelectedName||(d.selected?.name|| '');
+pageState.selectedId= d.selected? d.selected.name:(hasActiveSearch? '':(UI.codexSelectedName|| ''));
 d.poolBannerHtml= `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(UI.codexTheme|| 'journal')}" data-aw-weather-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolExplanation(d))}</div>`;
 return d;
 }
@@ -38614,6 +39141,8 @@ sortMeta:{
 pinTop:status.isGlobalActive,codexOnly:status.isCodexOnly,inHerePool:status.inHerePool,probFrac:status.probFrac,
 isRevealed:revealed,isCollected:isUnl,publicTitle:revealed? entry.name:'',
 macroCategory:weatherCodexAdapterTierNames[entry.tier]|| entry.tier|| '',
+searchTier:d.searchScores&& d.searchScores.get(entry)? d.searchScores.get(entry).tier:0,
+searchRank:d.searchScores&& d.searchScores.get(entry)? d.searchScores.get(entry).rank:0,
 catalogIndex:d.entries.indexOf(entry)
 }
 };
@@ -38623,6 +39152,7 @@ return{
 headerSlotHtml:d.poolBannerHtml,pickAttrName:'data-aw-cx-pick',
 emptyText:'当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
 items:sortedItems,
+skipAutoSort:true,
 onSelect:name=>{
 if (name !== d.UI.codexSelectedName) clearPagePeek(d.pageState);
 d.UI.codexSelectedName= name|| '';
@@ -38733,7 +39263,7 @@ return Promise.all(tasks);
 }
 function articleSpec(d){
 const{UI,selected,pageState}= d;
-if (!selected) return '';
+if (!selected) return{emptyHtml:'<div class="aw-note-muted">当前筛选条件下暂无匹配的天象词条。</div>',entry:null};
 const unlEntry= d.unlocked[selected.name];
 const isUnl= Boolean(unlEntry);
 const isManualEntry= Boolean(UI.weatherManualUnlocked?.[selected.name]
@@ -38912,6 +39442,7 @@ UI.codexSearch= '';
 if (pageState){
 pageState.selectedId= name;
 pageState.search= '';
+pageState._lastSyncedSearch= '';
 }
 },
 resolveContext,
@@ -39082,43 +39613,20 @@ if (value&& Array.isArray(value.regions)) return value;
 } catch (error){}
 return{regions:[],regionById:{},subRegionById:{},subRegionRedirects:{},legacyGeoRedirects:{}};
 }
-function phenologyCodexAdapterGeoTokens(entry,geo){
-const rule= entry&& entry.rule||{};
-const scope= entry&&(entry.v2GeoScope|| entry.geoScope)|| rule.v2GeoScope|| rule.geoScope||{};
-const values= [
-...(Array.isArray(entry.regionIds)? entry.regionIds:[]),...(Array.isArray(rule.regions)? rule.regions:[]),...(Array.isArray(scope.regionIds)? scope.regionIds:[]),
-...(Array.isArray(entry.subRegionIds)? entry.subRegionIds:[]),...(Array.isArray(rule.subRegions)? rule.subRegions:[]),...(Array.isArray(scope.subRegions)? scope.subRegions:[]),
-...(Array.isArray(entry.wholeRegionIds)? entry.wholeRegionIds:[]),...(Array.isArray(rule.wholeRegionIds)? rule.wholeRegionIds:[]),...(Array.isArray(scope.wholeRegionIds)? scope.wholeRegionIds:[])
-];
-const excluded= new Set([
-...(Array.isArray(entry.excludedSubRegionIds)? entry.excludedSubRegionIds:[]),
-...(Array.isArray(rule.excludedSubRegions)? rule.excludedSubRegions:[]),
-...(Array.isArray(scope.excludedSubRegionIds)? scope.excludedSubRegionIds:[])
-]);
-const excludedTerms= new Set();
-excluded.forEach(id=>{
-const sub= geo.subRegionById&& geo.subRegionById[id];
-if (!sub) return;
-excludedTerms.add(sub.name|| '');
-(Array.isArray(sub.keywords)? sub.keywords:[]).forEach(keyword=> excludedTerms.add(keyword));
-});
-const terms= [];
-values.forEach(raw=>{
-const id= String(raw|| '');
-if (!id|| excluded.has(id)) return;
-const sub= geo.subRegionById&& geo.subRegionById[id];
-const region= geo.regionById&& geo.regionById[id];
-if (sub){
-terms.push(sub.name|| '',...(Array.isArray(sub.keywords)? sub.keywords:[]));
-const parent= geo.regionById&& geo.regionById[sub.regionId];
-if (parent) terms.push(parent.name|| '',parent.shortName|| '');
+function phenologyCodexAdapterGeoList(entry,geo,presentation,api){
+const geoLines= [];
+const rawBody= String(entry&&(entry.body|| entry.content)|| '');
+for (const m of rawBody.matchAll(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|适用子区|常见地带|出现地貌)\s*[:：]\s*([^\r\n]+)/gm)){
+const v= String(m[1]|| '').trim();
+if (v&& !/^(?:无|none|null|undefined)$/i.test(v)) geoLines.push(v);
 }
-if (region) terms.push(region.name|| '',region.shortName|| '',...(Array.isArray(region.keywords)? region.keywords:[]));
+return codexSearchBuildGeoTokens(entry,presentation,api,{
+effectiveGeo:geo,
+extraGeoTexts:geoLines
 });
-(Array.isArray(scope.places)? scope.places:[]).forEach(place=>{if (place) terms.push(place.term|| place.raw|| place.name|| '');});
-const geoLines= String(entry&&(entry.body|| entry.content)|| '').match(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|适用子区|常见地带)\s*[:：]\s*([^\r\n]+)/gm);
-if (geoLines) terms.push(...geoLines);
-return Array.from(new Set(terms.filter(term=> term&& !excludedTerms.has(term)))).join(' ');
+}
+function phenologyCodexAdapterGeoTokens(entry,geo,presentation,api){
+return phenologyCodexAdapterGeoList(entry,geo,presentation,api).join(' ');
 }
 function phenologyCodexAdapterSeason(entry,presentation){
 const pres= presentation||{};
@@ -39235,7 +39743,9 @@ const valence= pageState&& pageState.valence|| UI.phenologyValenceFilter|| 'all'
 const severity= pageState&& pageState.severity|| UI.phenologySeverityFilter|| 'all';
 const trend= pageState&& pageState.trend|| UI.phenologyTrendFilter|| 'all';
 const onlyHere= pageState&& pageState.onlyHere !== undefined? Boolean(pageState.onlyHere):Boolean(UI.phenologyOnlyHere);
-const tokens= String(pageState&& pageState.search|| '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+const rawSearch= String(pageState&& pageState.search|| '');
+const hasSearch= Boolean(rawSearch.trim());
+const sortMode= resolveCodexDomainSortMode(UI,'phenology',pageState);
 const rows= entries.map((entry,catalogIndex)=>{
 const id= phenologyCodexAdapterIdentity(entry);
 const presentation= phenologyCodexAdapterPresentation(opts.api,entry)||{};
@@ -39249,21 +39759,45 @@ const activeHere= typeof presentation.activeHere=== 'boolean'? presentation.acti
 :(typeof entry.activeHere=== 'boolean'? entry.activeHere:(Array.isArray(result.eligible)? eligibleIds.has(id):Boolean(entry.active)));
 const peekView= resolveEntryPeekView(pageState,id,encountered,browseAll);
 const peeked= Boolean(peekView.full|| peekView.title);
-const revealed= Boolean(browseAll|| encountered|| peekView.isRevealed|| !entry.rule&& !entry.body&& !entry.content&& !entry.w3);
+const unmaskedFallback= !entry.rule&& !entry.body&& !entry.content&& !entry.w3;
+const revealed= Boolean(browseAll|| encountered|| peekView.isRevealed|| unmaskedFallback);
+const fullBody= Boolean(browseAll|| encountered|| peekView.full|| unmaskedFallback);
 const volumeLabel= phenologyCodexAdapterVolume(entry);
 const valenceLabel= phenologyCodexAdapterValence(entry)|| '现象';
 const requirements= phenologyCodexAdapterRequirements(entry);
 const season= phenologyCodexAdapterSeason(entry,presentation);
-const geoTokens= phenologyCodexAdapterGeoTokens(entry,geo);
-const publicParts= [volumeLabel,valenceLabel,phenologyCodexAdapterSeverityLabel(entry.rule&& entry.rule.severity),requirements.map(row=> `${row.slotLabel} ${row.stageLabel}`).join(' '),geoTokens,season,...(entry.worldTags|| [])];
-if (revealed) publicParts.push(entry.name|| '',entry.summary|| '',entry.body|| entry.content|| '');
-const haystack= publicParts.join(' ').toLowerCase();
-const visible=(volume=== 'all'|| volumeLabel=== volume)
+const geoList= phenologyCodexAdapterGeoList(entry,geo,presentation,opts.api);
+const geoTokens= geoList.join(' ');
+const filterPass=(volume=== 'all'|| volumeLabel=== volume)
 &&(valence=== 'all'|| valenceLabel=== valence)
 &&(!onlyHere|| activeHere)
 &&(severity=== 'all'|| phenologyCodexAdapterSeverityCode(entry)=== severity)
-&& phenologyCodexAdapterMatchesTrend(entry,trend)
-&& tokens.every(token=> haystack.includes(token));
+&& phenologyCodexAdapterMatchesTrend(entry,trend);
+let searchMatch={matched:true,tier:0,rank:0};
+if (filterPass&& hasSearch){
+const manualMap=(UI.phenologyManualLights&& UI.phenologyManualLights[id])||{};
+const extraParts= [
+phenologyCodexAdapterSeverityLabel(entry.rule&& entry.rule.severity),
+requirements.map(row=> `${row.slotLabel} ${row.stageLabel}`).join(' '),
+season,
+...(entry.worldTags|| [])
+];
+if (fullBody){
+extraParts.push(entry.summary|| '',entry.body|| entry.content|| '');
+} else if (Object.keys(manualMap).length > 0|| peekView.fields.size > 0){
+extractLoreFragmentList(entry.body|| entry.content|| '',entry.name,entry.summary,entry).forEach(frag=>{
+if (frag&&(manualMap[frag.key]|| peekView.fields.has(frag.key))) extraParts.push(frag.label|| '',frag.text|| '');
+});
+}
+searchMatch= codexSearchEvaluate(rawSearch,{
+primaryNames:revealed? [entry.name]:[],
+aliases:revealed? codexSearchEntryAliases(entry):[],
+titles:revealed? [volumeLabel,valenceLabel]:[volumeLabel,valenceLabel,`未知${volumeLabel|| valenceLabel}现象`],
+geo:geoList,
+extra:extraParts
+});
+}
+const visible= filterPass&& searchMatch.matched;
 const admissionForSort= presentation?.admission|| entry.admission|| null;
 return{
 entry,id,presentation,encountered,probability,activeHere,revealed,peeked,volumeLabel,valenceLabel,
@@ -39278,11 +39812,16 @@ isRevealed:revealed,
 isCollected:encountered,
 publicTitle:revealed? String(entry.name|| id):'',
 macroCategory:volumeLabel|| valenceLabel,
+searchTier:searchMatch.tier,
+searchRank:searchMatch.rank,
 catalogIndex
 }
 };
 });
-const filtered= rows.filter(row=> row.visible);
+const filtered= sortCodexDirectoryEntries(rows.filter(row=> row.visible),{
+mode:sortMode,
+extractMeta:row=> row.sortMeta
+});
 const probabilityTotal= rows.reduce((sum,row)=> sum + row.probability,0);
 const passCount= rows.filter(row=> row.probability > 0||(!hasProbabilityMap&& eligibleIds.has(row.id))).length;
 const emptyProbability= Number(result.auditDraw&& result.auditDraw.emptyProbability);
@@ -39624,6 +40163,122 @@ idInfo.shortGrade,
 ...creatureResourcePublicFields.map(key=> fields[key]|| '')
 ].filter(Boolean).join(' ');
 }
+function creatureResourceSafeOpaqueId(entry){
+const rawId= String((entry&& entry.id)|| '').trim();
+if (!rawId|| !/^[A-Za-z0-9_:-]+$/.test(rawId)) return '';
+const lowId= rawId.toLowerCase();
+const forbidden= [entry&& entry.name,...codexSearchEntryAliases(entry)]
+.map(v=> String(v|| '').trim().toLowerCase())
+.filter(Boolean);
+if (forbidden.some(f=> lowId=== f|| lowId.endsWith(':' + f)|| lowId.includes(f))) return '';
+return rawId;
+}
+function creatureResourceBuildSearchTiers(entry,cfg){
+const c= cfg||{};
+const spec= creatureResourceKindSpec(c.kind|| 'material');
+const isPlant= spec.kind=== 'plant';
+const UI= c.UI||{};
+const api= c.api;
+const entryId= c.entryId|| creatureResourceEntryId(entry);
+const peek= c.peek|| creatureResourcePeekState(UI,c.pageState,spec.kind,entryId);
+const known= Boolean(c.known);
+const browseAll= Boolean(c.browseAll);
+const matCodex= awLoreCachedDomainCodex(api,'material',null)||{};
+const rawPlantCodex= isPlant?(awLoreCachedDomainCodex(api,'plant',null)||{}):{};
+const domCodex= isPlant&& Object.keys(rawPlantCodex).length? rawPlantCodex:matCodex;
+const gateKeys= creatureResourcePlantGateKeys(entry,entryId);
+const maskBag= creatureResourceBagHasKey(domCodex.imageUnmasked,gateKeys)
+? domCodex.imageUnmasked
+:(creatureResourceBagHasKey(matCodex.imageUnmasked,gateKeys)? matCodex.imageUnmasked:null);
+const explicitMask= maskBag? Boolean(creatureResourceBagPickValue(maskBag,gateKeys)):undefined;
+const sectionFloorsProvided= Boolean(
+(domCodex.sectionFloors&& typeof domCodex.sectionFloors=== 'object')
+||(isPlant&& matCodex.sectionFloors&& typeof matCodex.sectionFloors=== 'object')
+);
+const hasEntrySectionKey= Boolean(
+creatureResourceBagHasKey(domCodex.sectionFloors,gateKeys)
+||(isPlant&& creatureResourceBagHasKey(matCodex.sectionFloors,gateKeys))
+);
+const sectionFloors= creatureResourceBagPickValue(domCodex.sectionFloors,gateKeys)
+||(isPlant? creatureResourceBagPickValue(matCodex.sectionFloors,gateKeys):null)
+||{};
+const manualLights= UI[spec.manualLightsKey]||{};
+const manualEntryLights= manualLights[entryId]||{};
+const wholeManual= Boolean(c.manual&& !Object.keys(manualEntryLights).length);
+const isSecOpen= secKey=>{
+if (browseAll||(peek.target&&(peek.full|| peek.fields.has(secKey)))) return true;
+if (!known) return false;
+if (wholeManual) return true;
+if (isPlant&& sectionFloorsProvided){
+return creatureResourcePlantSectionUnlocked(secKey,sectionFloors,manualEntryLights);
+}
+if (!isPlant&& hasEntrySectionKey){
+return creatureResourcePlantSectionUnlocked(secKey,sectionFloors,manualEntryLights);
+}
+return Boolean(c.natural|| c.manual);
+};
+const secKeys= creatureResourcePlantSectionKeys(entry);
+const anySecOpen= secKeys.some(isSecOpen);
+const gateProvided= isPlant
+?(explicitMask !== undefined|| sectionFloorsProvided)
+:(explicitMask !== undefined|| hasEntrySectionKey);
+const visualOpen= Boolean(known&&(gateProvided
+?(Boolean(explicitMask)|| isSecOpen('appearance')|| wholeManual)
+:explicitMask !== false));
+const cardGateOpen= Boolean(known&&(!gateProvided|| visualOpen|| anySecOpen));
+const nameRevealed= Boolean(browseAll|| cardGateOpen||(peek.target&&(peek.full|| peek.title)));
+const geoRevealed= Boolean(browseAll|| cardGateOpen||(peek.target&&(peek.full|| peek.fields.has('harvest'))));
+const idInfo= formatCodexEntryIdentity(entry,spec.domainHint,nameRevealed);
+const pres= c.presentation|| resolveCodexEntryPresentation(api,spec.domain,entry,spec.cueSubkind);
+const fields=(entry&& entry.fields&& typeof entry.fields=== 'object')? entry.fields:{};
+const titles= [idInfo.macroCategory,idInfo.shortGrade,idInfo.displayTitle];
+if (nameRevealed) titles.push(idInfo.fullClassification,idInfo.fullGrade);
+if (!isPlant){
+const opaqueId= creatureResourceSafeOpaqueId(entry);
+if (opaqueId) titles.push(opaqueId);
+}
+let geo= [];
+if (geoRevealed){
+const harvestText= isSecOpen('harvest')
+? String(fields['获取与生长环境']|| fields['获取与保存方式']|| '').trim()
+:'';
+geo= codexSearchBuildGeoTokens(entry,pres,api,{
+extraGeoTexts:harvestText? [harvestText]:[]
+});
+}
+const extra= [];
+if (isSecOpen('story')) extra.push(entry.travelerNote|| '',fields['背后的故事']|| '',fields['旅人手记']|| '');
+if (isSecOpen('definition')) extra.push(fields['核心定义']|| '',entry.summary|| '');
+if (isSecOpen('appearance')) extra.push(fields['外观特征']|| '',fields['外形']|| '',entry.appearance|| '');
+if (c.occultEnabled&& isSecOpen('occult')){
+extra.push((pres&& pres.occultProperty)|| entry.occultProperty|| fields['性质与神秘学定性']|| '');
+}
+if (isSecOpen('links')){
+extra.push(
+fields['来源生物']|| entry.sourceCreature|| '',
+fields['来源植物']|| '',
+fields['伴生材料']|| '',
+fields['影响']|| entry.impactText|| ''
+);
+}
+let usageKids= [];
+try{usageKids= extractResourceUsageChildren(entry);} catch (e){usageKids= [];}
+for (let i= 0;i < Math.min(usageKids.length,8);i++){
+if (isSecOpen(`use_${i}`)) extra.push(usageKids[i].name|| '',usageKids[i].text|| '');
+}
+if (geoRevealed){
+extra.push(creatureResourceFormatPublicSeason(fields['时令']|| '',entry,pres));
+}
+return{
+nameRevealed,
+geoRevealed,
+primaryNames:nameRevealed? [entry.name]:[],
+aliases:nameRevealed? codexSearchEntryAliases(entry):[],
+titles,
+geo,
+extra
+};
+}
 function creatureResourceSanitizeBadgeLabel(rawText,fallbackCn= '按需唤醒 · 天象伴生'){
 const s= String(rawText|| '').trim();
 if (!s) return fallbackCn;
@@ -39904,6 +40559,8 @@ isCollected:Boolean(c.known),
 publicTitle:revealed? String(entry.name|| entry.id|| entry.codexId|| ''):'',
 macroCategory:formatCodexEntryIdentity(entry,c.domainHint|| 'material',false).macroCategory,
 subkindRank:Number(c.subkindRank)|| 0,
+searchTier:Number(c.searchTier)|| 0,
+searchRank:Number(c.searchRank)|| 0,
 catalogIndex
 };
 }
@@ -40257,15 +40914,20 @@ const isMaterialKnown= entry=> recordOf(entry).known;
 const state= awLoreCachedEvaluatedState(api,'material',null)||{};
 const resources= [...(state.materials|| []),...(state.rows|| []).filter(row=> row&&(!row.domain|| row.domain=== 'material'))];
 const resourceMap= new Map(resources.map(row=> [row.name|| row.entry&& row.entry.name|| row.id,row]));
-const q= String(stateBag.search|| '').trim().toLowerCase();
+const rawSearch= String(stateBag.search|| '');
+const q= rawSearch.trim().toLowerCase();
+const hasSearch= Boolean(q);
 const status= stateBag.filterValues.status|| 'all';
 const categoryFilter= stateBag.filterValues.category|| 'all';
 const gradeFilter= stateBag.filterValues.grade|| 'all';
 const categories= [...new Set(entries.map(entry=> formatCodexEntryIdentity(entry,'material',false).macroCategory).filter(Boolean))];
 const grades= [...new Set(entries.map(entry=> formatCodexEntryIdentity(entry,'material',false).shortGrade|| entry.grade|| entry.fields&& entry.fields['品质与层级']).filter(Boolean))];
-const terms= q.split(/\s+/).filter(Boolean);
+const occultEnabled= creatureResourceReadOccultEnabledFlag(api,opts);
+const searchScores= new Map();
 const listSource= entries.filter(entry=>{
-const known= isMaterialKnown(entry);
+const record= recordOf(entry);
+const known= record.known;
+const entryId= creatureResourceEntryId(entry);
 const idInfo= formatCodexEntryIdentity(entry,'material',known|| Boolean(stateBag.browseAll));
 if (status=== 'seen'&& !known) return false;
 if (status=== 'locked'&& known) return false;
@@ -40273,11 +40935,23 @@ if (status=== 'here'&& !resourceMap.has(entry.name)) return false;
 if (categoryFilter !== 'all'&& idInfo.macroCategory !== categoryFilter) return false;
 const entryGrade= idInfo.shortGrade|| entry.grade|| entry.fields&& entry.fields['品质与层级']|| '';
 if (gradeFilter !== 'all'&& entryGrade !== gradeFilter&&(entry.grade|| entry.fields&& entry.fields['品质与层级']) !== gradeFilter) return false;
-if (!terms.length) return true;
-const hay=(known|| stateBag.browseAll)
-? `${entry.name} ${idInfo.fullClassification} ${entry.summary|| ''} ${entry.body|| ''} ${creatureResourcePublicSearchText(entry,'material')}`
-:`${creatureResourcePublicSearchText(entry,'material')} ${entry.id|| ''}`;
-return terms.every(term=> hay.toLowerCase().includes(term));
+if (!hasSearch) return true;
+const tiers= creatureResourceBuildSearchTiers(entry,{
+kind:'material',
+api,
+UI,
+pageState:stateBag,
+entryId,
+known,
+natural:record.natural,
+manual:record.manual,
+browseAll:Boolean(stateBag.browseAll),
+occultEnabled
+});
+const match= codexSearchEvaluate(rawSearch,tiers);
+if (!match.matched) return false;
+searchScores.set(entry,match);
+return true;
 });
 const list= sortCodexDirectoryEntries(listSource,{
 mode:sortMode,
@@ -40285,12 +40959,16 @@ extractMeta:(entry,catalogIndex)=>{
 const entryId= creatureResourceEntryId(entry);
 const record= recordOf(entry);
 const peek= creatureResourcePeekState(UI,stateBag,'material',entryId);
+const score= searchScores.get(entry);
 return creatureResourceBuildSortMeta(entry,{
+api,
 domainHint:'material',
 known:record.known,
 browseAll:stateBag.browseAll,
 peeked:!record.known&& peek.target&&(peek.full|| peek.title),
-resource:resourceMap.get(entry.name)
+resource:resourceMap.get(entry.name),
+searchTier:score? score.tier:0,
+searchRank:score? score.rank:0
 },catalogIndex);
 }
 });
@@ -40303,7 +40981,6 @@ clearPagePeek(stateBag);
 stateBag.selectedId= selectedId;
 }
 const pureChassis= readPureChassisGuard(opts);
-const occultEnabled= creatureResourceReadOccultEnabledFlag(api,opts);
 const collectedCount= entries.filter(entry=> isMaterialKnown(entry)).length;
 const eligibleMatCount= Number.isFinite(Number(state&& state.eligibleCounts&& state.eligibleCounts.material))
 ? Number(state.eligibleCounts.material)
@@ -40400,7 +41077,7 @@ if (typeof d.c.savePrefs=== 'function') d.c.savePrefs();
 }]
 }),
 filters:(d,stateBag,liveCtx,extraOpts)=>({
-filterKey:`material|${d.status}|${d.categoryFilter}|${d.gradeFilter}|${d.q}|${d.categories.join(',')}|${d.grades.join(',')}|sort:${d.sortMode}`,
+filterKey:`material|${d.status}|${d.categoryFilter}|${d.gradeFilter}|${d.categories.join(',')}|${d.grades.join(',')}|sort:${d.sortMode}`,
 force:Boolean(extraOpts&& extraOpts.domainChanged),
 searchPlaceholder:'搜材料、大区、子区或城名…',
 chipAttr:'data-aw-material-status',
@@ -40880,47 +41557,99 @@ const headerTotal= activeSubkind=== 'plant'
 ? plantCount
 :(activeSubkind=== 'monster'? monsterCount:totalCount);
 const curRarityFilter= view.rarity|| 'all';
-const needle= String(view.search|| '').trim().toLowerCase();
-const terms= needle.split(/\s+/).filter(Boolean);
+const rawSearch= String(view.search|| '');
+const hasSearch= Boolean(rawSearch.trim());
+const creatureCodexState= awLoreCachedDomainCodex(api,'creature',null)||{};
+const monsterExplicitMaskMap= creatureCodexState.imageUnmasked|| state.imageUnmasked|| null;
 let unifiedCandidates= [];
 if (activeSubkind=== 'all'|| activeSubkind=== 'monster'){
 for (const entry of monsters){
-const idInfo= formatCodexEntryIdentity(entry,'creature',!hiddenMonster(entry)|| view.browseAll);
+const unlockedCard= unlocked[entry.codexId];
+const explicitUnmasked= monsterExplicitMaskMap&& Object.prototype.hasOwnProperty.call(monsterExplicitMaskMap,entry.codexId)
+? monsterExplicitMaskMap[entry.codexId]
+:(unlockedCard&& typeof unlockedCard=== 'object'&& Object.prototype.hasOwnProperty.call(unlockedCard,'imageUnmasked')
+? unlockedCard.imageUnmasked
+:undefined);
+const light= lights[entry.codexId]||{};
+const litKeys= new Set([
+...Object.keys(light.manual||{}),
+...Object.keys(light.encounter||{})
+]);
+const hasMonsterGateOpen= Boolean(unlockedCard)&&(explicitUnmasked !== false|| litKeys.size > 0);
+const peekView= resolveEntryPeekView(pageState,entry.codexId,hasMonsterGateOpen,Boolean(view.browseAll));
+const nameRevealed= Boolean(view.browseAll|| Boolean(unlockedCard)|| peekView.isRevealed);
+const geoRevealed= Boolean(view.browseAll|| hasMonsterGateOpen|| peekView.full|| peekView.fields.has('habitat'));
+const idInfo= formatCodexEntryIdentity(entry,'creature',nameRevealed);
 const entryCat= entry.category|| idInfo.macroCategory;
 if (view.category !== 'all'&& entryCat !== view.category&& idInfo.macroCategory !== view.category) continue;
 if (view.level !== 'all'&& !(entry.lifeLevels|| []).includes(Number(view.level))) continue;
-if (view.status !== 'all'&& Boolean(unlocked[entry.codexId]) !==(view.status=== 'unlocked')) continue;
+if (view.status !== 'all'&& Boolean(unlockedCard) !==(view.status=== 'unlocked')) continue;
 if (curRarityFilter !== 'all'){
 const entryRarity= normalizeRarity(entry.rarityLabel)|| entry.rarityLabel|| '';
 if (entryRarity !== curRarityFilter) continue;
 }
-if (terms.length){
-const light= lights[entry.codexId];
-const visibleFragments= view.browseAll
-?(entry.fragments|| [])
-:unlocked[entry.codexId]
-?(entry.fragments|| []).filter(fragment=>
-Object.hasOwn(light?.manual||{},fragment.key)|| Object.hasOwn(light?.encounter||{},fragment.key))
+let searchTier= 0;
+let searchRank= 0;
+if (hasSearch){
+const presentation= creatureMonsterPresentation(entry,api);
+const isFragOpen= key=> Boolean(
+view.browseAll
+|| peekView.full
+|| peekView.fields.has(key)
+||(Boolean(unlockedCard)&& litKeys.has(key))
+);
+const visibleFragments=(entry.fragments|| []).filter(f=>
+f&& isFragOpen(f.key)&&(occultEnabled|| f.key !== 'occultProperty')
+);
+const habitatFrags= visibleFragments.filter(f=>
+f.key=== 'habitat'|| /(?:栖息|生境|分布|出没|区域)/.test(String(f.label|| f.name|| ''))
+);
+const noteOpen= Boolean(view.browseAll|| peekView.full|| peekView.fields.has('travelerNote')|| hasMonsterGateOpen);
+const noteTexts= noteOpen
+? [
+entry.travelerNote|| '',
+...(entry.fields? Object.entries(entry.fields).filter(([k])=> /(?:手记|背后的故事|传闻|目击记)$/.test(k)).map(([,v])=> v|| ''):[])
+]
 :[];
-const haystack=(hiddenMonster(entry)&& !view.browseAll)
-? `${entryCat} ${idInfo.macroCategory}`
-:[entry.name,entryCat,...visibleFragments.map(item=> `${item.name|| ''} ${item.text|| ''}`)].join(' ');
-const lower= haystack.toLowerCase();
-if (!terms.every(t=> lower.includes(t))) continue;
+const match= codexSearchEvaluate(rawSearch,{
+primaryNames:nameRevealed? [entry.name]:[],
+aliases:nameRevealed? codexSearchEntryAliases(entry):[],
+titles:nameRevealed
+? [idInfo.fullClassification,idInfo.macroCategory,entryCat]
+:[idInfo.macroCategory,idInfo.displayTitle],
+geo:geoRevealed
+? codexSearchBuildGeoTokens(entry,presentation,api,{
+extraGeoTexts:habitatFrags.map(f=> f.text|| '')
+})
+:[],
+extra:[
+...visibleFragments.map(item=> `${item.label|| ''} ${item.name|| ''} ${item.text|| ''}`),
+...noteTexts,
+...(occultEnabled&& isFragOpen('occultProperty')
+? [(presentation&& presentation.occultProperty)|| entry.occultProperty|| '']
+:[])
+]
+});
+if (!match.matched) continue;
+searchTier= match.tier;
+searchRank= match.rank;
 }
 unifiedCandidates.push({
 kind:'monster',
 entry,
 itemId:entry.codexId,
 pickKey:monsterPickKeys.get(entry),
-known:Boolean(unlocked[entry.codexId])
+known:Boolean(unlockedCard),
+searchTier,
+searchRank
 });
 }
 }
 if (activeSubkind=== 'all'|| activeSubkind=== 'plant'){
 for (const entry of plants){
 const pid= String(entry.id|| entry.codexId|| entry.name|| '');
-const known= isPlantKnown(entry);
+const record= plantRecord(entry);
+const known= Boolean(record.known);
 const idInfo= formatCodexEntryIdentity(entry,'plant',known|| view.browseAll);
 if (view.category !== 'all'&& idInfo.macroCategory !== view.category) continue;
 if (view.level !== 'all'){
@@ -40932,19 +41661,36 @@ if (curRarityFilter !== 'all'&& activeSubkind !== 'plant'){
 const entryRarity= normalizeRarity(entry.rarityLabel)|| entry.rarityLabel|| '';
 if (entryRarity !== curRarityFilter) continue;
 }
-if (terms.length){
-const hay=(known|| view.browseAll)
-? `${entry.name} ${idInfo.fullClassification} ${entry.body|| ''} ${entry.summary|| ''} ${creatureResourcePublicSearchText(entry,'plant')}`
-:creatureResourcePublicSearchText(entry,'plant');
-const lower= hay.toLowerCase();
-if (!terms.every(t=> lower.includes(t))) continue;
+let searchTier= 0;
+let searchRank= 0;
+if (hasSearch){
+const presentation= resolveCodexEntryPresentation(api,'creature',entry,'plant');
+const tiers= creatureResourceBuildSearchTiers(entry,{
+kind:'plant',
+api,
+UI,
+pageState,
+entryId:pid,
+known,
+natural:record.natural,
+manual:record.manual,
+browseAll:Boolean(view.browseAll),
+occultEnabled,
+presentation
+});
+const match= codexSearchEvaluate(rawSearch,tiers);
+if (!match.matched) continue;
+searchTier= match.tier;
+searchRank= match.rank;
 }
 unifiedCandidates.push({
 kind:'plant',
 entry,
 itemId:pid,
 pickKey:pid,
-known
+known,
+searchTier,
+searchRank
 });
 }
 }
@@ -40954,12 +41700,12 @@ extractMeta:(candidate,catalogIndex)=>{
 const entry= candidate.entry;
 if (candidate.kind=== 'monster'){
 const row= rows.get(entry.codexId);
-const presentation= creatureMonsterPresentation(entry,c.api);
+const presentation= creatureMonsterPresentation(entry,api);
 const admission=(presentation&& presentation.admission)|| entry.admission|| null;
-const poolSource= creatureMonsterPoolSource(entry,c.api,presentation);
+const poolSource= creatureMonsterPoolSource(entry,api,presentation);
 const codexOnly= poolSource=== 'codex_only'|| creatureMonsterCodexOnly(admission);
 const companion= poolSource=== 'companion';
-const probFrac= creatureMonsterProbability(entry,row,state,c.api,presentation);
+const probFrac= creatureMonsterProbability(entry,row,state,api,presentation);
 const activeHere= presentation&& presentation.poolSource&& typeof presentation.activeHere=== 'boolean'? presentation.activeHere:Boolean(companion
 ? creatureMonsterCompanionRow(entry,state,admission)?.eligible
 :row&&(row.eligibleHere|| row.weight > 0));
@@ -40975,6 +41721,8 @@ isCollected:candidate.known,
 publicTitle:revealed? String(entry.name|| entry.codexId|| ''):'',
 macroCategory:formatCodexEntryIdentity(entry,'creature',false).macroCategory,
 subkindRank:0,
+searchTier:candidate.searchTier|| 0,
+searchRank:candidate.searchRank|| 0,
 catalogIndex
 };
 }
@@ -40982,13 +41730,16 @@ const pid= creatureResourceEntryId(entry);
 const resRow= plantResourceMap.get(entry.name)|| plantResourceMap.get(pid);
 const peekView= resolveEntryPeekView(pageState,pid,candidate.known,view.browseAll);
 return creatureResourceBuildSortMeta(entry,{
+api,
 domainHint:'plant',
 known:candidate.known,
 browseAll:view.browseAll,
 peeked:!candidate.known&& peekView.target&&(peekView.full|| peekView.title),
 resource:resRow,
-presentation:resolveCodexEntryPresentation(c.api,'creature',entry,'plant'),
-subkindRank:1
+presentation:resolveCodexEntryPresentation(api,'creature',entry,'plant'),
+subkindRank:1,
+searchTier:candidate.searchTier|| 0,
+searchRank:candidate.searchRank|| 0
 },catalogIndex);
 }
 });
@@ -41014,7 +41765,7 @@ clearPagePeek(pageState);
 const setupKey= JSON.stringify([
 activeSubkind,view.category,view.level,view.status,curRarityFilter,view.rarityOpen,
 state.enabled,headerCollected,headerTotal,monsterCount,plantCount,view.browseAll,
-pureChassis,chatRevision,unifiedCandidates.length,sortMode
+pureChassis,chatRevision,Boolean(filteredMonsters.length),sortMode
 ]);
 return{
 c,UI,pageState,opts,api,readCreatureState,state,domainChanged,triggerRender,view,sortMode,
@@ -41572,9 +42323,6 @@ dataAttribute:'data-aw-creature-explore="1"',
 onToggle:()=>{
 clearCreaturePeek(d.UI,d.pageState);
 d.view.browseAll= !d.view.browseAll;
-d.view.search= '';
-d.pageState.search= '';
-d.pageState._lastSyncedSearch= '';
 d.triggerRender(true);
 d.UI.codexModal?.querySelector('[data-aw-creature-explore]')?.focus?.({preventScroll:true});
 }
@@ -41806,7 +42554,7 @@ function createPhenologyCodexPage(ctx){
 const baseCtx= ctx||{};
 function phenologyCodexSelectRow(view,pageState){
 const requested= String(view.UI.phenologySelectedId||(pageState&& pageState.selectedId)|| '');
-const selected= view.filtered.find(row=> row.id=== requested)|| view.filtered[0]|| null;
+const selected= view.filtered.find(row=> row.id=== requested||(row.entry&& row.entry.name=== requested))|| view.filtered[0]|| null;
 if (selected){
 pageState.selectedId= selected.id;
 view.UI.phenologySelectedId= selected.id;
@@ -42073,7 +42821,11 @@ onOpenTerm(termName,pageState,liveCtx){
 const UI=(liveCtx&& liveCtx.UI)|| baseCtx.UI;
 const name= String(termName|| '');
 if (UI) UI.phenologySelectedId= name;
-if (pageState) pageState.selectedId= name;
+if (pageState){
+pageState.selectedId= name;
+pageState.search= '';
+pageState._lastSyncedSearch= '';
+}
 },
 applySelection(derived,pageState,liveCtx,selectedId){
 const view= derived&& derived.view;
@@ -52474,9 +53226,22 @@ if (TF.miniCodex) TF.miniCodex.style.display= 'none';return;
 ensureStyle();const shell= ensureMiniCodexShell(doc);const mc= TF.miniCodex;syncThemeVarsTo(mc);applySizeVars(mc,'mini');if (shell.bodyDiv.classList){
 if (TF.prefs.miniWidth < 370) shell.bodyDiv.classList.add('aw-mini-body--stack');else shell.bodyDiv.classList.remove('aw-mini-body--stack');
 }
-mc.style.display= 'flex';const matcher= buildCatalogMatcher();const index= matcher.index;const domain= tfNormalizeMiniDomain(TF.miniDomain);TF.miniDomain= domain;const domainLabel= tfMiniDomainLabel(index,domain);const entries= index.rows.filter(row=> row.domain=== domain);const iconMode= getIconMode();const unlockedCount= entries.filter(row=> row.unlocked).length;shell.searchInp.setAttribute('placeholder',`搜${domainLabel}…`);if (!shell.isComposing()&& shell.searchInp.value !==(TF.miniSearch|| '')) shell.searchInp.value= TF.miniSearch|| '';const searchLow= String(TF.miniSearch|| '').trim().toLowerCase();const filteredSource= entries.filter(row=>{
+mc.style.display= 'flex';const matcher= buildCatalogMatcher();const index= matcher.index;const domain= tfNormalizeMiniDomain(TF.miniDomain);TF.miniDomain= domain;const domainLabel= tfMiniDomainLabel(index,domain);const entries= index.rows.filter(row=> row.domain=== domain);const iconMode= getIconMode();const unlockedCount= entries.filter(row=> row.unlocked).length;const nextMiniPh= `搜${domainLabel}…`;if (shell.searchInp.getAttribute('placeholder') !== nextMiniPh) shell.searchInp.setAttribute('placeholder',nextMiniPh);if (!shell.isComposing()&& shell.searchInp.value !==(TF.miniSearch|| '')) shell.searchInp.value= TF.miniSearch|| '';const rawMiniSearch= String(TF.miniSearch|| '');const hasMiniSearch= Boolean(rawMiniSearch.trim());const miniScores= new Map();const filteredSource= entries.filter(row=>{
 if (domain=== 'weather'&& TF.miniFilterTier !== 'all'&& row.entry.tier !== TF.miniFilterTier) return false;if (TF.miniFilterStatus=== 'unlocked'&& !row.unlocked) return false;
-const hay= `${row.unlocked? row.searchText:''} ${index.labels[domain]} ${row.domain=== 'weather'?(TF_TIER_LABELS[row.entry.tier]|| ''):''}`.toLowerCase();return !searchLow|| hay.includes(searchLow);
+if (!hasMiniSearch) return true;
+const revealed= Boolean(row.unlocked|| TF.miniBrowseAll);
+const allowGeo= Boolean(row.unlocked|| TF.miniBrowseAll|| row.domain=== 'weather'|| row.domain=== 'phenology');
+const tierLbl= row.domain=== 'weather'?(TF_TIER_LABELS[row.entry.tier]|| ''):'';
+const match= codexSearchEvaluate(rawMiniSearch,{
+primaryNames:revealed? [row.entry.name]:[],
+aliases:revealed? codexSearchEntryAliases(row.entry):[],
+titles:[index.labels[domain],tierLbl],
+geo:allowGeo? [...codexSearchBuildGeoTokens(row.entry,null,opts.api),row.scopeText|| '']:[],
+extra:row.unlocked? [row.searchText|| '']:[]
+});
+if (!match.matched) return false;
+miniScores.set(row,match);
+return true;
 });
 const sortDomainId= domain=== 'monster'|| domain=== 'plant'? 'creature':domain;
 const sharedPrefs= readSharedPrefs();
@@ -52488,18 +53253,20 @@ const filtered= sortCodexDirectoryEntries(filteredSource,{
 mode:sortMode,
 extractMeta:(row,catalogIndex)=>{
 const revealed= Boolean(row.unlocked|| TF.miniBrowseAll);
+const score= miniScores.get(row);
 return{
-rawName:String(row.entry&& row.entry.name|| ''),
-isKnown:Boolean(row.unlocked),
+publicTitle:revealed? String(row.entry&& row.entry.name|| ''):'',
+isCollected:Boolean(row.unlocked),
 isRevealed:revealed,
-currentProb:Number(row.entry&&(row.entry.currentProb != null? row.entry.currentProb:row.entry.weight))|| 0,
-tierRank:0,
+probFrac:Number(row.entry&&(row.entry.currentProb != null? row.entry.currentProb:row.entry.weight))|| 0,
+searchTier:score? score.tier:0,
+searchRank:score? score.rank:0,
 catalogIndex
 };
 }
 });
 const selected= filtered.find(row=> row.entry.name=== TF.miniSelectedName&& row.domain=== domain)
-|| entries.find(row=> row.entry.name=== TF.miniSelectedName)|| filtered[0]|| null;if (selected&& !TF.miniSelectedName) TF.miniSelectedName= selected.entry.name;const domainTabs= index.domains.map(id=> `<button type="button" class="aw-mini-chip ${domain=== id? 'aw-mini-chip--on':''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
+||(!hasMiniSearch? entries.find(row=> row.entry.name=== TF.miniSelectedName):null)|| filtered[0]|| null;if (selected&& !TF.miniSelectedName) TF.miniSelectedName= selected.entry.name;const domainTabs= index.domains.map(id=> `<button type="button" class="aw-mini-chip ${domain=== id? 'aw-mini-chip--on':''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
 shell.headDiv.innerHTML= `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
         <span data-aw-mc-title="1">${domainLabel}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
         <span style="display:inline-flex;gap:3px;flex-wrap:wrap">${domainTabs}</span>
@@ -54052,7 +54819,7 @@ registerHudApplet:def=>{if (UI.destroyed) return false;registerGlobalHudApplet(d
 unregisterHudApplet:id=>{if (UI.destroyed) return false;const ok= hudRegistry.unregisterApplet(id,UI.doc);unregisterGlobalHudApplet(id);if (UI.doc) hudPanels.renderToolbar(true);return ok;},
 registerChatPortal:def=>{if (UI.destroyed) return false;registerGlobalChatPortal(def);return hudRegistry.registerChatPortal(def);},
 unregisterChatPortal:id=>{if (UI.destroyed) return false;unregisterGlobalChatPortal(id);return hudRegistry.unregisterChatPortal(id,UI.hostDoc|| resolveTavernHostDoc(host,UI.doc));},registerStudioPlugin:def=>{if (UI.destroyed) return false;return ctx.devStudio.getStudioRegistry().registerPlugin(def);},unregisterStudioPlugin:id=>{if (UI.destroyed) return false;return ctx.devStudio.getStudioRegistry().unregisterPlugin(id);},
-units:{computePolygonRadarGeometry,renderNDimViewHtml,renderDirectoryTreeHtml,mountOrUpdateDirectoryTree,sortCodexDirectoryEntries,renderSegmentedPolicyHtml,formatCreatureSections,formatLoreSections,formatLoreJournalHtml,SchemaFormUnit,renderSchemaFormHtml,bindSchemaFormEvents}
+units:{computePolygonRadarGeometry,renderNDimViewHtml,renderDirectoryTreeHtml,mountOrUpdateDirectoryTree,sortCodexDirectoryEntries,codexSearchNormalize,codexSearchBuildGeoTokens,codexSearchEvaluate,renderSegmentedPolicyHtml,formatCreatureSections,formatLoreSections,formatLoreJournalHtml,SchemaFormUnit,renderSchemaFormHtml,bindSchemaFormEvents}
 };
 globalRoot.AstariaWeather.ui= uiSdk;
 return{

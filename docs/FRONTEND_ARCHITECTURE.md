@@ -35,7 +35,7 @@
 | | `src/ui/styles/studioStyles.js` | 310 | 通用制作台样式表：`.aw-dev-shell`、对称双页 `.aw-dev-wrap`、表单控件与实时预览卡 |
 | **复用单元层**（`src/ui/units/`） | `src/ui/units/splitShellUnit.js` | 1240 | 翻开典籍外壳组装器：`renderCodexHero`（双幕开幕扉页）、`ensureWorkbenchShell`、`updateWorkbenchShellHeader`、书脊中缝、底部燕尾书签拖拽柄、手机端动态目录抽屉与上下条翻页 |
 | | `src/ui/units/directoryTreeUnit.js` | 454 | 左页分卷折叠目录树：`renderDirectoryTreeHtml`、`mountOrUpdateDirectoryTree`（支持 `keepReaderScroll` 与同 HTML 跳过覆写，根治 850ms 轮询回顶） |
-| | `src/ui/units/directorySortUnit.js` | 176 | 五域与 `custom_*` 统一目录排序：`sortCodexDirectoryEntries` / `sortCodexDirectoryGroups`（未揭晓名称分桶脱敏） |
+| | `src/ui/units/directorySortUnit.js` | 380 | 五域与 `custom_*` 统一两级搜索引擎与目录排序：`codexSearchNormalize` / `codexSearchBuildGeoTokens` / `codexSearchEvaluate`（1 级名称/外号优先、2 级大区/子区/地点/地貌父区归并匹配）与 `sortCodexDirectoryEntries` / `sortCodexDirectoryGroups`（未揭晓名称分桶脱敏） |
 | | `src/ui/units/ndimViewUnit.js` | 330 | 多维可视化单元：`computePolygonRadarGeometry`、`renderNDimViewHtml`（三轴环境雷达、五槽蓄压仪表、月度热力矩阵） |
 | | `src/ui/units/filterToolbarUnit.js` | 277 | 左页检索头声明式工具栏：`updateWorkbenchFilterBar`、`renderSegmentedPolicyHtml`、排序选择器与弹性搜索框 |
 | | `src/ui/units/loreArticleUnit.js` | 1537 | 五域统一详情卡内核与读缓存：`renderCodexDetailCard`（七槽锁定）、`formatCreatureSections`、`formatResourceFragmentSections`、`formatCodexEntryIdentity`、`extractShortGradeLabel`、`awLoreGetCodexCache` / `awLoreCachedDomainCodex` / `awLoreCachedDomainState` / `awLoreCachedEvaluatedState` / `awLoreScheduleCodexCacheWarm` |
@@ -147,7 +147,11 @@
 - 五域及 `custom_*` 详情卡统一由 `renderCodexDetailCard`（`loreArticleUnit.js`）按严格 7 槽次序组装：
   `Slot 1 (.aw-card-head)` → `Slot 2 (.aw-chip-row 22px 锁高)` → `Slot 3 (状态/偷看横幅与首次收录)` → `Slot 4 (全彩/剪影插画框)` → `Slot 5 (.aw-lore-meta 无剧透基线摘要)` → `Slot 6 (.aw-creature-dossier 逐节遮罩档案)` → `Slot 7 (.aw-lore-hook 强制垫底槽 + 可逆手动补录)`。
 - **双重脱敏**：`formatCodexEntryIdentity` 剥离分类 `- / ·` 后缀与真名重合词；`extractShortGradeLabel` 将超长带括号品质说明浓缩为 ≤13 字无剧透简标，防跨中缝与防剧透。
-- **统一排序**（`directorySortUnit.js`）：归一化元数据携带 `codexOnly`；所有排序模式（概率、名称正反、已录、图鉴原序）均先把仅图鉴条目压到目录末尾，组内排序同样生效，组壳顺序与成员归属保持不变。`prob_desc` 在非仅图鉴桶内优先 `pinTop → inHerePool → probFrac → isCollected`；`name_asc / name_desc` 先按 `isRevealed` 分桶，遮罩桶严禁把隐藏 `entry.name` 传入比较器。
+- **统一两级搜索引擎与目录排序**（`directorySortUnit.js` + `filterToolbarUnit.js` + 各域适配器）：
+  - **两级搜索匹配与优先级**：全域（天象/星穹、现象、魔物、植物、材料、Manifest `custom_*` 及随文迷你图鉴）统一经 `codexSearchEvaluate` 评分排序。**1 级命中（`searchTier = 1`，排最前）**匹配已揭晓条目的真名、外号/别名、显示标题与分类副标题（经 `codexSearchNormalize` 做 NFKC 大小写、空白、书名号及中点/连字符归一化与子串匹配，精确全等 > 别名全等/前缀 > 子串，且主动命中 1 级时不受 `codexOnly` 压底遮蔽）；**2 级命中（`searchTier = 2`，排在 1 级之后）**经 `codexSearchBuildGeoTokens` 匹配关联大区、子区、城市/出现地点、地貌与生境（子区/城市自动向上归并所属父大区如「恒风草原/风信子城 → 兽族大草原」，而 `unrestricted` 全大陆广域条目仅索引「全大陆」不虚标单区）；**3 级命中（`searchTier = 3`）**匹配其余已解锁档案正文。清空搜索即时恢复原序。
+  - **严格防剧透搜索门控**：未解锁/未解盲（`sectionFloors` / `fragmentLights` / `imageUnmasked` 未开放且非 `browseAll` 全览、非单条 `peek`）的魔物、植物、材料等条目，严禁把隐藏真名、外号、含真名的 `entry.id`、未解锁地区或未点亮档案节放入检索桶；仅在已解锁（对应信息可见）或显式 `[全览]` 模式下才开放对应已暴露字段匹配。
+  - **搜索输入顺滑保焦**：`filterToolbarUnit.js` 与 `ui.js` 在周期 `tick()` / `store` 刷新及实时过滤重绘期间保持 `input.aw-codex-search` 同一 DOM 节点、焦点与光标选区（`selectionStart / selectionEnd`）不丢失，生物页切换 `[全览]` 保留当前搜索词。
+  - **无搜索常态排序**：`searchTier === 0` 时归一化元数据携带 `codexOnly`；所有排序模式（概率、名称正反、已录、图鉴原序）均先把仅图鉴条目压到目录末尾，组内排序同样生效，组壳顺序与成员归属保持不变。`prob_desc` 在非仅图鉴桶内优先 `pinTop → inHerePool → probFrac → isCollected`；`name_asc / name_desc` 先按 `isRevealed` 分桶，遮罩桶严禁把隐藏 `entry.name` 传入比较器。
 
 ### 4.4 植物随机池概率与生态频率来源契约
 - 植物目录、详情与排序只消费后端 `getEntryPresentation({domain:'creature',subkind:'plant',entryId})` 的 `probFrac`；资源行 `probability` 仅作兼容回退。前端严禁用 `weight/totalWeight` 重算，因为真实概率是 `wildAppearChance × poolShare`，且随机分母只能是 `material` evaluated state 的 `plantPoolSummary.totalWeight`。
