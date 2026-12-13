@@ -3,8 +3,9 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = 
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
   expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
-const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS } = require('./catalog/creatureEcologyCatalog');
+const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, CREATURE_PHYSIOLOGICAL_BODIES } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
+const { hashStr } = require('./poolKernel');
 const PERIOD_TIP_LABELS = Object.freeze({ morning: '清晨', noon: '白昼', dusk: '黄昏', night: '夜晚' });
 const { poolAdmResolve, poolAdmMatchGeo, poolAdmResourceWeight } = require('./poolAdmission');
 const { matchClosedRange } = require('./rulePredicates');
@@ -159,6 +160,67 @@ const ALIAS_SEPARATOR = /[、，,；;／/|\n]+/;
 const APPEARANCE_CUE = /身|体|翼|翅|羽|鳞|毛|皮|尾|角|眼|瞳|牙|喙|爪|肢|壳|甲|蹄|须|颈|背|胸|骨|轮廓|质地|透明|光球|光晕|球形|雾团|火团|晶核|颜色/;
 const NONVISUAL_CUE = /别称|别名|又名|俗称|栖息|分布|觅食|捕食|为食|狩猎|闻名|传说|用于|能够|具有.{0,8}能力|擅长|影响|干扰|性格|温顺|危险|领地|寿命|层级/;
 
+function extractPublicAppearance(entryOrFields, { anonymous = false } = {}) {
+  const fields = entryOrFields?.fields || entryOrFields || {};
+  const raw = entryOrFields?.raw || entryOrFields || {};
+  const source = String(fields['外观特征'] || fields['外形'] || '').normalize('NFKC').trim();
+  const size = String(fields['体型'] || '').normalize('NFKC').split(/[；;。\n]/)[0].trim();
+  const aliases = [entryOrFields?.name, ...(entryOrFields?.aliases || []), ...(entryOrFields?.publicAliases || []), raw.key, raw.keysecondary]
+    .filter(Boolean).map(value => String(value).normalize('NFKC')).filter(value => value.length > 1);
+  const safe = text => {
+    let value = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!anonymous) return value;
+    for (const alias of [...new Set(aliases)].sort((a, b) => b.length - a.length)) {
+      const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const boundary = alias.length <= 2
+        ? `(?<![\\u3400-\\u9fff])${escaped}(?![\\u3400-\\u9fff])`
+        : escaped;
+      value = value.replace(new RegExp(boundary, 'giu'), '该类生灵');
+    }
+    return value;
+  };
+  return [safe(source), safe(size)].filter(Boolean).join('；').slice(0, 220);
+}
+
+// The wire identifier is not a search/wake alias and cannot grant a books_info light.
+function plantRemoteKey(entry) {
+  return `远植-${hashStr(String(entry.w3Id || entry.id || entry.name)).toString(36)}`;
+}
+
+function creaturePublicHabitat(fields) {
+  const clean = value => String(value || '').split(/[、,，;；\n]/).map(part => part.trim())
+    .filter(part => part && !/^(无|不限|全大陆|无要求|暂无|未指定|[-—]+)$/.test(part));
+  const authored = clean(fields['栖息地']);
+  return [...new Set(authored.length ? authored : [...clean(fields['出现子区']), ...clean(fields['出现城市/区域'])])].join('、');
+}
+
+// Only the designated public fields, never the dossier body, hidden fragments or usage prose.
+function ecologyPublicFeature(entry) {
+  const fields = entry.fields || {};
+  const plant = entry.subkind === 'plant';
+  const definition = fields['核心定义'] || entry.definition;
+  const appearance = extractPublicAppearance(entry, { anonymous: false }) || fields['景象'];
+  const limit = plant ? 64 : 80;
+  for (const field of plant ? [appearance, definition] : [definition, appearance]) {
+    const text = String(field || '').trim();
+    if (!text || /^(?:无|未知|暂无|[-—]+)$/.test(text)) continue;
+    const clauses = text.split(/[；;。\n]/).filter(clause => clause && !/(?:材料价值|弱点|掉落物|特殊能力|特性与用途|药用|剥开|切开|研磨|服用|入药|烘烤|[<>])/.test(clause));
+    const clean = clauses.join('；').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    if (clean.length <= limit) return clean;
+    const parts = clean.split(/(?<=[，,；])/);
+    const nature = !plant && parts.find(part => /庇护|共生|守序|亲人|温顺|护佑/.test(part));
+    let brief = '';
+    for (const part of parts) {
+      if ((brief + part + (nature && !brief.includes(nature) && part !== nature ? nature : '')).length > limit) break;
+      brief += part;
+    }
+    if (nature && !brief.includes(nature)) brief += nature;
+    return brief && brief.length <= limit ? brief.replace(/[，,；]$/, '') : `${clean.slice(0, limit - 1)}…`;
+  }
+  return plant ? '公开外观未详' : '公开特征未详';
+}
+
 function buildSilhouette(fields, raw, names) {
   // Literal trigger keys also include alternate names in exported books.
   const aliases = [raw.aliases, raw.key, raw.keysecondary, fields['别名'], fields['别称'], fields['俗称'], fields['又名']];
@@ -175,7 +237,7 @@ function buildSilhouette(fields, raw, names) {
     .filter(clause => clause && !NONVISUAL_CUE.test(clause) && (!definition || APPEARANCE_CUE.test(clause)));
   const appearance = parts(fields['外观特征'] || fields['外形'], false);
   const definition = parts(fields['核心定义'], true);
-  const clauses = [...new Set([...appearance, ...definition])];
+  const clauses = [...new Set(appearance.length ? appearance : definition)];
   const glyphs = text => Array.from(text);
   let silhouette = '';
   for (const clause of clauses) {
@@ -189,7 +251,8 @@ function buildSilhouette(fields, raw, names) {
     silhouette = silhouette ? `${silhouette}，${distant}` : distant;
     if (glyphs(silhouette).length < 20) silhouette += '，细部仍难以辨清';
   }
-  return glyphs(stripNames(silhouette)).slice(0, 35).join('').replace(/[，、：\s]+$/, '');
+  return extractPublicAppearance({ fields: { ...fields, '体型': '' }, raw, aliases: names }, { anonymous: true })
+    || glyphs(stripNames(silhouette)).slice(0, 220).join('').replace(/[，、：\s]+$/, '');
 }
 
 function inferRarity(group, classification, habitat, level) {
@@ -323,6 +386,42 @@ function classifyCreatureEncounter(fields, lifeLevel, rule) {
   return predator ? (tier>=4?2:1) : 0;
 }
 
+// Physiology describes the creature itself, not elements or other creatures it interacts with.
+function resolveCreaturePhysiologyBody(entry) {
+  const fields = entry?.fields || {};
+  const category = String(entry?.category || '').trim();
+  const classification = String(entry?.classification || fields['生物分类'] || '').trim();
+  const bodyForKind = text => {
+    if (CREATURE_PHYSIOLOGICAL_BODIES.includes(text)) return text;
+    if (/^(?:元素|elemental\b)/i.test(text)) return 'elemental';
+    if (/^(?:不死|死灵|亡灵|undead\b)/i.test(text)) return 'undead';
+    if (/^(?:魔造|人造|构装|construct\b)/i.test(text)) return 'construct';
+    if (/^(?:植物|菌类|软泥|黏液|史莱姆|plant_ooze\b)/i.test(text)) return 'plant_ooze';
+    return '';
+  };
+  const explicitBody = bodyForKind(category) || bodyForKind(classification);
+  if (explicitBody || !entry) return explicitBody || 'predator_beast';
+
+  const definition = fields['核心定义'] || entry.definition || '';
+  const identity = `${classification}。${definition}`;
+  if (/史莱姆|软泥(?:怪|魔物)|(?:菌类|植生)(?:魔物|妖精|巨怪)|植物妖灵|活体[树藤]妖|植物藤蔓异形|凝胶魔物/.test(identity)) return 'plant_ooze';
+  if (/^(?:纯)?[风火水土冰雷光暗]元素(?:生物|魔物)|(?:是|属于)[^。；，、]{0,6}元素生物/.test(definition)) return 'elemental';
+  if (/^(?:亡灵|不死|死灵)(?:生物|魔物|造物)|(?:是|属于)[^。；，、]{0,6}(?:亡灵|不死生物)/.test(definition)) return 'undead';
+  if (/魔造(?:使魔|生物)|人造造物|^(?:由|经)(?:炼金|魔导|人工).{0,12}(?:制造|造出|铸成|组装)/.test(definition)) return 'construct';
+
+  const role = String(entry.trophicRole || entry.rule?.trophicRole || fields['食性角色'] || fields['食性'] || '').trim().toLowerCase();
+  if (/^(?:herbivore|gentle|non_aggressive|草食|食草|植食)$/.test(role)) return 'gentle_fauna';
+  if (/^(?:predator|carnivore|掠食|肉食)$/.test(role)) return 'predator_beast';
+  const habits = fields['生态与习性'] || entry.ecology || '';
+  const temperament = [fields['性情'], entry.rule?.temperament, identity, habits].filter(Boolean).join('。');
+  const gentle = /(?<!非|不)(?:性情|天性|性格)\s*(?:较为|十分|极为)?(?:温顺|温和)|(?:^|[\s，。、；])温顺(?:[的，。、；]|$)|无主动攻击性|不主动(?:攻击|伤人)|(?<!非|并非)(?:草食|食草|植食)(?:性|鹿类|兽类|魔物|魔兽|动物)|以[^。；\n]{0,32}(?:草木|嫩叶|草叶|花蜜|花膜蜜)为食/;
+  if (gentle.test(temperament)) return 'gentle_fauna';
+  if (entry.encounterBand > 0 || /猎兽|猎手|猛禽|猎鹰|猎隼|掠食者|伏击型|主动(?:捕食|猎杀|袭击)/.test(identity)) return 'predator_beast';
+  if (/家养|伴生|魔宠|温顺|温和/.test(classification) || entry.admission?.channel === 'companion') return 'gentle_fauna';
+  return 'predator_beast';
+}
+
+
 /** Parse a runtime array, ID map, or exported book. Disabled records remain available to the codex. */
 function creatureSafeEcology(profile){
   if(!profile||typeof profile!=='object'||Array.isArray(profile))return {};
@@ -365,7 +464,8 @@ function parseCreatureEntries(entries) {
     if (previous && (!previous.disabled || disabled)) continue;
     const classification = fields['生物分类'] || '';
     const category = event ? '事件总纲' : classifyCreature(classification, sourceGroup, fields['核心定义'] || '');
-    const habitat = fields['出现地貌'] || fields['栖息地'] || [fields['出现子区'],fields['出现城市/区域'],fields['栖息地貌']].filter(Boolean).join('、');
+    // Keep terrain tags for legacy geography inference only, never as public prose.
+    const habitat = fields['出现地貌'] || fields['栖息地'] || [fields['出现子区'], fields['出现城市/区域'], fields['栖息地貌']].filter(Boolean).join('、');
     const lifeLevel = parseLevels(fields['生命层级'] || '');
     const lifeLevels = lifeLevel.min === null ? [] : Array.from(
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
@@ -427,7 +527,7 @@ function parseCreatureEntries(entries) {
       lifeLevel,
       lifeLevels,
       encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
-      habitat,
+      habitat: creaturePublicHabitat(fields),
       ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
       ecology: fields['生态与习性'] || '',
       ...(v2GeoScope?{v2GeoScope}:{}),
@@ -686,7 +786,9 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   const worldAppear = [];
   const worldRe = /<world_appear\b[^>]*>([\s\S]*?)(?:<\/world_appear\s*>|(?=<\/?(?:world_appear|books_info)\b|$))/gi;
   for (const block of source.matchAll(worldRe)) for (const line of disclosureLines(block[1])) {
-    const entry = resolve(line) || resolve(line.split(/[|｜]/)[1]);
+    const target = (line.split(/[|｜]/)[1] || line).trim();
+    const entry = resolve(line) || resolve(target) || (target.startsWith('远植-') &&
+      entries.find(item => item.subkind === 'plant' && plantRemoteKey(item) === target));
     if (entry) worldAppear.push(entry);
   }
   const booksInfo = [];
@@ -708,6 +810,6 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   }
   return { worldAppear, booksInfo };
 }
-module.exports = { readEnvironment, evaluateGates, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
+module.exports = { readEnvironment, evaluateGates, extractPublicAppearance, ecologyPublicFeature, creaturePublicHabitat, plantRemoteKey, resolveCreaturePhysiologyBody, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
   WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines,
   parseWorldAppearAndBooksInfoTags };

@@ -1,5 +1,6 @@
-const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS } = require('../src/creatures');
-const { buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent } = require('../src/creaturePool');
+const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS, extractPublicAppearance } = require('../src/creatures');
+const { buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent, buildCreatureEcologySlice, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureSelectRemoteHook } = require('../src/creaturePool');
+const { CREATURE_ECOLOGY_DYNAMIC_MATRIX } = require('../src/catalog/creatureEcologyCatalog');
 const { existsSync } = require('node:fs');
 const { join } = require('node:path');
 const { readHistoricalWorldbook } = require('./historical-worldbooks');
@@ -114,6 +115,67 @@ function register(test, assert) {
     assert.doesNotMatch(combined, /霜脊白狼（传闻局部认知）/);
     assert.equal(combined.match(/次要生物（传闻局部认知）/g)?.length ?? 0, 1);
     assert.equal(combined.match(/<creature_ecology>/g).length, 1);
+  });
+
+  test('Creature ecology uses the 14-state matrix, public appearance guard, and no zero-score fallback', () => {
+    const [entry] = parseCreatureEntries([fixture]);
+    assert.equal(CREATURE_ECOLOGY_DYNAMIC_MATRIX.length, 14);
+    const appearance = extractPublicAppearance(entry, { anonymous: false });
+    assert.match(appearance, /冰晶骨刺/);
+    assert.match(appearance, /肩高1\.5m/);
+    assert.doesNotMatch(appearance, /定位暗记|习性暗记/);
+    const anonymous = extractPublicAppearance(entry, { anonymous: true });
+    assert.doesNotMatch(anonymous, /霜脊白狼|白影假名/);
+    const slice = buildCreatureEcologySlice(entry, { weather: { label: '暴风雪' }, period: 'night', ecology: { safety: 20 } }, 'fixed-seed');
+    assert.match(slice, /生态动态切面/);
+    assert.match(slice, /可选生态池（14类）/);
+    assert.doesNotMatch(slice, /本轮偏好切面：。/);
+  });
+
+  test('Regional rumor pool filters occupied/legendary entries and remote hooks select compatible branches', () => {
+    const [entry] = parseCreatureEntries([fixture]);
+    const rows = computeRegionalRumorPool({ entries: [entry, { ...entry, codexId: 'legend', name: '传说兽', tier: 6 }, { ...entry, codexId: 'blocked', name: '已选兽' }], selected: ['blocked'], snapshot: { location: '白港城镇' }, regionId: '', subRegionId: '', contextText: '任务背景' });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].entry.name, entry.name);
+    const townRows = computeRegionalRumorPool({ entries: [entry, { ...entry, codexId: 'second', name: '第二只' }], snapshot: { location: '白港城镇' }, regionId: '', subRegionId: '', contextText: '任务背景' });
+    assert.equal(townRows.length, 2);
+    const compactPrompt = buildRegionalRumorPrompt(townRows, { weather: '暴风雪', period: '夜' });
+    assert.equal(compactPrompt.match(/可选生态池（14类）/g)?.length ?? 0, 0);
+    assert.match(compactPrompt, /天气=暴风雪，时段=夜/);
+    const prompt = buildRegionalRumorPrompt(rows, { regionId: '北境', subRegionId: '雪原', location: '白港' });
+    assert.match(prompt, /仅供告示板、酒桌传闻、NPC闲谈/);
+    assert.doesNotMatch(prompt, /寒息吐纳|冰脊突刺|霜脊髓|炼金主材暗记/);
+    const hook = creatureSelectRemoteHook({ codexId: 'wolf', name: '霜脊白狼', distantHook: '在[暴风雪·带伤]: 雪线下有断续拖痕；在[风闻]: 酒桌传来低声警告；普通远影' }, { weatherLabel: '暴风雪', ecologyState: '带伤', localEventNames: [] });
+    assert.equal(hook.text, '雪线下有断续拖痕');
+
+    const realBook = readCreatureFixture().book;
+    const realEntries = parseCreatureEntries(realBook).filter(item => item.category !== '事件总纲');
+    const realSnapshot = { environment: { location: { regionId: 'solentis', subRegionId: 'solentis_throne', name: '野外' }, time: { totalDays: 4, period: '夜' }, weather: { label: '暴雪' } } };
+    const realRows = computeRegionalRumorPool({ entries: realEntries, worldSeed: 'real-geo', snapshot: realSnapshot,
+      regionId: 'solentis', subRegionId: 'solentis_throne', contextText: '新闻与采集背景' });
+    assert.ok(realRows.length >= 3 && realRows.length <= 4);
+    assert.ok(realRows.every(row => /^(本地|邻近·.+|.+附近)$/.test(row.locationTag)));
+    assert.ok(realRows.every(row => row.appearance === row.entry.fields.核心定义 || row.appearance.length <= 80));
+    const realTownRows = computeRegionalRumorPool({ entries: realEntries, worldSeed: 'real-geo', snapshot: { ...realSnapshot, environment: { ...realSnapshot.environment, location: { ...realSnapshot.environment.location, name: '索伦蒂斯王城' } } },
+      regionId: 'solentis', subRegionId: 'solentis_throne', contextText: '新闻与采集背景' });
+    const realPrompt = buildRegionalRumorPrompt(realTownRows, { regionId: 'solentis', subRegionId: 'solentis_throne', location: '索伦蒂斯王城', weather: '暴雪', period: '夜' });
+    assert.ok(realTownRows.length >= 3 && realTownRows.length <= 4);
+    assert.match(realPrompt, /仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀/);
+    assert.doesNotMatch(realPrompt, /公会.{1,3}级|狩猎.{1,3}阶|雇主|近郊·大陆外海岸线地区与近海/);
+    assert.equal(realPrompt.match(/可选生态池（14类）/g)?.length ?? 0, 0);
+    assert.match(realPrompt, /索伦蒂斯王城/);
+    assert.match(realPrompt, /天气=暴雪，时段=夜/);
+    assert.match(realPrompt, /仅供告示板、酒桌传闻、NPC闲谈/);
+  });
+
+  test('Creature wake delivery keeps raw creature text separate from protocol suffix', () => {
+    const { buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
+    const result = buildWorldMaterialsPrompt({
+      renderCreatureSlot: () => ({ text: '<creature_ecology>正文</creature_ecology>\n[自由让步]', raw: '<creature_ecology>正文</creature_ecology>' }),
+      estimateTokens: text => Math.ceil(String(text || '').length / 4)
+    });
+    assert.equal(result.creatureTextRaw, '<creature_ecology>正文</creature_ecology>');
+    assert.match(result.creatureText, /\[自由让步\]/);
   });
 
   test('Creature names-only directories enforce all three locks and sample deterministic local candidates', () => {

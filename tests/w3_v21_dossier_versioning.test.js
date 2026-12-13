@@ -152,7 +152,7 @@ test('the unified 2.1.4 book matches the 2.0.0 baseline while older and newer ov
   assert.equal(overview.content.split('\n', 1)[0].trim(), '// @version v2.1.4');
   const report = inspectWorldbookCompatibility(worldbook);
   assert.equal(report.status, 'matched');
-  assert.match(report.scriptVersion, /^2\.1\./);
+  assert.strictEqual(report.scriptVersion, SCRIPT_VERSION);
   assert.equal(report.expectedWorldbook, '2.0.0');
   assert.equal(report.minWorldbook, '2.0.0');
   assert.equal(report.overviewCount, 1);

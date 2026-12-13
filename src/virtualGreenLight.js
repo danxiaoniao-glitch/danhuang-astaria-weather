@@ -1,6 +1,6 @@
 const { getLoreAuthorSource } = require('./loreScanner');
 const { readVisibleDossierText } = require('./dossierParser');
-const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('./creatures');
+const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines, ecologyPublicFeature, creaturePublicHabitat } = require('./creatures');
 
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
@@ -290,7 +290,7 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unl
   // This projection is for lookup/cues. Passive monster matches use renderMonster and their own budget.
   const lit = new Set(litKeys);
   const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, undefined)
-    : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, undefined, occultEnabled) || w3Geometry(entry, occultEnabled)
+    : monster ? w3PublicProse(creaturePublicHabitat(entry.fields || {}), 48, occultEnabled)
       : w3Geometry(entry, occultEnabled);
   const domainLabel = (ref.domain === 'weather' && entry.subkind === 'disaster' ? '灾厄' : w3DomainMetadata(registry, ref.domain, ref.subkind).label || W3_DOMAIN_LABELS[kind] || ref.domain);
   const base = { ref, key: w3RefKey(ref, registry), domainLabel, name, nameUnlocked: Boolean(unlocked), grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
@@ -323,7 +323,11 @@ function w3SeasonBrief(entry) {
 }
 
 function w3CardLines(card) {
-  const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${card.season?`｜时令:${card.season}`:''}｜解锁:名${card.nameUnlocked ? '已' : '未'}/貌${card.appearance && card.appearance !== '???' ? '已' : '未'}）`;
+  const known = card.appearanceUnlocked ?? Boolean(card.appearance && card.appearance !== '???');
+  const state = `解锁:名${card.nameUnlocked ? '已' : '未'}/貌${known ? '已' : '未'}`;
+  const season = card.season ? `｜时令:${card.season}` : '';
+  if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，不得据此声明<books_info>。`;
+  const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${season}｜${state}）`;
   if (card.disclosureLines) return [first, ...card.disclosureLines].join('\n');
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
   const lines = [first];
@@ -456,18 +460,36 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     ...identify(entry, ref), channel, reason, slotId, text: line
   }) : null;
   const active = [], passive = [], resourceLines = [], deliveredCueKeys = [], deliveredCueRefs = [], greenLightKeys = [], resourceKeys = [];
-  const plantDisclosure = (entry, ref, card) => entry.fragments?.length ? { ...card,
-    disclosureLines: formatDisclosureFragmentLines(entry.fragments, resolveNarrativeAccess?.(entry, ref)?.litKeys,
-      fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）') } : card;
+  const plantDisclosure = (entry, ref, card, passive = false) => {
+    const access = resolveNarrativeAccess?.(entry, ref) || {};
+    const lit = new Set(access.litKeys);
+    const appearanceUnlocked = lit.has('appearance');
+    if (passive && !entry.fragments?.some(fragment => lit.has(fragment.key))) {
+      return { ...card, appearanceUnlocked, publicRumor: w3PublicProse(ecologyPublicFeature(entry), 66, occultEnabled) || '公开外观未详' };
+    }
+    const lines = entry.fragments?.length
+      ? formatDisclosureFragmentLines(entry.fragments, access.litKeys,
+        fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）')
+      : [];
+    // Passive blue-light delivery may mention the public silhouette, but must not
+    // turn that mention into an appearance/fragment unlock.
+    if (passive && !appearanceUnlocked) {
+      const appearance = w3PublicProse(ecologyPublicFeature(entry), 66, occultEnabled);
+      if (appearance) lines.unshift(`公开传闻: ${appearance}`);
+    }
+    return lines.length ? { ...card, appearanceUnlocked, disclosureLines: lines } : card;
+  };
   const ecology = [plantFar, ...plantNear.flatMap(entry => {
     const ref = w3EntryRef(entry, 'creature', 'plant');
     const card = project({ entry, ref });
-    return card ? [`[植物近距观察 · 已观察外观与生长形态]\n${w3CardLines(plantDisclosure(entry, ref, card))}`] : [];
+    return card ? [`[植物近距观察 · 已观察外观与生长形态]\n${w3CardLines(plantDisclosure(entry, ref, card, false))}`] : [];
   })].filter(Boolean);
   const creatureSlot = renderCreatureSlot || (lines => [...lines, ...(lines.some(line => line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) ? [BOOKS_INFO_RULE_TEXT] : [])].join('\n'));
   // Keep each card and its protocol scaffolding on the wire named by its receipt.
   const routed = (text, slotId) => slotId === 'material' ? text : { text, slotId };
-  const render = (list, nextAnchor, lines, ecologyRows = ecology, creatureText = creatureSlot(lines)) => {
+  const render = (list, nextAnchor, lines, ecologyRows = ecology, creatureResult = creatureSlot(lines)) => {
+    const creatureText = typeof creatureResult === 'string' ? creatureResult : (creatureResult?.text || '');
+    const creatureTextRaw = typeof creatureResult === 'string' ? creatureResult : (creatureResult?.raw || '');
     const sharedRule = !creatureText.includes(BOOKS_INFO_RULE_TEXT);
     const groups = new Map([['material', { active: [], passive: [], resources: [] }]]);
     for (const [kind, rows] of Object.entries(list)) for (const row of rows) {
@@ -479,15 +501,18 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const slotTexts = Object.fromEntries([...groups].filter(([id]) => id !== 'material').map(([id, parts]) =>
       [id, w3PromptText({ ...parts, anchor: nextAnchor })]));
     const text = w3PromptText({ ...material, anchor: nextAnchor && (groups.size === 1 || Object.values(material).some(rows => rows.length)), ecology: ecologyRows, sharedRule });
-    return { creatureText, sharedRule, material, text, slotTexts };
+    return { creatureText, creatureTextRaw, sharedRule, material, text, slotTexts };
   };
   let anchor = false;
   const slotCost = ({ text, creatureText, slotTexts }) => [text, creatureText, ...Object.values(slotTexts)].reduce((n, s) => n + (s ? estimateTokens(s) : 0), 0);
   const cost = (list, nextAnchor) => slotCost(render(list, nextAnchor, [], [], ''));
+  // Guaranteed scene resources take precedence over a cue for the same species.
+  const resourceRows = w3ResourceLines(resources, { occultEnabled, registry }, used, skip);
+  const sceneKeys = new Set(resourceRows.filter(row => row.guaranteed).map(row => row.card.key));
   for (const cue of w3Array(cues)) {
     const member = index?.getEntry(cue);
     const card = project(member);
-    if (!card || used.has(card.key)) {
+    if (!card || used.has(card.key) || sceneKeys.has(card.key)) {
       skip?.(member?.entry, member?.ref || cue, !occultEnabled && w3OccultExclusive(member?.entry) ? '神秘学开关关闭' : '条目不可投递或已由其他通道占用');
       continue;
     }
@@ -519,8 +544,8 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const baseline = slotCost(render({ active, passive: [], resources: [] }, anchor, []));
   const passiveCost = (list, nextAnchor, lines = creatureLines) => slotCost(render({ ...list, active }, anchor || nextAnchor, lines)) - baseline;
   let passiveAnchor = intent && passiveCost({ passive, resources: resourceLines }, true) <= passiveBudget;
-  for (const { card, line, guaranteed, sourceName } of w3ResourceLines(resources, { occultEnabled, registry }, used, skip)) {
-    if (!guaranteed && !resourceIntent) continue;
+  for (const { card, line, guaranteed, sourceName } of resourceRows) {
+    if (used.has(card.key) || (!guaranteed && !resourceIntent)) continue;
     if (used.has(card.key)) continue;
     if (!hasRoom(card.ref)) { skip?.(card, card.ref, '达到分域上限'); continue; }
     const heading=guaranteed&&!guaranteedKeys.length?['[天象/现象伴生风物 · 环境实景显现]']:[];
@@ -575,7 +600,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     }
     const projected = project(hit);
     if (!projected) { block('条目不可投递'); continue; }
-    const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected) : projected;
+    const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected, true) : projected;
     const nextAnchor = passiveAnchor || card.occultRelevant;
     const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
     const line = routed(w3CardLines(card), slotId);
@@ -585,9 +610,9 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
   }
   anchor ||= passiveAnchor;
-  const { text, creatureText, sharedRule, slotTexts, material } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
+  const { text, creatureText, creatureTextRaw, sharedRule, slotTexts, material } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
   const auditResult = observed ? { audit: observed } : {};
-  if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, slotTexts, ...auditResult });
+  if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, creatureTextRaw, slotTexts, ...auditResult });
   // The legacy breakdown describes the material wire only.
   const materialActive = material.active, materialPassive = material.passive, materialResources = material.resources;
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
@@ -610,7 +635,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     breakdown[key] = { chars, tokens: nextTokens - accountedTokens };
     accountedChars += chars; accountedTokens = nextTokens;
   }
-  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, slotTexts, breakdown, ...auditResult });
+  return w3Freeze({ text, tokens, deliveredCueKeys, deliveredCueRefs, greenLightKeys, resourceKeys, guaranteedKeys, receipts, creatureLines, creatureText, creatureTextRaw, slotTexts, breakdown, ...auditResult });
 }
 
 // Resolve membership and cooldown at the turn boundary; absent/disabled providers

@@ -2,16 +2,16 @@
 
 const { classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
 const { memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
-const { parseWorldAppearAndBooksInfoTags } = require('./creatures');
+const { parseWorldAppearAndBooksInfoTags, ecologyPublicFeature } = require('./creatures');
 const { readVisibleDossierText } = require('./dossierParser');
 const { hostIsCompletedAssistant } = require('./chatMessageState');
 
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
 const { REGIONS } = require('./regions');
 const { GEO_BIOME_LABELS, biomeLexResolve } = require('./catalog/geoCatalog');
-const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
+const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, PLANT_WILD_SIGHTING_SLICES } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
-const { rand01, pickPoolRow, poolModeMultiplier } = require('./poolKernel');
+const { rand01, pickPoolRow, poolModeMultiplier, drawWithoutReplacement } = require('./poolKernel');
 const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { readAstariaRuleBlock } = require('./weatherRuleEngine');
 const { getEffectiveGeo } = require('./effectiveGeo');
@@ -307,6 +307,80 @@ function floraMaterialPlantRarity(entry, authoredRule = entry.rule) {
     rarityLabelSource: authored ? 'authored' : weighted ? 'weight' : 'inferred', explicitRarityWeight, baseWeight };
 }
 
+function floraMaterialResolvePlantTraits(entry) {
+  const text = floraMaterialDisplayText([
+    entry?.ecologyFamily, entry?.classification, entry?.category, entry?.plantType,
+    floraMaterialField(entry, '植物分类', '性质与神秘学定性', '核心定义', '外观特征', '特性与用途', '获取与生长环境')
+  ].filter(Boolean).join(' '));
+  const explicit = floraMaterialArray(entry?.ecologicalTraits ?? entry?.plantTraits ?? entry?.rule?.plantTraits)
+    .map(value => String(value).trim()).filter(Boolean);
+  const traits = new Set(explicit);
+  if (/毒|腐化|致幻|食肉|刺藤|有害|危险/.test(text)) traits.add('toxic_corrupted');
+  if (/旱|荒漠|沙漠|火山|耐旱|耐热|仙人掌|多肉/.test(text)) traits.add('xerophytic_volcanic');
+  if (/夜绽|夜开|夜间|月光|黄昏|昼夜敏感|环境敏感/.test(text)) traits.add('environment_sensitive');
+  if (/稀有|罕见|奇珍|珍稀/.test(text)) traits.add('rare');
+  return { traits, text };
+}
+
+function buildPlantEcologySlice(entry, snapshot = {}, seed = '') {
+  const table = PLANT_WILD_SIGHTING_SLICES && typeof PLANT_WILD_SIGHTING_SLICES === 'object' ? PLANT_WILD_SIGHTING_SLICES : {};
+  const traits = floraMaterialResolvePlantTraits(entry).traits;
+  const rock = /残垣|遗迹|废墟|断墙|石壁|岩|山地|高山|火山|洞窟|墓地|山崖|峭壁|石缝|ruins|mountain|cave|volcanic|rock/i;
+  const habitat = [entry.fields?.['出现地貌'], entry.fields?.['栖息地貌'], entry.fields?.['核心定义'], entry.biomeIds, entry.terrainTags].join(' ');
+  const location = snapshot.environment?.location || snapshot.location || {};
+  const surroundings = [location.raw, location.biomes, location.siteTags, location.landmark?.name].join(' ');
+  const keys = Object.keys(table).filter(key => {
+    if (table[key].avoid && traits.has(table[key].avoid)) return false;
+    if (key === 'substrate_frame') return rock.test(surroundings) || (rock.test(habitat) && !/农田|麦田|草地|草原|farmland|grassland/.test(surroundings));
+    return true;
+  });
+  if (!keys.length) return { key: null, label: '', toxicLabel: '' };
+  const key = keys[Math.floor(rand01(`${seed}|plant-slice|${floraMaterialEntryId(entry, 'plant')}`) * keys.length) % keys.length];
+  const slice = table[key] || {};
+  const toxic = traits.has('toxic_corrupted') && key === 'fauna_reaction';
+  return { key, label: floraMaterialDisplayText(slice.label), toxicLabel: toxic ? floraMaterialDisplayText(slice.toxicLabel) : '' };
+}
+
+function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}) {
+  const view = snapshot?.environment || snapshot || {};
+  const site = { environment: view, regionId: view.location?.regionId || snapshot?.regionId,
+    subRegionId: view.location?.subRegionId || snapshot?.subRegionId, siteName: view.location?.landmark?.name || view.location?.raw,
+    siteTags: view.location?.siteTags || view.location?.tags, isOutdoor: view.location?.isOutdoor,
+    month: view.time?.month, periodId: view.time?.periodId, totalSlots: view.time?.totalSlots };
+  const catalogs = options.catalogs || {};
+  const policy = options.policy || {};
+  const muted = new Set(floraMaterialArray(options.mutedIds || policy.mutedIds).map(String));
+  const excluded = options.excluded || new Set();
+  const rows = [];
+  for (const entry of floraMaterialRows(entries)) {
+    if (!entry || entry.disabled || entry.geoDenied || (entry.role && entry.role !== 'entry') || (entry.subkind && entry.subkind !== 'plant')
+      || entry.admission?.wikiEligible === false || entry.admission?.reason === 'xsm_rule_error'
+      || (!options.occultEnabled && (entry.occultExclusive || entry.w3?.occultExclusive))) continue;
+    const id = floraMaterialEntryId(entry, 'plant');
+    const name = floraMaterialEntryName(entry);
+    if (!name || muted.has(id) || muted.has(name) || excluded.has(id) || excluded.has(name)) continue;
+    const gate = floraMaterialEntryGate(entry, site, { plant: true, localNames: options.localNames || [] });
+    // Rumors are regional/seasonal background material: momentary period, sky and axis
+    // gates belong to disclosure/encounter sampling, not to this non-consuming pool.
+    const regionalGate = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk
+      && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false);
+    const source = floraMaterialResolveSource(entry, catalogs);
+    const sourceBlocked = typeof options.sourceBlocked === 'function'
+      ? options.sourceBlocked(entry, source)
+      : Boolean(source.name) && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name });
+    if (!regionalGate || sourceBlocked) continue;
+    const rarity = floraMaterialPlantRarity(entry);
+    const multiplier = Number(options.weightMultiplier?.[id] ?? options.weightMultiplier ?? 1);
+    const weight = Number(rarity.baseWeight) * (Number.isFinite(multiplier) ? multiplier : 1)
+      * poolModeMultiplier(policy.modes?.[id] || policy.modes?.[name]);
+    if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'plant', locationTag: '本地' });
+  }
+  const rotation = Math.floor((view.time?.totalDays ?? snapshot.totalDays ?? 0) / 2);
+  const seed = `${options.seed || view.seed || snapshot.seed || 'astaria'}|plant-rumor|${site.regionId}|${site.subRegionId}|${rotation}`;
+  return drawWithoutReplacement(rows, options.broad ? 2 : 1, i => rand01(`${seed}|${i}`)).draws
+    .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry) }));
+}
+
 function floraMaterialParseW3ResourceEntries(rows) {
   const source = rows?.entries && typeof rows.entries !== 'function' ? rows.entries : rows;
   const list = expandWorldbookPackRows(Object.values(source || {}));
@@ -575,4 +649,5 @@ module.exports = { createMaterialDomain, floraMaterialCreateDomain, parseW3Resou
   buildRegionalResources, floraMaterialBuildRegionalResources, floraMaterialBuildRegionalMaterialCapsule,
   // Exported for focused backend tests; none perform IO or mutate caller state.
   floraMaterialEntryGate, floraMaterialNormalizeSite, floraMaterialParseMonths, floraMaterialParsePeriods,
-  floraMaterialTerrainGate };
+  floraMaterialTerrainGate, computeRegionalPlantRumorPool, resolvePlantEcologicalTraits: floraMaterialResolvePlantTraits,
+  buildPlantEcologySlice };

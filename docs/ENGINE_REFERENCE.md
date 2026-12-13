@@ -100,7 +100,7 @@
 | `src/memoStorage.js` | 1148 | 图鉴/手账持久化与正文词条提取：`memoStorageLoreNameIndex`、`memoStorageBracketedLoreEntries`、`recordCodexFromSnapshot`、`loadCodex` |
 | `src/bridge.js` | 1078 | 宿主变量读写、Prompt 格式化与聊天事务保存：`saveWeatherToChat`、`STORY_YIELD_RULE`、偏好读写与 Token 估算 |
 | `src/poolCodexService.js` | 73 | 池策略与图鉴服务的统一适配桥：`createPoolCodexService`、`createLegacyPoolAdapters` |
-| `src/creaturePool.js` | 659 | 魔物抽样池、场所门控与双线提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`，`:15-18`）、`COOLDOWN_TURNS = 5`（`:23`）、`computeCreaturePool`（`:76`）、`buildNearCreaturePrompt`（`:345`）、`buildCreatureBluePrompt`（`:379`）、`buildWorldAppearPrompt`（`:499`）、`evaluateCreatureTurn`（`:550`）、`createCreatureDomain`（`:642`） |
+| `src/creaturePool.js` | 659 | 魔物抽样池、场所门控与双线提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`，`:15-18`）、`COOLDOWN_TURNS = 5`（`:23`）、`computeCreaturePool`（`:76`）、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`（区域风闻背景池，按委托向过滤 14 类生态动态，禁止强制遭遇）、`buildNearCreaturePrompt`（`:345`）、`buildCreatureBluePrompt`（`:379`）、`buildWorldAppearPrompt`（`:499`）、`evaluateCreatureTurn`（`:550`）、`createCreatureDomain`（`:642`） |
 | `src/devEditor.js` | 425 | 制作台条目序列化与世界书持久化协议：`createW3ResourcePersistence`、`buildLoreEntryContent`、`COVENANT_CLAUSES` |
 | `src/authoringRegistry.js` | 371 | 作者域清单与扩展域注册器：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain` |
 | `src/floraMaterialPool.js` | 491 | 植物入池（野外率 `0.34`，`:15`）+ 静态材料（仅 `guaranteedEffective` 超链接入池，`:380-385`）+ 植物 `sectionFloors` 逐节披露与 `plantNear / plantFar`（`:330-420`）：`createMaterialDomain`、`floraMaterialBuildRegionalResources` |
@@ -128,6 +128,15 @@
 - **星穹与菲欧娜星历**：v2.1 起全面移除旧版硬编码星穹随机提示词，星穹条目归入静态图鉴典藏；`loreScannerEvaluateEphemeris` 只读识别社区菲欧娜实时星历世界书。
 
 ### 3.2 四道硬门控、静态材料虚拟蓝灯与双线披露契约
+
+#### 区域生态风闻与 14 类动态切面
+`creatureEcologyCatalog.js` 的 `CREATURE_ECOLOGY_DYNAMIC_MATRIX` 是唯一生态切面词表，收敛为：进食/汲能、饮水/沐浴调温、休憩/浅眠伪装、潜猎/警觉放哨、带伤/核裂躁动、饱食携猎/拖物归巢、独处自娱/磨爪藏宝、同类呼应/领地对峙、跨物种互动/生态惊扰、筑巢护崽/求偶炫耀、蜕皮换羽/析晶遗蜕、天象借势/狼狈避险、巡领标记/仅见鲜活遗痕、窥伺人迹/文明边缘擦肩。`buildCreatureEcologySlice` 按六类生理本体（`predator_beast` / `gentle_fauna` / `plant_ooze` / `elemental` / `undead` / `construct`）禁用不合理状态，并结合天气、时段、安全度和确定性种子抽取两个切面；提示明确这些只是模型发散参考，不是强制事件。
+
+**V5.1 三路注入顺序**（`turnCoordinator.evaluateDomains`）：先定现场（近观、魔物远景、伴生、`plantNear/plantFar` 与必现资源），再由 `runVirtualGreenLightTurn` 投递线索和点名，最后剔除现场及实际回执中的物种，再抽区域名录。落选、预算拒绝不冒充回执。名录即使独占 `<creature_ecology>` 也投递到 `astaria_creature_inject`；合成时同步 `creatureTextRaw`、带一次自由让步的 `creatureText` 及域视图，保持 `InjectionRegistry` 的逐字回执校验。名录不算现场抽中、不计被动增量、不写发现或冷却，纯底盘/关域不借此恢复注入。
+
+- **客观名录**：`computeRegionalRumorPool` 排除停用、静音、休眠、Tier ≥6、传说及无害全域元素，本地优先，缺额才用同大区邻区；`computeRegionalPlantRumorPool` 保留地理、月份、来源和策略门控，已见不排除。两者按种子、地区、子区及每两日窗口加权不放回。日常城镇 2 只生灵（可由本地伴生补位）、野外 1 只；另有 1 株植物。新闻、酒馆、公告栏、采药等泛查语境最多 3 只生灵、2 株植物，不为凑数跨区放宽硬门。`buildRegionalRumorPrompt` 明牌列地点、名称、层级/品质、核心定义或公开外观及已知关联材料；仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀，不设计任务或生成标签。
+- **公开投影**：`ecologyPublicFeature` 魔物优先取核心定义，缺失回退体貌，保留庇护/共生习性；植物优先取静态外观。材料只投递已点亮的掉落名、可公开的精确静态来源或影响关联名，不展开价值正文。栖息地不拼地貌枚举及“无”。零有效碎片的被动魔物、植物只发耳闻摘要和认知边界，不铺逐节占位或整段披露规则。被动预算仍按实际多槽文本增量估算，默认 800 Token，总计 4 张，魔物上限 2；不等于含天气、实景和名录的总注入上限。
+- **植物远景**：`plantRemoteKey` 产生 `远植-<短码>`，替代未解锁植物的表格名字；只给远景识别和披露索引，不作为点名别名或 `<books_info>` 点亮键。旧真名标签仍可读。优先使用安全短钩子，回退匿名体貌，剔除近观与用途；`buildPlantEcologySlice` 的七类切面只用于现场，岩缝残垣需生境依据，旱生不抽雨露，内部键不出现在正文。
 1. **生物四道硬门控**（`src/creatures.js` 的 `evaluateGates`）：地理 / 体型空间 / 时段与季节休眠 / 冷暖生境冲突。显式 `出现时段` 使用编译后的白名单精确判断；只有未声明白名单的作息偏好才沿用清晨／黄昏可重叠规则。四门控全失败或候选全暂退时必须返回空池、注入 0 token，绝不跨区硬捞兜底。魔物大类由 `loreCreatureMacroCategory` 统一，魔造使魔、魔造生物、人造造物归 `魔造`，原 `classification` 不变。
 2. **场所池总率**（`src/creaturePool.js:15-18`、`src/floraMaterialPool.js:15`）：结界庇护 `0%`、城邦安全区 `4%`、荒野 `34%`（植物远景仅在荒野且非显式采集意图时以 `34%` 参与远景抽样）。
    - **权重反推生态频率**：魔物与植物共享 `RARITY_WEIGHT_RANGES`：`w > 0.5` 常见、`0.22 < w ≤ 0.5` 偶见、`0.08 < w ≤ 0.22` 罕见、`0.03 < w ≤ 0.08` 奇珍、`0 < w ≤ 0.03` 传说。标签优先尊重显式生态频率或别名，再由合法正数权重反推，最后用魔物生态推断或植物品质折算（无品质可用时按常见）。`rarityLabelSource` 为 `authored / weight / inferred`，推断标签不得写回原稿。显式数字仍直接作基础权重；不与标签基准再相乘，`0` 仍为零权重，不落档。魔物主池与伴生轨同用该基础权重，各自保留门控与修正。
@@ -138,7 +147,7 @@
    - 规则原文由 `WORLD_APPEAR_RULE_TEXT`（`creatures.js:655`）与 `BOOKS_INFO_RULE_TEXT`（`creatures.js:659`）统一定义，未解锁段落占位文本为 `BOOKS_INFO_LOCKED_SECTION_TEXT`（`creatures.js:668`）；解析统一走 `parseWorldAppearAndBooksInfoTags`（`creatures.js:682`）；
    - **远景掠影（`<world_appear>`）**：仅记录远景日志，**不直接解锁条目也不解盲插画**（`floraMaterialPool.js:331`、`creatureJournal.js:75-96`）。远景候选给主模型的每行都显式带 `解锁:名未/貌未`，以及 `分类|名字|远景钩子|尚未解锁|解锁:名未/貌未` 状态列；这只是必注的叙事参考，不代表账本已解锁，主模型不得凭该行正文描写或发出除实际观察外的解锁声明。
    - **循迹预约（`pendingNear`）**：`astariaApi.domains` 与 `astariaApi.codex` 都提供 `await triggerNearInspection(targetName, floor?)`（预约 DTO 或 `null`）、`await revokeNearInspection(targetName, floor?)`（布尔值）、同步 `getPendingNearInspections()` 与 `isNearInspectionPending(targetName, floor?)`。`floor` 默认当前楼层；DTO 为 `{domain, entryId, name, originFloor, requestedAtFloor, status:'pendingNear'}`。点击只保存当前聊天的预约；窗口刷新、助手消息均不解盲。下一有效玩家消息才将预约转换为该楼层的 `near`，进入既有提示词与解盲管线。下一棒前端可订阅 `pendingNear`，以查询结果刷新按钮，勿以点击时的返回值充当解盲事实。删楼时按预约、撤销、兑现各自的楼层回放。
-   - **近距遭遇（`near`）**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js:334`），其余字段保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。近距/蓝灯块显式带 `解锁:名已/貌已或未`，其余小标题仍以逐项 `尚未解锁` 为准；真名已知不等于外观或全部档案已知。
+   - **近距遭遇（`near`）**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js:334`），其余字段保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。近距与蓝灯块按账本标记名/貌，植物外观灯只认 `sectionFloors.appearance`，不能由公开外观文字反推。有有效碎片时其余小标题仍以逐项 `尚未解锁` 为准；真名已知不等于外观或全部档案已知。
    - **账本重放**：提示中的解锁状态只由当前楼层重放后的 `journalState` / `sectionFloors` 计算，不能由远景行或模型输出自行推断；`creatureDisclosureState`（`creatureJournal.js:75-96`）与 `floraMaterialPool` 均以 `floor <= cutoff` 折放 `sectionFloors` 与 `imageUnmasked`，经 `turnCoordinator.js:1146-1214` 的 `getDomainCodex` 冻结暴露给前端。
 
 ### 3.3 注入槽位与开场待机

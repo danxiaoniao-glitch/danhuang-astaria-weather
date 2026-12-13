@@ -14,12 +14,12 @@ const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, 
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, BASE_REGIONS, resolveLocation } = require('./regions');
 const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoPatchPayload, locateNormalizedPoint, getSubRegionShape,
   getActiveCustomLandmarks, setGeoLandmarkProvider, effGeoLandmarkBinding, effGeoLandmarkRecord, effGeoCleanLandmark, effGeoCanonical, effGeoName, effGeoError, CUSTOM_LANDMARK_KEY } = require('./effectiveGeo');
-const { evaluateCreature } = require('./creatures');
+const { evaluateCreature, extractPublicAppearance, plantRemoteKey } = require('./creatures');
 const { biomeLexTable, biomeLexResolve, biomeLexScan } = require('./biomeLexicon');
 const { normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
-const { createMaterialDomain } = require('./floraMaterialPool');
+const { createMaterialDomain, buildPlantEcologySlice, computeRegionalPlantRumorPool } = require('./floraMaterialPool');
 const { createCreatureDomain, CREATURE_POOL_MODES, buildCreatureBluePrompt, creatureSelectRemoteHook, appendCreatureBlueLines,
-  appendCreatureDisclosureRule, buildWorldAppearPrompt, buildCreatureRadarView } = require('./creaturePool');
+  appendCreatureDisclosureRule, buildWorldAppearPrompt, buildRegionalRumorPrompt, computeRegionalRumorPool, creatureBroadRumorContext, buildCreatureRadarView } = require('./creaturePool');
 const { PENDING_NEAR_INSPECTIONS_KEY } = require('./storageAdapter');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr, poolModeMultiplier } = require('./poolKernel');
@@ -336,6 +336,41 @@ function turnVglMetadata(descriptors) {
   return Object.fromEntries(descriptors.filter(spec => spec.vglDomain).map(spec => [spec.id, spec.vglDomain]));
 }
 
+function turnPlantRemoteHook(entry, context, snapshot, seed) {
+  const hook = creatureSelectRemoteHook(entry, context);
+  const appearance = extractPublicAppearance(entry, { anonymous: true });
+  const hidden = [entry.name, ...(entry.aliases || [])].filter(Boolean);
+  const observable = text => {
+    const parts = String(text || '').split(/[；;。！？\n]/)[0].split(/[，,]/);
+    const clauses = [];
+    for (const part of parts) {
+      if (!part || /[|｜<>]|剥开|切开|掰开|研磨|服用|烘烤|药|入味|功效|用途|炼制|治疗|解毒|食用|采摘|咀嚼|内服|毒性|配方/.test(part)
+          || hidden.some(name => part.includes(name)) || clauses.join('，').length + part.length > 55) break;
+      clauses.push(part);
+    }
+    return clauses.join('，');
+  };
+  const text = (hook.matched && observable(hook.text)) || observable(appearance) || '远处植被间有一抹难辨的轮廓';
+  const slice = buildPlantEcologySlice(entry, snapshot, seed);
+  const label = slice.toxicLabel || slice.label;
+  return { text: label ? `${text}；切面参考:${label}` : text };
+}
+
+function turnPublicMaterialNames(entry, litKeys, materials, impacts) {
+  const names = new Set();
+  for (const part of entry.fragments || []) {
+    if (part.group === 'drop' && litKeys.includes(part.key) && part.name) names.add(part.name);
+  }
+  for (const item of materials || []) {
+    if (!item.name || item.disabled || item.admission?.wikiEligible === false || item.admission?.reason === 'xsm_rule_error'
+      || item.occultExclusive || item.w3?.occultExclusive || item.hidden || item.secret || item.public === false) continue;
+    const sources = String(item.sourceCreature || item.fields?.['来源生物'] || '').split(/[、，,；;]/).map(name => name.trim());
+    if (sources.includes(entry.name) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
+      && hit.sourceName === entry.name && hit.targetName === item.name)) names.add(item.name);
+  }
+  return [...names].filter(name => typeof name === 'string' && !/[<>|\n：:]/.test(name) && name.length <= 16).slice(0, 2);
+}
+
 function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {
   // Pre-registry embedders supplied bare built-in evaluators. Borrow only their
   // coordination contract, never sampling, persistence, or lifecycle methods.
@@ -496,6 +531,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     {
       const local = snapshot.currentSubRegion || snapshot.currentRegion;
       const hookCtx = local && { weatherLabel: local.base?.label || local.base?.name,
+        periodId: snapshot.periodId || snapshot.time?.periodId || snapshot.period,
+        ecologySeed: `${snapshot.seed || ''}|${snapshot.currentRegion?.id || snapshot.currentRegion?.regionId || ''}|${snapshot.currentSubRegion?.id || snapshot.currentSubRegion?.subRegionId || ''}|${turnCtx.msgId || 0}`,
         localEventNames: [local.special?.name, snapshot.localSurprise?.name, phenomenon?.name,
           ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean) } || {};
       if (outputs[monsterId]?.view) {
@@ -505,7 +542,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         if (creature.distantEntry) {
           const hook = creatureSelectRemoteHook(creature.distantEntry, hookCtx);
           if (hook.matched) {
-            const replace = text => text.replace(/^- 前台可见：.*$/m, () => `- 远景动静：${hook.text}`);
+            const replace = text => text.replace(/(^- 前台可见：.*$)/m, `$1\n- 远景动静：${hook.text}`);
             promptText = replace(promptText);
             auditItems = auditItems?.map(row => ({ ...row, text: replace(row.text) }));
           }
@@ -520,6 +557,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         outputs[monsterId] = domainFrozenDto({ ...creature, promptText, auditItems });
       }
       if (!turnCtx.pureChassisMode) {
+        const creature = outputs[monsterId];
+        const previousVisible = w3NarrativeOnly(turnCtx.recentAiTexts?.[0] || turnCtx.latestRawAiMessage || '').slice(-800);
+        const currentVisible = w3NarrativeOnly(turnCtx.recentUserTexts?.[0] || turnCtx.userText || '', false);
         const catalogRows = active.flatMap(spec => {
           const catalog = catalogs[spec.id];
           if (spec.wakeCatalogRows) return spec.wakeCatalogRows({catalog, output:outputs[spec.id]}) || [];
@@ -530,7 +570,6 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         });
         const config = turnCtx.wakeConfig || {};
         const localWeather = [local?.special, snapshot.localSurprise].filter(Boolean);
-        const creature = outputs[monsterId];
         const companion = creature?.view?.companion;
         const creatures = catalogs[monsterId]?.all || [];
         const occupied = [
@@ -544,28 +583,61 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const access = (entry, ref) => ref?.subkind === 'plant'
           ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
           : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
+        const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || []);
         const plantFar = resources.plantFar;
-        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, unlocked: false,
-          nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
+        const plantFarHook = plantFar ? turnPlantRemoteHook(plantFar, hookCtx, snapshot,
+          `${snapshot.seed || turnCtx.seed || 'astaria'}|${turnCtx.msgId || 0}`) : null;
+        const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, hook: plantFarHook,
+          unlocked: false, nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
         const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
           plantNear: resources.plantNear, plantFar: plantFarText,
           renderCreatureSlot: lines => {
             const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
-            return prompt ? `${prompt}\n${STORY_YIELD_RULE}` : '';
+            return prompt ? { text: `${prompt}\n${STORY_YIELD_RULE}`, raw: prompt } : { text: '', raw: '' };
           },
           resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
           occultEnabled:(vars?.astaria_occult_system_enabled ?? turnCtx.occultSystemEnabled) === true,wakeMessages:turnCtx.wakeMessages,
-          userText:turnCtx.recentUserTexts?.[0],previousAssistantText:turnCtx.recentAiTexts?.[0],
+          userText: currentVisible,
+          previousAssistantText:previousVisible,
           estimateTokens,resolveNarrativeAccess:access,audit:turnCtx.auditInjection,
           renderMonster: entry => {
             if (!creature?.enabled) return '';
             const { unlocked, litKeys } = access(entry);
-            return buildCreatureBluePrompt(entry, litKeys, { unlocked });
+            return buildCreatureBluePrompt(entry, litKeys, { unlocked, publicMaterials: publicMaterials(entry) });
           } });
         const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
         delivery = virtual;
-        if (resourceId) outputs[resourceId] = domainFrozenDto({ ...resources, pickedIds:deliveredResources.map(row=>row.ref.entryId),
-          deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:virtual });
+        // Only accepted receipts reserve a wake slot. Draw background rows last, outside the passive budget.
+        let plantRumorRows = [];
+        if (creature?.enabled && creature.rumorContext) {
+          const excluded = new Set(creature.rumorExcluded);
+          for (const ref of [...occupied, ...virtual.receipts.map(row => row.ref)]) {
+            if (ref.domain !== 'creature') continue;
+            excluded.add(ref.entryId);
+            const entry = (ref.subkind === 'plant' ? catalogs[resourceId]?.plants : creatures)
+              ?.find(item => w3EntryRef(item, 'creature', ref.subkind)?.entryId === ref.entryId);
+            if (entry) excluded.add(entry.name);
+          }
+          const contextText = `${currentVisible} ${previousVisible}`;
+          const policy = policies.get(monsterId);
+          const monsterRows = computeRegionalRumorPool({ entries: creatures, snapshot: { ...snapshot, environment: currentEnvView },
+            selected: [...excluded], contextText, publicMaterials, mutedIds: policy.mutedIds, poolModes: policy.modes });
+          if (resourceId) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
+            excluded, broad: creatureBroadRumorContext(contextText), catalogs: { creatures }, policy: policies.get(resourceId),
+            seed: snapshot.seed || turnCtx.seed, occultEnabled: (vars?.astaria_occult_system_enabled ?? turnCtx.occultSystemEnabled) === true });
+          const rumorRows = [...monsterRows, ...plantRumorRows];
+          const tail = buildRegionalRumorPrompt(rumorRows, creature.rumorContext);
+          if (tail) {
+            const body = virtual.creatureTextRaw || creature.promptText || '';
+            const raw = body ? body.replace('</creature_ecology>', () => `${tail}\n</creature_ecology>`)
+              : `<creature_ecology>\n${tail}\n</creature_ecology>`;
+            // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
+            delivery = domainFrozenDto({ ...virtual, creatureTextRaw: raw, creatureText: `${raw}\n${STORY_YIELD_RULE}` });
+            outputs[monsterId] = domainFrozenDto({ ...creature, rumorRows });
+          }
+        }
+        if (resourceId) outputs[resourceId] = domainFrozenDto({ ...resources, plantRumorRows, pickedIds:deliveredResources.map(row=>row.ref.entryId),
+          deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:delivery });
       }
 
     }
@@ -573,7 +645,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const creature=outputs[monsterId];
       const rendered = delivery?.creatureText;
       const promptText = rendered === undefined ? appendCreatureDisclosureRule(creature.promptText || '')
-        : rendered ? rendered.slice(0, -(`\n${STORY_YIELD_RULE}`).length) : '';
+        : delivery?.creatureTextRaw || '';
       outputs[monsterId]=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
     }
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
@@ -1026,7 +1098,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return domainFrozenDto({
       viewId: view.id, pageId: view.pageId || view.id, domain: view.id, catalogDomain: view.domain,
       subkind: view.subkind || null, label: view.label, kind: view.kind, ref,
-      entry, entryId: id == null ? null : String(id), name: entry.name || '', displayName: unlocked ? entry.name : '???',
+      entry: view.subkind === 'plant' ? { ...entry, aliases: [...(entry.aliases || []), plantRemoteKey(entry)] } : entry,
+      entryId: id == null ? null : String(id), name: entry.name || '', displayName: unlocked ? entry.name : '???',
       unlocked, imageUnmasked, sectionFloors, fragmentLights, fragments,
       hasSectionGate: view.kind === 'creature' || view.kind === 'plant',
       category: presentation.category || entry.category || view.label,

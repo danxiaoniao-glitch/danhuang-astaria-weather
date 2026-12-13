@@ -6,6 +6,38 @@ const { CALENDAR_PERIOD_TERMS, PERIODS, CALENDAR_OPENING_SEASONS, normalizePerio
 const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级', '外观特征', '出现地貌', '触发时段', '稀有权重'];
 const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
 const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
+const CREATURE_ECOLOGY_DYNAMIC_MATRIX = Object.freeze([
+  '进食/汲能', '饮水/沐浴调温', '休憩/浅眠伪装', '潜猎/警觉放哨',
+  '带伤/核裂躁动', '饱食携猎/拖物归巢', '独处自娱/磨爪藏宝', '同类呼应/领地对峙',
+  '跨物种互动/生态惊扰', '筑巢护崽/求偶炫耀', '蜕皮换羽/析晶遗蜕', '天象借势/狼狈避险',
+  '巡领标记/仅见鲜活遗痕', '窥伺人迹/文明边缘擦肩'
+]);
+const CREATURE_PHYSIOLOGICAL_BODIES = Object.freeze(['predator_beast', 'gentle_fauna', 'plant_ooze', 'elemental', 'undead', 'construct']);
+const CREATURE_WILD_SIGHTING_SLICES = Object.freeze([
+  { id: 'feeding', label: '进食汲能', bodies: { predator_beast: '顺势取食', gentle_fauna: '低头觅食', plant_ooze: '根须汲养', elemental: '聚拢元素', undead: '残息游荡', construct: '汲取魔力' } },
+  { id: 'water', label: '饮水调温', bodies: { predator_beast: '俯身饮水', gentle_fauna: '临水饮啜', plant_ooze: '露水凝叶', elemental: '水汽聚流', undead: '阴湿停驻', construct: '冷却机括' } },
+  { id: 'rest', label: '休憩伪装', bodies: { predator_beast: '伏地潜藏', gentle_fauna: '蜷身歇息', plant_ooze: '叶影收拢', elemental: '散形悬滞', undead: '墓影蛰伏', construct: '机括停摆' } },
+  { id: 'hunt', label: '追猎警戒', bodies: { predator_beast: '顺风潜猎', gentle_fauna: '竖耳放哨', plant_ooze: '藤蔓试探', elemental: '流光锁定', undead: '阴影窥伺', construct: '魔眼巡检' } },
+  { id: 'injury', label: '带伤躁动', bodies: { predator_beast: '负伤踉跄', gentle_fauna: '带伤躲避', plant_ooze: '裂茎渗液', elemental: '元素紊乱', undead: '残躯抽动', construct: '外壳崩裂' } },
+  { id: 'return', label: '携猎归巢', bodies: { predator_beast: '拖猎归巢', gentle_fauna: '衔枝回返', plant_ooze: '根系回缩', elemental: '余辉回流', undead: '骨影回窟', construct: '部件归位' } },
+  { id: 'solitary', label: '独处自娱', bodies: { predator_beast: '磨爪戏弄', gentle_fauna: '轻跃自嬉', plant_ooze: '叶片舒展', elemental: '微光游移', undead: '独影徘徊', construct: '齿轮空转' } },
+  { id: 'territory', label: '同类对峙', bodies: { predator_beast: '低吼争界', gentle_fauna: '彼此呼应', plant_ooze: '藤蔓缠绕', elemental: '光团碰撞', undead: '幽影相持', construct: '构件对鸣' } },
+  { id: 'disturbance', label: '生态惊扰', bodies: { predator_beast: '惊起追逐', gentle_fauna: '受惊轻跃', plant_ooze: '枝叶乱颤', elemental: '气流骤散', undead: '群影惊移', construct: '警铃骤响' } },
+  { id: 'nesting', label: '筑巢护幼', bodies: { predator_beast: '绕巢护崽', gentle_fauna: '衔草筑巢', plant_ooze: '孢囊护生', elemental: '微焰护核', undead: '阴魂护冢', construct: '守护幼体' } },
+  { id: 'shedding', label: '蜕换遗痕', bodies: { predator_beast: '林间蜕皮', gentle_fauna: '落羽遗痕', plant_ooze: '孢粉飘落', elemental: '析晶遗闪', undead: '骨屑遗落', construct: '旧壳脱落' } },
+  { id: 'weather', label: '天象避险', bodies: { predator_beast: '逆风伏低', gentle_fauna: '受寒缩颈', plant_ooze: '枝叶避雪', elemental: '借势聚雷', undead: '寒雾凝滞', construct: '风雪失灵' } },
+  { id: 'trace', label: '巡领遗痕', bodies: { predator_beast: '沿界巡猎', gentle_fauna: '踩出新痕', plant_ooze: '根痕盘地', elemental: '余光留迹', undead: '阴痕拖行', construct: '履带压痕' } },
+  { id: 'fringe', label: '窥伺人迹', bodies: { predator_beast: '贴林窥路', gentle_fauna: '远处探望', plant_ooze: '藤影越墙', elemental: '微光擦肩', undead: '墙角窥伺', construct: '远端监视' } }
+]);
+const PLANT_WILD_SIGHTING_SLICES = Object.freeze({
+  wind_aroma: { label: '风拂摇曳与气味漫溢' },
+  dew_rain_frost: { label: '垂露雨痕与凝霜拒水', avoid: 'xerophytic_volcanic' },
+  light_bloom: { label: '天光映色与昼夜开合' },
+  resin_spore: { label: '渗脂结实与孢粉微雾' },
+  fauna_reaction: { label: '虫鸟停驻或百兽绕行', toxicLabel: '百兽忌惮绕开' },
+  substrate_frame: { label: '残垣盘根与岩缝共生' },
+  fallen_trace: { label: '零星落瓣与风吹遗痕' }
+});
 const CREATURE_FRAGMENT_FIELDS = [
   ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外观特征', '外形'], ['size', '体型'], ['habitat', '出现地貌', '栖息地'], ['period', '触发时段'], ['weight', '稀有权重'],
   ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途'], ['occultProperty', '性质与神秘学定性']
@@ -96,4 +128,6 @@ const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze(Object.fromEntries(Object.en
   [label,ecology,qualifier,...extra,...(id==='morning'?affinity.slice(0,3):id==='dusk'?affinity.slice(0,1):[]),...(i>=2?[PERIODS[i].label]:[])]
     .filter(Boolean).map(term=>[term,id])))));
 
-module.exports = { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, LEVEL_GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, RARITY_WEIGHT_RANGES, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES };
+module.exports = { CREATURE_ECOLOGY_DYNAMIC_MATRIX, CREATURE_PHYSIOLOGICAL_BODIES,
+  CREATURE_WILD_SIGHTING_SLICES, PLANT_WILD_SIGHTING_SLICES,
+  CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, LEVEL_GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, RARITY_WEIGHT_RANGES, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES };

@@ -5,7 +5,7 @@ const { W3_WAKE_QUOTA_KEY, createChatVarVault, createSharedPrefsStore, createUiL
 const { createHostReaders } = require('../src/hostResolver');
 const { createWeatherDomain } = require('../src/engine');
 const { createCreatureDomain, computeCreaturePool } = require('../src/creaturePool');
-const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, parseWorldAppearAndBooksInfoTags } = require('../src/creatures');
+const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines, parseWorldAppearAndBooksInfoTags, plantRemoteKey } = require('../src/creatures');
 const { createPhenologyDomain, createPhenologyExtensions } = require('../src/phenology');
 const { createMaterialDomain } = require('../src/floraMaterialPool');
 const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
@@ -275,7 +275,7 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   const say = (role, message) => messages.push({ role, message });
   const sync = () => runtime.syncLatest(false);
   const lockedTitles = prompt => prompt.split('\n').filter(line => line.endsWith(`：${BOOKS_INFO_LOCKED_SECTION_TEXT}`)).map(line => line.split('：')[0]);
-  const once = prompt => assert.equal(prompt.split(BOOKS_INFO_RULE_TEXT).length, 2);
+  const titles = entry => lockedTitles(formatDisclosureFragmentLines(entry.fragments, [], item => item.text).join('\n'));
 
   say('assistant', '<analysis><gametxt>苍白寻狩虎</gametxt></analysis><gametxt>他提起亮闪闪幻菌。</gametxt>');
   assert.ok(!creature.aliases.includes('河鳄'), 'v2.1.2 no longer declares this nickname');
@@ -285,16 +285,20 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   assert.match(creatureText(), /解锁:名未\/貌未/);
   assert.doesNotMatch(creatureText(), /苍白寻狩虎/);
   assert.equal(card(), undefined, 'pre-send does not commit discovery');
-  const creatureTitles = lockedTitles(creatureText());
-  const plantTitles = lockedTitles(plantText());
+  assert.deepEqual(lockedTitles(creatureText()), []);
+  assert.deepEqual(lockedTitles(plantText()), []);
+  // Build the subsequent physical observation from the actual catalog's locked titles, never from a rumor.
+  const creatureTitles = titles(creature);
+  const plantTitles = titles(plant);
   assert.equal(creatureTitles.length, creature.fragments.length);
   assert.equal(plantTitles.length, plant.fragments.length);
   assert.ok(creatureTitles.includes('外观特征'));
-  assert.match(plantText(), /解锁:名未\/貌(?:已|未)/);
+  assert.match(plantText(), /解锁:名未\/貌未/);
+  assert.match(plantText(), /公开传闻/);
   const disclosure = (entry, titles) => `<books_info>${entry.name}|${titles.join('|')}</books_info>`;
   assert.deepEqual(parseWorldAppearAndBooksInfoTags(disclosure(creature, creatureTitles), [creature]).booksInfo.map(row => row.key),
     creature.fragments.map(fragment => fragment.key));
-  once(`${creatureText()}\n${plantText()}`);
+  assert.ok(!`${creatureText()}\n${plantText()}`.includes(BOOKS_INFO_RULE_TEXT));
 
   say('assistant', '先看看四周。');
   await sync();
@@ -455,7 +459,10 @@ test('a real ordinary plant gets a dedicated far slot without a name mention, ca
   assert.ok(name, farText);
   assert.match(farText, /生态远景候选/);
   assert.match(farText, /解锁:名未\/貌未/);
-  const plant = api.domains.getCatalog('material').plants.find(row => row.name === name);
+  assert.match(name, /^远植-[a-z0-9]+$/);
+  const plant = api.domains.getCatalog('material').plants.find(row => plantRemoteKey(row) === name);
+  assert.ok(plant && !farText.includes(plant.name));
+  assert.ok(api.codex.getDisclosureIndex().rows.find(row => row.entryId === plant.id).entry.aliases.includes(name));
   assert.equal(api.codex.getDomainCodex('plant').unlocked[plant.id], undefined);
   const resourceState = api.domains.getEvaluatedState('material');
   const poolRow = resourceState.plants.find(row => row.entryId === plant.id);
@@ -467,7 +474,7 @@ test('a real ordinary plant gets a dedicated far slot without a name mention, ca
   assert.equal(presentation.poolShare, poolRow.poolShare);
   assert.equal(presentation.rarityLabelSource, plant.rarityLabelSource);
   assert.equal(presentation.displayName, '???');
-  messages[0].message = `听说过${name}吗？`;
+  messages[0].message = `听说过${plant.name}吗？`;
   await runtime.syncLatest(false);
   assert.match(vars.astaria_inject_material.text, /生态远景候选/);
   assert.match(vars.astaria_inject_material.text, /解锁:名未\/貌未/);

@@ -3,9 +3,9 @@ const { readVisibleDossierText } = require('./dossierParser');
 const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 const { poolAdmMatchGeo, poolAdmResolve } = require('./poolAdmission');
 const { biomeLexAffinity } = require('./biomeLexicon');
-const { resolveEcologyRarityWeight, PERIOD_LABELS } = require('./catalog/creatureEcologyCatalog');
+const { resolveEcologyRarityWeight, PERIOD_LABELS, CREATURE_WILD_SIGHTING_SLICES, SEASON_NAMES } = require('./catalog/creatureEcologyCatalog');
 const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
-const { parseCreatureEntries, readEnvironment, evaluateGates, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
+const { parseCreatureEntries, readEnvironment, evaluateGates, ecologyPublicFeature, plantRemoteKey, resolveCreaturePhysiologyBody, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
   BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('./creatures');
 const { replayCreatureJournal, creatureLitKeys, applyDisclosureTagEvents } = require('./creatureJournal');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket, WEATHER_DIRECTORY_BRACKETS } = require('./catalog/weatherLoreCatalog');
@@ -13,6 +13,7 @@ const { memoStorageBracketedLoreEntries } = require('./memoStorage');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
 const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, drawWithoutReplacement, scanPriorWindow, combineImpactWeights, poolModeMultiplier, poolCooldownRemaining } = require('./poolKernel');
 const { impactSiteKey } = require('./impactBridge');
+const { getEffectiveGeo } = require('./effectiveGeo');
 
 const CREATURE_POOL_GATES = {
   sanctuary: { limit: 0, label: '结界庇护' },
@@ -427,21 +428,188 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
     ...(audit && { auditDraws: draws, auditCandidates: poolCandidates }) };
 }
 
-function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[]}={}) {
+const CREATURE_ECOLOGY_DYNAMIC_SLICES = CREATURE_WILD_SIGHTING_SLICES.map((slice, index) => ({
+  ...slice,
+  cues: [
+    /进食|汲能|食物|吞噬|取食/, /饮水|沐浴|调温|水源/, /休憩|浅眠|休息|伪装|蛰伏/,
+    /潜猎|警觉|放哨|捕食|伏击/, /受伤|带伤|裂|躁动|疼痛/, /饱食|猎物|拖|归巢/,
+    /独处|嬉戏|磨爪|藏宝|玩耍/, /呼应|争斗|对峙|领地/, /跨物种|互动|惊扰/,
+    /筑巢|护崽|求偶|幼体/, /蜕皮|换羽|析晶|遗蜕/, /天象|避险|风暴|雨|雪|雷/,
+    /巡领|标记|遗痕|足迹/, /窥伺|人迹|文明|村落|道路/
+  ][index]
+}));
+function creatureRumorLocation(snapshot, regionId, subRegionId) {
+  const source = snapshot.environment?.location || snapshot.location || {};
+  const region = snapshot.currentRegion;
+  const sub = snapshot.currentSubRegion;
+  const location = typeof source === 'string' ? { raw: source } : source;
+  return { ...location, regionId: regionId ?? (location.regionId || sub?.regionId || region?.regionId || region?.id || ''),
+    subRegionId: subRegionId ?? (location.subRegionId || sub?.subRegionId || sub?.id || ''),
+    raw: location.raw || location.siteName || location.landmark?.name || location.name || location.label || snapshot.place || '' };
+}
+
+function creatureRumorGeography(entry, site, geo) {
+  const { regionId, subRegionId, raw } = site;
+  if (!regionId && !subRegionId) return { local: true, tag: '本地' };
+  const scope = entry.v2GeoScope || entry.geoScope;
+  const geoEntry = entry.geography || {};
+  const authoredPlaces = entry.authoredGeo?.places || scope?.authoredGeo?.places || [];
+  const landmarks = entry.habitatLandmarks || [];
+  const regionName = geo.regionById?.[regionId]?.name || geo.regions?.find?.(item => item.id === regionId)?.name;
+  const subRegionName = geo.subRegionById?.[subRegionId]?.name;
+  const legalPlace = name => name && ![raw, site.siteName, site.landmark?.name, site.name, site.label, regionName, subRegionName]
+    .some(label => label && (label === name || label.includes(name) || name.includes(label)));
+  const localPlaces = (scope?.places || []).filter(place => place.parents?.some(parent => parent.regionId === regionId && parent.subRegionId === subRegionId));
+  const localName = [...localPlaces.map(place => place.term),
+    ...landmarks.filter(place => place.regionId === regionId && place.subRegionId === subRegionId).map(place => place.name),
+    ...(!scope?.places?.length ? authoredPlaces : [])].find(legalPlace);
+  const legacyLocal = scope ? scope.restricted === false && geoEntry.regionIds?.includes(regionId) :
+    geoEntry.subRegionIds?.includes(subRegionId) || (!geoEntry.subRegionIds?.length && geoEntry.regionIds?.includes(regionId))
+    || landmarks.some(place => place.regionId === regionId && place.subRegionId === subRegionId);
+  if (scope?.excludedRegionIds?.includes(regionId) || scope?.excludedSubRegionIds?.includes(subRegionId)
+      || scope?.excludedPlaces?.some(place => place && (raw === place || site.landmarkTerms?.includes(place)))) return null;
+  const atPlace = place => ({ ...site, raw: place.term, siteName: place.term, landmark: undefined, landmarkTerms: [] });
+  if ((scope && poolAdmMatchGeo(scope, site)) || legacyLocal
+      || localPlaces.some(place => poolAdmMatchGeo(scope, atPlace(place)))) return { local: true, tag: localName ? `${localName}附近` : '本地' };
+  const neighbors = [...new Set([...(scope?.subRegionIds || geoEntry.subRegionIds || []),
+    ...(scope?.places || []).flatMap(place => (place.parents || []).filter(parent => parent.regionId === regionId).map(parent => parent.subRegionId)),
+    ...landmarks.filter(place => place.regionId === regionId).map(place => place.subRegionId)])];
+  const nearby = neighbors.find(id => {
+    if (!regionId || !id || id === subRegionId || scope?.excludedSubRegionIds?.includes(id)) return false;
+    const parent = geo.subRegionById[id]?.regionId;
+    if (parent ? parent !== regionId : !(scope?.regionIds || geoEntry.regionIds || []).includes(regionId)) return false;
+    const neighbor = { regionId, subRegionId: id };
+    return !scope || poolAdmMatchGeo(scope, neighbor) || (scope.places || []).some(place => poolAdmMatchGeo(scope, { ...neighbor, raw: place.term }));
+  });
+  if (nearby) return { local: false, tag: `邻近·${geo.subRegionById[nearby]?.name || nearby}` };
+  return null;
+}
+
+
+function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [] } = {}) {
+  const view = snapshot.environment || snapshot;
+  const location = creatureRumorLocation(snapshot, regionId, subRegionId);
+  const time = view.time || snapshot.time || {};
+  const rotation = Math.floor((Number(time.totalDays ?? snapshot.totalDays) || 0) / 2);
+  const seed = String(worldSeed ?? snapshot.seed ?? view.seed ?? '') + '|regional-ecology|' + location.regionId + '|' + location.subRegionId + '|' + rotation;
+  const settled = ['city', 'sanctuary'].includes(getCreaturePoolGateMode({ ...snapshot, environment: { ...view, location } })) || creatureCompanionSite(snapshot).human;
+  const aliases = entry => [entry?.codexId, entry?.w3Id, entry?.id, entry?.name].filter(Boolean).map(String);
+  const blocked = new Set([...selected, ...monsterEntries].flatMap(item => typeof item === 'object' ? aliases(item?.entry || item) : [String(item)]));
+  const muted = new Set(mutedIds.map(String));
+  const geo = getEffectiveGeo();
+  const season = SEASON_NAMES[time.seasonIndex] || '';
+  const rows = [];
+  const families = new Set();
+  const creatures = entries.flatMap(entry => {
+    const ids = aliases(entry);
+    if (!entry?.name || entry.disabled || entry.geoDenied || entry.xsmRuleError || entry.admission?.reason === 'xsm_rule_error' || ['事件总纲', '传说级'].includes(entry.category) || Number(entry.tier) >= 6 || ids.some(id => blocked.has(id) || muted.has(id) || poolModes[id] === 'mute') || (season && entry.ecologicalProfile?.dormantSeasons?.some(value => String(value).includes(season)))) return [];
+    const body = entry.admission?.channel === 'companion' ? 'companion' : resolveCreaturePhysiologyBody(entry);
+    if (body === 'elemental' && (entry.v2GeoScope?.unrestricted || /无害|全大陆|大陆各地/.test(entry.habitat || '')) && Number(entry.tier || 1) <= 2) return [];
+    const place = creatureRumorGeography(entry, location, geo);
+    if (!place || (body === 'companion' && (!settled || !place.local))) return [];
+    return [{ entry, kind: body === 'companion' ? 'companion' : 'monster', key: ids[0], body, weight: resolveEcologyRarityWeight(entry) * poolModeMultiplier(ids.map(id => poolModes[id]).find(Boolean)), local: place.local, locationTag: body === 'companion' ? '当地伴生' : place.tag }];
+  });
+  const target = creatureBroadRumorContext(contextText) ? 3 : settled ? 2 : 1;
+  const draw = (items, limit, salt) => {
+    while (rows.length < limit) {
+      const eligible = items.filter(row => !rows.some(hit => hit.key === row.key || hit.entry.name === row.entry.name)
+        && (!row.entry.ecologyFamily || !families.has(row.entry.ecologyFamily)));
+      const [hit] = drawWithoutReplacement(eligible, 1, () => rand01(`${seed}|${salt}|${rows.length}`)).draws;
+      if (!hit) break;
+      rows.push(hit);
+      if (hit.entry.ecologyFamily) families.add(hit.entry.ecologyFamily);
+    }
+  };
+  draw(creatures.filter(row => row.local && row.kind === 'monster'), target, 'creatures');
+  if (settled && rows.length < target) draw(creatures.filter(row => row.kind === 'companion'), rows.length + 1, 'companion');
+  draw(creatures.filter(row => !row.local), target, 'nearby');
+  return rows.map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry), publicMaterials: publicMaterials(row.entry) }));
+}
+
+function creatureBroadRumorContext(text) {
+  return /委托|悬赏|公告栏|布告栏|公会|行会|新闻|告示板|酒馆|酒桌|闲谈|采集|采药|药草|风闻|任务/.test(text);
+}
+
+function creaturePublicSummary(entry, feature, materials = []) {
+  const tier = entry.subkind === 'plant' ? entry.grade || entry.fields?.['品质与层级'] || '品质未明' : `Tier ${entry.tier ?? '未明'}`;
+  return `${tier}；${feature || ecologyPublicFeature(entry)}${materials.length ? `；关联材料：${materials.join('、')}` : ''}`;
+}
+
+function buildRegionalRumorPrompt(rows = [], { regionId = '', subRegionId = '', location = '', weather = '', period = '' } = {}) {
+  if (!rows.length) return '';
+  const context = [weather && '天气=' + weather, period && '时段=' + period].filter(Boolean).join('，');
+  const lines = rows.map((row, index) => {
+    return `- ${index + 1}. ${row.locationTag || '本地'}｜${row.entry.name}；${creaturePublicSummary(row.entry, row.appearance, row.publicMaterials)}`;
+  });
+  return ['【区域生态名录·客观背景】', '- 范围：' + (regionId || '当前大区') + ' / ' + (subRegionId || '当前小区') + '；地点：' + (location || '当地周边') + (context ? '；' + context : '') + '。', '- 说明：以下仅客观列出当前地区近期存在的魔物与植物（层级、核心定义或公开外观、公开关联材料），仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀；是否采纳及如何编排由正文与任务系统自行决定，不强制遭遇或生成 <world_appear>/<books_info>，严禁补写未解锁能力、弱点或隐藏材料，不复读静态远景钩子。', ...lines].join('\n');
+}
+
+function buildCreatureEcologySlice(entry, snapshot, seed = '', allowedIndices = null, { compact = false } = {}) {
+  if (!entry) return '';
+  const view = snapshot?.environment || snapshot || {};
+  const time = view.time || {};
+  const weather = String(view.weather?.label || view.weather?.name || view.activityBase?.label || view.weatherLabel || '');
+  const period = String(time.periodId || view.period || view.periodId || '');
+  const text = [entry.ecology, entry.habitat, entry.classification, entry.fields?.['生态与习性']].filter(Boolean).join(' ');
+  const body = resolveCreaturePhysiologyBody(entry);
+  const safety = Number(view.ecology?.habitatSafety ?? view.ecology?.safety ?? 50);
+  const highRisk = (Number.isFinite(safety) && safety < 35) || Number(entry.tier) >= 5 || /危险|凶|掠食|领主/.test(text);
+  const scores = CREATURE_ECOLOGY_DYNAMIC_SLICES.map((slice, index) => {
+    if (!slice.bodies[body]) return { slice, score: -1, index };
+    let score = slice.cues.test(text) ? 3 : 0;
+    if ([2, 6, 7].includes(index)) score += highRisk ? 0 : 1;
+    if ([3, 4, 7, 9, 11, 13].includes(index)) score += highRisk ? 1 : 0;
+    if (index === 11 && /雨|雪|风|雷|暴|寒|热/.test(weather)) score += 3;
+    if (index === 2 && /night|夜|dusk|黄昏/.test(period)) score += 2;
+    if (index === 3 && /morning|清晨|dawn|黎明|night|夜/.test(period)) score += 1;
+    return { slice, score, index };
+  });
+  const scoped = allowedIndices ? scores.filter(item => allowedIndices.has(item.index)) : scores;
+  const eligible = scoped.filter(item => item.score > 0);
+  // Zero-score states are not fallback candidates: they are semantically unsupported
+  // for this physiology/weather/scene and must never be selected uniformly.
+  const ordered = eligible.sort((a, b) => b.score - a.score || a.index - b.index);
+  const weightedPicks = [];
+  let remaining = [...ordered];
+  for (let draw = 0; draw < 2 && remaining.length; draw += 1) {
+    const total = remaining.reduce((sum, item) => sum + item.score, 0);
+    let cursor = rand01(`ecology-slice:${seed}:${entry.codexId || entry.name}:${draw}`) * total;
+    const pickedIndex = remaining.findIndex(item => (cursor -= item.score) < 0);
+    const index = pickedIndex < 0 ? remaining.length - 1 : pickedIndex;
+    weightedPicks.push(remaining[index].slice);
+    remaining.splice(index, 1);
+  }
+  const actions = weightedPicks.map(item => item.bodies[body]).join('、');
+  if (!actions) return '';
+  if (compact) return `生态动向：${actions}`;
+  const context = [weather && `天气=${weather}`, period && `时段=${period}`].filter(Boolean).join('，') || '当前天气与时段未明确';
+  const camera = ['镜头A·声息先至', '镜头B·局部特写与天光交织', '镜头C·周边连锁反应', '镜头D·鲜活遗痕与远影留白'][Math.floor(rand01(`ecology-camera:${seed}:${entry.codexId || entry.name}`) * 4)];
+  return `生态动态切面（供模型参考发散，${context}）：可选生态池（14类）按需不展开；本轮仅取${actions}；${camera}。自由编排，不强制事件、遭遇或解锁，不泄露未解锁机制，避免复读。`;
+}
+
+function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[],stateLabel='',ecologyState=''}={}) {
   const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].find(value=>typeof value==='string' && value.trim()) || '';
   const fallback=(typeof entry?.silhouette==='string' && entry.silhouette.trim()) || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
   const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
   const weather=String(weatherLabel||'');
+  const state=String(stateLabel || ecologyState || '');
   const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
   let unconditional=null, weatherMatch=null, eventMatch=null;
+  const candidates = { unconditional: [], weather: [], event: [] };
   for(const part of parts){
     const match=/^在\s*(?:\[([^\]]+)\]|“([^”]+)”|「([^」]+)」|([^:：]+))\s*[:：]\s*(.+)$/.exec(part);
     if(!match){ if(!unconditional&&!/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
     const condition=(match[1]||match[2]||match[3]||match[4]||'').trim(), text=match[5].trim();
     if(!text||/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(text)||text.includes(entry?.name||'\u0000'))continue;
-    if(events.has(condition))eventMatch ||= text;
-    else if(condition && weather.includes(condition))weatherMatch ||= text;
+    const [conditionWeather, conditionState] = condition.split(/[·•]/).map(value => value.trim());
+    const stateMatch = conditionState ? state.includes(conditionState) : false;
+    const weatherMatchForBranch = conditionState ? weather.includes(conditionWeather) && stateMatch : false;
+    if(events.has(condition) || events.has(conditionState || '')) candidates.event.push(text);
+    else if(weatherMatchForBranch || (condition && weather.includes(condition))) candidates.weather.push(text);
   }
+  if (unconditional) candidates.unconditional.push(unconditional);
+  const pick = list => list.length ? list[Math.floor(rand01(`remote-hook:${entry?.codexId || entry?.name || ''}:${weather}:${state}:${[...events].join('|')}`) * list.length)] : '';
+  eventMatch = pick(candidates.event); weatherMatch = pick(candidates.weather); unconditional = pick(candidates.unconditional);
   return { text: eventMatch||weatherMatch||unconditional||fallback, matched: Boolean(eventMatch||weatherMatch||unconditional) };
 }
 function buildCompanionPrompt(rows = [], observe) {
@@ -519,9 +687,14 @@ function buildNearCreaturePrompt(entry, pair, litKeys) {
   ].join('\n');
 }
 
-function buildCreatureBluePrompt(entry, litKeys, { unlocked = true } = {}) {
+function buildCreatureBluePrompt(entry, litKeys, { unlocked = true, publicMaterials = [] } = {}) {
   const fragments = entry.fragments || [];
   const lit = new Set(litKeys);
+  if (!fragments.some(item => lit.has(item.key))) {
+    return [`[生灵：${entry.name}（传闻局部认知）] 解锁:名${unlocked ? '已' : '未'}/貌未`,
+      `- 公开传闻：${creaturePublicSummary(entry, null, publicMaterials)}`,
+      '- 仅限耳闻；能力、弱点及隐藏材料未知(???)，禁凭传闻声明<books_info>。'].join('\n');
+  }
   const full = fragments.length > 0 && fragments.every(item => lit.has(item.key));
   const include = item => lit.has(item.key);
   const fields = new Map(fragments.filter(item => item.group === 'field').map(item => [item.key, item]));
@@ -555,8 +728,8 @@ function buildCreatureBluePrompt(entry, litKeys, { unlocked = true } = {}) {
 }
 
 const CREATURE_QUERY_INTENT = /有哪些|名录|图鉴|查询|检索|打听|查一下|盘点|列表|列出/;
-const CREATURE_QUERY_CATEGORY = /传说级|自然|元素|亚龙|不死|异种/g;
-const CREATURE_QUERY_LEVEL = /第\s*([一二三四五六1-6])\s*层级/g;
+const CREATURE_QUERY_CATEGORY = /传说级|自然|元素|魔造|亚龙|不死|异种/g;
+const CREATURE_QUERY_LEVEL = /第\s*([一二三四五六七1-7])\s*层级/g;
 
 function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDraw, weatherBracket) {
   const input = String(text || '').normalize('NFKC');
@@ -565,8 +738,8 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
   const scope = (entries || []).map(entry => entry?.name?.normalize('NFKC')).filter(Boolean)
     .sort((a, b) => b.length - a.length).reduce((query, name) => query.replaceAll(name, ' '), input);
   const categories = new Set(scope.match(CREATURE_QUERY_CATEGORY));
-  const levels = new Set(Array.from(scope.matchAll(CREATURE_QUERY_LEVEL), ([, level]) => '一二三四五六'.includes(level)
-    ? '一二三四五六'.indexOf(level) + 1 : Number(level)));
+  const levels = new Set(Array.from(scope.matchAll(CREATURE_QUERY_LEVEL), ([, level]) => '一二三四五六七'.includes(level)
+    ? '一二三四五六七'.indexOf(level) + 1 : Number(level)));
   if (!categories.size && !levels.size) return '';
   const player = Number(playerTier);
   const cap = Math.min(6, (Number.isFinite(player) && player >= 1 ? Math.floor(player) : 2) + 1);
@@ -649,17 +822,21 @@ function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
     const appearanceUnlocked = row.appearanceUnlocked === undefined ? Boolean(row.unlocked) : row.appearanceUnlocked === true;
     const nameState = nameUnlocked ? '已' : '未';
     const appearanceState = appearanceUnlocked ? '已' : '未';
-    return `${entry.category || entry.classification || '生物'}|${entry.name}|${hookText}|${state}|解锁:名${nameState}/貌${appearanceState}`
+    const anonymousPlant = entry.subkind === 'plant' && !nameUnlocked;
+    return `${anonymousPlant ? '植物' : entry.category || entry.classification || '生物'}|${anonymousPlant ? plantRemoteKey(entry) : entry.name}|${hookText}|${state}|解锁:名${nameState}/貌${appearanceState}`;
   });
-  return lines.length ? `${WORLD_APPEAR_RULE_TEXT}\n${lines.join('\n')}` : '';
+  const remoteRule = candidates.some(row => row?.entry?.subkind === 'plant' && !(row.nameUnlocked ?? row.unlocked))
+    ? '\n植物的「远植-」编号仅用于标签，声明时原样填入名字栏，正文只写远景，不写编号或真名。' : '';
+  return lines.length ? `${WORLD_APPEAR_RULE_TEXT}${remoteRule}\n${lines.join('\n')}` : '';
 }
 function appendCreatureBlueLines(prompt, lines) {
   if (!lines.length) return prompt;
   const boundary = '- 被动提及只作谈资、见闻或既有在场对象描写，不得凭空刷新魔物。';
-  const text = `${CREATURE_BLUE_RULE}\n${boundary}\n${lines.join('\n')}`;
+  const rumorsOnly = lines.every(line => line.includes('\n- 公开传闻：'));
+  const text = [rumorsOnly ? '' : CREATURE_BLUE_RULE, boundary, ...lines].filter(Boolean).join('\n');
   const body = prompt.replace(`\n${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`, '\n</creature_ecology>');
   return body ? body.replace('</creature_ecology>', () => `${text}\n</creature_ecology>`)
-    : `<creature_ecology>\n${CREATURE_PROMPT_RULE}\n${text}\n</creature_ecology>`;
+    : `<creature_ecology>\n${rumorsOnly ? '' : `${CREATURE_PROMPT_RULE}\n`}${text}\n</creature_ecology>`;
 }
 function appendCreatureDisclosureRule(prompt) {
   return prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT) && !prompt.includes(BOOKS_INFO_RULE_TEXT)
@@ -674,6 +851,10 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     `- 前台可见：外形(${entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动'}) | 体型(远处难以判明) | 栖息地(仅见当前地点痕迹)`,
     '- 认知限制：解锁状态=真名未解锁/外观特征未解锁；仅参考远景轮廓，不代表已近观或正式收录；其余维度全未知(???)，严禁点破真名、能力或触发<char_info>。'
   ].join('\n'));
+  if (entry && !revealed && opts.wildSighting !== false && entry.subkind !== 'plant') {
+    const ecologySlice = buildCreatureEcologySlice(entry, opts.snapshot, opts.ecologySeed || '');
+    if (ecologySlice) sections.push(ecologySlice);
+  }
   if (entry) opts.observe?.(entry, sections[0], 'encounter');
   const seen = new Set(entry ? [entry.name] : []);
   const blues = [];
@@ -778,14 +959,23 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const pair = resolveWeatherBracket(bracketSpec);
     const additionalNear = revealedEntries.filter(entry => entry !== foreground);
     const wildText=buildCreaturePrompt(foreground,pair,{
-      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions: mentions.map(row => ({ ...row, unlocked: true })),query,observe, deferDisclosureRule:true,
+      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions: mentions.map(row => ({ ...row, unlocked: true })),query,observe, snapshot, ecologySeed: `${snapshot?.seed || ''}|${snapshot?.environment?.location?.regionId || snapshot?.location?.regionId || ''}|${turnIndex || msgId || 0}`, deferDisclosureRule:true,
+      wildSighting: Boolean(selected && foreground === selected && getCreaturePoolGateMode(snapshot) === 'wild' && !creatureCompanionSite(snapshot).human),
       nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n')
     });
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
+    const { regionId, subRegionId, raw: location } = creatureRumorLocation(snapshot);
+    const rumorView = snapshot.environment || snapshot;
+    const rumorTime = rumorView.time || snapshot.time || {};
+    const rumorContext = { regionId, subRegionId, location,
+      weather: rumorView.weather?.label || rumorView.weather?.name || rumorView.weatherLabel || snapshot.currentSubRegion?.base?.label || snapshot.currentRegion?.base?.label || '',
+      period: PERIOD_LABELS[rumorTime.periodId] || rumorTime.periodId || rumorTime.period || '' };
+    const rumorExcluded = [foreground, selected, resident, ...revealedEntries, ...mentions.map(row => row.entry)]
+      .filter(Boolean).map(entry => entry.codexId);
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, worldAppearEntry: !near && !reveal ? selected : null, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
+    return { view, enabled: state.enabled, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, worldAppearEntry: !near && !reveal ? selected : null, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
@@ -807,5 +997,5 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext, evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
 };

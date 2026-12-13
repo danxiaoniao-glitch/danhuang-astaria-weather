@@ -1,0 +1,104 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { ecologyWire } = require('./eco_wire_fixture');
+const { estimateTextTokens } = require('../src/bridge');
+const { ecologyPublicFeature, parseCreatureEntries, parseWorldAppearAndBooksInfoTags, plantRemoteKey, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT } = require('../src/creatures');
+const { buildCreatureBluePrompt } = require('../src/creaturePool');
+const { buildPlantEcologySlice, computeRegionalPlantRumorPool, parseW3ResourceEntries } = require('../src/floraMaterialPool');
+const { PLANT_WILD_SIGHTING_SLICES } = require('../src/catalog/creatureEcologyCatalog');
+const { worldbook } = require('./pack5in1_turn_fixture');
+const { plants } = parseW3ResourceEntries(worldbook);
+const marker = '【区域生态名录·客观背景】';
+const roster = text => text.split(marker)[1].split('</creature_ecology>')[0];
+const woke = vars => vars.astaria_weather_history.at(-1).domains.material.wake.passiveKeys;
+
+test('daily and news turns inject a bounded, named background without a random or passive hit', async () => {
+  for (const [message, count] of [['出发。', 1], ['在酒馆看看公告栏的采药委托。', 2]]) {
+    const { vars, api } = await ecologyWire({ message });
+    assert.equal(api.domains.getCatalog('creature').all.length, 154);
+    assert.equal(api.domains.getCatalog('material').plants.length, 43);
+    const text = vars.astaria_creature_inject.text;
+    assert.ok(text.startsWith(`<creature_ecology>\n${marker}`));
+    assert.equal(text.split(marker).length, 2);
+    assert.equal(vars.astaria_inject_material.text, '');
+    assert.deepEqual(woke(vars), []);
+    assert.match(text, /仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀/);
+    assert.doesNotMatch(text, /当地植株|切面参考|xerophytic_volcanic|、无、|近郊·大陆外海岸线地区与近海/);
+    const rows = api.domains.getEvaluatedState('material').plantRumorRows;
+    assert.equal(rows.length, count);
+    assert.equal(plants.filter(row => text.includes(`｜${row.name}；`)).length, count);
+    for (const { entry } of rows) {
+      assert.ok(text.includes(`｜${entry.name}；${entry.grade}；`));
+      assert.ok(!api.codex.getDomainCodex('plant').unlocked[entry.id]);
+    }
+    for (const { label } of Object.values(PLANT_WILD_SIGHTING_SLICES)) assert.ok(!text.includes(label));
+    assert.match(text, /苍羽隼；Tier 2；以高速俯冲和精准猎杀闻名.*关联材料：苍羽隼落羽、苍羽隼爪/);
+  }
+});
+
+test('four named monsters plus a plant deliver 2+1 inside the default 800-token incremental budget and retain receipts', async () => {
+  const { vars, api } = await ecologyWire({ message: '打听云帆信鸥、暴潮海龙、月之麋鹿、诺斯加德大雪熊和迷迭香。' });
+  const text = vars.astaria_creature_inject.text, material = vars.astaria_inject_material.text;
+  const delivery = api.domains.getEvaluatedState('material').virtualGreenLight;
+  assert.equal(delivery.creatureText, text);
+  assert.deepEqual(woke(vars), delivery.greenLightKeys);
+  assert.equal(woke(vars).filter(key => key.startsWith('creature:monster:')).length, 2);
+  assert.equal(woke(vars).filter(key => key.startsWith('creature:plant:')).length, 1);
+  const passive = text.replace(/【区域生态名录·客观背景】[\s\S]*?(?=<\/creature_ecology>)/, '');
+  assert.ok(estimateTextTokens(passive) + estimateTextTokens(material) <= 800);
+  assert.match(passive, /北境淳朴民生保持着奇妙的共生默契/);
+  assert.match(passive, /云帆信鸥.*解锁:名未\/貌未\n- 公开传闻：Tier 2；.*关联材料：信鸥脱落云羽、鸥鸣骨/);
+  assert.match(material, /迷迭香.*解锁:名未\/貌未/);
+  for (const forbidden of [BOOKS_INFO_LOCKED_SECTION_TEXT, BOOKS_INFO_RULE_TEXT, '、无、', '海岸、海洋、空域、城镇、圣地']) assert.ok(!(text + material).includes(forbidden));
+  for (const row of delivery.receipts) {
+    const entry = api.domains.getCatalog(row.ref.subkind === 'plant' ? 'material' : 'creature').all
+      .find(item => (item.codexId || item.id) === row.ref.entryId);
+    assert.ok(!roster(text).includes(`｜${entry.name}；`));
+  }
+});
+
+test('simultaneous far sightings beat named wakes; accepted wakes beat a fresh background draw', async () => {
+  const { vars, api } = await ecologyWire({ location: '世界树地区', seed: 'v51-3', message: '提到余烬跳火、血根草、林鹿、夜莺草。' });
+  const text = vars.astaria_creature_inject.text, material = vars.astaria_inject_material.text;
+  const state = api.domains.getEvaluatedState('material');
+  assert.equal(state.plantFar.name, '血根草');
+  assert.match(text, /元素\|余烬跳火\|/);
+  assert.match(material, /植物\|远植-[a-z0-9]+\|[^|]+；切面参考:[^|]+\|尚未解锁\|解锁:名未\/貌未/);
+  assert.doesNotMatch(material, /血根草|药用|特性与用途|剥开|烘烤|xerophytic_volcanic/);
+  const key = plantRemoteKey(state.plantFar);
+  const parsed = parseWorldAppearAndBooksInfoTags(`<world_appear>${key}</world_appear><books_info>${key}|外观特征</books_info>`, [state.plantFar]);
+  assert.deepEqual(parsed.worldAppear, [state.plantFar]);
+  assert.deepEqual(parsed.booksInfo, []);
+  assert.equal(woke(vars).length, 2);
+  assert.match(text, /林鹿（传闻局部认知/);
+  assert.match(material, /【植物｜夜莺草】/);
+  assert.doesNotMatch(roster(text), /余烬跳火|血根草|林鹿|夜莺草/);
+  assert.doesNotMatch(woke(vars).join('\n'), /余烬跳火|血根草/);
+});
+
+test('plant rotation keeps seen rows eligible, honors exclusions and habitat-gates substrate and dew', () => {
+  const wheat = plants.find(entry => entry.name === '丰收祝圣金麦');
+  const site = { location: { regionId: 'solentis', subRegionId: 'solentis_throne', raw: '索伦蒂斯王城' }, time: { month: 5, totalDays: 4 } };
+  const draw = (day, options) => computeRegionalPlantRumorPool(plants, { ...site, time: { ...site.time, totalDays: day } }, { broad: true, ...options }).map(row => row.entry.id);
+  const first = draw(4);
+  assert.equal(first.length, 2);
+  assert.deepEqual(draw(5, { seenIds: first }), first);
+  assert.ok(draw(4, { excluded: new Set(first) }).every(id => !first.includes(id)));
+  assert.ok(new Set(Array.from({ length: 24 }, (_, i) => draw(i)).flat()).size > 2);
+  assert.deepEqual(draw(4, { sourceBlocked: () => true }), []);
+  const slices = (entry, raw) => new Set(Array.from({ length: 256 }, (_, i) => buildPlantEcologySlice(entry, { location: { raw } }, `s${i}`).key));
+  assert.ok(!slices(wheat, '普通农田').has('substrate_frame'));
+  assert.ok(!slices(wheat, '草地').has('substrate_frame'));
+  assert.ok(!slices({ ...wheat, ecologicalTraits: ['xerophytic_volcanic'] }, '火山').has('dew_rain_frost'));
+  assert.equal(slices({ ...wheat, fields: { 出现地貌: '岩壁' } }, '遗迹石壁').size, 7);
+});
+
+test('public summaries prefer nature, fall back to appearance, and never copy drop prose', () => {
+  const deer = parseCreatureEntries(worldbook).find(entry => entry.name === '月之麋鹿');
+  assert.match(ecologyPublicFeature(deer), /具庇护弱小鹿群的天性/);
+  const row = { ...deer, fields: { 核心定义: '无', 外观特征: '浅灰色', 材料价值: '秘密掉落' } };
+  const card = buildCreatureBluePrompt(row, [], { unlocked: false });
+  assert.match(card, /浅灰色/);
+  assert.doesNotMatch(card, /秘密掉落|尚未解锁/);
+});
