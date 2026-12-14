@@ -106,7 +106,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     getExtensionStatus, attachRuntime: attachExtensions, releaseExtensions, syncManifests } = createTurnExtensionService(options, { syncLatest, policyFor, scheduleNearDomainCleanup });
   const environment = createTurnEnvironmentService(options, { syncManifests, journalFloor, getChatRevision: () => chatRevision, enqueueTurn,
     hasInvalidFloor: () => firstInvalidFloor != null, runSyncLatest, varsNow,
-    publishApi: topics => publishApi(topics), effectiveMaxFloor, getMeteorDays: () => currentMeteorDays });
+    publishApi: topics => publishApi(topics), effectiveMaxFloor, getMeteorDays: () => currentMeteorDays,
+    isWeatherEnabled: () => policyFor('weather').enabled !== false });
   const { computeForMessage, resolveTurnTiming, refreshCatalog } = environment;
   const { operations, memoApi, store } = createTurnRuntimeActions(options, { varsNow, publishApi: topics => publishApi(topics), computeForMessage, syncLatest, effectiveMaxFloor,
     triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
@@ -462,8 +463,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       const autoMintMemo = prefsStore.get('modMemoAutoCollect');
       const codexRes = recordCodexFromSnapshot(h, snap, {
         aiTexts: completedAssistant ? [message.message ?? message.mes ?? ''] : [],
-        loreCatalog: STATE.catalog,
-        phenologyEntries: domains.getCatalog('phenology')?.all,
+        loreCatalog: policyFor('weather').enabled ? STATE.catalog : null,
+        phenologyEntries: policyFor('phenology').enabled ? domains.getCatalog('phenology')?.all : [],
         deliveredEntries,
         weatherBracket: turnCtx.prefs.weatherBracket,
         msgId,

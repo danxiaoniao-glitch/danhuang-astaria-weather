@@ -1,5 +1,5 @@
 const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createDomainStorageRegistry, registerDomainStorage, domainStorageJournalKeys,
-  resolveDomainJournalKey, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy } = require('./storageAdapter');
+  resolveDomainJournalKey, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy, loadWeatherEnabled, saveWeatherEnabled } = require('./storageAdapter');
 const { loadChasePins } = require('./bridge');
 const { loadCreatureJournal, replayCreatureJournal } = require('./creatureJournal');
 const { domainFrozenDto } = require('./domainRegistry');
@@ -103,11 +103,14 @@ function createPoolCodexService(domains, storage, legacy = {}) {
 function createLegacyPoolAdapters(host, creature, prefs, writePreference) {
   return {
     weather: {
-      read: () => ({ enabled: true, modes: Object.fromEntries([
+      read: () => ({ enabled: loadWeatherEnabled(host), modes: Object.fromEntries([
         ...loadChasePins(host).items.map(({ name }) => [name, 'up']),
         ...loadBlacklist(host).map(name => [name, 'down'])
       ]), mutedIds: loadMutedPool(host), global: loadPoolPolicy(host) }),
-      write: patch => { if (patch.global) savePoolPolicy(host, patch.global); }
+      write: patch => {
+        if (patch.enabled !== undefined) saveWeatherEnabled(host, patch.enabled !== false);
+        if (patch.global) savePoolPolicy(host, patch.global);
+      }
     },
     creature: {
       read: () => ({ enabled: creature.enabled, modes: creature.poolModes, mutedIds: creature.mutedIds, global: loadPoolPolicy(host) }),

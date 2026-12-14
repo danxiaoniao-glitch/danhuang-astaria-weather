@@ -294,11 +294,12 @@ function buildPromptResult(snapshot, extraOpts) {
   const catalogByName = opt.loreCatalog && opt.loreCatalog.byName ? opt.loreCatalog.byName : null;
   const isAstroHidden = nm => Boolean(hiddenSet.has(nm) || (catalogByName && catalogByName[nm] && catalogByName[nm].disabled));
 
+  const specialWeatherOff = snapshot.specialWeatherEnabled === false;
   const lines = [];
   lines.push('<weather_current>');
   const timeMode=bridgeTimeMode(snapshot);
   const provisional=timeMode==='provisional';
-  if(timeMode==='confirmed')lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  if(timeMode==='confirmed')lines.push(specialWeatherOff ? '[系统接管声明] 依本栏天气描写，严禁推翻重抽。' : '[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
   else if(provisional)lines.push('以下由参考日期推算的天色、节日、月相与其他环境变化均为背景参考。');
   const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
   const shortDay = String(t.weekday || '').replace(/^星期/, '周');
@@ -328,7 +329,7 @@ function buildPromptResult(snapshot, extraOpts) {
   const auditWeather = (hit, text, scope, channel = 'random_pool') => {
     if (auditItems) auditItems.push({ domain: 'weather', name: hit.name, channel, scope, fragments: [text] });
   };
-  if (!loc.sanctuary) {
+  if (!specialWeatherOff && !loc.sanctuary) {
     if (reg.special && reg.special.kind !== 'disaster') {
       lines.push(`大区天象: ${reg.special.name}（${reg.special.summary}）`);
       auditWeather(reg.special, lines.at(-1), 'macro');
@@ -339,7 +340,7 @@ function buildPromptResult(snapshot, extraOpts) {
     }
   }
 
-  const globalList = Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena : [];
+  const globalList = !specialWeatherOff && Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena : [];
   if (globalList.length) {
     lines.push(`全大陆共鸣: ${globalList.map(g => `${g.name}${g.summary ? `（${g.summary}）` : ''}`).join('；')}`);
     globalList.forEach(g => {
@@ -351,7 +352,7 @@ function buildPromptResult(snapshot, extraOpts) {
     });
   }
 
-  if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
+  if (!specialWeatherOff && snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
     lines.push(`局部天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
     auditWeather(snapshot.localSurprise, lines.at(-1), 'local');
     if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
@@ -392,15 +393,17 @@ function buildPromptResult(snapshot, extraOpts) {
   }
 
   const bPair = resolveWeatherBracket(opt.bracketPair);
-  if (snapshot.chasedNames && snapshot.chasedNames.length) {
+  if (!specialWeatherOff && snapshot.chasedNames && snapshot.chasedNames.length) {
     lines.push(`寻象追寻中: ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}(已加权,禁强降)`);
   }
   const realismMode = (opt.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
-  lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   const phenology = opt.phenology?.picked ?? (!opt.phenology?.sampled ? opt.phenology?.active?.[0] : null);
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
+  if (!specialWeatherOff || phenomenonText) {
+    lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
+  }
   if (phenomenonText) {
     lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
     auditItems?.push({ domain: 'phenology', name: phenology.name, channel: opt.phenology?.picked ? 'random_pool' : 'phenology_context',
@@ -412,7 +415,7 @@ function buildPromptResult(snapshot, extraOpts) {
 
   const fullDeliveredNames = [];
 
-  for (const sr of includeSubBrief ? subList : []) {
+  for (const sr of (!specialWeatherOff && includeSubBrief) ? subList : []) {
     const entry = sr.special?.entry;
     if (!entry || sr.isHere || sr.id === loc.subRegionId || triggeredEntries.some(e => e.name === entry.name)) continue;
     triggeredEntries.push(entry);
@@ -595,6 +598,7 @@ function buildCompactSnapshot(snapshot) {
     effectiveMageBias: snapshot.effectiveMageBias || { temp: 0, moist: 0, magic: 0 },
     chasedNames: Array.isArray(snapshot.chasedNames) ? snapshot.chasedNames : [],
     chasePins: Array.isArray(snapshot.chasePins) ? snapshot.chasePins : [],
+    specialWeatherEnabled: snapshot.specialWeatherEnabled !== false,
     localSurprise: snapshot.localSurprise ? {
       kind: snapshot.localSurprise.kind,
       tier: snapshot.localSurprise.tier,

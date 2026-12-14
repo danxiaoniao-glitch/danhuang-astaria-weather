@@ -448,11 +448,12 @@ function computeRegionSubRegions(regionId, ctx) {
   const locInfo = o.locInfo || null;
   const regBias = o.regBias || null;
   const globalSet = new Set(Array.isArray(o.globalNames) ? o.globalNames : []);
+  const specialWeatherEnabled = o.specialWeatherEnabled !== false;
 
   const scheduleSubId = reg.subRegions.find(sr => sr.id === locInfo?.subRegionId)?.id || reg.subRegions[0].id;
   return reg.subRegions.map((sr, index) => {
     const { axes, srLoc, srCel, rawBase, combinedBias } = o.rawRegion?.subRegions[index] || computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, o.extension);
-    const macroPlan = srLoc.isolatedSky?null:buildRegionSpecialPlan(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
+    const macroPlan = (!specialWeatherEnabled || srLoc.isolatedSky) ? null : buildRegionSpecialPlan(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
     let special = executeWeatherPlan(macroPlan, rand01(`${seed}|${reg.id}|${sr.id}|${parsed.totalSlots}|spec`),
       o.auditDraws, { channel: 'macro', regionId, subRegionId: sr.id });
     const base = resolvePhenomenonBaseOverride(special, rawBase, parsed, srCel);
@@ -464,7 +465,7 @@ function computeRegionSubRegions(regionId, ctx) {
       extension: o.extension, worldSeed: seed, subRegionId: sr.id, curBase: rawBase, curCel: srCel,
       subWhiteNight: srLoc.whiteNightPossible, isolatedSky: srLoc.isolatedSky, siteCelestial: envSiteCelestialOpts(srLoc, eternalNight)
     }));
-    const forecastSchedule = sr.id === locInfo?.subRegionId && rawSchedule?.forecastNext?.length
+    const forecastSchedule = specialWeatherEnabled && sr.id === locInfo?.subRegionId && rawSchedule?.forecastNext?.length
       ? weatherProjectForecastSchedule(rawSchedule, { seed, region: effGeoRegionForSite(reg, sr), locInfo: srLoc,
         localLocInfo: sr.id === locInfo?.subRegionId ? (locInfo.explicitSubRegionId ? locInfo : { ...locInfo, geoScopeSubRegionId: null }) : srLoc, eternalNight,
         loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, globalNames: [] }) : rawSchedule;
@@ -511,8 +512,10 @@ function computeWorldWeather(params) {
     chasePins = [],
     msgId = null,
     mageBias = null,
+    specialWeatherEnabled = true,
     extension, auditInjection = false
   } = params || {};
+  const specialEnabled = specialWeatherEnabled !== false;
 
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
   const parsed=timing.time;
@@ -593,7 +596,8 @@ function computeWorldWeather(params) {
       auditDraws,
       regBias,
       extension,
-      globalNames: []
+      globalNames: [],
+      specialWeatherEnabled: specialEnabled
     });
     const repSub = (isCurrentMacro && subRows.find(s => s.isHere)) || subRows[0] || null;
     const subMeta = repSub && Array.isArray(region.subRegions) ? (region.subRegions.find(x => x.id === repSub.id) || region.subRegions[0]) : null;
@@ -616,13 +620,13 @@ function computeWorldWeather(params) {
     const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight, ...envSiteCelestialOpts(repLoc||{isArcticSpot:region.id==='exile_frozen'},eternalNight) });
 
     const macroBase = repSub ? null : pickBaseWeather(seedScope, region, parsed, axes, { eternalNight, whiteNight: Boolean(repLoc?.whiteNightPossible) });
-    const macroPlan = repSub ? null : buildRegionSpecialPlan(seed, region, parsed, macroBase, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
+    const macroPlan = (repSub || !specialEnabled) ? null : buildRegionSpecialPlan(seed, region, parsed, macroBase, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
     const special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`),
       auditDraws, { channel: 'macro', regionId: region.id, subRegionId: null });
     const base = repSub ? repSub.base : resolvePhenomenonBaseOverride(special, macroBase, parsed, regCel);
 
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
-    const localPlan = weatherIsActiveDisaster(special)||(isCurrentMacro&&locInfo.isolatedSky) ? null : buildLocalSurprisePlan(seed,
+    const localPlan = (!specialEnabled || weatherIsActiveDisaster(special) || (isCurrentMacro && locInfo.isolatedSky)) ? null : buildLocalSurprisePlan(seed,
       isCurrentMacro ? currentRuleLocation : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
       loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet, Boolean(auditDraws && isCurrentMacro));
     if (isCurrentMacro) {
@@ -683,35 +687,37 @@ function computeWorldWeather(params) {
       entry: entry || null
     });
   };
-  for (const e of locInfo.isolatedSky?[]:Object.values(loreCatalog?.byName || {})) {
-    const r=weatherSpecOf(e);
-    if (!mutedSet.has(e.name) && weatherFixedGlobalVisible(e,cel,{time:parsed,location:locInfo})) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
-  }
-  const specSpreadCounts = {};
-  Object.values(regions).forEach(r => {
-    const sp = r && r.special;
-    if (!sp || sp.kind === 'disaster') return;
-    specSpreadCounts[sp.name] = (specSpreadCounts[sp.name] || 0) + 1;
-  });
-  (locInfo.isolatedSky?[]:Object.keys(specSpreadCounts)).forEach(spName => {
-    const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[spName];
-    const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= Math.min(13,REGIONS.length)) || ent.tier === 'mana' || ent.tier === 'celestial'));
-    if (isContinentScope && !ent.geoScope?.subRegionIds.length && specSpreadCounts[spName] >= 6) {
-      addGlobalItem(ent, spName, (ent && ent.iconKey) || 'celestial', `${spName}·全大陆共见`);
-      Object.values(regions).forEach(r => {
-        if (r && r.special && r.special.name === spName) {
-          r.special = Object.assign({}, r.special, { isGlobalBanner: true });
-        }
-        if (r && Array.isArray(r.subRegions)) {
-          r.subRegions.forEach(sr => {
-            if (sr && sr.special && sr.special.name === spName) {
-              sr.special = Object.assign({}, sr.special, { isGlobalBanner: true });
-            }
-          });
-        }
-      });
+  if (specialEnabled) {
+    for (const e of locInfo.isolatedSky?[]:Object.values(loreCatalog?.byName || {})) {
+      const r=weatherSpecOf(e);
+      if (!mutedSet.has(e.name) && weatherFixedGlobalVisible(e,cel,{time:parsed,location:locInfo})) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
     }
-  });
+    const specSpreadCounts = {};
+    Object.values(regions).forEach(r => {
+      const sp = r && r.special;
+      if (!sp || sp.kind === 'disaster') return;
+      specSpreadCounts[sp.name] = (specSpreadCounts[sp.name] || 0) + 1;
+    });
+    (locInfo.isolatedSky?[]:Object.keys(specSpreadCounts)).forEach(spName => {
+      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[spName];
+      const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= Math.min(13,REGIONS.length)) || ent.tier === 'mana' || ent.tier === 'celestial'));
+      if (isContinentScope && !ent.geoScope?.subRegionIds.length && specSpreadCounts[spName] >= 6) {
+        addGlobalItem(ent, spName, (ent && ent.iconKey) || 'celestial', `${spName}·全大陆共见`);
+        Object.values(regions).forEach(r => {
+          if (r && r.special && r.special.name === spName) {
+            r.special = Object.assign({}, r.special, { isGlobalBanner: true });
+          }
+          if (r && Array.isArray(r.subRegions)) {
+            r.subRegions.forEach(sr => {
+              if (sr && sr.special && sr.special.name === spName) {
+                sr.special = Object.assign({}, sr.special, { isGlobalBanner: true });
+              }
+            });
+          }
+        });
+      }
+    });
+  }
 
   const hiddenLoreSet = new Set(Array.from(mutedSet));
   if (loreCatalog && loreCatalog.byName) {
@@ -728,9 +734,11 @@ function computeWorldWeather(params) {
     const c = getCelestialState(dt, envSiteCelestialOpts(locInfo,eternalNight));
     const tags = [];
     if (dt.festival) tags.push(dt.festival);
-    for (const { name, gate, label, requiresDarkSeason } of WEATHER_CELESTIAL_HIGHLIGHTS) {
-      const signal = weatherSignal(c,gate);
-      if (signal && !(requiresDarkSeason && c.arcticWhiteNight) && !isAstroNameHidden(name)) tags.push(label || signal);
+    if (specialEnabled) {
+      for (const { name, gate, label, requiresDarkSeason } of WEATHER_CELESTIAL_HIGHLIGHTS) {
+        const signal = weatherSignal(c,gate);
+        if (signal && !(requiresDarkSeason && c.arcticWhiteNight) && !isAstroNameHidden(name)) tags.push(label || signal);
+      }
     }
     if (tags.length) {
       upcomingCelestial.push({
@@ -773,8 +781,9 @@ function computeWorldWeather(params) {
     isWeatherMage,
     hasMageBias,
     effectiveMageBias,
-    chasedNames: Array.from(localChased),
-    chasePins: annotatedPins,
+    chasedNames: specialEnabled ? Array.from(localChased) : [],
+    chasePins: specialEnabled ? annotatedPins : [],
+    specialWeatherEnabled: specialEnabled,
     regions,
     currentRegion: curRegState,
     currentSubRegion,
@@ -1088,6 +1097,7 @@ function getEntryAxisTarget(entry, reg, cel, dt) {
 
 function createWeatherDomain() {
   return { id: 'weather', label: '气象', version: 1, capabilities: ['wakeCatalog','weatherImpactSource'],
+    injectionSlot: { allowWhenDomainDisabled: true },
     codexViews: [{ id: 'weather', domain: 'weather', label: '天象', kind: 'weather', capabilities: ['codex','search','prewarm'] }],
     impactSources({ snapshot, catalog }) {
       const local = snapshot.currentSubRegion || snapshot.currentRegion;
@@ -1097,7 +1107,8 @@ function createWeatherDomain() {
         .map(hit => catalog?.byName?.[hit.name]).filter(Boolean);
     },
     worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
-    evaluate: ({ envView }) => ({ environment: envView }) };
+    evaluate: ({ envView }) => ({ environment: envView, specialWeatherEnabled: true }),
+    evaluateSilent: ({ envView }) => ({ environment: envView, specialWeatherEnabled: false }) };
 }
 
 module.exports = { createWeatherDomain, weatherFixedGlobalVisible, isWeatherGlobalFixedActive,

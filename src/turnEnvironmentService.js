@@ -25,7 +25,7 @@ function turnApiBiomeLexScan(raw, tags = []) {
   return biomeLexScan(raw, tags);
 }
 function createTurnEnvironmentService(options, { syncManifests, journalFloor, getChatRevision, enqueueTurn, hasInvalidFloor, runSyncLatest, varsNow,
-  publishApi, effectiveMaxFloor, getMeteorDays }) {
+  publishApi, effectiveMaxFloor, getMeteorDays, isWeatherEnabled = () => true }) {
   const { prefsStore, STATE, domains, chatVars, isActive, h, reportWorldbooks, environmentExtensions,
   phenologyExtensions } = options;
   const { readStatData, getOrCreateSeed, readOpeningHint, readRecentUserMessages, getEternalOverride,
@@ -223,6 +223,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
       chasePins: pins.items,
       msgId,
       mageBias: getMageBias(),
+      specialWeatherEnabled: isWeatherEnabled() !== false,
       auditInjection
     });
     return { ...weatherSnapshot, ephemeris: loreScannerEvaluateEphemeris(ephemerisRows, statData, getMeteorDays()) };

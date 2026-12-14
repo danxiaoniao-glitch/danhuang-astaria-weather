@@ -163,7 +163,6 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       isDomainEnabled: id => policyFor(id).enabled,
       async setDomainEnabled(id, enabled) {
         if (id === 'creature') return operations.setCreatureEnabled(enabled);
-        if (id === 'weather') throw new Error('Weather chassis is always enabled');
         pools.patchPolicy(id, { enabled: Boolean(enabled) });
         if (id === 'material' && !enabled) await scheduleNearDomainCleanup(id);
         await resync();

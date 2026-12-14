@@ -142,7 +142,7 @@ test('散装/WS、分卷、无前缀档案回退、来源隔离与入册门控',
   assert.ok(loose.geoScope.subRegionIds.length);
   assert.equal(poolAdmMatchGeo(loose.geoScope, { subRegionId: loose.geoScope.subRegionIds[0] }), true);
   assert.equal(poolAdmMatchGeo(loose.geoScope, { subRegionId: 'unrelated' }), false);
-  assert.equal(loose.imageUrl, undefined);
+  assert.equal(loose.imageUrl, '');
   assert.equal(loose.impactText, undefined);
   assert.equal(loose.remoteHook, undefined);
   assert.deepEqual(selectBookBinding(loose, { raw: '行商' }), { name: '档案印本', quality: '史诗', appearance: '封面的铭记：铅字；油墨。' });
@@ -204,4 +204,30 @@ test('刊期严格拒绝无效格式，跟随 30 日历月、显式星期与待�
   assert.equal(isBookPublishedToday('每周日', nextDay), true);
   assert.equal(isBookPublishedToday('每月1日', { time: nextDay, timeProvisional: true }), false);
   assert.equal(isBookPublishedToday('每日清晨', null), false);
+});
+
+test('书籍可选图鉴配图外链解析：支持四字段别名、清洗直链并过滤非法协议', () => {
+  const withImg = parseBookEntries([{
+    ...standalone,
+    content: standalone.content.replace('装帧与版本: 档案印本（史诗）', '装帧与版本: 档案印本（史诗）\n  图鉴配图: https://i.ibb.co/demo/book-cover.png')
+  }])[0];
+  assert.equal(withImg.imageUrl, 'https://i.ibb.co/demo/book-cover.png');
+  assert.deepEqual(withImg.imageUrls, ['https://i.ibb.co/demo/book-cover.png']);
+
+  const withAlias = parseBookEntries([{
+    ...standalone,
+    content: standalone.content.replace('装帧与版本: 档案印本（史诗）', '装帧与版本: 档案印本（史诗）\n  插图: ![封面](http://cdn.example.org/cover.jpg)')
+  }])[0];
+  assert.equal(withAlias.imageUrl, 'http://cdn.example.org/cover.jpg');
+
+  const withInvalid = parseBookEntries([{
+    ...standalone,
+    content: standalone.content.replace('装帧与版本: 档案印本（史诗）', '装帧与版本: 档案印本（史诗）\n  配图: javascript:alert(1)')
+  }])[0];
+  assert.equal(withInvalid.imageUrl, '');
+  assert.deepEqual(withInvalid.imageUrls, []);
+
+  const withoutImg = parseBookEntries([standalone])[0];
+  assert.equal(withoutImg.imageUrl, '');
+  assert.deepEqual(withoutImg.imageUrls, []);
 });

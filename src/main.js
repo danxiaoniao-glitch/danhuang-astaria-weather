@@ -69,7 +69,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const wakeLocks = TOP.navigator?.locks;
   const prefsStore = createSharedPrefsStore(layout, {
     modCreature: {
-      read: () => readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
+      read: () => readCreaturePreference(CREATURE_ENABLED_KEY, true) !== false,
       write: value => writeCreaturePreference(CREATURE_ENABLED_KEY, value === true)
     },
     pureChassisMode: { read: () => loadPureChassisMode(h), write: value => savePureChassisMode(h, value) },

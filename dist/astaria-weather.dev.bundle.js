@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-f1223bda';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-056164dd';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -2531,6 +2531,7 @@ const STORAGE_PURE_CHASSIS_KEY = '__astaria_weather_pure_chassis__';
 const STORAGE_BLACKLIST_KEY = '__astaria_weather_blacklist__';
 const STORAGE_MUTED_POOL_KEY = '__astaria_weather_muted_pool__';
 const STORAGE_POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
+const WEATHER_ENABLED_KEY = '__astaria_weather_enabled__';
 function getBridgeStorage(host) { return resolveAstariaStorage(host); }
 function storageAdapterReadJsonArray(host, key, memoryKey, limit) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {}), st = getBridgeStorage(h);
@@ -2569,6 +2570,22 @@ function loadMutedPool(host) { return storageAdapterReadJsonArray(host, STORAGE_
 function saveMutedPool(host, list) { return storageAdapterWriteJson(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', list, 200); }
 function toggleMutedPool(host, name) { const clean = String(name || '').trim(), cur = loadMutedPool(host); if (!clean) return { items: cur, muted: false }; const exists = cur.includes(clean); return { items: saveMutedPool(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), muted: !exists }; }
 function clearMutedPool(host) { return saveMutedPool(host, []); }
+function loadWeatherEnabled(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    const raw = getBridgeStorage(h)?.getItem(WEATHER_ENABLED_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch (e) {}
+  return typeof h.__awWeatherEnabledMem === 'boolean' ? h.__awWeatherEnabledMem : true;
+}
+function saveWeatherEnabled(host, enabled) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const next = enabled !== false;
+  h.__awWeatherEnabledMem = next;
+  try { getBridgeStorage(h)?.setItem(WEATHER_ENABLED_KEY, next ? 'true' : 'false'); } catch (e) {}
+  return next;
+}
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
@@ -10642,11 +10659,12 @@ function computeRegionSubRegions(regionId, ctx) {
   const locInfo = o.locInfo || null;
   const regBias = o.regBias || null;
   const globalSet = new Set(Array.isArray(o.globalNames) ? o.globalNames : []);
+  const specialWeatherEnabled = o.specialWeatherEnabled !== false;
 
   const scheduleSubId = reg.subRegions.find(sr => sr.id === locInfo?.subRegionId)?.id || reg.subRegions[0].id;
   return reg.subRegions.map((sr, index) => {
     const { axes, srLoc, srCel, rawBase, combinedBias } = o.rawRegion?.subRegions[index] || computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, o.extension);
-    const macroPlan = srLoc.isolatedSky?null:buildRegionSpecialPlan(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
+    const macroPlan = (!specialWeatherEnabled || srLoc.isolatedSky) ? null : buildRegionSpecialPlan(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
     let special = executeWeatherPlan(macroPlan, rand01(`${seed}|${reg.id}|${sr.id}|${parsed.totalSlots}|spec`),
       o.auditDraws, { channel: 'macro', regionId, subRegionId: sr.id });
     const base = resolvePhenomenonBaseOverride(special, rawBase, parsed, srCel);
@@ -10658,7 +10676,7 @@ function computeRegionSubRegions(regionId, ctx) {
       extension: o.extension, worldSeed: seed, subRegionId: sr.id, curBase: rawBase, curCel: srCel,
       subWhiteNight: srLoc.whiteNightPossible, isolatedSky: srLoc.isolatedSky, siteCelestial: envSiteCelestialOpts(srLoc, eternalNight)
     }));
-    const forecastSchedule = sr.id === locInfo?.subRegionId && rawSchedule?.forecastNext?.length
+    const forecastSchedule = specialWeatherEnabled && sr.id === locInfo?.subRegionId && rawSchedule?.forecastNext?.length
       ? weatherProjectForecastSchedule(rawSchedule, { seed, region: effGeoRegionForSite(reg, sr), locInfo: srLoc,
         localLocInfo: sr.id === locInfo?.subRegionId ? (locInfo.explicitSubRegionId ? locInfo : { ...locInfo, geoScopeSubRegionId: null }) : srLoc, eternalNight,
         loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, globalNames: [] }) : rawSchedule;
@@ -10705,8 +10723,10 @@ function computeWorldWeather(params) {
     chasePins = [],
     msgId = null,
     mageBias = null,
+    specialWeatherEnabled = true,
     extension, auditInjection = false
   } = params || {};
+  const specialEnabled = specialWeatherEnabled !== false;
 
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
   const parsed=timing.time;
@@ -10787,7 +10807,8 @@ function computeWorldWeather(params) {
       auditDraws,
       regBias,
       extension,
-      globalNames: []
+      globalNames: [],
+      specialWeatherEnabled: specialEnabled
     });
     const repSub = (isCurrentMacro && subRows.find(s => s.isHere)) || subRows[0] || null;
     const subMeta = repSub && Array.isArray(region.subRegions) ? (region.subRegions.find(x => x.id === repSub.id) || region.subRegions[0]) : null;
@@ -10810,13 +10831,13 @@ function computeWorldWeather(params) {
     const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight, ...envSiteCelestialOpts(repLoc||{isArcticSpot:region.id==='exile_frozen'},eternalNight) });
 
     const macroBase = repSub ? null : pickBaseWeather(seedScope, region, parsed, axes, { eternalNight, whiteNight: Boolean(repLoc?.whiteNightPossible) });
-    const macroPlan = repSub ? null : buildRegionSpecialPlan(seed, region, parsed, macroBase, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
+    const macroPlan = (repSub || !specialEnabled) ? null : buildRegionSpecialPlan(seed, region, parsed, macroBase, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
     const special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`),
       auditDraws, { channel: 'macro', regionId: region.id, subRegionId: null });
     const base = repSub ? repSub.base : resolvePhenomenonBaseOverride(special, macroBase, parsed, regCel);
 
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
-    const localPlan = weatherIsActiveDisaster(special)||(isCurrentMacro&&locInfo.isolatedSky) ? null : buildLocalSurprisePlan(seed,
+    const localPlan = (!specialEnabled || weatherIsActiveDisaster(special) || (isCurrentMacro && locInfo.isolatedSky)) ? null : buildLocalSurprisePlan(seed,
       isCurrentMacro ? currentRuleLocation : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
       loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet, Boolean(auditDraws && isCurrentMacro));
     if (isCurrentMacro) {
@@ -10877,35 +10898,37 @@ function computeWorldWeather(params) {
       entry: entry || null
     });
   };
-  for (const e of locInfo.isolatedSky?[]:Object.values(loreCatalog?.byName || {})) {
-    const r=weatherSpecOf(e);
-    if (!mutedSet.has(e.name) && weatherFixedGlobalVisible(e,cel,{time:parsed,location:locInfo})) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
-  }
-  const specSpreadCounts = {};
-  Object.values(regions).forEach(r => {
-    const sp = r && r.special;
-    if (!sp || sp.kind === 'disaster') return;
-    specSpreadCounts[sp.name] = (specSpreadCounts[sp.name] || 0) + 1;
-  });
-  (locInfo.isolatedSky?[]:Object.keys(specSpreadCounts)).forEach(spName => {
-    const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[spName];
-    const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= Math.min(13,REGIONS.length)) || ent.tier === 'mana' || ent.tier === 'celestial'));
-    if (isContinentScope && !ent.geoScope?.subRegionIds.length && specSpreadCounts[spName] >= 6) {
-      addGlobalItem(ent, spName, (ent && ent.iconKey) || 'celestial', `${spName}·全大陆共见`);
-      Object.values(regions).forEach(r => {
-        if (r && r.special && r.special.name === spName) {
-          r.special = Object.assign({}, r.special, { isGlobalBanner: true });
-        }
-        if (r && Array.isArray(r.subRegions)) {
-          r.subRegions.forEach(sr => {
-            if (sr && sr.special && sr.special.name === spName) {
-              sr.special = Object.assign({}, sr.special, { isGlobalBanner: true });
-            }
-          });
-        }
-      });
+  if (specialEnabled) {
+    for (const e of locInfo.isolatedSky?[]:Object.values(loreCatalog?.byName || {})) {
+      const r=weatherSpecOf(e);
+      if (!mutedSet.has(e.name) && weatherFixedGlobalVisible(e,cel,{time:parsed,location:locInfo})) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
     }
-  });
+    const specSpreadCounts = {};
+    Object.values(regions).forEach(r => {
+      const sp = r && r.special;
+      if (!sp || sp.kind === 'disaster') return;
+      specSpreadCounts[sp.name] = (specSpreadCounts[sp.name] || 0) + 1;
+    });
+    (locInfo.isolatedSky?[]:Object.keys(specSpreadCounts)).forEach(spName => {
+      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[spName];
+      const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= Math.min(13,REGIONS.length)) || ent.tier === 'mana' || ent.tier === 'celestial'));
+      if (isContinentScope && !ent.geoScope?.subRegionIds.length && specSpreadCounts[spName] >= 6) {
+        addGlobalItem(ent, spName, (ent && ent.iconKey) || 'celestial', `${spName}·全大陆共见`);
+        Object.values(regions).forEach(r => {
+          if (r && r.special && r.special.name === spName) {
+            r.special = Object.assign({}, r.special, { isGlobalBanner: true });
+          }
+          if (r && Array.isArray(r.subRegions)) {
+            r.subRegions.forEach(sr => {
+              if (sr && sr.special && sr.special.name === spName) {
+                sr.special = Object.assign({}, sr.special, { isGlobalBanner: true });
+              }
+            });
+          }
+        });
+      }
+    });
+  }
 
   const hiddenLoreSet = new Set(Array.from(mutedSet));
   if (loreCatalog && loreCatalog.byName) {
@@ -10922,9 +10945,11 @@ function computeWorldWeather(params) {
     const c = getCelestialState(dt, envSiteCelestialOpts(locInfo,eternalNight));
     const tags = [];
     if (dt.festival) tags.push(dt.festival);
-    for (const { name, gate, label, requiresDarkSeason } of WEATHER_CELESTIAL_HIGHLIGHTS) {
-      const signal = weatherSignal(c,gate);
-      if (signal && !(requiresDarkSeason && c.arcticWhiteNight) && !isAstroNameHidden(name)) tags.push(label || signal);
+    if (specialEnabled) {
+      for (const { name, gate, label, requiresDarkSeason } of WEATHER_CELESTIAL_HIGHLIGHTS) {
+        const signal = weatherSignal(c,gate);
+        if (signal && !(requiresDarkSeason && c.arcticWhiteNight) && !isAstroNameHidden(name)) tags.push(label || signal);
+      }
     }
     if (tags.length) {
       upcomingCelestial.push({
@@ -10967,8 +10992,9 @@ function computeWorldWeather(params) {
     isWeatherMage,
     hasMageBias,
     effectiveMageBias,
-    chasedNames: Array.from(localChased),
-    chasePins: annotatedPins,
+    chasedNames: specialEnabled ? Array.from(localChased) : [],
+    chasePins: specialEnabled ? annotatedPins : [],
+    specialWeatherEnabled: specialEnabled,
     regions,
     currentRegion: curRegState,
     currentSubRegion,
@@ -11282,6 +11308,7 @@ function getEntryAxisTarget(entry, reg, cel, dt) {
 
 function createWeatherDomain() {
   return { id: 'weather', label: '气象', version: 1, capabilities: ['wakeCatalog','weatherImpactSource'],
+    injectionSlot: { allowWhenDomainDisabled: true },
     codexViews: [{ id: 'weather', domain: 'weather', label: '天象', kind: 'weather', capabilities: ['codex','search','prewarm'] }],
     impactSources({ snapshot, catalog }) {
       const local = snapshot.currentSubRegion || snapshot.currentRegion;
@@ -11291,7 +11318,8 @@ function createWeatherDomain() {
         .map(hit => catalog?.byName?.[hit.name]).filter(Boolean);
     },
     worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
-    evaluate: ({ envView }) => ({ environment: envView }) };
+    evaluate: ({ envView }) => ({ environment: envView, specialWeatherEnabled: true }),
+    evaluateSilent: ({ envView }) => ({ environment: envView, specialWeatherEnabled: false }) };
 }
 
 // ---- injectionRegistry.js ----
@@ -11400,7 +11428,8 @@ function createInjectionRegistry(domains, readDomainEnabled) {
   }
   function isEnabled(slot, isDomainEnabled) {
     const owner = slotOwners.get(slot);
-    return isActive(slot) && (owner === serviceOwner || owner === standaloneOwner || domainEnabled(slot.domainId, isDomainEnabled));
+    return isActive(slot) && (owner === serviceOwner || owner === standaloneOwner
+      || slot.allowWhenDomainDisabled === true || domainEnabled(slot.domainId, isDomainEnabled));
   }
   const ordered = () => [...slots.values()].filter(isActive).sort((a, b) => a.uid - b.uid);
   function retiredVarKeys() {
@@ -13022,11 +13051,12 @@ function buildPromptResult(snapshot, extraOpts) {
   const catalogByName = opt.loreCatalog && opt.loreCatalog.byName ? opt.loreCatalog.byName : null;
   const isAstroHidden = nm => Boolean(hiddenSet.has(nm) || (catalogByName && catalogByName[nm] && catalogByName[nm].disabled));
 
+  const specialWeatherOff = snapshot.specialWeatherEnabled === false;
   const lines = [];
   lines.push('<weather_current>');
   const timeMode=bridgeTimeMode(snapshot);
   const provisional=timeMode==='provisional';
-  if(timeMode==='confirmed')lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  if(timeMode==='confirmed')lines.push(specialWeatherOff ? '[系统接管声明] 依本栏天气描写，严禁推翻重抽。' : '[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
   else if(provisional)lines.push('以下由参考日期推算的天色、节日、月相与其他环境变化均为背景参考。');
   const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
   const shortDay = String(t.weekday || '').replace(/^星期/, '周');
@@ -13056,7 +13086,7 @@ function buildPromptResult(snapshot, extraOpts) {
   const auditWeather = (hit, text, scope, channel = 'random_pool') => {
     if (auditItems) auditItems.push({ domain: 'weather', name: hit.name, channel, scope, fragments: [text] });
   };
-  if (!loc.sanctuary) {
+  if (!specialWeatherOff && !loc.sanctuary) {
     if (reg.special && reg.special.kind !== 'disaster') {
       lines.push(`大区天象: ${reg.special.name}（${reg.special.summary}）`);
       auditWeather(reg.special, lines.at(-1), 'macro');
@@ -13067,7 +13097,7 @@ function buildPromptResult(snapshot, extraOpts) {
     }
   }
 
-  const globalList = Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena : [];
+  const globalList = !specialWeatherOff && Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena : [];
   if (globalList.length) {
     lines.push(`全大陆共鸣: ${globalList.map(g => `${g.name}${g.summary ? `（${g.summary}）` : ''}`).join('；')}`);
     globalList.forEach(g => {
@@ -13079,7 +13109,7 @@ function buildPromptResult(snapshot, extraOpts) {
     });
   }
 
-  if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
+  if (!specialWeatherOff && snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
     lines.push(`局部天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
     auditWeather(snapshot.localSurprise, lines.at(-1), 'local');
     if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
@@ -13120,15 +13150,17 @@ function buildPromptResult(snapshot, extraOpts) {
   }
 
   const bPair = resolveWeatherBracket(opt.bracketPair);
-  if (snapshot.chasedNames && snapshot.chasedNames.length) {
+  if (!specialWeatherOff && snapshot.chasedNames && snapshot.chasedNames.length) {
     lines.push(`寻象追寻中: ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}(已加权,禁强降)`);
   }
   const realismMode = (opt.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
-  lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   const phenology = opt.phenology?.picked ?? (!opt.phenology?.sampled ? opt.phenology?.active?.[0] : null);
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
+  if (!specialWeatherOff || phenomenonText) {
+    lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
+  }
   if (phenomenonText) {
     lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
     auditItems?.push({ domain: 'phenology', name: phenology.name, channel: opt.phenology?.picked ? 'random_pool' : 'phenology_context',
@@ -13140,7 +13172,7 @@ function buildPromptResult(snapshot, extraOpts) {
 
   const fullDeliveredNames = [];
 
-  for (const sr of includeSubBrief ? subList : []) {
+  for (const sr of (!specialWeatherOff && includeSubBrief) ? subList : []) {
     const entry = sr.special?.entry;
     if (!entry || sr.isHere || sr.id === loc.subRegionId || triggeredEntries.some(e => e.name === entry.name)) continue;
     triggeredEntries.push(entry);
@@ -13323,6 +13355,7 @@ function buildCompactSnapshot(snapshot) {
     effectiveMageBias: snapshot.effectiveMageBias || { temp: 0, moist: 0, magic: 0 },
     chasedNames: Array.isArray(snapshot.chasedNames) ? snapshot.chasedNames : [],
     chasePins: Array.isArray(snapshot.chasePins) ? snapshot.chasePins : [],
+    specialWeatherEnabled: snapshot.specialWeatherEnabled !== false,
     localSurprise: snapshot.localSurprise ? {
       kind: snapshot.localSurprise.kind,
       tier: snapshot.localSurprise.tier,
@@ -13781,11 +13814,14 @@ function createPoolCodexService(domains, storage, legacy = {}) {
 function createLegacyPoolAdapters(host, creature, prefs, writePreference) {
   return {
     weather: {
-      read: () => ({ enabled: true, modes: Object.fromEntries([
+      read: () => ({ enabled: loadWeatherEnabled(host), modes: Object.fromEntries([
         ...loadChasePins(host).items.map(({ name }) => [name, 'up']),
         ...loadBlacklist(host).map(name => [name, 'down'])
       ]), mutedIds: loadMutedPool(host), global: loadPoolPolicy(host) }),
-      write: patch => { if (patch.global) savePoolPolicy(host, patch.global); }
+      write: patch => {
+        if (patch.enabled !== undefined) saveWeatherEnabled(host, patch.enabled !== false);
+        if (patch.global) savePoolPolicy(host, patch.global);
+      }
     },
     creature: {
       read: () => ({ enabled: creature.enabled, modes: creature.poolModes, mutedIds: creature.mutedIds, global: loadPoolPolicy(host) }),
@@ -16240,6 +16276,13 @@ function parseBookEntries(rows) {
     const refreshMode = fields['刷新模式'] ?? '';
     const weight = poolAdmResourceWeight(fields['稀有权重']);
     const admission = poolAdmResolve({ name, fields, disabled, domain: 'book' }, { hasPoolPrerequisites: () => false });
+    const headerImageLines = ['图鉴配图', '配图', '插图', '图片']
+      .map(key => {
+        const val = bookHeader?.[key] ?? raw._packMetadata?.find(item => item.key === key)?.value;
+        return val ? `${key}: ${val}` : '';
+      })
+      .filter(Boolean);
+    const imageUrls = extractImageUrls([...headerImageLines, raw.content || ''].join('\n'));
     entries.push(rememberLoreAuthorSource({
       id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
       domain: 'book', subkind: 'book', name, title: readWorldbookRowTitle(raw),
@@ -16258,6 +16301,7 @@ function parseBookEntries(rows) {
       geoScope: poolAdmParseGeo(fields, getEffectiveGeo()),
       chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
       readingGain: fields['阅读收获'] ?? '',
+      imageUrls, imageUrl: imageUrls[0] || '',
       admission: Object.freeze({ ...admission, ...(admission.channel === 'impact_only' ? { badgeText: '按需唤醒' } : {}),
         onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传' }),
       sourceWorld, sourceType: raw._isPackedBlock ? 'packed' : 'standalone', sourceUid: raw.uid, sourceKey,
@@ -18560,7 +18604,7 @@ function turnApiBiomeLexScan(raw, tags = []) {
   return biomeLexScan(raw, tags);
 }
 function createTurnEnvironmentService(options, { syncManifests, journalFloor, getChatRevision, enqueueTurn, hasInvalidFloor, runSyncLatest, varsNow,
-  publishApi, effectiveMaxFloor, getMeteorDays }) {
+  publishApi, effectiveMaxFloor, getMeteorDays, isWeatherEnabled = () => true }) {
   const { prefsStore, STATE, domains, chatVars, isActive, h, reportWorldbooks, environmentExtensions,
   phenologyExtensions } = options;
   const { readStatData, getOrCreateSeed, readOpeningHint, readRecentUserMessages, getEternalOverride,
@@ -18758,6 +18802,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
       chasePins: pins.items,
       msgId,
       mageBias: getMageBias(),
+      specialWeatherEnabled: isWeatherEnabled() !== false,
       auditInjection
     });
     return { ...weatherSnapshot, ephemeris: loreScannerEvaluateEphemeris(ephemerisRows, statData, getMeteorDays()) };
@@ -19371,7 +19416,6 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       isDomainEnabled: id => policyFor(id).enabled,
       async setDomainEnabled(id, enabled) {
         if (id === 'creature') return operations.setCreatureEnabled(enabled);
-        if (id === 'weather') throw new Error('Weather chassis is always enabled');
         pools.patchPolicy(id, { enabled: Boolean(enabled) });
         if (id === 'material' && !enabled) await scheduleNearDomainCleanup(id);
         await resync();
@@ -19831,7 +19875,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     getExtensionStatus, attachRuntime: attachExtensions, releaseExtensions, syncManifests } = createTurnExtensionService(options, { syncLatest, policyFor, scheduleNearDomainCleanup });
   const environment = createTurnEnvironmentService(options, { syncManifests, journalFloor, getChatRevision: () => chatRevision, enqueueTurn,
     hasInvalidFloor: () => firstInvalidFloor != null, runSyncLatest, varsNow,
-    publishApi: topics => publishApi(topics), effectiveMaxFloor, getMeteorDays: () => currentMeteorDays });
+    publishApi: topics => publishApi(topics), effectiveMaxFloor, getMeteorDays: () => currentMeteorDays,
+    isWeatherEnabled: () => policyFor('weather').enabled !== false });
   const { computeForMessage, resolveTurnTiming, refreshCatalog } = environment;
   const { operations, memoApi, store } = createTurnRuntimeActions(options, { varsNow, publishApi: topics => publishApi(topics), computeForMessage, syncLatest, effectiveMaxFloor,
     triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
@@ -20187,8 +20232,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       const autoMintMemo = prefsStore.get('modMemoAutoCollect');
       const codexRes = recordCodexFromSnapshot(h, snap, {
         aiTexts: completedAssistant ? [message.message ?? message.mes ?? ''] : [],
-        loreCatalog: STATE.catalog,
-        phenologyEntries: domains.getCatalog('phenology')?.all,
+        loreCatalog: policyFor('weather').enabled ? STATE.catalog : null,
+        phenologyEntries: policyFor('phenology').enabled ? domains.getCatalog('phenology')?.all : [],
         deliveredEntries,
         weatherBracket: turnCtx.prefs.weatherBracket,
         msgId,
@@ -64276,7 +64321,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const wakeLocks = TOP.navigator?.locks;
   const prefsStore = createSharedPrefsStore(layout, {
     modCreature: {
-      read: () => readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
+      read: () => readCreaturePreference(CREATURE_ENABLED_KEY, true) !== false,
       write: value => writeCreaturePreference(CREATURE_ENABLED_KEY, value === true)
     },
     pureChassisMode: { read: () => loadPureChassisMode(h), write: value => savePureChassisMode(h, value) },

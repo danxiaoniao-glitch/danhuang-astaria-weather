@@ -106,7 +106,8 @@ function createInjectionRegistry(domains, readDomainEnabled) {
   }
   function isEnabled(slot, isDomainEnabled) {
     const owner = slotOwners.get(slot);
-    return isActive(slot) && (owner === serviceOwner || owner === standaloneOwner || domainEnabled(slot.domainId, isDomainEnabled));
+    return isActive(slot) && (owner === serviceOwner || owner === standaloneOwner
+      || slot.allowWhenDomainDisabled === true || domainEnabled(slot.domainId, isDomainEnabled));
   }
   const ordered = () => [...slots.values()].filter(isActive).sort((a, b) => a.uid - b.uid);
   function retiredVarKeys() {

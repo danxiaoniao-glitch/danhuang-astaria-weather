@@ -161,7 +161,7 @@
 #### 书籍：只读目录、双层唤醒与刊期
 
 - **入站**：`lorePack` 展开 `[DLC][总集][书籍]` 及分卷（兼容 `[WS]`）；`loreScanner` 认 `[DLC][书籍][裸书名]` 或 `书籍分类` 标记。`w3ReadDossier` 将顶格 `编号 / 外号 / 状态 / 背后的故事` 与父标题分开；父标题下 2 格字段，`正文章节` 下 4 格逐章保留标题与正文。非章节区多缩进两格的 `稀有权重 / 关联词` 恢复为同级字段，并记录 `W3_BOOK_FIELD_INDENT_RECOVERED`（块内物理行号、原缩进和期望缩进）。新版 uid 6 共 22 本，15 本无警告、6 本恢复权重、1 本恢复关联词；原文不回写。
-- **解析**：`bookCatalog` 校验六大类 21 子类、五档信息分级；`装帧与版本` 按 `｜` 和末尾品质解析，`外观特征` 按精确版本名对应，单本保留原文。街市、酒馆或行商偏好最低档，王宫、贵族、圣殿、修道院、学院优先稀有及以上，无对应版本用现有版本降级。`核心定义` 同时保留原文与首个 `；` 前后的表里摘要。书籍不读旧 `存在影响 / 远景钩子 / 图鉴配图`，材料规则不变。
+- **解析**：`bookCatalog` 校验六大类 21 子类、五档信息分级；`装帧与版本` 按 `｜` 和末尾品质解析，`外观特征` 按精确版本名对应，单本保留原文。街市、酒馆或行商偏好最低档，王宫、贵族、圣殿、修道院、学院优先稀有及以上，无对应版本用现有版本降级。`核心定义` 同时保留原文与首个 `；` 前后的表里摘要。支持可选 `图鉴配图 / 配图 / 插图 / 图片` 字段（复用 `loreScanner.extractImageUrls`，仅接受合法 `http://` / `https://` 直链，非法值或空值归为空串），透出 `imageUrl` 与 `imageUrls[]` 进入冻结 DTO；书籍不读旧 `存在影响 / 远景钩子`，材料规则不变。
 - **直呼**：仅启用、允许按需且非失传的书进入唤醒目录。裸名和专称外号全局有效；**书籍的仅图鉴不同于一般材料，连直呼也不投递**。野外直呼期刊或跨区直呼只给书目介绍，禁止虚构当地报摊、售卖或实物偶遇。无随机偶遇、无手动 cue 旁路。
 - **关联词**：只进入分层索引，绝不使用世界书扁平次关键词作免门控别名；同词多书可竞争。`poolAdmParseGeo` 使用有效地理表，`poolAdmMatchGeo` 按大区、子区或具体城市判定；城市允许精确路径段（城名之后可跟场所），不能仅凭同父区放行。地貌只作 `biomeLexAffinity` 软权重。分类为 `文学民俗-期刊杂志` 或有更新日的条目，关联词还须 `environment.ecology.gateMode` 为 `city` 或 `sanctuary`；`wild` 或未判明均拒绝，包括全大陆报刊。关闭 `greenLightAllowAliases` 时只认裸名。
 - **刊期与排序**：按 `calendar.js` 的 12 × 30 天、星期和实际世界时间识别 `每日清晨`（07:00 起）、`每周五`、`每周一、每周四`、`每月15日`、`1月1日、4月1日、7月1日、10月1日`、`每年4月20日` 等六式。命中提示「今日刚出最新一期」，允许按城市与日期编撰地方头条。扫描窗口去重，直呼优先于关联词，同层按 `稀有权重 × 地貌亲和 + 0.1 × 地理精度 + 新刊加成 0.5` 降序（精度：城市 3、子区 2、大区 1、全域或异地 0），同分保持原序。
@@ -181,11 +181,15 @@
 - **账本隔离**：每个池服务建立时继承显式全局存储声明，随后独立管理域的键所有权、卸载和回滚键列表。不同实例可复用同名物理键；同实例仍拒绝大小写变体冲突及保留键。
 - **平铺构建门禁**：两版构建都核对解构导入的目标导出，并检查每个导出的本地绑定是否来自顶层声明或解构导入；重命名导出按右侧绑定校验。
 - **注入槽位注册**（`src/injectionRegistry.js:4-27`）：系统同步书 `阿斯塔利亚天象同步`，内建五槽：
-  - `weather`：`depth: 0`、`order: 504`（纯底盘模式可保留）
+  - `weather`：`depth: 0`、`order: 504`（纯底盘模式与天象软开关关闭时均保留桥接槽启用，用于输出基础天气预报底盘）
   - `creature`：`order: 505`
   - `extensions`：`order: 506`
   - `material`：`order: 507`
   - `book`：`order: 508`，`astaria_book_inject.text` 对应 `<world_books>`；非 `<books_info>` 生物披露标签，不进入后续可见正文扫描。
+- **六位一体五域自由开关与天象软开关（方案 A）**（`src/storageAdapter.js`、`src/poolCodexService.js`、`src/codexPresentationService.js`、`src/engine.js`、`src/bridge.js`、`src/injectionRegistry.js`、`src/turnEnvironmentService.js`、`src/turnRuntimeOperations.js`）：
+  - `api.pool.setDomainEnabled(id, enabled)` 与 `isDomainEnabled(id)` 完整支持 `weather` / `creature` / `phenology` / `material` / `book` 五大子引擎（全新环境五域默认全开，`weather` 由 `WEATHER_ENABLED_KEY = '__astaria_weather_enabled__'` 持久化，`creature` 默认启用并保留已有显式配置）。
+  - **天象软开关（方案 A）**：关闭 `weather` 时不再抛出 `Weather chassis is always enabled`；基础天气预报底盘（晴阴雨雪、体感/湿风、三轴演算、三日预报 `todayPeriods`/`forecastNext`/`forecast` 及 `<weather_current>` 基础段）**始终保留运行与输出**（`createWeatherDomain()` 声明 `injectionSlot.allowWhenDomainDisabled: true`）；仅关闭特殊天象抽样（大区奇观/微观瞬间/星穹/全大陆共鸣）、局部偶遇、`<weather_lore>` 注入、虚拟蓝灯与天象新增点亮收录，静态天象图鉴仍可浏览。
+  - 关闭 `phenology`、`creature`、`material`、`book` 时各自走 `evaluateSilent`、清空注入槽/停用对应桥接条目、退出虚拟蓝灯与跨域影响并停止新增收录（`creature` / `material` 同步清理待检定近景），静态图鉴仍保持只读可浏览。
 - **开场待机**（`src/turnRuntimeOperations.js:499-510`）：当 `timing.timeProvisional === true`（首楼尚无真实世界时间）时生成 `awaitingWorldTime: true` 待机快照，不强行写入伪天气。
 - **现象横幅与实际注入同源**（`phenology.js:535-539,651-653`；`bridge.js:407-418,474`；`turnRuntimeOperations.js:545-582`）：仅 `picked.rule.severity === 'extreme'`（极端剧烈／极度剧烈）产生 `bannerItems` 候选；出站再验证实际 weather 注入文本含同一条 `<weather_current>` 现象提示，续效也按实际提示验收。供 HUD 消费的 `domains.getEvaluatedState('phenology').bannerItems` 项为 `{ name, durationText, scopeText, salienceText, summary, icon }`，范围仅是原始展示元数据，不能放行非极端现象；`active/eligible/slots` 不再参与横幅投影。`snapshot.globalPhenomena` 始终只属于天象域，不合并现象横幅，也不送进 `全大陆共鸣:`。虚拟唤醒条目不生成随机显现横幅。
 - **本轮注入审计**（`src/turnRuntimeOperations.js:567,673`）：开启 `debugInjectionLog` 后，仅在存在真实非空注入槽时由 `turnAuditFormatter` 生成冻结报告；协调器在提交后更新内存报告并调用控制台输出，通过 `astariaApi.debug.getLastTurnReport()` 暴露。
@@ -240,7 +244,7 @@
 
 - 身份和来源：`id`（编号字符串，保留前导零）、`codexId`、`name`、`aliases[]`、`enabled`、`disabled`、`backstory`、`sourceWorld`、`sourceType`（`packed / standalone`）、`sourceUid`、`sourceKey`、`diagnostics[]`。
 - 分类和调度：`category`、`macroCategory`、`subCategory`、`infoTier`、`publishSchedule`（原字符串）、`isPeriodical`、`isPublishedToday`、`refreshMode`、`rarityWeight`、`relatedTerms[]`、`admission.onDemandEligible`、`regions[] / subRegions[] / places[] / biomes[]`、`geoScope`。
-- 正文和版本：`bindings[{name, quality}]`、`appearance`、`bindingAppearances[版本名]`、`occultNote`、`coreDefinition`、`publicSummary`、`hiddenSummary`、`chapters[{title, text}]`、`readingGain`。无需前端再次解析或计算刊期。
+- 正文和版本：`bindings[{name, quality}]`、`appearance`、`bindingAppearances[版本名]`、`occultNote`、`coreDefinition`、`publicSummary`、`hiddenSummary`、`chapters[{title, text}]`、`readingGain`、`imageUrl`、`imageUrls[]`。无需前端再次解析或计算刊期。
 
 ### 4.1 工坊制作台导入、导出与保存（`authoringRegistry.js` / `devEditor.js`）
 - `importWorldbook` 按目标 ID 优先选同书 UID 0 清单，缺失时可返回首个清单供展示，但异域清单不提供导入权限。规格依次取已注册 adapter、内置规格、同 ID 清单。清单 `entryPrefix` 必须为 `[DLC]` 后接完整非空方括号分类。自定义域只认去工坊标签后的非空前缀匹配，未知域不吞全书。内置域排除系统定义、异域与管理项；带标签说明不能凭示例正文推断为本域，未加标签的散装自由条目仍可导入。

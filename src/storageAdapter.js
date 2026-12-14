@@ -779,6 +779,7 @@ const STORAGE_PURE_CHASSIS_KEY = '__astaria_weather_pure_chassis__';
 const STORAGE_BLACKLIST_KEY = '__astaria_weather_blacklist__';
 const STORAGE_MUTED_POOL_KEY = '__astaria_weather_muted_pool__';
 const STORAGE_POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
+const WEATHER_ENABLED_KEY = '__astaria_weather_enabled__';
 function getBridgeStorage(host) { return resolveAstariaStorage(host); }
 function storageAdapterReadJsonArray(host, key, memoryKey, limit) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {}), st = getBridgeStorage(h);
@@ -817,7 +818,23 @@ function loadMutedPool(host) { return storageAdapterReadJsonArray(host, STORAGE_
 function saveMutedPool(host, list) { return storageAdapterWriteJson(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', list, 200); }
 function toggleMutedPool(host, name) { const clean = String(name || '').trim(), cur = loadMutedPool(host); if (!clean) return { items: cur, muted: false }; const exists = cur.includes(clean); return { items: saveMutedPool(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), muted: !exists }; }
 function clearMutedPool(host) { return saveMutedPool(host, []); }
+function loadWeatherEnabled(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    const raw = getBridgeStorage(h)?.getItem(WEATHER_ENABLED_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch (e) {}
+  return typeof h.__awWeatherEnabledMem === 'boolean' ? h.__awWeatherEnabledMem : true;
+}
+function saveWeatherEnabled(host, enabled) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const next = enabled !== false;
+  h.__awWeatherEnabledMem = next;
+  try { getBridgeStorage(h)?.setItem(WEATHER_ENABLED_KEY, next ? 'true' : 'false'); } catch (e) {}
+  return next;
+}
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { PENDING_NEAR_INSPECTIONS_KEY, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { PENDING_NEAR_INSPECTIONS_KEY, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, WEATHER_ENABLED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadWeatherEnabled, saveWeatherEnabled, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
