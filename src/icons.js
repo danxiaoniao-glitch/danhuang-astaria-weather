@@ -29,6 +29,7 @@ const UI_ICON_PATHS = {
   pheno_wave: '<path d="M2 8c3-4 5 4 8 0s5 4 8 0 4 0 4 0M2 13c3-4 5 4 8 0s5 4 8 0 4 0 4 0M2 18c3-4 5 4 8 0s5 4 8 0 4 0 4 0"/>',
   plant_sprout: '<path d="M12 21V10M12 14C5 14 4 9 4 5c6 0 8 3 8 9ZM12 10c0-5 3-7 8-7 0 5-3 7-8 7Z"/>',
   material_crystal: '<path d="m12 2 7 6-3 12H8L5 8l7-6ZM5 8h14M12 2v18M8 20l4-12 4 12"/>',
+  book_tome: '<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11v16H4.5A2.5 2.5 0 0 0 2 21V5.5ZM22 5.5A2.5 2.5 0 0 0 19.5 3H13v16h6.5a2.5 2.5 0 0 1 2.5 2v-15.5ZM11 19a2 2 0 0 1 2 0"/><path d="M5.5 7.5h3.5M5.5 11h3.5M15 7.5h3.5M15 11h3.5"/>',
   occult_sigil: '<circle cx="12" cy="12" r="4"/><path d="m12 1 2 5 5-2-2 5 5 3-5 1 2 6-5-3-3 5-1-6-6 2 3-5-4-3 5-1-1-6 5 2Z"/>',
   freq_sliders: '<path d="M4 5h16M4 12h16M4 19h16"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="19" r="2"/>',
   tell_story: '<path d="m3 11 18-8-7 18-2-8-9-2ZM11 13 21 3"/>',

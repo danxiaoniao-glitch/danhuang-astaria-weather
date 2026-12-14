@@ -3,6 +3,11 @@ const { domainFrozenDto } = require('./domainRegistry');
 
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
 const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
+const BOOK_INJECTION_SLOT = Object.freeze({
+  domainId: 'book', varKey: 'astaria_book_inject', entryName: '[DLC][扩展][书籍按需注入]', depth: 0, order: 508,
+  receiptSource: 'rendered', receiptKinds: Object.freeze(['passive']),
+  renderPrompt: ({ delivery }) => delivery?.slotTexts?.book || ''
+});
 
 function createInjectionRegistry(domains, readDomainEnabled) {
   const slots = new Map();
@@ -177,4 +182,4 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
 
-module.exports = { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME };
+module.exports = { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME, BOOK_INJECTION_SLOT };

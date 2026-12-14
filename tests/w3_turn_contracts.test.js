@@ -169,7 +169,9 @@ test('occult ON/OFF projection and hidden-rule sanitization use real book entrie
   });
   assert.ok(off.text.includes('<world_materials>'));
   assert.ok(!off.text.includes('超凡材料体系准则'));
-  assert.ok(!off.text.includes('调配抗暑火抗药剂'));
+  // The real «沙之魔晶» authors this as an ordinary use, not its separate occult classification.
+  assert.ok(on.text.includes('调配抗暑火抗药剂'));
+  assert.ok(off.text.includes('调配抗暑火抗药剂'));
   assert.equal(off.deliveredCueKeys.length, 1);
 
   const undiscovered = projectW3Narrative(monster, {

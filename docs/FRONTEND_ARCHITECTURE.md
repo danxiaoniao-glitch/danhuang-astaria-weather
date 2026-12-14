@@ -23,7 +23,7 @@
 | 层级 | 文件路径 | 行数 | 核心职责与对外导出 |
 |---|---|---:|---|
 | **薄门面与图标** | `src/ui.js` | 178 | `<200` 行薄兼容门面：`createMapUiController`、`formatCreatureSections`；维护 `UI` 状态、850ms `tick()` 摘要防抖、订阅 `opts.api.store`、挂载 `window.AstariaWeather.ui` SDK |
-| | `src/icons.js` | 146 | 全项目纯单色内联 SVG 线性/纹章图标库（`renderUiIcon` / `renderWeatherIcon`，100% 零彩色 Emoji） |
+| | `src/icons.js` | 149 | 全项目纯单色内联 SVG 线性/纹章图标库（`renderUiIcon` / `renderWeatherIcon`，含典籍 `book_tome` 等单色图标，100% 零彩色 Emoji） |
 | **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 349 | `createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
 | | `src/ui/host/docBridge.js` | 1016 | 同源多窗穿透与 Top-Portal：`Z_LAYER`（11 级单调层级常量，`docBridge.js:370-382`）、`mountOverlayPortal`（`docBridge.js:384-422`）、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
 | | `src/ui/host/gestureKit.js` | 368 | 统一 Pointer 拖拽、四角缩放、惯性边界钳制与偶数像素坐标对齐（消除亚像素文字发虚） |
@@ -38,11 +38,11 @@
 | | `src/ui/units/directorySortUnit.js` | 380 | 五域与 `custom_*` 统一两级搜索引擎与目录排序：`codexSearchNormalize` / `codexSearchBuildGeoTokens` / `codexSearchEvaluate`（1 级名称/外号优先、2 级大区/子区/地点/地貌父区归并匹配）与 `sortCodexDirectoryEntries` / `sortCodexDirectoryGroups`（未揭晓名称分桶脱敏） |
 | | `src/ui/units/ndimViewUnit.js` | 330 | 多维可视化单元：`computePolygonRadarGeometry`、`renderNDimViewHtml`（三轴环境雷达、五槽蓄压仪表、月度热力矩阵） |
 | | `src/ui/units/filterToolbarUnit.js` | 277 | 左页检索头声明式工具栏：`updateWorkbenchFilterBar`、`renderSegmentedPolicyHtml`、排序选择器与弹性搜索框 |
-| | `src/ui/units/loreArticleUnit.js` | 1537 | 五域统一详情卡内核与读缓存：`renderCodexDetailCard`（七槽锁定）、`formatCreatureSections`、`formatResourceFragmentSections`、`formatCodexEntryIdentity`、`extractShortGradeLabel`、`awLoreGetCodexCache` / `awLoreCachedDomainCodex` / `awLoreCachedDomainState` / `awLoreCachedEvaluatedState` / `awLoreScheduleCodexCacheWarm` |
+| | `src/ui/units/loreArticleUnit.js` | 1622 | 统一详情卡内核与读缓存：`renderCodexDetailCard`（七槽锁定）、`formatCreatureSections`、`formatResourceFragmentSections`、`formatCodexEntryIdentity`、`extractShortGradeLabel`、`awLoreGetCodexCache` / `awLoreCachedDomainCodex` / `awLoreCachedDomainState` / `awLoreCachedEvaluatedState` / `awLoreScheduleCodexCacheWarm`（已移除旧版分句剥离神秘学词句的死代码 `stripOccultClause`） |
 | | `src/ui/units/tokenStatsUnit.js` | 244 | 注入槽位实时 Token 预算分解条（`createTokenStatsHelper`） |
 | | `src/ui/units/schemaFormUnit.js` | 1441 | 声明式表单引擎：`SchemaFormUnit`、`renderSchemaFormHtml`、`bindSchemaFormEvents`（驱动制作台三层规则双向编辑） |
 | **注册中心层**（`src/ui/registry/`） | `src/ui/registry/codexPageRegistry.js` | 1659 | 图鉴页面注册中心：管理声明式页面、能力发现、`pageState`、`subviewStack`、Error Boundary 与后台预热；自定义页按能力 / authoring adapter 自动发现 |
-| | `src/ui/pages/builtinCodexPages.js` | 新 | 五个内置图鉴页的声明式注册入口；`ui.js` 不再写死内置页装配 |
+| | `src/ui/pages/builtinCodexPages.js` | 28 | 六个内置图鉴页（天象、生物、现象、材料、书籍、总控）的声明式注册入口；`ui.js` 不再写死内置页装配 |
 | | `src/ui/registry/hudAppletRegistry.js` | 751 | 跨窗悬浮挂件中心：`createHudAppletRegistry`；管理常驻顶层的「掌中星轨典籍」（`#__aw_codex_floating_book__`）、魔棒/发送栏快捷入口及 `registerHudApplet` / `registerChatPortal` |
 | **业务页面层**（`src/ui/pages/`） | `src/ui/pages/weatherCodexPage.js` | 12 | 天象图鉴页声明式薄壳：将 `weatherCodexAdapter` 绑定到 `bindDeclarativePageRender` |
 | | `src/ui/pages/weatherCodexAdapter.js` | 718 | 天象图鉴页适配器：`createWeatherCodexPageDefinition`（`isWeatherGlobalFixedActive` 置顶、本区可遇池统计、天象雷达、追猎/权重与手动补录） |
@@ -50,7 +50,8 @@
 | | `src/ui/pages/creatureResourceCodexUnit.js` | 1010 | 植物/材料统一详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（`creatureResourceRenderDetail`、`creatureResourcePlantSectionUnlocked`） |
 | | `src/ui/pages/phenologyCodexPage.js` | 350 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
 | | `src/ui/pages/phenologyCodexAdapter.js` | 547 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
-| | `src/ui/pages/masterControlCodexPage.js` | 1490 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、模块开关、默认关闭的神秘学开关、触发频率四档、CDN 热更控制、开发者 `debugInjectionLog` 注入审计与问题反馈） |
+| | `src/ui/pages/bookCodexPage.js` | 490 | 书籍图鉴页：`createBookCodexPage`（只读典籍与报刊图鉴：6 大一级分类分组、5 档信息分级胶囊、期刊更新日与「今日新刊」动态标记、单色书卷铭牌、流通地域与地貌折叠收束、多版本装帧×外观成对展示、双层核心定义及严格 `occultEnabled` 定性栏联动） |
+| | `src/ui/pages/masterControlCodexPage.js` | 1495 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项被动蓝灯配额面板、CDN 热更控制、开发者 `debugInjectionLog` 注入审计与问题反馈） |
 | | `src/ui/pages/devStudioSubview.js` | 836 | 通用制作台子视图控制器：消费 `StudioPluginRegistry`，不再实例化或按域 ID 特判内置插件 |
 | **制作台插件层**（`src/ui/studio/`） | `src/ui/registry/studioPluginRegistry.js` / `src/ui/studio/studioBuiltinPlugins.js` | 新 | 制作台插件注册表与五个内置插件声明：页签、激活态、目录、hydrate 与卸载生命周期 |
 | | `src/ui/studio/xsmRuleDtoUnit.js` | 新 | XSM 规则编辑 DTO 单元；制作台只消费 `authoring` 薄 API，不直连后端解析器 |
@@ -121,7 +122,7 @@
 
 ## 4. 五域统一图鉴与 `sectionFloors` / `imageUnmasked` 严格遮罩契约
 
-玩家看到的五类内容（天象、现象、魔物、植物、材料）通过后端注册域与前端单管线协同呈现：后端注册 `weather / creature / phenology / material`（植物按 `creature / plant` 标识并与魔物在生物页合流，`material` 为独立顶层页签，`master` 为总控页）。
+玩家看到的六类内容（天象、现象、魔物、植物、材料、书籍）通过后端注册域与前端单管线协同呈现：后端注册 `weather / creature / phenology / material / book`（植物按 `creature / plant` 标识并与魔物在生物页合流，`material` 与 `book` 均为独立顶层页签，`master` 为总控页）。
 
 ### 4.1 生物页唯一合流管线（`creatureCodexPage.js` + `creatureResourceCodexUnit.js`）
 - 魔物（`monster`）与植物（`plant`）统一在生物图鉴页合流，顶栏恒常显示 `全部 (N+M) / 魔物 (N) / 植物 (M)`，右侧提供 `[全部重置]` 与 `[全览]`。
@@ -231,7 +232,8 @@
 
 ### 6.2 `[总控]` 筒子页（`masterControlCodexPage.js`）
 - 采用双列独立书页栈 `.aw-master-col`（左：模块与推演 + 高级偏好；右：入口与界面 + 版本与热更 + 问题反馈），`.aw-master-workbench` 为唯一滚动层。
-- **神秘学开关**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。
+- **模块开关与蓝灯配额**：支持地图、正文浮窗、手账、生物生态、植物与材料以及 `book`（世界书籍被动唤醒，`api.pool.setDomainEnabled('book', next)`，关闭后停发书籍槽但保留静态书籍图鉴）；唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
+- **神秘学开关与正文完整保留**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。书籍、材料与植物图鉴在神秘学开关关闭时仅隐藏独立的「性质与神秘学定性」栏（或 `occultNote === '无'` 时不渲染），绝不剥离或删减其他正文字段中的魔法、星曜、炼金等超凡叙述（旧版 `stripOccultClause` 已彻底移除）。
 - **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`，支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
 - **静默版本检查与红点**：打开图鉴、展开工具栏或切入总控均触发非强制 `checkUpdates(false)`；HUD 与总控各自维护 inflight 去重，时间戳只在 Promise `finally` 落笔，同步抛错与失败均不会永久上锁。缺少 `api.cdn` 时优先保留旧式 `checkVersionUpdates` 返回的已缓存版本状态；彻底无版本桥接时明确标记 `remoteOk:false`，不得伪装成“已确认最新”。总控订阅 `version` topic，后端广播后即时刷新版本卡、页签与工具栏红点。
 - **红点可见性**：`#__aw_toolbar__` 明确 `overflow: visible`，`.aw-red-dot` 不接收指针事件；折叠态、横排/竖排与手机端均不得被上级裁切。

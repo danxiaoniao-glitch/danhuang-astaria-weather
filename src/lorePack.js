@@ -1,7 +1,7 @@
 const { stripWorkshopMeta } = require("./dossierParser");
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
-const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料)\]|(天象|现象|生物|植物|材料))(?:[·•\-_\s]*第\d+卷)?/u;
+const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第\d+卷)?/u;
 const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
@@ -94,7 +94,9 @@ function expandWorldbookPackRows(rows) {
       const stop = head.metadata.some(x => x.key === '状态' && /^(?:停用|禁用|关闭|false|disabled)$/iu.test(x.value));
       const exact = typeof item?.after === 'string' && body.startsWith(item.after) && head.metadata.length === loreScannerPackHead(item.after, name).metadata.length;
       const number = head.metadata.find(x => x.key === '编号')?.value;
-      const content = exact ? (item.before || '') + body.slice(item.after.length) : body.replace(/[^\r\n]+(?:\r\n|\n|\r|$)|\r\n|\n|\r/gu, (line, at) => head.metadata.some(x => x.start === at) || !managed && line.startsWith('#') ? '' : line);
+      // Book dossier metadata is authored content; preserve its text and physical line offsets.
+      const content = exact ? (item.before || '') + body.slice(item.after.length) : titleParts?.[1] === '书籍' ? body
+        : body.replace(/[^\r\n]+(?:\r\n|\n|\r|$)|\r\n|\n|\r/gu, (line, at) => head.metadata.some(x => x.start === at) || !managed && line.startsWith('#') ? '' : line);
       const disabled = stop || exact && (settings.disable === true || settings.enabled === false);
       const virtual = { constant: false, selective: true, vectorized: false, ...settings, comment, content,
         key: ['世界脚本托管中'], keysecondary: [...new Set([...(exact && Array.isArray(settings.keysecondary) ? settings.keysecondary : []), ...aliases])],

@@ -29,7 +29,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const opts = options || {};
   const UI = createInitialUiState(opts.api?.codex?.getDisclosureBracket?.() || UI_DEFAULT_BRACKET); UI.scriptVersion = String(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '');
   const savePrefs = () => saveUiPrefs(host, UI);
-  const normalizeTab = id => (id === 'phenomena' ? 'phenology' : id);
+  const normalizeTab = id => (id === 'phenomena' ? 'phenology' : (id === 'books' ? 'book' : id));
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
   const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, IMG_W, IMG_H), renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);

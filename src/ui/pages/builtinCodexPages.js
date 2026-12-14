@@ -1,6 +1,7 @@
 const { createWeatherCodexPage } = require('./weatherCodexPage');
 const { createCreatureCodexPage, createMaterialCodexPage } = require('./creatureCodexPage');
 const { createPhenologyCodexPage } = require('./phenologyCodexPage');
+const { createBookCodexPage } = require('./bookCodexPage');
 const { createMasterControlCodexPage } = require('./masterControlCodexPage');
 
 function registerBuiltinCodexPages(ctx, registry) {
@@ -9,6 +10,7 @@ function registerBuiltinCodexPages(ctx, registry) {
     createCreatureCodexPage(ctx),
     createPhenologyCodexPage(ctx),
     createMaterialCodexPage(ctx),
+    createBookCodexPage(ctx),
     createMasterControlCodexPage(ctx)
   ];
   const registered = [];

@@ -1,4 +1,4 @@
-const { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME } = require('./injectionRegistry');
+const { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME, BOOK_INJECTION_SLOT } = require('./injectionRegistry');
 const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
@@ -742,6 +742,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       phenomenonCue: promptRes.phenomenonCue
     }) : {
       [VAR_INJECT]: injectObj,
+      ...(chatVars[BOOK_INJECTION_SLOT.varKey] ? { [BOOK_INJECTION_SLOT.varKey]: { msgId, text: '' } } : {}),
       ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})
     };
     if(evaluated){
@@ -808,7 +809,9 @@ function readWeatherForFloor(host, msgId) {
  * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
  */
 async function ensureWeatherBridgeWorldbook(host) {
-  return createInjectionRegistry().ensureBridgeWorldbookSlots(host || globalThis);
+  const registry = createInjectionRegistry();
+  registry.registerDeliverySlot(BOOK_INJECTION_SLOT);
+  return registry.ensureBridgeWorldbookSlots(host || globalThis);
 }
 
 function loadCodex(host, opts) {

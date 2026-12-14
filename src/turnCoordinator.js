@@ -78,7 +78,7 @@ function turnAuditPromptBlocks(text, items) {
     }
   }
   const tags = [...text.matchAll(/^<(\w+)>\r?$/gm)].filter(match =>
-    ['weather_current', 'weather_lore', 'memo_page_shown', 'creature_ecology', 'world_materials'].includes(match[1]));
+    ['weather_current', 'weather_lore', 'memo_page_shown', 'creature_ecology', 'world_materials', 'world_books'].includes(match[1]));
   const blocks = [];
   const addBlock = (start, end, item) => {
     if (start === end) return;
@@ -589,7 +589,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           `${snapshot.seed || turnCtx.seed || 'astaria'}|${turnCtx.msgId || 0}`) : null;
         const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, hook: plantFarHook,
           unlocked: false, nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
+        const location = { ...currentEnvView?.location, ...snapshot.location };
         const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
+          calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode,
+            landmarkTerms: [location.landmark?.name, ...(location.landmark?.aliases || []), location.city, location.siteName].filter(Boolean) },
           plantNear: resources.plantNear, plantFar: plantFarText,
           renderCreatureSlot: lines => {
             const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
@@ -876,6 +879,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return domainFrozenDto(result);
   }
   const policyFor = pools.getPoolPolicy;
+  // Keep date-sensitive catalog projections out of the immutable scan cache.
+  const publicCatalog = id => {
+    const catalog = domains.getCatalog(id);
+    const project = domains.getDescriptor?.(id)?.projectCatalog;
+    return catalog && project ? domainFrozenDto(project({ catalog, snapshot: STATE.lastSnapshot })) : catalog;
+  };
   const syncInjectionBridge = () => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled);
   const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,id=>{
     const spec = domains.getDescriptor?.(id === 'plant' ? 'material' : id);
@@ -1246,7 +1255,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         register: registerExtension, unregister: unregisterExtension, flushExtensions, getExtensionStatus,
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
         getCatalog(id) {
-          const catalog = domains.getCatalog(id);
+          const catalog = publicCatalog(id);
           return id === 'creature' && catalog ? { ...catalog, entries: catalog.all } : catalog;
         },
         getEvaluatedState(id) {
@@ -1506,7 +1515,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           }
           const domain = id === 'plant' ? 'plant' : id;
           const catalogDomain = domain === 'plant' ? 'material' : domain;
-          const catalog = domains.getCatalog(catalogDomain);
+          const catalog = publicCatalog(catalogDomain);
           const runtime = runtimeReads();
           const manualTable = manualCodexTable();
           const state = domains.getEvaluatedState(catalogDomain);
@@ -1556,7 +1565,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           }
           return domainFrozenDto({ ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
             ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {}, imageUnmasked: plantImageUnmasked } : {}),
-            ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
+            ...(domain === 'phenology' ? { journal: phenologyJournal } : {}),
+            ...(domain === 'book' ? { books: catalog?.books || [], occultEnabled: occultEnabled(runtime.vars) } : {}) });
         },
         async dispatchJournalAction(id, action) {
           if (id === 'creature') {
@@ -2173,7 +2183,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
               currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
             const slotKeys = injection.listVarKeys?.() ?? injection.listSlots?.().map(slot => slot.varKey)
-              ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
+              ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject', 'astaria_book_inject'];
             const vars = varsNow();
             if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
             return { standbySnap, stamp, floor: msgId };

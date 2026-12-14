@@ -7845,7 +7845,7 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
   assert.strictEqual(modal.querySelector('[data-aw-codex-ask-dialog="1"]'), null, 'submitting ask dialog closes dialog');
   assert.ok(cueApi.injection.getNextTurnCues().some(r => r.question && r.question.includes('请问向导哪里见过苔背芽兽？')));
 
-  // 3. Master Control 11-item aw_wake_quota_v1 panel & conflict error handling
+  // 3. Master Control 12-item aw_wake_quota_v1 panel (including capBook) & conflict error handling
   let quotaState = {
     version: 1,
     revision: 2,
@@ -7857,6 +7857,7 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
     greenLightTokenBudget: 800,
     capPlant: 2,
     capMaterial: 2,
+    capBook: 2,
     companionMaxPerTurn: 2,
     capMonsterBlue: 2,
     capWeatherPheno: 1
@@ -7907,7 +7908,9 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
   const masterPage = createMasterControlCodexPage(masterCtx);
   masterPage.render(masterCtx, masterShell, {}, { domainChanged: true });
   const quotaInputs = masterShell.bodyDiv.querySelectorAll('[data-aw-wake-quota]');
-  assert.strictEqual(quotaInputs.length, 11, 'master control renders all 11 wake quota controls');
+  assert.strictEqual(quotaInputs.length, 12, 'master control renders all 12 wake quota controls including capBook');
+  const capBookInput = masterShell.bodyDiv.querySelector('[data-aw-wake-quota="capBook"]');
+  assert.ok(capBookInput && capBookInput.value === '2', 'master control renders capBook input defaulting to 2');
   const debugDetails = masterShell.bodyDiv.querySelector('[data-aw-debug-audit-details="1"]');
   assert.ok(debugDetails && !debugDetails.hasAttribute('open'), 'developer debug audit details is collapsed by default');
   const debugToggle = masterShell.bodyDiv.querySelector('[data-aw-debug-injection-toggle="1"]');

@@ -318,7 +318,7 @@ function resolveTermCrossLink(opts, name) {
   const term = String(name || '').trim();
   const getCatalog = opts && opts.api && opts.api.domains && opts.api.domains.getCatalog;
   if (!term || typeof getCatalog !== 'function') return null;
-  for (const domain of ['weather', 'phenology', 'creature', 'material']) {
+  for (const domain of ['weather', 'phenology', 'creature', 'material', 'book']) {
     let catalog;
     try { catalog = getCatalog(domain); } catch (e) { continue; }
     const rows = Array.isArray(catalog) ? catalog : (catalog && (catalog.all || catalog.entries || catalog.enabled)) || [];
@@ -431,11 +431,13 @@ function createCodexPageRegistry(ctx) {
   }
 
   function getPage(pageId) {
-    return pages.get(String(pageId || '')) || null;
+    const id = String(pageId || '');
+    return pages.get(id === 'books' ? 'book' : id) || null;
   }
 
   function getPageState(pageId) {
-    const id = String(pageId || '');
+    const rawId = String(pageId || '');
+    const id = rawId === 'books' ? 'book' : rawId;
     if (!pageStates.has(id)) {
       const page = pages.get(id);
       const initial = page && typeof page.initialState === 'function'
@@ -518,7 +520,8 @@ function createCodexPageRegistry(ctx) {
       liveCtx.closeOtherPanels('codex');
     }
     const name = String(termName || '');
-    const reqDomain = domain ? String(domain) : '';
+    const rawReqDomain = domain ? String(domain) : '';
+    const reqDomain = rawReqDomain === 'books' ? 'book' : (rawReqDomain === 'phenomena' ? 'phenology' : rawReqDomain);
     let targetDomain = 'weather';
     if (reqDomain && pages.has(reqDomain) && isPageVisible(pages.get(reqDomain), liveCtx)) {
       targetDomain = reqDomain;

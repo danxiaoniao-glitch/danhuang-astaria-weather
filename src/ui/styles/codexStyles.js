@@ -904,6 +904,77 @@ function getAwCodexCss() {
       .aw-cd-article--compact-cards { gap: 4px; }
       .aw-cd-article--compact-cards .aw-lore-sec,
       .aw-cd-article--compact-cards .aw-lore-meta { padding: 5px 7px; border-style: dashed; }
+      .aw-book-emblem-frame {
+        margin-top: 8px; padding: 8px 11px; border-radius: 8px;
+        display: flex; flex-direction: row; align-items: center; gap: 10px;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 36%, transparent);
+        background: linear-gradient(135deg, color-mix(in srgb, var(--aw-book-page-deep, #efe4cd) 62%, transparent), color-mix(in srgb, var(--aw-book-page-bg, #faf5ea) 86%, transparent));
+        text-rendering: auto;
+      }
+      .aw-book-emblem-glyph,
+      .aw-book-emblem-ring {
+        flex: 0 0 34px; width: 34px; height: 34px; border-radius: 7px;
+        display: inline-flex; align-items: center; justify-content: center;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--aw-book-brass, #8b7355) 11%, transparent);
+        color: var(--aw-book-brass, #7a5c2e);
+      }
+      .aw-book-emblem-meta {
+        display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.45;
+      }
+      .aw-book-emblem-title,
+      .aw-book-emblem-meta .aw-cd-emblem-label {
+        font-weight: 700; color: var(--theme-text-primary, #2b2015);
+        font-size: calc(12px * var(--aw-font-scale, 1));
+      }
+      .aw-book-emblem-sub {
+        color: var(--theme-text-secondary, #5c4935);
+        font-size: calc(11px * var(--aw-font-scale, 1));
+      }
+      .aw-book-dir-idx {
+        flex: 0 0 auto; font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700;
+        color: var(--aw-book-muted, #6f5d47); margin-right: 4px; font-variant-numeric: tabular-nums;
+      }
+      .aw-dir-badges { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
+      .aw-tag-pill[data-aw-book-tier="公开"],
+      .aw-tag-pill[data-aw-book-info-tier="公开"] { color: #4b6043; background: rgba(75, 96, 67, 0.10); border: 1px solid rgba(75, 96, 67, 0.28); }
+      .aw-tag-pill[data-aw-book-tier="流通"],
+      .aw-tag-pill[data-aw-book-info-tier="流通"] { color: #3d646b; background: rgba(61, 100, 107, 0.12); border: 1px solid rgba(61, 100, 107, 0.30); }
+      .aw-tag-pill[data-aw-book-tier="典藏"],
+      .aw-tag-pill[data-aw-book-info-tier="典藏"] { color: #8c5828; background: rgba(180, 115, 45, 0.14); border: 1px solid rgba(180, 115, 45, 0.34); }
+      .aw-tag-pill[data-aw-book-tier="孤本"],
+      .aw-tag-pill[data-aw-book-info-tier="孤本"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.14); border: 1px solid rgba(107, 63, 160, 0.36); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-tier="失传"],
+      .aw-tag-pill[data-aw-book-info-tier="失传"] { color: #645547; background: rgba(100, 85, 71, 0.13); border: 1px dashed rgba(100, 85, 71, 0.44); }
+      .aw-tag-pill[data-aw-book-fresh="1"],
+      .aw-book-today-pill { color: #92400e; background: rgba(217, 119, 6, 0.16); border: 1px solid rgba(180, 83, 9, 0.40); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-quality="普通"] { color: #5c5346; background: rgba(120, 108, 92, 0.11); border: 1px solid rgba(120, 108, 92, 0.28); }
+      .aw-tag-pill[data-aw-book-quality="优良"] { color: #3f6244; background: rgba(63, 98, 68, 0.12); border: 1px solid rgba(63, 98, 68, 0.30); }
+      .aw-tag-pill[data-aw-book-quality="稀有"] { color: #2c5e7a; background: rgba(44, 94, 122, 0.12); border: 1px solid rgba(44, 94, 122, 0.32); }
+      .aw-tag-pill[data-aw-book-quality="史诗"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.13); border: 1px solid rgba(107, 63, 160, 0.34); }
+      .aw-tag-pill[data-aw-book-quality="传说"] { color: #9a4a12; background: rgba(194, 120, 35, 0.17); border: 1px solid rgba(154, 74, 18, 0.38); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-quality="神话"] { color: #8f2d38; background: rgba(165, 56, 68, 0.14); border: 1px solid rgba(143, 45, 56, 0.38); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-quality="唯一"] { color: #7c5816; background: linear-gradient(90deg, rgba(212, 168, 76, 0.22), rgba(180, 130, 45, 0.14)); border: 1px solid rgba(148, 106, 28, 0.46); font-weight: 700; }
+      .aw-book-bindings-list,
+      .aw-book-binding-list { display: flex; flex-direction: column; gap: 7px; }
+      .aw-book-binding-card,
+      .aw-book-binding-pair,
+      .aw-book-binding-single {
+        padding: 6px 8px; border-radius: 7px; display: flex; flex-direction: column; gap: 4px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 62%, transparent);
+      }
+      .aw-book-binding-head { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+      .aw-book-def-layers,
+      .aw-book-core-layers { display: flex; flex-direction: column; gap: 6px; }
+      .aw-book-def-layer,
+      .aw-book-core-layer { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+      .aw-book-def-hidden {
+        padding-top: 6px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+      }
+      .aw-book-chip-wrap { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
       .aw-ndim-gauges {
         display: grid;
         grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));

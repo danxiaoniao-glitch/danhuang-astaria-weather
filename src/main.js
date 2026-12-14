@@ -10,6 +10,7 @@ const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator'
 const { parseLoreEntries } = require('./loreScanner');
 const { createCreatureDomain } = require('./creaturePool');
 const { createMaterialDomain: floraMaterialCreateDomain } = require('./floraMaterialPool');
+const { createBookDomain } = require('./bookPool');
 const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage, W3_WAKE_QUOTA_KEY } = require('./storageAdapter');
 const { createWeatherDomain } = require('./engine');
 const { loadRealismMode, saveRealismMode,
@@ -104,7 +105,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     queuedSync: null
   };
   domains.ingest([], undefined, { upsert: [createWeatherDomain(), createCreatureDomain(),
-    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain()] });
+    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain(), createBookDomain()] });
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });

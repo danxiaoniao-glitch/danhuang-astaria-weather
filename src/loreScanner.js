@@ -199,7 +199,9 @@ for (const key of '出现大区 出现子区 出现城市-区域 出现城市/�
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
 const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态']);
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
-const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
+const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material'],书籍:['book','book']};
+const loreW3BookHeaderKeys = new Set(['编号', '外号', '状态', '背后的故事']);
+const loreW3BookIndentKeys = new Set(['稀有权重', '关联词']);
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
 const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
 const loreW3AcquisitionSections = new Set(['获取与生长环境', '获取与保存方式']);
@@ -224,13 +226,18 @@ function w3ReadDossier(raw) {
   const original=String(raw?.content??raw??'');
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
   const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
-  const lines=body.split(/\r?\n/), rows=lines.flatMap((text,i)=>{
+  const lines=body.split(/\r\n|\n|\r/u), rows=lines.flatMap((text,i)=>{
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
-  const first=rows[0], second=rows[1], third=rows[2];
-  const noteRow=first?.value&&!DOSSIER_SYSTEM_FIELDS.has(first.key)&&second&&(!second.value&&third?.indent>second.indent||DOSSIER_SYSTEM_FIELDS.has(second.key))?first:null;
-  const head=rows[noteRow?1:0];
-  const child=rows[noteRow?2:1];
+  const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
+  const isBook = title.startsWith('[DLC][书籍]') || (!title.startsWith('[DLC]') && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  let headerEnd = 0;
+  if (isBook) while (rows[headerEnd]?.indent === 0 && loreW3BookHeaderKeys.has(rows[headerEnd].key)) headerEnd++;
+  const [first, second, third] = rows.slice(headerEnd, headerEnd + 3);
+  const noteRow=!isBook&&first?.value&&!DOSSIER_SYSTEM_FIELDS.has(first.key)&&second&&(!second.value&&third?.indent>second.indent||DOSSIER_SYSTEM_FIELDS.has(second.key))?first:null;
+  const headIndex = headerEnd + (noteRow ? 1 : 0);
+  const head=rows[headIndex];
+  const child=rows[headIndex + 1];
   const parent=head&&!head.value&&!DOSSIER_SYSTEM_FIELDS.has(head.key)&&child?.indent>head.indent?head:null;
   let indent = parent ? child.indent : head?.indent ?? 0;
   const warnings = [];
@@ -238,7 +245,7 @@ function w3ReadDossier(raw) {
     let minIndent = child.indent;
     let minKeyIndent = child.indent;
     // Inspect only the current dossier and require a known field at its shallowest child level.
-    for (let i = noteRow ? 3 : 2; i < rows.length; i++) {
+    for (let i = headIndex + 2; i < rows.length; i++) {
       const row = rows[i];
       if (row.indent <= parent.indent) break;
       minIndent = Math.min(minIndent, row.indent);
@@ -258,13 +265,22 @@ function w3ReadDossier(raw) {
   const recoveredFirstField = parent && child.indent > indent;
   const direct = [];
   for (const [i, row] of rows.entries()) {
-    if (row === noteRow || row === parent || (parent && row.line <= parent.line)) continue;
+    if (i < headerEnd || row === noteRow || row === parent || (parent && row.line <= parent.line)) continue;
     if (row.indent === indent || (row === child && recoveredFirstField)) {
       direct.push(row === child && recoveredFirstField ? { ...row, indent } : row);
       continue;
     }
     // This is a resource prose boundary, not a general unindent rule for system keys inside mappings.
     const previous = direct.at(-1);
+    if (isBook && parent && row.indent === indent + 2 && loreW3BookIndentKeys.has(row.key) && previous?.key !== '正文章节') {
+      const uid = raw?.uid ?? null;
+      warnings.push({ code: 'W3_BOOK_FIELD_INDENT_RECOVERED', severity: 'warning', name: parent.key, uid,
+        source: String(raw?._world ?? raw?.world ?? raw?.book ?? ''), key: row.key, line: row.line,
+        actualIndent: row.indent, expectedIndent: indent,
+        message: `「${parent.key}」第 ${row.line} 行「${row.key}」缩进为 ${row.indent} 格，已按 ${indent} 格解析。` });
+      direct.push({ ...row, indent });
+      continue;
+    }
     const next = rows[i + 1];
     if (row.indent === indent + 2 && loreW3AcquisitionSections.has(previous?.key)
         && (previous.value || rows[i - 1]?.line === previous.line)
@@ -285,9 +301,12 @@ function w3ReadDossier(raw) {
     records[r.key]=record;fields[r.key]=record.text;
     recordList.push({...record,rawText:lines.slice(record.line-1,record.endLine).join('\n').trimEnd()});
   }
-  const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
-  const w3=['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  const bookHeader = isBook ? Object.fromEntries(rows.slice(0, headerEnd).map((row, i) => [row.key, readRecord(row, rows[i + 1]?.line ?? lines.length + 1).text])) : null;
+  const bookNote = bookHeader && rows.slice(0, headerEnd).find(row => row.key === '背后的故事');
+  const note=bookNote ? {label:bookNote.key,line:bookNote.line,text:bookHeader[bookNote.key]}
+    : noteRow ? {label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text} : null;
+  const w3=(isBook && Object.hasOwn(fields, '书籍分类')) || ['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
+  const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings,...(isBook ? { bookHeader } : {})};
   if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
   return result;
 }
@@ -298,12 +317,12 @@ function classifyWorldbookEntry(raw, options) {
   if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
   const originalTitle=readWorldbookRowTitle(raw);
   const title=worldbookDlcTitle(originalTitle);
-  const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
+  const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
   const dossier=(!explicit||!(explicit[2]||explicit[3].trim()))?w3ReadDossier(raw):null;
   let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||originalTitle), role='entry';
   if(explicit?.[1]==='神秘学')role='occultMeta';
   if(!route && dossier?.w3 && options?.allowDossierFallback !== false){
-    const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料']];
+    const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料'],['书籍分类','书籍']];
     const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
     if(found.length===1){route=loreW3Domains[found[0]];name=(dossier.parent||originalTitle).replace(/^.+天象[-－]/,'');}
   }

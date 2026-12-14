@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-c6c74840';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-1e4d8911';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -1783,7 +1783,7 @@ const PENDING_NEAR_INSPECTIONS_KEY = 'astaria_pending_near_v1';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
   'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables', PENDING_NEAR_INSPECTIONS_KEY,
-  'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
+  'astaria_book_inject', 'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
   'astaria_custom_landmarks', 'astaria_material_inject', 'astaria_next_turn_cues_v1',
   'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_chase_pins',
   'astaria_weather_codex', 'astaria_weather_eternal_mode', 'astaria_weather_history',
@@ -2250,9 +2250,9 @@ const W3_WAKE_QUOTA_SCHEMA = registerStorageSchema('wakeQuota', {
   fields: Object.freeze({
     greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
     greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 4000],
-    capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
+    capPlant: [2, 0, 5], capMaterial: [2, 0, 5], capBook: [2, 0, 2], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
   }),
-  defaults: Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1}),
+  defaults: Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,capBook:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1}),
   aliases: Object.freeze({scanFloors:'greenLightScanFloors',scanCharsPerFloor:'greenLightScanCharsPerFloor',cooldownTurns:'greenLightCooldownTurns',allowAliases:'greenLightAllowAliases',maxTotalItems:'greenLightMaxTotal',tokenBudget:'greenLightTokenBudget'})
 });
 const W3_WAKE_QUOTA_KEY = W3_WAKE_QUOTA_SCHEMA.key;
@@ -2273,7 +2273,7 @@ function w3WakeQuotaNormalize(raw) {
   for (const [oldKey, key] of Object.entries(W3_WAKE_QUOTA_ALIASES)) {
     if (w3WakeQuotaValid(key, raw[oldKey])) out[key] = raw[oldKey];
   }
-  for (const key of ['plant', 'material', 'companion', 'monsterBlue', 'weatherPheno']) {
+  for (const key of ['plant', 'material', 'book', 'companion', 'monsterBlue', 'weatherPheno']) {
     const field = key === 'companion' ? 'companionMaxPerTurn' : `cap${key[0].toUpperCase()}${key.slice(1)}`;
     const value = raw.perDomainCap?.[key];
     if (w3WakeQuotaValid(field, value)) out[field] = value;
@@ -4502,7 +4502,7 @@ function parseIndentedFields(text, options = {}) {
   return { roots, children, lineEntries, warnings, lineCount: lines.length, source };
 }
 
-const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
+const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
 
 // Scan boundaries before selecting gametxt. This deliberately prevents a gametxt
 // nested inside analysis/thinking from becoming visible to any caller.
@@ -4567,7 +4567,7 @@ function readRecentSignalChat(source, msgId) {
 // ---- lorePack.js ----
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
-const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料)\]|(天象|现象|生物|植物|材料))(?:[·•\-_\s]*第\d+卷)?/u;
+const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第\d+卷)?/u;
 const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
@@ -4660,7 +4660,9 @@ function expandWorldbookPackRows(rows) {
       const stop = head.metadata.some(x => x.key === '状态' && /^(?:停用|禁用|关闭|false|disabled)$/iu.test(x.value));
       const exact = typeof item?.after === 'string' && body.startsWith(item.after) && head.metadata.length === loreScannerPackHead(item.after, name).metadata.length;
       const number = head.metadata.find(x => x.key === '编号')?.value;
-      const content = exact ? (item.before || '') + body.slice(item.after.length) : body.replace(/[^\r\n]+(?:\r\n|\n|\r|$)|\r\n|\n|\r/gu, (line, at) => head.metadata.some(x => x.start === at) || !managed && line.startsWith('#') ? '' : line);
+      // Book dossier metadata is authored content; preserve its text and physical line offsets.
+      const content = exact ? (item.before || '') + body.slice(item.after.length) : titleParts?.[1] === '书籍' ? body
+        : body.replace(/[^\r\n]+(?:\r\n|\n|\r|$)|\r\n|\n|\r/gu, (line, at) => head.metadata.some(x => x.start === at) || !managed && line.startsWith('#') ? '' : line);
       const disabled = stop || exact && (settings.disable === true || settings.enabled === false);
       const virtual = { constant: false, selective: true, vectorized: false, ...settings, comment, content,
         key: ['世界脚本托管中'], keysecondary: [...new Set([...(exact && Array.isArray(settings.keysecondary) ? settings.keysecondary : []), ...aliases])],
@@ -6940,7 +6942,9 @@ for (const key of '出现大区 出现子区 出现城市-区域 出现城市/�
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
 const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态']);
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
-const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
+const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material'],书籍:['book','book']};
+const loreW3BookHeaderKeys = new Set(['编号', '外号', '状态', '背后的故事']);
+const loreW3BookIndentKeys = new Set(['稀有权重', '关联词']);
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
 const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
 const loreW3AcquisitionSections = new Set(['获取与生长环境', '获取与保存方式']);
@@ -6965,13 +6969,18 @@ function w3ReadDossier(raw) {
   const original=String(raw?.content??raw??'');
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
   const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
-  const lines=body.split(/\r?\n/), rows=lines.flatMap((text,i)=>{
+  const lines=body.split(/\r\n|\n|\r/u), rows=lines.flatMap((text,i)=>{
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
-  const first=rows[0], second=rows[1], third=rows[2];
-  const noteRow=first?.value&&!DOSSIER_SYSTEM_FIELDS.has(first.key)&&second&&(!second.value&&third?.indent>second.indent||DOSSIER_SYSTEM_FIELDS.has(second.key))?first:null;
-  const head=rows[noteRow?1:0];
-  const child=rows[noteRow?2:1];
+  const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
+  const isBook = title.startsWith('[DLC][书籍]') || (!title.startsWith('[DLC]') && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  let headerEnd = 0;
+  if (isBook) while (rows[headerEnd]?.indent === 0 && loreW3BookHeaderKeys.has(rows[headerEnd].key)) headerEnd++;
+  const [first, second, third] = rows.slice(headerEnd, headerEnd + 3);
+  const noteRow=!isBook&&first?.value&&!DOSSIER_SYSTEM_FIELDS.has(first.key)&&second&&(!second.value&&third?.indent>second.indent||DOSSIER_SYSTEM_FIELDS.has(second.key))?first:null;
+  const headIndex = headerEnd + (noteRow ? 1 : 0);
+  const head=rows[headIndex];
+  const child=rows[headIndex + 1];
   const parent=head&&!head.value&&!DOSSIER_SYSTEM_FIELDS.has(head.key)&&child?.indent>head.indent?head:null;
   let indent = parent ? child.indent : head?.indent ?? 0;
   const warnings = [];
@@ -6979,7 +6988,7 @@ function w3ReadDossier(raw) {
     let minIndent = child.indent;
     let minKeyIndent = child.indent;
     // Inspect only the current dossier and require a known field at its shallowest child level.
-    for (let i = noteRow ? 3 : 2; i < rows.length; i++) {
+    for (let i = headIndex + 2; i < rows.length; i++) {
       const row = rows[i];
       if (row.indent <= parent.indent) break;
       minIndent = Math.min(minIndent, row.indent);
@@ -6999,13 +7008,22 @@ function w3ReadDossier(raw) {
   const recoveredFirstField = parent && child.indent > indent;
   const direct = [];
   for (const [i, row] of rows.entries()) {
-    if (row === noteRow || row === parent || (parent && row.line <= parent.line)) continue;
+    if (i < headerEnd || row === noteRow || row === parent || (parent && row.line <= parent.line)) continue;
     if (row.indent === indent || (row === child && recoveredFirstField)) {
       direct.push(row === child && recoveredFirstField ? { ...row, indent } : row);
       continue;
     }
     // This is a resource prose boundary, not a general unindent rule for system keys inside mappings.
     const previous = direct.at(-1);
+    if (isBook && parent && row.indent === indent + 2 && loreW3BookIndentKeys.has(row.key) && previous?.key !== '正文章节') {
+      const uid = raw?.uid ?? null;
+      warnings.push({ code: 'W3_BOOK_FIELD_INDENT_RECOVERED', severity: 'warning', name: parent.key, uid,
+        source: String(raw?._world ?? raw?.world ?? raw?.book ?? ''), key: row.key, line: row.line,
+        actualIndent: row.indent, expectedIndent: indent,
+        message: `「${parent.key}」第 ${row.line} 行「${row.key}」缩进为 ${row.indent} 格，已按 ${indent} 格解析。` });
+      direct.push({ ...row, indent });
+      continue;
+    }
     const next = rows[i + 1];
     if (row.indent === indent + 2 && loreW3AcquisitionSections.has(previous?.key)
         && (previous.value || rows[i - 1]?.line === previous.line)
@@ -7026,9 +7044,12 @@ function w3ReadDossier(raw) {
     records[r.key]=record;fields[r.key]=record.text;
     recordList.push({...record,rawText:lines.slice(record.line-1,record.endLine).join('\n').trimEnd()});
   }
-  const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
-  const w3=['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  const bookHeader = isBook ? Object.fromEntries(rows.slice(0, headerEnd).map((row, i) => [row.key, readRecord(row, rows[i + 1]?.line ?? lines.length + 1).text])) : null;
+  const bookNote = bookHeader && rows.slice(0, headerEnd).find(row => row.key === '背后的故事');
+  const note=bookNote ? {label:bookNote.key,line:bookNote.line,text:bookHeader[bookNote.key]}
+    : noteRow ? {label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text} : null;
+  const w3=(isBook && Object.hasOwn(fields, '书籍分类')) || ['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
+  const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings,...(isBook ? { bookHeader } : {})};
   if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
   return result;
 }
@@ -7039,12 +7060,12 @@ function classifyWorldbookEntry(raw, options) {
   if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
   const originalTitle=readWorldbookRowTitle(raw);
   const title=worldbookDlcTitle(originalTitle);
-  const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
+  const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
   const dossier=(!explicit||!(explicit[2]||explicit[3].trim()))?w3ReadDossier(raw):null;
   let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||originalTitle), role='entry';
   if(explicit?.[1]==='神秘学')role='occultMeta';
   if(!route && dossier?.w3 && options?.allowDossierFallback !== false){
-    const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料']];
+    const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料'],['书籍分类','书籍']];
     const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
     if(found.length===1){route=loreW3Domains[found[0]];name=(dossier.parent||originalTitle).replace(/^.+天象[-－]/,'');}
   }
@@ -7969,7 +7990,7 @@ function createDomainRegistry() {
       }
       return [...new Set(value)];
     };
-    for (const hook of ['impactSources','preparePressureReplay','prepareReplay']) {
+    for (const hook of ['impactSources','preparePressureReplay','prepareReplay','projectCatalog','wakeCatalogRows']) {
       if (spec[hook] != null && typeof spec[hook] !== 'function') throw new TypeError(`Invalid ${hook} for ${spec.id}`);
     }
     for (const field of ['signalExports','signalMappings','signalAliases']) {
@@ -11214,6 +11235,11 @@ function createWeatherDomain() {
 // ---- injectionRegistry.js ----
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
 const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
+const BOOK_INJECTION_SLOT = Object.freeze({
+  domainId: 'book', varKey: 'astaria_book_inject', entryName: '[DLC][扩展][书籍按需注入]', depth: 0, order: 508,
+  receiptSource: 'rendered', receiptKinds: Object.freeze(['passive']),
+  renderPrompt: ({ delivery }) => delivery?.slotTexts?.book || ''
+});
 
 function createInjectionRegistry(domains, readDomainEnabled) {
   const slots = new Map();
@@ -11420,6 +11446,7 @@ const UI_ICON_PATHS = {
   pheno_wave: '<path d="M2 8c3-4 5 4 8 0s5 4 8 0 4 0 4 0M2 13c3-4 5 4 8 0s5 4 8 0 4 0 4 0M2 18c3-4 5 4 8 0s5 4 8 0 4 0 4 0"/>',
   plant_sprout: '<path d="M12 21V10M12 14C5 14 4 9 4 5c6 0 8 3 8 9ZM12 10c0-5 3-7 8-7 0 5-3 7-8 7Z"/>',
   material_crystal: '<path d="m12 2 7 6-3 12H8L5 8l7-6ZM5 8h14M12 2v18M8 20l4-12 4 12"/>',
+  book_tome: '<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11v16H4.5A2.5 2.5 0 0 0 2 21V5.5ZM22 5.5A2.5 2.5 0 0 0 19.5 3H13v16h6.5a2.5 2.5 0 0 1 2.5 2v-15.5ZM11 19a2 2 0 0 1 2 0"/><path d="M5.5 7.5h3.5M5.5 11h3.5M15 7.5h3.5M15 11h3.5"/>',
   occult_sigil: '<circle cx="12" cy="12" r="4"/><path d="m12 1 2 5 5-2-2 5 5 3-5 1 2 6-5-3-3 5-1-6-6 2 3-5-4-3 5-1-1-6 5 2Z"/>',
   freq_sliders: '<path d="M4 5h16M4 12h16M4 19h16"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="19" r="2"/>',
   tell_story: '<path d="m3 11 18-8-7 18-2-8-9-2ZM11 13 21 3"/>',
@@ -13387,6 +13414,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       phenomenonCue: promptRes.phenomenonCue
     }) : {
       [VAR_INJECT]: injectObj,
+      ...(chatVars[BOOK_INJECTION_SLOT.varKey] ? { [BOOK_INJECTION_SLOT.varKey]: { msgId, text: '' } } : {}),
       ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})
     };
     if(evaluated){
@@ -13453,7 +13481,9 @@ function readWeatherForFloor(host, msgId) {
  * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
  */
 async function ensureWeatherBridgeWorldbook(host) {
-  return createInjectionRegistry().ensureBridgeWorldbookSlots(host || globalThis);
+  const registry = createInjectionRegistry();
+  registry.registerDeliverySlot(BOOK_INJECTION_SLOT);
+  return registry.ensureBridgeWorldbookSlots(host || globalThis);
 }
 
 function loadCodex(host, opts) {
@@ -16197,14 +16227,275 @@ const createMaterialDomain = floraMaterialCreateDomain;
 const parseW3ResourceEntries = floraMaterialParseW3ResourceEntries;
 const buildRegionalResources = floraMaterialBuildRegionalResources;
 
+// ---- bookCatalog.js ----
+const bookCatalogSubCategories = {
+  历史地理: ['历史编年', '地方风物', '人物传记'],
+  宗教哲学: ['宗教经典', '神学考据', '礼法戒律'],
+  文学民俗: ['童话绘本', '歌谣诗集', '小说戏剧', '寓言谚语', '期刊杂志'],
+  自然百工: ['生态图鉴', '工艺制造', '医理药学', '商业实务'],
+  超凡武学: ['魔法理论', '炼金秘仪', '占星历法', '战技武学'],
+  秘闻禁书: ['隐秘档案', '禁忌残卷']
+};
+const bookCatalogInfoTiers = ['公开', '流通', '典藏', '孤本', '失传'];
+const bookCatalogQualities = ['普通', '优良', '稀有', '史诗', '传说', '神话', '唯一'];
+const bookCatalogCommonVenue = /街头|街巷|市集|集市|街市|书摊|书报亭|酒馆|旅店|客栈|行商|报摊/u;
+const bookCatalogEliteVenue = /贵族|王宫|皇宫|宫廷|王室|皇家|圣殿|圣堂|圣地|修道院|学院|学府|史馆|档案馆|典藏馆/u;
+const bookCatalogVenuePath = /[\-－—·>＞/／,，、;；\s]+/u;
+
+function bookCatalogTerms(value) {
+  return [...new Set(String(value ?? '').split(/[、,，]/u).map(s => s.trim())
+    .filter(s => s && !/^(?:无|暂无|无外号)$/u.test(s)))];
+}
+
+function bookCatalogBindings(text) {
+  return text.split(/[｜|]/u).flatMap(part => {
+    const match = /^(.+?)(?:（([^（）]+)）|\(([^()]+)\))$/u.exec(part.trim());
+    if (!match) return [];
+    const name = match[1].trim(), quality = (match[2] ?? match[3]).trim();
+    return name && bookCatalogQualities.includes(quality) ? [{ name, quality }] : [];
+  });
+}
+
+function bookCatalogBindingAppearances(bindings, appearance) {
+  if (bindings.length === 1) return { [bindings[0].name]: appearance };
+  const names = new Set(bindings.map(({ name }) => name));
+  return Object.fromEntries(appearance.split('；').flatMap(part => {
+    const colon = part.search(/[:：]/u);
+    if (colon < 0) return [];
+    const name = part.slice(0, colon).trim();
+    return names.has(name) ? [[name, part.slice(colon + 1).trim()]] : [];
+  }));
+}
+
+function parseBookEntries(rows) {
+  const entries = [];
+  for (const raw of expandWorldbookPackRows(rows)) {
+    const classification = classifyWorldbookEntry(raw);
+    if (classification?.domain !== 'book' || classification.role !== 'entry') continue;
+    const dossier = w3ReadDossier(raw);
+    if (!dossier.w3) continue;
+    const { fields, records, bookHeader, note, warnings } = dossier;
+    const { name, sourceKey } = classification;
+    const meta = key => bookHeader?.[key] ?? raw._packMetadata?.find(item => item.key === key)?.value ?? fields[key] ?? '';
+    const id = meta('编号');
+    const sourceWorld = String(raw._world ?? raw.world ?? raw.book ?? '');
+    const disabled = raw.disable === true || raw.disabled === true || raw.enabled === false
+      || /^(?:停用|禁用|关闭|false|disabled)$/iu.test(meta('状态'));
+    const category = fields['书籍分类'] ?? '';
+    const [, macroCategory = category, subCategory = ''] = /^(.*?)\s*[-－—]\s*(.+)$/u.exec(category) ?? [];
+    const infoTier = fields['信息分级'] ?? '';
+    const diagnostics = warnings.slice();
+    const warnUnknown = (key, value, code) => diagnostics.push({
+      code, severity: 'warning', key, value, name, uid: raw.uid ?? null, source: sourceWorld,
+      line: records[key]?.line ?? null, message: `「${name}」的「${key}」值不在书籍规范内：${value || '（空）'}。`
+    });
+    if (!Object.hasOwn(bookCatalogSubCategories, macroCategory) || !bookCatalogSubCategories[macroCategory].includes(subCategory)) {
+      warnUnknown('书籍分类', category, 'BOOK_UNKNOWN_CATEGORY');
+    }
+    if (!bookCatalogInfoTiers.includes(infoTier)) warnUnknown('信息分级', infoTier, 'BOOK_UNKNOWN_INFO_TIER');
+    const publishSchedule = fields['更新日'] ?? '';
+    const bindings = bookCatalogBindings(fields['装帧与版本'] ?? '');
+    const appearance = fields['外观特征'] ?? '';
+    const coreDefinition = fields['核心定义'] ?? '';
+    const separator = coreDefinition.indexOf('；');
+    const refreshMode = fields['刷新模式'] ?? '';
+    const weight = poolAdmResourceWeight(fields['稀有权重']);
+    const admission = poolAdmResolve({ name, fields, disabled, domain: 'book' }, { hasPoolPrerequisites: () => false });
+    entries.push(rememberLoreAuthorSource({
+      id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
+      domain: 'book', subkind: 'book', name, title: readWorldbookRowTitle(raw),
+      aliases: bookCatalogTerms(meta('外号')).filter(alias => alias !== name),
+      relatedTerms: bookCatalogTerms(fields['关联词']), enabled: !disabled, disabled,
+      backstory: meta('背后的故事') || note?.text || '',
+      category, macroCategory, subCategory, infoTier,
+      publishSchedule, isPeriodical: (subCategory === '期刊杂志' && macroCategory === '文学民俗') || Boolean(publishSchedule),
+      bindings, appearance, bindingAppearances: bookCatalogBindingAppearances(bindings, appearance),
+      occultNote: fields['性质与神秘学定性'] ?? '', refreshMode,
+      rarityWeight: weight !== undefined && weight <= 1 ? weight : 0,
+      coreDefinition, publicSummary: separator < 0 ? coreDefinition : coreDefinition.slice(0, separator).trim(),
+      hiddenSummary: separator < 0 ? '' : coreDefinition.slice(separator + 1).trim(),
+      regions: bookCatalogTerms(fields['出现大区']), subRegions: bookCatalogTerms(fields['出现子区']),
+      places: bookCatalogTerms(fields['出现城市/区域']), biomes: bookCatalogTerms(fields['出现地貌']),
+      geoScope: poolAdmParseGeo(fields, getEffectiveGeo()),
+      chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
+      readingGain: fields['阅读收获'] ?? '',
+      admission: Object.freeze({ ...admission, ...(admission.channel === 'impact_only' ? { badgeText: '按需唤醒' } : {}),
+        onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传' }),
+      sourceWorld, sourceType: raw._isPackedBlock ? 'packed' : 'standalone', sourceUid: raw.uid, sourceKey,
+      diagnostics
+    }, raw));
+  }
+  return entries;
+}
+
+function bookCatalogDatePart(value, max) {
+  return Number.isInteger(value) && value >= 1 && value <= max;
+}
+
+function parseBookPublishSchedule(text) {
+  if (typeof text !== 'string') return null;
+  const value = text.normalize('NFKC').trim();
+  if (value === '每日清晨') return { kind: 'daily', hour: CALENDAR_OPENING_HOURS.清晨 };
+  if (/^每周[一二三四五六日天](?:\s*[、,]\s*每周[一二三四五六日天])*$/u.test(value)) {
+    const weekdays = value.split(/[、,]/u).map(term => term.trim().slice(-1).replace('天', '日'));
+    return { kind: 'weekly', weekdays: [...new Set(weekdays)] };
+  }
+  const monthly = /^每月(\d{1,2})日$/u.exec(value);
+  if (monthly) {
+    const day = Number(monthly[1]);
+    return bookCatalogDatePart(day, 30) ? { kind: 'monthly', day } : null;
+  }
+  const annual = value.startsWith('每年');
+  const dates = (annual ? value.slice(2) : value).split(/[、,]/u).map(term => {
+    const match = /^(\d{1,2})月(\d{1,2})日$/u.exec(term.trim());
+    const month = Number(match?.[1]), day = Number(match?.[2]);
+    return bookCatalogDatePart(month, 12) && bookCatalogDatePart(day, 30) ? { month, day } : null;
+  });
+  if (dates.some(date => !date) || (annual && dates.length !== 1)) return null;
+  return annual ? { kind: 'yearly', ...dates[0] } : { kind: 'dates', dates };
+}
+
+function isBookPublishedToday(schedule, calendarState) {
+  const rule = typeof schedule === 'string' ? parseBookPublishSchedule(schedule) : schedule;
+  if (!rule || !calendarState || calendarState.timeProvisional === true) return false;
+  const input = calendarState.time ?? calendarState;
+  const time = typeof input === 'string' ? parseWorldTime(input) : input;
+  if (!time || time.timeProvisional === true) return false;
+  if (rule.kind === 'daily') {
+    // A dawn paper remains today's fresh issue after publication, not before dawn.
+    return time.hour == null ? ['morning', 'noon', 'dusk'].includes(time.periodId)
+      : Number.isInteger(time.hour) && time.hour >= rule.hour && time.hour < 24;
+  }
+  if (rule.kind === 'weekly') {
+    const weekday = time.weekdayChar ?? /^(?:星期|周)?([一二三四五六日天])$/u.exec(time.weekday)?.[1]
+      ?? (Number.isInteger(time.totalDays) ? WEEKDAYS[time.totalDays % WEEKDAYS.length] : '');
+    return Array.isArray(rule.weekdays) && rule.weekdays.includes(String(weekday ?? '').replace('天', '日'));
+  }
+  const day = time.canonicalDay ?? time.day;
+  if (!bookCatalogDatePart(day, 30)) return false;
+  if (rule.kind === 'monthly') return day === rule.day;
+  if (!bookCatalogDatePart(time.month, 12)) return false;
+  if (rule.kind === 'yearly') return time.month === rule.month && day === rule.day;
+  return rule.kind === 'dates' && Array.isArray(rule.dates)
+    && rule.dates.some(date => date?.month === time.month && date?.day === day);
+}
+
+function bookCatalogEliteLocation(location) {
+  const labels = typeof location === 'string' ? [location] : [location?.raw, location?.siteName, location?.landmark?.name, location?.name, location?.safetyRaw];
+  for (const label of labels) {
+    for (const part of String(label ?? '').split(bookCatalogVenuePath).reverse()) {
+      if (bookCatalogCommonVenue.test(part)) return false;
+      if (bookCatalogEliteVenue.test(part)) return true;
+    }
+  }
+  const tags = location?.siteTags ?? location?.tags;
+  return Array.isArray(tags) && tags.some(tag => ['palace', 'noble', 'academy', 'church'].includes(tag));
+}
+
+function selectBookBinding(entry, location) {
+  const ranked = (entry?.bindings ?? []).filter(binding => bookCatalogQualities.includes(binding.quality))
+    .sort((a, b) => bookCatalogQualities.indexOf(a.quality) - bookCatalogQualities.indexOf(b.quality));
+  if (!ranked.length) return null;
+  const { name, quality } = bookCatalogEliteLocation(location)
+    ? ranked.find(binding => bookCatalogQualities.indexOf(binding.quality) >= 2) ?? ranked.at(-1)
+    : ranked[0];
+  const appearances = entry.bindingAppearances ?? {};
+  return { name, quality, appearance: Object.hasOwn(appearances, name) ? appearances[name] : ranked.length === 1 ? entry.appearance ?? '' : '' };
+}
+
+// ---- bookPool.js ----
+function bookPoolCanWake(entry) {
+  return entry.enabled !== false && !entry.disabled && entry.refreshMode === '按需唤醒'
+    && entry.infoTier !== '失传' && entry.admission?.onDemandEligible !== false;
+}
+
+function bookPoolLocal(scope, site) {
+  if (!scope?.declared || (scope.unrestricted && !scope.authoredGeo?.macroScopes?.length)) return false;
+  if (!scope.places.length) return poolAdmMatchGeo(scope, site);
+  // Locations can end in a venue (城-酒馆). Match whole path components, not
+  // substrings of a macro name. A named city can prove its own parent even
+  // where the engine deliberately supplies no broad subregion entitlement.
+  const path = String(site.raw || '').split(/[-－—>＞/／,，、;；]+/).map(part => part.trim());
+  const landmarkTerms = [...(site.landmarkTerms || []), ...path];
+  const city = scope.places.find(place => landmarkTerms.includes(place.term));
+  const exactParent = city?.parents.some(p => p.regionId === site.regionId && p.subRegionId === site.subRegionId);
+  return poolAdmMatchGeo(scope, { ...site, landmarkTerms,
+    geoScopeSubRegionId: exactParent && !scope.subRegionIds.length ? site.subRegionId : site.geoScopeSubRegionId });
+}
+
+// Scope is a hard gate for topical matches only. Never infer a settlement from
+// a regional tag: the environment kernel already resolved the actual leaf.
+function bookPoolRankWake(entry, direct, { site = {}, calendarState } = {}) {
+  if (!bookPoolCanWake(entry)) return null;
+  const scope = entry.geoScope;
+  const local = bookPoolLocal(scope, site);
+  const periodical = entry.isPeriodical || entry.category === '文学民俗-期刊杂志' || Boolean(entry.publishSchedule);
+  const civilized = site.gateMode === 'city' || site.gateMode === 'sanctuary';
+  if (!direct && (!local || (periodical && !civilized))) return null;
+  const today = isBookPublishedToday(entry.publishSchedule, calendarState);
+  const biomes = biomeLexScan(site.raw || '', site.tags || []);
+  if (civilized) biomes.push('city');
+  const affinity = biomeLexAffinity(entry.biomes, biomes);
+  const specificity = !local ? 0 : scope.places.length ? 3 : scope.subRegionIds.length ? 2 : scope.unrestricted ? 0 : 1;
+  const score = (entry.rarityWeight ?? 0) * affinity + specificity * 0.1 + (today ? 0.5 : 0);
+  return { score, today, periodical, referenceOnly: !local || (periodical && !civilized) };
+}
+
+function bookPoolRenderWake(hit, { site, occultEnabled, scalar }) {
+  const { entry, rank } = hit;
+  const name = scalar(entry.name);
+  const summary = scalar(entry.publicSummary);
+  if (!name || !summary) return '';
+  const binding = selectBookBinding(entry, site);
+  const chapters = (entry.chapters || []).map(chapter => scalar(chapter.title)).filter(Boolean);
+  const hidden = scalar(entry.hiddenSummary);
+  const note = occultEnabled && scalar(entry.occultNote);
+  return [
+    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${rank.today ? '｜今日刚出最新一期' : ''}`,
+    rank.referenceOnly && '仅限书目介绍，不得虚构当地报摊、售卖或实物偶遇。',
+    binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）｜${scalar(binding.appearance)}`,
+    `核心定义：${summary}${hidden ? `；【暗线，未深读前勿向角色剧透】${hidden}` : ''}`,
+    note && `性质与神秘学定性：${note}`,
+    chapters.length && `目录：${chapters.join('、')}`,
+    rank.periodical && '可结合所在城市与日期自由编撰当期地方头条。'
+  ].filter(Boolean).join('\n');
+}
+
+const BOOK_POOL_VGL = Object.freeze({
+  label: '书籍', passive: true, manualCue: false, quotaBucket: 'book', capKey: 'capBook', cap: 2, hardCap: 2,
+  receiptSlot: 'book', rankWake: bookPoolRankWake, renderPassive: bookPoolRenderWake,
+  wrapPassive: lines => ['<world_books>', '仅作谈资或阅读参考，不代表已获取；未辨认时只描述外观。', ...lines, '</world_books>'].join('\n')
+});
+
+function bookPoolCatalog(entries) {
+  return { all: entries, books: entries, enabled: entries.filter(entry => entry.enabled),
+    byId: Object.fromEntries(entries.map(entry => [entry.id, entry])) };
+}
+
+function createBookDomain() {
+  return {
+    id: 'book', label: '书籍', version: 1, capabilities: ['wakeCatalog'], skipSamplingInPureChassis: true,
+    worldbook: { includeDisabled: true, parseEntries: rows => bookPoolCatalog(parseBookEntries(rows)) },
+    vglDomain: BOOK_POOL_VGL, injectionSlot: BOOK_INJECTION_SLOT,
+    evaluate: ({ poolPolicy }) => ({ mutedIds: poolPolicy.mutedIds || [] }),
+    wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
+      .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id))
+      .map(entry => ({ domain: 'book', entry })),
+    projectCatalog: ({ catalog, snapshot }) => bookPoolCatalog(catalog.books.map(entry => ({ ...entry,
+      isPublishedToday: !snapshot?.awaitingWorldTime && isBookPublishedToday(entry.publishSchedule, snapshot?.time)
+    })))
+  };
+}
+
 // ---- virtualGreenLight.js ----
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
 const W3_OCCULT_ANCHOR = '[超凡材料体系准则] 神秘学材料须遵循灵性活性保存、相性共鸣与调配禁忌；未经处理的生材不可直接吞服，高阶超凡特性受环境魔力潮汐与容器材质制约。';
 const W3_PASSIVE_BOUNDARY = '引用边界: 以上词条因对话/环境提及而唤醒以保证设定一致；若非主角身处对应产地且具备获取条件，仅作谈资、见闻或既有库存描写，严禁违背时令地貌凭空刷新在脚下。';
-const W3_STORY_DIRECTIVE = '[玩家指定本轮引入线索] 请在本轮叙事中顺畅自然地让上述词条（或其直接线索/实物/见闻）切入当前场景，贴合上下文逻辑，不生硬报菜名。';
+const W3_STORY_DIRECTIVE = '[玩家指定本轮引入线索] 请顺应当前情节，自然引入上述词条或其直接线索、实物、见闻，勿生硬罗列。';
 const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' });
 const VGL_DEFAULT_DOMAINS = Object.freeze({
+  book: BOOK_POOL_VGL,
   weather: Object.freeze({ label: '天象', passive: false, quotaBucket: 'weatherPheno', capKey: 'capWeatherPheno', cap: 1, receiptSlot: 'material' }),
   phenology: Object.freeze({ label: '现象', passive: false, quotaBucket: 'weatherPheno', capKey: 'capWeatherPheno', cap: 1, receiptSlot: 'material' }),
   creature: Object.freeze({ label: '生物', passive: true, quotaBucket: 'monster', capKey: 'capMonsterBlue', cap: 2, receiptSlot: 'creature' }),
@@ -16235,13 +16526,13 @@ function unregisterVglDomain(registry, domain) { return registry?.unregisterVglD
 function listVglDomains(registry) { return registry?.listVglDomains?.() || []; }
 function w3DomainMetadata(registry, domain, subkind) { const key = w3DomainKey(domain, subkind); return registry ? registry.getVglDomain(domain, subkind) : Object.hasOwn(VGL_DEFAULT_DOMAINS, key) ? VGL_DEFAULT_DOMAINS[key] : null; }
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
-const W3_OCCULT_LABEL = /神秘学|超凡特性|灵性(?:反应|活性|提纯)|调配禁忌|仪式(?:用途|效果)|星曜|相性共鸣|魔药(?:用途|配方)/;
+const W3_OCCULT_LABEL = /^(?:性质与神秘学定性|神秘学定性)$/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
 const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
 const W3_SECRET_CLAUSE = /弱点|隐(?:藏|蔽).{0,8}(?:能力|材料|掉落)|(?:掉落物|掉落材料|材料价值|作者注|编辑注)\s*[:：]/;
 const W3_FOOTNOTE = /^(?:无|暂无|无固定|不限|未知|N\/A)$/i;
 const W3_OCCULT_INTENT = /神秘学|(?:调[配制]|炼制|熬制|配制|提纯|研究|制作|处理|分析|实验).{0,9}(?:魔药|灵性|超凡材料|魔力材料|炼金|试剂)|(?:魔药|灵性|超凡材料|魔力材料|炼金|仪式|占星).{0,9}(?:调[配制]|炼制|熬制|配制|提纯|处理|准备|研究|制作|分析|实验|举行)|举行仪式|仪式准备|魔药调配|灵性提纯/;
-const W3_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
+const W3_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
 
 function w3Glyphs(value) { return Array.from(value); }
 function w3Cap(value, max) {
@@ -16288,7 +16579,7 @@ function w3CueRowMatches(row, cue, domain, subkind, registry) {
 }
 function w3SafeCueText(value) {
   const plain = String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ');
-  return w3Scalar(plain, undefined, true).trim();
+  return w3Scalar(plain).trim();
 }
 function w3EntryUsable(entry, occultEnabled = false) {
   return !!entry && !entry.disabled && entry.enabled !== false && entry.admission?.reason !== 'disabled'
@@ -16334,7 +16625,7 @@ function w3TermAllowed(term) {
 function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliases, allowAliases = true, registry, metadata } = {}) {
   const policies = registry ? new Map(registry.listVglDomains().map(row => [row.domain, row])) : null;
   registry = policies ? Object.freeze({ getVglDomain: (d, k) => policies.get(w3DomainKey(d, k)) || null }) : createVglRegistry({ metadata });
-  const members = new Map(), terms = new Map();
+  const members = new Map(), terms = new Map(), rankedTerms = new Map();
   const sourceRows = Array.isArray(rows) ? rows : Object.entries(rows || {}).flatMap(([domain, entries]) =>
     w3Array(Array.isArray(entries) ? entries : entries?.all ?? entries?.entries).map(entry => ({ domain, entry })));
   const add = (term, member, exact) => {
@@ -16352,6 +16643,19 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     if (members.has(key)) continue;
     const member = Object.freeze({ key, ref: Object.freeze(ref), entry });
     members.set(key, member);
+    // A topical term can have many owners. Keep it out of the unique-alias
+    // table, including raw worldbook secondary keys and container keywords.
+    const policy = w3DomainMetadata(registry, ref.domain, ref.subkind);
+    if (policy.rankWake) {
+      const direct = new Set([name, ...(allowAliases ? w3Array(entry.aliases).map(w3Word) : [])]);
+      const related = allowAliases ? w3Array(entry.relatedTerms).map(w3Word) : [];
+      for (const term of new Set([...direct, ...related])) {
+        if (!w3TermAllowed(term)) continue;
+        if (!rankedTerms.has(term)) rankedTerms.set(term, []);
+        rankedTerms.get(term).push(Object.freeze({ ...member, exact: direct.has(term) }));
+      }
+      continue;
+    }
     add(name, member, true);
     if (allowAliases) for (const alias of w3ApprovedAliases(entry, approvedAliases)) if (name !== alias) add(alias, member, false);
   }
@@ -16361,8 +16665,10 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     else if(hits.length!==1)terms.delete(term);
     else Object.freeze(hits);
   }
-  const ordered = Object.freeze([...terms.keys()].sort((a, b) => b.length - a.length || w3Cmp(a, b)));
-  return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref, registry)) || null,
+  for (const rows of rankedTerms.values()) Object.freeze(rows);
+  const ordered = Object.freeze([...new Set([...terms.keys(), ...rankedTerms.keys()])].sort((a, b) => b.length - a.length || w3Cmp(a, b)));
+  return Object.freeze({ scanRevision, terms: ordered, getTerm: word => terms.get(w3Word(word)) || [],
+    getRankedTerm: word => rankedTerms.get(w3Word(word)) || [], getEntry: ref => members.get(w3RefKey(ref, registry)) || null,
     getDomainMetadata: (domain, subkind) => w3DomainMetadata(registry, domain, subkind) });
 }
 function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled = false } = {}) {
@@ -16372,18 +16678,25 @@ function w3ResolveGreenLightTerm(index, term, { domain, subkind, occultEnabled =
   return { hit: choices.length === 1 ? choices[0] : null, ambiguous: choices.length > 1 };
 }
 function w3MatchRank(a, b) { return Number(b.exact) - Number(a.exact) || b.term.length - a.term.length || a.start - b.start || w3Cmp(a.key, b.key); }
-function w3GreenLightHits(index, text, occultEnabled) {
+function w3GreenLightHits(index, text, occultEnabled, options) {
   const source = w3Word(text), matches = [];
   if (!source || !index) return matches;
   for (const term of index.terms) {
     const { hit, ambiguous } = w3ResolveGreenLightTerm(index, term, { occultEnabled });
-    if (!hit && !ambiguous) continue;
+    const ranked = index.getRankedTerm?.(term) || [];
+    if (!hit && !ambiguous && !ranked.length) continue;
     let start = source.indexOf(term);
     while (start !== -1) {
       const end = start + term.length;
       if (!(/[a-z0-9]/i.test(term[0]) && /[a-z0-9]/i.test(source[start - 1] || ''))
-        && !(/[a-z0-9]/i.test(term[term.length - 1]) && /[a-z0-9]/i.test(source[end] || '')))
-        matches.push({ ...hit, key: hit?.key || '', term, start, end, ambiguous });
+        && !(/[a-z0-9]/i.test(term[term.length - 1]) && /[a-z0-9]/i.test(source[end] || ''))) {
+        if (hit || ambiguous) matches.push({ ...hit, key: hit?.key || '', term, start, end, ambiguous });
+        for (const row of ranked) {
+          if (!w3EntryUsable(row.entry, occultEnabled)) continue;
+          const rank = index.getDomainMetadata(row.ref.domain, row.ref.subkind).rankWake(row.entry, row.exact, options);
+          if (rank) matches.push({ ...row, rank, term, start, end });
+        }
+      }
       start = source.indexOf(term, start + 1);
     }
   }
@@ -16391,7 +16704,8 @@ function w3GreenLightHits(index, text, occultEnabled) {
   // to silently resolve a shorter alias lying inside that ambiguous term.
   const accepted = [];
   for (const hit of matches.sort((a, b) => b.term.length - a.term.length || w3MatchRank(a, b))) {
-    if (accepted.some(other => hit.start < other.end && other.start < hit.end)) continue;
+    if (accepted.some(other => hit.start < other.end && other.start < hit.end
+      && !(hit.rank && other.rank && hit.term === other.term && hit.exact === other.exact))) continue;
     accepted.push(hit);
   }
   return accepted.filter(hit => !hit.ambiguous).sort(w3MatchRank);
@@ -16402,21 +16716,31 @@ function matchVirtualGreenLight(index, options = {}) {
   const texts = options.wakeMessages ? options.wakeMessages.map(row=>[row.role,row.text,row.floor]) : [['user',userText],['assistant',previousAssistantText]];
   const seen = new Set([...occupied].map(ref => typeof ref === 'string' ? ref : index?.getEntry(ref)?.key).filter(Boolean));
   const hits = [], max = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Number.isFinite(limit) ? Math.floor(limit) : 3));
+  const ranked = new Map();
   for (const [source, text, floor] of texts) {
-    for (const hit of w3GreenLightHits(index, text, occultEnabled)) {
-      if (hits.length >= max) return hits;
+    for (const hit of w3GreenLightHits(index, text, occultEnabled, options)) {
       if (seen.has(hit.key)) continue;
-      seen.add(hit.key);
-      hits.push(Object.freeze({ ...hit, source, ...(options.audit && { floor: floor ?? null }) }));
+      const row = Object.freeze({ ...hit, source, ...(options.audit && { floor: floor ?? null }) });
+      if (hit.rank) {
+        const prior = ranked.get(hit.key);
+        if (prior && (prior.exact || !hit.exact)) continue;
+        if (!prior) hits.push(row);
+        ranked.set(hit.key, row);
+      } else {
+        seen.add(hit.key);
+        hits.push(row);
+      }
     }
   }
-  return hits;
+  // Rank across the entire scan window, without moving other domains' positions.
+  const sorted = [...ranked.values()].sort((a, b) => Number(b.exact) - Number(a.exact) || b.rank.score - a.rank.score);
+  let cursor = 0;
+  return hits.slice(0, max).map(hit => hit.rank ? sorted[cursor++] : hit);
 }
 
-function w3Scalar(value, max, occultEnabled = false) {
+function w3Scalar(value, max) {
   if (typeof value !== 'string' || !value || W3_FOOTNOTE.test(value.trim())) return '';
-  if (/[<>]|https?:\/\/|&(?:lt|gt|#0*60|#x0*3c);|\{\{/i.test(value) || W3_RULE_CLAUSE.test(value) || W3_SECRET_CLAUSE.test(value)
-    || (!occultEnabled && W3_OCCULT_CLAUSE.test(value))) return '';
+  if (/[<>]|https?:\/\/|&(?:lt|gt|#0*60|#x0*3c);|\{\{/i.test(value) || W3_RULE_CLAUSE.test(value) || W3_SECRET_CLAUSE.test(value)) return '';
   return w3Cap(value.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim(), max);
 }
 function w3Field(entry, ...names) {
@@ -16429,26 +16753,43 @@ function w3Field(entry, ...names) {
   }
   return '';
 }
-function w3PublicProse(value, max, occultEnabled = false, { usages = false, allowConditionalHook = false } = {}) {
+function w3PublicProse(value, max, occultEnabled = false, { usages = false, allowConditionalHook = false, occultNotes } = {}) {
   if (typeof value !== 'string') return '';
-  const prose = value.replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n');
+  const lines = value.replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n').split(/\r?\n/);
   const out = [];
-  for (let line of prose.split(/\r?\n/)) {
-    line = line.trim().replace(/^[-*]\s+/, '');
-    const label = /^([^\s:：]{1,24})\s*[:：]\s*/.exec(line)?.[1];
-    if (W3_RULE_CLAUSE.test(line) || W3_SECRET_CLAUSE.test(line) || (label && W3_OCCULT_LABEL.test(label))) continue;
-    if (label) {
-      if (!usages || (!occultEnabled && W3_OCCULT_CLAUSE.test(label))) continue;
-      line = line.slice(line.indexOf(label) + label.length).replace(/^\s*[:：]\s*/, '');
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].trim().replace(/^[-*]\s+/, '');
+    const field = /^([^\s:：]{1,24})\s*[:：]\s*/.exec(line);
+    if (field && W3_OCCULT_LABEL.test(field[1])) {
+      // Only the named dossier field is gated, including any indented continuation.
+      const indent = lines[i].search(/\S/);
+      const body = [line.slice(field[0].length)];
+      while (i + 1 < lines.length && (!lines[i + 1].trim() || lines[i + 1].search(/\S/) > indent)) {
+        body.push(lines[++i].trim());
+      }
+      if (occultEnabled) {
+        const note = w3PublicProse(body.join('\n'), max, false, { usages: true });
+        if (note && occultNotes) occultNotes.add(note);
+        else if (note && !out.includes(`性质与神秘学定性: ${note}`)) out.push(`性质与神秘学定性: ${note}`);
+      }
+      continue;
+    }
+    if (W3_RULE_CLAUSE.test(line) || W3_SECRET_CLAUSE.test(line)) continue;
+    if (field) {
+      if (!usages) continue;
+      line = line.slice(field[0].length);
     }
     for (let sentence of line.split(/(?<=[。！？!?])|[；;]/)) {
       sentence = sentence.trim();
       if (!allowConditionalHook && /^在.{1,24}[:：]/.test(sentence)) continue;
-      const safe = w3Scalar(sentence, max, occultEnabled);
+      const safe = w3Scalar(sentence, max);
       if (safe && !out.includes(safe)) out.push(safe);
     }
   }
-  return w3Cap(out.join('；'), max);
+  return w3Cap(out.join('；').replace(/([。！？!?])；/gu, '$1'), max);
+}
+function w3OccultPropertyText(entry) {
+  return w3PublicProse(w3Field(entry, '性质与神秘学定性', '神秘学定性') || entry.occultProperty, undefined, false, { usages: true });
 }
 function w3Geometry(entry, occultEnabled) {
   const text = w3Field(entry, '出现城市/区域', '常规产地', '出现子区', '适用子区', '出现大区', '适用大区', '栖息地貌', '出现地貌', '显现地带', '常见地带');
@@ -16473,13 +16814,13 @@ function w3ExtractFallbackProse(entry) {
 function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false, registry } = {}) {
   const ref = w3EntryRef(entry, domain, subkind, registry);
   if (!ref || !w3EntryUsable(entry, occultEnabled)) return null;
-  const name = w3Scalar(entry.name, undefined, true);
+  const name = w3Scalar(entry.name);
   if (!name) return null;
   const kind = ref.subkind || ref.domain;
   const rawClass = w3Field(entry, '生物分类', '材料分类', '植物分类', '天象分类', '现象归卷', '现象分类') || entry.classification || entry.category;
-  const category = w3Scalar(rawClass, undefined, true) || '未明';
+  const category = w3Scalar(rawClass) || '未明';
   const monster = kind === 'monster';
-  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, undefined, true) || '未明';
+  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade) || '未明';
   // This projection is for lookup/cues. Passive monster matches use renderMonster and their own budget.
   const lit = new Set(litKeys);
   const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, undefined)
@@ -16499,12 +16840,20 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unl
   const usageTexts = [w3Field(entry, '特性与用途', '公开用途', '用途', '观测影响', '叙事钩子', '旅途钩子', '交互提示', '余韵'),
     w3Field(entry, '禁忌', '使用禁忌', '调配禁忌'), (!monster && entry.hook) ? String(entry.hook) : '',
     (!monster && entry.travelerNote) ? String(entry.travelerNote) : ''];
-  const appearance = w3PublicProse(physicalText, undefined, occultEnabled);
-  const usage = [...new Set(usageTexts.map(value => w3PublicProse(value, undefined, occultEnabled, { usages: true })).filter(value => value && value !== appearance))].join('；');
-  const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源'), undefined, occultEnabled) : '';
-  const occultRelevant = occultEnabled && (kind === 'material' || kind === 'plant') && (w3OccultExclusive(entry)
-    || entry.w3?.occultRelevant === true || W3_OCCULT_CLAUSE.test([rawClass, physicalText, usageTexts.join(' ')].filter(Boolean).join(' ')));
-  return w3Freeze({ ...base, appearance, usage, source, occultRelevant });
+  const resourceKind = kind === 'material' || kind === 'plant';
+  const occultNotes = resourceKind ? new Set() : undefined;
+  if (occultEnabled && occultNotes) {
+    const note = w3OccultPropertyText(entry);
+    if (note) occultNotes.add(note);
+  }
+  const appearance = w3PublicProse(physicalText, undefined, occultEnabled, { occultNotes });
+  const usage = [...new Set(usageTexts.map(value => w3PublicProse(value, undefined, occultEnabled, { usages: true, occultNotes })).filter(value => value && value !== appearance))].join('；');
+  const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源')) : '';
+  const occultProperty = occultNotes ? [...occultNotes].join('；') : '';
+  // The flavor lexicon selects an optional anchor; it never controls prose visibility.
+  const occultRelevant = occultEnabled && resourceKind && (w3OccultExclusive(entry) || entry.w3?.occultRelevant === true
+    || Boolean(occultProperty) || W3_OCCULT_CLAUSE.test([category, appearance, usage, source].join(' ')));
+  return w3Freeze({ ...base, appearance, usage, source, ...(occultProperty && { occultProperty }), occultRelevant });
 }
 
 function w3SeasonBrief(entry) {
@@ -16526,6 +16875,7 @@ function w3CardLines(card) {
   const lines = [first];
   if (card.appearance) lines.push(`  性状与表征: ${card.appearance}`);
   if (card.usage) lines.push(`  机制与用途: ${card.usage}`);
+  if (card.occultProperty) lines.push(`  性质与神秘学定性: ${card.occultProperty}`);
   if (source) lines.push(source.trimStart());
   return lines.join('\n');
 }
@@ -16542,6 +16892,7 @@ function w3CueCatalog(catalogs, domain) {
 }
 function w3FindCueEntry(catalogs, cue, registry) {
   const domain = cue?.domain, subkind = cue?.subkind;
+  if (w3DomainMetadata(registry, domain, subkind)?.manualCue === false) return null;
   const rows=domain==='creature'&&subkind==='plant' ? w3CueCatalog(catalogs,'material').filter(row=>row.subkind==='plant') : w3CueCatalog(catalogs,domain);
   return rows.find(row => w3CueRowMatches(row, cue, domain, subkind, registry)) || null;
 }
@@ -16597,7 +16948,7 @@ function ackNextTurnCues(vars, deliveryIds, msgId) {
 }
 
 function w3CausalLine(card, source) {
-  const reason=w3Scalar(source,undefined);
+  const reason=w3Scalar(source);
   if(!reason||!card.appearance)return '';
   return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅作环境风物；未实际采集，不写入背包。`;
 }
@@ -16638,7 +16989,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const counts = Object.create(null);
   const domainPolicy = ref => w3DomainMetadata(registry, ref.domain, ref.subkind);
   const category = ref => domainPolicy(ref).quotaBucket || ref.domain;
-  const capFor = ref => { const policy = domainPolicy(ref); return quota[policy.capKey] ?? policy.cap ?? Infinity; };
+  const capFor = ref => { const policy = domainPolicy(ref); return Math.min(policy.hardCap ?? Infinity, quota[policy.capKey] ?? policy.cap ?? Infinity); };
   const hasRoom = ref => (counts[category(ref)] || 0) < capFor(ref);
   const charge = ref => { const key = category(ref); counts[key] = (counts[key] || 0) + 1; };
   const project = member => member && projectW3Narrative(member.entry, { ...resolveNarrativeAccess?.(member.entry, member.ref),
@@ -16657,20 +17008,35 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const access = resolveNarrativeAccess?.(entry, ref) || {};
     const lit = new Set(access.litKeys);
     const appearanceUnlocked = lit.has('appearance');
-    if (passive && !entry.fragments?.some(fragment => lit.has(fragment.key))) {
-      return { ...card, appearanceUnlocked, publicRumor: w3PublicProse(ecologyPublicFeature(entry), 66, occultEnabled) || '公开外观未详' };
+    const isOccultFragment = fragment => ['occult', 'occultProperty'].includes(fragment.key) || W3_OCCULT_LABEL.test(fragment.label);
+    const occultFragments = (entry.fragments || []).filter(isOccultFragment);
+    const litOccultFragments = occultEnabled ? occultFragments.filter(fragment => lit.has(fragment.key)) : [];
+    const canReadOccult = occultEnabled && (!occultFragments.length || litOccultFragments.length > 0);
+    const litOccultProperty = occultEnabled && !occultFragments.length
+      && ['occult', 'occultProperty', '性质与神秘学定性'].some(key => lit.has(key)) ? w3OccultPropertyText(entry) : '';
+    const openableFragments = (entry.fragments || []).filter(fragment => !isOccultFragment(fragment));
+    const publicRumor = () => w3PublicProse(ecologyPublicFeature(entry), 66, false);
+    if (passive && !litOccultProperty && !litOccultFragments.length && !openableFragments.some(fragment => lit.has(fragment.key))) {
+      const rumor = publicRumor() || '公开外观未详';
+      return { ...card, appearanceUnlocked, publicRumor: rumor, occultRelevant: occultEnabled && W3_OCCULT_CLAUSE.test(rumor) };
     }
-    const lines = entry.fragments?.length
-      ? formatDisclosureFragmentLines(entry.fragments, access.litKeys,
-        fragment => w3PublicProse(fragment.text, undefined, occultEnabled, { usages: true }) || '（无可引用正文）')
-      : [];
+    if (!entry.fragments?.length && !litOccultProperty) return card;
+    const occultNotes = new Set(litOccultProperty ? [litOccultProperty] : []);
+    const lines = formatDisclosureFragmentLines(openableFragments, access.litKeys,
+      fragment => w3PublicProse(fragment.text, undefined, canReadOccult, { usages: true, occultNotes }) || '（无可引用正文）');
+    for (const fragment of litOccultFragments) {
+      const note = w3PublicProse(fragment.text, undefined, false, { usages: true });
+      if (note) occultNotes.add(note);
+    }
+    if (occultNotes.size) lines.push(`性质与神秘学定性：${[...occultNotes].join('；')}`);
     // Passive blue-light delivery may mention the public silhouette, but must not
     // turn that mention into an appearance/fragment unlock.
     if (passive && !appearanceUnlocked) {
-      const appearance = w3PublicProse(ecologyPublicFeature(entry), 66, occultEnabled);
+      const appearance = publicRumor();
       if (appearance) lines.unshift(`公开传闻: ${appearance}`);
     }
-    return lines.length ? { ...card, appearanceUnlocked, disclosureLines: lines } : card;
+    return { ...card, appearanceUnlocked, disclosureLines: lines,
+      occultRelevant: occultEnabled && W3_OCCULT_CLAUSE.test([card.category, ...lines].join(' ')) };
   };
   const ecology = [plantFar, ...plantNear.flatMap(entry => {
     const ref = w3EntryRef(entry, 'creature', 'plant');
@@ -16691,9 +17057,12 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       groups.get(id)[kind].push(row.text ?? row);
     }
     const material = groups.get('material');
-    const slotTexts = Object.fromEntries([...groups].filter(([id]) => id !== 'material').map(([id, parts]) =>
-      [id, w3PromptText({ ...parts, anchor: nextAnchor })]));
-    const text = w3PromptText({ ...material, anchor: nextAnchor && (groups.size === 1 || Object.values(material).some(rows => rows.length)), ecology: ecologyRows, sharedRule });
+    const extra = [...groups].filter(([id]) => id !== 'material');
+    const slotTexts = Object.fromEntries(extra.map(([id, parts]) =>
+      [id, registry?.getVglDomain(id)?.wrapPassive?.(parts.passive) ?? w3PromptText({ ...parts, anchor: nextAnchor })]));
+    const anchorOnMaterial = nextAnchor && (Object.values(material).some(rows => rows.length)
+      || extra.every(([id]) => registry?.getVglDomain(id)?.wrapPassive));
+    const text = w3PromptText({ ...material, anchor: anchorOnMaterial, ecology: ecologyRows, sharedRule });
     return { creatureText, creatureTextRaw, sharedRule, material, text, slotTexts };
   };
   let anchor = false;
@@ -16704,6 +17073,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const sceneKeys = new Set(resourceRows.filter(row => row.guaranteed).map(row => row.card.key));
   for (const cue of w3Array(cues)) {
     const member = index?.getEntry(cue);
+    if (member && domainPolicy(member.ref).manualCue === false) continue;
     const card = project(member);
     if (!card || used.has(card.key) || sceneKeys.has(card.key)) {
       skip?.(member?.entry, member?.ref || cue, !occultEnabled && w3OccultExclusive(member?.entry) ? '神秘学开关关闭' : '条目不可投递或已由其他通道占用');
@@ -16712,7 +17082,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const nextAnchor = anchor || intent || card.occultRelevant;
     const hasQuestion = Boolean(w3SafeCueText(cue.question) || w3SafeCueText(cue.directive));
     const silentMonsterQuestion = card.ref.subkind === 'monster' && hasQuestion;
-    if (!card.appearance && !card.usage && !card.source && !silentMonsterQuestion) {
+    if (!card.appearance && !card.usage && !card.source && !card.occultProperty && !silentMonsterQuestion) {
       skip?.(member?.entry, member?.ref || cue, '无有效正文描述');
       continue;
     }
@@ -16791,14 +17161,16 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       receipts.push({key:hit.key,ref:hit.ref,kind:'passive',slotId:policy.receiptSlot || 'creature'});
       continue;
     }
-    const projected = project(hit);
+    const projected = policy.renderPassive ? hit : project(hit);
     if (!projected) { block('条目不可投递'); continue; }
     const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected, true) : projected;
-    const nextAnchor = passiveAnchor || card.occultRelevant;
+    const nextAnchor = passiveAnchor || Boolean(card.occultRelevant);
     const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
-    const line = routed(w3CardLines(card), slotId);
+    const body = policy.renderPassive ? policy.renderPassive(hit, { site: window.site, occultEnabled, scalar: w3Scalar }) : w3CardLines(card);
+    if (!body) { block('无有效正文描述'); continue; }
+    const line = routed(body, slotId);
     if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }
-    deliver?.(card, card.ref, 'green_light', reason, line.text ?? line, slotId);
+    deliver?.(hit.entry, card.ref, 'green_light', reason, line.text ?? line, slotId);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
   }
@@ -17857,7 +18229,7 @@ function turnAuditPromptBlocks(text, items) {
     }
   }
   const tags = [...text.matchAll(/^<(\w+)>\r?$/gm)].filter(match =>
-    ['weather_current', 'weather_lore', 'memo_page_shown', 'creature_ecology', 'world_materials'].includes(match[1]));
+    ['weather_current', 'weather_lore', 'memo_page_shown', 'creature_ecology', 'world_materials', 'world_books'].includes(match[1]));
   const blocks = [];
   const addBlock = (start, end, item) => {
     if (start === end) return;
@@ -18368,7 +18740,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           `${snapshot.seed || turnCtx.seed || 'astaria'}|${turnCtx.msgId || 0}`) : null;
         const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, hook: plantFarHook,
           unlocked: false, nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
+        const location = { ...currentEnvView?.location, ...snapshot.location };
         const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
+          calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode,
+            landmarkTerms: [location.landmark?.name, ...(location.landmark?.aliases || []), location.city, location.siteName].filter(Boolean) },
           plantNear: resources.plantNear, plantFar: plantFarText,
           renderCreatureSlot: lines => {
             const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
@@ -18655,6 +19030,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return domainFrozenDto(result);
   }
   const policyFor = pools.getPoolPolicy;
+  // Keep date-sensitive catalog projections out of the immutable scan cache.
+  const publicCatalog = id => {
+    const catalog = domains.getCatalog(id);
+    const project = domains.getDescriptor?.(id)?.projectCatalog;
+    return catalog && project ? domainFrozenDto(project({ catalog, snapshot: STATE.lastSnapshot })) : catalog;
+  };
   const syncInjectionBridge = () => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled);
   const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,id=>{
     const spec = domains.getDescriptor?.(id === 'plant' ? 'material' : id);
@@ -19025,7 +19406,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         register: registerExtension, unregister: unregisterExtension, flushExtensions, getExtensionStatus,
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
         getCatalog(id) {
-          const catalog = domains.getCatalog(id);
+          const catalog = publicCatalog(id);
           return id === 'creature' && catalog ? { ...catalog, entries: catalog.all } : catalog;
         },
         getEvaluatedState(id) {
@@ -19285,7 +19666,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           }
           const domain = id === 'plant' ? 'plant' : id;
           const catalogDomain = domain === 'plant' ? 'material' : domain;
-          const catalog = domains.getCatalog(catalogDomain);
+          const catalog = publicCatalog(catalogDomain);
           const runtime = runtimeReads();
           const manualTable = manualCodexTable();
           const state = domains.getEvaluatedState(catalogDomain);
@@ -19335,7 +19716,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           }
           return domainFrozenDto({ ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
             ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {}, imageUnmasked: plantImageUnmasked } : {}),
-            ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
+            ...(domain === 'phenology' ? { journal: phenologyJournal } : {}),
+            ...(domain === 'book' ? { books: catalog?.books || [], occultEnabled: occultEnabled(runtime.vars) } : {}) });
         },
         async dispatchJournalAction(id, action) {
           if (id === 'creature') {
@@ -19952,7 +20334,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
               timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
               currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
             const slotKeys = injection.listVarKeys?.() ?? injection.listSlots?.().map(slot => slot.varKey)
-              ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject'];
+              ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject', 'astaria_book_inject'];
             const vars = varsNow();
             if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
             return { standbySnap, stamp, floor: msgId };
@@ -25616,6 +25998,77 @@ function getAwCodexCss() {
       .aw-cd-article--compact-cards { gap: 4px; }
       .aw-cd-article--compact-cards .aw-lore-sec,
       .aw-cd-article--compact-cards .aw-lore-meta { padding: 5px 7px; border-style: dashed; }
+      .aw-book-emblem-frame {
+        margin-top: 8px; padding: 8px 11px; border-radius: 8px;
+        display: flex; flex-direction: row; align-items: center; gap: 10px;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 36%, transparent);
+        background: linear-gradient(135deg, color-mix(in srgb, var(--aw-book-page-deep, #efe4cd) 62%, transparent), color-mix(in srgb, var(--aw-book-page-bg, #faf5ea) 86%, transparent));
+        text-rendering: auto;
+      }
+      .aw-book-emblem-glyph,
+      .aw-book-emblem-ring {
+        flex: 0 0 34px; width: 34px; height: 34px; border-radius: 7px;
+        display: inline-flex; align-items: center; justify-content: center;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--aw-book-brass, #8b7355) 11%, transparent);
+        color: var(--aw-book-brass, #7a5c2e);
+      }
+      .aw-book-emblem-meta {
+        display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.45;
+      }
+      .aw-book-emblem-title,
+      .aw-book-emblem-meta .aw-cd-emblem-label {
+        font-weight: 700; color: var(--theme-text-primary, #2b2015);
+        font-size: calc(12px * var(--aw-font-scale, 1));
+      }
+      .aw-book-emblem-sub {
+        color: var(--theme-text-secondary, #5c4935);
+        font-size: calc(11px * var(--aw-font-scale, 1));
+      }
+      .aw-book-dir-idx {
+        flex: 0 0 auto; font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700;
+        color: var(--aw-book-muted, #6f5d47); margin-right: 4px; font-variant-numeric: tabular-nums;
+      }
+      .aw-dir-badges { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
+      .aw-tag-pill[data-aw-book-tier="公开"],
+      .aw-tag-pill[data-aw-book-info-tier="公开"] { color: #4b6043; background: rgba(75, 96, 67, 0.10); border: 1px solid rgba(75, 96, 67, 0.28); }
+      .aw-tag-pill[data-aw-book-tier="流通"],
+      .aw-tag-pill[data-aw-book-info-tier="流通"] { color: #3d646b; background: rgba(61, 100, 107, 0.12); border: 1px solid rgba(61, 100, 107, 0.30); }
+      .aw-tag-pill[data-aw-book-tier="典藏"],
+      .aw-tag-pill[data-aw-book-info-tier="典藏"] { color: #8c5828; background: rgba(180, 115, 45, 0.14); border: 1px solid rgba(180, 115, 45, 0.34); }
+      .aw-tag-pill[data-aw-book-tier="孤本"],
+      .aw-tag-pill[data-aw-book-info-tier="孤本"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.14); border: 1px solid rgba(107, 63, 160, 0.36); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-tier="失传"],
+      .aw-tag-pill[data-aw-book-info-tier="失传"] { color: #645547; background: rgba(100, 85, 71, 0.13); border: 1px dashed rgba(100, 85, 71, 0.44); }
+      .aw-tag-pill[data-aw-book-fresh="1"],
+      .aw-book-today-pill { color: #92400e; background: rgba(217, 119, 6, 0.16); border: 1px solid rgba(180, 83, 9, 0.40); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-quality="普通"] { color: #5c5346; background: rgba(120, 108, 92, 0.11); border: 1px solid rgba(120, 108, 92, 0.28); }
+      .aw-tag-pill[data-aw-book-quality="优良"] { color: #3f6244; background: rgba(63, 98, 68, 0.12); border: 1px solid rgba(63, 98, 68, 0.30); }
+      .aw-tag-pill[data-aw-book-quality="稀有"] { color: #2c5e7a; background: rgba(44, 94, 122, 0.12); border: 1px solid rgba(44, 94, 122, 0.32); }
+      .aw-tag-pill[data-aw-book-quality="史诗"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.13); border: 1px solid rgba(107, 63, 160, 0.34); }
+      .aw-tag-pill[data-aw-book-quality="传说"] { color: #9a4a12; background: rgba(194, 120, 35, 0.17); border: 1px solid rgba(154, 74, 18, 0.38); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-quality="神话"] { color: #8f2d38; background: rgba(165, 56, 68, 0.14); border: 1px solid rgba(143, 45, 56, 0.38); font-weight: 700; }
+      .aw-tag-pill[data-aw-book-quality="唯一"] { color: #7c5816; background: linear-gradient(90deg, rgba(212, 168, 76, 0.22), rgba(180, 130, 45, 0.14)); border: 1px solid rgba(148, 106, 28, 0.46); font-weight: 700; }
+      .aw-book-bindings-list,
+      .aw-book-binding-list { display: flex; flex-direction: column; gap: 7px; }
+      .aw-book-binding-card,
+      .aw-book-binding-pair,
+      .aw-book-binding-single {
+        padding: 6px 8px; border-radius: 7px; display: flex; flex-direction: column; gap: 4px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 62%, transparent);
+      }
+      .aw-book-binding-head { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+      .aw-book-def-layers,
+      .aw-book-core-layers { display: flex; flex-direction: column; gap: 6px; }
+      .aw-book-def-layer,
+      .aw-book-core-layer { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+      .aw-book-def-hidden {
+        padding-top: 6px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+      }
+      .aw-book-chip-wrap { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
       .aw-ndim-gauges {
         display: grid;
         grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));
@@ -30460,16 +30913,6 @@ function formatCodexBiomesDisplay(biomeIds, api, rawFallback = '') {
   return fb;
 }
 
-function stripOccultClause(text, occultEnabled = true) {
-  const raw = String(text || '').trim();
-  if (!raw || occultEnabled !== false) return raw;
-  return raw
-    .replace(/[（(][^）)]*(?:星曜|命途|占星|黄道|神秘学|相位|曜)[^）)]*[）)]/g, '')
-    .replace(/(?:^|[，,；;。])\s*[^，,；;。]*(?:星曜|命途|占星|神秘学象征)[^，,；;。]*/g, '')
-    .replace(/^[，,；;。\s]+/, '')
-    .trim();
-}
-
 function extractResourceUsageChildren(entry) {
   const rec = entry && entry.fieldRecords && entry.fieldRecords['特性与用途'];
   if (rec && Array.isArray(rec.children) && rec.children.length > 0) {
@@ -32943,7 +33386,7 @@ function resolveTermCrossLink(opts, name) {
   const term = String(name || '').trim();
   const getCatalog = opts && opts.api && opts.api.domains && opts.api.domains.getCatalog;
   if (!term || typeof getCatalog !== 'function') return null;
-  for (const domain of ['weather', 'phenology', 'creature', 'material']) {
+  for (const domain of ['weather', 'phenology', 'creature', 'material', 'book']) {
     let catalog;
     try { catalog = getCatalog(domain); } catch (e) { continue; }
     const rows = Array.isArray(catalog) ? catalog : (catalog && (catalog.all || catalog.entries || catalog.enabled)) || [];
@@ -33056,11 +33499,13 @@ function createCodexPageRegistry(ctx) {
   }
 
   function getPage(pageId) {
-    return pages.get(String(pageId || '')) || null;
+    const id = String(pageId || '');
+    return pages.get(id === 'books' ? 'book' : id) || null;
   }
 
   function getPageState(pageId) {
-    const id = String(pageId || '');
+    const rawId = String(pageId || '');
+    const id = rawId === 'books' ? 'book' : rawId;
     if (!pageStates.has(id)) {
       const page = pages.get(id);
       const initial = page && typeof page.initialState === 'function'
@@ -33143,7 +33588,8 @@ function createCodexPageRegistry(ctx) {
       liveCtx.closeOtherPanels('codex');
     }
     const name = String(termName || '');
-    const reqDomain = domain ? String(domain) : '';
+    const rawReqDomain = domain ? String(domain) : '';
+    const reqDomain = rawReqDomain === 'books' ? 'book' : (rawReqDomain === 'phenomena' ? 'phenology' : rawReqDomain);
     let targetDomain = 'weather';
     if (reqDomain && pages.has(reqDomain) && isPageVisible(pages.get(reqDomain), liveCtx)) {
       targetDomain = reqDomain;
@@ -46599,6 +47045,782 @@ function createPhenologyCodexPage(ctx) {
   return bindDeclarativePageRender(page, baseCtx);
 }
 
+// ---- ui/pages/bookCodexPage.js ----
+function bookFormatRichTextHtml(raw) {
+  return esc(String(raw == null ? '' : raw).trim()).replace(/\r?\n/g, '<br>');
+}
+const BOOK_MACRO_CATEGORIES = Object.freeze([
+  '历史地理',
+  '宗教哲学',
+  '文学民俗',
+  '自然百工',
+  '超凡武学',
+  '秘闻禁书'
+]);
+
+const BOOK_INFO_TIERS = Object.freeze([
+  '公开',
+  '流通',
+  '典藏',
+  '孤本',
+  '失传'
+]);
+
+const BOOK_INFO_TIER_RANK = Object.freeze({
+  '公开': 1,
+  '流通': 2,
+  '典藏': 3,
+  '孤本': 4,
+  '失传': 5
+});
+
+function bookCleanList(arr) {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of arr) {
+    const val = String(raw == null ? '' : raw).trim();
+    if (!val || /^(?:无|none|null|undefined|-|—)$/i.test(val)) continue;
+    if (!seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
+  }
+  return out;
+}
+
+function bookResolveOccultEnabled(codex, api, opts) {
+  if (codex && typeof codex.occultEnabled === 'boolean') {
+    return codex.occultEnabled;
+  }
+  const prefs = api && api.store && typeof api.store.getPrefs === 'function' ? api.store.getPrefs() : null;
+  if (prefs && typeof prefs.occultSystemEnabled === 'boolean') return prefs.occultSystemEnabled;
+  if (opts && typeof opts.getOccultSystemEnabled === 'function') {
+    return Boolean(opts.getOccultSystemEnabled());
+  }
+  return false;
+}
+
+function bookEntryKey(entry, fallbackIdx = 0) {
+  if (!entry || typeof entry !== 'object') return `book_${fallbackIdx}`;
+  return String(entry.id || entry.codexId || entry.name || `book_${fallbackIdx}`);
+}
+
+function bookFormatId(entry, fallbackIdx = 0) {
+  const raw = String((entry && entry.id) || '').trim();
+  if (raw) return raw.padStart(3, '0');
+  return String(fallbackIdx + 1).padStart(3, '0');
+}
+
+function bookSplitCategoryParts(entry) {
+  const rawCat = String((entry && entry.category) || '').trim();
+  const macroRaw = String((entry && entry.macroCategory) || '').trim();
+  const subRaw = String((entry && entry.subCategory) || '').trim();
+  if (macroRaw) {
+    return {
+      macroCategory: macroRaw,
+      subCategory: subRaw || (rawCat.includes('-') ? rawCat.split('-').slice(1).join('-').trim() : '')
+    };
+  }
+  if (rawCat.includes('-')) {
+    const [m, ...rest] = rawCat.split('-');
+    return {
+      macroCategory: m.trim() || '未分类',
+      subCategory: subRaw || rest.join('-').trim()
+    };
+  }
+  return {
+    macroCategory: rawCat || '未分类',
+    subCategory: subRaw
+  };
+}
+
+function bookBuildGeoScopeSectionHtml(entry) {
+  const regions = bookCleanList(entry && entry.regions);
+  const subRegions = bookCleanList(entry && entry.subRegions);
+  const places = bookCleanList(entry && entry.places);
+  const biomes = bookCleanList(entry && entry.biomes);
+  const geoScope = (entry && entry.geoScope && typeof entry.geoScope === 'object') ? entry.geoScope : {};
+
+  if (!regions.length && !subRegions.length && !places.length && !biomes.length) {
+    return '';
+  }
+
+  const hasFullContinent = regions.some(r => /^全大陆/.test(r))
+    || Boolean(geoScope.unrestricted)
+    || regions.length >= 13;
+
+  const summarizeList = (list, maxCount = 2) => {
+    if (!list.length) return '';
+    if (list.length <= maxCount) return list.join('、');
+    return `${list.slice(0, maxCount).join('、')}等 ${list.length} 处`;
+  };
+
+  const summarySegments = [];
+  if (hasFullContinent) {
+    const highlightTerms = places.length
+      ? summarizeList(places, 2)
+      : (subRegions.length ? summarizeList(subRegions, 2) : '');
+    summarySegments.push(highlightTerms ? `流通范围：全大陆（重点：${highlightTerms}）` : '流通范围：全大陆广域');
+  } else {
+    const regText = regions.length ? summarizeList(regions, 3) : '';
+    const subText = subRegions.length ? summarizeList(subRegions, 2) : '';
+    const placeText = places.length ? summarizeList(places, 2) : '';
+    const geoLead = [regText, subText, placeText].filter(Boolean).join(' · ');
+    if (geoLead) summarySegments.push(`流通范围：${geoLead}`);
+  }
+  if (biomes.length) {
+    summarySegments.push(`地貌：${summarizeList(biomes, 3)}`);
+  }
+
+  const summaryLine = summarySegments.join(' · ') || '流通范围：详见展开项';
+
+  const countParts = [];
+  if (regions.length) countParts.push(`大区 ${regions.length}`);
+  if (subRegions.length) countParts.push(`子区 ${subRegions.length}`);
+  if (places.length) countParts.push(`城市/区域 ${places.length}`);
+  if (biomes.length) countParts.push(`地貌 ${biomes.length}`);
+  const countBadgeText = countParts.length ? `（${countParts.join(' · ')}）` : '';
+
+  const renderChipRow = (items, kindAttr) => items
+    .map(item => `<span class="aw-lore-chip" data-aw-book-geo-chip="${esc(kindAttr)}">${esc(item)}</span>`)
+    .join('');
+
+  const detailRows = [];
+  if (regions.length) {
+    detailRows.push(
+      `<div class="aw-lore-tr" data-aw-book-geo-row="regions"><span class="aw-lore-k"><span class="aw-lore-chip">出现大区</span></span><span class="aw-lore-v"><span class="aw-chip-row aw-book-chip-wrap">${renderChipRow(regions, 'region')}</span></span></div>`
+    );
+  }
+  if (subRegions.length) {
+    detailRows.push(
+      `<div class="aw-lore-tr" data-aw-book-geo-row="subRegions"><span class="aw-lore-k"><span class="aw-lore-chip">出现子区</span></span><span class="aw-lore-v"><span class="aw-chip-row aw-book-chip-wrap">${renderChipRow(subRegions, 'subRegion')}</span></span></div>`
+    );
+  }
+  if (places.length) {
+    detailRows.push(
+      `<div class="aw-lore-tr" data-aw-book-geo-row="places"><span class="aw-lore-k"><span class="aw-lore-chip">出现城市/区域</span></span><span class="aw-lore-v"><span class="aw-chip-row aw-book-chip-wrap">${renderChipRow(places, 'place')}</span></span></div>`
+    );
+  }
+  if (biomes.length) {
+    detailRows.push(
+      `<div class="aw-lore-tr" data-aw-book-geo-row="biomes"><span class="aw-lore-k"><span class="aw-lore-chip">出现地貌</span></span><span class="aw-lore-v"><span class="aw-chip-row aw-book-chip-wrap">${renderChipRow(biomes, 'biome')}</span></span></div>`
+    );
+  }
+
+  return `<div class="aw-book-geo-wrap" data-aw-book-geo="1">
+    <div class="aw-lore-sec aw-resource-compact-summary" data-aw-book-geo-summary="1">${esc(summaryLine)}</div>
+    <details class="aw-lore-details aw-resource-geo-details aw-book-geo-details" data-aw-book-geo-details="1">
+      <summary>展开流通地域与刊发范围${esc(countBadgeText)}</summary>
+      <div class="aw-lore-table aw-book-geo-table">
+        ${detailRows.join('')}
+      </div>
+    </details>
+  </div>`;
+}
+
+function bookBuildBindingsSectionHtml(entry) {
+  const bindings = Array.isArray(entry && entry.bindings)
+    ? entry.bindings.filter(b => b && (b.name || b.quality))
+    : [];
+  const appearanceMap = (entry && entry.bindingAppearances && typeof entry.bindingAppearances === 'object')
+    ? entry.bindingAppearances
+    : {};
+  const rawAppearance = String((entry && entry.appearance) || '').trim();
+  const mapKeys = Object.keys(appearanceMap).filter(k => String(appearanceMap[k] || '').trim());
+
+  if (!bindings.length && !mapKeys.length && !rawAppearance) {
+    return '';
+  }
+
+  const pairs = [];
+  const usedMapKeys = new Set();
+
+  for (const b of bindings) {
+    const bName = String(b.name || '').trim() || '常规装帧';
+    const bQuality = String(b.quality || '').trim() || '普通';
+    let desc = '';
+    if (Object.prototype.hasOwnProperty.call(appearanceMap, bName)) {
+      desc = String(appearanceMap[bName] || '').trim();
+      usedMapKeys.add(bName);
+    }
+    pairs.push({ name: bName, quality: bQuality, desc });
+  }
+
+  for (const extraKey of mapKeys) {
+    if (usedMapKeys.has(extraKey)) continue;
+    pairs.push({
+      name: extraKey,
+      quality: '',
+      desc: String(appearanceMap[extraKey] || '').trim()
+    });
+  }
+
+  const isMultiVersion = pairs.length > 1 || mapKeys.length > 1;
+
+  if (isMultiVersion) {
+    const itemsHtml = pairs.map((pair, idx) => {
+      const descText = pair.desc || (idx === 0 ? rawAppearance : '');
+      return `<div class="aw-book-binding-card aw-book-binding-pair" data-aw-book-binding="${esc(pair.name)}" data-aw-book-binding-pair="${esc(pair.name)}" data-aw-book-binding-quality="${esc(pair.quality || '')}">
+        <div class="aw-book-binding-head">
+          <span class="aw-lore-chip aw-book-binding-name">${esc(pair.name)}</span>
+          ${pair.quality ? `<span class="aw-tag-pill aw-book-quality-pill" data-aw-book-quality="${esc(pair.quality)}">${esc(pair.quality)}</span>` : ''}
+        </div>
+        ${descText ? `<div class="aw-lore-txt aw-book-binding-desc">${bookFormatRichTextHtml(descText)}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    return `<div class="aw-lore-sec aw-book-bindings-sec" data-aw-book-sec="bindings" data-aw-book-bindings="multi">
+      <div class="aw-lore-h">装帧版本与外观特征 <span class="aw-note-muted" style="font-weight:400;font-size:calc(11px * var(--aw-font-scale, 1))">（共 ${pairs.length} 档版本）</span></div>
+      <div class="aw-book-bindings-list aw-book-binding-list">
+        ${itemsHtml}
+      </div>
+    </div>`;
+  }
+
+  const singlePair = pairs[0] || { name: '', quality: '', desc: rawAppearance };
+  const singleDesc = singlePair.desc || rawAppearance;
+
+  return `<div class="aw-lore-sec aw-book-bindings-sec" data-aw-book-sec="bindings" data-aw-book-bindings="single">
+    <div class="aw-lore-h">装帧与外观特征</div>
+    <div class="aw-book-binding-card aw-book-binding-single" data-aw-book-binding="${esc(singlePair.name || '常规装帧')}" data-aw-book-binding-quality="${esc(singlePair.quality || '')}">
+      ${(singlePair.name || singlePair.quality) ? `<div class="aw-book-binding-head">
+        ${singlePair.name ? `<span class="aw-lore-chip aw-book-binding-name">${esc(singlePair.name)}</span>` : ''}
+        ${singlePair.quality ? `<span class="aw-tag-pill aw-book-quality-pill" data-aw-book-quality="${esc(singlePair.quality)}">${esc(singlePair.quality)}</span>` : ''}
+      </div>` : ''}
+      ${singleDesc ? `<div class="aw-lore-txt aw-book-binding-desc">${bookFormatRichTextHtml(singleDesc)}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+function bookBuildCoreDefinitionSectionHtml(entry) {
+  const coreDef = String((entry && entry.coreDefinition) || '').trim();
+  const pubSum = String((entry && entry.publicSummary) || '').trim();
+  const hidSum = String((entry && entry.hiddenSummary) || '').trim();
+
+  if (!coreDef && !pubSum && !hidSum) return '';
+
+  const hasDualLayers = Boolean(hidSum && pubSum && hidSum !== pubSum);
+
+  if (hasDualLayers) {
+    return `<div class="aw-lore-sec aw-book-core-def" data-aw-book-sec="coreDefinition" data-aw-book-core-mode="dual">
+      <div class="aw-lore-h">核心定义</div>
+      <div class="aw-book-def-layers aw-book-core-layers" data-aw-book-core-layers="dual">
+        <div class="aw-book-def-layer aw-book-core-layer" data-aw-book-def="public" data-aw-book-core-layer="public">
+          <span class="aw-lore-chip aw-book-layer-chip">表层记述</span>
+          <div class="aw-lore-txt">${bookFormatRichTextHtml(pubSum)}</div>
+        </div>
+        <div class="aw-book-def-layer aw-book-def-hidden aw-book-core-layer" data-aw-book-def="hidden" data-aw-book-core-layer="hidden">
+          <span class="aw-lore-chip aw-book-layer-chip aw-book-layer-chip--hidden">暗层真意</span>
+          <div class="aw-lore-txt">${bookFormatRichTextHtml(hidSum)}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  return `<div class="aw-lore-sec aw-book-core-def" data-aw-book-sec="coreDefinition" data-aw-book-core-mode="single">
+    <div class="aw-lore-h">核心定义</div>
+    <div class="aw-lore-txt" data-aw-book-def="public">${bookFormatRichTextHtml(coreDef || pubSum || hidSum)}</div>
+  </div>`;
+}
+
+function bookBuildChaptersSectionHtml(entry) {
+  const chapters = Array.isArray(entry && entry.chapters)
+    ? entry.chapters.filter(ch => ch && (ch.title || ch.text))
+    : [];
+  if (!chapters.length) return '';
+
+  const itemsHtml = chapters.map((ch, idx) => {
+    const title = String(ch.title || '').trim() || `第 ${idx + 1} 节`;
+    const text = String(ch.text || '').trim();
+    return `<div class="aw-creature-child aw-book-chapter-item" data-aw-book-chapter="${idx}">
+      <span class="aw-lore-chip aw-creature-child-name">${esc(title)}</span>
+      ${text ? `<div class="aw-lore-txt">${bookFormatRichTextHtml(text)}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  return `<div class="aw-lore-sec aw-book-chapters-sec" data-aw-book-sec="chapters">
+    <div class="aw-lore-h">正文章节 <span class="aw-note-muted" style="font-weight:400;font-size:calc(11px * var(--aw-font-scale, 1))">（共 ${chapters.length} 节）</span></div>
+    <div class="aw-creature-items aw-book-chapters-list">
+      ${itemsHtml}
+    </div>
+  </div>`;
+}
+
+function renderBookDossierParts(entry, options = {}) {
+  const occultEnabled = Boolean(options.occultEnabled);
+  const formattedId = bookFormatId(entry);
+  const { macroCategory, subCategory } = bookSplitCategoryParts(entry);
+  const infoTier = String((entry && entry.infoTier) || '公开').trim() || '公开';
+  const refreshMode = String((entry && entry.refreshMode) || '按需唤醒').trim() || '按需唤醒';
+  const publishSchedule = String((entry && entry.publishSchedule) || '').trim();
+  const isPeriodical = Boolean((entry && entry.isPeriodical) || (publishSchedule && !/^(?:不适用|无|none)$/i.test(publishSchedule)));
+  const isPublishedToday = Boolean(entry && entry.isPublishedToday);
+
+  const emblemHtml = `<div class="aw-cd-emblem-frame aw-book-emblem-frame" data-aw-book-emblem="1" aria-hidden="true">
+    <div class="aw-cd-emblem-ring aw-book-emblem-glyph aw-book-emblem-ring">${renderUiIcon('book_tome', { size: 22, className: 'aw-cd-emblem-svg' })}</div>
+    <div class="aw-book-emblem-meta">
+      <span class="aw-book-emblem-title aw-cd-emblem-label">${esc(macroCategory)}${subCategory ? ` · ${esc(subCategory)}` : ''}</span>
+      <span class="aw-book-emblem-sub">典藏编号 #${esc(formattedId)} · 分级：${esc(infoTier)}${isPeriodical && publishSchedule ? ` · 刊期：${esc(publishSchedule)}` : ''}</span>
+    </div>
+  </div>`;
+
+  const headerPills = [
+    `<span class="aw-tag-pill aw-book-cat-pill" data-aw-book-pill="category">${esc(macroCategory)}${subCategory ? ` · ${esc(subCategory)}` : ''}</span>`,
+    `<span class="aw-tag-pill aw-book-tier-pill" data-aw-book-tier="${esc(infoTier)}" data-aw-book-info-tier="${esc(infoTier)}">${esc(infoTier)}</span>`,
+    `<span class="aw-tag-pill" data-aw-book-pill="refreshMode">${esc(refreshMode)}</span>`
+  ];
+  if (isPeriodical && publishSchedule) {
+    headerPills.push(`<span class="aw-tag-pill aw-book-schedule-pill" data-aw-book-pill="publishSchedule">更新日：${esc(publishSchedule)}</span>`);
+  }
+  if (isPublishedToday) {
+    headerPills.push('<span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today="1">今日新刊</span>');
+  }
+
+  const aliases = bookCleanList(entry && entry.aliases);
+  const relatedTerms = bookCleanList(entry && entry.relatedTerms);
+  const metaRows = [
+    `<div class="aw-lore-tr"><span class="aw-lore-k">典藏编号</span><span class="aw-lore-v">#${esc(formattedId)}</span></div>`,
+    `<div class="aw-lore-tr"><span class="aw-lore-k">书籍分类</span><span class="aw-lore-v">${esc(macroCategory)}${subCategory ? ` · ${esc(subCategory)}` : ''}</span></div>`,
+    `<div class="aw-lore-tr"><span class="aw-lore-k">信息分级</span><span class="aw-lore-v"><span class="aw-tag-pill aw-book-tier-pill" data-aw-book-tier="${esc(infoTier)}" data-aw-book-info-tier="${esc(infoTier)}">${esc(infoTier)}</span></span></div>`
+  ];
+  if (aliases.length) {
+    metaRows.push(
+      `<div class="aw-lore-tr" data-aw-book-meta="aliases"><span class="aw-lore-k">外号 / 俗称</span><span class="aw-lore-v"><span class="aw-chip-row aw-book-chip-wrap">${aliases.map(a => `<span class="aw-lore-chip">${esc(a)}</span>`).join('')}</span></span></div>`
+    );
+  }
+  if (relatedTerms.length) {
+    metaRows.push(
+      `<div class="aw-lore-tr" data-aw-book-meta="relatedTerms"><span class="aw-lore-k">关联词条</span><span class="aw-lore-v"><span class="aw-chip-row aw-book-chip-wrap">${relatedTerms.map(t => `<span class="aw-lore-chip">${esc(t)}</span>`).join('')}</span></span></div>`
+    );
+  }
+  if (isPeriodical && publishSchedule) {
+    metaRows.push(
+      `<div class="aw-lore-tr" data-aw-book-meta="publishSchedule"><span class="aw-lore-k">期刊更新日</span><span class="aw-lore-v">${esc(publishSchedule)}${isPublishedToday ? ' <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today="1">今日新刊</span>' : ''}</span></div>`
+    );
+  }
+  if (entry && entry.rarityWeight != null && Number.isFinite(Number(entry.rarityWeight))) {
+    metaRows.push(
+      `<div class="aw-lore-tr" data-aw-book-meta="rarityWeight"><span class="aw-lore-k">唤醒权重</span><span class="aw-lore-v">${esc(String(entry.rarityWeight))}</span></div>`
+    );
+  }
+
+  const geoSectionHtml = bookBuildGeoScopeSectionHtml(entry);
+  const metaHtml = `<div class="aw-lore-meta aw-book-meta-box" data-aw-book-sec="meta">
+    <div class="aw-lore-table aw-book-meta-table">
+      ${metaRows.join('')}
+    </div>
+    ${geoSectionHtml}
+  </div>`;
+
+  const backstory = String((entry && entry.backstory) || '').trim();
+  const quoteHtml = backstory
+    ? `<div class="aw-lore-quote aw-book-backstory" data-aw-book-sec="backstory"><b>背后的故事：</b>${bookFormatRichTextHtml(backstory)}</div>`
+    : '';
+
+  const coreDefHtml = bookBuildCoreDefinitionSectionHtml(entry);
+  const bindingsHtml = bookBuildBindingsSectionHtml(entry);
+  const chaptersHtml = bookBuildChaptersSectionHtml(entry);
+
+  const readingGain = String((entry && entry.readingGain) || '').trim();
+  const readingGainHtml = (readingGain && !/^(?:无|none|null|-|—)$/i.test(readingGain))
+    ? `<div class="aw-lore-sec aw-book-reading-gain" data-aw-book-sec="readingGain" data-aw-book-gain="1">
+        <div class="aw-lore-h">阅读收获</div>
+        <div class="aw-lore-txt">${bookFormatRichTextHtml(readingGain)}</div>
+      </div>`
+    : '';
+
+  const rawOccultNote = String((entry && entry.occultNote) || '').trim();
+  const hasValidOccultNote = Boolean(rawOccultNote && !/^(?:无|none|null|-|—)$/i.test(rawOccultNote));
+  const occultHtml = (occultEnabled && hasValidOccultNote)
+    ? `<div class="aw-lore-sec aw-book-occult-sec" data-aw-book-sec="occultNote" data-aw-book-occult="1">
+        <div class="aw-lore-h">性质与神秘学定性</div>
+        <div class="aw-lore-txt">${bookFormatRichTextHtml(rawOccultNote)}</div>
+      </div>`
+    : '';
+
+  const dossierHtml = `<article class="aw-cd-article aw-book-article" data-aw-book-article="${esc(formattedId)}">
+    ${quoteHtml}
+    ${metaHtml}
+    <div class="aw-book-dossier">
+      ${coreDefHtml}
+      ${bindingsHtml}
+      ${chaptersHtml}
+      ${readingGainHtml}
+      ${occultHtml}
+    </div>
+  </article>`;
+
+  return {
+    formattedId,
+    infoTier,
+    emblemHtml,
+    tagPillsHtml: headerPills.join(''),
+    dossierHtml
+  };
+}
+
+function renderBookDetailHtml(entry, options = {}) {
+  if (!entry || typeof entry !== 'object') {
+    return '<div class="aw-note-muted">未找到该书籍词条。</div>';
+  }
+  const parts = renderBookDossierParts(entry, options);
+  const titleText = entry.name || '未命名书籍';
+  return renderCodexDetailCard({
+    titleHtml: `<div class="aw-card-title">${esc(titleText)}</div>`,
+    tagPillsHtml: parts.tagPillsHtml,
+    illustrationHtml: parts.emblemHtml,
+    dossierHtml: parts.dossierHtml,
+    hookSpec: { mode: 'hidden' },
+    rootClass: 'aw-book-detail-card',
+    rootAttrs: `data-aw-book-detail="${esc(parts.formattedId)}" data-aw-book-info-tier="${esc(parts.infoTier)}"`
+  });
+}
+
+function createBookCodexPage(_ctx) {
+  return {
+    id: 'book',
+    label: '书籍',
+    title: '书籍图鉴',
+    order: 45,
+    isVisible: () => true,
+    initialState: () => ({
+      search: '',
+      selectedId: '',
+      filterValues: { category: 'all', infoTier: 'all', periodical: 'all' },
+      collapsedGroups: []
+    }),
+    onOpenTerm: (termName, pageState, openCtx) => {
+      const target = String(termName || '').trim();
+      if (!target || !pageState) return;
+      const api = (openCtx && openCtx.opts && openCtx.opts.api) || null;
+      const codex = awLoreCachedDomainCodex(api, 'book', null) || api?.codex?.getDomainCodex?.('book') || {};
+      const catalog = api?.domains?.getCatalog?.('book') || null;
+      const books = Array.isArray(codex.books) && codex.books.length
+        ? codex.books
+        : (Array.isArray(catalog?.books) ? catalog.books : []);
+      const hit = books.find(b => b && (
+        b.name === target
+        || b.id === target
+        || b.codexId === target
+        || (Array.isArray(b.aliases) && b.aliases.includes(target))
+      ));
+      pageState.selectedId = hit ? bookEntryKey(hit) : target;
+      pageState.search = '';
+      pageState.filterValues = { category: 'all', infoTier: 'all', periodical: 'all' };
+    },
+    resolveContext(pageCtx, pageState = {}) {
+      const { UI, opts } = pageCtx;
+      const api = (opts && opts.api) || null;
+      if (!pageState.filterValues || typeof pageState.filterValues !== 'object') {
+        pageState.filterValues = { category: 'all', infoTier: 'all', periodical: 'all' };
+      }
+
+      const catalog = api?.domains?.getCatalog?.('book') || null;
+      const codex = awLoreCachedDomainCodex(api, 'book', null) || api?.codex?.getDomainCodex?.('book') || {};
+      const rawBooks = Array.isArray(codex.books) && codex.books.length
+        ? codex.books
+        : (Array.isArray(catalog?.enabled) && catalog.enabled.length
+          ? catalog.enabled
+          : (Array.isArray(catalog?.books) ? catalog.books : []));
+      const entries = rawBooks.filter(entry => entry && entry.enabled !== false && !entry.disabled);
+
+      const occultEnabled = bookResolveOccultEnabled(codex, api, opts);
+      const domainEnabled = api?.pool?.isDomainEnabled ? api.pool.isDomainEnabled('book') !== false : true;
+      const sortMode = resolveCodexDomainSortMode(UI, 'book', pageState);
+
+      const searchQ = String(pageState.search || '').trim();
+      const selectedCategory = String(pageState.filterValues.category || 'all');
+      const selectedInfoTier = String(pageState.filterValues.infoTier || 'all');
+      const selectedPeriodical = String(pageState.filterValues.periodical || 'all');
+
+      const searchMatchByKey = new Map();
+      const filtered = entries.filter((entry, idx) => {
+        const { macroCategory, subCategory } = bookSplitCategoryParts(entry);
+        if (selectedCategory !== 'all' && macroCategory !== selectedCategory) return false;
+        if (selectedInfoTier !== 'all' && String(entry.infoTier || '公开') !== selectedInfoTier) return false;
+        if (selectedPeriodical === 'periodical' && !entry.isPeriodical) return false;
+        if (selectedPeriodical === 'today' && !entry.isPublishedToday) return false;
+
+        if (!searchQ) return true;
+
+        const geoTokens = codexSearchBuildGeoTokens(
+          entry,
+          {
+            authoredGeo: entry.geoScope?.authoredGeo || null,
+            biomeIds: Array.isArray(entry.biomes) ? entry.biomes : []
+          },
+          api,
+          {
+            extraGeoTexts: [
+              ...(Array.isArray(entry.regions) ? entry.regions : []),
+              ...(Array.isArray(entry.subRegions) ? entry.subRegions : []),
+              ...(Array.isArray(entry.places) ? entry.places : []),
+              ...(Array.isArray(entry.biomes) ? entry.biomes : [])
+            ]
+          }
+        );
+
+        const chapterTitles = Array.isArray(entry.chapters)
+          ? entry.chapters.map(ch => ch && ch.title).filter(Boolean)
+          : [];
+        const chapterTexts = Array.isArray(entry.chapters)
+          ? entry.chapters.map(ch => ch && ch.text).filter(Boolean)
+          : [];
+        const bindingTexts = Array.isArray(entry.bindings)
+          ? entry.bindings.map(b => b && `${b.name || ''} ${b.quality || ''}`).filter(Boolean)
+          : [];
+
+        const evalRes = codexSearchEvaluate(searchQ, {
+          primaryNames: [entry.name, entry.id, entry.codexId],
+          aliases: [
+            ...(Array.isArray(entry.aliases) ? entry.aliases : []),
+            ...(Array.isArray(entry.relatedTerms) ? entry.relatedTerms : [])
+          ],
+          titles: [macroCategory, subCategory, entry.category, ...chapterTitles],
+          geo: geoTokens,
+          extra: [
+            entry.infoTier,
+            entry.refreshMode,
+            entry.publishSchedule,
+            entry.backstory,
+            entry.coreDefinition,
+            entry.publicSummary,
+            entry.hiddenSummary,
+            entry.readingGain,
+            ...bindingTexts,
+            ...chapterTexts
+          ]
+        });
+        if (!evalRes.matched) return false;
+        searchMatchByKey.set(bookEntryKey(entry, idx), evalRes);
+        return true;
+      });
+
+      const curKey = (() => {
+        const cand = String(pageState.selectedId || '').trim();
+        if (cand) {
+          const hit = filtered.find((entry, idx) => (
+            bookEntryKey(entry, idx) === cand
+            || entry.id === cand
+            || entry.name === cand
+            || entry.codexId === cand
+          ));
+          if (hit) return bookEntryKey(hit);
+        }
+        return filtered[0] ? bookEntryKey(filtered[0], 0) : '';
+      })();
+
+      pageState.selectedId = curKey;
+      const selectedEntry = filtered.find((entry, idx) => bookEntryKey(entry, idx) === curKey) || filtered[0] || null;
+      const periodicalTodayCount = entries.filter(e => e && e.isPublishedToday).length;
+
+      return {
+        UI,
+        opts,
+        api,
+        codex,
+        entries,
+        filtered,
+        selectedEntry,
+        curKey,
+        occultEnabled,
+        domainEnabled,
+        sortMode,
+        searchQ,
+        selectedCategory,
+        selectedInfoTier,
+        selectedPeriodical,
+        periodicalTodayCount,
+        searchMatchByKey
+      };
+    },
+    applySelection(derived, pageState, _ctx, nextId) {
+      if (!derived || !Array.isArray(derived.filtered)) return;
+      const target = String(nextId || '').trim();
+      const hit = derived.filtered.find((entry, idx) => (
+        bookEntryKey(entry, idx) === target
+        || entry.id === target
+        || entry.name === target
+        || entry.codexId === target
+      )) || derived.filtered[0] || null;
+      const key = hit ? bookEntryKey(hit) : '';
+      derived.curKey = key;
+      derived.selectedEntry = hit;
+      if (pageState) pageState.selectedId = key;
+    },
+    units: {
+      header: d => ({
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">典藏 ${d.entries.length} 册</span>${d.periodicalTodayCount > 0 ? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>` : ''}${d.domainEnabled ? '' : ' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
+        closeAriaLabel: '关闭书籍图鉴'
+      }),
+      filters: d => ({
+        searchPlaceholder: '搜书名、外号、分类、关联词、章节或地域…',
+        searchValue: d.searchQ,
+        chipAttr: 'data-aw-book-periodical',
+        selectAttr: 'data-aw-book-filter',
+        onChipClick: (id, st) => {
+          if (!st.filterValues) st.filterValues = {};
+          st.filterValues.periodical = id || 'all';
+        },
+        onSelectChange: (key, value, st) => {
+          if (!st.filterValues) st.filterValues = {};
+          st.filterValues[key] = value || 'all';
+        },
+        onSortChange: (nextMode, st, liveCtx, reqRender) => {
+          setCodexDomainSortMode(liveCtx.UI, 'book', nextMode, st);
+          if (typeof liveCtx.savePrefs === 'function') liveCtx.savePrefs();
+          reqRender(true);
+        },
+        controls: [
+          {
+            type: 'chips',
+            items: [
+              ['all', '全部典籍'],
+              ['periodical', '期刊杂志'],
+              ['today', '今日新刊']
+            ].map(([id, label]) => ({
+              id,
+              label,
+              active: d.selectedPeriodical === id,
+              attrName: 'data-aw-book-periodical',
+              attrValue: id
+            }))
+          },
+          {
+            type: 'select',
+            key: 'category',
+            label: '分类',
+            attrName: 'data-aw-book-filter',
+            value: d.selectedCategory,
+            options: [
+              ['all', '全部大类'],
+              ...BOOK_MACRO_CATEGORIES.map(cat => [cat, cat])
+            ]
+          },
+          {
+            type: 'select',
+            key: 'infoTier',
+            label: '分级',
+            attrName: 'data-aw-book-filter',
+            value: d.selectedInfoTier,
+            options: [
+              ['all', '全部分级'],
+              ...BOOK_INFO_TIERS.map(tier => [tier, tier])
+            ]
+          }
+        ]
+      }),
+      directory: d => {
+        if (!d.filtered.length) {
+          return {
+            mode: 'grouped-tree',
+            listClass: 'aw-book-list',
+            pickAttrName: 'data-aw-book-pick',
+            emptyText: d.entries.length === 0
+              ? '当前世界书尚未载入《书籍与刊物》条目。'
+              : '当前筛选或搜索条件下没有匹配的书籍。',
+            groups: []
+          };
+        }
+
+        const bucketMap = new Map();
+        for (const macro of BOOK_MACRO_CATEGORIES) {
+          bucketMap.set(macro, []);
+        }
+
+        d.filtered.forEach((entry, idx) => {
+          const { macroCategory, subCategory } = bookSplitCategoryParts(entry);
+          const key = bookEntryKey(entry, idx);
+          const formattedId = bookFormatId(entry, idx);
+          const infoTier = String(entry.infoTier || '公开').trim() || '公开';
+          const aliases = bookCleanList(entry.aliases);
+          const aliasPreview = aliases.length ? aliases[0] : '';
+          const searchHit = d.searchMatchByKey.get(key) || { tier: 0, rank: 0 };
+
+          const badges = [];
+          if (entry.isPublishedToday) {
+            badges.push('<span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today="1">今日新刊</span>');
+          }
+          if (subCategory) {
+            badges.push(`<span class="aw-tag-pill aw-book-subcat-tag" data-aw-book-subcat="${esc(subCategory)}">${esc(subCategory)}</span>`);
+          }
+          badges.push(`<span class="aw-tag-pill aw-book-tier-pill" data-aw-book-tier="${esc(infoTier)}" data-aw-book-info-tier="${esc(infoTier)}">${esc(infoTier)}</span>`);
+
+          const item = {
+            id: key,
+            pickAttrName: 'data-aw-book-pick',
+            pickAttrValue: key,
+            groupId: macroCategory,
+            iconHtml: `<span class="aw-dir-idx aw-book-dir-idx">#${esc(formattedId)}</span>`,
+            title: entry.name || '未命名书籍',
+            subtitle: aliasPreview ? `「${aliasPreview}」` : '',
+            badgeHtml: `<span class="aw-dir-badges">${badges.join('')}</span>`,
+            extraAttrs: `data-aw-book-item="${esc(key)}" data-aw-book-id="${esc(formattedId)}" data-aw-book-macro="${esc(macroCategory)}" data-aw-book-tier="${esc(infoTier)}"`,
+            sortMeta: {
+              pinTop: Boolean(entry.isPublishedToday),
+              codexOnly: String(entry.refreshMode || '').includes('仅图鉴'),
+              inHerePool: !String(entry.refreshMode || '').includes('仅图鉴'),
+              probFrac: Math.max(0, Math.min(1, Number(entry.rarityWeight || 50) / 100)),
+              isRevealed: true,
+              isCollected: true,
+              publicTitle: String(entry.name || key),
+              macroCategory,
+              subkindRank: BOOK_INFO_TIER_RANK[infoTier] || 1,
+              searchTier: searchHit.tier,
+              searchRank: searchHit.rank,
+              catalogIndex: Number.isFinite(Number(entry.id)) ? Number(entry.id) : idx
+            }
+          };
+
+          if (!bucketMap.has(macroCategory)) {
+            bucketMap.set(macroCategory, []);
+          }
+          bucketMap.get(macroCategory).push(item);
+        });
+
+        const groups = [];
+        for (const [macro, items] of bucketMap.entries()) {
+          if (!items.length) continue;
+          groups.push({
+            id: macro,
+            label: macro,
+            count: items.length,
+            items
+          });
+        }
+
+        return {
+          mode: 'grouped-tree',
+          listClass: 'aw-book-list',
+          pickAttrName: 'data-aw-book-pick',
+          groups
+        };
+      },
+      article: d => {
+        if (!d.selectedEntry) {
+          return {
+            emptyHtml: '<div class="aw-note-muted">请在左侧目录选择一册典籍或期刊查看详情。</div>'
+          };
+        }
+        const parts = renderBookDossierParts(d.selectedEntry, {
+          occultEnabled: d.occultEnabled
+        });
+        return {
+          entry: d.selectedEntry,
+          entryId: d.curKey,
+          title: d.selectedEntry.name || '未命名书籍',
+          tagPillsHtml: parts.tagPillsHtml,
+          illustrationHtml: parts.emblemHtml,
+          dossierHtml: parts.dossierHtml,
+          rootClass: 'aw-book-detail-card',
+          rootAttrs: `data-aw-book-detail="${esc(parts.formattedId)}" data-aw-book-info-tier="${esc(parts.infoTier)}"`
+        };
+      }
+    }
+  };
+}
+
 // ---- ui/pages/masterControlCodexPage.js ----
 // Standalone codex master-control workbench (with v1.6.2 version health card, red-dot alerts,
 // collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
@@ -46669,6 +47891,7 @@ function createMasterControlCodexPage(ctx) {
     greenLightTokenBudget: 800,
     capPlant: 2,
     capMaterial: 2,
+    capBook: 2,
     companionMaxPerTurn: 2,
     capMonsterBlue: 2,
     capWeatherPheno: 1
@@ -46966,7 +48189,7 @@ function createMasterControlCodexPage(ctx) {
     const debugReport = readLastTurnDebugReport(store, opts);
     const debugSig = `${debugLogEnabled}|${debugReport ? `${debugReport.revision}:${debugReport.floor}:${debugReport.timestamp}` : 'null'}|${Boolean(UI.debugAuditDetailsOpen)}|${Boolean(UI.debugPayloadsOpen)}|${UI.debugCopyStatusMsg || ''}`;
     const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
-    const moduleState = { material: domainEnabled('material') };
+    const moduleState = { material: domainEnabled('material'), book: domainEnabled('book') };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
       input: UI.modCodexInputButton !== false
@@ -46974,7 +48197,7 @@ function createMasterControlCodexPage(ctx) {
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -47025,6 +48248,7 @@ function createMasterControlCodexPage(ctx) {
     }
     if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
       rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
+      rows.push(['book', '世界书籍', '控制书籍与期刊按需唤醒投递（关闭后仍保留静态书籍图鉴）', moduleState.book]);
     }
 
     let modulesHtml = '<section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
@@ -47179,9 +48403,10 @@ function createMasterControlCodexPage(ctx) {
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-4000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="4000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>植物上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capPlant" value="${esc(String(UI.wakeQuotaDraft?.capPlant ?? wakeQuota.capPlant ?? 2))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>材料上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capMaterial" value="${esc(String(UI.wakeQuotaDraft?.capMaterial ?? wakeQuota.capMaterial ?? 2))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>书籍上限 (0-2)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="2" step="1" data-aw-wake-quota="capBook" value="${esc(String(UI.wakeQuotaDraft?.capBook ?? wakeQuota.capBook ?? 2))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>伴生同框 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="companionMaxPerTurn" value="${esc(String(UI.wakeQuotaDraft?.companionMaxPerTurn ?? wakeQuota.companionMaxPerTurn ?? 2))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>魔物蓝灯 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capMonsterBlue" value="${esc(String(UI.wakeQuotaDraft?.capMonsterBlue ?? wakeQuota.capMonsterBlue ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px;grid-column:1 / -1"><span>天象/现象被动蓝灯共用上限 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capWeatherPheno" value="${esc(String(UI.wakeQuotaDraft?.capWeatherPheno ?? wakeQuota.capWeatherPheno ?? 1))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>天象/现象蓝灯 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capWeatherPheno" value="${esc(String(UI.wakeQuotaDraft?.capWeatherPheno ?? wakeQuota.capWeatherPheno ?? 1))}"></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
             <span class="aw-note-muted" style="font-size:calc(11px * var(--aw-font-scale, 1))">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
@@ -48068,10 +49293,10 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
-        if (k === 'creature' || k === 'material') {
+        if (k === 'creature' || k === 'material' || k === 'book') {
           btn.disabled = true;
-          const domain = k === 'creature' ? 'creature' : 'material';
-          const next = k === 'creature' ? !creatureEnabled : !moduleState.material;
+          const domain = k;
+          const next = k === 'creature' ? !creatureEnabled : (k === 'book' ? !moduleState.book : !moduleState.material);
           const setDomainP = opts.api?.pool?.setDomainEnabled
             ? opts.api.pool.setDomainEnabled(domain, next)
             : opts.setCreatureEnabled(next);
@@ -48147,6 +49372,7 @@ function registerBuiltinCodexPages(ctx, registry) {
     createCreatureCodexPage(ctx),
     createPhenologyCodexPage(ctx),
     createMaterialCodexPage(ctx),
+    createBookCodexPage(ctx),
     createMasterControlCodexPage(ctx)
   ];
   const registered = [];
@@ -61719,7 +62945,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const opts = options || {};
   const UI = createInitialUiState(opts.api?.codex?.getDisclosureBracket?.() || UI_DEFAULT_BRACKET); UI.scriptVersion = String(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '');
   const savePrefs = () => saveUiPrefs(host, UI);
-  const normalizeTab = id => (id === 'phenomena' ? 'phenology' : id);
+  const normalizeTab = id => (id === 'phenomena' ? 'phenology' : (id === 'books' ? 'book' : id));
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
   const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, IMG_W, IMG_H), renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
@@ -61951,7 +63177,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     queuedSync: null
   };
   domains.ingest([], undefined, { upsert: [createWeatherDomain(), createCreatureDomain(),
-    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain()] });
+    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain(), createBookDomain()] });
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });

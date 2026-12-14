@@ -15,12 +15,12 @@
 [1. 入站采集 In]
   hostResolver / chatMessageState / storageAdapter / loreScanner / xsmYamlCompiler
   ├─ 被动只读 stat_data（世界.时间 / 世界.地点 / 事件 / 主角，绝不写回 stat_data）
-  ├─ 扫描世界书（兼容散装与 5 合 1 总集世界书，lorePack.js）+ 编译自然 YAML/三层规则
+  ├─ 扫描世界书（兼容散装、原五域总集和书籍分卷，lorePack.js）+ 编译自然 YAML/三层规则
   ├─ 识别社区菲欧娜实时星历（只读）与开场待机（timing.timeProvisional → awaitingWorldTime）
   └─ 校验楼层截短/重骰/删楼 → rollbackAfterFloor(cutoff) 按 floor <= cutoff 回滚账本
 
 [2. 计算、裁决、双线披露与门控 Decide]
-  envKernel → engine(weather) → creaturePool → phenology → floraMaterialPool → 独立虚拟蓝灯投递阶段
+  envKernel → engine(weather) → creaturePool → phenology → floraMaterialPool → bookPool（只读书目）→ 独立虚拟蓝灯投递阶段
   ├─ 环境核（envKernel.js）：正交拆分 居所庇护 axes.safety 与 生境危度 ecology.habitatSafety
   ├─ 天象引擎（engine.js）：单轨计划 buildRegionSpecialPlan（实抽 executeWeatherPlan 与候选公示同源）
   ├─ 魔物与植物（creatures.js / creaturePool.js / floraMaterialPool.js）：
@@ -40,9 +40,9 @@
 
 ---
 
-## 2. 全量后端模块清单（共 50 个源文件，按构建分层归类）
+## 2. 全量后端模块清单（共 52 个源文件，按构建分层归类）
 
-> **全仓文件盘点核对**：`src/` 共 **102** 个 `.js` 文件 = **50** 个后端文件（8 个 `src/catalog/*.js` + 42 个非 UI 后端 `src/*.js`）+ **52** 个前端文件（见 `docs/FRONTEND_ARCHITECTURE.md`）。`build.js:59-112` 按显式 `ORDER_PLAYER` 数组顺序平铺拼装，并通过 `assertNoTopLevelCollisions`（`build.js:418-429`）校验顶层标识符全局唯一。
+> **全仓文件盘点核对**：`src/` 共 **108** 个 `.js` 文件 = **52** 个后端文件（8 个 `src/catalog/*.js` + 44 个非 UI 后端 `src/*.js`）+ **56** 个前端文件（见 `docs/FRONTEND_ARCHITECTURE.md`）。`build.js:59-112` 按显式 `ORDER_PLAYER` 数组顺序平铺拼装，并通过 `assertNoTopLevelCollisions`（`build.js:418-429`）校验顶层标识符全局唯一。
 
 ### 2.1 SSOT 静态目录层（`src/catalog/`，8 文件）
 | 文件路径 | 行数 | 核心职责与导出 |
@@ -94,7 +94,7 @@
 | `src/engine.js` | 1088 | 气候与天象主引擎：`computeWorldWeather`（`:443`）、`buildRegionSpecialPlan`（`:903`，实抽与候选公示单轨同源）、`executeWeatherPlan`（`:998`）、`evaluateRegionSpecial`（`:1018`）、灾厄 `L1/L2/L3` fallback delta（`:94-95`）、`createWeatherDomain`（`:1055`） |
 | `src/injectionRegistry.js` | 86 | 提示词注入槽位注册中心：`createInjectionRegistry`（`:7`）、`BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`（`:4`）、`renderAll`（`:63`）、`ensureBridgeWorldbookSlots`（`:47-61`） |
 
-### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（12 文件）
+### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（14 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/memoStorage.js` | 1148 | 图鉴/手账持久化与正文词条提取：`memoStorageLoreNameIndex`、`memoStorageBracketedLoreEntries`、`recordCodexFromSnapshot`、`loadCodex` |
@@ -104,7 +104,9 @@
 | `src/devEditor.js` | 425 | 制作台条目序列化与世界书持久化协议：`createW3ResourcePersistence`、`buildLoreEntryContent`、`COVENANT_CLAUSES` |
 | `src/authoringRegistry.js` | 371 | 作者域清单与扩展域注册器：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain` |
 | `src/floraMaterialPool.js` | 491 | 植物入池（野外率 `0.34`，`:15`）+ 静态材料（仅 `guaranteedEffective` 超链接入池，`:380-385`）+ 植物 `sectionFloors` 逐节披露与 `plantNear / plantFar`（`:330-420`）：`createMaterialDomain`、`floraMaterialBuildRegionalResources` |
-| `src/virtualGreenLight.js` | 564 | 静态材料与被动条目虚拟唤醒引擎：`buildVirtualGreenLightIndex`（`:110`）、`matchVirtualGreenLight`（`:172`）、`buildWorldMaterialsPrompt`（`:391-558`，单轮总上限 `greenLightMaxTotal = 4`、按域配额 `capPlant: 2 / capMaterial: 2 / capMonsterBlue: 2 / capWeatherPheno: 1`、默认冷却 2 轮与被动回执 `receipts`） |
+| `src/bookCatalog.js` | 183 | 书籍档案、刊期与版本：`parseBookEntries`、`parseBookPublishSchedule`、`isBookPublishedToday`、`selectBookBinding` |
+| `src/bookPool.js` | 89 | `createBookDomain` 注册只读书目、按需资格、双层关键词排序、专槽摘要和当前日期投影；无随机抽样 |
+| `src/virtualGreenLight.js` | 743 | `buildVirtualGreenLightIndex`、`matchVirtualGreenLight`、`buildWorldMaterialsPrompt`、`runVirtualGreenLightTurn`：单轮总上限 `greenLightMaxTotal = 4`，分域 `capPlant: 2 / capMaterial: 2 / capBook: 2 / capMonsterBlue: 2 / capWeatherPheno: 1`，默认冷却 2 轮，按实际投递回执记账 |
 | `src/hostResolver.js` | 453 | 同源宿主 API 解析与只读读取器：`createResolvedHost`、`createHostReaders`、`extractStatInventoryItems`、`hostHasLiveChatSource` |
 | `src/cdnUpdater.js` | 526 | 安全 CDN 热更新引擎：`fetchAndRunCdnBundle`（`:114`）、staged-v1 先验新包接管握手（`:226-265`）、`SCRIPT_REF_KEY`（`:433`）、`cleanStaleOverrideOnBoot`（`:461`）、`persistVersionToHostScriptTree`（`:481`） |
 | `src/turnCoordinator.js` | 2121 | 核心回合事务编排器与 `astariaApi` 工厂：`createTurnCoordinator`（`:324`）、`createAstariaApi`（`:560`）、`createTurnRuntime`（`computeForMessage :1467`、`runSyncLatest :1596`、9 命名空间 API `:876-1311`、`getDomainCodex :1146`、调试报告 `turnAuditReport :96`） |
@@ -152,6 +154,15 @@
    - **近距遭遇（`near`）**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js:334`），其余字段保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。近距与蓝灯块按账本标记名/貌，植物外观灯只认 `sectionFloors.appearance`，不能由公开外观文字反推。有有效碎片时其余小标题仍以逐项 `尚未解锁` 为准；真名已知不等于外观或全部档案已知。
    - **账本重放**：提示中的解锁状态只由当前楼层重放后的 `journalState` / `sectionFloors` 计算，不能由远景行或模型输出自行推断；`creatureDisclosureState`（`creatureJournal.js:75-96`）与 `floraMaterialPool` 均以 `floor <= cutoff` 折放 `sectionFloors` 与 `imageUnmasked`，经 `turnCoordinator.js:1146-1214` 的 `getDomainCodex` 冻结暴露给前端。
 
+#### 书籍：只读目录、双层唤醒与刊期
+
+- **入站**：`lorePack` 展开 `[DLC][总集][书籍]` 及分卷（兼容 `[WS]`）；`loreScanner` 认 `[DLC][书籍][裸书名]` 或 `书籍分类` 标记。`w3ReadDossier` 将顶格 `编号 / 外号 / 状态 / 背后的故事` 与父标题分开；父标题下 2 格字段，`正文章节` 下 4 格逐章保留标题与正文。非章节区多缩进两格的 `稀有权重 / 关联词` 恢复为同级字段，并记录 `W3_BOOK_FIELD_INDENT_RECOVERED`（块内物理行号、原缩进和期望缩进）。新版 uid 6 共 22 本，15 本无警告、6 本恢复权重、1 本恢复关联词；原文不回写。
+- **解析**：`bookCatalog` 校验六大类 21 子类、五档信息分级；`装帧与版本` 按 `｜` 和末尾品质解析，`外观特征` 按精确版本名对应，单本保留原文。街市、酒馆或行商偏好最低档，王宫、贵族、圣殿、修道院、学院优先稀有及以上，无对应版本用现有版本降级。`核心定义` 同时保留原文与首个 `；` 前后的表里摘要。书籍不读旧 `存在影响 / 远景钩子 / 图鉴配图`，材料规则不变。
+- **直呼**：仅启用、允许按需且非失传的书进入唤醒目录。裸名和专称外号全局有效；**书籍的仅图鉴不同于一般材料，连直呼也不投递**。野外直呼期刊或跨区直呼只给书目介绍，禁止虚构当地报摊、售卖或实物偶遇。无随机偶遇、无手动 cue 旁路。
+- **关联词**：只进入分层索引，绝不使用世界书扁平次关键词作免门控别名；同词多书可竞争。`poolAdmParseGeo` 使用有效地理表，`poolAdmMatchGeo` 按大区、子区或具体城市判定；城市允许精确路径段（城名之后可跟场所），不能仅凭同父区放行。地貌只作 `biomeLexAffinity` 软权重。分类为 `文学民俗-期刊杂志` 或有更新日的条目，关联词还须 `environment.ecology.gateMode` 为 `city` 或 `sanctuary`；`wild` 或未判明均拒绝，包括全大陆报刊。关闭 `greenLightAllowAliases` 时只认裸名。
+- **刊期与排序**：按 `calendar.js` 的 12 × 30 天、星期和实际世界时间识别 `每日清晨`（07:00 起）、`每周五`、`每周一、每周四`、`每月15日`、`1月1日、4月1日、7月1日、10月1日`、`每年4月20日` 等六式。命中提示「今日刚出最新一期」，允许按城市与日期编撰地方头条。扫描窗口去重，直呼优先于关联词，同层按 `稀有权重 × 地貌亲和 + 0.1 × 地理精度 + 新刊加成 0.5` 降序（精度：城市 3、子区 2、大区 1、全域或异地 0），同分保持原序。
+- **出站**：`wakeCatalogRows → runVirtualGreenLightTurn → delivery.slotTexts.book`。只投书名、分类、信息分级、单一适配装帧和外观、核心定义、定性栏（开关开启且有效时）、目录标题与期刊提示；分号后标明暗线，未深读勿剧透。不投章节正文或阅读收获。与其他域共用总数、冷却和被动 Token 预算（默认 800，含包裹文字）；`capBook` 范围 0–2，旧 `aw_wake_quota_v1` 缺项默认 2。`api.pool.setDomainEnabled('book', false)` 走现有 `__astaria_domain_book_pool__`，停发清槽但保留静态图鉴。只有槽文本与实际投递相同才提交 `wake.passiveKeys`，沿用楼层回放。
+
 ### 3.3 注入槽位与开场待机
 
 - **注册表边界**：VGL 的域声明决定可接收的资源类型、被动资格、配额键及目标回执槽。内建域仍共享原有总预算，优先读取楼层 `wake.passiveKeys`，旧档可回读 `domains.material.wake.passiveKeys`。投递候选不等于已写入：注入注册表只确认与实际输出匹配的回执；可用 `registerDeliverySlot` 安装服务槽。
@@ -165,15 +176,18 @@
 - **多 provider 协调与状态清理**：压力由启用的 provider 按原顺序合并，同名 slot 仍以后写为准；`evaluateDomains().diagnostics.pressureSlotConflicts` 按 slot 列出不同写入域（`providers`）与最终值（`value`），同域重放不重复计数。域通过 `signalExports` / `consumes` 声明上游信号，材料可消费魔物已选/已揭示 ID。魔物域停用或卸载时清空运行期投影（不删除 journal 历史），避免旧候选、唤醒和披露泄漏到后续回合；制作台信号上下文按当前域声明的依赖构造。
 - **账本隔离**：每个池服务建立时继承显式全局存储声明，随后独立管理域的键所有权、卸载和回滚键列表。不同实例可复用同名物理键；同实例仍拒绝大小写变体冲突及保留键。
 - **平铺构建门禁**：两版构建都核对解构导入的目标导出，并检查每个导出的本地绑定是否来自顶层声明或解构导入；重命名导出按右侧绑定校验。
-- **注入槽位注册**（`src/injectionRegistry.js:4-27`）：系统同步书 `阿斯塔利亚天象同步`，内建四槽：
+- **注入槽位注册**（`src/injectionRegistry.js:4-27`）：系统同步书 `阿斯塔利亚天象同步`，内建五槽：
   - `weather`：`depth: 0`、`order: 504`（纯底盘模式可保留）
   - `creature`：`order: 505`
   - `extensions`：`order: 506`
   - `material`：`order: 507`
+  - `book`：`order: 508`，`astaria_book_inject.text` 对应 `<world_books>`；非 `<books_info>` 生物披露标签，不进入后续可见正文扫描。
 - **开场待机**（`src/turnCoordinator.js:1629-1648`）：当 `timing.timeProvisional === true`（首楼尚无真实世界时间）时生成 `awaitingWorldTime: true` 待机快照，不强行写入伪天气。
 - **现象横幅与实际注入同源**（`phenology.js:535-539,651-653`；`bridge.js:407-418,474`；`turnCoordinator.js:1683-1685,1718-1721`）：仅 `picked.rule.severity === 'extreme'`（极端剧烈／极度剧烈）产生 `bannerItems` 候选；出站再验证实际 weather 注入文本含同一条 `<weather_current>` 现象提示，续效也按实际提示验收。供 HUD 消费的 `domains.getEvaluatedState('phenology').bannerItems` 项为 `{ name, durationText, scopeText, salienceText, summary, icon }`，范围仅是原始展示元数据，不能放行非极端现象；`active/eligible/slots` 不再参与横幅投影。`snapshot.globalPhenomena` 始终只属于天象域，不合并现象横幅，也不送进 `全大陆共鸣:`。虚拟唤醒条目不生成随机显现横幅。
 - **本轮注入审计**（`src/turnCoordinator.js:96,1658-1704,1812`）：开启 `debugInjectionLog` 后仅在存在真实非空注入槽时产出内存冻结报告，通过 `astariaApi.debug.getLastTurnReport()` 暴露。
 - **神秘学世界书联动开关**（`src/bridge.js:65-128`、`src/turnCoordinator.js:1147-1149,2451-2459`）：`syncOccultWorldbooks(host, enabled)` 仅管理 `readWorldbookRowTitle` 选出的标题中首个 `[DLC]` 分类为 `[神秘学]` 的世界书条目（`comment` 空白或仅为备注时可由 `name` 命中），兼容 `[WS][DLC][神秘学]…` 等前置标签，不读取正文判定，由 `setOccultSystemEnabled` 与 `api.store.patchPrefs({ occultSystemEnabled })` 同步驱动。开启（`enabled !== false`）时统一启用为 `enabled: true, disable: false`（不受初始默认 `disable: true` 阻断），关闭（`enabled === false`）时统一停用为 `enabled: false, disable: true`；通过 `occultHostRowMatchesTarget` 兼容原生 ST（仅 `disable`）、TavernHelper 归一化（仅 `enabled`）及双字段形态，条目已符合目标状态时保持只读不覆写。
+
+- **神秘学正文与定性栏**：`virtualGreenLight` 不再按 23 词清空标量或分句删文；开关两态均保留普通条目的魔法、星曜、炼金、超凡等叙述。`W3_OCCULT_CLAUSE` 仅辅助判断已投递材料或植物是否相关；开关开启且有相关投递或明确神秘学意图时可追加 `W3_OCCULT_ANCHOR`，不把材料准则塞进书籍槽。独立 `性质与神秘学定性` 栏关闭时不投，开启时按披露资格去重投递；规则、隐藏弱点及 `occultExclusive` 门控不变。图鉴定性栏仍由有效开关控制，不因普通正文放开而自动展示。
 
 ### 3.4 三层存储与楼层回退重放（`floor <= cutoff`）
 - **三层存储**（`src/storageAdapter.js`）：`ChatVarVault`（聊天变量批写与 merge-only 兼容）、`SharedPrefsStore`（共享偏好）、`UiLayoutVault`（界面布局态）。
@@ -217,6 +231,12 @@
 7. `injection`（`:1303`）：注入槽位状态与 Token 预算预览
 8. `authoring`（`:1307`）：通用制作台域清单与作者条目读写事务；`getDomainMeta` / `listDomains` 提供 `studioEditor` 等能力声明，`inspectEntry` / `previewEntry` / `getRuleLexicon` / `resolveRawEntry` 走统一 XSM 编译链。`createDefaultDevForm()` 与 `buildAuthoringGuideText()` 为前端工厂 / 指南接口；前者返回可变本地草稿，其余查询继续返回冻结 DTO。`listDomains()` 同时包含内置与自定义可编辑域，前端 `StudioPluginRegistry` 负责按精确注册 ID 去重，后端不为渲染层重复枚举自定义页签。
 9. `cdn`（`:1310`）：版本检查、配置读写与显式热更新触发
+
+**书籍只读接口**：`opts.api.domains.getCatalog('book')` → `{ all, books, enabled, byId }`（`all` 和 `books` 同一完整数组；`enabled` 为启用数组）；`opts.api.codex.getDomainCodex('book')` → `{ books, occultEnabled, … }`。均深度冻结，当前快照变更后重新查询，旧 DTO 不随日期改写。`occultNote` 保留作者原文；有效开关 `occultEnabled` 为假或值为「无」时图鉴不展示定性栏。条目字段：
+
+- 身份和来源：`id`（编号字符串，保留前导零）、`codexId`、`name`、`aliases[]`、`enabled`、`disabled`、`backstory`、`sourceWorld`、`sourceType`（`packed / standalone`）、`sourceUid`、`sourceKey`、`diagnostics[]`。
+- 分类和调度：`category`、`macroCategory`、`subCategory`、`infoTier`、`publishSchedule`（原字符串）、`isPeriodical`、`isPublishedToday`、`refreshMode`、`rarityWeight`、`relatedTerms[]`、`admission.onDemandEligible`、`regions[] / subRegions[] / places[] / biomes[]`、`geoScope`。
+- 正文和版本：`bindings[{name, quality}]`、`appearance`、`bindingAppearances[版本名]`、`occultNote`、`coreDefinition`、`publicSummary`、`hiddenSummary`、`chapters[{title, text}]`、`readingGain`。无需前端再次解析或计算刊期。
 
 ### 4.1 工坊制作台导入、导出与保存（`authoringRegistry.js` / `devEditor.js`）
 - `importWorldbook` 按目标 ID 优先选同书 UID 0 清单，缺失时可返回首个清单供展示，但异域清单不提供导入权限。规格依次取已注册 adapter、内置规格、同 ID 清单。清单 `entryPrefix` 必须为 `[DLC]` 后接完整非空方括号分类。自定义域只认去工坊标签后的非空前缀匹配，未知域不吞全书。内置域排除系统定义、异域与管理项；带标签说明不能凭示例正文推断为本域，未加标签的散装自由条目仍可导入。

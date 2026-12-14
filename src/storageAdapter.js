@@ -24,7 +24,7 @@ const PENDING_NEAR_INSPECTIONS_KEY = 'astaria_pending_near_v1';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
   'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables', PENDING_NEAR_INSPECTIONS_KEY,
-  'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
+  'astaria_book_inject', 'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
   'astaria_custom_landmarks', 'astaria_material_inject', 'astaria_next_turn_cues_v1',
   'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_chase_pins',
   'astaria_weather_codex', 'astaria_weather_eternal_mode', 'astaria_weather_history',
@@ -491,9 +491,9 @@ const W3_WAKE_QUOTA_SCHEMA = registerStorageSchema('wakeQuota', {
   fields: Object.freeze({
     greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
     greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 4000],
-    capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
+    capPlant: [2, 0, 5], capMaterial: [2, 0, 5], capBook: [2, 0, 2], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
   }),
-  defaults: Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1}),
+  defaults: Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,capBook:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1}),
   aliases: Object.freeze({scanFloors:'greenLightScanFloors',scanCharsPerFloor:'greenLightScanCharsPerFloor',cooldownTurns:'greenLightCooldownTurns',allowAliases:'greenLightAllowAliases',maxTotalItems:'greenLightMaxTotal',tokenBudget:'greenLightTokenBudget'})
 });
 const W3_WAKE_QUOTA_KEY = W3_WAKE_QUOTA_SCHEMA.key;
@@ -514,7 +514,7 @@ function w3WakeQuotaNormalize(raw) {
   for (const [oldKey, key] of Object.entries(W3_WAKE_QUOTA_ALIASES)) {
     if (w3WakeQuotaValid(key, raw[oldKey])) out[key] = raw[oldKey];
   }
-  for (const key of ['plant', 'material', 'companion', 'monsterBlue', 'weatherPheno']) {
+  for (const key of ['plant', 'material', 'book', 'companion', 'monsterBlue', 'weatherPheno']) {
     const field = key === 'companion' ? 'companionMaxPerTurn' : `cap${key[0].toUpperCase()}${key.slice(1)}`;
     const value = raw.perDomainCap?.[key];
     if (w3WakeQuotaValid(field, value)) out[field] = value;

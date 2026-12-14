@@ -134,7 +134,7 @@ function createDomainRegistry() {
       }
       return [...new Set(value)];
     };
-    for (const hook of ['impactSources','preparePressureReplay','prepareReplay']) {
+    for (const hook of ['impactSources','preparePressureReplay','prepareReplay','projectCatalog','wakeCatalogRows']) {
       if (spec[hook] != null && typeof spec[hook] !== 'function') throw new TypeError(`Invalid ${hook} for ${spec.id}`);
     }
     for (const field of ['signalExports','signalMappings','signalAliases']) {

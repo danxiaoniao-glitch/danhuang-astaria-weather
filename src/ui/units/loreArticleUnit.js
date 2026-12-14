@@ -1126,16 +1126,6 @@ function formatCodexBiomesDisplay(biomeIds, api, rawFallback = '') {
   return fb;
 }
 
-function stripOccultClause(text, occultEnabled = true) {
-  const raw = String(text || '').trim();
-  if (!raw || occultEnabled !== false) return raw;
-  return raw
-    .replace(/[（(][^）)]*(?:星曜|命途|占星|黄道|神秘学|相位|曜)[^）)]*[）)]/g, '')
-    .replace(/(?:^|[，,；;。])\s*[^，,；;。]*(?:星曜|命途|占星|神秘学象征)[^，,；;。]*/g, '')
-    .replace(/^[，,；;。\s]+/, '')
-    .trim();
-}
-
 function extractResourceUsageChildren(entry) {
   const rec = entry && entry.fieldRecords && entry.fieldRecords['特性与用途'];
   if (rec && Array.isArray(rec.children) && rec.children.length > 0) {
