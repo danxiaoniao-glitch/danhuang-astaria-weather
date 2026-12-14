@@ -1232,6 +1232,9 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
         if (st.peekFields && typeof st.peekFields.clear === 'function') {
           st.peekFields.clear();
         }
+        if (st._ephemeralBrowseAll) {
+          st.browseAll = false;
+        }
       }
     });
   }

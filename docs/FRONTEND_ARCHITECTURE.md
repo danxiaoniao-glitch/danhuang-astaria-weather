@@ -27,11 +27,11 @@
 | **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 349 | `createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
 | | `src/ui/host/docBridge.js` | 1016 | 同源多窗穿透与 Top-Portal：`Z_LAYER`（11 级单调层级常量，`docBridge.js:370-382`）、`mountOverlayPortal`（`docBridge.js:384-422`）、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
 | | `src/ui/host/gestureKit.js` | 368 | 统一 Pointer 拖拽、四角缩放、惯性边界钳制与偶数像素坐标对齐（消除亚像素文字发虚） |
-| | `src/ui/host/overlayManager.js` | 1215 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」（纯内存态）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、全彩/剪影灯箱 `openAwImageLightbox` |
+| | `src/ui/host/overlayManager.js` | 1294 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」与临时全览内存态清理（`resetAllCodexEphemeralPeeks`）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、全彩/剪影灯箱 `openAwImageLightbox` |
 | **样式层**（`src/ui/styles/`） | `src/ui/styles/uiStyles.js` | 34 | 样式汇总入口 `getAwUiCss()` / `ensureUiStyles()`（按序拼合基础、地图 HUD、图鉴书壳与制作台样式，注入 `#__aw_ui_css__`） |
 | | `src/ui/styles/baseAndCommonStyles.js` | 117 | 通用原子类（`.aw-chip-row`、`.aw-chip`、`.aw-tag-pill`、四套主题 CSS 变量） |
 | | `src/ui/styles/mapHudStyles.js` | 717 | 地图视口、大区气泡徽标、左下星历与 5 槽现象条、地点详情抽屉样式 |
-| | `src/ui/styles/codexStyles.js` | 1026 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
+| | `src/ui/styles/codexStyles.js` | 1377 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、书籍两行三下拉紧凑筛选栏与暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
 | | `src/ui/styles/studioStyles.js` | 310 | 通用制作台样式表：`.aw-dev-shell`、对称双页 `.aw-dev-wrap`、表单控件与实时预览卡 |
 | **复用单元层**（`src/ui/units/`） | `src/ui/units/splitShellUnit.js` | 1240 | 翻开典籍外壳组装器：`renderCodexHero`（双幕开幕扉页）、`ensureWorkbenchShell`、`updateWorkbenchShellHeader`、书脊中缝、底部燕尾书签拖拽柄、手机端动态目录抽屉与上下条翻页 |
 | | `src/ui/units/directoryTreeUnit.js` | 454 | 左页分卷折叠目录树：`renderDirectoryTreeHtml`、`mountOrUpdateDirectoryTree`（支持 `keepReaderScroll` 与同 HTML 跳过覆写，根治 850ms 轮询回顶） |
@@ -50,7 +50,7 @@
 | | `src/ui/pages/creatureResourceCodexUnit.js` | 1010 | 植物/材料统一详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（`creatureResourceRenderDetail`、`creatureResourcePlantSectionUnlocked`） |
 | | `src/ui/pages/phenologyCodexPage.js` | 350 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
 | | `src/ui/pages/phenologyCodexAdapter.js` | 547 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
-| | `src/ui/pages/bookCodexPage.js` | 790 | 书籍图鉴页：`createBookCodexPage`（只读典籍与报刊图鉴：6 大一级分类分组、书名下方仅保留分类/5 档信息分级/期刊更新日/「今日新刊」核心胶囊、单色书卷铭牌、详情正文区全去胶囊气泡化（元数据表/折叠地域与地貌/双层核心定义 `.aw-book-layer-label`/多版本装帧×外观 `.aw-book-binding-name-text`+`.aw-book-quality-mark`/章节标题 `.aw-book-chapter-title` 全书卷文字排版）及严格 `occultEnabled` 定性栏联动） |
+| | `src/ui/pages/bookCodexPage.js` | 1045 | 书籍图鉴页：`createBookCodexPage`（极简两行筛选栏：首行「分类（含仅看期刊杂志/仅看今日新刊）+ 分级 + 排序」三下拉同排 + 次行搜索框，彻底移除 chip 排；右半区严格零重复：纯装饰无文字单色书卷纹章、`metaRows` 仅保留唯一未重复的「关联词条」（无则省略整张参数表）；纯前端内存态轻量防剧透暗线遮罩：所有书默认遮罩 `暗层真意`，高保密分级（`典藏 / 孤本 / 失传 / 隐秘 / 禁书`）保留装帧、表层记述与各章标题而遮罩章节正文、阅读收获及开启神秘学时的定性栏，支持单段点击与整卡右上 `[偷看全部暗线 / 盖回遮罩]` 及顶栏临时 `[全览]`，切书/切页/关窗自动复位且零持久化回写） |
 | | `src/ui/pages/masterControlCodexPage.js` | 1495 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项被动蓝灯配额面板、CDN 热更控制、开发者 `debugInjectionLog` 注入审计与问题反馈） |
 | | `src/ui/pages/devStudioSubview.js` | 836 | 通用制作台子视图控制器：消费 `StudioPluginRegistry`，不再实例化或按域 ID 特判内置插件 |
 | **制作台插件层**（`src/ui/studio/`） | `src/ui/registry/studioPluginRegistry.js` / `src/ui/studio/studioBuiltinPlugins.js` | 新 | 制作台插件注册表与五个内置插件声明：页签、激活态、目录、hydrate 与卸载生命周期 |
@@ -141,8 +141,11 @@
    - `baseVisualUnlocked` 仅在 `known && (explicitPlantMask || plantAppearanceLit)` 时为真；远景未近观（`imageUnmasked: false` 且 `appearance` 未点亮）时即使已建卡，插画仍严格锁定纯黑剪影；
    - `isPlantFullyUnlocked` 要求视觉已解盲且全部字段节均已点亮，未全亮时依然保留 `[偷偷看]` / `[问正文]` 动作。
 3. **只读临时例外边界（`[全览]` 与 `[偷偷看]`）**：
-   - `[全览]`（`UI.*.browseAll`）与单节/整卡 `[偷偷看]`（`pageState.peek`）**仅存在于前端内存视图态**，关闭弹窗或切页立即经 `resetEphemeralPeeks()` / `clearCreaturePeek()` 清空（`src/ui.js:49,66,85`）；
+   - `[全览]`（`UI.*.browseAll` / `pageState.browseAll`）与单节/整卡 `[偷偷看]`（`pageState.peek`）**仅存在于前端内存视图态**，关闭弹窗或切页立即经 `resetEphemeralPeeks()` / `clearCreaturePeek()` 清空（`src/ui.js:49,66,85`）；
    - **绝对红线**：`browseAll` 与 `peek` **绝不回写任何聊天变量/本地持久化存储，绝不回流污染后端 Prompt 注入**。
+4. **书籍域轻量暗线遮罩与右半区零重复契约**（`src/ui/pages/bookCodexPage.js`）：
+   - **零重复呈现**：左栏目录已展示 `#编号 / 书名 / 外号 / 今日新刊 / 子分类 / 信息分级`，右栏书名下方胶囊展示 `书籍分类 / 信息分级 / 更新日 / 今日新刊`，故顶部 `[data-aw-book-emblem="1"]` 精简为纯单色书卷装饰纹章，下方 `.aw-book-meta-table` 仅保留唯一不重复的「关联词条」（为空时整张表省略），绝不重复罗列编号、分类、分级、外号、刊期、刷新模式与稀有权重。
+   - **分级暗线遮罩**：全部分级的书籍凡含 `hiddenSummary`（`暗层真意`），默认均折叠遮罩（`[data-aw-book-mask="hiddenSummary"]`，DOM 不渲染暗线原文，防反向检索剧透）；`公开 / 流通` 书籍的表层记述、装帧与正文章节正文直接可见；高保密分级（`典藏 / 孤本 / 失传` 及作者扩展 `隐秘 / 禁书`）保留书名、胶囊、背后的故事、表层记述、装帧外观与**各章标题**，将各章正文（`chapter_0..N`）、`阅读收获` 与开启神秘学时的 `性质与神秘学定性` 设为可逐段点击翻开的暗线遮罩，配合胶囊栏右侧 `[偷看全部暗线 / 盖回遮罩]` 与顶栏临时 `[全览]`（`_ephemeralBrowseAll: true`），切书、切页或关窗即自动盖回且零持久化写入。
 
 ### 4.3 `renderCodexDetailCard` 七槽锁定、双重脱敏与统一排序
 - 五域及 `custom_*` 详情卡统一由 `renderCodexDetailCard`（`loreArticleUnit.js`）按严格 7 槽次序组装：
