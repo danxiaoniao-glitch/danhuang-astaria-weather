@@ -231,6 +231,19 @@ function bindDeclarativeFiltersEvents(rootEl, handlers) {
   }
 }
 
+function hasInlineSortControl(controls) {
+  if (!Array.isArray(controls)) return false;
+  return controls.some(ctrl => {
+    if (!ctrl) return false;
+    if (ctrl.type === 'sort') return true;
+    if (ctrl.type === 'select' && ctrl.attrName === 'data-aw-codex-sort') return true;
+    if ((ctrl.type === 'row' || ctrl.type === 'drawer') && Array.isArray(ctrl.controls)) {
+      return hasInlineSortControl(ctrl.controls);
+    }
+    return false;
+  });
+}
+
 function updateWorkbenchFilterBar(shell, spec) {
   if (!shell) return false;
   const s = spec || {};
@@ -278,7 +291,9 @@ function updateWorkbenchFilterBar(shell, spec) {
   span._awKey = filterKey;
 
   const controls = Array.isArray(s.controls) ? s.controls.slice() : [];
-  if (s.sort && !s.sort.inline) controls.push(buildCodexSortControlSpec(Object.assign({}, s.sort, { value: sortMode })));
+  if (s.sort && !s.sort.inline && !hasInlineSortControl(controls)) {
+    controls.push(buildCodexSortControlSpec(Object.assign({}, s.sort, { value: sortMode })));
+  }
   const actionControls = [];
   span.innerHTML = renderDeclarativeFiltersInner(controls, actionControls);
   bindDeclarativeFiltersEvents(span, Object.assign({}, s.handlers || {}, {

@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-player-336998f3';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-player-6d3f0e54';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -29580,6 +29580,18 @@ ctrl.onClick(ev,btn);
 });
 }
 }
+function hasInlineSortControl(controls){
+if (!Array.isArray(controls)) return false;
+return controls.some(ctrl=>{
+if (!ctrl) return false;
+if (ctrl.type=== 'sort') return true;
+if (ctrl.type=== 'select'&& ctrl.attrName=== 'data-aw-codex-sort') return true;
+if ((ctrl.type=== 'row'|| ctrl.type=== 'drawer')&& Array.isArray(ctrl.controls)){
+return hasInlineSortControl(ctrl.controls);
+}
+return false;
+});
+}
 function updateWorkbenchFilterBar(shell,spec){
 if (!shell) return false;
 const s= spec||{};
@@ -29624,7 +29636,9 @@ return false;
 }
 span._awKey= filterKey;
 const controls= Array.isArray(s.controls)? s.controls.slice():[];
-if (s.sort&& !s.sort.inline) controls.push(buildCodexSortControlSpec(Object.assign({},s.sort,{value:sortMode})));
+if (s.sort&& !s.sort.inline&& !hasInlineSortControl(controls)){
+controls.push(buildCodexSortControlSpec(Object.assign({},s.sort,{value:sortMode})));
+}
 const actionControls= [];
 span.innerHTML= renderDeclarativeFiltersInner(controls,actionControls);
 bindDeclarativeFiltersEvents(span,Object.assign({},s.handlers||{},{
