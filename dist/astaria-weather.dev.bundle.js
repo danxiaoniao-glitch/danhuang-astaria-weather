@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-e0009b5b';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-1290a553';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -21832,6 +21832,7 @@ const Z_LAYER = Object.freeze({
   FLOATING_BOOK_DRAG: 2147482900,
   MINI_CODEX: 2147482910,
   CODEX_MODAL: 2147482920,
+  CODEX_TAB_TEAR_STRIP: 2147482925,
   MEMO_BOOK: 2147482930,
   MEMO_DRAG_PROXY: 2147482935,
   CHANGELOG_MODAL: 2147482940,
@@ -23693,13 +23694,22 @@ function renderScopedConfirmHtml(dialog, opts) {
   const cancelLabel = d.cancelLabel || '取消';
   const acceptLabel = d.acceptLabel || '确认';
   const titleHtml = d.title ? `<div class="aw-card-title" style="margin-bottom:6px">${esc(d.title)}</div>` : '';
+  const choices = Array.isArray(d.choices) ? d.choices.filter(item => item && item.value != null) : [];
+  const choicesHtml = choices.length
+    ? `<div class="aw-confirm-choices" data-aw-confirm-choices="1">${choices.map(choice => {
+      const checked = choice.checked !== false ? ' checked' : '';
+      const desc = choice.desc ? `<span class="aw-confirm-choice-desc">${esc(choice.desc)}</span>` : '';
+      return `<label class="aw-confirm-choice"><input type="checkbox" data-aw-confirm-choice="1" value="${esc(choice.value)}"${checked} /><span class="aw-confirm-choice-body"><span class="aw-confirm-choice-label">${esc(choice.label || choice.value)}</span>${desc}</span></label>`;
+    }).join('')}</div>`
+    : '';
 
-  const peekLabel = o.peekLabel || '';
+  const peekLabel = d.peekLabel || o.peekLabel || '';
 
   return `<div class="aw-creature-confirm-overlay" ${overlayAttr}="1">
     <div id="${esc(id)}" class="aw-creature-confirm" role="dialog" aria-modal="true" aria-labelledby="${esc(messageId)}" tabindex="-1">
       ${titleHtml}
       <p id="${esc(messageId)}">${esc(d.message || '')}</p>
+      ${choicesHtml}
       <div class="aw-creature-confirm-actions">
         <button type="button" class="aw-chip" ${actionAttr}="${esc(cancelValue)}">${esc(cancelLabel)}</button>
         ${peekLabel ? `<button type="button" class="aw-chip" ${actionAttr}-peek="1">${esc(peekLabel)}</button>` : ''}
@@ -23742,6 +23752,32 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
   const acceptBtn = containerEl.querySelector(`[${actionAttr}="${okValue}"]`)
     || containerEl.querySelector('[data-aw-creature-fragment-confirm="accept"]');
 
+  const choiceInputs = typeof containerEl.querySelectorAll === 'function'
+    ? Array.from(containerEl.querySelectorAll('[data-aw-confirm-choice="1"]'))
+    : [];
+  const readSelectedChoices = () => choiceInputs
+    .filter(input => Boolean(input && input.checked))
+    .map(input => String(input.value || ''))
+    .filter(Boolean);
+  const requireChoice = h.requireChoice !== false && choiceInputs.length > 0;
+  const syncAcceptEnabled = () => {
+    if (!acceptBtn || !requireChoice) return;
+    const hasSelected = readSelectedChoices().length > 0;
+    acceptBtn.disabled = !hasSelected;
+    if (typeof acceptBtn.setAttribute === 'function') {
+      acceptBtn.setAttribute('aria-disabled', hasSelected ? 'false' : 'true');
+    }
+  };
+  if (choiceInputs.length) {
+    choiceInputs.forEach(input => {
+      input.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        syncAcceptEnabled();
+      };
+    });
+    syncAcceptEnabled();
+  }
+
   if (cancelBtn) {
     cancelBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -23751,7 +23787,12 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
   if (acceptBtn) {
     acceptBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
-      onAccept();
+      if (acceptBtn.disabled) return;
+      if (choiceInputs.length) {
+        onAccept(readSelectedChoices());
+      } else {
+        onAccept();
+      }
     };
   }
   const peekBtn = containerEl.querySelector(`[${actionAttr}-peek="1"]`);
@@ -24312,10 +24353,15 @@ function dismissCodexConfirmDialog(UI) {
     try { UI._codexConfirmEscCleanup(); } catch (e) { /* ignore */ }
     UI._codexConfirmEscCleanup = null;
   }
+  const onDismiss = typeof UI._codexConfirmDismissCleanup === 'function' ? UI._codexConfirmDismissCleanup : null;
+  UI._codexConfirmDismissCleanup = null;
   if (UI.codexConfirmDialog && typeof UI.codexConfirmDialog.remove === 'function') {
     UI.codexConfirmDialog.remove();
   }
   UI.codexConfirmDialog = null;
+  if (onDismiss) {
+    try { onDismiss(); } catch (e) { /* ignore */ }
+  }
 }
 
 function openCodexConfirmDialog(UI, spec) {
@@ -24331,7 +24377,9 @@ function openCodexConfirmDialog(UI, spec) {
   hostDiv.style.display = 'contents';
   hostDiv.innerHTML = renderScopedConfirmHtml(
     {
+      title: s.title || '',
       message: s.message || '是否确认继续执行重置操作？',
+      choices: Array.isArray(s.choices) ? s.choices : [],
       acceptLabel: s.acceptLabel || '确认重置',
       cancelLabel: s.cancelLabel || '取消',
       peekLabel: s.peekLabel || ''
@@ -24347,8 +24395,17 @@ function openCodexConfirmDialog(UI, spec) {
   );
   const overlay = hostDiv.firstElementChild || hostDiv;
   overlay.setAttribute?.('data-aw-codex-confirm-overlay', '1');
+  let settled = false;
+  UI._codexConfirmDismissCleanup = () => {
+    if (!settled && typeof s.onDismiss === 'function') {
+      settled = true;
+      s.onDismiss();
+    }
+  };
   const cancel = () => {
+    settled = true;
     dismissCodexConfirmDialog(UI);
+    if (typeof s.onCancel === 'function') s.onCancel();
     if (s.focusSelector && UI.codexModal && UI.codexModal.querySelector) {
       UI.codexModal.querySelector(s.focusSelector)?.focus?.({ preventScroll: true });
     }
@@ -24374,18 +24431,23 @@ function openCodexConfirmDialog(UI, spec) {
     actionAttr: 'data-aw-creature-fragment-confirm',
     cancelValue: 'cancel',
     okValue: 'accept',
+    requireChoice: s.requireChoice !== false,
     onCancel: cancel,
     onPeek: () => {
+      settled = true;
       dismissCodexConfirmDialog(UI);
       if (typeof s.onPeek === 'function') s.onPeek();
     },
-    onAccept: () => {
+    onAccept: selected => {
+      settled = true;
       dismissCodexConfirmDialog(UI);
-      if (typeof s.onAccept === 'function') s.onAccept();
+      if (typeof s.onAccept === 'function') s.onAccept(selected);
     }
   });
   UI.codexConfirmDialog = overlay;
-  UI.codexModal.appendChild(overlay);
+  const mountHost = (typeof UI.codexModal.querySelector === 'function' && UI.codexModal.querySelector('.aw-book-case'))
+    || UI.codexModal;
+  mountHost.appendChild(overlay);
   if (overlay.querySelector) {
     overlay.querySelector('[data-aw-creature-fragment-confirm="cancel"]')?.focus?.({ preventScroll: true });
   }
@@ -25733,10 +25795,45 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-dragging {
         transition: none; cursor: grabbing; user-select: none; -webkit-user-select: none;
       }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-slot-ghost {
+        opacity: 0.26;
+        border-style: dashed;
+        box-shadow: none;
+        transform: none !important;
+      }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-drag-close-ready {
         border-color: color-mix(in srgb, #b84a39 76%, var(--aw-book-brass));
         box-shadow: inset -3px 0 0 #b84a39, 3px 4px 10px rgba(20, 14, 8, 0.28);
         color: #8f3224;
+      }
+      .aw-book-tab-tear-strip {
+        box-sizing: border-box;
+        display: flex; align-items: center; justify-content: center;
+        writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 2px;
+        font: 600 calc(12px * var(--aw-font-scale, 1))/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
+        border-radius: 3px 6px 6px 3px;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #9a7438) 64%, var(--aw-book-line, rgba(154, 116, 56, 0.34)));
+        background: linear-gradient(90deg, var(--aw-book-page-deep, #f3ead7) 0%, var(--aw-book-page-bg, #faf5ea) 78%, color-mix(in srgb, var(--aw-book-page-bg, #faf5ea) 82%, var(--aw-book-brass-light, #c4a062)) 100%);
+        color: var(--aw-book-ink, #2b2117);
+        box-shadow: inset -3px 0 0 var(--aw-book-brass, #9a7438), 6px 10px 20px rgba(18, 13, 8, 0.34);
+        transform-origin: left center;
+        will-change: transform, opacity;
+        user-select: none; -webkit-user-select: none;
+      }
+      .aw-book-tab-tear-strip.aw-book-tab-tear-strip--on {
+        font-weight: 700;
+        background: linear-gradient(90deg, var(--aw-book-page-bg, #faf5ea) 0%, var(--aw-book-page-bg, #faf5ea) 82%, color-mix(in srgb, var(--aw-book-page-bg, #faf5ea) 80%, var(--aw-book-brass-light, #c4a062)) 100%);
+      }
+      .aw-book-tab-tear-strip.is-ready-close {
+        border-color: color-mix(in srgb, #b84a39 76%, var(--aw-book-brass, #9a7438));
+        box-shadow: inset -3px 0 0 #b84a39, 8px 12px 24px rgba(18, 13, 8, 0.38);
+        color: #8f3224;
+      }
+      .aw-book-tab-tear-strip.is-returning {
+        transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+      }
+      .aw-book-tab-tear-strip.is-dismissing {
+        transition: transform 180ms ease-in, opacity 180ms ease-in;
       }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
@@ -26032,19 +26129,63 @@ function getAwCodexCss() {
       .aw-creature-confirm-overlay {
         position: absolute; inset: 0; z-index: 95;
         display: flex; align-items: center; justify-content: center;
-        padding: 16px; box-sizing: border-box;
-        background: rgba(18, 13, 8, 0.48);
+        padding: 14px; box-sizing: border-box;
+        border-radius: inherit; overflow: hidden;
+        background: rgba(18, 13, 8, 0.34);
         backdrop-filter: none;
         pointer-events: auto;
       }
       .aw-creature-confirm {
-        box-sizing: border-box; width: min(360px, calc(100% - 24px)); padding: 14px 16px;
-        border: 1px solid var(--theme-card-border, #ab8758); border-radius: 10px;
-        background: var(--theme-card-bg, #faf2df); color: var(--theme-text-primary, #2b2015);
-        font: inherit; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+        box-sizing: border-box;
+        width: fit-content;
+        min-width: min(260px, calc(100% - 24px));
+        max-width: min(390px, calc(100% - 24px));
+        padding: 14px 16px;
+        border: 1px solid var(--aw-book-brass, var(--theme-card-border, #ab8758));
+        border-radius: 10px;
+        background: var(--aw-book-page-bg, var(--theme-card-bg, #faf2df));
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        font: inherit;
+        box-shadow: 0 12px 28px rgba(18, 13, 8, 0.30);
       }
       .aw-creature-confirm p { margin: 0 0 10px; line-height: 1.55; }
-      .aw-creature-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+      .aw-confirm-choices {
+        display: flex; flex-direction: column; gap: 6px;
+        margin: 0 0 12px;
+      }
+      .aw-confirm-choice {
+        display: flex; align-items: flex-start; gap: 8px;
+        padding: 7px 9px; border-radius: 7px; cursor: pointer;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #9a7438) 38%, transparent);
+        background: color-mix(in srgb, var(--aw-book-page-deep, #f3ead7) 64%, transparent);
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+      .aw-confirm-choice:hover {
+        border-color: var(--aw-book-brass, #9a7438);
+      }
+      .aw-confirm-choice input[type="checkbox"] {
+        margin: 2px 0 0; flex: 0 0 auto;
+        accent-color: var(--aw-book-brass, #9a7438);
+      }
+      .aw-confirm-choice-body {
+        display: flex; flex-direction: column; gap: 2px; min-width: 0;
+      }
+      .aw-confirm-choice-label {
+        font-weight: 600; font-size: calc(12px * var(--aw-font-scale, 1));
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+      }
+      .aw-confirm-choice-desc {
+        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.4;
+        color: var(--aw-book-muted, var(--theme-text-secondary, #6f5d47));
+      }
+      .aw-creature-confirm-actions {
+        display: flex; justify-content: flex-end; align-items: center;
+        flex-wrap: nowrap; gap: 8px;
+      }
+      .aw-creature-confirm-actions .aw-chip {
+        white-space: nowrap; flex-shrink: 0;
+      }
       [data-aw-creature-theme="minimal"] :is(.aw-lore-sec:not(.aw-creature-ecology), .aw-lore-meta) {
         background: none; border: 0; padding-inline: 0;
       }
@@ -28259,14 +28400,26 @@ function splitShellRefreshMobileBar(shell) {
 
 const SPLIT_SHELL_CLOSABLE_DOMAINS = Object.freeze({
   weather: '天象',
-  creature: '魔物',
+  creature: '生物',
   phenology: '现象',
   material: '材料',
   book: '书籍'
 });
-const SPLIT_SHELL_TAB_DRAG_SLOP_PX = 6;
+const SPLIT_SHELL_TAB_DRAG_SLOP_PX = 10;
 const SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX = 28;
-const SPLIT_SHELL_TAB_DRAG_MAX_PX = 44;
+const SPLIT_SHELL_TAB_DRAG_MAX_PX = 140;
+
+const SPLIT_SHELL_TEAR_THEME_VARS = Object.freeze([
+  '--aw-book-page-bg',
+  '--aw-book-page-deep',
+  '--aw-book-jacket-solid',
+  '--aw-book-brass',
+  '--aw-book-brass-light',
+  '--aw-book-ink',
+  '--aw-book-muted',
+  '--aw-book-line',
+  '--aw-font-scale'
+]);
 
 function splitShellCanQuickCloseDomain(domainId, liveCtx) {
   const id = String(domainId || '');
@@ -28283,7 +28436,52 @@ function splitShellIsDesktopTabGestureAllowed(codexModal, liveCtx, ev) {
   return true;
 }
 
-function splitShellPromptCloseDomain(domainId, liveCtx, shell) {
+function splitShellReadPoolDomainEnabled(opts, domainId) {
+  if (typeof opts?.api?.pool?.isDomainEnabled === 'function') {
+    return opts.api.pool.isDomainEnabled(domainId) !== false;
+  }
+  return true;
+}
+
+function splitShellApplyDomainCloseTargets(domainId, targetDomains, liveCtx, shell, hooks) {
+  const UI = liveCtx && liveCtx.UI;
+  const opts = liveCtx && liveCtx.opts;
+  const targets = Array.isArray(targetDomains) && targetDomains.length ? targetDomains : [domainId];
+  const calls = targets.map(target => {
+    if (typeof opts?.api?.pool?.setDomainEnabled === 'function') {
+      return opts.api.pool.setDomainEnabled(target, false);
+    }
+    if (target === 'creature' && typeof opts?.setCreatureEnabled === 'function') {
+      return opts.setCreatureEnabled(false);
+    }
+    return null;
+  });
+  return Promise.all(calls.map(p => Promise.resolve(p))).then(() => {
+    const stillVisible = domainId === 'creature'
+      ? (splitShellReadPoolDomainEnabled(opts, 'creature') || splitShellReadPoolDomainEnabled(opts, 'plant'))
+      : false;
+    const curDomain = (UI && UI.codexDomain) || 'weather';
+    if (!stillVisible && curDomain === domainId && UI) {
+      const remaining = splitShellResolvePages(liveCtx).filter(p => p && p.id !== domainId);
+      const nextNonMaster = remaining.find(p => p.id !== 'master');
+      UI.codexDomain = (nextNonMaster && nextNonMaster.id) || (remaining[0] && remaining[0].id) || 'master';
+      if (liveCtx.pageRegistry && typeof liveCtx.pageRegistry.clearSubviews === 'function') {
+        liveCtx.pageRegistry.clearSubviews();
+      }
+    }
+    if (hooks && typeof hooks.onConfirmDone === 'function') {
+      hooks.onConfirmDone({ closedTab: !stillVisible });
+    }
+    if (shell && typeof shell.syncTabs === 'function') shell.syncTabs(liveCtx);
+    if (typeof liveCtx.renderAll === 'function') liveCtx.renderAll(true);
+    else if (typeof liveCtx.renderCodexModal === 'function') liveCtx.renderCodexModal(true);
+    else if (typeof liveCtx.requestRender === 'function') liveCtx.requestRender(true);
+  }).catch(() => {
+    if (hooks && typeof hooks.onCancel === 'function') hooks.onCancel();
+  });
+}
+
+function splitShellPromptCloseDomain(domainId, liveCtx, shell, hooks = {}) {
   const id = String(domainId || '');
   const label = SPLIT_SHELL_CLOSABLE_DOMAINS[id];
   if (!label || !splitShellCanQuickCloseDomain(id, liveCtx)) return false;
@@ -28291,6 +28489,46 @@ function splitShellPromptCloseDomain(domainId, liveCtx, shell) {
   const UI = liveCtx && liveCtx.UI;
   const opts = liveCtx && liveCtx.opts;
   if (!UI) return false;
+  const onCancel = typeof hooks.onCancel === 'function' ? hooks.onCancel : null;
+  const onDismiss = typeof hooks.onDismiss === 'function' ? hooks.onDismiss : onCancel;
+
+  if (id === 'creature') {
+    const monsterOn = splitShellReadPoolDomainEnabled(opts, 'creature');
+    const plantOn = splitShellReadPoolDomainEnabled(opts, 'plant');
+    if (monsterOn && plantOn && typeof opts?.api?.pool?.setDomainEnabled === 'function') {
+      openCodexConfirmDialog(UI, {
+        title: '关闭生物图鉴',
+        message: '「生物」书签同时包含魔物与植物，请选择要关闭的域（可单选或全选，可随时在「总控」中一键恢复）：',
+        choices: [
+          { value: 'creature', label: '关闭魔物图鉴', desc: '暂停魔物抽样与偶遇注入', checked: true },
+          { value: 'plant', label: '关闭植物图鉴', desc: '暂停植物采样、采集与蓝灯注入', checked: true }
+        ],
+        acceptLabel: '确认关闭',
+        cancelLabel: '取消',
+        onCancel,
+        onDismiss,
+        onAccept: selected => {
+          const picked = Array.isArray(selected) && selected.length ? selected : ['creature', 'plant'];
+          splitShellApplyDomainCloseTargets('creature', picked, liveCtx, shell, hooks);
+        }
+      });
+      return true;
+    }
+    const soleTarget = plantOn && !monsterOn ? 'plant' : 'creature';
+    const soleLabel = soleTarget === 'plant' ? '植物' : '魔物';
+    openCodexConfirmDialog(UI, {
+      message: `确认关闭「${soleLabel}」图鉴？关闭后将同时隐藏「生物」右侧书签与快捷入口，并暂停该域自动唤醒与注入；可随时在「总控」中一键恢复。`,
+      acceptLabel: '确认关闭',
+      cancelLabel: '取消',
+      onCancel,
+      onDismiss,
+      onAccept: () => {
+        splitShellApplyDomainCloseTargets('creature', [soleTarget], liveCtx, shell, hooks);
+      }
+    });
+    return true;
+  }
+
   const isWeather = id === 'weather';
   const message = isWeather
     ? '确认关闭「天象」图鉴？关闭后将隐藏对应右侧书签与快捷入口。保留基础天气预报，仅关闭特殊天象与偶遇注入；可随时在「总控」中一键恢复。'
@@ -28299,28 +28537,50 @@ function splitShellPromptCloseDomain(domainId, liveCtx, shell) {
     message,
     acceptLabel: '确认关闭',
     cancelLabel: '取消',
+    onCancel,
+    onDismiss,
     onAccept: () => {
-      const setDomainP = typeof opts?.api?.pool?.setDomainEnabled === 'function'
-        ? opts.api.pool.setDomainEnabled(id, false)
-        : (id === 'creature' && typeof opts?.setCreatureEnabled === 'function' ? opts.setCreatureEnabled(false) : null);
-      Promise.resolve(setDomainP).then(() => {
-        const curDomain = UI.codexDomain || 'weather';
-        if (curDomain === id) {
-          const remaining = splitShellResolvePages(liveCtx).filter(p => p && p.id !== id);
-          const nextNonMaster = remaining.find(p => p.id !== 'master');
-          UI.codexDomain = (nextNonMaster && nextNonMaster.id) || (remaining[0] && remaining[0].id) || 'master';
-          if (liveCtx.pageRegistry && typeof liveCtx.pageRegistry.clearSubviews === 'function') {
-            liveCtx.pageRegistry.clearSubviews();
-          }
-        }
-        if (shell && typeof shell.syncTabs === 'function') shell.syncTabs(liveCtx);
-        if (typeof liveCtx.renderAll === 'function') liveCtx.renderAll(true);
-        else if (typeof liveCtx.renderCodexModal === 'function') liveCtx.renderCodexModal(true);
-        else if (typeof liveCtx.requestRender === 'function') liveCtx.requestRender(true);
-      }).catch(() => {});
+      splitShellApplyDomainCloseTargets(id, [id], liveCtx, shell, hooks);
     }
   });
   return true;
+}
+
+function splitShellCreateTearStrip(codexModal, btn, domain, ownerDoc, win) {
+  if (!ownerDoc || typeof ownerDoc.createElement !== 'function' || typeof btn.getBoundingClientRect !== 'function') {
+    return null;
+  }
+  const rect = btn.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const strip = ownerDoc.createElement('div');
+  const isActive = Boolean(btn.classList && btn.classList.contains('aw-chip--on'));
+  strip.className = `aw-book-tab-tear-strip${isActive ? ' aw-book-tab-tear-strip--on' : ''}`;
+  strip.setAttribute('data-aw-tab-tear-strip', '1');
+  strip.setAttribute('data-aw-tear-domain', String(domain || ''));
+  strip.setAttribute('aria-hidden', 'true');
+  strip.textContent = (btn.textContent || SPLIT_SHELL_CLOSABLE_DOMAINS[domain] || '').trim();
+  const s = strip.style;
+  s.position = 'fixed';
+  s.left = `${Math.round(rect.left)}px`;
+  s.top = `${Math.round(rect.top)}px`;
+  s.width = `${Math.round(rect.width)}px`;
+  s.height = `${Math.round(rect.height)}px`;
+  s.zIndex = String(Z_LAYER.CODEX_TAB_TEAR_STRIP);
+  s.pointerEvents = 'none';
+  s.transform = 'translate3d(0px, 0px, 0px) rotate(0deg)';
+  try {
+    const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(codexModal) : null;
+    if (cs) {
+      SPLIT_SHELL_TEAR_THEME_VARS.forEach(prop => {
+        const val = cs.getPropertyValue(prop);
+        if (val) s.setProperty(prop, val.trim());
+      });
+    }
+  } catch (e) { /* best-effort theme sync */ }
+  const host = ownerDoc.body || ownerDoc.documentElement || (codexModal && codexModal.parentNode);
+  if (!host || typeof host.appendChild !== 'function') return null;
+  host.appendChild(strip);
+  return strip;
 }
 
 function splitShellEnsureTabCloseGestures(codexModal, shell) {
@@ -28328,6 +28588,7 @@ function splitShellEnsureTabCloseGestures(codexModal, shell) {
   if (!domainTabs || shell._awTabCloseGesturesBound || typeof domainTabs.addEventListener !== 'function') return;
   shell._awTabCloseGesturesBound = true;
   let activeDrag = null;
+  let activeFloating = null;
   let suppressClickUntil = 0;
 
   const findTabButton = target => {
@@ -28339,23 +28600,90 @@ function splitShellEnsureTabCloseGestures(codexModal, shell) {
     return null;
   };
 
-  const cleanupActiveDrag = () => {
-    if (!activeDrag) return;
-    const { btn, win, onMove, onUp, onCancel } = activeDrag;
-    activeDrag = null;
+  const clearBtnDragVisuals = btn => {
+    if (!btn) return;
+    if (btn.style) btn.style.transform = '';
+    if (btn.classList) {
+      btn.classList.remove('aw-tab-dragging');
+      btn.classList.remove('aw-tab-drag-close-ready');
+      btn.classList.remove('aw-tab-slot-ghost');
+    }
+    if (typeof btn.removeAttribute === 'function') btn.removeAttribute('data-aw-tab-dragging');
+  };
+
+  const destroyFloatingImmediate = () => {
+    if (!activeFloating) return;
+    const f = activeFloating;
+    activeFloating = null;
+    if (f.timer) {
+      try { clearTimeout(f.timer); } catch (e) { /* ignore */ }
+    }
+    if (f.strip && typeof f.strip.remove === 'function') {
+      try { f.strip.remove(); } catch (e) { /* ignore */ }
+    }
+    clearBtnDragVisuals(f.btn);
+  };
+
+  const settleFloating = (floatingRef, mode) => {
+    if (!floatingRef || activeFloating !== floatingRef) return;
+    const { strip, btn, moveX, moveY, rot } = floatingRef;
+    if (!strip || typeof strip.remove !== 'function') {
+      destroyFloatingImmediate();
+      return;
+    }
+    if (floatingRef.timer) {
+      try { clearTimeout(floatingRef.timer); } catch (e) { /* ignore */ }
+      floatingRef.timer = null;
+    }
+    if (mode === 'fade') {
+      if (strip.classList) {
+        strip.classList.remove('is-returning');
+        strip.classList.add('is-dismissing');
+      }
+      if (strip.style) {
+        strip.style.transform = `translate3d(${(moveX + 26).toFixed(1)}px, ${(moveY + 8).toFixed(1)}px, 0px) rotate(${(rot + 6).toFixed(2)}deg)`;
+        strip.style.opacity = '0';
+      }
+      floatingRef.timer = setTimeout(() => {
+        if (activeFloating === floatingRef) destroyFloatingImmediate();
+      }, 190);
+      return;
+    }
+    if (strip.classList) {
+      strip.classList.remove('is-ready-close');
+      strip.classList.add('is-returning');
+    }
+    if (strip.style) {
+      strip.style.transform = 'translate3d(0px, 0px, 0px) rotate(0deg)';
+      strip.style.opacity = '1';
+    }
+    floatingRef.timer = setTimeout(() => {
+      if (activeFloating === floatingRef) destroyFloatingImmediate();
+    }, 210);
+  };
+
+  const detachDragListeners = state => {
+    if (!state) return;
+    const { win, onMove, onUp, onCancel } = state;
     if (win && typeof win.removeEventListener === 'function') {
       win.removeEventListener('pointermove', onMove, true);
       win.removeEventListener('pointerup', onUp, true);
       win.removeEventListener('pointercancel', onCancel, true);
       win.removeEventListener('blur', onCancel);
     }
-    if (btn) {
-      if (btn.style) btn.style.transform = '';
-      if (btn.classList) {
-        btn.classList.remove('aw-tab-dragging');
-        btn.classList.remove('aw-tab-drag-close-ready');
-      }
-      if (typeof btn.removeAttribute === 'function') btn.removeAttribute('data-aw-tab-dragging');
+  };
+
+  const cleanupActiveDrag = (keepFloating = false) => {
+    if (!activeDrag) {
+      if (!keepFloating) destroyFloatingImmediate();
+      return;
+    }
+    const state = activeDrag;
+    activeDrag = null;
+    detachDragListeners(state);
+    if (!keepFloating) {
+      destroyFloatingImmediate();
+      clearBtnDragVisuals(state.btn);
     }
   };
 
@@ -28368,6 +28696,7 @@ function splitShellEnsureTabCloseGestures(codexModal, shell) {
     if (!splitShellCanQuickCloseDomain(domain, liveCtx)) return;
     if (ev && ev.preventDefault) ev.preventDefault();
     if (ev && ev.stopPropagation) ev.stopPropagation();
+    destroyFloatingImmediate();
     splitShellPromptCloseDomain(domain, liveCtx, shell);
   };
 
@@ -28380,7 +28709,7 @@ function splitShellEnsureTabCloseGestures(codexModal, shell) {
     if (!btn) return;
     const domain = btn.getAttribute('data-aw-cx-domain');
     if (!splitShellCanQuickCloseDomain(domain, liveCtx)) return;
-    cleanupActiveDrag();
+    cleanupActiveDrag(false);
     const ownerDoc = btn.ownerDocument || (codexModal && codexModal.ownerDocument) || null;
     const win = (ownerDoc && ownerDoc.defaultView) || (typeof window !== 'undefined' ? window : null);
     if (!win || typeof win.addEventListener !== 'function') return;
@@ -28390,12 +28719,18 @@ function splitShellEnsureTabCloseGestures(codexModal, shell) {
     const state = {
       btn,
       domain,
+      ownerDoc,
       win,
       startX,
       startY,
       pointerId,
       dragging: false,
       lastDx: 0,
+      lastDy: 0,
+      moveX: 0,
+      moveY: 0,
+      rot: 0,
+      strip: null,
       onMove: null,
       onUp: null,
       onCancel: null
@@ -28406,36 +28741,78 @@ function splitShellEnsureTabCloseGestures(codexModal, shell) {
       const dx = (Number(moveEv.clientX) || 0) - state.startX;
       const dy = (Number(moveEv.clientY) || 0) - state.startY;
       if (!state.dragging) {
-        if (dx > SPLIT_SHELL_TAB_DRAG_SLOP_PX && dx > Math.abs(dy) * 1.15) {
+        if (dx >= SPLIT_SHELL_TAB_DRAG_SLOP_PX && dx > Math.abs(dy) * 0.85) {
           state.dragging = true;
           if (btn.classList) btn.classList.add('aw-tab-dragging');
           if (typeof btn.setAttribute === 'function') btn.setAttribute('data-aw-tab-dragging', '1');
+          const strip = splitShellCreateTearStrip(codexModal, btn, domain, ownerDoc, win);
+          if (strip) {
+            state.strip = strip;
+            if (btn.classList) btn.classList.add('aw-tab-slot-ghost');
+            activeFloating = { strip, btn, moveX: 0, moveY: 0, rot: 0, timer: null };
+          }
         } else {
           return;
         }
       }
       if (moveEv.preventDefault) moveEv.preventDefault();
       state.lastDx = dx;
-      const clamped = Math.max(0, Math.min(SPLIT_SHELL_TAB_DRAG_MAX_PX, dx));
-      if (btn.style) btn.style.transform = `translateX(${clamped}px)`;
-      if (btn.classList) btn.classList.toggle('aw-tab-drag-close-ready', dx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX);
+      state.lastDy = dy;
+      const dampedX = dx <= 80 ? Math.max(-4, dx) : Math.min(SPLIT_SHELL_TAB_DRAG_MAX_PX, 80 + (dx - 80) * 0.45);
+      const dampedY = Math.max(-48, Math.min(48, dy * 0.45));
+      const rot = Math.max(-7, Math.min(11, dampedX * 0.08 + dampedY * 0.14));
+      state.moveX = dampedX;
+      state.moveY = dampedY;
+      state.rot = rot;
+      const ready = dx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX;
+      if (state.strip && state.strip.style) {
+        state.strip.style.transform = `translate3d(${dampedX.toFixed(1)}px, ${dampedY.toFixed(1)}px, 0px) rotate(${rot.toFixed(2)}deg)`;
+        if (state.strip.classList) state.strip.classList.toggle('is-ready-close', ready);
+        if (activeFloating && activeFloating.strip === state.strip) {
+          activeFloating.moveX = dampedX;
+          activeFloating.moveY = dampedY;
+          activeFloating.rot = rot;
+        }
+      } else if (btn.style) {
+        btn.style.transform = `translateX(${Math.max(0, Math.min(44, dx))}px)`;
+      }
+      if (btn.classList) btn.classList.toggle('aw-tab-drag-close-ready', ready);
     };
     state.onUp = upEv => {
       if (!activeDrag || activeDrag !== state) return;
       if (state.pointerId != null && upEv && upEv.pointerId != null && upEv.pointerId !== state.pointerId) return;
       const wasDragging = state.dragging;
-      const finalDx = Math.max(state.lastDx, (Number(upEv && upEv.clientX) || state.startX) - state.startX);
+      const upDx = (Number(upEv && upEv.clientX) || state.startX) - state.startX;
+      const finalDx = Math.max(state.lastDx, upDx);
       const targetDomain = state.domain;
-      cleanupActiveDrag();
-      if (wasDragging) {
-        suppressClickUntil = Date.now() + 260;
-        if (finalDx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX) {
-          splitShellPromptCloseDomain(targetDomain, shell._ctx || liveCtx, shell);
-        }
+      const floatingRef = state.strip && activeFloating && activeFloating.strip === state.strip ? activeFloating : null;
+      cleanupActiveDrag(Boolean(wasDragging && floatingRef));
+      if (!wasDragging) return;
+      suppressClickUntil = Date.now() + 280;
+      if (finalDx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX) {
+        const opened = splitShellPromptCloseDomain(targetDomain, shell._ctx || liveCtx, shell, {
+          onCancel: () => {
+            if (floatingRef) settleFloating(floatingRef, 'return');
+            else clearBtnDragVisuals(state.btn);
+          },
+          onDismiss: () => {
+            if (floatingRef && activeFloating === floatingRef) destroyFloatingImmediate();
+            else clearBtnDragVisuals(state.btn);
+          },
+          onConfirmDone: ({ closedTab } = {}) => {
+            if (floatingRef) settleFloating(floatingRef, closedTab ? 'fade' : 'return');
+            else clearBtnDragVisuals(state.btn);
+          }
+        });
+        if (!opened && floatingRef) settleFloating(floatingRef, 'return');
+      } else if (floatingRef) {
+        settleFloating(floatingRef, 'return');
+      } else {
+        clearBtnDragVisuals(state.btn);
       }
     };
     state.onCancel = () => {
-      cleanupActiveDrag();
+      cleanupActiveDrag(false);
     };
     activeDrag = state;
     win.addEventListener('pointermove', state.onMove, true);
@@ -28448,7 +28825,8 @@ function splitShellEnsureTabCloseGestures(codexModal, shell) {
   domainTabs.addEventListener('pointerdown', onPointerDown);
   shell._awShouldSuppressTabClick = () => Date.now() < suppressClickUntil;
   shell._awCleanupTabCloseGestures = () => {
-    cleanupActiveDrag();
+    cleanupActiveDrag(false);
+    destroyFloatingImmediate();
     try { domainTabs.removeEventListener('dblclick', onDblClick); } catch (e) { /* best-effort */ }
     try { domainTabs.removeEventListener('pointerdown', onPointerDown); } catch (e) { /* best-effort */ }
     shell._awTabCloseGesturesBound = false;
@@ -47139,7 +47517,15 @@ function createCreatureCodexPage(ctx) {
       else if (typeof c.requestRender === 'function') c.requestRender(force);
     };
     const sortMode = resolveCodexDomainSortMode(UI, 'creature', pageState);
-    const activeSubkind = (view.subkind === 'monster' || view.subkind === 'plant') ? view.subkind : 'all';
+    const monsterEnabled = typeof api?.pool?.isDomainEnabled === 'function'
+      ? api.pool.isDomainEnabled('creature') !== false
+      : Boolean(state.enabled !== false);
+    const plantEnabled = typeof api?.pool?.isDomainEnabled === 'function'
+      ? api.pool.isDomainEnabled('plant') !== false
+      : true;
+    let activeSubkind = (view.subkind === 'monster' || view.subkind === 'plant') ? view.subkind : 'all';
+    if (!monsterEnabled && plantEnabled) activeSubkind = 'plant';
+    else if (monsterEnabled && !plantEnabled) activeSubkind = 'monster';
     view.subkind = activeSubkind;
     const poolData = collectCreatureUnifiedPool(c, state);
     const { monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount } = poolData;
@@ -47425,14 +47811,14 @@ function createCreatureCodexPage(ctx) {
     }
 
     const setupKey = JSON.stringify([
-      activeSubkind, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, Boolean(view.batchOpen),
+      activeSubkind, monsterEnabled, plantEnabled, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, Boolean(view.batchOpen),
       state.enabled, headerCollected, headerTotal, monsterCount, plantCount, view.browseAll,
       pureChassis, chatRevision, Boolean(filteredMonsters.length), sortMode
     ]);
 
     return {
       c, UI, pageState, opts, api, readCreatureState, state, domainChanged, triggerRender, view, sortMode,
-      activeSubkind, poolData, monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount,
+      activeSubkind, monsterEnabled, plantEnabled, poolData, monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount,
       unlocked, modes, mutedIds, lights, pureChassis, occultEnabled, chatRevision, plantRecord, isPlantKnown,
       dispatchJournal, canReset, canBatchFeed, updateFragments, rows, categories, hiddenMonster,
       headerCollected, headerTotal, curRarityFilter, unifiedCandidates, filteredMonsters,
@@ -47915,7 +48301,8 @@ function createCreatureCodexPage(ctx) {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       const available = Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
       if (!available) return false;
-      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('creature') !== false : true;
+      if (typeof opts.api?.pool?.isDomainEnabled !== 'function') return true;
+      return opts.api.pool.isDomainEnabled('creature') !== false || opts.api.pool.isDomainEnabled('plant') !== false;
     },
     resolveStudioDomain: liveCtx => {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};
@@ -48028,11 +48415,23 @@ function createCreatureCodexPage(ctx) {
         const rarityTiers = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
           ? CREATURE_RARITIES
           : ['常见', '偶见', '罕见', '奇珍', '传说'];
-        const topRowControls = [
-          { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
-          { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
-          { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' }
-        ];
+        const topRowControls = [];
+        if (d.monsterEnabled && d.plantEnabled) {
+          topRowControls.push({ id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' });
+        }
+        if (d.monsterEnabled) {
+          topRowControls.push({ id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' });
+        }
+        if (d.plantEnabled) {
+          topRowControls.push({ id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' });
+        }
+        if (!topRowControls.length) {
+          topRowControls.push(
+            { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
+            { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+            { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' }
+          );
+        }
         const trailControls = [];
         if (d.activeSubkind !== 'plant') {
           trailControls.push({
@@ -50118,6 +50517,7 @@ function createMasterControlCodexPage(ctx) {
     const domainToggleDefs = [
       ['weather', '天象', domainEnabled('weather')],
       ['creature', '魔物', hasCreature || typeof opts.api?.pool?.isDomainEnabled === 'function' ? domainEnabled('creature') : null],
+      ['plant', '植物', domainEnabled('plant')],
       ['phenology', '现象', domainEnabled('phenology')],
       ['material', '材料', domainEnabled('material')],
       ['book', '书籍', domainEnabled('book')]
@@ -50125,9 +50525,10 @@ function createMasterControlCodexPage(ctx) {
     const moduleState = {
       weather: domainToggleDefs[0][2],
       creature: domainToggleDefs[1][2],
-      phenology: domainToggleDefs[2][2],
-      material: domainToggleDefs[3][2],
-      book: domainToggleDefs[4][2]
+      plant: domainToggleDefs[2][2],
+      phenology: domainToggleDefs[3][2],
+      material: domainToggleDefs[4][2],
+      book: domainToggleDefs[5][2]
     };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
@@ -50136,7 +50537,7 @@ function createMasterControlCodexPage(ctx) {
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -51251,7 +51652,7 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
-        if (k === 'weather' || k === 'creature' || k === 'phenology' || k === 'material' || k === 'book') {
+        if (k === 'weather' || k === 'creature' || k === 'plant' || k === 'phenology' || k === 'material' || k === 'book') {
           btn.disabled = true;
           const domain = k;
           const curOn = moduleState[domain] === true;
@@ -59643,7 +60044,7 @@ function createMapHudPanels(ctx) {
 
     const isDomainOn = id => (typeof api?.pool?.isDomainEnabled === 'function' ? api.pool.isDomainEnabled(id) !== false : true);
     const weatherDomainOn = isDomainOn('weather');
-    const creatureDomainOn = isDomainOn('creature');
+    const plantDomainOn = isDomainOn('plant');
     const materialDomainOn = isDomainOn('material');
     {
       const counts = siteResources
@@ -59651,7 +60052,7 @@ function createMapHudPanels(ctx) {
         : '当前地点资源尚未评估';
       const note = isHere ? `${counts}（仅当前所在地，不代表其他大区）` : '物产评估仅对当前所在地点实时计算；可前往图鉴查看植物与材料档案。';
       const resBtns = [
-        creatureDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button>' : '',
+        plantDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button>' : '',
         materialDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button>' : ''
       ].filter(Boolean).join('');
       html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div>${resBtns ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${resBtns}</div>` : ''}</div>`;
@@ -63993,7 +64394,7 @@ function createTextFloatController(host, options) {
     }
     syncThemeVarsTo(pop); applySizeVars(pop, 'pop'); const codex = publicRow?.codex || getWeatherCodex(); const progress = isCreature ? creaturePopoverProgress(entry, state) : null; const unlocked = Boolean(publicRow?.unlocked); const iconMode = getIconMode(); const codexEnabled = getCodexEnabled();
     // Weather popovers historically expose the forecast entry; mini-codex and search remain gated.
-    const concealed = !unlocked && domain !== 'weather'; const jumpDomain = domain === 'monster' || domain === 'plant' ? 'creature' : domain; const jumpDomainEnabled = typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(jumpDomain) !== false : true; const canJump = codexEnabled && jumpDomainEnabled && (legacyCreature ? unlocked :
+    const concealed = !unlocked && domain !== 'weather'; const jumpDomain = domain === 'monster' ? 'creature' : (domain === 'plant' ? 'plant' : domain); const jumpDomainEnabled = typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(jumpDomain) !== false : true; const canJump = codexEnabled && jumpDomainEnabled && (legacyCreature ? unlocked :
       (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const plantGatedBrief = domain === 'plant' && unlocked && publicRow?.hasSectionGate ? publicTermPlantBrief(entry, publicRow.lights) : null; const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
       : progress ? progress.brief
       : plantGatedBrief != null ? plantGatedBrief

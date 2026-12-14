@@ -91,11 +91,11 @@
 
 ## 2. Top-Portal 宿主挂载、层级秩序与酒馆暗色样式隔离
 
-### 2.1 顶层独立宿主与 `Z_LAYER` 12 级单调秩序（`src/ui/host/docBridge.js`）
+### 2.1 顶层独立宿主与 `Z_LAYER` 13 级单调秩序（`src/ui/host/docBridge.js`）
 在 SillyTavern 中，角色卡状态栏/地图运行在楼层嵌套 `<iframe>` 内。图鉴、手账、公告、正文浮窗与灯箱统一经 `mountOverlayPortal`（`docBridge.js:384-422`）挂接至同源顶层宿主文档（检测到 `#chat / #send_form / #extensionsMenu` 时驻留 `window.top.document.body`，带 `data-aw-top-portal="1"`），与地图生命周期彻底解耦。
 
-所有浮层必须使用 `Z_LAYER`（`docBridge.js:370-382`）单调递增层级，严禁随意手写魔法 `z-index`：
-`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)`。
+所有浮层必须使用 `Z_LAYER`（`docBridge.js:370-384`）单调递增层级，严禁随意手写魔法 `z-index`：
+`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `CODEX_TAB_TEAR_STRIP (2147482925)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)`。
 
 ### 2.2 酒馆暗色样式隔离与偶数像素对齐
 1. **浅色配色与暗色宿主隔离**：`#__aw_codex_modal__` 声明 `color-scheme: light`，对全部可滚动容器同时声明 `scrollbar-width: thin` + `scrollbar-color` 与 `#__aw_codex_modal__ ::-webkit-scrollbar*` 古铜细滑块，显式重置 `label / summary / input / select / textarea`，阻断酒馆全局暗色 CSS 穿透。
@@ -115,7 +115,7 @@
 - **桌面对称双页与八向无感缩放**：默认 `--aw-codex-w: 820px`、`--aw-codex-h: 580px`，根 Grid `minmax(0, 1fr) 28px`（左列鞣革窄封边 `.aw-book-case` 包裹严格 `1fr : 1fr` `.aw-book-spread`，右列 `28px` 书口阶梯耳签槽）。书口耳签必须使用 `#__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip` 权重 `(1,2,0)` 覆盖通用 `.aw-chip`，激活态向左跨过书封与右页无缝连通且右缘 0px 越界。桌面端 `.aw-codex-domain-tabs` 空轨设 `pointer-events: none`（仅耳签 `.aw-chip` 保持 `pointer-events: auto`），释放书封右缘给缩放热区；`.aw-book-case` 四周挂载 `n/s/e/w/nw/ne/sw/se` 八向透明缩放轨并保留右下角 `.aw-codex-resize-grip`（全部复用 `gestureKit.bindPointerDragSession` 并统一归入 `shell._awCleanupDragSessions` 清理），拖拽时钉死对侧边坐标零漂移且上限钳制在 `vw - 24 / vh - 24`（偶数宽对齐，永不误触 `codexIsNarrowViewport` 窄屏模式）。
 - **顶栏一键展开还原、三行视图面板与布局持久化**：`updateWorkbenchShellHeader` 在关闭按钮左侧提供单色 SVG `[⤢/⤡]` 一键展开/还原按钮（与双击顶栏空白处同效，铺满 `92% vw × 90% vh` 并记忆还原盒；双击底部燕尾书签绸带仅居中归零 `dx/dy`；双击任意缩放边/角恢复默认 `820×580`）。`样式 ▾` 弹出菜单直挂 `headDiv` 下避免窄屏 `overflow-y: hidden` 裁切，集中提供「排版主题 / 窗体四档（标准·宽屏·巨幅·铺满·居中）/ 阅读字号四档（`--aw-font-scale` 0.9·1·1.12·1.25）」，与 `[总控] → 入口与界面` 及「重置」双向打通；`codexW / codexH / codexDx / codexDy / codexMaximized / codexRestoreBox` 持久化至 `__astaria_weather_prefs__`，桌面加载与缩窗时自动按当前视口安全裁剪，严禁使用 `transform: scale()` 防止 WebView2 亚像素发糊。
 - **手机全高单页与动态书脊抽屉**：`< 760px` 切换为顶栏 `30px` 横排等分书签 + 全高单页阅读器；目录抽屉展开时实测 `filtersDiv.offsetHeight` 写入 `--aw-mobile-filters-h`，防止筛选项压挡列表。
-- **桌面端右侧书签快捷关闭手势**（`src/ui/units/splitShellUnit.js`）：仅在桌面视口（`!codexIsNarrowViewport` 且 `pointerType !== 'touch'`）下对五域书签（`weather / creature / phenology / material / book`，不含 `master`）启用双击或向右/向外拖拽超过 `28px` 后松手触发共享轻量确认弹层（`openCodexConfirmDialog`）；确认后调用 `api.pool.setDomainEnabled(domain, false)` 隐藏该域书签并自动切至剩余可见标签或总控页，未超阈值松手不触发弹层且正常支持点击切换；手机端（`390×844`）禁用该手势，仅通过总控页开关启停。监听均在 `destroyWorkbenchShell` 时成对回收。
+- **桌面端右侧书签撕纸抽离关闭手势与轻量确认层**（`src/ui/units/splitShellUnit.js` + `src/ui/host/overlayManager.js`）：仅在桌面视口（`!codexIsNarrowViewport` 且 `pointerType !== 'touch'`）下对五域书签（`weather / creature / phenology / material / book`，不含 `master`）启用双击或向右/向外拖拽关闭；拖拽超过 `10px` 起拖阈值后原槽位保留虚线占位（`.aw-tab-slot-ghost`），并在顶层生成 `position: fixed` 纸条克隆（`.aw-book-tab-tear-strip`，层级 `Z_LAYER.CODEX_TAB_TEAR_STRIP`）随指针阻尼移动与轻微纸面倾角旋转，超过 `28px` 后松手**立即**弹出挂接在 `.aw-book-case` 内的共享轻量确认弹层（灰底严格贴合书封圆角，弹窗 `width: fit-content` 紧凑自适应且按钮不换行），取消/按 Esc/点击遮罩或未超阈值松手时纸条平滑弹回槽位并销毁、确认关闭后淡出并清理；其中「生物」书签在魔物与植物均开启时弹出复选确认框（`关闭魔物图鉴` / `关闭植物图鉴` 可单选或全选，仅关闭其一时保留「生物」书签并自动切换展示剩余子域），单剩其一时直接确认关闭并隐藏「生物」书签。手势松手自动抑制尾随 click，手机端（`390×844`）禁用该手势，监听与纸条克隆在 `destroyWorkbenchShell` 或确认关闭时成对回收。
 - **三种书页视图模式（`data-aw-book-view`）**：`codex`（左筛选+目录、右详情）、`master`（总控筒子页，中缝淡化 `opacity: .32`，`.aw-master-grid` 设 `column-gap: 32px`，`.aw-master-workbench` 为唯一滚动层）、`studio`（顶部固定栏 + 对称 `1fr : 1fr` 左表单/右预览双独立滚动）。
 
 ### 3.2 增量读缓存与防卡顿（`loreArticleUnit.js` + `ui.js`）
@@ -133,8 +133,8 @@
 玩家看到的六类内容（天象、现象、魔物、植物、材料、书籍）通过后端注册域与前端单管线协同呈现：后端注册 `weather / creature / phenology / material / book`（植物按 `creature / plant` 标识并与魔物在生物页合流，`material` 与 `book` 均为独立顶层页签，`master` 为总控页）。
 
 ### 4.1 生物页唯一合流管线（`creatureCodexPage.js` + `src/ui/units/creatureResourceUnit.js`）
-- 魔物（`monster`）与植物（`plant`）统一在生物图鉴页合流，顶栏恒常显示 `全部 (N+M) / 魔物 (N) / 植物 (M)`，右侧提供 `[全部重置]` 与 `[全览]`。
-- `setupKey`、`headKey`、`filterKey`、`bodySig` 四个增量签名首位必须拼入 `activeSubkind`，防止切页死锁。
+- 魔物（`monster`）与植物（`plant`）统一在生物图鉴页合流，页面可见性取决于 `isDomainEnabled('creature') || isDomainEnabled('plant')`；两者均启用时顶栏显示 `全部 (N+M) / 魔物 (N) / 植物 (M)`，仅启用其一时自动切换至对应子域视图并隐藏已关闭子域入口，筛选区严守两行紧凑排布（`生态频度 ▾` 与 `批量 ▾` 均收纳为点击展开弹层，与现象域的 `性质/分类/状态/排序` 下拉两行排布一致）。
+- `setupKey`、`headKey`、`filterKey`、`bodySig` 四个增量签名首位必须拼入 `activeSubkind` 与 `monsterEnabled/plantEnabled`，防止切页死锁。
 
 ### 4.2 `sectionFloors` 与 `imageUnmasked` 唯一真理门控红线（v2.1.1 核心契约）
 无论在**图鉴详情页**还是**正文悬浮小窗 / 远景卡片**，魔物与植物的文本段落与插画解盲必须严格以 `api.codex.getDomainCodex(...)` 返回的 `sectionFloors`（或魔物 `fragmentLights`）与 `imageUnmasked` 为唯一真理源：
@@ -153,9 +153,9 @@
    - **视觉与文案统一**：五域未揭开遮罩统一采用魔物斜纹实心遮罩样式（`repeating-linear-gradient(-45deg, ...)`）且**不呈现任何提示文字**（仅保留无剧透无障碍属性）；单块翻开态一律取消整行横幅与大按钮，统一改为在块边角呈极简小字 `临时偷看 · 点击盖回`（`.aw-peek-corner-note`）。
    - `[全览]`（`UI.*.browseAll` / `pageState.browseAll`）与单块临时偷看（`pageState.peek`）**仅存在于前端内存视图态**，关闭弹窗或切页立即经 `resetEphemeralPeeks()` / `clearCreaturePeek()` 清空（`src/ui.js:49,66,85`）；**绝不回写任何聊天变量/本地持久化存储，绝不回流污染后端 Prompt 注入**。
 4. **书籍域「彻底全遮罩」高保密、配图与右半区零重复契约**（`src/ui/pages/bookCodexPage.js`）：
-   - **页头与零重复呈现**：页头采用与其他四图鉴一致的 `已收录 X/N` 胶囊（保留 `今日新刊 N` 胶囊），隐藏无效的「编辑此条」按钮（`hideEditBtn: true`），不设传统随机池/权重按钮及正文推送按钮。正文字色对齐魔物/材料详情卡片的 `--aw-ink / --aw-muted` 令牌。
+   - **页头与零重复呈现**：页头采用与其他四图鉴一致的 `已收录 X/N` 胶囊（保留 `今日新刊 N` 胶囊），隐藏无效的「编辑此条」按钮（`hideEditBtn: true`），不设传统随机池/权重按钮及正文推送按钮。正文字色对齐魔物/材料详情卡片的 `--aw-ink / --aw-muted` 令牌。书卷外观与版本装帧紧凑衔接无冗余空白；章节小标题单次渲染不重复；地理归属区以「流通地域」呈现。
    - **可选配图与剪影红线**：条目带有有效 `http/https` 直链 `imageUrl` 时复用共享 `renderCodexIllustrationHtml` / `bindCodexIllustrationEvents`；未揭示且非全览时严格呈纯黑剪影（禁开灯箱、零 URL/域名/真名泄露），已揭示/全览时展示实图并支持灯箱，加载失败保留 `.aw-codex-img-box` 原地降级与重试；无图条目保留纯装饰无文字单色书卷纹章 `[data-aw-book-emblem="1"]`。
-   - **彻底全遮罩（所有分级一视同仁，含 `公开 / 流通`）**：未揭示书籍在左栏目录项书名与外号统一遮罩为 **`??? · 未知典籍`**（DOM 不渲染隐藏书名/外号，未揭示且非全览时检索仅命中公开非剧透元信息，装帧版本名与详情不入未揭示检索桶）；右侧详情区在默认未揭示状态下**只允许展示无字纹章或黑影图、装帧外观（`binding`）与分类/分级/新刊胶囊**，书名（`title`）、背后的故事（`backstory`）、表层记述（`coreSummary`）、暗层真意（`hiddenSummary`）、各章标题与正文（`chapter_0..N`）、阅读收获（`readingGain`）、各版本/装帧卡（每张独立遮罩键 `binding_0..N`，仅保留节标题与非剧透版本数）、开启神秘学时的定性栏（`occult`）及含剧透的关联词条（`relatedTerms`）一律默认渲染为可点击单块独立偷看的无字斜纹遮罩块（`[data-aw-book-mask]`），翻开后边角展示极简 `临时偷看 · 点击盖回`。神秘学开关关闭时仅隐藏定性栏，完整保留正文中所有魔法/星曜/炼金描写。
+   - **彻底全遮罩与单条临时全翻开（所有分级一视同仁，含 `公开 / 流通`）**：未揭示书籍在左栏目录项书名与外号统一遮罩为 **`??? · 未知典籍`**（DOM 不渲染隐藏书名/外号，未揭示且非全览时检索仅命中公开非剧透元信息，装帧版本名与详情不入未揭示检索桶）；当玩家在右栏临时翻开该书书名（`title`）或点击该书卡片上的「临时翻开本条」纯前端只读切换按钮时，左栏该条目同步临时显示真实书名（其余书籍保持遮罩），切书/切页/关窗立即复位且零持久化回写。装帧版本与版本明细合并为单一 `bindings` 遮罩块一次翻完/盖回；书名、背后的故事、表层记述、暗层真意、各章、阅读收获、开启神秘学时的定性栏及含剧透的关联词条一律支持无字斜纹遮罩块（`[data-aw-book-mask]`）点击单块翻开与边角 `临时偷看 · 点击盖回`。神秘学开关关闭时仅隐藏定性栏，完整保留正文中所有魔法/星曜/炼金描写。
 
 ### 4.3 `renderCodexDetailCard` 七槽锁定、双重脱敏与统一排序
 - 五域及 `custom_*` 详情卡统一由 `renderCodexDetailCard`（`loreArticleUnit.js`）按严格 7 槽次序组装：
@@ -246,7 +246,7 @@
 
 ### 6.2 `[总控]` 筒子页（`masterControlCodexPage.js`）
 - 采用双列独立书页栈 `.aw-master-col`（左：模块与推演 + 高级偏好；右：入口与界面 + 版本与热更 + 问题反馈），`.aw-master-workbench` 为唯一滚动层。
-- **模块开关与五域「图鉴启用」按钮组**：在「模块与推演」卡片顶部提供统一「图鉴启用」五域按钮组（`天象 / 魔物 / 现象 / 材料 / 书籍`，复用 `.aw-chip / .aw-chip--on` 与 `api.pool.setDomainEnabled(domain, next)` 持久化，地图/浮窗/手账 UI 级开关保持独立行不变）。关闭任一域后立即隐藏其右侧书签标签与各处 UI 快捷入口（总控始终可见，一键恢复后书签立即重现）；关闭天象为软关闭，提示口径固定为「保留基础天气预报，仅关闭特殊天象与偶遇注入」，基础天气底盘与静态天象图鉴浏览（「唤醒已关闭」）均保持正常。唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
+- **模块开关与六域「图鉴启用」按钮组**：在「模块与推演」卡片顶部提供统一「图鉴启用」六域按钮组（`天象 / 魔物 / 植物 / 现象 / 材料 / 书籍`，复用 `.aw-chip / .aw-chip--on` 与 `api.pool.setDomainEnabled(domain, next)` 持久化，地图/浮窗/手账 UI 级开关保持独立行不变）。关闭任一域后立即隐藏对应右侧书签与各处 UI 快捷入口（魔物与植物共享「生物」书签，两者均关闭时隐藏、任一开启即重现；总控始终可见，一键恢复后书签立即重现）；关闭天象为软关闭，提示口径固定为「保留基础天气预报，仅关闭特殊天象与偶遇注入」，基础天气底盘与静态天象图鉴浏览（「唤醒已关闭」）均保持正常；关闭植物真正在后端停止植物采样、采集池评估与虚拟蓝灯注入而不影响材料域。唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
 - **神秘学开关与正文完整保留**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。书籍、材料与植物图鉴在神秘学开关关闭时仅隐藏独立的「性质与神秘学定性」栏（或 `occultNote === '无'` 时不渲染），绝不剥离或删减其他正文字段中的魔法、星曜、炼金等超凡叙述（旧版 `stripOccultClause` 已彻底移除）。
 - **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`，支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
 - **静默版本检查与红点**：打开图鉴、展开工具栏或切入总控均触发非强制 `checkUpdates(false)`；HUD 与总控各自维护 inflight 去重，时间戳只在 Promise `finally` 落笔，同步抛错与失败均不会永久上锁。缺少 `api.cdn` 时优先保留旧式 `checkVersionUpdates` 返回的已缓存版本状态；彻底无版本桥接时明确标记 `remoteOk:false`，不得伪装成“已确认最新”。总控订阅 `version` topic，后端广播后即时刷新版本卡、页签与工具栏红点。

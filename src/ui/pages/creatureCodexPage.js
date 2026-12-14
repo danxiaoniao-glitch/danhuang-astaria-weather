@@ -358,7 +358,15 @@ function createCreatureCodexPage(ctx) {
       else if (typeof c.requestRender === 'function') c.requestRender(force);
     };
     const sortMode = resolveCodexDomainSortMode(UI, 'creature', pageState);
-    const activeSubkind = (view.subkind === 'monster' || view.subkind === 'plant') ? view.subkind : 'all';
+    const monsterEnabled = typeof api?.pool?.isDomainEnabled === 'function'
+      ? api.pool.isDomainEnabled('creature') !== false
+      : Boolean(state.enabled !== false);
+    const plantEnabled = typeof api?.pool?.isDomainEnabled === 'function'
+      ? api.pool.isDomainEnabled('plant') !== false
+      : true;
+    let activeSubkind = (view.subkind === 'monster' || view.subkind === 'plant') ? view.subkind : 'all';
+    if (!monsterEnabled && plantEnabled) activeSubkind = 'plant';
+    else if (monsterEnabled && !plantEnabled) activeSubkind = 'monster';
     view.subkind = activeSubkind;
     const poolData = collectCreatureUnifiedPool(c, state);
     const { monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount } = poolData;
@@ -644,14 +652,14 @@ function createCreatureCodexPage(ctx) {
     }
 
     const setupKey = JSON.stringify([
-      activeSubkind, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, Boolean(view.batchOpen),
+      activeSubkind, monsterEnabled, plantEnabled, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, Boolean(view.batchOpen),
       state.enabled, headerCollected, headerTotal, monsterCount, plantCount, view.browseAll,
       pureChassis, chatRevision, Boolean(filteredMonsters.length), sortMode
     ]);
 
     return {
       c, UI, pageState, opts, api, readCreatureState, state, domainChanged, triggerRender, view, sortMode,
-      activeSubkind, poolData, monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount,
+      activeSubkind, monsterEnabled, plantEnabled, poolData, monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount,
       unlocked, modes, mutedIds, lights, pureChassis, occultEnabled, chatRevision, plantRecord, isPlantKnown,
       dispatchJournal, canReset, canBatchFeed, updateFragments, rows, categories, hiddenMonster,
       headerCollected, headerTotal, curRarityFilter, unifiedCandidates, filteredMonsters,
@@ -1134,7 +1142,8 @@ function createCreatureCodexPage(ctx) {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       const available = Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
       if (!available) return false;
-      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('creature') !== false : true;
+      if (typeof opts.api?.pool?.isDomainEnabled !== 'function') return true;
+      return opts.api.pool.isDomainEnabled('creature') !== false || opts.api.pool.isDomainEnabled('plant') !== false;
     },
     resolveStudioDomain: liveCtx => {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};
@@ -1247,11 +1256,23 @@ function createCreatureCodexPage(ctx) {
         const rarityTiers = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
           ? CREATURE_RARITIES
           : ['常见', '偶见', '罕见', '奇珍', '传说'];
-        const topRowControls = [
-          { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
-          { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
-          { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' }
-        ];
+        const topRowControls = [];
+        if (d.monsterEnabled && d.plantEnabled) {
+          topRowControls.push({ id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' });
+        }
+        if (d.monsterEnabled) {
+          topRowControls.push({ id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' });
+        }
+        if (d.plantEnabled) {
+          topRowControls.push({ id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' });
+        }
+        if (!topRowControls.length) {
+          topRowControls.push(
+            { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
+            { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+            { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' }
+          );
+        }
         const trailControls = [];
         if (d.activeSubkind !== 'plant') {
           trailControls.push({

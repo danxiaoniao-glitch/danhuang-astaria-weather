@@ -254,7 +254,7 @@ function createMapHudPanels(ctx) {
 
     const isDomainOn = id => (typeof api?.pool?.isDomainEnabled === 'function' ? api.pool.isDomainEnabled(id) !== false : true);
     const weatherDomainOn = isDomainOn('weather');
-    const creatureDomainOn = isDomainOn('creature');
+    const plantDomainOn = isDomainOn('plant');
     const materialDomainOn = isDomainOn('material');
     {
       const counts = siteResources
@@ -262,7 +262,7 @@ function createMapHudPanels(ctx) {
         : '当前地点资源尚未评估';
       const note = isHere ? `${counts}（仅当前所在地，不代表其他大区）` : '物产评估仅对当前所在地点实时计算；可前往图鉴查看植物与材料档案。';
       const resBtns = [
-        creatureDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button>' : '',
+        plantDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button>' : '',
         materialDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button>' : ''
       ].filter(Boolean).join('');
       html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div>${resBtns ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${resBtns}</div>` : ''}</div>`;

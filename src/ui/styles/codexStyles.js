@@ -411,10 +411,45 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-dragging {
         transition: none; cursor: grabbing; user-select: none; -webkit-user-select: none;
       }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-slot-ghost {
+        opacity: 0.26;
+        border-style: dashed;
+        box-shadow: none;
+        transform: none !important;
+      }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-drag-close-ready {
         border-color: color-mix(in srgb, #b84a39 76%, var(--aw-book-brass));
         box-shadow: inset -3px 0 0 #b84a39, 3px 4px 10px rgba(20, 14, 8, 0.28);
         color: #8f3224;
+      }
+      .aw-book-tab-tear-strip {
+        box-sizing: border-box;
+        display: flex; align-items: center; justify-content: center;
+        writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 2px;
+        font: 600 calc(12px * var(--aw-font-scale, 1))/1.1 "Noto Serif SC", "Microsoft YaHei", serif;
+        border-radius: 3px 6px 6px 3px;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #9a7438) 64%, var(--aw-book-line, rgba(154, 116, 56, 0.34)));
+        background: linear-gradient(90deg, var(--aw-book-page-deep, #f3ead7) 0%, var(--aw-book-page-bg, #faf5ea) 78%, color-mix(in srgb, var(--aw-book-page-bg, #faf5ea) 82%, var(--aw-book-brass-light, #c4a062)) 100%);
+        color: var(--aw-book-ink, #2b2117);
+        box-shadow: inset -3px 0 0 var(--aw-book-brass, #9a7438), 6px 10px 20px rgba(18, 13, 8, 0.34);
+        transform-origin: left center;
+        will-change: transform, opacity;
+        user-select: none; -webkit-user-select: none;
+      }
+      .aw-book-tab-tear-strip.aw-book-tab-tear-strip--on {
+        font-weight: 700;
+        background: linear-gradient(90deg, var(--aw-book-page-bg, #faf5ea) 0%, var(--aw-book-page-bg, #faf5ea) 82%, color-mix(in srgb, var(--aw-book-page-bg, #faf5ea) 80%, var(--aw-book-brass-light, #c4a062)) 100%);
+      }
+      .aw-book-tab-tear-strip.is-ready-close {
+        border-color: color-mix(in srgb, #b84a39 76%, var(--aw-book-brass, #9a7438));
+        box-shadow: inset -3px 0 0 #b84a39, 8px 12px 24px rgba(18, 13, 8, 0.38);
+        color: #8f3224;
+      }
+      .aw-book-tab-tear-strip.is-returning {
+        transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+      }
+      .aw-book-tab-tear-strip.is-dismissing {
+        transition: transform 180ms ease-in, opacity 180ms ease-in;
       }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
@@ -710,19 +745,63 @@ function getAwCodexCss() {
       .aw-creature-confirm-overlay {
         position: absolute; inset: 0; z-index: 95;
         display: flex; align-items: center; justify-content: center;
-        padding: 16px; box-sizing: border-box;
-        background: rgba(18, 13, 8, 0.48);
+        padding: 14px; box-sizing: border-box;
+        border-radius: inherit; overflow: hidden;
+        background: rgba(18, 13, 8, 0.34);
         backdrop-filter: none;
         pointer-events: auto;
       }
       .aw-creature-confirm {
-        box-sizing: border-box; width: min(360px, calc(100% - 24px)); padding: 14px 16px;
-        border: 1px solid var(--theme-card-border, #ab8758); border-radius: 10px;
-        background: var(--theme-card-bg, #faf2df); color: var(--theme-text-primary, #2b2015);
-        font: inherit; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+        box-sizing: border-box;
+        width: fit-content;
+        min-width: min(260px, calc(100% - 24px));
+        max-width: min(390px, calc(100% - 24px));
+        padding: 14px 16px;
+        border: 1px solid var(--aw-book-brass, var(--theme-card-border, #ab8758));
+        border-radius: 10px;
+        background: var(--aw-book-page-bg, var(--theme-card-bg, #faf2df));
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        font: inherit;
+        box-shadow: 0 12px 28px rgba(18, 13, 8, 0.30);
       }
       .aw-creature-confirm p { margin: 0 0 10px; line-height: 1.55; }
-      .aw-creature-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+      .aw-confirm-choices {
+        display: flex; flex-direction: column; gap: 6px;
+        margin: 0 0 12px;
+      }
+      .aw-confirm-choice {
+        display: flex; align-items: flex-start; gap: 8px;
+        padding: 7px 9px; border-radius: 7px; cursor: pointer;
+        border: 1px solid color-mix(in srgb, var(--aw-book-brass, #9a7438) 38%, transparent);
+        background: color-mix(in srgb, var(--aw-book-page-deep, #f3ead7) 64%, transparent);
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+      .aw-confirm-choice:hover {
+        border-color: var(--aw-book-brass, #9a7438);
+      }
+      .aw-confirm-choice input[type="checkbox"] {
+        margin: 2px 0 0; flex: 0 0 auto;
+        accent-color: var(--aw-book-brass, #9a7438);
+      }
+      .aw-confirm-choice-body {
+        display: flex; flex-direction: column; gap: 2px; min-width: 0;
+      }
+      .aw-confirm-choice-label {
+        font-weight: 600; font-size: calc(12px * var(--aw-font-scale, 1));
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+      }
+      .aw-confirm-choice-desc {
+        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.4;
+        color: var(--aw-book-muted, var(--theme-text-secondary, #6f5d47));
+      }
+      .aw-creature-confirm-actions {
+        display: flex; justify-content: flex-end; align-items: center;
+        flex-wrap: nowrap; gap: 8px;
+      }
+      .aw-creature-confirm-actions .aw-chip {
+        white-space: nowrap; flex-shrink: 0;
+      }
       [data-aw-creature-theme="minimal"] :is(.aw-lore-sec:not(.aw-creature-ecology), .aw-lore-meta) {
         background: none; border: 0; padding-inline: 0;
       }

@@ -274,6 +274,7 @@ function makeSuiteContext(innerWidth = 1280, innerHeight = 800) {
   const enabled = {
     weather: true,
     creature: true,
+    plant: true,
     phenology: true,
     material: true,
     book: true
@@ -413,12 +414,12 @@ test('共创公约数据链修复：通过 authoring.getCovenant() 渲染全部 
   destroyWorkbenchShell(fx.shell);
 });
 
-test('总控五域「图鉴启用」按钮组：关闭隐藏对应书签与恢复重现，关闭天象提示保留基础天气预报', async () => {
+test('总控六域「图鉴启用」按钮组：含独立植物开关，魔物/植物独立联动生物书签，关闭天象提示保留基础天气预报', async () => {
   const fx = makeSuiteContext(1280, 800);
   const group = fx.shell.bodyDiv.querySelector('[data-aw-domain-toggle-group="1"]');
-  assert.ok(group, 'master control renders unified 5-domain toggle group');
+  assert.ok(group, 'master control renders unified 6-domain toggle group');
 
-  const ids = ['weather', 'creature', 'phenology', 'material', 'book'];
+  const ids = ['weather', 'creature', 'plant', 'phenology', 'material', 'book'];
   for (const id of ids) {
     const btn = fx.shell.bodyDiv.querySelector(`[data-aw-domain-toggle="${id}"]`);
     assert.ok(btn, `renders toggle button for ${id}`);
@@ -428,6 +429,23 @@ test('总控五域「图鉴启用」按钮组：关闭隐藏对应书签与恢�
     fx.registry.getVisiblePages(fx.ctx).map(p => p.id),
     ['weather', 'creature', 'phenology', 'material', 'book', 'master']
   );
+
+  // Close plant alone: creature tab stays visible because monsters are still enabled
+  await fx.shell.bodyDiv.querySelector('[data-aw-domain-toggle="plant"]').onclick({ stopPropagation() {} });
+  assert.equal(fx.enabled.plant, false);
+  assert.equal(fx.enabled.creature, true);
+  assert.ok(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]'), 'creature tab stays visible when only plant is disabled');
+
+  // Close creature too: now both monster & plant are off -> creature tab hides
+  await fx.shell.bodyDiv.querySelector('[data-aw-domain-toggle="creature"]').onclick({ stopPropagation() {} });
+  assert.equal(fx.enabled.creature, false);
+  assert.equal(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]'), null, 'creature tab hides once both creature & plant are off');
+
+  // Re-enable plant alone: creature tab immediately reappears (showing plant view)
+  await fx.shell.bodyDiv.querySelector('[data-aw-domain-toggle="plant"]').onclick({ stopPropagation() {} });
+  assert.equal(fx.enabled.plant, true);
+  assert.ok(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]'), 'creature tab reappears when plant is re-enabled');
+  await fx.shell.bodyDiv.querySelector('[data-aw-domain-toggle="creature"]').onclick({ stopPropagation() {} });
 
   // Close weather in master control
   await fx.shell.bodyDiv.querySelector('[data-aw-domain-toggle="weather"]').onclick({ stopPropagation() {} });
@@ -447,6 +465,59 @@ test('总控五域「图鉴启用」按钮组：关闭隐藏对应书签与恢�
   await fx.shell.bodyDiv.querySelector('[data-aw-domain-toggle="weather"]').onclick({ stopPropagation() {} });
   assert.equal(fx.enabled.weather, true);
   assert.ok(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="weather"]'), 'weather tab reappears upon re-enable');
+  destroyWorkbenchShell(fx.shell);
+});
+
+test('生物书签关闭双选弹窗 + 纸条抽离克隆层与确认弹窗锚定 .aw-book-case', async () => {
+  const fx = makeSuiteContext(1280, 800);
+  fx.UI.codexDomain = 'creature';
+  fx.ctx.renderCodexModal(true);
+
+  const creatureTab = fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]');
+  creatureTab.getBoundingClientRect = () => ({ left: 1080, top: 220, width: 32, height: 64 });
+
+  // Drag creature tab past threshold -> tear strip spawns on body & slot becomes ghost
+  fx.shell.domainTabs.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 9, clientX: 1090, clientY: 240, target: creatureTab });
+  fx.win.dispatchEvent({ type: 'pointermove', pointerId: 9, clientX: 1132, clientY: 244, preventDefault() {} });
+  const strip = fx.doc.body.querySelector('[data-aw-tab-tear-strip="1"]');
+  assert.ok(strip, 'dragging desktop bookmark spawns tear-off paper strip');
+  assert.ok(creatureTab.classList.contains('aw-tab-slot-ghost'), 'original slot keeps ghost outline');
+  assert.ok(strip.classList.contains('is-ready-close'), 'tear strip highlights once past 28px threshold');
+
+  fx.win.dispatchEvent({ type: 'pointerup', pointerId: 9, clientX: 1132, clientY: 244 });
+  assert.ok(fx.UI.codexConfirmDialog, 'releasing past threshold immediately opens confirm dialog');
+  const bookCase = fx.modal.querySelector('.aw-book-case');
+  assert.ok(bookCase && bookCase.querySelector('[data-aw-codex-confirm-overlay="1"]'), 'confirm overlay mounts inside .aw-book-case so grey veil matches rounded book');
+
+  const choiceInputs = fx.modal.querySelectorAll('[data-aw-confirm-choice="1"]');
+  assert.equal(choiceInputs.length, 2, 'creature close dialog offers both monster and plant checkboxes');
+  assert.deepEqual(choiceInputs.map(el => el.value), ['creature', 'plant']);
+
+  // Uncheck both -> accept button disables
+  const acceptBtn = fx.modal.querySelector('[data-aw-creature-fragment-confirm="accept"]');
+  choiceInputs.forEach(inp => { inp.checked = false; inp.onchange({ stopPropagation() {} }); });
+  assert.equal(acceptBtn.disabled, true, 'confirm disabled when neither creature nor plant is selected');
+
+  // Check only plant -> closes plant, keeps creature & tab visible
+  choiceInputs[1].checked = true;
+  choiceInputs[1].onchange({ stopPropagation() {} });
+  assert.equal(acceptBtn.disabled, false);
+  acceptBtn.onclick({ stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 240));
+  assert.equal(fx.enabled.plant, false, 'plant disabled');
+  assert.equal(fx.enabled.creature, true, 'monster stays enabled');
+  assert.ok(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]'), 'creature tab stays visible when only plant was closed');
+  assert.equal(fx.doc.body.querySelector('[data-aw-tab-tear-strip="1"]'), null, 'tear strip cleans up cleanly after settling');
+
+  // Drag creature tab again when only monster remains -> single confirm closes remaining monster & hides tab
+  const creatureTab2 = fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]');
+  fx.shell.domainTabs.dispatchEvent({ type: 'dblclick', target: creatureTab2, preventDefault() {}, stopPropagation() {} });
+  assert.equal(fx.modal.querySelectorAll('[data-aw-confirm-choice="1"]').length, 0, 'single remaining sub-domain shows direct confirm');
+  assert.ok(fx.modal.querySelector('[data-aw-codex-confirm-overlay="1"]').innerHTML.includes('魔物'));
+  fx.modal.querySelector('[data-aw-creature-fragment-confirm="accept"]').onclick({ stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(fx.enabled.creature, false);
+  assert.equal(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]'), null, 'creature tab hides after last remaining sub-domain closes');
   destroyWorkbenchShell(fx.shell);
 });
 
