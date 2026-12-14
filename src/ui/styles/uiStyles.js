@@ -3,6 +3,8 @@ const { getAwBaseAndCommonCss } = require('./baseAndCommonStyles');
 const { getAwMapHudCss } = require('./mapHudStyles');
 const { getAwCodexCss } = require('./codexStyles');
 const { getAwStudioCss } = require('./studioStyles');
+const { getAwTextFloatCss } = require('./textFloatStyles');
+const { getAwMemoBookCss } = require('./memoStyles');
 
 const STYLE_VER = '1.6.2-creature-polish-v5' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
@@ -11,7 +13,9 @@ function buildCombinedUiStylesheet() {
     getAwBaseAndCommonCss(),
     getAwMapHudCss(),
     getAwCodexCss(),
-    getAwStudioCss()
+    getAwStudioCss(),
+    getAwTextFloatCss(),
+    getAwMemoBookCss()
   ].join('\n');
 }
 
@@ -28,7 +32,6 @@ function ensureUiStyles(doc, host) {
 }
 
 module.exports = {
-  STYLE_VER,
   buildCombinedUiStylesheet,
   ensureUiStyles
 };

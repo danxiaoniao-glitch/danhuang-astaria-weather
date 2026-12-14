@@ -18,7 +18,7 @@ const { createWeatherStudioPlugin } = require('../src/ui/studio/weatherStudioPlu
 const { createCreatureStudioPlugin } = require('../src/ui/studio/creatureStudioPlugin');
 const { createPhenologyStudioPlugin, createW3ResourceStudioPlugin } = require('../src/ui/studio/phenologyStudioPlugin');
 const { createManifestAndCustomPlugin } = require('../src/ui/studio/manifestAndCustomPlugin');
-const { createDevStudioController } = require('../src/ui/pages/devStudioSubview');
+const { createDevStudioController } = require('../src/ui/studio/devStudioSubview');
 
 const SNAP = computeWorldWeather({
   seed: 'ws-prefix-studio',

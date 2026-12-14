@@ -443,7 +443,7 @@ function sfUnit_renderMultiselectControl(field, key, label, opts, rawVal) {
       return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" data-aw-sf-group-item="${esc(g.name)}" data-aw-sf-search="${esc(haystack)}" data-aw-sf-hidden="0" aria-pressed="${active ? 'true' : 'false'}"${cAttr}>${esc(o.label)}</button>`;
     }).join('');
     return `<details class="aw-sf-group" data-aw-sf-group="${esc(key)}" data-aw-sf-group-name="${esc(g.name)}" open style="border:1px solid rgba(139,115,85,0.22);border-radius:6px;padding:4px 6px;margin-bottom:4px">
-      <summary class="aw-sf-group-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;font-size:11px;font-weight:700">
+      <summary class="aw-sf-group-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;font-size:calc(11px * var(--aw-font-scale, 1));font-weight:700">
         <span>${esc(g.name)} <span class="aw-note-muted" data-aw-sf-group-count="${esc(g.name)}">(${selCount}/${g.items.length})</span></span>
         <span class="aw-chip-row" style="gap:4px">
           <button type="button" class="aw-chip" data-aw-sf-group-all="${esc(key)}" data-aw-sf-group-target="${esc(g.name)}" title="全选本组当前可见子区">全选本组</button>
@@ -459,7 +459,7 @@ function sfUnit_renderMultiselectControl(field, key, label, opts, rawVal) {
       <input type="search" class="aw-dev-inp aw-sf-search-inp" data-aw-sf-search-inp="${esc(key)}" placeholder="搜索汉字 / 拼音(如 baigang、bg) / ID / 别名…" aria-label="${esc(label)}搜索过滤" aria-describedby="aw-sf-search-note-${esc(key)}" style="flex:1;min-width:150px">
       <button type="button" class="aw-chip" data-aw-sf-search-clear="${esc(key)}">× 清空过滤</button>
     </div>
-    <div id="aw-sf-search-note-${esc(key)}" class="aw-note-muted" data-aw-sf-search-note="${esc(key)}" aria-live="polite" style="font-size:10px;margin-bottom:4px">过滤仅改变当前视图，不会移除隐藏的已选项；组内全选/清空仅作用于当前可见项</div>
+    <div id="aw-sf-search-note-${esc(key)}" class="aw-note-muted" data-aw-sf-search-note="${esc(key)}" aria-live="polite" style="font-size:calc(10px * var(--aw-font-scale, 1));margin-bottom:4px">过滤仅改变当前视图，不会移除隐藏的已选项；组内全选/清空仅作用于当前可见项</div>
     ${legacyBannerHtml}
     <div class="aw-sf-groups-wrap" data-aw-sf-groups-wrap="${esc(key)}" style="max-height:220px;overflow-y:auto">${groupsHtml}</div>
   </div>`;
@@ -1429,7 +1429,5 @@ module.exports = {
   bindSchemaFormEvents,
   validateSchemaForm,
   syncSchemaFormDom,
-  sfUnit_buildOptionSearchHaystack,
-  sfUnit_normOptions,
   SchemaFormUnit
 };

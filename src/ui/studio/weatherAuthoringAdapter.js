@@ -5,9 +5,9 @@ const {
   studioIsStructuredWorldbookTitle, studioReadSourceWorldbookTitle,
   studioResolveHydratedName, studioBuildEntryTitle,
   normalizeStudioSubRegionIds, resolveSubRegionNamesList,
-  parseSubRegionTextToIds, xsmYamlMerge, xsmYamlGet, xsmYamlSet, xsmYamlEqual
+  parseSubRegionTextToIds, xsmRuleDtoMerge, xsmRuleDtoGet, xsmRuleDtoSet, xsmRuleDtoEqual
 } = require('./studioShared');
-const { REGIONS } = require('../../regions');
+const { REGIONS } = require('../../catalog/geoCatalog');
 const { CALENDAR_PERIOD_LABELS, CALENDAR_PERIOD_DETAIL_LABELS } = require('../../catalog/calendarCatalog');
 const { SKY_AUTHORING_LABELS, SKY_AUTHORING_CODES } = require('../../catalog/domainSignalCatalog');
 const { WEATHER_AUTHORING_MICROTAGS, WEATHER_AUTHORING_CELESTIAL_OPTIONS, WEATHER_AUTHORING_ICON_OPTIONS } = require('../../catalog/authoringCatalog');
@@ -129,7 +129,7 @@ function createWeatherAuthoringAdapter(deps) {
       f.content = f._rawOverrideContent;
       f.sourceContent = f._rawOverrideContent;
       const inspected = studioInspectEntry('weather', { name: f.name, comment: f.comment, content: f._rawOverrideContent }, opts);
-      f.rule = inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null;
+      f.rule = inspected && Object.keys(inspected.explicitRule || {}).length ? xsmRuleDtoMerge(inspected.explicitRule) : null;
       return f.rule;
     }
     const subIds = normalizeStudioSubRegionIds(f.subRegionIds || [], opts);
@@ -143,7 +143,7 @@ function createWeatherAuthoringAdapter(deps) {
       const sources = f._sources || {};
       const isStructSource = ['yaml', 'ejs', 'mixed'].includes(f._sourceFormat);
       const wantsStruct = isStructSource || (f.ruleFormat && f.ruleFormat !== 'preserve');
-      const changed = (a, b) => !xsmYamlEqual(a, b);
+      const changed = (a, b) => !xsmRuleDtoEqual(a, b);
       if (r.tempMin !== ru.tempMin || r.tempMax !== ru.tempMax) studioMarkDirtyPath(f, 'axes.temp');
       if (r.moistMin !== ru.moistMin || r.moistMax !== ru.moistMax) studioMarkDirtyPath(f, 'axes.moist');
       if (r.magicMin !== ru.magicMin || r.magicMax !== ru.magicMax) studioMarkDirtyPath(f, 'axes.magic');
@@ -186,7 +186,7 @@ function createWeatherAuthoringAdapter(deps) {
       }
       const fieldDirty = [['name', '名称'], ['summary', '预报简介'], ['source', '源头'], ['imageUrl', '图鉴配图'], ['quote', '旅人手记'], ['scene', '景象'], ['hook', '旅途钩子']];
       for (const [key, label] of fieldDirty) if (String(f[key] || '') !== snap[key]) studioMarkDirtyPath(f, `fields.${label}`);
-      const merged = xsmYamlMerge(f._baselineExplicitRule || {});
+      const merged = xsmRuleDtoMerge(f._baselineExplicitRule || {});
       const dirtyRules = (f.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
       const cond = weatherAuthoringPremiseToCond[f.weatherPremise] || 'any';
       const candidatePatch = {
@@ -210,10 +210,10 @@ function createWeatherAuthoringAdapter(deps) {
           forbidWhiteNight: r.forbidWhiteNight ? true : (sources['celestial.forbidWhiteNight'] ? false : undefined)
         }
       };
-      for (const p of dirtyRules) xsmYamlSet(merged, p.split('.'), xsmYamlGet(candidatePatch, p.split('.')));
-      const displayRule = xsmYamlMerge(merged);
+      for (const p of dirtyRules) xsmRuleDtoSet(merged, p.split('.'), xsmRuleDtoGet(candidatePatch, p.split('.')));
+      const displayRule = xsmRuleDtoMerge(merged);
       studioPruneUndefinedRuleLeaves(displayRule);
-      if (!displayRule.geo && r.baseGeo && Object.keys(r.baseGeo).length && !dirtyRules.includes('geo.subRegionIds')) displayRule.geo = xsmYamlMerge(r.baseGeo);
+      if (!displayRule.geo && r.baseGeo && Object.keys(r.baseGeo).length && !dirtyRules.includes('geo.subRegionIds')) displayRule.geo = xsmRuleDtoMerge(r.baseGeo);
       f.rule = Object.keys(displayRule).length ? displayRule : (dirtyRules.length ? merged : null);
       const hasNarrativeDirty = (f.dirtyPaths || []).some(p => p.startsWith('fields.'));
       f.content = studioComposeContentWithSourceRules('weather', f.sourceContent, buildWeatherStudioContent(f), hasNarrativeDirty, getOpts().api);
@@ -275,9 +275,9 @@ function createWeatherAuthoringAdapter(deps) {
     r.forbidWhiteNight = Boolean(cel.forbidWhiteNight);
     r.requireJustCleared = Boolean((src.sky || {}).requireJustCleared);
     if (isHydrating) {
-      const initRule = xsmYamlMerge(f._baselineExplicitRule || {});
+      const initRule = xsmRuleDtoMerge(f._baselineExplicitRule || {});
       if (r.baseGeo && Object.keys(r.baseGeo).length) {
-        if (!initRule.geo) initRule.geo = xsmYamlMerge(r.baseGeo);
+        if (!initRule.geo) initRule.geo = xsmRuleDtoMerge(r.baseGeo);
         else {
           if ((!Array.isArray(initRule.geo.regionIds) || !initRule.geo.regionIds.length) && Array.isArray(r.baseGeo.regionIds)) initRule.geo.regionIds = r.baseGeo.regionIds.slice();
           if (!Array.isArray(initRule.geo.subRegionIds) && Array.isArray(r.baseGeo.subRegionIds)) initRule.geo.subRegionIds = r.baseGeo.subRegionIds.slice();
@@ -341,7 +341,7 @@ function createWeatherAuthoringAdapter(deps) {
       }
       if (fd['图鉴配图'] && !f.imageUrl) f.imageUrl = fd['图鉴配图'];
     }
-    const mergedRuleForUi = xsmYamlMerge(effEntry.rule || entry.rule || {}, explicitRule);
+    const mergedRuleForUi = xsmRuleDtoMerge(effEntry.rule || entry.rule || {}, explicitRule);
     hydrateWeatherRuleUi(f, Object.keys(mergedRuleForUi).length ? mergedRuleForUi : null, effEntry, true);
     f._hydratedSnapshot = takeWeatherFormSnapshot(f);
     f.dirtyPaths = [];
@@ -351,4 +351,10 @@ function createWeatherAuthoringAdapter(deps) {
   return { ensureWeatherRuleUi: weatherAuthoringEnsureRuleUi, takeWeatherFormSnapshot, buildWeatherStudioContent, syncWeatherFormRule, hydrateWeatherRuleUi, applyEntryToDraft };
 }
 
-module.exports = { createWeatherAuthoringAdapter, weatherAuthoringFormatPeriods, weatherAuthoringMicrotags, weatherAuthoringCelGates, weatherAuthoringIconOpts, weatherAuthoringCondToPremise, weatherAuthoringPremiseToCond };
+module.exports = {
+  createWeatherAuthoringAdapter,
+  weatherAuthoringFormatPeriods,
+  weatherAuthoringMicrotags,
+  weatherAuthoringCelGates,
+  weatherAuthoringIconOpts
+};

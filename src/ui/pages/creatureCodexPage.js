@@ -35,9 +35,8 @@ const {
   creatureResourceBuildSortMeta,
   creatureResourceBuildDirectoryItem,
   creatureResourceRenderDetail,
-  creatureResourceBindDetailActions,
-  creatureResourceCreateMaterialCodexPage
-} = require('./creatureResourceCodexUnit');
+  creatureResourceBindDetailActions
+} = require('../units/creatureResourceUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,
@@ -69,11 +68,6 @@ const {
   bindDeclarativePageRender
 } = require('../registry/codexPageRegistry');
 const { CREATURE_RARITIES, CREATURE_RARITY_ALIASES } = require('../../catalog/creatureEcologyCatalog');
-function createMaterialCodexPage(ctx) {
-  return creatureResourceCreateMaterialCodexPage(ctx, (c, selectedId, selected) =>
-    renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected })
-  );
-}
 function creatureCodexNormalizeRarity(value, api) {
   const fn = api?.authoring?.normalizeCreatureRarity;
   if (typeof fn === 'function' && typeof value === 'string') return fn(value) || value;
@@ -1258,7 +1252,6 @@ function createCreatureCodexPage(ctx) {
           { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
           { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
           { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' },
-          { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
           { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: d.view.category || 'all', options: [['all', '全部'], ...d.categories.map(category => [category, category])] },
           { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: d.view.level || 'all', options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
           { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: d.view.status || 'all', options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
@@ -1436,6 +1429,5 @@ function createCreatureCodexPage(ctx) {
 }
 
 module.exports = {
-  createCreatureCodexPage,
-  createMaterialCodexPage
+  createCreatureCodexPage
 };

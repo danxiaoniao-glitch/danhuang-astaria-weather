@@ -11,12 +11,12 @@ const {
   resolveStudioBiomeOptions,
   normalizeStudioSubRegionIds,
   resolveSubRegionNamesList,
-  xsmYamlMerge,
-  xsmYamlGet,
-  xsmYamlSet,
-  xsmYamlEqual
+  xsmRuleDtoMerge,
+  xsmRuleDtoGet,
+  xsmRuleDtoSet,
+  xsmRuleDtoEqual
 } = require('./studioShared');
-const { REGIONS } = require('../../regions');
+const { REGIONS } = require('../../catalog/geoCatalog');
 const { CREATURE_RARITIES, CREATURE_RARITY_ALIASES, CREATURE_FRAGMENT_FIELDS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS } = require('../../catalog/creatureEcologyCatalog');
 const creatureAuthoringTextKeys = CREATURE_FRAGMENT_FIELDS.filter(([key])=>key!=='occultProperty').map(([,label])=>label);
 
@@ -177,7 +177,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
       sourceEntry: cf.sourceEntry,
       ruleFormat: cf.ruleFormat || 'preserve',
       dirtyPaths: cf.dirtyPaths || [],
-      rule: (reInspected && reInspected.explicitRule) ? xsmYamlMerge(reInspected.explicitRule) : {}
+      rule: (reInspected && reInspected.explicitRule) ? xsmRuleDtoMerge(reInspected.explicitRule) : {}
     };
   }
 
@@ -195,8 +195,8 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     const wantsStruct = isStructSource || (cf.ruleFormat && cf.ruleFormat !== 'preserve');
 
     if (String(cf.sizeClass || 'medium') !== snap.sizeClass) studioMarkDirtyPath(cf, 'sizeClass');
-    if (!xsmYamlEqual(cf.regionIds || [], snap.regionIds)) studioMarkDirtyPath(cf, 'regionIds');
-    if (!xsmYamlEqual(normSubIds, snap.subRegionIds)) studioMarkDirtyPath(cf, 'subRegionIds');
+    if (!xsmRuleDtoEqual(cf.regionIds || [], snap.regionIds)) studioMarkDirtyPath(cf, 'regionIds');
+    if (!xsmRuleDtoEqual(normSubIds, snap.subRegionIds)) studioMarkDirtyPath(cf, 'subRegionIds');
     if (Number(cf.safetyMin) !== snap.safetyMin || Number(cf.safetyMax) !== snap.safetyMax) {
       studioMarkDirtyPath(cf, 'ecologicalProfile.preferences.safety');
     }
@@ -211,7 +211,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
         ? 'ecologicalProfile.schedule'
         : 'fields.生态与习性');
     }
-    if (!xsmYamlEqual(cf.terrains || [], snap.terrains)) {
+    if (!xsmRuleDtoEqual(cf.terrains || [], snap.terrains)) {
       studioMarkDirtyPath(cf, sources['ecologicalProfile.habitatTerrain'] || wantsStruct
         ? 'ecologicalProfile.habitatTerrain'
         : 'fields.栖息地');
@@ -225,14 +225,14 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     creatureAuthoringTextKeys.forEach(k => {
       if (String((cf.fields && cf.fields[k]) || '') !== snap.fields[k]) studioMarkDirtyPath(cf, `fields.${k}`);
     });
-    if (!xsmYamlEqual((cf.abilities || []).map(a => ({ name: String(a?.name || ''), desc: String(a?.desc || '') })), snap.abilities)) {
+    if (!xsmRuleDtoEqual((cf.abilities || []).map(a => ({ name: String(a?.name || ''), desc: String(a?.desc || '') })), snap.abilities)) {
       studioMarkDirtyPath(cf, 'fields.能力');
     }
-    if (!xsmYamlEqual((cf.drops || []).map(d => ({ name: String(d?.name || ''), desc: String(d?.desc || '') })), snap.drops)) {
+    if (!xsmRuleDtoEqual((cf.drops || []).map(d => ({ name: String(d?.name || ''), desc: String(d?.desc || '') })), snap.drops)) {
       studioMarkDirtyPath(cf, 'fields.材料价值');
     }
 
-    const merged = xsmYamlMerge(cf._baselineExplicitRule || {});
+    const merged = xsmRuleDtoMerge(cf._baselineExplicitRule || {});
     delete merged.preferences;
     const dirtyRules = (cf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
     const schedInternal = cf.schedule === '昼行' ? 'day' : (cf.schedule === '夜行' ? 'night' : null);
@@ -248,13 +248,13 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
       }
     };
     for (const p of dirtyRules) {
-      xsmYamlSet(merged, p.split('.'), xsmYamlGet(candidatePatch, p.split('.')));
+      xsmRuleDtoSet(merged, p.split('.'), xsmRuleDtoGet(candidatePatch, p.split('.')));
     }
 
     const hasNarrativeDirty = (cf.dirtyPaths || []).some(p => p.startsWith('fields.'));
     const builtNarrative = creatureAuthoringBuildNarrative(cf, cleanName, opts);
     const finalContent = studioComposeContentWithSourceRules('creature', cf.sourceContent, builtNarrative, hasNarrativeDirty, opts?.api);
-    const cleanRule = xsmYamlMerge(merged);
+    const cleanRule = xsmRuleDtoMerge(merged);
     studioPruneUndefinedRuleLeaves(cleanRule);
     return {
       bookMode: cf.bookMode,
@@ -272,7 +272,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     };
   }
 
-  const preserved = (cf._preservedRuleBase && typeof cf._preservedRuleBase === 'object') ? xsmYamlMerge(cf._preservedRuleBase) : {};
+  const preserved = (cf._preservedRuleBase && typeof cf._preservedRuleBase === 'object') ? xsmRuleDtoMerge(cf._preservedRuleBase) : {};
   delete preserved.preferences;
   const rule = Object.assign({}, preserved, {
     sizeClass: cf.sizeClass || 'medium',
@@ -376,7 +376,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   else if (effEntry.sizeClass || entry.sizeClass) cf.sizeClass = effEntry.sizeClass || entry.sizeClass;
   cf.imageUrl = effEntry.imageUrl || entry.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '';
 
-  const cleanExplicit = xsmYamlMerge(explicitRule);
+  const cleanExplicit = xsmRuleDtoMerge(explicitRule);
   delete cleanExplicit.preferences;
   cf._preservedRuleBase = cleanExplicit;
 
@@ -471,8 +471,6 @@ module.exports = {
   CREATURE_STUDIO_SIZE_CLASSES,
   CREATURE_STUDIO_TEXT_KEYS,
   creatureAuthoringCreateDefaultForm,
-  creatureAuthoringTakeSnapshot,
-  creatureAuthoringBuildNarrative,
   creatureAuthoringBuildPayload,
   creatureAuthoringApplyEntryToDraft
 };

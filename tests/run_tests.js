@@ -4939,7 +4939,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     assertOnlyOpen(key);
     const grip = pop.querySelector(`[data-aw-resize="${key}"]`);
     assert.ok(grip && typeof grip.onpointerdown === 'function', `${key} binds a Pointer Events resize grip`);
-    assert.match(pop.innerHTML, new RegExp(`data-aw-resize="${key}"[^>]*>↙<`), `${key} displays the same ↙ glyph inside .aw-pop-foot`);
+    assert.match(pop.innerHTML, new RegExp(`data-aw-resize="${key}"[^>]*><svg[^>]*data-aw-ui-icon="resize_sw"`), `${key} displays the resize_sw monochrome SVG inside .aw-pop-foot`);
     assert.strictEqual(pop.style.transform, '', `${key} uses zero proportional CSS scale transform`);
 
     // Drag horizontally ONLY -> width changes while height stays unchanged (independent axes!)
@@ -5022,14 +5022,16 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.strictEqual(scaleGrip().getAttribute('data-direction'), 'sw', 'Toolbar resize handle sits at bottom-left corner away from top-right move handle');
 
   editor.querySelector('[data-aw-layout-target="astro"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(scaleGrip().textContent, '↗', 'The bottom-left resonance bar scales away from its anchor');
+  assert.strictEqual(scaleGrip().getAttribute('data-direction'), 'ne', 'The bottom-left resonance bar scales away from its anchor');
+  assert.match(scaleGrip().innerHTML, /data-aw-ui-icon="resize_ne"/, 'The bottom-left resonance bar renders resize_ne monochrome SVG');
   assert.ok(moveGrip().classList.contains('aw-layout-outline--left'), 'Resonance bar ne handle pushes move handle to left so handles never overlap');
   drag(scaleGrip(), 38, -38);
   assert.ok(ctrlFresh.UI.hudPos.astro?.scale > 1, 'Dragging the resonance bar handle up-right increases scale');
 
   // Corner preview in HUD layout editor now resizes independent width & height instead of locked ratio
   editor.querySelector('[data-aw-layout-target="subreg"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(scaleGrip().textContent, '↙');
+  assert.strictEqual(scaleGrip().getAttribute('data-direction'), 'sw');
+  assert.match(scaleGrip().innerHTML, /data-aw-ui-icon="resize_sw"/);
   const prevSubW = ctrlFresh.UI.subRegWidth;
   const prevSubH = ctrlFresh.UI.subRegHeight;
   drag(scaleGrip(), -50, 0);
@@ -5960,7 +5962,7 @@ test('Creature dossier nests 霞翼蝶 ability cards and renders its other struc
     assert.match(html, /data-aw-creature-section="体型"/);
     assert.match(html, /class="aw-lore-sec aw-creature-ecology"[^>]*>[\s\S]*?◈<\/span> 生态与习性/);
     assert.match(html, /class="aw-creature-abilities"[^>]*>[\s\S]*?✧<\/span> 能力/);
-    assert.match(html, /class="aw-creature-taming"[^>]*>[\s\S]*?⚒<\/span> 驯养与用途[\s\S]*?驯养难度[:：]\s*低至中/);
+    assert.match(html, /class="aw-creature-taming"[^>]*>[\s\S]*?data-aw-ui-icon="hammer_pick"[\s\S]*?<\/span> 驯养与用途[\s\S]*?驯养难度[:：]\s*低至中/);
     assert.match(html, /class="aw-lore-hook aw-creature-materials"[^>]*>[\s\S]*?⚑<\/span> 材料价值/);
     assert.ok(!entry.fragments.some(f => ['生物分类', '生命层级'].includes(f.label)));
     assert.match(html, /data-aw-creature-section="生态与习性"[\s\S]*?喜在清晨与黄昏/);

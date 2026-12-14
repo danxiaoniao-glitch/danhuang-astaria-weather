@@ -152,7 +152,7 @@ function ndimRenderPolygonRadar(model) {
     ? `<polygon points="${geom.targetMidPolygon}" fill="none" stroke="#2f6f4e" stroke-dasharray="3,2" stroke-width="1.2"/>`
     : '';
   const curSvg = geom.valuePolygon
-    ? `<polygon points="${geom.valuePolygon}" fill="var(--theme-primary-bg, #8b3a2b)" fill-opacity="0.22" stroke="var(--theme-primary-bg, #8b3a2b)" stroke-width="1.6"/>`
+    ? `<polygon points="${geom.valuePolygon}" fill="var(--aw-book-brass, #b8924a)" fill-opacity="0.22" stroke="var(--aw-book-brass, #b8924a)" stroke-width="1.6"/>`
     : '';
   const dotsSvg = geom.vertices.map(v =>
     `<circle cx="${v.valueX.toFixed(1)}" cy="${v.valueY.toFixed(1)}" r="2.7" fill="${statusColor(v.dim && v.dim.ok)}"/>`
@@ -213,7 +213,7 @@ function ndimRenderPolygonRadar(model) {
         <svg viewBox="0 0 ${viewSize} ${viewSize}" width="${svgSize}" height="${svgSize}" role="img" aria-label="${esc(ariaLabel)}" style="display:block;overflow:visible;color:var(--theme-text-primary,#2b2015)">
           ${ringsSvg}${raysSvg}${tgtSvg}${curSvg}${dotsSvg}${captionsSvg}
         </svg>
-        <span class="aw-note-muted" style="font-size:9.5px;white-space:nowrap">${esc(legendText)}</span>
+        <span class="aw-note-muted" style="font-size:calc(9.5px * var(--aw-font-scale, 1));white-space:nowrap">${esc(legendText)}</span>
       </div>
       <div class="aw-radar-axes" style="display:flex;flex-direction:column;gap:5px;min-width:0">${gatesHtml}${rowsHtml}</div>
     </div>

@@ -1,6 +1,7 @@
 const { esc } = require('../host/domUtils');
 const { GEO_BIOME_OPTIONS } = require('../../catalog/geoCatalog');
-const { xsmRuleDtoMerge: xsmYamlMerge, xsmRuleDtoGet: xsmYamlGet, xsmRuleDtoSet: xsmYamlSet, xsmRuleDtoEqual: xsmYamlEqual } = require('./xsmRuleDtoUnit');
+const { worldbookDlcTitle, readWorldbookRowTitle, isStructuredWorldbookTitle } = require('../../catalog/worldbookTitleCatalog');
+const { xsmRuleDtoMerge, xsmRuleDtoGet, xsmRuleDtoSet, xsmRuleDtoEqual } = require('./xsmRuleDtoUnit');
 
 function resolveStudioEffectiveGeo(opts) {
   try { return opts?.api?.environment?.getEffectiveGeo?.() || {}; } catch (e) { return {}; }
@@ -173,7 +174,7 @@ function studioRenderImagePreviewHtml(rawUrl) {
   return `<div class="aw-codex-img-box" data-aw-studio-image-preview="1">
     <div class="aw-codex-img-wrap">
       <img class="aw-codex-img" src="${url}" alt="图鉴配图预览" loading="lazy" onerror="this.style.display='none';var n=this.parentElement&&this.parentElement.querySelector('[data-aw-studio-image-error]');if(n)n.style.display='block'">
-      <div data-aw-studio-image-error style="display:none;padding:10px;color:var(--aw-book-muted);font-size:11px;line-height:1.5">外链图片暂无法加载，请核对直链或跨域权限</div>
+      <div data-aw-studio-image-error style="display:none;padding:10px;color:var(--aw-book-muted);font-size:calc(11px * var(--aw-font-scale, 1));line-height:1.5">外链图片暂无法加载，请核对直链或跨域权限</div>
     </div>
   </div>`;
 }
@@ -258,32 +259,26 @@ function resolveStudioBiomeOptions(opts) {
 }
 
 function studioWorldbookDlcTitle(title) {
-  return String(title || '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u, '');
+  return worldbookDlcTitle(title);
 }
 
 function studioReadWorldbookRowTitle(row) {
   if (!row || typeof row !== 'object') return '';
-  const comment = String(row.comment ?? '').trim();
-  const name = String(row.name ?? '').trim();
-  if (!comment || !name || studioWorldbookDlcTitle(comment).startsWith('[DLC]')) return comment || name;
-  return studioWorldbookDlcTitle(name).startsWith('[DLC]') ? name : comment;
+  return readWorldbookRowTitle(row);
 }
 
 function studioIsStructuredWorldbookTitle(title) {
-  const s = String(title || '').trim();
-  if (!s) return false;
-  if (studioWorldbookDlcTitle(s).startsWith('[DLC]')) return true;
-  return /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[(?:现象|物候|魔物)\]/u.test(s);
+  return isStructuredWorldbookTitle(title);
 }
 
 function studioReadSourceWorldbookTitle(row, allowUntaggedComment = false) {
   if (!row || typeof row !== 'object') return '';
   const comment = String(row.comment ?? '').trim();
   const name = String(row.name ?? '').trim();
-  if (comment && studioWorldbookDlcTitle(comment).startsWith('[DLC]')) return comment;
-  if (name && studioWorldbookDlcTitle(name).startsWith('[DLC]')) return name;
-  if (comment && studioIsStructuredWorldbookTitle(comment)) return comment;
-  if (name && studioIsStructuredWorldbookTitle(name)) return name;
+  if (comment && worldbookDlcTitle(comment).startsWith('[DLC]')) return comment;
+  if (name && worldbookDlcTitle(name).startsWith('[DLC]')) return name;
+  if (comment && isStructuredWorldbookTitle(comment)) return comment;
+  if (name && isStructuredWorldbookTitle(name)) return name;
   return allowUntaggedComment ? comment : '';
 }
 
@@ -581,7 +576,7 @@ function studioInspectEntry(domain, entryOrRaw, opts) {
   if (typeof opts?.api?.authoring?.inspectEntry !== 'function') throw new Error('当前环境缺少 authoring.inspectEntry 接口');
   const inspected = opts.api.authoring.inspectEntry(id, normalized);
   if (!inspected) return null;
-  const result = { ...inspected, sourceEntry: rawAuthor || inspected.sourceEntry, explicitRule: xsmYamlMerge(inspected.explicitRule || inspected.rule || {}) };
+  const result = { ...inspected, sourceEntry: rawAuthor || inspected.sourceEntry, explicitRule: xsmRuleDtoMerge(inspected.explicitRule || inspected.rule || {}) };
   if (!result.narrativeContent && result.sourceContent) result.narrativeContent = opts.api.authoring.stripRuleSections(id, result.sourceContent);
   return result;
 }
@@ -605,7 +600,7 @@ function studioResetAuthoringState(form, inspected, rawInput, opts) {
     || (inspected && inspected.entry ? studioResolveRawAuthorEntry(form._domain || 'weather', inspected.entry, opts) : undefined);
   form.sourceEntry = rawEntryObj;
   form._baselineExplicitRule = (inspected && inspected.explicitRule && typeof inspected.explicitRule === 'object')
-    ? xsmYamlMerge(inspected.explicitRule)
+    ? xsmRuleDtoMerge(inspected.explicitRule)
     : {};
   form._sourceFormat = (inspected && inspected.sourceFormat) || 'plain';
   form._sources = (inspected && inspected.sources && typeof inspected.sources === 'object')
@@ -741,7 +736,7 @@ function studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, domain, api) 
       <details class="aw-dev-rule-box" data-aw-dev-raw-editor-box="1" open style="margin-top:6px">
         <summary>高级中文规则 / 原稿源码直接编辑（支持全部 X/S/M 词表字段与按行定位）</summary>
         <div class="aw-dev-rule-body">
-          <div class="aw-note-muted" style="font-size:10.5px;line-height:1.45;margin-bottom:4px" data-aw-dev-lexicon-hint="1">支持字段速查：${esc(hintText)}</div>
+          <div class="aw-note-muted" style="font-size:calc(10.5px * var(--aw-font-scale, 1));line-height:1.45;margin-bottom:4px" data-aw-dev-lexicon-hint="1">支持字段速查：${esc(hintText)}</div>
           <textarea class="aw-dev-ta aw-dev-raw-editor" data-aw-dev-raw-editor="1" rows="8" spellcheck="false" style="font-family:monospace;line-height:1.45" aria-label="可编辑世界书原稿">${esc(rawContent)}</textarea>
         </div>
       </details>
@@ -803,7 +798,7 @@ function studioMountDiagnosticsDom(containerEl, diagnostics, onSelectLine) {
     item.setAttribute('data-aw-dev-diag-path', String(d.fieldPath || ''));
     item.setAttribute(
       'style',
-      `display:block;width:100%;text-align:left;margin-bottom:5px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:11px;line-height:1.45;border:1px solid ${isErr ? '#b91c1c' : '#b45309'};background:${isErr ? 'rgba(185,28,28,0.08)' : 'rgba(180,83,9,0.08)'};color:${isErr ? '#b91c1c' : '#b45309'}`
+      `display:block;width:100%;text-align:left;margin-bottom:5px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:calc(11px * var(--aw-font-scale, 1));line-height:1.45;border:1px solid ${isErr ? '#b91c1c' : '#b45309'};background:${isErr ? 'rgba(185,28,28,0.08)' : 'rgba(180,83,9,0.08)'};color:${isErr ? '#b91c1c' : '#b45309'}`
     );
 
     const headSpan = doc.createElement('div');
@@ -1087,8 +1082,6 @@ function runStudioSaveTransaction(spec = {}) {
 
 module.exports = {
   STUDIO_CODEX_THEMES,
-  STUDIO_RULE_FORMATS,
-  STUDIO_SOURCE_FORMAT_LABELS,
   studioClampNum,
   studioNormalizeImageUrlInput,
   studioValidateHttpImageUrl,
@@ -1098,7 +1091,6 @@ module.exports = {
   studioReadWorldbookRowTitle,
   studioIsStructuredWorldbookTitle,
   studioReadSourceWorldbookTitle,
-  studioSplitWorkshopTitle,
   studioExtractEntryBusinessName,
   studioResolveHydratedName,
   studioResolveSourceEntry,
@@ -1106,11 +1098,9 @@ module.exports = {
   studioClearRawSourceCache,
   studioReadEntryFields,
   resolveStudioBiomeOptions,
-  studioWarmupAuthorSources,
   studioBindCatalogAuthorSources,
   studioIndexRawWorldbookRows,
   studioResolveRawAuthorEntry,
-  studioNormalizeInspectTarget,
   studioInspectEntry,
   studioResetAuthoringState,
   studioMarkDirtyPath,
@@ -1134,8 +1124,8 @@ module.exports = {
   normalizeStudioSubRegionIds,
   resolveSubRegionNamesList,
   parseSubRegionTextToIds,
-  xsmYamlMerge,
-  xsmYamlGet,
-  xsmYamlSet,
-  xsmYamlEqual
+  xsmRuleDtoMerge,
+  xsmRuleDtoGet,
+  xsmRuleDtoSet,
+  xsmRuleDtoEqual
 };

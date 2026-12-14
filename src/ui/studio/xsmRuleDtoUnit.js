@@ -42,4 +42,9 @@ function xsmRuleDtoPath(path) {
   return Array.isArray(path) ? path : String(path || '').split('.').filter(Boolean);
 }
 
-module.exports = { xsmRuleDtoOwn, xsmRuleDtoMerge, xsmRuleDtoGet, xsmRuleDtoSet, xsmRuleDtoEqual, xsmRuleDtoPath };
+module.exports = {
+  xsmRuleDtoMerge,
+  xsmRuleDtoGet,
+  xsmRuleDtoSet,
+  xsmRuleDtoEqual
+};

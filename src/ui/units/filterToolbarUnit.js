@@ -279,6 +279,5 @@ module.exports = {
   bindSegmentedPolicyEvents,
   renderDeclarativeFiltersHtml,
   bindDeclarativeFiltersEvents,
-  collectDeclarativeFilterActions,
   updateWorkbenchFilterBar
 };

@@ -1,3 +1,4 @@
+const { createMapPrefsBridge } = require('./mapPrefsBridgeUnit');
 // Map HUD toolbar and view settings popover. Master controls live in the codex workbench.
 
 const { esc, num, setClassFlag } = require('../host/domUtils');
@@ -25,7 +26,8 @@ function createMapModulesAndSettings(ctx) {
     return typeof fn === 'function' ? Promise.resolve(fn(mode)) : null;
   }
 
-  function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
+  const prefsBridge = createMapPrefsBridge(c);
+  function savePrefs() { prefsBridge.savePrefs(); }
   function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
   function applyBadgeScale() { if (typeof c.applyBadgeScale === 'function') c.applyBadgeScale(); }
   function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }

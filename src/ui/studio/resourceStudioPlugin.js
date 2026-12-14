@@ -30,12 +30,12 @@ const {
   resolveStudioSubRegionOptions,
   resolveSubRegionNamesList,
   parseSubRegionTextToIds,
-  xsmYamlMerge,
-  xsmYamlGet,
-  xsmYamlSet,
-  xsmYamlEqual
+  xsmRuleDtoMerge,
+  xsmRuleDtoGet,
+  xsmRuleDtoSet,
+  xsmRuleDtoEqual
 } = require('./studioShared');
-const { REGIONS } = require('../../regions');
+const { REGIONS } = require('../../catalog/geoCatalog');
 const { CALENDAR_PERIOD_OPTIONS } = require('../../catalog/calendarCatalog');
 const { RESOURCE_AUTHORING_REFRESH_OPTIONS, AUTHORING_ALL_REGIONS_LABEL } = require('../../catalog/authoringCatalog');
 
@@ -140,13 +140,13 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         comment: resourceStudioBuildTitle(domainId, form, false),
         content: form._rawOverrideContent
       }, opts);
-      form.rule = inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null;
+      form.rule = inspected && Object.keys(inspected.explicitRule || {}).length ? xsmRuleDtoMerge(inspected.explicitRule) : null;
       return form.rule;
     }
     const snap = form._hydratedSnapshot;
     const candidate = resourceStudioBuildRulePatch(domainId, form, opts);
     if (!snap) {
-      const clean = xsmYamlMerge(candidate);
+      const clean = xsmRuleDtoMerge(candidate);
       studioPruneUndefinedRuleLeaves(clean);
       for (const key of Object.keys(clean)) if (clean[key] === null) delete clean[key];
       if (clean.plantAxisGate) {
@@ -159,7 +159,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       form.rule = Object.keys(clean).length ? clean : null;
       return form.rule;
     }
-    const changed = (a, b) => !xsmYamlEqual(a, b);
+    const changed = (a, b) => !xsmRuleDtoEqual(a, b);
     const pairs = [
       ['category', 'category'], ['grade', 'grade'], ['sourceCreature', 'sourceCreature'], ['impactText', 'impactText'],
       ['rarityLabel', 'rarityLabel'], ['baseWeight', 'baseWeight'], ['seasonText', 'months'], ['periodsText', 'periods'],
@@ -173,9 +173,9 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     for (const [key, path] of [['tempMin', 'plantAxisGate.axes.temperature'], ['tempMax', 'plantAxisGate.axes.temperature'], ['moistMin', 'plantAxisGate.axes.moisture'], ['moistMax', 'plantAxisGate.axes.moisture'], ['manaMin', 'plantAxisGate.axes.mana'], ['manaMax', 'plantAxisGate.axes.mana']]) {
       if (Number(r[key]) !== Number(ru[key])) studioMarkDirtyPath(form, path);
     }
-    const merged = xsmYamlMerge(form._baselineExplicitRule || {});
+    const merged = xsmRuleDtoMerge(form._baselineExplicitRule || {});
     for (const path of (form.dirtyPaths || []).filter(p => !p.startsWith('fields.'))) {
-      xsmYamlSet(merged, path.split('.'), xsmYamlGet(candidate, path.split('.')));
+      xsmRuleDtoSet(merged, path.split('.'), xsmRuleDtoGet(candidate, path.split('.')));
     }
     studioPruneUndefinedRuleLeaves(merged);
     form.rule = Object.keys(merged).length ? merged : null;
@@ -199,7 +199,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   }
 
   function resourceStudioSnapshot(form) {
-    const clone = value => Array.isArray(value) ? value.slice() : (value && typeof value === 'object' ? xsmYamlMerge(value) : (typeof value === 'boolean' ? value : String(value == null ? '' : value)));
+    const clone = value => Array.isArray(value) ? value.slice() : (value && typeof value === 'object' ? xsmRuleDtoMerge(value) : (typeof value === 'boolean' ? value : String(value == null ? '' : value)));
     return Object.fromEntries(['name', 'imageUrl', 'category', 'grade', 'refreshMode', 'sourceCreature', 'allRegions', 'regionIds', 'terrains',
       'subRegionsText', 'subRegionIds', 'citiesText', 'seasonText', 'periodsText', 'baseWeight', 'rarityLabel', 'impactText', 'skyText',
       'noteLabel', 'note', 'appearance', 'physicalTraits', 'acquisition', 'usage', '_ruleUi']
@@ -225,7 +225,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       const inspected = studioInspectEntry(domainId, { name: cleanName, comment, content: form._rawOverrideContent }, opts);
       return { ...form, _rawOverrideContent: undefined, name: cleanName, comment, content: form._rawOverrideContent,
         sourceContent: form._rawOverrideContent, fields: {}, sourceEntry: form.sourceEntry,
-        rule: inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null,
+        rule: inspected && Object.keys(inspected.explicitRule || {}).length ? xsmRuleDtoMerge(inspected.explicitRule) : null,
         ruleFormat: form.ruleFormat || 'preserve', dirtyPaths: (form.dirtyPaths || []).slice() };
     }
     const snap = form._hydratedSnapshot;
@@ -265,7 +265,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     if (snap) {
       const pairs = { name: '名称', imageUrl: '图鉴配图', refreshMode: '刷新模式', subRegionsText: '出现子区', note: form.noteLabel || '旅人手记', appearance: '外观特征',
         physicalTraits: '物理性状', acquisition: isPlant ? '获取与生长环境' : '获取与保存方式', usage: '特性与用途' };
-      Object.entries(pairs).forEach(([key, field]) => { if (!xsmYamlEqual(form[key] || '', snap[key] || '')) studioMarkDirtyPath(form, `fields.${field}`); });
+      Object.entries(pairs).forEach(([key, field]) => { if (!xsmRuleDtoEqual(form[key] || '', snap[key] || '')) studioMarkDirtyPath(form, `fields.${field}`); });
       if (String(form.noteLabel || '') !== snap.noteLabel) studioMarkDirtyPath(form, `fields.${form.noteLabel || '旅人手记'}`);
     }
     const topHeaderLine = hasTopStory ? (cleanNote ? `背后的故事：“${cleanNote}”` : '') : '';
@@ -449,7 +449,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
         bodyHtml: `<div class="aw-creature-dossier">${sectionsHtml}</div>`
       });
       const html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px">
-          <span style="font-weight:700;font-size:11.5px;color:var(--theme-primary-bg)">实时图鉴预览（手札）</span>
+          <span style="font-weight:700;font-size:calc(11.5px * var(--aw-font-scale, 1));color:var(--theme-primary-bg)">实时图鉴预览（手札）</span>
           <span class="aw-tag-pill">${esc(isPlant ? '植物二创' : '材料二创')}</span>
         </div>
         ${cardHtml}
@@ -462,7 +462,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
           rf._rawOverrideContent = raw;
           const reInspected = studioInspectEntry(domainId, { name: rf.name, comment: payload.comment, content: raw }, opts);
           if (reInspected) {
-            rf._baselineExplicitRule = xsmYamlMerge(reInspected.explicitRule || {});
+            rf._baselineExplicitRule = xsmRuleDtoMerge(reInspected.explicitRule || {});
             rf._sourceFormat = reInspected.sourceFormat || 'plain';
             rf._sources = reInspected.sources || {};
             rf._sourceDiagnostics = reInspected.diagnostics || [];

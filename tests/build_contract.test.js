@@ -13,10 +13,10 @@ test('build exports canonical catalog and edition orders', () => {
   assert.equal(build.ORDER_PLAYER[0], build.CATALOG_MODULES[0]);
   assert.ok(build.CATALOG_MODULES.every(file => build.ORDER_PLAYER.includes(file)));
   assert.deepEqual(build.ORDER_DEV, build.createDevOrder(build.ORDER_PLAYER));
-  assert.equal(
-    build.ORDER_DEV.indexOf('ui/map/mapDevLassoTool.js'),
-    build.ORDER_DEV.indexOf('ui/map/mapSubRegionHighlight.js') + 1
-  );
+  const subRegionIdx = build.ORDER_DEV.indexOf('ui/map/mapSubRegionHighlight.js');
+  assert.equal(build.ORDER_DEV.indexOf('ui/map/mapDevLassoGeometry.js'), subRegionIdx + 1);
+  assert.equal(build.ORDER_DEV.indexOf('ui/map/mapDevLassoDock.js'), subRegionIdx + 2);
+  assert.equal(build.ORDER_DEV.indexOf('ui/map/mapDevLassoTool.js'), subRegionIdx + 3);
 });
 
 test('every configured order path exists and missing dev insertion marker fails clearly', () => {
@@ -144,53 +144,42 @@ test('import contract rejects aliased imports and exports independently of topol
 });
 
 for (const relPath of ['ui/studio/studioShared.js', 'ui/units/splitShellUnit.js']) {
-  test(`${relPath} temporarily permits import and export aliases but still enforces topology and symbols`, () => {
+  test(`${relPath} strictly rejects import and export aliases with zero exceptions`, () => {
     const provider = { relPath: 'catalog/fixture.js', rawCode: 'const value = 1;\nmodule.exports = { value };' };
     const aliasedImport = {
       relPath,
       rawCode: "const { value: localValue } = require('../../catalog/fixture');\nmodule.exports = { localValue };"
     };
     const aliasedExport = { relPath, rawCode: 'const inner = 1;\nmodule.exports = { value: inner };' };
-    assert.doesNotThrow(() => build.assertImportedSymbolsExist([provider, aliasedImport]));
-    assert.doesNotThrow(() => build.assertImportedSymbolsExist([aliasedExport]));
     assert.throws(
-      () => build.assertImportedSymbolsExist([aliasedImport, provider]),
-      { message: `[build.js] Forward require: ${relPath} -> catalog/fixture.js` }
+      () => build.assertImportedSymbolsExist([provider, aliasedImport]),
+      { message: `[build.js] Aliased require in ${relPath}: value as localValue` }
     );
     assert.throws(
-      () => build.assertImportedSymbolsExist([
-        { relPath, rawCode: "const { value } = require('../../catalog/fixture');\nmodule.exports = { value };" },
-        provider
-      ]),
-      { message: `[build.js] Forward require: ${relPath} -> catalog/fixture.js` }
+      () => build.assertImportedSymbolsExist([aliasedExport]),
+      { message: `[build.js] Aliased export in ${relPath}: value from inner` }
     );
-    assert.throws(
-      () => build.assertImportedSymbolsExist([
-        provider,
-        { relPath, rawCode: "const { missing: localValue } = require('../../catalog/fixture');\nmodule.exports = { localValue };" }
-      ]),
-      { message: `[build.js] Missing imported symbol: ${relPath} imports "missing" from catalog/fixture.js, which does not export "missing"` }
-    );
-    assert.throws(
-      () => build.assertImportedSymbolsExist([{ relPath, rawCode: 'module.exports = { value: missing };' }]),
-      { message: `[build.js] Exported symbol is not declared or imported: ${relPath} exports "value"` }
-    );
-    for (const otherPath of [relPath.replace('.js', 'Copy.js'), `other/${relPath}`]) {
-      const request = path.posix.relative(path.posix.dirname(otherPath), provider.relPath);
-      assert.throws(
-        () => build.assertImportedSymbolsExist([
-          provider,
-          { relPath: otherPath, rawCode: `const { value: localValue } = require('${request}');\nmodule.exports = { localValue };` }
-        ]),
-        { message: `[build.js] Aliased require in ${otherPath}: value as localValue` }
-      );
-      assert.throws(
-        () => build.assertImportedSymbolsExist([{ ...aliasedExport, relPath: otherPath }]),
-        { message: `[build.js] Aliased export in ${otherPath}: value from inner` }
-      );
-    }
   });
 }
+
+test('flat IIFE bundle uses frontend xsmRuleDto* in studio modules instead of backend xsmYaml* symbols', () => {
+  const studioModules = build.ORDER_DEV.filter(p => p.startsWith('ui/studio/'));
+  const entries = build.ORDER_DEV.map(relPath => {
+    const rawCode = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
+    return { relPath, rawCode, strippedCode: build.stripCommonJs(rawCode, relPath) };
+  });
+  assert.doesNotThrow(() => build.assertImportedSymbolsExist(entries));
+  assert.doesNotThrow(() => build.assertNoTopLevelCollisions(entries));
+  const studioStripped = entries
+    .filter(e => studioModules.includes(e.relPath))
+    .map(e => e.strippedCode)
+    .join('\n');
+  assert.match(studioStripped, /\bxsmRuleDtoMerge\s*\(/);
+  assert.match(studioStripped, /\bxsmRuleDtoGet\s*\(/);
+  assert.match(studioStripped, /\bxsmRuleDtoSet\s*\(/);
+  assert.match(studioStripped, /\bxsmRuleDtoEqual\s*\(/);
+  assert.doesNotMatch(studioStripped, /\bxsmYaml(?:Merge|Get|Set|Equal)\b/);
+});
 
 test('top-level collision scanner rejects const, destructured, class, and function collisions', () => {
   for (const [left, right, symbol] of [

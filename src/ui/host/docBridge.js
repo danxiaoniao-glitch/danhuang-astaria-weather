@@ -375,10 +375,12 @@ const Z_LAYER = Object.freeze({
   MINI_CODEX: 2147482910,
   CODEX_MODAL: 2147482920,
   MEMO_BOOK: 2147482930,
+  MEMO_DRAG_PROXY: 2147482935,
   CHANGELOG_MODAL: 2147482940,
   TEXT_POPOVER: 2147482950,
   LIGHTBOX: 2147482960,
-  TOAST: 2147482970
+  TOAST: 2147482970,
+  MEMO_TOAST: 2147482975
 });
 
 function mountOverlayPortal(doc, host, spec = {}) {
@@ -1384,7 +1386,6 @@ function canvasPxToNorm(UI, px, py, imgW = 4864, imgH = 2774) {
 }
 
 module.exports = {
-  classifyMapPage,
   collectAccessibleDocs,
   resolveTavernHostDoc,
   hasTavernShellMarkers,
@@ -1402,13 +1403,11 @@ module.exports = {
   resolveLiveMapTransform,
   releaseLiveMapTransformHook,
   detectMapMessageId,
-  AW_THEME_CACHE_KEY,
   Z_LAYER,
   mountOverlayPortal,
   syncThemeVariablesTo,
   normToCanvasPx,
   normToCanvasLocalPx,
-  canvasLocalToAnchorPx,
   normToAnchorPx,
   getCanvasToAnchorTransform,
   getMapTransformSignature,

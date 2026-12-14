@@ -18,10 +18,10 @@ const {
   normalizeStudioSubRegionIds,
   resolveSubRegionNamesList,
   parseSubRegionTextToIds,
-  xsmYamlMerge,
-  xsmYamlEqual
+  xsmRuleDtoMerge,
+  xsmRuleDtoEqual
 } = require('./studioShared');
-const { REGIONS } = require('../../regions');
+const { REGIONS } = require('../../catalog/geoCatalog');
 const { CALENDAR_SEASON_LABELS } = require('../../catalog/calendarCatalog');
 const { PHENO_VALENCE_OPTIONS, PHENO_VALENCE_CODES, PHENO_VALENCE_DISPLAY, PHENO_SLOT_OPTIONS, PHENO_SLOT_ROWS,
   PHENO_SEVERITY_LABELS, PHENO_SEVERITY_CODES, PHENO_SEVERITY_DISPLAY, PHENO_SEVERITY_WEIGHTS } = require('../../catalog/domainSignalCatalog');
@@ -372,13 +372,13 @@ function phenologyAuthoringCreateAdapter(deps) {
       }
 
       const normSubs = normalizeStudioSubRegionIds(pf.subRegionIds || [], opts);
-      if (pf.subRegionIdsEdited || !xsmYamlEqual(normSubs, snap.subRegionIds)) {
+      if (pf.subRegionIdsEdited || !xsmRuleDtoEqual(normSubs, snap.subRegionIds)) {
         studioMarkDirtyPath(pf, 'subRegions');
         if (!pf.allRegions && Array.isArray(pf.regionIds) && pf.regionIds.length > 0) {
           studioMarkDirtyPath(pf, 'regions', 'wholeRegionIds');
         }
       }
-      if (Boolean(pf.allRegions) !== snap.allRegions || !xsmYamlEqual(pf.regionIds || [], snap.regionIds)) {
+      if (Boolean(pf.allRegions) !== snap.allRegions || !xsmRuleDtoEqual(pf.regionIds || [], snap.regionIds)) {
         if (sources.regions || wantsStruct || pf.subRegionIdsEdited) {
           studioMarkDirtyPath(pf, 'regions');
         } else {
@@ -394,7 +394,7 @@ function phenologyAuthoringCreateAdapter(deps) {
         else studioMarkDirtyPath(pf, 'fields.现象烈度');
       }
 
-      const merged = xsmYamlMerge(pf._baselineExplicitRule || {});
+      const merged = xsmRuleDtoMerge(pf._baselineExplicitRule || {});
       const dirtyRules = (pf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
 
       if (dirtyRules.includes('slotGates')) {
@@ -562,7 +562,7 @@ function phenologyAuthoringCreateAdapter(deps) {
         ruleFormat: pf.ruleFormat || 'preserve',
         dirtyPaths: pf.dirtyPaths || [],
         fields: {},
-        ...(reInspected && Object.keys(reInspected.explicitRule || {}).length ? { rule: xsmYamlMerge(reInspected.explicitRule) } : {})
+        ...(reInspected && Object.keys(reInspected.explicitRule || {}).length ? { rule: xsmRuleDtoMerge(reInspected.explicitRule) } : {})
       };
     }
 
@@ -888,7 +888,7 @@ function phenologyAuthoringCreateAdapter(deps) {
     const preservedBase = {};
     Object.keys(explicitRule).forEach(k => {
       if (k !== 'slotGates' && k !== 'weight' && k !== 'safetyMin' && k !== 'safetyMax') {
-        preservedBase[k] = xsmYamlMerge({ v: explicitRule[k] }).v;
+        preservedBase[k] = xsmRuleDtoMerge({ v: explicitRule[k] }).v;
       }
     });
     pf._preservedRuleBase = preservedBase;

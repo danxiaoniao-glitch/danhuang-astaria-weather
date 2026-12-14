@@ -390,12 +390,24 @@ function saveUiPrefs(host, UI) {
   } catch (e) { /* ignore */ }
 }
 
+
+function uiResolveOccultSystemEnabled(codex, api, opts) {
+  if (codex && typeof codex.occultEnabled === 'boolean') return codex.occultEnabled;
+  try {
+    const store = api && api.store;
+    if (store && typeof store.getOccultSystemEnabled === 'function') return store.getOccultSystemEnabled() === true;
+    if (opts && typeof opts.getOccultSystemEnabled === 'function') return opts.getOccultSystemEnabled() === true;
+    if (store && typeof store.getPrefs === 'function') return store.getPrefs()?.occultSystemEnabled === true;
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
 module.exports = {
+  uiResolveOccultSystemEnabled,
   PREFS_KEY,
   AW_CHANGELOG_CUR_KEY,
   AW_CHANGELOG_PREV_KEY,
   AW_CHANGELOG_BUILT_VER_KEY,
-  AW_FEEDBACK_API_URL,
   getUiStorage,
   esc,
   formatEncounterPercent,

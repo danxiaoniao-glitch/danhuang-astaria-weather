@@ -1,3 +1,4 @@
+const { createMapPrefsBridge } = require('./mapPrefsBridgeUnit');
 // Map HUD panels composer: region detail card, vertical sub-region forecast drawer,
 // and delegation to mapChangelogModal & mapModulesAndSettings.
 
@@ -5,7 +6,7 @@ const { esc, num } = require('../host/domUtils');
 const { bindUnifiedResizeGrip, renderResizeGripHtml } = require('../host/gestureKit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderWeatherIcon } = require('../../icons');
-const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../catalog/geoCatalog');
 const { awGeoMatchSubRegionMarkers } = require('./mapSubRegionHighlight');
 const { BUILT_IN_CHANGELOG_V155, createMapChangelogModal } = require('./mapChangelogModal');
 const { createMapModulesAndSettings } = require('./mapModulesAndSettings');
@@ -29,7 +30,8 @@ function createMapHudPanels(ctx) {
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
   const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
 
-  function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
+  const prefsBridge = createMapPrefsBridge(c);
+  function savePrefs() { prefsBridge.savePrefs(); }
   function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
   function renderBadgesContent() { if (typeof c.renderBadgesContent === 'function') c.renderBadgesContent(); }
   function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
@@ -309,7 +311,7 @@ function createMapHudPanels(ctx) {
         html += '</div>';
       }
       if (!UI.candsCollapsed && cands.length > 0) {
-        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">点击条目直达图鉴｜权重与暂退请前往「图鉴」统一调节</div>';
+        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:calc(10px * var(--aw-font-scale, 1))">点击条目直达图鉴｜权重与暂退请前往「图鉴」统一调节</div>';
         html += '<div class="aw-cand-wrap">';
         cands.slice(0, 24).forEach(cand => {
           const pin = pinMapHere[cand.name];
@@ -533,7 +535,7 @@ function createMapHudPanels(ctx) {
         const specialName = rowSurprise?.name || (sr.special && !sr.special.isGlobalBanner && sr.special.name);
         const iconKey = (rowSurprise && rowSurprise.icon) || (sr.special && !sr.special.isGlobalBanner && sr.special.icon) || (sr.base ? sr.base.icon : 'partly');
         const spPill = hasSp
-          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(specialName)}" style="font-size:10px;padding:1px 6px">${esc(specialName)}${rowSurprise ? ' · 本轮偶遇' : ''}</button>`
+          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(specialName)}" style="font-size:calc(10px * var(--aw-font-scale, 1));padding:1px 6px">${esc(specialName)}${rowSurprise ? ' · 本轮偶遇' : ''}</button>`
           : '';
         const isRowHl = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId === sr.id || (!UI.activeHighlightSubId && UI.activeHighlightRegionAll)));
         const baseSrSpec = SUBREGION_BY_ID[sr.id] || sr;
@@ -561,8 +563,8 @@ function createMapHudPanels(ctx) {
             <span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;min-width:0">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(sr.name)}</span>${sr.isHere ? '<span class="aw-tag-pill">当前</span>' : ''}${emptyGeoPill}</span>
             <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${spPill}<span style="font-weight:700">${esc(sr.base ? sr.base.label : '')}</span></span>
           </div>
-          ${sr.notes ? `<div class="aw-note-muted" style="font-size:10px;line-height:1.42">${esc(sr.notes)}</div>` : ''}
-          ${rowSurprise ? `<div class="aw-note-muted" data-aw-sr-surprise="${esc(rowSurprise.name)}" style="font-size:10px;line-height:1.42">局部偶遇：${esc(rowSurprise.name)}${rowSurprise.tier ? ` · ${esc(rowSurprise.tier)}` : ''}｜${esc(rowSurprise.summary || '')}</div>` : ''}
+          ${sr.notes ? `<div class="aw-note-muted" style="font-size:calc(10px * var(--aw-font-scale, 1));line-height:1.42">${esc(sr.notes)}</div>` : ''}
+          ${rowSurprise ? `<div class="aw-note-muted" data-aw-sr-surprise="${esc(rowSurprise.name)}" style="font-size:calc(10px * var(--aw-font-scale, 1));line-height:1.42">局部偶遇：${esc(rowSurprise.name)}${rowSurprise.tier ? ` · ${esc(rowSurprise.tier)}` : ''}｜${esc(rowSurprise.summary || '')}</div>` : ''}
           ${barsHtml}
         </div>`;
       }).join('')

@@ -1,5 +1,6 @@
 const { esc } = require('../host/domUtils');
 const { renderSchemaFormHtml, bindSchemaFormEvents } = require('../units/schemaFormUnit');
+const { studioBuildFormSectionHtml, studioBindFormSectionEvents } = require('./studioFormMountUnit');
 const {
   studioResetAuthoringState, studioRenderFormatBarHtml, studioBindFormatBarEvents,
   renderStudioWorldbookSection, bindStudioWorldbookEvents, runStudioSaveTransaction,

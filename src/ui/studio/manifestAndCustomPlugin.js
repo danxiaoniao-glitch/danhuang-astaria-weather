@@ -639,7 +639,7 @@ function createManifestAndCustomPlugin(deps) {
         <b style="font-size:12px">${esc((meta && meta.label) || domainId)} 词条实时预览</b>
         <span class="aw-dev-active-badge ${isActive ? 'is-active' : ''}" data-aw-dev-x-active="${isActive ? '1' : '0'}">${isActive ? '✓ 当前环境下条件满足' : '○ 当前环境下未达门控'} · 权重 ×${esc(Number(liveWeight).toFixed(2))}</span>
       </div>
-      <div class="aw-lore-sec" style="border-style:solid;padding:6px 8px;font-size:10.5px" data-aw-dev-x-live="1">
+      <div class="aw-lore-sec" style="border-style:solid;padding:6px 8px;font-size:calc(10.5px * var(--aw-font-scale, 1))" data-aw-dev-x-live="1">
         <b>信号门控实时验算</b>
         ${liveResultsHtml}
       </div>
@@ -692,7 +692,7 @@ function createManifestAndCustomPlugin(deps) {
     const groupsHtml = groups.filter(g => g.items.length > 0).map(g => {
       const checksHtml = g.items.map(spec => {
         const checked = enabledSet.has(spec.id);
-        const v21Badge = spec.stage === 'v2.1' ? ' <span class="aw-tag-pill" style="font-size:9px;padding:0 4px">v2.1</span>' : '';
+        const v21Badge = spec.stage === 'v2.1' ? ' <span class="aw-tag-pill" style="font-size:calc(9px * var(--aw-font-scale, 1));padding:0 4px">v2.1</span>' : '';
         return `<label class="aw-chip ${checked ? 'aw-chip--on' : ''}" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px">
           <input type="checkbox" data-aw-dev-m-signal="${esc(spec.id)}" ${checked ? 'checked' : ''} style="margin:0">
           <span>${esc(spec.label)}${v21Badge}</span>
@@ -755,7 +755,7 @@ function createManifestAndCustomPlugin(deps) {
             <select class="aw-dev-sel" data-aw-dev-m-layout="showNDimRadar">${radarOptsHtml}</select>
           </div>
         </div>
-        <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;cursor:pointer;margin-top:2px">
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:calc(10.5px * var(--aw-font-scale, 1));cursor:pointer;margin-top:2px">
           <input type="checkbox" data-aw-dev-m-layout="hideWhenLocked" ${layout.hideWhenLocked ? 'checked' : ''}>
           <span>未命中/未解锁词条启用剪影遮罩</span>
         </label>
@@ -785,7 +785,7 @@ function createManifestAndCustomPlugin(deps) {
         </select>
         <input type="text" class="aw-dev-inp" placeholder="${fd.type === 'select' ? '选项(逗号分隔)' : '展示标签(可选)'}" value="${esc(fd.type === 'select' ? (Array.isArray(fd.options) ? fd.options.join(',') : (fd.options || '')) : (fd.label || fd.key || ''))}" data-aw-dev-m-fopt="${idx}">
         <select class="aw-dev-sel" title="图鉴手账展示插槽" data-aw-dev-m-fslot="${idx}">${slotOptsHtml}</select>
-        <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;cursor:pointer"><input type="checkbox" ${fd.injectOnHere ? 'checked' : ''} data-aw-dev-m-finj="${idx}">注入</label>
+        <label style="display:inline-flex;align-items:center;gap:3px;font-size:calc(10px * var(--aw-font-scale, 1));white-space:nowrap;cursor:pointer"><input type="checkbox" ${fd.injectOnHere ? 'checked' : ''} data-aw-dev-m-finj="${idx}">注入</label>
         <button type="button" class="aw-chip" data-aw-dev-m-del-field="${idx}">✕</button>
       </div>`;
     }).join('');

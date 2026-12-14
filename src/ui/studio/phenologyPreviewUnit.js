@@ -9,7 +9,7 @@ const {
   studioFocusRawLine,
   studioBindRawEditorAndDiagnostics,
   renderStudioExportedJsonBlock,
-  xsmYamlMerge
+  xsmRuleDtoMerge
 } = require('./studioShared');
 
 function phenologyPreviewCreateRenderer({ getUI, getOpts, adapter }) {
@@ -112,7 +112,7 @@ function phenologyPreviewCreateRenderer({ getUI, getOpts, adapter }) {
 
     const bottomHtml = `
       ${studioRenderImagePreviewHtml(pf.imageUrl)}
-      ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px;margin-bottom:8px">
+      ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:calc(11px * var(--aw-font-scale, 1));margin-bottom:8px">
         ${ruleErrorHtml}
         <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}${safetyGateHtml}</div>
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
@@ -133,7 +133,7 @@ function phenologyPreviewCreateRenderer({ getUI, getOpts, adapter }) {
         onRawChange: (nextRaw, rawEditorEl) => {
           const reInspected = studioInspectEntry('phenology', { name: pf.name, comment: entryTitle, content: nextRaw }, opts);
           if (reInspected) {
-            pf._baselineExplicitRule = xsmYamlMerge(reInspected.explicitRule || {});
+            pf._baselineExplicitRule = xsmRuleDtoMerge(reInspected.explicitRule || {});
             pf._sourceFormat = reInspected.sourceFormat || 'plain';
             pf._sources = reInspected.sources || {};
             pf._sourceDiagnostics = reInspected.diagnostics || [];

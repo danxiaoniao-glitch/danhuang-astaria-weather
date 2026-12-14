@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { codexRunStoryCueWithConfirm, codexRunManualRecordWithConfirm } = require('../units/codexActionConfirmUnit');
 const {
   readPureChassisGuard, confirmCodexReset, isCodexCueActive,
   recordCodexManualEntry, revokeCodexManualEntries, resetCodexManualEntry,
@@ -77,22 +78,22 @@ function createPhenologyCodexPage(ctx) {
     if (!row || view.UI.codexConfirmDialog || readPureChassisGuard(view.opts)) return;
     const payload = cuePayload(row, view);
     const cueId = row.entry.entryId ?? row.entry.id ?? row.entry.w3Id ?? row.entry.name;
-    if (!row.encountered && !isCodexCueActive(view.opts, 'phenology', cueId)) {
-      clearPeek(view.UI, pageState);
-      requestRender(true);
-      openCodexConfirmDialog(view.UI, {
-        message: '这条线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。',
-        acceptLabel: '排入下轮正文', cancelLabel: '取消',
-        onAccept: () => {
-          if (!toggleStoryShareForUnlockedEntry(view.UI, view.opts, payload)) return false;
-          clearPeek(view.UI, pageState);
-          requestRender(true);
-          return true;
-        }
-      });
-      return;
-    }
-    toggleStoryShareForUnlockedEntry(view.UI, view.opts, payload);
+    codexRunStoryCueWithConfirm({
+      UI: view.UI,
+      opts: view.opts,
+      domain: 'phenology',
+      entryId: cueId,
+      label: '',
+      isKnown: row.encountered,
+      isCueActive: isCodexCueActive(view.opts, 'phenology', cueId),
+      onBeforeConfirm: () => { clearPeek(view.UI, pageState); requestRender(true); },
+      toggleAction: () => {
+        if (!toggleStoryShareForUnlockedEntry(view.UI, view.opts, payload)) return false;
+        clearPeek(view.UI, pageState);
+        requestRender(true);
+        return true;
+      }
+    });
   }
 
   function phenologyCodexManual(view, pageState, requestRender) {

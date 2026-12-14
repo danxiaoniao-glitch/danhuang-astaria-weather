@@ -120,10 +120,12 @@ for (const domain of ['plant', 'material']) {
 
 test('plant and material codex detail edit actions carry the correct domain and entry', () => {
   const fs = require('node:fs');
-  const source = fs.readFileSync(require('node:path').join(__dirname, '../src/ui/pages/creatureCodexPage.js'), 'utf8');
-  assert.match(source, /renderEditEntryBtnHtml\(c, \{ domain: 'plant', entryId: pid, entry: selected \}\)/);
-  assert.match(source, /renderEditEntryBtnHtml\(c, \{ domain: 'material', entryId: selectedId, entry: selected \}\)/);
-  assert.match(source, /bindDetailEditEntryAction\(readerDiv, c, \{\s*domain: 'plant',[\s\S]*?entryId: pid/);
+  const path = require('node:path');
+  const creatureSource = fs.readFileSync(path.join(__dirname, '../src/ui/pages/creatureCodexPage.js'), 'utf8');
+  const materialSource = fs.readFileSync(path.join(__dirname, '../src/ui/pages/materialCodexPage.js'), 'utf8');
+  assert.match(creatureSource, /renderEditEntryBtnHtml\(c, \{ domain: 'plant', entryId: pid, entry: selected \}\)/);
+  assert.match(materialSource, /renderEditEntryBtnHtml\(c, \{ domain: 'material', entryId: selectedId, entry: selected \}\)/);
+  assert.match(creatureSource, /bindDetailEditEntryAction\(readerDiv, c, \{\s*domain: 'plant',[\s\S]*?entryId: pid/);
 });
 
 test('same-name plant and material saves target separate worldbook prefixes', async () => {

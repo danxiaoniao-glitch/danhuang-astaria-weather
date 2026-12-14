@@ -85,7 +85,7 @@ function createStudioCovenantHelper(deps) {
       const ck = Boolean(UI._covChecks[idx]);
       html += `<label class="aw-cov-clause${ck ? ' aw-cov-clause--on' : ''}" data-aw-cov-clause="${idx}">
         <input type="checkbox" ${ck ? 'checked' : ''} data-aw-cov-chk="${idx}">
-        <div><div style="font-weight:700;font-size:11.5px">${idx + 1}. ${esc(clause.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.45;font-size:10.8px">${esc(clause.desc)}</div></div>
+        <div><div style="font-weight:700;font-size:calc(11.5px * var(--aw-font-scale, 1))">${idx + 1}. ${esc(clause.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.45;font-size:calc(10.8px * var(--aw-font-scale, 1))">${esc(clause.desc)}</div></div>
       </label>`;
     });
 

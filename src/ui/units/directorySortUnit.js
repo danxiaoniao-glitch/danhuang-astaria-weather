@@ -574,13 +574,10 @@ module.exports = {
   normalizeCodexSortMode,
   resolveCodexDomainSortMode,
   setCodexDomainSortMode,
-  createCodexSortComparator,
   sortCodexDirectoryEntries,
   sortCodexDirectoryGroups,
   buildCodexSortControlSpec,
-  codexSearchFold,
   codexSearchNormalize,
-  codexSearchParseQuery,
   codexSearchEntryAliases,
   codexSearchBuildGeoTokens,
   codexSearchEvaluate

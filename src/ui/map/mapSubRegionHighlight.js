@@ -2,7 +2,7 @@
 // Rounded Convex Hull Envelope Geometry, Explicit Marker Attribution & #__aw_geo_svg__ Controller.
 
 const { esc, norm, stripParen, clampUi } = require('../host/domUtils');
-const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../catalog/geoCatalog');
 
 const AW_GEO_DRAFT_STORAGE_KEY = '__astaria_dev_subregion_lasso_drafts__';
 
@@ -977,8 +977,6 @@ const matchSubRegionMarkers = awGeoMatchSubRegionMarkers;
 
 module.exports = {
   AW_GEO_DRAFT_STORAGE_KEY,
-  AW_GEO_PALETTE,
-  AW_REGION_COLOR_FAMILIES,
   awGeoGetSubRegionColorStyle,
   registerAwGeoDevExtension,
   getAwGeoDevExtensionFactory,
@@ -986,19 +984,11 @@ module.exports = {
   awGeoPointInPolygon,
   awGeoPolygonArea,
   awGeoPolygonCentroid,
-  awGeoClipPolygonHalfPlane,
-  awGeoComputeSubRegionSeeds,
   awGeoComputeVoronoiCells,
-  computeConvexHull,
-  awGeoComputeConvexHull,
   computeSubRegionEnvelopePath,
-  awGeoComputeSubRegionEnvelopePath,
-  doesMarkerMatchKeyword,
   awGeoDoesMarkerMatchKeyword,
-  matchSubRegionMarkers,
   awGeoMatchSubRegionMarkers,
   awGeoLoadDraftsMap,
-  awGeoHasHighlightOverlay,
   awGeoHasActiveOverlay,
   createMapSubRegionHighlight
 };

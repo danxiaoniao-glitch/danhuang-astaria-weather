@@ -121,7 +121,7 @@ function ensureLightboxStyles(doc) {
     }
     #__aw_lightbox__ .aw-lb-close {
       flex-shrink: 0;
-      padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 11.5px; font-weight: 600;
+      padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size:calc(11.5px * var(--aw-font-scale, 1)); font-weight: 600;
       border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.48));
       background: color-mix(in srgb, var(--theme-surface-muted, rgba(255,255,255,0.08)) 80%, transparent);
       color: var(--theme-text-primary, #f5efe4);
@@ -133,7 +133,7 @@ function ensureLightboxStyles(doc) {
       #__aw_lightbox__ { padding: 10px; }
       #__aw_lightbox__ .aw-lb-card { max-width: 96vw; max-height: 92dvh; padding: 8px; }
       #__aw_lightbox__ .aw-lb-img { max-width: calc(96vw - 16px); max-height: 74dvh; }
-      #__aw_lightbox__ .aw-lb-cap { font-size: 11.5px; gap: 8px; }
+      #__aw_lightbox__ .aw-lb-cap { font-size:calc(11.5px * var(--aw-font-scale, 1)); gap: 8px; }
     }
   `;
   const styleHost = doc.head || doc.documentElement || doc.body;
@@ -784,7 +784,7 @@ function askCodexInStory(UI, opts, payload) {
       hostDiv.setAttribute('data-aw-codex-ask-dialog', '1');
       hostDiv.innerHTML = `<div class="aw-creature-confirm" role="dialog" aria-modal="true" aria-label="向正文提问" style="width:min(420px,calc(100% - 24px))">
         <div class="aw-card-title" style="margin-bottom:6px">向正文静默提问（不占用聊天输入框）</div>
-        <div class="aw-note-muted" style="margin-bottom:6px;font-size:10.5px">已默认排入下轮后台线索队列；你可点选快捷问法或微调提问后确认，或随时撤回。</div>
+        <div class="aw-note-muted" style="margin-bottom:6px;font-size:calc(10.5px * var(--aw-font-scale, 1))">已默认排入下轮后台线索队列；你可点选快捷问法或微调提问后确认，或随时撤回。</div>
         <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:7px">
           ${presets.map((pr, idx) => `<button type="button" class="aw-chip" style="justify-content:flex-start;height:auto;padding:4px 8px;white-space:normal;text-align:left;line-height:1.4" data-aw-codex-ask-preset="${idx}">${esc(pr)}</button>`).join('')}
         </div>
@@ -1274,11 +1274,9 @@ module.exports = {
   bindCodexIllustrationEvents,
   confirmCodexReset,
   readPureChassisGuard,
-  readActiveMemoShareName,
   CODEX_STORY_DIRECTIVE,
   isCodexCueActive,
   toggleCodexCue,
-  clearCodexCue,
   askCodexInStory,
   unlockAndShareCodexEntry,
   recordCodexManualEntry,

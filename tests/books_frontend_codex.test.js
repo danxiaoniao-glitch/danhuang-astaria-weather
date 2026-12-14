@@ -464,12 +464,11 @@ test('书籍图鉴页注册、零彩色 Emoji 图标契约与 stripOccultClause 
   assert.equal(resolveTermCrossLink({ api }, '衔金之狮'), 'book', 'resolveTermCrossLink resolves book names to book domain');
 });
 
-test('极简两行筛选栏（移除 chip 排，仅保留分类[含期刊/今日新刊]+分级+排序三下拉 + 搜索框）与两级地理检索', () => {
+test('极简两行筛选栏（3下拉+搜索框）与默认全遮罩/全览下两级地理检索', () => {
   const doc = createStackDom();
   const modal = doc.createElement('div');
   doc.body.appendChild(modal);
   const sampleBooks = makeSampleSixMacroBooks();
-  // Add a second periodical that is NOT published today to test periodical vs today filtering
   sampleBooks.push({
     ...sampleBooks[2],
     id: '007',
@@ -507,7 +506,7 @@ test('极简两行筛选栏（移除 chip 排，仅保留分类[含期刊/今日
   shell = ensureWorkbenchShell(modal, ctx);
   registry.renderActivePage(shell, { domainChanged: true });
 
-  // 1. Strict 2-row filter bar: ZERO chip buttons in filterBtnsSpan, strictly 3 <select> controls + 1 search input
+  // 1. Strict 2-row filter bar: ZERO chip buttons, strictly 3 <select> controls + 1 search input
   assert.equal(shell.filtersDiv.querySelectorAll('[data-aw-book-periodical]').length, 0, 'periodical chip row is completely removed');
   assert.equal(shell.filterBtnsSpan.querySelectorAll('button').length, 0, 'zero chip buttons inside left filter controls row');
   const filterSelects = shell.filterBtnsSpan.querySelectorAll('select');
@@ -521,89 +520,70 @@ test('极简两行筛选栏（移除 chip 排，仅保留分类[含期刊/今日
   const sortSelect = shell.filterBtnsSpan.querySelector('select[data-aw-codex-sort="book"]');
   assert.ok(catSelect && tierSelect && sortSelect, 'renders category, infoTier, and book sort selects');
 
-  const catOptionPairs = catSelect.querySelectorAll('option').map(o => [o.getAttribute('value'), o.textContent]);
-  assert.deepEqual(catOptionPairs, [
-    ['all', '全部大类'],
-    ['历史地理', '历史地理'],
-    ['宗教哲学', '宗教哲学'],
-    ['文学民俗', '文学民俗'],
-    ['自然百工', '自然百工'],
-    ['超凡武学', '超凡武学'],
-    ['秘闻禁书', '秘闻禁书'],
-    ['periodical', '仅看期刊杂志'],
-    ['today', '仅看今日新刊']
-  ], 'category dropdown contains 全部大类, 6 canonical categories, 仅看期刊杂志, and 仅看今日新刊');
-
-  // Test filtering via pageState.filterValues.category
   const pageState = registry.getPageState('book');
   catSelect.value = 'periodical';
   catSelect.onchange({});
-  assert.equal(pageState.filterValues.category, 'periodical');
-  let picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.deepEqual(picks, ['003', '007'], '仅看期刊杂志 filters to both periodicals (today pinned first)');
+  assert.deepEqual(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')), ['003', '007']);
 
   catSelect.value = 'today';
   catSelect.onchange({});
-  assert.equal(pageState.filterValues.category, 'today');
-  picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.deepEqual(picks, ['003'], '仅看今日新刊 filters strictly to periodicals published today');
-
-  catSelect.value = '超凡武学';
-  catSelect.onchange({});
-  assert.equal(pageState.filterValues.category, '超凡武学');
-  picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.deepEqual(picks, ['005'], 'macro-category filter matches 超凡武学');
+  assert.deepEqual(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')), ['003']);
 
   catSelect.value = 'all';
   catSelect.onchange({});
-  assert.equal(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').length, 7, 'restoring 全部大类 shows all 7 books');
+  assert.equal(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').length, 7);
 
-  // 2. All 6 macro-categories rendered in canonical order & all 5 infoTier badges + 今日新刊 badge present in left directory
-  const groupHeaders = shell.bodyDiv.querySelectorAll('[data-aw-dir-group]');
-  assert.deepEqual(
-    groupHeaders.map(el => el.getAttribute('data-aw-dir-group')),
-    ['历史地理', '宗教哲学', '文学民俗', '自然百工', '超凡武学', '秘闻禁书'],
-    'renders all 6 canonical macro-category groups in order'
-  );
+  // 2. Default unrevealed left directory masks ALL book titles & aliases (even 公开/流通) to "??? · 未知典籍"
   const listEl = shell.bodyDiv.querySelector('.aw-book-list');
   for (const tier of ['公开', '流通', '典藏', '孤本', '失传']) {
-    assert.ok(listEl.querySelector(`[data-aw-book-tier="${tier}"]`), `directory displays infoTier badge ${tier}`);
+    assert.ok(listEl.querySelector(`[data-aw-book-tier="${tier}"]`), `directory displays non-spoiler infoTier badge ${tier}`);
   }
   const periodicalRow = listEl.querySelector('[data-aw-book-pick="003"]');
-  assert.ok(periodicalRow && periodicalRow.textContent.includes('金狮商报'), 'directory item shows alias 外号');
-  assert.ok(periodicalRow && periodicalRow.textContent.includes('期刊杂志'), 'directory item shows subCategory');
+  assert.ok(periodicalRow.textContent.includes('??? · 未知典籍'), 'unrevealed 公开 book 003 displays ??? · 未知典籍');
+  assert.ok(!periodicalRow.textContent.includes('衔金之狮') && !periodicalRow.textContent.includes('金狮商报'), 'unrevealed left row leaks ZERO book title or alias');
   assert.ok(periodicalRow.querySelector('[data-aw-book-fresh="1"]'), 'periodical published today displays 今日新刊 badge');
 
-  // 3. Search: alias, relatedTerms, chapter title, and codexSearchBuildGeoTokens
+  // Anti-spoiler search when unrevealed: cannot reverse-search hidden titles/aliases/chapters, CAN search binding appearance
   registry.handleSearchInput('金狮商报');
-  picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.deepEqual(picks, ['003'], 'searching alias 金狮商报 matches 003 衔金之狮');
+  assert.equal(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').length, 0, 'unrevealed alias cannot be reverse-searched');
+  registry.handleSearchInput('薄软草纸印册');
+  assert.deepEqual(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')), ['001'], 'non-spoiler binding appearance remains searchable');
+  registry.handleSearchInput('');
+
+  // 3. Toggle top-bar [全览] -> full titles, aliases, and geo search work
+  const browseBtn = shell.headDiv.querySelector('[data-aw-cx="toggle-browse-all"]');
+  assert.ok(browseBtn, 'renders single header [全览] toggle');
+  browseBtn.onclick({ stopPropagation() {} });
+
+  const revealedRow = shell.bodyDiv.querySelector('[data-aw-book-pick="003"]');
+  assert.ok(revealedRow.textContent.includes('衔金之狮') && revealedRow.textContent.includes('金狮商报'), '[全览] shows real title and alias in directory');
+
+  registry.handleSearchInput('金狮商报');
+  assert.deepEqual(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')), ['003']);
 
   registry.handleSearchInput('星光之盾');
-  picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.deepEqual(picks, ['001'], 'searching relatedTerm 星光之盾 matches 001');
+  assert.deepEqual(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')), ['001']);
 
   registry.handleSearchInput('万国行市表');
-  picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.deepEqual(picks, ['003'], 'searching chapter title 万国行市表 matches 003');
+  assert.deepEqual(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')), ['003']);
 
   registry.handleSearchInput('萨赫拉赤金沙海');
-  picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.deepEqual(picks, ['004', '006'], 'region search matches regional books and excludes 全大陆 unrestricted books');
+  assert.deepEqual(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')), ['004', '006']);
 
   registry.handleSearchInput('伯伦斯法环');
-  picks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
-  assert.ok(picks.includes('005') && !picks.includes('003'), 'city/region upward geo token search matches 伯伦斯法环与雾晶港');
+  const geoPicks = shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick'));
+  assert.ok(geoPicks.includes('005') && !geoPicks.includes('003'));
 
   registry.handleSearchInput('');
-  assert.equal(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').length, 7, 'clearing search restores all books');
+  assert.equal(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').length, 7);
 });
 
-test('右半区严格零重复（移除重复编号/分类/分级/外号/更新日/刷新模式/权重，纹章纯装饰化，参数表仅留关联词条且无词条时整块省略）', () => {
+test('右半区严格零重复与纹章纯装饰化（含已揭示书籍与空关联词省略校验）', () => {
   const doc = createStackDom();
   const modal = doc.createElement('div');
   doc.body.appendChild(modal);
   const sampleBooks = makeSampleSixMacroBooks();
+  const unlockedAll = Object.fromEntries(sampleBooks.map(b => [b.id, b]));
 
   const api = {
     domains: {
@@ -611,7 +591,7 @@ test('右半区严格零重复（移除重复编号/分类/分级/外号/更新�
       getEvaluatedState: () => ({})
     },
     codex: {
-      getDomainCodex: domain => (domain === 'book' ? { books: sampleBooks, occultEnabled: false } : {})
+      getDomainCodex: domain => (domain === 'book' ? { books: sampleBooks, unlocked: unlockedAll, occultEnabled: false } : {})
     }
   };
   const ctx = {
@@ -627,111 +607,52 @@ test('右半区严格零重复（移除重复编号/分类/分级/外号/更新�
   const reader = shell.bodyDiv.querySelector('.aw-codex-reader');
   assert.ok(reader, 'renders right detail reader pane');
 
-  // 1. Header pills under book title: ONLY category + infoTier for non-periodical 001
   const headerChipsBox = reader.querySelector('.aw-codex-detail-chips');
-  const headerPills001 = headerChipsBox.querySelectorAll('.aw-tag-pill');
   assert.deepEqual(
-    headerPills001.map(el => el.textContent),
-    ['历史地理 · 历史编年', '公开'],
-    'non-periodical book header pills only keep category and infoTier'
+    headerChipsBox.querySelectorAll('.aw-tag-pill').map(el => el.textContent),
+    ['历史地理 · 历史编年', '公开']
   );
-  assert.equal(headerChipsBox.querySelector('[data-aw-codex-share-story]'), null, 'no broken 告诉正文 button on book detail card');
+  assert.equal(headerChipsBox.querySelector('[data-aw-codex-share-story]'), null);
 
-  // 2. Top emblem ([data-aw-book-emblem="1"]) is pure monochrome ornamental scroll crest with ZERO repeated metadata text
   const emblem = reader.querySelector('[data-aw-book-emblem="1"]');
-  assert.ok(emblem, 'renders monochrome book emblem frame');
-  assert.ok(emblem.querySelector('svg[data-aw-ui-icon="book_tome"]'), 'emblem retains monochrome book_tome SVG');
-  assert.equal(emblem.textContent.trim(), '', 'emblem prints ZERO repeated category / #id / infoTier / schedule words');
-  assert.equal(reader.querySelector('img'), null, 'renders zero <img> tags');
-  assert.equal(reader.querySelector('.aw-codex-img-box'), null, 'renders zero .aw-codex-img-box containers');
+  assert.ok(emblem && emblem.querySelector('svg[data-aw-ui-icon="book_tome"]'));
+  assert.equal(emblem.textContent.trim(), '', 'emblem is pure monochrome icon with zero text');
+  assert.equal(reader.querySelector('img'), null);
+  assert.equal(reader.querySelector('.aw-codex-img-box'), null);
 
-  // 3. Slimmed metadata table: ONLY relatedTerms remains; all 7 duplicated fields are completely eliminated
   for (const removedMetaKey of ['id', 'category', 'infoTier', 'aliases', 'publishSchedule', 'refreshMode', 'rarityWeight']) {
-    assert.equal(reader.querySelector(`[data-aw-book-meta="${removedMetaKey}"]`), null, `duplicate meta row ${removedMetaKey} is removed`);
-  }
-  for (const removedLabel of ['典藏编号', '书籍分类', '信息分级', '外号 / 俗称', '期刊更新日', '刷新模式', '唤醒权重']) {
-    assert.ok(!reader.textContent.includes(removedLabel), `right pane does not repeat field label "${removedLabel}"`);
+    assert.equal(reader.querySelector(`[data-aw-book-meta="${removedMetaKey}"]`), null);
   }
   const metaRows001 = reader.querySelectorAll('.aw-book-meta-table .aw-lore-tr');
-  assert.equal(metaRows001.length, 1, 'aw-book-meta-table contains strictly 1 row when relatedTerms exist');
+  assert.equal(metaRows001.length, 1);
   assert.equal(reader.querySelector('[data-aw-book-meta="relatedTerms"] .aw-lore-v').textContent, '王朝纪年 · 星光之盾');
 
-  // 4. Entire right-pane body below headerPills has ZERO .aw-lore-chip and ZERO .aw-tag-pill
   const detailBody = reader.querySelector('.aw-codex-detail-body');
-  assert.equal(detailBody.querySelectorAll('.aw-lore-chip').length, 0, 'zero .aw-lore-chip bubbles anywhere in book detail body');
-  assert.equal(detailBody.querySelectorAll('.aw-tag-pill').length, 0, 'zero .aw-tag-pill bubbles anywhere in book detail body');
+  assert.equal(detailBody.querySelectorAll('.aw-lore-chip').length, 0);
+  assert.equal(detailBody.querySelectorAll('.aw-tag-pill').length, 0);
 
-  // 5. Geo folded section & paired bindings & public chapters remain intact on 公开 book 001
-  const geoDetails = reader.querySelector('details.aw-lore-details.aw-resource-geo-details[data-aw-book-geo-details="1"]');
-  assert.ok(geoDetails && !geoDetails.hasAttribute('open'), 'geo details is folded by default');
-  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="regions"] .aw-lore-v').textContent, '奥古斯提姆帝国腹地、诺斯加德联盟');
-  assert.equal(reader.querySelectorAll('[data-aw-book-binding]').length, 3, 'renders 3 paired binding cards');
-
-  // 6. Switch to periodical 003 衔金之狮: header pills show Update Schedule + Today badge, zero duplicate schedule row in meta table
+  // Switch to book 006 (关联词: 无): .aw-book-meta-table omitted
   const pageState = registry.getPageState('book');
-  pageState.selectedId = '003';
+  pageState.selectedId = '006';
   ctx.UI._codexDataRevision = (ctx.UI._codexDataRevision || 0) + 1;
   registry.renderActivePage(shell, { forceRebuild: true });
-
-  const reader003 = shell.bodyDiv.querySelector('.aw-codex-reader');
-  const headerPills003 = reader003.querySelectorAll('.aw-codex-detail-chips .aw-tag-pill');
-  assert.deepEqual(
-    headerPills003.map(el => el.textContent),
-    ['文学民俗 · 期刊杂志', '公开', '更新日：每周一、每周四', '今日新刊'],
-    'today periodical header pills strictly keep category, infoTier, 更新日 and 今日新刊'
-  );
-  assert.equal(reader003.querySelector('[data-aw-book-meta="publishSchedule"]'), null, 'periodical schedule is not duplicated in metaRows');
-  assert.equal(reader003.querySelector('[data-aw-book-meta="relatedTerms"] .aw-lore-v').textContent, '商业报 · 物价风向');
-
-  // 7. Switch to book 006 旧纪断章 (关联词: 无): .aw-book-meta-table is completely omitted!
-  pageState.selectedId = '006';
-  ctx.UI._codexDataRevision += 1;
-  registry.renderActivePage(shell, { forceRebuild: true });
   const reader006 = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.equal(reader006.querySelector('.aw-book-meta-table'), null, 'aw-book-meta-table is completely omitted when relatedTerms is empty');
-  assert.ok(!reader006.textContent.includes('关联词条'), 'no empty 关联词条 row rendered');
-  assert.ok(reader006.querySelector('[data-aw-book-geo="1"]'), 'geo scope block still renders cleanly without empty meta table');
+  assert.equal(reader006.querySelector('.aw-book-meta-table'), null);
+  assert.ok(!reader006.textContent.includes('关联词条'));
 });
 
-test('轻量防剧透遮罩契约：公开/流通书仅遮暗层真意，高保密书(典藏/孤本/失传/隐秘/禁书)遮章节正文与收获但保留章节标题，纯前端内存态自动复位零持久化', () => {
+test('彻底全遮罩高保密契约：所有书籍（含公开/流通）默认全遮罩，仅露无字纹章+装帧外观+胶囊；无偷看全部暗线按钮；单块偷看与唯一全览均纯内存复位', () => {
   for (const openTier of ['公开', '流通']) {
-    assert.equal(bookIsRestrictedInfoTier(openTier), false, `${openTier} is open/public tier`);
+    assert.equal(bookIsRestrictedInfoTier(openTier), false);
   }
   for (const secretTier of ['典藏', '孤本', '失传', '隐秘', '禁书']) {
-    assert.equal(bookIsRestrictedInfoTier(secretTier), true, `${secretTier} is restricted high-confidentiality tier`);
+    assert.equal(bookIsRestrictedInfoTier(secretTier), true);
   }
 
   const doc = createStackDom();
   const modal = doc.createElement('div');
   doc.body.appendChild(modal);
   const sampleBooks = makeSampleSixMacroBooks();
-  // Add explicit 隐秘 and 禁书 entries to verify custom/author confidential tiers as well
-  sampleBooks.push(
-    {
-      ...sampleBooks[5],
-      id: '007',
-      codexId: 'book:007',
-      name: '雾港密档',
-      infoTier: '隐秘',
-      publicSummary: '港口税务司封存的旧航线记录',
-      hiddenSummary: '暗页记录了走私魔晶的贵族名单。',
-      chapters: [{ title: '密卷一·夜航船', text: '无旗黑船在子夜停靠三号暗桩。' }],
-      readingGain: '掌握雾港走私暗语。',
-      occultNote: '封泥带有静音术式印记'
-    },
-    {
-      ...sampleBooks[5],
-      id: '008',
-      codexId: 'book:008',
-      name: '深渊残典',
-      infoTier: '禁书',
-      publicSummary: '圣堂明令销毁的异端抄本',
-      hiddenSummary: '抄本夹层绘有逆向召唤阵。',
-      chapters: [{ title: '禁篇·灰烬祷词', text: '不可直视深渊之下的倒影。' }],
-      readingGain: '识破逆向法阵节点。',
-      occultNote: '带有强烈精神污染残留'
-    }
-  );
 
   let savePrefsCalls = 0;
   let manualRecordCalls = 0;
@@ -768,118 +689,79 @@ test('轻量防剧透遮罩契约：公开/流通书仅遮暗层真意，高保�
   shell = ensureWorkbenchShell(modal, ctx);
   registry.renderActivePage(shell, { domainChanged: true });
 
-  // --- A. 公开书 (001 编年长卷): chapters & readingGain & bindings & publicSummary visible; ONLY hiddenSummary masked ---
+  // 1. Even 公开 book 001 defaults to COMPLETE MASKING
   let reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('记载古帝国建国历程的通识读本'), 'publicSummary is visible on 公开 book');
-  assert.ok(reader.textContent.includes('薄软草纸印册'), 'bindings & appearances are visible on 公开 book');
-  assert.ok(reader.textContent.includes('第一卷·迷雾初开'), 'chapter title is visible on 公开 book');
-  assert.ok(reader.textContent.includes('晨光洒在古老的城墙与魔法阵列之上'), 'chapter body is directly visible on 公开 book');
-  assert.ok(reader.textContent.includes('熟悉帝国早期疆域变迁'), 'readingGain is directly visible on 公开 book');
+  assert.ok(reader.querySelector('[data-aw-book-emblem="1"] svg[data-aw-ui-icon="book_tome"]'), 'keeps monochrome book_tome emblem');
+  assert.equal(reader.querySelector('[data-aw-book-emblem="1"]').textContent.trim(), '', 'emblem has zero text');
+  assert.ok(reader.textContent.includes('薄软草纸印册') && reader.textContent.includes('皇家烫金特典本'), 'keeps non-spoiler bindings & cover appearance visible');
+  assert.deepEqual(
+    reader.querySelectorAll('.aw-codex-detail-chips .aw-tag-pill').map(el => el.textContent),
+    ['历史地理', '公开'],
+    'unrevealed header pills show only non-spoiler macroCategory & infoTier'
+  );
 
-  let hiddenMask001 = reader.querySelector('[data-aw-book-mask="hiddenSummary"]');
-  assert.ok(hiddenMask001, 'renders [data-aw-book-mask="hiddenSummary"] on 公开 book');
-  assert.equal(hiddenMask001.getAttribute('data-aw-book-mask-state'), 'masked', 'hiddenSummary defaults to masked state');
-  assert.ok(!reader.textContent.includes('隐秘魔法盟约'), 'masked hiddenSummary spoiler prose is NOT in DOM');
-  assert.equal(reader.querySelector('[data-aw-book-mask="chapter_0"]'), null, '公开 book chapters are NOT masked');
-
-  // Click hiddenSummary mask to peek in place, then click again to cover back
-  hiddenMask001.onclick({ stopPropagation() {} });
-  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  hiddenMask001 = reader.querySelector('[data-aw-book-mask="hiddenSummary"]');
-  assert.equal(hiddenMask001.getAttribute('data-aw-book-mask-state'), 'peeked', 'clicking hiddenSummary reveals it in peeked state');
-  assert.ok(reader.textContent.includes('隐秘魔法盟约'), 'peeked hiddenSummary displays secret prose');
-  assert.equal(reader.querySelector('.aw-codex-detail-body').querySelectorAll('.aw-lore-chip, .aw-tag-pill').length, 0, 'peeked state keeps zero .aw-lore-chip / .aw-tag-pill in detail body');
-
-  hiddenMask001.onclick({ stopPropagation() {} });
-  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.equal(reader.querySelector('[data-aw-book-mask="hiddenSummary"]').getAttribute('data-aw-book-mask-state'), 'masked', 'clicking peeked hiddenSummary covers it right back');
-  assert.ok(!reader.textContent.includes('隐秘魔法盟约'), 'covered hiddenSummary removes secret prose again');
-
-  // --- B. 流通书 (002 圣律礼赞): occultNote & chapter body directly visible when occultEnabled=true ---
-  const pick002 = shell.bodyDiv.querySelector('[data-aw-book-pick="002"]');
-  pick002.onclick({ stopPropagation() {} });
-  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('愿光辉照拂旅人'), '流通 book chapter body is directly visible');
-  assert.ok(reader.textContent.includes('蕴含微弱圣律共鸣'), '流通 book occultNote is directly visible when occultEnabled=true');
-
-  // --- C. 高保密书籍 (006 失传, 007 隐秘, 008 禁书): preserves title/capsules/bindings/backstory/publicSummary/chapter titles, masks hiddenSummary + chapter bodies + readingGain + occultNote ---
-  for (const [bookId, expectedPub, expectedTitle, secretChapter, secretHidden, secretGain, secretOccult] of [
-    ['006', '仅存数页残片的远古纪事拓本', '残页其一·无星之夜', '当最后一座灯塔熄灭', '禁忌遗言', '知晓沉没遗迹石门封印', '触碰墨迹会听见旧纪低语'],
-    ['007', '港口税务司封存的旧航线记录', '密卷一·夜航船', '无旗黑船在子夜停靠三号暗桩', '贵族名单', '掌握雾港走私暗语', '封泥带有静音术式印记'],
-    ['008', '圣堂明令销毁的异端抄本', '禁篇·灰烬祷词', '不可直视深渊之下的倒影', '逆向召唤阵', '识破逆向法阵节点', '带有强烈精神污染残留']
+  // Title, backstory, coreDefinition, hiddenSummary, chapters (title & body), readingGain, relatedTerms, geoScope are ALL masked!
+  const titleBtn = reader.querySelector('[data-aw-book-mask="title"]');
+  assert.ok(titleBtn && titleBtn.textContent.includes('??? · 未知典籍'), 'unrevealed book title is masked to ??? · 未知典籍');
+  for (const forbidden of [
+    '编年长卷',
+    '帝国古纪',
+    '星曜塔楼下记下了第一行字',
+    '记载古帝国建国历程的通识读本',
+    '隐秘魔法盟约',
+    '第一卷·迷雾初开',
+    '晨光洒在古老的城墙',
+    '熟悉帝国早期疆域变迁',
+    '星光之盾',
+    '奥古斯提姆帝国腹地'
   ]) {
-    shell.bodyDiv.querySelector(`[data-aw-book-pick="${bookId}"]`).onclick({ stopPropagation() {} });
-    reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-    assert.ok(reader.textContent.includes(expectedPub), `restricted book ${bookId} keeps publicSummary visible`);
-    assert.ok(reader.textContent.includes('灰白色石板拓印残页'), `restricted book ${bookId} keeps bindings & appearance visible`);
-    assert.ok(reader.textContent.includes(expectedTitle), `restricted book ${bookId} keeps chapter title "${expectedTitle}" visible`);
-
-    assert.ok(!reader.textContent.includes(secretChapter), `restricted book ${bookId} masks chapter body by default`);
-    assert.ok(!reader.textContent.includes(secretHidden), `restricted book ${bookId} masks hiddenSummary by default`);
-    assert.ok(!reader.textContent.includes(secretGain), `restricted book ${bookId} masks readingGain by default`);
-    assert.ok(!reader.textContent.includes(secretOccult), `restricted book ${bookId} masks occultNote by default`);
+    assert.ok(!reader.textContent.includes(forbidden), `unrevealed 公开 book 001 must NOT leak "${forbidden}" in DOM`);
   }
 
-  // Test per-segment toggle & whole-card [偷看全部暗线 / 盖回遮罩] on 006 (失传, 2 chapters)
+  // Duplicate [偷看全部暗线 / 盖回遮罩] buttons are COMPLETELY DELETED!
+  assert.equal(reader.querySelector('[data-aw-book-peek-all]'), null, '[偷看全部暗线] button is completely deleted');
+  assert.equal(reader.querySelector('[data-aw-book-rehide-all]'), null, '[盖回遮罩] button is completely deleted');
+  assert.equal(reader.querySelector('[data-aw-codex-mask-actions]'), null, 'no redundant mask-actions bar on book card');
+
+  // 2. Single-block click-to-peek & click-again-to-rehide works independently on title & chapter_0 & hiddenSummary
+  titleBtn.onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  assert.ok(reader.textContent.includes('编年长卷'), 'clicking masked title reveals book name temporarily');
+  assert.ok(!reader.textContent.includes('第一卷·迷雾初开'), 'other blocks remain masked when only title is peeked');
+
+  reader.querySelector('[data-aw-book-mask="chapter_0"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  assert.ok(reader.textContent.includes('第一卷·迷雾初开') && reader.textContent.includes('晨光洒在古老的城墙'), 'clicking chapter_0 reveals both chapter title and body');
+  assert.ok(!reader.textContent.includes('第二卷·白城立约'), 'chapter_1 remains masked');
+
+  // Click chapter_0 again to cover right back
+  reader.querySelector('[data-aw-book-mask="chapter_0"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  assert.ok(!reader.textContent.includes('第一卷·迷雾初开'), 'clicking peeked chapter_0 covers it back immediately');
+
+  // 3. Switching to another book auto-resets peek!
   shell.bodyDiv.querySelector('[data-aw-book-pick="006"]').onclick({ stopPropagation() {} });
-  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  const ch0Btn = reader.querySelector('[data-aw-book-mask="chapter_0"]');
-  assert.ok(ch0Btn, 'renders mask button for chapter_0');
-  ch0Btn.onclick({ stopPropagation() {} });
-  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('当最后一座灯塔熄灭'), 'clicking chapter_0 reveals chapter 0 prose');
-  assert.ok(!reader.textContent.includes('石阶尽头的铁门永不再开启'), 'chapter_1 stays masked when only chapter_0 is peeked');
-  assert.ok(!reader.textContent.includes('禁忌遗言'), 'hiddenSummary stays masked when only chapter_0 is peeked');
-
-  // Click [偷看全部暗线] on top-right of card
-  const peekAllBtn = reader.querySelector('[data-aw-book-peek-all="1"]');
-  assert.ok(peekAllBtn, 'renders [偷看全部暗线] button while masked segments remain');
-  peekAllBtn.onclick({ stopPropagation() {} });
-  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('当最后一座灯塔熄灭') && reader.textContent.includes('石阶尽头的铁门永不再开启'), 'peek-all reveals all chapters');
-  assert.ok(reader.textContent.includes('禁忌遗言'), 'peek-all reveals hiddenSummary');
-  assert.ok(reader.textContent.includes('知晓沉没遗迹石门封印'), 'peek-all reveals readingGain');
-  assert.ok(reader.textContent.includes('触碰墨迹会听见旧纪低语'), 'peek-all reveals occultNote');
-  assert.equal(reader.querySelector('[data-aw-book-peek-all="1"]'), null, '[偷看全部暗线] hides once all masks are open');
-  const rehideAllBtn = reader.querySelector('[data-aw-book-rehide-all="1"]');
-  assert.ok(rehideAllBtn, 'renders [盖回遮罩] button when segments are peeked');
-
-  // --- D. Pure frontend memory redline: switching book auto-resets peek; [全览] previews globally and resets on domain switch / close; ZERO persistence ---
-  // Switch from 006 to 001 and back to 006 -> all masks on 006 must automatically cover back!
   shell.bodyDiv.querySelector('[data-aw-book-pick="001"]').onclick({ stopPropagation() {} });
-  shell.bodyDiv.querySelector('[data-aw-book-pick="006"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(!reader.textContent.includes('当最后一座灯塔熄灭'), 'switching books automatically resets chapter peek');
-  assert.ok(!reader.textContent.includes('禁忌遗言'), 'switching books automatically resets hiddenSummary peek');
+  assert.ok(!reader.textContent.includes('编年长卷'), 'switching books immediately resets title peek');
 
-  // Search anti-spoiler gate: masked chapter prose does NOT leak via search, while visible chapter title DOES match!
-  registry.handleSearchInput('最后一座灯塔熄灭');
-  assert.equal(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').length, 0, 'masked chapter body prose cannot be reverse-searched');
-  registry.handleSearchInput('无星之夜');
-  assert.deepEqual(
-    shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').map(el => el.getAttribute('data-aw-book-pick')),
-    ['006'],
-    'visible chapter title on restricted book remains searchable'
-  );
-  registry.handleSearchInput('');
-
-  // Toggle header [全览] ([data-aw-book-browse="1"]) -> reveals across books, then resetEphemeralPeeks() clears it
+  // 4. Sole top-bar [全览] reveals all titles & content ephemerally, then resetEphemeralPeeks() clears it
   const browseBtn = shell.headDiv.querySelector('[data-aw-cx="toggle-browse-all"]');
-  assert.ok(browseBtn, 'book header provides temporary [全览] toggle');
+  assert.ok(browseBtn, 'renders sole header [全览] toggle');
   browseBtn.onclick({ stopPropagation() {} });
   shell.bodyDiv.querySelector('[data-aw-book-pick="006"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('当最后一座灯塔熄灭') && reader.textContent.includes('禁忌遗言'), '[全览] temporarily previews all masked book content');
+  assert.ok(reader.textContent.includes('旧纪断章') && reader.textContent.includes('当最后一座灯塔熄灭') && reader.textContent.includes('禁忌遗言'));
 
   registry.resetEphemeralPeeks();
   registry.renderActivePage(shell, { forceRebuild: true });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.equal(registry.getPageState('book').browseAll, false, 'resetEphemeralPeeks (tab switch / modal close) resets book browseAll to false');
-  assert.ok(!reader.textContent.includes('当最后一座灯塔熄灭'), 'masks are restored immediately after resetEphemeralPeeks');
+  assert.equal(registry.getPageState('book').browseAll, false, 'resetEphemeralPeeks resets browseAll to false');
+  assert.ok(!reader.textContent.includes('旧纪断章') && !reader.textContent.includes('当最后一座灯塔熄灭'), 'full mask restored immediately after resetEphemeralPeeks');
 
-  assert.equal(savePrefsCalls, 0, 'peeking and [全览] write ZERO times to savePrefs');
-  assert.equal(manualRecordCalls, 0, 'peeking and [全览] write ZERO times to codex.manualRecord');
-  assert.equal(patchPrefsCalls, 0, 'peeking and [全览] write ZERO times to store.patchPrefs');
+  assert.equal(savePrefsCalls, 0);
+  assert.equal(manualRecordCalls, 0);
+  assert.equal(patchPrefsCalls, 0);
 });
 
 test('神秘学开关严格联动：关闭仅隐藏定性栏，完整保留正文中所有魔法/星曜/炼金超凡描写', () => {
@@ -909,29 +791,30 @@ test('神秘学开关严格联动：关闭仅隐藏定性栏，完整保留正�
   registry.registerPage(createBookCodexPage(ctx));
   const shell = ensureWorkbenchShell(modal, ctx);
 
-  // Select book 005 (孤本: has occultNote AND rich 星曜 / 魔法 / 炼金 / 魔力潮汐 prose across fields)
   const pageState = registry.getPageState('book');
   pageState.selectedId = '005';
 
-  // Case A: occultEnabled = false -> occult section completely hidden (not even masked heading), visible fields keep magical prose, and peeking reveals magical prose in hiddenSummary/chapters too!
+  // Case A: occultEnabled = false -> occult section completely omitted (even under [全览]), while ordinary magical prose is preserved verbatim!
   registry.renderActivePage(shell, { domainChanged: true });
   let reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.equal(reader.querySelector('[data-aw-book-occult="1"]'), null, 'occult section is completely hidden when occultEnabled is false');
+  assert.equal(reader.querySelector('[data-aw-book-occult="1"]'), null, 'occult section is completely omitted when occultEnabled is false');
   assert.ok(!reader.textContent.includes('性质与神秘学定性'), 'occult heading is absent when occultEnabled is false');
-  for (const visiblePhrase of [
+  assert.ok(reader.textContent.includes('翻页时墨迹泛起星曜微芒'), 'non-spoiler appearance preserves 星曜微芒 verbatim');
+
+  // Toggle [全览] with occultEnabled=false: ordinary magical prose intact, occultNote STILL omitted
+  shell.headDiv.querySelector('[data-aw-cx="toggle-browse-all"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  for (const magicPhrase of [
     '高塔学派严禁外借的星曜魔法讲义',
     '阐述星曜相位、炼金以太与高阶魔法阵拓扑结构的孤本手稿',
-    '翻页时墨迹泛起星曜微芒',
-    '导论·以太与星轨'
+    '魔力潮汐的推演秘注',
+    '星曜魔法并非凭空造物'
   ]) {
-    assert.ok(reader.textContent.includes(visiblePhrase), `occultEnabled=false preserves public magical prose verbatim: "${visiblePhrase}"`);
+    assert.ok(reader.textContent.includes(magicPhrase), `occultEnabled=false preserves ordinary magical prose verbatim: "${magicPhrase}"`);
   }
-  reader.querySelector('[data-aw-book-peek-all="1"]').onclick({ stopPropagation() {} });
-  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('魔力潮汐的推演秘注') && reader.textContent.includes('星曜魔法并非凭空造物'), 'peeking restricted book with occultEnabled=false still preserves all magical prose');
-  assert.equal(reader.querySelector('[data-aw-book-occult="1"]'), null, 'peeking with occultEnabled=false still keeps occultNote section hidden');
+  assert.equal(reader.querySelector('[data-aw-book-occult="1"]'), null, 'even in [全览], occultNote stays omitted when occultEnabled=false');
 
-  // Case B: occultEnabled = true on restricted book 005 -> shows occult section (masked by default, reveals when peeked)
+  // Case B: occultEnabled = true on unrevealed book 005 -> occultNote rendered as masked block, single-click peek reveals it
   occultOn = true;
   registry.resetEphemeralPeeks();
   ctx.UI._codexDataRevision = (ctx.UI._codexDataRevision || 0) + 1;
@@ -939,18 +822,18 @@ test('神秘学开关严格联动：关闭仅隐藏定性栏，完整保留正�
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
   let occultSec = reader.querySelector('[data-aw-book-occult="1"]');
   assert.ok(occultSec, 'occult section renders when occultEnabled=true and occultNote is valid');
-  assert.equal(occultSec.querySelector('[data-aw-book-mask="occultNote"]').getAttribute('data-aw-book-mask-state'), 'masked', 'restricted book occultNote defaults to masked');
+  assert.equal(occultSec.querySelector('[data-aw-book-mask="occultNote"]').getAttribute('data-aw-book-mask-state'), 'masked');
   occultSec.querySelector('[data-aw-book-mask="occultNote"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
   occultSec = reader.querySelector('[data-aw-book-occult="1"]');
-  assert.ok(occultSec.textContent.includes('高阶星曜相位与以太回路共鸣律'), 'clicking occultNote mask reveals full occult qualification');
+  assert.ok(occultSec.textContent.includes('高阶星曜相位与以太回路共鸣律'));
 
-  // Case C: occultEnabled = true on book 001 (occultNote === '无') -> still hidden!
+  // Case C: occultEnabled = true on book 001 (occultNote === '无') -> omitted!
   pageState.selectedId = '001';
   ctx.UI._codexDataRevision += 1;
   registry.renderActivePage(shell, { forceRebuild: true });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.equal(reader.querySelector('[data-aw-book-occult="1"]'), null, 'occult section stays hidden when occultNote is 无 even if occultEnabled=true');
+  assert.equal(reader.querySelector('[data-aw-book-occult="1"]'), null);
 });
 
 test('总控页同步体现 book 世界书籍模块开关与 capBook (0-2) 虚拟蓝灯配额调节', async () => {

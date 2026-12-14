@@ -71,7 +71,7 @@ const {
 } = require('../src/ui/units/schemaFormUnit');
 const { createTokenStatsHelper } = require('../src/ui/units/tokenStatsUnit');
 const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
-const { createDevStudioController } = require('../src/ui/pages/devStudioSubview');
+const { createDevStudioController } = require('../src/ui/studio/devStudioSubview');
 const { createMapHudPanels } = require('../src/ui/map/mapHudPanels');
 const { ensureUiStyles } = require('../src/ui/styles/uiStyles');
 
@@ -4823,7 +4823,7 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
   const stageGTest = require('node:test');
   const { setImmediate: nextTurn } = require('node:timers/promises');
   const { createAuthoringRegistry } = require('../src/authoringRegistry');
-  const { createDevStudioController } = require('../src/ui/pages/devStudioSubview');
+  const { createDevStudioController } = require('../src/ui/studio/devStudioSubview');
   const { formatLoreSections, formatLoreJournalHtml, extractLoreFragmentList, formatLoreFragmentSections } = require('../src/ui/units/loreArticleUnit');
   const { parseLoreEntries } = require('../src/loreScanner');
   const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
@@ -6300,7 +6300,7 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
 });
 
 runTest('plant probability frontend :: backend fractions use the unified 本区概率 label', 'no weight recomputation or channel jargon; materials never show random probability', () => {
-  const { creatureResourceProbability, creatureResourceChannelBadge, creatureResourceBuildDirectoryItem } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const { creatureResourceProbability, creatureResourceChannelBadge, creatureResourceBuildDirectoryItem } = require('../src/ui/units/creatureResourceUnit');
   const resource = { weight: .22, totalWeight: .3, probability: .2493, wildAppearChance: .34, poolShare: .7333, randomPoolEligible: true };
   const presentation = { probFrac: .2493, guaranteedHere: false, probabilityReason: 'wild_random', admission: { channel: 'plant_pool' }, rarityLabel: '奇珍', rarityLabelSource: 'weight' };
   assert.strictEqual(creatureResourceProbability(resource, presentation), .2493, 'presentation probability wins over misleading weight/totalWeight');
@@ -6455,7 +6455,7 @@ runTest('W3 step-5b :: settings remove the phenology placeholder and material em
   assert.ok(settings.includes("rows.push(['material'"));
 
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
-  const { createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { createMaterialCodexPage } = require('../src/ui/pages/materialCodexPage');
   const doc = createMockDocument();
   doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
   const modal = doc.createElement('div'); doc.body.appendChild(modal);
@@ -6687,7 +6687,8 @@ runTest('W3 unification gate :: all 5 codex domains enforce identical 7-slot det
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
   const { createWeatherCodexPage } = require('../src/ui/pages/weatherCodexPage');
   const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
-  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+const { createMaterialCodexPage } = require('../src/ui/pages/materialCodexPage');
   const { w3ReadEntity } = require('../src/loreScanner');
 
   const plantRaw = {
@@ -6903,7 +6904,8 @@ runTest('W3 unification gate :: all 5 codex domains enforce identical 7-slot det
 
 runTest('W3 unification gate :: plant and material mask narrative sections under subheadings and support per-section & entry peek', 'preserves 背后的故事 and 特性与用途 subheadings while masking prose until peeked', () => {
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
-  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { createMaterialCodexPage } = require('../src/ui/pages/materialCodexPage');
   const { w3ReadEntity } = require('../src/loreScanner');
 
   const plantEntry = w3ReadEntity({
@@ -7218,7 +7220,7 @@ runTest('W3 DTO bus :: companion directory, summary and unified ndim radar share
 });
 
 runTest('W3 DTO bus :: plant summary prefers authored geography and explains soft terrain affinity', 'shows precise places/subregions and soft multiplier without claiming a hard gate', () => {
-  const { creatureResourceBuildPublicSummaryHtml } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const { creatureResourceBuildPublicSummaryHtml } = require('../src/ui/units/creatureResourceUnit');
   const entry = { id: 'plant:dto', name: '霜港药草', subkind: 'plant', fields: { '出现大区': '错误父大区', '出现子区': '错误子区', '出现城市/区域': '错误城市', '出现地貌': '雪山' } };
   const presentation = {
     probFrac: .2493, guaranteedHere: false, activeHere: true, randomPoolEligible: true,
@@ -7287,7 +7289,8 @@ runTest('W3 category bus :: 魔造使魔, 魔造生物 and 人造造物 normaliz
 
 runTest('W3 unification gate :: unrevealed category dropdown, directory rows, and detail tags strip hyphenated subtype spoilers', 'collapses hyphenated categories to pure macro-categories and reveals full classification only after unlock/peek', () => {
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
-  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { createMaterialCodexPage } = require('../src/ui/pages/materialCodexPage');
   const { w3ReadEntity } = require('../src/loreScanner');
 
   const p1 = w3ReadEntity({
@@ -7663,7 +7666,7 @@ runTest('W3 R3.5 sort unit :: five domains and custom pages share the sort contr
   const pageContracts = [
     ['../src/ui/pages/weatherCodexAdapter.js', 'weather'],
     ['../src/ui/pages/creatureCodexPage.js', 'creature'],
-    ['../src/ui/pages/creatureResourceCodexUnit.js', 'material'],
+    ['../src/ui/pages/materialCodexPage.js', 'material'],
     ['../src/ui/pages/phenologyCodexPage.js', 'phenology']
   ];
   for (const [file, domainId] of pageContracts) {
@@ -8223,8 +8226,9 @@ runTest('Stage 1 sync :: occult system defaults off across master, plant, materi
   const { createInitialUiState } = require('../src/ui/host/domUtils');
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
   const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
-  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
-  const { creatureResourceReadOccultEnabledFlag } = require('../src/ui/pages/creatureResourceCodexUnit');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { createMaterialCodexPage } = require('../src/ui/pages/materialCodexPage');
+  const { creatureResourceReadOccultEnabledFlag } = require('../src/ui/units/creatureResourceUnit');
   const { w3ReadEntity } = require('../src/loreScanner');
 
   assert.strictEqual(creatureResourceReadOccultEnabledFlag({}, {}), false, 'resource reader defaults to false without configuration');
@@ -10018,3 +10022,42 @@ console.log(`\n=== ui_units_registry.test.js: ${passed} passed, ${failed} failed
 if (failed > 0) {
   process.exit(1);
 }
+
+// === P0-3 & P0-4 Frontend Architecture Gates ===
+(function testFrontendP0ArchitectureGates() {
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const rootDir = pathMod.resolve(__dirname, '..');
+  const walk = dir => {
+    const out = [];
+    for (const ent of fsMod.readdirSync(dir, { withFileTypes: true })) {
+      const full = pathMod.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walk(full));
+      else if (ent.isFile() && ent.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  };
+  const feFiles = [
+    pathMod.join(rootDir, 'src/ui.js'),
+    pathMod.join(rootDir, 'src/icons.js'),
+    pathMod.join(rootDir, 'src/textFloat.js'),
+    pathMod.join(rootDir, 'src/memoBook.js'),
+    ...walk(pathMod.join(rootDir, 'src/ui'))
+  ];
+  const regionViolations = [];
+  const emojiViolations = [];
+  const emojiRe = /[\u{1F300}-\u{1FAFF}]/u;
+  for (const f of feFiles) {
+    const src = fsMod.readFileSync(f, 'utf8');
+    const rel = pathMod.relative(rootDir, f).replace(/\\/g, '/');
+    if (/require\(['"][^'"]*\/regions['"]\)/.test(src)) regionViolations.push(rel);
+    if (emojiRe.test(src)) emojiViolations.push(rel);
+  }
+  const memoStorageSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/memoStorage.js'), 'utf8');
+  if (emojiRe.test(memoStorageSrc)) emojiViolations.push('src/memoStorage.js');
+  assert.deepStrictEqual(regionViolations, [], 'Frontend must not require stateful src/regions.js: ' + regionViolations.join(', '));
+  assert.deepStrictEqual(emojiViolations, [], 'Frontend and memoStorage must have zero color emojis: ' + emojiViolations.join(', '));
+  const iconsSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/icons.js'), 'utf8');
+  assert.ok(!/\bEMOJI_MAP\b/.test(iconsSrc), 'src/icons.js must not retain zombie EMOJI_MAP');
+  console.log('[PASS] P0-3 & P0-4 Frontend Architecture Gates (zero regions.js, zero color emoji, zero EMOJI_MAP)');
+})();

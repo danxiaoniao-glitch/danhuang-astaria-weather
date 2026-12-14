@@ -1,10 +1,4 @@
-// Custom parchment/engrave-style monochrome & tinted SVG weather icons + Emoji fallback + Moon phase SVG
-
-const EMOJI_MAP = {
-  sun: '☼', clear_night: '☾', partly: '☁', cloudy: '☁', fog: '≋', wind: '≋',
-  rain: '☂', thunder: 'ϟ', snow: '✳', sand_heat: '☼', celestial: '✦', magic: '◇',
-  grace: '♧', sovereign: '♛', disaster: '△', comet: '✦'
-};
+// Custom parchment/engrave-style monochrome & tinted SVG weather icons + Moon phase SVG
 
 const SVG_PATHS = {
   sun: '<circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8"/>',
@@ -82,7 +76,13 @@ const UI_ICON_PATHS = {
   stk_butterfly: '<path d="M12 6v12M10.2 4.2 12 6l1.8-1.8"/><path d="M12 8.5C8.5 5 4 6.2 4.5 10c.4 2.5 3.5 3.2 7.5 2.2-3.5 1.2-5.5 3.5-4.2 5.6 1.2 1.9 4.2.8 6.2-2.8"/><path d="M12 8.5c3.5-3.5 8-2.3 7.5 1.5-.4 2.5-3.5 3.2-7.5 2.2 3.5 1.2 5.5 3.5 4.2 5.6-1.2 1.9-4.2.8-6.2-2.8"/>',
   stk_footprints: '<ellipse cx="8.5" cy="14.5" rx="2.1" ry="3.2" transform="rotate(-12 8.5 14.5)"/><circle cx="7" cy="9.6" r=".8"/><circle cx="8.6" cy="9.2" r=".8"/><circle cx="10.2" cy="9.8" r=".8"/><ellipse cx="15.5" cy="10.5" rx="2.1" ry="3.2" transform="rotate(12 15.5 10.5)"/><circle cx="14" cy="5.8" r=".8"/><circle cx="15.6" cy="5.2" r=".8"/><circle cx="17.2" cy="5.8" r=".8"/>',
   stk_ribbon: '<path d="M12 11c-2.8-3.2-6.8-3.8-7.5-1.2-.7 2.6 3.2 3.8 7.5 1.2Z"/><path d="M12 11c2.8-3.2 6.8-3.8 7.5-1.2.7 2.6-3.2 3.8-7.5 1.2Z"/><circle cx="12" cy="11" r="1.4"/><path d="M10.8 12.2 7.5 20l2.4-1.2 1.3 2 1.2-6.5M13.2 12.2 16.5 20l-2.4-1.2-1.3 2-1.2-6.5"/>',
-  stk_starbadge: '<path d="m12 2.5 2.2 5.8 5.8-2.3-2.3 5.8 5.8 2.2-5.8 2.2 2.3 5.8-5.8-2.3L12 21.5 9.8 15.7 4 18l2.3-5.8L2.5 10l5.8-2.2L6 2l5.8 2.3Z"/><circle cx="12" cy="12" r="2.2"/>'
+  stk_starbadge: '<path d="m12 2.5 2.2 5.8 5.8-2.3-2.3 5.8 5.8 2.2-5.8 2.2 2.3 5.8-5.8-2.3L12 21.5 9.8 15.7 4 18l2.3-5.8L2.5 10l5.8-2.2L6 2l5.8 2.3Z"/><circle cx="12" cy="12" r="2.2"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
+  hammer_pick: '<path d="m14 6 4 4M4 20l9-9M11 4l3-1 6 6-1 3-3-1-4-4-1-3Z"/>',
+  resize_se: '<path d="M7 7l10 10M17 11v6h-6"/>',
+  resize_sw: '<path d="M17 7L7 17M7 11v6h6"/>',
+  resize_ne: '<path d="M7 17L17 7M11 7h6v6"/>',
+  move_cross: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'
 };
 
 const ICON_COLORS = {
@@ -107,11 +107,7 @@ const ICON_COLORS = {
 function renderWeatherIcon(key, mode, size) {
   const sz = size || 16;
   const k = SVG_PATHS[key] ? key : 'magic';
-  if (mode === 'emoji') {
-    const em = EMOJI_MAP[k] || '✦';
-    return `<span class="aw-icon-emoji" style="font-size:${Math.round(sz * 0.92)}px;line-height:1">${em}</span>`;
-  }
-  const isMono = mode === 'mono' || mode === 'ink';
+  const isMono = mode === 'mono' || mode === 'ink' || mode === 'emoji';
   const color = isMono ? 'currentColor' : (ICON_COLORS[k] || 'currentColor');
   return `<svg class="aw-icon-svg" data-aw-icon-mode="${isMono ? 'mono' : 'color'}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_PATHS[k]}</svg>`;
 }
@@ -138,7 +134,6 @@ function renderMoonDot(illum, tint) {
 }
 
 module.exports = {
-  EMOJI_MAP,
   SVG_PATHS,
   UI_ICON_PATHS,
   renderUiIcon,

@@ -1,3 +1,4 @@
+const { createMapPrefsBridge } = require('./mapPrefsBridgeUnit');
 // Map SVG climate veil, dynamic weather FX particle canvas, 15-region badges,
 // map overlay layer lifecycle, and bottom-left Astaria celestial resonance bar.
 
@@ -75,8 +76,9 @@ function createMapVeilAndFx(ctx) {
     if (typeof c.renderAll === 'function') c.renderAll(force);
   }
 
+  const prefsBridge = createMapPrefsBridge(c);
   function savePrefs() {
-    if (typeof c.savePrefs === 'function') c.savePrefs();
+    prefsBridge.savePrefs();
   }
 
   function editingTarget(key) {
@@ -995,7 +997,7 @@ function createMapVeilAndFx(ctx) {
       html += '<div class="aw-astro-card" data-aw-ephemeris="1">';
       html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
       html += `<span class="aw-astro-title">${esc(ephemeris.title || '菲佬实时星历')}</span>`;
-      html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
+      html += `<span style="margin-left:auto;font-size:calc(10px * var(--aw-font-scale, 1));opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
       if (!UI.astroCollapsed) {
         html += '<div class="aw-astro-body">';
         html += `<div class="aw-astro-meta"><span>${esc(benchmark.timeText || '—')}</span><span>天幕：${esc(benchmark.skyText || '—')}</span><span>观测地：${esc(benchmark.siteText || '—')}</span></div>`;
@@ -1043,7 +1045,7 @@ function createMapVeilAndFx(ctx) {
         </span>`;
         html += `<span class="aw-tag-pill" title="近期星象">${esc(nextTag)}</span>`;
       }
-      html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span>`;
+      html += `<span style="margin-left:auto;font-size:calc(10px * var(--aw-font-scale, 1));opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span>`;
       html += '</div>';
       if (!UI.astroCollapsed) {
         html += '<div class="aw-astro-body">';
@@ -1193,6 +1195,5 @@ function createMapVeilAndFx(ctx) {
 }
 
 module.exports = {
-  VEIL_PALETTE,
   createMapVeilAndFx
 };

@@ -25,7 +25,7 @@ const { getAwStudioCss } = require('../src/ui/styles/studioStyles');
 const { runStudioSaveTransaction } = require('../src/ui/studio/studioShared');
 const { createStudioCovenantHelper } = require('../src/ui/studio/covenantSubview');
 const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
-const { creatureResourceCreateMaterialCodexPage } = require('../src/ui/pages/creatureResourceCodexUnit');
+const { creatureResourceCreateMaterialCodexPage } = require('../src/ui/pages/materialCodexPage');
 const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
 const { createWeatherCodexPage } = require('../src/ui/pages/weatherCodexPage');
 
@@ -381,4 +381,35 @@ test('UX Fix 3 (§247§): material/plant「特性与用途」stacks sub-heading 
     codexCss.includes('.aw-creature-items { display: grid; gap: 9px; }'),
     'aw-creature-items provides comfortable 9px spacing between items'
   );
+});
+
+test('Frontend P0-2: Z_LAYER MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL & zero #8b3a2b residue', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  assert.ok(Z_LAYER.MEMO_DRAG_PROXY > Z_LAYER.MEMO_BOOK, 'MEMO_DRAG_PROXY must stay above MEMO_BOOK');
+  assert.ok(Z_LAYER.MEMO_BOOK > Z_LAYER.CODEX_MODAL, 'MEMO_BOOK must stay above CODEX_MODAL');
+  assert.ok(Z_LAYER.MEMO_TOAST > Z_LAYER.TOAST, 'MEMO_TOAST must stay above TOAST');
+  const rootDir = path.resolve(__dirname, '..');
+  const walkJs = dir => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walkJs(full));
+      else if (ent.isFile() && ent.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  };
+  const feFiles = [
+    path.join(rootDir, 'src/ui.js'),
+    path.join(rootDir, 'src/icons.js'),
+    path.join(rootDir, 'src/textFloat.js'),
+    path.join(rootDir, 'src/memoBook.js'),
+    ...walkJs(path.join(rootDir, 'src/ui'))
+  ];
+  const hits = [];
+  for (const f of feFiles) {
+    const src = fs.readFileSync(f, 'utf8');
+    if (/#8b3a2b/i.test(src)) hits.push(path.relative(rootDir, f));
+  }
+  assert.deepEqual(hits, [], 'Frontend files must not contain #8b3a2b dark red-brown fallback: ' + hits.join(', '));
 });

@@ -1,5 +1,6 @@
 const { createWeatherCodexPage } = require('./weatherCodexPage');
-const { createCreatureCodexPage, createMaterialCodexPage } = require('./creatureCodexPage');
+const { createCreatureCodexPage } = require('./creatureCodexPage');
+const { createMaterialCodexPage } = require('./materialCodexPage');
 const { createPhenologyCodexPage } = require('./phenologyCodexPage');
 const { createBookCodexPage } = require('./bookCodexPage');
 const { createMasterControlCodexPage } = require('./masterControlCodexPage');

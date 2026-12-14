@@ -8,7 +8,7 @@ const {
   studioFocusRawLine,
   studioBindRawEditorAndDiagnostics,
   renderStudioExportedJsonBlock,
-  xsmYamlMerge
+  xsmRuleDtoMerge
 } = require('./studioShared');
 
 function creaturePreviewMaskValue(val, placeholder, masked) {
@@ -133,7 +133,7 @@ function creaturePreviewRender(previewEl, form, UI, opts, buildPayload, renderAg
     onRawChange: (nextRaw, rawEditorEl) => {
       const reInspected = studioInspectEntry('creature', { name: cf.name, comment: entryTitle, content: nextRaw }, opts);
       if (reInspected) {
-        cf._baselineExplicitRule = xsmYamlMerge(reInspected.explicitRule || {});
+        cf._baselineExplicitRule = xsmRuleDtoMerge(reInspected.explicitRule || {});
         cf._sourceFormat = reInspected.sourceFormat || 'plain';
         cf._sources = reInspected.sources || {};
         cf._sourceDiagnostics = reInspected.diagnostics || [];

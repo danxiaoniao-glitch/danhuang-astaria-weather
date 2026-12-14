@@ -1,19 +1,10 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
-const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioClearRawSourceCache, studioWorldbookDlcTitle, studioReadWorldbookRowTitle } = require('../studio/studioShared');
-const { createStudioCovenantHelper } = require('../studio/covenantSubview');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('../../catalog/worldbookTitleCatalog');
+const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioClearRawSourceCache } = require('./studioShared');
+const { createStudioCovenantHelper } = require('./covenantSubview');
 const { createStudioPluginRegistry } = require('../registry/studioPluginRegistry');
-const { registerBuiltinStudioPlugins, studioAuthoringDomainList } = require('../studio/studioBuiltinPlugins');
-
-const STUDIO_WEATHER_TIER_TEXT = {
-  region: '大区 自然 奇观 地域',
-  celestial: '星穹 星象',
-  micro: '微观 奇幻 瞬间',
-  mana: '魔力 元素',
-  grace: '神恩 恩典',
-  sovereign: '尊位 主权 余波',
-  disaster: '灾厄'
-};
+const { registerBuiltinStudioPlugins, studioAuthoringDomainList } = require('./studioBuiltinPlugins');
 
 function ensureStudioLoadSearchMap(UI) {
   if (!UI.devLoadSearchByDomain || typeof UI.devLoadSearchByDomain !== 'object') {
@@ -365,7 +356,7 @@ function createDevStudioController(ctx) {
       </div>
       ${UI.devImportOpen ? `<div class="aw-dev-import-panel">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <input type="file" accept=".json" data-aw-dev-import-file="1" style="font-size:10.5px">
+          <input type="file" accept=".json" data-aw-dev-import-file="1" style="font-size:calc(10.5px * var(--aw-font-scale, 1))">
           <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-import-apply="1">解析并回填表单</button>
         </div>
         <textarea class="aw-dev-ta" data-aw-dev-import-text="1" placeholder="粘贴标准 SillyTavern 世界书 JSON 或单条内容...">${esc(UI.devImportText || '')}</textarea>
@@ -600,10 +591,10 @@ function createDevStudioController(ctx) {
             const parsedBook = JSON.parse(rawJson.replace(/^\uFEFF/u, ''));
             const rawRows = Array.isArray(parsedBook) ? parsedBook : Object.values((parsedBook && parsedBook.entries) || {});
             const manifestRows = rawRows.filter(r =>
-              r && Number(r.uid) === 0 && studioWorldbookDlcTitle(studioReadWorldbookRowTitle(r)).startsWith('[DLC][系统定义][')
+              r && Number(r.uid) === 0 && worldbookDlcTitle(readWorldbookRowTitle(r)).startsWith('[DLC][系统定义][')
             );
             manifestSourceEntry = (imported?.manifest?.id && manifestRows.find(r => String(r.content || '').includes(`"${imported.manifest.id}"`)))
-              || (imported?.manifest?.label && manifestRows.find(r => studioWorldbookDlcTitle(studioReadWorldbookRowTitle(r)).startsWith(`[DLC][系统定义][${imported.manifest.label}]`)))
+              || (imported?.manifest?.label && manifestRows.find(r => worldbookDlcTitle(readWorldbookRowTitle(r)).startsWith(`[DLC][系统定义][${imported.manifest.label}]`)))
               || manifestRows[0];
           } catch (e) { /* non-JSON or mock payload */ }
           const statusParts = [];

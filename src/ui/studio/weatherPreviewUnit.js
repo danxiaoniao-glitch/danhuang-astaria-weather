@@ -5,10 +5,10 @@ const {
   STUDIO_CODEX_THEMES, studioInspectEntry, studioRenderRawAndDiagnosticsHtml,
   studioMountDiagnosticsDom, studioFocusRawLine, studioBindRawEditorAndDiagnostics,
   studioBuildEntryTitle,
-  renderStudioExportedJsonBlock, resolveStudioGeoRevision, xsmYamlMerge
+  renderStudioExportedJsonBlock, resolveStudioGeoRevision, xsmRuleDtoMerge
 } = require('./studioShared');
 const { renderWeatherIcon } = require('../../icons');
-const { REGIONS } = require('../../regions');
+const { REGIONS } = require('../../catalog/geoCatalog');
 
 function weatherPreviewRenderLive(UI, f, opts, buildWeatherStudioContent) {
   let liveHtml = '';
@@ -129,7 +129,7 @@ function createWeatherPreviewUnit(deps) {
       onRawChange: (nextRaw, rawEditorEl) => {
         const reInspected = studioInspectEntry('weather', { name: f.name, comment: entryTitle, content: nextRaw }, opts);
         if (reInspected) {
-          f._baselineExplicitRule = xsmYamlMerge(reInspected.explicitRule || {});
+          f._baselineExplicitRule = xsmRuleDtoMerge(reInspected.explicitRule || {});
           f._sourceFormat = reInspected.sourceFormat || 'plain';
           f._sources = reInspected.sources || {};
           f._sourceDiagnostics = reInspected.diagnostics || [];

@@ -1,3 +1,5 @@
+const { createMapPrefsBridge } = require('./mapPrefsBridgeUnit');
+const { renderUiIcon } = require('../../icons');
 // Map HUD drag/scale layout editor supporting built-in blocks and custom registered applets.
 
 const { setClassFlag } = require('../host/domUtils');
@@ -12,7 +14,7 @@ const DEFAULT_HUD_POS = Object.freeze({
 function createMapHudLayoutEditor(ctx) {
   const c = ctx || {};
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
-  const savePrefs = () => { if (typeof c.savePrefs === 'function') c.savePrefs(); };
+  const { savePrefs } = createMapPrefsBridge(c);
   const applyCardSizing = () => { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); };
   const closeOtherPanels = keep => { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keep); };
   const renderAll = force => { if (typeof c.renderAll === 'function') c.renderAll(force); };
@@ -304,7 +306,7 @@ function createMapHudLayoutEditor(ctx) {
     const handle = editor.querySelector('[data-aw-layout-scale]');
     if (handle) {
       handle.setAttribute('data-direction', direction);
-      handle.textContent = { sw: '↙', se: '↘', ne: '↗' }[direction];
+      handle.innerHTML = renderUiIcon({ sw: 'resize_sw', se: 'resize_se', ne: 'resize_ne' }[direction] || 'resize_se', 12);
     }
     setClassFlag(outline, 'aw-layout-outline--left', direction === 'se' || direction === 'ne');
     setClassFlag(outline, 'aw-layout-outline--flip-y', direction !== 'ne' && rect.y < 14);
@@ -459,8 +461,8 @@ function createMapHudLayoutEditor(ctx) {
         <button type="button" class="aw-chip" data-aw-layout-reset="1">重置布局</button>
         <button type="button" class="aw-chip aw-chip--on" data-aw-layout-done="1">完成编辑</button>
       </div><div class="aw-layout-outline${corner ? ' aw-layout-outline--corner' : ''}">
-        <button type="button" class="aw-layout-handle" data-aw-layout-move="1" aria-label="拖移">✥</button>
-        <button type="button" class="aw-layout-handle" data-aw-layout-scale="1" aria-label="${resizeLabel}">${corner ? '↙' : '↘'}</button>
+        <button type="button" class="aw-layout-handle" data-aw-layout-move="1" aria-label="拖移">${renderUiIcon('move_cross', 12)}</button>
+        <button type="button" class="aw-layout-handle" data-aw-layout-scale="1" aria-label="${resizeLabel}">${renderUiIcon(corner ? 'resize_sw' : 'resize_se', 12)}</button>
       </div>`;
       for (const btn of editor.querySelectorAll('[data-aw-layout-target]')) {
         btn.onclick = () => {
@@ -545,6 +547,5 @@ function createMapHudLayoutEditor(ctx) {
 }
 
 module.exports = {
-  DEFAULT_HUD_POS,
   createMapHudLayoutEditor
 };

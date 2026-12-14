@@ -164,10 +164,6 @@ function phenologyCodexAdapterGeoList(entry, geo, presentation, api) {
   });
 }
 
-function phenologyCodexAdapterGeoTokens(entry, geo, presentation, api) {
-  return phenologyCodexAdapterGeoList(entry, geo, presentation, api).join(' ');
-}
-
 function phenologyCodexAdapterSeason(entry, presentation) {
   const pres = presentation || {};
   const rule = entry && entry.rule || {};
@@ -414,16 +410,33 @@ function phenologyCodexAdapterRequirementsHtml(row) {
 function phenologyCodexAdapterPills(row, view) {
   if (!row) return '';
   const entry = row.entry;
-  const safety = phenologyCodexAdapterSafety(entry);
   const pills = [];
   if (row.volumeLabel) pills.push(`<span class="aw-tag-pill" data-aw-pheno-volume="1">${esc(row.volumeLabel)}</span>`);
   pills.push(`<span class="aw-tag-pill">性质：${esc(row.valenceLabel)}</span>`);
-  const timing = row.requirements.map(req => `${req.slotLabel}·${req.stageLabel}`).join(' / ');
-  if (timing) pills.push(`<span class="aw-tag-pill" data-aw-pheno-timing="1">显现时机：${esc(timing).replace(/&gt;/g, '>')}</span>`);
+  const admission = row.presentation.admission || entry.admission;
   const severity = phenologyCodexAdapterSeverityLabel(entry.rule && entry.rule.severity || entry.severity);
-  if (severity) pills.push(`<span class="aw-tag-pill">烈度：${esc(severity)}</span>`);
+  if (admission && admission.poolEligible === false) {
+    pills.push(`<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(admission.badgeText || '仅图鉴 · 不随机刷新')}</span>`);
+  } else if (severity) {
+    pills.push(`<span class="aw-tag-pill">烈度：${esc(severity)}</span>`);
+  }
   pills.push(`<span class="aw-tag-pill">${row.encountered ? '已收录' : '未收录'}</span>`);
-  if (safety) pills.push(`<span class="aw-tag-pill" data-aw-pheno-safety-gate="1">${esc(safety.label)}</span>`);
+  return pills.slice(0, 4).join('');
+}
+
+function phenologyCodexAdapterDetailParamsHtml(row, isMasked) {
+  if (!row) return '';
+  const entry = row.entry;
+  const rows = [];
+  const timing = row.requirements.map(req => `${req.slotLabel}·${req.stageLabel}`).join(' / ');
+  if (timing && !isMasked) rows.push(`<div><span class="aw-lore-chip">显现时机</span><span data-aw-pheno-timing="1">${esc(timing).replace(/&gt;/g, '>')}</span></div>`);
+  const admission = row.presentation.admission || entry.admission;
+  const severity = phenologyCodexAdapterSeverityLabel(entry.rule && entry.rule.severity || entry.severity);
+  if (admission && admission.poolEligible === false && severity) {
+    rows.push(`<div><span class="aw-lore-chip">现象烈度</span><span>${esc(severity)}</span></div>`);
+  }
+  const safety = phenologyCodexAdapterSafety(entry);
+  if (safety) rows.push(`<div><span class="aw-lore-chip">安全门槛</span><span data-aw-pheno-safety-gate="1">${esc(safety.label)}</span></div>`);
   const aftermathEffects = Array.isArray(entry.crossTickEffects) ? entry.crossTickEffects
     : (Array.isArray(entry.rule && entry.rule.crossTickEffects) ? entry.rule.crossTickEffects : []);
   if (aftermathEffects.length) {
@@ -433,13 +446,15 @@ function phenologyCodexAdapterPills(row, view) {
       const offset = Number(effect && effect.offset);
       return `${label} ${Number.isFinite(offset) ? (offset > 0 ? `+${offset}` : String(offset)) : '—'}`;
     }).join(' · ');
-    pills.push(`<span class="aw-tag-pill" data-aw-pheno-aftermath-effects="1">${esc(effectText)}</span>`);
+    rows.push(`<div><span class="aw-lore-chip">余韵影响</span><span data-aw-pheno-aftermath-effects="1">${esc(effectText)}</span></div>`);
   }
-  if (row.revealed && entry.baseWeight != null) pills.push(`<span class="aw-tag-pill">基础权重：${esc(String(entry.baseWeight))}</span>`);
-  if (row.cooldown > 0) pills.push(`<span class="aw-tag-pill" data-aw-pheno-cooldown="1">冷却余韵 · 剩 ${esc(String(row.cooldown))} 时段</span>`);
-  const admission = row.presentation.admission || entry.admission;
-  if (admission && admission.poolEligible === false) pills.push(`<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(admission.badgeText || '仅图鉴 · 不随机刷新')}</span>`);
-  return pills.join('');
+  if (row.revealed && entry.baseWeight != null) {
+    rows.push(`<div><span class="aw-lore-chip">基础权重</span><span>${esc(String(entry.baseWeight))}</span></div>`);
+  }
+  if (row.cooldown > 0) {
+    rows.push(`<div><span class="aw-lore-chip">冷却状态</span><span data-aw-pheno-cooldown="1">冷却余韵 · 剩 ${esc(String(row.cooldown))} 时段</span></div>`);
+  }
+  return rows.length ? `<div class="aw-lore-meta aw-pheno-params-box">${rows.join('')}</div>` : '';
 }
 
 function phenologyCodexAdapterCuePayload(row, view) {
@@ -491,9 +506,10 @@ function phenologyCodexAdapterArticle(row, view) {
       manual: manualMap, encounter: false, peek: peekView.fields, browseAll: false,
       extraSections: [{ key: 'trigger_reqs', label: '五槽与触发条件', style: 'aw-lore-sec', icon: '◈', text: `${timing || '随当地环境气机自然演化'} ｜ 地域：${regionHint} ｜ 时令：${row.season}`, html: requirements }] })
     : (content ? formatLoreSections(content, entry.name, entry.summary, UI.codexTheme, entry) : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(entry.summary || '暂无景象描述。')}</div></div>`);
+  const paramsHtml = phenologyCodexAdapterDetailParamsHtml(row, isMasked);
   const summaryHtml = isMasked
-    ? `<div data-aw-pheno-gauge-host="1">${gauges}</div><div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span>${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
-    : `<div data-aw-pheno-gauge-host="1">${gauges}</div><div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
+    ? `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span data-aw-pheno-timing="1">${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
+    : `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
   const hookSpec = isMasked ? { mode: 'explore', title: '探索提示', text: '前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。', extraHtml: clueHtml, manualBtnLabel: '手动补录图鉴', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' }
     : (manual && !natural ? { mode: 'manual_recorded', title: '收录提示', text: '本条目为手动补录，未向故事正文投递任何内容。', manualBtnLabel: '撤回手动补录', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' } : { mode: 'hidden' });
   return { title: entry.name, entry, entryId: row.id, name: entry.name, content, summary: entry.summary || '', fragments,
@@ -555,7 +571,6 @@ module.exports = {
   gaugeHtml,
   poolText,
   regionHint,
-  requirementsHtml,
   timing,
   safety,
   volume,

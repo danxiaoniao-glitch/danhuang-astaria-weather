@@ -447,7 +447,6 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
 module.exports = {
   renderDirectoryTreeHtml,
   updateCodexReaderSelection,
-  bindDirectoryTreeEvents,
   mountOrUpdateDirectoryTree,
   mountWorkbenchSplitPanes,
   createDirectoryTreeUnit

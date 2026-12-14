@@ -17,20 +17,28 @@ const UI_MODULES = [
   'ui/styles/mapHudStyles.js',
   'ui/styles/codexStyles.js',
   'ui/styles/studioStyles.js',
+  'ui/styles/textFloatStyles.js',
+  'ui/styles/memoStyles.js',
   'ui/styles/uiStyles.js',
+  'ui/units/codexViewportUnit.js',
   'ui/units/splitShellUnit.js',
   'ui/units/directoryTreeUnit.js',
   'ui/units/directorySortUnit.js',
   'ui/units/ndimViewUnit.js',
+  'ui/units/codexGeoSummaryUnit.js',
+  'ui/units/codexActionConfirmUnit.js',
   'ui/units/filterToolbarUnit.js',
+  'ui/units/loreDomainCacheUnit.js',
   'ui/units/loreArticleUnit.js',
   'ui/units/tokenStatsUnit.js',
   'ui/units/schemaFormUnit.js',
   'ui/registry/studioPluginRegistry.js',
+  'ui/registry/codexManifestPageFactory.js',
   'ui/registry/codexPageRegistry.js',
   'ui/registry/hudAppletRegistry.js',
   'ui/studio/xsmRuleDtoUnit.js',
   'ui/studio/studioShared.js',
+  'ui/studio/studioFormMountUnit.js',
   'ui/studio/covenantSubview.js',
   'ui/studio/weatherAuthoringAdapter.js',
   'ui/studio/weatherPreviewUnit.js',
@@ -44,23 +52,31 @@ const UI_MODULES = [
   'ui/studio/phenologyStudioPlugin.js',
   'ui/studio/manifestAndCustomPlugin.js',
   'ui/studio/studioBuiltinPlugins.js',
-  'ui/pages/devStudioSubview.js',
+  'ui/studio/devStudioSubview.js',
   'ui/pages/weatherCodexAdapter.js',
   'ui/pages/phenologyCodexAdapter.js',
-  'ui/pages/creatureResourceCodexUnit.js',
+  'ui/units/creatureResourceUnit.js',
+  'ui/pages/materialCodexPage.js',
   'ui/pages/weatherCodexPage.js',
   'ui/pages/creatureCodexPage.js',
   'ui/pages/phenologyCodexPage.js',
   'ui/pages/bookCodexPage.js',
+  'ui/pages/masterControlDebugUnit.js',
   'ui/pages/masterControlCodexPage.js',
   'ui/pages/builtinCodexPages.js',
+  'ui/map/mapPrefsBridgeUnit.js',
   'ui/map/mapSubRegionHighlight.js',
+  'ui/map/mapCustomLandmarkPopover.js',
   ...(fs.existsSync(path.join(SRC, 'ui/map/mapCustomLandmarks.js')) ? ['ui/map/mapCustomLandmarks.js'] : []),
   'ui/map/mapVeilAndFx.js',
   'ui/map/mapHudLayoutEditor.js',
   'ui/map/mapChangelogModal.js',
   'ui/map/mapModulesAndSettings.js',
-  'ui/map/mapHudPanels.js'
+  'ui/map/mapHudPanels.js',
+  'ui/units/textFloatTermIndexUnit.js',
+  'ui/units/textFloatDisclosureUnit.js',
+  'ui/units/memoBookPresetsUnit.js',
+  'ui/units/memoBookRenderUnit.js'
 ];
 
 const CATALOG_MODULES = [
@@ -138,7 +154,7 @@ function createDevOrder(playerOrder) {
     throw new Error(`[build.js] ORDER_DEV cannot be constructed: required insertion marker "${marker}" is missing from ORDER_PLAYER`);
   }
   const copy = playerOrder.slice();
-  copy.splice(idx + 1, 0, 'ui/map/mapDevLassoTool.js');
+  copy.splice(idx + 1, 0, 'ui/map/mapDevLassoGeometry.js', 'ui/map/mapDevLassoDock.js', 'ui/map/mapDevLassoTool.js');
   return copy;
 }
 
@@ -691,8 +707,6 @@ function assertImportedSymbolsExist(fileEntries) {
       }
     }
   }
-  // TODO(frontend-oracle): remove after frontend P0-1
-  const aliasExceptions = new Set(['ui/studio/studioShared.js', 'ui/units/splitShellUnit.js']);
   for (const [relPath, contract] of contracts) {
     for (const { request, bindings } of contract.imports) {
       const target = resolveLocalRequireRelPath(relPath, request);
@@ -700,13 +714,13 @@ function assertImportedSymbolsExist(fileEntries) {
         throw new Error(`[build.js] Forward require: ${relPath} -> ${target}`);
       }
       for (const { imported, local } of bindings) {
-        if (imported !== local && !aliasExceptions.has(relPath)) {
+        if (imported !== local) {
           throw new Error(`[build.js] Aliased require in ${relPath}: ${imported} as ${local}`);
         }
       }
     }
     for (const [exported, local] of contract.exports) {
-      if (exported !== local && !aliasExceptions.has(relPath)) {
+      if (exported !== local) {
         throw new Error(`[build.js] Aliased export in ${relPath}: ${exported} from ${local}`);
       }
     }

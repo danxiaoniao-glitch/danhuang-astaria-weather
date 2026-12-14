@@ -1,3 +1,5 @@
+const { renderUiIcon } = require('../../icons');
+
 // Unified pointer drag, resize, overlay shielding, and dismissal primitives.
 
 const GESTURE_COMPAT_GAP = 60;
@@ -143,7 +145,7 @@ function renderResizeGripHtml(target, title, footCls) {
   const foot = escape(cfg.footCls || 'aw-pop-foot');
   const key = cfg.target == null ? '' : ` data-aw-resize="${escape(cfg.target)}"`;
   const label = escape(cfg.title || '自由拖角调整宽高 · 双击还原默认');
-  return `<div class="${foot}"><div class="aw-resize-grip"${key} title="${label}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+  return `<div class="${foot}"><div class="aw-resize-grip"${key} title="${label}">${renderUiIcon('resize_sw', 11)}</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
 }
 
 function bindUnifiedResizeGrip(grip, boxEl, cfg) {
@@ -362,7 +364,5 @@ module.exports = {
   bindUnifiedResizeGrip,
   renderResizeGripHtml,
   shieldOverlayEvents,
-  bindOutsideDismiss,
-  bindCornerResizeGrip,
   wireBoxCornerResize
 };

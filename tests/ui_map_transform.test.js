@@ -22,7 +22,7 @@ const {
   formatCodexPeriodsDisplay,
   formatCodexBiomesDisplay
 } = require('../src/ui/units/loreArticleUnit');
-const { creatureResourceBuildPublicSummaryHtml } = require('../src/ui/pages/creatureResourceCodexUnit');
+const { creatureResourceBuildPublicSummaryHtml } = require('../src/ui/units/creatureResourceUnit');
 const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
 const { getAwBaseAndCommonCss } = require('../src/ui/styles/baseAndCommonStyles');
 const {

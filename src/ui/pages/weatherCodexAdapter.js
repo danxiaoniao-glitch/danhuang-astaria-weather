@@ -47,7 +47,7 @@ const {
 } = require('../units/loreArticleUnit');
 const { renderEditEntryBtnHtml } = require('../units/splitShellUnit');
 const { renderWeatherIcon } = require('../../icons');
-const { REGION_BY_ID } = require('../../regions');
+const { REGION_BY_ID } = require('../../catalog/geoCatalog');
 
 const { WEATHER_TIER_TITLES, WEATHER_TIER_LABELS } = require('../../catalog/domainSignalCatalog');
 const weatherCodexAdapterTierNames = WEATHER_TIER_TITLES;
@@ -112,7 +112,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
   const edition = c => {
     const studio = c.devStudio || baseCtx.devStudio;
     return {
-      isDev: studio?.isDevEditionAvailable?.() ?? (typeof buildTavernWorldbookEntry === 'function'),
+      isDev: studio?.isDevEditionAvailable?.() ?? Boolean(c?.opts?.api?.authoring?.buildWorldbookEntry || c?.opts?.api?.authoring?.saveEntry || baseCtx?.opts?.api?.authoring?.buildWorldbookEntry),
       isPlayer: studio?.isPlayerEdition?.() ?? (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player')
     };
   };
