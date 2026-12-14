@@ -49,8 +49,10 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar }) {
   const chapters = (entry.chapters || []).map(chapter => scalar(chapter.title)).filter(Boolean);
   const hidden = scalar(entry.hiddenSummary);
   const note = occultEnabled && scalar(entry.occultNote);
+  const rawSchedule = scalar(entry.publishSchedule);
+  const schedule = rawSchedule && !/^(?:不适用|无|none|-|—)$/i.test(rawSchedule) ? rawSchedule : '';
   return [
-    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${rank.today ? '｜今日刚出最新一期' : ''}`,
+    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${rank.today ? '｜今日刚出最新一期' : ''}${schedule ? `｜更新日：${schedule}` : ''}`,
     rank.referenceOnly && '仅限书目介绍，不得虚构当地报摊、售卖或实物偶遇。',
     binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）｜${scalar(binding.appearance)}`,
     `核心定义：${summary}${hidden ? `；【暗线，未深读前勿向角色剧透】${hidden}` : ''}`,

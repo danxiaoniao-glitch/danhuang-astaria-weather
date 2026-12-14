@@ -104,7 +104,7 @@ test('book slot: full flavor, gated occult column, single binding, no chapter te
     const result = wake('纸鸢纪事', { occultEnabled, site: capital });
     const text = result.slotTexts.book;
     assert.equal(result.text, '');
-    assert.match(text, /文学民俗-小说戏剧｜流通｜今日刚出最新一期/);
+    assert.match(text, /文学民俗-小说戏剧｜流通｜今日刚出最新一期｜更新日：每周六/);
     assert.match(text, /魔法与星曜贯穿全书；.*暗线.*未深读.*炼金与超凡内幕/);
     assert.match(text, /烫金本（稀有）.*金箔书封/);
     assert.match(text, /首篇·故人、尾篇·梦回/);
@@ -113,6 +113,12 @@ test('book slot: full flavor, gated occult column, single binding, no chapter te
     assert.equal(text.includes('性质与神秘学定性'), occultEnabled);
     assert.equal(w3NarrativeOnly(text), '');
   }
+  // Non-today periodical still carries 更新日, while non-periodical book omits 更新日
+  const nonTodayRes = wake('纸鸢纪事', { site: capital, calendarState: { weekdayChar: '二' } });
+  assert.match(nonTodayRes.slotTexts.book, /文学民俗-小说戏剧｜流通｜更新日：每周六/);
+  assert.doesNotMatch(nonTodayRes.slotTexts.book, /今日刚出最新一期/);
+  const noScheduleRes = wake('长夜纪事', { site: capital });
+  assert.doesNotMatch(noScheduleRes.slotTexts.book, /更新日：/);
 });
 
 test('book wire: combined budget, cooldown replay, rendered-only receipts and retirement', () => {

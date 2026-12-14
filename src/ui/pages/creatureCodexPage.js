@@ -11,8 +11,7 @@ const {
   resetCodexManualEntry,
   openCodexConfirmDialog,
   dismissCodexConfirmDialog,
-  renderEntryMaskDualActionsHtml,
-  renderEntryPeekBannerHtml
+  renderEntryMaskDualActionsHtml
 } = require('../host/overlayManager');
 const {
   sortCodexDirectoryEntries,
@@ -810,9 +809,7 @@ function createCreatureCodexPage(ctx) {
         <div class="aw-note-muted">近距遭遇后建卡，首次只点亮可观察到的档案字段。</div>
       </div>`;
 
-      const peekBannerHtml = (!view.browseAll && hasEntryPeek)
-        ? renderEntryPeekBannerHtml({ pureChassis })
-        : '';
+      const peekBannerHtml = '';
       const needsMaskActions = concealed || (!isFullyLit && !view.browseAll);
       const maskActionsHtml = needsMaskActions ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: hasEntryPeek }) : '';
       const idInfo = formatCodexEntryIdentity(selected, 'creature', showTrueTitle);
@@ -821,9 +818,9 @@ function createCreatureCodexPage(ctx) {
       if (!concealed) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && !unlocked[selected.codexId] ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
       } else if (titlePeeked) {
-        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
+        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="点击盖回遮罩"><span>${esc(selected.name)}</span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回</span></button></div>`;
       } else {
-        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
+        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
       const editBtnHtml = renderEditEntryBtnHtml(c, {
         domain: 'creature',

@@ -11,8 +11,7 @@ const {
   revokeCodexManualEntries,
   resetCodexManualEntry,
   openCodexConfirmDialog,
-  renderEntryMaskDualActionsHtml,
-  renderEntryPeekBannerHtml
+  renderEntryMaskDualActionsHtml
 } = require('../host/overlayManager');
 const {
   sortCodexDirectoryEntries,
@@ -750,9 +749,9 @@ function creatureResourceRenderDetail(cfg) {
   if (known || browseAll) {
     titleHtml = `<div class="aw-card-title" ${spec.titleDataAttr}="${browseAll && !known ? 'browse' : 'unlocked'}">${iconHtml}<span>${esc(entry.name)}</span></div>`;
   } else if (peek.title) {
-    titleHtml = `<div class="aw-card-title" ${spec.titleDataAttr}="peek">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="peek" aria-pressed="true" title="仅临时偷看 · 点击盖回遮罩">${esc(entry.name)}</button></div>`;
+    titleHtml = `<div class="aw-card-title" ${spec.titleDataAttr}="peek">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="peek" aria-pressed="true" title="点击盖回遮罩"><span>${esc(entry.name)}</span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回</span></button></div>`;
   } else {
-    titleHtml = `<div class="aw-card-title">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-title-mask" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
+    titleHtml = `<div class="aw-card-title">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-title-mask" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
   }
 
   const editBtnHtml = typeof c.editBtnHtml === 'string'
@@ -793,11 +792,7 @@ function creatureResourceRenderDetail(cfg) {
     extraHtml: resetBtnHtml
   });
 
-  const peekBannerHtml = (isPlantKind
-    ? (!browseAll && !isPlantFullyUnlocked && (peek.full || peek.partial || (spec.peekBannerIncludesImage && peek.image)))
-    : (!known && !browseAll && (peek.full || peek.partial || (spec.peekBannerIncludesImage && peek.image))))
-    ? renderEntryPeekBannerHtml({ pureChassis: c.pureChassis })
-    : '';
+  const peekBannerHtml = '';
   const imageUrl = entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls[0]) || '';
   const illustrationHtml = imageUrl
     ? renderCodexIllustrationHtml({

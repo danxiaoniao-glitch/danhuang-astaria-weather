@@ -201,8 +201,9 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
         ? `<button type="button" class="aw-creature-fragment" ${noteAttrs} aria-pressed="false" aria-label="${esc(note.label)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
         : `<div class="aw-creature-fragment" ${noteAttrs}>${mask}</div>`;
     } else {
-      const content = `<div class="aw-creature-child"><div class="aw-lore-txt">${esc(note.text)}</div></div>`;
-      const titleHint = isNotePeek ? '仅临时偷看 · 点击盖回遮罩' : isNoteManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
+      const peekNote = (isNotePeek && noteClickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+      const content = `<div class="aw-creature-child"><div class="aw-lore-txt">${esc(note.text)}</div></div>${peekNote}`;
+      const titleHint = isNotePeek ? '点击盖回遮罩' : isNoteManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
       noteItemHtml = noteClickable
         ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs} aria-pressed="true" aria-label="${esc(note.label)}：${isNotePeek ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
         : `<div class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
@@ -249,8 +250,9 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
         : `<div class="aw-creature-fragment" ${attrs}>${mask}</div>`);
       continue;
     }
-    const content = `<div class="aw-creature-child">${group !== 'field' && name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(name)}</strong>` : ''}<div class="aw-lore-txt">${esc(text)}</div></div>`;
-    const titleHint = isPeek ? '仅临时偷看 · 点击盖回遮罩' : isManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
+    const peekNote = (isPeek && clickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+    const content = `<div class="aw-creature-child">${group !== 'field' && name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(name)}</strong>` : ''}<div class="aw-lore-txt">${esc(text)}</div></div>${peekNote}`;
+    const titleHint = isPeek ? '点击盖回遮罩' : isManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
     items.push(clickable
       ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(itemLabel)}：${isPeek ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
       : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`);
@@ -597,8 +599,9 @@ function formatLoreFragmentSections(rawContent, entryName, fallbackSummary, them
       </section>`);
     } else {
       const innerBody = frag.html != null ? frag.html : `<div class="aw-lore-txt">${esc(text)}</div>`;
-      const content = `<div class="aw-creature-child">${innerBody}</div>`;
-      const titleHint = isPk ? '仅临时偷看 · 点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
+      const peekNote = (isPk && clickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+      const content = `<div class="aw-creature-child">${innerBody}</div>${peekNote}`;
+      const titleHint = isPk ? '点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
       const itemHtml = clickable
         ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
         : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
@@ -1060,9 +1063,10 @@ function formatResourceFragmentSections(entry, themeId, fragOpts) {
         const innerBody = item.html != null
           ? item.html
           : `<div class="aw-creature-child">${item.name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(item.name)}</strong>` : ''}<div class="aw-lore-txt">${esc(item.text)}</div></div>`;
-        const titleHint = isPk ? '仅临时偷看 · 点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
+        const peekNote = (isPk && clickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+        const titleHint = isPk ? '点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
         itemHtmlList.push(clickable
-          ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(item.label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${innerBody}</button>`
+          ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(item.label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${innerBody}${peekNote}</button>`
           : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${innerBody}</div>`);
       }
     }

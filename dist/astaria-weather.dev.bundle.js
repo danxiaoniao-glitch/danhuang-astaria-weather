@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-056164dd';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-70f4c324';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -16433,8 +16433,10 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar }) {
   const chapters = (entry.chapters || []).map(chapter => scalar(chapter.title)).filter(Boolean);
   const hidden = scalar(entry.hiddenSummary);
   const note = occultEnabled && scalar(entry.occultNote);
+  const rawSchedule = scalar(entry.publishSchedule);
+  const schedule = rawSchedule && !/^(?:不适用|无|none|-|—)$/i.test(rawSchedule) ? rawSchedule : '';
   return [
-    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${rank.today ? '｜今日刚出最新一期' : ''}`,
+    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${rank.today ? '｜今日刚出最新一期' : ''}${schedule ? `｜更新日：${schedule}` : ''}`,
     rank.referenceOnly && '仅限书目介绍，不得虚构当地报摊、售卖或实物偶遇。',
     binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）｜${scalar(binding.appearance)}`,
     `核心定义：${summary}${hidden ? `；【暗线，未深读前勿向角色剧透】${hidden}` : ''}`,
@@ -23430,7 +23432,7 @@ function renderCodexIllustrationHtml(spec) {
   const boxAttrs = s.boxAttrs ? ` ${s.boxAttrs}` : '';
 
   if (!showColor) {
-    return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette"${boxAttrs}>
+    return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette" role="button" tabindex="0" aria-label="临时翻看原图" title="点击临时翻看，切走自动盖回"${boxAttrs}>
       <div class="aw-codex-img-wrap${wrapExtraCls} aw-codex-img-wrap--silhouette aw-codex-img-wrap--peekable" data-aw-silhouette-peek="1"${wrapAttrs}>
         <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
         <div class="aw-codex-img-err aw-codex-img-err--silhouette" data-aw-img-err="1" data-aw-img-err-msg="未收录剪影加载失败（宿主网络或图床受限）" style="display:none">
@@ -23438,9 +23440,6 @@ function renderCodexIllustrationHtml(spec) {
           <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试</button>
         </div>
       </div>
-      <button type="button" class="aw-codex-peek-bar" data-aw-silhouette-peek-btn="1">
-        <span>点击黑影偷偷看一眼 · 切走自动盖回</span>
-      </button>
     </div>`;
   }
 
@@ -23452,10 +23451,7 @@ function renderCodexIllustrationHtml(spec) {
   const hostNoteHtml = hostLabel ? `<span class="aw-codex-img-err-host">图床：${esc(hostLabel)}</span>` : '';
 
   const peekStatusBar = isPeekedImage
-    ? `<div class="aw-codex-peek-bar aw-codex-peek-bar--active" data-aw-silhouette-peek-status="1">
-        <span>临时偷看中 · 切走自动恢复黑影（再点原图可放大）</span>
-        <button type="button" class="aw-codex-peek-rehide" data-aw-silhouette-rehide="1">盖回黑影</button>
-      </div>`
+    ? `<button type="button" class="aw-peek-rehide-note aw-codex-peek-rehide-note" data-aw-silhouette-peek-status="1" data-aw-silhouette-rehide="1" title="点击恢复黑影">临时偷看 · 点击盖回</button>`
     : '';
 
   return `<div class="aw-codex-img-box${isPeekedImage ? ' aw-codex-img-box--peeked' : ''}" data-aw-img-box="${isPeekedImage ? 'peeked' : 'revealed'}"${boxAttrs}>
@@ -23540,15 +23536,22 @@ function bindCodexIllustrationEvents(containerEl, spec) {
 
   const peekBtn = findEl('[data-aw-silhouette-peek-btn="1"]');
   const handlePeekFlip = ev => {
-    if (ev && ev.stopPropagation) ev.stopPropagation();
     const tgt = ev && ev.target;
-    if (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1') return;
+    if (tgt && ((tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1')
+      || (typeof tgt.closest === 'function' && tgt.closest('[data-aw-img-retry="1"]')))) return;
+    if (ev && ev.stopPropagation) ev.stopPropagation();
     if (typeof s.onToggleImagePeek === 'function') {
       s.onToggleImagePeek(true);
     }
   };
   if (isSilBox && box) {
     box.onclick = handlePeekFlip;
+    box.onkeydown = ev => {
+      if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
+        if (ev.preventDefault) ev.preventDefault();
+        handlePeekFlip(ev);
+      }
+    };
   }
   if (peekBtn) peekBtn.onclick = handlePeekFlip;
 
@@ -24297,27 +24300,16 @@ function renderEntryMaskDualActionsHtml(spec) {
   const s = spec || {};
   const pureChassis = Boolean(s.pureChassis);
   const extraBtnsHtml = s.extraBtnsHtml || '';
-  const peekExtraAttr = s.peekExtraAttr ? ` ${String(s.peekExtraAttr).trim()}` : '';
   const askExtraAttr = s.askExtraAttr ? ` ${String(s.askExtraAttr).trim()}` : '';
 
-  const peekActive = Boolean(s.peekActive);
   return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
-    <button type="button" class="aw-chip${peekActive ? ' aw-chip--on' : ''}" ${peekActive ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}${peekExtraAttr} title="${peekActive ? '立即盖回本条目的探索遮罩' : '仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回'}">${peekActive ? '盖回遮罩' : '偷偷看'}</button>
     <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${askExtraAttr}${pureChassis ? ' disabled aria-disabled="true"' : ''} title="把询问填入聊天输入框，并只在本轮递交防剧透线索">问正文</button>
     ${extraBtnsHtml}
   </div>`;
 }
 
-function renderEntryPeekBannerHtml(spec) {
-  const s = spec || {};
-  const pureChassis = Boolean(s.pureChassis);
-
-  return `<div class="aw-codex-peek-banner" data-aw-codex-peek-banner="1">
-    <span><b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
-    <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
-      <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">盖回遮罩</button>
-      </span>
-  </div>`;
+function renderEntryPeekBannerHtml(_spec) {
+  return '';
 }
 
 function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
@@ -25879,8 +25871,45 @@ function getAwCodexCss() {
       }
       button.aw-creature-fragment:hover .aw-creature-mask { border-color: var(--theme-primary-bg); }
       .aw-creature-fragment--peek {
-        padding: 3px 6px; border-inline-start: 2px dotted var(--theme-card-border, #8b7355);
+        display: flex; flex-direction: column; align-items: stretch; gap: 3px;
+        padding: 4px 7px; border-inline-start: 2px dotted var(--theme-card-border, #8b7355);
         background: color-mix(in srgb, var(--theme-card-border, #ab8758) 8%, transparent);
+      }
+      button.aw-creature-fragment.aw-creature-title-btn.aw-creature-fragment--peek {
+        flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 6px;
+      }
+      .aw-peek-rehide-note {
+        align-self: flex-end;
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        font-size: calc(10.5px * var(--aw-font-scale, 1));
+        font-weight: 400;
+        letter-spacing: 0.04em;
+        line-height: 1.3;
+        color: var(--theme-text-secondary, #6f5d47);
+        opacity: 0.82;
+        pointer-events: none;
+      }
+      .aw-peek-rehide-note--inline {
+        align-self: baseline;
+        margin-left: 2px;
+      }
+      button.aw-codex-peek-rehide-note {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-end;
+        align-self: flex-end;
+        margin: 3px 6px 4px auto;
+        padding: 1px 4px;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        pointer-events: auto;
+        transition: color 140ms ease, opacity 140ms ease;
+      }
+      button.aw-codex-peek-rehide-note:hover {
+        color: var(--theme-primary-bg);
+        opacity: 1;
       }
       button.aw-creature-fragment:is(.aw-creature-fragment--peek, .aw-creature-fragment--manual):hover {
         background: color-mix(in srgb, var(--theme-primary-bg) 9%, transparent);
@@ -25996,11 +26025,6 @@ function getAwCodexCss() {
         gap: 0;
       }
       .aw-codex-img-box > .aw-codex-img-wrap { margin-top: 0; }
-      .aw-codex-img-box--silhouette > .aw-codex-img-wrap,
-      .aw-codex-img-box--peeked > .aw-codex-img-wrap {
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
-      }
       .aw-codex-img-wrap {
         margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
@@ -26058,47 +26082,6 @@ function getAwCodexCss() {
       .aw-codex-zoom-btn:focus-visible {
         opacity: 1; transform: scale(1.06);
         background: rgba(20, 16, 12, 0.84);
-      }
-      .aw-codex-peek-bar {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-        width: 100%; box-sizing: border-box;
-        padding: 4px 9px;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
-        border-top: 0;
-        border-radius: 0 0 9px 9px;
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 82%, transparent);
-        color: var(--theme-text-secondary, #5c4935);
-        font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.4;
-      }
-      button.aw-codex-peek-bar {
-        cursor: pointer; text-align: center; justify-content: center;
-        transition: background-color 0.15s ease, color 0.15s ease;
-      }
-      button.aw-codex-peek-bar:hover {
-        background: color-mix(in srgb, var(--theme-primary-bg) 10%, transparent);
-        color: var(--theme-primary-bg);
-      }
-      .aw-codex-peek-bar--active {
-        background: color-mix(in srgb, rgba(217, 119, 6, 0.14) 75%, var(--theme-surface-muted, rgba(160,130,90,0.10)));
-        color: var(--theme-text-primary, #2b2015);
-      }
-      .aw-codex-peek-rehide {
-        padding: 1px 7px; border-radius: 999px; cursor: pointer; font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 52%, transparent);
-        background: color-mix(in srgb, var(--theme-card-bg, #fffaf0) 80%, transparent);
-        color: var(--theme-text-secondary, #5c4935);
-      }
-      .aw-codex-peek-rehide:hover {
-        border-color: var(--theme-primary-bg);
-        color: var(--theme-primary-bg);
-      }
-      .aw-codex-peek-banner {
-        margin-top: 7px; padding: 6px 9px; border-radius: 8px;
-        display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap;
-        border: 1px dashed rgba(180, 83, 9, 0.48);
-        background: rgba(217, 119, 6, 0.10);
-        color: var(--theme-text-primary, #2b2015);
-        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.45;
       }
       .aw-codex-mask-actions {
         margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -26253,14 +26236,14 @@ function getAwCodexCss() {
       .aw-tag-pill[data-aw-book-fresh="1"],
       .aw-book-today-pill { color: #92400e; background: rgba(217, 119, 6, 0.16); border: 1px solid rgba(180, 83, 9, 0.40); font-weight: 700; }
       .aw-book-article .aw-lore-h {
-        font-family: "Noto Serif SC", "Songti SC", serif;
-        font-size: calc(12.5px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
-        margin-bottom: 7px;
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: var(--theme-primary-bg, #9a7438);
+        margin-bottom: 6px;
         padding-bottom: 4px;
-        border-bottom: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 28%, transparent);
+        border-bottom: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 26%, transparent);
       }
       .aw-book-bindings-list,
       .aw-book-binding-list { display: flex; flex-direction: column; gap: 7px; }
@@ -26276,18 +26259,16 @@ function getAwCodexCss() {
       .aw-book-binding-card:last-child { border-bottom: 0; padding-bottom: 2px; }
       .aw-book-binding-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
       .aw-book-binding-name-text {
-        font-family: "Noto Serif SC", "Songti SC", serif;
         font-size: calc(12px * var(--aw-font-scale, 1));
         font-weight: 700;
-        letter-spacing: 0.03em;
-        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        letter-spacing: 0.02em;
+        color: var(--theme-text-secondary, #6f5d47);
       }
       .aw-book-quality-mark {
-        font-family: "Noto Serif SC", "Songti SC", serif;
         font-size: calc(11px * var(--aw-font-scale, 1));
         font-weight: 600;
-        letter-spacing: 0.04em;
-        color: var(--theme-text-secondary, #6b5842);
+        letter-spacing: 0.03em;
+        color: var(--theme-text-secondary, #6f5d47);
       }
       .aw-book-quality-mark::before {
         content: '· ';
@@ -26304,42 +26285,40 @@ function getAwCodexCss() {
       .aw-book-def-layers,
       .aw-book-core-layers { display: flex; flex-direction: column; gap: 8px; }
       .aw-book-def-layer,
-      .aw-book-core-layer { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+      .aw-book-core-layer { display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: 100%; min-width: 0; }
       .aw-book-def-hidden {
         padding-top: 7px;
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
       }
       .aw-book-layer-label {
-        font-family: "Noto Serif SC", "Songti SC", serif;
         font-size: calc(11.5px * var(--aw-font-scale, 1));
         font-weight: 700;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.04em;
         line-height: 1.35;
         padding-left: 8px;
-        border-left: 2.5px solid color-mix(in srgb, var(--aw-book-brass, #8b6d43) 78%, transparent);
-        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        border-left: 2.5px solid color-mix(in srgb, var(--aw-book-brass, #8b6d43) 72%, transparent);
+        color: var(--theme-text-secondary, #6f5d47);
       }
       .aw-book-layer-label--hidden {
         border-left-color: rgba(107, 63, 160, 0.58);
-        color: #533b6e;
+        color: #6b4e87;
       }
       .aw-book-layer-body { padding-left: 10.5px; }
       .aw-book-chapters-list { display: flex; flex-direction: column; gap: 9px; }
       .aw-book-chapter-item {
-        display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+        display: flex; flex-direction: column; align-items: stretch; gap: 4px;
         padding-bottom: 8px;
         border-bottom: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
       }
       .aw-book-chapter-item:last-child { border-bottom: 0; padding-bottom: 0; }
       .aw-book-chapter-title {
-        font-family: "Noto Serif SC", "Songti SC", serif;
         font-size: calc(12px * var(--aw-font-scale, 1));
         font-weight: 700;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.03em;
         line-height: 1.38;
         padding-left: 8px;
-        border-left: 2.5px solid color-mix(in srgb, var(--aw-book-brass, #8b6d43) 78%, transparent);
-        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        border-left: 2.5px solid color-mix(in srgb, var(--aw-book-brass, #8b6d43) 72%, transparent);
+        color: var(--theme-text-secondary, #6f5d47);
       }
       .aw-book-chapter-body { width: 100%; min-width: 0; box-sizing: border-box; padding-left: 10.5px; line-height: 1.72; }
       .aw-book-meta-table,
@@ -26349,16 +26328,16 @@ function getAwCodexCss() {
         display: flex; align-items: baseline; gap: 8px; line-height: 1.5;
       }
       .aw-book-meta-table .aw-lore-k {
-        flex: 0 0 78px; font-weight: 600; color: var(--theme-text-secondary, #6b5842);
+        flex: 0 0 78px; font-weight: 600; color: var(--theme-text-secondary, #6f5d47);
         font-size: calc(11.5px * var(--aw-font-scale, 1));
       }
       .aw-book-geo-table .aw-lore-k {
-        flex: 0 0 88px; font-weight: 600; color: var(--theme-text-secondary, #6b5842);
+        flex: 0 0 88px; font-weight: 600; color: var(--theme-text-secondary, #6f5d47);
         font-size: calc(11.5px * var(--aw-font-scale, 1));
       }
       .aw-book-meta-table .aw-lore-v,
       .aw-book-geo-table .aw-lore-v {
-        flex: 1 1 auto; min-width: 0; color: var(--theme-text-primary, #2b2015);
+        flex: 1 1 auto; min-width: 0; color: var(--theme-text-primary, #524232);
       }
       .aw-book-geo-wrap {
         display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding-top: 6px;
@@ -26371,42 +26350,30 @@ function getAwCodexCss() {
       .aw-book-geo-details { margin-top: 0; }
       .aw-book-geo-details:not([open]) > .aw-book-geo-table { display: none !important; }
       .aw-book-geo-details > .aw-book-geo-summary {
-        color: var(--aw-book-ink, var(--theme-text-secondary, #5c4935));
+        color: var(--theme-primary-bg, #9a7438);
       }
       .aw-book-geo-details > .aw-book-geo-table {
         padding: 6px 9px 7px;
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
       }
-      #__aw_codex_modal__ button.aw-book-title-mask {
-        appearance: none;
+      #__aw_codex_modal__ .aw-book-detail-card,
+      #__aw_codex_modal__ .aw-book-article {
+        color: var(--theme-text-primary, #524232);
+      }
+      #__aw_codex_modal__ .aw-book-title-wrap {
         display: inline-flex;
-        align-items: baseline;
+        align-items: center;
         flex-wrap: wrap;
-        gap: 8px;
-        padding: 2px 0;
-        border: 0;
-        border-bottom: 1px dashed color-mix(in srgb, var(--aw-book-brass, #b8924a) 62%, transparent);
-        background: transparent;
-        cursor: pointer;
-        text-align: left;
-        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
-        transition: border-color 150ms ease, color 150ms ease;
+        gap: 6px;
       }
-      #__aw_codex_modal__ button.aw-book-title-mask:hover {
-        border-bottom-color: var(--aw-book-brass, #b8924a);
-      }
-      #__aw_codex_modal__ .aw-book-mask-inline-hint {
-        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        font-size: calc(11px * var(--aw-font-scale, 1));
+      #__aw_codex_modal__ .aw-book-title-unknown {
+        font-size: calc(12px * var(--aw-font-scale, 1));
         font-weight: 500;
-        letter-spacing: 0.02em;
-        color: var(--aw-book-muted, var(--theme-text-secondary, #6b5842));
-        opacity: 0.84;
       }
       #__aw_codex_modal__ .aw-book-alias-inline {
         font-size: calc(13px * var(--aw-font-scale, 1));
         font-weight: 500;
-        color: var(--aw-book-muted, var(--theme-text-secondary, #6b5842));
+        color: var(--theme-text-secondary, #6f5d47);
       }
       #__aw_codex_modal__ .aw-book-unread-pill {
         opacity: 0.78;
@@ -26419,58 +26386,32 @@ function getAwCodexCss() {
         text-align: left;
         cursor: pointer;
         font: inherit;
-        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        color: var(--theme-text-primary, #524232);
         transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
       }
       #__aw_codex_modal__ .aw-book-mask-block--masked {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 2px;
-        padding: 5px 10px;
-        border-radius: 5px;
-        border: 1px dashed color-mix(in srgb, var(--aw-book-brass, #8b7355) 42%, transparent);
-        background:
-          repeating-linear-gradient(
-            -28deg,
-            transparent 0 5px,
-            color-mix(in srgb, var(--aw-book-ink, #2b2015) 4.5%, transparent) 5px 6px
-          ),
-          color-mix(in srgb, var(--aw-book-page-deep, #efe4cd) 58%, transparent);
+        display: block;
+        border: 0;
+        padding: 4px 2px;
+        background: transparent;
       }
-      #__aw_codex_modal__ button.aw-book-mask-block--masked:hover {
-        border-color: var(--aw-book-brass, #8b7355);
-        background-color: color-mix(in srgb, var(--aw-book-brass, #8b7355) 12%, var(--aw-book-page-deep, #efe4cd));
-      }
-      .aw-book-mask-thread {
-        flex: 0 0 16px;
-        width: 16px;
-        height: 3px;
-        border-top: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 62%, transparent);
-        border-bottom: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 42%, transparent);
-      }
-      .aw-book-mask-hint {
-        font-family: "Noto Serif SC", "Songti SC", serif;
-        font-size: calc(11.5px * var(--aw-font-scale, 1));
-        font-weight: 600;
-        letter-spacing: 0.04em;
-        line-height: 1.4;
-        color: var(--theme-text-secondary, #5c4935);
+      #__aw_codex_modal__ button.aw-book-mask-block--masked:hover .aw-creature-mask {
+        border-color: var(--theme-primary-bg);
       }
       #__aw_codex_modal__ .aw-book-mask-block--peeked {
         display: flex;
         flex-direction: column;
         align-items: stretch;
-        gap: 4px;
+        gap: 3px;
         margin-top: 2px;
         padding: 5px 9px 5px 10px;
         border: 0;
-        border-left: 2px dotted color-mix(in srgb, var(--aw-book-brass, #8b7355) 68%, transparent);
+        border-left: 2px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 72%, transparent);
         border-radius: 0 5px 5px 0;
-        background: color-mix(in srgb, var(--aw-book-brass, #8b7355) 7%, transparent);
+        background: color-mix(in srgb, var(--theme-card-border, #ab8758) 8%, transparent);
       }
       #__aw_codex_modal__ button.aw-book-mask-block--peeked:hover {
-        background: color-mix(in srgb, var(--aw-book-brass, #8b7355) 12%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg) 10%, transparent);
       }
       .aw-book-mask-block--browse {
         width: 100%;
@@ -26483,11 +26424,6 @@ function getAwCodexCss() {
       }
       .aw-book-mask-rehide-note {
         align-self: flex-end;
-        font-family: "Noto Serif SC", "Songti SC", serif;
-        font-size: calc(10.5px * var(--aw-font-scale, 1));
-        letter-spacing: 0.04em;
-        color: var(--theme-text-secondary, #6b5842);
-        opacity: 0.86;
       }
       .aw-ndim-gauges {
         display: grid;
@@ -31324,8 +31260,9 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
         ? `<button type="button" class="aw-creature-fragment" ${noteAttrs} aria-pressed="false" aria-label="${esc(note.label)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
         : `<div class="aw-creature-fragment" ${noteAttrs}>${mask}</div>`;
     } else {
-      const content = `<div class="aw-creature-child"><div class="aw-lore-txt">${esc(note.text)}</div></div>`;
-      const titleHint = isNotePeek ? '仅临时偷看 · 点击盖回遮罩' : isNoteManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
+      const peekNote = (isNotePeek && noteClickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+      const content = `<div class="aw-creature-child"><div class="aw-lore-txt">${esc(note.text)}</div></div>${peekNote}`;
+      const titleHint = isNotePeek ? '点击盖回遮罩' : isNoteManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
       noteItemHtml = noteClickable
         ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs} aria-pressed="true" aria-label="${esc(note.label)}：${isNotePeek ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
         : `<div class="aw-creature-fragment aw-creature-fragment--${noteState}" ${noteAttrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
@@ -31372,8 +31309,9 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
         : `<div class="aw-creature-fragment" ${attrs}>${mask}</div>`);
       continue;
     }
-    const content = `<div class="aw-creature-child">${group !== 'field' && name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(name)}</strong>` : ''}<div class="aw-lore-txt">${esc(text)}</div></div>`;
-    const titleHint = isPeek ? '仅临时偷看 · 点击盖回遮罩' : isManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
+    const peekNote = (isPeek && clickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+    const content = `<div class="aw-creature-child">${group !== 'field' && name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(name)}</strong>` : ''}<div class="aw-lore-txt">${esc(text)}</div></div>${peekNote}`;
+    const titleHint = isPeek ? '点击盖回遮罩' : isManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
     items.push(clickable
       ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(itemLabel)}：${isPeek ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
       : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`);
@@ -31720,8 +31658,9 @@ function formatLoreFragmentSections(rawContent, entryName, fallbackSummary, them
       </section>`);
     } else {
       const innerBody = frag.html != null ? frag.html : `<div class="aw-lore-txt">${esc(text)}</div>`;
-      const content = `<div class="aw-creature-child">${innerBody}</div>`;
-      const titleHint = isPk ? '仅临时偷看 · 点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
+      const peekNote = (isPk && clickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+      const content = `<div class="aw-creature-child">${innerBody}</div>${peekNote}`;
+      const titleHint = isPk ? '点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
       const itemHtml = clickable
         ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
         : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
@@ -32183,9 +32122,10 @@ function formatResourceFragmentSections(entry, themeId, fragOpts) {
         const innerBody = item.html != null
           ? item.html
           : `<div class="aw-creature-child">${item.name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(item.name)}</strong>` : ''}<div class="aw-lore-txt">${esc(item.text)}</div></div>`;
-        const titleHint = isPk ? '仅临时偷看 · 点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
+        const peekNote = (isPk && clickable) ? '<span class="aw-peek-rehide-note">临时偷看 · 点击盖回</span>' : '';
+        const titleHint = isPk ? '点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
         itemHtmlList.push(clickable
-          ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(item.label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${innerBody}</button>`
+          ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(item.label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${innerBody}${peekNote}</button>`
           : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${innerBody}</div>`);
       }
     }
@@ -35573,7 +35513,7 @@ function createCodexPageRegistry(ctx) {
             manualBtnTitle: '当前自定义域暂不支持手动补录'
           }, (articleSpec && typeof articleSpec === 'object' && articleSpec.manualRecord) || {})
           : { mode: 'hidden' });
-      const defaultPeekBannerHtml = articlePeeked ? renderEntryPeekBannerHtml({ pureChassis }) : '';
+      const defaultPeekBannerHtml = '';
       readerHtml = renderCodexDetailCard({
         titleHtml,
         editBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.editBtnHtml === 'string') ? articleSpec.editBtnHtml : editBtnHtml,
@@ -44467,10 +44407,10 @@ function weatherCodexAdapterPageDefinition(ctx) {
     let titleHtml;
     if (showTrueTitle) {
       titleHtml = `<div class="aw-card-title" data-aw-weather-title="${UI.codexBrowseAll && !isUnl ? 'browse' : isTitlePeeked && !isUnl ? 'peek' : 'unlocked'}">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}${isTitlePeeked && !isUnl
-        ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button>`
+        ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" title="点击盖回遮罩"><span>${esc(selected.name)}</span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回</span></button>`
         : `<span>${esc(selected.name)}</span>`}</div>`;
     } else {
-      titleHtml = `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(tier)}真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span class="aw-note-muted" style="font-size:12px">??? · 未知${esc(tier)}</span></div>`;
+      titleHtml = `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(tier)}真名：临时偷看真名" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button><span class="aw-note-muted" style="font-size:12px">??? · 未知${esc(tier)}</span></div>`;
     }
     const admission = status.isCodexOnly
       ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(status.badgeText)}</span>`
@@ -44487,7 +44427,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       masked, peekState: isFullPeeked || hasPartialPeek, titleHtml, editBtnHtml, maskActionsHtml, cueBtnHtml,
       tagPillsHtml: `<span class="aw-tag-pill">${esc(tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>${admission}`,
       policyBarHtml: policyHtml(d, selected, status),
-      peekBannerHtml: isFullPeeked || hasPartialPeek ? renderEntryPeekBannerHtml({ pureChassis: d.pureChassis }) : '',
+      peekBannerHtml: '',
       firstAtHtml: !isFullPeeked && isUnl ? `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(unlEntry.firstAt || '本存档')} · ${esc(unlEntry.region || '阿斯塔利亚')}</div>` : '',
       summaryHtml: `<div data-aw-weather-radar-host="1">${radar}</div>${fullBody
         ? `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}${esc(suffix)}</div>`
@@ -45148,7 +45088,7 @@ function phenologyCodexAdapterArticle(row, view) {
   const canRetract = manual && !natural && !view.browseAll;
   const titleHtml = !isMasked
     ? (canRetract ? `<div class="aw-card-title" data-aw-pheno-title="manual"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" title="已手动点亮收录 · 点击撤回并盖回遮罩">${esc(entry.name)}</button></div>` : `<div class="aw-card-title">${esc(entry.name)}</div>`)
-    : (titlePeeked ? `<div class="aw-card-title" data-aw-pheno-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" title="点击盖回遮罩">${esc(entry.name)}</button></div>` : `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(maskedTitle)}：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(maskedTitle)}</span></div>`);
+    : (titlePeeked ? `<div class="aw-card-title" data-aw-pheno-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" title="点击盖回遮罩"><span>${esc(entry.name)}</span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回</span></button></div>` : `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(maskedTitle)}：临时偷看真名" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(maskedTitle)}</span></div>`);
   const content = entry.body || entry.content || '';
   const fragments = extractLoreFragmentList(content, entry.name, entry.summary, entry);
   const dossierHtml = isMasked && !fullPeeked
@@ -45905,9 +45845,9 @@ function creatureResourceRenderDetail(cfg) {
   if (known || browseAll) {
     titleHtml = `<div class="aw-card-title" ${spec.titleDataAttr}="${browseAll && !known ? 'browse' : 'unlocked'}">${iconHtml}<span>${esc(entry.name)}</span></div>`;
   } else if (peek.title) {
-    titleHtml = `<div class="aw-card-title" ${spec.titleDataAttr}="peek">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="peek" aria-pressed="true" title="仅临时偷看 · 点击盖回遮罩">${esc(entry.name)}</button></div>`;
+    titleHtml = `<div class="aw-card-title" ${spec.titleDataAttr}="peek">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="peek" aria-pressed="true" title="点击盖回遮罩"><span>${esc(entry.name)}</span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回</span></button></div>`;
   } else {
-    titleHtml = `<div class="aw-card-title">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-title-mask" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
+    titleHtml = `<div class="aw-card-title">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-title-mask" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
   }
 
   const editBtnHtml = typeof c.editBtnHtml === 'string'
@@ -45948,11 +45888,7 @@ function creatureResourceRenderDetail(cfg) {
     extraHtml: resetBtnHtml
   });
 
-  const peekBannerHtml = (isPlantKind
-    ? (!browseAll && !isPlantFullyUnlocked && (peek.full || peek.partial || (spec.peekBannerIncludesImage && peek.image)))
-    : (!known && !browseAll && (peek.full || peek.partial || (spec.peekBannerIncludesImage && peek.image))))
-    ? renderEntryPeekBannerHtml({ pureChassis: c.pureChassis })
-    : '';
+  const peekBannerHtml = '';
   const imageUrl = entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls[0]) || '';
   const illustrationHtml = imageUrl
     ? renderCodexIllustrationHtml({
@@ -47204,9 +47140,7 @@ function createCreatureCodexPage(ctx) {
         <div class="aw-note-muted">近距遭遇后建卡，首次只点亮可观察到的档案字段。</div>
       </div>`;
 
-      const peekBannerHtml = (!view.browseAll && hasEntryPeek)
-        ? renderEntryPeekBannerHtml({ pureChassis })
-        : '';
+      const peekBannerHtml = '';
       const needsMaskActions = concealed || (!isFullyLit && !view.browseAll);
       const maskActionsHtml = needsMaskActions ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: hasEntryPeek }) : '';
       const idInfo = formatCodexEntryIdentity(selected, 'creature', showTrueTitle);
@@ -47215,9 +47149,9 @@ function createCreatureCodexPage(ctx) {
       if (!concealed) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && !unlocked[selected.codexId] ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
       } else if (titlePeeked) {
-        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
+        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="点击盖回遮罩"><span>${esc(selected.name)}</span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回</span></button></div>`;
       } else {
-        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
+        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
       const editBtnHtml = renderEditEntryBtnHtml(c, {
         domain: 'creature',
@@ -48269,6 +48203,46 @@ function bookHasGeoData(entry) {
   );
 }
 
+function bookCollectBindingPairs(entry) {
+  const bindings = Array.isArray(entry && entry.bindings)
+    ? entry.bindings.filter(b => b && (b.name || b.quality))
+    : [];
+  const appearanceMap = (entry && entry.bindingAppearances && typeof entry.bindingAppearances === 'object')
+    ? entry.bindingAppearances
+    : {};
+  const rawAppearance = String((entry && entry.appearance) || '').trim();
+  const mapKeys = Object.keys(appearanceMap).filter(k => String(appearanceMap[k] || '').trim());
+
+  if (!bindings.length && !mapKeys.length && !rawAppearance) {
+    return { pairs: [], mapKeys: [], rawAppearance: '' };
+  }
+
+  const pairs = [];
+  const usedMapKeys = new Set();
+
+  for (const b of bindings) {
+    const bName = String(b.name || '').trim() || '常规装帧';
+    const bQuality = String(b.quality || '').trim() || '普通';
+    let desc = '';
+    if (Object.prototype.hasOwnProperty.call(appearanceMap, bName)) {
+      desc = String(appearanceMap[bName] || '').trim();
+      usedMapKeys.add(bName);
+    }
+    pairs.push({ name: bName, quality: bQuality, desc });
+  }
+
+  for (const extraKey of mapKeys) {
+    if (usedMapKeys.has(extraKey)) continue;
+    pairs.push({
+      name: extraKey,
+      quality: '',
+      desc: String(appearanceMap[extraKey] || '').trim()
+    });
+  }
+
+  return { pairs, mapKeys, rawAppearance };
+}
+
 function bookCollectMaskableKeys(entry, options = {}) {
   if (!entry || typeof entry !== 'object') return [];
   const occultEnabled = Boolean(options.occultEnabled);
@@ -48277,6 +48251,11 @@ function bookCollectMaskableKeys(entry, options = {}) {
 
   if (!isRevealed) {
     keys.push('title');
+    const bindingInfo = bookCollectBindingPairs(entry);
+    const bindingCount = bindingInfo.pairs.length || (bindingInfo.rawAppearance ? 1 : 0);
+    for (let i = 0; i < bindingCount; i++) {
+      keys.push(`binding_${i}`);
+    }
     if (String(entry.backstory || '').trim()) keys.push('backstory');
     if (bookCleanList(entry.relatedTerms).length) keys.push('relatedTerms');
     if (bookHasGeoData(entry)) keys.push('geoScope');
@@ -48333,15 +48312,22 @@ function bookRenderMaskableBlockHtml(maskKey, revealedHtmlOrText, maskCtx, cfg =
   const state = (browseAll || revealedBase) ? 'browse' : (isPeeked ? 'peeked' : 'masked');
   const bodyCls = cfg.bodyClass ? ` ${cfg.bodyClass}` : '';
   const ariaLabel = String(cfg.ariaLabel || maskKey);
-  const maskedHint = String(cfg.maskedHint || '内容未揭示 · 点击临时偷看');
   const innerHtml = cfg.isHtml ? String(revealedHtmlOrText || '') : bookFormatRichTextHtml(revealedHtmlOrText);
 
   if (state === 'masked') {
-    return `<button type="button" class="aw-book-mask-block aw-book-mask-block--masked${bodyCls}" data-aw-book-mask="${esc(maskKey)}" data-aw-book-mask-state="masked" aria-pressed="false" aria-expanded="false" aria-label="${esc(ariaLabel)}：点击临时偷看" title="仅在当前窗口临时翻开偷看，不写入存档；再次点击或切换词条自动盖回"><span class="aw-book-mask-thread" aria-hidden="true"></span><span class="aw-book-mask-hint">${esc(maskedHint)}</span></button>`;
+    const plainLen = Array.from(String(revealedHtmlOrText || '').replace(/<[^>]+>/g, '').replace(/\s/g, '')).length;
+    const width = Number.isFinite(cfg.maskWidth)
+      ? cfg.maskWidth
+      : Math.max(10, Math.min(28, 6 + Math.ceil(plainLen / 4) * 2));
+    const lines = Number.isFinite(cfg.maskLines)
+      ? cfg.maskLines
+      : Math.max(1, Math.min(3, Math.ceil(Math.max(1, plainLen) / 42)));
+    const maskBar = `<span class="aw-creature-mask" aria-hidden="true" style="--aw-mask-width:${width}em;--aw-mask-lines:${lines}"></span>`;
+    return `<button type="button" class="aw-creature-fragment aw-book-mask-block aw-book-mask-block--masked${bodyCls}" data-aw-book-mask="${esc(maskKey)}" data-aw-book-mask-state="masked" aria-pressed="false" aria-expanded="false" aria-label="${esc(ariaLabel)}：临时偷看" title="点击临时翻开，切走或关窗自动盖回">${maskBar}</button>`;
   }
 
   if (state === 'peeked') {
-    return `<button type="button" class="aw-book-mask-block aw-book-mask-block--peeked${bodyCls}" data-aw-book-mask="${esc(maskKey)}" data-aw-book-mask-state="peeked" aria-pressed="true" aria-expanded="true" aria-label="${esc(ariaLabel)}：点击盖回遮罩" title="临时偷看中 · 点击原地盖回遮罩"><span class="aw-lore-txt aw-book-mask-revealed">${innerHtml}</span><span class="aw-book-mask-rehide-note">临时偷看 · 点击盖回</span></button>`;
+    return `<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-book-mask-block aw-book-mask-block--peeked${bodyCls}" data-aw-book-mask="${esc(maskKey)}" data-aw-book-mask-state="peeked" aria-pressed="true" aria-expanded="true" aria-label="${esc(ariaLabel)}：点击盖回遮罩" title="点击盖回遮罩"><span class="aw-lore-txt aw-book-mask-revealed">${innerHtml}</span><span class="aw-peek-rehide-note aw-book-mask-rehide-note">临时偷看 · 点击盖回</span></button>`;
   }
 
   return `<div class="aw-book-mask-block aw-book-mask-block--browse${bodyCls}" data-aw-book-mask="${esc(maskKey)}" data-aw-book-mask-state="browse"><div class="aw-lore-txt aw-book-mask-revealed">${innerHtml}</div></div>`;
@@ -48376,7 +48362,6 @@ function bookBuildGeoScopeSectionHtml(entry, maskCtx) {
     if (!isPeeked) {
       return `<div class="aw-book-geo-wrap" data-aw-book-geo="1">${bookRenderMaskableBlockHtml('geoScope', '', maskCtx, {
         ariaLabel: '流通地域',
-        maskedHint: '流通地域未揭示 · 点击临时偷看'
       })}</div>`;
     }
     const regions = bookCleanList(entry && entry.regions);
@@ -48396,54 +48381,33 @@ function bookBuildGeoScopeSectionHtml(entry, maskCtx) {
   return bookBuildGeoScopeContentHtml(entry);
 }
 
-function bookBuildBindingsSectionHtml(entry) {
-  const bindings = Array.isArray(entry && entry.bindings)
-    ? entry.bindings.filter(b => b && (b.name || b.quality))
-    : [];
-  const appearanceMap = (entry && entry.bindingAppearances && typeof entry.bindingAppearances === 'object')
-    ? entry.bindingAppearances
-    : {};
-  const rawAppearance = String((entry && entry.appearance) || '').trim();
-  const mapKeys = Object.keys(appearanceMap).filter(k => String(appearanceMap[k] || '').trim());
-
-  if (!bindings.length && !mapKeys.length && !rawAppearance) {
+function bookBuildBindingsSectionHtml(entry, maskCtx) {
+  const { pairs, mapKeys, rawAppearance } = bookCollectBindingPairs(entry);
+  if (!pairs.length && !mapKeys.length && !rawAppearance) {
     return '';
   }
 
-  const pairs = [];
-  const usedMapKeys = new Set();
-
-  for (const b of bindings) {
-    const bName = String(b.name || '').trim() || '常规装帧';
-    const bQuality = String(b.quality || '').trim() || '普通';
-    let desc = '';
-    if (Object.prototype.hasOwnProperty.call(appearanceMap, bName)) {
-      desc = String(appearanceMap[bName] || '').trim();
-      usedMapKeys.add(bName);
-    }
-    pairs.push({ name: bName, quality: bQuality, desc });
-  }
-
-  for (const extraKey of mapKeys) {
-    if (usedMapKeys.has(extraKey)) continue;
-    pairs.push({
-      name: extraKey,
-      quality: '',
-      desc: String(appearanceMap[extraKey] || '').trim()
-    });
-  }
-
+  const openBindings = !maskCtx || Boolean(maskCtx.revealed || maskCtx.browseAll);
   const isMultiVersion = pairs.length > 1 || mapKeys.length > 1;
 
   if (isMultiVersion) {
     const itemsHtml = pairs.map((pair, idx) => {
       const descText = pair.desc || (idx === 0 ? rawAppearance : '');
-      return `<div class="aw-book-binding-card aw-book-binding-pair" data-aw-book-binding="${esc(pair.name)}" data-aw-book-binding-pair="${esc(pair.name)}" data-aw-book-binding-quality="${esc(pair.quality || '')}">
-        <div class="aw-book-binding-head">
+      const revealedInner = `<div class="aw-book-binding-head">
           <span class="aw-book-binding-name-text">${esc(pair.name)}</span>
           ${pair.quality ? `<span class="aw-book-quality-mark" data-aw-book-quality="${esc(pair.quality)}">${esc(pair.quality)}</span>` : ''}
         </div>
-        ${descText ? `<div class="aw-lore-txt aw-book-binding-desc">${bookFormatRichTextHtml(descText)}</div>` : ''}
+        ${descText ? `<div class="aw-lore-txt aw-book-binding-desc">${bookFormatRichTextHtml(descText)}</div>` : ''}`;
+      if (openBindings) {
+        return `<div class="aw-book-binding-card aw-book-binding-pair" data-aw-book-binding="${esc(pair.name)}" data-aw-book-binding-pair="${esc(pair.name)}" data-aw-book-binding-quality="${esc(pair.quality || '')}">${revealedInner}</div>`;
+      }
+      const maskKey = `binding_${idx}`;
+      return `<div class="aw-book-binding-card aw-book-binding-pair" data-aw-book-binding-idx="${idx}">
+        ${bookRenderMaskableBlockHtml(maskKey, revealedInner, maskCtx, {
+          ariaLabel: `装帧版本 ${idx + 1}`,
+          isHtml: true,
+          maskLines: descText ? 2 : 1
+        })}
       </div>`;
     }).join('');
 
@@ -48457,15 +48421,27 @@ function bookBuildBindingsSectionHtml(entry) {
 
   const singlePair = pairs[0] || { name: '', quality: '', desc: rawAppearance };
   const singleDesc = singlePair.desc || rawAppearance;
-
-  return `<div class="aw-lore-sec aw-book-bindings-sec" data-aw-book-sec="bindings" data-aw-book-bindings="single">
-    <div class="aw-lore-h">装帧与外观特征</div>
-    <div class="aw-book-binding-card aw-book-binding-single" data-aw-book-binding="${esc(singlePair.name || '常规装帧')}" data-aw-book-binding-quality="${esc(singlePair.quality || '')}">
-      ${(singlePair.name || singlePair.quality) ? `<div class="aw-book-binding-head">
+  const singleInner = `${(singlePair.name || singlePair.quality) ? `<div class="aw-book-binding-head">
         ${singlePair.name ? `<span class="aw-book-binding-name-text">${esc(singlePair.name)}</span>` : ''}
         ${singlePair.quality ? `<span class="aw-book-quality-mark" data-aw-book-quality="${esc(singlePair.quality)}">${esc(singlePair.quality)}</span>` : ''}
       </div>` : ''}
-      ${singleDesc ? `<div class="aw-lore-txt aw-book-binding-desc">${bookFormatRichTextHtml(singleDesc)}</div>` : ''}
+      ${singleDesc ? `<div class="aw-lore-txt aw-book-binding-desc">${bookFormatRichTextHtml(singleDesc)}</div>` : ''}`;
+
+  if (openBindings) {
+    return `<div class="aw-lore-sec aw-book-bindings-sec" data-aw-book-sec="bindings" data-aw-book-bindings="single">
+      <div class="aw-lore-h">装帧与外观特征</div>
+      <div class="aw-book-binding-card aw-book-binding-single" data-aw-book-binding="${esc(singlePair.name || '常规装帧')}" data-aw-book-binding-quality="${esc(singlePair.quality || '')}">${singleInner}</div>
+    </div>`;
+  }
+
+  return `<div class="aw-lore-sec aw-book-bindings-sec" data-aw-book-sec="bindings" data-aw-book-bindings="single">
+    <div class="aw-lore-h">装帧与外观特征</div>
+    <div class="aw-book-binding-card aw-book-binding-single" data-aw-book-binding-idx="0">
+      ${bookRenderMaskableBlockHtml('binding_0', singleInner, maskCtx, {
+        ariaLabel: '装帧与外观特征',
+        isHtml: true,
+        maskLines: singleDesc ? 2 : 1
+      })}
     </div>
   </div>`;
 }
@@ -48485,12 +48461,10 @@ function bookBuildCoreDefinitionSectionHtml(entry, maskCtx) {
       ? `<div class="aw-lore-txt aw-book-layer-body">${bookFormatRichTextHtml(pubSum)}</div>`
       : bookRenderMaskableBlockHtml('coreDefinition', pubSum, maskCtx, {
         ariaLabel: '核心定性',
-        maskedHint: '核心定性未揭示 · 点击临时偷看',
         bodyClass: 'aw-book-layer-body'
       });
     const hiddenMaskHtml = bookRenderMaskableBlockHtml('hiddenSummary', hidSum, maskCtx, {
       ariaLabel: '暗层真意',
-      maskedHint: '暗层真意未揭示 · 点击临时偷看',
       bodyClass: 'aw-book-layer-body'
     });
     return `<div class="aw-lore-sec aw-book-core-def" data-aw-book-sec="coreDefinition" data-aw-book-core-mode="dual">
@@ -48511,7 +48485,6 @@ function bookBuildCoreDefinitionSectionHtml(entry, maskCtx) {
   if (hidSum && !pubSum) {
     const hiddenOnlyHtml = bookRenderMaskableBlockHtml('hiddenSummary', hidSum, maskCtx, {
       ariaLabel: '暗层真意',
-      maskedHint: '暗层真意未揭示 · 点击临时偷看',
       bodyClass: 'aw-book-layer-body'
     });
     return `<div class="aw-lore-sec aw-book-core-def" data-aw-book-sec="coreDefinition" data-aw-book-core-mode="hidden-only">
@@ -48528,7 +48501,6 @@ function bookBuildCoreDefinitionSectionHtml(entry, maskCtx) {
     ? `<div class="aw-lore-txt" data-aw-book-def="public">${bookFormatRichTextHtml(singleText)}</div>`
     : bookRenderMaskableBlockHtml('coreDefinition', singleText, maskCtx, {
       ariaLabel: '核心定性',
-      maskedHint: '核心定性未揭示 · 点击临时偷看'
     });
 
   return `<div class="aw-lore-sec aw-book-core-def" data-aw-book-sec="coreDefinition" data-aw-book-core-mode="single">
@@ -48559,7 +48531,6 @@ function bookBuildChaptersSectionHtml(entry, maskCtx) {
     const revealedInner = `<strong>${esc(title)}</strong>${text ? `<br>${bookFormatRichTextHtml(text)}` : ''}`;
     const bodyHtml = bookRenderMaskableBlockHtml(maskKey, revealedInner, maskCtx, {
       ariaLabel: `第 ${idx + 1} 节章节内容`,
-      maskedHint: '章节标题与正文未揭示 · 点击临时偷看',
       bodyClass: 'aw-book-chapter-body',
       isHtml: true
     });
@@ -48608,17 +48579,41 @@ function renderBookDossierParts(entry, options = {}) {
   if (titleOpen) {
     titleHtml = `<div class="aw-card-title" data-aw-book-title="1">${esc(realTitle)}</div>`;
   } else if (titlePeeked) {
-    titleHtml = `<button type="button" class="aw-card-title aw-book-title-mask aw-book-title-mask--peeked" data-aw-book-title="1" data-aw-book-mask="title" data-aw-book-mask-state="peeked" aria-pressed="true" title="临时偷看中 · 点击盖回遮罩">${esc(realTitle)}${aliasPreview ? ` <span class="aw-book-alias-inline">「${esc(aliasPreview)}」</span>` : ''}<span class="aw-book-mask-inline-hint">临时偷看 · 点击盖回</span></button>`;
+    titleHtml = `<div class="aw-card-title aw-book-title-wrap"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn aw-book-title-mask aw-book-title-mask--peeked" data-aw-book-title="1" data-aw-book-mask="title" data-aw-book-mask-state="peeked" aria-pressed="true" title="点击盖回遮罩"><span>${esc(realTitle)}${aliasPreview ? ` <span class="aw-book-alias-inline">「${esc(aliasPreview)}」</span>` : ''}</span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回</span></button></div>`;
   } else {
-    titleHtml = `<button type="button" class="aw-card-title aw-book-title-mask aw-book-title-mask--masked" data-aw-book-title="1" data-aw-book-mask="title" data-aw-book-mask-state="masked" aria-pressed="false" title="未揭示书名 · 点击临时偷看">${BOOK_UNKNOWN_TITLE}<span class="aw-book-mask-inline-hint">点击偷看书名</span></button>`;
+    titleHtml = `<div class="aw-card-title aw-book-title-wrap"><button type="button" class="aw-creature-fragment aw-creature-title-mask aw-book-title-mask aw-book-title-mask--masked" data-aw-book-title="1" data-aw-book-mask="title" data-aw-book-mask-state="masked" aria-pressed="false" aria-label="未揭示书名：临时偷看" title="点击临时翻开书名"><span class="aw-creature-mask" aria-hidden="true"></span></button><span class="aw-note-muted aw-book-title-unknown">${BOOK_UNKNOWN_TITLE}</span></div>`;
   }
 
-  // Pure ornamental monochrome scroll crest (26px, ZERO text)
+  // Optional illustration (silhouette when unrevealed & not browseAll) or monochrome ornamental scroll crest
+  const imageUrl = String((entry && (entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls[0]))) || '').trim();
+  const peekImage = Boolean(options.peekImage);
   const emblemHtml = `<div class="aw-cd-emblem-frame aw-book-emblem-frame" data-aw-book-emblem="1" aria-hidden="true">
     <span class="aw-book-emblem-rule"></span>
     <div class="aw-cd-emblem-ring aw-book-emblem-glyph aw-book-emblem-ring">${renderUiIcon('book_tome', 26, 'aw-cd-emblem-svg')}</div>
     <span class="aw-book-emblem-rule"></span>
   </div>`;
+  const illustrationHtml = imageUrl
+    ? renderCodexIllustrationHtml({
+      imageUrl,
+      title: realTitle,
+      maskedTitle: BOOK_UNKNOWN_TITLE,
+      concealed: !revealed && !browseAll,
+      isPeekedImage: peekImage,
+      nameRevealed: titleOpen || titlePeeked,
+      containMode: true,
+      wrapAttrs: 'data-aw-book-img-wrap="1"',
+      imgAttrs: 'data-aw-book-img="1"'
+    })
+    : emblemHtml;
+  const illustrationSpec = imageUrl
+    ? {
+      title: realTitle,
+      maskedTitle: BOOK_UNKNOWN_TITLE,
+      subtitle: `${macroCategory} · ${infoTier}`,
+      concealed: !revealed && !browseAll,
+      nameRevealed: titleOpen || titlePeeked
+    }
+    : null;
 
   // Strictly <= 4 non-spoiler capsules
   const catPillText = (revealed || browseAll) && subCategory
@@ -48635,8 +48630,8 @@ function renderBookDossierParts(entry, options = {}) {
     headerPills.push('<span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today="1">今日新刊</span>');
   }
 
-  // Bindings & physical cover appearance: ALWAYS visible first (non-spoiler)
-  const bindingsHtml = bookBuildBindingsSectionHtml(entry);
+  // Bindings & physical cover appearance: per-version masked when unrevealed
+  const bindingsHtml = bookBuildBindingsSectionHtml(entry, maskCtx);
 
   // Backstory: masked until revealed / peeked / browseAll
   const backstory = String((entry && entry.backstory) || '').trim();
@@ -48649,7 +48644,6 @@ function renderBookDossierParts(entry, options = {}) {
         <div class="aw-lore-h">背后的故事</div>
         ${bookRenderMaskableBlockHtml('backstory', backstory, maskCtx, {
           ariaLabel: '背后的故事',
-          maskedHint: '流传背景未揭示 · 点击临时偷看'
         })}
       </div>`;
     }
@@ -48663,7 +48657,6 @@ function renderBookDossierParts(entry, options = {}) {
       ? `<span class="aw-lore-v">${esc(relatedTerms.join(' · '))}</span>`
       : `<span class="aw-lore-v">${bookRenderMaskableBlockHtml('relatedTerms', relatedTerms.join(' · '), maskCtx, {
         ariaLabel: '关联词条',
-        maskedHint: '关联词条未揭示 · 点击临时偷看'
       })}</span>`;
     metaRows.push(
       `<div class="aw-lore-tr" data-aw-book-meta="relatedTerms"><span class="aw-lore-k">关联词条</span>${relValHtml}</div>`
@@ -48688,7 +48681,6 @@ function renderBookDossierParts(entry, options = {}) {
       ? `<div class="aw-lore-txt">${bookFormatRichTextHtml(readingGain)}</div>`
       : bookRenderMaskableBlockHtml('readingGain', readingGain, maskCtx, {
         ariaLabel: '阅读收获',
-        maskedHint: '阅读收获未揭示 · 点击临时偷看'
       });
     readingGainHtml = `<div class="aw-lore-sec aw-book-reading-gain" data-aw-book-sec="readingGain" data-aw-book-gain="1">
         <div class="aw-lore-h">阅读收获</div>
@@ -48704,7 +48696,6 @@ function renderBookDossierParts(entry, options = {}) {
       ? `<div class="aw-lore-txt">${bookFormatRichTextHtml(rawOccultNote)}</div>`
       : bookRenderMaskableBlockHtml('occultNote', rawOccultNote, maskCtx, {
         ariaLabel: '性质与神秘学定性',
-        maskedHint: '神秘学定性未揭示 · 点击临时偷看'
       });
     occultHtml = `<div class="aw-lore-sec aw-book-occult-sec" data-aw-book-sec="occultNote" data-aw-book-occult="1">
         <div class="aw-lore-h">性质与神秘学定性</div>
@@ -48733,6 +48724,8 @@ function renderBookDossierParts(entry, options = {}) {
     titleText: titleOpen || titlePeeked ? realTitle : BOOK_UNKNOWN_TITLE,
     titleHtml,
     emblemHtml,
+    illustrationHtml,
+    illustrationSpec,
     tagPillsHtml: headerPills.join(''),
     maskActionsHtml: '',
     dossierHtml
@@ -48748,7 +48741,7 @@ function renderBookDetailHtml(entry, options = {}) {
     titleHtml: parts.titleHtml,
     tagPillsHtml: parts.tagPillsHtml,
     maskActionsHtml: '',
-    illustrationHtml: parts.emblemHtml,
+    illustrationHtml: parts.illustrationHtml,
     dossierHtml: parts.dossierHtml,
     hookSpec: { mode: 'hidden' },
     rootClass: 'aw-book-detail-card',
@@ -48860,7 +48853,7 @@ function createBookCodexPage(_ctx) {
           : [];
 
         if (!revealed && !browseAll) {
-          // Strict anti-spoiler search: only non-spoiler metadata & currently peeked fields
+          // Strict anti-spoiler search: only non-spoiler metadata & currently peeked fields (bindings are masked!)
           const peekedPrimary = peekFields.has('title') ? [entry.name] : [];
           const peekedAliases = peekFields.has('title') ? (Array.isArray(entry.aliases) ? entry.aliases : []) : [];
           const evalRes = codexSearchEvaluate(searchQ, {
@@ -48870,10 +48863,7 @@ function createBookCodexPage(_ctx) {
             geo: [],
             extra: [
               entryTier,
-              entry.publishSchedule,
-              entry.appearance,
-              ...bindingTexts,
-              ...bindingDescTexts
+              entry.publishSchedule
             ]
           });
           if (!evalRes.matched) return false;
@@ -48962,6 +48952,7 @@ function createBookCodexPage(_ctx) {
       pageState.selectedId = curKey;
       const selectedEntry = filtered.find((entry, idx) => bookEntryKey(entry, idx) === curKey) || filtered[0] || null;
       const periodicalTodayCount = entries.filter(e => e && e.isPublishedToday).length;
+      const revealedCount = entries.filter(e => bookIsEntryRevealed(e, codex)).length;
 
       return {
         UI,
@@ -48982,6 +48973,7 @@ function createBookCodexPage(_ctx) {
         selectedCategory,
         selectedInfoTier,
         periodicalTodayCount,
+        revealedCount,
         searchMatchByKey
       };
     },
@@ -49004,8 +48996,8 @@ function createBookCodexPage(_ctx) {
     },
     units: {
       header: (d, pageState, liveCtx) => ({
-        headKey: `book|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}`,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">典藏 ${d.entries.length} 册</span>${d.periodicalTodayCount > 0 ? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>` : ''}${d.domainEnabled ? '' : ' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
+        headKey: `book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}`,
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">已收录 ${d.revealedCount}/${d.entries.length}</span>${d.periodicalTodayCount > 0 ? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>` : ''}${d.domainEnabled ? '' : ' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
         closeAriaLabel: '关闭书籍图鉴',
         browseToggle: {
           pressed: Boolean(pageState && pageState.browseAll),
@@ -49031,7 +49023,7 @@ function createBookCodexPage(_ctx) {
       }),
       filters: d => ({
         filterKey: `book|${d.selectedCategory}|${d.selectedInfoTier}|${d.macroOptions.join(',')}|${d.tierOptions.join(',')}`,
-        searchPlaceholder: d.browseAll ? '搜书名、外号、分类、关联词、章节或地域…' : '搜编号、装帧外观或分类…',
+        searchPlaceholder: d.browseAll ? '搜书名、外号、分类、关联词、章节、装帧或地域…' : '搜编号、大类或分级…',
         searchValue: d.searchQ,
         selectAttr: 'data-aw-book-filter',
         onSelectChange: (key, value, st) => {
@@ -49173,23 +49165,27 @@ function createBookCodexPage(_ctx) {
         const revealed = bookIsEntryRevealed(d.selectedEntry, d.codex);
         const isPeekTarget = Boolean(st.peek && String(st.peek.entryId || '') === String(d.curKey || ''));
         const peekFields = isPeekTarget && st.peek.fields instanceof Set ? st.peek.fields : new Set();
+        const peekImage = isPeekTarget && Boolean(st.peek && st.peek.image);
 
         const parts = renderBookDossierParts(d.selectedEntry, {
           occultEnabled: d.occultEnabled,
           revealed,
           browseAll,
-          peekFields
+          peekFields,
+          peekImage
         });
         return {
           entry: d.selectedEntry,
           entryId: d.curKey,
+          hideEditBtn: true,
           title: parts.titleText,
           titleHtml: parts.titleHtml,
           tagPillsHtml: parts.tagPillsHtml,
           maskActionsHtml: '',
           cueBtnHtml: '',
           peekBannerHtml: '',
-          illustrationHtml: parts.emblemHtml,
+          illustrationHtml: parts.illustrationHtml,
+          illustrationSpec: parts.illustrationSpec,
           dossierHtml: parts.dossierHtml,
           fragmentSelector: '[data-aw-book-mask]',
           onFragment: btn => {

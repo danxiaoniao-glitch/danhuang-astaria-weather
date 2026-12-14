@@ -325,7 +325,7 @@ function renderCodexIllustrationHtml(spec) {
   const boxAttrs = s.boxAttrs ? ` ${s.boxAttrs}` : '';
 
   if (!showColor) {
-    return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette"${boxAttrs}>
+    return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette" role="button" tabindex="0" aria-label="临时翻看原图" title="点击临时翻看，切走自动盖回"${boxAttrs}>
       <div class="aw-codex-img-wrap${wrapExtraCls} aw-codex-img-wrap--silhouette aw-codex-img-wrap--peekable" data-aw-silhouette-peek="1"${wrapAttrs}>
         <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
         <div class="aw-codex-img-err aw-codex-img-err--silhouette" data-aw-img-err="1" data-aw-img-err-msg="未收录剪影加载失败（宿主网络或图床受限）" style="display:none">
@@ -333,9 +333,6 @@ function renderCodexIllustrationHtml(spec) {
           <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试</button>
         </div>
       </div>
-      <button type="button" class="aw-codex-peek-bar" data-aw-silhouette-peek-btn="1">
-        <span>点击黑影偷偷看一眼 · 切走自动盖回</span>
-      </button>
     </div>`;
   }
 
@@ -347,10 +344,7 @@ function renderCodexIllustrationHtml(spec) {
   const hostNoteHtml = hostLabel ? `<span class="aw-codex-img-err-host">图床：${esc(hostLabel)}</span>` : '';
 
   const peekStatusBar = isPeekedImage
-    ? `<div class="aw-codex-peek-bar aw-codex-peek-bar--active" data-aw-silhouette-peek-status="1">
-        <span>临时偷看中 · 切走自动恢复黑影（再点原图可放大）</span>
-        <button type="button" class="aw-codex-peek-rehide" data-aw-silhouette-rehide="1">盖回黑影</button>
-      </div>`
+    ? `<button type="button" class="aw-peek-rehide-note aw-codex-peek-rehide-note" data-aw-silhouette-peek-status="1" data-aw-silhouette-rehide="1" title="点击恢复黑影">临时偷看 · 点击盖回</button>`
     : '';
 
   return `<div class="aw-codex-img-box${isPeekedImage ? ' aw-codex-img-box--peeked' : ''}" data-aw-img-box="${isPeekedImage ? 'peeked' : 'revealed'}"${boxAttrs}>
@@ -435,15 +429,22 @@ function bindCodexIllustrationEvents(containerEl, spec) {
 
   const peekBtn = findEl('[data-aw-silhouette-peek-btn="1"]');
   const handlePeekFlip = ev => {
-    if (ev && ev.stopPropagation) ev.stopPropagation();
     const tgt = ev && ev.target;
-    if (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1') return;
+    if (tgt && ((tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1')
+      || (typeof tgt.closest === 'function' && tgt.closest('[data-aw-img-retry="1"]')))) return;
+    if (ev && ev.stopPropagation) ev.stopPropagation();
     if (typeof s.onToggleImagePeek === 'function') {
       s.onToggleImagePeek(true);
     }
   };
   if (isSilBox && box) {
     box.onclick = handlePeekFlip;
+    box.onkeydown = ev => {
+      if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
+        if (ev.preventDefault) ev.preventDefault();
+        handlePeekFlip(ev);
+      }
+    };
   }
   if (peekBtn) peekBtn.onclick = handlePeekFlip;
 
@@ -1192,27 +1193,16 @@ function renderEntryMaskDualActionsHtml(spec) {
   const s = spec || {};
   const pureChassis = Boolean(s.pureChassis);
   const extraBtnsHtml = s.extraBtnsHtml || '';
-  const peekExtraAttr = s.peekExtraAttr ? ` ${String(s.peekExtraAttr).trim()}` : '';
   const askExtraAttr = s.askExtraAttr ? ` ${String(s.askExtraAttr).trim()}` : '';
 
-  const peekActive = Boolean(s.peekActive);
   return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
-    <button type="button" class="aw-chip${peekActive ? ' aw-chip--on' : ''}" ${peekActive ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}${peekExtraAttr} title="${peekActive ? '立即盖回本条目的探索遮罩' : '仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回'}">${peekActive ? '盖回遮罩' : '偷偷看'}</button>
     <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${askExtraAttr}${pureChassis ? ' disabled aria-disabled="true"' : ''} title="把询问填入聊天输入框，并只在本轮递交防剧透线索">问正文</button>
     ${extraBtnsHtml}
   </div>`;
 }
 
-function renderEntryPeekBannerHtml(spec) {
-  const s = spec || {};
-  const pureChassis = Boolean(s.pureChassis);
-
-  return `<div class="aw-codex-peek-banner" data-aw-codex-peek-banner="1">
-    <span><b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
-    <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
-      <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">盖回遮罩</button>
-      </span>
-  </div>`;
+function renderEntryPeekBannerHtml(_spec) {
+  return '';
 }
 
 function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {

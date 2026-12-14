@@ -7,7 +7,6 @@ const {
   isCodexCueActive,
   renderCodexIllustrationHtml,
   renderEntryMaskDualActionsHtml,
-  renderEntryPeekBannerHtml,
   recordCodexManualEntry,
   revokeCodexManualEntries
 } = require('../host/overlayManager');
@@ -1012,7 +1011,7 @@ function createCodexPageRegistry(ctx) {
             manualBtnTitle: '当前自定义域暂不支持手动补录'
           }, (articleSpec && typeof articleSpec === 'object' && articleSpec.manualRecord) || {})
           : { mode: 'hidden' });
-      const defaultPeekBannerHtml = articlePeeked ? renderEntryPeekBannerHtml({ pureChassis }) : '';
+      const defaultPeekBannerHtml = '';
       readerHtml = renderCodexDetailCard({
         titleHtml,
         editBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.editBtnHtml === 'string') ? articleSpec.editBtnHtml : editBtnHtml,

@@ -5084,7 +5084,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   // Peeking title on uncollected entry reveals title button (no extra 盖回 button), clicking title itself covers it back, and reset clears peek
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-fragment-reset="entry" disabled/);
   creatureShell.bodyDiv.querySelector('[data-aw-creature-title-mask="1"]').onclick({ stopPropagation() {} });
-  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title="peek"><button[^>]+data-aw-creature-title-mask="1"[^>]*>霞翼蝶<\/button><\/div>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title="peek"><button[^>]+data-aw-creature-title-mask="1"[^>]*><span>霞翼蝶<\/span><span class="aw-peek-rehide-note aw-peek-rehide-note--inline">临时偷看 · 点击盖回<\/span><\/button><\/div>/);
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, />盖回<|>收回<|仅临时偷看 · 不提供给正文|data-aw-creature-fragment-reset="entry" disabled/);
   // Reset clears the temporary title peek (self-click is covered by real-browser acceptance).
   creatureShell.bodyDiv.querySelector('[data-aw-creature-fragment-reset="entry"]').onclick({ stopPropagation() {} });

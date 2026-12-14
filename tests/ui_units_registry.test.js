@@ -5889,17 +5889,24 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
   const modal = ctrl.UI.codexModal;
   assert.ok(modal && ctrl.UI.codexOpen, 'weather codex modal opens');
 
-  // Default concealed state
+  // Default concealed state (no top-bar 偷偷看 button; click mask blocks directly to peek)
   let wBody = modal.querySelector('.aw-codex-body');
   let wReader = modal.querySelector('.aw-codex-reader');
   assert.ok(wReader && /[?？]{3}/.test(wReader.innerHTML) && !wReader.innerHTML.includes('银蓝色的微光'), 'unencountered weather entry starts masked');
-  assert.ok(wBody.querySelector('[data-aw-codex-peek-entry="1"]'), 'weather masked entry renders 偷偷看 button');
+  assert.strictEqual(wBody.querySelector('[data-aw-codex-peek-entry="1"]'), null, 'weather masked entry removes top-bar 偷偷看 button');
+  assert.ok(wBody.querySelector('[data-aw-codex-ask-story="1"]'), 'weather masked entry retains 问正文 button');
   assert.ok(wBody.querySelector('[data-aw-codex-share-story="1"]'), 'weather masked entry renders the unified 告诉正文 cue');
 
-  // Click 偷偷看 -> reveals title, prose, and illustration without mutating codexSet
-  wBody.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  // Click title mask + prose fragment + silhouette -> reveals title, prose, and illustration without mutating codexSet
+  wBody.querySelector('[data-aw-codex-title-mask="1"]').onclick({ stopPropagation() {} });
+  wBody.querySelectorAll('[data-aw-codex-fragment]').forEach(btn => btn.onclick({ stopPropagation() {} }));
+  const wSilBox = wBody.querySelector('[data-aw-img-box="silhouette"]');
+  assert.ok(wSilBox, 'weather uncollected illustration starts as pure black silhouette');
+  wSilBox.onclick({ stopPropagation() {} });
   wReader = modal.querySelector('.aw-codex-reader');
-  assert.ok(wReader.innerHTML.includes('幻月流萤') && wReader.innerHTML.includes('银蓝色的微光'), 'weather peek reveals full prose');
+  assert.ok(wReader.innerHTML.includes('幻月流萤') && wReader.innerHTML.includes('银蓝色的微光'), 'weather per-block peek reveals title and prose');
+  assert.ok(wReader.querySelector('.aw-peek-rehide-note')?.textContent.includes('临时偷看 · 点击盖回'), 'peeked weather block shows minimal corner rehide note');
+  assert.strictEqual(wReader.querySelector('[data-aw-codex-peek-banner="1"]'), null, 'weather peek renders no bulky top peek banner');
   assert.strictEqual(codexSet.has('幻月流萤'), false, 'weather peek never writes to persistent codex');
   assert.strictEqual(unlockCalls.length, 0, 'weather peek never invokes memo/codex persistence');
   assert.strictEqual(memoShares.length, 0, 'weather peek never triggers story share');
@@ -5925,8 +5932,8 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
   wReader = modal.querySelector('.aw-codex-reader');
   assert.ok(/[?？]{3}/.test(wReader.innerHTML) && !wReader.innerHTML.includes('银蓝色的微光'), 'switching weather entry resets temporary peek back to mask');
 
-  // Peek again, then close codex modal and reopen -> resets temporary peek!
-  wBody.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  // Peek again via fragment click, then close codex modal and reopen -> resets temporary peek!
+  wBody.querySelectorAll('[data-aw-codex-fragment]').forEach(btn => btn.onclick({ stopPropagation() {} }));
   assert.ok(modal.querySelector('.aw-codex-reader').innerHTML.includes('银蓝色的微光'), 'peeked again before modal close');
   modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrl.UI.codexOpen, false, 'codex modal closed');
@@ -5963,10 +5970,14 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
   let pReader = modal.querySelector('.aw-phenology-reader');
   assert.ok(pReader.innerHTML.includes('???') && !pReader.innerHTML.includes('城墙冰凌共振'), 'masked phenology entry conceals title and prose');
 
-  // Click 偷偷看 -> reveals note/scene/hook + illustration without mutating codexSet
-  pReader.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  // Click title mask + fragments + silhouette directly (no standalone top-bar 偷偷看 button)
+  assert.strictEqual(pReader.querySelector('[data-aw-codex-peek-entry="1"]'), null, 'phenology masked entry removes standalone 偷偷看 button');
+  pReader.querySelector('[data-aw-codex-title-mask="1"]').onclick({ stopPropagation() {} });
+  modal.querySelector('.aw-phenology-reader').querySelectorAll('[data-aw-codex-fragment]').forEach(btn => btn.onclick({ stopPropagation() {} }));
+  modal.querySelector('.aw-phenology-reader').querySelector('[data-aw-img-box="silhouette"]').onclick({ stopPropagation() {} });
   pReader = modal.querySelector('.aw-phenology-reader');
-  assert.ok(pReader.innerHTML.includes('霜钟夜鸣') && pReader.innerHTML.includes('冰钟无风自鸣三声') && pReader.innerHTML.includes('城墙冰凌共振'), 'phenology peek reveals full note & scene');
+  assert.ok(pReader.innerHTML.includes('霜钟夜鸣') && pReader.innerHTML.includes('冰钟无风自鸣三声') && pReader.innerHTML.includes('城墙冰凌共振'), 'phenology per-block peek reveals title, note & scene');
+  assert.ok(pReader.querySelector('.aw-peek-rehide-note')?.textContent.includes('临时偷看 · 点击盖回'), 'peeked phenology block shows minimal corner rehide note');
   assert.strictEqual(codexSet.has('霜钟夜鸣'), false, 'phenology peek never writes to persistent codex');
 
   // Fullscreen host support + Lightbox backdrop & close button on phenology illustration
@@ -5995,8 +6006,8 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
   pReader = modal.querySelector('.aw-phenology-reader');
   assert.ok(pReader.innerHTML.includes('???') && !pReader.innerHTML.includes('城墙冰凌共振'), 'switching phenology entry resets temporary peek');
 
-  // Peek again -> close modal -> reopen -> resets temporary peek!
-  pReader.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  // Peek again via fragment click -> close modal -> reopen -> resets temporary peek!
+  pReader.querySelectorAll('[data-aw-codex-fragment]').forEach(btn => btn.onclick({ stopPropagation() {} }));
   assert.ok(modal.querySelector('.aw-phenology-reader').innerHTML.includes('城墙冰凌共振'), 'phenology peeked before modal close');
   modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
   ctrl.openCodexForTerm(undefined, 'phenology');
@@ -6289,7 +6300,8 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     assert.ok(!emojiRe.test(modal.innerHTML), 'Creature Codex DOM contains zero colorful Emoji characters');
     assert.strictEqual(modal.querySelector('[data-aw-creature-fragment-mode]'), null, 'Creature topbar has no redundant 告诉正文 / 偷偷看 mode buttons');
     let cReader = modal.querySelector('.aw-codex-reader');
-    assert.ok(cReader.querySelector('[data-aw-codex-peek-entry="1"]') && cReader.querySelector('[data-aw-creature-cue="1"]'), 'Creature masked entry renders entry-level 偷偷看 and one reversible 告诉正文 cue');
+    assert.strictEqual(cReader.querySelector('[data-aw-codex-peek-entry="1"]'), null, 'Creature masked entry removes top-bar 偷偷看 button');
+    assert.ok(cReader.querySelector('[data-aw-codex-ask-story="1"]') && cReader.querySelector('[data-aw-creature-cue="1"]'), 'Creature masked entry keeps 问正文 and reversible 告诉正文 cue');
     assert.strictEqual(cReader.querySelector('[data-aw-codex-story-unlock="1"]'), null, 'Creature has no permanent story-unlock duplicate');
     const cFilterHtml = modal._awShell.filtersDiv.innerHTML;
     assert.ok(cFilterHtml.includes('生态频度 ▾') && cFilterHtml.includes('data-aw-creature-subtab="plant"'), 'Creature codex collapses rarity and exposes the plant subtab');
@@ -6883,7 +6895,7 @@ const { createMaterialCodexPage } = require('../src/ui/pages/materialCodexPage')
     assert.strictEqual(headEl.querySelector('.aw-weight-seg'), null, `[${label}] head must not contain weight segmented bar`);
 
     assert.ok(chipsEl.querySelector('.aw-tag-pill'), `[${label}] chips slot contains tag pill`);
-    assert.ok(chipsEl.querySelector('[data-aw-codex-peek-entry="1"]'), `[${label}] chips slot contains 偷偷看 button`);
+    assert.strictEqual(chipsEl.querySelector('[data-aw-codex-peek-entry="1"]'), null, `[${label}] chips slot removes standalone 偷偷看 button`);
     assert.ok(chipsEl.querySelector('[data-aw-codex-ask-story="1"]'), `[${label}] chips slot contains 问正文 button`);
     assert.ok(chipsEl.querySelector('.aw-weight-seg'), `[${label}] chips slot contains segmented policy bar`);
 
@@ -6993,17 +7005,22 @@ runTest('W3 unification gate :: plant and material mask narrative sections under
   shell.bodyDiv.querySelector('[data-aw-codex-fragment="story"]').onclick({ stopPropagation() {} });
   readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
   assert.ok(readerHtml.includes('神殿秋收时最先献上的金色麦穗'), 'clicking story fragment reveals 背后的故事');
+  assert.ok(readerHtml.includes('临时偷看 · 点击盖回'), 'peeked plant fragment renders minimal corner rehide note');
   assert.ok(!readerHtml.includes('甘醇烘焙与酿造'), 'other sections remain masked during single-section peek');
 
-  shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  // Click usage child fragments individually and click again to cover back
+  const useFrags = shell.bodyDiv.querySelectorAll('[data-aw-codex-fragment^="use_"]');
+  assert.ok(useFrags.length >= 2, 'plant exposes clickable usage mask blocks');
+  useFrags.forEach(btn => btn.onclick({ stopPropagation() {} }));
   readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
-  assert.ok(readerHtml.includes('甘醇烘焙与酿造') && readerHtml.includes('圣饼与麦酒') && readerHtml.includes('温和滋养'), 'entry-level 偷偷看 reveals all usage children');
+  assert.ok(readerHtml.includes('甘醇烘焙与酿造') && readerHtml.includes('圣饼与麦酒') && readerHtml.includes('温和滋养'), 'clicking usage fragments reveals all usage children');
 
-  shell.bodyDiv.querySelector('[data-aw-codex-rehide-entry="1"]').onclick({ stopPropagation() {} });
+  shell.bodyDiv.querySelector('[data-aw-codex-fragment="story"]').onclick({ stopPropagation() {} });
+  shell.bodyDiv.querySelectorAll('[data-aw-codex-fragment^="use_"]').forEach(btn => btn.onclick({ stopPropagation() {} }));
   readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
-  assert.ok(!readerHtml.includes('神殿秋收时最先献上的金色麦穗') && !readerHtml.includes('甘醇烘焙与酿造'), '盖回遮罩 restores full mask');
+  assert.ok(!readerHtml.includes('神殿秋收时最先献上的金色麦穗') && !readerHtml.includes('甘醇烘焙与酿造'), 'clicking peeked fragments again restores full mask');
 
-  // 2. Material per-section & entry peek
+  // 2. Material per-section peek (no standalone top-bar 偷偷看 button)
   const mPage = createMaterialCodexPage(ctx);
   activePage = mPage;
   activeState = mPage.initialState();
@@ -7011,10 +7028,12 @@ runTest('W3 unification gate :: plant and material mask narrative sections under
   readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
   assert.ok(readerHtml.includes('背后的故事') && readerHtml.includes('特性与用途'), 'material unrevealed card keeps subheadings');
   assert.ok(!readerHtml.includes('琥珀金色半透明六棱魔晶') && !readerHtml.includes('法杖镶嵌'), 'material unrevealed card masks prose');
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]'), null, 'material removes top-bar 偷偷看 button');
 
-  shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  shell.bodyDiv.querySelectorAll('[data-aw-codex-fragment]').forEach(btn => btn.onclick({ stopPropagation() {} }));
   readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
-  assert.ok(readerHtml.includes('琥珀金色半透明六棱魔晶') && readerHtml.includes('法杖镶嵌'), 'material 偷偷看 reveals full dossier');
+  assert.ok(readerHtml.includes('琥珀金色半透明六棱魔晶') && readerHtml.includes('法杖镶嵌'), 'clicking material fragments reveals prose');
+  assert.ok(readerHtml.includes('临时偷看 · 点击盖回'), 'peeked material fragment shows minimal corner rehide note');
 });
 
 runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) maintain live counts, single-active highlight, and round-trip switching', 'eliminates renderPlantCodex lockup and stale signature cache', () => {
@@ -8625,22 +8644,24 @@ runTest('Stage 7A :: uncollected monster image red line', 'prose peek never expo
     render();
     assertMaskedImage('default uncollected');
 
-    const peekButton = shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]');
-    assert.ok(peekButton, 'uncollected monster exposes temporary prose peek');
-    peekButton.onclick({ stopPropagation() {} });
-    assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('栖于迷雾林地的敏捷幻兽'), 'temporary peek reveals prose');
+    assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]'), null, 'uncollected monster removes top-bar 偷偷看 button');
+    const fragBtn = shell.bodyDiv.querySelector('[data-aw-creature-fragment]');
+    assert.ok(fragBtn, 'uncollected monster exposes clickable fragment mask');
+    fragBtn.onclick({ stopPropagation() {} });
+    assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('栖于迷雾林地的敏捷幻兽'), 'fragment click reveals prose temporarily');
     assertMaskedImage('prose peek');
     assert.strictEqual(creatureState.unlocked[monster.codexId], undefined, 'prose peek does not formally collect monster');
 
-    // Single-image temporary peek via silhouette button lifts and re-hides cleanly without mutating persistence
-    const silPeekBtn = shell.bodyDiv.querySelector('[data-aw-silhouette-peek-btn="1"]');
-    assert.ok(silPeekBtn, 'silhouette exposes single-image temporary peek bar');
-    silPeekBtn.onclick({ stopPropagation() {} });
+    // Single-image temporary peek via clicking silhouette directly (no text bar) lifts and re-hides cleanly without mutating persistence
+    assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-silhouette-peek-btn="1"]'), null, 'silhouette removes verbose bottom text bar');
+    const silBox = shell.bodyDiv.querySelector('[data-aw-img-box="silhouette"]');
+    assert.ok(silBox, 'silhouette box is clickable for single-image peek');
+    silBox.onclick({ stopPropagation() {} });
     const singlePeekImg = shell.bodyDiv.querySelector('.aw-codex-img');
     assert.ok(singlePeekImg && !singlePeekImg.classList.contains('aw-codex-img--silhouette'), 'single silhouette click temporarily unmasks image');
     assert.strictEqual(creatureState.unlocked[monster.codexId], undefined, 'single image peek never mutates persistent unlocked');
     const rehideImgBtn = shell.bodyDiv.querySelector('[data-aw-silhouette-rehide="1"]');
-    assert.ok(rehideImgBtn, 'peeked image exposes re-hide silhouette button');
+    assert.ok(rehideImgBtn && rehideImgBtn.textContent.includes('临时偷看 · 点击盖回'), 'peeked image exposes minimal corner re-hide button');
     rehideImgBtn.onclick({ stopPropagation() {} });
     assertMaskedImage('re-hidden after single image peek');
 
@@ -9513,7 +9534,7 @@ runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouett
   assert.ok(!readerHtml().includes('花冠泛着银白冷光。') && !readerHtml().includes('霜降后于溪谷采集。') && !readerHtml().includes('夜行提神'), 'unlit plant sections never leak their prose');
   assert.ok(img() && img().classList.contains('aw-codex-img--silhouette'), 'imageUnmasked:false plant keeps a pure black silhouette');
   assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-img-zoom="1"]'), null, 'imageUnmasked:false plant blocks the HD lightbox');
-  assert.ok(shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]'), 'partially lit plant keeps the entry-level 偷偷看 button');
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]'), null, 'partially lit plant removes top-bar 偷偷看 button');
 
   // Single-fragment temporary peek
   shell.bodyDiv.querySelector('[data-aw-codex-fragment="harvest"]').onclick({ stopPropagation() {} });
@@ -9522,14 +9543,17 @@ runTest('V2.1 plant explicit contract :: sectionFloors gates dossier + silhouett
   assert.strictEqual(fragState('appearance'), 'hidden', 'single-fragment peek keeps other plant sections masked');
   assert.ok(img() && img().classList.contains('aw-codex-img--silhouette'), 'single-fragment peek keeps the silhouette');
 
-  // Entry-level 偷偷看
-  shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
-  assert.ok(readerHtml().includes('花冠泛着银白冷光。') && readerHtml().includes('夜行提神') && readerHtml().includes('祭仪香料'), 'entry 偷偷看 reveals every plant section');
-  assert.ok(img() && !img().classList.contains('aw-codex-img--silhouette'), 'entry 偷偷看 temporarily unmasks the plant illustration');
+  // Click remaining fragments and silhouette directly to reveal & re-hide
+  shell.bodyDiv.querySelector('[data-aw-codex-fragment="appearance"]').onclick({ stopPropagation() {} });
+  shell.bodyDiv.querySelectorAll('[data-aw-codex-fragment^="use_"]').forEach(btn => btn.onclick({ stopPropagation() {} }));
+  shell.bodyDiv.querySelector('[data-aw-img-box="silhouette"]').onclick({ stopPropagation() {} });
+  assert.ok(readerHtml().includes('花冠泛着银白冷光。') && readerHtml().includes('夜行提神') && readerHtml().includes('祭仪香料'), 'per-block clicks reveal every plant section');
+  assert.ok(img() && !img().classList.contains('aw-codex-img--silhouette'), 'clicking silhouette temporarily unmasks the plant illustration');
 
-  shell.bodyDiv.querySelector('[data-aw-codex-rehide-entry="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(fragState('appearance'), 'hidden', '盖回遮罩 restores the plant mask');
-  assert.ok(img() && img().classList.contains('aw-codex-img--silhouette'), '盖回遮罩 restores the plant silhouette');
+  shell.bodyDiv.querySelector('[data-aw-codex-fragment="appearance"]').onclick({ stopPropagation() {} });
+  shell.bodyDiv.querySelector('[data-aw-silhouette-rehide="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(fragState('appearance'), 'hidden', 'clicking peeked fragment restores the plant mask');
+  assert.ok(img() && img().classList.contains('aw-codex-img--silhouette'), 'clicking corner re-hide restores the plant silhouette');
 
   // Global browseAll
   UI.creatureCodex.browseAll = true;
@@ -9964,9 +9988,9 @@ runTest('v2.1.5 tt-tavern font blur & image fallback contracts', 'verifies --aw-
   assert.strictEqual(silErr.style.display, 'flex', 'silhouette error fallback is shown');
   assert.ok(silErr.innerHTML.includes('未收录剪影加载失败'), 'silhouette error fallback shows generic message');
   assert.ok(!silErr.innerHTML.includes('i.ibb.co') && !silErr.innerHTML.includes('hidden-dragon') && !silErr.innerHTML.includes(secretName), 'concealed error fallback never leaks URL, host, filename or true name');
-  assert.ok(silPeekBtn, 'peek bar button remains intact on silhouette error');
-  silPeekBtn.onclick({ stopPropagation() {} });
-  assert.strictEqual(peekClicked, 1, 'peek button remains interactive after image load error');
+  assert.strictEqual(silPeekBtn, null, 'silhouette has no verbose peek bar text');
+  silBox.onclick({ stopPropagation() {} });
+  assert.strictEqual(peekClicked, 1, 'silhouette box remains clickable to peek after image load error');
 
   // Verify revealed image onerror shows host note and retry restores src
   const revContainer = doc.createElement('div');
