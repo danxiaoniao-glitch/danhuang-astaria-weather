@@ -192,6 +192,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const spec = domains.getDescriptor?.(catalogDomain);
     const pureChassis = loadPureChassisMode(h);
     const canEvaluate = provider => policyFor(provider.id).enabled && !(provider.skipSamplingInPureChassis && pureChassis);
+    if (domain === 'plant' && policyFor('material').plantEnabled === false) return null;
     if (pendingNearDomainCleanup.has(catalogDomain)
       || (domains.getDescriptor && !spec) || (spec && !spec.capabilities?.includes(domain === 'plant' ? 'resourceDisclosure' : 'monsterDisclosure'))
       || (domains.activeDomains ? !domains.activeDomains(canEvaluate).includes(spec) : !policyFor(catalogDomain).enabled)) return null;

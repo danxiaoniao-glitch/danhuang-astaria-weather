@@ -47,8 +47,29 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     claimStorage(owner, key, persistence?.storageMode || 'legacy-adapter', persistence?.rollback);
     return key;
   }
+  function resolveMaterialPoolPolicy(saved, defaultOn) {
+    const legacyEnabled = saved && saved.enabled !== undefined ? Boolean(saved.enabled) : defaultOn;
+    const plantEnabled = saved && saved.plantEnabled !== undefined ? Boolean(saved.plantEnabled) : legacyEnabled;
+    const materialEnabled = saved && saved.materialEnabled !== undefined ? Boolean(saved.materialEnabled) : legacyEnabled;
+    return {
+      modes: {},
+      mutedIds: [],
+      global: {},
+      ...(saved || {}),
+      plantEnabled,
+      materialEnabled,
+      enabled: Boolean(plantEnabled || materialEnabled)
+    };
+  }
   function getPoolPolicy(id) {
     if (legacy[id]) return domainFrozenDto(legacy[id].read());
+    if (id === 'material' || id === 'plant') {
+      let saved;
+      try { saved = JSON.parse(storage.getItem(poolKey('material'))); } catch { saved = null; }
+      const defaultOn = domains.getDescriptor?.('material')?.defaultEnabled !== false;
+      const resolved = resolveMaterialPoolPolicy(saved, defaultOn);
+      return domainFrozenDto(id === 'plant' ? { ...resolved, enabled: resolved.plantEnabled } : resolved);
+    }
     let saved;
     try { saved = JSON.parse(storage.getItem(poolKey(id))); } catch { saved = null; }
     return domainFrozenDto({ enabled: domains.getDescriptor?.(id)?.defaultEnabled !== false, modes: {}, mutedIds: [], global: {}, ...saved });
@@ -56,6 +77,35 @@ function createPoolCodexService(domains, storage, legacy = {}) {
   function patchPolicy(id, update) {
     const prior = getPoolPolicy(id);
     if (legacy[id]) return legacy[id].write(update, prior);
+    if (id === 'plant' || id === 'material') {
+      if (!domains.getDescriptor('material')) throw new Error(`Unknown domain ${id}`);
+      const base = getPoolPolicy('material');
+      const patch = update || {};
+      let nextPlant = base.plantEnabled;
+      let nextMaterial = base.materialEnabled;
+      if (id === 'plant') {
+        if (patch.enabled !== undefined) nextPlant = Boolean(patch.enabled);
+        if (patch.plantEnabled !== undefined) nextPlant = Boolean(patch.plantEnabled);
+        if (patch.materialEnabled !== undefined) nextMaterial = Boolean(patch.materialEnabled);
+      } else {
+        if (patch.plantEnabled !== undefined || patch.materialEnabled !== undefined) {
+          if (patch.plantEnabled !== undefined) nextPlant = Boolean(patch.plantEnabled);
+          if (patch.materialEnabled !== undefined) nextMaterial = Boolean(patch.materialEnabled);
+        } else if (patch.enabled !== undefined) {
+          nextPlant = Boolean(patch.enabled);
+          nextMaterial = Boolean(patch.enabled);
+        }
+      }
+      const next = {
+        ...base,
+        ...patch,
+        plantEnabled: nextPlant,
+        materialEnabled: nextMaterial,
+        enabled: Boolean(nextPlant || nextMaterial)
+      };
+      storage.setItem(poolKey('material'), JSON.stringify(next));
+      return;
+    }
     if (!domains.getDescriptor(id)) throw new Error(`Unknown domain ${id}`);
     storage.setItem(poolKey(id), JSON.stringify({ ...prior, ...update }));
   }

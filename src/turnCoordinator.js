@@ -282,7 +282,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const currentVisible = w3NarrativeOnly(turnCtx.recentUserTexts?.[0] || turnCtx.userText || '', false);
       const catalogRows = active.flatMap(spec => {
         const catalog = catalogs[spec.id];
-        if (spec.wakeCatalogRows) return spec.wakeCatalogRows({catalog, output:outputs[spec.id]}) || [];
+        if (spec.wakeCatalogRows) return spec.wakeCatalogRows({catalog, output:outputs[spec.id], poolPolicy: policies.get(spec.id)}) || [];
         if (!spec.vglDomain && !has(spec,'wakeCatalog')) return [];
         return (catalog?.all || []).map(entry => ({ entry,
           domain: entry.subkind === 'plant' ? 'creature' : spec.id,
@@ -345,7 +345,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const policy = policies.get(monsterId);
         const monsterRows = computeRegionalRumorPool({ entries: creatures, snapshot: { ...snapshot, environment: currentEnvView },
           selected: [...excluded], contextText, publicMaterials, mutedIds: policy.mutedIds, poolModes: policy.modes });
-        if (resourceId) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
+        if (resourceId && policies.get(resourceId)?.plantEnabled !== false) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
           excluded, broad: creatureBroadRumorContext(contextText), catalogs: { creatures }, policy: policies.get(resourceId),
           seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled });
         const rumorRows = [...monsterRows, ...plantRumorRows];
@@ -409,7 +409,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       let journalState = state;
       if (spec.persistence?.storageMode === 'namespaced' && turnCtx.allowCollect
           && policy.enabled && !silent && Number.isSafeInteger(turnCtx.msgId)) {
-        const additions = spec.collectTurnEvents?.({ turnCtx, evalResult: result, journalState, catalog, commitDelivery });
+        const additions = spec.collectTurnEvents?.({ turnCtx, evalResult: result, journalState, catalog, commitDelivery, poolPolicy: policy });
         if (additions?.length) {
           const staged = pools.stageEvents(spec.id, vars, additions, turnCtx.msgId);
           journalState = staged.state;

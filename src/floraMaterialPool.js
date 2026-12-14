@@ -402,11 +402,24 @@ function createMaterialDomain() {
     skipSamplingInPureChassis: true,
     worldbook: { parseEntries: parseW3ResourceEntries, includeDisabled: true },
     persistence,
-    collectTurnEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery }) {
+    wakeCatalogRows({ catalog, poolPolicy = {} }) {
+      const rows = [];
+      if (poolPolicy.plantEnabled !== false) {
+        for (const entry of catalog?.plants || []) rows.push({ entry, domain: 'creature', subkind: 'plant' });
+      }
+      if (poolPolicy.materialEnabled !== false) {
+        for (const entry of catalog?.materials || []) rows.push({ entry, domain: 'material' });
+      }
+      return rows;
+    },
+    collectTurnEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery, poolPolicy = {} }) {
       if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
+      const plantOn = poolPolicy.plantEnabled !== false;
+      const materialOn = poolPolicy.materialEnabled !== false;
+      if (!plantOn && !materialOn) return [];
       const rows = Array.isArray(evalResult?.pickedIds) ? evalResult.pickedIds :
         (Array.isArray(evalResult?.all) ? evalResult.all.filter(row => row?.picked || row?.selected).map(row => row.id) : []);
-      const entries = catalog?.all || [];
+      const entries = (catalog?.all || []).filter(entry => (entry?.subkind === 'plant' ? plantOn : materialOn));
       const inventory = turnCtx.statData?.inventoryItems || [];
       const index = memoStorageLoreNameIndex(entries);
       const held = inventory.flatMap(name => index.get(name) || []);
@@ -419,19 +432,21 @@ function createMaterialDomain() {
       const record = entryId => ({ domain: 'material', entryId, slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
         siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null, originFloor: turnCtx.msgId });
       return [...[...new Set([...delivered, ...discoveries])].filter(id => typeof id === 'string' && id).map(record),
-        ...(evalResult?.plantAppearances || []).map(entryId => ({ ...record(entryId), op: 'worldAppear' })),
-        ...(evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
-          Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }])];
+        ...(plantOn ? (evalResult?.plantAppearances || []).map(entryId => ({ ...record(entryId), op: 'worldAppear' })) : []),
+        ...(plantOn ? (evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
+          Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }]) : [])];
     },
     evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [], upstream = {} }) {
+      const plantOn = poolPolicy.plantEnabled !== false;
+      const materialOn = poolPolicy.materialEnabled !== false;
       const site = { environment: envView, regionId: envView.location?.regionId, subRegionId: envView.location?.subRegionId,
         siteName: envView.location?.landmark?.name || envView.location?.raw, siteTags: envView.location?.siteTags || envView.location?.tags,
         isOutdoor: envView.location?.isOutdoor, month: envView.time?.month, periodId: envView.time?.periodId,
         totalSlots: envView.time?.totalSlots };
       const text = String(turnCtx?.userText || turnCtx?.recentUserText || turnCtx?.recentUserTexts?.[0] || '');
       const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
-      const nearIds = new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
-        row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId));
+      const nearIds = plantOn ? new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
+        row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId)) : new Set();
       const creatureOutput = upstream.creature || {};
       const creatureCatalog = floraMaterialRows(upstream.creature?.catalog || signalCtx?.creatureCatalog || catalog?.creatures);
       const pickedCreatureIds = [creatureOutput.pickedId, creatureOutput.revealedId, ...(creatureOutput.revealedIds || []), ...(signalCtx?.creaturePickedIds || [])].filter(Boolean);
@@ -442,32 +457,35 @@ function createMaterialDomain() {
       const resources = buildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
         resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [],
-        policy: { ...poolPolicy, satisfiedSourceCreatures: [...floraMaterialPolicySet(poolPolicy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures'), ...upstreamKnown] },
+        policy: { ...poolPolicy, plantEnabled: plantOn, materialEnabled: materialOn,
+          satisfiedSourceCreatures: [...floraMaterialPolicySet(poolPolicy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures'), ...upstreamKnown] },
         localNames: [envView.weather?.specialName, signalCtx?.signals?.phenomenon?.name,
           ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
-      const regionalMaterialCapsule = floraMaterialBuildRegionalMaterialCapsule(catalog, site);
+      const regionalMaterialCapsule = materialOn
+        ? floraMaterialBuildRegionalMaterialCapsule(catalog, site)
+        : floraMaterialBuildRegionalMaterialCapsule({}, site);
       // Materials are static encyclopedia entries in 2.1 unless explicitly linked via guaranteed `影响：` hyperlinks.
-      resources.materials = (resources.materials || []).filter(row => row.guaranteedEffective);
-      resources.all = (resources.all || []).filter(row => row.subkind === 'plant' || row.guaranteedEffective);
+      resources.materials = materialOn ? (resources.materials || []).filter(row => row.guaranteedEffective) : [];
+      resources.all = (resources.all || []).filter(row => (row.subkind === 'plant' ? plantOn : (materialOn && row.guaranteedEffective)));
       resources.candidates = resources.all;
       const pickedIds = resources.all.filter(row => row.guaranteedEffective).map(row => row.entryId || row.id).filter(Boolean);
       resources.pickedIds = pickedIds;
       resources.regionalMaterialCapsule = regionalMaterialCapsule;
       const latest = turnCtx?.chat?.at(-1);
-      const source = turnCtx?.allowCollect && hostIsCompletedAssistant(latest)
+      const source = plantOn && turnCtx?.allowCollect && hostIsCompletedAssistant(latest)
         ? readVisibleDossierText(latest.message ?? latest.mes ?? '', false, { preserveDisclosureTags: true }) : '';
-      const disclosure = parseWorldAppearAndBooksInfoTags(source, catalog?.plants || []);
-      const plantAppearances = disclosure.worldAppear.map(entry => floraMaterialEntryId(entry, 'plant'));
-      const plantDisclosures = disclosure.booksInfo.map(({ entry, key }) => ({ entryId: floraMaterialEntryId(entry, 'plant'), key }));
+      const disclosure = plantOn ? parseWorldAppearAndBooksInfoTags(source, catalog?.plants || []) : { worldAppear: [], booksInfo: [] };
+      const plantAppearances = plantOn ? disclosure.worldAppear.map(entry => floraMaterialEntryId(entry, 'plant')) : [];
+      const plantDisclosures = plantOn ? disclosure.booksInfo.map(({ entry, key }) => ({ entryId: floraMaterialEntryId(entry, 'plant'), key })) : [];
       const sectionFloors = { ...journalState?.sectionFloors };
       for (const { entryId, key } of plantDisclosures) {
         sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
       }
-      const plantNear = (catalog?.plants || []).filter(entry => !entry.disabled && nearIds.has(floraMaterialEntryId(entry, 'plant')));
-      const farRows = resources.plants.filter(row => row.randomPoolEligible);
+      const plantNear = plantOn ? (catalog?.plants || []).filter(entry => !entry.disabled && nearIds.has(floraMaterialEntryId(entry, 'plant'))) : [];
+      const farRows = plantOn ? resources.plants.filter(row => row.randomPoolEligible) : [];
       const rollKey = `${envView.seed || turnCtx?.seed || 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}|plant-far`;
       const { wildAppearChance, totalWeight } = resources.plantPoolSummary;
-      const plantFar = rand01(rollKey) < wildAppearChance
+      const plantFar = plantOn && rand01(rollKey) < wildAppearChance
         ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), totalWeight)?.entry : null;
       return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar};
     },
@@ -490,11 +508,15 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
     plants:[], materials:[], all:[], candidates:[], rows:[], eligibleCounts:{plant:0,material:0}, guaranteedRefs:[], deliveredRefs:[],
     totalWeight:0, plantPoolSummary:{ randomPoolCount:0, totalWeight:0, wildAppearChance:0, eligibleCount:0, guaranteedCount:0 },
     empty:true, reason, tokenCount:0, promptText:'' });
-  if (policy.enabled === false || policy.resourcesEnabled === false) return empty('disabled');
+  const plantOn = policy.plantEnabled !== false;
+  const materialOn = policy.materialEnabled !== false;
+  if (policy.enabled === false || policy.resourcesEnabled === false || (!plantOn && !materialOn)) return empty('disabled');
   if (!site.regionId) return empty('location-missing');
   const rows = [], withheld = new Set([...nearIds, ...seenIds]);
-  const wildAppearChance = site.outdoor === true && site.gateMode === 'wild' && !resourceIntent ? FLORA_MATERIAL_WILD_APPEAR_CHANCE : 0;
+  const wildAppearChance = plantOn && site.outdoor === true && site.gateMode === 'wild' && !resourceIntent ? FLORA_MATERIAL_WILD_APPEAR_CHANCE : 0;
   for (const domain of ['plant', 'material']) {
+    if (domain === 'plant' && !plantOn) continue;
+    if (domain === 'material' && !materialOn) continue;
     for (const entry of floraMaterialCatalogRows(catalogs, domain)) {
       if (!entry || entry.role && entry.role !== 'entry' || entry.disabled || entry.meta || entry.role === 'meta' || entry.role === 'occultMeta') continue;
       const name = floraMaterialEntryName(entry); if (!name) continue;

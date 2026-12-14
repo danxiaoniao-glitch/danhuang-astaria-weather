@@ -330,3 +330,77 @@ test('五域自由开关（weather / creature / phenology / material / book）�
   assert.equal(f.getBridgeEntry('astaria_creature_inject')?.enabled, true);
   assert.equal(f.getBridgeEntry('astaria_book_inject')?.enabled, true);
 });
+
+test('independent plant vs material toggles isolate sampling, green-light, near inspection and legacy saves', async () => {
+  const dualRows = [
+    ...SAMPLE_WORLDBOOK,
+    {
+      uid: 402,
+      comment: '[DLC][植物][星露蕨]',
+      content: [
+        '星露蕨:',
+        '  植物分类: 奇异植物',
+        '  生态频率: 常见',
+        '  出现大区: 全大陆',
+        '  外观特征: 叶缘凝结淡蓝荧光露珠的林下蕨类。',
+        '  核心定义: 夜间散发微弱魔力露光的冷湿蕨类。'
+      ].join('\n')
+    }
+  ];
+  const f = createFiveDomainFixture({
+    worldbookRows: dualRows,
+    messages: [
+      { is_user: true, message: '沿城垣石缝寻觅霜银苔，顺路辨认林边星露蕨。' },
+      { is_user: false, message: '潮湿的墙根长着『霜银苔』，阴影里摇曳着几株『星露蕨』。' }
+    ]
+  });
+  await f.runtime.syncLatest(true);
+
+  assert.equal(f.api.pool.isDomainEnabled('plant'), true);
+  assert.equal(f.api.pool.isDomainEnabled('material'), true);
+  assert.equal(f.pools.getPoolPolicy('material').enabled, true);
+
+  // 1) 仅关闭植物：植物采样/蓝灯/近距检定全部关闭，材料蓝灯与胶囊照常运行
+  await f.api.pool.setDomainEnabled('plant', false);
+  assert.equal(f.api.pool.isDomainEnabled('plant'), false);
+  assert.equal(f.api.pool.isDomainEnabled('material'), true);
+  assert.equal(f.pools.getPoolPolicy('material').enabled, true, 'material container stays active while materialEnabled is true');
+  const matStateNoPlant = f.api.domains.getEvaluatedState('material');
+  assert.equal((matStateNoPlant?.plants || []).length, 0, 'plants excluded from sampling when plant is disabled');
+  assert.equal(matStateNoPlant?.plantFar ?? null, null, 'plantFar suppressed when plant is disabled');
+  assert.ok((matStateNoPlant?.regionalMaterialCapsule?.items || []).length > 0, 'material capsule stays alive');
+  const matTextNoPlant = f.vars.astaria_inject_material?.text || '';
+  assert.equal(matTextNoPlant.includes('星露蕨'), false, 'disabled plant must not enter virtual green light');
+  assert.equal(matTextNoPlant.includes('霜银苔'), true, 'enabled material still enters virtual green light');
+
+  // 2) 重新开启植物并仅关闭材料：材料停发且胶囊清空，植物采样与蓝灯照常运行
+  await f.api.pool.setDomainEnabled('plant', true);
+  await f.api.pool.setDomainEnabled('material', false);
+  assert.equal(f.api.pool.isDomainEnabled('plant'), true);
+  assert.equal(f.api.pool.isDomainEnabled('material'), false);
+  assert.equal(f.pools.getPoolPolicy('material').enabled, true, 'material container stays active while plantEnabled is true');
+  const matStateNoMat = f.api.domains.getEvaluatedState('material');
+  assert.ok((matStateNoMat?.plants || []).length > 0, 'plants still sampled when only material is disabled');
+  assert.equal((matStateNoMat?.regionalMaterialCapsule?.items || []).length, 0, 'material capsule cleared when material disabled');
+  const matTextNoMat = f.vars.astaria_inject_material?.text || '';
+  assert.equal(matTextNoMat.includes('霜银苔'), false, 'disabled material must not enter virtual green light');
+  assert.equal(matTextNoMat.includes('星露蕨'), true, 'enabled plant still enters virtual green light');
+
+  // 3) 植物与材料双双关闭：整体 material 容器域静默，两者均为 0
+  await f.api.pool.setDomainEnabled('plant', false);
+  assert.equal(f.api.pool.isDomainEnabled('plant'), false);
+  assert.equal(f.api.pool.isDomainEnabled('material'), false);
+  assert.equal(f.pools.getPoolPolicy('material').enabled, false, 'material container disables once both plant and material are off');
+  const matTextBothOff = f.vars.astaria_inject_material?.text || '';
+  assert.equal(matTextBothOff.includes('星露蕨'), false);
+  assert.equal(matTextBothOff.includes('霜银苔'), false);
+
+  // 4) 兼容旧存档：仅含 { enabled: false } 无 plantEnabled/materialEnabled 字段时两者同时关闭
+  const legacyF = createFiveDomainFixture({
+    worldbookRows: dualRows,
+    storageInit: { __astaria_domain_material_pool__: JSON.stringify({ enabled: false, modes: {}, mutedIds: [], global: {} }) }
+  });
+  assert.equal(legacyF.api.pool.isDomainEnabled('plant'), false);
+  assert.equal(legacyF.api.pool.isDomainEnabled('material'), false);
+  assert.equal(legacyF.pools.getPoolPolicy('material').enabled, false);
+});

@@ -160,11 +160,25 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     pool: {
       MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:poolModeMultiplier('down'),normal:1,up:poolModeMultiplier('up')}),
       scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*poolModeMultiplier(mode)};});},
-      isDomainEnabled: id => policyFor(id).enabled,
+      isDomainEnabled: id => (id === 'material'
+        ? policyFor('material').materialEnabled !== false
+        : id === 'plant'
+          ? policyFor('material').plantEnabled !== false
+          : policyFor(id).enabled),
       async setDomainEnabled(id, enabled) {
         if (id === 'creature') return operations.setCreatureEnabled(enabled);
+        if (id === 'plant') {
+          pools.patchPolicy('plant', { enabled: Boolean(enabled) });
+          if (!enabled) await scheduleNearDomainCleanup('material');
+          await resync();
+          return;
+        }
+        if (id === 'material') {
+          pools.patchPolicy('material', { materialEnabled: Boolean(enabled) });
+          await resync();
+          return;
+        }
         pools.patchPolicy(id, { enabled: Boolean(enabled) });
-        if (id === 'material' && !enabled) await scheduleNearDomainCleanup(id);
         await resync();
       },
       getItemPolicy(id, itemId, { regionId } = {}) {
@@ -250,8 +264,16 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         } else pools.patchPolicy(id, { modes: {}, mutedIds: [], global: {} });
         await resync();
       },
-      getDomainSummary: id => ({ enabled: policyFor(id).enabled,
-        ...(id === 'creature' ? STATE.creature.poolSummary : domains.getEvaluatedState(id)?.summary) })
+      getDomainSummary: id => ({
+        enabled: id === 'material'
+          ? policyFor('material').materialEnabled !== false
+          : id === 'plant'
+            ? policyFor('material').plantEnabled !== false
+            : policyFor(id).enabled,
+        ...(id === 'creature'
+          ? STATE.creature.poolSummary
+          : domains.getEvaluatedState(id === 'plant' ? 'material' : id)?.summary)
+      })
     },
     codex: {
       triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
