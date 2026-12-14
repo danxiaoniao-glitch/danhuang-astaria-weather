@@ -27,6 +27,19 @@ const realRows = fs.existsSync(bookPath)
   : syntheticSample;
 const statData = { 世界: { 时间: '复兴纪元488年-4月-7日-星期一-20:30', 地点: '奥古斯提亚帝国' } };
 
+test('workshop ephemeris accepts only complete whitelisted titles and preserves variant', () => {
+  for (const [index, prefix, variant] of [[0, '[WS]', 'vernacular'], [1, '[WS] ', 'canonical']]) {
+    const sample = syntheticSample[index];
+    const title = prefix + sample.comment;
+    const evaluate = comment => loreScannerEvaluateEphemeris([{ ...sample, comment, disable: false }], statData);
+    assert.equal(evaluate(title)?.variant, variant);
+    assert.equal(evaluate(title)?.title, title);
+    for (const bad of [`参考 ${title}`, `${title}副本`, `[WS]\n${sample.comment}`, `[其他][阿斯塔利亚实时星历]`, `[DLC][材料]${sample.comment}`]) {
+      assert.equal(evaluate(bad), null);
+    }
+  }
+});
+
 test('whitelisted Fiona ephemeris evaluates read-only DTO and never enters the weather prompt', () => {
   const ephemeris = loreScannerEvaluateEphemeris(realRows, statData);
   assert.ok(ephemeris && ephemeris.active === true, 'enabled vernacular ephemeris must evaluate');

@@ -1,6 +1,7 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { poolAdmissionAllows } = require('./poolKernel');
@@ -262,8 +263,13 @@ const { poolAdmMatchGeo, poolAdmMatchSky, poolAdmResolve } = require('./poolAdmi
 function parsePhenomenaEntries(source) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return expandWorldbookPackRows(Object.values(rows || {})).flatMap(raw=>{
-    const w3Entity=classifyWorldbookEntry(raw)?.domain==='phenology'?w3ReadEntity(raw):null;
-    const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw?.comment || raw?.name)?.[1] || w3Entity?.name;
+    const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
+    const dlc = title.startsWith('[DLC]');
+    const dlcName = /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
+    if (dlc && !dlcName) return [];
+    const classification = classifyWorldbookEntry(raw);
+    const w3Entity = classification?.domain === 'phenology' ? w3ReadEntity(raw, classification) : null;
+    const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
     const natural=compileXsmNaturalYaml(raw.content,'phenology',getEffectiveGeo());
     const hasNatural=natural.split.hasNatural,narrativeBody=stripWorkshopMeta(natural.split.narrativeBody);

@@ -1,6 +1,6 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
-const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioClearRawSourceCache } = require('../studio/studioShared');
+const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioClearRawSourceCache, studioWorldbookDlcTitle, studioReadWorldbookRowTitle } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
 const { createStudioPluginRegistry } = require('../registry/studioPluginRegistry');
 const { registerBuiltinStudioPlugins, studioAuthoringDomainList } = require('../studio/studioBuiltinPlugins');
@@ -28,7 +28,7 @@ function buildStudioLoadHaystack(domainId, entry, origIdx) {
     entry.name, entry.id, entry.codexId, `#${origIdx}`, entry.category, entry.categoryLabel,
     entry.classification, entry.lineage, entry.levelLabel, entry.tier, entry.rarityLabel,
     entry.habitat, entry.severityLabel, entry.grade, entry.summary, entry.weatherCondition,
-    entry.body, entry.content, entry.sourceContent,
+    entry.title, entry.comment, entry.body, entry.content, entry.sourceContent,
     ...(Array.isArray(entry.regionIds) ? entry.regionIds : []),
     ...(Array.isArray(entry.subRegionIds) ? entry.subRegionIds : []),
     ...(Array.isArray(entry.tags) ? entry.tags : []),
@@ -595,14 +595,42 @@ function createDevStudioController(ctx) {
           const definition = resolveStudioPlugin(activeDomain);
           const importDomain = definition?.importDomain || activeDomain;
           const imported = opts.api.authoring.importWorldbook(importDomain, rawJson);
+          let manifestSourceEntry;
+          try {
+            const parsedBook = JSON.parse(rawJson.replace(/^\uFEFF/u, ''));
+            const rawRows = Array.isArray(parsedBook) ? parsedBook : Object.values((parsedBook && parsedBook.entries) || {});
+            const manifestRows = rawRows.filter(r =>
+              r && Number(r.uid) === 0 && studioWorldbookDlcTitle(studioReadWorldbookRowTitle(r)).startsWith('[DLC][系统定义][')
+            );
+            manifestSourceEntry = (imported?.manifest?.id && manifestRows.find(r => String(r.content || '').includes(`"${imported.manifest.id}"`)))
+              || (imported?.manifest?.label && manifestRows.find(r => studioWorldbookDlcTitle(studioReadWorldbookRowTitle(r)).startsWith(`[DLC][系统定义][${imported.manifest.label}]`)))
+              || manifestRows[0];
+          } catch (e) { /* non-JSON or mock payload */ }
           const statusParts = [];
           if (imported && imported.manifest) {
-            hydrateEntryIntoDomain('__manifest__', { _manifest: imported.manifest });
+            hydrateEntryIntoDomain('__manifest__', {
+              _manifest: Object.assign({}, imported.manifest, {
+                sourceEntry: manifestSourceEntry,
+                _hydratedLabel: imported.manifest.label || ''
+              })
+            });
             statusParts.push(`域定义「${imported.manifest.label || imported.manifest.id}」`);
           }
-          if (imported && Array.isArray(imported.entries) && imported.entries.length > 0) {
-            const first = imported.entries[0];
-            hydrateEntryIntoDomain(activeDomain, first);
+          let importedEntries = (imported && Array.isArray(imported.entries)) ? imported.entries : [];
+          let entryHydrateDomain = activeDomain;
+          if (!importedEntries.length && activeDomain === '__manifest__' && imported?.manifest?.id) {
+            const customImported = opts.api.authoring.importWorldbook(imported.manifest.id, rawJson);
+            if (customImported && Array.isArray(customImported.entries) && customImported.entries.length > 0) {
+              importedEntries = customImported.entries;
+              entryHydrateDomain = imported.manifest.id;
+            }
+          }
+          if (importedEntries.length > 0) {
+            const first = importedEntries[0];
+            const hydratePayload = imported?.manifest && entryHydrateDomain === imported.manifest.id
+              ? Object.assign({}, first, { _manifest: imported.manifest })
+              : first;
+            hydrateEntryIntoDomain(entryHydrateDomain, hydratePayload);
             statusParts.push(`词条「${first.name || first.comment || '未命名'}」`);
           }
           setActiveStatus(

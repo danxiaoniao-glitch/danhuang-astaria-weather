@@ -90,6 +90,25 @@ test('manifest authoring round-trips both protocols and evaluates drafts against
   assert.deepEqual(domain.evaluate({envView,catalog:{all:weighted},poolPolicy:{mutedIds:['高权重']}}).pickedIds,['低权重']);
 });
 
+test('workshop tags preserve manifest UID and worldbook scoping and stay out of built-in imports',()=>{
+  const source=manifestRow(manifest);
+  const tagged={...source,comment:undefined,name:`[WS] [工坊] ${source.comment}`,_world:'工坊书'};
+  const definitions=readDomainManifests([tagged,{...tagged,uid:1,_world:'未授权书'}]);
+  const definition=definitions.get(manifest.id);
+  assert.equal(definition.book,'工坊书');
+  const domain=createManifestDomain(definition);
+  const raw=bookRow('青叶',{weight:0.4});
+  const entry={...raw,comment:`[WS]${raw.comment}`,_world:tagged._world};
+  assert.deepEqual(domain.worldbook.parseEntries([entry,{...entry,_world:'其他书'}]).map(row=>row.name),['青叶']);
+  const authoring=createAuthoringRegistry({},()=>{},()=>({environment:envView}));
+  authoring.registerAdapter(manifest.id,manifest);
+  const unknown={comment:'[WS][DLC][其他][说明]',content:'普通说明'};
+  assert.deepEqual(authoring.importWorldbook('plant',{entries:[tagged,entry,unknown]}).entries,[]);
+  const imported=authoring.importWorldbook(manifest.id,{entries:[tagged,entry]});
+  assert.equal(imported.manifest.id,manifest.id);
+  assert.deepEqual(imported.entries.map(row=>row.comment),[entry.comment]);
+});
+
 test('coordinator uses same-turn weather, phenology and last two story texts in topological order',()=>{
   const domains=createDomainRegistry();
   const m={...manifest,enabledSignals:['upstream.weatherNames','slot.mana','context.chatKeywords']};

@@ -132,9 +132,13 @@ function registerBuiltinStudioPlugins(registry, deps) {
   const manifestAdapter = {
     mountPane: paneCtx => custom.mountManifestPane(paneCtx),
     ensureDraft: () => custom.ensureManifestDraft(),
-    applyEntryToDraft: entry => Object.assign(custom.ensureManifestDraft(), entry),
+    applyEntryToDraft: entry => custom.applyEntryToManifestDraft(entry),
     buildExportSpec: () => {
-      const clean = custom.buildCleanManifest(custom.ensureManifestDraft());
+      const mf = custom.ensureManifestDraft();
+      const clean = custom.buildCleanManifest(mf);
+      if (mf && (mf.sourceEntry || mf.rawEntry || mf.comment)) {
+        return { domain: 'weather', entries: [custom.buildManifestExportEntry(mf, clean)], manifest: null, fileName: clean.id || 'astaria-domain-manifest' };
+      }
       return { domain: 'weather', entries: [], manifest: clean, fileName: clean.id || 'astaria-domain-manifest' };
     },
     renderPreview: () => {}
@@ -147,7 +151,7 @@ function registerBuiltinStudioPlugins(registry, deps) {
       return { name: `${meta.label || domain.label || domain.id} (${domain.id})`, _manifest: meta };
     }),
     getDraft: () => custom.ensureManifestDraft(),
-    hydrate: (_domainId, entry) => Object.assign(custom.ensureManifestDraft(), entry._manifest || entry),
+    hydrate: (_domainId, entry) => custom.applyEntryToManifestDraft(entry),
     buildExportSpec: () => manifestAdapter.buildExportSpec(),
     mount: (_domainId, paneCtx) => custom.mountManifestPane(paneCtx)
   });
@@ -157,8 +161,21 @@ function registerBuiltinStudioPlugins(registry, deps) {
     ensureDraft: domainId => custom.ensureCustomDomainDraft(domainId, deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}),
     applyEntryToDraft: (domainId, entry) => custom.applyEntryToCustomDraft(domainId, entry, deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}),
     buildExportSpec: domainId => {
-      const meta = deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {};
-      const draft = custom.ensureCustomDomainDraft(domainId, meta);
+      let apiMeta = {};
+      try { apiMeta = deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { apiMeta = {}; }
+      const draft = custom.ensureCustomDomainDraft(domainId, apiMeta);
+      const meta = Object.keys(apiMeta).length ? apiMeta : ((draft && draft._manifest) || {});
+      const mf = custom.ensureManifestDraft();
+      const hasWsManifest = Boolean(mf && mf.id === domainId && (mf.sourceEntry || mf.rawEntry || mf.comment));
+      if (hasWsManifest) {
+        const cleanManifest = custom.buildCleanManifest(mf);
+        return {
+          domain: domainId,
+          entries: [custom.buildManifestExportEntry(mf, cleanManifest), custom.buildCustomDomainPayload(domainId, draft, meta, true)],
+          manifest: null,
+          fileName: draft.name || domainId
+        };
+      }
       return { domain: domainId, entries: [custom.buildCustomDomainPayload(domainId, draft, meta, true)], manifest: meta, fileName: draft.name || domainId };
     },
     renderPreview: () => {}

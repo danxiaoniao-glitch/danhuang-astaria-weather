@@ -2,7 +2,7 @@
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
-const { expandWorldbookPackRows } = require('./lorePack');
+const { expandWorldbookPackRows, worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 
 const SCRIPT_VERSION = '2.2.0';
 const WORLDBOOK_VERSION = '2.0.0';
@@ -88,7 +88,7 @@ function resolveRemoteVersionsFromTags(tagNames, currentWbVer, remoteManifest) {
 function extractEntryVersion(rawEntry) {
   if (!rawEntry || typeof rawEntry !== 'object') return null;
   const content = String(rawEntry.content || '');
-  const title = String(rawEntry.comment || rawEntry.name || '');
+  const title = worldbookDlcTitle(readWorldbookRowTitle(rawEntry));
 
   // 1. Prefer explicit content top-comment fallback (// @version v1.6.0, <!-- @version v1.6.0 -->, <%# @version v1.6.0 %>)
   const contentMatch = /(?:^|\n)\s*(?:\/\/|<%#|\*|<!--)?\s*@version\s+v?(\d+\.\d+\.\d+)\b/im.exec(content);
@@ -108,17 +108,17 @@ function extractEntryVersion(rawEntry) {
 }
 
 function isOverviewTitle(title) {
-  const s = String(title || '').trim();
+  const s = worldbookDlcTitle(title);
   return /^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
-    || /\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
+    || /^\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
     || /^\[DLC\]\[世界\]\[世界总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s);
 }
 
-const versionWorldbookDlcTitle = /\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|世界)\]\[([^\]]+)\]/;
+const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|世界)\]\[([^\]]+)\]/;
 
 function isBridgeEntry(rawEntry) {
   if (!rawEntry || typeof rawEntry !== 'object') return false;
-  const nm = String(rawEntry.comment || rawEntry.name || '').trim();
+  const nm = readWorldbookRowTitle(rawEntry);
   const wb = String(rawEntry._world || rawEntry.world || '').trim();
   return nm === '前端天象同步注入' || wb === '阿斯塔利亚天象同步';
 }
@@ -138,7 +138,7 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
 
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue;
-    const title = String(raw.comment || raw.name || '').trim();
+    const title = readWorldbookRowTitle(raw);
     const disabled = raw.disable === true || raw.enabled === false;
     const ver = extractEntryVersion(raw);
 
@@ -153,7 +153,7 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       continue;
     }
 
-    const dlc = versionWorldbookDlcTitle.exec(title);
+    const dlc = versionWorldbookDlcTitle.exec(worldbookDlcTitle(title));
     if (!dlc) continue;
     if (!disabled && ver) enabledVersions.set(ver.raw, ver);
     const innerName = dlc[1].trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');

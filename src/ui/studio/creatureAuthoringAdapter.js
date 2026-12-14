@@ -6,6 +6,8 @@ const {
   studioMarkDirtyPath,
   studioPruneUndefinedRuleLeaves,
   studioComposeContentWithSourceRules,
+  studioResolveHydratedName,
+  studioBuildEntryTitle,
   resolveStudioBiomeOptions,
   normalizeStudioSubRegionIds,
   resolveSubRegionNamesList,
@@ -150,9 +152,16 @@ function creatureAuthoringBuildNarrative(cf, cleanName, opts) {
 
 function creatureAuthoringBuildPayload(cf, forEval, opts) {
   const cleanName = String(cf.name || '').trim() || (forEval ? '示例魔物' : '');
-  const comment = (cf.sourceEntry && cf.sourceEntry.comment && (!cleanName || cf.sourceEntry.comment.includes(cleanName)))
-    ? cf.sourceEntry.comment
-    : `[DLC][魔物][${cleanName || '未命名魔物'}]`;
+  const comment = studioBuildEntryTitle({
+    sourceEntry: cf.sourceEntry,
+    rawEntry: cf.rawEntry,
+    fallbackTitle: cf.comment,
+    hydratedName: cf._hydratedSnapshot ? cf._hydratedSnapshot.name : '',
+    entryPrefix: '[DLC][魔物]',
+    allowUntaggedComment: true,
+    name: cleanName,
+    placeholder: '未命名魔物'
+  });
 
   if (typeof cf._rawOverrideContent === 'string') {
     const reInspected = studioInspectEntry('creature', { name: cleanName, comment, content: cf._rawOverrideContent }, opts);
@@ -286,6 +295,7 @@ function creatureAuthoringBuildPayload(cf, forEval, opts) {
     name: cleanName,
     comment,
     content: creatureAuthoringBuildNarrative(cf, cleanName, opts),
+    ...(cf.sourceEntry ? { sourceEntry: cf.sourceEntry } : {}),
     ruleFormat: cf.ruleFormat || 'preserve',
     dirtyPaths: (cf.dirtyPaths || []).slice(),
     rule
@@ -304,7 +314,7 @@ function creatureAuthoringApplyEntryToDraft(entry, ensureDraft, opts) {
   const explicitRule = (inspected && inspected.explicitRule) || {};
   studioResetAuthoringState(cf, inspected, entry, opts);
 
-  cf.name = entry.name || effEntry.name || '';
+  cf.name = studioResolveHydratedName(entry, effEntry, '[DLC][魔物]');
   cf.category = '自然魔物';
   cf.lifeLevel = '第二层级';
   cf.rarity = '偶见';

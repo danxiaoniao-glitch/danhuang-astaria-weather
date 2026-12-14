@@ -1,4 +1,5 @@
 const { stripWorkshopMeta } = require('./dossierParser');
+const { readWorldbookRowTitle } = require('./lorePack');
 const { CLIMATE_PROJECTION_MATRIX, SANCTUARY_TEXT_DEFAULTS } = require('./catalog/environmentTextCatalog');
 
 const environmentTextSanctuaryFields = Object.freeze({ weatherPrompt: 'weatherPrompt', 天气提示: 'weatherPrompt', 庇护规则: 'weatherPrompt',
@@ -110,17 +111,17 @@ function environmentTextReadProjection(value) {
     calm: environmentTextPick(value, '平稳', 'calm'), sanctuary: environmentTextPick(value, '结界景象', 'sanctuary') });
 }
 
-function isEnvironmentTextConfigRow(row) { return environmentTextConfigTitle.test(String(row?.comment || row?.name || '').trim()); }
+function isEnvironmentTextConfigRow(row) { return environmentTextConfigTitle.test(readWorldbookRowTitle(row)); }
 
 function readWorldbookEnvironmentText(rows = []) {
   let sanctuary = normalizeSanctuaryTextPatch(), phenology = normalizePhenologyTextPatch();
   for (const row of rows) {
     if (!row || row.enabled === false || row.disable === true || row.disabled === true) continue;
-    const title = String(row.comment || row.name || '').trim();
+    const title = readWorldbookRowTitle(row);
     const rawKind = environmentTextConfigTitle.exec(title)?.[1];
     const kind = rawKind === '物候景象词典' ? '现象景象词典' : rawKind;
     const overview = /(?:总览|概览)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.test(title) || /\[总览\]/u.test(title);
-    const name = /(?:^|\])\[([^\[\]]+)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.exec(title)?.[1] || title;
+    const name = /(?:^|\][^\S\r\n]*)\[([^\[\]]+)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.exec(title)?.[1] || title;
     if (!kind && !overview && !/(?:结界说明|庇护规则)\s*[:：]/u.test(row.content || '')) continue;
     const data = parseEnvironmentTextMap(row.content);
     const body = environmentTextOwn(data, name) || data;

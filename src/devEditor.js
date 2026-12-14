@@ -4,7 +4,7 @@
 // without forcing character/chat binding.
 
 const { REGIONS } = require('./regions');
-const { expandWorldbookPackRows } = require('./lorePack');
+const { expandWorldbookPackRows, worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./catalog/authoringCatalog');
 
 const DEV_TIER_META = {
@@ -289,31 +289,54 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
   }
 
   const probeEntry = buildEntry(form, 0);
-  const draftPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(probeEntry.comment || probeEntry.name || ''));
-  const shortName = String(probeEntry.name || probeEntry.comment || '').match(/\[([^\]]+)\]$/)?.[1] || cleanName;
-  const matches = e => {
-    if (!e) return false;
-    if ((probeEntry.comment && e.comment === probeEntry.comment) || (probeEntry.name && (e.name === probeEntry.name || e.comment === probeEntry.name))) return true;
-    if (draftPrefix) {
-      const existingPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(e.comment || e.name || ''));
-      return Boolean(existingPrefix && existingPrefix[1] === draftPrefix[1]
-        && (String(e.name || e.comment || '').match(/\[([^\]]+)\]$/)?.[1] || '') === shortName);
-    }
-    return false;
-  };
-  const idx = existing.findIndex(matches);
   const source = form.sourceEntry || form.rawEntry;
   const sourceWorld = source?._world || source?.world || source?.book;
-  const packedSource = source?._isPackedBlock && matches(source) && (!sourceWorld || sourceWorld === targetBook);
-  let uid, replaced = false;
-  if (idx >= 0 && !packedSource) {
-    const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
-    existing[idx] = devMergeWorldbookEntry(existing[idx], { ...probeEntry, uid: keepUid }, form);
-    uid = keepUid;
+  const sameBook = !sourceWorld || sourceWorld === targetBook;
+  const rawDraftTitle = readWorldbookRowTitle(probeEntry);
+  const draftTitle = worldbookDlcTitle(rawDraftTitle);
+  const resourcePrefix = /^\[DLC\]\[(植物|材料|现象)\]/;
+  const draftPrefix = resourcePrefix.exec(draftTitle);
+  const resourceName = title => title.replace(/\s*v?\d+\.\d+\.\d+$/i, '').match(/\[([^\]]+)\]$/)?.[1];
+  const shortName = resourceName(draftTitle) || cleanName;
+  const matches = row => {
+    const title = worldbookDlcTitle(readWorldbookRowTitle(row));
+    if (title && title === draftTitle) return true;
+    return Boolean(draftPrefix && resourcePrefix.exec(title)?.[1] === draftPrefix[1] && resourceName(title) === shortName);
+  };
+  const packedSource = source?._isPackedBlock && sameBook && matches(source);
+  let idx = -1;
+  if (!packedSource) {
+    const candidates = existing.flatMap((row, index) => matches(row) ? [index] : []);
+    const exactMatches = candidates.filter(i => readWorldbookRowTitle(existing[i]) === rawDraftTitle);
+    let selected = exactMatches.length ? exactMatches : candidates;
+    if (candidates.length > 1 && sameBook && !source?._isPackedBlock && source?.uid != null) {
+      const byUid = candidates.filter(i => existing[i]?.uid === source.uid);
+      selected = byUid.length ? byUid : candidates;
+    }
+    if (selected.length > 1) return { ok: false, error: '找到多个同名世界书条目，已取消覆盖' };
+    idx = selected[0] ?? -1;
+  }
+  let uid, entryName = rawDraftTitle, replaced = false;
+  if (idx >= 0) {
+    const old = existing[idx];
+    uid = old.uid ?? idx;
+    const preserveTitle = (field, fallback) => {
+      const draft = probeEntry[field];
+      if (draft === undefined) return old[field];
+      const previous = String(old[field] ?? '').trim() ? old[field] : old[fallback];
+      const before = worldbookDlcTitle(previous), after = worldbookDlcTitle(draft);
+      if (!before || !after.startsWith('[DLC]')) return draft;
+      // A short host name or note is not a second copy of the DLC title.
+      if (!before.startsWith('[DLC]')) return old[field] ?? draft;
+      return before === after ? previous : String(previous).trim().slice(0, -before.length) + after;
+    };
+    existing[idx] = devMergeWorldbookEntry(old, { ...probeEntry, uid,
+      name: preserveTitle('name', 'comment'), comment: preserveTitle('comment', 'name') }, form);
+    entryName = readWorldbookRowTitle(existing[idx]);
     replaced = true;
   } else {
     const sameContainer = (row, sourceBlock) => {
-      const title = String(row?.comment || row?.name || '').trim();
+      const title = readWorldbookRowTitle(row);
       return title === sourceBlock._packContainerComment && (row?.uid ?? title) === sourceBlock._packContainerUid;
     };
     const packed = expandWorldbookPackRows(existing).filter(row => row?._isPackedBlock && matches(row));
@@ -338,11 +361,7 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
       if (!updated) return { ok: false, error: '条目正文含总集分隔符，已取消覆盖' };
       existing[index] = updated;
       uid = block.uid;
-      replaced = true;
-    } else if (idx >= 0) {
-      const keepUid = existing[idx].uid ?? idx;
-      existing[idx] = devMergeWorldbookEntry(existing[idx], { ...probeEntry, uid: keepUid }, form);
-      uid = keepUid;
+      entryName = readWorldbookRowTitle(block);
       replaced = true;
     } else {
       const maxUid = existing.reduce((mx, e) => Math.max(mx, Number(e && e.uid) || 0), -1);
@@ -360,7 +379,7 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
     }
   }
 
-  return { ok: true, book: targetBook, uid, entryName: probeEntry.name, replaced, count: existing.length };
+  return { ok: true, book: targetBook, uid, entryName, replaced, count: existing.length };
 }
 
 function buildAuthoringGuideText() {

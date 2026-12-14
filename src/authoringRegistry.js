@@ -3,6 +3,7 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xs
   xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet, stripXsmRuleSectionsForProse, splitEntrySections } = require('./xsmYamlCompiler');
 const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule, readSignalValue } = require('./domainSignals');
 const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry, readLoreDossier, parseMonths } = require('./loreScanner');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { parseW3ResourceEntries: floraMaterialParseW3ResourceEntries } = require('./floraMaterialPool');
@@ -58,11 +59,19 @@ function authoringManifestSpec(m) {
 function authoringReadCustomRule(content) {
   return mergeAstariaRules(readAstariaRuleBlock(content,'rules'),readAstariaRuleBlock(content,'custom-rules'));
 }
+const authoringIsManifestTitle = title => worldbookDlcTitle(title).startsWith('[DLC][系统定义][');
+function authoringTitleName(title, entryPrefix) {
+  const suffix = title.replace(/\s*v?\d+(?:\.\d+)+$/i, '').trim();
+  if (entryPrefix && suffix.startsWith(entryPrefix)) {
+    return suffix.slice(entryPrefix.length).trim().replace(/^\[([^\]]+)\]$/, '$1');
+  }
+  return suffix.match(/\[([^\]]+)\]$/)?.[1];
+}
 function readDomainManifests(rows) {
   const defs=new Map();
-  for(const row of rows){if(!/^\[DLC\]\[系统定义\]\[/.test(row.comment||row.name||'')||Number(row.uid)!==0) continue;
+  for(const row of rows){if(!authoringIsManifestTitle(readWorldbookRowTitle(row))||Number(row.uid)!==0) continue;
     const m=readAstariaRuleBlock(row.content,'domain-manifest');
-    if(!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)||!m.label||typeof m.entryPrefix!=='string'||!m.entryPrefix.startsWith('[DLC][')||!Array.isArray(m.fields))continue;
+    if(!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)||!m.label||typeof m.entryPrefix!=='string'||!/^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(m.entryPrefix)||!Array.isArray(m.fields))continue;
     if(m.fields.some(f=>!f||typeof f.key!=='string'||!['text','textarea','select','number'].includes(f.type)))continue;
     defs.set(m.id,authoringManifestSpec({...m,book:row._world||row.world||''}));
   }
@@ -70,11 +79,14 @@ function readDomainManifests(rows) {
 }
 function createManifestDomain(manifest) {
   const m=authoringManifestSpec(manifest);
-  const parseEntries=rows=>rows.filter(r=>(r._world||r.world||'')===(m.book||'') && (r.comment||r.name||'').startsWith(m.entryPrefix)).map(r=>{
-    const body=stripWorkshopMeta(r.content); const name=(r.comment||r.name).slice(m.entryPrefix.length).replace(/^\[|\]$/g,'');
+  const parseEntries=rows=>rows.flatMap(r=>{
+    const title=worldbookDlcTitle(readWorldbookRowTitle(r));
+    if((r._world||r.world||'')!==(m.book||'')||!title.startsWith(m.entryPrefix))return [];
+    const body=stripWorkshopMeta(r.content); const name=authoringTitleName(title,m.entryPrefix);
+    if(!name)return [];
     const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])]));
     const rules=normalizeCustomRule(authoringReadCustomRule(r.content));
-    return {id:name,name, fields,rules, admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}; });
+    return [{id:name,name, fields,rules, admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}]; });
   const persistence = authoringManifestPersistence(m);
   return {id:m.id,label:m.label,version:1,manifest:m,consumes:m.dependsOnDomains,skipSamplingInPureChassis:true,
     ...(m.codexView ? {codexViews:[{id:m.id,domain:m.id,label:m.label,kind:'custom',capabilities:['codex','search','prewarm'],layout:m.codexView}]} : {}),
@@ -187,13 +199,6 @@ function createAuthoringWeatherSampler() {
   };
 }
 
-function authoringMatchesBookRow(id, raw, entryPrefix) {
-  const classification = classifyWorldbookEntry(raw);
-  if (classification) return (classification.subkind === 'plant' ? 'plant' : classification.domain) === id && classification.role === 'entry';
-  const title = String(raw?.comment || raw?.name || '');
-  return Boolean(entryPrefix && title.startsWith(entryPrefix)) || (!raw?._isPackedBlock && !title.startsWith('[DLC]'));
-}
-
 function authoringStandaloneSource(raw) {
   if (!raw?._isPackedBlock) return raw;
   return Object.fromEntries(Object.entries(raw).filter(([key]) => !key.startsWith('_pack') && key !== '_isPackedBlock'));
@@ -204,6 +209,15 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   const adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
   const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText,capabilities:['studioEditor','codexPage']},creature:{entryPrefix:'[DLC][魔物]',capabilities:['studioEditor','codexPage']},phenology:{entryPrefix:'[DLC][现象]',capabilities:['studioEditor','codexPage']},plant:{entryPrefix:'[DLC][植物]',capabilities:['studioEditor','codexPage']},material:{entryPrefix:'[DLC][材料]',capabilities:['studioEditor','codexPage']}};
+  function authoringMatchesBookRow(id, raw, entryPrefix) {
+    const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
+    if (!Object.hasOwn(specs, id)) return Boolean(entryPrefix && title.startsWith(entryPrefix));
+    // A tagged instruction can contain a complete example dossier; its body cannot opt it into an import.
+    const untagged = !title.startsWith('[');
+    const classification = classifyWorldbookEntry(raw, { allowDossierFallback: untagged });
+    if (classification) return (classification.subkind === 'plant' ? 'plant' : classification.domain) === id && classification.role === 'entry';
+    return Boolean(entryPrefix && title.startsWith(entryPrefix)) || (!raw?._isPackedBlock && untagged);
+  }
   function requireAvailable(id){
     if(Object.hasOwn(specs,id)&&isDomainAvailable&&!isDomainAvailable(id==='plant'?'material':id))
       throw Error('Unavailable authoring domain: '+id);
@@ -257,12 +271,13 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       }
     }
     const native=id==='weather'?buildTavernWorldbookEntry(form,0):devWorldbookDefaults(form);
-    const title=form.comment||form.sourceEntry?.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
+    const title=String(form.comment ?? '').trim() || readWorldbookRowTitle(form.sourceEntry || form.rawEntry)
+      || native.comment || `${a.entryPrefix}[${form.name}]`;
     const original=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
     const originalNarrative=typeof original==='string'&&protocols[id]?stripWorkshopMeta(compileXsmNaturalYaml(original,id,getEffectiveGeo()).split.narrativeBody):null;
     const body=(form.content===originalNarrative&&original!==undefined?original:form.content)??original??native.content??[`${form.name}:`,...Object.entries(form.fields||{}).map(([k,v])=>`  ${k}: ${v}`)].join('\n');
     const dto=content=>({...native,uid:form.uid??0,comment:title,name:title,content});
-    if(!protocols[id]||title.startsWith('[DLC][系统定义]')||/<%#\s*astaria-(?:domain-manifest|geo-patch):v1/.test(body)&&!form.rule){
+    if(!protocols[id]||authoringIsManifestTitle(title)||/<%#\s*astaria-(?:domain-manifest|geo-patch):v1/.test(body)&&!form.rule){
       const content=form.rule?`${stripWorkshopMeta(body)}\n<%# astaria-${protocols[id]||'custom-rules'}:v1\n${JSON.stringify(form.rule,null,2)}\n%>`:body;
       return {title,content,entry:dto(content),diagnostics:[],canSave:true};
     }
@@ -316,7 +331,11 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     id=canonical(id);requireAvailable(id);
     const rows=forms.map(f=>{
       const raw=authoringStandaloneSource(f.rawEntry||f.sourceEntry);
-      if(raw&&(!f.ruleFormat||f.ruleFormat==='preserve')&&!f.dirtyPaths?.length&&(f.content===undefined||f.content===raw.content)&&(!f.comment||f.comment===raw.comment))return {...raw};
+      const rawTitle=readWorldbookRowTitle(raw);
+      if(raw&&(!f.ruleFormat||f.ruleFormat==='preserve')&&!f.dirtyPaths?.length&&(f.content===undefined||f.content===raw.content)&&(!f.comment||f.comment===rawTitle)) {
+        if (rawTitle && !String(raw.comment ?? '').trim()) return {...raw,comment:rawTitle};
+        return {...raw};
+      }
       const result=preview(id,f);if(result.canSave===false)throw Object.assign(Error('条目有未修正的规则错误。'),{code:'INVALID_DRAFT',diagnostics:result.diagnostics});
       return raw?{...result.entry,...raw,comment:result.entry.comment,name:result.entry.name,content:result.content}:result.entry;
     });
@@ -327,10 +346,18 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     id=canonical(id);requireAvailable(id);
     const book=typeof input==='string'?JSON.parse(input.replace(/^\uFEFF/u,'')):input;
     const rows=expandWorldbookPackRows(Array.isArray(book)?book:book.entries).filter(Boolean);
-    const spec=specs[id];
-    return {manifest:[...readDomainManifests(rows).values()][0]||null,entries:rows.filter(r=>!r.comment?.startsWith('[DLC][系统定义]')&&(!spec||authoringMatchesBookRow(id,r,spec.entryPrefix))).map(r=>{
-      const info=inspectEntry(id,r);return {name:info?.entry?.name??(r.comment||r.name||'').match(/\[([^\]]+)\]$/)?.[1],comment:r.comment,content:info?.narrativeContent??stripWorkshopMeta(r.content),rule:info?.explicitRule??authoringReadCustomRule(r.content),rawEntry:r,...info};
-    })};
+    const manifests = readDomainManifests(rows);
+    const manifest = manifests.get(id) || manifests.values().next().value || null;
+    const spec = adapters.get(id) || specs[id] || (manifest?.id === id ? manifest : null);
+    const entries = rows.flatMap(rawEntry => {
+      const comment = readWorldbookRowTitle(rawEntry);
+      if (authoringIsManifestTitle(comment) || !authoringMatchesBookRow(id, rawEntry, spec?.entryPrefix)) return [];
+      const info = inspectEntry(id, rawEntry);
+      const name = info?.entry?.name ?? authoringTitleName(worldbookDlcTitle(comment), spec?.entryPrefix);
+      return [{ name, comment, content:info?.narrativeContent ?? stripWorkshopMeta(rawEntry.content),
+        rule:info?.explicitRule ?? authoringReadCustomRule(rawEntry.content), rawEntry, ...info }];
+    });
+    return {manifest, entries};
   }
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
     const {entry:draft,diagnostics=[]}=preview(id,form),snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;

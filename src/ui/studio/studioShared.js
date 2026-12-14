@@ -257,6 +257,174 @@ function resolveStudioBiomeOptions(opts) {
   return GEO_BIOME_OPTIONS;
 }
 
+function studioWorldbookDlcTitle(title) {
+  return String(title || '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u, '');
+}
+
+function studioReadWorldbookRowTitle(row) {
+  if (!row || typeof row !== 'object') return '';
+  const comment = String(row.comment ?? '').trim();
+  const name = String(row.name ?? '').trim();
+  if (!comment || !name || studioWorldbookDlcTitle(comment).startsWith('[DLC]')) return comment || name;
+  return studioWorldbookDlcTitle(name).startsWith('[DLC]') ? name : comment;
+}
+
+function studioIsStructuredWorldbookTitle(title) {
+  const s = String(title || '').trim();
+  if (!s) return false;
+  if (studioWorldbookDlcTitle(s).startsWith('[DLC]')) return true;
+  return /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[(?:现象|物候|魔物)\]/u.test(s);
+}
+
+function studioReadSourceWorldbookTitle(row, allowUntaggedComment = false) {
+  if (!row || typeof row !== 'object') return '';
+  const comment = String(row.comment ?? '').trim();
+  const name = String(row.name ?? '').trim();
+  if (comment && studioWorldbookDlcTitle(comment).startsWith('[DLC]')) return comment;
+  if (name && studioWorldbookDlcTitle(name).startsWith('[DLC]')) return name;
+  if (comment && studioIsStructuredWorldbookTitle(comment)) return comment;
+  if (name && studioIsStructuredWorldbookTitle(name)) return name;
+  return allowUntaggedComment ? comment : '';
+}
+
+function studioSplitWorkshopTitle(rawTitle, acceptedPrefixes = []) {
+  const raw = String(rawTitle || '').trim();
+  if (!raw) return { raw: '', workshopPrefix: '', coreTitle: '', coreWithoutVersion: '', versionSuffix: '' };
+  let coreTitle = studioWorldbookDlcTitle(raw);
+  if (!coreTitle.startsWith('[DLC]')) {
+    const customPrefix = (Array.isArray(acceptedPrefixes) ? acceptedPrefixes : [])
+      .map(p => String(p || '').trim())
+      .find(p => p && p.startsWith('[') && !p.startsWith('[DLC]'));
+    if (customPrefix) {
+      const escaped = customPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      coreTitle = raw.replace(new RegExp(`^(?:\\[[^\\[\\]\\r\\n]+\\][^\\S\\r\\n]*)*?(?=${escaped})`, 'u'), '');
+    }
+    if (coreTitle === raw) {
+      coreTitle = raw.replace(/^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[(?:现象|物候|魔物)\])/u, '');
+    }
+  }
+  const workshopPrefix = coreTitle.length <= raw.length ? raw.slice(0, raw.length - coreTitle.length) : '';
+  const verMatch = /^(.*?\])(\s*v?\d+(?:\.\d+)+)$/i.exec(coreTitle)
+    || /^(.*?\S)(\s+v\d+(?:\.\d+)+)$/i.exec(coreTitle);
+  const coreWithoutVersion = verMatch ? verMatch[1] : coreTitle;
+  const versionSuffix = verMatch ? verMatch[2] : '';
+  return { raw, workshopPrefix, coreTitle, coreWithoutVersion, versionSuffix };
+}
+
+function studioExtractEntryBusinessName(rawTitle, entryPrefix = '') {
+  const { coreWithoutVersion } = studioSplitWorkshopTitle(rawTitle, entryPrefix ? [entryPrefix] : []);
+  if (!coreWithoutVersion) return '';
+  const cleanPrefix = String(entryPrefix || '').trim();
+  if (cleanPrefix && coreWithoutVersion.startsWith(cleanPrefix)) {
+    const rest = coreWithoutVersion.slice(cleanPrefix.length).trim();
+    if (!rest) return '';
+    const singleBracket = /^\[([^\[\]]+)\]$/.exec(rest);
+    if (singleBracket) return singleBracket[1].trim();
+    const tailBracket = /\[([^\[\]]+)\]$/.exec(rest);
+    if (tailBracket) return tailBracket[1].trim();
+    return rest;
+  }
+  if (coreWithoutVersion.startsWith('[DLC]')) {
+    const expMatch = /^\[DLC\]\[(?:扩展|拓展)\]\[[^\[\]]+\](.+)$/.exec(coreWithoutVersion);
+    if (expMatch) {
+      const inner = expMatch[1].trim();
+      const unwrapped = /^\[([^\[\]]+)\]$/.exec(inner);
+      return (unwrapped ? unwrapped[1] : inner).trim();
+    }
+    const threeMatch = /^\[DLC\]\[[^\[\]]+\]\[([^\[\]]+)\]$/.exec(coreWithoutVersion);
+    if (threeMatch) return threeMatch[1].trim();
+    const tailMatch = /\[([^\[\]]+)\]$/.exec(coreWithoutVersion);
+    if (tailMatch) return tailMatch[1].trim();
+  }
+  const legacyMatch = /^\[(?:现象|物候|魔物)\]\[([^\[\]]+)\]$/.exec(coreWithoutVersion);
+  if (legacyMatch) return legacyMatch[1].trim();
+  return '';
+}
+
+function studioResolveHydratedName(entry, effEntry, entryPrefix = '') {
+  const rawEntryName = String(entry?.name ?? '').trim();
+  const parsedName = String(effEntry?.name ?? '').trim();
+  if (rawEntryName && !studioIsStructuredWorldbookTitle(rawEntryName)) return rawEntryName;
+  if (parsedName && !studioIsStructuredWorldbookTitle(parsedName)) return parsedName;
+  const titleSource = studioReadSourceWorldbookTitle(entry?.rawEntry || entry?.sourceEntry || entry, false)
+    || String(entry?.title ?? '').trim()
+    || rawEntryName;
+  return studioExtractEntryBusinessName(titleSource, entryPrefix) || parsedName || rawEntryName || '';
+}
+
+function studioResolveSourceEntry(entry, rawBody) {
+  if (!entry || typeof entry !== 'object') return undefined;
+  if (entry.rawEntry && typeof entry.rawEntry === 'object') return entry.rawEntry;
+  if (entry.sourceEntry && typeof entry.sourceEntry === 'object') return entry.sourceEntry;
+  const isDto = Boolean(entry.rule || entry.rules || entry.fields || entry.ecologicalProfile || entry.fragments || entry.explicitRule || entry.codexId);
+  if (!isDto && typeof entry.content === 'string') {
+    const hasStructuredTitle = Boolean(studioReadSourceWorldbookTitle(entry, false));
+    const hasExplicitComment = Boolean(String(entry.comment ?? '').trim());
+    if (hasStructuredTitle || hasExplicitComment || entry.uid != null) return entry;
+  }
+  const dtoTitle = studioReadSourceWorldbookTitle(entry, false)
+    || String(entry.title ?? '').trim()
+    || String(entry.comment ?? '').trim();
+  if (!dtoTitle && typeof rawBody !== 'string') return undefined;
+  const out = {};
+  if (entry.uid != null) out.uid = entry.uid;
+  if (entry._world) out._world = entry._world;
+  if (entry.world) out.world = entry.world;
+  if (entry.book) out.book = entry.book;
+  if (dtoTitle) out.comment = dtoTitle;
+  if (typeof rawBody === 'string') out.content = rawBody;
+  return out;
+}
+
+function studioBuildEntryTitle({
+  sourceEntry,
+  rawEntry,
+  fallbackTitle = '',
+  hydratedName = '',
+  entryPrefix = '[DLC][词条]',
+  allowedPrefixes = null,
+  strictCategory = false,
+  allowUntaggedComment = false,
+  name = '',
+  placeholder = '未命名'
+} = {}) {
+  const cleanName = String(name || '').trim();
+  const targetName = cleanName || placeholder;
+  const normalizedPrefix = String(entryPrefix || '').trim();
+  const acceptedPrefixes = Array.isArray(allowedPrefixes) && allowedPrefixes.length
+    ? allowedPrefixes.map(p => String(p || '').trim()).filter(Boolean)
+    : [normalizedPrefix];
+
+  const sourceRow = sourceEntry || rawEntry || null;
+  const rawSourceTitle = studioReadSourceWorldbookTitle(sourceRow, allowUntaggedComment)
+    || (studioIsStructuredWorldbookTitle(fallbackTitle)
+      || (acceptedPrefixes.some(p => p && String(fallbackTitle || '').trim().includes(p)))
+      ? String(fallbackTitle).trim()
+      : '');
+
+  if (!rawSourceTitle) {
+    return `${normalizedPrefix}[${targetName}]`;
+  }
+
+  const { workshopPrefix, coreTitle, coreWithoutVersion, versionSuffix } = studioSplitWorkshopTitle(rawSourceTitle, acceptedPrefixes);
+  const matchedPrefix = acceptedPrefixes.find(p => p && coreWithoutVersion.startsWith(p)) || '';
+  const extractedSourceName = studioExtractEntryBusinessName(rawSourceTitle, matchedPrefix || normalizedPrefix);
+  const baselineName = String(hydratedName || extractedSourceName || '').trim();
+  const hasHydratedBaseline = Boolean(String(hydratedName || '').trim());
+
+  const categoryChanged = Boolean(strictCategory && coreTitle.startsWith('[DLC]') && !matchedPrefix);
+  const nameChanged = hasHydratedBaseline
+    ? cleanName !== baselineName
+    : Boolean(cleanName && (!baselineName || cleanName !== baselineName));
+
+  if (!nameChanged && !categoryChanged) {
+    return rawSourceTitle;
+  }
+
+  const activePrefix = (!categoryChanged && matchedPrefix) ? matchedPrefix : normalizedPrefix;
+  return `${workshopPrefix}${activePrefix}[${targetName}]${versionSuffix}`;
+}
+
 const STUDIO_RAW_SOURCE_CACHE = new Map();
 
 function studioClearRawSourceCache() {
@@ -283,8 +451,10 @@ function studioBindCatalogAuthorSources(opts) {
         const raw = authoring.resolveRawEntry(dom, entry);
         if (raw && typeof raw.content === 'string') {
           const clean = studiocleanRawHostEntry(raw);
-          const comment = String(clean.comment || clean.name || '').trim();
-          if (comment) STUDIO_RAW_SOURCE_CACHE.set(`comment:${comment}`, clean);
+          const title = studioReadWorldbookRowTitle(clean);
+          const rawComment = String(clean.comment ?? '').trim();
+          if (title) STUDIO_RAW_SOURCE_CACHE.set(`comment:${title}`, clean);
+          if (rawComment && rawComment !== title) STUDIO_RAW_SOURCE_CACHE.set(`comment:${rawComment}`, clean);
           STUDIO_RAW_SOURCE_CACHE.set(`${dom}:${entry.name}`, clean);
           STUDIO_RAW_SOURCE_CACHE.set(`name:${entry.name}`, clean);
         }
@@ -298,20 +468,27 @@ function studioIndexRawWorldbookRows(rows, opts) {
   rows.forEach(raw => {
     if (!raw || typeof raw.content !== 'string') return;
     const cleanRaw = studiocleanRawHostEntry(raw);
-    const comment = String(cleanRaw.comment || cleanRaw.name || '').trim();
+    const comment = studioReadWorldbookRowTitle(cleanRaw);
+    const rawComment = String(cleanRaw.comment ?? '').trim();
+    if (rawComment && rawComment !== comment) STUDIO_RAW_SOURCE_CACHE.set(`comment:${rawComment}`, cleanRaw);
     if (comment) {
       STUDIO_RAW_SOURCE_CACHE.set(`comment:${comment}`, cleanRaw);
-      const mW = /^(?:\[[^\]]+\]\s*)*?\[DLC\]\[(?:天气|灾厄|天象|星象|气象)\]\[([^\]]+)\]/.exec(comment);
+      const dlcTitle = studioWorldbookDlcTitle(comment);
+      const mW = /^\[DLC\]\[(?:天气|灾厄|天象|星象|气象)\]\[([^\]]+)\]/.exec(dlcTitle);
       if (mW) {
         STUDIO_RAW_SOURCE_CACHE.set(`weather:${mW[1].trim()}`, cleanRaw);
         STUDIO_RAW_SOURCE_CACHE.set(`name:${mW[1].trim()}`, cleanRaw);
       }
-      const mP = /\[(?:DLC\]\[)?现象\]\[([^\]]+)\]/.exec(comment);
+      const mP = dlcTitle.startsWith('[DLC]')
+        ? /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(dlcTitle)
+        : /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(comment);
       if (mP) {
         STUDIO_RAW_SOURCE_CACHE.set(`phenology:${mP[1].trim()}`, cleanRaw);
         STUDIO_RAW_SOURCE_CACHE.set(`name:${mP[1].trim()}`, cleanRaw);
       }
-      const mC = /\[(?:DLC\]\[)?魔物\]\[([^\]]+)\]/.exec(comment);
+      const mC = dlcTitle.startsWith('[DLC]')
+        ? /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(dlcTitle)
+        : /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[魔物\]\[([^\]]+)\]/u.exec(comment);
       if (mC) {
         STUDIO_RAW_SOURCE_CACHE.set(`creature:${mC[1].trim()}`, cleanRaw);
         STUDIO_RAW_SOURCE_CACHE.set(`name:${mC[1].trim()}`, cleanRaw);
@@ -342,20 +519,32 @@ function studioResolveRawAuthorEntry(domain, entryOrRaw, opts) {
   if (entryOrRaw.rawEntry && typeof entryOrRaw.rawEntry.content === 'string' && !entryOrRaw.rawEntry.rule) return entryOrRaw.rawEntry;
   const isParsedCatalogDto = Boolean(entryOrRaw.rule || entryOrRaw.ecologicalProfile || entryOrRaw.fragments || entryOrRaw.explicitRule || entryOrRaw.codexId || String(entryOrRaw.id || '').startsWith('phenology:'));
   if (!isParsedCatalogDto && typeof entryOrRaw.content === 'string') return entryOrRaw;
-  studioBindCatalogAuthorSources(opts);
-  const cached = (entryOrRaw.title && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.title}`))
-    || (entryOrRaw.comment && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.comment}`))
-    || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`${id}:${entryOrRaw.name}`))
-    || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`name:${entryOrRaw.name}`));
-  if (cached && typeof cached.content === 'string') return cached;
   const resolveRaw = opts?.api?.authoring?.resolveRawEntry;
   if (typeof resolveRaw === 'function') {
     try {
       const raw = resolveRaw(id, entryOrRaw);
-      if (raw && typeof raw.content === 'string') return studiocleanRawHostEntry(raw);
+      if (raw && raw !== entryOrRaw && !raw.rule && typeof raw.content === 'string') {
+        return studiocleanRawHostEntry(raw);
+      }
     } catch (e) { /* unresolved */ }
   }
+  studioBindCatalogAuthorSources(opts);
+  const rowTitle = studioReadSourceWorldbookTitle(entryOrRaw, false);
+  const cached = (entryOrRaw.title && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.title}`))
+    || (rowTitle && STUDIO_RAW_SOURCE_CACHE.get(`comment:${rowTitle}`))
+    || (entryOrRaw.comment && STUDIO_RAW_SOURCE_CACHE.get(`comment:${entryOrRaw.comment}`))
+    || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`${id}:${entryOrRaw.name}`))
+    || (entryOrRaw.name && STUDIO_RAW_SOURCE_CACHE.get(`name:${entryOrRaw.name}`));
+  if (cached && typeof cached.content === 'string') return cached;
   return undefined;
+}
+
+function studioDefaultDomainEntryPrefix(domain) {
+  if (domain === 'creature') return '[DLC][魔物]';
+  if (domain === 'phenology') return '[DLC][现象]';
+  if (domain === 'plant') return '[DLC][植物]';
+  if (domain === 'material') return '[DLC][材料]';
+  return '[DLC][天气]';
 }
 
 function studioNormalizeInspectTarget(domain, entryOrRaw, opts) {
@@ -363,18 +552,20 @@ function studioNormalizeInspectTarget(domain, entryOrRaw, opts) {
   const rawAuthor = studioResolveRawAuthorEntry(domain, entryOrRaw, opts);
   if (rawAuthor) return rawAuthor;
   if (typeof entryOrRaw.sourceContent === 'string') {
-    const prefix = domain === 'creature' ? '[DLC][魔物]' : (domain === 'phenology' ? '[DLC][现象]' : '[DLC][天气]');
+    const prefix = studioDefaultDomainEntryPrefix(domain);
+    const title = studioReadSourceWorldbookTitle(entryOrRaw, true) || String(entryOrRaw.title || '').trim();
     return {
-      comment: entryOrRaw.comment || entryOrRaw.title || `${prefix}[${entryOrRaw.name || ''}]`,
+      comment: title || `${prefix}[${entryOrRaw.name || ''}]`,
       name: entryOrRaw.name,
       content: entryOrRaw.sourceContent
     };
   }
   if (typeof entryOrRaw.content === 'string' && !entryOrRaw.rule) return entryOrRaw;
   if (typeof entryOrRaw.body === 'string' && !entryOrRaw.rule && !entryOrRaw.ecologicalProfile) {
-    const prefix = domain === 'creature' ? '[DLC][魔物]' : (domain === 'phenology' ? '[DLC][现象]' : '[DLC][天气]');
+    const prefix = studioDefaultDomainEntryPrefix(domain);
+    const title = studioReadSourceWorldbookTitle(entryOrRaw, true) || String(entryOrRaw.title || '').trim();
     return {
-      comment: entryOrRaw.comment || entryOrRaw.title || `${prefix}[${entryOrRaw.name || ''}]`,
+      comment: title || `${prefix}[${entryOrRaw.name || ''}]`,
       name: entryOrRaw.name,
       content: entryOrRaw.body
     };
@@ -407,6 +598,8 @@ function studioResetAuthoringState(form, inspected, rawInput, opts) {
 
   const hasSource = Boolean(inspected && typeof inspected.sourceContent === 'string');
   form.sourceContent = hasSource ? inspected.sourceContent : undefined;
+  form.rawEntry = undefined;
+  form.comment = '';
   const rawEntryObj = (inspected && inspected.sourceEntry && !inspected.sourceEntry.rule ? inspected.sourceEntry : undefined)
     || studioResolveRawAuthorEntry(form._domain || 'weather', rawInput, opts)
     || (inspected && inspected.entry ? studioResolveRawAuthorEntry(form._domain || 'weather', inspected.entry, opts) : undefined);
@@ -836,6 +1029,47 @@ function runStudioSaveTransaction(spec = {}) {
       reportStatus((res && res.error) || (firstDiag && firstDiag.message) || spec.defaultErrorMsg || '写入失败：存在未修正的规则错误');
       return res || { ok: false };
     }
+    if (form && typeof form === 'object' && res.entryName) {
+      form.comment = res.entryName;
+      const savedBook = res.bookName || res.book || '';
+      if (form.sourceEntry && typeof form.sourceEntry === 'object') {
+        if (!(res.replaced && form.sourceEntry._isPackedBlock)) {
+          const nextSrc = { ...form.sourceEntry };
+          delete nextSrc._isPackedBlock;
+          delete nextSrc._packBlockIndex;
+          delete nextSrc._packBlockStart;
+          delete nextSrc._packBlockEnd;
+          delete nextSrc._packHeaderEnd;
+          delete nextSrc._packBodyEnd;
+          delete nextSrc._packMetadata;
+          delete nextSrc._packContainerUid;
+          delete nextSrc._packContainerComment;
+          if (res.uid != null) nextSrc.uid = res.uid;
+          nextSrc.comment = res.entryName;
+          if (Object.hasOwn(nextSrc, 'name') && studioIsStructuredWorldbookTitle(nextSrc.name)) nextSrc.name = res.entryName;
+          if (payload && typeof payload.content === 'string') nextSrc.content = payload.content;
+          if (savedBook) nextSrc._world = savedBook;
+          form.sourceEntry = nextSrc;
+        }
+      } else if (res.uid != null) {
+        form.sourceEntry = {
+          uid: res.uid,
+          comment: res.entryName,
+          ...(payload && typeof payload.content === 'string' ? { content: payload.content } : {}),
+          ...(savedBook ? { _world: savedBook } : {})
+        };
+      }
+      if (targetStatusDomain === '__manifest__') {
+        if (typeof form.label === 'string') form._hydratedLabel = String(form.label).trim();
+      } else if (payload && payload.name) {
+        if (form._hydratedSnapshot && typeof form._hydratedSnapshot === 'object') {
+          form._hydratedSnapshot = { ...form._hydratedSnapshot, name: payload.name };
+        }
+        if (Object.hasOwn(form, '_hydratedName')) {
+          form._hydratedName = payload.name;
+        }
+      }
+    }
     if (typeof syncSavedEntryToCodex === 'function' && payload && payload.name && targetStatusDomain !== '__manifest__') {
       syncSavedEntryToCodex(domainId, payload.name);
     }
@@ -860,11 +1094,21 @@ module.exports = {
   studioValidateHttpImageUrl,
   studioRenderImagePreviewHtml,
   parseStudioYamlFields,
+  studioWorldbookDlcTitle,
+  studioReadWorldbookRowTitle,
+  studioIsStructuredWorldbookTitle,
+  studioReadSourceWorldbookTitle,
+  studioSplitWorkshopTitle,
+  studioExtractEntryBusinessName,
+  studioResolveHydratedName,
+  studioResolveSourceEntry,
+  studioBuildEntryTitle,
   studioClearRawSourceCache,
   studioReadEntryFields,
   resolveStudioBiomeOptions,
   studioWarmupAuthorSources,
   studioBindCatalogAuthorSources,
+  studioIndexRawWorldbookRows,
   studioResolveRawAuthorEntry,
   studioNormalizeInspectTarget,
   studioInspectEntry,

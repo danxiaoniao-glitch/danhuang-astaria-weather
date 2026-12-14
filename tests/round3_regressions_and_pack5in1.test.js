@@ -269,6 +269,28 @@ test('hand-written volumes support CRLF, local metadata, disable, and cache inva
   assert.equal(changed.byName.停用风物.disabled, true);
 });
 
+test('saving a plain draft updates a workshop-tagged entry without renaming it or appending a duplicate',async()=>{
+  const title='[DLC][植物][测试株]';
+  const tagged=`[WS] [工坊] ${title}`;
+  const sameNameMaterial={uid:31,comment:'[WS][DLC][材料][测试株]',content:'不改'};
+  let rows=[{uid:23,comment:tagged,content:'旧正文',enabled:false},sameNameMaterial];
+  let writes=0;
+  const host={getWorldbook:()=>rows,createOrReplaceWorldbook:(_name,newRows)=>{writes++;rows=newRows;}};
+  const save=()=>savePhenomenonToWorldbook(host,{targetBook:'工坊书',name:'测试株'},()=>({name:title,comment:title,content:'新正文'}));
+  const updated=await save();
+  assert.equal(updated.ok,true);
+  assert.equal(updated.replaced,true);
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].uid,23);
+  assert.equal(rows[0].comment,tagged);
+  assert.equal(rows[0].content,'新正文');
+  assert.equal(rows[0].enabled,false);
+  assert.deepEqual(rows[1],sameNameMaterial);
+  rows=[...rows,{uid:43,comment:`[WS]${title}`,content:'另一个副本'}];
+  assert.equal((await save()).ok,false);
+  assert.equal(writes,1);
+});
+
 const stageBPackPath = process.env.AW_REAL_PACK || 'F:/hermescache/hermes-workspace/data/received_files/[DLC][拓展][世界] v2.0.0 -总集.json';
 test('Stage B: latest real pack preserves all 247 child blocks and passes compatibility', { skip: !fs.existsSync(stageBPackPath) && 'real pack unavailable' }, async () => {
   const pack = JSON.parse(fs.readFileSync(stageBPackPath, 'utf8'));

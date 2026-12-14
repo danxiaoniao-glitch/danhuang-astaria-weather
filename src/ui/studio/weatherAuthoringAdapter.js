@@ -2,6 +2,8 @@ const {
   studioClampNum, studioReadEntryFields, studioInspectEntry,
   studioResetAuthoringState, studioMarkDirtyPath,
   studioPruneUndefinedRuleLeaves, studioComposeContentWithSourceRules,
+  studioIsStructuredWorldbookTitle, studioReadSourceWorldbookTitle,
+  studioResolveHydratedName, studioBuildEntryTitle,
   normalizeStudioSubRegionIds, resolveSubRegionNamesList,
   parseSubRegionTextToIds, xsmYamlMerge, xsmYamlGet, xsmYamlSet, xsmYamlEqual
 } = require('./studioShared');
@@ -102,7 +104,26 @@ function createWeatherAuthoringAdapter(deps) {
     const opts = weatherAuthoringOpts();
     const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
     const meta = (tierMeta && (tierMeta[f.tier] || tierMeta.region)) || { cat: '天气' };
-    if (f.name && (!f.comment || !f.sourceEntry)) f.comment = `[DLC][${meta.cat || '天气'}][${String(f.name).trim()}]`;
+    const catTag = meta.cat || '天气';
+    const targetPrefix = `[DLC][${catTag}]`;
+    const allowedPrefixes = catTag === '灾厄' ? ['[DLC][灾厄]'] : ['[DLC][天气]', '[DLC][气象]'];
+    const cleanName = String(f.name || '').trim();
+    const hasSourceTitle = Boolean(
+      studioReadSourceWorldbookTitle(f.sourceEntry || f.rawEntry, false) || studioIsStructuredWorldbookTitle(f.comment)
+    );
+    if (cleanName || hasSourceTitle) {
+      f.comment = studioBuildEntryTitle({
+        sourceEntry: f.sourceEntry,
+        rawEntry: f.rawEntry,
+        fallbackTitle: f.comment,
+        hydratedName: f._hydratedSnapshot ? f._hydratedSnapshot.name : '',
+        entryPrefix: targetPrefix,
+        allowedPrefixes,
+        strictCategory: true,
+        name: cleanName,
+        placeholder: '未命名天象'
+      });
+    }
     f.periods = weatherAuthoringParsePeriods(f.periodId);
     if (typeof f._rawOverrideContent === 'string') {
       f.content = f._rawOverrideContent;
@@ -279,11 +300,12 @@ function createWeatherAuthoringAdapter(deps) {
     const effEntry = (inspected && inspected.entry) || entry;
     const explicitRule = (inspected && inspected.explicitRule) || {};
     studioResetAuthoringState(f, inspected, entry, opts);
-    f.name = entry.name || effEntry.name || '';
+    f.name = studioResolveHydratedName(entry, effEntry, '[DLC][天气]');
     const rawTier = explicitRule.tier || effEntry.tier || entry.tier;
     f.tier = (rawTier && tierMeta && tierMeta[rawTier]) ? rawTier : 'region';
     f.icon = explicitRule.icon || effEntry.iconKey || entry.iconKey || 'auto';
-    f.comment = (f.sourceEntry && f.sourceEntry.comment) || entry.comment || '';
+    f.comment = studioReadSourceWorldbookTitle(f.sourceEntry || entry, false)
+      || (studioIsStructuredWorldbookTitle(entry.title) ? String(entry.title).trim() : '');
     const regIds = Array.isArray(explicitRule.geo?.regionIds) ? explicitRule.geo.regionIds.slice() : (Array.isArray(effEntry.regionIds) ? effEntry.regionIds.slice() : (Array.isArray(entry.rule?.geo?.regionIds) ? entry.rule.geo.regionIds.slice() : []));
     f.allRegions = !regIds.length || regIds.length >= REGIONS.length;
     f.regionIds = f.allRegions ? [] : regIds;

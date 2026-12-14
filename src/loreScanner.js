@@ -10,7 +10,7 @@ const { readWorldbookEnvironmentText } = require('./environmentTextConfig');
 
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const loreScannerEphemerisCache = new Map();
-const loreScannerEphemerisTitles = new Set(['[俗名][阿斯塔利亚实时星历]', '[通用名][阿斯塔利亚实时星历]']);
+const loreScannerEphemerisTitle = /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[(俗名|通用名)\]\[阿斯塔利亚实时星历\]$/u;
 
 function loreScannerCompileEphemeris(content) {
   if (loreScannerEphemerisCache.has(content)) return loreScannerEphemerisCache.get(content);
@@ -51,13 +51,14 @@ function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
     if (!statData?.世界?.时间) return null;
     const row = (rows || []).find(item => {
       if (!item || item.disable === true || item.disabled === true || item.enabled === false) return false;
-      const title = String(item.comment || item.name || '').trim();
+      const title = readWorldbookRowTitle(item);
       const content = String(item.content || '');
-      return loreScannerEphemerisTitles.has(title) && content.includes('阿斯塔利亚全天体实时星历') &&
+      return loreScannerEphemerisTitle.test(title) && content.includes('阿斯塔利亚全天体实时星历') &&
         content.includes('<阿斯塔利亚实时星历>') && content.includes('</阿斯塔利亚实时星历>') && content.includes('<%');
     });
     if (!row) return null;
-    const title = String(row.comment || row.name || '').trim();
+    const title = readWorldbookRowTitle(row);
+    const variant = loreScannerEphemerisTitle.exec(title)[1] === '通用名' ? 'canonical' : 'vernacular';
     const cloned = loreScannerFreeze(JSON.parse(JSON.stringify(statData)));
     const localStorage = Object.freeze({ getItem: key => key === 'asteria-sky:meteorDays' ? meteorDays ?? null : null });
     const readonlyWindow = Object.freeze({ localStorage, parent: Object.freeze({ localStorage }) });
@@ -93,7 +94,7 @@ function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
       }
     }
     if (items.length < 2) return null;
-    const dto = { active: true, variant: title.startsWith('[通用名]') ? 'canonical' : 'vernacular', title,
+    const dto = { active: true, variant, title,
       benchmark: { timeText: header[1].trim(), siteText: header[2].trim(), skyText: header[3].trim() }, note, nightGlow, meteorForecast, items, rawBlock };
     return loreScannerFreeze(dto);
   } catch { return null; }
@@ -102,7 +103,7 @@ function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
 const { poolAdmResolve, poolAdmParseGeo, poolAdmMonths, poolAdmPeriods } = require('./poolAdmission');
 const { inspectWorldbookCompatibility } = require('./versioning');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
-const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields } = require('./lorePack');
+const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields, worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 
 
 
@@ -204,8 +205,14 @@ const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度�
 const loreW3AcquisitionSections = new Set(['获取与生长环境', '获取与保存方式']);
 const loreW3UsageSections = new Set(['特性与用途', '特性', '用途']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
-const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw._isPackedBlock ? raw._packSourceUid ?? String(raw.comment||raw.name||'') : raw.uid??String(raw.comment||raw.name||'')]);
-const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
+const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),(raw._isPackedBlock ? raw._packSourceUid : raw.uid) ?? readWorldbookRowTitle(raw)]);
+
+// A DLC category is authoritative. Only non-DLC titles may use the older prefixed [魔物] form.
+function loreCreatureTitle(title) {
+  return title.startsWith('[DLC]')
+    ? /^\[DLC\](?:\[(魔物)\]|\[(?:扩展|拓展)\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/.exec(title)
+    : /^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?\[(魔物)\]/u.exec(title);
+}
 const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
 const loreW3DossierCache = new WeakMap();
 
@@ -285,25 +292,26 @@ function w3ReadDossier(raw) {
   return result;
 }
 
-function classifyWorldbookEntry(raw) {
+function classifyWorldbookEntry(raw, options) {
   if(!raw||typeof raw!=='object'||loreGeoMetadataOnly(raw))return null;
   const content=String(raw.content||'');
   if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
-  const titles=loreW3Title(raw);
-  const explicit=titles.map(t=>/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学)\](?:\[([^\]]+)\])?(.*)$/.exec(t)).find(Boolean);
+  const originalTitle=readWorldbookRowTitle(raw);
+  const title=worldbookDlcTitle(originalTitle);
+  const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
   const dossier=(!explicit||!(explicit[2]||explicit[3].trim()))?w3ReadDossier(raw):null;
-  let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||titles[0]), role='entry';
+  let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||originalTitle), role='entry';
   if(explicit?.[1]==='神秘学')role='occultMeta';
-  if(!route&&dossier?.w3){
+  if(!route && dossier?.w3 && options?.allowDossierFallback !== false){
     const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料']];
     const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
-    if(found.length===1){route=loreW3Domains[found[0]];name=(dossier.parent||titles[0]||'').replace(/^.+天象[-－]/,'');}
+    if(found.length===1){route=loreW3Domains[found[0]];name=(dossier.parent||originalTitle).replace(/^.+天象[-－]/,'');}
   }
   if(!route){
-    const legacy=titles.map(t=>/\[DLC\]\[(天气|气象|灾厄)\]\[([^\]]+)\]|\[现象\]\[([^\]]+)\]|\[魔物\]|\[DLC\]\[(?:拓展|扩展)\]\[(?:魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\]/.exec(t)).find(Boolean);
-    if(!legacy)return null;
-    route=loreW3Domains[legacy[1]||(legacy[3]?'现象':'魔物')];
-    name=legacy[2]||legacy[3]||dossier?.fields['真名']||dossier?.parent||legacy.input.replace(/^(?:\[[^\]]+\]\s*)+/,'').trim();
+    const legacyPhenomenon=/^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title);
+    if(!legacyPhenomenon&&!loreCreatureTitle(title))return null;
+    route=loreW3Domains[legacyPhenomenon?'现象':'魔物'];
+    name=legacyPhenomenon?.[1]||dossier?.fields['真名']||dossier?.parent||title.replace(/^(?:\[[^\]]+\]\s*)+/,'').trim();
   }
   const [domain,subkind]=route;
   if(domain==='weather'&&loreW3Management(name||'')||domain==='phenology'&&(raw.constant===true||raw.strategy?.type==='constant'||/总览|参数说明/.test(name)))role='meta';
@@ -345,7 +353,7 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   }}):null;
   if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
   const geoScope = role==='entry' ? compiled.geoScope ?? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
-  return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
+  return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:readWorldbookRowTitle(raw)||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
     ...(compiled?{xsm:compiled,geoDenied:compiled.geoDenied,diagnostics:compiled.diagnostics}:{}),
@@ -750,9 +758,9 @@ function parseLoreEntries(rawEntries, opts) {
     // Executable host event emitters are automation, not drawable dossiers.
     const source = String(raw.content || '');
     if (/^\s*<%[_=]?/.test(source) && !/^\s*<%#\s*astaria-rules\b/.test(source) && /^\s*(?:<event>|$)/.test(source.replace(/<%[\s\S]*?%>/g,''))) continue;
-    const title = String(raw.comment || raw.name || '').trim();
+    const title = readWorldbookRowTitle(raw);
     const disabled = raw.disable === true || raw.enabled === false;
-    const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
+    const m = /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(worldbookDlcTitle(title));
     if (!m) continue;
 
     const categoryTag = m[1];
@@ -915,7 +923,7 @@ function parseLoreEntries(rawEntries, opts) {
   };
   // Keep the archival source inventory available without changing legacy JSON fingerprints.
   Object.defineProperty(result, 'environmentText', { value:opts?.environmentText ?? readWorldbookEnvironmentText(list) });
-  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(String(raw.comment || raw.name || '').trim())), enumerable: false });
+  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw)))), enumerable: false });
   Object.defineProperty(result, 'scanWarnings', { value: scanWarnings, enumerable: false });
   return result;
 }
@@ -1087,7 +1095,7 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
 const findWinningLoreTerms = findBracketedLoreTerms;
 
 module.exports = {
-  extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, loreScannerEvaluateEphemeris,
+  extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, loreScannerEvaluateEphemeris, loreCreatureTitle,
   META_SKIP_NAMES,
   MICRO_NAMES,
   SOVEREIGN_NAMES,

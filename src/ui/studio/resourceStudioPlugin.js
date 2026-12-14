@@ -11,6 +11,10 @@ const {
   studioInspectEntry,
   studioPruneUndefinedRuleLeaves,
   studioComposeContentWithSourceRules,
+  studioReadSourceWorldbookTitle,
+  studioResolveHydratedName,
+  studioResolveSourceEntry,
+  studioBuildEntryTitle,
   studioRenderFormatBarHtml,
   studioBindFormatBarEvents,
   studioRenderRawAndDiagnosticsHtml,
@@ -22,6 +26,7 @@ const {
   bindStudioWorldbookEvents,
   runStudioSaveTransaction,
   resolveStudioBiomeOptions,
+  resolveStudioRegionOptions,
   resolveStudioSubRegionOptions,
   resolveSubRegionNamesList,
   parseSubRegionTextToIds,
@@ -110,11 +115,31 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     return rule;
   }
 
+  function resourceStudioBuildTitle(domainId, form, forEval) {
+    const isPlant = domainId === 'plant';
+    const cleanName = String(form.name || '').trim() || (forEval ? `示例${isPlant ? '植物' : '材料'}` : '');
+    const prefix = isPlant ? '[DLC][植物]' : '[DLC][材料]';
+    return studioBuildEntryTitle({
+      sourceEntry: form.sourceEntry,
+      rawEntry: form.rawEntry,
+      fallbackTitle: form.comment,
+      hydratedName: form._hydratedSnapshot ? form._hydratedSnapshot.name : '',
+      entryPrefix: prefix,
+      allowUntaggedComment: true,
+      name: cleanName,
+      placeholder: '未命名'
+    });
+  }
+
   function resourceStudioSyncFormRule(domainId, form) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
     resourceStudioEnsureRuleUi(form);
     if (typeof form._rawOverrideContent === 'string') {
-      const inspected = studioInspectEntry(domainId, { name: form.name, comment: form.sourceEntry?.comment, content: form._rawOverrideContent }, opts);
+      const inspected = studioInspectEntry(domainId, {
+        name: form.name,
+        comment: resourceStudioBuildTitle(domainId, form, false),
+        content: form._rawOverrideContent
+      }, opts);
       form.rule = inspected && Object.keys(inspected.explicitRule || {}).length ? xsmYamlMerge(inspected.explicitRule) : null;
       return form.rule;
     }
@@ -184,8 +209,10 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   function resourceStudioSource(domainId, entry) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
     try { const direct = opts?.api?.authoring?.resolveRawEntry?.(domainId, entry); if (direct) return direct; } catch (e) { /* use supplied source */ }
-    return entry?.rawEntry || entry?.sourceEntry || (typeof entry?.content === 'string' && !entry?.rule ? entry : null)
-      || (typeof entry?.sourceContent === 'string' ? { content: entry.sourceContent, comment: entry.comment || entry.title } : null);
+    const fallbackContent = typeof entry?.content === 'string' && !entry?.rule
+      ? entry.content
+      : (typeof entry?.sourceContent === 'string' ? entry.sourceContent : undefined);
+    return studioResolveSourceEntry(entry, fallbackContent) || null;
   }
 
   function resourceStudioBuildPayload(domainId, form, forEval) {
@@ -193,9 +220,7 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
     const isPlant = domainId === 'plant';
     resourceStudioSyncFormRule(domainId, form);
     const cleanName = String(form.name || '').trim() || (forEval ? `示例${isPlant ? '植物' : '材料'}` : '');
-    const prefix = isPlant ? '[DLC][植物]' : '[DLC][材料]';
-    const comment = form.sourceEntry?.comment && (!cleanName || form.sourceEntry.comment.includes(cleanName))
-      ? form.sourceEntry.comment : `${prefix}[${cleanName || '未命名'}]`;
+    const comment = resourceStudioBuildTitle(domainId, form, forEval);
     if (typeof form._rawOverrideContent === 'string') {
       const inspected = studioInspectEntry(domainId, { name: cleanName, comment, content: form._rawOverrideContent }, opts);
       return { ...form, _rawOverrideContent: undefined, name: cleanName, comment, content: form._rawOverrideContent,
@@ -258,18 +283,23 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
   function resourceStudioApplyEntry(domainId, form, entry) {
     if (!entry) return form;
     const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const isPlant = domainId === 'plant';
+    const prefix = isPlant ? '[DLC][植物]' : '[DLC][材料]';
     const raw = resourceStudioSource(domainId, entry);
     const sourceContent = typeof raw?.content === 'string' ? raw.content : (entry.sourceContent || entry.body || '');
+    const inspectComment = studioReadSourceWorldbookTitle(raw || entry, true)
+      || String(entry.title || '').trim()
+      || `${prefix}[${entry.name || ''}]`;
     const inspected = opts?.api?.authoring?.inspectEntry
-      ? studioInspectEntry(domainId, { ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name, content: sourceContent }, opts)
+      ? studioInspectEntry(domainId, { ...(raw || entry), comment: inspectComment, content: sourceContent }, opts)
       : null;
     const eff = inspected?.entry || entry;
-    const parsed = studioReadEntryFields(getOpts()?.api, domainId, sourceContent, entry.name || eff.name || '', { fallbackText: resourceStudioStripEntryHeader(sourceContent, entry.name || eff.name || '') });
+    const resolvedName = studioResolveHydratedName(entry, eff, prefix);
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, sourceContent, resolvedName, { fallbackText: resourceStudioStripEntryHeader(sourceContent, resolvedName) });
     const fd = Object.assign({}, parsed.fields, entry.fields || {}, eff.fields || {});
-    const isPlant = domainId === 'plant';
     const fresh = resourceStudioDefaultForm(domainId, form);
     fresh.targetBook = entry._world || entry.world || entry.book || form.targetBook || '';
-    fresh.name = entry.name || eff.name || '';
+    fresh.name = resolvedName;
     fresh.sourceContent = sourceContent;
     fresh.sourceEntry = raw || undefined;
     fresh._domain = domainId;

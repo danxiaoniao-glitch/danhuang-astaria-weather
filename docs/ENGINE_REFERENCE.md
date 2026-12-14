@@ -79,7 +79,7 @@
 ### 2.3 世界书、版本、环境核与四大领域层（14 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
-| `src/lorePack.js` | 112 | 5 合 1 总集世界书与散装世界书统一展开：`expandWorldbookPackRows`、`loreScannerAliases` |
+| `src/lorePack.js` | 112 | 5 合 1 总集世界书与散装世界书统一展开：`expandWorldbookPackRows`、`readWorldbookRowTitle`、`worldbookDlcTitle`、`loreScannerAliases` |
 | `src/versioning.js` | 580 | 三段语义版本与解耦世界书基线：`SCRIPT_VERSION`（`:7`，唯一手工版本信源）、`WORLDBOOK_VERSION = '2.0.0'`（`:8`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:9`）、`compareSemVer`、`resolveRemoteVersionsFromTags` |
 | `src/envKernel.js` | 976 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:127`）、`projectSiteSafety`（`:142-148`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:314`）、`buildStandardEnvironment`（`:401`）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 224 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
@@ -122,10 +122,12 @@
 - **局部偶遇命中 DTO**：`snapshot.localSurprise`、`currentRegion.localSurprise`、`currentSubRegion.localSurprise` 与当前地点的 `getRegionDetailView(...).localSurprise` 为 `null` 或 `{ kind, tier, name, summary, icon, effects, overridesBase }`，实时命中对象另含目录 `entry`。`effects` 是归一化天象修正，`overridesBase` 表示是否实际变更底色；即使不覆写，`base` 和当前格也带 `localSurpriseName/localSurpriseTier`。只有实际底色覆写才按原规则记录 `overrideBy/overriddenFrom`。当地 `candidates` 内 `channel: 'local'` 的命中项额外带 `picked: true / effects / overridesBase`，原 `probability/probPct` 不改。非当前地点详情不回传该命中。
 - **天象自然 YAML 与旧资料卡兼容**（`catalog/xsmLexiconCatalog.js`、`xsmYamlCompiler.js`、`loreScanner.js:715-814`）：识别 `自然/元素/星穹/魔力/神恩/尊位/灾厄/微观天象-词条名:`（含全角标点，可在作者手记后）；含 V2 规则字段的分类头经安全 YAML→IR→校验，识别 `出现大区/出现子区/出现城市/区域`、排除项、`出现地貌`、`时令/触发时段`、`天色前提`、`三维约束`、层级和图标。三层地理通过 `geo.dossierScope` 编译为 `v2GeoScope`，仍是并集，不与传统地理限制强行相交；`天色前提` 保留 AND 组、OR 候选和排除语义，三轴区间走闭区间校验。包装字段进入资料卡层，显式结构规则仍走原三层合并路径；分类头只有层级/图标等展示字段时，不打开 V2 自然规则模式。规则行从叙事副本剥离，原始世界书、作者手记、景象及钩子保留。
 - **总集档案解壳**：`expandWorldbookPackRows` 保留拆包正文和作者源；`readLoreDossier` 遇到任意标签的前置手记、同级条目名（或分类天象名）外壳及其缩进子字段时，复用 W3 档案读取器，独立返回手记和字段记录。公开正文去外壳并消去字段块公共缩进，但保留段内的相对缩进；因此 `稀有权重` 与 `跨槽改写` 同级而非互相附属。解析兼容散装书，原始世界书不写回。
+- **工坊标题与来源**（`src/lorePack.js`）：`readWorldbookRowTitle(row)` 依次看 `comment`、`name`，去首尾空白，优先取剥离前置标签后以 `[DLC]` 开头的字段；两者都是 DLC 时取 `comment`，都不是时取首个非空字段，均空返回空串。返回标题保留工坊标签。`worldbookDlcTitle(title)` 只为匹配而剥离行首第一个 `[DLC]` 之前的连续非空方括号标签，允许标签间水平空白（含全角空格、NBSP），不跳过自由文本或换行。别名过滤额外按 NFKC、大小写不敏感排除 DLC 标题，不放宽实际条目的分类大小写。总集容器可带标签，正文内 `=== [DLC]… ===` 分隔协议不变。单结界 `[WS] [白石修道院]` 按末段 `白石修道院` 建键。
+- **分类边界**：天气、灾厄、气象与现象、物候只认规整后的标题开头，不因后半段引用其它 DLC 分类而入册。魔物只认 `[DLC][魔物]`、`[DLC][扩展或拓展][白名单拓展组]` 或非 DLC 旧式 `[魔物]` 标签；`[DLC][事件][潮陆裂天]本体` 与含 `[<神兽拓展IV]` 的旧式标题均只作停用事件总纲。旧式 `[现象][名称]` 仍可读。
 - **资源用途节缩进容错**：规范写法是 `获取与生长环境` / `获取与保存方式` 和 `特性与用途` 同级，用途子项再缩进两格。`w3ReadDossier` 在获取正文后识别多缩进两格的用途节标题（`特性与用途` / `特性` / `用途`）：值为空，或下一物理行是同级或更深的键值行时，按独立档案字段读取；不全局提升嵌套映射中的系统键，也不改写导入原文。`特性与用途` 的文本与子记录分别保存在 `fields` / `fieldRecords`，植物与材料目录都提供 `usage` 片段；材料仍沿用静态材料的投递语义，不进入植物的逐节点亮路径。
 - **现象权重**：现象在规则合并后兼容 `weight` 和 `baseWeight`，接受自然 YAML `抽选调度.稀有权重`；没有合法显式权重时才按烈度回退。W3 已编译的性质、烈度、归卷为档案推断缺失时的回退值。
 - **制作台时段预览**：天象热图抽样按运行时的时段契约处理 `all`（如总集天象的 `出现时段: 全天`），使用晨、午、暮、夜四个标准样点，不把 `all` 当成没有对应时钟的独立时段。
-- **星穹与菲欧娜星历**：v2.1 起全面移除旧版硬编码星穹随机提示词，星穹条目归入静态图鉴典藏；`loreScannerEvaluateEphemeris` 只读识别社区菲欧娜实时星历世界书。
+- **星穹与菲欧娜星历**：v2.1 起全面移除旧版硬编码星穹随机提示词，星穹条目归入静态图鉴典藏；`loreScannerEvaluateEphemeris` 只读识别启用的菲欧娜实时星历。允许 `[WS]` 等非 DLC 标签和水平空白后接完整的 `[俗名][阿斯塔利亚实时星历]`（`vernacular`）或 `[通用名][阿斯塔利亚实时星历]`（`canonical`）；拒绝自由文本、跨行前缀与尾缀。保留原始标题，正文标记、只读求值和输出校验不放宽。
 
 ### 3.2 四道硬门控、静态材料虚拟蓝灯与双线披露契约
 
@@ -171,7 +173,7 @@
 - **开场待机**（`src/turnCoordinator.js:1629-1648`）：当 `timing.timeProvisional === true`（首楼尚无真实世界时间）时生成 `awaitingWorldTime: true` 待机快照，不强行写入伪天气。
 - **现象横幅与实际注入同源**（`phenology.js:535-539,651-653`；`bridge.js:407-418,474`；`turnCoordinator.js:1683-1685,1718-1721`）：仅 `picked.rule.severity === 'extreme'`（极端剧烈／极度剧烈）产生 `bannerItems` 候选；出站再验证实际 weather 注入文本含同一条 `<weather_current>` 现象提示，续效也按实际提示验收。供 HUD 消费的 `domains.getEvaluatedState('phenology').bannerItems` 项为 `{ name, durationText, scopeText, salienceText, summary, icon }`，范围仅是原始展示元数据，不能放行非极端现象；`active/eligible/slots` 不再参与横幅投影。`snapshot.globalPhenomena` 始终只属于天象域，不合并现象横幅，也不送进 `全大陆共鸣:`。虚拟唤醒条目不生成随机显现横幅。
 - **本轮注入审计**（`src/turnCoordinator.js:96,1658-1704,1812`）：开启 `debugInjectionLog` 后仅在存在真实非空注入槽时产出内存冻结报告，通过 `astariaApi.debug.getLastTurnReport()` 暴露。
-- **神秘学世界书联动开关**（`src/bridge.js:65-128`、`src/turnCoordinator.js:1147-1149,2451-2459`）：`syncOccultWorldbooks(host, enabled)` 仅管理标题匹配 `/^\s*\[DLC\]\[神秘学\]/` 的世界书条目，由 `setOccultSystemEnabled` 与 `api.store.patchPrefs({ occultSystemEnabled })` 同步驱动。开启（`enabled !== false`）时统一启用为 `enabled: true, disable: false`（不受初始默认 `disable: true` 阻断），关闭（`enabled === false`）时统一停用为 `enabled: false, disable: true`；通过 `occultHostRowMatchesTarget` 兼容原生 ST（仅 `disable`）、TavernHelper 归一化（仅 `enabled`）及双字段形态，条目已符合目标状态时保持只读不覆写。
+- **神秘学世界书联动开关**（`src/bridge.js:65-128`、`src/turnCoordinator.js:1147-1149,2451-2459`）：`syncOccultWorldbooks(host, enabled)` 仅管理 `readWorldbookRowTitle` 选出的标题中首个 `[DLC]` 分类为 `[神秘学]` 的世界书条目（`comment` 空白或仅为备注时可由 `name` 命中），兼容 `[WS][DLC][神秘学]…` 等前置标签，不读取正文判定，由 `setOccultSystemEnabled` 与 `api.store.patchPrefs({ occultSystemEnabled })` 同步驱动。开启（`enabled !== false`）时统一启用为 `enabled: true, disable: false`（不受初始默认 `disable: true` 阻断），关闭（`enabled === false`）时统一停用为 `enabled: false, disable: true`；通过 `occultHostRowMatchesTarget` 兼容原生 ST（仅 `disable`）、TavernHelper 归一化（仅 `enabled`）及双字段形态，条目已符合目标状态时保持只读不覆写。
 
 ### 3.4 三层存储与楼层回退重放（`floor <= cutoff`）
 - **三层存储**（`src/storageAdapter.js`）：`ChatVarVault`（聊天变量批写与 merge-only 兼容）、`SharedPrefsStore`（共享偏好）、`UiLayoutVault`（界面布局态）。
@@ -181,7 +183,7 @@
 
 ### 3.5 安全启动与 CDN 热更新（`src/cdnUpdater.js` + `src/main.js`）
 1. **启动只读版本链**：`getVersionState()` 在当前仓库还没有内存报告时预读同仓库五分钟内的持久化标签缓存，首屏直接投影版本与红点；过期或不属于当前仓库的缓存不可用于投影。`init()` 启动文本浮窗后、标记 SDK ready 前登记一次 1.2 秒的非阻塞 `checkUpdates(false)`，卸载时撤销且执行前检查当前激活 token。版本检查最多读取远端标签和版本 manifest、更新版本缓存，并在仍激活时广播 `version`；不会下载或接管脚本、写入宿主脚本库或用户世界书。热更新仍只接受显式操作。
-2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`MIN_WORLDBOOK_VERSION` 是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION` / manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；本地更高的 `v2.1.0`、`v2.2.0`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
+2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。总览和 DLC 计数匹配标题行首，说明中的引用不计入。`MIN_WORLDBOOK_VERSION` 是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION` / manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；本地更高的 `v2.1.0`、`v2.2.0`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
 3. **固定版本防漂移**（`src/cdnUpdater.js:149,158,196-200`）：当目标为语义化固定版本（如 `vX.Y.Z`）时，允许切换镜像节点但**绝不静默回退至 `main` 分支**，且必须核验脚本头 `@version` / `SCRIPT_VERSION` 与固定标签一致。
 3. **先新后旧 Staged-v1 接管握手**（`src/cdnUpdater.js:226-265`、`src/main.js:520-548`）：
    - 替换运行中实例时拒绝缺少 `// @astaria-activation staged-v1` 标记的旧包（`unstaged_bundle`）；
@@ -215,6 +217,11 @@
 7. `injection`（`:1303`）：注入槽位状态与 Token 预算预览
 8. `authoring`（`:1307`）：通用制作台域清单与作者条目读写事务；`getDomainMeta` / `listDomains` 提供 `studioEditor` 等能力声明，`inspectEntry` / `previewEntry` / `getRuleLexicon` / `resolveRawEntry` 走统一 XSM 编译链。`createDefaultDevForm()` 与 `buildAuthoringGuideText()` 为前端工厂 / 指南接口；前者返回可变本地草稿，其余查询继续返回冻结 DTO。`listDomains()` 同时包含内置与自定义可编辑域，前端 `StudioPluginRegistry` 负责按精确注册 ID 去重，后端不为渲染层重复枚举自定义页签。
 9. `cdn`（`:1310`）：版本检查、配置读写与显式热更新触发
+
+### 4.1 工坊制作台导入、导出与保存（`authoringRegistry.js` / `devEditor.js`）
+- `importWorldbook` 按目标 ID 优先选同书 UID 0 清单，缺失时可返回首个清单供展示，但异域清单不提供导入权限。规格依次取已注册 adapter、内置规格、同 ID 清单。清单 `entryPrefix` 必须为 `[DLC]` 后接完整非空方括号分类。自定义域只认去工坊标签后的非空前缀匹配，未知域不吞全书。内置域排除系统定义、异域与管理项；带标签说明不能凭示例正文推断为本域，未加标签的散装自由条目仍可导入。
+- 导入的 `comment` 是选出的完整标题，`name` 是业务名（自定义域去 `entryPrefix` 和可选尾版号，如 `v1.0`），`rawEntry` 保留来源。仅有 `name` 的原条目在导出时补足标题 `comment`。适配器须保留来源和 UID；改名或改分类时显式重建 `form.comment` 的业务部分并保留原工坊标签，不能把旧标题锁死或把前缀拼入业务名。后端未收到新标题时沿用 `sourceEntry` / `rawEntry` 标题，不猜测前端的改名意图。
+- `saveEntry` 保存同书总集子条目时先按容器、原子标题与内容定位，不受散装备份数量阻断。散装按完整标题、去工坊标签的标题以及植物/材料/现象的同类末段名称（忽略尾部三段版本）查找。多候选优先按同书散装来源 UID 唯一定位；无来源时保留所有精确匹配，仍歧义则拒写。`name` / `comment` 分别保留原前缀和短字段，缺字段才借用另一字段，草稿省略字段不清空原值。`entryName` 返回实际保存的标题（总集返回子标题）。
 
 ---
 

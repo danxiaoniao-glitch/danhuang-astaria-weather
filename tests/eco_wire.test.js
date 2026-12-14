@@ -16,9 +16,14 @@ const woke = vars => vars.astaria_weather_history.at(-1).domains.material.wake.p
 test('daily and news turns inject a bounded, named background without a random or passive hit', async () => {
   for (const [message, count] of [['出发。', 1], ['在酒馆看看公告栏的采药委托。', 2]]) {
     const { vars, api } = await ecologyWire({ message });
-    assert.equal(api.domains.getCatalog('creature').all.length, 154);
+    const creatures = api.domains.getCatalog('creature').all;
+    assert.equal(creatures.length, 155);
+    assert.equal(creatures.filter(row => !row.disabled).length, 154);
+    assert.deepEqual(creatures.filter(row => row.disabled).map(row => [row.name, row.category, row.admission.poolEligible]),
+      [['潮陆裂天·本体', '事件总纲', false]]);
     assert.equal(api.domains.getCatalog('material').plants.length, 43);
     const text = vars.astaria_creature_inject.text;
+    assert.doesNotMatch(text, /潮陆裂天/);
     assert.ok(text.startsWith(`<creature_ecology>\n${marker}`));
     assert.equal(text.split(marker).length, 2);
     assert.equal(vars.astaria_inject_material.text, '');

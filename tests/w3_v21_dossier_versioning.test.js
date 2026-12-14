@@ -115,6 +115,7 @@ test('unified overview accepts plain and bracketed titles, and content markers t
     entry('世界总览 v2.0.0'),
     entry('[DLC][世界][世界总览] v2.0.0'),
     entry('[DLC][世界][世界总览 v2.0.0]'),
+    entry('[WS] [工坊] [DLC][世界][世界总览] v2.0.0'),
     entry('[DLC][世界][世界总览]', '// @version v2.0.0\n世界总览:'),
     entry('世界总览 v1.6.0', '// @version v2.0.0\n世界总览:')
   ]) {

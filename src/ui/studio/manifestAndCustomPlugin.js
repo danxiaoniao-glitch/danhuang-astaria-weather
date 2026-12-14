@@ -12,6 +12,10 @@ const {
   studioClampNum,
   studioNormalizeImageUrlInput,
   studioReadEntryFields,
+  studioReadSourceWorldbookTitle,
+  studioResolveHydratedName,
+  studioResolveSourceEntry,
+  studioBuildEntryTitle,
   triggerStudioJsonDownload,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
@@ -240,20 +244,74 @@ function createManifestAndCustomPlugin(deps) {
     return xf;
   }
 
+  function applyEntryToManifestDraft(entry) {
+    const mf = ensureManifestDraft();
+    if (!entry || typeof entry !== 'object') return mf;
+    const src = (entry._manifest && typeof entry._manifest === 'object') ? entry._manifest : entry;
+    mf.sourceEntry = src.sourceEntry || src.rawEntry || undefined;
+    mf.rawEntry = src.rawEntry || undefined;
+    mf.comment = src.comment || '';
+    Object.assign(mf, src);
+    mf._hydratedLabel = String(src._hydratedLabel != null ? src._hydratedLabel : (src.label || '')).trim();
+    return mf;
+  }
+
+  function buildManifestExportEntry(mf, cleanOverride) {
+    const clean = cleanOverride || buildCleanManifest(mf);
+    const manifestTitle = studioBuildEntryTitle({
+      sourceEntry: mf && mf.sourceEntry,
+      rawEntry: mf && mf.rawEntry,
+      fallbackTitle: (mf && mf.comment) || '',
+      hydratedName: (mf && mf._hydratedLabel) || '',
+      entryPrefix: '[DLC][系统定义]',
+      name: clean.label,
+      placeholder: '自定义域'
+    });
+    const hasSrc = Boolean(mf && mf.sourceEntry && typeof mf.sourceEntry === 'object');
+    const normalizedSource = hasSrc ? {
+      ...mf.sourceEntry,
+      disable: typeof mf.sourceEntry.disable === 'boolean' ? mf.sourceEntry.disable : true,
+      enabled: typeof mf.sourceEntry.enabled === 'boolean' ? mf.sourceEntry.enabled : false,
+      constant: typeof mf.sourceEntry.constant === 'boolean' ? mf.sourceEntry.constant : false,
+      key: Array.isArray(mf.sourceEntry.key) ? mf.sourceEntry.key : []
+    } : undefined;
+    return {
+      uid: 0,
+      name: manifestTitle,
+      comment: manifestTitle,
+      disable: normalizedSource ? normalizedSource.disable : true,
+      enabled: normalizedSource ? normalizedSource.enabled : false,
+      constant: normalizedSource ? normalizedSource.constant : false,
+      key: normalizedSource ? normalizedSource.key : [],
+      content: `<%# astaria-domain-manifest:v1\n${JSON.stringify(clean, null, 2)}\n%>`,
+      ...(normalizedSource ? { sourceEntry: normalizedSource } : {})
+    };
+  }
+
   function applyEntryToCustomDraft(domainId, entry, meta) {
-    const xf = ensureCustomDomainDraft(domainId, meta);
+    const effectiveMeta = Object.assign(
+      {},
+      meta || {},
+      (entry && entry._manifest && typeof entry._manifest === 'object') ? entry._manifest : {}
+    );
+    const xf = ensureCustomDomainDraft(domainId, effectiveMeta);
     if (!entry) return xf;
     const srcBook = entry._world || entry.world || entry.book || '';
     if (srcBook) xf.targetBook = srcBook;
-    xf.name = entry.name || '';
-    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || entry.sourceContent || '';
-    const parsed = studioReadEntryFields(getOpts()?.api, domainId, rawBody, entry.name || '');
+    const prefix = (effectiveMeta && effectiveMeta.entryPrefix) || `[DLC][${(effectiveMeta && effectiveMeta.label) || domainId}]`;
+    xf.name = studioResolveHydratedName(entry, null, prefix);
+    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || (entry.sourceEntry && entry.sourceEntry.content) || entry.sourceContent || '';
+    const parsed = studioReadEntryFields(getOpts()?.api, domainId, rawBody, xf.name || '');
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
+    xf._manifest = effectiveMeta;
+    xf.rawEntry = entry.rawEntry || undefined;
     xf.sourceContent = rawBody;
-    xf.sourceEntry = entry.rawEntry || entry.sourceEntry || (rawBody ? { comment: entry.comment || entry.title, content: rawBody } : undefined);
-    const declaredKeys = new Set(((meta && meta.fields) || []).map(fd => fd.key));
+    xf.sourceEntry = studioResolveSourceEntry(entry, rawBody);
+    xf.comment = studioReadSourceWorldbookTitle(xf.sourceEntry || entry, false) || '';
+    xf._hydratedName = xf.name;
+    const declaredKeys = new Set(((effectiveMeta && effectiveMeta.fields) || []).map(fd => fd.key));
     xf._preservedExtraFields = Object.fromEntries(Object.entries(srcFields).filter(([key, value]) => !declaredKeys.has(key) && value != null && String(value).trim()));
-    ((meta && meta.fields) || []).forEach(fd => {
+    ((effectiveMeta && effectiveMeta.fields) || []).forEach(fd => {
       if (srcFields[fd.key] != null) xf.fields[fd.key] = String(srcFields[fd.key]);
       else xf.fields[fd.key] = fd.type === 'select' && Array.isArray(fd.options) && fd.options.length ? fd.options[0] : '';
       if (/图鉴配图|配图|插图|图片|image|img|icon/i.test(fd.key) || fd.slot === 'illustration') {
@@ -268,7 +326,7 @@ function createManifestAndCustomPlugin(deps) {
     xf.magicMin = 0;
     xf.magicMax = 100;
     xf._signalUi = createEmptySignalUi();
-    const s = ensureCustomSignalUi(xf, meta);
+    const s = ensureCustomSignalUi(xf, effectiveMeta);
 
     const rawRuleBlock = (entry.rule && typeof entry.rule === 'object')
       ? entry.rule
@@ -391,13 +449,22 @@ function createManifestAndCustomPlugin(deps) {
     Object.keys(extra).forEach(key => { if (Object.hasOwn(declared, key)) delete extra[key]; });
     const contentLines = Object.entries({ ...declared, ...extra }).filter(([, value]) => value != null && String(value).trim()).map(([key, value]) => `  ${key}: ${value}`);
     const content = contentLines.length ? [`${cleanName || '未命名词条'}:`, ...contentLines].join('\n') : undefined;
+    const comment = studioBuildEntryTitle({
+      sourceEntry: xf.sourceEntry,
+      rawEntry: xf.rawEntry,
+      fallbackTitle: xf.comment,
+      hydratedName: xf._hydratedName || '',
+      entryPrefix: prefix,
+      name: cleanName,
+      placeholder: '未命名词条'
+    });
     return {
       bookMode: xf.bookMode,
       targetBook: xf.targetBook,
       newBookName: xf.newBookName,
       bindGlobal: xf.bindGlobal,
       name: cleanName,
-      comment: `${prefix}[${cleanName || '未命名词条'}]`,
+      comment,
       content,
       sourceContent: xf.sourceContent,
       sourceEntry: xf.sourceEntry,
@@ -472,7 +539,15 @@ function createManifestAndCustomPlugin(deps) {
     const UI = getUI();
     const clean = buildCleanManifest(mf);
     const idOk = /^custom_[a-z][a-z0-9_]{0,48}$/.test(clean.id);
-    const entryTitle = `[DLC][系统定义][${clean.label}]`;
+    const entryTitle = studioBuildEntryTitle({
+      sourceEntry: mf.sourceEntry,
+      rawEntry: mf.rawEntry,
+      fallbackTitle: mf.comment,
+      hydratedName: mf._hydratedLabel || '',
+      entryPrefix: '[DLC][系统定义]',
+      name: clean.label,
+      placeholder: '自定义域'
+    });
     const rawContent = `<%# astaria-domain-manifest:v1\n${JSON.stringify(clean, null, 2)}\n%>`;
     const sampleVals = Object.fromEntries(clean.fields.map(fd => [
       fd.key,
@@ -862,11 +937,18 @@ function createManifestAndCustomPlugin(deps) {
           setActiveStatus(formDiv, '__manifest__', '域 ID 须满足 /^custom_[a-z][a-z0-9_]{0,48}$/');
           return;
         }
+        if (!/^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(clean.entryPrefix)) {
+          setActiveStatus(formDiv, '__manifest__', '词条标题前缀必须以 [DLC][ 开头并以 ] 闭合');
+          return;
+        }
         if (!opts.api?.authoring?.exportWorldbook) {
           setActiveStatus(formDiv, '__manifest__', '当前环境缺少 exportWorldbook 接口');
           return;
         }
-        const wbObj = opts.api.authoring.exportWorldbook('weather', [], clean);
+        const hasWsSource = Boolean(mf && (mf.sourceEntry || mf.rawEntry || mf.comment));
+        const wbObj = hasWsSource
+          ? opts.api.authoring.exportWorldbook('weather', [buildManifestExportEntry(mf, clean)], null)
+          : opts.api.authoring.exportWorldbook('weather', [], clean);
         const jsonStr = JSON.stringify(wbObj, null, 2);
         UI.devLastExportedJson = jsonStr;
         triggerStudioJsonDownload(UI, host, clean.id, jsonStr);
@@ -884,20 +966,16 @@ function createManifestAndCustomPlugin(deps) {
           setActiveStatus(formDiv, '__manifest__', '域 ID 须满足 /^custom_[a-z][a-z0-9_]{0,48}$/');
           return;
         }
-        if (!clean.entryPrefix.startsWith('[DLC][')) {
-          setActiveStatus(formDiv, '__manifest__', '词条标题前缀必须以 [DLC][ 开头');
+        if (!/^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(clean.entryPrefix)) {
+          setActiveStatus(formDiv, '__manifest__', '词条标题前缀必须以 [DLC][ 开头并以 ] 闭合');
           return;
         }
-        const manifestSaveForm = {
-          uid: 0,
-          name: `[DLC][系统定义][${clean.label}]`,
-          comment: `[DLC][系统定义][${clean.label}]`,
-          content: `<%# astaria-domain-manifest:v1\n${JSON.stringify(clean, null, 2)}\n%>`,
+        const manifestSaveForm = Object.assign(buildManifestExportEntry(mf, clean), {
           bookMode: mf.bookMode,
           targetBook: mf.targetBook,
           newBookName: mf.newBookName,
           bindGlobal: mf.bindGlobal
-        };
+        });
         runStudioSaveTransaction({
           opts,
           domainId: 'weather',
@@ -1256,7 +1334,9 @@ function createManifestAndCustomPlugin(deps) {
 
   return {
     ensureManifestDraft,
+    applyEntryToManifestDraft,
     buildCleanManifest,
+    buildManifestExportEntry,
     ensureCustomDomainDraft,
     applyEntryToCustomDraft,
     buildCustomDomainPayload,

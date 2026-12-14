@@ -325,6 +325,35 @@ test('occult host management patches only mounted occult entries and restores or
   assert.equal(books[1].extra, 'keep');
 });
 
+test('occult host management recognizes workshop tags without toggling unrelated titles or body references', async () => {
+  const title = '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.4';
+  const managed = [
+    { uid: 1, comment: `[WS]${title}`, disable: true },
+    { uid: 2, comment: title, disable: true },
+    { uid: 3, name: `[WS] [拓展] ${title}`, enabled: false },
+  ];
+  const untouched = [
+    { uid: 4, comment: '[WS][DLC][材料][神秘学矿石]', enabled: true, content: title },
+    { uid: 5, comment: '[WS][DLC][天气][示例] 引用 ' + title, disable: true },
+    { uid: 6, comment: '[WS][神秘学][未托管]', enabled: false },
+  ];
+  let books = [...managed, ...untouched];
+  let writes = 0;
+  const host = {
+    getWorldbookNames: () => ['workshop-occult'],
+    getWorldbook: () => books,
+    createOrReplaceWorldbook: (_name, rows) => { writes++; books = rows; },
+  };
+  for (const enabled of [true, false]) {
+    const result = await syncOccultWorldbooks(host, enabled);
+    assert.equal(result.hostStatus, 'ok');
+    assert.equal(result.entries, managed.length);
+    assert.deepEqual(books, [...managed.map(row => ({ ...row, enabled, disable: !enabled })), ...untouched]);
+    assert.deepEqual((await syncOccultWorldbooks(host, enabled)).changedBooks, []);
+  }
+  assert.equal(writes, 2);
+});
+
 test('occult host management genuinely enables default-disabled [DLC][神秘学] entries and supports TavernHelper readback', async () => {
   const rawDisabled = { uid: 38, comment: '[DLC][神秘学][七曜星辰与群星司职总则] v2.1.4', disable: true, constant: true, extra: 'keep38' };
   const bothDisabled = { uid: 39, comment: '[DLC][神秘学][扩展总则]', enabled: false, disable: true, extra: 'keep39' };

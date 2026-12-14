@@ -1,7 +1,8 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
-  expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory } = require('./loreScanner');
+  expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory, loreCreatureTitle } = require('./loreScanner');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, CREATURE_PHYSIOLOGICAL_BODIES } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
@@ -10,8 +11,7 @@ const PERIOD_TIP_LABELS = Object.freeze({ morning: '清晨', noon: '白昼', dus
 const { poolAdmResolve, poolAdmMatchGeo, poolAdmResourceWeight } = require('./poolAdmission');
 const { matchClosedRange } = require('./rulePredicates');
 
-const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
-const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
+const EVENT_TITLE = /^\[DLC\]\[事件\]\[(潮陆裂天)\](?:\[<(神兽拓展IV)\])?(本体)$/;
 
 function placeNames(place) {
   return [...new Set([place.name, place.shortName, ...place.keywords].filter(Boolean))];
@@ -437,13 +437,12 @@ function parseCreatureEntries(entries) {
   const creatures = new Map();
   for (const raw of list) {
     if (!raw) continue;
-    const titles = [raw.comment, raw.name].map(value => String(value || '').trim()).filter(Boolean);
-    const w3Entity = classifyWorldbookEntry(raw)?.domain === 'creature' ? w3ReadEntity(raw) : null;
-    const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean)
-      || titles.map(value => /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(value)).find(Boolean);
-    const event = titles.map(value => EVENT_TITLE.exec(value)).find(Boolean);
-    const w3Creature = Boolean(w3Entity && w3Entity.subkind === 'monster' && titles.some(value => CREATURE_TITLE.test(value)));
-    if (!event && !title && !w3Creature) continue;
+    const normalizedTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
+    const title = loreCreatureTitle(normalizedTitle);
+    const event = EVENT_TITLE.exec(normalizedTitle);
+    if (!event && !title) continue;
+    const classificationInfo = classifyWorldbookEntry(raw);
+    const w3Entity = classificationInfo?.domain === 'creature' ? w3ReadEntity(raw, classificationInfo) : null;
     const legacy=readAstariaRuleBlock(raw.content,'creature-rules');
     const natural=event?null:compileXsmNaturalYaml(raw.content,'creature',getEffectiveGeo(),{authorityTier:legacy.authorityTier});
     const hasNatural=natural?.split.hasNatural, body=stripWorkshopMeta(hasNatural?natural.split.narrativeBody:raw.content);
@@ -454,12 +453,11 @@ function parseCreatureEntries(entries) {
     const fields = {...(w3Entity?.fields || {}), ...(parsed?.fields || {})};
     const imageUrls = extractImageUrls(hasNatural?body:raw.content, CREATURE_IMAGE_FIELDS);
     const imageUrl = imageUrls[0] || '';
-    const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
-    const taggedName = title?.[3] || (title?.[0]?.startsWith('[DLC][魔物]') ? title?.[1] : '') ||
-      (title?.input ? title.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim() : '');
-    const name = event ? `${event[1]}·${event[3]}` : parsed?.name || fields['真名'] || fields['名称'] || w3Entity?.name || taggedName || bareTitles[0];
+    const bareName = value => String(value || '').trim().replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
+    const taggedName = /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(normalizedTitle)?.[1] || bareName(normalizedTitle);
+    const name = event ? `${event[1]}·${event[3]}` : parsed?.name || fields['真名'] || fields['名称'] || w3Entity?.name || taggedName;
     if (!name) continue;
-    const sourceGroup = event ? event[2] : title?.[2] || title?.[1] || w3Entity?.subkind || '';
+    const sourceGroup = event ? event[2] || '事件' : title?.[2] || title?.[1] || w3Entity?.subkind || '';
     const previous = creatures.get(name);
     if (previous && (!previous.disabled || disabled)) continue;
     const classification = fields['生物分类'] || '';
@@ -517,7 +515,7 @@ function parseCreatureEntries(entries) {
       summary,
       imageUrls,
       imageUrl,
-      silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', ...bareTitles, ...aliases]),
+      silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', bareName(raw.comment), bareName(raw.name), ...aliases]),
       subdomain: 'monster',
       disabled,
       classification,

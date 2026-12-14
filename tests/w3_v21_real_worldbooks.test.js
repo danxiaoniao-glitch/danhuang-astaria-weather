@@ -91,12 +91,51 @@ test('the mounted 5-in-1 book ingests all six packs without dossier or phenomeno
   }
 });
 
+test('workshop-tagged real worldbook preserves domain routing, management exclusions and version counts',async()=>{
+  const tag=title=>`[WS] [工坊] ${title}`;
+  const tagged=W.map(row=>({...row,comment:tag(row.comment)}));
+  const expanded=expandWorldbookPackRows(W);
+  const standalone=expanded.map(row=>({...row,comment:tag(row.comment)}));
+  const registry=createDomainRegistry();
+  for(const spec of [createWeatherDomain(),createCreatureDomain(),createPhenologyDomain(createPhenologyExtensions()),createMaterialDomain()]) registry.registerDomain(spec);
+  for(const input of [tagged,standalone]){
+    await scanActiveWorldbooks({getGlobalWorldbookNames:()=>['工坊世界'],getWorldbook:()=>input},null,rows=>{
+      assert.equal(rows.length,301);
+      const occult=rows.find(row=>row.comment.includes('[DLC][神秘学]'));
+      assert.equal(occult.comment,tag('[DLC][神秘学][七曜星辰与群星司职总则] v2.1.4'));
+      assert.equal(w3ReadEntity(occult)?.role,'occultMeta');
+      const overview=rows.find(row=>row.comment.includes('[世界天象总览]'));
+      assert.equal(w3ReadEntity(overview)?.role,'meta');
+      registry.ingest(rows);
+      const catalog=registry.getCatalog('weather');
+      assert.deepEqual(catalog.all.map(row=>row.name),weather.all.map(row=>row.name));
+      assert.equal(catalog.worldbookMeta.installedWorldbook,'2.1.4');
+      assert.equal(catalog.worldbookMeta.status,'matched');
+      assert.equal(catalog.worldbookMeta.enabledLoreCount,297);
+      assert.equal(parseLoreEntries(rows).sourceList.length,weather.sourceList.length);
+      assert.deepEqual(registry.getCatalog('phenology').all.map(row=>row.name),phenomena.map(row=>row.name));
+      assert.deepEqual(registry.getCatalog('creature').all.map(row=>row.name),worldMonsters.map(row=>row.name));
+      assert.deepEqual(registry.getCatalog('material').all.map(row=>row.name),resources.all.map(row=>row.name));
+      return catalog;
+    });
+  }
+  assert.deepEqual(expandWorldbookPackRows([{comment:tag('[DLC][总集][天象]第一卷'),content:'空总集'}]),[]);
+  const example={comment:'[WS][普通说明]',content:'示例：[DLC][总集][天象]'};
+  assert.deepEqual(expandWorldbookPackRows([example]),[example]);
+  assert.equal(w3ReadEntity(example),null);
+  for(const prefix of ['', '[WS] [工坊] ']){
+    const [monster]=parseCreatureEntries([{comment:`${prefix}[DLC][魔物][无外壳样本]`,content:'核心定义: 旧式散装档案。'}]);
+    assert.equal(monster?.name,'无外壳样本');
+  }
+});
+
 test('real world and illustration catalogs parse every enabled monster dossier and preserve image ordering',()=>{
   const monsters=parseCreatureEntries(M);
   assert.equal(monsters.filter(e=>!e.disabled).length,111);
   // The illustration export may omit the disabled historical overview; it must never enter the enabled catalog.
   const historicalOverview = '潮陆裂天·本体';
-  const hasOverview = M.some(row => row.content?.includes(`${historicalOverview}:`) || row.content?.includes(`${historicalOverview}：`));
+  const hasOverview = M.some(row => row.comment === '[DLC][事件][潮陆裂天]本体'
+    || row.content?.includes(`${historicalOverview}:`) || row.content?.includes(`${historicalOverview}：`));
   assert.deepEqual(monsters.filter(e=>e.disabled).map(e=>e.name),hasOverview?[historicalOverview]:[]);
   assert.ok(!monsters.some(entry => entry.name === historicalOverview && !entry.disabled));
   assert.ok(expandWorldbookPackRows(M).every(row=>!/仙子小鼠|黑帽星杖猫/.test(row.content)));

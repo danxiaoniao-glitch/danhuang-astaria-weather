@@ -7,6 +7,19 @@ const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状�
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
 const loreScannerAliasGeneric = /^(?:世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
 
+// Match the first DLC tag after optional workshop labels, without rewriting the stored title.
+function worldbookDlcTitle(title) {
+  return String(title || '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u, '');
+}
+
+// Keep the original workshop labels for display, source identity and round trips.
+function readWorldbookRowTitle(row) {
+  const comment = String(row?.comment ?? '').trim();
+  const name = String(row?.name ?? '').trim();
+  if (!comment || !name || worldbookDlcTitle(comment).startsWith('[DLC]')) return comment || name;
+  return worldbookDlcTitle(name).startsWith('[DLC]') ? name : comment;
+}
+
 function loreScannerAliases(raw, name, fields = {}) {
   const body = stripWorkshopMeta(String(raw?.content || ''));
   const listed = [raw?.keysecondary, raw?.key, raw?.keys, raw?.strategy?.keys?.keys, raw?.strategy?.keys_secondary?.keys,
@@ -19,7 +32,7 @@ function loreScannerAliases(raw, name, fields = {}) {
   const seen = new Set([normalize(name)]);
   return listed.flat().filter(text => typeof text === 'string').flatMap(text => text.split(loreScannerAliasSplit)).map(text => text.trim()).filter(text => {
     const id = normalize(text);
-    if (Array.from(id).length < 2 || id.startsWith('[dlc]') || loreScannerAliasGeneric.test(id) || seen.has(id)) return false;
+    if (Array.from(id).length < 2 || worldbookDlcTitle(id.toUpperCase()).startsWith('[DLC]') || loreScannerAliasGeneric.test(id) || seen.has(id)) return false;
     seen.add(id);
     return true;
   });
@@ -49,9 +62,9 @@ function expandWorldbookPackRows(rows) {
   const order = [];
   for (const row of list) {
     if (!row || row._isPackedBlock) { expanded.push(row); continue; }
-    const title = String(row.comment || row.name || '').trim();
+    const title = readWorldbookRowTitle(row);
     const text = String(row.content || '');
-    const named = loreScannerPackTitle.test(title);
+    const named = loreScannerPackTitle.test(worldbookDlcTitle(title));
     const blocks = [...text.matchAll(loreScannerPackDelimiter)];
     if (!named && !blocks.length) { expanded.push(row); continue; }
     const sidecar = row._wbPackRoundtrip;
@@ -73,7 +86,7 @@ function expandWorldbookPackRows(rows) {
       const bodyEnd = managed && idx + 1 < blocks.length && text[next - 1] === '\n' ? next - 1 : next;
       const body = text.slice(headerEnd, bodyEnd);
       const titleParts = /^\[DLC\]\[([^\]]+)\]\[([^\]]+)\](.*)$/u.exec(comment);
-      const name = titleParts?.[1] === '扩展' && titleParts[3].trim() ? titleParts[3].trim() : titleParts?.[2];
+      const name = ['扩展', '拓展'].includes(titleParts?.[1]) && titleParts[3].trim() ? titleParts[3].trim() : titleParts?.[2];
       const head = loreScannerPackHead(body, name);
       const item = pool.get(comment)?.shift();
       const settings = item ? { ...sidecar.common, ...item.extra } : {};
@@ -108,4 +121,4 @@ function expandWorldbookPackRows(rows) {
   return expanded;
 }
 
-module.exports = { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields };
+module.exports = { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields, worldbookDlcTitle, readWorldbookRowTitle };

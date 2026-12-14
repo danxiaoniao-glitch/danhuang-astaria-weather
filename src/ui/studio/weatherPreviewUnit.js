@@ -4,6 +4,7 @@ const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   STUDIO_CODEX_THEMES, studioInspectEntry, studioRenderRawAndDiagnosticsHtml,
   studioMountDiagnosticsDom, studioFocusRawLine, studioBindRawEditorAndDiagnostics,
+  studioBuildEntryTitle,
   renderStudioExportedJsonBlock, resolveStudioGeoRevision, xsmYamlMerge
 } = require('./studioShared');
 const { renderWeatherIcon } = require('../../icons');
@@ -17,7 +18,19 @@ function weatherPreviewRenderLive(UI, f, opts, buildWeatherStudioContent) {
     const cleanName = String(f.name || '').trim();
     const cat = opts.api?.domains?.getCatalog?.('weather');
     const effectiveEvalName = (cleanName && cat?.byName?.[cleanName]) ? cleanName : '__aw_draft_eval__';
-    const evalForm = Object.assign({}, f, { name: effectiveEvalName });
+    const catTag = f.tier === 'disaster' ? '灾厄' : '天气';
+    const evalComment = studioBuildEntryTitle({
+      sourceEntry: f.sourceEntry,
+      rawEntry: f.rawEntry,
+      fallbackTitle: f.comment,
+      hydratedName: f._hydratedSnapshot ? f._hydratedSnapshot.name : '',
+      entryPrefix: `[DLC][${catTag}]`,
+      allowedPrefixes: catTag === '灾厄' ? ['[DLC][灾厄]'] : ['[DLC][天气]', '[DLC][气象]'],
+      strictCategory: true,
+      name: effectiveEvalName,
+      placeholder: effectiveEvalName
+    });
+    const evalForm = Object.assign({}, f, { name: effectiveEvalName, comment: evalComment });
     if (!f.sourceContent && typeof f._rawOverrideContent !== 'string') evalForm.content = buildWeatherStudioContent(evalForm);
     const evalSig = JSON.stringify([
       effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.subRegionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
@@ -80,7 +93,7 @@ function createWeatherPreviewUnit(deps) {
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('weather', f) : null;
     const rawContent = preview ? preview.content : buildWeatherStudioContent(f);
     const meta = tierMeta[f.tier] || tierMeta.region;
-    const entryTitle = (preview && preview.title) || `[DLC][${meta.cat}][${f.name || '未命名天象'}]`;
+    const entryTitle = (preview && preview.title) || f.comment || `[DLC][${meta.cat}][${f.name || '未命名天象'}]`;
     const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
     const { liveHtml, liveDiags } = weatherPreviewRenderLive(UI, f, opts, buildWeatherStudioContent);
     const previewDiags = preview && Array.isArray(preview.diagnostics) ? preview.diagnostics : (liveDiags.length ? liveDiags : (f._sourceDiagnostics || []));

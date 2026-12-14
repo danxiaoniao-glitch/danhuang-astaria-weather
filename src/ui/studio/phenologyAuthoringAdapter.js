@@ -10,6 +10,8 @@ const {
   studioResetAuthoringState,
   studioMarkDirtyPath,
   studioComposeContentWithSourceRules,
+  studioResolveHydratedName,
+  studioBuildEntryTitle,
   resolveStudioEffectiveGeo,
   resolveStudioRegionOptions,
   resolveStudioSubRegionOptions,
@@ -533,9 +535,17 @@ function phenologyAuthoringCreateAdapter(deps) {
       studioMarkDirtyPath(pf, 'fields.图鉴配图');
     }
     const cleanName = String(pf.name || '').trim() || (forEval ? '示例现象' : '');
-    const comment = (pf.sourceEntry && pf.sourceEntry.comment && (!cleanName || pf.sourceEntry.comment.includes(cleanName)))
-      ? pf.sourceEntry.comment
-      : `[DLC][现象][${cleanName || '未命名现象'}]`;
+    const comment = studioBuildEntryTitle({
+      sourceEntry: pf.sourceEntry,
+      rawEntry: pf.rawEntry,
+      fallbackTitle: pf.comment,
+      hydratedName: pf._hydratedSnapshot ? pf._hydratedSnapshot.name : '',
+      entryPrefix: '[DLC][现象]',
+      allowedPrefixes: ['[DLC][现象]', '[DLC][物候]'],
+      allowUntaggedComment: true,
+      name: cleanName,
+      placeholder: '未命名现象'
+    });
 
     if (typeof pf._rawOverrideContent === 'string') {
       const reInspected = studioInspectEntry('phenology', { name: cleanName, comment, content: pf._rawOverrideContent }, opts);
@@ -701,7 +711,7 @@ function phenologyAuthoringCreateAdapter(deps) {
     studioResetAuthoringState(pf, inspected, entry, opts);
 
     // Reset all entry-specific and optional fields first so no stale values leak across entries
-    pf.name = entry.name || effEntry.name || '';
+    pf.name = studioResolveHydratedName(entry, effEntry, '[DLC][现象]');
     pf.imageUrl = '';
     pf.allRegions = true;
     pf.regionIds = [];

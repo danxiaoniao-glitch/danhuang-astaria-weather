@@ -1,4 +1,5 @@
 const { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME } = require('./injectionRegistry');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
@@ -63,7 +64,7 @@ function occultHostEntryKey(bookName, row, index) {
   return `${bookName}::${row?.uid ?? index}`;
 }
 function occultHostIsManaged(row) {
-  return /^\s*\[DLC\]\[神秘学\]/.test(String(row?.comment || row?.name || ''));
+  return worldbookDlcTitle(readWorldbookRowTitle(row)).startsWith('[DLC][神秘学]');
 }
 function occultHostRowMatchesTarget(row, target) {
   const nextEnabled = target === true;
