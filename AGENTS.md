@@ -187,3 +187,48 @@
 - **提示词泄露未解锁内容**：检查 `creatures.js` 的标签规则、`creatureJournal` 的 `floor <= cutoff` 重放和统一注入槽位，不要在前端加遮罩掩盖后端已泄露文本。
 - **热更新替换后旧实例消失**：检查 staged-v1 标记、`stage.register`、版本核验和 `activate` 回调是否全部成功；任何一步失败都应保留旧实例。
 - **新增字段无效**：先查 `lorePack/loreScanner → xsmYamlCompiler → domain parser → domain registry → turnCoordinator` 调用链，确认字段没有被正文剥离、IR 校验拒绝或 DTO 冻结时丢弃。
+
+---
+
+## 6. 架构美学、低耦合与高复用宪章
+
+### 6.1 代码与模块设计美学（低耦合 · 多复用 · 单一职责）
+
+1. **单向拓扑与跨层零直连红线**：
+   - 严格遵守 `catalog → 共享核（poolAdmission / poolKernel / xsmYamlCompiler）→ 域模块 → turnCoordinator → astariaApi（冻结 DTO）→ ui.js → registry/pages → units` 单向依赖流，且 `build.js` 的 `ORDER_PLAYER` / `ORDER_DEV` 严禁出现前向拓扑 `require`。
+   - 前端（`src/ui/**`、`textFloat.js`、`memoBook.js`）严禁直接 `require` 有状态后端模块（如 `regions.js`、`lorePack.js`、`devEditor.js`）或用 `typeof <后端顶层函数>` 隐式嗅探；静态常量一律读 `src/catalog/*.js`，运行时数据与能力探测一律经 `opts.api` 门面获取。`src/ui/units/` 严禁反向依赖 `pages/` 或 `studio/`。
+   - **平铺 IIFE 同名绑定铁律**：因 `build.js` 剥离 `require` 与 `module.exports` 后共享单文件顶层作用域，严禁使用解构重命名 `const { a: b } = require(...)` 或异名导出 `module.exports = { a: b }`，导入名、导出名与顶层声明名必须严格一致。
+2. **共享核优先与禁止跨页复制粘贴**：
+   - 后端新增或迭代域流水线时，地理准入、时令/时段匹配、冷却与权重抽样必须优先复用 `poolAdmission.js`、`poolKernel.js`、`effectiveGeo.js` 与 `xsmYamlCompiler.js`（参照 `bookCatalog` / `bookPool` 范式），严禁在域模块内自建静态地理索引或平行解析器；跨域扩展优先走 `DomainRegistry` 与 `registerDomainStorage` 钩子，禁止在 `turnCoordinator` / `storageAdapter` 堆叠硬编码域 ID 分支。
+   - 前端跨 2 个及以上页面/插件共用的能力（地理范围摘要、手动收录/线索排入确认流、筛选工具栏、详情卡骨架、制作台标准表单挂载、HUD 偏好桥接）必须下沉至 `src/ui/units/` 或对应层级的 shared 单元，严禁跨页面复制粘贴样板代码。
+3. **单文件膨胀预警阈值与正交拆分切面**：
+   - **体积警戒线**：新增或重构模块默认控制在 `<= 800` 行；单文件超过 `1,000` 行亮黄牌预警，超过 `1,500` 行或单函数超过 `150` 行必须按正交职责切面拆分，禁止继续向巨石文件追加次生职责。
+   - **标准拆分切面**：后端按“词法/解析 vs 规则演算/池采样 vs 提示词拼装 vs 存储/协调”切分；前端按“样式表（统一归 `src/ui/styles/` 由 `uiStyles.js` 注入，禁止模块私自向 DOM 塞大型 `<style>` 孤岛）vs 纯数据转换/门控计算 vs 视图模板与局部事件绑定”切分，禁止大规模堆砌 HTML 行内 `style="..."`。
+4. **零僵尸导出与零影子代码纪律**：
+   - `module.exports` 仅导出跨模块真实消费（或单测显式契约验证）的最小公共接口；重构删减调用方后，必须在同一变更内同步清理零引用导出、废弃私有常量与过渡兼容垫片，禁止留存死代码与 `roming/` 影子源码副本。
+
+### 6.2 前端视觉与交互排版美学（去重 · 留白 · 秩序 · 克制）
+
+1. **单次信息呈现原则（Zero Redundancy）**：
+   - 同一业务字段在“左栏目录项 / 顶部标题与胶囊行 / 参数摘要表 / 正文折叠区”中**只出现一次**。顶部纹章仅作纯装饰单色 SVG 压印（零文字）；主标题已展示的名称严禁在首行摘要复读；参数表仅承载不与胶囊重叠的关联信息，无有效行时整表省略；已完整显示的短摘要严禁在紧邻的 `<details>` 折叠框内原样重印。
+2. **顶部检索栏两行上限（Two-Row Compact Filter Cap）**：
+   - 图鉴左栏检索区高度严格封顶为 **2 行**（推荐第 1 行 2~3 列紧凑单行 `<select>` Grid，第 2 行搜索框与必要的单枚内联快捷开关），严禁铺设多行平铺胶囊墙、二级弹出胶囊抽屉或常驻禁用的死占位按钮，在桌面 `1280×800` 与手机 `390×844` 下均须零横向溢出且最大化目录可视面积。（注：魔物与材料目录须保持扁平列表结构以守护跨分类 `prob_desc` 概率排序与 `codex_only` 沉底契约。）
+3. **克制胶囊与左竖线书卷级排版节奏（Anti-Bubble Paper Rhythm）**：
+   - 详情卡标题下方的 `.aw-tag-pill` 元数据胶囊严格控制在 `<= 4` 枚核心定性标签，杜绝“万物皆胶囊”的视觉疲劳。
+   - 正文分节、装帧导读、地理范围与章节区块优先采用**透明底 + `2px` 黄铜左竖线（`var(--aw-book-brass)`）+ `1px dotted` 细分隔线 + 衬线小标题 + `1.7` 级舒适行高**的纸卷呼吸感排版，避免多层圆角灰底卡片套娃。
+4. **高保密渐进遮罩（Progressive Anti-Spoiler Mask）**：
+   - 严格恪守后端唯一真理门控（魔物/植物以 `sectionFloors`、`fragmentLights`、`imageUnmasked` 为准；分级典籍以公开层/暗层与受限分级为准）：未解盲插画一律纯黑剪影且禁开灯箱、零 URL/真名泄露；未解锁或受限文本区块**保留小标题/章节名以维持目录秩序，仅遮罩正文与核心收益/弱点**。
+   - 单块偷看（`peek`）与顶部全览（`browseAll`）一律为纯前端内存临时态，切条、切页或关窗即刻自动复位，绝不写持久化、绝不回流后端 Prompt。
+5. **零彩色 Emoji 与统一视觉令牌纪律（Tokens & Layering）**：
+   - 全仓 UI 渲染、默认贴纸兜底与导出文本 **100% 零彩色 Emoji**，且禁止裸用易被 Windows/iOS WebView2 彩色化的 Unicode 杂项符号（`⚙ / ⚒ / ☁ / ☂ / ⭐` 等），图标一律调用 `src/icons.js` 单色 SVG。
+   - 所有 `< 12px` 的精致小字号必须写成 `calc(Npx * var(--aw-font-scale, 1))` 并确保顶层 Portal 根节点同步继承 `--aw-font-scale`；所有跨窗/固定定位浮层必须统一引用 `docBridge.js` 的 `Z_LAYER` 单调常量（拖拽代理层必须高于所属宿主弹窗），严禁私设魔法 `z-index` 或回退暗红棕 `#8b3a2b` / `--theme-primary-bg`。
+
+### 6.3 改动前自检清单
+
+每次落笔写码与提交前，逐条核对以下硬核门禁：
+- [ ] **查复用与边界**：新逻辑是否已先检索 `src/catalog/`、`poolAdmission` / `poolKernel` 或 `src/ui/units/`？是否做到了零跨页复制粘贴、零前端直连有状态后端模块、零 `const { a: b } = require(...)` 异名解构？
+- [ ] **控体量与死码**：目标文件是否仍在 `1,000` 行警戒线内（若已超限是否先行拆出独立子单元而非继续堆砌）？本次删改是否顺手清除了不再被外部引用的导出符号、死常量与多余内联样式？
+- [ ] **审排版与去重**：图鉴检索栏是否严守 **2 行上限**？详情卡是否存在同一字段跨槽位复读或 `> 4` 枚胶囊堆砌？遮罩是否“保标题遮正文、切页即复位”？
+- [ ] **验令牌与兼容**：是否 100% 零彩色 Emoji / 零裸杂项 Unicode 图标？`< 12px` 字号是否全部乘算 `var(--aw-font-scale, 1)`？浮层层级是否全部走 `Z_LAYER` 且无 `#8b3a2b` 回退色？正文渲染是否严守 `.TH-render` 零 `innerHTML` 局部 DOM 隔离？
+- [ ] **锁双表与门禁**：模块增删或契约变动是否已同步更新 `docs/ENGINE_REFERENCE.md` 与 `docs/FRONTEND_ARCHITECTURE.md`？四套 Node 测试、构建镜像 `cmp -s` 逐字节校验及（涉及 UI 时）Playwright `1280×800` / `390×844` 双视口无头验收是否全绿？
+
