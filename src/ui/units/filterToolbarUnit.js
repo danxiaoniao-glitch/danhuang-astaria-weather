@@ -109,13 +109,24 @@ function renderDeclarativeFiltersInner(controls, actionBucket) {
   return controls.map(ctrl => {
     if (!ctrl) return '';
     if (ctrl.type === 'raw') return ctrl.html || '';
+    if (ctrl.type === 'row') {
+      const cls = ctrl.className ? ` ${ctrl.className}` : '';
+      const attrs = ctrl.attrs ? ` ${ctrl.attrs}` : '';
+      return `<div class="aw-filter-row${cls}"${attrs}>${renderDeclarativeFiltersInner(ctrl.controls || [], actionBucket)}</div>`;
+    }
+    if (ctrl.type === 'sort') {
+      const sortCtrl = buildCodexSortControlSpec(ctrl);
+      const sortHtml = renderDeclarativeFiltersInner([Object.assign({}, sortCtrl, { label: ctrl.hideLabel ? '' : sortCtrl.label, ariaLabel: ctrl.ariaLabel || sortCtrl.label || '排序' })], actionBucket);
+      return sortHtml;
+    }
     if (ctrl.type === 'select') {
       const attrName = ctrl.attrName || 'data-aw-filter-select';
       const optsHtml = (Array.isArray(ctrl.options) ? ctrl.options : []).map(([val, text]) =>
         `<option value="${esc(val)}"${String(ctrl.value) === String(val) ? ' selected' : ''}>${esc(text)}</option>`
       ).join('');
-      const selectHtml = `<select class="aw-chip" ${attrName}="${esc(ctrl.key || ctrl.id || '')}" aria-label="${esc(ctrl.label || '')}">${optsHtml}</select>`;
-      return ctrl.label ? `<label class="aw-filter-select-lbl">${esc(ctrl.label)} ${selectHtml}</label>` : selectHtml;
+      const aria = ctrl.ariaLabel || ctrl.label || '';
+      const selectHtml = `<select class="aw-chip" ${attrName}="${esc(ctrl.key || ctrl.id || '')}" aria-label="${esc(aria)}">${optsHtml}</select>`;
+      return ctrl.label && !ctrl.hideLabel ? `<label class="aw-filter-select-lbl">${esc(ctrl.label)} ${selectHtml}</label>` : selectHtml;
     }
     if (ctrl.type === 'drawer') {
       if (!ctrl.open) return '';
@@ -147,6 +158,10 @@ function collectDeclarativeFilterActions(controls, out) {
   if (!Array.isArray(controls)) return out;
   controls.forEach(ctrl => {
     if (!ctrl) return;
+    if (ctrl.type === 'row') {
+      collectDeclarativeFilterActions(ctrl.controls || [], out);
+      return;
+    }
     if (ctrl.type === 'drawer') {
       if (ctrl.open) collectDeclarativeFilterActions(ctrl.controls, out);
       return;
@@ -263,7 +278,7 @@ function updateWorkbenchFilterBar(shell, spec) {
   span._awKey = filterKey;
 
   const controls = Array.isArray(s.controls) ? s.controls.slice() : [];
-  if (s.sort) controls.push(buildCodexSortControlSpec(Object.assign({}, s.sort, { value: sortMode })));
+  if (s.sort && !s.sort.inline) controls.push(buildCodexSortControlSpec(Object.assign({}, s.sort, { value: sortMode })));
   const actionControls = [];
   span.innerHTML = renderDeclarativeFiltersInner(controls, actionControls);
   bindDeclarativeFiltersEvents(span, Object.assign({}, s.handlers || {}, {

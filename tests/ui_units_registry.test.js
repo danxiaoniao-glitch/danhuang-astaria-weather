@@ -3748,16 +3748,20 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
   assert.ok(extremeReaderHtml.includes('烈度：极端剧烈') && !extremeReaderHtml.includes('极度剧烈'), 'extreme severity renders 极端剧烈');
   assert.ok(extremeReaderHtml.includes('炽暖·爆发[>=98] / 严寒·低谷[0..35)'), 'renders extreme_high & trough stage labels');
 
-  // Verify volume filter chips in filter bar
+  // Verify volume dropdown in filter bar (replaces enumerated chip row)
+  const volSelect = pShell.filtersDiv.querySelector('[data-aw-pheno-select="volume"]');
   assert.ok(
-    pShell.filtersDiv.innerHTML.includes('data-aw-pheno-volume-filter="天地异变"') &&
-    pShell.filtersDiv.innerHTML.includes('data-aw-pheno-volume-filter="万物生灵"') &&
-    pShell.filtersDiv.innerHTML.includes('data-aw-pheno-volume-filter="人间烟火"'),
-    'filter bar renders [全部 | 天地异变 | 万物生灵 | 人间烟火] quick filter chips'
+    volSelect &&
+    volSelect.innerHTML.includes('value="天地异变"') &&
+    volSelect.innerHTML.includes('value="万物生灵"') &&
+    volSelect.innerHTML.includes('value="人间烟火"') &&
+    !pShell.filtersDiv.innerHTML.includes('data-aw-pheno-volume-filter='),
+    'filter bar folds volumes [天地异变 | 万物生灵 | 人间烟火] into a compact <select> dropdown'
   );
-  pShell.filtersDiv.querySelector('[data-aw-pheno-volume-filter="人间烟火"]').onclick({ stopPropagation() {} });
+  volSelect.value = '人间烟火';
+  volSelect.onchange({});
   const filteredListHtml = pShell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
-  assert.ok(filteredListHtml.includes('夜集灯潮') && !filteredListHtml.includes('天火焚原'), 'clicking 人间烟火 volume chip filters list to 夜集灯潮');
+  assert.ok(filteredListHtml.includes('夜集灯潮') && !filteredListHtml.includes('天火焚原'), 'selecting 人间烟火 volume filters list to 夜集灯潮');
   const filteredReaderHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
   assert.ok(filteredReaderHtml.includes('魔力·精确区间 / 失衡·未盛[0..65)'), 'renders custom & unguarded stage labels');
 
@@ -5551,14 +5555,22 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
   UI.phenologySelectedId = 'phenology:北境霜鸣';
   page.render(ctx, shell, pageState);
 
-  // 1. Deprecated 3 volumes removed; new 3 volumes present
+  // 1. Deprecated 3 volumes removed; new 3 volumes folded into compact <select> (no enumerated chip row)
   const filtersHtml = shell.filtersDiv.innerHTML;
   assert.ok(!filtersHtml.includes('天地异变') && !filtersHtml.includes('万物生灵') && !filtersHtml.includes('人间烟火'), 'deprecated old 3 volumes are completely removed');
+  assert.ok(!filtersHtml.includes('data-aw-pheno-volume-filter=') && !filtersHtml.includes('data-aw-pheno-valence-filter='), 'volume and valence are folded into dropdowns rather than enumerated chips');
+  const volSel = shell.filtersDiv.querySelector('[data-aw-pheno-select="volume"]');
+  const valSel = shell.filtersDiv.querySelector('[data-aw-pheno-select="valence"]');
   assert.ok(
-    filtersHtml.includes('data-aw-pheno-volume-filter="自然"') &&
-    filtersHtml.includes('data-aw-pheno-volume-filter="生态"') &&
-    filtersHtml.includes('data-aw-pheno-volume-filter="人文社会"'),
-    'renders current canonical volumes 自然 / 生态 / 人文社会'
+    volSel &&
+    volSel.innerHTML.includes('value="自然"') &&
+    volSel.innerHTML.includes('value="生态"') &&
+    volSel.innerHTML.includes('value="人文社会"') &&
+    valSel &&
+    valSel.innerHTML.includes('value="良性"') &&
+    valSel.innerHTML.includes('value="中性"') &&
+    valSel.innerHTML.includes('value="恶性"'),
+    'renders current canonical volumes 自然 / 生态 / 人文社会 and valences inside folded dropdowns'
   );
 
   // 2. Collapsible 5-slot panel defaults to collapsed, expands on click, and persists across entry switch
@@ -5614,10 +5626,13 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
   assert.ok(curListHtml.includes('炉火丰穰') && !curListHtml.includes('北境霜鸣'), 'onlyHere filter matches current location augustium');
   shell.filtersDiv.querySelector('[data-aw-pheno-here-filter="1"]').onclick({ stopPropagation() {} }); // reset onlyHere
 
-  shell.filtersDiv.querySelector('[data-aw-pheno-valence-filter="恶性"]').onclick({ stopPropagation() {} });
+  const valenceSelect = shell.filtersDiv.querySelector('[data-aw-pheno-select="valence"]');
+  valenceSelect.value = '恶性';
+  valenceSelect.onchange({});
   curListHtml = shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
-  assert.ok(curListHtml.includes('北境霜鸣') && !curListHtml.includes('炉火丰穰'), 'valence filter isolates 恶性 entries');
-  shell.filtersDiv.querySelector('[data-aw-pheno-valence-filter="恶性"]').onclick({ stopPropagation() {} }); // reset valence
+  assert.ok(curListHtml.includes('北境霜鸣') && !curListHtml.includes('炉火丰穰'), 'valence dropdown isolates 恶性 entries');
+  valenceSelect.value = 'all';
+  valenceSelect.onchange({}); // reset valence
 
   const sevSelect = shell.filtersDiv.querySelector('[data-aw-pheno-select="severity"]');
   sevSelect.value = 'light';

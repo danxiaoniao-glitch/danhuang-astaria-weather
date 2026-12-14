@@ -644,7 +644,7 @@ function createCreatureCodexPage(ctx) {
     }
 
     const setupKey = JSON.stringify([
-      activeSubkind, view.category, view.level, view.status, curRarityFilter, view.rarityOpen,
+      activeSubkind, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, Boolean(view.batchOpen),
       state.enabled, headerCollected, headerTotal, monsterCount, plantCount, view.browseAll,
       pureChassis, chatRevision, Boolean(filteredMonsters.length), sortMode
     ]);
@@ -1247,28 +1247,66 @@ function createCreatureCodexPage(ctx) {
         const rarityTiers = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
           ? CREATURE_RARITIES
           : ['常见', '偶见', '罕见', '奇珍', '传说'];
-        const controls = [
+        const topRowControls = [
           { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
           { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
-          { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' },
-          { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: d.view.category || 'all', options: [['all', '全部'], ...d.categories.map(category => [category, category])] },
-          { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: d.view.level || 'all', options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
-          { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: d.view.status || 'all', options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
+          { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' }
+        ];
+        const trailControls = [];
+        if (d.activeSubkind !== 'plant') {
+          trailControls.push({
+            type: 'drawer-toggle',
+            id: 'rarity',
+            label: d.curRarityFilter === 'all' ? '生态频度 ▾' : `生态频度:${d.curRarityFilter} ▾`,
+            active: d.curRarityFilter !== 'all' || Boolean(d.view.rarityOpen),
+            title: '展开生态频度筛选'
+          });
+        }
+        if (d.canBatchFeed) {
+          trailControls.push({
+            type: 'drawer-toggle',
+            id: 'batch',
+            label: '批量 ▾',
+            active: Boolean(d.view.batchOpen),
+            title: '展开批量喂给操作'
+          });
+        }
+        if (trailControls.length) {
+          topRowControls.push({ type: 'row', className: 'aw-filter-row--trail', controls: trailControls });
+        }
+        const selectRowControls = [
+          { type: 'select', key: 'category', label: '', ariaLabel: '大类', attrName: 'data-aw-creature-filter', value: d.view.category || 'all', options: [['all', '大类: 全部'], ...d.categories.map(category => [category, category])] },
+          { type: 'select', key: 'level', label: '', ariaLabel: '生命层级', attrName: 'data-aw-creature-filter', value: d.view.level || 'all', options: [['all', '层级: 全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
+          { type: 'select', key: 'status', label: '', ariaLabel: '收录状态', attrName: 'data-aw-creature-filter', value: d.view.status || 'all', options: [['all', '收录: 全部'], ['unlocked', '已收录'], ['locked', '未收录']] },
+          { type: 'sort', domainId: 'creature', value: d.sortMode, hideLabel: true, ariaLabel: '排序' }
+        ];
+        const controls = [
+          { type: 'row', className: 'aw-filter-row--creature-top', controls: topRowControls },
+          { type: 'row', className: 'aw-filter-row--grid4', controls: selectRowControls }
         ];
         if (d.activeSubkind !== 'plant') {
-          controls.push(
-            { type: 'drawer-toggle', id: 'rarity', label: d.curRarityFilter === 'all' ? '生态频度 ▾' : `生态频度:${d.curRarityFilter} ▾`, active: d.curRarityFilter !== 'all', title: '展开生态频度筛选' },
-            { type: 'drawer', id: 'rarity', open: Boolean(d.view.rarityOpen), controls: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])].map(([id, label]) => ({ id, label, active: d.curRarityFilter === id, attrName: 'data-aw-creature-rarity-filter', attrValue: id })) }
-          );
+          controls.push({
+            type: 'drawer',
+            id: 'rarity',
+            open: Boolean(d.view.rarityOpen),
+            controls: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])].map(([id, label]) => ({
+              id, label, active: d.curRarityFilter === id, attrName: 'data-aw-creature-rarity-filter', attrValue: id
+            }))
+          });
         }
         if (d.canBatchFeed) {
           controls.push({
-            id: 'batch-feed',
-            label: '按当前筛选喂给正文',
-            attrName: 'data-aw-creature-batch-feed',
-            attrValue: '1',
-            disabled: batchDisabled,
-            title: batchTitle
+            type: 'drawer',
+            id: 'batch',
+            open: Boolean(d.view.batchOpen),
+            controls: [{
+              id: 'batch-feed',
+              label: '按当前筛选喂给正文',
+              attrName: 'data-aw-creature-batch-feed',
+              attrValue: '1',
+              disabled: batchDisabled,
+              title: batchTitle
+            }]
           });
         }
         return {
@@ -1280,6 +1318,7 @@ function createCreatureCodexPage(ctx) {
           sort: {
             domainId: 'creature',
             value: d.sortMode,
+            inline: true,
             onChange: nextMode => {
               setCodexDomainSortMode(d.UI, 'creature', nextMode, d.pageState);
               if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
@@ -1299,7 +1338,11 @@ function createCreatureCodexPage(ctx) {
           onDrawerToggle: id => {
             if (id === 'rarity') {
               d.view.rarityOpen = !d.view.rarityOpen;
+              if (d.view.rarityOpen) d.view.batchOpen = false;
               if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+            } else if (id === 'batch') {
+              d.view.batchOpen = !d.view.batchOpen;
+              if (d.view.batchOpen) d.view.rarityOpen = false;
             }
           },
           onSelectChange: (key, val) => {

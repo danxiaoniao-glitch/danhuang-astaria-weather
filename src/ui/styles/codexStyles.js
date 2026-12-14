@@ -914,15 +914,87 @@ function getAwCodexCss() {
         background: color-mix(in srgb, var(--aw-book-brass, #8b7355) 9%, transparent);
         color: var(--aw-book-brass, #7a5c2e);
       }
-      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)) {
+      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)):not(:has(> .aw-filter-row)) {
         flex-wrap: nowrap !important;
         overflow-x: auto;
         overflow-y: hidden;
         scrollbar-width: none;
         gap: 4px 5px;
       }
-      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer))::-webkit-scrollbar { display: none; height: 0; }
-      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)) > * { flex: 0 0 auto; white-space: nowrap; }
+      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)):not(:has(> .aw-filter-row))::-webkit-scrollbar { display: none; height: 0; }
+      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)):not(:has(> .aw-filter-row)) > * { flex: 0 0 auto; white-space: nowrap; }
+      #__aw_codex_modal__ .aw-codex-filter-btns:has(> .aw-filter-row) {
+        display: flex !important;
+        flex-direction: column !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        gap: 4px !important;
+        overflow: visible !important;
+        width: 100%;
+        min-width: 0;
+      }
+      #__aw_codex_modal__ .aw-filter-row {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        flex-wrap: nowrap;
+      }
+      #__aw_codex_modal__ .aw-filter-row--trail {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        width: auto;
+        margin-left: auto;
+        flex: 0 0 auto;
+      }
+      #__aw_codex_modal__ .aw-filter-row--creature-top {
+        gap: 4px;
+      }
+      #__aw_codex_modal__ .aw-filter-row--creature-top > .aw-chip {
+        flex: 0 1 auto;
+        min-width: 0;
+        padding: 0 6px;
+        white-space: nowrap;
+      }
+      #__aw_codex_modal__ .aw-filter-row--grid4 {
+        display: grid !important;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 4px;
+        align-items: center;
+      }
+      #__aw_codex_modal__ .aw-filter-row--grid4 > select.aw-chip,
+      #__aw_codex_modal__ .aw-filter-row--grid4 > select.aw-chip[data-aw-codex-sort] {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        padding: 0 16px 0 6px !important;
+        background-position: right 4px center !important;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #__aw_codex_modal__ .aw-filter-row--pheno-sub {
+        gap: 5px;
+      }
+      #__aw_codex_modal__ .aw-filter-row--pheno-sub > select.aw-chip[data-aw-codex-sort] {
+        flex: 0 1 118px;
+        width: auto;
+        min-width: 82px;
+        max-width: 132px;
+        padding: 0 16px 0 6px !important;
+        background-position: right 4px center !important;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #__aw_codex_modal__ .aw-pheno-count-pill {
+        margin-left: auto;
+        font-size: calc(11px * var(--aw-font-scale, 1));
+        white-space: nowrap;
+        flex: 0 0 auto;
+      }
       #__aw_codex_modal__[data-aw-codex-domain="material"] .aw-codex-filter-btns,
       #__aw_codex_modal__ .aw-codex-filter-btns:has([data-aw-material-filter]) {
         display: grid !important;
@@ -1202,6 +1274,37 @@ function getAwCodexCss() {
         display: block;
         width: 100%;
         line-height: 1.72;
+      }
+      .aw-book-mask-revealed--rich {
+        white-space: normal;
+      }
+      .aw-book-binding-desc {
+        margin-top: 2px;
+      }
+      .aw-book-peek-entry-btn {
+        font-size: calc(11px * var(--aw-font-scale, 1));
+      }
+      .aw-book-geo-titled {
+        display: flex;
+        flex-direction: row !important;
+        align-items: flex-start;
+        gap: 8px;
+      }
+      .aw-book-geo-heading {
+        flex: 0 0 78px;
+        font-weight: 600;
+        color: var(--theme-text-secondary, #6f5d47);
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+        line-height: 1.5;
+      }
+      .aw-book-geo-body {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .aw-book-geo-body > .aw-book-geo-wrap {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
       }
       .aw-book-mask-rehide-note {
         align-self: flex-end;

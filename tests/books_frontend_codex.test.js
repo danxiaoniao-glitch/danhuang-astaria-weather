@@ -701,7 +701,9 @@ test('彻底全遮罩高保密契约：所有书籍（含公开/流通）默认�
   assert.ok(reader.querySelector('[data-aw-book-emblem="1"] svg[data-aw-ui-icon="book_tome"]'), 'keeps monochrome book_tome emblem when no imageUrl');
   assert.equal(reader.querySelector('[data-aw-book-emblem="1"]').textContent.trim(), '', 'emblem has zero text');
   assert.ok(reader.textContent.includes('装帧版本与外观特征') && reader.textContent.includes('共 3 档版本'), 'keeps non-spoiler bindings heading and version count');
-  assert.equal(reader.querySelectorAll('[data-aw-book-mask^="binding_"]').length, 3, 'each binding version gets its own independent mask block');
+  assert.equal(reader.querySelectorAll('[data-aw-book-mask="bindings"]').length, 1, 'all binding versions and appearance share one single bindings mask block');
+  assert.equal(reader.querySelectorAll('[data-aw-book-mask^="binding_"]').length, 0, 'per-version binding_0..N mask keys are unified into single bindings mask');
+  assert.ok(reader.querySelector('[data-aw-book-geo-heading="1"]')?.textContent.includes('流通地域'), 'book meta renders 流通地域 subheading beside/below 关联词条');
   assert.deepEqual(
     reader.querySelectorAll('.aw-codex-detail-chips .aw-tag-pill').map(el => el.textContent),
     ['历史地理', '公开'],
@@ -740,41 +742,78 @@ test('彻底全遮罩高保密契约：所有书籍（含公开/流通）默认�
     assert.ok(!reader.textContent.includes(forbidden), `unrevealed 公开 book 001 must NOT leak "${forbidden}" in DOM`);
   }
 
-  // Per-binding click-to-peek & click-again-to-rehide works independently
-  reader.querySelector('[data-aw-book-mask="binding_0"]').onclick({ stopPropagation() {} });
+  // Unified bindings click-to-peek reveals ALL binding versions & appearance in ONE click, click again re-hides all
+  reader.querySelector('[data-aw-book-mask="bindings"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('薄软草纸印册') && !reader.textContent.includes('皇家烫金特典本'), 'clicking binding_0 reveals only binding_0 while binding_1 remains masked');
-  assert.ok(reader.querySelector('[data-aw-book-mask="binding_0"] .aw-peek-rehide-note')?.textContent.includes('临时偷看 · 点击盖回'), 'peeked binding_0 shows minimal corner rehide note');
-  reader.querySelector('[data-aw-book-mask="binding_0"]').onclick({ stopPropagation() {} });
+  assert.ok(
+    reader.textContent.includes('薄软草纸印册') && reader.textContent.includes('皇家烫金特典本'),
+    'clicking unified bindings mask reveals ALL binding versions and descriptions at once'
+  );
+  assert.ok(reader.querySelector('[data-aw-book-mask="bindings"] .aw-peek-rehide-note')?.textContent.includes('临时偷看 · 点击盖回'), 'peeked bindings shows minimal corner rehide note');
+  assert.ok(reader.querySelector('[data-aw-book-mask="bindings"] .aw-book-mask-revealed--rich'), 'rich HTML bindings wrapper avoids pre-wrap whitespace bloat');
+  reader.querySelector('[data-aw-book-mask="bindings"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(!reader.textContent.includes('薄软草纸印册'), 'clicking peeked binding_0 re-hides it cleanly');
+  assert.ok(!reader.textContent.includes('薄软草纸印册') && !reader.textContent.includes('皇家烫金特典本'), 'clicking peeked bindings re-hides all versions cleanly');
 
-  // Duplicate [偷看全部暗线 / 盖回遮罩] buttons are COMPLETELY DELETED!
-  assert.equal(reader.querySelector('[data-aw-book-peek-all]'), null, '[偷看全部暗线] button is completely deleted');
-  assert.equal(reader.querySelector('[data-aw-book-rehide-all]'), null, '[盖回遮罩] button is completely deleted');
-  assert.equal(reader.querySelector('[data-aw-codex-mask-actions]'), null, 'no redundant mask-actions bar on book card');
+  // Legacy duplicate [偷看全部暗线] buttons remain deleted; compact [偷看本条目] returns for single-entry full peek!
+  assert.equal(reader.querySelector('[data-aw-book-peek-all]'), null, '[偷看全部暗线] button remains deleted');
+  assert.equal(reader.querySelector('[data-aw-book-rehide-all]'), null, 'legacy [data-aw-book-rehide-all] remains deleted');
+  const peekEntryBtn = reader.querySelector('[data-aw-book-peek-entry="1"]');
+  assert.ok(peekEntryBtn && peekEntryBtn.textContent.includes('偷看本条目'), 'renders compact 偷看本条目 button in book detail header');
 
-  // 2. Single-block click-to-peek & click-again-to-rehide works independently on title & chapter_0 & hiddenSummary
+  // 2. Single-block click-to-peek on title syncs left directory item from 未知典籍 to real title!
+  let leftItem001 = shell.bodyDiv.querySelector('[data-aw-book-item="001"]');
+  assert.ok(leftItem001.textContent.includes('??? · 未知典籍') && !leftItem001.textContent.includes('编年长卷'), 'left directory starts masked as 未知典籍');
   reader.querySelector('[data-aw-book-mask="title"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  leftItem001 = shell.bodyDiv.querySelector('[data-aw-book-item="001"]');
   assert.ok(reader.textContent.includes('编年长卷'), 'clicking masked title reveals book name temporarily');
+  assert.ok(leftItem001.textContent.includes('编年长卷') && leftItem001.getAttribute('data-aw-book-dir-peeked') === '1', 'left directory item temporarily syncs real title when title mask is opened');
+  assert.ok(!shell.bodyDiv.querySelector('[data-aw-book-item="006"]').textContent.includes('星露周刊'), 'other books in left directory stay masked');
   assert.ok(!reader.textContent.includes('第一卷·迷雾初开'), 'other blocks remain masked when only title is peeked');
 
+  // Chapter mask reveal shows real title ONCE (never duplicated in body, even when raw text repeats the title prefix!)
   reader.querySelector('[data-aw-book-mask="chapter_0"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
-  assert.ok(reader.textContent.includes('第一卷·迷雾初开') && reader.textContent.includes('晨光洒在古老的城墙'), 'clicking chapter_0 reveals both chapter title and body');
+  const ch0El = reader.querySelector('[data-aw-book-chapter="0"]');
+  const ch0TitleMatches = (ch0El.textContent.match(/第一卷·迷雾初开/g) || []).length;
+  assert.equal(ch0TitleMatches, 1, 'revealed chapter prints its title exactly ONCE (never duplicated inside body)');
+  assert.ok(ch0El.textContent.includes('晨光洒在古老的城墙'), 'revealed chapter body renders prose cleanly');
   assert.ok(!reader.textContent.includes('第二卷·白城立约'), 'chapter_1 remains masked');
+
+  // Also test raw text that repeats its own chapter title at the beginning ("第二卷·白城立约：...")
+  sampleBooks[0].chapters[1].text = '第二卷·白城立约：白城的钟声敲响于星历初年。';
+  reader.querySelector('[data-aw-book-mask="chapter_1"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  const ch1El = reader.querySelector('[data-aw-book-chapter="1"]');
+  assert.equal((ch1El.textContent.match(/第二卷·白城立约/g) || []).length, 1, 'leading duplicate chapter title prefix in raw text is stripped so title still prints once');
+  assert.ok(ch1El.textContent.includes('白城的钟声敲响于星历初年'), 'remaining rich prose after stripped duplicate prefix stays intact');
+  reader.querySelector('[data-aw-book-mask="chapter_1"]').onclick({ stopPropagation() {} });
 
   // Click chapter_0 again to cover right back
   reader.querySelector('[data-aw-book-mask="chapter_0"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
   assert.ok(!reader.textContent.includes('第一卷·迷雾初开'), 'clicking peeked chapter_0 covers it back immediately');
 
-  // 3. Switching to another book auto-resets peek!
+  // 3. Switching to another book auto-resets peek AND restores left directory to 未知典籍!
   shell.bodyDiv.querySelector('[data-aw-book-pick="006"]').onclick({ stopPropagation() {} });
+  leftItem001 = shell.bodyDiv.querySelector('[data-aw-book-item="001"]');
+  assert.ok(leftItem001.textContent.includes('??? · 未知典籍') && !leftItem001.textContent.includes('编年长卷'), 'switching books immediately restores left directory item to 未知典籍');
   shell.bodyDiv.querySelector('[data-aw-book-pick="001"]').onclick({ stopPropagation() {} });
   reader = shell.bodyDiv.querySelector('.aw-codex-reader');
   assert.ok(!reader.textContent.includes('编年长卷'), 'switching books immediately resets title peek');
+
+  // 3b. Compact [偷看本条目] reveals ALL masks of current book + syncs left directory, and [盖回遮罩] covers all back!
+  reader.querySelector('[data-aw-book-peek-entry="1"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  leftItem001 = shell.bodyDiv.querySelector('[data-aw-book-item="001"]');
+  assert.ok(reader.textContent.includes('编年长卷') && reader.textContent.includes('薄软草纸印册') && reader.textContent.includes('皇家烫金特典本') && reader.textContent.includes('第一卷·迷雾初开'), '偷看本条目 reveals title, bindings, chapters & all masks for current book');
+  assert.ok(leftItem001.textContent.includes('编年长卷'), '偷看本条目 also syncs current book title in left directory');
+  assert.equal(reader.querySelector('[data-aw-book-peek-entry="1"]')?.textContent, '盖回遮罩', 'button label toggles to 盖回遮罩 while entry is fully peeked');
+  reader.querySelector('[data-aw-book-peek-entry="1"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  leftItem001 = shell.bodyDiv.querySelector('[data-aw-book-item="001"]');
+  assert.ok(!reader.textContent.includes('编年长卷') && !reader.textContent.includes('薄软草纸印册') && leftItem001.textContent.includes('??? · 未知典籍'), 'clicking 盖回遮罩 re-masks entire book and restores left directory');
 
   // 4. Sole top-bar [全览] reveals all titles & content ephemerally, then resetEphemeralPeeks() clears it
   const browseBtn = shell.headDiv.querySelector('[data-aw-cx="toggle-browse-all"]');

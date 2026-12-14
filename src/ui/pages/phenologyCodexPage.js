@@ -244,26 +244,48 @@ function createPhenologyCodexPage(ctx) {
           } }]
         }),
         filters: ({ view }) => {
-          const controls = [];
           const chip = (attrName, attrValue, label, active, apply) => ({ attrName, attrValue, label, active, ariaPressed: active,
             onClick: () => { if (!view.UI.codexConfirmDialog) apply(); } });
-          controls.push(chip('data-aw-pheno-volume-filter', 'all', '全部', view.volume === 'all', () => { pageState.volume = 'all'; view.UI.phenologyVolumeFilter = 'all'; requestRender(true); }));
-          view.volumes.forEach(volume => controls.push(chip('data-aw-pheno-volume-filter', volume, volume, view.volume === volume,
-            () => { const next = view.volume === volume ? 'all' : volume; pageState.volume = next; view.UI.phenologyVolumeFilter = next; requestRender(true); })));
-          controls.push({ type: 'raw', html: '<span class="aw-pheno-filter-sep" aria-hidden="true"></span>' });
-          controls.push(chip('data-aw-pheno-valence-filter', 'all', '全性质', view.valence === 'all', () => { pageState.valence = 'all'; view.UI.phenologyValenceFilter = 'all'; requestRender(true); }));
-          ['良性', '中性', '恶性'].forEach(value => controls.push(chip('data-aw-pheno-valence-filter', value, value, view.valence === value,
-            () => { const next = view.valence === value ? 'all' : value; pageState.valence = next; view.UI.phenologyValenceFilter = next; requestRender(true); })));
-          controls.push(chip('data-aw-pheno-here-filter', '1', '仅看当前地点', view.onlyHere,
-            () => { pageState.onlyHere = !view.onlyHere; view.UI.phenologyOnlyHere = !view.onlyHere; requestRender(true); }));
-          controls.push({ type: 'select', key: 'severity', label: '', attrName: 'data-aw-pheno-select', value: view.severity,
-            options: [['all', '烈度: 全部'], ['trace', '烈度: 极轻度'], ['light', '烈度: 轻度'], ['moderate', '烈度: 中度'], ['severe', '烈度: 剧烈'], ['extreme', '烈度: 极端剧烈']] });
-          controls.push({ type: 'select', key: 'trend', label: '', attrName: 'data-aw-pheno-select', value: view.trend,
-            options: [['all', '趋势: 全部'], ['heat', '趋势: 炽暖'], ['cold', '趋势: 严寒'], ['drought', '趋势: 旱燥'], ['mana', '趋势: 魔力'], ['imbalance', '趋势: 失衡'], ['stable', '趋势: 平稳'], ['safety', '趋势: 含安全度门槛']] });
-          controls.push({ type: 'raw', html: `<span class="aw-note-muted" data-aw-pheno-count="1">条目：${view.filtered.length}/${view.entries.length}</span>` });
-          return { controls, selectAttr: 'data-aw-pheno-select', searchPlaceholder: '搜现象、大区、子区或城名（如挽歌堡/铁炉堡）…',
-            sort: { domainId: 'phenology', value: view.sortMode },
-            onSelectChange: (key, value) => { pageState[key] = value; view.UI[key === 'severity' ? 'phenologySeverityFilter' : 'phenologyTrendFilter'] = value; } };
+          const selectRow = {
+            type: 'row',
+            className: 'aw-filter-row--grid4',
+            controls: [
+              { type: 'select', key: 'volume', label: '', ariaLabel: '归卷', attrName: 'data-aw-pheno-select', value: view.volume,
+                options: [['all', '归卷: 全部'], ...view.volumes.map(volume => [volume, volume])] },
+              { type: 'select', key: 'valence', label: '', ariaLabel: '性质', attrName: 'data-aw-pheno-select', value: view.valence,
+                options: [['all', '性质: 全部'], ['良性', '良性'], ['中性', '中性'], ['恶性', '恶性']] },
+              { type: 'select', key: 'severity', label: '', ariaLabel: '烈度', attrName: 'data-aw-pheno-select', value: view.severity,
+                options: [['all', '烈度: 全部'], ['trace', '极轻度'], ['light', '轻度'], ['moderate', '中度'], ['severe', '剧烈'], ['extreme', '极端剧烈']] },
+              { type: 'select', key: 'trend', label: '', ariaLabel: '趋势', attrName: 'data-aw-pheno-select', value: view.trend,
+                options: [['all', '趋势: 全部'], ['heat', '炽暖'], ['cold', '严寒'], ['drought', '旱燥'], ['mana', '魔力'], ['imbalance', '失衡'], ['stable', '平稳'], ['safety', '含安全度门槛']] }
+            ]
+          };
+          const subRow = {
+            type: 'row',
+            className: 'aw-filter-row--pheno-sub',
+            controls: [
+              { type: 'sort', domainId: 'phenology', value: view.sortMode, hideLabel: true, ariaLabel: '排序' },
+              chip('data-aw-pheno-here-filter', '1', '仅看当前地点', view.onlyHere,
+                () => { pageState.onlyHere = !view.onlyHere; view.UI.phenologyOnlyHere = !view.onlyHere; requestRender(true); }),
+              { type: 'raw', html: `<span class="aw-note-muted aw-pheno-count-pill" data-aw-pheno-count="1">条目：${view.filtered.length}/${view.entries.length}</span>` }
+            ]
+          };
+          const uiPropMap = {
+            volume: 'phenologyVolumeFilter',
+            valence: 'phenologyValenceFilter',
+            severity: 'phenologySeverityFilter',
+            trend: 'phenologyTrendFilter'
+          };
+          return {
+            controls: [selectRow, subRow],
+            selectAttr: 'data-aw-pheno-select',
+            searchPlaceholder: '搜现象、大区、子区或城名（如挽歌堡/铁炉堡）…',
+            sort: { domainId: 'phenology', value: view.sortMode, inline: true },
+            onSelectChange: (key, value) => {
+              pageState[key] = value;
+              if (uiPropMap[key]) view.UI[uiPropMap[key]] = value;
+            }
+          };
         },
         directory: ({ view }) => {
           const sortedRows = sortCodexDirectoryEntries(view.filtered, { mode: view.sortMode || 'prob_desc', extractMeta: r => r.sortMeta });
