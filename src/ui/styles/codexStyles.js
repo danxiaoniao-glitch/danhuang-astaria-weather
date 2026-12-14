@@ -949,32 +949,128 @@ function getAwCodexCss() {
       .aw-tag-pill[data-aw-book-info-tier="失传"] { color: #645547; background: rgba(100, 85, 71, 0.13); border: 1px dashed rgba(100, 85, 71, 0.44); }
       .aw-tag-pill[data-aw-book-fresh="1"],
       .aw-book-today-pill { color: #92400e; background: rgba(217, 119, 6, 0.16); border: 1px solid rgba(180, 83, 9, 0.40); font-weight: 700; }
-      .aw-tag-pill[data-aw-book-quality="普通"] { color: #5c5346; background: rgba(120, 108, 92, 0.11); border: 1px solid rgba(120, 108, 92, 0.28); }
-      .aw-tag-pill[data-aw-book-quality="优良"] { color: #3f6244; background: rgba(63, 98, 68, 0.12); border: 1px solid rgba(63, 98, 68, 0.30); }
-      .aw-tag-pill[data-aw-book-quality="稀有"] { color: #2c5e7a; background: rgba(44, 94, 122, 0.12); border: 1px solid rgba(44, 94, 122, 0.32); }
-      .aw-tag-pill[data-aw-book-quality="史诗"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.13); border: 1px solid rgba(107, 63, 160, 0.34); }
-      .aw-tag-pill[data-aw-book-quality="传说"] { color: #9a4a12; background: rgba(194, 120, 35, 0.17); border: 1px solid rgba(154, 74, 18, 0.38); font-weight: 700; }
-      .aw-tag-pill[data-aw-book-quality="神话"] { color: #8f2d38; background: rgba(165, 56, 68, 0.14); border: 1px solid rgba(143, 45, 56, 0.38); font-weight: 700; }
-      .aw-tag-pill[data-aw-book-quality="唯一"] { color: #7c5816; background: linear-gradient(90deg, rgba(212, 168, 76, 0.22), rgba(180, 130, 45, 0.14)); border: 1px solid rgba(148, 106, 28, 0.46); font-weight: 700; }
+      .aw-book-article .aw-lore-h {
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        font-size: calc(12.5px * var(--aw-font-scale, 1));
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+        margin-bottom: 7px;
+        padding-bottom: 4px;
+        border-bottom: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 28%, transparent);
+      }
       .aw-book-bindings-list,
       .aw-book-binding-list { display: flex; flex-direction: column; gap: 7px; }
       .aw-book-binding-card,
       .aw-book-binding-pair,
       .aw-book-binding-single {
-        padding: 6px 8px; border-radius: 7px; display: flex; flex-direction: column; gap: 4px;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 62%, transparent);
+        padding: 3px 0 7px 10px; border-radius: 0; display: flex; flex-direction: column; gap: 3px;
+        border: 0;
+        border-left: 2px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 48%, transparent);
+        border-bottom: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+        background: transparent;
       }
-      .aw-book-binding-head { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+      .aw-book-binding-card:last-child { border-bottom: 0; padding-bottom: 2px; }
+      .aw-book-binding-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+      .aw-book-binding-name-text {
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        font-size: calc(12px * var(--aw-font-scale, 1));
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+      }
+      .aw-book-quality-mark {
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        font-size: calc(11px * var(--aw-font-scale, 1));
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--theme-text-secondary, #6b5842);
+      }
+      .aw-book-quality-mark::before {
+        content: '· ';
+        opacity: 0.55;
+        font-weight: 400;
+      }
+      .aw-book-quality-mark[data-aw-book-quality="普通"] { color: #5c5346; }
+      .aw-book-quality-mark[data-aw-book-quality="优良"] { color: #3f6244; }
+      .aw-book-quality-mark[data-aw-book-quality="稀有"] { color: #2c5e7a; }
+      .aw-book-quality-mark[data-aw-book-quality="史诗"] { color: #6b3fa0; }
+      .aw-book-quality-mark[data-aw-book-quality="传说"] { color: #9a4a12; font-weight: 700; }
+      .aw-book-quality-mark[data-aw-book-quality="神话"] { color: #8f2d38; font-weight: 700; }
+      .aw-book-quality-mark[data-aw-book-quality="唯一"] { color: #7c5816; font-weight: 700; text-decoration: underline; text-decoration-color: rgba(148, 106, 28, 0.42); text-underline-offset: 2px; }
       .aw-book-def-layers,
-      .aw-book-core-layers { display: flex; flex-direction: column; gap: 6px; }
+      .aw-book-core-layers { display: flex; flex-direction: column; gap: 8px; }
       .aw-book-def-layer,
       .aw-book-core-layer { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
       .aw-book-def-hidden {
-        padding-top: 6px;
+        padding-top: 7px;
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
       }
-      .aw-book-chip-wrap { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+      .aw-book-layer-label {
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        line-height: 1.35;
+        padding-left: 8px;
+        border-left: 2.5px solid color-mix(in srgb, var(--aw-book-brass, #8b6d43) 78%, transparent);
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+      }
+      .aw-book-layer-label--hidden {
+        border-left-color: rgba(107, 63, 160, 0.58);
+        color: #533b6e;
+      }
+      .aw-book-layer-body { padding-left: 10.5px; }
+      .aw-book-chapters-list { display: flex; flex-direction: column; gap: 9px; }
+      .aw-book-chapter-item {
+        display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+        padding-bottom: 8px;
+        border-bottom: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+      }
+      .aw-book-chapter-item:last-child { border-bottom: 0; padding-bottom: 0; }
+      .aw-book-chapter-title {
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        font-size: calc(12px * var(--aw-font-scale, 1));
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        line-height: 1.38;
+        padding-left: 8px;
+        border-left: 2.5px solid color-mix(in srgb, var(--aw-book-brass, #8b6d43) 78%, transparent);
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2015));
+      }
+      .aw-book-chapter-body { width: 100%; min-width: 0; box-sizing: border-box; padding-left: 10.5px; line-height: 1.72; }
+      .aw-book-meta-table,
+      .aw-book-geo-table { display: flex; flex-direction: column; gap: 4px; }
+      .aw-book-meta-table .aw-lore-tr,
+      .aw-book-geo-table .aw-lore-tr {
+        display: flex; align-items: baseline; gap: 8px; line-height: 1.5;
+      }
+      .aw-book-meta-table .aw-lore-k {
+        flex: 0 0 78px; font-weight: 600; color: var(--theme-text-secondary, #6b5842);
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+      }
+      .aw-book-geo-table .aw-lore-k {
+        flex: 0 0 88px; font-weight: 600; color: var(--theme-text-secondary, #6b5842);
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+      }
+      .aw-book-meta-table .aw-lore-v,
+      .aw-book-geo-table .aw-lore-v {
+        flex: 1 1 auto; min-width: 0; color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-book-geo-wrap {
+        display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding-top: 6px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+      }
+      .aw-book-geo-compact { margin-top: 0; }
+      .aw-book-geo-details { margin-top: 0; }
+      .aw-book-geo-details:not([open]) > .aw-book-geo-table { display: none !important; }
+      .aw-book-geo-details > .aw-book-geo-summary {
+        color: var(--aw-book-ink, var(--theme-text-secondary, #5c4935));
+      }
+      .aw-book-geo-details > .aw-book-geo-table {
+        padding: 6px 9px 7px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+      }
       .aw-ndim-gauges {
         display: grid;
         grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));

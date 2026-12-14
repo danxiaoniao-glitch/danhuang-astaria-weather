@@ -50,7 +50,7 @@
 | | `src/ui/pages/creatureResourceCodexUnit.js` | 1010 | 植物/材料统一详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（`creatureResourceRenderDetail`、`creatureResourcePlantSectionUnlocked`） |
 | | `src/ui/pages/phenologyCodexPage.js` | 350 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
 | | `src/ui/pages/phenologyCodexAdapter.js` | 547 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
-| | `src/ui/pages/bookCodexPage.js` | 490 | 书籍图鉴页：`createBookCodexPage`（只读典籍与报刊图鉴：6 大一级分类分组、5 档信息分级胶囊、期刊更新日与「今日新刊」动态标记、单色书卷铭牌、流通地域与地貌折叠收束、多版本装帧×外观成对展示、双层核心定义及严格 `occultEnabled` 定性栏联动） |
+| | `src/ui/pages/bookCodexPage.js` | 790 | 书籍图鉴页：`createBookCodexPage`（只读典籍与报刊图鉴：6 大一级分类分组、书名下方仅保留分类/5 档信息分级/期刊更新日/「今日新刊」核心胶囊、单色书卷铭牌、详情正文区全去胶囊气泡化（元数据表/折叠地域与地貌/双层核心定义 `.aw-book-layer-label`/多版本装帧×外观 `.aw-book-binding-name-text`+`.aw-book-quality-mark`/章节标题 `.aw-book-chapter-title` 全书卷文字排版）及严格 `occultEnabled` 定性栏联动） |
 | | `src/ui/pages/masterControlCodexPage.js` | 1495 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项被动蓝灯配额面板、CDN 热更控制、开发者 `debugInjectionLog` 注入审计与问题反馈） |
 | | `src/ui/pages/devStudioSubview.js` | 836 | 通用制作台子视图控制器：消费 `StudioPluginRegistry`，不再实例化或按域 ID 特判内置插件 |
 | **制作台插件层**（`src/ui/studio/`） | `src/ui/registry/studioPluginRegistry.js` / `src/ui/studio/studioBuiltinPlugins.js` | 新 | 制作台插件注册表与五个内置插件声明：页签、激活态、目录、hydrate 与卸载生命周期 |

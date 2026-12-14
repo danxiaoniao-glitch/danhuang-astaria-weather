@@ -524,7 +524,7 @@ test('6 大一级分类分组、5 档信息分级徽章、今日新刊标记与 
   assert.equal(shell.bodyDiv.querySelectorAll('[data-aw-book-pick]').length, 6, 'clearing search restores all 6 books');
 });
 
-test('详情页无破图单色铭牌、地区折叠归并胶囊、多版本装帧×外观成对映射与双层核心定义', () => {
+test('详情页书名下方核心胶囊精简、无破图单色铭牌、正文区零胶囊去“圈圈疲劳”书卷排版', () => {
   const doc = createStackDom();
   const modal = doc.createElement('div');
   doc.body.appendChild(modal);
@@ -552,44 +552,94 @@ test('详情页无破图单色铭牌、地区折叠归并胶囊、多版本装�
   const reader = shell.bodyDiv.querySelector('.aw-codex-reader');
   assert.ok(reader, 'renders right detail reader pane');
 
+  // 0. Header pills under book title: ONLY category + infoTier for non-periodical 001 (refreshMode moved to metaRows)
+  const headerChipsBox = reader.querySelector('.aw-codex-detail-chips');
+  assert.ok(headerChipsBox, 'renders .aw-codex-detail-chips under book title');
+  const headerPills001 = headerChipsBox.querySelectorAll('.aw-tag-pill');
+  assert.deepEqual(
+    headerPills001.map(el => el.textContent),
+    ['历史地理 · 历史编年', '公开'],
+    'non-periodical book header pills only keep category and infoTier (refreshMode excluded)'
+  );
+  assert.equal(headerChipsBox.querySelector('[data-aw-book-pill="refreshMode"]'), null, 'refreshMode is removed from headerPills');
+
+  // Entire right-pane body below headerPills has ZERO .aw-lore-chip and ZERO .aw-tag-pill
+  const detailBody = reader.querySelector('.aw-codex-detail-body');
+  assert.ok(detailBody, 'renders .aw-codex-detail-body');
+  assert.equal(detailBody.querySelectorAll('.aw-lore-chip').length, 0, 'zero .aw-lore-chip bubbles anywhere in book detail body');
+  assert.equal(detailBody.querySelectorAll('.aw-tag-pill').length, 0, 'zero .aw-tag-pill bubbles anywhere in book detail body');
+
+  // Plain-text metadata table rows (infoTier, aliases, relatedTerms, refreshMode, rarityWeight)
+  assert.equal(reader.querySelector('[data-aw-book-meta="infoTier"] .aw-lore-v').textContent, '公开');
+  assert.equal(reader.querySelector('[data-aw-book-meta="aliases"] .aw-lore-v').textContent, '帝国古纪');
+  assert.equal(reader.querySelector('[data-aw-book-meta="relatedTerms"] .aw-lore-v').textContent, '王朝纪年 · 星光之盾');
+  assert.equal(reader.querySelector('[data-aw-book-meta="refreshMode"] .aw-lore-v').textContent, '按需唤醒');
+  assert.equal(reader.querySelector('[data-aw-book-meta="rarityWeight"] .aw-lore-v').textContent, '0.85');
+
   // 1. Monochrome emblem frame with zero <img> or .aw-codex-img-box
   assert.ok(reader.querySelector('.aw-cd-emblem-frame.aw-book-emblem-frame'), 'renders monochrome book emblem frame');
   assert.equal(reader.querySelector('img'), null, 'renders zero <img> tags (no empty or broken image box)');
   assert.equal(reader.querySelector('.aw-codex-img-box'), null, 'renders zero .aw-codex-img-box containers');
 
-  // 2. Compact geo summary + folded details.aw-resource-geo-details with aw-lore-chip rows (never dumped raw in body)
+  // 2. Compact geo summary + folded details.aw-resource-geo-details with plain key-value text (zero .aw-lore-chip)
   const compactGeo = reader.querySelector('.aw-resource-compact-summary[data-aw-book-geo-summary="1"]');
   assert.ok(compactGeo && compactGeo.textContent.includes('流通范围：') && compactGeo.textContent.includes('地貌：'), 'renders compact geo & biome summary line');
 
   const geoDetails = reader.querySelector('details.aw-lore-details.aw-resource-geo-details[data-aw-book-geo-details="1"]');
   assert.ok(geoDetails, 'renders details.aw-lore-details.aw-resource-geo-details');
   assert.equal(geoDetails.hasAttribute('open'), false, 'geo details is folded by default');
-  assert.ok(geoDetails.querySelector('[data-aw-book-geo-row="regions"] .aw-lore-chip').textContent === '出现大区');
-  assert.ok(geoDetails.querySelector('[data-aw-book-geo-row="subRegions"] .aw-lore-chip').textContent === '出现子区');
-  assert.ok(geoDetails.querySelector('[data-aw-book-geo-row="places"] .aw-lore-chip').textContent === '出现城市/区域');
-  assert.ok(geoDetails.querySelector('[data-aw-book-geo-row="biomes"] .aw-lore-chip').textContent === '出现地貌');
+  assert.equal(geoDetails.querySelectorAll('.aw-lore-chip').length, 0, 'geo details contains zero .aw-lore-chip');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="regions"] .aw-lore-k').textContent, '出现大区');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="regions"] .aw-lore-v').textContent, '奥古斯提姆帝国腹地、诺斯加德联盟');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="subRegions"] .aw-lore-k').textContent, '出现子区');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="subRegions"] .aw-lore-v').textContent, '帝国东南沿海地带');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="places"] .aw-lore-k').textContent, '出现城市/区域');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="places"] .aw-lore-v').textContent, '雾晶港');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="biomes"] .aw-lore-k').textContent, '出现地貌');
+  assert.equal(geoDetails.querySelector('[data-aw-book-geo-row="biomes"] .aw-lore-v').textContent, '城镇、圣地');
 
   const dossier = reader.querySelector('.aw-book-dossier');
   assert.ok(dossier && !dossier.textContent.includes('出现大区') && !dossier.textContent.includes('出现子区'), 'geo fields are never dumped into dossier body prose');
 
-  // 3. Multi-version bindings paired with appearances + quality pills (001 has 3 bindings: 普通 / 优良 / 稀有)
+  // 3. Multi-version bindings paired with appearances + book-scroll typography (.aw-book-binding-name-text + .aw-book-quality-mark)
   const bindingCards = reader.querySelectorAll('[data-aw-book-binding]');
   assert.equal(bindingCards.length, 3, 'renders 3 paired binding cards for 3-edition book');
   assert.equal(bindingCards[0].getAttribute('data-aw-book-binding'), '坊间木刻本');
   assert.equal(bindingCards[0].getAttribute('data-aw-book-binding-quality'), '普通');
+  assert.equal(bindingCards[0].querySelector('.aw-book-binding-name-text').textContent, '坊间木刻本');
+  assert.equal(bindingCards[0].querySelector('.aw-book-quality-mark').textContent, '普通');
   assert.ok(bindingCards[0].textContent.includes('薄软草纸印册'));
   assert.equal(bindingCards[2].getAttribute('data-aw-book-binding'), '皇家烫金特典本');
   assert.equal(bindingCards[2].getAttribute('data-aw-book-binding-quality'), '稀有');
+  assert.equal(bindingCards[2].querySelector('.aw-book-quality-mark').textContent, '稀有');
   assert.ok(bindingCards[2].textContent.includes('纯金与暗红天鹅绒压印纹章'));
 
-  // 4. Dual-layer coreDefinition (publicSummary + hiddenSummary) + backstory quote + chapters + readingGain
+  // 4. Dual-layer coreDefinition (.aw-book-layer-label) + backstory quote + chapters (.aw-book-chapter-title) + readingGain
   assert.ok(reader.querySelector('.aw-lore-quote.aw-book-backstory').textContent.includes('史官在星曜塔楼下记下了第一行字'));
+  assert.equal(reader.querySelector('[data-aw-book-def="public"] .aw-book-layer-label').textContent, '表层记述');
   assert.ok(reader.querySelector('[data-aw-book-def="public"]').textContent.includes('记载古帝国建国历程的通识读本'));
+  assert.equal(reader.querySelector('[data-aw-book-def="hidden"] .aw-book-layer-label--hidden').textContent, '暗层真意');
   assert.ok(reader.querySelector('[data-aw-book-def="hidden"]').textContent.includes('记载着一段隐秘魔法盟约'));
   const chapters = reader.querySelectorAll('[data-aw-book-chapter]');
-  assert.equal(chapters.length, 2, 'renders 2 aw-creature-child chapter blocks');
-  assert.ok(chapters[0].querySelector('.aw-lore-chip').textContent === '第一卷·迷雾初开');
+  assert.equal(chapters.length, 2, 'renders 2 chapter blocks');
+  assert.equal(chapters[0].querySelector('.aw-book-chapter-title').textContent, '第一卷·迷雾初开');
   assert.ok(reader.querySelector('[data-aw-book-gain="1"]').textContent.includes('熟悉帝国早期疆域变迁'));
+
+  // 5. Switch to periodical published today (003 衔金之狮): headerPills show 4 core pills, meta table shows plain text（今日新刊）
+  const pageState = registry.getPageState('book');
+  pageState.selectedId = '003';
+  ctx.UI._codexDataRevision = (ctx.UI._codexDataRevision || 0) + 1;
+  registry.renderActivePage(shell, { forceRebuild: true });
+
+  const reader003 = shell.bodyDiv.querySelector('.aw-codex-reader');
+  const headerPills003 = reader003.querySelectorAll('.aw-codex-detail-chips .aw-tag-pill');
+  assert.deepEqual(
+    headerPills003.map(el => el.textContent),
+    ['文学民俗 · 期刊杂志', '公开', '更新日：每周一、每周四', '今日新刊'],
+    'today periodical header pills strictly keep category, infoTier, 更新日 and 今日新刊'
+  );
+  assert.equal(reader003.querySelector('[data-aw-book-meta="publishSchedule"] .aw-lore-v').textContent, '每周一、每周四（今日新刊）');
+  assert.equal(reader003.querySelector('.aw-codex-detail-body').querySelectorAll('.aw-lore-chip, .aw-tag-pill').length, 0, 'periodical detail body also has zero .aw-lore-chip / .aw-tag-pill');
 });
 
 test('神秘学开关严格联动：关闭仅隐藏定性栏，完整保留正文中所有魔法/星曜/炼金超凡描写', () => {
