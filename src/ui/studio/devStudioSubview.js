@@ -1,5 +1,6 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
+const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../../catalog/authoringCatalog');
 const { worldbookDlcTitle, readWorldbookRowTitle } = require('../../catalog/worldbookTitleCatalog');
 const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioClearRawSourceCache } = require('./studioShared');
 const { createStudioCovenantHelper } = require('./covenantSubview');
@@ -50,11 +51,23 @@ function createDevStudioController(ctx) {
   function getAuthoringMeta(domainId) {
     const authoring = getOpts().api?.authoring;
     const apiMeta = authoring?.getDomainMeta?.(domainId || getUI().devActiveDomain || 'weather');
+    const covenant = typeof authoring?.getCovenant === 'function' ? authoring.getCovenant() : null;
     const defaults = typeof authoring?.createDefaultDevForm === 'function'
       ? { createDefaultDevForm: authoring.createDefaultDevForm.bind(authoring) }
       : {};
     if (typeof authoring?.buildAuthoringGuideText === 'function') defaults.buildAuthoringGuideText = authoring.buildAuthoringGuideText.bind(authoring);
-    return { ...(apiMeta || {}), ...defaults };
+    const clauses = Array.isArray(covenant?.clauses) && covenant.clauses.length
+      ? covenant.clauses
+      : (Array.isArray(apiMeta?.COVENANT_CLAUSES) && apiMeta.COVENANT_CLAUSES.length ? apiMeta.COVENANT_CLAUSES : COVENANT_CLAUSES);
+    const dedication = covenant?.dedication || apiMeta?.AUTHOR_DEDICATION || AUTHOR_DEDICATION;
+    const tip = covenant?.tip || apiMeta?.COVENANT_AUTHOR_TIP || COVENANT_AUTHOR_TIP;
+    return {
+      ...(apiMeta || {}),
+      ...defaults,
+      COVENANT_CLAUSES: clauses,
+      AUTHOR_DEDICATION: dedication,
+      COVENANT_AUTHOR_TIP: tip
+    };
   }
 
   function isDevEditionAvailable() {

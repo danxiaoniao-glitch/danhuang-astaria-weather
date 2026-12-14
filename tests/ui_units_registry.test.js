@@ -6464,7 +6464,7 @@ runTest('W3 step-5b :: settings remove the phenology placeholder and material em
   const path = require('path');
   const settings = fs.readFileSync(path.join(__dirname, '../src/ui/pages/masterControlCodexPage.js'), 'utf8');
   assert.ok(!settings.includes('现象现象') && !settings.includes('moduleState.phenomenon'));
-  assert.ok(settings.includes("rows.push(['material'"));
+  assert.ok(settings.includes('data-aw-domain-toggle-group="1"') && settings.includes("['material', '材料'"));
 
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
   const { createMaterialCodexPage } = require('../src/ui/pages/materialCodexPage');

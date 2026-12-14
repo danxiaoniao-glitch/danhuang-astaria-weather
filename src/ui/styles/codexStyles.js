@@ -408,6 +408,14 @@ function getAwCodexCss() {
         color: var(--aw-book-ink); font-weight: 700; border-color: color-mix(in srgb, var(--aw-book-brass) 72%, transparent); border-left: 0;
         box-shadow: inset -3px 0 0 var(--aw-book-brass), 3px 3px 8px rgba(20, 14, 8, 0.20); transform: none;
       }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-dragging {
+        transition: none; cursor: grabbing; user-select: none; -webkit-user-select: none;
+      }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-drag-close-ready {
+        border-color: color-mix(in srgb, #b84a39 76%, var(--aw-book-brass));
+        box-shadow: inset -3px 0 0 #b84a39, 3px 4px 10px rgba(20, 14, 8, 0.28);
+        color: #8f3224;
+      }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
       .aw-book-mobile-bar { display: none; }

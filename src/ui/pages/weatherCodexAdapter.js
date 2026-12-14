@@ -129,13 +129,13 @@ function weatherCodexAdapterPageDefinition(ctx) {
       return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: true, inHerePool: false, probFrac: 0, badgeText: adm.badgeText || '仅图鉴 · 不随机刷新' };
     }
     if (schedKind === 'fixed_cycle') {
-      const active = !d.pureChassis && !d.mutedSet.has(entry.name) && Boolean(pres?.activeHere);
+      const active = !d.pureChassis && d.domainEnabled !== false && !d.mutedSet.has(entry.name) && Boolean(pres?.activeHere);
       return {
         isGlobalActive: active, isFixedCycle: true, isCodexOnly: false, inHerePool: active,
         probFrac: active ? 1 : 0, badgeText: active ? '周期显现 · 全域生效 100%' : '周期显现'
       };
     }
-    if (d.pureChassis || d.mutedSet.has(entry.name)) {
+    if (d.pureChassis || d.domainEnabled === false || d.mutedSet.has(entry.name)) {
       return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
     }
     const probFrac = weatherCodexAdapterProbability(d.candMap[entry.name]);
@@ -148,6 +148,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
   const poolExplanation = d => {
     if (!d.entries.length) return '本区触发概率 0% · 随机池数量：0（未启用天象世界书）';
     if (d.pureChassis) return '本区触发概率 0% · 随机池数量：0（纯底盘留白模式）';
+    if (d.domainEnabled === false) return '本区触发概率 0% · 随机池数量：0（天象唤醒已关闭 · 基础天气预报照常运行）';
     const activeCands = (d.curReg?.candidates || []).filter(c => c && !d.mutedSet.has(c.name) && weatherCodexAdapterProbability(c) > 0);
     const activeGlobals = d.entries.filter(e => {
       if (d.mutedSet.has(e.name)) return false;
@@ -195,6 +196,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     });
     const unlocked = Object.assign({}, UI.weatherManualUnlocked || {}, naturalUnlocked);
     const pureChassis = readPureChassisGuard(opts);
+    const domainEnabled = isWeatherDomainEnabled(c);
     let nextTurnCueSig = '';
     try {
       nextTurnCueSig = (api?.injection?.getNextTurnCues?.() || []).map(r => `${r.domain}:${r.subkind || ''}:${r.entryId}`).join('|');
@@ -226,7 +228,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const hasActiveSearch = Boolean(activeSearch.trim());
     const searchScores = new Map();
     const d = {
-      c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis,
+      c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis, domainEnabled,
       blacklistArr, mutedArr, chasedArr, blacklistSet, mutedSet, chasedSet, curReg, candMap,
       poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, ...ed,
       sortMode: resolveCodexDomainSortMode(UI, 'weather', pageState)
@@ -710,8 +712,13 @@ function weatherCodexAdapterPageDefinition(ctx) {
     };
   }
 
+  function isWeatherDomainEnabled(liveCtx) {
+    const o = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
+    return typeof o.api?.pool?.isDomainEnabled === 'function' ? o.api.pool.isDomainEnabled('weather') !== false : true;
+  }
+
   return {
-    id: 'weather', label: '天象', title: '天象图鉴', order: 10, isVisible: () => true,
+    id: 'weather', label: '天象', title: '天象图鉴', order: 10, isVisible: liveCtx => isWeatherDomainEnabled(liveCtx),
     initialState: () => ({ search: '', selectedId: '', filterValues: {} }),
     onOpenTerm(termName, pageState, liveCtx) {
       const UI = liveCtx?.UI || baseCtx.UI;
@@ -744,8 +751,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
     },
     units: {
       header: d => ({
-        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.pureChassis}|${d.nextTurnCueSig}`,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span></div>`,
+        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
         actionsWrapClass: 'aw-creature-fragment-controls', includeDevToggle: true,
         pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>',
         isDev: d.isDev, isPlayer: d.isPlayer, closeAriaLabel: '关闭天象图鉴',

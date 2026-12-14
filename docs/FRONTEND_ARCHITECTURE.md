@@ -115,6 +115,7 @@
 - **桌面对称双页与八向无感缩放**：默认 `--aw-codex-w: 820px`、`--aw-codex-h: 580px`，根 Grid `minmax(0, 1fr) 28px`（左列鞣革窄封边 `.aw-book-case` 包裹严格 `1fr : 1fr` `.aw-book-spread`，右列 `28px` 书口阶梯耳签槽）。书口耳签必须使用 `#__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip` 权重 `(1,2,0)` 覆盖通用 `.aw-chip`，激活态向左跨过书封与右页无缝连通且右缘 0px 越界。桌面端 `.aw-codex-domain-tabs` 空轨设 `pointer-events: none`（仅耳签 `.aw-chip` 保持 `pointer-events: auto`），释放书封右缘给缩放热区；`.aw-book-case` 四周挂载 `n/s/e/w/nw/ne/sw/se` 八向透明缩放轨并保留右下角 `.aw-codex-resize-grip`（全部复用 `gestureKit.bindPointerDragSession` 并统一归入 `shell._awCleanupDragSessions` 清理），拖拽时钉死对侧边坐标零漂移且上限钳制在 `vw - 24 / vh - 24`（偶数宽对齐，永不误触 `codexIsNarrowViewport` 窄屏模式）。
 - **顶栏一键展开还原、三行视图面板与布局持久化**：`updateWorkbenchShellHeader` 在关闭按钮左侧提供单色 SVG `[⤢/⤡]` 一键展开/还原按钮（与双击顶栏空白处同效，铺满 `92% vw × 90% vh` 并记忆还原盒；双击底部燕尾书签绸带仅居中归零 `dx/dy`；双击任意缩放边/角恢复默认 `820×580`）。`样式 ▾` 弹出菜单直挂 `headDiv` 下避免窄屏 `overflow-y: hidden` 裁切，集中提供「排版主题 / 窗体四档（标准·宽屏·巨幅·铺满·居中）/ 阅读字号四档（`--aw-font-scale` 0.9·1·1.12·1.25）」，与 `[总控] → 入口与界面` 及「重置」双向打通；`codexW / codexH / codexDx / codexDy / codexMaximized / codexRestoreBox` 持久化至 `__astaria_weather_prefs__`，桌面加载与缩窗时自动按当前视口安全裁剪，严禁使用 `transform: scale()` 防止 WebView2 亚像素发糊。
 - **手机全高单页与动态书脊抽屉**：`< 760px` 切换为顶栏 `30px` 横排等分书签 + 全高单页阅读器；目录抽屉展开时实测 `filtersDiv.offsetHeight` 写入 `--aw-mobile-filters-h`，防止筛选项压挡列表。
+- **桌面端右侧书签快捷关闭手势**（`src/ui/units/splitShellUnit.js`）：仅在桌面视口（`!codexIsNarrowViewport` 且 `pointerType !== 'touch'`）下对五域书签（`weather / creature / phenology / material / book`，不含 `master`）启用双击或向右/向外拖拽超过 `28px` 后松手触发共享轻量确认弹层（`openCodexConfirmDialog`）；确认后调用 `api.pool.setDomainEnabled(domain, false)` 隐藏该域书签并自动切至剩余可见标签或总控页，未超阈值松手不触发弹层且正常支持点击切换；手机端（`390×844`）禁用该手势，仅通过总控页开关启停。监听均在 `destroyWorkbenchShell` 时成对回收。
 - **三种书页视图模式（`data-aw-book-view`）**：`codex`（左筛选+目录、右详情）、`master`（总控筒子页，中缝淡化 `opacity: .32`，`.aw-master-grid` 设 `column-gap: 32px`，`.aw-master-workbench` 为唯一滚动层）、`studio`（顶部固定栏 + 对称 `1fr : 1fr` 左表单/右预览双独立滚动）。
 
 ### 3.2 增量读缓存与防卡顿（`loreArticleUnit.js` + `ui.js`）
@@ -146,13 +147,15 @@
    - 通过 `creatureResourcePlantGateKeys` 解析多别名键（`entryId / id / codexId / w3Id / name / plant:<name>`），优先读取 `getDomainCodex('plant')` 的 `sectionFloors` 与 `imageUnmasked`（旧宿主无独立 `plant` 键时回退 `getDomainCodex('material')`）；
    - `creatureResourcePlantSectionUnlocked` 逐节判断 `story / definition / appearance / occult / harvest(growth) / links / use_i(usage)` 是否已点亮；
    - `baseVisualUnlocked` 仅在 `known && (explicitPlantMask || plantAppearanceLit)` 时为真；远景未近观（`imageUnmasked: false` 且 `appearance` 未点亮）时即使已建卡，插画仍严格锁定纯黑剪影；
-   - `isPlantFullyUnlocked` 要求视觉已解盲且全部字段节均已点亮，未全亮时依然保留 `[偷偷看]` / `[问正文]` 动作。
-3. **只读临时例外边界（`[全览]` 与 `[偷偷看]`）**：
-   - `[全览]`（`UI.*.browseAll` / `pageState.browseAll`）与单节/整卡 `[偷偷看]`（`pageState.peek`）**仅存在于前端内存视图态**，关闭弹窗或切页立即经 `resetEphemeralPeeks()` / `clearCreaturePeek()` 清空（`src/ui.js:49,66,85`）；
-   - **绝对红线**：`browseAll` 与 `peek` **绝不回写任何聊天变量/本地持久化存储，绝不回流污染后端 Prompt 注入**。
-4. **书籍域「彻底全遮罩」高保密与右半区零重复契约**（`src/ui/pages/bookCodexPage.js`）：
-   - **零重复呈现**：顶部 `[data-aw-book-emblem="1"]` 仅保留纯装饰无文字单色书卷纹章；标题下胶囊严格 `<= 4` 枚（`书籍分类 / 信息分级 / 更新日 / 今日新刊`）；`.aw-book-meta-table` 仅在已揭示/全览态承载唯一不重复的「关联词条」（为空时整张表省略），绝不重复罗列编号、外号、刊期、刷新模式与稀有权重。
-   - **彻底全遮罩（所有分级一视同仁，含 `公开 / 流通`）**：未揭示书籍在左栏目录项书名与外号统一遮罩为 **`??? · 未知典籍`**（DOM 不渲染隐藏书名/外号，未揭示且非全览时检索仅命中公开非剧透元信息）；右侧详情区在默认未揭示状态下**只允许展示无字纹章、装帧外观（`binding`）与分类/分级/新刊胶囊**，书名（`title`）、背后的故事（`backstory`）、表层记述（`coreSummary`）、暗层真意（`hiddenSummary`）、各章标题与正文（`chapter_0..N`）、阅读收获（`readingGain`）、开启神秘学时的定性栏（`occult`）及含剧透的关联词条（`relatedTerms`）一律默认渲染为可点击单块独立偷看的遮罩块（`[data-aw-book-mask]`）。已彻底移除整卡右上重复的「偷看全部暗线 / 盖回遮罩」按钮，仅保留每块点击独立偷看 + 顶栏唯一纯内存态 `[全览]`（`_ephemeralBrowseAll: true`），切书、切页或关窗即刻复位且零持久化回写。神秘学开关关闭时仅隐藏定性栏，完整保留正文中所有魔法/星曜/炼金描写。
+   - `isPlantFullyUnlocked` 要求视觉已解盲且全部字段节均已点亮，未全亮时保留逐节遮罩点击临时偷看与 `[问正文]` 动作。
+3. **只读临时例外边界与五域统一遮罩交互**：
+   - 五域详情页顶部已全面移除独立的整卡「偷偷看」按钮，仅保留 `[告诉正文]` / `[问正文]`（书籍详情页保持极简无正文动作与 `hideEditBtn: true`）；每个未解锁段落/暗层块均保持可点击单块独立临时翻开与再点盖回。
+   - **视觉与文案统一**：五域未揭开遮罩统一采用魔物斜纹实心遮罩样式（`repeating-linear-gradient(-45deg, ...)`）且**不呈现任何提示文字**（仅保留无剧透无障碍属性）；单块翻开态一律取消整行横幅与大按钮，统一改为在块边角呈极简小字 `临时偷看 · 点击盖回`（`.aw-peek-corner-note`）。
+   - `[全览]`（`UI.*.browseAll` / `pageState.browseAll`）与单块临时偷看（`pageState.peek`）**仅存在于前端内存视图态**，关闭弹窗或切页立即经 `resetEphemeralPeeks()` / `clearCreaturePeek()` 清空（`src/ui.js:49,66,85`）；**绝不回写任何聊天变量/本地持久化存储，绝不回流污染后端 Prompt 注入**。
+4. **书籍域「彻底全遮罩」高保密、配图与右半区零重复契约**（`src/ui/pages/bookCodexPage.js`）：
+   - **页头与零重复呈现**：页头采用与其他四图鉴一致的 `已收录 X/N` 胶囊（保留 `今日新刊 N` 胶囊），隐藏无效的「编辑此条」按钮（`hideEditBtn: true`），不设传统随机池/权重按钮及正文推送按钮。正文字色对齐魔物/材料详情卡片的 `--aw-ink / --aw-muted` 令牌。
+   - **可选配图与剪影红线**：条目带有有效 `http/https` 直链 `imageUrl` 时复用共享 `renderCodexIllustrationHtml` / `bindCodexIllustrationEvents`；未揭示且非全览时严格呈纯黑剪影（禁开灯箱、零 URL/域名/真名泄露），已揭示/全览时展示实图并支持灯箱，加载失败保留 `.aw-codex-img-box` 原地降级与重试；无图条目保留纯装饰无文字单色书卷纹章 `[data-aw-book-emblem="1"]`。
+   - **彻底全遮罩（所有分级一视同仁，含 `公开 / 流通`）**：未揭示书籍在左栏目录项书名与外号统一遮罩为 **`??? · 未知典籍`**（DOM 不渲染隐藏书名/外号，未揭示且非全览时检索仅命中公开非剧透元信息，装帧版本名与详情不入未揭示检索桶）；右侧详情区在默认未揭示状态下**只允许展示无字纹章或黑影图、装帧外观（`binding`）与分类/分级/新刊胶囊**，书名（`title`）、背后的故事（`backstory`）、表层记述（`coreSummary`）、暗层真意（`hiddenSummary`）、各章标题与正文（`chapter_0..N`）、阅读收获（`readingGain`）、各版本/装帧卡（每张独立遮罩键 `binding_0..N`，仅保留节标题与非剧透版本数）、开启神秘学时的定性栏（`occult`）及含剧透的关联词条（`relatedTerms`）一律默认渲染为可点击单块独立偷看的无字斜纹遮罩块（`[data-aw-book-mask]`），翻开后边角展示极简 `临时偷看 · 点击盖回`。神秘学开关关闭时仅隐藏定性栏，完整保留正文中所有魔法/星曜/炼金描写。
 
 ### 4.3 `renderCodexDetailCard` 七槽锁定、双重脱敏与统一排序
 - 五域及 `custom_*` 详情卡统一由 `renderCodexDetailCard`（`loreArticleUnit.js`）按严格 7 槽次序组装：
@@ -238,11 +241,12 @@
 - 图鉴 Token 公示的 `<details>` 收起态必须强制 `display:none` 明细节点，不能只依赖浏览器默认样式；否则 `.aw-token-breakdown` 的 flex 覆盖会撑出透明明细并压到书页上。展开态随文档流推挤书页，不得绝对定位覆盖正文。共享书页 `.aw-book-spread` 只允许 inset 阴影，禁止任何向外偏移的 `box-shadow`，否则四角都会像脱离容器一样凸出；外层书壳 `.aw-book-case` 负责立体边界。
 - 前端不得直接 `require` 后端引擎、解析器、`effectiveGeo`、`domainSignals`、`storageAdapter` 或 `versioning`。规则 inspect / preview / 原文重建、地理查询、版本与手账读写统一走 `opts.api` 冻结 DTO；`authoring.createDefaultDevForm()` 是唯一可变的工厂返回值，用于创建本地草稿。
 - 可执行 catalog 纯函数同样必须走薄 API：魔物稀有度归一使用 `api.authoring.normalizeCreatureRarity`，地貌解析/扫描使用 `api.environment.biomeLexResolve` / `biomeLexScan`。前端仅允许在 API 缺失的孤立单测中保留轻量、无副作用的空安全兜底；静态常量与查找表（如 `REGIONS`、`GEO_BIOME_LABELS`、`CREATURE_RARITIES`）不属于此类禁令。
+- **共创公约数据链**（`devStudioSubview.js` + `covenantSubview.js`）：`getAuthoringMeta()` 必须映射 `opts.api.authoring.getCovenant()` 返回的 `{ clauses, dedication, tip }` 到 `COVENANT_CLAUSES` / `AUTHOR_DEDICATION` / `COVENANT_AUTHOR_TIP`（并带静态 `authoringCatalog` 兜底），确保《阿斯塔利亚 · 世界共创公约》完整渲染全部 4 条条款、签署校验与寄语闭幕。
 - 条目加载搜索保留原始正文与作者字段作为检索文本，避免后端归一化默认值覆盖作者的 `severityLabel` / 地域原词而造成筛选漏项。
 
 ### 6.2 `[总控]` 筒子页（`masterControlCodexPage.js`）
 - 采用双列独立书页栈 `.aw-master-col`（左：模块与推演 + 高级偏好；右：入口与界面 + 版本与热更 + 问题反馈），`.aw-master-workbench` 为唯一滚动层。
-- **模块开关与蓝灯配额**：支持地图、正文浮窗、手账、生物生态、植物与材料以及 `book`（世界书籍被动唤醒，`api.pool.setDomainEnabled('book', next)`，关闭后停发书籍槽但保留静态书籍图鉴）；唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
+- **模块开关与五域「图鉴启用」按钮组**：在「模块与推演」卡片顶部提供统一「图鉴启用」五域按钮组（`天象 / 魔物 / 现象 / 材料 / 书籍`，复用 `.aw-chip / .aw-chip--on` 与 `api.pool.setDomainEnabled(domain, next)` 持久化，地图/浮窗/手账 UI 级开关保持独立行不变）。关闭任一域后立即隐藏其右侧书签标签与各处 UI 快捷入口（总控始终可见，一键恢复后书签立即重现）；关闭天象为软关闭，提示口径固定为「保留基础天气预报，仅关闭特殊天象与偶遇注入」，基础天气底盘与静态天象图鉴浏览（「唤醒已关闭」）均保持正常。唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
 - **神秘学开关与正文完整保留**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。书籍、材料与植物图鉴在神秘学开关关闭时仅隐藏独立的「性质与神秘学定性」栏（或 `occultNote === '无'` 时不渲染），绝不剥离或删减其他正文字段中的魔法、星曜、炼金等超凡叙述（旧版 `stripOccultClause` 已彻底移除）。
 - **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`，支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
 - **静默版本检查与红点**：打开图鉴、展开工具栏或切入总控均触发非强制 `checkUpdates(false)`；HUD 与总控各自维护 inflight 去重，时间戳只在 Promise `finally` 落笔，同步抛错与失败均不会永久上锁。缺少 `api.cdn` 时优先保留旧式 `checkVersionUpdates` 返回的已缓存版本状态；彻底无版本桥接时明确标记 `remoteOk:false`，不得伪装成“已确认最新”。总控订阅 `version` topic，后端广播后即时刷新版本卡、页签与工具栏红点。

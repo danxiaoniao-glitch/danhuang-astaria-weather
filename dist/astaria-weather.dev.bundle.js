@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-70f4c324';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-53b5f484';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -25635,6 +25635,14 @@ function getAwCodexCss() {
         color: var(--aw-book-ink); font-weight: 700; border-color: color-mix(in srgb, var(--aw-book-brass) 72%, transparent); border-left: 0;
         box-shadow: inset -3px 0 0 var(--aw-book-brass), 3px 3px 8px rgba(20, 14, 8, 0.20); transform: none;
       }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-dragging {
+        transition: none; cursor: grabbing; user-select: none; -webkit-user-select: none;
+      }
+      #__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip.aw-tab-drag-close-ready {
+        border-color: color-mix(in srgb, #b84a39 76%, var(--aw-book-brass));
+        box-shadow: inset -3px 0 0 #b84a39, 3px 4px 10px rgba(20, 14, 8, 0.28);
+        color: #8f3224;
+      }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
       .aw-book-mobile-bar { display: none; }
@@ -28051,6 +28059,205 @@ function splitShellRefreshMobileBar(shell) {
   shell._awMobileSelectedIndex = selectedIndex;
 }
 
+const SPLIT_SHELL_CLOSABLE_DOMAINS = Object.freeze({
+  weather: '天象',
+  creature: '魔物',
+  phenology: '现象',
+  material: '材料',
+  book: '书籍'
+});
+const SPLIT_SHELL_TAB_DRAG_SLOP_PX = 6;
+const SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX = 28;
+const SPLIT_SHELL_TAB_DRAG_MAX_PX = 44;
+
+function splitShellCanQuickCloseDomain(domainId, liveCtx) {
+  const id = String(domainId || '');
+  if (!SPLIT_SHELL_CLOSABLE_DOMAINS[id]) return false;
+  const opts = liveCtx && liveCtx.opts;
+  if (typeof opts?.api?.pool?.setDomainEnabled === 'function') return true;
+  if (id === 'creature' && typeof opts?.setCreatureEnabled === 'function') return true;
+  return false;
+}
+
+function splitShellIsDesktopTabGestureAllowed(codexModal, liveCtx, ev) {
+  if (ev && ev.pointerType === 'touch') return false;
+  if (codexIsNarrowViewport(codexModal, liveCtx)) return false;
+  return true;
+}
+
+function splitShellPromptCloseDomain(domainId, liveCtx, shell) {
+  const id = String(domainId || '');
+  const label = SPLIT_SHELL_CLOSABLE_DOMAINS[id];
+  if (!label || !splitShellCanQuickCloseDomain(id, liveCtx)) return false;
+  if (splitShellIsConfirmLocked(liveCtx)) return false;
+  const UI = liveCtx && liveCtx.UI;
+  const opts = liveCtx && liveCtx.opts;
+  if (!UI) return false;
+  const isWeather = id === 'weather';
+  const message = isWeather
+    ? '确认关闭「天象」图鉴？关闭后将隐藏对应右侧书签与快捷入口。保留基础天气预报，仅关闭特殊天象与偶遇注入；可随时在「总控」中一键恢复。'
+    : `确认关闭「${label}」图鉴？关闭后将隐藏对应右侧书签与快捷入口，并暂停该域自动唤醒与注入；可随时在「总控」中一键恢复。`;
+  openCodexConfirmDialog(UI, {
+    message,
+    acceptLabel: '确认关闭',
+    cancelLabel: '取消',
+    onAccept: () => {
+      const setDomainP = typeof opts?.api?.pool?.setDomainEnabled === 'function'
+        ? opts.api.pool.setDomainEnabled(id, false)
+        : (id === 'creature' && typeof opts?.setCreatureEnabled === 'function' ? opts.setCreatureEnabled(false) : null);
+      Promise.resolve(setDomainP).then(() => {
+        const curDomain = UI.codexDomain || 'weather';
+        if (curDomain === id) {
+          const remaining = splitShellResolvePages(liveCtx).filter(p => p && p.id !== id);
+          const nextNonMaster = remaining.find(p => p.id !== 'master');
+          UI.codexDomain = (nextNonMaster && nextNonMaster.id) || (remaining[0] && remaining[0].id) || 'master';
+          if (liveCtx.pageRegistry && typeof liveCtx.pageRegistry.clearSubviews === 'function') {
+            liveCtx.pageRegistry.clearSubviews();
+          }
+        }
+        if (shell && typeof shell.syncTabs === 'function') shell.syncTabs(liveCtx);
+        if (typeof liveCtx.renderAll === 'function') liveCtx.renderAll(true);
+        else if (typeof liveCtx.renderCodexModal === 'function') liveCtx.renderCodexModal(true);
+        else if (typeof liveCtx.requestRender === 'function') liveCtx.requestRender(true);
+      }).catch(() => {});
+    }
+  });
+  return true;
+}
+
+function splitShellEnsureTabCloseGestures(codexModal, shell) {
+  const domainTabs = shell && shell.domainTabs;
+  if (!domainTabs || shell._awTabCloseGesturesBound || typeof domainTabs.addEventListener !== 'function') return;
+  shell._awTabCloseGesturesBound = true;
+  let activeDrag = null;
+  let suppressClickUntil = 0;
+
+  const findTabButton = target => {
+    let node = target;
+    while (node && node !== domainTabs) {
+      if (typeof node.getAttribute === 'function' && node.getAttribute('data-aw-cx-domain')) return node;
+      node = node.parentNode || node.parentElement;
+    }
+    return null;
+  };
+
+  const cleanupActiveDrag = () => {
+    if (!activeDrag) return;
+    const { btn, win, onMove, onUp, onCancel } = activeDrag;
+    activeDrag = null;
+    if (win && typeof win.removeEventListener === 'function') {
+      win.removeEventListener('pointermove', onMove, true);
+      win.removeEventListener('pointerup', onUp, true);
+      win.removeEventListener('pointercancel', onCancel, true);
+      win.removeEventListener('blur', onCancel);
+    }
+    if (btn) {
+      if (btn.style) btn.style.transform = '';
+      if (btn.classList) {
+        btn.classList.remove('aw-tab-dragging');
+        btn.classList.remove('aw-tab-drag-close-ready');
+      }
+      if (typeof btn.removeAttribute === 'function') btn.removeAttribute('data-aw-tab-dragging');
+    }
+  };
+
+  const onDblClick = ev => {
+    const liveCtx = shell._ctx || {};
+    if (!splitShellIsDesktopTabGestureAllowed(codexModal, liveCtx, ev)) return;
+    const btn = findTabButton(ev && ev.target);
+    if (!btn) return;
+    const domain = btn.getAttribute('data-aw-cx-domain');
+    if (!splitShellCanQuickCloseDomain(domain, liveCtx)) return;
+    if (ev && ev.preventDefault) ev.preventDefault();
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    splitShellPromptCloseDomain(domain, liveCtx, shell);
+  };
+
+  const onPointerDown = ev => {
+    const liveCtx = shell._ctx || {};
+    if (!ev || (ev.button != null && ev.button !== 0)) return;
+    if (!splitShellIsDesktopTabGestureAllowed(codexModal, liveCtx, ev)) return;
+    if (splitShellIsConfirmLocked(liveCtx)) return;
+    const btn = findTabButton(ev.target);
+    if (!btn) return;
+    const domain = btn.getAttribute('data-aw-cx-domain');
+    if (!splitShellCanQuickCloseDomain(domain, liveCtx)) return;
+    cleanupActiveDrag();
+    const ownerDoc = btn.ownerDocument || (codexModal && codexModal.ownerDocument) || null;
+    const win = (ownerDoc && ownerDoc.defaultView) || (typeof window !== 'undefined' ? window : null);
+    if (!win || typeof win.addEventListener !== 'function') return;
+    const startX = Number(ev.clientX) || 0;
+    const startY = Number(ev.clientY) || 0;
+    const pointerId = ev.pointerId;
+    const state = {
+      btn,
+      domain,
+      win,
+      startX,
+      startY,
+      pointerId,
+      dragging: false,
+      lastDx: 0,
+      onMove: null,
+      onUp: null,
+      onCancel: null
+    };
+    state.onMove = moveEv => {
+      if (!activeDrag || activeDrag !== state) return;
+      if (state.pointerId != null && moveEv.pointerId != null && moveEv.pointerId !== state.pointerId) return;
+      const dx = (Number(moveEv.clientX) || 0) - state.startX;
+      const dy = (Number(moveEv.clientY) || 0) - state.startY;
+      if (!state.dragging) {
+        if (dx > SPLIT_SHELL_TAB_DRAG_SLOP_PX && dx > Math.abs(dy) * 1.15) {
+          state.dragging = true;
+          if (btn.classList) btn.classList.add('aw-tab-dragging');
+          if (typeof btn.setAttribute === 'function') btn.setAttribute('data-aw-tab-dragging', '1');
+        } else {
+          return;
+        }
+      }
+      if (moveEv.preventDefault) moveEv.preventDefault();
+      state.lastDx = dx;
+      const clamped = Math.max(0, Math.min(SPLIT_SHELL_TAB_DRAG_MAX_PX, dx));
+      if (btn.style) btn.style.transform = `translateX(${clamped}px)`;
+      if (btn.classList) btn.classList.toggle('aw-tab-drag-close-ready', dx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX);
+    };
+    state.onUp = upEv => {
+      if (!activeDrag || activeDrag !== state) return;
+      if (state.pointerId != null && upEv && upEv.pointerId != null && upEv.pointerId !== state.pointerId) return;
+      const wasDragging = state.dragging;
+      const finalDx = Math.max(state.lastDx, (Number(upEv && upEv.clientX) || state.startX) - state.startX);
+      const targetDomain = state.domain;
+      cleanupActiveDrag();
+      if (wasDragging) {
+        suppressClickUntil = Date.now() + 260;
+        if (finalDx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX) {
+          splitShellPromptCloseDomain(targetDomain, shell._ctx || liveCtx, shell);
+        }
+      }
+    };
+    state.onCancel = () => {
+      cleanupActiveDrag();
+    };
+    activeDrag = state;
+    win.addEventListener('pointermove', state.onMove, true);
+    win.addEventListener('pointerup', state.onUp, true);
+    win.addEventListener('pointercancel', state.onCancel, true);
+    win.addEventListener('blur', state.onCancel);
+  };
+
+  domainTabs.addEventListener('dblclick', onDblClick);
+  domainTabs.addEventListener('pointerdown', onPointerDown);
+  shell._awShouldSuppressTabClick = () => Date.now() < suppressClickUntil;
+  shell._awCleanupTabCloseGestures = () => {
+    cleanupActiveDrag();
+    try { domainTabs.removeEventListener('dblclick', onDblClick); } catch (e) { /* best-effort */ }
+    try { domainTabs.removeEventListener('pointerdown', onPointerDown); } catch (e) { /* best-effort */ }
+    shell._awTabCloseGesturesBound = false;
+    shell._awShouldSuppressTabClick = null;
+  };
+}
+
 function splitShellSync(codexModal, shell, ctx) {
   shell._ctx = ctx || shell._ctx || {};
   const activeCtx = shell._ctx;
@@ -28086,17 +28293,22 @@ function splitShellSync(codexModal, shell, ctx) {
       if (typeof domainTabs.setAttribute === 'function') {
         domainTabs.setAttribute('aria-label', '图鉴主区');
       }
-      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}:${p.alignEnd ? 1 : 0}:${typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx) ? 1 : 0}`).join('|');
+      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}:${p.alignEnd ? 1 : 0}:${typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx) ? 1 : 0}:${splitShellCanQuickCloseDomain(p.id, activeCtx) ? 1 : 0}`).join('|');
       if (domainTabs._awTabsSig !== tabsSig) {
         domainTabs._awTabsSig = tabsSig;
         domainTabs.innerHTML = pages.map(p => {
           const redDot = typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx)
             ? '<span class="aw-red-dot" data-aw-red-dot="1"></span>' : '';
-          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
+          const closable = splitShellCanQuickCloseDomain(p.id, activeCtx);
+          const tabTitle = closable
+            ? `${p.title || p.label || p.id}（桌面端双击或向右拖出可关闭）`
+            : (p.title || p.label || p.id);
+          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}"${closable ? ' data-aw-tab-closable="1"' : ''} title="${esc(tabTitle)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
         }).join('\n');
         domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
           button.onclick = ev => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (typeof shell._awShouldSuppressTabClick === 'function' && shell._awShouldSuppressTabClick()) return;
             const liveCtx = shell._ctx || {};
             if (splitShellIsConfirmLocked(liveCtx)) return;
             const domain = button.getAttribute('data-aw-cx-domain');
@@ -28110,6 +28322,7 @@ function splitShellSync(codexModal, shell, ctx) {
           };
         });
       }
+      splitShellEnsureTabCloseGestures(codexModal, shell);
       domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
         const domain = button.getAttribute('data-aw-cx-domain');
         const isActive = domain === activeDomain;
@@ -28387,6 +28600,8 @@ function destroyWorkbenchShell(shell) {
   shell._awCleanupStyleDismiss = null;
   try { shell._awCleanupBodyClick?.(); } catch (e) { /* best-effort delegated click cleanup */ }
   shell._awCleanupBodyClick = null;
+  try { shell._awCleanupTabCloseGestures?.(); } catch (e) { /* best-effort tab close gesture cleanup */ }
+  shell._awCleanupTabCloseGestures = null;
   shell._awRefreshBookBar = null;
   const codexModal = shell._codexModal;
   shell._codexModal = null;
@@ -35027,7 +35242,7 @@ function createCodexPageRegistry(ctx) {
     let targetDomain = 'weather';
     if (reqDomain && pages.has(reqDomain) && isPageVisible(pages.get(reqDomain), liveCtx)) {
       targetDomain = reqDomain;
-    } else if (!pages.has('weather')) {
+    } else if (!pages.has('weather') || !isPageVisible(pages.get('weather'), liveCtx)) {
       const vis = getVisiblePages(liveCtx);
       if (vis[0]) targetDomain = vis[0].id;
     }
@@ -43221,11 +43436,23 @@ function createDevStudioController(ctx) {
   function getAuthoringMeta(domainId) {
     const authoring = getOpts().api?.authoring;
     const apiMeta = authoring?.getDomainMeta?.(domainId || getUI().devActiveDomain || 'weather');
+    const covenant = typeof authoring?.getCovenant === 'function' ? authoring.getCovenant() : null;
     const defaults = typeof authoring?.createDefaultDevForm === 'function'
       ? { createDefaultDevForm: authoring.createDefaultDevForm.bind(authoring) }
       : {};
     if (typeof authoring?.buildAuthoringGuideText === 'function') defaults.buildAuthoringGuideText = authoring.buildAuthoringGuideText.bind(authoring);
-    return { ...(apiMeta || {}), ...defaults };
+    const clauses = Array.isArray(covenant?.clauses) && covenant.clauses.length
+      ? covenant.clauses
+      : (Array.isArray(apiMeta?.COVENANT_CLAUSES) && apiMeta.COVENANT_CLAUSES.length ? apiMeta.COVENANT_CLAUSES : COVENANT_CLAUSES);
+    const dedication = covenant?.dedication || apiMeta?.AUTHOR_DEDICATION || AUTHOR_DEDICATION;
+    const tip = covenant?.tip || apiMeta?.COVENANT_AUTHOR_TIP || COVENANT_AUTHOR_TIP;
+    return {
+      ...(apiMeta || {}),
+      ...defaults,
+      COVENANT_CLAUSES: clauses,
+      AUTHOR_DEDICATION: dedication,
+      COVENANT_AUTHOR_TIP: tip
+    };
   }
 
   function isDevEditionAvailable() {
@@ -43958,13 +44185,13 @@ function weatherCodexAdapterPageDefinition(ctx) {
       return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: true, inHerePool: false, probFrac: 0, badgeText: adm.badgeText || '仅图鉴 · 不随机刷新' };
     }
     if (schedKind === 'fixed_cycle') {
-      const active = !d.pureChassis && !d.mutedSet.has(entry.name) && Boolean(pres?.activeHere);
+      const active = !d.pureChassis && d.domainEnabled !== false && !d.mutedSet.has(entry.name) && Boolean(pres?.activeHere);
       return {
         isGlobalActive: active, isFixedCycle: true, isCodexOnly: false, inHerePool: active,
         probFrac: active ? 1 : 0, badgeText: active ? '周期显现 · 全域生效 100%' : '周期显现'
       };
     }
-    if (d.pureChassis || d.mutedSet.has(entry.name)) {
+    if (d.pureChassis || d.domainEnabled === false || d.mutedSet.has(entry.name)) {
       return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
     }
     const probFrac = weatherCodexAdapterProbability(d.candMap[entry.name]);
@@ -43977,6 +44204,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
   const poolExplanation = d => {
     if (!d.entries.length) return '本区触发概率 0% · 随机池数量：0（未启用天象世界书）';
     if (d.pureChassis) return '本区触发概率 0% · 随机池数量：0（纯底盘留白模式）';
+    if (d.domainEnabled === false) return '本区触发概率 0% · 随机池数量：0（天象唤醒已关闭 · 基础天气预报照常运行）';
     const activeCands = (d.curReg?.candidates || []).filter(c => c && !d.mutedSet.has(c.name) && weatherCodexAdapterProbability(c) > 0);
     const activeGlobals = d.entries.filter(e => {
       if (d.mutedSet.has(e.name)) return false;
@@ -44024,6 +44252,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     });
     const unlocked = Object.assign({}, UI.weatherManualUnlocked || {}, naturalUnlocked);
     const pureChassis = readPureChassisGuard(opts);
+    const domainEnabled = isWeatherDomainEnabled(c);
     let nextTurnCueSig = '';
     try {
       nextTurnCueSig = (api?.injection?.getNextTurnCues?.() || []).map(r => `${r.domain}:${r.subkind || ''}:${r.entryId}`).join('|');
@@ -44055,7 +44284,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const hasActiveSearch = Boolean(activeSearch.trim());
     const searchScores = new Map();
     const d = {
-      c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis,
+      c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis, domainEnabled,
       blacklistArr, mutedArr, chasedArr, blacklistSet, mutedSet, chasedSet, curReg, candMap,
       poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, ...ed,
       sortMode: resolveCodexDomainSortMode(UI, 'weather', pageState)
@@ -44539,8 +44768,13 @@ function weatherCodexAdapterPageDefinition(ctx) {
     };
   }
 
+  function isWeatherDomainEnabled(liveCtx) {
+    const o = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
+    return typeof o.api?.pool?.isDomainEnabled === 'function' ? o.api.pool.isDomainEnabled('weather') !== false : true;
+  }
+
   return {
-    id: 'weather', label: '天象', title: '天象图鉴', order: 10, isVisible: () => true,
+    id: 'weather', label: '天象', title: '天象图鉴', order: 10, isVisible: liveCtx => isWeatherDomainEnabled(liveCtx),
     initialState: () => ({ search: '', selectedId: '', filterValues: {} }),
     onOpenTerm(termName, pageState, liveCtx) {
       const UI = liveCtx?.UI || baseCtx.UI;
@@ -44573,8 +44807,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
     },
     units: {
       header: d => ({
-        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.pureChassis}|${d.nextTurnCueSig}`,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span></div>`,
+        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
         actionsWrapClass: 'aw-creature-fragment-controls', includeDevToggle: true,
         pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>',
         isDev: d.isDev, isPlayer: d.isPlayer, closeAriaLabel: '关闭天象图鉴',
@@ -46233,7 +46467,10 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     label: '材料',
     title: '材料图鉴',
     order: 40,
-    isVisible: () => true,
+    isVisible: liveCtx => {
+      const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
+      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('material') !== false : true;
+    },
     resolveStudioDomain: () => 'material',
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }),
     onOpenTerm(name, state) {
@@ -47463,7 +47700,9 @@ function createCreatureCodexPage(ctx) {
     capabilities: ['codex', 'search', 'prewarm', 'creatureLightbox'],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
+      const available = Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
+      if (!available) return false;
+      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('creature') !== false : true;
     },
     resolveStudioDomain: liveCtx => {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};
@@ -48049,7 +48288,9 @@ function createPhenologyCodexPage(ctx) {
     id: 'phenology', label: '现象', tabLabel: '现象', title: '现象图鉴', order: 30, splitRatio: [0.95, 1.35],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
+      const available = Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
+      if (!available) return false;
+      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('phenology') !== false : true;
     },
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', volume: 'all', valence: 'all', onlyHere: false, severity: 'all', trend: 'all', gaugesExpanded: false }),
     onOpenTerm(termName, pageState, liveCtx) {
@@ -48755,7 +48996,10 @@ function createBookCodexPage(_ctx) {
     label: '书籍',
     title: '书籍图鉴',
     order: 45,
-    isVisible: () => true,
+    isVisible: liveCtx => {
+      const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
+      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('book') !== false : true;
+    },
     initialState: () => ensureCanonicalPageState({
       search: '',
       selectedId: '',
@@ -49572,8 +49816,25 @@ function createMasterControlCodexPage(ctx) {
     const debugLogEnabled = readDebugLogEnabled(store, opts);
     const debugReport = readLastTurnDebugReport(store, opts);
     const debugSig = `${debugLogEnabled}|${debugReport ? `${debugReport.revision}:${debugReport.floor}:${debugReport.timestamp}` : 'null'}|${Boolean(UI.debugAuditDetailsOpen)}|${Boolean(UI.debugPayloadsOpen)}|${UI.debugCopyStatusMsg || ''}`;
-    const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
-    const moduleState = { material: domainEnabled('material'), book: domainEnabled('book') };
+    const domainEnabled = id => {
+      if (typeof opts.api?.pool?.isDomainEnabled === 'function') return opts.api.pool.isDomainEnabled(id);
+      if (id === 'creature' && hasCreature) return Boolean(creatureEnabled);
+      return null;
+    };
+    const domainToggleDefs = [
+      ['weather', '天象', domainEnabled('weather')],
+      ['creature', '魔物', hasCreature || typeof opts.api?.pool?.isDomainEnabled === 'function' ? domainEnabled('creature') : null],
+      ['phenology', '现象', domainEnabled('phenology')],
+      ['material', '材料', domainEnabled('material')],
+      ['book', '书籍', domainEnabled('book')]
+    ];
+    const moduleState = {
+      weather: domainToggleDefs[0][2],
+      creature: domainToggleDefs[1][2],
+      phenology: domainToggleDefs[2][2],
+      material: domainToggleDefs[3][2],
+      book: domainToggleDefs[4][2]
+    };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
       input: UI.modCodexInputButton !== false
@@ -49581,7 +49842,7 @@ function createMasterControlCodexPage(ctx) {
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -49622,20 +49883,39 @@ function createMasterControlCodexPage(ctx) {
     mp._awKey = key;
     mp._awTokenSig = tokenSig;
 
+    const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
+      || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
+    const domainButtonsHtml = domainToggleDefs.map(([id, label, on]) => {
+      const enabled = on === true;
+      const available = on != null && canToggleDomain(id);
+      const tip = id === 'weather'
+        ? (enabled ? '点击关闭天象扩展（保留基础天气预报，仅关闭特殊天象与偶遇注入）' : '点击恢复天象扩展与右侧书签')
+        : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
+      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}" data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
+    }).join('');
+    const closedDomainLabels = domainToggleDefs.filter(([, , on]) => on === false).map(([, label]) => label);
+    const domainToggleHint = moduleState.weather === false
+      ? '天象已关闭：保留基础天气预报，仅关闭特殊天象与偶遇注入。'
+      : '关闭后对应右侧书签与快捷入口隐藏，可随时在此一键恢复；关闭天象时保留基础天气预报，仅关闭特殊天象与偶遇注入。';
+    const domainStatusSummary = closedDomainLabels.length
+      ? `已关闭：${closedDomainLabels.join('、')}`
+      : '全部开启';
+
     const rows = [
       ['map', '地图世界视图', '大区气象、子区实况、现象蓄压、物产与三日预报', UI.modMapView],
       ['text', '正文世界浮窗', '正文天象、生物、现象与材料词条高亮及随文浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
-    if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
-      rows.push(['creature', '生物生态', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
-    }
-    if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
-      rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
-      rows.push(['book', '世界书籍', '控制书籍与期刊按需唤醒投递（关闭后仍保留静态书籍图鉴）', moduleState.book]);
-    }
 
     let modulesHtml = '<section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
+    modulesHtml += `<div class="aw-mod-row" data-aw-domain-enable-row="1" style="flex-direction:column;align-items:stretch;gap:5px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="aw-mod-name">图鉴启用</span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap" data-aw-domain-toggle-group="1">${domainButtonsHtml}</span>
+        <span class="aw-mod-desc" data-aw-domain-toggle-status="1">${esc(domainStatusSummary)}</span>
+      </div>
+      <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
+    </div>`;
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
         ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:calc(11px * var(--aw-font-scale, 1));color:var(--theme-text-secondary,#5c4935)">
@@ -50677,14 +50957,21 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
-        if (k === 'creature' || k === 'material' || k === 'book') {
+        if (k === 'weather' || k === 'creature' || k === 'phenology' || k === 'material' || k === 'book') {
           btn.disabled = true;
           const domain = k;
-          const next = k === 'creature' ? !creatureEnabled : (k === 'book' ? !moduleState.book : !moduleState.material);
-          const setDomainP = opts.api?.pool?.setDomainEnabled
+          const curOn = moduleState[domain] === true;
+          const next = !curOn;
+          const setDomainP = typeof opts.api?.pool?.setDomainEnabled === 'function'
             ? opts.api.pool.setDomainEnabled(domain, next)
-            : opts.setCreatureEnabled(next);
-          Promise.resolve(setDomainP).then(() => { if (isActiveContinuation()) renderAll(true); }).catch(() => {}).finally(() => {
+            : (domain === 'creature' && typeof opts.setCreatureEnabled === 'function' ? opts.setCreatureEnabled(next) : null);
+          Promise.resolve(setDomainP).then(() => {
+            if (!isActiveContinuation()) return;
+            if (c.pageRegistry && typeof c.pageRegistry.syncActiveShell === 'function') {
+              c.pageRegistry.syncActiveShell(false);
+            }
+            renderAll(true);
+          }).catch(() => {}).finally(() => {
             if (isActiveContinuation()) btn.disabled = false;
           });
           return;
@@ -57241,18 +57528,28 @@ function createMapVeilAndFx(ctx) {
     if (ab._awLastHtml === html) return;
     ab._awLastHtml = html;
     ab.innerHTML = html;
+    const liveOpts = getOpts();
+    const isMapDomainOn = id => (typeof liveOpts.api?.pool?.isDomainEnabled === 'function' ? liveOpts.api.pool.isDomainEnabled(id) !== false : true);
     const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
     if (sovPill) {
-      sovPill.onclick = ev => {
-        ev.stopPropagation();
-        UI.codexFilterTier = 'sovereign';
-        UI.codexDomain = 'weather';
-        closeOtherPanels('codex');
-        UI.codexOpen = true;
-        renderAll(true);
-      };
+      if (!isMapDomainOn('weather')) {
+        sovPill.style.pointerEvents = 'none';
+      } else {
+        sovPill.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexFilterTier = 'sovereign';
+          UI.codexDomain = 'weather';
+          closeOtherPanels('codex');
+          UI.codexOpen = true;
+          renderAll(true);
+        };
+      }
     }
     ab.querySelectorAll('[data-aw-global-jump]').forEach(btn => {
+      if (!isMapDomainOn('weather')) {
+        btn.disabled = true;
+        return;
+      }
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
@@ -57263,6 +57560,10 @@ function createMapVeilAndFx(ctx) {
       };
     });
     ab.querySelectorAll('[data-aw-pheno-jump]').forEach(btn => {
+      if (!isMapDomainOn('phenology')) {
+        btn.disabled = true;
+        return;
+      }
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
@@ -59046,12 +59347,20 @@ function createMapHudPanels(ctx) {
     });
     html += '</div>';
 
+    const isDomainOn = id => (typeof api?.pool?.isDomainEnabled === 'function' ? api.pool.isDomainEnabled(id) !== false : true);
+    const weatherDomainOn = isDomainOn('weather');
+    const creatureDomainOn = isDomainOn('creature');
+    const materialDomainOn = isDomainOn('material');
     {
       const counts = siteResources
         ? `当前地点评估：植物 ${siteResources.plants} 种 ｜ 材料 ${siteResources.materials} 种${siteResources.guaranteed ? ` ｜ 伴生必现 ${siteResources.guaranteed} 种` : ''}`
         : '当前地点资源尚未评估';
       const note = isHere ? `${counts}（仅当前所在地，不代表其他大区）` : '物产评估仅对当前所在地点实时计算；可前往图鉴查看植物与材料档案。';
-      html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button><button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button></div></div>`;
+      const resBtns = [
+        creatureDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button>' : '',
+        materialDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button>' : ''
+      ].filter(Boolean).join('');
+      html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div>${resBtns ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${resBtns}</div>` : ''}</div>`;
     }
 
     if (!isSanctuaryHere && dispSpecial) {
@@ -59059,7 +59368,7 @@ function createMapHudPanels(ctx) {
     }
 
     if (globalListCard.length) {
-      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>全大陆共鸣天象</b>：${globalListCard.map(g => `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
+      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>全大陆共鸣天象</b>：${globalListCard.map(g => (weatherDomainOn ? `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>` : `<span class="aw-tag-pill" style="margin:2px 4px 0 0">${esc(g.name)}</span>`)).join('')}</div></div>`;
     }
 
     if (!isSanctuaryHere && localSurprise) {
@@ -59115,8 +59424,10 @@ function createMapHudPanels(ctx) {
           const cls = (cand.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
             (isChasedNow ? ' aw-cand-pill--chased' : '') + (isPickedNow ? ' aw-cand-pill--picked' : '');
           const mark = isPickedNow ? '◎' : (cand.tier === 'disaster' ? '◈' : (cand.isHighProb ? '◎' : '◌'));
-          const tip = `${cand.summary || cand.name}（点击在图鉴查看详情与权重开关）`;
-          html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" data-aw-candidate-picked="${isPickedNow ? '1' : '0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow ? ' · 本轮命中' : ''}${isChasedNow ? ' ✦' : ''}</button>`;
+          const tip = weatherDomainOn ? `${cand.summary || cand.name}（点击在图鉴查看详情与权重开关）` : (cand.summary || cand.name);
+          html += weatherDomainOn
+            ? `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" data-aw-candidate-picked="${isPickedNow ? '1' : '0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow ? ' · 本轮命中' : ''}${isChasedNow ? ' ✦' : ''}</button>`
+            : `<span class="${cls}" data-aw-candidate-picked="${isPickedNow ? '1' : '0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow ? ' · 本轮命中' : ''}${isChasedNow ? ' ✦' : ''}</span>`;
         });
         html += '</div>';
       }
@@ -63388,7 +63699,7 @@ function createTextFloatController(host, options) {
     }
     syncThemeVarsTo(pop); applySizeVars(pop, 'pop'); const codex = publicRow?.codex || getWeatherCodex(); const progress = isCreature ? creaturePopoverProgress(entry, state) : null; const unlocked = Boolean(publicRow?.unlocked); const iconMode = getIconMode(); const codexEnabled = getCodexEnabled();
     // Weather popovers historically expose the forecast entry; mini-codex and search remain gated.
-    const concealed = !unlocked && domain !== 'weather'; const jumpDomain = domain === 'monster' || domain === 'plant' ? 'creature' : domain; const canJump = codexEnabled && (legacyCreature ? unlocked :
+    const concealed = !unlocked && domain !== 'weather'; const jumpDomain = domain === 'monster' || domain === 'plant' ? 'creature' : domain; const jumpDomainEnabled = typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(jumpDomain) !== false : true; const canJump = codexEnabled && jumpDomainEnabled && (legacyCreature ? unlocked :
       (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const plantGatedBrief = domain === 'plant' && unlocked && publicRow?.hasSectionGate ? publicTermPlantBrief(entry, publicRow.lights) : null; const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
       : progress ? progress.brief
       : plantGatedBrief != null ? plantGatedBrief
@@ -64142,7 +64453,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       if (pageRegistry.getPage(cm._awShell?.domain)?.capabilities?.includes('creatureLightbox')) { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
       cm.style.display = 'none'; return;
     }
-    syncManifestCodexPages();
+    syncManifestCodexPages(); const vis = pageRegistry.getVisiblePages(ctx); if (vis.length && !vis.some(p => p.id === UI.codexDomain)) UI.codexDomain = vis[0].id;
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api; if (!cm) return; cm.style.display = 'flex';
     cm.style?.setProperty?.('--aw-font-scale', String(Number.isFinite(Number(UI.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1));

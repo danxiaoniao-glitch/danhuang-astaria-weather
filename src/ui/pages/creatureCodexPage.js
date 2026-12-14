@@ -1132,7 +1132,9 @@ function createCreatureCodexPage(ctx) {
     capabilities: ['codex', 'search', 'prewarm', 'creatureLightbox'],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
+      const available = Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
+      if (!available) return false;
+      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('creature') !== false : true;
     },
     resolveStudioDomain: liveCtx => {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};

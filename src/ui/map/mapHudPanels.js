@@ -252,12 +252,20 @@ function createMapHudPanels(ctx) {
     });
     html += '</div>';
 
+    const isDomainOn = id => (typeof api?.pool?.isDomainEnabled === 'function' ? api.pool.isDomainEnabled(id) !== false : true);
+    const weatherDomainOn = isDomainOn('weather');
+    const creatureDomainOn = isDomainOn('creature');
+    const materialDomainOn = isDomainOn('material');
     {
       const counts = siteResources
         ? `当前地点评估：植物 ${siteResources.plants} 种 ｜ 材料 ${siteResources.materials} 种${siteResources.guaranteed ? ` ｜ 伴生必现 ${siteResources.guaranteed} 种` : ''}`
         : '当前地点资源尚未评估';
       const note = isHere ? `${counts}（仅当前所在地，不代表其他大区）` : '物产评估仅对当前所在地点实时计算；可前往图鉴查看植物与材料档案。';
-      html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button><button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button></div></div>`;
+      const resBtns = [
+        creatureDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button>' : '',
+        materialDomainOn ? '<button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button>' : ''
+      ].filter(Boolean).join('');
+      html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div>${resBtns ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${resBtns}</div>` : ''}</div>`;
     }
 
     if (!isSanctuaryHere && dispSpecial) {
@@ -265,7 +273,7 @@ function createMapHudPanels(ctx) {
     }
 
     if (globalListCard.length) {
-      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>全大陆共鸣天象</b>：${globalListCard.map(g => `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
+      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>全大陆共鸣天象</b>：${globalListCard.map(g => (weatherDomainOn ? `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>` : `<span class="aw-tag-pill" style="margin:2px 4px 0 0">${esc(g.name)}</span>`)).join('')}</div></div>`;
     }
 
     if (!isSanctuaryHere && localSurprise) {
@@ -321,8 +329,10 @@ function createMapHudPanels(ctx) {
           const cls = (cand.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
             (isChasedNow ? ' aw-cand-pill--chased' : '') + (isPickedNow ? ' aw-cand-pill--picked' : '');
           const mark = isPickedNow ? '◎' : (cand.tier === 'disaster' ? '◈' : (cand.isHighProb ? '◎' : '◌'));
-          const tip = `${cand.summary || cand.name}（点击在图鉴查看详情与权重开关）`;
-          html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" data-aw-candidate-picked="${isPickedNow ? '1' : '0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow ? ' · 本轮命中' : ''}${isChasedNow ? ' ✦' : ''}</button>`;
+          const tip = weatherDomainOn ? `${cand.summary || cand.name}（点击在图鉴查看详情与权重开关）` : (cand.summary || cand.name);
+          html += weatherDomainOn
+            ? `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" data-aw-candidate-picked="${isPickedNow ? '1' : '0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow ? ' · 本轮命中' : ''}${isChasedNow ? ' ✦' : ''}</button>`
+            : `<span class="${cls}" data-aw-candidate-picked="${isPickedNow ? '1' : '0'}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isPickedNow ? ' · 本轮命中' : ''}${isChasedNow ? ' ✦' : ''}</span>`;
         });
         html += '</div>';
       }

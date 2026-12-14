@@ -926,13 +926,19 @@ test('总控页同步体现 book 世界书籍模块开关与 capBook (0-2) 虚�
   masterPage = createMasterControlCodexPage(ctx);
   masterPage.render(ctx, shell, {}, { domainChanged: true });
 
-  const bookToggle = shell.bodyDiv.querySelector('[data-aw-mod="book"]');
-  assert.ok(bookToggle, 'master control renders [data-aw-mod="book"] toggle');
-  assert.equal(bookToggle.textContent, '已开启');
+  const bookToggle = shell.bodyDiv.querySelector('[data-aw-domain-toggle="book"]');
+  assert.ok(bookToggle, 'master control renders [data-aw-domain-toggle="book"] chip');
+  assert.equal(bookToggle.getAttribute('data-aw-mod'), 'book');
+  assert.equal(bookToggle.textContent, '书籍');
+  assert.equal(bookToggle.getAttribute('aria-pressed'), 'true');
+  assert.ok(bookToggle.classList.contains('aw-chip--on'));
 
   await bookToggle.onclick({ stopPropagation() {} });
   assert.equal(bookDomainEnabled, false, 'clicking book toggle calls setDomainEnabled("book", false)');
-  assert.equal(shell.bodyDiv.querySelector('[data-aw-mod="book"]').textContent, '已关闭');
+  const bookToggleAfter = shell.bodyDiv.querySelector('[data-aw-domain-toggle="book"]');
+  assert.equal(bookToggleAfter.getAttribute('aria-pressed'), 'false');
+  assert.ok(!bookToggleAfter.classList.contains('aw-chip--on'));
+  assert.match(shell.bodyDiv.querySelector('[data-aw-domain-toggle-status="1"]').textContent, /已关闭：书籍/);
 
   const capBookInp = shell.bodyDiv.querySelector('input[data-aw-wake-quota="capBook"]');
   assert.ok(capBookInp, 'master control renders capBook quota input');

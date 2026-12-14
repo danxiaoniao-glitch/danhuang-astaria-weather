@@ -183,7 +183,10 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     label: '材料',
     title: '材料图鉴',
     order: 40,
-    isVisible: () => true,
+    isVisible: liveCtx => {
+      const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
+      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('material') !== false : true;
+    },
     resolveStudioDomain: () => 'material',
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }),
     onOpenTerm(name, state) {

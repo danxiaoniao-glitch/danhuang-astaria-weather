@@ -50,7 +50,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       if (pageRegistry.getPage(cm._awShell?.domain)?.capabilities?.includes('creatureLightbox')) { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
       cm.style.display = 'none'; return;
     }
-    syncManifestCodexPages();
+    syncManifestCodexPages(); const vis = pageRegistry.getVisiblePages(ctx); if (vis.length && !vis.some(p => p.id === UI.codexDomain)) UI.codexDomain = vis[0].id;
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api; if (!cm) return; cm.style.display = 'flex';
     cm.style?.setProperty?.('--aw-font-scale', String(Number.isFinite(Number(UI.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1));

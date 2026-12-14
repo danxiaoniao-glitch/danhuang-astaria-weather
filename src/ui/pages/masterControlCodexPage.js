@@ -225,8 +225,25 @@ function createMasterControlCodexPage(ctx) {
     const debugLogEnabled = readDebugLogEnabled(store, opts);
     const debugReport = readLastTurnDebugReport(store, opts);
     const debugSig = `${debugLogEnabled}|${debugReport ? `${debugReport.revision}:${debugReport.floor}:${debugReport.timestamp}` : 'null'}|${Boolean(UI.debugAuditDetailsOpen)}|${Boolean(UI.debugPayloadsOpen)}|${UI.debugCopyStatusMsg || ''}`;
-    const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
-    const moduleState = { material: domainEnabled('material'), book: domainEnabled('book') };
+    const domainEnabled = id => {
+      if (typeof opts.api?.pool?.isDomainEnabled === 'function') return opts.api.pool.isDomainEnabled(id);
+      if (id === 'creature' && hasCreature) return Boolean(creatureEnabled);
+      return null;
+    };
+    const domainToggleDefs = [
+      ['weather', '天象', domainEnabled('weather')],
+      ['creature', '魔物', hasCreature || typeof opts.api?.pool?.isDomainEnabled === 'function' ? domainEnabled('creature') : null],
+      ['phenology', '现象', domainEnabled('phenology')],
+      ['material', '材料', domainEnabled('material')],
+      ['book', '书籍', domainEnabled('book')]
+    ];
+    const moduleState = {
+      weather: domainToggleDefs[0][2],
+      creature: domainToggleDefs[1][2],
+      phenology: domainToggleDefs[2][2],
+      material: domainToggleDefs[3][2],
+      book: domainToggleDefs[4][2]
+    };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
       input: UI.modCodexInputButton !== false
@@ -234,7 +251,7 @@ function createMasterControlCodexPage(ctx) {
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -275,20 +292,39 @@ function createMasterControlCodexPage(ctx) {
     mp._awKey = key;
     mp._awTokenSig = tokenSig;
 
+    const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
+      || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
+    const domainButtonsHtml = domainToggleDefs.map(([id, label, on]) => {
+      const enabled = on === true;
+      const available = on != null && canToggleDomain(id);
+      const tip = id === 'weather'
+        ? (enabled ? '点击关闭天象扩展（保留基础天气预报，仅关闭特殊天象与偶遇注入）' : '点击恢复天象扩展与右侧书签')
+        : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
+      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}" data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
+    }).join('');
+    const closedDomainLabels = domainToggleDefs.filter(([, , on]) => on === false).map(([, label]) => label);
+    const domainToggleHint = moduleState.weather === false
+      ? '天象已关闭：保留基础天气预报，仅关闭特殊天象与偶遇注入。'
+      : '关闭后对应右侧书签与快捷入口隐藏，可随时在此一键恢复；关闭天象时保留基础天气预报，仅关闭特殊天象与偶遇注入。';
+    const domainStatusSummary = closedDomainLabels.length
+      ? `已关闭：${closedDomainLabels.join('、')}`
+      : '全部开启';
+
     const rows = [
       ['map', '地图世界视图', '大区气象、子区实况、现象蓄压、物产与三日预报', UI.modMapView],
       ['text', '正文世界浮窗', '正文天象、生物、现象与材料词条高亮及随文浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
-    if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
-      rows.push(['creature', '生物生态', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
-    }
-    if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
-      rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
-      rows.push(['book', '世界书籍', '控制书籍与期刊按需唤醒投递（关闭后仍保留静态书籍图鉴）', moduleState.book]);
-    }
 
     let modulesHtml = '<section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
+    modulesHtml += `<div class="aw-mod-row" data-aw-domain-enable-row="1" style="flex-direction:column;align-items:stretch;gap:5px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="aw-mod-name">图鉴启用</span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap" data-aw-domain-toggle-group="1">${domainButtonsHtml}</span>
+        <span class="aw-mod-desc" data-aw-domain-toggle-status="1">${esc(domainStatusSummary)}</span>
+      </div>
+      <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
+    </div>`;
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
         ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:calc(11px * var(--aw-font-scale, 1));color:var(--theme-text-secondary,#5c4935)">
@@ -1330,14 +1366,21 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
-        if (k === 'creature' || k === 'material' || k === 'book') {
+        if (k === 'weather' || k === 'creature' || k === 'phenology' || k === 'material' || k === 'book') {
           btn.disabled = true;
           const domain = k;
-          const next = k === 'creature' ? !creatureEnabled : (k === 'book' ? !moduleState.book : !moduleState.material);
-          const setDomainP = opts.api?.pool?.setDomainEnabled
+          const curOn = moduleState[domain] === true;
+          const next = !curOn;
+          const setDomainP = typeof opts.api?.pool?.setDomainEnabled === 'function'
             ? opts.api.pool.setDomainEnabled(domain, next)
-            : opts.setCreatureEnabled(next);
-          Promise.resolve(setDomainP).then(() => { if (isActiveContinuation()) renderAll(true); }).catch(() => {}).finally(() => {
+            : (domain === 'creature' && typeof opts.setCreatureEnabled === 'function' ? opts.setCreatureEnabled(next) : null);
+          Promise.resolve(setDomainP).then(() => {
+            if (!isActiveContinuation()) return;
+            if (c.pageRegistry && typeof c.pageRegistry.syncActiveShell === 'function') {
+              c.pageRegistry.syncActiveShell(false);
+            }
+            renderAll(true);
+          }).catch(() => {}).finally(() => {
             if (isActiveContinuation()) btn.disabled = false;
           });
           return;

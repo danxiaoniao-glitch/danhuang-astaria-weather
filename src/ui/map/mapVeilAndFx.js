@@ -1084,18 +1084,28 @@ function createMapVeilAndFx(ctx) {
     if (ab._awLastHtml === html) return;
     ab._awLastHtml = html;
     ab.innerHTML = html;
+    const liveOpts = getOpts();
+    const isMapDomainOn = id => (typeof liveOpts.api?.pool?.isDomainEnabled === 'function' ? liveOpts.api.pool.isDomainEnabled(id) !== false : true);
     const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
     if (sovPill) {
-      sovPill.onclick = ev => {
-        ev.stopPropagation();
-        UI.codexFilterTier = 'sovereign';
-        UI.codexDomain = 'weather';
-        closeOtherPanels('codex');
-        UI.codexOpen = true;
-        renderAll(true);
-      };
+      if (!isMapDomainOn('weather')) {
+        sovPill.style.pointerEvents = 'none';
+      } else {
+        sovPill.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexFilterTier = 'sovereign';
+          UI.codexDomain = 'weather';
+          closeOtherPanels('codex');
+          UI.codexOpen = true;
+          renderAll(true);
+        };
+      }
     }
     ab.querySelectorAll('[data-aw-global-jump]').forEach(btn => {
+      if (!isMapDomainOn('weather')) {
+        btn.disabled = true;
+        return;
+      }
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
@@ -1106,6 +1116,10 @@ function createMapVeilAndFx(ctx) {
       };
     });
     ab.querySelectorAll('[data-aw-pheno-jump]').forEach(btn => {
+      if (!isMapDomainOn('phenology')) {
+        btn.disabled = true;
+        return;
+      }
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');

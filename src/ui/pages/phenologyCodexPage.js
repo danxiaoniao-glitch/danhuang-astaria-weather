@@ -316,7 +316,9 @@ function createPhenologyCodexPage(ctx) {
     id: 'phenology', label: '现象', tabLabel: '现象', title: '现象图鉴', order: 30, splitRatio: [0.95, 1.35],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
+      const available = Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
+      if (!available) return false;
+      return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('phenology') !== false : true;
     },
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', volume: 'all', valence: 'all', onlyHere: false, severity: 'all', trend: 'all', gaugesExpanded: false }),
     onOpenTerm(termName, pageState, liveCtx) {

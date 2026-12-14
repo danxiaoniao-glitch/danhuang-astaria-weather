@@ -525,7 +525,7 @@ function createCodexPageRegistry(ctx) {
     let targetDomain = 'weather';
     if (reqDomain && pages.has(reqDomain) && isPageVisible(pages.get(reqDomain), liveCtx)) {
       targetDomain = reqDomain;
-    } else if (!pages.has('weather')) {
+    } else if (!pages.has('weather') || !isPageVisible(pages.get('weather'), liveCtx)) {
       const vis = getVisiblePages(liveCtx);
       if (vis[0]) targetDomain = vis[0].id;
     }

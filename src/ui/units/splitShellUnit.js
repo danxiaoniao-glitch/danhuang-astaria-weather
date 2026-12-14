@@ -1,6 +1,7 @@
 const { esc, isCovenantSignedForCurrentVersion, getUiStorage } = require('../host/domUtils');
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
+const { openCodexConfirmDialog } = require('../host/overlayManager');
 const { renderUiIcon } = require('../../icons');
 
 const {
@@ -255,6 +256,205 @@ function splitShellRefreshMobileBar(shell) {
   shell._awMobileSelectedIndex = selectedIndex;
 }
 
+const SPLIT_SHELL_CLOSABLE_DOMAINS = Object.freeze({
+  weather: '天象',
+  creature: '魔物',
+  phenology: '现象',
+  material: '材料',
+  book: '书籍'
+});
+const SPLIT_SHELL_TAB_DRAG_SLOP_PX = 6;
+const SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX = 28;
+const SPLIT_SHELL_TAB_DRAG_MAX_PX = 44;
+
+function splitShellCanQuickCloseDomain(domainId, liveCtx) {
+  const id = String(domainId || '');
+  if (!SPLIT_SHELL_CLOSABLE_DOMAINS[id]) return false;
+  const opts = liveCtx && liveCtx.opts;
+  if (typeof opts?.api?.pool?.setDomainEnabled === 'function') return true;
+  if (id === 'creature' && typeof opts?.setCreatureEnabled === 'function') return true;
+  return false;
+}
+
+function splitShellIsDesktopTabGestureAllowed(codexModal, liveCtx, ev) {
+  if (ev && ev.pointerType === 'touch') return false;
+  if (codexIsNarrowViewport(codexModal, liveCtx)) return false;
+  return true;
+}
+
+function splitShellPromptCloseDomain(domainId, liveCtx, shell) {
+  const id = String(domainId || '');
+  const label = SPLIT_SHELL_CLOSABLE_DOMAINS[id];
+  if (!label || !splitShellCanQuickCloseDomain(id, liveCtx)) return false;
+  if (splitShellIsConfirmLocked(liveCtx)) return false;
+  const UI = liveCtx && liveCtx.UI;
+  const opts = liveCtx && liveCtx.opts;
+  if (!UI) return false;
+  const isWeather = id === 'weather';
+  const message = isWeather
+    ? '确认关闭「天象」图鉴？关闭后将隐藏对应右侧书签与快捷入口。保留基础天气预报，仅关闭特殊天象与偶遇注入；可随时在「总控」中一键恢复。'
+    : `确认关闭「${label}」图鉴？关闭后将隐藏对应右侧书签与快捷入口，并暂停该域自动唤醒与注入；可随时在「总控」中一键恢复。`;
+  openCodexConfirmDialog(UI, {
+    message,
+    acceptLabel: '确认关闭',
+    cancelLabel: '取消',
+    onAccept: () => {
+      const setDomainP = typeof opts?.api?.pool?.setDomainEnabled === 'function'
+        ? opts.api.pool.setDomainEnabled(id, false)
+        : (id === 'creature' && typeof opts?.setCreatureEnabled === 'function' ? opts.setCreatureEnabled(false) : null);
+      Promise.resolve(setDomainP).then(() => {
+        const curDomain = UI.codexDomain || 'weather';
+        if (curDomain === id) {
+          const remaining = splitShellResolvePages(liveCtx).filter(p => p && p.id !== id);
+          const nextNonMaster = remaining.find(p => p.id !== 'master');
+          UI.codexDomain = (nextNonMaster && nextNonMaster.id) || (remaining[0] && remaining[0].id) || 'master';
+          if (liveCtx.pageRegistry && typeof liveCtx.pageRegistry.clearSubviews === 'function') {
+            liveCtx.pageRegistry.clearSubviews();
+          }
+        }
+        if (shell && typeof shell.syncTabs === 'function') shell.syncTabs(liveCtx);
+        if (typeof liveCtx.renderAll === 'function') liveCtx.renderAll(true);
+        else if (typeof liveCtx.renderCodexModal === 'function') liveCtx.renderCodexModal(true);
+        else if (typeof liveCtx.requestRender === 'function') liveCtx.requestRender(true);
+      }).catch(() => {});
+    }
+  });
+  return true;
+}
+
+function splitShellEnsureTabCloseGestures(codexModal, shell) {
+  const domainTabs = shell && shell.domainTabs;
+  if (!domainTabs || shell._awTabCloseGesturesBound || typeof domainTabs.addEventListener !== 'function') return;
+  shell._awTabCloseGesturesBound = true;
+  let activeDrag = null;
+  let suppressClickUntil = 0;
+
+  const findTabButton = target => {
+    let node = target;
+    while (node && node !== domainTabs) {
+      if (typeof node.getAttribute === 'function' && node.getAttribute('data-aw-cx-domain')) return node;
+      node = node.parentNode || node.parentElement;
+    }
+    return null;
+  };
+
+  const cleanupActiveDrag = () => {
+    if (!activeDrag) return;
+    const { btn, win, onMove, onUp, onCancel } = activeDrag;
+    activeDrag = null;
+    if (win && typeof win.removeEventListener === 'function') {
+      win.removeEventListener('pointermove', onMove, true);
+      win.removeEventListener('pointerup', onUp, true);
+      win.removeEventListener('pointercancel', onCancel, true);
+      win.removeEventListener('blur', onCancel);
+    }
+    if (btn) {
+      if (btn.style) btn.style.transform = '';
+      if (btn.classList) {
+        btn.classList.remove('aw-tab-dragging');
+        btn.classList.remove('aw-tab-drag-close-ready');
+      }
+      if (typeof btn.removeAttribute === 'function') btn.removeAttribute('data-aw-tab-dragging');
+    }
+  };
+
+  const onDblClick = ev => {
+    const liveCtx = shell._ctx || {};
+    if (!splitShellIsDesktopTabGestureAllowed(codexModal, liveCtx, ev)) return;
+    const btn = findTabButton(ev && ev.target);
+    if (!btn) return;
+    const domain = btn.getAttribute('data-aw-cx-domain');
+    if (!splitShellCanQuickCloseDomain(domain, liveCtx)) return;
+    if (ev && ev.preventDefault) ev.preventDefault();
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    splitShellPromptCloseDomain(domain, liveCtx, shell);
+  };
+
+  const onPointerDown = ev => {
+    const liveCtx = shell._ctx || {};
+    if (!ev || (ev.button != null && ev.button !== 0)) return;
+    if (!splitShellIsDesktopTabGestureAllowed(codexModal, liveCtx, ev)) return;
+    if (splitShellIsConfirmLocked(liveCtx)) return;
+    const btn = findTabButton(ev.target);
+    if (!btn) return;
+    const domain = btn.getAttribute('data-aw-cx-domain');
+    if (!splitShellCanQuickCloseDomain(domain, liveCtx)) return;
+    cleanupActiveDrag();
+    const ownerDoc = btn.ownerDocument || (codexModal && codexModal.ownerDocument) || null;
+    const win = (ownerDoc && ownerDoc.defaultView) || (typeof window !== 'undefined' ? window : null);
+    if (!win || typeof win.addEventListener !== 'function') return;
+    const startX = Number(ev.clientX) || 0;
+    const startY = Number(ev.clientY) || 0;
+    const pointerId = ev.pointerId;
+    const state = {
+      btn,
+      domain,
+      win,
+      startX,
+      startY,
+      pointerId,
+      dragging: false,
+      lastDx: 0,
+      onMove: null,
+      onUp: null,
+      onCancel: null
+    };
+    state.onMove = moveEv => {
+      if (!activeDrag || activeDrag !== state) return;
+      if (state.pointerId != null && moveEv.pointerId != null && moveEv.pointerId !== state.pointerId) return;
+      const dx = (Number(moveEv.clientX) || 0) - state.startX;
+      const dy = (Number(moveEv.clientY) || 0) - state.startY;
+      if (!state.dragging) {
+        if (dx > SPLIT_SHELL_TAB_DRAG_SLOP_PX && dx > Math.abs(dy) * 1.15) {
+          state.dragging = true;
+          if (btn.classList) btn.classList.add('aw-tab-dragging');
+          if (typeof btn.setAttribute === 'function') btn.setAttribute('data-aw-tab-dragging', '1');
+        } else {
+          return;
+        }
+      }
+      if (moveEv.preventDefault) moveEv.preventDefault();
+      state.lastDx = dx;
+      const clamped = Math.max(0, Math.min(SPLIT_SHELL_TAB_DRAG_MAX_PX, dx));
+      if (btn.style) btn.style.transform = `translateX(${clamped}px)`;
+      if (btn.classList) btn.classList.toggle('aw-tab-drag-close-ready', dx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX);
+    };
+    state.onUp = upEv => {
+      if (!activeDrag || activeDrag !== state) return;
+      if (state.pointerId != null && upEv && upEv.pointerId != null && upEv.pointerId !== state.pointerId) return;
+      const wasDragging = state.dragging;
+      const finalDx = Math.max(state.lastDx, (Number(upEv && upEv.clientX) || state.startX) - state.startX);
+      const targetDomain = state.domain;
+      cleanupActiveDrag();
+      if (wasDragging) {
+        suppressClickUntil = Date.now() + 260;
+        if (finalDx >= SPLIT_SHELL_TAB_DRAG_CLOSE_THRESHOLD_PX) {
+          splitShellPromptCloseDomain(targetDomain, shell._ctx || liveCtx, shell);
+        }
+      }
+    };
+    state.onCancel = () => {
+      cleanupActiveDrag();
+    };
+    activeDrag = state;
+    win.addEventListener('pointermove', state.onMove, true);
+    win.addEventListener('pointerup', state.onUp, true);
+    win.addEventListener('pointercancel', state.onCancel, true);
+    win.addEventListener('blur', state.onCancel);
+  };
+
+  domainTabs.addEventListener('dblclick', onDblClick);
+  domainTabs.addEventListener('pointerdown', onPointerDown);
+  shell._awShouldSuppressTabClick = () => Date.now() < suppressClickUntil;
+  shell._awCleanupTabCloseGestures = () => {
+    cleanupActiveDrag();
+    try { domainTabs.removeEventListener('dblclick', onDblClick); } catch (e) { /* best-effort */ }
+    try { domainTabs.removeEventListener('pointerdown', onPointerDown); } catch (e) { /* best-effort */ }
+    shell._awTabCloseGesturesBound = false;
+    shell._awShouldSuppressTabClick = null;
+  };
+}
+
 function splitShellSync(codexModal, shell, ctx) {
   shell._ctx = ctx || shell._ctx || {};
   const activeCtx = shell._ctx;
@@ -290,17 +490,22 @@ function splitShellSync(codexModal, shell, ctx) {
       if (typeof domainTabs.setAttribute === 'function') {
         domainTabs.setAttribute('aria-label', '图鉴主区');
       }
-      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}:${p.alignEnd ? 1 : 0}:${typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx) ? 1 : 0}`).join('|');
+      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}:${p.alignEnd ? 1 : 0}:${typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx) ? 1 : 0}:${splitShellCanQuickCloseDomain(p.id, activeCtx) ? 1 : 0}`).join('|');
       if (domainTabs._awTabsSig !== tabsSig) {
         domainTabs._awTabsSig = tabsSig;
         domainTabs.innerHTML = pages.map(p => {
           const redDot = typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx)
             ? '<span class="aw-red-dot" data-aw-red-dot="1"></span>' : '';
-          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
+          const closable = splitShellCanQuickCloseDomain(p.id, activeCtx);
+          const tabTitle = closable
+            ? `${p.title || p.label || p.id}（桌面端双击或向右拖出可关闭）`
+            : (p.title || p.label || p.id);
+          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}"${closable ? ' data-aw-tab-closable="1"' : ''} title="${esc(tabTitle)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
         }).join('\n');
         domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
           button.onclick = ev => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (typeof shell._awShouldSuppressTabClick === 'function' && shell._awShouldSuppressTabClick()) return;
             const liveCtx = shell._ctx || {};
             if (splitShellIsConfirmLocked(liveCtx)) return;
             const domain = button.getAttribute('data-aw-cx-domain');
@@ -314,6 +519,7 @@ function splitShellSync(codexModal, shell, ctx) {
           };
         });
       }
+      splitShellEnsureTabCloseGestures(codexModal, shell);
       domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
         const domain = button.getAttribute('data-aw-cx-domain');
         const isActive = domain === activeDomain;
@@ -591,6 +797,8 @@ function destroyWorkbenchShell(shell) {
   shell._awCleanupStyleDismiss = null;
   try { shell._awCleanupBodyClick?.(); } catch (e) { /* best-effort delegated click cleanup */ }
   shell._awCleanupBodyClick = null;
+  try { shell._awCleanupTabCloseGestures?.(); } catch (e) { /* best-effort tab close gesture cleanup */ }
+  shell._awCleanupTabCloseGestures = null;
   shell._awRefreshBookBar = null;
   const codexModal = shell._codexModal;
   shell._codexModal = null;
