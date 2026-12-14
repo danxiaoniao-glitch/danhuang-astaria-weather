@@ -2,7 +2,7 @@ const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
   expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory, loreCreatureTitle } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, CREATURE_PHYSIOLOGICAL_BODIES } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');

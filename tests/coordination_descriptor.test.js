@@ -27,6 +27,22 @@ function fixture() {
   return { domains, api, run, disabled };
 }
 
+test('descriptor codex projections extend frozen DTOs without overriding the shared ledger', () => {
+  const { domains, api } = fixture();
+  const spec = { id: 'archive', evaluate: () => ({}) };
+  assert.throws(() => domains.registerDomain({ ...spec, projectCodex: true }), /Invalid projectCodex/);
+  assert.throws(() => domains.registerDomain({ ...spec, persistence: { storageMode: 'legacy-adapter', rollback: 1 } }), /rollback hook/);
+  domains.registerDomain({ ...spec, projectCodex: ({ domain, occultEnabled }) => ({
+    archive: { domain, occultEnabled }, unlocked: { forged: true }
+  }) });
+  const dto = api.codex.getDomainCodex('archive');
+  assert.deepEqual(dto.archive, { domain: 'archive', occultEnabled: false });
+  assert.ok(Object.isFrozen(dto.archive));
+  assert.deepEqual(dto.unlocked, {});
+  domains.unregister('archive');
+  assert.equal(api.codex.getDomainCodex('archive').archive, undefined);
+});
+
 test('host-registered VGL descriptor routes its wake through the declared wire only while active', () => {
   const { api, run, disabled, domains } = fixture();
   const id = 'relic', entry = { id: 'r1', name: '暮潮遗物', summary: '一枚刻有潮汐纹路的徽章。' };

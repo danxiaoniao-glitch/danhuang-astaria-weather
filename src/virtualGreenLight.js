@@ -47,7 +47,6 @@ const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)
 const W3_SECRET_CLAUSE = /弱点|隐(?:藏|蔽).{0,8}(?:能力|材料|掉落)|(?:掉落物|掉落材料|材料价值|作者注|编辑注)\s*[:：]/;
 const W3_FOOTNOTE = /^(?:无|暂无|无固定|不限|未知|N\/A)$/i;
 const W3_OCCULT_INTENT = /神秘学|(?:调[配制]|炼制|熬制|配制|提纯|研究|制作|处理|分析|实验).{0,9}(?:魔药|灵性|超凡材料|魔力材料|炼金|试剂)|(?:魔药|灵性|超凡材料|魔力材料|炼金|仪式|占星).{0,9}(?:调[配制]|炼制|熬制|配制|提纯|处理|准备|研究|制作|分析|实验|举行)|举行仪式|仪式准备|魔药调配|灵性提纯/;
-const W3_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
 
 function w3Glyphs(value) { return Array.from(value); }
 function w3Cap(value, max) {
@@ -737,7 +736,11 @@ function runVirtualGreenLightTurn({ catalogRows, history = [], config = {}, regi
     passiveBudget: config.greenLightTokenBudget ?? 800, activeBudget: Math.max(600, config.greenLightTokenBudget ?? 800) });
 }
 
-module.exports = { runVirtualGreenLightTurn, buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
+function vglDescriptorMetadata(descriptors) {
+  return Object.fromEntries(descriptors.filter(spec => spec.vglDomain).map(spec => [spec.id, spec.vglDomain]));
+}
+
+module.exports = { vglDescriptorMetadata, runVirtualGreenLightTurn, buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
   createVglRegistry, registerVglDomain, unregisterVglDomain, listVglDomains,
   projectW3Narrative, w3NarrativeOnly, w3EntryRef, w3RefKey, w3NarrativeWindow, W3_CUE_VAR,
   readNextTurnCues, queueNextTurnCue, prepareNextTurnCues, prepareNextTurnCuesPatch, ackNextTurnCues };

@@ -1,7 +1,7 @@
-const { biomeLexAffinity, biomeLexScan } = require('./biomeLexicon');
+const { biomeLexAffinity, biomeLexScan } = require('./catalog/geoCatalog');
 const { CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE, PHENOLOGY_SANCTUARY_PROJECTION_CUE, formatEnvironmentText } = require('./catalog/environmentTextCatalog');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
-const { weatherLegacyPresets } = require('./weatherLegacyPresets');
+const { weatherLegacyPresets } = require('./catalog/weatherLoreCatalog');
 const { normalizeWeatherEffects } = require('./weatherRuleEngine');
 const { rand01, pickPoolRow, drawSingleWithBlank, BLACKLIST_WEIGHT, poolModeMultiplier, poolCooldownRemaining } = require('./poolKernel');
 const { environmentOf, environmentSeasonIndex, resolveSafetySite, stepSiteSafety, ENVIRONMENT_WEATHER_SEVERITY, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC, environmentCelsius, dateFromTotalSlots, simulateRegionAxesRange, pickBaseWeather } = require('./envKernel');
@@ -714,11 +714,11 @@ function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPol
 }
 
 module.exports = { createPhenologyDomain,
-  createPhenologyExtensions, PHENOLOGY_PROTOTYPES, WEATHER_PRESSURE_TABLE, EVENT_PULSE_TABLE, CLIMATE_FAMILY_BY_TYPE,
+  createPhenologyExtensions, PHENOLOGY_PROTOTYPES, CLIMATE_FAMILY_BY_TYPE,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
-  computePressureSlots, replayPressure, preparePhenologyReplay, advancePressure, evaluatePhenology, projectPhenology, readSite, projectPhysicalTempC, environmentOf,
+  computePressureSlots, replayPressure, advancePressure, evaluatePhenology, projectPhenology, readSite, projectPhysicalTempC, environmentOf,
   readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, clampAxis100, clampSlotValue,
-  PRESSURE_CAP, SLOT_VALUE_MAX, SEVERE_THRESHOLD, LEGACY_HIGH_THRESHOLD, EXTREME_THRESHOLD, SUPERCRITICAL_VALVE,
+  PRESSURE_CAP, SLOT_VALUE_MAX, LEGACY_HIGH_THRESHOLD, EXTREME_THRESHOLD, SUPERCRITICAL_VALVE,
   SUPERCRITICAL_STREAK_LIMIT, RELEASE_DAMPING, SLOT_DYNAMICS, PHENO_COOLDOWN_SLOTS,
-  EXTREME_REGION_GUARD_SLOTS, PHENOLOGY_EMPTY_WEIGHT, MAX_DRIVE
+  EXTREME_REGION_GUARD_SLOTS, PHENOLOGY_EMPTY_WEIGHT
 };

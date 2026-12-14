@@ -9,13 +9,13 @@ const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator'
 
 const { parseLoreEntries } = require('./loreScanner');
 const { createCreatureDomain } = require('./creaturePool');
-const { createMaterialDomain: floraMaterialCreateDomain } = require('./floraMaterialPool');
+const { createMaterialDomain } = require('./floraMaterialPool');
 const { createBookDomain } = require('./bookPool');
-const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage, W3_WAKE_QUOTA_KEY } = require('./storageAdapter');
+const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage, W3_WAKE_QUOTA_KEY,
+  loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
+  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode } = require('./storageAdapter');
 const { createWeatherDomain } = require('./engine');
-const { loadRealismMode, saveRealismMode,
-  loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief,
-  loadPureChassisMode, savePureChassisMode, loadOccultSystemEnabled, saveOccultSystemEnabled, estimateTextTokens } = require('./bridge');
+const { loadOccultSystemEnabled, saveOccultSystemEnabled, estimateTextTokens } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
@@ -105,7 +105,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     queuedSync: null
   };
   domains.ingest([], undefined, { upsert: [createWeatherDomain(), createCreatureDomain(),
-    createPhenologyDomain(phenologyExtensions, environmentExtensions), floraMaterialCreateDomain(), createBookDomain()] });
+    createPhenologyDomain(phenologyExtensions, environmentExtensions), createMaterialDomain(), createBookDomain()] });
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
@@ -375,8 +375,12 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_SWIPED' || k === 'MESSAGE_EDITED') {
                 const floor = Number.isInteger(id) && id >= 0 ? id : journalFloor();
-                invalidateCreatureFloor(floor);
-                STATE.ackedPurpleTurnKey = '';
+                // Hosts may echo EDITED after UPDATED with no actual message change.
+                // Still resync below; only a real edit or swipe rewinds the current turn.
+                if (k === 'MESSAGE_SWIPED' || !backend.isUnchangedLatestFloor(floor)) {
+                  invalidateCreatureFloor(floor);
+                  STATE.ackedPurpleTurnKey = '';
+                }
               }
               scheduleSync(60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);

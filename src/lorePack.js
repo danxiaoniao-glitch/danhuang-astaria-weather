@@ -1,4 +1,5 @@
 const { stripWorkshopMeta } = require("./dossierParser");
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
 const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第\d+卷)?/u;
@@ -6,19 +7,6 @@ const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
 const loreScannerAliasGeneric = /^(?:世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
-
-// Match the first DLC tag after optional workshop labels, without rewriting the stored title.
-function worldbookDlcTitle(title) {
-  return String(title || '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u, '');
-}
-
-// Keep the original workshop labels for display, source identity and round trips.
-function readWorldbookRowTitle(row) {
-  const comment = String(row?.comment ?? '').trim();
-  const name = String(row?.name ?? '').trim();
-  if (!comment || !name || worldbookDlcTitle(comment).startsWith('[DLC]')) return comment || name;
-  return worldbookDlcTitle(name).startsWith('[DLC]') ? name : comment;
-}
 
 function loreScannerAliases(raw, name, fields = {}) {
   const body = stripWorkshopMeta(String(raw?.content || ''));

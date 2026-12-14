@@ -3,17 +3,25 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const build = require('../build');
 const root = path.resolve(__dirname, '..');
 const catalog = name => require(path.join(root, 'src', 'catalog', name));
 
-test('all six catalog modules load and expose central static values', () => {
+test('all catalog modules load and expose central static values', () => {
   const calendar = catalog('calendarCatalog');
   const geo = catalog('geoCatalog');
   const xsm = catalog('xsmLexiconCatalog');
   const lore = catalog('weatherLoreCatalog');
   const ecology = catalog('creatureEcologyCatalog');
   const authoring = catalog('authoringCatalog');
+  const signals = catalog('domainSignalCatalog');
+  const environment = catalog('environmentTextCatalog');
+  const titles = catalog('worldbookTitleCatalog');
 
+  assert.deepEqual(
+    [...build.CATALOG_MODULES].sort(),
+    fs.readdirSync(path.join(root, 'src', 'catalog')).filter(file => file.endsWith('.js')).map(file => `catalog/${file}`).sort()
+  );
   assert.equal(calendar.PERIODS.length, 4);
   assert.equal(calendar.WEEKDAYS.length, 7);
   assert.equal(calendar.FESTIVALS['12-30'], '神恩日');
@@ -27,9 +35,13 @@ test('all six catalog modules load and expose central static values', () => {
   assert.ok(ecology.LEVELS['六'] === 6);
   assert.ok(ecology.CREATURE_FRAGMENT_FIELDS.some(row => row.includes('生命本质')));
   assert.deepEqual(authoring.listCatalogFieldSlots('celestial'), []);
+  assert.equal(signals.PHENO_SLOT_LABELS.heat, '炽暖');
+  assert.equal(environment.SANCTUARY_TEXT_DEFAULTS.securityCue, '结界内平静');
+  assert.deepEqual(Object.keys(titles).sort(), ['isStructuredWorldbookTitle', 'readWorldbookRowTitle', 'worldbookDlcTitle']);
+  for (const name of Object.keys(titles)) assert.equal(typeof titles[name], 'function', name);
 });
 
-test('legacy modules re-export the same catalog object references', () => {
+test('remaining domain re-exports retain the same catalog object references', () => {
   const calendar = catalog('calendarCatalog');
   const geo = catalog('geoCatalog');
   const lore = catalog('weatherLoreCatalog');
@@ -37,39 +49,127 @@ test('legacy modules re-export the same catalog object references', () => {
   assert.strictEqual(require('../src/calendar').PERIODS, calendar.PERIODS);
   assert.strictEqual(require('../src/calendar').FESTIVALS, calendar.FESTIVALS);
   assert.strictEqual(require('../src/regions').REGIONS, geo.REGIONS);
-  assert.strictEqual(require('../src/biomeLexicon').biomeLexTable, geo.biomeLexTable);
-  assert.strictEqual(require('../src/weatherLegacyPresets').weatherLegacyPresets, lore.weatherLegacyPresets);
   assert.strictEqual(require('../src/loreScanner').MICRO_NAMES, lore.MICRO_NAMES);
   assert.strictEqual(require('../src/creatures').CREATURE_RARITIES, ecology.CREATURE_RARITIES);
+  const titles = catalog('worldbookTitleCatalog');
+  assert.strictEqual(require('../src/lorePack').worldbookDlcTitle, titles.worldbookDlcTitle);
+  assert.strictEqual(require('../src/lorePack').readWorldbookRowTitle, titles.readWorldbookRowTitle);
 });
 
-test('build order has no top-level declaration collisions', () => {
-  const build = require('../build');
-  const order = [
-    'catalog/calendarCatalog.js', 'catalog/geoCatalog.js', 'catalog/xsmLexiconCatalog.js',
-    'catalog/weatherLoreCatalog.js', 'catalog/creatureEcologyCatalog.js', 'catalog/authoringCatalog.js',
-    ...buildOrderWithoutCatalog()
+test('removed catalog shims stay absent and consumers import their canonical bindings directly', () => {
+  const migrations = [
+    ['biomeLexicon.js', 'catalog/geoCatalog.js'],
+    ['weatherLegacyPresets.js', 'catalog/weatherLoreCatalog.js'],
+    ['xsmYamlLexicon.js', 'catalog/xsmLexiconCatalog.js']
   ];
-  const entries = order.map(relPath => ({
-    relPath,
-    strippedCode: build.stripCommonJs(fs.readFileSync(path.join(root, 'src', relPath), 'utf8'), relPath)
-  }));
-  assert.doesNotThrow(() => build.assertNoTopLevelCollisions(entries));
+  for (const [shim] of migrations) {
+    assert.equal(fs.existsSync(path.join(root, 'src', shim)), false, `${shim} must stay removed`);
+    assert.ok(!build.ORDER_PLAYER.includes(shim), `ORDER_PLAYER must not contain ${shim}`);
+    assert.ok(!build.ORDER_DEV.includes(shim), `ORDER_DEV must not contain ${shim}`);
+  }
+  const canonicalBySymbol = new Map(migrations.flatMap(([, target]) =>
+    Object.keys(require(path.join(root, 'src', target))).map(symbol => [symbol, target])));
+  const importedSymbols = new Set();
+  const sourceFiles = fs.readdirSync(path.join(root, 'src'), { recursive: true })
+    .filter(file => file.endsWith('.js')).map(file => file.replace(/\\/g, '/'));
+  for (const relPath of sourceFiles) {
+    const source = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
+    const contract = build.parseLocalModuleContract(source, relPath);
+    for (const { request, bindings } of contract.imports) {
+      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(relPath), request));
+      const target = path.posix.extname(resolved) ? resolved : `${resolved}.js`;
+      assert.ok(!migrations.some(([shim]) => target === shim), `${relPath} still imports removed shim ${target}`);
+      for (const { imported } of bindings) {
+        if (!canonicalBySymbol.has(imported)) continue;
+        // Existing domain re-exports remain valid; removed shims must resolve to the catalog itself.
+        if (target.startsWith('catalog/')) {
+          assert.equal(target, canonicalBySymbol.get(imported), `${relPath}: ${imported}`);
+          importedSymbols.add(imported);
+        }
+      }
+    }
+  }
+  for (const symbol of ['biomeLexTable', 'weatherLegacyPresets', 'xsmYamlLexicon']) {
+    assert.ok(importedSymbols.has(symbol), `${symbol} must still be consumed from its catalog`);
+  }
 });
 
-function buildOrderWithoutCatalog() {
-  const build = require('../build');
-  return build.ORDER_PLAYER || [
-    'poolKernel.js', 'rulePredicates.js', 'impactBridge.js', 'saveMigration.js', 'storageAdapter.js',
-    'calendar.js', 'regions.js', 'effectiveGeo.js', 'biomeLexicon.js', 'poolAdmission.js',
-    'xsmYamlLexicon.js', 'xsmYamlCompiler.js', 'versioning.js', 'envKernel.js', 'domainSignals.js',
-    'weatherLegacyPresets.js', 'weatherRuleEngine.js', 'dossierParser.js', 'loreScanner.js',
-    'domainRegistry.js', 'creatures.js', 'creatureJournal.js', 'phenologyRuleEngine.js', 'phenology.js',
-    'engine.js', 'injectionRegistry.js', 'icons.js', 'memoStorage.js', 'bridge.js', 'poolCodexService.js',
-    'creaturePool.js', 'devEditor.js', 'authoringRegistry.js', 'floraMaterialPool.js', 'virtualGreenLight.js',
-    'hostResolver.js', 'cdnUpdater.js', 'turnCoordinator.js', ...build.UI_MODULES, 'memoBook.js', 'textFloat.js', 'ui.js', 'main.js'
-  ].filter(file => !file.startsWith('catalog/'));
+for (const [label, order] of [['ORDER_PLAYER', build.ORDER_PLAYER], ['ORDER_DEV', build.ORDER_DEV]]) {
+  test(`${label} uses the catalog prefix once and has no top-level declaration collisions`, () => {
+    assert.equal(new Set(order).size, order.length, `${label} must not repeat modules`);
+    assert.deepEqual(order.slice(0, build.CATALOG_MODULES.length), build.CATALOG_MODULES);
+    const entries = order.map(relPath => ({
+      relPath,
+      strippedCode: build.stripCommonJs(fs.readFileSync(path.join(root, 'src', relPath), 'utf8'), relPath)
+    }));
+    assert.doesNotThrow(() => build.assertNoTopLevelCollisions(entries));
+  });
 }
+
+test('static worldbook title catalog has no module or host dependencies', () => {
+  const relPath = 'catalog/worldbookTitleCatalog.js';
+  const source = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
+  assert.deepEqual(build.parseLocalModuleContract(source, relPath).imports, []);
+  assert.doesNotMatch(source, /\brequire\s*\(|\b(?:window|document|SillyTavern|TavernHelper|stat_data)\b/);
+  assert.ok(build.CATALOG_MODULES.includes(relPath));
+});
+
+test('title lexing strips only consecutive workshop tags before the first exact DLC tag', () => {
+  const { worldbookDlcTitle } = catalog('worldbookTitleCatalog');
+  const title = '[DLC][植物][测试株]';
+  for (const prefix of ['', '[WS]', '[WS] [工坊]\t', '[WS]\u3000[工坊]\u00a0']) {
+    const input = `${prefix}${title}`;
+    assert.equal(worldbookDlcTitle(`  ${input}  `), title, input);
+  }
+  for (const prefix of ['[WS]\n', '[WS]\r\n', '[WS]说明 ', '引用 ', '[]', '[WS', '【WS】']) {
+    assert.equal(worldbookDlcTitle(prefix + title), prefix + title, JSON.stringify(prefix));
+  }
+  for (const input of ['[WS][dlc][植物][测试株]', '[WS][ＤＬＣ][植物][测试株]', '[WS][现象][早霜]']) {
+    assert.equal(worldbookDlcTitle(input), input);
+  }
+  assert.equal(worldbookDlcTitle(`[WS]${title}[工坊][DLC][魔物][另一条]`), `${title}[工坊][DLC][魔物][另一条]`);
+  assert.equal(worldbookDlcTitle(null), '');
+  assert.equal(worldbookDlcTitle(undefined), '');
+});
+
+test('title selection prefers structured DLC fields while preserving original workshop labels and rows', () => {
+  const { readWorldbookRowTitle } = catalog('worldbookTitleCatalog');
+  const commentTitle = '[WS] [DLC][神秘学][总则]';
+  const nameTitle = '[工坊]\u3000[DLC][植物][测试株]';
+  for (const [row, expected] of [
+    [{ comment: ` ${commentTitle} `, name: nameTitle }, commentTitle],
+    [{ comment: '备注', name: ` ${nameTitle} ` }, nameTitle],
+    [{ comment: commentTitle, name: '短名' }, commentTitle],
+    [{ comment: '备注', name: '短名' }, '备注'],
+    [{ comment: '  ', name: ' 短名 ' }, '短名'],
+    [{ comment: '引用 [DLC][魔物][诱饵]', name: nameTitle }, nameTitle],
+    [{ comment: '[WS]\n[DLC][魔物][诱饵]', name: nameTitle }, nameTitle],
+    [{ comment: '[WS][dlc][魔物][诱饵]', name: nameTitle }, nameTitle],
+    [{}, '']
+  ]) {
+    const snapshot = { ...row };
+    assert.equal(readWorldbookRowTitle(Object.freeze(row)), expected, JSON.stringify(row));
+    assert.deepEqual(row, snapshot);
+  }
+  assert.equal(readWorldbookRowTitle(null), '');
+  assert.equal(readWorldbookRowTitle(undefined), '');
+});
+
+test('structured title detection accepts anchored DLC and legacy tags without matching quoted or malformed tags', () => {
+  const { isStructuredWorldbookTitle } = catalog('worldbookTitleCatalog');
+  for (const title of [
+    '[DLC][植物][测试株]', '[WS]\u3000[工坊]\u00a0[DLC][天气][雨露]',
+    '[WS][DLC][其他][说明]', '[现象][旧霜]', '[WS] [物候][旧霜]', '[工坊]\t[魔物][样本]'
+  ]) assert.equal(isStructuredWorldbookTitle(title), true, title);
+  for (const title of [
+    '', '说明 [DLC][植物][测试株]', '[WS]\n[DLC][植物][测试株]', '[WS]\r\n[现象][旧霜]',
+    '[][DLC][植物][测试株]', '[WS[DLC][植物][测试株]', '[WS][dlc][植物][测试株]',
+    '[WS][ＤＬＣ][植物][测试株]', '[天气][旧雨]', '[魔物分类][样本]',
+    '[DLC其他][说明]', '引用 [现象][旧霜]', '[WS]说明[魔物][样本]'
+  ]) assert.equal(isStructuredWorldbookTitle(title), false, JSON.stringify(title));
+  assert.equal(isStructuredWorldbookTitle(null), false);
+  assert.equal(isStructuredWorldbookTitle(undefined), false);
+});
 
 test('astariaApi authoring exposes frozen catalog slot methods', () => {
   const { createAstariaApi } = require('../src/turnCoordinator');

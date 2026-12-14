@@ -1,7 +1,7 @@
-const { xsmYamlLexicon } = require('./xsmYamlLexicon');
+const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 const { PHENO_SLOT_DOSSIER_CODES, PHENO_SEVERITY_CODES, PHENO_VALENCE_CODES, SKY_DOSSIER_WEATHER_CODES, SKY_JUST_CLEARED_LABEL, WEATHER_TIER_CODES } = require('./catalog/domainSignalCatalog');
 const { FESTIVALS } = require('./calendar');
-const { biomeLexResolve } = require('./biomeLexicon');
+const { biomeLexResolve } = require('./catalog/geoCatalog');
 const { poolAdmParseGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmResourceWeight } = require('./poolAdmission');
 
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
@@ -855,5 +855,5 @@ function serializeXsmNaturalYaml(domain,form){
   return {content:result,diagnostics:compiled.diagnostics};
 }
 
-module.exports={w3CompileRules,splitEntrySections,parseSafeNaturalYaml,normalizeToXsmIR,validateXsmIR,mergeThreeLayerRules,compileXsmNaturalYaml,stripXsmRuleSectionsForProse,serializeXsmNaturalYaml,
+module.exports={w3CompileRules,splitEntrySections,parseSafeNaturalYaml,validateXsmIR,mergeThreeLayerRules,compileXsmNaturalYaml,stripXsmRuleSectionsForProse,serializeXsmNaturalYaml,
   xsmYamlLeafRecords,xsmYamlComparable,xsmYamlEditNatural,xsmYamlStripSpans,xsmYamlConversionError,xsmYamlEqual,xsmYamlMerge,xsmYamlGet,xsmYamlSet,xsmFailClosedAdmission};

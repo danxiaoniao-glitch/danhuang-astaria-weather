@@ -40,6 +40,9 @@ function createDescriptorPersistence(persistence, id) {
   if (!persistence || typeof persistence !== 'object' || Array.isArray(persistence)) {
     throw new TypeError('Invalid domain persistence descriptor');
   }
+  if (persistence.rollback !== undefined && typeof persistence.rollback !== 'function') {
+    throw new TypeError(`Invalid storage rollback hook for ${id}`);
+  }
   const storageMode = persistence.storageMode;
   if (storageMode !== 'namespaced' && storageMode !== 'legacy-adapter') {
     throw new TypeError('Unsupported domain persistence storage mode');
@@ -134,7 +137,7 @@ function createDomainRegistry() {
       }
       return [...new Set(value)];
     };
-    for (const hook of ['impactSources','preparePressureReplay','prepareReplay','projectCatalog','wakeCatalogRows']) {
+    for (const hook of ['impactSources','preparePressureReplay','prepareReplay','projectCatalog','projectCodex','wakeCatalogRows']) {
       if (spec[hook] != null && typeof spec[hook] !== 'function') throw new TypeError(`Invalid ${hook} for ${spec.id}`);
     }
     for (const field of ['signalExports','signalMappings','signalAliases']) {

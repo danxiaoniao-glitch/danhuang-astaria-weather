@@ -1,5 +1,5 @@
 const { stripWorkshopMeta } = require('./dossierParser');
-const { readWorldbookRowTitle } = require('./lorePack');
+const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { CLIMATE_PROJECTION_MATRIX, SANCTUARY_TEXT_DEFAULTS } = require('./catalog/environmentTextCatalog');
 
 const environmentTextSanctuaryFields = Object.freeze({ weatherPrompt: 'weatherPrompt', 天气提示: 'weatherPrompt', 庇护规则: 'weatherPrompt',

@@ -1,6 +1,6 @@
 const { weatherLegacyPresets, WEATHER_HOST_DISASTER_EVENTS, WEATHER_CELESTIAL_HIGHLIGHTS } = require('./catalog/weatherLoreCatalog');
 const { poolAdmMatchGeo } = require('./poolAdmission');
-const { biomeLexScan, biomeLexAffinity } = require('./biomeLexicon');
+const { biomeLexScan, biomeLexAffinity } = require('./catalog/geoCatalog');
 const { matchWeatherRule, normalizeWeatherEffects } = require('./weatherRuleEngine');
 const { parseLoreEntries } = require('./loreScanner');
 const { SCRIPT_VERSION } = require('./versioning');
@@ -896,10 +896,6 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   };
 }
 
-function dtSafeMonth(m) {
-  return m >= 4 && m <= 9;
-}
-
 // B1: one authoritative condition envelope feeds both matching and radar display.
 function resolveEntryConditionEnvelope(entry, ctx) {
   const e = entry || {};
@@ -1062,10 +1058,6 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   return executeWeatherPlan(buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt), rand01(`${seed}|${salt}|${dt.totalSlots}|spec`));
 }
 
-function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet) {
-  return executeWeatherPlan(buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet), rand01(`${seed}|local|${locInfo && locInfo.regionId}|${dt.totalSlots}|surprise`));
-}
-
 function projectWeatherCandidates(plan) {
   if (!plan) return [];
   if (plan.disaster) {
@@ -1133,6 +1125,5 @@ module.exports = { createWeatherDomain, weatherFixedGlobalVisible, isWeatherGlob
   buildRegionSpecialPlan,
   buildLocalSurprisePlan,
   executeWeatherPlan,
-  evaluateRegionSpecial,
-  evaluateLocalSurprise
+  evaluateRegionSpecial
 };

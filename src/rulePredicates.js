@@ -40,36 +40,9 @@ function matchClosedRange(value, range, fallback = true) {
   return current >= Math.min(min, max) && current <= Math.max(min, max);
 }
 
-function matchAllClosedRanges(values, ranges, fallback = true) {
-  if (!values || typeof values !== 'object' || !ranges || typeof ranges !== 'object') return fallback;
-  return Object.entries(ranges).every(([key, range]) => matchClosedRange(values[key], range, fallback));
-}
-
-function matchSkyRequirement(sky, requirement, options = {}) {
-  if (requirement == null || requirement === '' || requirement === 'any') return true;
-  const actual = String(sky ?? '').trim();
-  const wanted = rulePredicatesArray(requirement).map(value => String(value).trim()).filter(Boolean);
-  if (!wanted.length) return true;
-  const negative = wanted.filter(value => value.startsWith('!')).map(value => value.slice(1));
-  if (negative.some(value => actual === value || options.aliases?.[actual] === value)) return false;
-  const positive = wanted.filter(value => !value.startsWith('!'));
-  if (!positive.length) return true;
-  return positive.some(value => actual === value || options.aliases?.[actual] === value);
-}
-
-function matchRuleWindow({ month, months, excludedMonths, periodId, periods, eternalNight, ranges, values, sky, skyRequirement, skyAliases } = {}) {
-  return matchMonthSet(month, months, excludedMonths)
-    && matchPeriodSet(periodId, periods, { eternalNight })
-    && matchAllClosedRanges(values, ranges, true)
-    && matchSkyRequirement(sky, skyRequirement, { aliases: skyAliases });
-}
-
 module.exports = {
   RULE_PREDICATE_OPERATORS,
   matchMonthSet,
   matchPeriodSet,
-  matchClosedRange,
-  matchAllClosedRanges,
-  matchSkyRequirement,
-  matchRuleWindow
+  matchClosedRange
 };

@@ -3,10 +3,10 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xs
   xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet, stripXsmRuleSectionsForProse, splitEntrySections } = require('./xsmYamlCompiler');
 const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule, readSignalValue } = require('./domainSignals');
 const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry, readLoreDossier, parseMonths } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
-const { parseW3ResourceEntries: floraMaterialParseW3ResourceEntries } = require('./floraMaterialPool');
+const { parseW3ResourceEntries } = require('./floraMaterialPool');
 const { computeRawSubRegion, projectSiteSafety, normalizeEnvironmentView } = require('./envKernel');
 const { readSite } = require('./phenology');
 const { parseWorldTime, FESTIVALS } = require('./calendar');
@@ -225,7 +225,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   function meta(id){id=canonical(id);requireAvailable(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
   const hasError=ds=>ds.some(d=>d.severity==='error');
   const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
-  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?floraMaterialParseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
+  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?parseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
   function rawSource(id,raw){
     if(raw?.sourceEntry)return raw.sourceEntry;if(raw?.rawEntry)return raw.rawEntry;
     const direct=getLoreAuthorSource(raw);if(direct)return direct;

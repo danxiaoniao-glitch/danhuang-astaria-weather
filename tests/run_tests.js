@@ -8,7 +8,15 @@ const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion }
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
 const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates, evaluateRegionSpecial, buildRegionSpecialPlan, buildLocalSurprisePlan, resolveEntryConditionEnvelope } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
+const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, toggleChasePin, getRealismTokenStats, saveWeatherToChat } = require('../src/bridge');
+const { extractNarrativeBodyForCodex } = require('../src/dossierParser');
+const { memoStorageLoadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin,
+  renameMemoGroup, upsertMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync,
+  loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare,
+  clearMemoShare } = require('../src/memoStorage');
+const { loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy,
+  savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
+  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode } = require('../src/storageAdapter');
 const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController, formatCreatureSections } = require('../src/ui');
@@ -35,7 +43,7 @@ function createRunTestMemoApi(host) {
     'removeFavoriteMeme', 'importMemoDiaryText'];
   const api = Object.fromEntries(names.map(name => [name, (...args) => storage[name](host, ...args)]));
   const bridge = require('../src/bridge');
-  api.formatSnapshotTimestamp = bridge.formatSnapshotTimestamp;
+  api.formatSnapshotTimestamp = storage.memoStorageFormatSnapshotTimestamp;
   api.extractStorySnippetForMemo = bridge.extractStorySnippetForMemo;
   api.exportMemoDiaryText = (memoBook, saveLabel, opts) => storage.exportMemoDiaryText(memoBook, saveLabel, { ...(opts || {}), host });
   api.capturePresentCharacters = bridge.capturePresentCharacters;
@@ -2347,7 +2355,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   const ctrl = createMemoBookController(mbHost2, {
     api: { codex: { memo: createRunTestMemoApi(mbHost2) } },
     getCatalog: () => cat,
-    getCodex: () => loadCodex(mbHost2),
+    getCodex: () => memoStorageLoadCodex(mbHost2),
     getSnapshot: () => snap,
     getSaveLabel: () => '吟游诗人艾琳',
     getEnabled: () => true,
@@ -2405,7 +2413,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   assert.ok(modal.querySelector(`[data-aw-mb-stkrot="${firstStkId}"]`) && modal.querySelector(`[data-aw-mb-stksize="${firstStkId}"]`) && modal.querySelector(`[data-aw-mb-stkdel="${firstStkId}"]`), 'Selected sticker exposes free rotate knob, diagonal resize grip & single X remove button');
   assert.strictEqual(modal.querySelector(`[data-aw-mb-stkact="bigger:${firstStkId}"]`), null, 'Removes clunky +/-/↻ buttons');
 
-  // Verify upside-down (-180..180) rotation persists in bridge normalizeSticker
+  // Verify upside-down (-180..180) rotation persists in memo storage
   upsertMemoSticker(host, Object.assign({}, memoNow.stickers[0], { rot: -165, size: 42 }));
   memoNow = loadMemoBook(host);
   assert.strictEqual(memoNow.stickers[0].rot, -165, 'Supports full upside-down rotation (-180..180)');
@@ -2416,7 +2424,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   memoNow = loadMemoBook(host);
   assert.strictEqual(memoNow.entries['夜之眼'].pinned, true, 'Pins 夜之眼 to favorite section');
   const exported = exportMemoDiaryText(memoNow, '吟游诗人艾琳');
-  assert.ok(exported.includes('✦[置顶]') && exported.includes('贴纸印记') && exported.includes('✦') && !exported.includes('😊') && exported.includes('[贴图:') && exported.includes('和大家旅行好开心！'), 'Exported diary carries pinned tag, text stickers & image stickers');
+  assert.ok(exported.includes('[置顶]') && exported.includes('贴纸印记') && exported.includes('[贴纸:开心]') && !exported.includes('😊') && exported.includes('[贴图:') && exported.includes('和大家旅行好开心！'), 'Exported diary carries plain pinned and sticker labels, plus text notes');
 
   // New save (where only 天帷大彗 was seen naturally; 夜之眼 has never been seen here!)
   const newVars = {};
@@ -2425,12 +2433,12 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
     currentRegion: { name: '奥古斯提姆帝国腹地', shortName: '帝国腹地', base: { label: '晴空', kind: 'clear' }, tempLabel: '温和', moistLabel: '干爽', special: null }
   });
   recordCodexFromSnapshot(newHost, newSnap, { aiTexts: ['<gametxt>『天帷大彗』掠过。</gametxt>'], loreCatalog: cat });
-  const importedRes = importMemoDiaryText(newHost, exported, loadCodex(newHost), { syncCodex: false });
+  const importedRes = importMemoDiaryText(newHost, exported, memoStorageLoadCodex(newHost), { syncCodex: false });
   assert.strictEqual(importedRes.groupName, '《吟游诗人艾琳的旅程》', 'Auto-assigns imported entries to archive-named partition');
   assert.strictEqual(importedRes.importedStickers, 3, 'Cross-save import transfers emoji, handwritten text & image stickers without loss');
 
   // Re-importing same archive does NOT duplicate stickers
-  const dupRes = importMemoDiaryText(newHost, exported, loadCodex(newHost), { syncCodex: false });
+  const dupRes = importMemoDiaryText(newHost, exported, memoStorageLoadCodex(newHost), { syncCodex: false });
   assert.strictEqual(dupRes.importedStickers, 0, 'Duplicate sticker protection prevents cloning on re-import');
 
   // Rename partition inline (e.g. to user-requested custom journey title)
@@ -2439,11 +2447,11 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   assert.strictEqual(afterRename.groups[importedRes.groupId].name, '《我的吟游诗人艾琳的旅程》', 'Custom partition rename persists cleanly');
 
   // Reversible Codex sync check
-  assert.strictEqual(Boolean(loadCodex(newHost).unlocked['夜之眼']), false, 'With syncCodex=false, imported 夜之眼 keeps ??? mystery in new save');
+  assert.strictEqual(Boolean(memoStorageLoadCodex(newHost).unlocked['夜之眼']), false, 'With syncCodex=false, imported 夜之眼 keeps ??? mystery in new save');
   applyMemoCodexSync(newHost, true);
-  assert.ok(loadCodex(newHost).unlocked['夜之眼'] && loadCodex(newHost).unlocked['夜之眼'].syncedFromMemo === true, 'With syncCodex=true, Codex lights up 夜之眼 from MemoBook');
+  assert.strictEqual(memoStorageLoadCodex(newHost).unlocked['夜之眼']?.syncedFromMemo, true, 'With syncCodex=true, Codex lights up 夜之眼 from MemoBook');
   applyMemoCodexSync(newHost, false);
-  const finalCodex = loadCodex(newHost);
+  const finalCodex = memoStorageLoadCodex(newHost);
   assert.strictEqual(Boolean(finalCodex.unlocked['夜之眼']), false, 'Turning syncCodex back OFF restores ??? mystery for memo-only entries');
   assert.ok(finalCodex.unlocked['天帷大彗'] && !finalCodex.unlocked['天帷大彗'].syncedFromMemo, 'Turning syncCodex OFF preserves genuinely witnessed chat unlocks');
 
@@ -2485,7 +2493,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   };
   const vaults = listMemoVaultSnapshots(recoveryHost);
   assert.ok(vaults.length >= 1 && vaults[0].saveLabel === '爆档前最后保存', 'Global vault preserves backups even after chat variables are destroyed');
-  const recovered = importMemoDiaryText(recoveryHost, vaults[0].data, loadCodex(recoveryHost), { syncCodex: false });
+  const recovered = importMemoDiaryText(recoveryHost, vaults[0].data, memoStorageLoadCodex(recoveryHost), { syncCodex: false });
   assert.ok(recovered.memoBook.entries['夜之眼'].pinned === true && recovered.memoBook.stickers.some(s => s.favId === favAdded.id), 'One-click vault recovery restores notes, pins & favorite meme stickers');
   removeFavoriteMeme(recoveryHost, favAdded.id);
   assert.strictEqual(loadFavoriteMemes(recoveryHost).length, 0, 'Removes favorite meme cleanly from global pack');
@@ -2887,7 +2895,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   tearMemoPage(host, '不落黄昏');
   const afterTear = loadMemoBook(host);
   assert.strictEqual(afterTear.entries['不落黄昏'], undefined, 'Torn page deleted cleanly');
-  assert.ok(loadCodex(host).unlocked['不落黄昏'], 'Codex history preserved after tearing page');
+  assert.ok(memoStorageLoadCodex(host).unlocked['不落黄昏'], 'Codex history preserved after tearing page');
   assert.strictEqual(afterTear.stickers.some(s => s.target === '不落黄昏'), false, 'Stickers on torn page are destroyed cleanly');
 
   // 2. Cross-save import keeping ??? mystery mode preserves old save origin title ("我的吟游诗人旅行") & grants fresh direct trigger in new save!
@@ -2907,7 +2915,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
     groups: {},
     stickers: []
   });
-  const imp = importMemoDiaryText(newHost, oldExport, loadCodex(newHost), { groupName: '我的吟游诗人旅行', syncCodex: false });
+  const imp = importMemoDiaryText(newHost, oldExport, memoStorageLoadCodex(newHost), { groupName: '我的吟游诗人旅行', syncCodex: false });
   assert.strictEqual(imp.memoBook.entries['夜之眼'].originTitle, '我的吟游诗人旅行', 'Imported entry keeps origin archive title');
   // Encounter 夜之眼 in new save while Codex kept ??? -> unlocks Codex + preserves old page + directly grants 夜之眼（新途）!
   const firstInNew = recordCodexFromSnapshot(newHost, Object.assign({}, snap1, { currentRegion: { shortName: '帝国腹地', base: { label: '晴', kind: 'clear' } } }), {
@@ -2995,7 +3003,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   const ctrl = createMemoBookController(Object.assign({ document: doc }, newHost), {
     api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: doc }, newHost)) } },
     getCatalog: () => cat,
-    getCodex: () => loadCodex(newHost),
+    getCodex: () => memoStorageLoadCodex(newHost),
     getSnapshot: () => snap1,
     getEnabled: () => true
   });
@@ -3404,7 +3412,7 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   const mbCtrl = createMemoBookController(Object.assign({ document: mobDoc }, host), {
     api: { codex: { memo: createRunTestMemoApi(Object.assign({ document: mobDoc }, host)) } },
     getCatalog: () => cat,
-    getCodex: () => loadCodex(host),
+    getCodex: () => memoStorageLoadCodex(host),
     getSnapshot: () => nightSnap,
     getBookSize: () => ({ widthPct: 82, heightPct: 58 }),
     getEnabled: () => true
@@ -4157,7 +4165,7 @@ test('v1.5.0: 13-Region Fine Sub-Regions, WorldBook Sub-Region Filtering & Dynam
 });
 
 test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> Thinking Strip and Codex Mutual Exclusion', () => {
-  const { parsePeriodAndCondition, extractNarrativeBodyForCodex, buildCompactSnapshot } = require('../src/bridge');
+  const { buildCompactSnapshot } = require('../src/bridge');
   const { matchEntryCondition } = require('../src/engine');
 
   // 1. Sub-region parsing: 台风 & 太阳雨 must NOT falsely lock inland augustium_capital via '帝国', while exclusions after ; / () work accurately
@@ -4314,7 +4322,7 @@ test('Regression: generic settlement lore, CoT stripping, DOM reasoning skip, st
   assert.strictEqual(liveHistory.length, 120, 'deep-merge history keeps exactly 120 live floors');
   vars.astaria_weather_memo = { order: ['Old'], entries: { Old: { name: 'Old', firstAt: '1日' } }, syncCodex: true };
   applyMemoCodexSync(host, false);
-  assert.strictEqual(loadCodex(host).unlocked.Old, undefined, 'deep-merge codex deletion does not resurrect stale entry');
+  assert.strictEqual(memoStorageLoadCodex(host).unlocked.Old, undefined, 'deep-merge codex deletion does not resurrect stale entry');
 });
 
 test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency Fixes, Token Pruning & Mute/Disabled Star Filtering', () => {

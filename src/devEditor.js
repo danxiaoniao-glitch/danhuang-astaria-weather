@@ -4,7 +4,8 @@
 // without forcing character/chat binding.
 
 const { REGIONS } = require('./regions');
-const { expandWorldbookPackRows, worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
+const { expandWorldbookPackRows } = require('./lorePack');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./catalog/authoringCatalog');
 
 const DEV_TIER_META = {

@@ -103,7 +103,8 @@ function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
 const { poolAdmResolve, poolAdmParseGeo, poolAdmMonths, poolAdmPeriods } = require('./poolAdmission');
 const { inspectWorldbookCompatibility } = require('./versioning');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
-const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields, worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
+const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields } = require('./lorePack');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 
 
 
@@ -1111,8 +1112,6 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
   return winners;
 }
 
-const findWinningLoreTerms = findBracketedLoreTerms;
-
 module.exports = {
   extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, loreScannerEvaluateEphemeris, loreCreatureTitle,
   META_SKIP_NAMES,
@@ -1127,6 +1126,6 @@ module.exports = {
   stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, loreCreatureMacroCategory,
   parseLoreEntries, expandWorldbookPackRows, loreScannerAliases,
   scanActiveWorldbooks,
-  findBracketedLoreTerms, findWinningLoreTerms,
+  findBracketedLoreTerms,
   extractImageUrls
 };

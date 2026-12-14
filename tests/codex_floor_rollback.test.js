@@ -1,13 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadCodex, recordCodexFromSnapshot } = require('../src/memoStorage');
+const { memoStorageLoadCodex, recordCodexFromSnapshot, loadMemoBook } = require('../src/memoStorage');
+const { replayCreatureJournal } = require('../src/creatureJournal');
 const { createChatVarVault } = require('../src/storageAdapter');
-const { createTurnRuntime, createTurnCoordinator } = require('../src/turnCoordinator');
-const { createDomainRegistry } = require('../src/domainRegistry');
-const { createPoolCodexService } = require('../src/poolCodexService');
-const { createHostReaders } = require('../src/hostResolver');
-const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
 
 function mergeOnlyHost(initial = {}) {
   const vars = structuredClone(initial);
@@ -27,11 +23,11 @@ test('codex story floors become explicit tombstones on merge-only rollback', () 
   const h = vault.host;
   const snap = { time: { year: 1, month: 2, day: 3, periodLabel: '夜' }, currentRegion: { shortName: '北境' }, localSurprise: { name: '流星雨' } };
   recordCodexFromSnapshot(h, snap, { msgId: 2, autoMintMemo: false, blacklistNames: [], mutedNames: [] });
-  assert.deepEqual(loadCodex(h).unlocked['流星雨'].storyFloors, [2]);
+  assert.deepEqual(memoStorageLoadCodex(h).unlocked['流星雨'].storyFloors, [2]);
   vault.run(() => vault.rollbackAfterFloor(1, []));
   assert.equal(raw.vars.astaria_weather_codex.unlocked['流星雨'].revoked, true);
   assert.deepEqual(raw.vars.astaria_weather_codex.unlocked['流星雨'].storyFloors, []);
-  assert.deepEqual(loadCodex(h, { maxFloor: 1 }).unlocked, {});
+  assert.deepEqual(memoStorageLoadCodex(h, { maxFloor: 1 }).unlocked, {});
 });
 
 test('rollback preserves permanent codex sources and tombstones untouched automatic pages', () => {
@@ -46,9 +42,8 @@ test('rollback preserves permanent codex sources and tombstones untouched automa
   const vault = createChatVarVault(raw);
   vault.run(() => vault.rollbackAfterFloor(2, []));
   assert.equal(raw.vars.astaria_weather_codex.unlocked.manual.revoked, false);
-  assert.equal(loadCodex(vault.host, { maxFloor: 2 }).unlocked.manual.sources.manual, true);
+  assert.equal(memoStorageLoadCodex(vault.host, { maxFloor: 2 }).unlocked.manual.sources.manual, true);
   assert.equal(raw.vars.astaria_weather_memo.entries.untouched, null);
-  const { loadMemoBook } = require('../src/memoStorage');
   assert.equal(loadMemoBook(vault.host, { unlocked: {} }).entries.untouched, undefined);
   vault.host.insertOrAssignVariables({ astaria_weather_memo: { entries: { untouched: { name: 'untouched', note: '', updatedAt: 0, originFloor: 4 } }, order: ['untouched'] } }, { type: 'chat' });
   assert.equal(loadMemoBook(vault.host, { unlocked: {} }).entries.untouched.originFloor, 4);
@@ -64,15 +59,62 @@ test('loader retains legacy and manual or memo sources while filtering story flo
     manual: { storyFloors: [4], sources: { story: true, manual: true } },
     memo: { storyFloors: [4], sources: { story: true, memo: true } }
   } } });
-  const data = loadCodex(h, { maxFloor: 2 }).unlocked;
+  const data = memoStorageLoadCodex(h, { maxFloor: 2 }).unlocked;
   assert.equal(data.legacy.firstAt, 'old');
   assert.equal(data.future, undefined);
   assert.equal(data.manual.sources.manual, true);
   assert.equal(data.memo.sources.memo, true);
 });
 
+test('merge-only rollback revokes future creature cards and re-masks a retained wake', () => {
+  const raw = mergeOnlyHost({
+    astaria_creature_journal: [
+      { floor: 2, msgId: 2, id: 'wake', op: 'wake' },
+      { floor: 3, msgId: 3, id: 'wake', op: 'near' },
+      { floor: 4, msgId: 4, id: 'future', op: 'near' }
+    ],
+    astaria_creature_codex: { wake: { msgId: 2, imageUnmasked: true }, future: { msgId: 4, imageUnmasked: true } }
+  });
+  const vault = createChatVarVault(raw);
+  const creatureEntries = ['wake', 'future'].map(codexId => ({ codexId, fragments: [{ key: 'appearance' }] }));
+  vault.run(() => vault.rollbackAfterFloor(2, { creatureEntries, replayCreature: replayCreatureJournal }));
+  assert.deepEqual(raw.vars.astaria_creature_journal.map(event => event.floor), [2]);
+  assert.deepEqual(raw.vars.astaria_creature_codex, { wake: { msgId: 2, imageUnmasked: false }, future: null });
+  assert.deepEqual(vault.getSnapshot().astaria_creature_codex, raw.vars.astaria_creature_codex);
+});
+
+test('merge-only rollback drops future auto pages and repeat slips, allowing the same floor to be generated again', () => {
+  const raw = mergeOnlyHost();
+  const vault = createChatVarVault(raw);
+  const collection = { autoMintMemo: true, blacklistNames: [], mutedNames: [] };
+  function collect(name, msgId) {
+    const snap = { time: { month: 1, day: msgId, periodLabel: '夜' }, localSurprise: { name } };
+    return recordCodexFromSnapshot(vault.host, snap, { ...collection, msgId });
+  }
+  collect('保留', 1);
+  assert.deepEqual(collect('未来', 3).newlyGrantedPages, ['未来']);
+  assert.equal(collect('保留', 3).inboxAdded[0].originFloor, 3);
+  assert.equal(raw.vars.astaria_weather_memo.entries.未来.originFloor, 3);
+  vault.host.insertOrAssignVariables({ astaria_weather_memo: {
+    inbox: [{ name: '旧版重复纸条', dedupKey: '3|旧版重复纸条' }, ...loadMemoBook(vault.host).inbox], ackedTurnKey: '3'
+  } }, { type: 'chat' });
+  vault.run(() => vault.rollbackAfterFloor(1));
+  assert.equal(raw.vars.astaria_weather_memo.entries.未来, null);
+  assert.deepEqual(loadMemoBook(vault.host).order, ['保留']);
+  assert.deepEqual(raw.vars.astaria_weather_memo.inbox, []);
+  assert.deepEqual(raw.vars.astaria_weather_memo.seenInboxKeys, ['1|保留']);
+  assert.equal(raw.vars.astaria_weather_memo.ackedTurnKey, '');
+  assert.equal(collect('保留', 3).inboxAdded.length, 1);
+  assert.deepEqual(collect('未来', 3).newlyGrantedPages, ['未来']);
+});
+
 const DOMAINS = ['weather', 'phenology', 'plant', 'material'];
-function rollbackRuntimeFixture(eventMode) {
+function rollbackRuntimeFixture() {
+  const { createTurnRuntime, createTurnCoordinator } = require('../src/turnCoordinator');
+  const { createDomainRegistry } = require('../src/domainRegistry');
+  const { createPoolCodexService } = require('../src/poolCodexService');
+  const { createHostReaders } = require('../src/hostResolver');
+  const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
   let vars = { astaria_weather_seed: 'floor-rollback-test' };
   const messages = [{ role: 'user', message: '开始旅程。' }, { role: 'assistant', message: '第1楼' }];
   let revision = 0;
@@ -144,12 +186,121 @@ function rollbackRuntimeFixture(eventMode) {
     assert.equal(aliases.some(key => Object.hasOwn(codex.unlocked || {}, key)) || values.some(value => value?.id === entry.id || value?.entryId === entry.id || value === entry.name || value?.name === entry.name), expected,
       `${id} floor ${floor + 1} unlocked`);
   }
-  return { vars, messages, runtime, entries, addNaturalUnlocks, assertLight, get revision() { return revision; } };
+  return { vars, messages, runtime, domains, pools, chatVars, entries, addNaturalUnlocks, assertLight, get revision() { return revision; } };
 }
+
+function rollbackExtension(rollback, journalKey = 'custom_rollback_events') {
+  return { id: 'rollback_archive', evaluate: () => ({}),
+    collectTurnEvents: ({ turnCtx }) => [{ entryId: `entry-${turnCtx.msgId}` }],
+    persistence: { storageMode: 'namespaced', journalKey, rollback, initialState: { seen: [] },
+      journalReducer: (state, event) => ({ seen: [...state.seen, event.entryId] }) } };
+}
+
+function markedRollback(calls, provider) {
+  return (rows, cutoff) => {
+    calls.push({ provider, cutoff });
+    return rows.filter(row => row.floor <= cutoff).map(row => ({ ...row, provider }));
+  };
+}
+
+test('runtime pool rollback executes a private hook at cutoff and saves its result in one transaction', async () => {
+  const f = rollbackRuntimeFixture();
+  const calls = [];
+  f.runtime.astariaApi.domains.register(rollbackExtension(markedRollback(calls, 'runtime')));
+  await f.runtime.syncLatest(true);
+  f.messages.push({ role: 'user', message: '继续。' }, { role: 'assistant', message: '新一楼' });
+  await f.runtime.syncLatest(true);
+  const original = structuredClone(f.vars.custom_rollback_events);
+  assert.deepEqual(original, [{ entryId: 'entry-1', floor: 1 }, { entryId: 'entry-3', floor: 3 }]);
+
+  f.chatVars.host.insertOrAssignVariables({
+    astaria_creature_journal: [{ id: 'wake', op: 'wake', floor: 1, msgId: 1 }, { id: 'wake', op: 'near', floor: 3, msgId: 3 }],
+    astaria_creature_codex: { wake: { msgId: 1, imageUnmasked: true } }
+  }, { type: 'chat' });
+  const options = { creatureEntries: [{ codexId: 'wake', fragments: [{ key: 'appearance' }] }],
+    replayCreature: replayCreatureJournal,
+    storageRegistry: new Map([['rollback_archive', [{ journalKey: 'custom_rollback_events', rollback() {
+      assert.fail('caller registry must not replace the pool private registry');
+    } }]]]) };
+  const revision = f.revision;
+  f.chatVars.run(() => {
+    f.pools.rollbackAfterFloor(f.chatVars, 1, options);
+    assert.equal(f.revision, revision, 'rollback waits for the enclosing transaction to commit');
+    assert.deepEqual(f.chatVars.getStagedView().custom_rollback_events, [{ entryId: 'entry-1', floor: 1, provider: 'runtime' }]);
+    assert.deepEqual(f.vars.custom_rollback_events, original, 'host data stays intact before commit');
+  });
+  assert.deepEqual(calls, [{ provider: 'runtime', cutoff: 1 }]);
+  assert.equal(f.revision, revision + 1, 'all rollback results save in one host write');
+  assert.deepEqual(f.vars.custom_rollback_events, [{ entryId: 'entry-1', floor: 1, provider: 'runtime' }]);
+  assert.deepEqual(f.chatVars.getSnapshot().custom_rollback_events, f.vars.custom_rollback_events);
+  assert.deepEqual(f.vars.astaria_creature_codex.wake, { msgId: 1, imageUnmasked: false }, 'creature replay options reach the vault');
+  assert.deepEqual(f.pools.replay('rollback_archive', f.pools.readJournal('rollback_archive', f.chatVars.getSnapshot(), 1)), { seen: ['entry-1'] });
+});
+
+test('runtime pool replaces same-key hooks through explicit and lazy claims and cleans the active claim on unload', async () => {
+  const f = rollbackRuntimeFixture();
+  const calls = [];
+  const original = rollbackExtension(markedRollback(calls, 'original'));
+  f.runtime.astariaApi.domains.register(original);
+  await f.runtime.syncLatest(true);
+  const rollback = () => f.chatVars.run(() => f.pools.rollbackAfterFloor(f.chatVars, 1));
+
+  const disposeOriginal = f.pools.registerDomainStorage(original.id);
+  const disposeExplicit = f.pools.registerDomainStorage(original.id, rollbackExtension(markedRollback(calls, 'explicit')));
+  disposeOriginal();
+  rollback();
+  assert.deepEqual(calls.pop(), { provider: 'explicit', cutoff: 1 });
+  assert.equal(f.vars.custom_rollback_events[0].provider, 'explicit');
+
+  // Reading resolves the live runtime descriptor and must reclaim its hook even at the same physical key.
+  f.pools.readJournal(original.id, f.chatVars.getSnapshot());
+  disposeExplicit();
+  rollback();
+  assert.deepEqual(calls.pop(), { provider: 'original', cutoff: 1 });
+  assert.equal(f.vars.custom_rollback_events[0].provider, 'original');
+
+  f.domains.registerDomain(rollbackExtension(markedRollback(calls, 'replacement')));
+  rollback();
+  assert.deepEqual(calls.pop(), { provider: 'replacement', cutoff: 1 });
+  assert.equal(f.vars.custom_rollback_events[0].provider, 'replacement');
+
+  // A replacement without a hook must use ordinary floor filtering, never the prior hook.
+  f.domains.registerDomain(rollbackExtension(undefined));
+  f.chatVars.host.insertOrAssignVariables({ custom_rollback_events: [{ floor: 1 }, { floor: 3 }] }, { type: 'chat' });
+  rollback();
+  assert.deepEqual(f.vars.custom_rollback_events, [{ floor: 1 }]);
+  assert.deepEqual(calls, []);
+
+  f.domains.registerDomain(rollbackExtension(markedRollback(calls, 'unloaded')));
+  // Force a different lazy claim so unload must dispose the current registration, not its original handle.
+  f.pools.registerDomainStorage(original.id, rollbackExtension(markedRollback(calls, 'temporary')));
+  f.pools.readJournal(original.id, f.chatVars.getSnapshot());
+  assert.equal(f.runtime.astariaApi.domains.unregister(original.id), true);
+  assert.ok(!f.pools.journalKeys().includes('custom_rollback_events'));
+  const retained = [{ floor: 1 }, { floor: 3 }];
+  f.chatVars.host.insertOrAssignVariables({ custom_rollback_events: retained }, { type: 'chat' });
+  rollback();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(f.vars.custom_rollback_events, retained, 'unloaded journals are preserved and no longer rolled back');
+});
+
+test('pool rollback registries stay isolated between real runtimes with the same journal key', async () => {
+  const left = rollbackRuntimeFixture(), right = rollbackRuntimeFixture();
+  const calls = [];
+  for (const [provider, f] of [['left', left], ['right', right]]) {
+    f.runtime.astariaApi.domains.register(rollbackExtension(markedRollback(calls, provider)));
+    await f.runtime.syncLatest(true);
+  }
+  left.runtime.astariaApi.domains.unregister('rollback_archive');
+  right.chatVars.run(() => right.pools.rollbackAfterFloor(right.chatVars, 1));
+  assert.deepEqual(calls, [{ provider: 'right', cutoff: 1 }]);
+  assert.equal(right.vars.custom_rollback_events[0].provider, 'right');
+  assert.deepEqual(left.vars.custom_rollback_events, [{ entryId: 'entry-1', floor: 1 }]);
+});
 
 test('runtime codex rollback across weather, phenology, plant and material on message deletion and offline reload', async () => {
   for (const eventMode of [true, false]) {
-    const f = rollbackRuntimeFixture(eventMode);
+    const f = rollbackRuntimeFixture();
     // First floor has one permanent manual record in every catalog plus natural floor-one discoveries.
     await f.runtime.syncLatest(true, { skipCodex: true });
     f.addNaturalUnlocks(0);

@@ -1,6 +1,6 @@
 const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createDomainStorageRegistry, registerDomainStorage, domainStorageJournalKeys,
-  resolveDomainJournalKey } = require('./storageAdapter');
-const { loadChasePins, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy } = require('./bridge');
+  resolveDomainJournalKey, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy } = require('./storageAdapter');
+const { loadChasePins } = require('./bridge');
 const { loadCreatureJournal, replayCreatureJournal } = require('./creatureJournal');
 const { domainFrozenDto } = require('./domainRegistry');
 
@@ -8,11 +8,13 @@ function createPoolCodexService(domains, storage, legacy = {}) {
   const poolKey = id => `__astaria_domain_${id}_pool__`;
   const registeredStorage = new Map();
   const storageRegistry = createDomainStorageRegistry();
-  const claimStorage = (id, key, storageMode) => {
-    if (key === undefined || registeredStorage.get(id)?.key === key) return;
-    const remove = registerDomainStorage({ id, journalKey: key, storageMode, descriptorId: id }, storageRegistry);
+  const claimStorage = (id, key, storageMode, rollback) => {
+    const prior = registeredStorage.get(id);
+    if (key === undefined) { prior?.dispose(); return; }
+    if (prior?.key === key && prior.storageMode === storageMode && prior.rollback === rollback) return prior.dispose;
+    const remove = registerDomainStorage({ id, journalKey: key, storageMode, rollback, descriptorId: id }, storageRegistry);
     registeredStorage.get(id)?.dispose();
-    const entry = { key, dispose() {
+    const entry = { key, storageMode, rollback, dispose() {
       remove();
       if (registeredStorage.get(id) === entry) registeredStorage.delete(id);
     } };
@@ -21,10 +23,13 @@ function createPoolCodexService(domains, storage, legacy = {}) {
   };
   const registerStorageFor = (id, descriptor = domains.getDescriptor?.(id)) => {
     const persistence = descriptor?.persistence;
-    return claimStorage(id, resolveDomainJournalKey(id, persistence), persistence?.storageMode || 'legacy-adapter');
+    return claimStorage(id, resolveDomainJournalKey(id, persistence), persistence?.storageMode || 'legacy-adapter', persistence?.rollback);
   };
   if (domains.bindLifecycle) {
-    domains.bindLifecycle(spec => registerStorageFor(spec.id, spec));
+    domains.bindLifecycle(spec => {
+      registerStorageFor(spec.id, spec);
+      return () => registeredStorage.get(spec.id)?.dispose();
+    });
   } else {
     const undo = [];
     try {
@@ -39,7 +44,7 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     const owner = descriptor?.id ?? id;
     const persistence = descriptor?.persistence;
     const key = resolveDomainJournalKey(owner, persistence);
-    claimStorage(owner, key, persistence?.storageMode || 'legacy-adapter');
+    claimStorage(owner, key, persistence?.storageMode || 'legacy-adapter', persistence?.rollback);
     return key;
   }
   function getPoolPolicy(id) {
@@ -84,10 +89,15 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     }
     return { state: replay(id, events), patch: { [key]: events } };
   }
-  return Object.freeze({ getPoolPolicy, patchPolicy, readJournal, replay, stageEvents,
-    registerDomainStorage: registerStorageFor,
-    journalKeys: () => [...new Set([resolveDomainJournalKey('creature'), ...domainStorageJournalKeys(storageRegistry),
-      ...Array.from(registeredStorage.values(), entry => entry.key)])] });
+  function journalKeys() {
+    return [...new Set([resolveDomainJournalKey('creature'), ...domainStorageJournalKeys(storageRegistry),
+      ...Array.from(registeredStorage.values(), entry => entry.key)])];
+  }
+  function rollbackAfterFloor(chatVars, cutoff, options = {}) {
+    return chatVars.rollbackAfterFloor(cutoff, journalKeys(), { ...options, storageRegistry });
+  }
+  return Object.freeze({ getPoolPolicy, patchPolicy, readJournal, replay, stageEvents, journalKeys, rollbackAfterFloor,
+    registerDomainStorage: registerStorageFor });
 }
 
 function createLegacyPoolAdapters(host, creature, prefs, writePreference) {

@@ -529,4 +529,4 @@ function extractBundleHeaderVersion(code) {
   const raw = head.match(/^\/\/\s*@version[ \t]+(\S+)/im)?.[1] || head.match(/SCRIPT_VERSION\s*=\s*['"]([^'"]+)['"]/i)?.[1];
   return parseSemVer(raw)?.tag.slice(1) || null;
 }
-module.exports = { SCRIPT_VERSION, createCdnVersionChecker, DEFAULT_CDN_REPO, SCRIPT_REF_KEY, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, scanHostScript, cleanStaleOverrideOnBoot, persistVersionToHostScriptTree, compareSemver, extractBundleHeaderVersion };
+module.exports = { SCRIPT_VERSION, createCdnVersionChecker, DEFAULT_CDN_REPO, SCRIPT_REF_KEY, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, cleanStaleOverrideOnBoot, persistVersionToHostScriptTree, compareSemver, extractBundleHeaderVersion };

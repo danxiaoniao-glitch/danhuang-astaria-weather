@@ -16,6 +16,7 @@ const {getDomainSignal,resolveSignalOptions,evaluateCustomDomainRule}=require('.
 const {buildPromptText,formatCurrentLandmarkNote,buildCompactSnapshot,getRealismTokenStats}=require('../src/bridge');
 const {createDomainRegistry}=require('../src/domainRegistry');
 const {createPoolCodexService}=require('../src/poolCodexService');
+const {parseW3ResourceEntries,buildRegionalResources,floraMaterialEntryGate}=require('../src/floraMaterialPool');
 const {createTurnCoordinator,createTurnRuntime}=require('../src/turnCoordinator');
 const {createChatVarVault,createSharedPrefsStore,createUiLayoutVault}=require('../src/storageAdapter');
 const {createHostReaders}=require('../src/hostResolver');
@@ -146,6 +147,72 @@ test('A05: migrated geography is narrow across weather, creature, phenomena and 
     assert.equal(evaluatePhenomenaRule(pheno,readSite(s),{}).siteMatches,false);
   }
   assert.equal(evaluateCustomDomainRule({in:{'geo.regions':['storm_desert']}},{envView:aye.environment}).active,true);
+});
+
+test('P0-2: live resource gates follow added, renamed, moved and removed geography after module load',()=>{
+  const leaf='resource_live_leaf', alias='资源试验别名';
+  const legacy={name:'旧资源',domain:'material',fields:{'出现子区':alias}};
+  const at=(regionId,subRegionId)=>({regionId,subRegionId,siteTags:['forest'],month:5,periodId:'noon'});
+  assert.equal(floraMaterialEntryGate(legacy,at('nosgard',leaf)).ok,false);
+  const patch=regionId=>mkPatch({[leaf]:{regionId,name:'新增资源林',keywords:[alias],tags:['forest']}});
+  applyEffectiveGeoPatches([patch('nosgard')]);
+  const parsed=parseW3ResourceEntries(['植物','材料'].map((kind,i)=>({uid:900+i,comment:`[DLC][${kind}][动态${kind}]`,
+    content:`动态${kind}:\n  ${kind}分类: ${kind==='植物'?'奇异植物':'超凡矿物'}\n  出现子区: ${alias}\n  核心定义: 动态地理验收。`})));
+  assert.equal(parsed.all.length,2);
+  const check=(rid,sid,expected)=>{
+    assert.equal(floraMaterialEntryGate(legacy,at(rid,sid)).ok,expected);
+    const result=buildRegionalResources({catalogs:parsed,site:at(rid,sid)});
+    assert.equal(result.all.length,expected?2:0);
+    assert.equal(result.tokenCount,0);assert.equal(result.promptText,'');
+  };
+  check('nosgard',leaf,true);check('nosgard',coast,false);
+  applyEffectiveGeoPatches([patch('beast_steppe')]);
+  check('beast_steppe',leaf,true);
+  applyEffectiveGeoPatches([mkPatch({[leaf]:{regionId:'beast_steppe',name:'改名后的资源林',keywords:['替代别名']}})]);
+  check('beast_steppe',leaf,false);
+  applyEffectiveGeoPatches([]);
+  check('nosgard',leaf,false);
+});
+
+test('P0-2: actual weather location resolver supplies live custom landmark names and aliases to resources',()=>{
+  const catalogs=parseW3ResourceEntries(['植物','材料'].map((kind,i)=>({uid:920+i,comment:`[DLC][${kind}][地标${kind}]`,
+    content:`地标${kind}:\n  ${kind}分类: ${kind==='植物'?'奇异植物':'超凡矿物'}\n  出现城市/区域: ${landmark.name}\n  核心定义: 真实位置验收。`})));
+  const pin={...landmark,id:'lm_resource',regionId:'nosgard',subRegionId:coast,geoMode:'manual'};
+  const resources=(raw,pins)=>buildRegionalResources({catalogs,site:{environment:snapshot(raw,{customLandmarks:pins}).environment}});
+  assert.equal(resources(landmark.name,[pin]).all.length,2);
+  assert.equal(resources(landmark.aliases[0],[pin]).all.length,2,'resolved aliases carry the canonical landmark name');
+  const moved={...pin,regionId:'beast_steppe',subRegionId:'beast_frost'};
+  assert.equal(resources(landmark.name,[moved]).all.length,2);
+  assert.equal(resources(landmark.name,[moved]).regionId,'beast_steppe');
+  const renamed={...moved,name:`${landmark.name}分站`,aliases:[]};
+  assert.equal(resources(renamed.name,[renamed]).all.length,0);
+  assert.equal(resources('白港',[]).all.length,0);
+});
+
+test('P0-2: real landmark CRUD and floor rollback drive exact plant/material place admission',async()=>{
+  const f=makeRuntime(),env=f.api.environment;
+  const catalogs=parseW3ResourceEntries(['植物','材料'].map((kind,i)=>({uid:910+i,comment:`[DLC][${kind}][驻点${kind}]`,
+    content:`驻点${kind}:\n  ${kind}分类: ${kind==='植物'?'奇异植物':'超凡矿物'}\n  出现城市/区域: ${landmark.name}\n  核心定义: 驻点验收。`})));
+  assert.equal(catalogs.all.length,2);
+  assert.ok(catalogs.all.every(row=>!row.geoDenied&&row.admission.reason!=='xsm_rule_error'));
+  const point=await env.createLandmark({...landmark,geoMode:'manual',subRegionId:coast});
+  // Query the live location after a rename; the old literal is still a valid free-form place.
+  const resources=()=>buildRegionalResources({catalogs,site:{environment:snapshot(env.getLandmark(point.id).name).environment}});
+  assert.deepEqual(resources().all.map(row=>row.name).sort(),['驻点材料','驻点植物']);
+  await assert.rejects(env.updateLandmark(point.id,{regionId:'nosgard',subRegionId:'beast_frost'}),{code:'INVALID_BINDING'});
+  await env.updateLandmark(point.id,{subRegionId:'beast_frost'});
+  assert.equal(resources().regionId,'beast_steppe');
+  assert.equal(resources().all.length,2);
+  await env.updateLandmark(point.id,{name:`${landmark.name}分站`,aliases:[]});
+  assert.equal(env.getLandmark(point.id).name,`${landmark.name}分站`);
+  assert.equal(resources().all.length,0,'a longer location name must not satisfy the old landmark');
+  await env.updateLandmark(point.id,{name:landmark.name});
+  assert.equal(resources().all.length,2);
+  f.floor(18);await f.tick();
+  assert.equal(env.getLandmark(point.id),null);
+  // A scope is a name declaration, not a registry of live pins. Once the floor
+  // removes the pin, an unrelated current site cannot retain its cached identity.
+  assert.equal(buildRegionalResources({catalogs,site:{environment:snapshot('白港').environment}}).all.length,0);
 });
 
 test('A06: polygon priority, deterministic overlaps/boundaries, edge snapping and 10k warm lookups',()=>{

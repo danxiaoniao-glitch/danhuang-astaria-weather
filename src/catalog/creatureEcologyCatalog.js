@@ -90,7 +90,6 @@ function normalizeCreatureRarity(raw) {
 function resolveEcologyRarityWeight(entry) {
   return entry.explicitRarityWeight ?? entry.rarityBase ?? ECOLOGY_FREQUENCY_BASE[entry.rarityLabel] ?? 1;
 }
-const GRADE_LABELS = Object.freeze(['普通','优良','稀有','史诗','传说','神话','唯一']);
 const SEASON_NAMES = CALENDAR_OPENING_SEASONS.map(([short])=>short);
 const PERIOD_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label,ecology})=>[id,ecology||label])));
 const SITE_LANDMARKS = { sahra: ['古代星宫'] };

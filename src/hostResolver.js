@@ -1,4 +1,5 @@
-const { VAR_MAGE_BIAS, readNarrativeStoryBody } = require('./bridge');
+const { VAR_MAGE_BIAS } = require('./bridge');
+const { readNarrativeStoryBody } = require('./dossierParser');
 const { parseWorldTime } = require('./calendar');
 const { w3NarrativeOnly } = require('./virtualGreenLight');
 const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');

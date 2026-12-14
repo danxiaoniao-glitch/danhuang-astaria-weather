@@ -11,9 +11,6 @@ const MEMO_STORAGE_VAR_MEMO = 'astaria_weather_memo';
 const MEMO_STORAGE_VAR_CODEX = 'astaria_weather_codex';
 const MEMO_STORAGE_VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 
-function memoStorageGetStorage(host) {
-  return resolveAstariaStorage(host);
-}
 function memoStorageFormatSnapshotTimestamp(t) {
   if (!t) return '';
   const eraPart = t.era ? String(t.era) + '纪元' : '';
@@ -77,7 +74,7 @@ function memoStorageLoadCodex(host, opts) {
 }
 
 function loadFavoriteMemes(host) {
-  const st = memoStorageGetStorage(host);
+  const st = resolveAstariaStorage(host);
   if (!st) return [];
   try {
     const raw = st.getItem(MEMO_STORAGE_FAV_MEMES_KEY);
@@ -96,7 +93,7 @@ function loadFavoriteMemes(host) {
 }
 
 function addFavoriteMeme(host, dataUrl, label) {
-  const st = memoStorageGetStorage(host);
+  const st = resolveAstariaStorage(host);
   const src = String(dataUrl || '').trim();
   if (!st || !src || !/^(?:data:image\/|https?:\/\/|\/)/i.test(src)) return null;
   const cur = loadFavoriteMemes(host);
@@ -125,7 +122,7 @@ function addFavoriteMeme(host, dataUrl, label) {
 }
 
 function removeFavoriteMeme(host, favId) {
-  const st = memoStorageGetStorage(host);
+  const st = resolveAstariaStorage(host);
   const id = String(favId || '').trim();
   if (!st || !id) return [];
   const next = loadFavoriteMemes(host).filter(x => x.id !== id);
@@ -144,7 +141,7 @@ function resolveSaveVaultKey(host, saveLabel) {
 }
 
 function listMemoVaultSnapshots(host) {
-  const st = memoStorageGetStorage(host);
+  const st = resolveAstariaStorage(host);
   if (!st) return [];
   try {
     const raw = st.getItem(MEMO_STORAGE_MEMO_VAULT_KEY);
@@ -158,7 +155,7 @@ function listMemoVaultSnapshots(host) {
 }
 
 function saveMemoVaultSnapshot(host, saveLabel, memoBook) {
-  const st = memoStorageGetStorage(host);
+  const st = resolveAstariaStorage(host);
   if (!st || !memoBook || typeof memoBook !== 'object') return false;
   const entries = memoBook.entries || {};
   const order = Array.isArray(memoBook.order) ? memoBook.order : Object.keys(entries);
@@ -217,7 +214,7 @@ function normalizeSticker(st) {
     return {
       id: String(st.id || (`stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
       kind: 'image',
-      emoji: String(emoji || '🖼️').slice(0, 24),
+      emoji: '贴图',
       src: hasValidSrc ? srcRaw.slice(0, 4200000) : '',
       favId: favIdRaw.slice(0, 48),
       label: String(st.label || '表情包').slice(0, 32),
@@ -300,18 +297,18 @@ function exportMemoDiaryText(memoBook, saveLabel, optsExp) {
     const e = entries[name];
     if (!e) return;
     const tierTag = e.tier ? ` [${e.tier}]` : '';
-    const pinTag = e.pinned ? ' ✦[置顶]' : '';
-    const grpName = (e.groupId && groups[e.groupId] && groups[e.groupId].name) ? ` 📂[${groups[e.groupId].name}]` : '';
+    const pinTag = e.pinned ? ' [置顶]' : '';
+    const grpName = groups[e.groupId]?.name ? ` [分区:${groups[e.groupId].name}]` : '';
     const stamp = [e.firstAt, e.region].filter(Boolean).join(' · ');
-    lines.push(`━━ 📖 ${name}${tierTag}${pinTag}${grpName} ━━`);
+    lines.push(`━━ ${name}${tierTag}${pinTag}${grpName} ━━`);
     if (stamp) lines.push(`记录印记：${stamp}`);
     lines.push(String(e.note || '').trim() || '（此页暂留空白，静待落笔）');
     lines.push('');
   });
 
   if (stickers.length) {
-    lines.push(`━━ 🎨 手札贴纸印记（${stickers.length} 枚） ━━`);
-    lines.push(stickers.map(s => `${s.kind === 'image' ? `[贴图:${s.label || '表情包'}]` : s.emoji}${s.label && s.kind !== 'image' ? `(${s.label})` : ''}@${s.target === 'desk' || s.target === 'jacket' ? '封壳' : s.target}`).join('  '));
+    lines.push(`━━ 手札贴纸印记（${stickers.length} 枚） ━━`);
+    lines.push(stickers.map(s => `${s.kind === 'image' ? `[贴图:${s.label}]` : s.kind === 'text' ? s.emoji : `[贴纸:${s.label || '贴纸'}]`}@${s.target === 'desk' || s.target === 'jacket' ? '封壳' : s.target}`).join('  '));
     lines.push('');
   }
 
@@ -357,15 +354,15 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
   if (!parsed && raw.startsWith('{')) {
     try { parsed = JSON.parse(raw); } catch (e) { /* fallback */ }
   }
-  // 3. Parse hand-edited human-readable "━━ 📖 天象名 ... ━━" diary sections
+  // 3. Parse readable sections without a sync block, including older exported headers.
   if (!parsed) {
     parsed = { entries: {}, order: [], groups: {}, stickers: [] };
-    const secRe = /━━\s*(?:📖\s*)?([^\n\[━]+?)(?:\s*\[[^\]]+\])?(?:\s*[✦⭐]\[置顶\])?(?:\s*📂\[[^\]]+\])?\s*━━\s*\r?\n([\s\S]*?)(?=(?:\r?\n━━\s*|$))/g;
+    const secRe = /━━[ \t]*(?:\u{1F4D6}[ \t]*)?([^\r\n[━]+?)((?:[ \t]*(?:[\u2726\u2B50\u{1F4C2}])?\[[^\]\r\n]+\])*)[ \t]*━━[ \t]*\r?\n([\s\S]*?)(?=\r?\n━━[ \t]*|$)/gu;
     let m;
     while ((m = secRe.exec(raw)) !== null) {
       const name = m[1].trim();
-      if (!name || name.startsWith('🎨')) continue;
-      let body = m[2].trim();
+      if (!name || /^(?:\u{1F3A8}|手札贴纸印记（\d+ 枚）$)/u.test(name)) continue;
+      let body = m[3].trim();
       let firstAt = '';
       let region = '';
       const stampM = /^记录印记[:：]\s*([^\n]+)\r?\n?/.exec(body);
@@ -376,7 +373,7 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
         body = body.slice(stampM[0].length).trim();
       }
       if (body === '（此页暂留空白，静待落笔）') body = '';
-      parsed.entries[name] = { name, firstAt, region, note: body, updatedAt: Date.now() };
+      parsed.entries[name] = { name, firstAt, region, note: body, pinned: m[2].includes('[置顶]'), updatedAt: Date.now() };
       if (!parsed.order.includes(name)) parsed.order.push(name);
     }
   }
@@ -1007,7 +1004,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
       h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' });
     } catch (e) { /* ignore */ }
     // Grant first-time writable pages cleanly ONLY when autoMintMemo is enabled; otherwise keep diary manual & route optional sheets to Inbox
-    const memo = loadMemoBook(h, { unlocked });
+    // Do not prefill this floor's newly unlocked pages without their origin floor.
+    const memo = loadMemoBook(h, cur);
     let memoDirty = false;
     if (!autoMintMemo) {
       if (!memo.manualMode) {
@@ -1122,7 +1120,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
         firstAt: when,
         region: hit.region || where,
         dedupKey,
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        ...(floor != null ? { originFloor: floor } : {})
       });
       if (sheet) {
         curMemo.inbox = [sheet].concat(curMemo.inbox || []).slice(0, 40);
@@ -1139,9 +1138,9 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
 
 module.exports = {
   memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody,
-  normalizeSticker, normalizeInboxItem, recordCodexFromSnapshot, memoStorageLoadCodex, loadCodex: memoStorageLoadCodex, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme,
+  memoStorageFormatSnapshotTimestamp, recordCodexFromSnapshot, memoStorageLoadCodex, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme,
   listMemoVaultSnapshots, saveMemoVaultSnapshot, exportMemoDiaryText, importMemoDiaryText,
-  loadMemoBook, persistMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker,
+  loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker,
   removeMemoSticker, buildTurnKey, ackMemoTurn, tearMemoPage, claimInboxPaper, dismissInboxPaper,
   clearInboxPapers, applyMemoCodexSync, loadMemoShare, setMemoShare, clearMemoShare
 };

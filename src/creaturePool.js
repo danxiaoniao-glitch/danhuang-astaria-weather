@@ -1,8 +1,8 @@
-const { extractNarrativeBodyForCodex } = require('./bridge');
+const { extractNarrativeBodyForCodex } = require('./dossierParser');
 const { readVisibleDossierText } = require('./dossierParser');
 const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 const { poolAdmMatchGeo, poolAdmResolve } = require('./poolAdmission');
-const { biomeLexAffinity } = require('./biomeLexicon');
+const { biomeLexAffinity } = require('./catalog/geoCatalog');
 const { resolveEcologyRarityWeight, PERIOD_LABELS, CREATURE_WILD_SIGHTING_SLICES, SEASON_NAMES } = require('./catalog/creatureEcologyCatalog');
 const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
 const { parseCreatureEntries, readEnvironment, evaluateGates, ecologyPublicFeature, plantRemoteKey, resolveCreaturePhysiologyBody, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,

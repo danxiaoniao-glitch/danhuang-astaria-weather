@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { biomeLexTable, biomeLexResolve, biomeLexScan, biomeLexAffinity } = require('../src/biomeLexicon');
+const { biomeLexTable, biomeLexResolve, biomeLexScan, biomeLexAffinity } = require('../src/catalog/geoCatalog');
 const { poolAdmResolve, poolAdmParseGeo, poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmMatchSky } = require('../src/poolAdmission');
 
 const geo = {

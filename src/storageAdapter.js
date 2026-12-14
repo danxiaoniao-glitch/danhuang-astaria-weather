@@ -2,6 +2,7 @@ const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
 const CREATURE_MODES_KEY = '__astaria_creature_pool_modes__';
 const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
 const { migrateChatVarsOnce } = require('./saveMigration');
+const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 
 // Chat variables are JSON data. Arrays replace whole logs on merge-only hosts.
 function vaultRecord(value) {
@@ -12,6 +13,7 @@ function vaultRecord(value) {
 // and preference schemas. Existing physical keys remain the compatibility layer;
 // declarations only supply their authoritative key/schema metadata.
 const vaultDomainStorageRegistry = new Map();
+const vaultBuiltinStorageRegistry = new Map();
 const vaultStorageSchemaRegistry = new Map();
 
 // Explicit process-level declarations remain defaults; runtime claims belong to the pool only.
@@ -20,15 +22,22 @@ function createDomainStorageRegistry() {
 }
 
 const vaultCreatureJournalKey = 'astaria_creature_journal';
+const vaultCreatureCodexKey = 'astaria_creature_codex';
+const vaultWeatherHistoryKey = 'astaria_weather_history';
+const vaultWeatherCodexKey = 'astaria_weather_codex';
+const vaultWeatherMemoKey = 'astaria_weather_memo';
+const vaultChasePinsKey = 'astaria_weather_chase_pins';
+const vaultLandmarksKey = 'astaria_custom_landmarks';
+const vaultNextTurnCuesKey = 'astaria_next_turn_cues_v1';
 const PENDING_NEAR_INSPECTIONS_KEY = 'astaria_pending_near_v1';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
-  'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables', PENDING_NEAR_INSPECTIONS_KEY,
-  'astaria_book_inject', 'astaria_codex_manual_v1', 'astaria_creature_codex', 'astaria_creature_inject',
-  'astaria_custom_landmarks', 'astaria_material_inject', 'astaria_next_turn_cues_v1',
-  'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_chase_pins',
-  'astaria_weather_codex', 'astaria_weather_eternal_mode', 'astaria_weather_history',
-  'astaria_weather_inject', 'astaria_weather_mage_bias', 'astaria_weather_memo',
+  'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables',
+  PENDING_NEAR_INSPECTIONS_KEY, vaultCreatureCodexKey, vaultWeatherHistoryKey, vaultWeatherCodexKey, vaultWeatherMemoKey,
+  vaultChasePinsKey, vaultLandmarksKey, vaultNextTurnCuesKey,
+  'astaria_book_inject', 'astaria_codex_manual_v1', 'astaria_creature_inject', 'astaria_material_inject',
+  'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_eternal_mode',
+  'astaria_weather_inject', 'astaria_weather_mage_bias',
   'astaria_weather_memo_share', 'astaria_weather_seed', 'astaria_weather_state'
 ]);
 
@@ -76,7 +85,10 @@ function registerDomainStorage(descriptor, scope = vaultDomainStorageRegistry) {
   const storageMode = descriptor.storageMode || descriptor.persistence?.storageMode || 'namespaced';
   const journalKey = [descriptor.journalKey, descriptor.journal?.key, descriptor.persistence?.journalKey]
     .find(key => key !== undefined);
-  const key = resolveDomainJournalKey(id, { storageMode: 'namespaced', journalKey });
+  // Only the private core registry can declare reserved physical keys.
+  const key = scope === vaultBuiltinStorageRegistry ? journalKey : resolveDomainJournalKey(id, { storageMode: 'namespaced', journalKey });
+  const rollback = descriptor.rollback === undefined ? descriptor.persistence?.rollback : descriptor.rollback;
+  if (rollback !== undefined && typeof rollback !== 'function') throw new TypeError(`Invalid storage rollback hook for ${id}`);
   // Keep prior, restorable registrations reserved as well as the active ones.
   const owners = new Map();
   for (const registrations of scope.values()) {
@@ -87,7 +99,7 @@ function registerDomainStorage(descriptor, scope = vaultDomainStorageRegistry) {
     }
   }
   assertDomainJournalKeyOwner(owners, key, id);
-  const normalized = Object.freeze({ ...descriptor, id, journalKey: key, storageMode });
+  const normalized = Object.freeze({ ...descriptor, id, journalKey: key, storageMode, rollback });
   const registrations = scope.get(id) || [];
   registrations.push(normalized);
   scope.set(id, registrations);
@@ -127,6 +139,130 @@ function registerStorageSchema(kind, schema) {
 function getStorageSchema(kind) {
   return vaultStorageSchemaRegistry.get(String(kind || '').trim()) || null;
 }
+
+function vaultRollbackHistory(raw, cutoff) {
+  const rows = Array.isArray(raw) ? raw : Object.entries(raw || {}).map(([id, snapshot]) => ({ msgId: Number(id), snapshot }));
+  return rows.filter(row => row?.snapshot && row.msgId != null && Number(row.msgId) <= cutoff);
+}
+
+function vaultRollbackWeatherCodex(codex, cutoff) {
+  if (!vaultRecord(codex?.unlocked)) return;
+  let changed = false;
+  const unlocked = Object.fromEntries(Object.entries(codex.unlocked).map(([name, val]) => {
+    if (!Array.isArray(val?.storyFloors) || !val.storyFloors.some(floor => Number(floor) > cutoff)) return [name, val];
+    changed = true;
+    const storyFloors = val.storyFloors.filter(floor => Number.isSafeInteger(floor) && floor <= cutoff);
+    const storyHistory = (Array.isArray(val.storyHistory) ? val.storyHistory : []).filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
+    const earliest = storyHistory.reduce((first, row) => !first || row.floor < first.floor ? row : first, null);
+    const sources = { ...val.sources, story: storyFloors.length > 0, memo: Boolean(val.sources?.memo || val.syncedFromMemo), manual: Boolean(val.sources?.manual) };
+    return [name, { ...val, storyFloors, storyHistory, count: storyFloors.length,
+      firstAt: earliest?.firstAt || (sources.story ? val.firstAt : ''), region: earliest?.region || (sources.story ? val.region : ''),
+      sources, revoked: !sources.story && !sources.memo && !sources.manual }];
+  }));
+  if (changed) return { ...codex, unlocked };
+}
+
+function vaultRollbackWeatherMemo(memo, cutoff) {
+  if (!vaultRecord(memo)) return;
+  const entries = { ...memo.entries };
+  let changed = false;
+  const isFuture = entry => entry?.originFloor != null && Number(entry.originFloor) > cutoff;
+  const isFutureKey = key => {
+    const floor = /^(-?\d+)\|/.exec(String(key));
+    return floor && Number(floor[1]) > cutoff;
+  };
+  const removedInboxKeys = new Set();
+  for (const [key, entry] of Object.entries(entries)) {
+    if (isFuture(entry) && !entry.note && !entry.updatedAt && !entry.crossSave) {
+      entries[key] = null;
+      changed = true;
+    }
+  }
+  const next = { ...memo, entries };
+  if (Array.isArray(memo.inbox)) {
+    next.inbox = memo.inbox.filter(item => {
+      // Older repeat slips only carry their floor in the dedup key.
+      if (!isFuture(item) && !(item?.originFloor == null && isFutureKey(item?.dedupKey))) return true;
+      if (item.dedupKey) removedInboxKeys.add(item.dedupKey);
+      changed = true;
+      return false;
+    });
+  }
+  if (Array.isArray(memo.seenInboxKeys)) {
+    // A regeneration may rediscover the same weather on the same floor. Drop
+    // only fingerprints newer than the cutoff, not older acknowledgements.
+    next.seenInboxKeys = memo.seenInboxKeys.filter(key => !removedInboxKeys.has(key) && !isFutureKey(key));
+    changed ||= next.seenInboxKeys.length !== memo.seenInboxKeys.length;
+  }
+  if (/^-?\d+$/.test(String(memo.ackedTurnKey ?? '')) && Number(memo.ackedTurnKey) > cutoff) {
+    next.ackedTurnKey = '';
+    changed = true;
+  }
+  if (changed) {
+    if (Array.isArray(memo.order)) next.order = memo.order.filter(key => entries[key] != null);
+    return next;
+  }
+}
+
+function vaultRollbackPendingNear(rows, cutoff) {
+  if (!Array.isArray(rows) || !rows.some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)) return;
+  return rows.filter(row => row?.requestedAtFloor <= cutoff).map(row => {
+    if (!(row.resolvedAtFloor > cutoff)) return row;
+    const { resolvedAtFloor, status, ...pending } = row;
+    return { ...pending, status: 'pendingNear' };
+  });
+}
+
+function vaultRollbackCues(rows, cutoff) {
+  const isFuture = row => row?.status === 'consumed' && row.consumedAtMsgId > cutoff;
+  if (!Array.isArray(rows) || !rows.some(isFuture)) return;
+  return rows.map(row => {
+    if (!isFuture(row)) return row;
+    const { consumedAtMsgId, deliveryId, ...queued } = row;
+    return { ...queued, status: 'queued' };
+  });
+}
+
+function vaultRollbackChasePins(pins, cutoff) {
+  if (Array.isArray(pins?.items)) return { ...pins, items: pins.items.filter(item => Number(item?.activeFromMsgId ?? 0) <= cutoff) };
+}
+
+function vaultRollbackLandmarks(landmarks, cutoff) {
+  if (!Array.isArray(landmarks?.items)) return;
+  const items = landmarks.items.filter(row => row?.pinnedPermanent === true || Number.isSafeInteger(row?.createdAtMsgId) && row.createdAtMsgId <= cutoff);
+  if (items.length !== landmarks.items.length) return { ...landmarks, items };
+}
+
+function vaultRollbackCreatureCodex(prior, cutoff, { read, creatureEntries, replayCreature }) {
+  if (typeof replayCreature !== 'function' || !Array.isArray(creatureEntries) || !creatureEntries.length) return;
+  const events = read(vaultCreatureJournalKey);
+  const unlocked = replayCreature(vaultRollbackJournal(events, cutoff) ?? [], creatureEntries)?.unlocked ?? {};
+  // Tombstone retired card IDs on merge-only hosts, not the legacy `unlocked` container.
+  const cards = vaultRecord(prior?.unlocked) && !Object.hasOwn(prior.unlocked, 'msgId') ? prior.unlocked : prior;
+  return Object.fromEntries([
+    ...Object.keys(cards || {}).filter(id => !Object.hasOwn(unlocked, id)).map(id => [id, null]),
+    ...Object.entries(unlocked).map(([id, value]) => [id, {
+      msgId: value.msgId,
+      ...(typeof value.imageUnmasked === 'boolean' || typeof cards?.[id]?.imageUnmasked === 'boolean'
+        ? { imageUnmasked: value.imageUnmasked === true } : {})
+    }])
+  ]);
+}
+
+function vaultRollbackJournal(rows, cutoff) {
+  if (Array.isArray(rows)) return rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
+}
+
+for (const [id, journalKey, rollback] of [
+  ['weather_history', vaultWeatherHistoryKey, vaultRollbackHistory],
+  ['weather_codex', vaultWeatherCodexKey, vaultRollbackWeatherCodex],
+  ['weather_memo', vaultWeatherMemoKey, vaultRollbackWeatherMemo],
+  ['pending_near', PENDING_NEAR_INSPECTIONS_KEY, vaultRollbackPendingNear],
+  ['next_turn_cues', vaultNextTurnCuesKey, vaultRollbackCues],
+  ['weather_chase', vaultChasePinsKey, vaultRollbackChasePins],
+  ['landmarks', vaultLandmarksKey, vaultRollbackLandmarks],
+  ['creature_codex', vaultCreatureCodexKey, vaultRollbackCreatureCodex]
+]) registerDomainStorage({ id, journalKey, rollback, storageMode: 'legacy-adapter' }, vaultBuiltinStorageRegistry);
 
 function vaultDropsKeys(previous, next) {
   return vaultRecord(previous) && vaultRecord(next) && Object.keys(previous).some(key =>
@@ -273,89 +409,36 @@ function createChatVarVault(host) {
     return result;
   }
 
-  function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal'], options = {}) {
-    if(!Array.isArray(journalKeys)){
-      options=journalKeys||{};
-      journalKeys=['astaria_creature_journal'];
-    }
-    const {creatureEntries=[],replayCreature}=options;
+  function rollbackAfterFloor(cutoff, keysOrOptions, options) {
     if (!active) throw new Error('Floor rollback requires a chat transaction');
-    for (const key of journalKeys) validateDomainJournalKey(key, key === vaultCreatureJournalKey ? 'creature' : undefined);
+    const explicitKeys = Array.isArray(keysOrOptions) ? keysOrOptions : null;
+    const opts = (explicitKeys ? options : keysOrOptions ?? options) || {};
+    // Older callers pass a list of journal keys; an empty list skips custom
+    // journals but always rewinds the independently registered core ledgers.
+    const descriptors = listDomainStorageDescriptors(opts.storageRegistry);
+    const hooks = new Map(descriptors.map(({ journalKey, rollback }) => [journalKey, rollback]));
+    const keys = new Set(explicitKeys ?? [vaultCreatureJournalKey, ...hooks.keys()]);
+    for (const key of keys) validateDomainJournalKey(key, key === vaultCreatureJournalKey ? 'creature' : undefined);
+
     const vars = chatHost.getVariables(scope);
-    const raw = vars.astaria_weather_history;
-    const history = Array.isArray(raw) ? raw : Object.entries(raw || {}).map(([id, snapshot]) => ({ msgId: Number(id), snapshot }));
-    const patch = { astaria_weather_history: history.filter(row => row?.snapshot && row.msgId != null && Number(row.msgId) <= cutoff) };
-    const codex = vars.astaria_weather_codex;
-    if (codex?.unlocked && typeof codex.unlocked === 'object') {
-      const unlocked = {};
-      let codexDirty = false;
-      for (const [name, val] of Object.entries(codex.unlocked)) {
-        if (!val || typeof val !== 'object' || !Array.isArray(val.storyFloors) || !val.storyFloors.some(f => Number(f) > cutoff)) {
-          unlocked[name] = val;
-          continue;
-        }
-        codexDirty = true;
-        const nextFloors = val.storyFloors.filter(f => Number.isSafeInteger(f) && f <= cutoff);
-        const nextHistory = (Array.isArray(val.storyHistory) ? val.storyHistory : []).filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
-        const earliest = nextHistory.slice().sort((a, b) => a.floor - b.floor)[0];
-        const sources = { ...(val.sources || {}), story: nextFloors.length > 0, memo: Boolean(val.sources?.memo), manual: Boolean(val.sources?.manual) };
-        unlocked[name] = { ...val, storyFloors: nextFloors, storyHistory: nextHistory, count: nextFloors.length,
-          firstAt: earliest?.firstAt || (nextFloors.length ? val.firstAt : ''), region: earliest?.region || (nextFloors.length ? val.region : ''),
-          sources, revoked: !sources.story && !sources.memo && !sources.manual };
+    const patch = {};
+    function stage(key, next) {
+      if (typeof next?.then === 'function') {
+        // A rejected promise must not escape as an unhandled rejection.
+        Promise.resolve(next).catch(() => {});
+        throw new TypeError(`Storage rollback hook for ${key} must be synchronous`);
       }
-      if (codexDirty) patch.astaria_weather_codex = { ...codex, unlocked };
+      if (next !== undefined) patch[key] = next;
     }
-    const memo = vars.astaria_weather_memo;
-    if (memo && typeof memo === 'object') {
-      const entries = { ...(memo.entries || {}) };
-      let memoDirty = false;
-      for (const [key, entry] of Object.entries(entries)) {
-        if (entry && entry.originFloor != null && Number(entry.originFloor) > cutoff && !entry.note && !entry.updatedAt && !entry.crossSave) {
-          entries[key] = null;
-          memoDirty = true;
-        }
-      }
-      const hasStaleInbox = Array.isArray(memo.inbox) && memo.inbox.some(item => item && item.originFloor != null && Number(item.originFloor) > cutoff);
-      if (hasStaleInbox) memoDirty = true;
-      if (memoDirty) {
-        const inbox = Array.isArray(memo.inbox) ? memo.inbox.filter(item => !(item && item.originFloor != null && Number(item.originFloor) > cutoff)) : memo.inbox;
-        const nextMemo = { ...memo, entries };
-        if (Array.isArray(memo.inbox)) nextMemo.inbox = inbox;
-        if (Array.isArray(memo.order)) nextMemo.order = memo.order.filter(key => entries[key] != null);
-        patch.astaria_weather_memo = nextMemo;
-      }
+    for (const key of keys) {
+      const rollback = hooks.get(key);
+      // Some registered journals use custom names not tracked by the chat cache.
+      stage(key, rollback ? rollback(vaultCacheClone(vars[key]), cutoff) : vaultRollbackJournal(vars[key], cutoff));
     }
-    for (const key of journalKeys) {
-      const rows = vars[key];
-      if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
-    }
-    const reservations = vars[PENDING_NEAR_INSPECTIONS_KEY];
-    if (Array.isArray(reservations) && reservations.some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)) {
-      patch[PENDING_NEAR_INSPECTIONS_KEY] = reservations.filter(row => row?.requestedAtFloor <= cutoff).map(row => {
-        if (!(row.resolvedAtFloor > cutoff)) return row;
-        const { resolvedAtFloor, status, ...pending } = row;
-        return { ...pending, status: 'pendingNear' };
-      });
-    }
-    const cues=vars.astaria_next_turn_cues_v1;
-    if(Array.isArray(cues)&&cues.some(row=>row?.status==='consumed'&&row.consumedAtMsgId>cutoff)) {
-      patch.astaria_next_turn_cues_v1=cues.map(row=>{
-        if(row?.status!=='consumed'||!(row.consumedAtMsgId>cutoff))return row;
-        const {consumedAtMsgId,deliveryId,...queued}=row;
-        return {...queued,status:'queued'};
-      });
-    }
-    const pins=vars.astaria_weather_chase_pins;
-    if(pins&&Array.isArray(pins.items))patch.astaria_weather_chase_pins={...pins,items:pins.items.filter(item=>Number(item?.activeFromMsgId??0)<=cutoff)};
-    const landmarks=vars.astaria_custom_landmarks;
-    if(Array.isArray(landmarks?.items)) {
-      const items=landmarks.items.filter(l=>l?.pinnedPermanent===true||Number.isSafeInteger(l?.createdAtMsgId)&&l.createdAtMsgId<=cutoff);
-      if(items.length!==landmarks.items.length)patch.astaria_custom_landmarks={...landmarks,items};
-    }
-    if(typeof replayCreature==='function'&&Array.isArray(creatureEntries)&&creatureEntries.length){
-      const events=patch.astaria_creature_journal??vars.astaria_creature_journal??[];
-      const replayed=replayCreature(events,creatureEntries);
-      patch.astaria_creature_codex=Object.fromEntries(Object.entries(replayed?.unlocked||{}).map(([id,value])=>[id,{msgId:value.msgId}]));
+    const context = { creatureEntries: opts.creatureEntries, replayCreature: opts.replayCreature,
+      read: key => Object.hasOwn(patch, key) ? patch[key] : vars[key] };
+    for (const { journalKey, rollback } of listDomainStorageDescriptors(vaultBuiltinStorageRegistry)) {
+      stage(journalKey, rollback(vars[journalKey], cutoff, context));
     }
     chatHost.insertOrAssignVariables(patch, scope);
   }
@@ -365,7 +448,6 @@ function createChatVarVault(host) {
     run,
     rollbackAfterFloor,
     invalidate: invalidateChatReadCache,
-    clearChatCache: invalidateChatReadCache,
     getSnapshot: () => chatHost.getVariables({ type: 'chat' }),
     getStagedView: () => active ? chatHost.getVariables({ type: 'chat' }) : cachedChatVariables(),
     getRevision({ refreshSource = false } = {}) {
@@ -424,10 +506,6 @@ function vaultCloneChatView(value) {
   for (const key of Object.keys(out)) if (vaultCacheOwnedKey(key)) out[key] = vaultCacheClone(out[key]);
   return out;
 }
-function vaultClone(value) {
-  return vaultCacheClone(value);
-}
-
 // Keep existing physical keys intact. UI reads local storage before top storage;
 // backend settings historically do the reverse.
 function resolveAstariaStorage(host, localFirst = false) {
@@ -692,7 +770,7 @@ function createJsonPreferences(storage) {
   };
 }
 
-// Legacy bridge preferences are kept in this adapter so storage has one boundary.
+// Legacy preference keys and persisted formats stay unchanged.
 const STORAGE_REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const STORAGE_WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 const STORAGE_CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
@@ -716,18 +794,15 @@ function storageAdapterWriteJson(host, key, memoryKey, value, limit) {
   try { const st = getBridgeStorage(h); if (st && typeof st.setItem === 'function') st.setItem(key, JSON.stringify(clean)); } catch (e) {}
   return clean;
 }
-function storageAdapterParseBracketPair(value) {
-  const raw = String(value || '『』').trim();
-  const pairs = {'『』':['『','』'],'「」':['「','」'],'【】':['【','】'],'[]':['[',']']};
-  if (pairs[raw]) return { raw: raw, open: pairs[raw][0], close: pairs[raw][1] };
-  const chars = Array.from(raw.replace(/\s+/g, ''));
-  if (chars.length === 2) return { raw: chars.join(''), open: chars[0], close: chars[1] };
-  return { raw: '『』', open: '『', close: '』' };
+function storageAdapterWeatherBracket(value) {
+  const raw = String(value || '').replace(/\s+/g, '');
+  // Persisted preferences historically accept exactly two characters.
+  return Array.from(raw).length === 2 ? resolveWeatherBracket(raw).raw : DEFAULT_WEATHER_BRACKET;
 }
 function loadRealismMode(host) { try { return getBridgeStorage(host)?.getItem(STORAGE_REALISM_MODE_KEY) === 'realism' ? 'realism' : 'atmosphere'; } catch (e) { return 'atmosphere'; } }
 function saveRealismMode(host, mode) { const next = mode === 'realism' ? 'realism' : 'atmosphere'; try { getBridgeStorage(host)?.setItem(STORAGE_REALISM_MODE_KEY, next); } catch (e) {} return next; }
-function loadWeatherBracket(host) { try { return storageAdapterParseBracketPair(getBridgeStorage(host)?.getItem(STORAGE_WEATHER_BRACKET_KEY)).raw; } catch (e) { return '『』'; } }
-function saveWeatherBracket(host, spec) { const next = storageAdapterParseBracketPair(spec).raw; try { getBridgeStorage(host)?.setItem(STORAGE_WEATHER_BRACKET_KEY, next); } catch (e) {} return next; }
+function loadWeatherBracket(host) { try { return storageAdapterWeatherBracket(getBridgeStorage(host)?.getItem(STORAGE_WEATHER_BRACKET_KEY)); } catch { return DEFAULT_WEATHER_BRACKET; } }
+function saveWeatherBracket(host, spec) { const next = storageAdapterWeatherBracket(spec); try { getBridgeStorage(host)?.setItem(STORAGE_WEATHER_BRACKET_KEY, next); } catch {} return next; }
 function loadContinentBrief(host) { try { const v = getBridgeStorage(host)?.getItem(STORAGE_CONTINENT_BRIEF_KEY); return v === '1' || v === 'true'; } catch (e) { return false; } }
 function saveContinentBrief(host, enabled) { const next = enabled !== false; try { getBridgeStorage(host)?.setItem(STORAGE_CONTINENT_BRIEF_KEY, next ? '1' : '0'); } catch (e) {} return next; }
 function loadSubRegionBrief(host) { try { const v = getBridgeStorage(host)?.getItem(STORAGE_SUBREGION_BRIEF_KEY); return v !== '0' && v !== 'false'; } catch (e) { return true; } }
@@ -745,4 +820,4 @@ function clearMutedPool(host) { return saveMutedPool(host, []); }
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { PENDING_NEAR_INSPECTIONS_KEY, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, registerStorageSchema, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { PENDING_NEAR_INSPECTIONS_KEY, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };

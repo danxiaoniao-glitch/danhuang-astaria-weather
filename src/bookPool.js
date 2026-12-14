@@ -80,6 +80,7 @@ function createBookDomain() {
     wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
       .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id))
       .map(entry => ({ domain: 'book', entry })),
+    projectCodex: ({ catalog, occultEnabled }) => ({ books: catalog?.books || [], occultEnabled }),
     projectCatalog: ({ catalog, snapshot }) => bookPoolCatalog(catalog.books.map(entry => ({ ...entry,
       isPublishedToday: !snapshot?.awaitingWorldTime && isBookPublishedToday(entry.publishSchedule, snapshot?.time)
     })))

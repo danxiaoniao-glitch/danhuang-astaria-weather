@@ -1,4 +1,5 @@
-const { expandWorldbookPackRows, readWorldbookRowTitle } = require('./lorePack');
+const { expandWorldbookPackRows } = require('./lorePack');
+const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { classifyWorldbookEntry, w3ReadDossier, rememberLoreAuthorSource } = require('./loreScanner');
 const { poolAdmParseGeo, poolAdmResolve, poolAdmResourceWeight } = require('./poolAdmission');
 const { getEffectiveGeo } = require('./effectiveGeo');

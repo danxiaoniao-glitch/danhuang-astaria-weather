@@ -7,6 +7,8 @@ const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 const { buildImpactIndex, collectImpactContributions } = require('../src/impactBridge');
 const { buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
 const { estimateTextTokens } = require('../src/bridge');
+const { poolAdmParseGeo, poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods } = require('../src/poolAdmission');
+const { getEffectiveGeo } = require('../src/effectiveGeo');
 
 const { worldbook, editPackedDossier } = require('./pack5in1_turn_fixture');
 const catalogs = parseW3ResourceEntries(worldbook);
@@ -80,6 +82,85 @@ test('plant geography and season stay hard while declared terrain is soft', () =
   assert.equal(floraMaterialEntryGate(crystal, { ...crystalSite,
     regionId: 'sahra', subRegionId: 'sahra_dunes', siteName: '沙漠腹地' }).ok, true);
   assert.equal(floraMaterialEntryGate(crystal, site({ siteName: '风蚀荒原' })).ok, false);
+});
+
+test('P0-2: V2 include tiers stay a union and exclusions override every branch', () => {
+  const fields = { '出现大区': 'nosgard', '出现子区': 'beast_frost', '出现城市/区域': '测试营地',
+    '排除子区': 'nosgard_windcut', '排除地点': '封闭营地' };
+  const geoScope = poolAdmParseGeo(fields, getEffectiveGeo());
+  assert.deepEqual(geoScope.unresolved, []);
+  assert.deepEqual(geoScope.places.find(row => row.term === '测试营地').parents, []);
+  const cases = [
+    [site({ subRegionId: 'nosgard_whiteport', siteName: '白港' }), true],
+    [site({ regionId: 'beast_steppe', subRegionId: 'beast_frost', siteName: '别处' }), true],
+    [site({ regionId: 'augustium', subRegionId: 'augustium_capital', siteName: '测试营地' }), true],
+    [site({ siteName: '测试营地' }), false],
+    [site({ subRegionId: 'nosgard_whiteport', siteName: '封闭营地' }), false],
+    [site({ regionId: 'augustium', subRegionId: 'augustium_capital', siteName: '测试营地分站' }), false],
+    [site({ regionId: 'augustium', subRegionId: 'augustium_capital', siteName: '别处' }), false]
+  ];
+  for (const domain of ['plant','material']) for (const [localSite, expected] of cases) {
+    const entry = { name: domain, domain, fields, geoScope };
+    assert.equal(floraMaterialEntryGate(entry, localSite).ok, expected, `${domain}:${localSite.siteName}`);
+  }
+  const unknown = poolAdmParseGeo({ '出现子区': '尚不存在的子区' }, getEffectiveGeo());
+  assert.deepEqual(unknown.unresolved, ['尚不存在的子区']);
+  assert.equal(poolAdmMatchGeo(unknown, site()), false);
+  const knownPlace = poolAdmParseGeo({ '出现城市/区域': '白港' }, getEffectiveGeo());
+  assert.equal(poolAdmMatchGeo(knownPlace, site({ siteName: '白港' })), false, 'a known city retains its parent constraint');
+  assert.equal(poolAdmMatchGeo(knownPlace, { regionId:'nosgard', subRegionId:'nosgard_whiteport', raw:'白港' }), true);
+});
+
+test('P0-2: place-only dossiers enter the real plant random pool and material candidate pool', () => {
+  const catalogs = parseW3ResourceEntries(['植物','材料'].map((kind,i) => ({uid:950+i,
+    comment:`[DLC][${kind}][营地${kind}]`,
+    content:`营地${kind}:\n  ${kind}分类: ${kind==='植物'?'奇异植物':'超凡矿物'}\n  出现城市/区域: 玩家营地\n  核心定义: 地标资源。`})));
+  assert.equal(catalogs.all.length,2);
+  assert.equal(catalogs.plants[0].admission.poolEligible,true);
+  const at = name => buildRegionalResources({catalogs,site:site({siteName:name,isOutdoor:true,gateMode:'wild'})});
+  const matched = at('玩家营地');
+  assert.equal(matched.all.length,2);
+  assert.equal(matched.plantPoolSummary.randomPoolCount,1);
+  assert.equal(matched.plants[0].probability,0.34);
+  assert.equal(at('玩家营地分站').all.length,0);
+  assert.equal(at('营地').all.length,0);
+});
+
+test('P0-2: legacy geography intersects tiers with exact places and keeps material terrain hard', () => {
+  const entry = { name:'旧卡', domain:'material', regionIds:['nosgard'], subRegionIds:['nosgard_windcut'],
+    fields:{ '出现城市/区域':'临时营地', '出现地貌':'森林' } };
+  assert.equal(floraMaterialEntryGate(entry, site({siteName:'临时营地'})).ok, true);
+  for (const overrides of [
+    {regionId:'beast_steppe'}, {subRegionId:'nosgard_whiteport'}, {siteName:'临时营地分站'},
+    {siteName:'营地'}, {siteTags:['desert']}
+  ]) assert.equal(floraMaterialEntryGate(entry, site({siteName:'临时营地',...overrides})).ok, false);
+  assert.equal(floraMaterialEntryGate({...entry,domain:'plant'},site({siteName:'临时营地',siteTags:['desert']})).ok,true);
+  const excluded={...entry,fields:{...entry.fields,'排除地点':'临时营地'}};
+  assert.equal(floraMaterialEntryGate(excluded,site({siteName:'临时营地'})).ok,false);
+});
+
+test('P0-2: shared time parsers retain strict V2 and explicit legacy compatibility', () => {
+  assert.deepEqual(poolAdmMonths('11月至2月、排除12月'),{
+    declared:true,allowedMonths:[11,12,1,2],excludedMonths:[12],valid:true
+  });
+  assert.deepEqual(poolAdmMonths([1,3]),{declared:true,allowedMonths:[1,3],excludedMonths:[],valid:true});
+  for (const value of [[0,13], ['oops'], '13月', '5月、未知']) assert.equal(poolAdmMonths(value).valid,false);
+  assert.equal(poolAdmMonths('春夏').valid,false);
+  assert.deepEqual(poolAdmMonths('春夏',{legacy:true}).allowedMonths,[1,2,3,4,5,6]);
+  assert.deepEqual(poolAdmPeriods(['清晨','夜晚']).allowedPeriods,['morning','night']);
+  assert.equal(poolAdmPeriods(['night','错误时段']).valid,false);
+  assert.deepEqual(poolAdmPeriods('仅在黄昏时段').allowedPeriods,['dusk']);
+  assert.deepEqual(poolAdmPeriods('午后开放',{legacy:true}).allowedPeriods,['noon']);
+  const legacy={name:'旧时令材料',domain:'material',fields:{'时令':'冬','出现时段':'午后开放'}};
+  assert.equal(floraMaterialEntryGate(legacy,site({month:11,periodId:'noon'})).ok,true);
+  assert.equal(floraMaterialEntryGate(legacy,site({month:3,periodId:'noon'})).ok,false);
+  assert.equal(floraMaterialEntryGate(legacy,site({month:11,periodId:'night'})).ok,false);
+  const strict={name:'V2时令',domain:'plant',fields:{'出现大区':'全大陆','时令':'11月至2月、排除12月'},
+    geoScope:poolAdmParseGeo({'出现大区':'全大陆'},getEffectiveGeo())};
+  assert.equal(floraMaterialEntryGate(strict,site({month:1})).ok,true);
+  assert.equal(floraMaterialEntryGate(strict,site({month:12})).ok,false);
+  assert.equal(floraMaterialEntryGate({...strict,months:[1,13]},site({month:1})).ok,false);
+  assert.equal(floraMaterialEntryGate({...strict,periods:['night','未知']},site({month:1})).ok,false);
 });
 
 test('growth prose alone is not a structural period restriction (D9)', () => {

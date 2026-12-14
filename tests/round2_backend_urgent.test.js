@@ -4,7 +4,7 @@ const { parseImpactDirectives, buildImpactIndex, collectImpactContributions } = 
 const { computeCreaturePool } = require('../src/creaturePool');
 const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
 const { buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
-const { loadOccultSystemEnabled, saveOccultSystemEnabled } = require('../src/bridge');
+const { resolveOccultSystemEnabled, loadOccultSystemEnabled, saveOccultSystemEnabled } = require('../src/bridge');
 const { getBridgeStorage, createSharedPrefsStore, createUiLayoutVault } = require('../src/storageAdapter');
 
 const baseSnapshot = (mode = 'wild') => ({ seed: 'urgent', poolGateMode: mode, location: { regionId: 'kemosh', siteName: '灼脊火山带' }, time: { totalSlots: 10 }, environment: { location: { regionId: 'kemosh', siteName: '灼脊火山带', sanctuary: mode === 'sanctuary' }, ecology: { gateMode: mode } } });
@@ -86,6 +86,19 @@ test('occult bridge defaults false and honors explicit boolean/string compatibil
   assert.equal(saveOccultSystemEnabled(host, undefined), false);
   assert.equal(saveOccultSystemEnabled({ getVariables: () => ({ astaria_occult_system_enabled: true }) }, true), true);
   assert.equal(getBridgeStorage({ localStorage: store }), store);
+  assert.equal(loadOccultSystemEnabled({ getVariables() { throw new Error('unavailable'); } }), false);
+});
+
+test('shared occult resolver honors chat booleans and evaluates fallback only when needed', () => {
+  let fallbackCalls = 0;
+  const fallback = () => { fallbackCalls++; return true; };
+  assert.equal(resolveOccultSystemEnabled({ astaria_occult_system_enabled: false }, fallback), false);
+  assert.equal(resolveOccultSystemEnabled({ astaria_occult_system_enabled: true }, fallback), true);
+  assert.equal(fallbackCalls, 0);
+  assert.equal(resolveOccultSystemEnabled({ astaria_occult_system_enabled: 'true' }, false), false);
+  assert.equal(resolveOccultSystemEnabled({}, true), true);
+  assert.equal(resolveOccultSystemEnabled(null, fallback), true);
+  assert.equal(fallbackCalls, 1);
 });
 
 test('coordinator passes collected real impact into the creature domain pool', () => {

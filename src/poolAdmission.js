@@ -1,5 +1,7 @@
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
+const { CALENDAR_OPENING_SEASONS } = require('./catalog/calendarCatalog');
+const { FLORA_MATERIAL_PERIOD_ALIASES } = require('./catalog/creatureEcologyCatalog');
 
 // W3 V2.1 shared pool admission and declaration parsers. Pure: no IO, random state, or domain imports.
 const poolAdmOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);
@@ -34,7 +36,9 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
   }
   const unrestricted=(!regions.length&&!subs.length&&!places.length)
     || [...regions,...subs].some(x=>x.token==='全大陆')||places.some(x=>x.term==='全大陆');
-  const unresolved=[...regions,...subs].filter(x=>!x.id&&x.token!=='全大陆').map(x=>x.token).concat(places.filter(x=>!x.parents.length&&x.term!=='全大陆').map(x=>x.term));
+  // A player landmark is a free-form place, not a missing region or leaf. Its
+  // exact name is checked against the current site, without a cached binding.
+  const unresolved=[...regions,...subs].filter(x=>!x.id&&x.token!=='全大陆').map(x=>x.token);
   const wholeRegionIds=unrestricted?allRegions:poolAdmUnique(regions.map(x=>x.id));
   const regionIds=poolAdmUnique([...wholeRegionIds,...subs.map(x=>effectiveGeo.subRegionById?.[x.id]?.regionId),...places.flatMap(p=>p.parents.map(x=>x.regionId))]);
   const subRegionIds=poolAdmUnique(subs.map(x=>x.id).filter(Boolean));
@@ -45,7 +49,7 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
   const localLabels=tokens=>Object.freeze(poolAdmUnique(tokens.filter(token=>token!=='全大陆')));
   const authoredGeo=Object.freeze({regions:localLabels(regionTokens),subRegions:localLabels(subRegionTokens),places:localLabels(placeTokens),
     macroScopes:Object.freeze([...regionTokens,...subRegionTokens,...placeTokens].includes('全大陆')?['全大陆']:[])});
-  return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved),authoredGeo});
+  return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmUnique([...poolAdmList(fields['排除城市/区域']),...poolAdmList(fields['排除地点'])]),unresolved:poolAdmUnique(unresolved),authoredGeo});
 }
 function poolAdmMatchGeo(scope,site={}){
   if(!scope)return true;
@@ -64,8 +68,24 @@ function poolAdmMatchGeo(scope,site={}){
   if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;
   return scope.places?.some(p=>hasTerm(p.term)&&(!p.parents.length||(!site.ambiguousLocation&&p.parents.some(x=>x.regionId===rid&&x.subRegionId===sid))))||false;
 }
-function poolAdmMonths(value){
+function poolAdmMonths(value,{legacy=false}={}){
+  if(Array.isArray(value)){
+    const months=value.map(Number), valid=months.every(n=>Number.isInteger(n)&&n>=1&&n<=12);
+    return Object.freeze({declared:value.length>0,allowedMonths:poolAdmUnique(months.filter(n=>Number.isInteger(n)&&n>=1&&n<=12)),excludedMonths:[],valid});
+  }
   const text=poolAdmText(value); if(!text||/^(?:全年皆可|全年|不限)$/.test(text))return Object.freeze({declared:Boolean(text),allowedMonths:[],excludedMonths:[],valid:true});
+  if(legacy){
+    if(/^(?:无|全地貌|全大陆|大陆任意|无限制)$/.test(text)||/全年|四季皆|不依四季|无固定季节/.test(text))
+      return Object.freeze({declared:true,allowedMonths:[],excludedMonths:[],valid:true});
+    const months=[];
+    for(const [,rawA,rawB] of text.matchAll(/(?:^|[^\d])(-?\d{1,2})\s*(?:至|到|~|～|-|—)\s*(-?\d{1,2})\s*月/g)){
+      const a=Number(rawA),b=Number(rawB);if(a<1||a>12||b<1||b>12)continue;
+      for(let n=a;;n=n%12+1){months.push(n);if(n===b)break;}
+    }
+    for(const [,raw] of text.matchAll(/(?:^|[^\d])(?:-)?(\d{1,2})\s*月/g)){const n=Number(raw);if(n>=1&&n<=12)months.push(n);}
+    if(!months.length)CALENDAR_OPENING_SEASONS.forEach(([label],i)=>{if(text.includes(label))months.push(i*3+1,i*3+2,i*3+3);});
+    return Object.freeze({declared:true,allowedMonths:poolAdmUnique(months),excludedMonths:[],valid:months.length>0});
+  }
   const allowed=[],excluded=[];
   let valid=true, target=allowed;
   for (const raw of text.split(/[、,;；]/)) {
@@ -83,10 +103,16 @@ function poolAdmMonths(value){
   }
   return Object.freeze({declared:true,allowedMonths:poolAdmUnique(allowed),excludedMonths:poolAdmUnique(excluded),valid});
 }
-function poolAdmPeriods(value){
+function poolAdmPeriods(value,{legacy=false}={}){
   const text=poolAdmText(value);
   const map=xsmYamlLexicon.enums.period.read;
   if(!text||/^(?:无|昼夜皆可|昼夜不息)$/.test(text))return Object.freeze({declared:Boolean(text),allowedPeriods:[],valid:true});
+  if(legacy&&!Array.isArray(value)){
+    if(/^(?:不限|全地貌|全大陆|大陆任意|全年|全年皆可|无限制)$/.test(text)||/昼夜皆可|昼夜不息|无关何时/.test(text))
+      return Object.freeze({declared:true,allowedPeriods:[],valid:true});
+    const periods=poolAdmUnique(Object.entries(FLORA_MATERIAL_PERIOD_ALIASES).filter(([label])=>text.includes(label)).map(([,id])=>id));
+    return Object.freeze({declared:true,allowedPeriods:periods.includes('all')?[]:periods,valid:periods.length>0});
+  }
   const tokens=poolAdmList(text);
   const matches=tokens.map(raw=>{
     const token=raw.replace(/^(?:仅限|仅在|只在|仅|在)/,'').replace(/(?:时段|期间)$/,'');
@@ -139,7 +165,7 @@ function poolAdmResolve(entry,domainSpec={}){
   else if(/^(周期固定|星历固定)$/.test(ex)&&domain==='weather'&&entry.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
   else if(ex){channel='codex_only';reason='unsupported_channel';scheduleKind='none';}
   else if(!plant&&(domain==='material'||domainSpec.defaultChannel==='impact_only')){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
-  else if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.some(p=>p.parents.length)&&entry.rule?.pool?.channel!=='global_fixed'){channel='codex_only';reason='empty_geo_scope';scheduleKind='none';}
+  else if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.length&&entry.rule?.pool?.channel!=='global_fixed'){channel='codex_only';reason='empty_geo_scope';scheduleKind='none';}
   else if(entry?.rule?.pool?.randomEligible===false||typeof domainSpec.hasPoolPrerequisites==='function'&&!domainSpec.hasPoolPrerequisites(entry)){channel='codex_only';reason='missing_pool_contract';scheduleKind='none';}
   else if(domain==='weather'&&entry?.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
   else if(plant)channel='plant_pool';
@@ -148,5 +174,4 @@ function poolAdmResolve(entry,domainSpec={}){
   const poolEligible=!['codex_only','impact_only'].includes(channel);
   return Object.freeze({wikiEligible:true,poolEligible,channel,badgeText:poolAdmBadge(channel,reason),reason,scheduleKind});
 }
-const resolvePoolAdmission=poolAdmResolve,parseV2DisjointGeo=poolAdmParseGeo;
-module.exports={poolAdmResourceWeight,poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky,resolvePoolAdmission,parseV2DisjointGeo};
+module.exports={poolAdmResourceWeight,poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky};

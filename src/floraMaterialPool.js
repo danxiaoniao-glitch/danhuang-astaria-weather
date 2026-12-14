@@ -7,9 +7,8 @@ const { readVisibleDossierText } = require('./dossierParser');
 const { hostIsCompletedAssistant } = require('./chatMessageState');
 
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
-const { REGIONS } = require('./regions');
 const { GEO_BIOME_LABELS, biomeLexResolve } = require('./catalog/geoCatalog');
-const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, PLANT_WILD_SIGHTING_SLICES } = require('./catalog/creatureEcologyCatalog');
+const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, PLANT_WILD_SIGHTING_SLICES } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
 const { rand01, pickPoolRow, poolModeMultiplier, drawWithoutReplacement } = require('./poolKernel');
 const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
@@ -72,37 +71,6 @@ function floraMaterialCatalogRows(catalogs, domain) {
   return floraMaterialRows(source).filter(entry => floraMaterialDomain(entry) === domain);
 }
 
-function floraMaterialBuildGeoIndex() {
-  const macro = new Map(), sub = new Map(), places = new Map();
-  const add = (map, term, value) => {
-    const key = floraMaterialText(term);
-    if (!key) return;
-    const values = map.get(key) || new Set(); values.add(value); map.set(key, values);
-  };
-  for (const region of REGIONS) {
-    for (const term of [region.id, region.name, region.shortName, ...(region.adminRegions || [])]) add(macro, term, region.id);
-    for (const child of region.subRegions || []) {
-      const terms = [child.id, child.name, ...(child.keywords || []), ...(child.legacyNames || [])];
-      for (const term of terms) { add(sub, term, child.id); add(places, term, child.id); }
-    }
-  }
-  return { macro, sub, places };
-}
-const FLORA_MATERIAL_GEO_INDEX = floraMaterialBuildGeoIndex();
-
-function floraMaterialResolveIds(value, index) {
-  const tokens = floraMaterialSplit(value);
-  const ids = new Set();
-  let unresolved = false;
-  for (const token of tokens) {
-    const key = floraMaterialText(token);
-    if (floraMaterialIsNone(key)) continue;
-    const hits = index.get(key);
-    if (!hits?.size) unresolved = true;
-    else hits.forEach(id => ids.add(id));
-  }
-  return { tokens, ids, unresolved };
-}
 function floraMaterialNormalizeSite(site = {}) {
   const environment = site.environment && typeof site.environment === 'object' ? site.environment : site;
   const location = environment.location && typeof environment.location === 'object' ? environment.location : environment;
@@ -112,7 +80,7 @@ function floraMaterialNormalizeSite(site = {}) {
     location.landmarkId, location.landmarkName, location.siteName, location.raw, location.place,
     location.city, site.landmark, site.landmarkName, site.siteName, site.raw,
     landmark?.id, landmark?.name, ...(landmark?.aliases || []),
-  ].filter(Boolean).map(floraMaterialText);
+  ].filter(Boolean).map(floraMaterialDisplayText);
   const microTags = location.microTags && typeof location.microTags === 'object'
     ? Object.entries(location.microTags).filter(([, enabled]) => enabled).map(([tag]) => tag) : [];
   const rawTags = [location.siteTags, location.tags, location.terrain, microTags, location.subRegion?.tags, location.region?.tags,
@@ -133,78 +101,52 @@ function floraMaterialNormalizeSite(site = {}) {
     totalSlots: Number(time.totalSlots ?? site.totalSlots),
     outdoor: site.isOutdoor ?? location.isOutdoor,
     gateMode: environment.ecology?.gateMode ?? site.gateMode ?? null,
-    raw: location.raw ?? site.raw ?? '',
+    raw: location.raw ?? site.raw ?? location.siteName ?? site.siteName ?? '',
   };
 }
-function floraMaterialDirectGeo(entry, site) {
-  const fields = floraMaterialFields(entry);
+function floraMaterialGeoFields(entry) {
+  const fields = { ...floraMaterialFields(entry) }, rule = entry.rule || {};
+  // Explicit include tiers replace the dossier fallback, while exclusions survive.
+  if (['regionIds','wholeRegionIds','subRegionIds','locationInRegion'].some(key => Object.hasOwn(rule,key))) {
+    for (const label of ['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带']) delete fields[label];
+  }
+  for (const [key,label] of [['regionIds','出现大区'],['subRegionIds','出现子区'],['locationInRegion','出现城市/区域'],
+    ['excludedRegionIds','排除大区'],['excludedSubRegionIds','排除子区']]) {
+    if (Object.hasOwn(rule,key)) fields[label] = rule[key];
+  }
+  if (rule.wholeRegionIds?.length) fields['出现大区'] = [...floraMaterialArray(fields['出现大区']), ...rule.wholeRegionIds];
+  return fields;
+}
+function floraMaterialGeoGate(entry, site, v2) {
+  const geo = getEffectiveGeo();
+  if (v2) {
+    const fields = floraMaterialGeoFields(entry);
+    const parsed = poolAdmParseGeo(fields, geo);
+    // Synthetic callers may supply only a scope. Parsed dossiers are rebound to
+    // the live geography on every evaluation, including changed place parents.
+    const scope = parsed.declared ? parsed : entry.geoScope;
+    return { regionOk: true, subOk: true, placeOk: true,
+      scopeOk: !scope.unresolved?.length && poolAdmMatchGeo(scope, site) };
+  }
   const directRegion = floraMaterialArray(entry.regionIds ?? entry.geography?.regionIds ?? entry.geo?.regionIds);
   const directSub = floraMaterialArray(entry.subRegionIds ?? entry.geography?.subRegionIds ?? entry.geo?.subRegionIds);
-  const regionValue = directRegion.length ? { ids: new Set(directRegion.map(String)), unresolved: false } : floraMaterialResolveIds(
-    floraMaterialField(entry, '出现大区', '适用大区', 'regionIds'), FLORA_MATERIAL_GEO_INDEX.macro);
-  const subValue = directSub.length ? { ids: new Set(directSub.map(String)), unresolved: false } : floraMaterialResolveIds(
-    floraMaterialField(entry, '出现子区', '适用子区', 'subRegionIds'), FLORA_MATERIAL_GEO_INDEX.sub);
-  const placeValue = floraMaterialResolveIds(floraMaterialField(entry, '出现城市/区域', '常见地带', '显现地带', 'locationInRegion'), FLORA_MATERIAL_GEO_INDEX.places);
-  const regionText = floraMaterialField(entry, '出现大区', '适用大区');
-  const subText = floraMaterialField(entry, '出现子区', '适用子区');
-  const placeText = floraMaterialField(entry, '出现城市/区域', '常见地带', '显现地带', 'locationInRegion');
-  const restrictedRegion = directRegion.length > 0 || (regionText && !floraMaterialIsNone(regionText));
-  const restrictedSub = directSub.length > 0 || (subText && !floraMaterialIsNone(subText));
-  const restrictedPlace = Boolean(placeText && !floraMaterialIsNone(placeText));
-  const geoScope = entry.geoScope;
-  const regionOk = !regionValue.unresolved && (!restrictedRegion || regionValue.ids.has(String(site.regionId)));
-  const subOk = !subValue.unresolved && (!restrictedSub || subValue.ids.has(String(site.subRegionId)));
-  const placeMatched = site.landmarkTerms.some(term => floraMaterialSplit(placeText).some(token => {
-    const normalized = floraMaterialText(token);
-    return term === normalized || term.includes(normalized) || normalized.includes(term);
-  }));
-  // A generic sub-region view has no city identity; its exact leaf gate is sufficient.
-  // Once a concrete landmark/city is supplied, a listed place must match exactly.
-  const scopePlaceMatched = !restrictedPlace || !geoScope?.places?.length || geoScope.places.some(place =>
-    site.landmarkTerms.some(term => term === place.term || term.includes(place.term) || place.term.includes(term))
-      && (subValue.ids.has(String(site.subRegionId)) || place.parents.some(parent => (!parent.regionId || parent.regionId === site.regionId) && (!parent.subRegionId || parent.subRegionId === site.subRegionId))));
-  const placeOk = (!restrictedPlace || placeMatched) && scopePlaceMatched;
-  // A listed sub-region is a hard leaf gate. A macro-only entry may match any child of that macro.
-  const scopeOk = geoScope && typeof geoScope === 'object'
-    ? (!geoScope.unresolved?.length && (!geoScope.restricted || geoScope.wholeRegionIds?.includes(site.regionId) || geoScope.subRegionIds?.includes(site.subRegionId))
-      && !geoScope.excludedRegionIds?.includes(site.regionId) && !geoScope.excludedSubRegionIds?.includes(site.subRegionId))
-    : true;
-  const combinedGeoOk = scopeOk && regionOk && subOk && placeOk;
-  return { regionOk, subOk, placeOk, scopeOk, restrictedRegion, restrictedSub, restrictedPlace,
-    regionIds: [...regionValue.ids], subRegionIds: [...subValue.ids], placeTokens: placeValue.tokens,
-    fields };
-}
-
-function floraMaterialParseMonths(value) {
-  if (Array.isArray(value)) {
-    const numbers = value.map(Number).filter(month => Number.isInteger(month) && month >= 1 && month <= 12);
-    return { restricted: numbers.length > 0, values: new Set(numbers), valid: numbers.length === value.length };
-  }
-  const text = floraMaterialDisplayText(value);
-  if (!text || floraMaterialIsNone(text) || /全年|四季皆|不依四季|无固定季节/.test(text)) return { restricted: false, values: new Set(), valid: true };
-  const values = new Set();
-  const ranges = [...text.matchAll(/(?:^|[^\d])(-?\d{1,2})\s*(?:至|到|~|～|-|—)\s*(-?\d{1,2})\s*月/g)];
-  for (const [, rawA, rawB] of ranges) {
-    const a = Number(rawA), b = Number(rawB); if (!(a >= 1 && a <= 12 && b >= 1 && b <= 12)) continue;
-    for (let month = a, count = 0; count < 12; count++, month = month === 12 ? 1 : month + 1) { values.add(month); if (month === b) break; }
-  }
-  const singles = [...text.matchAll(/(?:^|[^\d])(?:-)?(\d{1,2})\s*月/g)];
-  for (const [, raw] of singles) { const month = Number(raw); if (month >= 1 && month <= 12) values.add(month); }
-  if (!values.size) {
-    if (/春/.test(text)) [1, 2, 3].forEach(month => values.add(month));
-    if (/夏/.test(text)) [4, 5, 6].forEach(month => values.add(month));
-    if (/秋/.test(text)) [7, 8, 9].forEach(month => values.add(month));
-    if (/冬/.test(text)) [10, 11, 12].forEach(month => values.add(month));
-  }
-  return { restricted: true, values, valid: values.size > 0 };
-}
-function floraMaterialParsePeriods(value) {
-  if (Array.isArray(value)) return { restricted: value.length > 0, values: new Set(value.map(String)), valid: true };
-  const text = floraMaterialDisplayText(value);
-  if (!text || floraMaterialIsNone(text) || /昼夜皆可|昼夜不息|无关何时/.test(text)) return { restricted: false, values: new Set(), valid: true };
-  const values = new Set();
-  for (const [label, period] of Object.entries(FLORA_MATERIAL_PERIOD_ALIASES)) if (text.includes(label)) values.add(period);
-  return { restricted: true, values, valid: values.size > 0 };
+  const tiers = [
+    ['出现大区', directRegion.length ? directRegion : floraMaterialField(entry, '出现大区', '适用大区', 'regionIds')],
+    ['出现子区', directSub.length ? directSub : floraMaterialField(entry, '出现子区', '适用子区', 'subRegionIds')],
+    ['出现城市/区域', floraMaterialField(entry, '出现城市/区域', '常见地带', '显现地带', 'locationInRegion')]
+  ].map(([label,value]) => poolAdmParseGeo({ [label]: floraMaterialSplit(floraMaterialArray(value).join('、')).filter(token => !floraMaterialIsNone(token)) }, geo));
+  const [region,sub,place] = tiers;
+  const match = scope => !scope.unresolved.length && poolAdmMatchGeo(scope, site);
+  const exclusions = poolAdmParseGeo(Object.fromEntries(['排除大区','排除子区','排除城市/区域','排除地点']
+    .map(label => [label, floraMaterialField(entry,label)])), geo);
+  const scope = entry.geoScope;
+  // Legacy include tiers intersect; the old resolved scope remains an additional hard gate.
+  const scopeOk = poolAdmMatchGeo(exclusions,site) && (!scope || (!scope.unresolved?.length
+    && (!scope.restricted || scope.wholeRegionIds?.includes(site.regionId) || scope.subRegionIds?.includes(site.subRegionId))
+    && !scope.excludedRegionIds?.includes(site.regionId) && !scope.excludedSubRegionIds?.includes(site.subRegionId)));
+  return { regionOk: match(region), subOk: match(sub), placeOk: match(place), scopeOk,
+    restrictedRegion: !region.unrestricted, restrictedSub: !sub.unrestricted, restrictedPlace: !place.unrestricted,
+    regionIds: region.regionIds, subRegionIds: sub.subRegionIds, placeTokens: place.places.map(row => row.term), fields: floraMaterialFields(entry) };
 }
 function floraMaterialTerrainGate(entry, site) {
   const value = floraMaterialField(entry, '出现地貌', '栖息地貌', '栖息地', '常见地带', 'terrain', 'siteTags');
@@ -225,18 +167,17 @@ function floraMaterialTerrainGate(entry, site) {
 function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant' || entry.domain === 'plant', localNames = [] } = {}) {
   const normalizedSite = floraMaterialNormalizeSite(site);
   const v2 = entry.geoScope?.declared;
-  const geo = v2 ? {regionOk:true,subOk:true,placeOk:true,scopeOk:(!plant || !entry.geoScope.unresolved?.length) && poolAdmMatchGeo(entry.geoScope,normalizedSite)} : floraMaterialDirectGeo(entry, normalizedSite);
+  const geo = floraMaterialGeoGate(entry, normalizedSite, v2);
   const authored = plant && !entry.rule?.plantAxisGate
     ? { ...w3CompileRules({ fields: floraMaterialFields(entry) }, 'plant').patch, ...entry.rule }
     : entry.rule || {};
   const monthValue = Object.hasOwn(authored, 'months') ? authored.months : entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', '适用月份范围', 'monthsText');
-  const monthSpec = typeof monthValue==='string'?poolAdmMonths(monthValue):null;
-  const monthGate = (v2||plant)&&monthSpec ? {restricted:!!monthSpec.allowedMonths.length,values:new Set(monthSpec.allowedMonths),valid:monthSpec.valid} : floraMaterialParseMonths(monthValue);
+  const monthSpec = poolAdmMonths(monthValue, { legacy: !v2 && !plant });
+  const monthGate = { restricted: !!monthSpec.allowedMonths.length, values: new Set(monthSpec.allowedMonths), valid: monthSpec.valid };
   const periodValue = Object.hasOwn(authored, 'periods') ? authored.periods : entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '出现时段', '触发时段', '活动时段', '时段', 'periods');
-  const periodSpec = Object.hasOwn(authored, 'periods') ? poolAdmPeriods(periodValue)
-    : authored.periodSpec?.declared ? authored.periodSpec : typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
-  const periodGate = (plant||v2||Object.hasOwn(authored,'periods'))&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
-  if (plant && Array.isArray(periodValue)) periodGate.valid = periodValue.every(id => poolAdmPeriods(id).valid);
+  const periodSpec = !Object.hasOwn(authored, 'periods') && authored.periodSpec?.declared ? authored.periodSpec
+    : poolAdmPeriods(periodValue, { legacy: !plant && !v2 && !Object.hasOwn(authored,'periods') });
+  const periodGate = { restricted: !!periodSpec.allowedPeriods.length, values: new Set(periodSpec.allowedPeriods), valid: periodSpec.valid };
   const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
   const softTerrain = plant || v2;
   const terrain = { ...rawTerrain, ok: softTerrain || rawTerrain.ok, affinityMatched: rawTerrain.ok, hardGate: !softTerrain };
@@ -247,7 +188,7 @@ function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant'
     const value = normalizedSite.axes[axis];
     return Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && Number.isFinite(value) && value >= range[0] && value <= range[1];
   });
-  const monthOk = ((!v2&&!plant)||!monthSpec?.excludedMonths.includes(normalizedSite.month)) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
+  const monthOk = !monthSpec.excludedMonths.includes(normalizedSite.month) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
   const periodOk = !periodGate.restricted || (normalizedSite.periodId != null && periodGate.values.has(normalizedSite.periodId));
   if (entry.geoDenied) geo.scopeOk = false;
   return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && terrain.ok && monthGate.valid && monthOk && periodGate.valid && periodOk && skyOk && axesOk,
@@ -381,7 +322,7 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
     .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry) }));
 }
 
-function floraMaterialParseW3ResourceEntries(rows) {
+function parseW3ResourceEntries(rows) {
   const source = rows?.entries && typeof rows.entries !== 'function' ? rows.entries : rows;
   const list = expandWorldbookPackRows(Object.values(source || {}));
   const plants = [], materials = [];
@@ -404,17 +345,7 @@ function floraMaterialParseW3ResourceEntries(rows) {
     entry.diagnostics.push(...authored.diagnostics);
     entry.geoDenied = natural.geoDenied || entry.geoDenied || entry.xsm?.geoDenied;
     if(natural.hasErrors||entry.xsm?.hasErrors||entry.geoDenied)entry.admission=xsmFailClosedAdmission(entry.admission);
-    const geoFields = { ...entry.fields };
-    // Authored include tiers form one union; an inferred W3 全大陆 must not swallow an explicit leaf.
-    if (['regionIds','wholeRegionIds','subRegionIds','locationInRegion'].some(key => Object.hasOwn(rule,key))) {
-      for (const label of ['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带']) delete geoFields[label];
-    }
-    for (const [key, label] of [['regionIds','出现大区'], ['subRegionIds','出现子区'], ['locationInRegion','出现城市/区域'],
-      ['excludedRegionIds','排除大区'], ['excludedSubRegionIds','排除子区']]) {
-      if (Object.hasOwn(rule, key)) geoFields[label] = rule[key];
-    }
-    if (rule.wholeRegionIds?.length) geoFields['出现大区'] = [...floraMaterialArray(geoFields['出现大区']), ...rule.wholeRegionIds];
-    entry.geoScope = poolAdmParseGeo(geoFields, geo);
+    entry.geoScope = poolAdmParseGeo(floraMaterialGeoFields(entry), geo);
     if (Object.hasOwn(legacy,'periodsText') && !Object.hasOwn(rule, 'periods')) rule.periods = legacy.periodsText;
     if (Object.hasOwn(rule, 'skyText')) rule.skyGroups = poolAdmParseSky(rule.skyText);
     // Plain W3 materials historically only use their time, terrain, source and geography gates.
@@ -442,7 +373,7 @@ function floraMaterialParseW3ResourceEntries(rows) {
     byId: Object.fromEntries([...plants, ...materials].map(entry => [entry.id, entry])) };
 }
 
-function floraMaterialCreateDomain() {
+function createMaterialDomain() {
   const persistence = createW3ResourcePersistence('material', 'seen');
   const replaySeen = persistence.journalReducer;
   persistence.journalReducer = (state, event) => {
@@ -469,7 +400,7 @@ function floraMaterialCreateDomain() {
       { id: 'material', domain: 'material', label: '材料', kind: 'material', capabilities: ['codex','search','prewarm'] }
     ],
     skipSamplingInPureChassis: true,
-    worldbook: { parseEntries: floraMaterialParseW3ResourceEntries, includeDisabled: true },
+    worldbook: { parseEntries: parseW3ResourceEntries, includeDisabled: true },
     persistence,
     collectTurnEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery }) {
       if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
@@ -508,7 +439,7 @@ function floraMaterialCreateDomain() {
         const row = creatureCatalog.find(entry => entry.codexId === id || entry.id === id || entry.name === id);
         return row ? [floraMaterialEntryId(row, 'creature'), floraMaterialEntryName(row)] : [String(id)];
       });
-      const resources = floraMaterialBuildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
+      const resources = buildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
         resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [],
         policy: { ...poolPolicy, satisfiedSourceCreatures: [...floraMaterialPolicySet(poolPolicy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures'), ...upstreamKnown] },
@@ -540,17 +471,17 @@ function floraMaterialCreateDomain() {
         ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), totalWeight)?.entry : null;
       return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar};
     },
-    evaluateSilent: () => floraMaterialBuildRegionalResources({ policy: { enabled: false } })
+    evaluateSilent: () => buildRegionalResources({ policy: { enabled: false } })
   };
 }
 
 function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
-  const region = REGIONS.find(row => row.id === site.regionId);
+  const region = getEffectiveGeo().regionById[site.regionId];
   const rows = floraMaterialCatalogRows(catalogs, 'material').filter(entry => !entry?.disabled && entry?.role === 'entry');
   const items = rows.slice(0, 12).map(entry => ({ name: floraMaterialEntryName(entry), grade: entry.grade || floraMaterialField(entry, '品质与层级') || '未明', brief: floraMaterialDisplayText(entry.summary || entry.brief || floraMaterialField(entry, '外观特征', '外形', '特性与用途')) || '地域物产条目' }));
   return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
 }
-function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [],
+function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [],
   nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
@@ -642,12 +573,5 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
     empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'' };
 }
 
-const createMaterialDomain = floraMaterialCreateDomain;
-const parseW3ResourceEntries = floraMaterialParseW3ResourceEntries;
-const buildRegionalResources = floraMaterialBuildRegionalResources;
-module.exports = { createMaterialDomain, floraMaterialCreateDomain, parseW3ResourceEntries, floraMaterialParseW3ResourceEntries,
-  buildRegionalResources, floraMaterialBuildRegionalResources, floraMaterialBuildRegionalMaterialCapsule,
-  // Exported for focused backend tests; none perform IO or mutate caller state.
-  floraMaterialEntryGate, floraMaterialNormalizeSite, floraMaterialParseMonths, floraMaterialParsePeriods,
-  floraMaterialTerrainGate, computeRegionalPlantRumorPool, resolvePlantEcologicalTraits: floraMaterialResolvePlantTraits,
-  buildPlantEcologySlice };
+module.exports = { createMaterialDomain, parseW3ResourceEntries, buildRegionalResources,
+  floraMaterialEntryGate, computeRegionalPlantRumorPool, buildPlantEcologySlice };

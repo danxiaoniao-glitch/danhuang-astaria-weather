@@ -1,10 +1,11 @@
-const { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME, BOOK_INJECTION_SLOT } = require('./injectionRegistry');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
+const { BOOK_INJECTION_SLOT } = require('./injectionRegistry');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
-const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
-const { createChatVarVault, resolveAstariaStorage, getBridgeStorage, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy } = require('./storageAdapter');
+const { readLoreDossier } = require('./loreScanner');
+const { resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
+const { createChatVarVault, resolveAstariaStorage, loadRealismMode, loadWeatherBracket, loadContinentBrief, loadSubRegionBrief, loadPureChassisMode } = require('./storageAdapter');
 const { scanPriorWindow } = require('./poolKernel');
 const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE } = require('./phenology');
 const { SANCTUARY_TEXT_DEFAULTS, formatEnvironmentText } = require('./catalog/environmentTextCatalog');
@@ -13,8 +14,8 @@ const { formatPhenomenonCue } = require('./phenologyRuleEngine');
 const { resolveTurnSafety } = require('./envKernel');
 const { weatherFixedGlobalVisible } = require('./engine');
 
-const { stripNonNarrativeBlocks, readNarrativeStoryBody, extractNarrativeBodyForCodex, readRecentSignalChat } = require('./dossierParser');
-const { normalizeSticker, recordCodexFromSnapshot, normalizeInboxItem, memoStorageLoadCodex, loadMemoBook, persistMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, ackMemoTurn, buildTurnKey, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, exportMemoDiaryText, importMemoDiaryText, loadMemoShare, setMemoShare, clearMemoShare } = require('./memoStorage');
+const { extractNarrativeBodyForCodex } = require('./dossierParser');
+const { loadMemoShare } = require('./memoStorage');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -24,45 +25,39 @@ const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景
 const STORY_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写天气或遭遇时以玩家正文为先；否则天色、气温体感、风湿与当轮天象必须严格以 <weather_current> 为准，严禁沿用旧楼层 <tp> 或自行推演覆盖。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const { CREATURE_JOURNAL_KEY } = require('./creatureJournal');
-const VAR_CODEX = 'astaria_weather_codex';
-const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
-const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
-const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
-const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
-const CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
-const SUBREGION_BRIEF_KEY = '__astaria_weather_subregion_brief__';
-const PURE_CHASSIS_KEY = '__astaria_weather_pure_chassis__';
 const OCCULT_SYSTEM_KEY = '__astaria_occult_system_enabled__';
-const occultHostOriginalState = new Map();
 const OCCULT_CHAT_KEY = 'astaria_occult_system_enabled';
-const NEXT_TURN_CUES_KEY = 'astaria_next_turn_cues_v1';
 
 const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
 
+// Only booleans override the fallback, which is evaluated lazily.
+function resolveOccultSystemEnabled(vars, fallback) {
+  const override = vars?.[OCCULT_CHAT_KEY];
+  if (typeof override === 'boolean') return override;
+  return (typeof fallback === 'function' ? fallback() : fallback) === true;
+}
+
 function loadOccultSystemEnabled(host) {
   try {
-    const vars = host?.getVariables?.({ type: 'chat' }) || {};
-    if (typeof vars[OCCULT_CHAT_KEY] === 'boolean') return vars[OCCULT_CHAT_KEY];
-    const value = getBridgeStorage(host)?.getItem(OCCULT_SYSTEM_KEY);
-    return value === '1' || value === 'true';
-  } catch (e) { return false; }
+    return resolveOccultSystemEnabled(host?.getVariables?.({ type: 'chat' }), () => {
+      const value = resolveAstariaStorage(host)?.getItem(OCCULT_SYSTEM_KEY);
+      return value === '1' || value === 'true';
+    });
+  } catch { return false; }
 }
 function saveOccultSystemEnabled(host, enabled, { chatOverride = false } = {}) {
   const next = enabled === true;
   try {
     if (chatOverride && typeof host?.insertOrAssignVariables === 'function') {
       host.insertOrAssignVariables({ [OCCULT_CHAT_KEY]: next }, { type: 'chat' });
-    } else getBridgeStorage(host)?.setItem(OCCULT_SYSTEM_KEY, next ? '1' : '0');
+    } else resolveAstariaStorage(host)?.setItem(OCCULT_SYSTEM_KEY, next ? '1' : '0');
   } catch (e) { /* Keep the current runtime value when persistence is unavailable. */ }
   return next;
 }
 
-function occultHostEntryKey(bookName, row, index) {
-  return `${bookName}::${row?.uid ?? index}`;
-}
 function occultHostIsManaged(row) {
   return worldbookDlcTitle(readWorldbookRowTitle(row)).startsWith('[DLC][神秘学]');
 }
@@ -105,11 +100,9 @@ async function syncOccultWorldbooks(host, enabled) {
     if (!Array.isArray(source)) continue;
     const rows = source.map(row => row && typeof row === 'object' ? { ...row } : row);
     let changed = false, count = 0;
-    rows.forEach((row, index) => {
+    rows.forEach(row => {
       if (!occultHostIsManaged(row)) return;
       count++;
-      const key = occultHostEntryKey(bookName, row, index);
-      if (!occultHostOriginalState.has(key)) occultHostOriginalState.set(key, { enabled: row.enabled, disable: row.disable });
       if (!occultHostRowMatchesTarget(row, target)) { row.enabled = nextEnabled; row.disable = nextDisable; changed = true; }
     });
     if (!count) continue;
@@ -280,10 +273,6 @@ function formatPhenomenonForPrompt(entry, continued, pair) {
   return formatPhenomenonCue(entry);
 }
 
-function collectRecentFullLoreNames(history, currentMsgId) {
-  return new Set(scanPriorWindow(history, currentMsgId, 3).flatMap(item => Array.isArray(item.loreFull) ? item.loreFull.filter(Boolean).map(String) : []));
-}
-
 function buildPromptResult(snapshot, extraOpts) {
   if (!snapshot || snapshot.awaitingWorldTime === true || snapshot.timeProvisional === true || snapshot.timeSource === 'seed-fallback') {
     return { text: '', fullDeliveredNames: [], phenomenonFull: null, auditItems: [] };
@@ -402,7 +391,7 @@ function buildPromptResult(snapshot, extraOpts) {
     lines.push(`全大陆此刻简况(仅他地传讯/远望参照勿播报):${otherBriefs.join('|')}`);
   }
 
-  const bPair = parseBracketPair(opt.bracketPair);
+  const bPair = resolveWeatherBracket(opt.bracketPair);
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
     lines.push(`寻象追寻中: ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}(已加权,禁强降)`);
   }
@@ -421,9 +410,6 @@ function buildPromptResult(snapshot, extraOpts) {
   if(opt.phenology?.aftermathCue)lines.push(opt.phenology.aftermathCue);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
-  const recentLoreSet = opt.recentLoreNames instanceof Set
-    ? opt.recentLoreNames
-    : new Set(Array.isArray(opt.recentLoreNames) ? opt.recentLoreNames.map(String) : []);
   const fullDeliveredNames = [];
 
   for (const sr of includeSubBrief ? subList : []) {
@@ -669,7 +655,6 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const priorSameFloor = msgId == null ? null : allHistory.find(row => Number(row.msgId) === Number(msgId));
   let history = allHistory.filter(row => (row.generated !== false || row.projectionOnly === true) && (msgId == null || Number(row.msgId) < Number(msgId)));
   const storyHistory = history.filter(row => row.generated !== false);
-  const recentLoreNames = collectRecentFullLoreNames(storyHistory, msgId);
   const evaluated = turn?.evaluate(storyHistory, chatVars);
   const fallbackSafety = evaluated?.resolvedSnapshot ? null : resolveTurnSafety(environmentOf(snapshot),history,msgId == null ? null : Number(msgId));
   snapshot = evaluated?.resolvedSnapshot ?? (fallbackSafety ? {...snapshot,environment:fallbackSafety.view} : snapshot);
@@ -688,7 +673,6 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     bracketPair,
     continentBrief,
     subRegionBrief,
-    recentLoreNames,
     recentPhenomena: new Set(scanPriorWindow(history, msgId, 3).flatMap(item => Array.isArray(item.phenomenonFull) ? item.phenomenonFull.filter(Boolean).map(String) : [])),
     auditInjection: turn?.auditInjection,
     phenology
@@ -784,45 +768,6 @@ function readWeatherHistory(chatVars) {
   if (!history || typeof history !== 'object') return [];
   return Object.entries(history).map(([key, snapshot]) => ({ msgId: Number(key), snapshot }))
     .filter(item => Number.isFinite(item.msgId) && item.snapshot);
-}
-
-function readWeatherForFloor(host, msgId) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  if (typeof h.getVariables !== 'function') return null;
-  try {
-    const chatVars = h.getVariables({ type: 'chat' }) || {};
-    const history = chatVars[VAR_HISTORY];
-    if (msgId != null && Array.isArray(history)) {
-      const hit = history.find(item => item && Number(item.msgId) === Number(msgId) && item.snapshot);
-      if (hit) return hit.snapshot;
-    } else if (msgId != null && history && typeof history === 'object' && history[String(msgId)]) {
-      return history[String(msgId)] || null;
-    }
-    return chatVars[VAR_STATE] || null;
-  } catch (e) {
-    return null;
-  }
-}
-
-/**
- * Ensure the constant EJS bridge slots exist in a dedicated lightweight global worldbook,
- * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
- */
-async function ensureWeatherBridgeWorldbook(host) {
-  const registry = createInjectionRegistry();
-  registry.registerDeliverySlot(BOOK_INJECTION_SLOT);
-  return registry.ensureBridgeWorldbookSlots(host || globalThis);
-}
-
-function loadCodex(host, opts) {
-  return memoStorageLoadCodex(host, opts);
-}
-
-function formatSnapshotTimestamp(t) {
-  if (!t) return '';
-  const eraPart = t.era ? `${t.era}纪元` : '';
-  const yearPart = t.year ? `${t.year}年` : '';
-  return `${eraPart}${yearPart}${t.month}月${t.day}日 [${t.periodLabel}]`;
 }
 
 function parsePresentVal(v) {
@@ -1010,85 +955,9 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
 
 
 module.exports = {
-  formatCurrentLandmarkNote,
-  STORY_YIELD_RULE, readRecentSignalChat,
-  VAR_STATE,
-  VAR_HISTORY,
-  VAR_INJECT,
-  VAR_CODEX,
-  VAR_MEMO,
-  VAR_MAGE_BIAS,
-  VAR_CHASE_PINS,
-  VAR_MEMO_SHARE,
-  NEXT_TURN_CUES_KEY,
-  OCCULT_CHAT_KEY,
-  BRIDGE_BOOK_NAME,
-  BRIDGE_ENTRY_NAME,
-  STORY_YIELD_RULE,
-  formatSnapshotTimestamp,
-  capturePresentCharacters,
-  extractStorySnippetForMemo,
-  exportMemoDiaryText,
-  importMemoDiaryText,
-  buildPromptText,
-  buildPromptResult,
-  formatWeatherLoreForPrompt,
-  buildCompactSnapshot,
-  buildThinFloorRecord,
-  readWeatherHistory,
-  saveWeatherToChat,
-  readWeatherForFloor,
-  loadCodex,
-  memoStorageLoadCodex,
-  loadMemoBook,
-  saveMemoNote,
-  toggleMemoPin,
-  renameMemoGroup,
-  upsertMemoSticker,
-  removeMemoSticker,
-  tearMemoPage,
-  ackMemoTurn,
-  buildTurnKey,
-  claimInboxPaper,
-  dismissInboxPaper,
-  clearInboxPapers,
-  applyMemoCodexSync,
-  loadFavoriteMemes,
-  addFavoriteMeme,
-  removeFavoriteMeme,
-  listMemoVaultSnapshots,
-  saveMemoVaultSnapshot,
-  loadMemoShare,
-  setMemoShare,
-  clearMemoShare,
-  recordCodexFromSnapshot,
-  loadChasePins,
-  toggleChasePin,
-  loadBlacklist,
-  saveBlacklist,
-  toggleBlacklist,
-  clearBlacklist,
-  loadMutedPool,
-  saveMutedPool,
-  toggleMutedPool,
-  clearMutedPool,
-  loadPoolPolicy,
-  savePoolPolicy,
-  loadRealismMode,
-  saveRealismMode,
-  loadWeatherBracket,
-  saveWeatherBracket,
-  loadContinentBrief,
-  saveContinentBrief,
-  loadSubRegionBrief,
-  saveSubRegionBrief,
-  loadPureChassisMode,
-  savePureChassisMode,
-  loadOccultSystemEnabled,
-  saveOccultSystemEnabled,
-  syncOccultWorldbooks,
-  estimateTextTokens,
-  getRealismTokenStats,
-  extractNarrativeBodyForCodex, readNarrativeStoryBody,
-  ensureWeatherBridgeWorldbook
+  STORY_YIELD_RULE, VAR_MAGE_BIAS,
+  formatCurrentLandmarkNote, capturePresentCharacters, extractStorySnippetForMemo,
+  buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, buildCompactSnapshot, buildThinFloorRecord,
+  readWeatherHistory, saveWeatherToChat, loadChasePins, toggleChasePin,
+  resolveOccultSystemEnabled, loadOccultSystemEnabled, saveOccultSystemEnabled, syncOccultWorldbooks, estimateTextTokens, getRealismTokenStats
 };

@@ -2,7 +2,8 @@
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
-const { expandWorldbookPackRows, worldbookDlcTitle, readWorldbookRowTitle } = require('./lorePack');
+const { expandWorldbookPackRows } = require('./lorePack');
+const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 
 const SCRIPT_VERSION = '2.2.0';
 const WORLDBOOK_VERSION = '2.0.0';
@@ -566,13 +567,10 @@ module.exports = {
   parseSemVer,
   compareSemVer,
   deriveWorldbookVersion,
-  isSameMinorBranch,
   resolveRemoteVersionsFromTags,
   extractEntryVersion,
   inspectWorldbookCompatibility,
-  extractTagsFromJsdelivrPayload,
   readRemoteTagsCache,
-  writeRemoteTagsCache,
   fetchRemoteVersionTags,
   evaluateUpdateState
 };

@@ -71,7 +71,8 @@ const CATALOG_MODULES = [
   'catalog/creatureEcologyCatalog.js',
   'catalog/xsmLexiconCatalog.js',
   'catalog/authoringCatalog.js',
-  'catalog/environmentTextCatalog.js'
+  'catalog/environmentTextCatalog.js',
+  'catalog/worldbookTitleCatalog.js'
 ];
 
 const ORDER_PLAYER = [
@@ -85,9 +86,7 @@ const ORDER_PLAYER = [
   'calendar.js',
   'regions.js',
   'effectiveGeo.js',
-  'biomeLexicon.js',
   'poolAdmission.js',
-  'xsmYamlLexicon.js',
   'xsmYamlCompiler.js',
   'chatMessageState.js',
   'dossierParser.js',
@@ -96,7 +95,6 @@ const ORDER_PLAYER = [
   'versioning.js',
   'envKernel.js',
   'domainSignals.js',
-  'weatherLegacyPresets.js',
   'weatherRuleEngine.js',
   'loreScanner.js',
   'domainRegistry.js',
@@ -112,13 +110,19 @@ const ORDER_PLAYER = [
   'poolCodexService.js',
   'creaturePool.js',
   'devEditor.js',
-  'authoringRegistry.js',
   'floraMaterialPool.js',
+  'authoringRegistry.js',
   'bookCatalog.js',
   'bookPool.js',
   'virtualGreenLight.js',
   'hostResolver.js',
   'cdnUpdater.js',
+  'turnAuditFormatter.js',
+  'turnExtensionService.js',
+  'turnEnvironmentService.js',
+  'turnRuntimeActions.js',
+  'codexPresentationService.js',
+  'turnRuntimeOperations.js',
   'turnCoordinator.js',
   ...UI_MODULES,
   'memoBook.js',
@@ -619,7 +623,7 @@ function compactBundleModule(code, relPath) {
 function parseLocalModuleContract(code, relPath) {
   const source = String(code || '').replace(/\r\n/g, '\n');
   const imports = [];
-  const requireRe = /^const\s+\{([\s\S]*?)\}\s*=\s*require\(['"]((?:\.\.?\/)+[^'"]+)['"]\);/gm;
+  const requireRe = /^\s*const\s+\{([^{}]*)\}\s*=\s*require\(['"]((?:\.\.?\/)+[^'"]+)['"]\);/gm;
   let match;
   while ((match = requireRe.exec(source))) {
     const bindings = match[1].split(',').map(part => part.trim()).filter(Boolean).map(part => {
@@ -638,8 +642,10 @@ function parseLocalModuleContract(code, relPath) {
     if (!part) continue;
     const alias = /^([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)$/.exec(part);
     const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(part);
-    if (alias) exports.set(alias[1], alias[2]);
-    else if (shorthand) exports.set(shorthand[1], shorthand[1]);
+    if (!alias && !shorthand) throw new Error(`[build.js] Unsupported export in ${relPath}: ${part}`);
+    const name = (alias || shorthand)[1];
+    if (exports.has(name)) throw new Error(`[build.js] Duplicate export in ${relPath}: ${name}`);
+    exports.set(name, alias ? alias[2] : name);
   }
   return { imports, exports };
 }
@@ -657,6 +663,7 @@ function assertImportedSymbolsExist(fileEntries) {
     if (!entry || !entry.relPath) continue;
     const rawCode = entry.rawCode == null ? entry.strippedCode : entry.rawCode;
     contracts.set(entry.relPath, {
+      index: contracts.size,
       ...parseLocalModuleContract(rawCode, entry.relPath),
       declarations: new Set(scanTopLevelDeclarations(stripCommonJs(rawCode, entry.relPath)))
     });
@@ -681,6 +688,26 @@ function assertImportedSymbolsExist(fileEntries) {
     for (const [exported, local] of contract.exports) {
       if (!contract.declarations.has(local) && !contract.imports.some(imp => imp.bindings.some(binding => binding.local === local))) {
         throw new Error(`[build.js] Exported symbol is not declared or imported: ${relPath} exports "${exported}"`);
+      }
+    }
+  }
+  // TODO(frontend-oracle): remove after frontend P0-1
+  const aliasExceptions = new Set(['ui/studio/studioShared.js', 'ui/units/splitShellUnit.js']);
+  for (const [relPath, contract] of contracts) {
+    for (const { request, bindings } of contract.imports) {
+      const target = resolveLocalRequireRelPath(relPath, request);
+      if (contracts.get(target).index >= contract.index) {
+        throw new Error(`[build.js] Forward require: ${relPath} -> ${target}`);
+      }
+      for (const { imported, local } of bindings) {
+        if (imported !== local && !aliasExceptions.has(relPath)) {
+          throw new Error(`[build.js] Aliased require in ${relPath}: ${imported} as ${local}`);
+        }
+      }
+    }
+    for (const [exported, local] of contract.exports) {
+      if (exported !== local && !aliasExceptions.has(relPath)) {
+        throw new Error(`[build.js] Aliased export in ${relPath}: ${exported} from ${local}`);
       }
     }
   }
