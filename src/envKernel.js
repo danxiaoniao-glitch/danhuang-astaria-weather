@@ -237,6 +237,7 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
     isMaritime: Boolean(loc.isMaritime), sanctuary: Boolean(loc.sanctuary), microTags: frozenEnvironmentCopy(loc.microTags || {}) };
   if (explicitSub) location.explicitSubRegionId = explicitSub;
   else if(loc.geoScopeSubRegionId===null)location.geoScopeSubRegionId=null;
+  if(loc.ambiguousLocation&&!explicitSub)location.ambiguousLocation=true;
   if(loc.isolatedSky&&subRegionId===loc.subRegionId)location.isolatedSky=true;
   if(loc.landmark&&subRegionId===loc.subRegionId){location.landmark=frozenEnvironmentCopy(loc.landmark);location.isCustomSettlement=loc.isCustomSettlement===true;}
   if (overrides.subRegionId && overrides.subRegionId!==loc.subRegionId && overrides.location?.raw==null) {

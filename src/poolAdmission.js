@@ -51,18 +51,32 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
     macroScopes:Object.freeze([...regionTokens,...subRegionTokens,...placeTokens].includes('全大陆')?['全大陆']:[])});
   return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmUnique([...poolAdmList(fields['排除城市/区域']),...poolAdmList(fields['排除地点'])]),unresolved:poolAdmUnique(unresolved),authoredGeo});
 }
+const POOL_ADM_PATH_SEP = /[-－—·>＞/／,，、;；\s]/;
+function poolAdmHasExactSpan(text,term){
+  if(!term||!text||term.length>text.length)return false;
+  let from=0;
+  while(from<=text.length-term.length){
+    const idx=text.indexOf(term,from);
+    if(idx<0)return false;
+    const end=idx+term.length;
+    if((idx===0||POOL_ADM_PATH_SEP.test(text[idx-1]))&&(end===text.length||POOL_ADM_PATH_SEP.test(text[end])))return true;
+    from=idx+1;
+  }
+  return false;
+}
 function poolAdmMatchGeo(scope,site={}){
   if(!scope)return true;
   const rid=site.regionId,sid=site.geoScopeSubRegionId===undefined?site.subRegionId:site.geoScopeSubRegionId;
   const raw=site.raw||site.siteName||'';
   const terms=poolAdmList([...(site.landmarkTerms||[]),site.landmark?.name||'',raw]);
-  const parts=poolAdmText(raw).split(/[-－—·>＞/／\s]+/).filter(Boolean);
+  const rawText=poolAdmText(raw);
+  const parts=rawText.split(/[-－—·>＞/／,，、;；\s]+/).filter(Boolean);
   const leaf=parts.at(-1)||'';
   const suffix=GEO_SITE_TERRAIN_PATTERNS.outskirtsSuffix;
   const base=suffix.test(leaf) ? leaf.replace(suffix,'') : '';
   const settlementBase=leaf.replace(/(?<=[镇城])(?:内|外)$/,'');
   const adjacentPlace=!base && suffix.test(leaf) ? parts.at(-2) : '';
-  const hasTerm=term=>terms.includes(term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
+  const hasTerm=term=>terms.includes(term)||poolAdmHasExactSpan(rawText,term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
   if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
   if(scope.excludedPlaces?.some(hasTerm))return false;
   if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;

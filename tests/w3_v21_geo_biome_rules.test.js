@@ -107,3 +107,36 @@ test('cross-slot effects accept multi-axis plus and explicit Celsius remains a n
   assert.equal(effects.length, 2);
   assert.ok(effects.every(effect => effect.duration === 16 && effect.offset > 0));
 });
+
+test('poolAdmMatchGeo matches exact ancestor city segments in MVU multi-segment paths without loosening outskirts or ambiguous sites', () => {
+  const geo = getEffectiveGeo();
+  const clocktower = poolAdmParseGeo({ '出现城市/区域': '时钟塔城' }, geo);
+  assert.equal(
+    poolAdmMatchGeo(clocktower, resolveLocation('中东部-奥古斯提姆帝国-辰钟省-甘蜜高地-时钟塔城-学院区-墨水与星轮书局')),
+    true
+  );
+  assert.equal(
+    poolAdmMatchGeo(clocktower, resolveLocation('伯伦斯法环-照雾台地-时钟塔钟表行')),
+    false
+  );
+  const valenciaCity = poolAdmParseGeo({ '出现城市/区域': '诺瓦·瓦伦蒂亚城' }, geo);
+  assert.equal(
+    poolAdmMatchGeo(valenciaCity, resolveLocation('无尽树海-瓦伦蒂亚-诺瓦·瓦伦蒂亚城-学院区')),
+    true
+  );
+  assert.equal(
+    poolAdmMatchGeo(valenciaCity, resolveLocation('无尽树海·瓦伦蒂亚·诺瓦·瓦伦蒂亚城·学院区')),
+    true
+  );
+  const ember = poolAdmParseGeo({ '出现城市/区域': '炽岭' }, geo);
+  assert.equal(
+    poolAdmMatchGeo(ember, resolveLocation('西部-兽族联盟-龙脊·冬帷-炽岭-火山口营地')),
+    true
+  );
+  assert.equal(
+    poolAdmMatchGeo(ember, resolveLocation('炽岭-临时营地')),
+    false
+  );
+  const redleaf = poolAdmParseGeo({ '出现城市/区域': '红叶镇' }, geo);
+  assert.equal(poolAdmMatchGeo(redleaf, resolveLocation('红叶镇郊区-旅馆')), false);
+});

@@ -1,3 +1,4 @@
+const { GEO_VESSEL_TERMS, GEO_COMPOUND_PLACE_SUFFIX, GEO_MACRO_POLITY_SUFFIX } = require('./catalog/geoCatalog');
 const { BASE_REGIONS, REGIONS, REGION_BY_ID, SUBREGION_BY_ID, SANCTUARIES, LEGACY_GEO_REDIRECTS, LEGACY_REGION_TERMS, LEGACY_SUBREGION_REDIRECTS, LEGACY_SUBREGION_TERMS, installGeoRuntimeHooks } = require('./regions');
 
 const EFF_GEO_PATCH_SCHEMA = 'astaria.geo-patch.v1';
@@ -39,8 +40,41 @@ function effGeoValidateJson(v,path,seen=new Set()) {
   seen.delete(v);
 }
 function effGeoWords(a) { return effGeoUnique(a.map(t=>t.trim()).filter(Boolean)); }
+function effGeoBalancedParens(s) {
+  let depth = 0;
+  for (const ch of s) {
+    if (ch === '（' || ch === '(') depth++;
+    else if (ch === '）' || ch === ')') { if (--depth < 0) return false; }
+  }
+  return depth === 0;
+}
 function effGeoSplitWords(a) {
-  return effGeoWords(a.flatMap(t=>[t,...t.split(/[\/／、｜|]/),...(t.match(/[（(]/)?t.split(/[（）()]/):[])]));
+  const expanded = [];
+  for (const raw of a) {
+    const t = String(raw ?? '').trim();
+    if (!t) continue;
+    expanded.push(t);
+    const paren = /^(.+?)[（(]([^（）()]+)[）)]$/.exec(t);
+    if (paren) {
+      const base = paren[1].trim();
+      const inner = paren[2].trim();
+      if ([...inner].length <= 1) {
+        if (base && inner) expanded.push(`${base}${inner}`);
+      } else {
+        if ([...base].length >= 2) expanded.push(base);
+        for (const sub of inner.split(/[\/／、｜|]/)) {
+          const item = sub.trim();
+          if ([...item].length >= 2 && effGeoBalancedParens(item)) expanded.push(item);
+        }
+      }
+      continue;
+    }
+    for (const part of t.split(/[\/／、｜|]/)) {
+      const item = part.trim();
+      if ([...item].length >= 2 && effGeoBalancedParens(item)) expanded.push(item);
+    }
+  }
+  return effGeoWords(expanded);
 }
 function effGeoExtraProps(v,path,code='INVALID_PATCH') {
   if(!effGeoRecord(v)||Object.keys(v).length>16||Object.entries(v).some(([k,x])=>!effGeoSafeKey(k)||!(typeof x==='string'||typeof x==='boolean'||Number.isFinite(x)))) throw effGeoError(code,path);
@@ -67,7 +101,7 @@ function effGeoNormalizeRows(rows,kind) {
     function field(k,ok,map=x=>x){ if(!effGeoOwn(row,k))return;if(!ok(row[k]))throw effGeoError('INVALID_PATCH',`${path}.${k}`);out[k]=map(row[k]); }
     for(const k of macro?['name','shortName']:['name','shortName','notes','origName']) field(k,v=>typeof v==='string',v=>v.trim());
     for(const k of macro?['redirectToSubRegion']:['regionId','origRegionId','redirectToSubRegion']) field(k,effGeoId);
-    for(const k of macro?['keywords']:['keywords','extraTextKeywords','excludedMarkers','excludedTextKeywords','tags','customTags']) field(k,v=>Array.isArray(v)&&v.every(x=>typeof x==='string'),effGeoWords);
+    for(const k of macro?['keywords','scopedMacroKeywords']:['keywords','extraTextKeywords','scopedTextKeywords','excludedMarkers','excludedTextKeywords','tags','customTags']) field(k,v=>Array.isArray(v)&&v.every(x=>typeof x==='string'),effGeoWords);
     for(const k of macro?['disabled']:['deleted','isCustom','custom','sanctuary','fiveDayRainRule','ringHiddenOverride','whiteNightOverride']) field(k,v=>typeof v==='boolean');
     if(macro) for(const k of ['nx','ny'])field(k,Number.isFinite,v=>effGeoClamp(v,0,1));
     if(!macro){
@@ -136,7 +170,8 @@ function effGeoAssemble(patches,local) {
     if(row.deleted||!reg||reg.disabled||!row.name){deleted.push(id);if(!row.deleted&&!reg)warnings.push({code:'UNKNOWN_PARENT',source:'effective',path:id});continue;}
     const exclude=new Set([...(row.excludedMarkers||[]),...(row.excludedTextKeywords||[])].map(effGeoName));
     {
-      row.keywords=effGeoSplitWords([...(row.keywords||[]),...(row.extraTextKeywords||[]),...(subTerms[id]||[]),...(row.origName?[row.origName]:[]),row.name]).filter(k=>!exclude.has(effGeoName(k)));
+      row.scopedTextKeywords=effGeoWords(row.scopedTextKeywords||[]);
+      row.keywords=effGeoSplitWords([...(row.keywords||[]),...(row.extraTextKeywords||[]),...row.scopedTextKeywords,...(subTerms[id]||[]),...(row.origName?[row.origName]:[]),row.name]).filter(k=>!exclude.has(effGeoName(k)));
       row.customTags??=[]; row.extraProps??={}; row.safetyBaseOverride??=null;
     }
     if(!meaningful.length||effGeoOwn(effGeoBaseNames,reg.id)&&effGeoBaseNames[reg.id].subRegions.some(s=>s.id===id))reg.subRegions.push(row);
@@ -267,59 +302,227 @@ function effGeoSanctuaryMatch(loc){
   }
   return null;
 }
+function effGeoIsMacroEcho(nt, broadArr, shortParts) {
+  if (broadArr.includes(nt) || shortParts.includes(nt)) return true;
+  return broadArr.some(b => b.length >= 2 && nt.startsWith(b) && GEO_MACRO_POLITY_SUFFIX.test(nt.slice(b.length)));
+}
 function effGeoLocMatch(text,opts,legacyRegion){
   const g=getEffectiveGeo();
-  const sanctuary=effGeoSanctuaryMatch(text);
+  const patchedSanctuary=effGeoSanctuaryMatch(text);
   const items=opts.customLandmarks??effGeoLandmarkProvider?.()??[];
-  const segments=effGeoName(text).split(/[·\-－—>＞/／,，、;；\s]+/).filter(Boolean);
-  const whole=effGeoName(text),matches=[];
-  function enter(terms,regionId,subRegionId,kind,landmark){
-    for(const word of terms){const t=effGeoName(word);if(!t)continue;let pos=-2,exact=false;
-      for(let i=segments.length-1;i>=0;i--)if(segments[i]===t||t.length>1&&segments[i].includes(t)){pos=i;exact=segments[i]===t;break;}
-      if(whole===t){pos=Math.max(0,segments.length-1);exact=true;}else if(pos<0&&t.length>1&&whole.includes(t))pos=Math.max(0,segments.length-1);
-      if(pos>=0)matches.push({t,pos,exact,regionId,subRegionId,kind,landmark,parent:legacyRegion?.id===regionId});
+  const whole=effGeoName(text);
+  const segSpans=Array.from(
+    whole.matchAll(/[^·\-－—>＞/／,，、;；\s]+/g),
+    m=>({text:m[0],start:m.index,end:m.index+m[0].length})
+  );
+  const segments=segSpans.map(s=>s.text);
+  const vesselSet=new Set(GEO_VESSEL_TERMS.map(effGeoName));
+  const rawMatches=[];
+
+  function hasGeoSuffix(seg,term){
+    return seg===term||(seg.startsWith(term)&&GEO_COMPOUND_PLACE_SUFFIX.test(seg.slice(term.length)));
+  }
+
+  function enterAll(terms,regionId,subRegionId,kind,tier,landmark){
+    for(const word of terms){
+      const t=effGeoName(word);
+      if(!t)continue;
+      const effectiveTier=kind<4&&vesselSet.has(t)?'vessel':tier;
+      let matchedSeg=false;
+      for(let i=0;i<segments.length;i++){
+        if(segments[i]===t||(t.length>1&&segments[i].includes(t))){
+          const exact=segments[i]===t;
+          rawMatches.push({
+            t,pos:i,startPos:i,exact,
+            geoAffix:exact||hasGeoSuffix(segments[i],t),
+            regionId,subRegionId,kind,tier:effectiveTier,landmark
+          });
+          matchedSeg=true;
+        }
+      }
+      if(!matchedSeg&&t.length>1&&whole.includes(t)){
+        let from=0;
+        while(from<=whole.length-t.length){
+          const idx=whole.indexOf(t,from);
+          if(idx<0)break;
+          const endIdx=idx+t.length;
+          let startPos=-1,endPos=-1;
+          for(let i=0;i<segSpans.length;i++){
+            if(segSpans[i].end>idx&&segSpans[i].start<endIdx){
+              if(startPos<0)startPos=i;
+              endPos=i;
+            }
+          }
+          if(endPos>=0){
+            const exact=idx===segSpans[startPos].start&&endIdx===segSpans[endPos].end;
+            const tailRest=idx===segSpans[startPos].start?whole.slice(endIdx,segSpans[endPos].end):'';
+            rawMatches.push({
+              t,pos:endPos,startPos,exact,
+              geoAffix:exact||(Boolean(tailRest)&&GEO_COMPOUND_PLACE_SUFFIX.test(tailRest)),
+              regionId,subRegionId,kind,tier:effectiveTier,landmark
+            });
+          }
+          from=idx+1;
+        }
+      }
     }
   }
-  for(const l of items) if(l.bindingStatus!=='unresolved'&&effGeoOwn(g.subRegionById,l.subRegionId)){enter([l.name],l.regionId,l.subRegionId,5,l);enter(l.aliases||[],l.regionId,l.subRegionId,4,l);}
-  if(opts.nx!=null||opts.ny!=null){const p=locateNormalizedPoint(opts.nx,opts.ny),lm=effGeoUnique(matches.filter(m=>m.subRegionId===p.subRegionId).map(m=>m.landmark));return {region:REGION_BY_ID[p.regionId],subRegion:SUBREGION_BY_ID[p.subRegionId],explicit:true,landmark:lm.length===1&&lm[0]?effGeoLandmarkSite(lm[0]):undefined};}
-  {
-    for(const r of g.regions){
-      const macro=[r.id,r.name,r.shortName,...r.keywords,...g.macroTerms[r.id]];
-      enter(macro,r.id,null,2);
-      const broad=new Set([r.id,r.name,r.shortName,...r.adminRegions].map(effGeoName));
-      for(const sr of r.subRegions)enter([sr.id,sr.name,...sr.keywords.filter(k=>!broad.has(effGeoName(k))||(sr.extraTextKeywords||[]).includes(k))],r.id,sr.id,3);
+
+  for(const l of items) if(l.bindingStatus!=='unresolved'&&effGeoOwn(g.subRegionById,l.subRegionId)){enterAll([l.name],l.regionId,l.subRegionId,5,'landmark',l);enterAll(l.aliases||[],l.regionId,l.subRegionId,4,'landmark',l);}
+  if(opts.nx!=null||opts.ny!=null){const p=locateNormalizedPoint(opts.nx,opts.ny),lm=effGeoUnique(rawMatches.filter(m=>m.subRegionId===p.subRegionId).map(m=>m.landmark));return {region:REGION_BY_ID[p.regionId],subRegion:SUBREGION_BY_ID[p.subRegionId],explicit:true,landmark:lm.length===1&&lm[0]?effGeoLandmarkSite(lm[0]):undefined};}
+
+  for(const r of g.regions){
+    const scopedMacro=new Set([
+      ...(r.scopedMacroKeywords||[]),
+      ...r.subRegions.flatMap(sr=>sr.scopedTextKeywords||[])
+    ].map(effGeoName));
+    const macroAll=effGeoUnique([r.id,r.name,r.shortName,...r.keywords,...(g.macroTerms[r.id]||[])]);
+    enterAll(macroAll.filter(k=>!scopedMacro.has(effGeoName(k))),r.id,null,2,'macro');
+    enterAll(macroAll.filter(k=>scopedMacro.has(effGeoName(k))),r.id,null,2,'scoped');
+
+    const broadArr=effGeoUnique([r.id,r.name,r.shortName,...r.adminRegions].map(effGeoName));
+    const broad=new Set(broadArr);
+    const shortParts=effGeoUnique(String(r.shortName||'').split(/[·\s]+/).filter(Boolean).map(effGeoName));
+
+    for(const sr of r.subRegions){
+      const scopedSub=new Set((sr.scopedTextKeywords||[]).map(effGeoName));
+      const extraSet=new Set((sr.extraTextKeywords||[]).map(effGeoName));
+      const srAllowed=effGeoUnique([
+        sr.id,sr.name,
+        ...sr.keywords.filter(k=>{
+          const nk=effGeoName(k);
+          return !broad.has(nk)||extraSet.has(nk)||scopedSub.has(nk);
+        })
+      ]);
+      const strongTerms=[],macroDefaultTerms=[],scopedTerms=[];
+      for(const k of srAllowed){
+        const nk=effGeoName(k);
+        if(scopedSub.has(nk))scopedTerms.push(k);
+        else if(effGeoIsMacroEcho(nk,broadArr,shortParts))macroDefaultTerms.push(k);
+        else strongTerms.push(k);
+      }
+      enterAll(strongTerms,r.id,sr.id,3,'strong');
+      enterAll(macroDefaultTerms,r.id,sr.id,3,'macro_default');
+      enterAll(scopedTerms,r.id,sr.id,3,'scoped');
     }
-    for(const {terms,subs} of effGeoLegacyTerms()){const sr=g.subRegionById[subs[0]];if(sr)enter(terms,sr.regionId,sr.id,3);}
-    for(const [old,id] of Object.entries(g.subRegionRedirects)) {const sr=g.subRegionById[id];enter([old,...(g.subTerms[old]||[])],sr.regionId,id,3);}
-    if(sanctuary)return {region:REGION_BY_ID[sanctuary.regionId],subRegion:SUBREGION_BY_ID[sanctuary.subRegionId],explicit:true};
   }
-  const path = whole.split(/\s*[>＞/／]\s*/);
-  if (path.length === 3) {
-    const [parent, child, place] = path;
-    const region = g.regions.find(row => [row.id, row.name, row.shortName].some(term => effGeoName(term) === parent));
-    const sub = region?.subRegions.find(row => [row.id, row.name, ...(g.subTerms[row.id] || []), ...row.keywords]
-      .some(term => effGeoName(term) === child) && row.keywords.some(term => effGeoName(term) === place));
-    if (sub) return {region: REGION_BY_ID[region.id], subRegion: SUBREGION_BY_ID[sub.id], explicit: true};
-  }
-  const genericVessel=/^(?:破冰船|商船|魔导客船|魔导战船|北境内海船)$/;
-  const hasPlace=matches.some(m=>!genericVessel.test(m.t));
-  if(hasPlace)for(const m of matches)if(genericVessel.test(m.t))m.pos=-1;
-  matches.sort((a,b)=>b.pos-a.pos||b.t.length-a.t.length||Number(b.exact)-Number(a.exact)||Number(b.parent)-Number(a.parent)||b.kind-a.kind||(a.landmark&&b.landmark?Number(a.landmark.id.slice(3))-Number(b.landmark.id.slice(3)):0)||effGeoCmp(`${a.regionId}/${a.subRegionId}`,`${b.regionId}/${b.subRegionId}`));
-  let m = matches[0];
-  if (!m) return null;
-  const leaf = segments.at(-1);
-  const leafMatches = matches.filter(row => row.kind === 3 && row.exact && row.t === leaf);
-  const candidates = [...new Map(leafMatches.map(row => [row.subRegionId, row])).values()];
-  if (candidates.length > 1 && m.kind < 4) {
-    const prefix = whole.slice(0, -leaf.length).replace(/[·\-－—>＞/／,，、;；\s]+$/, '');
-    const namedParent = candidates.filter(row => {
-      const sub = g.subRegionById[row.subRegionId];
-      const region = g.regionById[row.regionId];
-      return [sub.id, sub.name, ...(g.subTerms[sub.id] || []), region.id, region.name, region.shortName]
-        .some(term => effGeoName(term) === prefix);
+  for(const {terms,subs} of effGeoLegacyTerms()){const sr=g.subRegionById[subs[0]];if(sr)enterAll(terms,sr.regionId,sr.id,3,'strong');}
+  for(const [old,id] of Object.entries(g.subRegionRedirects)){const sr=g.subRegionById[id];enterAll([old,...(g.subTerms[old]||[])],sr.regionId,id,3,'strong');}
+  if(patchedSanctuary){return {region:REGION_BY_ID[patchedSanctuary.regionId],subRegion:SUBREGION_BY_ID[patchedSanctuary.subRegionId],explicit:true};}
+
+  // Step A: demote transport vessel terms whenever any real place matched
+  const nonVessel=rawMatches.filter(m=>m.tier!=='vessel');
+  let pool=nonVessel.length?nonVessel:rawMatches;
+
+  // Step B: strip shorter parasitic subRegion matches contained within an exact macro-region span
+  const exactMacroSpans=pool.filter(m=>m.tier==='macro'&&m.exact);
+  if(exactMacroSpans.length>0){
+    pool=pool.filter(m=>{
+      if(!m.subRegionId)return true;
+      const mStart=m.startPos??m.pos;
+      return !exactMacroSpans.some(a=>{
+        const aStart=a.startPos??a.pos;
+        return a.regionId===m.regionId&&mStart>=aStart&&m.pos<=a.pos&&(m.t.length<a.t.length||mStart>aStart||m.pos<a.pos);
+      });
     });
-    if (namedParent.length === 1) m = namedParent[0];
-    else return {region: REGION_BY_ID[m.regionId], subRegion: null, explicit: false, ambiguousLocation: true};
+  }
+
+  // Step C: scoped generic terms cannot hijack across core geographic anchors
+  const coreAnchors=pool.filter(m=>m.tier!=='scoped'&&m.tier!=='vessel');
+  if(coreAnchors.length>0){
+    const anchoredRegions=new Set(coreAnchors.map(m=>m.regionId));
+    const maxStrongPosByRegion=new Map();
+    for(const m of coreAnchors){
+      if((m.tier==='strong'||m.kind>=4)&&m.subRegionId){
+        const cur=maxStrongPosByRegion.get(m.regionId)??-1;
+        if(m.pos>cur)maxStrongPosByRegion.set(m.regionId,m.pos);
+      }
+    }
+    const strongSubsByRegion=new Map();
+    for(const m of coreAnchors){
+      if((m.tier==='strong'||m.kind>=4)&&m.subRegionId&&m.pos===maxStrongPosByRegion.get(m.regionId)){
+        if(!strongSubsByRegion.has(m.regionId))strongSubsByRegion.set(m.regionId,new Set());
+        strongSubsByRegion.get(m.regionId).add(m.subRegionId);
+      }
+    }
+    pool=pool.filter(m=>{
+      if(m.tier!=='scoped')return true;
+      if(!anchoredRegions.has(m.regionId))return false;
+      const strongSubs=strongSubsByRegion.get(m.regionId);
+      return !(strongSubs?.size&&m.subRegionId&&!strongSubs.has(m.subRegionId));
+    });
+  }
+
+  // Preserve full pre-D1 evidence for multi-segment homonym disambiguation
+  const ancestorEvidence=[...pool];
+
+  // Step D1: within a macro region, concrete strong/landmark subRegions suppress null-subRegion and foreign macro_default echoes
+  const strongSubByRegion=new Map();
+  for(const m of pool){
+    if((m.tier==='strong'||m.kind>=4)&&m.subRegionId){
+      if(!strongSubByRegion.has(m.regionId))strongSubByRegion.set(m.regionId,[]);
+      strongSubByRegion.get(m.regionId).push(m);
+    }
+  }
+  pool=pool.filter(m=>{
+    const strongs=strongSubByRegion.get(m.regionId);
+    if(!strongs?.length)return true;
+    if(!m.subRegionId)return false;
+    if(m.tier==='macro_default'&&!strongs.some(s=>s.subRegionId===m.subRegionId))return false;
+    return true;
+  });
+
+  // Step D2: once an earlier segment locked an exact core anchor (or exact strong/landmark subRegion),
+  // reject trailing foreign-region (or foreign-subRegion) non-exact/non-geoAffix shop substrings
+  const exactCoreAnchors=pool.filter(m=>m.tier!=='scoped'&&m.tier!=='vessel'&&m.exact);
+  if(exactCoreAnchors.length>0){
+    pool=pool.filter(m=>{
+      if(m.exact||m.geoAffix)return true;
+      const mStart=m.startPos??m.pos;
+      return !exactCoreAnchors.some(a=>a.pos<mStart&&(
+        a.regionId!==m.regionId||
+        ((a.tier==='strong'||a.kind>=4)&&Boolean(a.subRegionId)&&a.subRegionId!==m.subRegionId)
+      ));
+    });
+  }
+
+  const dedup=new Map();
+  for(const m of pool){
+    const key=`${m.kind}|${m.regionId}|${m.subRegionId}|${m.landmark?.id||''}|${m.t}`;
+    const prev=dedup.get(key);
+    if(!prev||m.pos>prev.pos||(m.pos===prev.pos&&Number(m.exact)>Number(prev.exact)))dedup.set(key,m);
+  }
+  const matches=[...dedup.values()];
+  const parentRegionId=coreAnchors.find(m=>m.tier==='macro'||m.tier==='macro_default')?.regionId||legacyRegion?.id;
+  for(const m of matches)m.parent=parentRegionId===m.regionId;
+
+  matches.sort((a,b)=>b.pos-a.pos||b.t.length-a.t.length||Number(b.exact)-Number(a.exact)||Number(b.parent)-Number(a.parent)||b.kind-a.kind||(a.landmark&&b.landmark?Number(a.landmark.id.slice(3))-Number(b.landmark.id.slice(3)):0)||effGeoCmp(`${a.regionId}/${a.subRegionId}`,`${b.regionId}/${b.subRegionId}`));
+  let m=matches[0];
+  if(!m)return null;
+
+  // Step E: generalized homonym disambiguation anchored on rightmost valid matched segment m.pos
+  if(m.kind===3){
+    const pivotMatches=matches.filter(row=>row.kind===3&&row.pos===m.pos&&row.t===m.t&&row.exact===m.exact);
+    const candidates=[...new Map(pivotMatches.map(row=>[row.subRegionId,row])).values()];
+    if(candidates.length>1){
+      const mStart=m.startPos??m.pos;
+      const ancestors=ancestorEvidence.filter(a=>a.pos<mStart);
+      let resolved=candidates.filter(c=>ancestors.some(a=>a.subRegionId===c.subRegionId&&a.t!==m.t&&a.tier==='strong'));
+      if(resolved.length!==1){
+        const candRegions=new Set(candidates.map(c=>c.regionId));
+        const prior=ancestors.filter(a=>candRegions.has(a.regionId)).sort((a,b)=>b.pos-a.pos||b.t.length-a.t.length);
+        if(prior.length>0){
+          const topPos=prior[0].pos;
+          const topRegions=new Set(prior.filter(a=>a.pos===topPos).map(a=>a.regionId));
+          if(topRegions.size===1){
+            const targetRegion=[...topRegions][0];
+            resolved=candidates.filter(c=>c.regionId===targetRegion);
+          }
+        }
+      }
+      if(resolved.length===1)m=resolved[0];
+      else return {region:REGION_BY_ID[m.regionId],subRegion:null,explicit:false,ambiguousLocation:true};
+    }
   }
   return {region:REGION_BY_ID[m.regionId],subRegion:m.subRegionId?SUBREGION_BY_ID[m.subRegionId]:null,explicit:Boolean(m.subRegionId),landmark:m.landmark?effGeoLandmarkSite(m.landmark):undefined};
 }
@@ -329,7 +532,8 @@ installGeoRuntimeHooks({locate:effGeoLocMatch,disasterRegions:ids=>effGeoScopePa
   sanctuary:(loc,r,sr,old)=>{
     const next=effGeoSanctuaryMatch(loc);
     if(next)return next.regionId===r.id&&next.subRegionId===sr?.id?next:null;
-    return old;
+    if(old&&effGeoOwn(getEffectiveGeo().sanctuaryPatches,old.name))return null;
+    return old&&(!old.regionId||old.regionId===r.id)&&(!old.subRegionId||old.subRegionId===sr?.id)?old:null;
   }});
 
 function effGeoCleanLandmark(draft){

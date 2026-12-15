@@ -1,11 +1,11 @@
 // Default presentation text only; overrides never change safety gates or pressure mechanics.
 const SANCTUARIES = Object.freeze([
-  { name: '雾晶学院结界', pattern: /雾晶学院|汐潮学园区|伯伦斯.*学院|^学院(?:区)?(?:$|[-－·])/, regionId: 'bernes_fog', desc: '学院细雨结界隔绝外界浓毒海雾与严寒暴风' },
-  { name: '瓦伦蒂亚内城', pattern: /瓦伦蒂亚(?!.*外环)|诺瓦·瓦伦蒂亚/, regionId: 'endless_trees', desc: '大型气候法阵护持，城内免受极端暴雨与腐雨直袭' },
-  { name: '时钟塔内城', pattern: /时钟塔(?!.*外)/, regionId: 'augustium', desc: '时钟塔魔导结界稳固城内温湿与晴雨' },
-  { name: '潮汐王座内环', pattern: /潮汐王座(?!.*(外环|漂流环礁))/, regionId: 'solentis', desc: '深海潮汐结界庇护内环海域免受狂风巨浪侵袭' },
-  { name: '伯伦斯枢纽', pattern: /伯伦斯枢纽|伯伦斯法环(?!.*(雾晶|外))/, regionId: 'bernes_fog', desc: '高空公理结界维持云巅枢纽恒温晴朗' },
-  { name: '皇宫内院结界', pattern: /(?:帝国|艾瑟嘉德)?皇宫内院|圣殿内院/, regionId: 'augustium', desc: '恒温常润魔导结界隔绝外界风雨严寒' }
+  { name: '雾晶学院结界', pattern: /雾晶学院|汐潮学园区|伯伦斯.*学院|(?:^|[-－—>＞/／,，、;；\s·])学院(?:区)?(?:$|[-－—>＞/／,，、;；\s·])/, regionId: 'bernes_fog', subRegionId: 'bernes_port', desc: '学院细雨结界隔绝外界浓毒海雾与严寒暴风' },
+  { name: '瓦伦蒂亚内城', pattern: /瓦伦蒂亚(?!.*外环)|诺瓦·瓦伦蒂亚/, regionId: 'endless_trees', subRegionId: 'trees_valencia_city', desc: '大型气候法阵护持，城内免受极端暴雨与腐雨直袭' },
+  { name: '时钟塔内城', pattern: /时钟塔(?!.*外)/, regionId: 'augustium', subRegionId: 'trees_valencia', desc: '时钟塔魔导结界稳固城内温湿与晴雨' },
+  { name: '潮汐王座内环', pattern: /潮汐王座(?!.*(外环|漂流环礁))/, regionId: 'solentis', subRegionId: 'solentis_throne', desc: '深海潮汐结界庇护内环海域免受狂风巨浪侵袭' },
+  { name: '伯伦斯枢纽', pattern: /伯伦斯枢纽|伯伦斯法环(?!.*(雾晶|外))/, regionId: 'bernes_fog', subRegionId: 'bernes_nexus', desc: '高空公理结界维持云巅枢纽恒温晴朗' },
+  { name: '皇宫内院结界', pattern: /(?:帝国|艾瑟嘉德)?皇宫内院|圣殿内院/, regionId: 'augustium', subRegionId: 'augustium_capital', desc: '恒温常润魔导结界隔绝外界风雨严寒' }
 ].map(Object.freeze));
 
 const SANCTUARY_TEXT_DEFAULTS = Object.freeze({

@@ -127,7 +127,7 @@ function regionsDefaultTextLocation(text,segments,parent){
   for(const r of REGIONS){
     const broad=[r.id,r.name,r.shortName,...r.adminRegions,...r.keywords];
     add(broad,r,null);
-    for(const sr of r.subRegions)add([sr.id,sr.name,...sr.keywords.filter(k=>!broad.includes(k)||sr.extraTextKeywords.includes(k))],r,sr);
+    for(const sr of r.subRegions)add([sr.id,sr.name,...sr.keywords.filter(k=>!broad.includes(k)||(sr.extraTextKeywords||[]).includes(k)||(sr.scopedTextKeywords||[]).includes(k))],r,sr);
   }
   for(const [id,terms] of Object.entries(LEGACY_REGION_TERMS)){
     const sr=SUBREGION_BY_ID[LEGACY_GEO_REDIRECTS[id][0]];
@@ -152,7 +152,7 @@ function resolveLocation(rawLocation, opts = {}) {
   for (let i = segments.length - 1; i >= 0 && !matchedRegion; i--) {
     const seg = segments[i];
     for (const r of REGIONS) {
-      if (r.keywords.some(kw => seg.includes(kw) || kw.includes(seg) && seg.length >= 2)) {
+      if (r.keywords.some(kw => seg === kw || (kw.length > 1 && seg.includes(kw)))) {
         matchedRegion = r;
         break;
       }
@@ -160,7 +160,7 @@ function resolveLocation(rawLocation, opts = {}) {
   }
   if (!matchedRegion && loc) {
     for (const r of REGIONS) {
-      if (r.keywords.some(kw => loc.includes(kw))) {
+      if (r.keywords.some(kw => kw.length > 1 && loc.includes(kw))) {
         matchedRegion = r;
         break;
       }
@@ -177,37 +177,41 @@ function resolveLocation(rawLocation, opts = {}) {
   // Resolve fine-grained subRegion within the matched region
   const subList = region.subRegions || [];
   let matchedSub = null;
-  for (let i = segments.length - 1; i >= 0 && !matchedSub; i--) {
-    const seg = segments[i];
-    for (const sr of subList) {
-      if (sr.keywords.some(kw => seg.includes(kw) || (kw.includes(seg) && seg.length >= 2))) {
-        matchedSub = sr;
-        break;
+  if (!located?.ambiguousLocation) {
+    for (let i = segments.length - 1; i >= 0 && !matchedSub; i--) {
+      const seg = segments[i];
+      for (const sr of subList) {
+        if (sr.keywords.some(kw => seg === kw || (kw.length > 1 && seg.includes(kw)))) {
+          matchedSub = sr;
+          break;
+        }
       }
     }
-  }
-  if (!matchedSub && loc) {
-    for (const sr of subList) {
-      if (sr.keywords.some(kw => loc.includes(kw))) {
-        matchedSub = sr;
-        break;
+    if (!matchedSub && loc) {
+      for (const sr of subList) {
+        if (sr.keywords.some(kw => kw.length > 1 && loc.includes(kw))) {
+          matchedSub = sr;
+          break;
+        }
       }
     }
   }
   const subRegion = located?.subRegion || matchedSub || subList[0] || null;
   const landmark = located?.landmark;
 
-  // Sanctuary check
+  // Sanctuary check (bidirectional regionId + subRegionId consistency)
   let sanctuary = null;
   for (const s of SANCTUARIES) {
-    if (s.pattern.test(loc)) {
+    if (s.pattern.test(loc)
+      && (!s.regionId || s.regionId === region.id)
+      && (!s.subRegionId || !(located?.explicit || matchedSub) || s.subRegionId === subRegion?.id)) {
       sanctuary = s;
       break;
     }
   }
 
   if (regionsGeoHooks.sanctuary) sanctuary = regionsGeoHooks.sanctuary(loc, region, subRegion, sanctuary);
-  if (landmark?.sanctuary) sanctuary = { name: landmark.name, desc: landmark.notes || '', regionId: region.id };
+  if (landmark?.sanctuary) sanctuary = { name: landmark.name, desc: landmark.notes || '', regionId: region.id, ...(subRegion ? { subRegionId: subRegion.id } : {}) };
   sanctuary = applySanctuaryText(sanctuary, opts.sanctuaryConfig);
 
   const isIndoor = /(?:室内|屋内|房间|酒馆内|旅馆内|宫殿内|大殿|教堂内|书房|地窖|密室|工坊内|帐篷内|石屋|木屋|地下城|矿坑深处)/.test(loc);

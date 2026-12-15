@@ -555,10 +555,14 @@ function buildCompactSnapshot(snapshot) {
       regionName: snapshot.location.region.name,
       subRegionId: snapshot.location.subRegionId || '',
       ...(snapshot.location.explicitSubRegionId?{explicitSubRegionId:snapshot.location.explicitSubRegionId}:{}),
+      ...(snapshot.location.geoScopeSubRegionId===null?{geoScopeSubRegionId:null}:{}),
+      ...(snapshot.location.ambiguousLocation?{ambiguousLocation:true}:{}),
       ...(snapshot.location.landmark?{landmark:snapshot.location.landmark,isCustomSettlement:snapshot.location.isCustomSettlement}:{}),
       sanctuary: snapshot.location.sanctuary ? {
         name: snapshot.location.sanctuary.name,
-        desc: snapshot.location.sanctuary.desc
+        desc: snapshot.location.sanctuary.desc,
+        ...(snapshot.location.sanctuary.regionId ? { regionId: snapshot.location.sanctuary.regionId } : {}),
+        ...(snapshot.location.sanctuary.subRegionId ? { subRegionId: snapshot.location.sanctuary.subRegionId } : {})
       } : null,
       isOutdoor: snapshot.location.isOutdoor,
       isMaritime: snapshot.location.isMaritime,

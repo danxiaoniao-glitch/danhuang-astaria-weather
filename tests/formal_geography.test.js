@@ -5,6 +5,7 @@ const G=require('../src/effectiveGeo');
 const E=require('../src/engine');
 const N=require('../src/envKernel');
 const C=require('../src/creatures');
+const {buildCompactSnapshot}=require('../src/bridge');
 const {parseLoreEntries}=require('../src/loreScanner');
 const {parsePhenomenaEntries,evaluatePhenomenaRule}=require('../src/phenologyRuleEngine');
 const {readSite}=require('../src/phenology');
@@ -95,4 +96,153 @@ test('old worldbook scopes stay narrow, and all twenty historical wasteland mons
   for(const e of beasts){assert.equal(C.evaluateCreature(e,plain).gates[0].ok,false,e.name);assert.equal(C.evaluateCreature(e,court).gates[0].ok,false,e.name);}
   const cold=E.readActiveDisasters({事件:{随机灾厄:{状态:'爆发',当前灾厄:'冻灾',所属地区:'奥古斯提姆'}}},'碧霜省').disasters[0];
   assert.deepEqual(cold.regions,['augustium']);assert.deepEqual(cold.geoScope.subRegionIds,['frost_ridge_bishops']);
+});
+
+test.describe('MVU multi-segment location disambiguation & sanctuary consistency',()=>{
+  test('1. reproduction case and foreign generic urban terms never hijack anchored cities',()=>{
+    const cases=[
+      ['中东部-奥古斯提姆帝国-辰钟省-甘蜜高地-时钟塔城-学院区-墨水与星轮书局','augustium','trees_valencia','trees_valencia','时钟塔内城'],
+      ['中东部-奥古斯提姆帝国-辰钟省-甘蜜高地-时钟塔城外-荒野','augustium','trees_valencia','trees_valencia',null],
+      ['奥古斯提姆帝国-艾瑟嘉德-皇家学院区-礼堂','augustium','augustium_capital','augustium_capital',null],
+      ['无尽树海-瓦伦蒂亚-诺瓦·瓦伦蒂亚城-学院区','endless_trees','trees_valencia_city','trees_valencia_city','瓦伦蒂亚内城'],
+      ['精灵王庭-卢泰西亚-古树学院','elven_court','elven_capital','elven_capital',null],
+      ['精灵王庭-卢泰西亚-皇宫内院','elven_court','elven_capital','elven_capital',null],
+      ['龙脊山脉-龙渊京-热泉坊','dragon_spine','dragon_mirror_lake','dragon_mirror_lake',null]
+    ];
+    for(const [input,regionId,subRegionId,explicitSubRegionId,sanctuaryName] of cases){
+      const loc=R.resolveLocation(input);
+      assert.equal(loc.regionId,regionId,input);
+      assert.equal(loc.subRegionId,subRegionId,input);
+      assert.equal(loc.explicitSubRegionId,explicitSubRegionId,input);
+      assert.equal(loc.sanctuary?.name ?? null,sanctuaryName,input);
+      assert.equal(Boolean(loc.ambiguousLocation),false,input);
+    }
+    const reproSnap=compute('中东部-奥古斯提姆帝国-辰钟省-甘蜜高地-时钟塔城-学院区-墨水与星轮书局');
+    assert.equal(reproSnap.location.region.climateType,'temperate_plain');
+    assert.equal(reproSnap.location.microTags.coast,false);
+    const reproEnv=N.buildStandardEnvironment({location:reproSnap.location,base:{kind:'clear'},time:{totalSlots:100}});
+    assert.equal(reproEnv.ecology.gateMode,'sanctuary');
+    assert.equal(reproEnv.axes.safety,100);
+    const compactRepro=buildCompactSnapshot(reproSnap);
+    assert.equal(compactRepro.location.regionId,'augustium');
+    assert.equal(compactRepro.location.explicitSubRegionId,'trees_valencia');
+    assert.equal(compactRepro.location.sanctuary.name,'时钟塔内城');
+    assert.equal(compactRepro.location.sanctuary.regionId,'augustium');
+    assert.equal(compactRepro.location.sanctuary.subRegionId,'trees_valencia');
+  });
+
+  test('2. scoped generic terms still resolve within their own region or when passed standalone',()=>{
+    const cases=[
+      ['伯伦斯法环与雾晶港-学院区','bernes_fog','bernes_port','bernes_port','雾晶学院结界'],
+      ['雾晶港-学院区','bernes_fog','bernes_port','bernes_port','雾晶学院结界'],
+      ['伯伦斯·雾晶-雾晶学院-图书馆','bernes_fog','bernes_port','bernes_port','雾晶学院结界'],
+      ['学院区','bernes_fog','bernes_port','bernes_port','雾晶学院结界'],
+      ['学院区-炼金书屋','bernes_fog','bernes_port','bernes_port','雾晶学院结界'],
+      ['奥古斯提姆帝国-艾瑟嘉德-皇宫内院','augustium','augustium_capital','augustium_capital','皇宫内院结界'],
+      ['西北大陆-永冻冰原','exile_frozen','exile_hidden_wind','exile_hidden_wind',null],
+      ['诺斯加德-永冻冰原','nosgard','frost_ridge_spine','frost_ridge_spine',null]
+    ];
+    for(const [input,regionId,subRegionId,explicitSubRegionId,sanctuaryName] of cases){
+      const loc=R.resolveLocation(input);
+      assert.equal(loc.regionId,regionId,input);
+      assert.equal(loc.subRegionId,subRegionId,input);
+      assert.equal(loc.explicitSubRegionId,explicitSubRegionId,input);
+      assert.equal(loc.sanctuary?.name ?? null,sanctuaryName,input);
+      assert.equal(Boolean(loc.ambiguousLocation),false,input);
+    }
+    // Same macro region but wrong subregion must not activate another subregion's sanctuary
+    const wrongSubSanctuary=R.resolveLocation('奥古斯提姆帝国-红丘省-皇宫内院');
+    assert.equal(wrongSubSanctuary.regionId,'augustium');
+    assert.equal(wrongSubSanctuary.subRegionId,'augustium_redhill');
+    assert.equal(wrongSubSanctuary.sanctuary,null);
+  });
+
+  test('3. generic terrain terms, single-char paren splits and macro echoes never hijack',()=>{
+    const cases=[
+      ['西北大陆-血苔原-古战场-残垣','exile_frozen','exile_blood_tundra','exile_blood_tundra',null],
+      ['无尽树海-真菌洼地-深沼','endless_trees','trees_outposts','trees_outposts',null],
+      ['诺斯加德-鎏金沃土-灰岩镇-金麦田','nosgard','nosgard_valleys','nosgard_valleys',null],
+      ['诺斯加德-风切堡-无尽海近岸','nosgard','nosgard_frostcoast','nosgard_frostcoast',null],
+      ['悲鸣沼泽-诺克瓦罗斯-旧帝国废墟','wailing_swamp','swamp_resonance','swamp_resonance',null],
+      ['萨赫拉-阿兹哈尔-集市-北','sahra','sahra_oasis','sahra_oasis',null],
+      ['艾瑟嘉德-外城-南','augustium','augustium_capital','augustium_capital',null],
+      ['诺斯加德-白港-诺斯加德海事局','nosgard','nosgard_whiteport','nosgard_whiteport',null],
+      ['伯伦斯法环与高空枢纽-伯伦斯观星台','bernes_fog','bernes_nexus','bernes_nexus','伯伦斯枢纽'],
+      ['中东部-精灵王庭 · 卢森提亚-世界树地区-高地-眠根谷-中央平原区-墨水与星轮书局','elven_court','elven_root_cliff','elven_root_cliff',null]
+    ];
+    for(const [input,regionId,subRegionId,explicitSubRegionId,sanctuaryName] of cases){
+      const loc=R.resolveLocation(input);
+      assert.equal(loc.regionId,regionId,input);
+      assert.equal(loc.subRegionId,subRegionId,input);
+      assert.equal(loc.explicitSubRegionId,explicitSubRegionId,input);
+      assert.equal(loc.sanctuary?.name ?? null,sanctuaryName,input);
+      assert.equal(Boolean(loc.ambiguousLocation),false,input);
+    }
+    const geo=G.getEffectiveGeo();
+    assert.ok(!geo.subRegionById.exile_hidden_wind.keywords.includes('北'));
+    assert.ok(!geo.subRegionById.frost_ridge_spine.keywords.includes('南'));
+    assert.ok(!geo.subRegionById.frost_ridge_bishops.keywords.some(k=>/[（）()]/.test(k)&&(!k.includes('（')||!k.includes('）'))));
+  });
+
+  test('4. legitimate cross-region entry vs foreign shop-name substring isolation',()=>{
+    const cases=[
+      ['兽族联盟-龙脊山脉-龙渊京','dragon_spine','dragon_mirror_lake','dragon_mirror_lake',null],
+      ['诺斯加德-永冻冰港','exile_frozen','exile_hidden_wind','exile_hidden_wind',null],
+      ['奥古斯提姆-照雾台地','bernes_fog','bernes_port','bernes_port',null],
+      ['奥古斯提姆帝国-艾瑟嘉德-商业区-白港海产商行','augustium','augustium_capital','augustium_capital',null],
+      ['奥古斯提姆-时钟塔城-瓦伦蒂亚旧书屋','augustium','trees_valencia','trees_valencia','时钟塔内城'],
+      ['伯伦斯法环-照雾台地-时钟塔钟表行','bernes_fog','bernes_port','bernes_port',null],
+      ['奥古斯提姆帝国-红丘省-暮林城-时钟塔钟表行','augustium','augustium_redhill','augustium_redhill',null],
+      ['奥古斯提姆帝国-艾瑟嘉德-渡鸦港海鲜酒馆','augustium','augustium_capital','augustium_capital',null],
+      ['无尽树海-真菌洼地-瓦伦蒂亚商行','endless_trees','trees_outposts','trees_outposts',null]
+    ];
+    for(const [input,regionId,subRegionId,explicitSubRegionId,sanctuaryName] of cases){
+      const loc=R.resolveLocation(input);
+      assert.equal(loc.regionId,regionId,input);
+      assert.equal(loc.subRegionId,subRegionId,input);
+      assert.equal(loc.explicitSubRegionId,explicitSubRegionId,input);
+      assert.equal(loc.sanctuary?.name ?? null,sanctuaryName,input);
+      assert.equal(Boolean(loc.ambiguousLocation),false,input);
+    }
+    assert.ok(R.SANCTUARIES.every(s=>typeof s.subRegionId==='string'&&s.subRegionId.length>0));
+  });
+
+  test('5. multi-segment homonym disambiguation with unknown trailing segments and geo-patch scoped keywords',()=>{
+    const anchored=R.resolveLocation('西部-兽族联盟-龙脊·冬帷-炽岭-火山口营地');
+    assert.equal(anchored.regionId,'dragon_spine');
+    assert.equal(anchored.subRegionId,'dragon_ember_ridge');
+    assert.equal(anchored.explicitSubRegionId,'dragon_ember_ridge');
+    assert.equal(anchored.ambiguousLocation,undefined);
+
+    const hyphenChain=R.resolveLocation('龙脊·冬帷-烬骨谷与炽岭火山带-炽岭');
+    assert.equal(hyphenChain.regionId,'dragon_spine');
+    assert.equal(hyphenChain.explicitSubRegionId,'dragon_ember_ridge');
+    assert.equal(hyphenChain.ambiguousLocation,undefined);
+
+    const ambiguous=R.resolveLocation('炽岭-临时营地');
+    assert.equal(ambiguous.ambiguousLocation,true);
+    assert.equal(ambiguous.explicitSubRegionId,undefined);
+    assert.equal(ambiguous.geoScopeSubRegionId,null);
+    assert.equal(ambiguous.subRegionId,R.REGION_BY_ID[ambiguous.regionId].subRegions[0].id);
+    const ambigSnap=compute('炽岭-临时营地');
+    assert.equal(ambigSnap.environment.location.ambiguousLocation,true);
+    assert.equal(ambigSnap.environment.location.geoScopeSubRegionId,null);
+    const compactAmbig=buildCompactSnapshot(ambigSnap);
+    assert.equal(compactAmbig.location.ambiguousLocation,true);
+    assert.equal(compactAmbig.location.geoScopeSubRegionId,null);
+
+    // Geo-patch whitelist accepts scopedMacroKeywords and scopedTextKeywords
+    try{
+      G.applyEffectiveGeoPatches([{
+        schema:'astaria.geo-patch.v1',
+        macroPatches:{sahra:{scopedMacroKeywords:['沙盟']}},
+        subRegionPatches:{bernes_port:{scopedTextKeywords:['实验街区']}}
+      }]);
+      assert.equal(R.resolveLocation('实验街区').explicitSubRegionId,'bernes_port');
+      assert.equal(R.resolveLocation('奥古斯提姆帝国-艾瑟嘉德-实验街区').explicitSubRegionId,'augustium_capital');
+      assert.equal(R.resolveLocation('奥古斯提姆帝国-艾瑟嘉德-沙盟商馆').regionId,'augustium');
+    }finally{
+      G.applyEffectiveGeoPatches([]);
+    }
+  });
 });
