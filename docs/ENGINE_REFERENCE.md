@@ -48,13 +48,13 @@
 | 文件路径 | 行数 | 核心职责与导出 |
 |---|---:|---|
 | `src/catalog/calendarCatalog.js` | 60 | 历法枚举：`SEASONS`、`MONTH_NAMES`、`WEEKDAYS`、`PERIODS`、开场时段默认配置 |
-| `src/catalog/geoCatalog.js` | 426 | 地理与生态地貌词表：`biomeLexTable`、`biomeLexResolve`、`GEO_BIOME_OPTIONS`、地貌同义词正则 |
+| `src/catalog/geoCatalog.js` | 432 | 地理与生态地貌词表：`REGIONS`、`REGION_BY_ID`、`SUBREGION_BY_ID`、`GEO_VESSEL_TERMS`、`GEO_COMPOUND_PLACE_SUFFIX`、`GEO_MACRO_POLITY_SUFFIX`、`scopedMacroKeywords`/`scopedTextKeywords` 词表、`biomeLexTable`、`biomeLexResolve`、`GEO_BIOME_OPTIONS`、地貌同义词正则 |
 | `src/catalog/domainSignalCatalog.js` | 74 | 现象严重度/效价枚举与权重表：`PHENO_SEVERITIES`、`PHENO_VALENCE_ROWS` 等 |
 | `src/catalog/weatherLoreCatalog.js` | 205 | 天象目录书名号配置、`weatherLegacyPresets`、`weatherEffectOverlay`、星穹/神恩/尊位/微观名录 |
 | `src/catalog/creatureEcologyCatalog.js` | 132 | 魔物身份/配图/碎片字段表：`CREATURE_BASE_FRAGMENT_KEYS`、`CREATURE_FRAGMENT_FIELDS`、`HABITAT_LANDMARKS` |
 | `src/catalog/xsmLexiconCatalog.js` | 152 | 自然 YAML 词法与规则谓词操作符：`xsmYamlLexicon`、`RULE_PREDICATE_OPERATORS`、`DOMAIN_SIGNAL_PRESETS` |
 | `src/catalog/authoringCatalog.js` | 49 | 制作台作者字段槽位注册表：`registerCatalogFieldSlot`、`listCatalogFieldSlots` |
-| `src/catalog/environmentTextCatalog.js` | 86 | 庇护所默认文案、气候投影矩阵与复合投影规则 `formatEnvironmentText` |
+| `src/catalog/environmentTextCatalog.js` | 86 | 庇护所默认文案（含显式 `regionId` / `subRegionId` 双向绑定）、气候投影矩阵与复合投影规则 `formatEnvironmentText` |
 | `src/catalog/worldbookTitleCatalog.js` | 19 | 无状态工坊标题词法：`worldbookDlcTitle`、`readWorldbookRowTitle`、`isStructuredWorldbookTitle`；不依赖扫描器或宿主 |
 
 ### 2.2 基础池核、规则、冲击与存储层（14 文件）
@@ -67,9 +67,9 @@
 | `src/saveMigration.js` | 108 | 聊天变量与旧档一次性幂等迁移：`migrateChatVarsOnce`、`saveMigrationHistory`、`saveMigrationCreatureJournal`、`saveMigrationFloorLedger` |
 | `src/storageAdapter.js` | 823 | `createChatVarVault`（`:274`）、`rollbackAfterFloor`（`:412`）、`createUiLayoutVault`（`:526`）、`createSharedPrefsStore`（`:621`）及域存储注册表 |
 | `src/calendar.js` | 294 | 历法与开场时间推演：`resolveOpeningTime`、`deriveSeededOpeningTime`、`periodFromHour` |
-| `src/regions.js` | 268 | 大区与子区基线表：`REGIONS`、`REGION_BY_ID`、旧地名重定向与地貌运行时钩子 |
-| `src/effectiveGeo.js` | 370 | 有效地理叠层（合并基线大区 + 世界书地理补丁 + 自建地标）：`applyEffectiveGeoPatches`、`locateNormalizedPoint`、`effGeoRegionForSite` |
-| `src/poolAdmission.js` | 177 | 统一入池准入解析器：`poolAdmParseGeo`、`poolAdmMatchGeo`、`poolAdmMonths`、`poolAdmPeriods`、`poolAdmParseSky`、`poolAdmMatchSky` |
+| `src/regions.js` | 272 | 大区与子区基线表：`REGIONS`、`REGION_BY_ID`、`SANCTUARIES`（含 `subRegionId`）、`resolveLocation`（含庇护所双向一致性核验）、旧地名重定向与地貌运行时钩子 |
+| `src/effectiveGeo.js` | 574 | 有效地理叠层与 MVU 多段路径消歧引擎（合并基线大区 + 世界书地理补丁 + 自建地标）：`effGeoSplitWords`（成对括号安全分词）、`effGeoIsMacroEcho`、`effGeoLocMatch`（分段跨度映射 + 六级词项角色 + 四步层级锚定过滤 + 最右有效匹配段泛化同名消歧）、`applyEffectiveGeoPatches`（支持 `scopedMacroKeywords` / `scopedTextKeywords`）、`locateNormalizedPoint`、`effGeoRegionForSite` |
+| `src/poolAdmission.js` | 191 | 统一入池准入解析器：`poolAdmParseGeo`、`poolAdmHasExactSpan`、`poolAdmMatchGeo`（支持多段 MVU 路径分隔边界精确城市跨度匹配，同时拒绝郊区/商号子串与歧义位置）、`poolAdmMonths`、`poolAdmPeriods`、`poolAdmParseSky`、`poolAdmMatchSky` |
 | `src/xsmYamlCompiler.js` | 859 | 自然 YAML 三层规则编译器：`parseSafeNaturalYaml`、`normalizeToXsmIR`、`validateXsmIR`、`mergeThreeLayerRules`、`compileXsmNaturalYaml`、`stripXsmRuleSectionsForProse` |
 | `src/chatMessageState.js` | 16 | 宿主消息态判定：`hostIsUserMessage`（`:2`）、`hostIsCompletedChatMessage`（`:6`）、`hostIsCompletedAssistant`（`:12`） |
 | `src/dossierParser.js` | 152 | 世界书正文与档案解析：`stripWorkshopMeta`、`splitStorySections`、`parseIndentedFields`、`readVisibleDossierText`、`extractNarrativeBodyForCodex` |
@@ -80,7 +80,7 @@
 |---|---:|---|
 | `src/lorePack.js` | 114 | 5 合 1 总集世界书与散装世界书统一展开：`expandWorldbookPackRows`、`readWorldbookRowTitle`、`worldbookDlcTitle`、`loreScannerAliases` |
 | `src/versioning.js` | 576 | 三段语义版本与解耦世界书基线：`SCRIPT_VERSION`（`:8`，唯一手工版本信源）、`WORLDBOOK_VERSION = '2.0.0'`（`:9`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:10`）、`compareSemVer`、`resolveRemoteVersionsFromTags` |
-| `src/envKernel.js` | 978 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:317`）、`buildStandardEnvironment`（`:226`）、`createEnvironmentExtensionRegistry` |
+| `src/envKernel.js` | 979 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:317`）、`buildStandardEnvironment`（`:226`，透传 `ambiguousLocation` 与 `geoScopeSubRegionId`）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 223 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
 | `src/weatherRuleEngine.js` | 189 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
 | `src/loreScanner.js` | 1131 | 全量世界书扫描、地理补丁提取与菲欧娜实时星历只读评估：`parseLoreEntries`、`extractGeoPatchesFromLorebooks`、`loreScannerEvaluateEphemeris`、`findBracketedLoreTerms` |
@@ -96,7 +96,7 @@
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/memoStorage.js` | 1146 | 图鉴/手账持久化与正文词条提取：`memoStorageLoreNameIndex`、`memoStorageBracketedLoreEntries`、`recordCodexFromSnapshot`、`memoStorageLoadCodex` |
-| `src/bridge.js` | 963 | 宿主变量与提示词：`saveWeatherToChat`、`STORY_YIELD_RULE`、`estimateTextTokens`；`resolveOccultSystemEnabled` 统一开关回退。手账与偏好直接由各自存储模块提供 |
+| `src/bridge.js` | 971 | 宿主变量与提示词：`saveWeatherToChat`、`buildCompactSnapshot`（无损保留 `ambiguousLocation`、`geoScopeSubRegionId` 与 `sanctuary.regionId/subRegionId`）、`STORY_YIELD_RULE`、`estimateTextTokens`；`resolveOccultSystemEnabled` 统一开关回退。手账与偏好直接由各自存储模块提供 |
 | `src/poolCodexService.js` | 126 | 池策略与图鉴服务的统一适配桥：`createPoolCodexService`、`createLegacyPoolAdapters` |
 | `src/creaturePool.js` | 1001 | 魔物抽样池、场所门控与双线提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`，`:18-21`）、`COOLDOWN_TURNS = 5`（`:26`）、`computeCreaturePool`（`:79`）、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`（区域风闻背景池，按委托向过滤 14 类生态动态，禁止强制遭遇）、`buildNearCreaturePrompt`（`:655`）、`buildCreatureBluePrompt`（`:690`）、`buildWorldAppearPrompt`（`:816`）、`evaluateCreatureTurn`（`:880`）、`createCreatureDomain`（`:981`） |
 | `src/devEditor.js` | 418 | 制作台条目序列化与世界书持久化协议：`createW3ResourcePersistence`、`buildLoreEntryContent`、`COVENANT_CLAUSES` |
@@ -122,6 +122,12 @@
 
 ### 3.1 环境核、气候单轨与现象无环单向链
 - **无环单向依赖**：`envKernel` → `engine (weather)` → `creatures / creaturePool` → `phenology` → `floraMaterialPool / virtualGreenLight`。`engine.js` 严禁反向 `require('./phenology')`；现象宣泄只衰减自身回放槽，不反写当楼天气、环境或生物抽样。
+- **MVU 多段路径解析、跨大区消歧与庇护所双向一致性**（`src/catalog/geoCatalog.js`、`src/catalog/environmentTextCatalog.js`、`src/effectiveGeo.js`、`src/regions.js`、`src/poolAdmission.js`、`src/envKernel.js`、`src/bridge.js`）：
+  - **数据驱动词表分级与引擎零地名硬编码**：高碰撞泛用城区/地貌词（如 `学院区`、`皇宫内院`、`热泉坊`、`古战场`、`麦田`、`深沼`、`永冻冰原`）归入子区 `scopedTextKeywords`，广域政体泛称（如 `帝国`）归入大区 `scopedMacroKeywords`；载具词与地理/政体复合词缀统一收口至 `geoCatalog.js`（`GEO_VESSEL_TERMS`、`GEO_COMPOUND_PLACE_SUFFIX`、`GEO_MACRO_POLITY_SUFFIX`）；`effGeoNormalizeRows` 白名单同样支持地理补丁下发 `scopedMacroKeywords` 与 `scopedTextKeywords`。
+  - **安全括号分词（`effGeoSplitWords`）**：严格按全半角括号成对拆解并校验括号配平，单字括号尾缀（如 `永冻冰原（北）` / `永冻冰原（南）`）拼为无括号定向词（`永冻冰原北` / `永冻冰原南`），严禁裸拆出单字 `"北"` / `"南"` 或在括弧内切开斜杠产生不配平残串。
+  - **分段跨度映射、六级词项角色与五步层级锚定消歧（`effGeoLocMatch`）**：先按起止字符偏移构建 `segSpans`（使含 `·` / `/` 的跨段专名如 `龙脊·冬帷`、`诺瓦·瓦伦蒂亚城` 映射至真实覆盖段区间 `[startPos..endPos]` 而非漂移到末段），识别六级词项角色（`landmark` 自建地标 / `strong` 专有子区与城邦 / `macro` 显式大区 / `macro_default` 大区回声默认路由词 / `scoped` 受限泛词 / `vessel` 载具词），依次执行 **Step A（载具词降权）→ Step B（同段精确大区名去寄生子串）→ Step C（核心锚点约束 `scoped` 禁跨区/跨已锁子区夺权）→ Step D1/D2（同大区具体子区压制无子区与 `macro_default` 回声 + 已锁精确锚点剥离后序异域/异子区非地理词缀商号子串）→ Step E（基于最右有效匹配段 `m.pos` 的泛化同名祖先消歧）**；无左置祖先的裸歧义路径（如 `炽岭`、`炽岭-临时营地`、`永冻冰原`）仍标记 `ambiguousLocation: true, geoScopeSubRegionId: null` 并 fail-closed 拒绝子区与重名城市入池。
+  - **庇护所双向一致性**：`SANCTUARIES` 每项显式声明 `regionId` 与 `subRegionId`；`resolveLocation` 与 `effectiveGeo` 结界钩子统一要求解析大区与子区（存在明确子区时）均与结界归属一致且未被城外修饰破除时才激活结界，杜绝跨城/跨子区商号误挂他处结界。
+  - **多段路径城市入池与无损透传**：`poolAdmMatchGeo` 通过 `poolAdmHasExactSpan` 按路径分隔符边界匹配精确城市跨度（兼容 `-` 与 `·` 分隔路径下的 `时钟塔城`、`诺瓦·瓦伦蒂亚城` 等前序城市段，同时拒绝 `时钟塔钟表行` 与 `红叶镇郊区-旅馆`）；`buildStandardEnvironment` 与 `buildCompactSnapshot` 无损透传 `ambiguousLocation`、`geoScopeSubRegionId: null` 与 `sanctuary.regionId/subRegionId`。
 - **正交安全语义**（`src/envKernel.js:144`）：居所庇护 `axes.safety` 与生境危度 `ecology.habitatSafety` 严格正交拆分，前者吃灾厄分级扣减（`engine.js:94-95`：`L1 -10 / L2 -22 / L3 -38`），后者吃 `ENVIRONMENT_WEATHER_SEVERITY`（`envKernel.js:20`，`disaster: 100`），生物门控只读取 `ecology.habitatSafety`（`creatures.js:479-486`）。
 - **气象单轨计划**（`src/engine.js:941,1036`）：实抽（`executeWeatherPlan`）与候选公示共享 `buildRegionSpecialPlan`，杜绝同一楼层出现两套概率；`weatherProjectForecastSchedule`（`:387`）对 `forecastNext` 的未来时槽复用该计划及与实抽相同的种子盐值，并对确定性特殊天气/局部天象应用天气覆写，向预报项附加可选 `special` / `localSurprise` 与 `forecastMode: 'snapshot'` 字段；未来槽环境轴与基础天气来自 `envKernel.buildRegionSchedule` 的确定性逐槽模拟，计划复用当前已扫描目录、池策略和 RNG 盐值。`justCleared` 由未来轴的 `prevMoistOff/moistOff` 同源推得。预测以当前灾厄事件状态为已知起点，不预测尚未发生的 `stat_data.事件` 变化；因此动态灾厄变化不能承诺提前准确。`environment.forecastNext` 同步保留完整预测 DTO，兼容既有 `forecastNextKind`。
 - **当楼天气单一权威**（`engine.js:390`；`codexPresentationService.js`；`turnRuntimeOperations.js:499`）：当前大区以所在子区为代表，完成大区/局部天象裁决后，`weatherProjectCurrentObservation` 将最终 `base` 同步至当前大区、当前子区、今日 `isCurrent` 格及今日预报摘要。当前格使用 `type` 对应 `base.kind`，并复制 `label/icon` 与可用覆盖/关联信息。注入 `天色:` 使用同一 `base`；庇护区仍使用既有外界天气文案。详情 API 优先取传入快照中的子区行，不用当前池配置重抽旧快照。不覆盖其他子区、大区或非当前时段。
