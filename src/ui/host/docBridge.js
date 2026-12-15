@@ -420,6 +420,8 @@ function mountOverlayPortal(doc, host, spec = {}) {
   }
   if (spec.syncTheme !== false) {
     syncThemeVariablesTo(el, spec.sourceDoc || targetDoc, host);
+  } else {
+    docBridgeSyncNoShadowsAttr(el, targetDoc);
   }
   return el;
 }
@@ -525,6 +527,84 @@ function disposeCodexModalHost(codexModal) {
 }
 
 
+function docBridgeParseCssColor(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return null;
+  const hex = s.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+  if (hex) {
+    const h = hex[1];
+    if (h.length === 3 || h.length === 4) {
+      return {
+        r: parseInt(h[0] + h[0], 16),
+        g: parseInt(h[1] + h[1], 16),
+        b: parseInt(h[2] + h[2], 16),
+        a: h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1
+      };
+    }
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1
+    };
+  }
+  const rgb = s.match(/^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/);
+  if (rgb) {
+    let a = 1;
+    if (rgb[4] != null) {
+      a = rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : parseFloat(rgb[4]);
+    }
+    return {
+      r: Math.max(0, Math.min(255, Number(rgb[1]))),
+      g: Math.max(0, Math.min(255, Number(rgb[2]))),
+      b: Math.max(0, Math.min(255, Number(rgb[3]))),
+      a: Number.isFinite(a) ? Math.max(0, Math.min(1, a)) : 1
+    };
+  }
+  return null;
+}
+
+function docBridgeRelativeLuminance(rgba) {
+  if (!rgba) return null;
+  const ch = v => {
+    const n = Math.max(0, Math.min(255, Number(v) || 0)) / 255;
+    return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * ch(rgba.r) + 0.7152 * ch(rgba.g) + 0.0722 * ch(rgba.b);
+}
+
+function docBridgeContrastRatio(rgbaA, rgbaB) {
+  const lA = docBridgeRelativeLuminance(rgbaA);
+  const lB = docBridgeRelativeLuminance(rgbaB);
+  if (lA == null || lB == null) return null;
+  const hi = Math.max(lA, lB);
+  const lo = Math.min(lA, lB);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function docBridgeValidateHostThemePair(cardBg, textPri) {
+  const bgStr = String(cardBg || '').trim();
+  const fgStr = String(textPri || '').trim();
+  if (!bgStr || !fgStr) return { ok: false, reason: 'unpaired' };
+  const bg = docBridgeParseCssColor(bgStr);
+  const fg = docBridgeParseCssColor(fgStr);
+  if (bg && bg.a < 0.55) return { ok: false, reason: 'translucent-bg' };
+  if (fg && fg.a < 0.45) return { ok: false, reason: 'translucent-fg' };
+  if (bg && fg) {
+    const ratio = docBridgeContrastRatio(bg, fg);
+    if (ratio != null && ratio < 3.0) return { ok: false, reason: 'low-contrast', ratio };
+    return { ok: true, bg, fg, ratio, isDarkBg: docBridgeRelativeLuminance(bg) < 0.35 };
+  }
+  return { ok: true, bg, fg, ratio: null, isDarkBg: false };
+}
+
+function docBridgeSyncNoShadowsAttr(targetEl, ownerDoc) {
+  if (!targetEl || typeof targetEl.setAttribute !== 'function') return;
+  const noShadows = Boolean(ownerDoc && ownerDoc.body && ownerDoc.body.classList && ownerDoc.body.classList.contains('noShadows'));
+  if (noShadows) targetEl.setAttribute('data-aw-no-shadows', '1');
+  else if (typeof targetEl.removeAttribute === 'function') targetEl.removeAttribute('data-aw-no-shadows');
+}
+
 function syncThemeVariablesTo(targetEl, sourceDoc, host) {
   if (!targetEl || !targetEl.style || typeof targetEl.style.setProperty !== 'function') return;
   const vars = [
@@ -557,6 +637,7 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
       const val = cs.getPropertyValue(v).trim();
       if (val) captured[v] = val;
     }
+    if (!docBridgeValidateHostThemePair(captured['--theme-card-bg'], captured['--theme-text-primary']).ok) return null;
     return Object.keys(captured).length ? { win, el, captured } : null;
   };
 
@@ -586,8 +667,19 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
     return null;
   };
 
+  const clearHostBookVars = () => {
+    for (const hv of hostVars) {
+      if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(hv);
+    }
+    for (const v of vars) {
+      if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(v);
+    }
+    if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty('color-scheme');
+  };
+
   try {
     const ownerDoc = targetEl.ownerDocument || sourceDoc || (host && host.document) || null;
+    docBridgeSyncNoShadowsAttr(targetEl, ownerDoc);
     const ownerWin = ownerDoc && ownerDoc.defaultView;
     if (ownerWin && typeof ownerWin.getComputedStyle === 'function') {
       const fontSrc = ownerDoc.body || ownerDoc.documentElement;
@@ -600,38 +692,53 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
     }
 
     const applyHostBookVars = mapObj => {
-      if (!mapObj || typeof mapObj !== 'object') return;
-      for (const hv of hostVars) {
-        if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(hv);
-      }
-      for (const v of vars) {
-        if (mapObj[v]) targetEl.style.setProperty(v, String(mapObj[v]));
-        else if (typeof targetEl.style.removeProperty === 'function') targetEl.style.removeProperty(v);
+      if (!mapObj || typeof mapObj !== 'object') {
+        clearHostBookVars();
+        return false;
       }
       const cardBg = mapObj['--theme-card-bg'];
+      const textPri = mapObj['--theme-text-primary'];
+      const check = docBridgeValidateHostThemePair(cardBg, textPri);
+      if (!check.ok) {
+        clearHostBookVars();
+        return false;
+      }
+      clearHostBookVars();
+      for (const v of vars) {
+        if (mapObj[v]) targetEl.style.setProperty(v, String(mapObj[v]));
+      }
       const surfMuted = mapObj['--theme-surface-muted'];
       const borderCol = mapObj['--theme-card-border'];
-      const textPri = mapObj['--theme-text-primary'];
-      const textSec = mapObj['--theme-text-secondary'];
+      const rawTextSec = mapObj['--theme-text-secondary'];
       const priBg = mapObj['--theme-primary-bg'];
       const priText = mapObj['--theme-primary-text'];
       const winBg = mapObj['--theme-window-bg'];
-      if (cardBg) targetEl.style.setProperty('--aw-host-card-bg', cardBg);
-      if (surfMuted || cardBg) {
-        targetEl.style.setProperty('--aw-host-page-deep', surfMuted ? `color-mix(in srgb, ${surfMuted} 74%, ${cardBg || '#f3ead7'})` : `color-mix(in srgb, ${cardBg} 88%, #000)`);
+      let safeTextSec = rawTextSec || textPri;
+      if (rawTextSec && check.bg) {
+        const secRgba = docBridgeParseCssColor(rawTextSec);
+        const secRatio = secRgba ? docBridgeContrastRatio(check.bg, secRgba) : null;
+        if (secRatio != null && secRatio < 2.6) {
+          safeTextSec = `color-mix(in srgb, ${textPri} 74%, ${cardBg})`;
+          targetEl.style.setProperty('--theme-text-secondary', safeTextSec);
+        }
       }
-      if (winBg || cardBg) {
-        targetEl.style.setProperty('--aw-host-jacket-hi', `color-mix(in srgb, ${winBg || cardBg} 74%, #1a1410)`);
-        targetEl.style.setProperty('--aw-host-jacket-lo', `color-mix(in srgb, ${winBg || cardBg} 58%, #0d0a08)`);
-      }
+      targetEl.style.setProperty('--aw-host-card-bg', cardBg);
+      targetEl.style.setProperty(
+        '--aw-host-page-deep',
+        surfMuted ? `color-mix(in srgb, ${surfMuted} 74%, ${cardBg})` : `color-mix(in srgb, ${cardBg} 88%, #000)`
+      );
+      targetEl.style.setProperty('--aw-host-jacket-hi', `color-mix(in srgb, ${winBg || cardBg} 74%, #1a1410)`);
+      targetEl.style.setProperty('--aw-host-jacket-lo', `color-mix(in srgb, ${winBg || cardBg} 58%, #0d0a08)`);
       if (priBg) {
         targetEl.style.setProperty('--aw-host-brass', priBg);
-        targetEl.style.setProperty('--aw-host-brass-light', `color-mix(in srgb, ${priBg} 72%, ${textPri || '#f4ead4'})`);
+        targetEl.style.setProperty('--aw-host-brass-light', `color-mix(in srgb, ${priBg} 72%, ${textPri})`);
       }
-      if (textPri) targetEl.style.setProperty('--aw-host-ink', textPri);
-      if (textSec || textPri) targetEl.style.setProperty('--aw-host-muted', textSec || textPri);
+      targetEl.style.setProperty('--aw-host-ink', textPri);
+      targetEl.style.setProperty('--aw-host-muted', safeTextSec);
       if (borderCol || priBg) targetEl.style.setProperty('--aw-host-line', borderCol || `color-mix(in srgb, ${priBg} 38%, transparent)`);
       if (priText) targetEl.style.setProperty('--aw-host-primary-text', priText);
+      targetEl.style.setProperty('color-scheme', check.isDarkBg ? 'dark' : 'light');
+      return true;
     };
 
     const st = getStorageSafe();
@@ -665,45 +772,30 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
     }
     if (!src) src = tryDoc(sourceDoc);
 
-    if (src && src.captured) {
-      applyHostBookVars(src.captured);
+    if (src && src.captured && applyHostBookVars(src.captured)) {
       if (st && Object.keys(src.captured).length) {
         try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(src.captured)); } catch (e) { /* ignore */ }
       }
       return;
     }
 
-    // 2. Fallback to cached theme when no live status-bar iframe is currently mounted
+    // 2. Fallback to cached Astaria status-bar theme when no live status-bar iframe is currently mounted
     if (st) {
       try {
         const rawC = st.getItem(AW_THEME_CACHE_KEY);
         if (rawC) {
           const cached = JSON.parse(rawC);
-          if (cached && typeof cached === 'object' && (cached['--theme-primary-bg'] || cached['--theme-card-bg'])) {
-            applyHostBookVars(cached);
+          if (cached && typeof cached === 'object' && applyHostBookVars(cached)) {
             return;
           }
         }
       } catch (e) { /* ignore */ }
     }
 
-    // 3. Fallback to SillyTavern's native --SmartTheme* CSS variables
-    if (ownerWin && typeof ownerWin.getComputedStyle === 'function' && (ownerDoc.body || ownerDoc.documentElement)) {
-      const rootCs = ownerWin.getComputedStyle(ownerDoc.documentElement || ownerDoc.body);
-      const pairs = [
-        ['--theme-card-bg', '--SmartThemeBlurTintColor'],
-        ['--theme-text-primary', '--SmartThemeBodyColor'],
-        ['--theme-text-secondary', '--SmartThemeBodyColor'],
-        ['--theme-card-border', '--SmartThemeBorderColor'],
-        ['--theme-primary-bg', '--SmartThemeEmColor'],
-        ['--theme-window-bg', '--SmartThemeBlurTintColor']
-      ];
-      for (const [dstV, srcV] of pairs) {
-        if (rootCs.getPropertyValue(dstV).trim()) continue;
-        const sv = rootCs.getPropertyValue(srcV).trim();
-        if (sv) targetEl.style.setProperty(dstV, sv);
-      }
-    }
+    // 3. No valid paired status-bar theme: atomically clear inline overrides so built-in
+    // parchment paper and dark ink stay strictly paired (never mix SillyTavern's dark-theme
+    // --SmartThemeBodyColor light grey ink onto light parchment pages).
+    clearHostBookVars();
   } catch (e) { /* ignore */ }
 }
 

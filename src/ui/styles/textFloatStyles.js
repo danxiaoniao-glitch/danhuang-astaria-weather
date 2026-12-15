@@ -122,7 +122,8 @@ function getAwTextFloatCss() {
     .aw-world-appear-card[data-aw-image-unmasked="0"] .aw-appear-art-img { filter: brightness(0) contrast(1.12); }
     .aw-appear-mystery-seal { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; color: rgba(214, 176, 108, 0.62); text-align: center; }
     .aw-appear-mystery-seal::before { content: "✦"; display: grid; place-items: center; width: 86px; height: 86px; border: 1px solid rgba(214, 176, 108, 0.32); border-radius: 50%; box-shadow: inset 0 0 0 5px rgba(214, 176, 108, 0.035), 0 0 22px rgba(214, 176, 108, 0.08); font-size: 25px; }
-    .aw-appear-mystery-seal span { font-size: calc(10px * var(--aw-font-scale, 1)); letter-spacing: 0.22em; text-shadow: 0 1px 6px #000; }
+    .aw-appear-mystery-seal span { font-size: calc(10px * var(--aw-font-scale, 1)); letter-spacing: 0.22em; }
+    body:not(.noShadows) .aw-world-appear-card .aw-appear-mystery-seal span { text-shadow: 0 1px 6px #000; }
     .aw-world-appear-card[data-aw-image-unmasked="1"] .aw-appear-mystery-seal { display: none; }
     .aw-appear-flip-cue { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 7px; margin-top: 6px; border-top: 1px solid rgba(196, 160, 98, 0.16); font-size: calc(11px * var(--aw-font-scale, 1)); color: rgba(228, 200, 146, 0.8); letter-spacing: 0.03em; }
     .aw-appear-back-kicker { font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600; letter-spacing: 0.08em; color: #d6b372; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }

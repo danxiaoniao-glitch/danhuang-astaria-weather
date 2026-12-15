@@ -524,3 +524,95 @@ test('右侧书签仅支持点击切页：拖拽与双击均不生成撕离纸�
     destroyWorkbenchShell(fx.shell);
   }
 });
+
+test('总控/书籍页打开「通用制作台」与非法域回退：绝不抛出 Unknown authoring domain: master 或 book', () => {
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const realAuthoring = createAuthoringRegistry();
+  const fx = makeSuiteContext(1280, 800);
+  const api = fx.ctx.opts.api;
+  const devStudio = fx.ctx.devStudio;
+  // Wire the REAL AuthoringRegistry (throws "Unknown authoring domain: master" on master/book)
+  api.authoring = {
+    getDomainMeta: id => realAuthoring.getDomainMeta(id),
+    listDomains: () => realAuthoring.listDomains(),
+    createDefaultDevForm: (...args) => realAuthoring.createDefaultDevForm(...args),
+    buildAuthoringGuideText: (...args) => realAuthoring.buildAuthoringGuideText(...args),
+    previewEntry: (domain, payload) => realAuthoring.previewEntry(domain, payload),
+    getCovenant: () => realAuthoring.getCovenant(),
+    getCovenantStatus: () => ({ signed: true, requiredVersion: '2.2.0', signedVersion: '2.2.0' }),
+    signCovenant: async payload => ({ ok: true, payload })
+  };
+  // Verify the real registry indeed throws on 'master' and 'book'
+  assert.throws(() => realAuthoring.getDomainMeta('master'), /Unknown authoring domain: master/);
+  assert.throws(() => realAuthoring.getDomainMeta('book'), /Unknown authoring domain: book/);
+  fx.UI.covenantSigned = true;
+
+  // 1. Direct guard checks on devStudio helper and stale UI.devActiveDomain = 'master'
+  fx.UI.devActiveDomain = 'master';
+  assert.equal(devStudio.resolveStudioTargetDomain('master'), 'weather', 'master resolves to default authorable weather domain');
+  assert.equal(devStudio.resolveStudioTargetDomain('book'), 'weather', 'book resolves to default authorable weather domain');
+  assert.equal(devStudio.resolveStudioTargetDomain('nonexistent_domain'), 'weather', 'unknown domain falls back to weather');
+  assert.equal(devStudio.resolveStudioTargetDomain('creature'), 'creature', 'valid authorable domain passes through unchanged');
+
+  // 2. From master page, clicking top-bar「通用制作台」opens studio without throwing or hitting error boundary
+  fx.UI.codexDomain = 'master';
+  fx.ctx.renderCodexModal(true);
+  assert.ok(fx.shell.bodyDiv.querySelector('.aw-master-workbench'), 'master workbench renders before opening studio');
+
+  const toggleDevBtn = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+  assert.ok(toggleDevBtn, 'master header exposes 通用制作台 button');
+  assert.doesNotThrow(() => toggleDevBtn.onclick({ stopPropagation() {} }), 'clicking 通用制作台 on master must never throw Unknown authoring domain: master');
+
+  assert.equal(fx.UI.codexDevOpen, true, 'studio subview is active');
+  assert.equal(fx.modal.getAttribute('data-aw-book-view'), 'studio', 'entering studio from master switches book-view to studio');
+  assert.equal(fx.UI.devActiveDomain, 'weather', 'studio domain auto-falls back from master to weather');
+  assert.equal(fx.shell.bodyDiv.innerHTML.includes('Unknown authoring domain'), false, 'no Unknown authoring domain error text in DOM');
+  assert.equal(fx.shell.bodyDiv.innerHTML.includes('渲染异常'), false, 'no 渲染异常 error boundary in DOM');
+  assert.ok(fx.shell.bodyDiv.querySelector('.aw-dev-form') && fx.shell.bodyDiv.querySelector('.aw-dev-preview'), 'dev studio form and preview mount cleanly inside master modal');
+
+  const returnBtn = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+  assert.ok(returnBtn && returnBtn.textContent.includes('返回图鉴'), 'master header immediately switches button label to 返回图鉴 while in studio');
+
+  // 3. Switch studio tab to creature, exit back to master, then re-open studio -> remembers creature
+  const creatureStudioTab = fx.shell.bodyDiv.querySelector('[data-aw-dev-domain="creature"]');
+  assert.ok(creatureStudioTab, 'studio exposes creature tab');
+  assert.doesNotThrow(() => creatureStudioTab.onclick({ stopPropagation() {} }));
+  assert.equal(fx.UI.devActiveDomain, 'creature');
+
+  assert.doesNotThrow(() => returnBtn.onclick({ stopPropagation() {} }), 'clicking 返回图鉴 exits studio back to master cleanly');
+  assert.equal(fx.UI.codexDevOpen, false);
+  assert.equal(fx.modal.getAttribute('data-aw-book-view'), 'master', 'exiting studio back to master restores book-view to master');
+  assert.ok(fx.shell.bodyDiv.querySelector('.aw-master-workbench'), 'master workbench DOM cleanly restored after exiting studio');
+
+  const reopenBtn = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+  assert.doesNotThrow(() => reopenBtn.onclick({ stopPropagation() {} }));
+  assert.equal(fx.UI.devActiveDomain, 'creature', 're-opening studio from master remembers last valid authorable domain');
+  const exitBtn2 = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+  exitBtn2.onclick({ stopPropagation() {} });
+
+  // 4. From book page, clicking「通用制作台」also safely resolves without throwing Unknown authoring domain: book
+  fx.UI.codexDomain = 'book';
+  fx.UI.devActiveDomain = 'book';
+  fx.ctx.renderCodexModal(true);
+  const bookToggleDev = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+  assert.ok(bookToggleDev, 'book header exposes 通用制作台 button');
+  assert.doesNotThrow(() => bookToggleDev.onclick({ stopPropagation() {} }), 'clicking 通用制作台 on book must never throw Unknown authoring domain: book');
+  assert.equal(fx.UI.devActiveDomain, 'creature', 'book falls back to last valid authorable domain');
+  assert.equal(fx.shell.bodyDiv.innerHTML.includes('Unknown authoring domain'), false);
+
+  // 5. Player covenant flow from master page also never throws when covenant is unsigned
+  fx.UI.codexDevOpen = false;
+  fx.UI.codexCovenantOpen = false;
+  fx.UI.covenantSigned = false;
+  fx.UI.codexDomain = 'master';
+  fx.UI.devActiveDomain = 'master';
+  api.authoring.getCovenantStatus = () => ({ signed: false, requiredVersion: '2.2.0', signedVersion: '' });
+  fx.ctx.renderCodexModal(true);
+  assert.doesNotThrow(() => {
+    const clauses = devStudio.getCovenantClauses();
+    assert.equal(clauses.length, 4, 'getCovenantClauses resolves 4 clauses even when UI.devActiveDomain was master');
+    devStudio.renderCovenantSubview(fx.modal, fx.shell);
+  }, 'rendering covenant subview from master never throws Unknown authoring domain: master');
+
+  destroyWorkbenchShell(fx.shell);
+});

@@ -298,9 +298,11 @@ function getAwStudioCss() {
         position: relative; z-index: 2; max-width: 82%; text-align: center; padding: 18px 22px;
         font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
         color: #f8ecd4; line-height: 1.95; font-size: 14px; letter-spacing: 0.8px;
-        text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
         opacity: 0; transform: translateY(8px);
         transition: opacity 0.85s ease, transform 0.85s ease;
+      }
+      #__aw_codex_modal__:not([data-aw-no-shadows="1"]) .aw-curtain-msg {
+        text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
       }
       .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
       .aw-curtain-skip { margin-top: 14px; font-size: calc(10.5px * var(--aw-font-scale, 1)); color: rgba(248, 236, 212, 0.62); cursor: pointer; }

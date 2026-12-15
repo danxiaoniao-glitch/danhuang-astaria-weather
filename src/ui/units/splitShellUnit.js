@@ -275,7 +275,7 @@ function splitShellSync(codexModal, shell, ctx) {
     codexModal.setAttribute('data-aw-codex-domain', activeDomain);
     const UI = activeCtx.UI || {};
     if (typeof UI.codexMobileDrawerOpen !== 'boolean') UI.codexMobileDrawerOpen = false;
-    const bookView = activeDomain === 'master' ? 'master' : (UI.codexDevOpen || UI.codexCovenantOpen ? 'studio' : 'spread');
+    const bookView = (UI.codexDevOpen || UI.codexCovenantOpen) ? 'studio' : (activeDomain === 'master' ? 'master' : 'spread');
     codexModal.setAttribute('data-aw-book-theme', UI.codexTheme || 'journal');
     codexModal.setAttribute('data-aw-book-view', bookView);
     if (bookView !== 'spread') splitShellSetMobileDrawer(shell, false, activeCtx);
@@ -1068,9 +1068,12 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           const activePageState = c.pageRegistry && typeof c.pageRegistry.getPageState === 'function'
             ? c.pageRegistry.getPageState(activeDomainId)
             : null;
-          const targetDomain = (typeof headerCfg.resolveStudioDomain === 'function' && headerCfg.resolveStudioDomain(activePageState, c))
+          const rawTargetDomain = (typeof headerCfg.resolveStudioDomain === 'function' && headerCfg.resolveStudioDomain(activePageState, c))
             || (activePage && typeof activePage.resolveStudioDomain === 'function' && activePage.resolveStudioDomain(activePageState, c))
             || activeDomainId;
+          const targetDomain = (c.devStudio && typeof c.devStudio.resolveStudioTargetDomain === 'function')
+            ? c.devStudio.resolveStudioTargetDomain(rawTargetDomain)
+            : (rawTargetDomain === 'master' || rawTargetDomain === 'book' ? 'weather' : rawTargetDomain);
           UI.devActiveDomain = targetDomain;
           const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
             ? isCovenantSignedForCurrentVersion(UI)

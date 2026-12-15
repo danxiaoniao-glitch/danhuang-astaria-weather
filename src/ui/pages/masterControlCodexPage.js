@@ -192,16 +192,11 @@ function createMasterControlCodexPage(ctx) {
   function renderMasterPage(shell, forceRebuild) {
     if (!isActive(shell)) return;
     const isActiveContinuation = () => isActive(shell);
-    if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
     const UI = getUI();
     const opts = getOpts();
-    triggerSilentVersionCheck(false);
     const host = getHost();
     const mp = shell && shell.bodyDiv;
     if (!mp) return;
-    if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
-    const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
-
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const versionInfo = opts.api?.cdn?.getVersionInfo?.() || {};
     const currentVersion = String(opts.scriptVersion || versionInfo.scriptVersion || '');
@@ -211,7 +206,22 @@ function createMasterControlCodexPage(ctx) {
         ? opts.getCdnConfig()
         : { enabled: false, repo: defaultRepo, targetVersion: currentVersion, activeVersion: currentVersion });
     const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || currentVersion);
-    updateWorkbenchShellHeader(shell, { ctx: c, domainId: 'master', sharedActions: true, force: true, headKey: `master|${curVer}`, titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>` });
+    updateWorkbenchShellHeader(shell, {
+      ctx: c,
+      domainId: 'master',
+      resolveStudioDomain: (_pageState, liveCtx) => (liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain) || 'weather'),
+      sharedActions: true,
+      force: true,
+      headKey: `master|${curVer}`,
+      titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`
+    });
+    if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) {
+      mp._awKey = '';
+      return;
+    }
+    triggerSilentVersionCheck(false);
+    if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
+    const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
     const verState = readVersionState();
     const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
     const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
@@ -257,9 +267,10 @@ function createMasterControlCodexPage(ctx) {
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
+    const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
     const isEditingWakeInput = Boolean(activeEl && activeEl.getAttribute && activeEl.getAttribute('data-aw-wake-quota') && activeEl.tagName === 'INPUT');
-    if ((!forceRebuild && mp._awKey === key) || (!forceRebuild && isEditingWakeInput)) {
+    if (hasMasterDom && ((!forceRebuild && mp._awKey === key) || (!forceRebuild && isEditingWakeInput))) {
       if (mp._awTokenSig !== tokenSig) {
         mp._awTokenSig = tokenSig;
         const statsEl = mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
@@ -1438,6 +1449,7 @@ function createMasterControlCodexPage(ctx) {
   }
   return {
     id: 'master', label: '总控', order: 90, alignEnd: true,
+    resolveStudioDomain: (_pageState, liveCtx) => (liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain) || 'weather'),
     hasRedDot: () => !destroyed && Boolean(readVersionState().showRedDot),
     initialState: () => ({}),
     render(liveCtx, shell) { if (destroyed) return; activeShell = shell; renderMasterPage(shell, true); },

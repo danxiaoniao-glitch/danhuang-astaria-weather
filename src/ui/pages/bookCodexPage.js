@@ -683,6 +683,7 @@ function createBookCodexPage(_ctx) {
     label: '书籍',
     title: '书籍图鉴',
     order: 45,
+    resolveStudioDomain: (_pageState, liveCtx) => (liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain) || 'weather'),
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('book') !== false : true;

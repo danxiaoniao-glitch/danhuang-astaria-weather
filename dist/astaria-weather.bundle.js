@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-player-36022946';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-player-da592472';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -17014,15 +17014,15 @@ notice.style.cssText= [
 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
 'border:1px solid var(--theme-card-border,rgba(145,114,70,0.58));',
 'background:var(--theme-card-bg,rgba(248,241,226,0.97));',
-'color:var(--theme-text-primary,#2b2015);',
+'color:var(--theme-text-primary,#2b2015);text-shadow:none;',
 'font:12px/1.55 "Noto Serif SC","Noto Sans SC","Microsoft YaHei",serif;',
 'box-shadow:0 10px 28px rgba(0,0,0,0.34);backdrop-filter:blur(6px);'
 ].join('');
 if (!notice.parentElement) doc.body.appendChild(notice);
 }
 notice.innerHTML= `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚世界 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
-'<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#8b3a2b);background:var(--theme-primary-bg,#8b3a2b);color:var(--theme-primary-text,#fffaf0)">立即刷新</button>' +
-'<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632)">暂不刷新</button>';
+'<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#9a7438);background:var(--theme-primary-bg,#9a7438);color:var(--theme-primary-text,#fffaf0);text-shadow:none">立即刷新</button>' +
+'<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632);text-shadow:none">暂不刷新</button>';
 const nowBtn= notice.querySelector? notice.querySelector('[data-aw-rld="now"]'):null;
 if (nowBtn) nowBtn.onclick=()=> doReload();
 const cancelBtn= notice.querySelector? notice.querySelector('[data-aw-rld="cancel"]'):null;
@@ -20700,6 +20700,8 @@ mountParent.appendChild(el);
 }
 if (spec.syncTheme !== false){
 syncThemeVariablesTo(el,spec.sourceDoc|| targetDoc,host);
+} else{
+docBridgeSyncNoShadowsAttr(el,targetDoc);
 }
 return el;
 }
@@ -20797,6 +20799,79 @@ codexModal._awCleanupViewportClamp= null;
 try{codexModal._awCleanupBookKeydown?.();} catch (e){}
 codexModal._awCleanupBookKeydown= null;
 }
+function docBridgeParseCssColor(raw){
+const s= String(raw|| '').trim().toLowerCase();
+if (!s) return null;
+const hex= s.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+if (hex){
+const h= hex[1];
+if (h.length=== 3|| h.length=== 4){
+return{
+r:parseInt(h[0] + h[0],16),
+g:parseInt(h[1] + h[1],16),
+b:parseInt(h[2] + h[2],16),
+a:h.length=== 4? parseInt(h[3] + h[3],16) / 255:1
+};
+}
+return{
+r:parseInt(h.slice(0,2),16),
+g:parseInt(h.slice(2,4),16),
+b:parseInt(h.slice(4,6),16),
+a:h.length=== 8? parseInt(h.slice(6,8),16) / 255:1
+};
+}
+const rgb= s.match(/^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/);
+if (rgb){
+let a= 1;
+if (rgb[4] != null){
+a= rgb[4].endsWith('%')? parseFloat(rgb[4]) / 100:parseFloat(rgb[4]);
+}
+return{
+r:Math.max(0,Math.min(255,Number(rgb[1]))),
+g:Math.max(0,Math.min(255,Number(rgb[2]))),
+b:Math.max(0,Math.min(255,Number(rgb[3]))),
+a:Number.isFinite(a)? Math.max(0,Math.min(1,a)):1
+};
+}
+return null;
+}
+function docBridgeRelativeLuminance(rgba){
+if (!rgba) return null;
+const ch= v=>{
+const n= Math.max(0,Math.min(255,Number(v)|| 0)) / 255;
+return n <= 0.03928? n / 12.92:Math.pow((n + 0.055) / 1.055,2.4);
+};
+return 0.2126 * ch(rgba.r) + 0.7152 * ch(rgba.g) + 0.0722 * ch(rgba.b);
+}
+function docBridgeContrastRatio(rgbaA,rgbaB){
+const lA= docBridgeRelativeLuminance(rgbaA);
+const lB= docBridgeRelativeLuminance(rgbaB);
+if (lA== null|| lB== null) return null;
+const hi= Math.max(lA,lB);
+const lo= Math.min(lA,lB);
+return (hi + 0.05) /(lo + 0.05);
+}
+function docBridgeValidateHostThemePair(cardBg,textPri){
+const bgStr= String(cardBg|| '').trim();
+const fgStr= String(textPri|| '').trim();
+if (!bgStr|| !fgStr) return{ok:false,reason:'unpaired'};
+const bg= docBridgeParseCssColor(bgStr);
+const fg= docBridgeParseCssColor(fgStr);
+if (bg&& bg.a < 0.55) return{ok:false,reason:'translucent-bg'};
+if (fg&& fg.a < 0.45) return{ok:false,reason:'translucent-fg'};
+if (bg&& fg){
+const ratio= docBridgeContrastRatio(bg,fg);
+if (ratio != null&& ratio < 3.0) return{ok:false,reason:'low-contrast',ratio};
+return{ok:true,bg,fg,ratio,isDarkBg:docBridgeRelativeLuminance(bg) < 0.35};
+}
+return{ok:true,bg,fg,ratio:null,isDarkBg:false};
+}
+function docBridgeSyncNoShadowsAttr(targetEl,ownerDoc){
+if (!targetEl|| typeof targetEl.setAttribute !== 'function') return;
+const noShadows= Boolean(ownerDoc&& ownerDoc.body&& ownerDoc.body.classList&& ownerDoc.body.classList.contains('noShadows'));
+if (noShadows) targetEl.setAttribute('data-aw-no-shadows','1');
+else if (typeof targetEl.removeAttribute=== 'function') targetEl.removeAttribute('data-aw-no-shadows');
+}
 function syncThemeVariablesTo(targetEl,sourceDoc,host){
 if (!targetEl|| !targetEl.style|| typeof targetEl.style.setProperty !== 'function') return;
 const vars= [
@@ -20827,6 +20902,7 @@ for (const v of vars){
 const val= cs.getPropertyValue(v).trim();
 if (val) captured[v]= val;
 }
+if (!docBridgeValidateHostThemePair(captured['--theme-card-bg'],captured['--theme-text-primary']).ok) return null;
 return Object.keys(captured).length?{win,el,captured}:null;
 };
 const tryDoc= d=>{
@@ -20854,8 +20930,18 @@ if (hit) return hit;
 } catch (e){}
 return null;
 };
+const clearHostBookVars=()=>{
+for (const hv of hostVars){
+if (typeof targetEl.style.removeProperty=== 'function') targetEl.style.removeProperty(hv);
+}
+for (const v of vars){
+if (typeof targetEl.style.removeProperty=== 'function') targetEl.style.removeProperty(v);
+}
+if (typeof targetEl.style.removeProperty=== 'function') targetEl.style.removeProperty('color-scheme');
+};
 try{
 const ownerDoc= targetEl.ownerDocument|| sourceDoc||(host&& host.document)|| null;
+docBridgeSyncNoShadowsAttr(targetEl,ownerDoc);
 const ownerWin= ownerDoc&& ownerDoc.defaultView;
 if (ownerWin&& typeof ownerWin.getComputedStyle=== 'function'){
 const fontSrc= ownerDoc.body|| ownerDoc.documentElement;
@@ -20867,38 +20953,53 @@ targetEl.style.setProperty('--aw-chat-font',String(cf).trim());
 }
 }
 const applyHostBookVars= mapObj=>{
-if (!mapObj|| typeof mapObj !== 'object') return;
-for (const hv of hostVars){
-if (typeof targetEl.style.removeProperty=== 'function') targetEl.style.removeProperty(hv);
-}
-for (const v of vars){
-if (mapObj[v]) targetEl.style.setProperty(v,String(mapObj[v]));
-else if (typeof targetEl.style.removeProperty=== 'function') targetEl.style.removeProperty(v);
+if (!mapObj|| typeof mapObj !== 'object'){
+clearHostBookVars();
+return false;
 }
 const cardBg= mapObj['--theme-card-bg'];
+const textPri= mapObj['--theme-text-primary'];
+const check= docBridgeValidateHostThemePair(cardBg,textPri);
+if (!check.ok){
+clearHostBookVars();
+return false;
+}
+clearHostBookVars();
+for (const v of vars){
+if (mapObj[v]) targetEl.style.setProperty(v,String(mapObj[v]));
+}
 const surfMuted= mapObj['--theme-surface-muted'];
 const borderCol= mapObj['--theme-card-border'];
-const textPri= mapObj['--theme-text-primary'];
-const textSec= mapObj['--theme-text-secondary'];
+const rawTextSec= mapObj['--theme-text-secondary'];
 const priBg= mapObj['--theme-primary-bg'];
 const priText= mapObj['--theme-primary-text'];
 const winBg= mapObj['--theme-window-bg'];
-if (cardBg) targetEl.style.setProperty('--aw-host-card-bg',cardBg);
-if (surfMuted|| cardBg){
-targetEl.style.setProperty('--aw-host-page-deep',surfMuted? `color-mix(in srgb, ${surfMuted} 74%, ${cardBg|| '#f3ead7'})`:`color-mix(in srgb, ${cardBg} 88%, #000)`);
+let safeTextSec= rawTextSec|| textPri;
+if (rawTextSec&& check.bg){
+const secRgba= docBridgeParseCssColor(rawTextSec);
+const secRatio= secRgba? docBridgeContrastRatio(check.bg,secRgba):null;
+if (secRatio != null&& secRatio < 2.6){
+safeTextSec= `color-mix(in srgb, ${textPri} 74%, ${cardBg})`;
+targetEl.style.setProperty('--theme-text-secondary',safeTextSec);
 }
-if (winBg|| cardBg){
+}
+targetEl.style.setProperty('--aw-host-card-bg',cardBg);
+targetEl.style.setProperty(
+'--aw-host-page-deep',
+surfMuted? `color-mix(in srgb, ${surfMuted} 74%, ${cardBg})`:`color-mix(in srgb, ${cardBg} 88%, #000)`
+);
 targetEl.style.setProperty('--aw-host-jacket-hi',`color-mix(in srgb, ${winBg|| cardBg} 74%, #1a1410)`);
 targetEl.style.setProperty('--aw-host-jacket-lo',`color-mix(in srgb, ${winBg|| cardBg} 58%, #0d0a08)`);
-}
 if (priBg){
 targetEl.style.setProperty('--aw-host-brass',priBg);
-targetEl.style.setProperty('--aw-host-brass-light',`color-mix(in srgb, ${priBg} 72%, ${textPri|| '#f4ead4'})`);
+targetEl.style.setProperty('--aw-host-brass-light',`color-mix(in srgb, ${priBg} 72%, ${textPri})`);
 }
-if (textPri) targetEl.style.setProperty('--aw-host-ink',textPri);
-if (textSec|| textPri) targetEl.style.setProperty('--aw-host-muted',textSec|| textPri);
+targetEl.style.setProperty('--aw-host-ink',textPri);
+targetEl.style.setProperty('--aw-host-muted',safeTextSec);
 if (borderCol|| priBg) targetEl.style.setProperty('--aw-host-line',borderCol|| `color-mix(in srgb, ${priBg} 38%, transparent)`);
 if (priText) targetEl.style.setProperty('--aw-host-primary-text',priText);
+targetEl.style.setProperty('color-scheme',check.isDarkBg? 'dark':'light');
+return true;
 };
 const st= getStorageSafe();
 let src= null;
@@ -20928,8 +21029,7 @@ if (!src) src= tryDoc(topW&& topW.document);
 } catch (e){}
 }
 if (!src) src= tryDoc(sourceDoc);
-if (src&& src.captured){
-applyHostBookVars(src.captured);
+if (src&& src.captured&& applyHostBookVars(src.captured)){
 if (st&& Object.keys(src.captured).length){
 try{st.setItem(AW_THEME_CACHE_KEY,JSON.stringify(src.captured));} catch (e){}
 }
@@ -20940,29 +21040,13 @@ try{
 const rawC= st.getItem(AW_THEME_CACHE_KEY);
 if (rawC){
 const cached= JSON.parse(rawC);
-if (cached&& typeof cached=== 'object'&&(cached['--theme-primary-bg']|| cached['--theme-card-bg'])){
-applyHostBookVars(cached);
+if (cached&& typeof cached=== 'object'&& applyHostBookVars(cached)){
 return;
 }
 }
 } catch (e){}
 }
-if (ownerWin&& typeof ownerWin.getComputedStyle=== 'function'&&(ownerDoc.body|| ownerDoc.documentElement)){
-const rootCs= ownerWin.getComputedStyle(ownerDoc.documentElement|| ownerDoc.body);
-const pairs= [
-['--theme-card-bg','--SmartThemeBlurTintColor'],
-['--theme-text-primary','--SmartThemeBodyColor'],
-['--theme-text-secondary','--SmartThemeBodyColor'],
-['--theme-card-border','--SmartThemeBorderColor'],
-['--theme-primary-bg','--SmartThemeEmColor'],
-['--theme-window-bg','--SmartThemeBlurTintColor']
-];
-for (const [dstV,srcV] of pairs){
-if (rootCs.getPropertyValue(dstV).trim()) continue;
-const sv= rootCs.getPropertyValue(srcV).trim();
-if (sv) targetEl.style.setProperty(dstV,sv);
-}
-}
+clearHostBookVars();
 } catch (e){}
 }
 function setupMapRefs(host,UI,api){
@@ -21990,6 +22074,9 @@ if (existing) return;
 const st= doc.createElement('style');
 st.id= '__aw_lightbox_css__';
 st.textContent= `
+    #__aw_lightbox__, #__aw_lightbox__ * {
+      text-shadow: none;
+    }
     #__aw_lightbox__ {
       position: fixed; inset: 0; z-index: ${Z_LAYER.LIGHTBOX};
       display: none; align-items: center; justify-content: center; flex-direction: column; gap: 10px;
@@ -23114,7 +23201,42 @@ if (lightboxDoc) closeAwImageLightbox(lightboxDoc);
 }
 // ---- ui/styles/baseAndCommonStyles.js ----
 function getAwBaseAndCommonCss(){
-return ` @keyframes awPulseDisaster {
+return ` #__aw_codex_modal__, #__aw_codex_modal__ *,
+#__aw_memo_book__, #__aw_memo_book__ *,
+#__aw_memo_toast__, #__aw_memo_toast__ *,
+#__aw_text_popover__, #__aw_text_popover__ *,
+#__aw_mini_codex__, #__aw_mini_codex__ *,
+#__aw_changelog_modal__, #__aw_changelog_modal__ *,
+#__aw_lightbox__, #__aw_lightbox__ *,
+#__aw_img_lightbox__, #__aw_img_lightbox__ *,
+#__aw_codex_floating_book__, #__aw_codex_floating_book__ *,
+#__aw_toolbar__, #__aw_toolbar__ *,
+#__aw_badges__, #__aw_badges__ *,
+#__aw_astro_bar__, #__aw_astro_bar__ *,
+#__aw_detail_card__, #__aw_detail_card__ *,
+#__aw_settings_pop__, #__aw_settings_pop__ *,
+#__aw_subreg_pop__, #__aw_subreg_pop__ *,
+#__aw_landmark_pop__, #__aw_landmark_pop__ *,
+#__aw_landmark_banner__, #__aw_landmark_banner__ *,
+#__aw_hud_editor__, #__aw_hud_editor__ *,
+#__aw_hud_edit_bar__, #__aw_hud_edit_bar__ *,
+#__aw_toast__, #__aw_toast__ *,
+#__aw_reload_notice__, #__aw_reload_notice__ *,
+.aw-geo-dev-dock, .aw-geo-dev-dock *,
+.aw-world-appear-card, .aw-world-appear-card *,
+.aw-books-info-banner, .aw-books-info-banner *,
+[data-aw-top-portal="1"], [data-aw-top-portal="1"] * {
+text-shadow: none;
+}
+html:has(body.noShadows) [data-aw-top-portal="1"],
+html:has(body.noShadows) [data-aw-top-portal="1"] *,
+html:has(body.noShadows) #__aw_codex_modal__,
+html:has(body.noShadows) #__aw_codex_modal__ *,
+[data-aw-no-shadows="1"],
+[data-aw-no-shadows="1"] * {
+text-shadow: none !important;
+}
+@keyframes awPulseDisaster {
 0%, 100% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1))); }
 50% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.04)); }
 }
@@ -24084,6 +24206,7 @@ overflow: visible;
 border: 0; border-radius: 12px;
 background: transparent;
 color: var(--theme-text-primary, #2b2117);
+text-shadow: none;
 font: 12px/1.55 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
 -webkit-font-smoothing: auto;
 -moz-osx-font-smoothing: auto;
@@ -25223,6 +25346,8 @@ box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.28), 0 0 10px rgba(185, 28, 28, 0.20);
 }
 .aw-phenology-column.is-supercritical > strong {
 color: #b91c1c;
+}
+#__aw_codex_modal__:not([data-aw-no-shadows="1"]) .aw-phenology-column.is-supercritical > strong {
 text-shadow: 0 0 6px rgba(217, 119, 6, 0.35);
 }
 .aw-tag-pill[data-aw-pheno-cooldown="1"] {
@@ -25695,9 +25820,11 @@ transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1);
 position: relative; z-index: 2; max-width: 82%; text-align: center; padding: 18px 22px;
 font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
 color: #f8ecd4; line-height: 1.95; font-size: 14px; letter-spacing: 0.8px;
-text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
 opacity: 0; transform: translateY(8px);
 transition: opacity 0.85s ease, transform 0.85s ease;
+}
+#__aw_codex_modal__:not([data-aw-no-shadows="1"]) .aw-curtain-msg {
+text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
 }
 .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
 .aw-curtain-skip { margin-top: 14px; font-size: calc(10.5px * var(--aw-font-scale, 1)); color: rgba(248, 236, 212, 0.62); cursor: pointer; } `;
@@ -25824,7 +25951,8 @@ box-sizing: border-box; width: min(100%, var(--aw-appear-card-w, 600px)); margin
 .aw-world-appear-card[data-aw-image-unmasked="0"] .aw-appear-art-img { filter: brightness(0) contrast(1.12); }
 .aw-appear-mystery-seal { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; color: rgba(214, 176, 108, 0.62); text-align: center; }
 .aw-appear-mystery-seal::before { content: "✦"; display: grid; place-items: center; width: 86px; height: 86px; border: 1px solid rgba(214, 176, 108, 0.32); border-radius: 50%; box-shadow: inset 0 0 0 5px rgba(214, 176, 108, 0.035), 0 0 22px rgba(214, 176, 108, 0.08); font-size: 25px; }
-.aw-appear-mystery-seal span { font-size: calc(10px * var(--aw-font-scale, 1)); letter-spacing: 0.22em; text-shadow: 0 1px 6px #000; }
+.aw-appear-mystery-seal span { font-size: calc(10px * var(--aw-font-scale, 1)); letter-spacing: 0.22em; }
+body:not(.noShadows) .aw-world-appear-card .aw-appear-mystery-seal span { text-shadow: 0 1px 6px #000; }
 .aw-world-appear-card[data-aw-image-unmasked="1"] .aw-appear-mystery-seal { display: none; }
 .aw-appear-flip-cue { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 7px; margin-top: 6px; border-top: 1px solid rgba(196, 160, 98, 0.16); font-size: calc(11px * var(--aw-font-scale, 1)); color: rgba(228, 200, 146, 0.8); letter-spacing: 0.03em; }
 .aw-appear-back-kicker { font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 600; letter-spacing: 0.08em; color: #d6b372; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
@@ -26115,7 +26243,7 @@ width: 34px; padding: 1px 2px; border-radius: 4px; text-align: center; border: 1
 .aw-mb-stk-bar { max-width: calc(100vw - 28px); flex-wrap: wrap; justify-content: center; } } `;
 }
 // ---- ui/styles/uiStyles.js ----
-const STYLE_VER= '1.6.2-creature-polish-v5' +(typeof ASTARIA_BUILD_TOKEN=== 'string'&& ASTARIA_BUILD_TOKEN? ':' + ASTARIA_BUILD_TOKEN:'');
+const STYLE_VER= '1.6.3-st-shadow-ink-isolation' +(typeof ASTARIA_BUILD_TOKEN=== 'string'&& ASTARIA_BUILD_TOKEN? ':' + ASTARIA_BUILD_TOKEN:'');
 function buildCombinedUiStylesheet(){
 return [
 getAwBaseAndCommonCss(),
@@ -26778,7 +26906,7 @@ if (codexModal&& typeof codexModal.setAttribute=== 'function'){
 codexModal.setAttribute('data-aw-codex-domain',activeDomain);
 const UI= activeCtx.UI||{};
 if (typeof UI.codexMobileDrawerOpen !== 'boolean') UI.codexMobileDrawerOpen= false;
-const bookView= activeDomain=== 'master'? 'master':(UI.codexDevOpen|| UI.codexCovenantOpen? 'studio':'spread');
+const bookView=(UI.codexDevOpen|| UI.codexCovenantOpen)? 'studio':(activeDomain=== 'master'? 'master':'spread');
 codexModal.setAttribute('data-aw-book-theme',UI.codexTheme|| 'journal');
 codexModal.setAttribute('data-aw-book-view',bookView);
 if (bookView !== 'spread') splitShellSetMobileDrawer(shell,false,activeCtx);
@@ -27519,9 +27647,12 @@ const activePage= c.pageRegistry&& typeof c.pageRegistry.getPage=== 'function'
 const activePageState= c.pageRegistry&& typeof c.pageRegistry.getPageState=== 'function'
 ? c.pageRegistry.getPageState(activeDomainId)
 :null;
-const targetDomain=(typeof headerCfg.resolveStudioDomain=== 'function'&& headerCfg.resolveStudioDomain(activePageState,c))
+const rawTargetDomain=(typeof headerCfg.resolveStudioDomain=== 'function'&& headerCfg.resolveStudioDomain(activePageState,c))
 ||(activePage&& typeof activePage.resolveStudioDomain=== 'function'&& activePage.resolveStudioDomain(activePageState,c))
 || activeDomainId;
+const targetDomain=(c.devStudio&& typeof c.devStudio.resolveStudioTargetDomain=== 'function')
+? c.devStudio.resolveStudioTargetDomain(rawTargetDomain)
+:(rawTargetDomain=== 'master'|| rawTargetDomain=== 'book'? 'weather':rawTargetDomain);
 UI.devActiveDomain= targetDomain;
 const signedForVer= typeof isCovenantSignedForCurrentVersion=== 'function'
 ? isCovenantSignedForCurrentVersion(UI)
@@ -34107,6 +34238,7 @@ const CODEX_SHORTCUT_PORTAL_ID= '__aw_builtin_codex_tavern__';
 const CODEX_SHORTCUT_INPUT_ID= '__aw_builtin_codex_input__';
 const CODEX_FBOOK_CSS_ID= '__aw_codex_floating_book_css__';
 const CODEX_FBOOK_CSS= `
+#__aw_codex_floating_book__.aw-fbook,#__aw_codex_floating_book__.aw-fbook *{text-shadow:none}
 #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:opacity 180ms ease}
 html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mode #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#f5ecd8;--aw-fb-leather-lo:#e4d4b7;--aw-fb-spine:#cbb592;--aw-fb-brass:#6e532b;--aw-fb-brass-soft:rgba(110,83,43,.36);--aw-fb-paper:#fffdf7;--aw-fb-paper-line:#d6c7ab;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(248,241,226,.96);--aw-fb-plaque-fg:#2f2519;--aw-fb-plaque-sub:#75634b}
 #__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:38px;height:38px}
@@ -40746,6 +40878,15 @@ mountCustomDomainPane
 };
 }
 // ---- ui/studio/studioBuiltinPlugins.js ----
+function studioBuiltinSafeDomainMeta(api,domainId){
+const id= String(domainId|| '').trim();
+if (!id|| id=== '__manifest__'|| typeof api?.authoring?.getDomainMeta !== 'function') return null;
+try{
+return api.authoring.getDomainMeta(id)|| null;
+} catch (e){
+return null;
+}
+}
 function studioAuthoringDomainList(opts){
 const api= opts&& opts.api;
 const rows= new Map();
@@ -40882,7 +41023,7 @@ register({
 ...common,id:'__manifest__',label:'图鉴域',tabLabel:'＋ 新建/管理图鉴域',order:90,
 plugin:manifestAdapter,searchPlaceholder:'筛域定义…',
 listEntries:()=> studioAuthoringDomainList(deps.getOpts?.()||{}).map(domain=>{
-const meta= deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domain.id)||{};
+const meta= studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api,domain.id)||{};
 return{name:`${meta.label|| domain.label|| domain.id} (${domain.id})`,_manifest:meta};
 }),
 getDraft:()=> custom.ensureManifestDraft(),
@@ -40892,11 +41033,10 @@ mount:(_domainId,paneCtx)=> custom.mountManifestPane(paneCtx)
 });
 const customAdapter={
 mountPane:paneCtx=> custom.mountCustomDomainPane(paneCtx.domainId,paneCtx),
-ensureDraft:domainId=> custom.ensureCustomDomainDraft(domainId,deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId)||{}),
-applyEntryToDraft:(domainId,entry)=> custom.applyEntryToCustomDraft(domainId,entry,deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId)||{}),
+ensureDraft:domainId=> custom.ensureCustomDomainDraft(domainId,studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api,domainId)||{}),
+applyEntryToDraft:(domainId,entry)=> custom.applyEntryToCustomDraft(domainId,entry,studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api,domainId)||{}),
 buildExportSpec:domainId=>{
-let apiMeta={};
-try{apiMeta= deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId)||{};} catch (e){apiMeta={};}
+const apiMeta= studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api,domainId)||{};
 const draft= custom.ensureCustomDomainDraft(domainId,apiMeta);
 const meta= Object.keys(apiMeta).length? apiMeta:((draft&& draft._manifest)||{});
 const mf= custom.ensureManifestDraft();
@@ -40917,7 +41057,7 @@ renderPreview:()=>{}
 register({
 ...common,id:'__custom__',label:'自定义域',tabVisible:false,order:100,
 plugin:customAdapter,searchPlaceholder:'筛词条/关键词…',
-matchesDomain:domainId=> Boolean(domainId&& domainId !== '__manifest__'&& deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId)),
+matchesDomain:domainId=> Boolean(studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api,domainId)),
 listEntries:domainId=> studioCatalogRows(deps.getOpts?.()||{},domainId),
 getDraft:domainId=> customAdapter.ensureDraft(domainId),
 hydrate:(domainId,entry)=> customAdapter.applyEntryToDraft(domainId,entry),
@@ -40965,9 +41105,46 @@ function triggerRender(force= true){
 if (typeof c.renderCodexModal=== 'function') c.renderCodexModal(force);
 else if (typeof c.requestRender=== 'function') c.requestRender(force);
 }
+function safeReadDomainMeta(authoring,domainId){
+const id= String(domainId|| '').trim();
+if (!id|| id=== '__manifest__'|| typeof authoring?.getDomainMeta !== 'function') return null;
+try{
+return authoring.getDomainMeta(id)|| null;
+} catch (e){
+return null;
+}
+}
+function isValidStudioDomain(domainId){
+const raw= String(domainId|| '').trim();
+if (!raw) return false;
+const id= raw=== 'phenomena'? 'phenology':raw;
+if (id=== '__manifest__') return Boolean(studioRegistry&& studioRegistry.getPlugin('__manifest__'));
+if (studioRegistry){
+const direct= studioRegistry.getPlugin(id);
+if (direct&& direct.id !== '__custom__') return true;
+}
+const opts= getOpts();
+if (safeReadDomainMeta(opts.api?.authoring,id)) return true;
+return studioAuthoringDomainList(opts).some(d=> d&& d.id=== id);
+}
+function resolveStudioTargetDomain(domainId){
+const UI= getUI();
+const raw= String(domainId|| '').trim();
+const candidate= raw=== 'phenomena'? 'phenology':raw;
+if (candidate&& isValidStudioDomain(candidate)) return candidate;
+const lastValid= String(UI._devLastValidDomain|| '').trim();
+if (lastValid&& isValidStudioDomain(lastValid)) return lastValid;
+const builtinTabs= studioRegistry? studioRegistry.list({tabVisible:true}):[];
+const firstNonManifest= builtinTabs.find(t=> t&& t.id&& t.id !== '__manifest__');
+if (firstNonManifest) return firstNonManifest.id;
+const firstCustom= studioAuthoringDomainList(getOpts())[0];
+if (firstCustom&& firstCustom.id) return firstCustom.id;
+return builtinTabs[0]?.id|| 'weather';
+}
 function getAuthoringMeta(domainId){
 const authoring= getOpts().api?.authoring;
-const apiMeta= authoring?.getDomainMeta?.(domainId|| getUI().devActiveDomain|| 'weather');
+const preferred= resolveStudioTargetDomain(domainId|| getUI().devActiveDomain|| 'weather');
+const apiMeta= safeReadDomainMeta(authoring,preferred)|| safeReadDomainMeta(authoring,'weather')||{};
 const covenant= typeof authoring?.getCovenant=== 'function'? authoring.getCovenant():null;
 const defaults= typeof authoring?.createDefaultDevForm=== 'function'
 ?{createDefaultDevForm:authoring.createDefaultDevForm.bind(authoring)}
@@ -40994,8 +41171,10 @@ return typeof ASTARIA_EDITION !== 'undefined'&& ASTARIA_EDITION=== 'player';
 }
 function getActiveDomain(){
 const UI= getUI();
-if (!UI.devActiveDomain) UI.devActiveDomain= 'weather';
-return UI.devActiveDomain;
+const resolved= resolveStudioTargetDomain(UI.devActiveDomain);
+UI.devActiveDomain= resolved;
+if (resolved&& resolved !== '__manifest__') UI._devLastValidDomain= resolved;
+return resolved;
 }
 const studioRegistry= createStudioPluginRegistry();
 function resolveStudioPlugin(domainId){
@@ -41056,8 +41235,10 @@ if (draft) draft.statusMsg= `✓ 已载入${definition.label|| '词条'}「${dra
 function openAndLoadEntry(domainId,entryOrId){
 if (!isDevEditionAvailable()) return false;
 const UI= getUI();
-const targetDomain= domainId=== 'phenomena'? 'phenology':String(domainId|| UI.codexDomain|| 'weather');
+const rawDomain= domainId=== 'phenomena'? 'phenology':String(domainId|| UI.codexDomain|| 'weather');
+const targetDomain= resolveStudioTargetDomain(rawDomain);
 UI.devActiveDomain= targetDomain;
+if (targetDomain&& targetDomain !== '__manifest__') UI._devLastValidDomain= targetDomain;
 UI.codexStyleMenuOpen= false;
 const list= listCatalogEntriesForDomain(targetDomain);
 let targetEntry= null;
@@ -41302,7 +41483,9 @@ btn.onclick= ev=>{
 ev.stopPropagation();
 const nextDomain= btn.getAttribute('data-aw-dev-domain');
 if (nextDomain){
-UI.devActiveDomain= nextDomain;
+const safeNext= resolveStudioTargetDomain(nextDomain);
+UI.devActiveDomain= safeNext;
+if (safeNext&& safeNext !== '__manifest__') UI._devLastValidDomain= safeNext;
 rebuildStudio();
 }
 };
@@ -41561,6 +41744,8 @@ const customDefinition= studioRegistry.getPlugin('__custom__');
 return{
 isDevEditionAvailable,
 isPlayerEdition,
+resolveStudioTargetDomain,
+getCovenantClauses:()=> getAuthoringMeta().COVENANT_CLAUSES,
 ensureDevDraft:()=> weatherDefinition.getDraft('weather'),
 applyEntryToDevDraft:entry=> weatherDefinition.hydrate('weather',entry),
 applyEntryToCreatureDraft:entry=> creatureDefinition.hydrate('creature',entry),
@@ -46329,6 +46514,7 @@ id:'book',
 label:'书籍',
 title:'书籍图鉴',
 order:45,
+resolveStudioDomain:(_pageState,liveCtx)=>(liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain)|| 'weather'),
 isVisible:liveCtx=>{
 const opts=(liveCtx&& liveCtx.opts)|| baseCtx.opts||{};
 return typeof opts.api?.pool?.isDomainEnabled=== 'function'? opts.api.pool.isDomainEnabled('book') !== false:true;
@@ -47080,15 +47266,11 @@ hideSeenOnMap:Boolean(policy&& policy.hideSeenOnMap)
 function renderMasterPage(shell,forceRebuild){
 if (!isActive(shell)) return;
 const isActiveContinuation=()=> isActive(shell);
-if (renderStudioSubviewIfActive(shell,c,{forceRebuild:Boolean(forceRebuild)})) return;
 const UI= getUI();
 const opts= getOpts();
-triggerSilentVersionCheck(false);
 const host= getHost();
 const mp= shell&& shell.bodyDiv;
 if (!mp) return;
-if (shell.filtersDiv) shell.filtersDiv.style.display= 'none';
-const ownerDoc= mp.ownerDocument|| UI.hostDoc|| UI.doc|| host?.document|| null;
 const defaultRepo= String(opts.defaultCdnRepo|| DEFAULT_GH_REPO);
 const versionInfo= opts.api?.cdn?.getVersionInfo?.()||{};
 const currentVersion= String(opts.scriptVersion|| versionInfo.scriptVersion|| '');
@@ -47098,7 +47280,22 @@ const cdnCfg= opts.api?.cdn?.getConfig
 ? opts.getCdnConfig()
 :{enabled:false,repo:defaultRepo,targetVersion:currentVersion,activeVersion:currentVersion});
 const curVer= String(opts.scriptVersion||(cdnCfg&& cdnCfg.activeVersion)|| currentVersion);
-updateWorkbenchShellHeader(shell,{ctx:c,domainId:'master',sharedActions:true,force:true,headKey:`master|${curVer}`,titleHtml:`<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`});
+updateWorkbenchShellHeader(shell,{
+ctx:c,
+domainId:'master',
+resolveStudioDomain:(_pageState,liveCtx)=>(liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain)|| 'weather'),
+sharedActions:true,
+force:true,
+headKey:`master|${curVer}`,
+titleHtml:`<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`
+});
+if (renderStudioSubviewIfActive(shell,c,{forceRebuild:Boolean(forceRebuild)})){
+mp._awKey= '';
+return;
+}
+triggerSilentVersionCheck(false);
+if (shell.filtersDiv) shell.filtersDiv.style.display= 'none';
+const ownerDoc= mp.ownerDocument|| UI.hostDoc|| UI.doc|| host?.document|| null;
 const verState= readVersionState();
 const tokenInfo= tokenStatsHelper.computeCurrentTokenStats();
 const{tStats,rMode,pureChassis,bPair,cBrief,srBrief,hasCreature,creatureEnabled}= tokenInfo;
@@ -47143,9 +47340,10 @@ const verSig= `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbook
 const key= `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale|| 1}|${UI.codexW|| 0}x${UI.codexH|| 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency? frequency.preset:''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 const tokenSig= JSON.stringify([tStats,rMode,pureChassis,cBrief,srBrief,hasCreature,creatureEnabled,tokenInfo.extraItems]);
 const tokenHtml= tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo,tokenOpen,'data-aw-mod-token-stats="1"');
+const hasMasterDom= Boolean(mp.querySelector&& mp.querySelector('.aw-master-workbench'));
 const activeEl= ownerDoc&& ownerDoc.activeElement;
 const isEditingWakeInput= Boolean(activeEl&& activeEl.getAttribute&& activeEl.getAttribute('data-aw-wake-quota')&& activeEl.tagName=== 'INPUT');
-if ((!forceRebuild&& mp._awKey=== key)||(!forceRebuild&& isEditingWakeInput)){
+if (hasMasterDom&&((!forceRebuild&& mp._awKey=== key)||(!forceRebuild&& isEditingWakeInput))){
 if (mp._awTokenSig !== tokenSig){
 mp._awTokenSig= tokenSig;
 const statsEl= mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
@@ -48286,6 +48484,7 @@ _storeUnsubscribe= null;
 }
 return{
 id:'master',label:'总控',order:90,alignEnd:true,
+resolveStudioDomain:(_pageState,liveCtx)=>(liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain)|| 'weather'),
 hasRedDot:()=> !destroyed&& Boolean(readVersionState().showRedDot),
 initialState:()=>({}),
 render(liveCtx,shell){if (destroyed) return;activeShell= shell;renderMasterPage(shell,true);},

@@ -97,10 +97,15 @@
 所有浮层必须使用 `Z_LAYER`（`docBridge.js:370-384`）单调递增层级，严禁随意手写魔法 `z-index`：
 `MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)` < `MEMO_TOAST (2147482975)`。
 
-### 2.2 酒馆暗色样式隔离与偶数像素对齐
-1. **浅色配色与暗色宿主隔离**：`#__aw_codex_modal__` 声明 `color-scheme: light`，对全部可滚动容器同时声明 `scrollbar-width: thin` + `scrollbar-color` 与 `#__aw_codex_modal__ ::-webkit-scrollbar*` 古铜细滑块，显式重置 `label / summary / input / select / textarea`，阻断酒馆全局暗色 CSS 穿透。
-2. **整数偶数坐标对齐**：图鉴弹窗与浮窗拖拽/居中定位强制对齐整数偶数坐标，消除 `translate(-50%, -50%)` 与半像素渲染引起的小字发虚。
-3. **`cm.style.display === 'flex'` 与 CSS `display: grid !important` 契约**：`src/ui.js:57` 保持行内 `cm.style.display = 'flex'` 以满足历史单测 `tests/run_tests.js:826`；`codexStyles.js` 必须保留 `#__aw_codex_modal__:not([style*="none"]) { display: grid !important; }`，确保真实渲染始终为双端 Grid 布局。
+### 2.2 酒馆暗色样式隔离、纸面字色原子成对与 `text-shadow` 屏蔽
+1. **纸面底色与字色原子成对约束**（`src/ui/host/docBridge.js` `syncThemeVariablesTo` + `docBridgeValidateHostThemePair`）：
+   - 仅当扫描到包含完整 `--theme-card-bg` 与 `--theme-text-primary`、底色不透明度 `>= 0.55` 且 WCAG 对比度 `>= 3.0` 的有效同源状态栏主题时，才原子写入成对的 `--aw-host-*` 与 `--theme-*`（若次级文字对比度 `< 2.6` 自动按 `color-mix` 派生，并同步设置 `color-scheme`）。
+   - **严禁把原生 SillyTavern 深色主题的 `--SmartThemeBodyColor` / `--SmartThemeBlurTintColor` 单独注入浅色纸面容器**：无有效配对状态栏主题时必须原子清空全部 `--aw-host-*` 与 `--theme-*` 行内覆盖，确保内置羊皮纸/手札/档案馆/极简纸面底色与深墨字色（`--aw-book-ink` / `--aw-book-muted` / `--theme-text-primary` / `--theme-text-secondary`）严格同源成对。
+2. **全浮层宿主 `text-shadow` 隔离**（`baseAndCommonStyles.js` / `codexStyles.js` / `overlayManager.js` / `hudAppletRegistry.js` / `cdnUpdater.js`）：
+   - 因 `#__aw_codex_modal__` 等 Top-Portal 浮层挂载于 `<html>` 下、`<body>` 外，酒馆的 `body.noShadows *` 规则无法覆盖它。统一对全部 Top-Portal 浮层、HUD 面板、弹窗与正文卡片根节点及后代声明 `text-shadow: none`，同时在 `syncThemeVariablesTo` / `mountOverlayPortal` 将宿主 `body.noShadows` 镜像为 `data-aw-no-shadows="1"`，配合 `html:has(body.noShadows)` 与 `[data-aw-no-shadows="1"]` 在开启禁阴影时彻底屏蔽一切文字阴影（含极少数受控装饰微光）。
+3. **浅色控件与滚动条隔离**：`#__aw_codex_modal__` 声明 `color-scheme: light`，对全部可滚动容器同时声明 `scrollbar-width: thin` + `scrollbar-color` 与 `#__aw_codex_modal__ ::-webkit-scrollbar*` 古铜细滑块，显式重置 `label / summary / input / select / textarea`，阻断酒馆全局暗色 CSS 穿透。
+4. **整数偶数坐标对齐**：图鉴弹窗与浮窗拖拽/居中定位强制对齐整数偶数坐标，消除 `translate(-50%, -50%)` 与半像素渲染引起的小字发虚。
+5. **`cm.style.display === 'flex'` 与 CSS `display: grid !important` 契约**：`src/ui.js:57` 保持行内 `cm.style.display = 'flex'` 以满足历史单测 `tests/run_tests.js:826`；`codexStyles.js` 必须保留 `#__aw_codex_modal__:not([style*="none"]) { display: grid !important; }`，确保真实渲染始终为双端 Grid 布局。
 
 ### 2.3 构建产物选择器完整性与手机端防塌陷契约
 1. **模板插值两侧空白是语义**：`build.js` 的 `compactCssChunk` / `compactBundleModule` 必须保留 CSS 模板插值边界空格；`${scope} .child` 的后代组合符一旦被压成 `${scope}.child`，窄屏书壳规则会静默失效并导致 `.aw-book-spread` 高度归零。回归见 `tests/codex_perf_and_viewport.test.js`，必须同时检查压缩器输出与真实 `dist/` bundle。
@@ -241,6 +246,7 @@
 - 图鉴 Token 公示的 `<details>` 收起态必须强制 `display:none` 明细节点，不能只依赖浏览器默认样式；否则 `.aw-token-breakdown` 的 flex 覆盖会撑出透明明细并压到书页上。展开态随文档流推挤书页，不得绝对定位覆盖正文。共享书页 `.aw-book-spread` 只允许 inset 阴影，禁止任何向外偏移的 `box-shadow`，否则四角都会像脱离容器一样凸出；外层书壳 `.aw-book-case` 负责立体边界。
 - 前端不得直接 `require` 后端引擎、解析器、`effectiveGeo`、`domainSignals`、`storageAdapter` 或 `versioning`。规则 inspect / preview / 原文重建、地理查询、版本与手账读写统一走 `opts.api` 冻结 DTO；`authoring.createDefaultDevForm()` 是唯一可变的工厂返回值，用于创建本地草稿。
 - 可执行 catalog 纯函数同样必须走薄 API：魔物稀有度归一使用 `api.authoring.normalizeCreatureRarity`，地貌解析/扫描使用 `api.environment.biomeLexResolve` / `biomeLexScan`。前端仅允许在 API 缺失的孤立单测中保留轻量、无副作用的空安全兜底；静态常量与查找表（如 `REGIONS`、`GEO_BIOME_LABELS`、`CREATURE_RARITIES`）不属于此类禁令。
+- **非创作域安全回退契约**（`devStudioSubview.js` + `studioBuiltinPlugins.js` + `splitShellUnit.js` + `masterControlCodexPage.js` + `bookCodexPage.js`）：`resolveStudioTargetDomain(domainId)` 统一规范化并校验目标创作域；当从非创作域页签（如 `master` 总控、`book` 书籍或任意未注册域）进入「通用制作台」或共创公约子视图时，自动回退至上次有效创作域（`UI._devLastValidDomain`）或默认创作域（`weather`），且 `getAuthoringMeta` 与 `studioBuiltinSafeDomainMeta` 均以 `try/catch` 防护 `api.authoring.getDomainMeta`，彻底杜绝 `Unknown authoring domain: master` 异常。总控页 `renderMasterPage` 必须在进入 `renderStudioSubviewIfActive` 之前刷新顶栏（同步切换为「返回图鉴」），退出时校验 `.aw-master-workbench` DOM 并重建总控视图。
 - **共创公约数据链**（`devStudioSubview.js` + `covenantSubview.js`）：`getAuthoringMeta()` 必须映射 `opts.api.authoring.getCovenant()` 返回的 `{ clauses, dedication, tip }` 到 `COVENANT_CLAUSES` / `AUTHOR_DEDICATION` / `COVENANT_AUTHOR_TIP`（并带静态 `authoringCatalog` 兜底），确保《阿斯塔利亚 · 世界共创公约》完整渲染全部 4 条条款、签署校验与寄语闭幕。
 - 条目加载搜索保留原始正文与作者字段作为检索文本，避免后端归一化默认值覆盖作者的 `severityLabel` / 地域原词而造成筛选漏项。
 

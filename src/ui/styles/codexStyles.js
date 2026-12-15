@@ -185,6 +185,7 @@ function getAwCodexCss() {
         border: 0; border-radius: 12px;
         background: transparent;
         color: var(--theme-text-primary, #2b2117);
+        text-shadow: none;
         font: 12px/1.55 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
         -webkit-font-smoothing: auto;
         -moz-osx-font-smoothing: auto;
@@ -1326,6 +1327,8 @@ function getAwCodexCss() {
       }
       .aw-phenology-column.is-supercritical > strong {
         color: #b91c1c;
+      }
+      #__aw_codex_modal__:not([data-aw-no-shadows="1"]) .aw-phenology-column.is-supercritical > strong {
         text-shadow: 0 0 6px rgba(217, 119, 6, 0.35);
       }
       .aw-tag-pill[data-aw-pheno-cooldown="1"] {

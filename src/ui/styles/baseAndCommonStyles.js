@@ -2,6 +2,42 @@
 
 function getAwBaseAndCommonCss() {
   return `
+      /* Host text-shadow isolation across all Top-Portal overlays, modals, HUD panels & cards */
+      #__aw_codex_modal__, #__aw_codex_modal__ *,
+      #__aw_memo_book__, #__aw_memo_book__ *,
+      #__aw_memo_toast__, #__aw_memo_toast__ *,
+      #__aw_text_popover__, #__aw_text_popover__ *,
+      #__aw_mini_codex__, #__aw_mini_codex__ *,
+      #__aw_changelog_modal__, #__aw_changelog_modal__ *,
+      #__aw_lightbox__, #__aw_lightbox__ *,
+      #__aw_img_lightbox__, #__aw_img_lightbox__ *,
+      #__aw_codex_floating_book__, #__aw_codex_floating_book__ *,
+      #__aw_toolbar__, #__aw_toolbar__ *,
+      #__aw_badges__, #__aw_badges__ *,
+      #__aw_astro_bar__, #__aw_astro_bar__ *,
+      #__aw_detail_card__, #__aw_detail_card__ *,
+      #__aw_settings_pop__, #__aw_settings_pop__ *,
+      #__aw_subreg_pop__, #__aw_subreg_pop__ *,
+      #__aw_landmark_pop__, #__aw_landmark_pop__ *,
+      #__aw_landmark_banner__, #__aw_landmark_banner__ *,
+      #__aw_hud_editor__, #__aw_hud_editor__ *,
+      #__aw_hud_edit_bar__, #__aw_hud_edit_bar__ *,
+      #__aw_toast__, #__aw_toast__ *,
+      #__aw_reload_notice__, #__aw_reload_notice__ *,
+      .aw-geo-dev-dock, .aw-geo-dev-dock *,
+      .aw-world-appear-card, .aw-world-appear-card *,
+      .aw-books-info-banner, .aw-books-info-banner *,
+      [data-aw-top-portal="1"], [data-aw-top-portal="1"] * {
+        text-shadow: none;
+      }
+      html:has(body.noShadows) [data-aw-top-portal="1"],
+      html:has(body.noShadows) [data-aw-top-portal="1"] *,
+      html:has(body.noShadows) #__aw_codex_modal__,
+      html:has(body.noShadows) #__aw_codex_modal__ *,
+      [data-aw-no-shadows="1"],
+      [data-aw-no-shadows="1"] * {
+        text-shadow: none !important;
+      }
       @keyframes awPulseDisaster {
         0%, 100% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1))); }
         50% { transform: translate3d(var(--aw-bx, 0px), var(--aw-by, 0px), 0) translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * var(--aw-badge-map-scale, 1) * 1.04)); }

@@ -4,6 +4,16 @@ const { createPhenologyStudioPlugin, createW3ResourceStudioPlugin } = require('.
 const { createManifestAndCustomPlugin } = require('./manifestAndCustomPlugin');
 const { studioInspectEntry } = require('./studioShared');
 
+function studioBuiltinSafeDomainMeta(api, domainId) {
+  const id = String(domainId || '').trim();
+  if (!id || id === '__manifest__' || typeof api?.authoring?.getDomainMeta !== 'function') return null;
+  try {
+    return api.authoring.getDomainMeta(id) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function studioAuthoringDomainList(opts) {
   const api = opts && opts.api;
   const rows = new Map();
@@ -147,7 +157,7 @@ function registerBuiltinStudioPlugins(registry, deps) {
     ...common, id: '__manifest__', label: '图鉴域', tabLabel: '＋ 新建/管理图鉴域', order: 90,
     plugin: manifestAdapter, searchPlaceholder: '筛域定义…',
     listEntries: () => studioAuthoringDomainList(deps.getOpts?.() || {}).map(domain => {
-      const meta = deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domain.id) || {};
+      const meta = studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api, domain.id) || {};
       return { name: `${meta.label || domain.label || domain.id} (${domain.id})`, _manifest: meta };
     }),
     getDraft: () => custom.ensureManifestDraft(),
@@ -158,11 +168,10 @@ function registerBuiltinStudioPlugins(registry, deps) {
 
   const customAdapter = {
     mountPane: paneCtx => custom.mountCustomDomainPane(paneCtx.domainId, paneCtx),
-    ensureDraft: domainId => custom.ensureCustomDomainDraft(domainId, deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}),
-    applyEntryToDraft: (domainId, entry) => custom.applyEntryToCustomDraft(domainId, entry, deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}),
+    ensureDraft: domainId => custom.ensureCustomDomainDraft(domainId, studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api, domainId) || {}),
+    applyEntryToDraft: (domainId, entry) => custom.applyEntryToCustomDraft(domainId, entry, studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api, domainId) || {}),
     buildExportSpec: domainId => {
-      let apiMeta = {};
-      try { apiMeta = deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { apiMeta = {}; }
+      const apiMeta = studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api, domainId) || {};
       const draft = custom.ensureCustomDomainDraft(domainId, apiMeta);
       const meta = Object.keys(apiMeta).length ? apiMeta : ((draft && draft._manifest) || {});
       const mf = custom.ensureManifestDraft();
@@ -183,7 +192,7 @@ function registerBuiltinStudioPlugins(registry, deps) {
   register({
     ...common, id: '__custom__', label: '自定义域', tabVisible: false, order: 100,
     plugin: customAdapter, searchPlaceholder: '筛词条/关键词…',
-    matchesDomain: domainId => Boolean(domainId && domainId !== '__manifest__' && deps.getOpts?.()?.api?.authoring?.getDomainMeta?.(domainId)),
+    matchesDomain: domainId => Boolean(studioBuiltinSafeDomainMeta(deps.getOpts?.()?.api, domainId)),
     listEntries: domainId => studioCatalogRows(deps.getOpts?.() || {}, domainId),
     getDraft: domainId => customAdapter.ensureDraft(domainId),
     hydrate: (domainId, entry) => customAdapter.applyEntryToDraft(domainId, entry),
