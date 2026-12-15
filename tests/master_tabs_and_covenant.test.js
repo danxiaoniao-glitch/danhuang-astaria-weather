@@ -468,115 +468,59 @@ test('总控六域「图鉴启用」按钮组：含独立植物开关，魔物/�
   destroyWorkbenchShell(fx.shell);
 });
 
-test('生物书签关闭双选弹窗 + 纸条抽离克隆层与确认弹窗锚定 .aw-book-case', async () => {
-  const fx = makeSuiteContext(1280, 800);
-  fx.UI.codexDomain = 'creature';
-  fx.ctx.renderCodexModal(true);
+test('右侧书签仅支持点击切页：拖拽与双击均不生成撕离纸条、不弹关闭确认框；总控开关仍为唯一关闭入口', async () => {
+  const { Z_LAYER } = require('../src/ui/host/docBridge');
+  const { openCodexConfirmDialog, dismissCodexConfirmDialog } = require('../src/ui/host/overlayManager');
+  assert.equal(Object.prototype.hasOwnProperty.call(Z_LAYER, 'CODEX_TAB_TEAR_STRIP'), false, 'Z_LAYER removes dead CODEX_TAB_TEAR_STRIP');
 
-  const creatureTab = fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]');
-  creatureTab.getBoundingClientRect = () => ({ left: 1080, top: 220, width: 32, height: 64 });
+  for (const [w, h, label] of [[1280, 800, 'desktop'], [390, 844, 'mobile']]) {
+    const fx = makeSuiteContext(w, h);
+    fx.UI.codexDomain = 'weather';
+    fx.ctx.renderCodexModal(true);
 
-  // Drag creature tab past threshold -> tear strip spawns on body & slot becomes ghost
-  fx.shell.domainTabs.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 9, clientX: 1090, clientY: 240, target: creatureTab });
-  fx.win.dispatchEvent({ type: 'pointermove', pointerId: 9, clientX: 1132, clientY: 244, preventDefault() {} });
-  const strip = fx.doc.body.querySelector('[data-aw-tab-tear-strip="1"]');
-  assert.ok(strip, 'dragging desktop bookmark spawns tear-off paper strip');
-  assert.ok(creatureTab.classList.contains('aw-tab-slot-ghost'), 'original slot keeps ghost outline');
-  assert.ok(strip.classList.contains('is-ready-close'), 'tear strip highlights once past 28px threshold');
+    const tabs = fx.shell.domainTabs.querySelectorAll('[data-aw-cx-domain]');
+    assert.ok(tabs.length >= 6, `${label}: renders all 6 visible tabs`);
+    for (const tab of tabs) {
+      assert.equal(tab.getAttribute('data-aw-tab-closable'), null, `${label}: tab has no quick-close attribute`);
+      assert.ok(!(tab.getAttribute('title') || '').includes('拖出可关闭'), `${label}: tab has no drag-close tooltip`);
+    }
 
-  fx.win.dispatchEvent({ type: 'pointerup', pointerId: 9, clientX: 1132, clientY: 244 });
-  assert.ok(fx.UI.codexConfirmDialog, 'releasing past threshold immediately opens confirm dialog');
-  const bookCase = fx.modal.querySelector('.aw-book-case');
-  assert.ok(bookCase && bookCase.querySelector('[data-aw-codex-confirm-overlay="1"]'), 'confirm overlay mounts inside .aw-book-case so grey veil matches rounded book');
+    // Normal click switching works cleanly
+    const bookTab = fx.shell.domainTabs.querySelector('[data-aw-cx-domain="book"]');
+    bookTab.onclick({ stopPropagation() {} });
+    assert.equal(fx.UI.codexDomain, 'book', `${label}: clicking book tab switches domain`);
+    const creatureTab = fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]');
+    creatureTab.onclick({ stopPropagation() {} });
+    assert.equal(fx.UI.codexDomain, 'creature', `${label}: clicking creature tab switches domain`);
 
-  const choiceInputs = fx.modal.querySelectorAll('[data-aw-confirm-choice="1"]');
-  assert.equal(choiceInputs.length, 2, 'creature close dialog offers both monster and plant checkboxes');
-  assert.deepEqual(choiceInputs.map(el => el.value), ['creature', 'plant']);
+    // Large outward pointer drag on creature/weather/book tabs does not spawn tear strip or confirm dialog
+    for (const targetId of ['creature', 'weather', 'book', 'master']) {
+      const targetTab = fx.shell.domainTabs.querySelector(`[data-aw-cx-domain="${targetId}"]`);
+      targetTab.getBoundingClientRect = () => ({ left: 1080, top: 220, width: 32, height: 64 });
+      fx.shell.domainTabs.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 11, clientX: 1090, clientY: 240, target: targetTab });
+      fx.win.dispatchEvent({ type: 'pointermove', pointerId: 11, clientX: 1210, clientY: 248, preventDefault() {} });
+      assert.equal(fx.doc.body.querySelector('[data-aw-tab-tear-strip="1"]'), null, `${label}/${targetId}: dragging never spawns tear strip`);
+      assert.equal(targetTab.classList.contains('aw-tab-slot-ghost'), false, `${label}/${targetId}: dragging never adds slot-ghost`);
+      assert.equal(targetTab.classList.contains('aw-tab-dragging'), false, `${label}/${targetId}: dragging never adds dragging class`);
+      fx.win.dispatchEvent({ type: 'pointerup', pointerId: 11, clientX: 1210, clientY: 248 });
+      assert.ok(!fx.UI.codexConfirmDialog, `${label}/${targetId}: releasing drag never opens confirm dialog`);
 
-  // Uncheck both -> accept button disables
-  const acceptBtn = fx.modal.querySelector('[data-aw-creature-fragment-confirm="accept"]');
-  choiceInputs.forEach(inp => { inp.checked = false; inp.onchange({ stopPropagation() {} }); });
-  assert.equal(acceptBtn.disabled, true, 'confirm disabled when neither creature nor plant is selected');
+      // Double-click also never opens close confirm dialog or disables domain
+      fx.shell.domainTabs.dispatchEvent({ type: 'dblclick', target: targetTab, preventDefault() {}, stopPropagation() {} });
+      assert.ok(!fx.UI.codexConfirmDialog, `${label}/${targetId}: dblclick never opens confirm dialog`);
+    }
 
-  // Check only plant -> closes plant, keeps creature & tab visible
-  choiceInputs[1].checked = true;
-  choiceInputs[1].onchange({ stopPropagation() {} });
-  assert.equal(acceptBtn.disabled, false);
-  acceptBtn.onclick({ stopPropagation() {} });
-  await new Promise(r => setTimeout(r, 240));
-  assert.equal(fx.enabled.plant, false, 'plant disabled');
-  assert.equal(fx.enabled.creature, true, 'monster stays enabled');
-  assert.ok(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]'), 'creature tab stays visible when only plant was closed');
-  assert.equal(fx.doc.body.querySelector('[data-aw-tab-tear-strip="1"]'), null, 'tear strip cleans up cleanly after settling');
+    assert.deepEqual(
+      fx.enabled,
+      { weather: true, creature: true, plant: true, phenology: true, material: true, book: true },
+      `${label}: dragging/dblclicking tabs never disables any domain`
+    );
 
-  // Drag creature tab again when only monster remains -> single confirm closes remaining monster & hides tab
-  const creatureTab2 = fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]');
-  fx.shell.domainTabs.dispatchEvent({ type: 'dblclick', target: creatureTab2, preventDefault() {}, stopPropagation() {} });
-  assert.equal(fx.modal.querySelectorAll('[data-aw-confirm-choice="1"]').length, 0, 'single remaining sub-domain shows direct confirm');
-  assert.ok(fx.modal.querySelector('[data-aw-codex-confirm-overlay="1"]').innerHTML.includes('魔物'));
-  fx.modal.querySelector('[data-aw-creature-fragment-confirm="accept"]').onclick({ stopPropagation() {} });
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(fx.enabled.creature, false);
-  assert.equal(fx.shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]'), null, 'creature tab hides after last remaining sub-domain closes');
-  destroyWorkbenchShell(fx.shell);
-});
-
-test('桌面端右侧书签双击与外拖关闭手势：超阈值弹轻量确认层、未超阈值不触发、总控标签免疫；移动端禁用手势', async () => {
-  // Desktop 1280x800
-  const desk = makeSuiteContext(1280, 800);
-  desk.UI.codexDomain = 'weather';
-  desk.ctx.renderCodexModal(true);
-
-  // Master tab ignores dblclick
-  const masterTab = desk.shell.domainTabs.querySelector('[data-aw-cx-domain="master"]');
-  desk.shell.domainTabs.dispatchEvent({ type: 'dblclick', target: masterTab, preventDefault() {}, stopPropagation() {} });
-  assert.ok(!desk.UI.codexConfirmDialog, 'master tab never triggers quick-close dialog');
-
-  // Double-click weather tab opens lightweight confirm dialog with required weather copy
-  const weatherTab = desk.shell.domainTabs.querySelector('[data-aw-cx-domain="weather"]');
-  desk.shell.domainTabs.dispatchEvent({ type: 'dblclick', target: weatherTab, preventDefault() {}, stopPropagation() {} });
-  assert.ok(desk.UI.codexConfirmDialog, 'desktop dblclick on weather tab opens confirm dialog');
-  const dialogEl = desk.modal.querySelector('[data-aw-codex-confirm-overlay="1"]');
-  assert.ok(dialogEl && dialogEl.innerHTML.includes('保留基础天气预报，仅关闭特殊天象与偶遇注入'));
-
-  // Confirm closes weather, hides weather tab, and switches active domain away from weather
-  const confirmBtn = dialogEl.querySelector('[data-aw-creature-fragment-confirm="accept"]');
-  confirmBtn.onclick({ stopPropagation() {} });
-  await new Promise(r => setTimeout(r, 0));
-  assert.equal(desk.enabled.weather, false);
-  assert.equal(desk.shell.domainTabs.querySelector('[data-aw-cx-domain="weather"]'), null);
-  assert.notEqual(desk.UI.codexDomain, 'weather', 'auto-switches away from newly closed active domain');
-
-  // Sub-threshold outward drag (16px < 28px) on book tab must NOT open confirm dialog
-  const bookTab = desk.shell.domainTabs.querySelector('[data-aw-cx-domain="book"]');
-  desk.shell.domainTabs.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 1, clientX: 900, clientY: 300, target: bookTab });
-  desk.win.dispatchEvent({ type: 'pointermove', pointerId: 1, clientX: 916, clientY: 301, preventDefault() {} });
-  desk.win.dispatchEvent({ type: 'pointerup', pointerId: 1, clientX: 916, clientY: 301 });
-  assert.ok(!desk.UI.codexConfirmDialog, 'sub-threshold outward drag does not trigger close dialog');
-
-  // Outward drag >= 28px (36px) on book tab triggers confirm dialog
-  desk.shell.domainTabs.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 2, clientX: 900, clientY: 300, target: bookTab });
-  desk.win.dispatchEvent({ type: 'pointermove', pointerId: 2, clientX: 936, clientY: 302, preventDefault() {} });
-  assert.ok(bookTab.classList.contains('aw-tab-drag-close-ready'), 'marks drag-ready visual state past threshold');
-  desk.win.dispatchEvent({ type: 'pointerup', pointerId: 2, clientX: 936, clientY: 302 });
-  assert.ok(desk.UI.codexConfirmDialog, 'outward drag past threshold opens close confirm dialog');
-  const bookDialog = desk.modal.querySelector('[data-aw-codex-confirm-overlay="1"]');
-  bookDialog.querySelector('[data-aw-creature-fragment-confirm="accept"]').onclick({ stopPropagation() {} });
-  await new Promise(r => setTimeout(r, 0));
-  assert.equal(desk.enabled.book, false);
-  assert.equal(desk.shell.domainTabs.querySelector('[data-aw-cx-domain="book"]'), null);
-  destroyWorkbenchShell(desk.shell);
-
-  // Mobile 390x844: neither dblclick nor outward drag may trigger close dialog
-  const mob = makeSuiteContext(390, 844);
-  mob.UI.codexDomain = 'weather';
-  mob.ctx.renderCodexModal(true);
-  const mobWeatherTab = mob.shell.domainTabs.querySelector('[data-aw-cx-domain="weather"]');
-  mob.shell.domainTabs.dispatchEvent({ type: 'dblclick', target: mobWeatherTab, preventDefault() {}, stopPropagation() {} });
-  assert.ok(!mob.UI.codexConfirmDialog, 'mobile narrow viewport disables dblclick quick-close');
-  mob.shell.domainTabs.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', pointerId: 3, clientX: 200, clientY: 300, target: mobWeatherTab });
-  mob.win.dispatchEvent({ type: 'pointermove', pointerId: 3, clientX: 260, clientY: 300, preventDefault() {} });
-  mob.win.dispatchEvent({ type: 'pointerup', pointerId: 3, clientX: 260, clientY: 300 });
-  assert.ok(!mob.UI.codexConfirmDialog, 'mobile narrow viewport disables outward drag quick-close');
-  destroyWorkbenchShell(mob.shell);
+    // Remaining non-tab codex confirm dialog still mounts inside .aw-book-case cleanly
+    openCodexConfirmDialog(fx.UI, { message: '确认补录此条目？', acceptLabel: '确认', cancelLabel: '取消' });
+    const bookCase = fx.modal.querySelector('.aw-book-case');
+    assert.ok(bookCase && bookCase.querySelector('[data-aw-codex-confirm-overlay="1"]'), `${label}: shared confirm dialog stays mounted inside .aw-book-case`);
+    dismissCodexConfirmDialog(fx.UI);
+    destroyWorkbenchShell(fx.shell);
+  }
 });

@@ -26,16 +26,16 @@
 | **薄门面与图标** | `src/ui.js` | 178 | `<200` 行薄兼容门面：`createMapUiController`、`formatCreatureSections`；维护 `UI` 状态、850ms `tick()` 摘要防抖、订阅 `opts.api.store`、挂载 `window.AstariaWeather.ui` SDK |
 | | `src/icons.js` | 149 | 全项目纯单色内联 SVG 线性/纹章图标库（`renderUiIcon` / `renderWeatherIcon`，含典籍 `book_tome` 等单色图标，100% 零彩色 Emoji） |
 | **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 349 | `createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
-| | `src/ui/host/docBridge.js` | 1419 | 同源多窗穿透与 Top-Portal：`Z_LAYER`（12 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
+| | `src/ui/host/docBridge.js` | 1418 | 同源多窗穿透与 Top-Portal：`Z_LAYER`（13 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`、`MEMO_TOAST > TOAST`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
 | | `src/ui/host/gestureKit.js` | 368 | 统一 Pointer 拖拽、四角缩放、惯性边界钳制与偶数像素坐标对齐（消除亚像素文字发虚） |
-| | `src/ui/host/overlayManager.js` | 1294 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」与临时全览内存态清理（`resetAllCodexEphemeralPeeks`）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、全彩/剪影灯箱 `openAwImageLightbox` |
+| | `src/ui/host/overlayManager.js` | 1283 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」与临时全览内存态清理（`resetAllCodexEphemeralPeeks`）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、挂接 `.aw-book-case` 的轻量确认层 `openCodexConfirmDialog`、全彩/剪影灯箱 `openAwImageLightbox` |
 | **样式层**（`src/ui/styles/`） | `src/ui/styles/uiStyles.js` | 34 | 样式汇总入口 `getAwUiCss()` / `ensureUiStyles()`（按序拼合基础、地图 HUD、图鉴书壳与制作台样式，注入 `#__aw_ui_css__`） |
 | | `src/ui/styles/baseAndCommonStyles.js` | 117 | 通用原子类（`.aw-chip-row`、`.aw-chip`、`.aw-tag-pill`、四套主题 CSS 变量） |
 | | `src/ui/styles/mapHudStyles.js` | 717 | 地图视口、大区气泡徽标、左下星历与 5 槽现象条、地点详情抽屉样式 |
-| | `src/ui/styles/codexStyles.js` | 1377 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、书籍两行三下拉紧凑筛选栏与暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
+| | `src/ui/styles/codexStyles.js` | 1506 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、两行紧凑筛选栏与暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
 | | `src/ui/styles/studioStyles.js` | 311 | 通用制作台样式表：`.aw-dev-shell`、对称双页 `.aw-dev-wrap`、表单控件与实时预览卡 |
 | | `src/ui/styles/textFloatStyles.js` / `memoStyles.js` | 153 / 287 | 从正文浮窗与手账本抽离的统一样式表（全部 `<12px` 字号均接入 `calc(Npx * var(--aw-font-scale, 1))`，由 `uiStyles.js` 聚合注入） |
-| **复用单元层**（`src/ui/units/`） | `src/ui/units/codexViewportUnit.js` / `splitShellUnit.js` | 475 / 1185 | 典籍视口尺寸/缩放/预设坐标单元（`codexViewportUnit`）与翻开典籍外壳组装器（`splitShellUnit`）：双幕扉页、书脊中缝、手机抽屉与上下条翻页 |
+| **复用单元层**（`src/ui/units/`） | `src/ui/units/codexViewportUnit.js` / `splitShellUnit.js` | 475 / 1184 | 典籍视口尺寸/缩放/预设坐标单元（`codexViewportUnit`）与翻开典籍外壳组装器（`splitShellUnit`）：双幕扉页、书脊中缝、手机抽屉与上下条翻页 |
 | | `src/ui/units/directoryTreeUnit.js` | 454 | 左页分卷折叠目录树：`renderDirectoryTreeHtml`、`mountOrUpdateDirectoryTree`（支持 `keepReaderScroll` 与同 HTML 跳过覆写，根治 850ms 轮询回顶） |
 | | `src/ui/units/directorySortUnit.js` | 380 | 五域与 `custom_*` 统一两级搜索引擎与目录排序：`codexSearchNormalize` / `codexSearchBuildGeoTokens` / `codexSearchEvaluate`（1 级名称/外号优先、2 级大区/子区/地点/地貌父区归并匹配）与 `sortCodexDirectoryEntries` / `sortCodexDirectoryGroups`（未揭晓名称分桶脱敏） |
 | | `src/ui/units/ndimViewUnit.js` | 330 | 多维可视化单元：`computePolygonRadarGeometry`、`renderNDimViewHtml`（三轴环境雷达、五槽蓄压仪表、月度热力矩阵） |
@@ -95,7 +95,7 @@
 在 SillyTavern 中，角色卡状态栏/地图运行在楼层嵌套 `<iframe>` 内。图鉴、手账、公告、正文浮窗与灯箱统一经 `mountOverlayPortal`（`docBridge.js:384-422`）挂接至同源顶层宿主文档（检测到 `#chat / #send_form / #extensionsMenu` 时驻留 `window.top.document.body`，带 `data-aw-top-portal="1"`），与地图生命周期彻底解耦。
 
 所有浮层必须使用 `Z_LAYER`（`docBridge.js:370-384`）单调递增层级，严禁随意手写魔法 `z-index`：
-`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `CODEX_TAB_TEAR_STRIP (2147482925)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)`。
+`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)` < `MEMO_TOAST (2147482975)`。
 
 ### 2.2 酒馆暗色样式隔离与偶数像素对齐
 1. **浅色配色与暗色宿主隔离**：`#__aw_codex_modal__` 声明 `color-scheme: light`，对全部可滚动容器同时声明 `scrollbar-width: thin` + `scrollbar-color` 与 `#__aw_codex_modal__ ::-webkit-scrollbar*` 古铜细滑块，显式重置 `label / summary / input / select / textarea`，阻断酒馆全局暗色 CSS 穿透。
@@ -115,7 +115,7 @@
 - **桌面对称双页与八向无感缩放**：默认 `--aw-codex-w: 820px`、`--aw-codex-h: 580px`，根 Grid `minmax(0, 1fr) 28px`（左列鞣革窄封边 `.aw-book-case` 包裹严格 `1fr : 1fr` `.aw-book-spread`，右列 `28px` 书口阶梯耳签槽）。书口耳签必须使用 `#__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip` 权重 `(1,2,0)` 覆盖通用 `.aw-chip`，激活态向左跨过书封与右页无缝连通且右缘 0px 越界。桌面端 `.aw-codex-domain-tabs` 空轨设 `pointer-events: none`（仅耳签 `.aw-chip` 保持 `pointer-events: auto`），释放书封右缘给缩放热区；`.aw-book-case` 四周挂载 `n/s/e/w/nw/ne/sw/se` 八向透明缩放轨并保留右下角 `.aw-codex-resize-grip`（全部复用 `gestureKit.bindPointerDragSession` 并统一归入 `shell._awCleanupDragSessions` 清理），拖拽时钉死对侧边坐标零漂移且上限钳制在 `vw - 24 / vh - 24`（偶数宽对齐，永不误触 `codexIsNarrowViewport` 窄屏模式）。
 - **顶栏一键展开还原、三行视图面板与布局持久化**：`updateWorkbenchShellHeader` 在关闭按钮左侧提供单色 SVG `[⤢/⤡]` 一键展开/还原按钮（与双击顶栏空白处同效，铺满 `92% vw × 90% vh` 并记忆还原盒；双击底部燕尾书签绸带仅居中归零 `dx/dy`；双击任意缩放边/角恢复默认 `820×580`）。`样式 ▾` 弹出菜单直挂 `headDiv` 下避免窄屏 `overflow-y: hidden` 裁切，集中提供「排版主题 / 窗体四档（标准·宽屏·巨幅·铺满·居中）/ 阅读字号四档（`--aw-font-scale` 0.9·1·1.12·1.25）」，与 `[总控] → 入口与界面` 及「重置」双向打通；`codexW / codexH / codexDx / codexDy / codexMaximized / codexRestoreBox` 持久化至 `__astaria_weather_prefs__`，桌面加载与缩窗时自动按当前视口安全裁剪，严禁使用 `transform: scale()` 防止 WebView2 亚像素发糊。
 - **手机全高单页与动态书脊抽屉**：`< 760px` 切换为顶栏 `30px` 横排等分书签 + 全高单页阅读器；目录抽屉展开时实测 `filtersDiv.offsetHeight` 写入 `--aw-mobile-filters-h`，防止筛选项压挡列表。
-- **桌面端右侧书签撕纸抽离关闭手势与轻量确认层**（`src/ui/units/splitShellUnit.js` + `src/ui/host/overlayManager.js`）：仅在桌面视口（`!codexIsNarrowViewport` 且 `pointerType !== 'touch'`）下对五域书签（`weather / creature / phenology / material / book`，不含 `master`）启用双击或向右/向外拖拽关闭；拖拽超过 `10px` 起拖阈值后原槽位保留虚线占位（`.aw-tab-slot-ghost`），并在顶层生成 `position: fixed` 纸条克隆（`.aw-book-tab-tear-strip`，层级 `Z_LAYER.CODEX_TAB_TEAR_STRIP`）随指针阻尼移动与轻微纸面倾角旋转，超过 `28px` 后松手**立即**弹出挂接在 `.aw-book-case` 内的共享轻量确认弹层（灰底严格贴合书封圆角，弹窗 `width: fit-content` 紧凑自适应且按钮不换行），取消/按 Esc/点击遮罩或未超阈值松手时纸条平滑弹回槽位并销毁、确认关闭后淡出并清理；其中「生物」书签在魔物与植物均开启时弹出复选确认框（`关闭魔物图鉴` / `关闭植物图鉴` 可单选或全选，仅关闭其一时保留「生物」书签并自动切换展示剩余子域），单剩其一时直接确认关闭并隐藏「生物」书签。手势松手自动抑制尾随 click，手机端（`390×844`）禁用该手势，监听与纸条克隆在 `destroyWorkbenchShell` 或确认关闭时成对回收。
+- **右侧书签纯点击切页与轻量确认层**（`src/ui/units/splitShellUnit.js` + `src/ui/host/overlayManager.js`）：图鉴右侧（及手机端顶栏）域书签仅保留点击切页交互，彻底取消桌面/移动端书签拖拽撕离或双击关闭手势，避免拖拽粘连误触；六域图鉴的启停与显隐唯一由「总控 → 图鉴启用」按钮组统一管理。共享轻量确认弹层 `openCodexConfirmDialog`（用于手动补录、线索排入等确认）挂接在 `.aw-book-case` 内，灰底贴合书封圆角，弹窗 `width: fit-content` 紧凑自适应且按钮不换行。
 - **三种书页视图模式（`data-aw-book-view`）**：`codex`（左筛选+目录、右详情）、`master`（总控筒子页，中缝淡化 `opacity: .32`，`.aw-master-grid` 设 `column-gap: 32px`，`.aw-master-workbench` 为唯一滚动层）、`studio`（顶部固定栏 + 对称 `1fr : 1fr` 左表单/右预览双独立滚动）。
 
 ### 3.2 增量读缓存与防卡顿（`loreArticleUnit.js` + `ui.js`）

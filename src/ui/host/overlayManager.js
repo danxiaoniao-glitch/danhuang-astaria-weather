@@ -491,22 +491,12 @@ function renderScopedConfirmHtml(dialog, opts) {
   const cancelLabel = d.cancelLabel || '取消';
   const acceptLabel = d.acceptLabel || '确认';
   const titleHtml = d.title ? `<div class="aw-card-title" style="margin-bottom:6px">${esc(d.title)}</div>` : '';
-  const choices = Array.isArray(d.choices) ? d.choices.filter(item => item && item.value != null) : [];
-  const choicesHtml = choices.length
-    ? `<div class="aw-confirm-choices" data-aw-confirm-choices="1">${choices.map(choice => {
-      const checked = choice.checked !== false ? ' checked' : '';
-      const desc = choice.desc ? `<span class="aw-confirm-choice-desc">${esc(choice.desc)}</span>` : '';
-      return `<label class="aw-confirm-choice"><input type="checkbox" data-aw-confirm-choice="1" value="${esc(choice.value)}"${checked} /><span class="aw-confirm-choice-body"><span class="aw-confirm-choice-label">${esc(choice.label || choice.value)}</span>${desc}</span></label>`;
-    }).join('')}</div>`
-    : '';
-
   const peekLabel = d.peekLabel || o.peekLabel || '';
 
   return `<div class="aw-creature-confirm-overlay" ${overlayAttr}="1">
     <div id="${esc(id)}" class="aw-creature-confirm" role="dialog" aria-modal="true" aria-labelledby="${esc(messageId)}" tabindex="-1">
       ${titleHtml}
       <p id="${esc(messageId)}">${esc(d.message || '')}</p>
-      ${choicesHtml}
       <div class="aw-creature-confirm-actions">
         <button type="button" class="aw-chip" ${actionAttr}="${esc(cancelValue)}">${esc(cancelLabel)}</button>
         ${peekLabel ? `<button type="button" class="aw-chip" ${actionAttr}-peek="1">${esc(peekLabel)}</button>` : ''}
@@ -549,32 +539,6 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
   const acceptBtn = containerEl.querySelector(`[${actionAttr}="${okValue}"]`)
     || containerEl.querySelector('[data-aw-creature-fragment-confirm="accept"]');
 
-  const choiceInputs = typeof containerEl.querySelectorAll === 'function'
-    ? Array.from(containerEl.querySelectorAll('[data-aw-confirm-choice="1"]'))
-    : [];
-  const readSelectedChoices = () => choiceInputs
-    .filter(input => Boolean(input && input.checked))
-    .map(input => String(input.value || ''))
-    .filter(Boolean);
-  const requireChoice = h.requireChoice !== false && choiceInputs.length > 0;
-  const syncAcceptEnabled = () => {
-    if (!acceptBtn || !requireChoice) return;
-    const hasSelected = readSelectedChoices().length > 0;
-    acceptBtn.disabled = !hasSelected;
-    if (typeof acceptBtn.setAttribute === 'function') {
-      acceptBtn.setAttribute('aria-disabled', hasSelected ? 'false' : 'true');
-    }
-  };
-  if (choiceInputs.length) {
-    choiceInputs.forEach(input => {
-      input.onchange = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        syncAcceptEnabled();
-      };
-    });
-    syncAcceptEnabled();
-  }
-
   if (cancelBtn) {
     cancelBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -584,12 +548,7 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
   if (acceptBtn) {
     acceptBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
-      if (acceptBtn.disabled) return;
-      if (choiceInputs.length) {
-        onAccept(readSelectedChoices());
-      } else {
-        onAccept();
-      }
+      onAccept();
     };
   }
   const peekBtn = containerEl.querySelector(`[${actionAttr}-peek="1"]`);
@@ -1150,15 +1109,10 @@ function dismissCodexConfirmDialog(UI) {
     try { UI._codexConfirmEscCleanup(); } catch (e) { /* ignore */ }
     UI._codexConfirmEscCleanup = null;
   }
-  const onDismiss = typeof UI._codexConfirmDismissCleanup === 'function' ? UI._codexConfirmDismissCleanup : null;
-  UI._codexConfirmDismissCleanup = null;
   if (UI.codexConfirmDialog && typeof UI.codexConfirmDialog.remove === 'function') {
     UI.codexConfirmDialog.remove();
   }
   UI.codexConfirmDialog = null;
-  if (onDismiss) {
-    try { onDismiss(); } catch (e) { /* ignore */ }
-  }
 }
 
 function openCodexConfirmDialog(UI, spec) {
@@ -1176,7 +1130,6 @@ function openCodexConfirmDialog(UI, spec) {
     {
       title: s.title || '',
       message: s.message || '是否确认继续执行重置操作？',
-      choices: Array.isArray(s.choices) ? s.choices : [],
       acceptLabel: s.acceptLabel || '确认重置',
       cancelLabel: s.cancelLabel || '取消',
       peekLabel: s.peekLabel || ''
@@ -1192,17 +1145,8 @@ function openCodexConfirmDialog(UI, spec) {
   );
   const overlay = hostDiv.firstElementChild || hostDiv;
   overlay.setAttribute?.('data-aw-codex-confirm-overlay', '1');
-  let settled = false;
-  UI._codexConfirmDismissCleanup = () => {
-    if (!settled && typeof s.onDismiss === 'function') {
-      settled = true;
-      s.onDismiss();
-    }
-  };
   const cancel = () => {
-    settled = true;
     dismissCodexConfirmDialog(UI);
-    if (typeof s.onCancel === 'function') s.onCancel();
     if (s.focusSelector && UI.codexModal && UI.codexModal.querySelector) {
       UI.codexModal.querySelector(s.focusSelector)?.focus?.({ preventScroll: true });
     }
@@ -1228,17 +1172,14 @@ function openCodexConfirmDialog(UI, spec) {
     actionAttr: 'data-aw-creature-fragment-confirm',
     cancelValue: 'cancel',
     okValue: 'accept',
-    requireChoice: s.requireChoice !== false,
     onCancel: cancel,
     onPeek: () => {
-      settled = true;
       dismissCodexConfirmDialog(UI);
       if (typeof s.onPeek === 'function') s.onPeek();
     },
-    onAccept: selected => {
-      settled = true;
+    onAccept: () => {
       dismissCodexConfirmDialog(UI);
-      if (typeof s.onAccept === 'function') s.onAccept(selected);
+      if (typeof s.onAccept === 'function') s.onAccept();
     }
   });
   UI.codexConfirmDialog = overlay;
