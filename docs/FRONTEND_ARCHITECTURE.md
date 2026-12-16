@@ -17,7 +17,7 @@
 2. **顶层标识符全局唯一**：所有模块顶层 `const / let / function` 共享同一平铺命名空间，模块私有辅助函数与常量必须带模块前缀（如 `splitShell*`、`creatureResource*`、`masterCtrl*`、`fbook*`）。
 3. **开发版专属模块隔离**：`src/ui/map/mapDevLassoGeometry.js`、`src/ui/map/mapDevLassoDock.js`、`src/ui/map/mapDevLassoTool.js` 仅在 `ORDER_DEV` 中插入 `ui/map/mapSubRegionHighlight.js` 之后，不进入玩家正式包 `ORDER_PLAYER`。正式代码引用时必须做 `typeof` 存在性保护。
 
-### 1.2 全量前端文件职责表（共 75 个源文件，单文件全部 <= 1500 行）
+### 1.2 全量前端文件职责表（共 76 个源文件，单文件全部 <= 1500 行）
 
 > **路径防误导提示**：仓库内不存在 `floatingBook.js`、`hudRegistry.js` 或 `segmentedPolicyUnit.js`。悬浮「掌中星轨典籍」在 `src/ui/registry/hudAppletRegistry.js`；分段权重控件在 `src/ui/units/filterToolbarUnit.js` 与 `src/ui/units/loreArticleUnit.js`。
 
@@ -26,7 +26,7 @@
 | **薄门面与图标** | `src/ui.js` | 178 | `<200` 行薄兼容门面：`createMapUiController`、`formatCreatureSections`；维护 `UI` 状态、850ms `tick()` 摘要防抖、订阅 `opts.api.store`、挂载 `window.AstariaWeather.ui` SDK |
 | | `src/icons.js` | 149 | 全项目纯单色内联 SVG 线性/纹章图标库（`renderUiIcon` / `renderWeatherIcon`，含典籍 `book_tome` 等单色图标，100% 零彩色 Emoji） |
 | **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 349 | `createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
-| | `src/ui/host/docBridge.js` | 1418 | 同源多窗穿透与 Top-Portal：`Z_LAYER`（13 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`、`MEMO_TOAST > TOAST`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
+| | `src/ui/host/docBridge.js` | 1418 | 同源多窗穿透与 Top-Portal：`Z_LAYER`（14 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`、`BOOK_SHOP_TOAST > MEMO_TOAST > TOAST`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
 | | `src/ui/host/gestureKit.js` | 368 | 统一 Pointer 拖拽、四角缩放、惯性边界钳制与偶数像素坐标对齐（消除亚像素文字发虚） |
 | | `src/ui/host/overlayManager.js` | 1283 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」与临时全览内存态清理（`resetAllCodexEphemeralPeeks`）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、挂接 `.aw-book-case` 的轻量确认层 `openCodexConfirmDialog`、全彩/剪影灯箱 `openAwImageLightbox` |
 | **样式层**（`src/ui/styles/`） | `src/ui/styles/uiStyles.js` | 34 | 样式汇总入口 `getAwUiCss()` / `ensureUiStyles()`（按序拼合基础、地图 HUD、图鉴书壳与制作台样式，注入 `#__aw_ui_css__`） |
@@ -41,6 +41,7 @@
 | | `src/ui/units/ndimViewUnit.js` | 330 | 多维可视化单元：`computePolygonRadarGeometry`、`renderNDimViewHtml`（三轴环境雷达、五槽蓄压仪表、月度热力矩阵） |
 | | `src/ui/units/filterToolbarUnit.js` | 277 | 左页检索头声明式工具栏：`updateWorkbenchFilterBar`、`renderSegmentedPolicyHtml`、排序选择器与弹性搜索框 |
 | | `src/ui/units/codexGeoSummaryUnit.js` / `codexActionConfirmUnit.js` | 107 / 115 | 跨页复用的地理范围折叠摘要单元与「排入下轮正文 / 手动补录图鉴」统一确认流单元 |
+| | `src/ui/units/bookShopToastUnit.js` | 217 | 书籍购书/追刊独立可拖拽轻提醒条（`#__aw_book_shop_toast__`）：Top-Portal 挂接 `Z_LAYER.BOOK_SHOP_TOAST`、与手账 `#__aw_memo_toast__` 节点/位置键/取消态完全解耦、支持 Pointer 拖拽与实测宽高边界钳制、提供「回书籍图鉴 / 取消本次购书」且取消绝不干扰 `memoShare` |
 | | `src/ui/units/creatureResourceUnit.js` | 1018 | 纯复用植物/材料详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（已迁入 `src/ui/units/`，零反向依赖 `pages/` 与 `studio/`） |
 | | `src/ui/units/loreDomainCacheUnit.js` / `loreArticleUnit.js` | 316 / 1354 | 域读缓存与自定义域排版（`loreDomainCacheUnit`）+ 统一详情卡七槽内核（`loreArticleUnit`，已移除 `stripOccultClause` 死代码） |
 | | `src/ui/units/textFloatTermIndexUnit.js` / `textFloatDisclosureUnit.js` | 233 / 675 | 正文词条公开投影索引与 `<world_appear>` / `<books_info>` 双卡片局部 DOM 渲染器 |
@@ -56,7 +57,7 @@
 | | `src/ui/pages/materialCodexPage.js` | 347 | 独立顶层材料图鉴页：`createMaterialCodexPage`（两行紧凑筛选栏：状态/分类/品质下拉 + 搜索框，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
 | | `src/ui/pages/phenologyCodexPage.js` | 350 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
 | | `src/ui/pages/phenologyCodexAdapter.js` | 547 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
-| | `src/ui/pages/bookCodexPage.js` | 1045 | 书籍图鉴页：`createBookCodexPage`（极简两行筛选栏：首行「分类（含仅看期刊杂志/仅看今日新刊）+ 分级 + 排序」三下拉同排 + 次行搜索框，彻底移除 chip 排；右半区严格零重复：纯装饰无文字单色书卷纹章、`metaRows` 仅保留唯一未重复的「关联词条」（无则省略整张参数表）；纯前端内存态轻量防剧透暗线遮罩：所有书默认遮罩 `暗层真意`，高保密分级（`典藏 / 孤本 / 失传 / 隐秘 / 禁书`）保留装帧、表层记述与各章标题而遮罩章节正文、阅读收获及开启神秘学时的定性栏，支持单段点击与整卡右上 `[偷看全部暗线 / 盖回遮罩]` 及顶栏临时 `[全览]`，切书/切页/关窗自动复位且零持久化回写） |
+| | `src/ui/pages/bookCodexPage.js` | 1105 | 书籍图鉴页：`createBookCodexPage`（极简两行筛选栏：首行「分类（含仅看期刊杂志/仅看今日新刊，按地域 `isPublishedTodayHere` 判定）+ 分级 + 排序」三下拉同排 + 次行搜索框；右半区严格零重复与彻底全遮罩；可见态可购书（非期刊 `公开/流通` 及全部期刊含 `典藏`）在操作区提供 `[买这本]`，期刊额外提供 `[问最新一期]`，触发 `api.codex.queueBookShopIntent` 并拉起独立 `#__aw_book_shop_toast__`，严禁把真书名写入 `data-*` 属性） |
 | | `src/ui/pages/masterControlCodexPage.js` | 1495 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项被动蓝灯配额面板、CDN 热更控制、开发者 `debugInjectionLog` 注入审计与问题反馈） |
 | | `src/ui/studio/devStudioSubview.js` / `studioFormMountUnit.js` | 712 / 40 | 通用制作台子视图控制器与统一表单/格式条/世界书挂载封装单元（消费 `StudioPluginRegistry`，零直连后端 `devEditor` / `regions`） |
 | **制作台插件层**（`src/ui/studio/`） | `src/ui/registry/studioPluginRegistry.js` / `src/ui/studio/studioBuiltinPlugins.js` | 新 | 制作台插件注册表与五个内置插件声明：页签、激活态、目录、hydrate 与卸载生命周期 |
@@ -94,8 +95,8 @@
 ### 2.1 顶层独立宿主与 `Z_LAYER` 13 级单调秩序（`src/ui/host/docBridge.js`）
 在 SillyTavern 中，角色卡状态栏/地图运行在楼层嵌套 `<iframe>` 内。图鉴、手账、公告、正文浮窗与灯箱统一经 `mountOverlayPortal`（`docBridge.js:384-422`）挂接至同源顶层宿主文档（检测到 `#chat / #send_form / #extensionsMenu` 时驻留 `window.top.document.body`，带 `data-aw-top-portal="1"`），与地图生命周期彻底解耦。
 
-所有浮层必须使用 `Z_LAYER`（`docBridge.js:370-384`）单调递增层级，严禁随意手写魔法 `z-index`：
-`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)` < `MEMO_TOAST (2147482975)`。
+所有浮层必须使用 `Z_LAYER`（`docBridge.js:370-386`）单调递增层级，严禁随意手写魔法 `z-index`：
+`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)` < `MEMO_TOAST (2147482975)` < `BOOK_SHOP_TOAST (2147482978)`。
 
 ### 2.2 酒馆暗色样式隔离、纸面字色原子成对与 `text-shadow` 屏蔽
 1. **纸面底色与字色原子成对约束**（`src/ui/host/docBridge.js` `syncThemeVariablesTo` + `docBridgeValidateHostThemePair`）：
@@ -158,7 +159,7 @@
    - **视觉与文案统一**：五域未揭开遮罩统一采用魔物斜纹实心遮罩样式（`repeating-linear-gradient(-45deg, ...)`）且**不呈现任何提示文字**（仅保留无剧透无障碍属性）；单块翻开态一律取消整行横幅与大按钮，统一改为在块边角呈极简小字 `临时偷看 · 点击盖回`（`.aw-peek-corner-note`）。
    - `[全览]`（`UI.*.browseAll` / `pageState.browseAll`）与单块临时偷看（`pageState.peek`）**仅存在于前端内存视图态**，关闭弹窗或切页立即经 `resetEphemeralPeeks()` / `clearCreaturePeek()` 清空（`src/ui.js:49,66,85`）；**绝不回写任何聊天变量/本地持久化存储，绝不回流污染后端 Prompt 注入**。
 4. **书籍域「彻底全遮罩」高保密、配图与右半区零重复契约**（`src/ui/pages/bookCodexPage.js`）：
-   - **页头与零重复呈现**：页头采用与其他四图鉴一致的 `已收录 X/N` 胶囊（保留 `今日新刊 N` 胶囊），隐藏无效的「编辑此条」按钮（`hideEditBtn: true`），不设传统随机池/权重按钮及正文推送按钮。正文字色对齐魔物/材料详情卡片的 `--aw-ink / --aw-muted` 令牌。书卷外观与版本装帧紧凑衔接无冗余空白；章节小标题单次渲染不重复；地理归属区以「流通地域」呈现。
+   - **页头、地域今日新刊与书店购书/追刊入口**：页头采用与其他四图鉴一致的 `已收录 X/N` 胶囊与按地域门控（`isPublishedTodayHere`）统计的 `今日新刊 N` 胶囊（不因玩家暂处野外掩盖当前大区新刊，也不把异区报刊混入本区今日新刊）；隐藏无效的「编辑此条」按钮（`hideEditBtn: true`），不设传统随机池/权重按钮及正文推送按钮。正文字色对齐魔物/材料详情卡片的 `--aw-ink / --aw-muted` 令牌。书卷外观与版本装帧紧凑衔接无冗余空白；章节小标题单次渲染不重复；地理归属区以「流通地域」呈现。仅在书籍处于可见态（已揭示、全览或已翻开书名）且 `isPurchasable`（非期刊 `公开/流通` 或任意期刊含 `典藏`）时，在右上操作区呈现 `[买这本]`（期刊额外呈现 `[问最新一期]`），通过 `api.codex.queueBookShopIntent` 排入下轮独立 `<book_shop_prompt>` 并弹出独立可拖拽 Top-Portal 轻提醒条 `#__aw_book_shop_toast__`（`bookShopToastUnit.js`，独立位置键 `aw_book_shop_toast_pos_v1`、实测宽高视口钳制、与 `#__aw_memo_toast__` 及 `memoShare` 彻底隔离，`main.js` `rootNodeIds` 负责销毁清理）；非期刊 `典藏/孤本/失传` 严格不展示购书入口。
    - **可选配图与剪影红线**：条目带有有效 `http/https` 直链 `imageUrl` 时复用共享 `renderCodexIllustrationHtml` / `bindCodexIllustrationEvents`；未揭示且非全览时严格呈纯黑剪影（禁开灯箱、零 URL/域名/真名泄露），已揭示/全览时展示实图并支持灯箱，加载失败保留 `.aw-codex-img-box` 原地降级与重试；无图条目保留纯装饰无文字单色书卷纹章 `[data-aw-book-emblem="1"]`。
    - **彻底全遮罩与单条临时全翻开（所有分级一视同仁，含 `公开 / 流通`）**：未揭示书籍在左栏目录项书名与外号统一遮罩为 **`??? · 未知典籍`**（DOM 不渲染隐藏书名/外号，未揭示且非全览时检索仅命中公开非剧透元信息，装帧版本名与详情不入未揭示检索桶）；当玩家在右栏临时翻开该书书名（`title`）或点击该书卡片上的「临时翻开本条」纯前端只读切换按钮时，左栏该条目同步临时显示真实书名（其余书籍保持遮罩），切书/切页/关窗立即复位且零持久化回写。装帧版本与版本明细合并为单一 `bindings` 遮罩块一次翻完/盖回；书名、背后的故事、表层记述、暗层真意、各章、阅读收获、开启神秘学时的定性栏及含剧透的关联词条一律支持无字斜纹遮罩块（`[data-aw-book-mask]`）点击单块翻开与边角 `临时偷看 · 点击盖回`。神秘学开关关闭时仅隐藏定性栏，完整保留正文中所有魔法/星曜/炼金描写。
 

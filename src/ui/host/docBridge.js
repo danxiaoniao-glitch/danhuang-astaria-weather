@@ -380,7 +380,8 @@ const Z_LAYER = Object.freeze({
   TEXT_POPOVER: 2147482950,
   LIGHTBOX: 2147482960,
   TOAST: 2147482970,
-  MEMO_TOAST: 2147482975
+  MEMO_TOAST: 2147482975,
+  BOOK_SHOP_TOAST: 2147482976
 });
 
 function mountOverlayPortal(doc, host, spec = {}) {

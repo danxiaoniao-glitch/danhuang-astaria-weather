@@ -60,6 +60,7 @@ const UI_MODULES = [
   'ui/pages/weatherCodexPage.js',
   'ui/pages/creatureCodexPage.js',
   'ui/pages/phenologyCodexPage.js',
+  'ui/units/bookShopToastUnit.js',
   'ui/pages/bookCodexPage.js',
   'ui/pages/masterControlDebugUnit.js',
   'ui/pages/masterControlCodexPage.js',

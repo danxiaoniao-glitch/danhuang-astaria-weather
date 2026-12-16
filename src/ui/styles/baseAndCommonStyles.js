@@ -6,6 +6,7 @@ function getAwBaseAndCommonCss() {
       #__aw_codex_modal__, #__aw_codex_modal__ *,
       #__aw_memo_book__, #__aw_memo_book__ *,
       #__aw_memo_toast__, #__aw_memo_toast__ *,
+      #__aw_book_shop_toast__, #__aw_book_shop_toast__ *,
       #__aw_text_popover__, #__aw_text_popover__ *,
       #__aw_mini_codex__, #__aw_mini_codex__ *,
       #__aw_changelog_modal__, #__aw_changelog_modal__ *,

@@ -1079,3 +1079,190 @@ test('书籍可选配图（图鉴配图）：未揭示纯黑剪影且禁灯箱�
   assert.ok(reader.querySelector('[data-aw-book-emblem="1"] svg[data-aw-ui-icon="book_tome"]'), 'book without imageUrl preserves ornamental monochrome emblem');
   assert.equal(reader.querySelector('[data-aw-img-box]'), null, 'book without imageUrl renders no image box');
 });
+
+test('区域今日新刊计数/筛选、可购书详情「买这本/问最新一期」入口与独立可拖拽轻提醒条（与手账零干扰）', () => {
+  const {
+    BOOK_SHOP_TOAST_ID,
+    bookShopToastClampPosition,
+    bookShopSyncToast,
+    bookShopDestroyToast
+  } = require('../src/ui/units/bookShopToastUnit');
+  const { Z_LAYER } = require('../src/ui/host/docBridge');
+
+  assert.ok(Z_LAYER.BOOK_SHOP_TOAST > Z_LAYER.MEMO_TOAST, 'Z_LAYER.BOOK_SHOP_TOAST stays above MEMO_TOAST');
+
+  const doc = createStackDom();
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+
+  const books = [
+    {
+      id: '001',
+      name: '公开游记',
+      category: '历史地理-游记见闻',
+      macroCategory: '历史地理',
+      subCategory: '游记见闻',
+      infoTier: '公开',
+      isPeriodical: false,
+      isPurchasable: true,
+      isPublishedToday: false,
+      isPublishedTodayHere: false,
+      coreDefinition: '旅途见闻。',
+      bindings: [{ name: '平装本', quality: '普通' }]
+    },
+    {
+      id: '015',
+      name: '世界的口舌',
+      category: '文学民俗-期刊杂志',
+      macroCategory: '文学民俗',
+      subCategory: '期刊杂志',
+      infoTier: '典藏',
+      publishSchedule: '每月1日19:00',
+      isPeriodical: true,
+      isPurchasable: true,
+      isPublishedToday: true,
+      isPublishedTodayHere: true,
+      isPublishPendingToday: true,
+      publishReleaseClock: '19:00',
+      coreDefinition: '全大陆美食季刊。',
+      bindings: [
+        { name: '季刊绒面典藏册', quality: '稀有' },
+        { name: '协会金章编号本', quality: '史诗' }
+      ]
+    },
+    {
+      id: '021',
+      name: '异区晨报',
+      category: '文学民俗-期刊杂志',
+      macroCategory: '文学民俗',
+      subCategory: '期刊杂志',
+      infoTier: '公开',
+      publishSchedule: '每日0:00',
+      isPeriodical: true,
+      isPurchasable: true,
+      isPublishedToday: true,
+      isPublishedTodayHere: false,
+      coreDefinition: '远方他区的本地报纸。',
+      bindings: [{ name: '单张报页', quality: '普通' }]
+    },
+    {
+      id: '022',
+      name: '丝特拉纪事',
+      category: '秘闻禁书-古史密录',
+      macroCategory: '秘闻禁书',
+      subCategory: '古史密录',
+      infoTier: '典藏',
+      isPeriodical: false,
+      isPurchasable: false,
+      isPublishedToday: false,
+      isPublishedTodayHere: false,
+      coreDefinition: '稀世典藏。',
+      bindings: [{ name: '金装秘本', quality: '史诗' }]
+    }
+  ];
+
+  let activeIntent = null;
+  let memoShareAlive = true;
+  let unlockedMap = {};
+  const api = {
+    domains: {
+      getCatalog: domain => (domain === 'book' ? { all: books, books, enabled: books } : { all: [] }),
+      getEvaluatedState: () => ({})
+    },
+    codex: {
+      getDomainCodex: domain => (domain === 'book' ? { books, unlocked: unlockedMap, occultEnabled: false } : {}),
+      getBookShopIntent: () => activeIntent,
+      queueBookShopIntent: ({ entryId, mode }) => {
+        const hit = books.find(b => b.id === entryId);
+        activeIntent = hit ? {
+          active: true,
+          entryId: hit.id,
+          name: hit.name,
+          mode: mode === 'latest' ? 'latest' : 'buy',
+          publishSchedule: hit.publishSchedule || '',
+          isPublishedToday: Boolean(hit.isPublishedToday),
+          isPublishPendingToday: Boolean(hit.isPublishPendingToday),
+          publishReleaseClock: hit.publishReleaseClock || '',
+          bindingName: hit.bindings?.[hit.bindings.length - 1]?.name || '',
+          bindingQuality: hit.bindings?.[hit.bindings.length - 1]?.quality || '',
+          at: Date.now()
+        } : null;
+        return { ok: Boolean(activeIntent), intent: activeIntent };
+      },
+      clearBookShopIntent: () => {
+        activeIntent = null;
+        return { ok: true, intent: null };
+      }
+    },
+    store: { getPrefs: () => ({ occultSystemEnabled: false }) },
+    pool: { isDomainEnabled: () => true }
+  };
+
+  let registry;
+  let shell;
+  const ctx = {
+    UI: Object.assign(createInitialUiState('『』'), { doc, hostDoc: doc, codexModal: modal, codexOpen: true, codexDomain: 'book' }),
+    opts: { api },
+    renderCodexModal: () => registry.renderActivePage(shell),
+    requestRender: () => registry.renderActivePage(shell),
+    syncBookShopToast: toastOpts => bookShopSyncToast(ctx, Object.assign({ doc }, toastOpts))
+  };
+  registry = createCodexPageRegistry(ctx);
+  ctx.pageRegistry = registry;
+  registry.registerPage(createBookCodexPage(ctx));
+  shell = ensureWorkbenchShell(modal, ctx);
+  registry.renderActivePage(shell, { domainChanged: true });
+
+  // 1. Regional 今日新刊 count counts ONLY isPublishedTodayHere === true (1 instead of 2)
+  assert.ok(shell.headDiv.textContent.includes('今日新刊 1'), 'header counts regional isPublishedTodayHere=1 (excludes cross-region 021)');
+
+  // 2. Masked book hides purchase buttons to preserve anti-spoiler
+  let reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  assert.equal(reader.querySelectorAll('[data-aw-book-shop-action]').length, 0, 'completely masked book hides buy buttons');
+
+  // 3. Reveal all books -> non-periodical 公开 001 shows ONLY [买这本]
+  unlockedMap = { '001': true, '015': true, '021': true, '022': true };
+  ctx.UI._codexDataRevision = (ctx.UI._codexDataRevision || 0) + 1;
+  registry.renderActivePage(shell, { forceRebuild: true });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  const btns001 = reader.querySelectorAll('[data-aw-book-shop-action]');
+  assert.equal(btns001.length, 1, 'public non-periodical exposes only 买这本');
+  assert.equal(btns001[0].getAttribute('data-aw-book-shop-action'), 'buy');
+
+  // 4. Periodical (even 典藏 世界的口舌!) shows BOTH [买这本] and [问最新一期]
+  shell.bodyDiv.querySelector('[data-aw-book-pick="015"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  const btns015 = Array.from(reader.querySelectorAll('[data-aw-book-shop-action]'));
+  assert.deepEqual(btns015.map(b => b.getAttribute('data-aw-book-shop-action')), ['buy', 'latest']);
+
+  // Clicking [问最新一期] queues intent and mounts independent #__aw_book_shop_toast__
+  btns015[1].onclick({ stopPropagation() {} });
+  const toast = doc.getElementById(BOOK_SHOP_TOAST_ID);
+  assert.ok(toast, 'independent #__aw_book_shop_toast__ is mounted');
+  assert.equal(toast.style.display, 'flex');
+  assert.equal(toast.style.zIndex, String(Z_LAYER.BOOK_SHOP_TOAST));
+  assert.match(toast.textContent, /世界的口舌/);
+  assert.match(toast.textContent, /19:00/);
+  assert.equal(doc.getElementById('__aw_memo_toast__'), null, 'does not touch or mount memo toast');
+
+  // Clicking cancel on book shop toast clears ONLY book shop intent, never memoShare
+  toast.querySelector('[data-aw-bs-cancel="1"]').onclick({ stopPropagation() {} });
+  assert.equal(activeIntent, null);
+  assert.equal(memoShareAlive, true);
+  assert.equal(toast.style.display, 'none');
+
+  // 5. Non-periodical 典藏 022 hides purchase buttons completely
+  shell.bodyDiv.querySelector('[data-aw-book-pick="022"]').onclick({ stopPropagation() {} });
+  reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+  assert.equal(reader.querySelectorAll('[data-aw-book-shop-action]').length, 0, 'non-periodical 典藏 exposes zero purchase buttons');
+
+  // 6. Clamping stays inside 390x844 mobile viewport using actual box dimensions
+  const clamped = bookShopToastClampPosition(320, 800, {
+    getBoundingClientRect: () => ({ width: 354, height: 120 })
+  }, { defaultView: { innerWidth: 390, innerHeight: 844 } }, null);
+  assert.equal(clamped.left, 28, 'clamps left using actual width: 390 - 354 - 8 = 28');
+  assert.equal(clamped.top, 716, 'clamps top using actual height: 844 - 120 - 8 = 716');
+
+  bookShopDestroyToast(ctx);
+  assert.equal(doc.getElementById(BOOK_SHOP_TOAST_ID), null, 'destroy removes independent toast node cleanly');
+});

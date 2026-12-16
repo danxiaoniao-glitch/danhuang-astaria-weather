@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-9c8945f4';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-8a0c9f6a';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -11839,6 +11839,9 @@ const UI_ICON_PATHS = {
   plant_sprout: '<path d="M12 21V10M12 14C5 14 4 9 4 5c6 0 8 3 8 9ZM12 10c0-5 3-7 8-7 0 5-3 7-8 7Z"/>',
   material_crystal: '<path d="m12 2 7 6-3 12H8L5 8l7-6ZM5 8h14M12 2v18M8 20l4-12 4 12"/>',
   book_tome: '<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11v16H4.5A2.5 2.5 0 0 0 2 21V5.5ZM22 5.5A2.5 2.5 0 0 0 19.5 3H13v16h6.5a2.5 2.5 0 0 1 2.5 2v-15.5ZM11 19a2 2 0 0 1 2 0"/><path d="M5.5 7.5h3.5M5.5 11h3.5M15 7.5h3.5M15 11h3.5"/>',
+  book_bag: '<path d="M6 8h12l-1 12H7L6 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+  periodical_issue: '<path d="M4 5h13v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5ZM17 9h3v10a2 2 0 0 1-2 2h-1M8 9h5M8 13h5M8 17h3"/>',
+  grip_dots: '<circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/>',
   occult_sigil: '<circle cx="12" cy="12" r="4"/><path d="m12 1 2 5 5-2-2 5 5 3-5 1 2 6-5-3-3 5-1-6-6 2 3-5-4-3 5-1-1-6 5 2Z"/>',
   freq_sliders: '<path d="M4 5h16M4 12h16M4 19h16"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="19" r="2"/>',
   tell_story: '<path d="m3 11 18-8-7 18-2-8-9-2ZM11 13 21 3"/>',
@@ -22649,7 +22652,8 @@ const Z_LAYER = Object.freeze({
   TEXT_POPOVER: 2147482950,
   LIGHTBOX: 2147482960,
   TOAST: 2147482970,
-  MEMO_TOAST: 2147482975
+  MEMO_TOAST: 2147482975,
+  BOOK_SHOP_TOAST: 2147482976
 });
 
 function mountOverlayPortal(doc, host, spec = {}) {
@@ -25373,6 +25377,7 @@ function getAwBaseAndCommonCss() {
       #__aw_codex_modal__, #__aw_codex_modal__ *,
       #__aw_memo_book__, #__aw_memo_book__ *,
       #__aw_memo_toast__, #__aw_memo_toast__ *,
+      #__aw_book_shop_toast__, #__aw_book_shop_toast__ *,
       #__aw_text_popover__, #__aw_text_popover__ *,
       #__aw_mini_codex__, #__aw_mini_codex__ *,
       #__aw_changelog_modal__, #__aw_changelog_modal__ *,
@@ -27557,6 +27562,126 @@ function getAwCodexCss() {
       .aw-book-peek-entry-btn {
         font-size: calc(11px * var(--aw-font-scale, 1));
       }
+      .aw-book-mask-actions {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .aw-book-shop-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: calc(11px * var(--aw-font-scale, 1));
+      }
+      .aw-book-shop-btn .aw-icon-svg {
+        flex-shrink: 0;
+      }
+      #__aw_book_shop_toast__ {
+        position: fixed;
+        bottom: 186px;
+        right: 18px;
+        z-index: ${Z_LAYER.BOOK_SHOP_TOAST};
+        display: none;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        box-sizing: border-box;
+        width: min(372px, calc(100vw - 36px));
+        max-width: min(372px, calc(100vw - 36px));
+        padding: 8px 11px;
+        border-radius: 10px;
+        border: 1.5px solid var(--aw-book-border, var(--theme-card-border, rgba(165, 122, 54, 0.65)));
+        background: var(--aw-book-page-bg, var(--theme-card-bg, rgba(250, 245, 234, 0.98)));
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2117));
+        font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", sans-serif);
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+        backdrop-filter: blur(6px);
+        touch-action: none;
+      }
+      #__aw_book_shop_toast__.aw-bs-toast--dragging,
+      #__aw_book_shop_toast__.aw-bs-toast--dragging * {
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .aw-bs-toast-drag {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: grab;
+        user-select: none;
+        touch-action: none;
+        font-size: calc(10.5px * var(--aw-font-scale, 1));
+        color: var(--aw-book-muted, var(--theme-text-secondary, #6f5d47));
+        padding-bottom: 4px;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, rgba(145, 114, 70, 0.45)) 70%, transparent);
+      }
+      .aw-bs-toast-drag:active { cursor: grabbing; }
+      .aw-bs-toast-drag-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .aw-bs-toast-close {
+        flex-shrink: 0;
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        color: inherit;
+        opacity: 0.72;
+        font-size: 14px;
+        line-height: 1;
+        padding: 0 3px;
+      }
+      .aw-bs-toast-close:hover { opacity: 1; }
+      .aw-bs-toast-body {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        line-height: 1.48;
+      }
+      .aw-bs-toast-msg {
+        font-weight: 600;
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2117));
+        word-break: break-word;
+      }
+      .aw-bs-toast-hint {
+        font-size: calc(10.5px * var(--aw-font-scale, 1));
+        color: var(--aw-book-muted, var(--theme-text-secondary, #6f5d47));
+        font-style: italic;
+      }
+      .aw-bs-toast-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .aw-bs-toast-btn {
+        border-radius: 999px;
+        padding: 3px 10px;
+        font: inherit;
+        font-size: calc(11px * var(--aw-font-scale, 1));
+        line-height: 1.35;
+        cursor: pointer;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.12)) 75%, transparent);
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2117));
+      }
+      .aw-bs-toast-btn:hover {
+        border-color: var(--theme-primary-bg, #967238);
+      }
+      .aw-bs-toast-btn--cancel {
+        border-color: color-mix(in srgb, var(--theme-primary-bg, #967238) 65%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
+        font-weight: 600;
+      }
       .aw-book-geo-titled {
         display: flex;
         flex-direction: row !important;
@@ -28513,7 +28638,7 @@ function getAwMemoBookCss() {
 
 // ---- ui/styles/uiStyles.js ----
 // Stylesheet registry aggregator for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
-const STYLE_VER = '1.6.3-st-shadow-ink-isolation' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.4-book-shop-toast' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [
@@ -49450,6 +49575,362 @@ function createPhenologyCodexPage(ctx) {
   return bindDeclarativePageRender(page, baseCtx);
 }
 
+// ---- ui/units/bookShopToastUnit.js ----
+const BOOK_SHOP_TOAST_ID = '__aw_book_shop_toast__';
+const BOOK_SHOP_TOAST_POS_KEY = 'aw_book_shop_toast_pos_v1';
+
+function bookShopToastGetStorage(doc, host) {
+  try {
+    if (host && typeof host.getLocalStorage === 'function') {
+      const st = host.getLocalStorage();
+      if (st && typeof st.getItem === 'function') return st;
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    const win = (doc && doc.defaultView) || host || (typeof window !== 'undefined' ? window : null);
+    if (win && win.localStorage && typeof win.localStorage.getItem === 'function') return win.localStorage;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function bookShopToastViewport(doc, host) {
+  const win = (doc && doc.defaultView) || host || (typeof window !== 'undefined' ? window : null);
+  const vw = Math.max(320, Number((win && win.innerWidth) || (doc && doc.documentElement && doc.documentElement.clientWidth) || 1024));
+  const vh = Math.max(320, Number((win && win.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 768));
+  return { vw, vh };
+}
+
+function bookShopToastMeasureBox(toast, vw) {
+  let width = 0;
+  let height = 0;
+  try {
+    const rect = toast && typeof toast.getBoundingClientRect === 'function' ? toast.getBoundingClientRect() : null;
+    if (rect) {
+      width = Number(rect.width) || 0;
+      height = Number(rect.height) || 0;
+    }
+  } catch (e) { /* ignore */ }
+  if (width <= 0) width = Number(toast && toast.offsetWidth) || Math.min(372, Math.max(200, vw - 36));
+  if (height <= 0) height = Number(toast && toast.offsetHeight) || 116;
+  return { width, height };
+}
+
+function bookShopToastClampPosition(left, top, toast, doc, host) {
+  const { vw, vh } = bookShopToastViewport(doc, host);
+  const { width, height } = bookShopToastMeasureBox(toast, vw);
+  const maxLeft = Math.max(8, vw - width - 8);
+  const maxTop = Math.max(8, vh - height - 8);
+  return {
+    left: Math.round(Math.max(8, Math.min(maxLeft, Number(left) || 8))),
+    top: Math.round(Math.max(8, Math.min(maxTop, Number(top) || 8)))
+  };
+}
+
+function bookShopToastReadSavedPos(doc, host) {
+  const st = bookShopToastGetStorage(doc, host);
+  if (!st) return null;
+  try {
+    const raw = st.getItem(BOOK_SHOP_TOAST_POS_KEY);
+    if (!raw) return null;
+    const pos = JSON.parse(raw);
+    if (pos && Number.isFinite(Number(pos.left)) && Number.isFinite(Number(pos.top))) {
+      return { left: Number(pos.left), top: Number(pos.top) };
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function bookShopToastSavePos(doc, host, pos) {
+  const st = bookShopToastGetStorage(doc, host);
+  if (!st || !pos) return;
+  try {
+    st.setItem(BOOK_SHOP_TOAST_POS_KEY, JSON.stringify({
+      left: Math.round(Number(pos.left) || 8),
+      top: Math.round(Number(pos.top) || 8)
+    }));
+  } catch (e) { /* ignore */ }
+}
+
+function bookShopToastApplySavedPos(toast, doc, host) {
+  if (!toast || !toast.style) return;
+  const saved = bookShopToastReadSavedPos(doc, host);
+  if (!saved) {
+    toast.style.left = '';
+    toast.style.top = '';
+    toast.style.right = '';
+    toast.style.bottom = '';
+    return;
+  }
+  const clamped = bookShopToastClampPosition(saved.left, saved.top, toast, doc, host);
+  toast.style.left = `${clamped.left}px`;
+  toast.style.top = `${clamped.top}px`;
+  toast.style.right = 'auto';
+  toast.style.bottom = 'auto';
+}
+
+function bookShopToastStateFor(ctx) {
+  if (ctx && ctx.UI && typeof ctx.UI === 'object') {
+    if (!ctx.UI._bookShopToastState) {
+      ctx.UI._bookShopToastState = {
+        dismissedSig: '',
+        el: null,
+        doc: null,
+        dragCleanup: null
+      };
+    }
+    return ctx.UI._bookShopToastState;
+  }
+  return {
+    dismissedSig: '',
+    el: null,
+    doc: null,
+    dragCleanup: null
+  };
+}
+
+function bookShopToastIntentSig(intent) {
+  if (!intent || typeof intent !== 'object') return '';
+  const ts = intent.at != null ? intent.at : intent.createdAt;
+  return [
+    intent.entryId || '',
+    intent.mode || 'buy',
+    intent.requestedAtFloor == null ? '' : String(intent.requestedAtFloor),
+    ts == null ? '' : String(ts),
+    intent.bindingName || '',
+    intent.isPublishPendingToday ? '1' : '0'
+  ].join('|');
+}
+
+function bookShopToastFormatSummary(intent) {
+  const name = String((intent && intent.name) || '指定典籍').trim();
+  const mode = intent && intent.mode === 'latest' ? 'latest' : 'buy';
+  if (mode === 'latest') {
+    const schedule = String(intent.publishSchedule || '').trim();
+    let suffix = '';
+    if (intent.isPublishPendingToday && intent.publishReleaseClock) {
+      suffix = schedule
+        ? `（更新日：${schedule} · 今日 ${intent.publishReleaseClock} 发售，尚未到点）`
+        : `（今日 ${intent.publishReleaseClock} 发售，尚未到点）`;
+    } else if (intent.isPublishedToday) {
+      suffix = schedule ? `（更新日：${schedule} · 今日已出最新一期）` : '（今日已出最新一期）';
+    } else if (schedule) {
+      suffix = `（更新日：${schedule}）`;
+    }
+    return `已安排下轮询问《${name}》最新一期${suffix}`;
+  }
+  const binding = String(intent.bindingName || '').trim();
+  const quality = String(intent.bindingQuality || '').trim();
+  const bindSuffix = binding ? `（当场所装帧：${binding}${quality ? `·${quality}` : ''}）` : '';
+  return `已安排下轮向书店购入《${name}》${bindSuffix}`;
+}
+
+function bookShopToastWireDrag(toast, handle, doc, host, state) {
+  if (typeof state.dragCleanup === 'function') {
+    try { state.dragCleanup(); } catch (e) { /* ignore */ }
+    state.dragCleanup = null;
+  }
+  if (!toast || !handle || !doc) return;
+  let dragStart = null;
+  let lastPos = null;
+  state.dragCleanup = bindPointerDragSession(handle, toast, {
+    doc,
+    host: (doc && doc.defaultView) || host,
+    threshold: 3,
+    draggingClass: 'aw-bs-toast--dragging',
+    enabled: ev => !(ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('button')),
+    onStart: () => {
+      const { vw, vh } = bookShopToastViewport(doc, host);
+      const { width, height } = bookShopToastMeasureBox(toast, vw);
+      let curLeft = 0;
+      let curTop = 0;
+      try {
+        const rect = typeof toast.getBoundingClientRect === 'function' ? toast.getBoundingClientRect() : null;
+        if (rect && (rect.width > 0 || rect.height > 0 || rect.left !== 0 || rect.top !== 0)) {
+          curLeft = Number(rect.left) || 0;
+          curTop = Number(rect.top) || 0;
+        } else {
+          curLeft = Math.max(8, vw - width - 18);
+          curTop = Math.max(8, vh - height - 186);
+        }
+      } catch (e) {
+        curLeft = Math.max(8, vw - width - 18);
+        curTop = Math.max(8, vh - height - 186);
+      }
+      dragStart = {
+        left: curLeft,
+        top: curTop,
+        maxLeft: Math.max(8, vw - width - 8),
+        maxTop: Math.max(8, vh - height - 8)
+      };
+      lastPos = { left: curLeft, top: curTop };
+    },
+    onMove: (_pt, dx, dy) => {
+      if (!dragStart || !toast.style) return;
+      const left = Math.round(Math.max(8, Math.min(dragStart.maxLeft, dragStart.left + dx)));
+      const top = Math.round(Math.max(8, Math.min(dragStart.maxTop, dragStart.top + dy)));
+      toast.style.left = `${left}px`;
+      toast.style.top = `${top}px`;
+      toast.style.right = 'auto';
+      toast.style.bottom = 'auto';
+      lastPos = { left, top };
+    },
+    onEnd: session => {
+      if (session && session.moved && lastPos) {
+        bookShopToastSavePos(doc, host, lastPos);
+      }
+      dragStart = null;
+    },
+    onCancel: () => {
+      dragStart = null;
+    }
+  });
+}
+
+function bookShopSyncToast(ctx, options = {}) {
+  if (!ctx || (ctx.UI && ctx.UI.destroyed)) return null;
+  const host = ctx.host || null;
+  const api = (ctx.opts && ctx.opts.api) || null;
+  const doc = options.doc
+    || resolveTavernHostDoc(host, (ctx.UI && (ctx.UI.hostDoc || ctx.UI.doc)) || null)
+    || (ctx.UI && (ctx.UI.hostDoc || ctx.UI.doc))
+    || (typeof document !== 'undefined' ? document : null);
+  if (!doc || typeof doc.createElement !== 'function') return null;
+
+  const state = bookShopToastStateFor(ctx);
+  state.doc = doc;
+  const existing = (state.el && state.el.isConnected)
+    ? state.el
+    : (typeof doc.getElementById === 'function' ? doc.getElementById(BOOK_SHOP_TOAST_ID) : null);
+
+  const intent = typeof api?.codex?.getBookShopIntent === 'function'
+    ? api.codex.getBookShopIntent()
+    : null;
+
+  if (!intent || !intent.active || !intent.entryId) {
+    state.dismissedSig = '';
+    if (typeof state.dragCleanup === 'function') {
+      try { state.dragCleanup(); } catch (e) { /* ignore */ }
+      state.dragCleanup = null;
+    }
+    if (existing && existing.style) existing.style.display = 'none';
+    return null;
+  }
+
+  const sig = bookShopToastIntentSig(intent);
+  if (options.forceShow === true) {
+    state.dismissedSig = '';
+  }
+  if (state.dismissedSig && state.dismissedSig === sig) {
+    if (existing && existing.style) existing.style.display = 'none';
+    return existing;
+  }
+
+  const mode = intent.mode === 'latest' ? 'latest' : 'buy';
+  const toast = mountOverlayPortal(doc, host, {
+    id: BOOK_SHOP_TOAST_ID,
+    element: existing,
+    className: 'aw-top-portal-root aw-book-shop-toast',
+    zLayer: 'BOOK_SHOP_TOAST',
+    zIndex: Z_LAYER.BOOK_SHOP_TOAST,
+    preferTopRoot: true,
+    ensureStyles: typeof ctx.ensureStyles === 'function' ? ctx.ensureStyles : undefined,
+    attrs: {
+      'data-aw-ignore': '1',
+      'data-aw-top-portal': '1',
+      'data-aw-book-shop-toast': '1',
+      'data-aw-book-shop-mode': mode
+    }
+  });
+  if (!toast) return null;
+  state.el = toast;
+
+  const rawScale = Number(ctx.UI && ctx.UI.fontScale);
+  const clampedScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.85, Math.min(1.25, rawScale)) : 1;
+  toast.style?.setProperty?.('--aw-font-scale', String(clampedScale));
+
+  const summaryText = bookShopToastFormatSummary(intent);
+  const modeIcon = renderUiIcon(mode === 'latest' ? 'periodical_issue' : 'book_bag', 14);
+  const gripIcon = renderUiIcon('grip_dots', 12);
+  const dragTitle = mode === 'latest' ? '拖动位置 · 下轮追刊提醒' : '拖动位置 · 下轮购书提醒';
+
+  toast.innerHTML = `<div class="aw-bs-toast-drag" data-aw-bs-drag="1" title="按住此处自由拖动悬浮窗，避免遮挡输入栏">
+      <span class="aw-bs-toast-drag-label">${gripIcon}${modeIcon}<span>${esc(dragTitle)}</span></span>
+      <button type="button" class="aw-bs-toast-close" data-aw-bs-close="1" aria-label="收起购书提醒条" title="仅收起此提示窗（仍保持已安排，可从书籍图鉴随时查看）">&times;</button>
+    </div>
+    <div class="aw-bs-toast-body" data-aw-bs-body="1">
+      <span class="aw-bs-toast-msg">${esc(summaryText)}</span>
+      <span class="aw-bs-toast-hint">记得在下一轮对话里顺带去书店、报摊或问问店员；AI 回复完成后自动清空</span>
+    </div>
+    <div class="aw-bs-toast-actions" data-aw-bs-actions="1">
+      <button type="button" class="aw-bs-toast-btn" data-aw-bs-reopen="1">回书籍图鉴</button>
+      <button type="button" class="aw-bs-toast-btn aw-bs-toast-btn--cancel" data-aw-bs-cancel="1" title="仅取消本次购书/追刊提醒，不影响手账递送">取消本次购书</button>
+    </div>`;
+
+  toast.style.display = 'flex';
+  bookShopToastApplySavedPos(toast, doc, host);
+
+  const dragHandle = toast.querySelector ? toast.querySelector('[data-aw-bs-drag]') : null;
+  bookShopToastWireDrag(toast, dragHandle, doc, host, state);
+
+  const closeBtn = toast.querySelector ? toast.querySelector('[data-aw-bs-close]') : null;
+  if (closeBtn) {
+    closeBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      state.dismissedSig = sig;
+      toast.style.display = 'none';
+    };
+  }
+
+  const reopenBtn = toast.querySelector ? toast.querySelector('[data-aw-bs-reopen]') : null;
+  if (reopenBtn) {
+    reopenBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ctx.pageRegistry && typeof ctx.pageRegistry.openCodexForTerm === 'function') {
+        ctx.pageRegistry.openCodexForTerm(intent.entryId, 'book');
+      } else if (ctx.UI) {
+        ctx.UI.codexDomain = 'book';
+        ctx.UI.codexOpen = true;
+        if (typeof ctx.renderCodexModal === 'function') ctx.renderCodexModal(true);
+      }
+    };
+  }
+
+  const cancelBtn = toast.querySelector ? toast.querySelector('[data-aw-bs-cancel]') : null;
+  if (cancelBtn) {
+    cancelBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (typeof api?.codex?.clearBookShopIntent === 'function') {
+        api.codex.clearBookShopIntent();
+      }
+      state.dismissedSig = '';
+      if (typeof state.dragCleanup === 'function') {
+        try { state.dragCleanup(); } catch (e) { /* ignore */ }
+        state.dragCleanup = null;
+      }
+      toast.style.display = 'none';
+      if (ctx.UI && ctx.UI.codexOpen && typeof ctx.renderCodexModal === 'function') {
+        ctx.renderCodexModal(true);
+      }
+    };
+  }
+
+  return toast;
+}
+
+function bookShopDestroyToast(ctx) {
+  if (!ctx) return;
+  const state = bookShopToastStateFor(ctx);
+  if (typeof state.dragCleanup === 'function') {
+    try { state.dragCleanup(); } catch (e) { /* ignore */ }
+    state.dragCleanup = null;
+  }
+  const el = state.el || (state.doc && typeof state.doc.getElementById === 'function' ? state.doc.getElementById(BOOK_SHOP_TOAST_ID) : null);
+  try { el?.remove?.(); } catch (e) { /* ignore */ }
+  state.el = null;
+  state.dismissedSig = '';
+  state.doc = null;
+}
+
 // ---- ui/pages/bookCodexPage.js ----
 const BOOK_MACRO_CATEGORIES = Object.freeze([
   '历史地理',
@@ -49514,6 +49995,20 @@ function bookIsPeriodicalEntry(entry) {
     (entry && entry.isPeriodical)
     || (publishSchedule && !/^(?:不适用|无|none)$/i.test(publishSchedule))
   );
+}
+
+function bookIsPublishedTodayHere(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (typeof entry.isPublishedTodayHere === 'boolean') return entry.isPublishedTodayHere;
+  return Boolean(entry.isPublishedToday);
+}
+
+function bookIsPurchasable(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (typeof entry.isPurchasable === 'boolean') return entry.isPurchasable;
+  if (bookIsPeriodicalEntry(entry)) return true;
+  const tier = String(entry.infoTier || '公开').trim() || '公开';
+  return tier === '公开' || tier === '流通';
 }
 
 function bookCleanList(arr) {
@@ -49908,7 +50403,12 @@ function renderBookDossierParts(entry, options = {}) {
   const isRestricted = bookIsRestrictedInfoTier(infoTier);
   const publishSchedule = String((entry && entry.publishSchedule) || '').trim();
   const isPeriodical = bookIsPeriodicalEntry(entry);
-  const isPublishedToday = Boolean(entry && entry.isPublishedToday);
+  const isPublishedToday = bookIsPublishedTodayHere(entry);
+  const purchasable = bookIsPurchasable(entry);
+  const canUseBookShop = Boolean(options.canUseBookShop);
+  const activeBookShopIntent = (options.activeBookShopIntent && options.activeBookShopIntent.active)
+    ? options.activeBookShopIntent
+    : null;
 
   const maskCtx = {
     revealed,
@@ -50068,8 +50568,23 @@ function renderBookDossierParts(entry, options = {}) {
   const allEntryPeeked = canPeekEntry
     && maskableKeys.every(key => bookIsMaskKeyRevealed(key, maskCtx))
     && (!imageUrl || peekImage || revealed);
-  const entryPeekBtnHtml = canPeekEntry
-    ? `<span class="aw-book-mask-actions"><button type="button" class="aw-chip aw-book-peek-entry-btn${allEntryPeeked ? ' aw-chip--on' : ''}" data-aw-book-peek-entry="1" data-aw-peek-state="${allEntryPeeked ? 'peeked' : 'masked'}" aria-pressed="${allEntryPeeked ? 'true' : 'false'}" title="${allEntryPeeked ? '盖回本条目全部临时遮罩' : '一次性临时翻开本条目全部遮罩（切走或关窗自动盖回）'}">${allEntryPeeked ? '盖回遮罩' : '偷看本条目'}</button></span>`
+  const actionButtons = [];
+  if (canPeekEntry) {
+    actionButtons.push(`<button type="button" class="aw-chip aw-book-peek-entry-btn${allEntryPeeked ? ' aw-chip--on' : ''}" data-aw-book-peek-entry="1" data-aw-peek-state="${allEntryPeeked ? 'peeked' : 'masked'}" aria-pressed="${allEntryPeeked ? 'true' : 'false'}" title="${allEntryPeeked ? '盖回本条目全部临时遮罩' : '一次性临时翻开本条目全部遮罩（切走或关窗自动盖回）'}">${allEntryPeeked ? '盖回遮罩' : '偷看本条目'}</button>`);
+  }
+  const entryVisibleForShop = Boolean(titleOpen || titlePeeked);
+  if (canUseBookShop && purchasable && entryVisibleForShop) {
+    const entryIds = new Set([entry.id, entry.codexId].filter(Boolean).map(String));
+    const sameIntent = Boolean(activeBookShopIntent && entryIds.has(String(activeBookShopIntent.entryId || '')));
+    const buyActive = sameIntent && activeBookShopIntent.mode !== 'latest';
+    const latestActive = sameIntent && activeBookShopIntent.mode === 'latest';
+    actionButtons.push(`<button type="button" class="aw-chip aw-book-shop-btn${buyActive ? ' aw-chip--on' : ''}" data-aw-book-shop-action="buy" aria-pressed="${buyActive ? 'true' : 'false'}" title="${buyActive ? '点击取消本次购书安排' : '安排下轮到书店或报摊购入此书'}">${renderUiIcon('book_bag', 13)}<span>${buyActive ? '已安排买这本' : '买这本'}</span></button>`);
+    if (isPeriodical) {
+      actionButtons.push(`<button type="button" class="aw-chip aw-book-shop-btn${latestActive ? ' aw-chip--on' : ''}" data-aw-book-shop-action="latest" aria-pressed="${latestActive ? 'true' : 'false'}" title="${latestActive ? '点击取消本次追刊安排' : '安排下轮询问并购入该刊最新一期'}">${renderUiIcon('periodical_issue', 13)}<span>${latestActive ? '已安排问新刊' : '问最新一期'}</span></button>`);
+    }
+  }
+  const entryPeekBtnHtml = actionButtons.length
+    ? `<span class="aw-book-mask-actions">${actionButtons.join('')}</span>`
     : '';
 
   return {
@@ -50196,7 +50711,7 @@ function createBookCodexPage(_ctx) {
         if (selectedCategory === 'periodical') {
           if (!bookIsPeriodicalEntry(entry)) return false;
         } else if (selectedCategory === 'today') {
-          if (!entry.isPublishedToday) return false;
+          if (!bookIsPublishedTodayHere(entry)) return false;
         } else if (selectedCategory !== 'all' && macroCategory !== selectedCategory) {
           return false;
         }
@@ -50318,8 +50833,12 @@ function createBookCodexPage(_ctx) {
       }
       pageState.selectedId = curKey;
       const selectedEntry = filtered.find((entry, idx) => bookEntryKey(entry, idx) === curKey) || filtered[0] || null;
-      const periodicalTodayCount = entries.filter(e => e && e.isPublishedToday).length;
+      const periodicalTodayCount = entries.filter(e => bookIsPublishedTodayHere(e)).length;
       const revealedCount = entries.filter(e => bookIsEntryRevealed(e, codex)).length;
+      const activeBookShopIntent = typeof api?.codex?.getBookShopIntent === 'function'
+        ? api.codex.getBookShopIntent()
+        : null;
+      const canUseBookShop = Boolean(domainEnabled && typeof api?.codex?.queueBookShopIntent === 'function');
 
       return {
         UI,
@@ -50341,6 +50860,8 @@ function createBookCodexPage(_ctx) {
         selectedInfoTier,
         periodicalTodayCount,
         revealedCount,
+        activeBookShopIntent,
+        canUseBookShop,
         searchMatchByKey
       };
     },
@@ -50464,7 +50985,7 @@ function createBookCodexPage(_ctx) {
           const searchHit = d.searchMatchByKey.get(key) || { tier: 0, rank: 0 };
 
           const badges = [];
-          if (entry.isPublishedToday) {
+          if (bookIsPublishedTodayHere(entry)) {
             badges.push('<span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today="1">今日新刊</span>');
           }
           if (showPublic && subCategory) {
@@ -50486,7 +51007,7 @@ function createBookCodexPage(_ctx) {
             badgeHtml: `<span class="aw-dir-badges">${badges.join('')}</span>`,
             extraAttrs: `data-aw-book-item="${esc(key)}" data-aw-book-id="${esc(formattedId)}" data-aw-book-macro="${esc(macroCategory)}" data-aw-book-tier="${esc(infoTier)}" data-aw-book-revealed="${revealed ? '1' : '0'}"${titleTempPeeked ? ' data-aw-book-dir-peeked="1"' : ''}`,
             sortMeta: {
-              pinTop: Boolean(entry.isPublishedToday),
+              pinTop: bookIsPublishedTodayHere(entry),
               codexOnly: String(entry.refreshMode || '').includes('仅图鉴'),
               inHerePool: !String(entry.refreshMode || '').includes('仅图鉴'),
               probFrac: Math.max(0, Math.min(1, Number(entry.rarityWeight || 50) / 100)),
@@ -50543,7 +51064,9 @@ function createBookCodexPage(_ctx) {
           revealed,
           browseAll,
           peekFields,
-          peekImage
+          peekImage,
+          canUseBookShop: d.canUseBookShop,
+          activeBookShopIntent: d.activeBookShopIntent
         });
         return {
           entry: d.selectedEntry,
@@ -50564,7 +51087,7 @@ function createBookCodexPage(_ctx) {
             if (!key) return;
             togglePageEntryFragmentPeek(st, d.curKey, key, parts.maskableKeys);
           },
-          bindActions: (reader, _spec, _st, _liveCtx, reqRender) => {
+          bindActions: (reader, _spec, _st, liveCtx, reqRender) => {
             const peekBtn = reader && reader.querySelector ? reader.querySelector('[data-aw-book-peek-entry]') : null;
             if (peekBtn) {
               peekBtn.onclick = ev => {
@@ -50573,6 +51096,36 @@ function createBookCodexPage(_ctx) {
                   clearPagePeek(st);
                 } else {
                   peekPageEntryFull(st, d.curKey, parts.maskableKeys, parts.hasImage && !revealed);
+                }
+                if (typeof reqRender === 'function') reqRender(true);
+              };
+            }
+            const shopBtns = reader && reader.querySelectorAll ? Array.from(reader.querySelectorAll('[data-aw-book-shop-action]')) : [];
+            const targetEntry = d.selectedEntry;
+            const targetId = targetEntry ? String(targetEntry.id || targetEntry.codexId || '') : '';
+            for (const btn of shopBtns) {
+              btn.onclick = ev => {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                if (!targetEntry || !targetId || typeof d.api?.codex?.queueBookShopIntent !== 'function') return;
+                const mode = btn.getAttribute('data-aw-book-shop-action') === 'latest' ? 'latest' : 'buy';
+                const current = typeof d.api?.codex?.getBookShopIntent === 'function'
+                  ? d.api.codex.getBookShopIntent()
+                  : null;
+                const isSame = Boolean(
+                  current && current.active
+                  && String(current.entryId || '') === targetId
+                  && (current.mode === 'latest' ? 'latest' : 'buy') === mode
+                );
+                if (isSame) {
+                  d.api.codex.clearBookShopIntent?.();
+                } else {
+                  d.api.codex.queueBookShopIntent({ entryId: targetId, mode });
+                }
+                const toastCtx = liveCtx || baseCtx || { UI: d.UI, opts: d.opts };
+                if (typeof toastCtx.syncBookShopToast === 'function') {
+                  toastCtx.syncBookShopToast({ forceShow: !isSame });
+                } else {
+                  bookShopSyncToast(toastCtx, { forceShow: !isSame });
                 }
                 if (typeof reqRender === 'function') reqRender(true);
               };
@@ -65576,7 +66129,6 @@ function createTextFloatController(host, options) {
 
 // ---- ui.js ----
 // OpenSeadragon Map Overlay & Native-Theme Weather Forecast UI (Thin Compatibility Facade)
-// Delegates rendering, registries, and interactions to modular src/ui/** units.
 const UI_DEFAULT_BRACKET = Object.freeze({ open: '《', close: '》', raw: '《》' });
 function parseUiBracket(raw) {
   const value = String(raw || UI_DEFAULT_BRACKET.raw);
@@ -65589,7 +66141,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const savePrefs = () => saveUiPrefs(host, UI);
   const normalizeTab = id => (id === 'phenomena' ? 'phenology' : (id === 'books' ? 'book' : id));
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
-  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, IMG_W, IMG_H), renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
+  const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, IMG_W, IMG_H), renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), syncBookShopToast: toastOpts => bookShopSyncToast(ctx, toastOpts), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
   registerBuiltinCodexPages(ctx, pageRegistry);
@@ -65676,7 +66228,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const before = themeSig(); if (list.includes('prefs')) syncSharedPrefsFromApi();
     const force = list.includes('catalog') || themeSig() !== before; // Perf: only catalog/theme/icon swaps may bypass the _awKey/_awLastHtml caches
     if (list.includes('catalog')) syncManifestCodexPages(); if (list.includes('snapshot')) refreshSnapshot(); if (list.includes('version')) hudRegistry.syncHostCodexShortcuts(ctx);
-    UI._storeRenderedJustNow = true; UI._skipNextTickRender = true;
+    UI._storeRenderedJustNow = true; UI._skipNextTickRender = true; bookShopSyncToast(ctx);
     if (UI.doc && UI.canvas) renderAll(force); else if (UI.codexOpen) renderCodexModal(force);
   }) : null;
   function tick() {
@@ -65727,10 +66279,10 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   };
   globalRoot.AstariaWeather.ui = uiSdk;
   return {
-    UI, setActiveTab, start() { if (UI.destroyed) return; loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
-    notifyUpdated() { if (UI.destroyed) return; if (UI._storeRenderedJustNow === true) { UI._storeRenderedJustNow = false; return; } refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
+    UI, setActiveTab, start() { if (UI.destroyed) return; loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); bookShopSyncToast(ctx); tick(); },
+    notifyUpdated() { if (UI.destroyed) return; if (UI._storeRenderedJustNow === true) { UI._storeRenderedJustNow = false; return; } refreshSnapshot(); bookShopSyncToast(ctx); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
     renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => { if (UI.destroyed) return null; return pageRegistry.openCodexForTerm(termName, normalizeTab(domain)); }, closePanelsForMemo() { if (UI.destroyed) return; hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
-    destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
+    destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } bookShopDestroyToast(ctx); ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
     findMap, detectMessageId };
 }
 

@@ -1,6 +1,7 @@
 const { esc, uiResolveOccultSystemEnabled } = require('../host/domUtils');
 const { renderCodexIllustrationHtml } = require('../host/overlayManager');
 const { renderUiIcon } = require('../../icons');
+const { bookShopSyncToast } = require('../units/bookShopToastUnit');
 const { codexGeoCleanList, codexGeoRenderFoldedBlock } = require('../units/codexGeoSummaryUnit');
 const {
   awLoreCachedDomainCodex,
@@ -82,6 +83,20 @@ function bookIsPeriodicalEntry(entry) {
     (entry && entry.isPeriodical)
     || (publishSchedule && !/^(?:不适用|无|none)$/i.test(publishSchedule))
   );
+}
+
+function bookIsPublishedTodayHere(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (typeof entry.isPublishedTodayHere === 'boolean') return entry.isPublishedTodayHere;
+  return Boolean(entry.isPublishedToday);
+}
+
+function bookIsPurchasable(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (typeof entry.isPurchasable === 'boolean') return entry.isPurchasable;
+  if (bookIsPeriodicalEntry(entry)) return true;
+  const tier = String(entry.infoTier || '公开').trim() || '公开';
+  return tier === '公开' || tier === '流通';
 }
 
 function bookCleanList(arr) {
@@ -476,7 +491,12 @@ function renderBookDossierParts(entry, options = {}) {
   const isRestricted = bookIsRestrictedInfoTier(infoTier);
   const publishSchedule = String((entry && entry.publishSchedule) || '').trim();
   const isPeriodical = bookIsPeriodicalEntry(entry);
-  const isPublishedToday = Boolean(entry && entry.isPublishedToday);
+  const isPublishedToday = bookIsPublishedTodayHere(entry);
+  const purchasable = bookIsPurchasable(entry);
+  const canUseBookShop = Boolean(options.canUseBookShop);
+  const activeBookShopIntent = (options.activeBookShopIntent && options.activeBookShopIntent.active)
+    ? options.activeBookShopIntent
+    : null;
 
   const maskCtx = {
     revealed,
@@ -636,8 +656,23 @@ function renderBookDossierParts(entry, options = {}) {
   const allEntryPeeked = canPeekEntry
     && maskableKeys.every(key => bookIsMaskKeyRevealed(key, maskCtx))
     && (!imageUrl || peekImage || revealed);
-  const entryPeekBtnHtml = canPeekEntry
-    ? `<span class="aw-book-mask-actions"><button type="button" class="aw-chip aw-book-peek-entry-btn${allEntryPeeked ? ' aw-chip--on' : ''}" data-aw-book-peek-entry="1" data-aw-peek-state="${allEntryPeeked ? 'peeked' : 'masked'}" aria-pressed="${allEntryPeeked ? 'true' : 'false'}" title="${allEntryPeeked ? '盖回本条目全部临时遮罩' : '一次性临时翻开本条目全部遮罩（切走或关窗自动盖回）'}">${allEntryPeeked ? '盖回遮罩' : '偷看本条目'}</button></span>`
+  const actionButtons = [];
+  if (canPeekEntry) {
+    actionButtons.push(`<button type="button" class="aw-chip aw-book-peek-entry-btn${allEntryPeeked ? ' aw-chip--on' : ''}" data-aw-book-peek-entry="1" data-aw-peek-state="${allEntryPeeked ? 'peeked' : 'masked'}" aria-pressed="${allEntryPeeked ? 'true' : 'false'}" title="${allEntryPeeked ? '盖回本条目全部临时遮罩' : '一次性临时翻开本条目全部遮罩（切走或关窗自动盖回）'}">${allEntryPeeked ? '盖回遮罩' : '偷看本条目'}</button>`);
+  }
+  const entryVisibleForShop = Boolean(titleOpen || titlePeeked);
+  if (canUseBookShop && purchasable && entryVisibleForShop) {
+    const entryIds = new Set([entry.id, entry.codexId].filter(Boolean).map(String));
+    const sameIntent = Boolean(activeBookShopIntent && entryIds.has(String(activeBookShopIntent.entryId || '')));
+    const buyActive = sameIntent && activeBookShopIntent.mode !== 'latest';
+    const latestActive = sameIntent && activeBookShopIntent.mode === 'latest';
+    actionButtons.push(`<button type="button" class="aw-chip aw-book-shop-btn${buyActive ? ' aw-chip--on' : ''}" data-aw-book-shop-action="buy" aria-pressed="${buyActive ? 'true' : 'false'}" title="${buyActive ? '点击取消本次购书安排' : '安排下轮到书店或报摊购入此书'}">${renderUiIcon('book_bag', 13)}<span>${buyActive ? '已安排买这本' : '买这本'}</span></button>`);
+    if (isPeriodical) {
+      actionButtons.push(`<button type="button" class="aw-chip aw-book-shop-btn${latestActive ? ' aw-chip--on' : ''}" data-aw-book-shop-action="latest" aria-pressed="${latestActive ? 'true' : 'false'}" title="${latestActive ? '点击取消本次追刊安排' : '安排下轮询问并购入该刊最新一期'}">${renderUiIcon('periodical_issue', 13)}<span>${latestActive ? '已安排问新刊' : '问最新一期'}</span></button>`);
+    }
+  }
+  const entryPeekBtnHtml = actionButtons.length
+    ? `<span class="aw-book-mask-actions">${actionButtons.join('')}</span>`
     : '';
 
   return {
@@ -764,7 +799,7 @@ function createBookCodexPage(_ctx) {
         if (selectedCategory === 'periodical') {
           if (!bookIsPeriodicalEntry(entry)) return false;
         } else if (selectedCategory === 'today') {
-          if (!entry.isPublishedToday) return false;
+          if (!bookIsPublishedTodayHere(entry)) return false;
         } else if (selectedCategory !== 'all' && macroCategory !== selectedCategory) {
           return false;
         }
@@ -886,8 +921,12 @@ function createBookCodexPage(_ctx) {
       }
       pageState.selectedId = curKey;
       const selectedEntry = filtered.find((entry, idx) => bookEntryKey(entry, idx) === curKey) || filtered[0] || null;
-      const periodicalTodayCount = entries.filter(e => e && e.isPublishedToday).length;
+      const periodicalTodayCount = entries.filter(e => bookIsPublishedTodayHere(e)).length;
       const revealedCount = entries.filter(e => bookIsEntryRevealed(e, codex)).length;
+      const activeBookShopIntent = typeof api?.codex?.getBookShopIntent === 'function'
+        ? api.codex.getBookShopIntent()
+        : null;
+      const canUseBookShop = Boolean(domainEnabled && typeof api?.codex?.queueBookShopIntent === 'function');
 
       return {
         UI,
@@ -909,6 +948,8 @@ function createBookCodexPage(_ctx) {
         selectedInfoTier,
         periodicalTodayCount,
         revealedCount,
+        activeBookShopIntent,
+        canUseBookShop,
         searchMatchByKey
       };
     },
@@ -1032,7 +1073,7 @@ function createBookCodexPage(_ctx) {
           const searchHit = d.searchMatchByKey.get(key) || { tier: 0, rank: 0 };
 
           const badges = [];
-          if (entry.isPublishedToday) {
+          if (bookIsPublishedTodayHere(entry)) {
             badges.push('<span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today="1">今日新刊</span>');
           }
           if (showPublic && subCategory) {
@@ -1054,7 +1095,7 @@ function createBookCodexPage(_ctx) {
             badgeHtml: `<span class="aw-dir-badges">${badges.join('')}</span>`,
             extraAttrs: `data-aw-book-item="${esc(key)}" data-aw-book-id="${esc(formattedId)}" data-aw-book-macro="${esc(macroCategory)}" data-aw-book-tier="${esc(infoTier)}" data-aw-book-revealed="${revealed ? '1' : '0'}"${titleTempPeeked ? ' data-aw-book-dir-peeked="1"' : ''}`,
             sortMeta: {
-              pinTop: Boolean(entry.isPublishedToday),
+              pinTop: bookIsPublishedTodayHere(entry),
               codexOnly: String(entry.refreshMode || '').includes('仅图鉴'),
               inHerePool: !String(entry.refreshMode || '').includes('仅图鉴'),
               probFrac: Math.max(0, Math.min(1, Number(entry.rarityWeight || 50) / 100)),
@@ -1111,7 +1152,9 @@ function createBookCodexPage(_ctx) {
           revealed,
           browseAll,
           peekFields,
-          peekImage
+          peekImage,
+          canUseBookShop: d.canUseBookShop,
+          activeBookShopIntent: d.activeBookShopIntent
         });
         return {
           entry: d.selectedEntry,
@@ -1132,7 +1175,7 @@ function createBookCodexPage(_ctx) {
             if (!key) return;
             togglePageEntryFragmentPeek(st, d.curKey, key, parts.maskableKeys);
           },
-          bindActions: (reader, _spec, _st, _liveCtx, reqRender) => {
+          bindActions: (reader, _spec, _st, liveCtx, reqRender) => {
             const peekBtn = reader && reader.querySelector ? reader.querySelector('[data-aw-book-peek-entry]') : null;
             if (peekBtn) {
               peekBtn.onclick = ev => {
@@ -1141,6 +1184,36 @@ function createBookCodexPage(_ctx) {
                   clearPagePeek(st);
                 } else {
                   peekPageEntryFull(st, d.curKey, parts.maskableKeys, parts.hasImage && !revealed);
+                }
+                if (typeof reqRender === 'function') reqRender(true);
+              };
+            }
+            const shopBtns = reader && reader.querySelectorAll ? Array.from(reader.querySelectorAll('[data-aw-book-shop-action]')) : [];
+            const targetEntry = d.selectedEntry;
+            const targetId = targetEntry ? String(targetEntry.id || targetEntry.codexId || '') : '';
+            for (const btn of shopBtns) {
+              btn.onclick = ev => {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                if (!targetEntry || !targetId || typeof d.api?.codex?.queueBookShopIntent !== 'function') return;
+                const mode = btn.getAttribute('data-aw-book-shop-action') === 'latest' ? 'latest' : 'buy';
+                const current = typeof d.api?.codex?.getBookShopIntent === 'function'
+                  ? d.api.codex.getBookShopIntent()
+                  : null;
+                const isSame = Boolean(
+                  current && current.active
+                  && String(current.entryId || '') === targetId
+                  && (current.mode === 'latest' ? 'latest' : 'buy') === mode
+                );
+                if (isSame) {
+                  d.api.codex.clearBookShopIntent?.();
+                } else {
+                  d.api.codex.queueBookShopIntent({ entryId: targetId, mode });
+                }
+                const toastCtx = liveCtx || baseCtx || { UI: d.UI, opts: d.opts };
+                if (typeof toastCtx.syncBookShopToast === 'function') {
+                  toastCtx.syncBookShopToast({ forceShow: !isSame });
+                } else {
+                  bookShopSyncToast(toastCtx, { forceShow: !isSame });
                 }
                 if (typeof reqRender === 'function') reqRender(true);
               };
