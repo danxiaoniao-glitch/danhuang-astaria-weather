@@ -30,12 +30,13 @@ const vaultChasePinsKey = 'astaria_weather_chase_pins';
 const vaultLandmarksKey = 'astaria_custom_landmarks';
 const vaultNextTurnCuesKey = 'astaria_next_turn_cues_v1';
 const PENDING_NEAR_INSPECTIONS_KEY = 'astaria_pending_near_v1';
+const BOOK_SHOP_INTENT_KEY = 'astaria_book_shop_intent';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
   'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables',
-  PENDING_NEAR_INSPECTIONS_KEY, vaultCreatureCodexKey, vaultWeatherHistoryKey, vaultWeatherCodexKey, vaultWeatherMemoKey,
+  PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, vaultCreatureCodexKey, vaultWeatherHistoryKey, vaultWeatherCodexKey, vaultWeatherMemoKey,
   vaultChasePinsKey, vaultLandmarksKey, vaultNextTurnCuesKey,
-  'astaria_book_inject', 'astaria_codex_manual_v1', 'astaria_creature_inject', 'astaria_material_inject',
+  'astaria_book_inject', 'astaria_book_shop_inject', 'astaria_codex_manual_v1', 'astaria_creature_inject', 'astaria_material_inject',
   'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_eternal_mode',
   'astaria_weather_inject', 'astaria_weather_mage_bias',
   'astaria_weather_memo_share', 'astaria_weather_seed', 'astaria_weather_state'
@@ -253,11 +254,63 @@ function vaultRollbackJournal(rows, cutoff) {
   if (Array.isArray(rows)) return rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
 }
 
+function vaultEmptyBookShopIntent() {
+  return { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, at: 0 };
+}
+
+function normalizeBookShopIntent(raw) {
+  if (!vaultRecord(raw) || raw.active !== true) return null;
+  const mode = raw.mode === 'latest' ? 'latest' : (raw.mode === 'buy' ? 'buy' : '');
+  const entryId = String(raw.entryId ?? raw.id ?? raw.codexId ?? '').trim();
+  const id = String(raw.id ?? '').trim();
+  const codexId = String(raw.codexId ?? '').trim();
+  const name = String(raw.name ?? '').trim();
+  if (!mode || (!entryId && !id && !codexId && !name)) return null;
+  const requestedAtFloor = Number.isSafeInteger(Number(raw.requestedAtFloor)) ? Number(raw.requestedAtFloor) : -1;
+  const at = Number.isFinite(Number(raw.at)) ? Number(raw.at) : 0;
+  return { active: true, mode, entryId: entryId || id || codexId || name, id, codexId, name, requestedAtFloor, at };
+}
+
+function loadBookShopIntent(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    const vars = typeof h.getVariables === 'function' ? (h.getVariables({ type: 'chat' }) || {}) : (vaultRecord(h) ? h : {});
+    return normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY]);
+  } catch { return null; }
+}
+
+function saveBookShopIntent(host, payload) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const next = normalizeBookShopIntent({ ...payload, active: true, at: Number.isFinite(Number(payload?.at)) ? Number(payload.at) : Date.now() });
+  if (!next) return null;
+  if (typeof h.insertOrAssignVariables === 'function') {
+    h.insertOrAssignVariables({ [BOOK_SHOP_INTENT_KEY]: next }, { type: 'chat' });
+  }
+  return next;
+}
+
+function clearBookShopIntent(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const empty = vaultEmptyBookShopIntent();
+  if (typeof h.insertOrAssignVariables === 'function') {
+    h.insertOrAssignVariables({ [BOOK_SHOP_INTENT_KEY]: empty }, { type: 'chat' });
+  }
+  return empty;
+}
+
+function vaultRollbackBookShopIntent(raw, cutoff) {
+  const intent = normalizeBookShopIntent(raw);
+  if (intent && Number.isSafeInteger(intent.requestedAtFloor) && intent.requestedAtFloor > cutoff) {
+    return vaultEmptyBookShopIntent();
+  }
+}
+
 for (const [id, journalKey, rollback] of [
   ['weather_history', vaultWeatherHistoryKey, vaultRollbackHistory],
   ['weather_codex', vaultWeatherCodexKey, vaultRollbackWeatherCodex],
   ['weather_memo', vaultWeatherMemoKey, vaultRollbackWeatherMemo],
   ['pending_near', PENDING_NEAR_INSPECTIONS_KEY, vaultRollbackPendingNear],
+  ['book_shop_intent', BOOK_SHOP_INTENT_KEY, vaultRollbackBookShopIntent],
   ['next_turn_cues', vaultNextTurnCuesKey, vaultRollbackCues],
   ['weather_chase', vaultChasePinsKey, vaultRollbackChasePins],
   ['landmarks', vaultLandmarksKey, vaultRollbackLandmarks],
@@ -837,4 +890,4 @@ function saveWeatherEnabled(host, enabled) {
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { PENDING_NEAR_INSPECTIONS_KEY, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, WEATHER_ENABLED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadWeatherEnabled, saveWeatherEnabled, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent, saveBookShopIntent, clearBookShopIntent, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, WEATHER_ENABLED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadWeatherEnabled, saveWeatherEnabled, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };

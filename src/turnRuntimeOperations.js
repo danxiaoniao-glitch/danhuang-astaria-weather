@@ -14,7 +14,10 @@ const { createTurnRuntimeActions } = require('./turnRuntimeActions');
 const { createCodexPresentationService } = require('./codexPresentationService');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, evaluateUpdateState, compareSemVer } = require('./versioning');
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
-const { PENDING_NEAR_INSPECTIONS_KEY, loadPureChassisMode, loadBlacklist, loadMutedPool } = require('./storageAdapter');
+const { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent,
+  saveBookShopIntent, clearBookShopIntent, loadPureChassisMode, loadBlacklist, loadMutedPool } = require('./storageAdapter');
+const { bookCatalogIsPurchasable, getBookIssueStatus, selectBookBinding } = require('./bookCatalog');
+const { bookPoolSiteFromSnapshot } = require('./bookPool');
 const { hashStr } = require('./poolKernel');
 const { loadCreatureJournal, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const { turnAuditFormatterReport, turnAuditFormatterLog } = require('./turnAuditFormatter');
@@ -31,6 +34,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     readChatSlice, readChatContext = readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory, clearChatCache } = readers;
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
+  let clearBookShopOnSync = false;
   let occultHostSynced = false;
   let chatRevision = 0;
   let currentMeteorDays = null;
@@ -117,6 +121,9 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     effectiveMaxFloor, getChatRevision: () => chatRevision, occultEnabled, runtimeReads, policyFor,
     operations, scheduleNearDomainCleanup, resync, triggerNearInspection, revokeNearInspection,
     getPendingNearInspections, isNearInspectionPending, publishApi: topics => publishApi(topics),
+    getBookShopIntent: getBookShopIntentRuntime,
+    queueBookShopIntent: queueBookShopIntentRuntime,
+    clearBookShopIntent: clearBookShopIntentRuntime,
     changeCreatureJournal, memoApi });
   const { publicCatalog, disclosureIndex, findDisclosureRow } = presentation;
   function attachRuntime() {
@@ -260,6 +267,86 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       return entry ? [pendingNearDto(row, entry)] : [];
     }));
   }
+  function resolveBookShopEntry(target) {
+    const catalog = publicCatalog('book') || domains.getCatalog('book');
+    const books = Array.isArray(catalog?.books) ? catalog.books : [];
+    const keys = [target?.entryId, target?.id, target?.codexId, target?.name].filter(Boolean).map(String);
+    for (const key of keys) {
+      if (catalog?.byId?.[key]) return catalog.byId[key];
+      if (catalog?.byName?.[key]) return catalog.byName[key];
+      const hit = books.find(item => item && (item.id === key || item.codexId === key || item.name === key));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function getBookShopIntentRuntime() {
+    const intent = normalizeBookShopIntent(varsNow()[BOOK_SHOP_INTENT_KEY]);
+    if (!intent) return null;
+    const entry = resolveBookShopEntry(intent);
+    const snap = STATE.lastSnapshot;
+    const site = bookPoolSiteFromSnapshot(snap);
+    const binding = entry ? selectBookBinding(entry, site) : null;
+    const issueStatus = entry?.publishSchedule && !snap?.awaitingWorldTime
+      ? getBookIssueStatus(entry.publishSchedule, snap?.time)
+      : null;
+    return domainFrozenDto({
+      ...intent,
+      name: entry?.name || intent.name,
+      isPeriodical: Boolean(entry?.isPeriodical),
+      publishSchedule: entry?.publishSchedule || '',
+      isPublishedToday: Boolean(issueStatus?.isPublishedToday),
+      isPublishPendingToday: Boolean(issueStatus?.pendingToday),
+      publishReleaseClock: issueStatus?.releaseClock || '',
+      bindingName: binding?.name || '',
+      bindingQuality: binding?.quality || ''
+    });
+  }
+
+  function queueBookShopIntentRuntime(payload = {}) {
+    if (policyFor('book').enabled === false) {
+      return domainFrozenDto({ ok: false, reason: 'book_domain_disabled', intent: null });
+    }
+    const entry = resolveBookShopEntry(payload);
+    if (!entry) return domainFrozenDto({ ok: false, reason: 'book_not_found', intent: null });
+    if (!bookCatalogIsPurchasable(entry)) {
+      return domainFrozenDto({ ok: false, reason: 'book_not_purchasable', intent: null });
+    }
+    const rawMode = String(payload.mode || 'buy').trim();
+    if (rawMode === 'latest' && !entry.isPeriodical) {
+      return domainFrozenDto({ ok: false, reason: 'book_not_periodical', intent: null });
+    }
+    const mode = rawMode === 'latest' ? 'latest' : 'buy';
+    const floor = journalFloor();
+    let saved = null;
+    chatVars.run(() => {
+      saved = saveBookShopIntent(h, {
+        mode,
+        entryId: String(entry.id || entry.codexId || entry.name),
+        id: String(entry.id || ''),
+        codexId: String(entry.codexId || ''),
+        name: String(entry.name || ''),
+        requestedAtFloor: Number.isSafeInteger(floor) ? floor : -1,
+        at: Date.now()
+      });
+    });
+    clearBookShopOnSync = false;
+    runtimeReadCache = null;
+    const dto = getBookShopIntentRuntime();
+    publishApi(['bookShop', 'codex']);
+    if (typeof syncLatest === 'function') syncLatest(false, { skipCodex: true });
+    return domainFrozenDto({ ok: Boolean(saved), intent: dto });
+  }
+
+  function clearBookShopIntentRuntime() {
+    clearBookShopOnSync = false;
+    chatVars.run(() => { clearBookShopIntent(h); });
+    runtimeReadCache = null;
+    publishApi(['bookShop', 'codex']);
+    if (typeof syncLatest === 'function') syncLatest(false, { skipCodex: true });
+    return domainFrozenDto({ ok: true, intent: null });
+  }
+
   function isNearInspectionPending(name, floor) {
     const target = resolveNearTarget(name);
     if (!target || (floor !== undefined && !validNearCardFloor(Number(floor), journalFloor()))) return false;
@@ -438,6 +525,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
         || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
         || nearRows(vars).some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)
+        || (normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY])?.requestedAtFloor > cutoff)
         || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
       if (staleHistory) invalidateCreatureFloor(cutoff + 1);
     }
@@ -449,6 +537,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       pools.rollbackAfterFloor(chatVars, firstInvalidFloor - 1, { creatureEntries: STATE.creature.entries || [], replayCreature: replayCreatureJournal });
     }
     if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
+    const pendingBookIntent = loadBookShopIntent(h);
+    if (pendingBookIntent && (clearBookShopOnSync || (hostIsCompletedAssistant(message) && Number.isSafeInteger(msgId) && msgId > pendingBookIntent.requestedAtFloor))) {
+      clearBookShopIntent(h);
+    }
     const statData=readStatData(msgId);
     try { currentMeteorDays = h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays') ?? null; } catch { currentMeteorDays = null; }
     const timing = resolveTurnTiming(msgId, statData);
@@ -507,7 +599,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
         currentSubRegion: null, regions: {}, forecastNext: [], upcomingCelestial: [], celestial: null, ephemeris: null, globalPhenomena: [] });
       const slotKeys = injection.listVarKeys?.() ?? injection.listSlots?.().map(slot => slot.varKey)
-        ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject', 'astaria_book_inject'];
+        ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject', 'astaria_book_inject', 'astaria_book_shop_inject'];
       const vars = varsNow();
       if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
       return { standbySnap, stamp, floor: msgId };
@@ -564,6 +656,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       finalizePatch: patch => {
         if (cueDeliveryIds.length) Object.assign(patch, ackNextTurnCues(cues.patch, cueDeliveryIds, msgId));
+        const activeBookIntent = normalizeBookShopIntent(varsNow()[BOOK_SHOP_INTENT_KEY]);
+        if (commitDelivery && activeBookIntent && Number.isSafeInteger(msgId) && msgId > activeBookIntent.requestedAtFloor) {
+          patch[BOOK_SHOP_INTENT_KEY] = { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, at: 0 };
+        }
         if (auditProjection?.rendered.auditSlots.some(slot => patch[slot.varKey]?.text)) {
           const catalogs = Object.fromEntries(Object.entries(w3CatalogMap()).map(([id, catalog]) => [id, catalog?.all || []]));
           auditReport = turnAuditFormatterReport({ ...auditProjection, turnCtx, snapshot: { ...snap, auditDraws }, patch, catalogs,
@@ -645,6 +741,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       if (turn.standbySnap) {
         firstInvalidFloor = null;
         clearShareOnSync = false;
+        clearBookShopOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
         STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
         STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
@@ -653,11 +750,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         const bridgeResult = await syncInjectionBridge();
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
         STATE.bridgeResult = bridgeResult;
-        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'tokenBudget', 'pendingNear']);
+        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear']);
         return turn.standbySnap;
       }
       firstInvalidFloor = null;
       clearShareOnSync = false;
+      clearBookShopOnSync = false;
       STATE.creatureFloorStamp = turn.stamp;
       STATE.lastSnapshot = domainFrozenDto(turn.snap);
       STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
@@ -682,7 +780,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         await refreshCatalog(true);
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       }
-      const topics=['snapshot','catalog','pool','codex','memo','tokenBudget','pendingNear'];
+      const topics=['snapshot','catalog','pool','codex','memo','bookShop','tokenBudget','pendingNear'];
       if (turn.auditReport) topics.push('debug');
       environment.collectGeoTopics(topics);
       publishApi(topics);
@@ -712,11 +810,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       presentation.invalidateDisclosure();
       firstInvalidFloor = null;
       clearShareOnSync = false;
+      clearBookShopOnSync = false;
       lastTurnDebugReport = null;
       lastPreSendAudit = null;
       STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
       const pendingGeo = environment.resetEnvironment();
-      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear']:['landmarks','snapshot','catalog','debug','pendingNear'];
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear','bookShop']:['landmarks','snapshot','catalog','debug','pendingNear','bookShop'];
       publishApi(topics);
     },
     releaseGeo() {
@@ -726,7 +825,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       releaseExtensions();
     },
     flushExtensions,
-    clearShareNextSync() { clearShareOnSync = true; } };
+    clearShareNextSync() { clearShareOnSync = true; },
+    clearBookShopIntentNextSync() { clearBookShopOnSync = true; } };
 }
 
 module.exports = { createTurnRuntimeOperations };

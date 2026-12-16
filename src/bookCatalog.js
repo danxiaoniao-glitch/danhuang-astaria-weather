@@ -118,40 +118,69 @@ function bookCatalogDatePart(value, max) {
   return Number.isInteger(value) && value >= 1 && value <= max;
 }
 
+function bookCatalogParseClock(hourRaw, minuteRaw) {
+  const hour = Number(hourRaw);
+  const minute = Number(minuteRaw);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
+  if (!Number.isInteger(minute) || minute < 0 || minute > 59) return null;
+  return { hour, minute };
+}
+
+function bookCatalogFormatClock(hour, minute = 0) {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return '';
+  const m = Number.isInteger(minute) && minute >= 0 && minute <= 59 ? minute : 0;
+  return `${hour}:${String(m).padStart(2, '0')}`;
+}
+
+function bookCatalogSplitTrailingClock(value) {
+  const match = /\s*(\d{1,2}):(\d{2})$/u.exec(value);
+  if (!match) {
+    // Reject malformed trailing clock tokens such as 18:0 or 25:99:00
+    if (/\d+:\d*/u.test(value)) return { invalid: true };
+    return { body: value.trim(), clock: null };
+  }
+  const clock = bookCatalogParseClock(match[1], match[2]);
+  if (!clock) return { invalid: true };
+  return { body: value.slice(0, match.index).trim(), clock };
+}
+
 function parseBookPublishSchedule(text) {
   if (typeof text !== 'string') return null;
   const value = text.normalize('NFKC').trim();
-  if (value === '每日清晨') return { kind: 'daily', hour: CALENDAR_OPENING_HOURS.清晨 };
-  if (/^每周[一二三四五六日天](?:\s*[、,]\s*每周[一二三四五六日天])*$/u.test(value)) {
-    const weekdays = value.split(/[、,]/u).map(term => term.trim().slice(-1).replace('天', '日'));
-    return { kind: 'weekly', weekdays: [...new Set(weekdays)] };
+  if (!value) return null;
+  if (value === '每日清晨') return { kind: 'daily', hour: CALENDAR_OPENING_HOURS.清晨, minute: 0, periodFallback: 'dawn' };
+  const dailyClock = /^每日\s*(\d{1,2}):(\d{2})$/u.exec(value);
+  if (dailyClock) {
+    const clock = bookCatalogParseClock(dailyClock[1], dailyClock[2]);
+    return clock ? { kind: 'daily', ...clock } : null;
   }
-  const monthly = /^每月(\d{1,2})日$/u.exec(value);
+  const split = bookCatalogSplitTrailingClock(value);
+  if (split.invalid || !split.body) return null;
+  const { body, clock } = split;
+  const clockFields = clock ? { hour: clock.hour, minute: clock.minute } : {};
+
+  if (/^每周[一二三四五六日天](?:\s*[、,]\s*(?:每)?周[一二三四五六日天])*$/u.test(body)) {
+    const weekdays = body.split(/[、,]/u).map(term => term.trim().slice(-1).replace('天', '日'));
+    return { kind: 'weekly', weekdays: [...new Set(weekdays)], ...clockFields };
+  }
+  const monthly = /^每月(\d{1,2})日$/u.exec(body);
   if (monthly) {
     const day = Number(monthly[1]);
-    return bookCatalogDatePart(day, 30) ? { kind: 'monthly', day } : null;
+    return bookCatalogDatePart(day, 30) ? { kind: 'monthly', day, ...clockFields } : null;
   }
-  const annual = value.startsWith('每年');
-  const dates = (annual ? value.slice(2) : value).split(/[、,]/u).map(term => {
+  const annual = body.startsWith('每年');
+  const dates = (annual ? body.slice(2) : body).split(/[、,]/u).map(term => {
     const match = /^(\d{1,2})月(\d{1,2})日$/u.exec(term.trim());
     const month = Number(match?.[1]), day = Number(match?.[2]);
     return bookCatalogDatePart(month, 12) && bookCatalogDatePart(day, 30) ? { month, day } : null;
   });
   if (dates.some(date => !date) || (annual && dates.length !== 1)) return null;
-  return annual ? { kind: 'yearly', ...dates[0] } : { kind: 'dates', dates };
+  return annual ? { kind: 'yearly', ...dates[0], ...clockFields } : { kind: 'dates', dates, ...clockFields };
 }
 
-function isBookPublishedToday(schedule, calendarState) {
-  const rule = typeof schedule === 'string' ? parseBookPublishSchedule(schedule) : schedule;
-  if (!rule || !calendarState || calendarState.timeProvisional === true) return false;
-  const input = calendarState.time ?? calendarState;
-  const time = typeof input === 'string' ? parseWorldTime(input) : input;
-  if (!time || time.timeProvisional === true) return false;
-  if (rule.kind === 'daily') {
-    // A dawn paper remains today's fresh issue after publication, not before dawn.
-    return time.hour == null ? ['morning', 'noon', 'dusk'].includes(time.periodId)
-      : Number.isInteger(time.hour) && time.hour >= rule.hour && time.hour < 24;
-  }
+function bookCatalogDayMatchesRule(rule, time) {
+  if (!rule || !time) return false;
+  if (rule.kind === 'daily') return true;
   if (rule.kind === 'weekly') {
     const weekday = time.weekdayChar ?? /^(?:星期|周)?([一二三四五六日天])$/u.exec(time.weekday)?.[1]
       ?? (Number.isInteger(time.totalDays) ? WEEKDAYS[time.totalDays % WEEKDAYS.length] : '');
@@ -164,6 +193,54 @@ function isBookPublishedToday(schedule, calendarState) {
   if (rule.kind === 'yearly') return time.month === rule.month && day === rule.day;
   return rule.kind === 'dates' && Array.isArray(rule.dates)
     && rule.dates.some(date => date?.month === time.month && date?.day === day);
+}
+
+function bookCatalogClockReached(rule, time) {
+  if (!Number.isInteger(rule?.hour)) return true;
+  const targetMinutes = rule.hour * 60 + (Number.isInteger(rule.minute) ? rule.minute : 0);
+  if (Number.isInteger(time?.hour)) {
+    if (time.hour < 0 || time.hour >= 24) return false;
+    const curMinutes = time.hour * 60 + (Number.isInteger(time.minute) && time.minute >= 0 && time.minute < 60 ? time.minute : 0);
+    return curMinutes >= targetMinutes;
+  }
+  // Midnight 0:00 publications are available throughout the entire scheduled day even without an explicit hour.
+  if (targetMinutes === 0) return true;
+  if (rule.periodFallback === 'dawn') {
+    return ['morning', 'noon', 'dusk'].includes(time?.periodId);
+  }
+  const fallbackHourByPeriod = { morning: 8, noon: 13, dusk: 18, night: 21 };
+  const periodHour = fallbackHourByPeriod[time?.periodId];
+  return Number.isInteger(periodHour) ? periodHour * 60 >= targetMinutes : false;
+}
+
+function getBookIssueStatus(schedule, calendarState) {
+  const rule = typeof schedule === 'string' ? parseBookPublishSchedule(schedule) : schedule;
+  const releaseClock = Number.isInteger(rule?.hour) ? bookCatalogFormatClock(rule.hour, rule.minute) : '';
+  if (!rule || !calendarState || calendarState.timeProvisional === true) {
+    return { rule: rule || null, isScheduledDay: false, isPublishedToday: false, pendingToday: false, releaseClock };
+  }
+  const input = calendarState.time ?? calendarState;
+  const time = typeof input === 'string' ? parseWorldTime(input) : input;
+  if (!time || time.timeProvisional === true) {
+    return { rule, isScheduledDay: false, isPublishedToday: false, pendingToday: false, releaseClock };
+  }
+  const isScheduledDay = bookCatalogDayMatchesRule(rule, time);
+  const isPublishedToday = isScheduledDay && bookCatalogClockReached(rule, time);
+  const pendingToday = isScheduledDay && !isPublishedToday;
+  return { rule, isScheduledDay, isPublishedToday, pendingToday, releaseClock };
+}
+
+function isBookPublishedToday(schedule, calendarState) {
+  return getBookIssueStatus(schedule, calendarState).isPublishedToday;
+}
+
+function bookCatalogIsPurchasable(entry) {
+  if (!entry || entry.enabled === false || entry.disabled === true) return false;
+  if (entry.infoTier === '失传') return false;
+  const periodical = Boolean(entry.isPeriodical || entry.category === '文学民俗-期刊杂志'
+    || (entry.publishSchedule && !/^(?:不适用|无|none|-|—)$/i.test(String(entry.publishSchedule).trim())));
+  if (periodical) return true;
+  return entry.infoTier === '公开' || entry.infoTier === '流通';
 }
 
 function bookCatalogEliteLocation(location) {
@@ -183,10 +260,10 @@ function selectBookBinding(entry, location) {
     .sort((a, b) => bookCatalogQualities.indexOf(a.quality) - bookCatalogQualities.indexOf(b.quality));
   if (!ranked.length) return null;
   const { name, quality } = bookCatalogEliteLocation(location)
-    ? ranked.find(binding => bookCatalogQualities.indexOf(binding.quality) >= 2) ?? ranked.at(-1)
+    ? ranked.at(-1)
     : ranked[0];
   const appearances = entry.bindingAppearances ?? {};
   return { name, quality, appearance: Object.hasOwn(appearances, name) ? appearances[name] : ranked.length === 1 ? entry.appearance ?? '' : '' };
 }
 
-module.exports = { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, selectBookBinding };
+module.exports = { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogIsPurchasable, selectBookBinding };

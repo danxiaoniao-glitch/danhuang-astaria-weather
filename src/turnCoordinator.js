@@ -1,4 +1,4 @@
-const { isEnvironmentCrossTickAxis, projectSiteSafety, buildBlackboardBase } = require('./envKernel');
+const { isEnvironmentCrossTickAxis, projectSiteSafety, buildBlackboardBase, resolveSafetySite } = require('./envKernel');
 const { domainFrozenDto } = require('./domainRegistry');
 const { creatureSelectRemoteHook, createCreatureDomain, buildWorldAppearPrompt, appendCreatureDisclosureRule,
   appendCreatureBlueLines, buildCreatureBluePrompt, computeRegionalRumorPool,
@@ -14,6 +14,7 @@ const { vglDescriptorMetadata, readNextTurnCues, createVglRegistry, w3NarrativeO
 const { resolveOccultSystemEnabled, STORY_YIELD_RULE } = require('./bridge');
 const { creatureLitKeys, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const { getEffectiveGeo, getSubRegionShape } = require('./effectiveGeo');
+const { BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent } = require('./storageAdapter');
 const { createTurnRuntimeOperations } = require('./turnRuntimeOperations');
 
 // Effects are data returned by a descriptor, not mutations applied by that descriptor.
@@ -207,6 +208,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
         recentChatText:Object.freeze(recentChatText),
         occultSystemEnabled: occultEnabled,
+        bookShopIntent: normalizeBookShopIntent(vars?.[BOOK_SHOP_INTENT_KEY]),
         nextTurnCues });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const blocked = canEvaluate(spec) && silent;
@@ -310,8 +312,12 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, hook: plantFarHook,
         unlocked: false, nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
       const location = { ...currentEnvView?.location, ...snapshot.location };
+      const safetySite = resolveSafetySite(location);
+      const siteTags = Array.isArray(location.siteTags) ? location.siteTags : [...(safetySite.tags || [])];
+      const siteBiomes = Array.isArray(location.biomes) ? location.biomes : (safetySite.biomes || []);
       const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
-        calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode,
+        calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode ?? safetySite.gateMode,
+          siteTags, biomes: siteBiomes,
           landmarkTerms: [location.landmark?.name, ...(location.landmark?.aliases || []), location.city, location.siteName].filter(Boolean) },
         plantNear: resources.plantNear, plantFar: plantFarText,
         renderCreatureSlot: lines => {

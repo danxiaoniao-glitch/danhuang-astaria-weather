@@ -113,7 +113,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
-  const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, operations } = backend;
+  const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, clearBookShopIntentNextSync, operations } = backend;
   STATE.api = astariaApi;
   const bridgeDiagnostics = Object.freeze({ diag: astariaApi.debug.diag });
   let unsubscribePrefs, unsubscribeWakeQuota;
@@ -359,6 +359,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
               if (k === 'MESSAGE_RECEIVED') {
                 STATE.ackedPurpleTurnKey = '';
                 clearShareNextSync();
+                clearBookShopIntentNextSync();
               }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);

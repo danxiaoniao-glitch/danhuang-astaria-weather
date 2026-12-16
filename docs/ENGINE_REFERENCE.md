@@ -102,8 +102,8 @@
 | `src/devEditor.js` | 418 | 制作台条目序列化与世界书持久化协议：`createW3ResourcePersistence`、`buildLoreEntryContent`、`COVENANT_CLAUSES` |
 | `src/authoringRegistry.js` | 449 | 作者域清单与扩展域注册器：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain` |
 | `src/floraMaterialPool.js` | 577 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`。通过 `poolAdmission` 共用有效地理、月份与时段门控；植物逐节披露，静态材料仅 `guaranteedEffective` 入池 |
-| `src/bookCatalog.js` | 184 | 书籍档案、刊期与版本：`parseBookEntries`、`parseBookPublishSchedule`、`isBookPublishedToday`、`selectBookBinding` |
-| `src/bookPool.js` | 90 | `createBookDomain` 注册只读书目、按需资格、双层关键词排序、专槽摘要和当前日期投影；无随机抽样 |
+| `src/bookCatalog.js` | 240 | 书籍档案、刊期与版本：`parseBookEntries`、`parseBookPublishSchedule`（支持可选 `HH:MM`）、`isBookPublishedToday`、`getBookIssueStatus`、`bookCatalogIsPurchasable`、`selectBookBinding`（升序优先史诗/最高档位） |
+| `src/bookPool.js` | 305 | `createBookDomain` 注册独立书店目录槽（`BOOK_SHOP_SLOT`）与被动蓝灯唤醒槽（`BOOK_INJECTION_SLOT`）、购买/查最新一期意图渲染、区域今日新刊投影与野外地貌过滤 |
 | `src/virtualGreenLight.js` | 746 | `buildVirtualGreenLightIndex`、`matchVirtualGreenLight`、`buildWorldMaterialsPrompt`、`runVirtualGreenLightTurn`：单轮总上限 `greenLightMaxTotal = 4`，分域 `capPlant: 2 / capMaterial: 2 / capBook: 2 / capMonsterBlue: 2 / capWeatherPheno: 1`，默认冷却 2 轮，按实际投递回执记账 |
 | `src/hostResolver.js` | 453 | 同源宿主 API 解析与只读读取器：`createResolvedHost`、`createHostReaders`、`extractStatInventoryItems`、`hostHasLiveChatSource` |
 | `src/cdnUpdater.js` | 532 | 安全 CDN 热更新引擎：`fetchAndRunCdnBundle`（`:114`）、staged-v1 先验新包接管握手（`:244`）、`SCRIPT_REF_KEY`（`:440`）、`cleanStaleOverrideOnBoot`（`:468`）、`persistVersionToHostScriptTree`（`:488`） |
@@ -164,14 +164,19 @@
    - **近距遭遇（`near`）**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js:384`），其余字段保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。近距与蓝灯块按账本标记名/貌，植物外观灯只认 `sectionFloors.appearance`，不能由公开外观文字反推。有有效碎片时其余小标题仍以逐项 `尚未解锁` 为准；真名已知不等于外观或全部档案已知。
    - **账本重放**：提示中的解锁状态只由当前楼层重放后的 `journalState` / `sectionFloors` 计算，不能由远景行或模型输出自行推断；`creatureDisclosureState`（`creatureJournal.js:75-96`）与 `floraMaterialPool` 均以 `floor <= cutoff` 折放 `sectionFloors` 与 `imageUnmasked`，经 `codexPresentationService.js:391` 的 `getDomainCodex` 冻结暴露给前端。
 
-#### 书籍：只读目录、双层唤醒与刊期
+#### 书籍：独立书店目录槽、双层唤醒、刊期小时级解析与购书意图
 
 - **入站**：`lorePack` 展开 `[DLC][总集][书籍]` 及分卷（兼容 `[WS]`）；`loreScanner` 认 `[DLC][书籍][裸书名]` 或 `书籍分类` 标记。`w3ReadDossier` 将顶格 `编号 / 外号 / 状态 / 背后的故事` 与父标题分开；父标题下 2 格字段，`正文章节` 下 4 格逐章保留标题与正文。非章节区多缩进两格的 `稀有权重 / 关联词` 恢复为同级字段，并记录 `W3_BOOK_FIELD_INDENT_RECOVERED`（块内物理行号、原缩进和期望缩进）。新版 uid 6 共 22 本，15 本无警告、6 本恢复权重、1 本恢复关联词；原文不回写。
-- **解析**：`bookCatalog` 校验六大类 21 子类、五档信息分级；`装帧与版本` 按 `｜` 和末尾品质解析，`外观特征` 按精确版本名对应，单本保留原文。街市、酒馆或行商偏好最低档，王宫、贵族、圣殿、修道院、学院优先稀有及以上，无对应版本用现有版本降级。`核心定义` 同时保留原文与首个 `；` 前后的表里摘要。支持可选 `图鉴配图 / 配图 / 插图 / 图片` 字段（复用 `loreScanner.extractImageUrls`，仅接受合法 `http://` / `https://` 直链，非法值或空值归为空串），透出 `imageUrl` 与 `imageUrls[]` 进入冻结 DTO；书籍不读旧 `存在影响 / 远景钩子`，材料规则不变。
-- **直呼**：仅启用、允许按需且非失传的书进入唤醒目录。裸名和专称外号全局有效；**书籍的仅图鉴不同于一般材料，连直呼也不投递**。野外直呼期刊或跨区直呼只给书目介绍，禁止虚构当地报摊、售卖或实物偶遇。无随机偶遇、无手动 cue 旁路。
-- **关联词**：只进入分层索引，绝不使用世界书扁平次关键词作免门控别名；同词多书可竞争。`poolAdmParseGeo` 使用有效地理表，`poolAdmMatchGeo` 按大区、子区或具体城市判定；城市允许精确路径段（城名之后可跟场所），不能仅凭同父区放行。地貌只作 `biomeLexAffinity` 软权重。分类为 `文学民俗-期刊杂志` 或有更新日的条目，关联词还须 `environment.ecology.gateMode` 为 `city` 或 `sanctuary`；`wild` 或未判明均拒绝，包括全大陆报刊。关闭 `greenLightAllowAliases` 时只认裸名。
-- **刊期与排序**：按 `calendar.js` 的 12 × 30 天、星期和实际世界时间识别 `每日清晨`（07:00 起）、`每周五`、`每周一、每周四`、`每月15日`、`1月1日、4月1日、7月1日、10月1日`、`每年4月20日` 等六式。命中提示「今日刚出最新一期」，允许按城市与日期编撰地方头条。扫描窗口去重，直呼优先于关联词，同层按 `稀有权重 × 地貌亲和 + 0.1 × 地理精度 + 新刊加成 0.5` 降序（精度：城市 3、子区 2、大区 1、全域或异地 0），同分保持原序。
-- **出站**：`wakeCatalogRows → runVirtualGreenLightTurn → delivery.slotTexts.book`。只投书名、分类、信息分级、单一适配装帧和外观、核心定义、定性栏（开关开启且有效时）、目录标题与期刊提示；分号后标明暗线，未深读勿剧透。不投章节正文或阅读收获。与其他域共用总数、冷却和被动 Token 预算（默认 800，含包裹文字）；`capBook` 范围 0–2，旧 `aw_wake_quota_v1` 缺项默认 2。`api.pool.setDomainEnabled('book', false)` 走现有 `__astaria_domain_book_pool__`，停发清槽但保留静态图鉴。只有槽文本与实际投递相同才提交 `wake.passiveKeys`，沿用楼层回放。
+- **解析与装帧修正**：`bookCatalog` 校验六大类 21 子类、五档信息分级；`装帧与版本` 按 `｜` 和末尾品质解析，`外观特征` 按精确版本名对应，单本保留原文。`selectBookBinding` 按品质档位分级选择：街市/酒馆/行商取最低档，王宫/贵族/圣殿/修道院/学院取**最高档**（如《世界的口舌》在王宫/皇室直取 `史诗`「协会金章编号本」而非被低一档的 `稀有` 截断），普通城镇/书店优先中档 `优良`，再回退 `普通`/最低档。`bookCatalogIsPurchasable` 判定书店可购资格（所有期刊杂志含 `典藏` 均可购；非期刊仅 `公开 / 流通` 可购，`典藏 / 孤本 / 失传` 不可购）。`核心定义` 同时保留原文与首个 `；` 前后的表里摘要（`publicSummary` / `hiddenSummary`）。支持可选 `图鉴配图 / 配图 / 插图 / 图片` 字段（复用 `loreScanner.extractImageUrls`，仅接受合法 `http://` / `https://` 直链，非法值或空值归为空串），透出 `imageUrl` 与 `imageUrls[]` 进入冻结 DTO；书籍不读旧 `存在影响 / 远景钩子`，材料规则不变。
+- **独立书店目录槽（`BOOK_SHOP_SLOT`）**：
+  - 独立槽位：`domainId: 'bookShop'`、`ownerDomainId: 'book'`、`varKey: 'astaria_book_shop_inject'`、`entryName: '[系统]书店在架目录'`、`depth: 0`、`order: 508`（位于被动书籍槽 `order: 509` 之前），**彻底独立于共享 800 Token 虚拟蓝灯预算**；开启书籍域时随 `ensureBridgeWorldbookSlots` 挂载，关闭书籍域或开场待机（`awaitingWorldTime`）时清空文本并停用桥接条目。
+  - **城镇/圣地书店抽样**（`bookPoolSelectShopCatalog`）：仅当 `gateMode === 'city' || gateMode === 'sanctuary'` 且当前存在可购书籍时触发；复用 `poolKernel` 的 `drawWithoutReplacement` 与基于 `seed + msgId + 地点 + 天数` 的确定性伪随机，先按地理位置 + `bookCatalogIsPurchasable` 全量过滤，再以 `稀有权重 × 地貌亲和 + 地理精度 + 当日新刊加成` 为权重无放回抽取 **3~6 本**（按候选规模动态取整），输出极简 `<world_book_shop>` 块（仅书名、当场所适配装帧与品质、期刊更新日/今日新刊状态、不含分号后暗线的表层核心定义）。野外直接跳过不抽书店目录。
+  - **购书 / 问最新一期次轮意图（`astaria_book_shop_intent`）**：完全独立于手账 `memoShare`（`astaria_weather_memo`），存储在聊天变量 `BOOK_SHOP_INTENT_KEY = 'astaria_book_shop_intent'`，经 `astariaApi.codex.getBookShopIntent / queueBookShopIntent / clearBookShopIntent` 操作；支持楼层 `floor <= cutoff` 事务回滚，用户发新消息保留意图供当轮生成，收到完成的 AI 正文回复后自动消费清空。渲染为独立 `<book_shop_prompt>` 块并入 `astaria_book_shop_inject` 输出（不占被动蓝灯预算），带书名、地点适配装帧与外观、更新日/到点状态及野外非流通地禁虚构报摊限令；取消仅清 `astaria_book_shop_intent`，绝不触碰手账 `memoShare`。
+- **直呼、关联词与野外地貌分流**：
+  - 仅启用、允许按需且非失传的书进入被动唤醒目录。裸名和专称外号全局有效；**书籍的仅图鉴不同于一般材料，连直呼也不投递**。野外直呼期刊或跨区直呼只给极简书目参考，并附硬限令禁止虚构当地报摊售卖。无手动 cue 旁路。
+  - 关联词只进入分层索引，绝不使用世界书扁平次关键词作免门控别名；同词多书可竞争。`poolAdmParseGeo` 使用有效地理表，`poolAdmMatchGeo` 按大区、子区或具体城市判定；城市允许精确路径段。期刊杂志关联词要求 `gateMode === 'city' || gateMode === 'sanctuary'`，野外一律拦截。**非期刊在野外（`gateMode === 'wild'`）按作者地貌硬过滤**：须声明非城镇/非圣地的自然野外地貌并与当前野外站点地貌命中才允许被动关联词偶遇（仅标 `城镇` / `圣地` 的书不再刷到荒野，标 `沙漠/草原/森林/海岸` 等的野外奇书按地貌匹配放行）。关闭 `greenLightAllowAliases` 时只认裸名。
+- **小时级刊期与区域新刊**：`parseBookPublishSchedule` 保留 `每日清晨`（07:00 起）等六式，同时为 `每日`、`每周X`、`每月N日`、`每年M月D日`、`M月D日…` 全支持可选 `HH:MM`（合法范围 `0~23` 时、`0~59` 分，严格拒绝 `24:00` / `25:00` / `12:60` / `18:0`），由 `getBookIssueStatus` 精确按 `calendarState.hour/minute` 判断当日未到点（`pendingToday`）与已发售（`isPublishedToday`）。`projectCatalog` 保留纯时间语义 `isPublishedToday` 不变，新增区域化字段 `isPublishedTodayHere`（组合 `isPublishedToday` 与当前大区/子区/城市地域匹配，**不因身处该区野外郊区而隐藏**，仅过滤异区地方报刊）以及 `isPurchasable` / `isPublishPendingToday` / `publishReleaseClock`。
+- **被动出站精简**：`wakeCatalogRows → runVirtualGreenLightTurn → delivery.slotTexts.book` 写入 `astaria_book_inject`（`<world_books>`）。仅投书名、分类、分级、期刊更新日/今日已出状态、野外/异地限令（必要时）、单一适配装帧与外观、不含分号后暗线的表层核心定义及定性栏（开关开启且有效时）；不再附带分号后暗线提示、章节目录列表与“允许按城市与日期编撰地方头条”样板句，显著节省 Token。与其他域共用总数、冷却和被动 Token 预算（默认 800）；`capBook` 范围 0–2，停用书籍域同时清空 `astaria_book_inject` 与 `astaria_book_shop_inject`。
 
 ### 3.3 注入槽位与开场待机
 
@@ -186,12 +191,13 @@
 - **多 provider 协调与状态清理**：压力由启用的 provider 按原顺序合并，同名 slot 仍以后写为准；`evaluateDomains().diagnostics.pressureSlotConflicts` 按 slot 列出不同写入域（`providers`）与最终值（`value`），同域重放不重复计数。域通过 `signalExports` / `consumes` 声明上游信号，材料可消费魔物已选/已揭示 ID。魔物域停用或卸载时清空运行期投影（不删除 journal 历史），避免旧候选、唤醒和披露泄漏到后续回合；制作台信号上下文按当前域声明的依赖构造。
 - **账本隔离**：每个池服务建立时继承显式全局存储声明，随后独立管理域的键所有权、卸载和回滚键列表。不同实例可复用同名物理键；同实例仍拒绝大小写变体冲突及保留键。
 - **平铺构建门禁**：两版构建都核对解构导入的目标导出，并检查每个导出的本地绑定是否来自顶层声明或解构导入；重命名导出按右侧绑定校验。
-- **注入槽位注册**（`src/injectionRegistry.js:4-27`）：系统同步书 `阿斯塔利亚天象同步`，内建五槽：
+- **注入槽位注册**（`src/injectionRegistry.js:4-34`）：系统同步书 `阿斯塔利亚天象同步`，内建六槽：
   - `weather`：`depth: 0`、`order: 504`（纯底盘模式与天象软开关关闭时均保留桥接槽启用，用于输出基础天气预报底盘）
   - `creature`：`order: 505`
   - `extensions`：`order: 506`
   - `material`：`order: 507`
-  - `book`：`order: 508`，`astaria_book_inject.text` 对应 `<world_books>`；非 `<books_info>` 生物披露标签，不进入后续可见正文扫描。
+  - `bookShop`：`order: 508`，`astaria_book_shop_inject.text` 对应独立书店在架目录 `<world_book_shop>` 与次轮购书/追刊意图 `<book_shop_prompt>`（`ownerDomainId: 'book'`，不占共享被动蓝灯预算）
+  - `book`：`order: 509`，`astaria_book_inject.text` 对应被动虚拟蓝灯唤醒 `<world_books>`；非 `<books_info>` 生物披露标签，不进入后续可见正文扫描。
 - **六位一体六项自由开关与天象软开关（方案 A）**（`src/storageAdapter.js`、`src/poolCodexService.js`、`src/codexPresentationService.js`、`src/floraMaterialPool.js`、`src/turnCoordinator.js`、`src/engine.js`、`src/bridge.js`、`src/injectionRegistry.js`、`src/turnEnvironmentService.js`、`src/turnRuntimeOperations.js`）：
   - `api.pool.setDomainEnabled(id, enabled)` 与 `isDomainEnabled(id)` 完整支持 `weather` / `creature` / `plant` / `material` / `phenology` / `book` 六大独立开关（全新环境默认全开，`weather` 由 `WEATHER_ENABLED_KEY = '__astaria_weather_enabled__'` 持久化，`creature` 默认启用并保留已有显式配置；`plant` 与 `material` 持久化于 `__astaria_domain_material_pool__` 的 `plantEnabled` / `materialEnabled` 子字段，兼容仅含 `enabled` 的旧存档，外层 `material.enabled` 派生为 `Boolean(plantEnabled || materialEnabled)`）。
   - **天象软开关（方案 A）**：关闭 `weather` 时不再抛出 `Weather chassis is always enabled`；基础天气预报底盘（晴阴雨雪、体感/湿风、三轴演算、三日预报 `todayPeriods`/`forecastNext`/`forecast` 及 `<weather_current>` 基础段）**始终保留运行与输出**（`createWeatherDomain()` 声明 `injectionSlot.allowWhenDomainDisabled: true`）；仅关闭特殊天象抽样（大区奇观/微观瞬间/星穹/全大陆共鸣）、局部偶遇、`<weather_lore>` 注入、虚拟蓝灯与天象新增点亮收录，静态天象图鉴仍可浏览。
@@ -235,7 +241,7 @@
 1. `store`（`turnRuntimeActions.js:316`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
 2. `domains`（`turnRuntimeOperations.js:131`）：领域列表、评估状态 `getEvaluatedState`、`triggerNearInspection` 等
 3. `pool`（`codexPresentationService.js:160`）：条目权重模式（`normal / up / down`）与静默开关读写
-4. `codex`（`codexPresentationService.js:257`）：`getDomainCodex`（含 `sectionFloors` / `imageUnmasked`）、手动补录/撤回、次轮提示队列；`codex.memo` 暴露手账读写、贴纸、归档与跨档同步薄 API，前端 `memoBook.js` 不直连 `memoStorage`
+4. `codex`（`codexPresentationService.js:257`）：`getDomainCodex`（含 `sectionFloors` / `imageUnmasked`）、手动补录/撤回、次轮提示队列；`getBookShopIntent / queueBookShopIntent / clearBookShopIntent` 管理独立于手账的购书/追刊次轮意图；`codex.memo` 暴露手账读写、贴纸、归档与跨档同步薄 API，前端 `memoBook.js` 不直连 `memoStorage`
    - 植物单条：`codex.getEntryPresentation({domain:'plant',entryId})`（也支持 `{domain:'creature', subkind:'plant', entryId}`）的 `probFrac` 是本轮实际野外随机触发概率（`0..1`），`poolShare` 是条件权重占比，`wildAppearChance` 是当轮远景触发率，`randomPoolEligible` 是分母成员资格；`probabilityReason` 取 `wild_random / wild_gate_closed / not_in_random_pool / impact_guaranteed`，必现另读 `guaranteedHere`。静态条目（含材料）保留 `probFrac:null`；待评估或可入池但此轮不抽时为 `0`。`terrainAffinity` 为 `{matched,multiplier,requested,required,requiredLabels,unresolved}`，没有评估行时为 `null`。显示优先使用中文 `requiredLabels` 或中文作者原词 `requested`；`required` 保留内部 tag，不作玩家文案。
    - 魔物单条：`poolSource` 为 `companion / wild / codex_only`。伴生条目只从伴生轨投影 `probFrac === companionProbability` 与 `activeHere === companionEligible`，并提供 `companionWeight`、`companionReason`（可为 `null`，否则是门控原因，例如 `geography / physical / site / cooldown / disabled / muted / occupied / zero_weight`；`not_evaluated` 表示无轨道行）。不可回退到野生行；仅图鉴仍为 `probFrac:null`。魔物与植物的 `authoredGeo:{regions,subRegions,places,macroScopes}` 保留分层原词，不添加推断的父大区；显式 `全大陆` 单列到 `macroScopes`。这些输出及嵌套数组均深度冻结。
    - 统一生物雷达：魔物各轨（含仅图鉴、待机、无评估行）均有冻结 `radarView:{regionName,axes,gates,formula,tips}`。`axes` 三轴各有 `{current,min,max,ok}`；`gates` 固定 `geography / site / size / period`，项为 `{id,label,ok,detail}`。`null` 表示没有可验证的读数或门控结果；无评估行不伪造抽样概率。地域首选作者原词，提示列明地域、时段、休眠和适用站点。不从主池为伴生回补概率。
@@ -249,7 +255,7 @@
 **书籍只读接口**：`opts.api.domains.getCatalog('book')` → `{ all, books, enabled, byId }`（`all` 和 `books` 同一完整数组；`enabled` 为启用数组）；`opts.api.codex.getDomainCodex('book')` → `{ books, occultEnabled, … }`。均深度冻结，当前快照变更后重新查询，旧 DTO 不随日期改写。`occultNote` 保留作者原文；有效开关 `occultEnabled` 为假或值为「无」时图鉴不展示定性栏。条目字段：
 
 - 身份和来源：`id`（编号字符串，保留前导零）、`codexId`、`name`、`aliases[]`、`enabled`、`disabled`、`backstory`、`sourceWorld`、`sourceType`（`packed / standalone`）、`sourceUid`、`sourceKey`、`diagnostics[]`。
-- 分类和调度：`category`、`macroCategory`、`subCategory`、`infoTier`、`publishSchedule`（原字符串）、`isPeriodical`、`isPublishedToday`、`refreshMode`、`rarityWeight`、`relatedTerms[]`、`admission.onDemandEligible`、`regions[] / subRegions[] / places[] / biomes[]`、`geoScope`。
+- 分类和调度：`category`、`macroCategory`、`subCategory`、`infoTier`、`publishSchedule`（原字符串）、`isPeriodical`、`isPurchasable`、`isPublishedToday`、`isPublishedTodayHere`、`isPublishPendingToday`、`publishReleaseClock`、`refreshMode`、`rarityWeight`、`relatedTerms[]`、`admission.onDemandEligible`、`regions[] / subRegions[] / places[] / biomes[]`、`geoScope`。
 - 正文和版本：`bindings[{name, quality}]`、`appearance`、`bindingAppearances[版本名]`、`occultNote`、`coreDefinition`、`publicSummary`、`hiddenSummary`、`chapters[{title, text}]`、`readingGain`、`imageUrl`、`imageUrls[]`。无需前端再次解析或计算刊期。
 
 ### 4.1 工坊制作台导入、导出与保存（`authoringRegistry.js` / `devEditor.js`）

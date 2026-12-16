@@ -1,4 +1,4 @@
-const { BOOK_INJECTION_SLOT } = require('./injectionRegistry');
+const { BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT } = require('./injectionRegistry');
 const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
@@ -735,6 +735,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     }) : {
       [VAR_INJECT]: injectObj,
       ...(chatVars[BOOK_INJECTION_SLOT.varKey] ? { [BOOK_INJECTION_SLOT.varKey]: { msgId, text: '' } } : {}),
+      ...(chatVars[BOOK_SHOP_SLOT.varKey] ? { [BOOK_SHOP_SLOT.varKey]: { msgId, text: '' } } : {}),
       ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})
     };
     if(evaluated){
