@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-6380efd4';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-4bead857';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -1035,7 +1035,9 @@ const xsmYamlLexicon = (() => {
       A(g,'出现城市-区域|出现城市/区域|常见地带|显现地带','text','locationInRegion');
       A(g,'出现地貌|栖息地貌|栖息地|常见地带','enums','terrainTags',en('tag'));
     }else{
-      E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');A('','现象组','text','phenologyGroup');A(g,'出现时间','text','appearTimeText');A(q,'现象组','text','phenologyGroup');
+      E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');
+      A(g,'出现日期','scheduleDate','appearDateText');A(g,'星期','scheduleWeekday','appearWeekdayText');A(g,'时刻','scheduleClock','appearClockText');A(g,'出现时间','scheduleLegacy','appearTimeText');
+      A(q,'现象组','text','phenologyGroup');
       A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
       L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
       A(q,'基础权重|稀有权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
@@ -2013,11 +2015,20 @@ function vaultRollbackJournal(rows, cutoff) {
 }
 
 function vaultEmptyBookShopIntent() {
-  return { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, at: 0 };
+  return { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, consumedAtFloor: null, at: 0 };
 }
 
-function normalizeBookShopIntent(raw) {
-  if (!vaultRecord(raw) || raw.active !== true) return null;
+function normalizeBookShopIntent(raw, options = {}) {
+  if (!vaultRecord(raw)) return null;
+  const includeConsumed = Boolean(options?.includeConsumed);
+  const rawConsumed = raw.consumedAtFloor;
+  const consumedAtFloor = (
+    rawConsumed !== null && rawConsumed !== undefined && rawConsumed !== '' &&
+    Number.isSafeInteger(Number(rawConsumed)) && Number(rawConsumed) >= 0
+  ) ? Number(rawConsumed) : null;
+  if (raw.active !== true) {
+    if (!includeConsumed || consumedAtFloor == null) return null;
+  }
   const mode = raw.mode === 'latest' ? 'latest' : (raw.mode === 'pickup' ? 'pickup' : (raw.mode === 'buy' ? 'buy' : ''));
   const entryId = String(raw.entryId ?? raw.id ?? raw.codexId ?? '').trim();
   const id = String(raw.id ?? '').trim();
@@ -2026,7 +2037,17 @@ function normalizeBookShopIntent(raw) {
   if (!mode || (!entryId && !id && !codexId && !name)) return null;
   const requestedAtFloor = Number.isSafeInteger(Number(raw.requestedAtFloor)) ? Number(raw.requestedAtFloor) : -1;
   const at = Number.isFinite(Number(raw.at)) ? Number(raw.at) : 0;
-  return { active: true, mode, entryId: entryId || id || codexId || name, id, codexId, name, requestedAtFloor, at };
+  return {
+    active: raw.active === true && consumedAtFloor == null,
+    mode,
+    entryId: entryId || id || codexId || name,
+    id,
+    codexId,
+    name,
+    requestedAtFloor,
+    consumedAtFloor,
+    at
+  };
 }
 
 function loadBookShopIntent(host) {
@@ -2039,7 +2060,7 @@ function loadBookShopIntent(host) {
 
 function saveBookShopIntent(host, payload) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const next = normalizeBookShopIntent({ ...payload, active: true, at: Number.isFinite(Number(payload?.at)) ? Number(payload.at) : Date.now() });
+  const next = normalizeBookShopIntent({ ...payload, active: true, consumedAtFloor: null, at: Number.isFinite(Number(payload?.at)) ? Number(payload.at) : Date.now() });
   if (!next) return null;
   if (typeof h.insertOrAssignVariables === 'function') {
     h.insertOrAssignVariables({ [BOOK_SHOP_INTENT_KEY]: next }, { type: 'chat' });
@@ -2057,9 +2078,13 @@ function clearBookShopIntent(host) {
 }
 
 function vaultRollbackBookShopIntent(raw, cutoff) {
-  const intent = normalizeBookShopIntent(raw);
-  if (intent && Number.isSafeInteger(intent.requestedAtFloor) && intent.requestedAtFloor > cutoff) {
+  const record = normalizeBookShopIntent(raw, { includeConsumed: true });
+  if (!record) return undefined;
+  if (Number.isSafeInteger(record.requestedAtFloor) && record.requestedAtFloor > cutoff) {
     return vaultEmptyBookShopIntent();
+  }
+  if (record.consumedAtFloor != null && record.consumedAtFloor > cutoff) {
+    return { ...record, active: true, consumedAtFloor: null };
   }
 }
 
@@ -2694,15 +2719,15 @@ function parseWorldTime(raw) {
   const eraMatch=/^([\p{Script=Han}A-Za-z]{1,8})纪元\s*/u.exec(body);
   const era=eraMatch?.[1] || '复兴';
   if(eraMatch)body=body.slice(eraMatch[0].length);
-  const chinese=/^(?:(\d+)\s*年\s*(?:[-/.·]\s*)?)?(\d{1,2})\s*月\s*(?:[-/.·]\s*)?(\d{1,2})\s*日/.exec(body);
+  const chinese=/^(?:(\d+)\s*年\s*(?:[-–—－/.·]\s*)?)?(\d{1,2})\s*月\s*(?:[-–—－/.·]\s*)?(\d{1,2})\s*日/.exec(body);
   const digits=!chinese&&/^(\d+)(?:\s*([-/.·])\s*(\d{1,2})\s*\2\s*(\d{1,2})|\s+(\d{1,2})\s+(\d{1,2}))(?!\d)/.exec(body);
   if(!chinese&&!digits)return null;
   const year=Number(chinese?chinese[1]||488:digits[1]);
   const month=Number(chinese?chinese[2]:digits[3]||digits[5]);
   const rawDay=Number(chinese?chinese[3]:digits[4]||digits[6]);
   const tail=body.slice((chinese||digits)[0].length);
-  const clock=/^\s*(?:[-/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
-  if(!clock||/[\-/.·]\s*$/.test(tail))return null;
+  const clock=/^\s*(?:[-–—－/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-–—－/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
+  if(!clock||/[-–—－/.·]\s*$/.test(tail))return null;
   const hasExplicitClock = clock[2] != null;
   const hour=hasExplicitClock?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
   const minute=Number(clock[3]||0);
@@ -2926,6 +2951,446 @@ function getCelestialState(parsed, opts) {
     arcticWhiteNight,
     eternalNight
   };
+}
+
+const CALENDAR_PERIOD_MINUTE_RANGES = Object.freeze({
+  morning: [[5 * 60, 10 * 60 + 59]],
+  noon: [[11 * 60, 16 * 60 + 59]],
+  dusk: [[17 * 60, 19 * 60 + 59]],
+  night: [[20 * 60, 23 * 60 + 59], [0, 4 * 60 + 59]]
+});
+
+const CALENDAR_UNRESTRICTED_RE = /^(?:不限|全年|全天|全周|每天|每日|无|none|[-—–])$/i;
+const CALENDAR_DAY_SEP_SRC = '(?:[-–—－/.·]\\s*)?';
+
+function calendarNormalizeScheduleInput(rawText) {
+  return String(rawText ?? '')
+    .trim()
+    .replace(/［/g, '[')
+    .replace(/］/g, ']')
+    .replace(/：/g, ':')
+    .replace(/，/g, ',')
+    .replace(/～/g, '~')
+    .replace(/－/g, '-');
+}
+
+function calendarSplitScheduleWindows(text) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '[') depth++;
+    else if (ch === ']' && depth > 0) depth--;
+    else if (depth === 0 && (ch === '、' || ch === ';' || ch === '；')) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function parseCalendarClockWindow(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  if (CALENDAR_UNRESTRICTED_RE.test(raw)) {
+    return { valid: true, hasConstraint: false, raw };
+  }
+  const normalized = calendarNormalizeScheduleInput(raw);
+  const chunks = calendarSplitScheduleWindows(normalized);
+  if (!chunks.length) {
+    return { valid: false, error: '时刻区间格式须为 [HH:MM, HH:MM] 或 HH:MM-HH:MM', raw };
+  }
+  const windows = [];
+  for (const chunk of chunks) {
+    const bracketed = /^\[\s*([^\]]*)\s*\]$/.exec(chunk);
+    if (!bracketed && /[\[\]]/.test(chunk)) {
+      return { valid: false, error: '时刻区间方括号必须成对闭合', raw };
+    }
+    const inner = bracketed ? bracketed[1].trim() : chunk;
+    const match = /^(\d{1,2}):(\d{2})\s*(?:,|[-–—~至到])\s*(\d{1,2}):(\d{2})$/.exec(inner);
+    if (!match) {
+      return { valid: false, error: '时刻区间格式须为 [HH:MM, HH:MM] 或 HH:MM-HH:MM', raw };
+    }
+    const sh = Number(match[1]), sm = Number(match[2]);
+    const eh = Number(match[3]), em = Number(match[4]);
+    if (sh < 0 || sh > 23 || sm < 0 || sm > 59 || eh < 0 || eh > 23 || em < 0 || em > 59) {
+      return { valid: false, error: '时刻超出 00:00–23:59 合法范围', raw };
+    }
+    const startMin = sh * 60 + sm;
+    const endMin = eh * 60 + em;
+    windows.push({ startMin, endMin, overnight: startMin > endMin });
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    clockWindow: windows[0],
+    clockWindows: windows,
+    raw
+  };
+}
+
+function parseCalendarWeekdayExpr(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  if (CALENDAR_UNRESTRICTED_RE.test(raw)) {
+    return { valid: true, hasConstraint: false, raw };
+  }
+  const normalized = calendarNormalizeScheduleInput(raw);
+  if (/[\[\]]/.test(normalized)) {
+    return { valid: false, error: '星期字段不可包含时刻区间，请填写在「时刻」字段', raw };
+  }
+  const tokens = normalized.split(/[、,;；/／\s]+/).map(s => s.trim()).filter(Boolean);
+  if (!tokens.length) {
+    return { valid: false, error: '星期字段内容为空', raw };
+  }
+  const weekdays = new Set();
+  const normDay = ch => (ch === '天' ? '日' : ch);
+  for (const token of tokens) {
+    const rangeMatch = /^(?:星期|周|礼拜)([一二三四五六日天])\s*[~至到\-–—]\s*(?:星期|周|礼拜)?([一二三四五六日天])$/.exec(token);
+    if (rangeMatch) {
+      const startIdx = WEEKDAYS.indexOf(normDay(rangeMatch[1]));
+      const endIdx = WEEKDAYS.indexOf(normDay(rangeMatch[2]));
+      if (startIdx < 0 || endIdx < 0) {
+        return { valid: false, error: `无法解析星期范围：${token}`, raw };
+      }
+      let idx = startIdx;
+      for (let step = 0; step < 7; step++) {
+        weekdays.add(WEEKDAYS[idx]);
+        if (idx === endIdx) break;
+        idx = (idx + 1) % 7;
+      }
+      continue;
+    }
+    const singleMatch = /^(?:星期|周|礼拜)([一二三四五六日天])$/.exec(token);
+    if (singleMatch) {
+      weekdays.add(normDay(singleMatch[1]));
+      continue;
+    }
+    return { valid: false, error: `无法解析星期片段：${token}`, raw };
+  }
+  if (!weekdays.size) {
+    return { valid: false, error: '星期字段未解析出有效星期条件', raw };
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    weekdays: [...weekdays],
+    raw
+  };
+}
+
+function parseCalendarAppearDateExpr(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  if (CALENDAR_UNRESTRICTED_RE.test(raw)) {
+    return { valid: true, hasConstraint: false, raw };
+  }
+  const normalized = calendarNormalizeScheduleInput(raw);
+  if (/[\[\]]/.test(normalized)) {
+    return { valid: false, error: '出现日期不可包含时刻区间，请填写在「时刻」字段', raw };
+  }
+  const tokens = normalized.split(/[、,;；]+/).map(s => s.trim()).filter(Boolean);
+  if (!tokens.length) {
+    return { valid: false, error: '出现日期内容为空', raw };
+  }
+  const months = new Set();
+  const monthDays = [];
+  const monthDayKeys = new Set();
+  const daysOfMonth = new Set();
+
+  const addMonthDay = (m, d) => {
+    const key = `${m}-${d}`;
+    if (!monthDayKeys.has(key)) {
+      monthDayKeys.add(key);
+      monthDays.push({ month: m, day: d });
+    }
+  };
+
+  const monthRangeRe = /^(\d{1,2})\s*月?\s*[~至到\-–—]\s*(\d{1,2})\s*月$/;
+  const crossMonthDayRangeRe = new RegExp(`^(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]\\s*[~至到\\-–—]\\s*(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]$`);
+  const sameMonthDayRangeRe = new RegExp(`^(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})(?:\\s*[日号]\\s*[~至到\\-–—]|\\s*[~至到])\\s*(\\d{1,2})\\s*[日号]$`);
+  const singleMonthDayRe = new RegExp(`^(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]$`);
+  const monthlyDayRangeRe = new RegExp(`^每月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})(?:\\s*[日号]\\s*[~至到\\-–—]|\\s*[~至到])\\s*(\\d{1,2})\\s*[日号]$`);
+  const monthlyDayRe = new RegExp(`^每月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]$`);
+  const singleMonthRe = /^(\d{1,2})\s*月$/;
+
+  for (const token of tokens) {
+    if (/^(?:星期|周|礼拜)[一二三四五六日天]/.test(token)) {
+      return { valid: false, error: '出现日期仅填写月份或日期，星期请填写在「星期」字段', raw };
+    }
+    const mr = monthRangeRe.exec(token);
+    if (mr) {
+      const a = Number(mr[1]), b = Number(mr[2]);
+      if (a < 1 || a > 12 || b < 1 || b > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      let cur = a;
+      for (let step = 0; step < 12; step++) {
+        months.add(cur);
+        if (cur === b) break;
+        cur = (cur % 12) + 1;
+      }
+      continue;
+    }
+    const cmdr = crossMonthDayRangeRe.exec(token);
+    if (cmdr) {
+      const m1 = Number(cmdr[1]), d1 = Number(cmdr[2]), m2 = Number(cmdr[3]), d2 = Number(cmdr[4]);
+      if (m1 < 1 || m1 > 12 || m2 < 1 || m2 > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      if (d1 < 1 || d1 > 30 || d2 < 1 || d2 > 30) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      const startIdx = (m1 - 1) * 30 + (d1 - 1);
+      const endIdx = (m2 - 1) * 30 + (d2 - 1);
+      let cur = startIdx;
+      for (let step = 0; step < 360; step++) {
+        addMonthDay(Math.floor(cur / 30) + 1, (cur % 30) + 1);
+        if (cur === endIdx) break;
+        cur = (cur + 1) % 360;
+      }
+      continue;
+    }
+    const smdr = sameMonthDayRangeRe.exec(token);
+    if (smdr) {
+      const m = Number(smdr[1]), d1 = Number(smdr[2]), d2 = Number(smdr[3]);
+      if (m < 1 || m > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      if (d1 < 1 || d1 > 30 || d2 < 1 || d2 > 30 || d1 > d2) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      for (let d = d1; d <= d2; d++) addMonthDay(m, d);
+      continue;
+    }
+    const md = singleMonthDayRe.exec(token);
+    if (md) {
+      const m = Number(md[1]), d = Number(md[2]);
+      if (m < 1 || m > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      if (d < 1 || d > 30) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      addMonthDay(m, d);
+      continue;
+    }
+    const mdr = monthlyDayRangeRe.exec(token);
+    if (mdr) {
+      const d1 = Number(mdr[1]), d2 = Number(mdr[2]);
+      if (d1 < 1 || d1 > 30 || d2 < 1 || d2 > 30 || d1 > d2) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      for (let d = d1; d <= d2; d++) daysOfMonth.add(d);
+      continue;
+    }
+    const dm = monthlyDayRe.exec(token);
+    if (dm) {
+      const d = Number(dm[1]);
+      if (d < 1 || d > 30) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      daysOfMonth.add(d);
+      continue;
+    }
+    const mo = singleMonthRe.exec(token);
+    if (mo) {
+      const m = Number(mo[1]);
+      if (m < 1 || m > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      months.add(m);
+      continue;
+    }
+    return { valid: false, error: `无法解析出现日期片段：${token}`, raw };
+  }
+
+  if (monthDays.length && daysOfMonth.size) {
+    return { valid: false, error: '出现日期不可同时混写具体月日与每月几日', raw };
+  }
+  const hasConstraint = Boolean(months.size || monthDays.length || daysOfMonth.size);
+  if (!hasConstraint) {
+    return { valid: false, error: '出现日期未解析出有效日期条件', raw };
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    ...(months.size ? { months: [...months] } : {}),
+    ...(monthDays.length ? { monthDays } : {}),
+    ...(daysOfMonth.size ? { daysOfMonth: [...daysOfMonth].sort((a, b) => a - b) } : {}),
+    raw
+  };
+}
+
+function parseCalendarAppearTimeLegacy(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  const normalized = calendarNormalizeScheduleInput(raw);
+  let clockWindow = null;
+  let clockWindows = null;
+  let datePart = normalized;
+  const bracketMatch = /\[([^\]]*)\]\s*$/.exec(normalized);
+  if (bracketMatch) {
+    const parsedClock = parseCalendarClockWindow(`[${bracketMatch[1]}]`);
+    if (!parsedClock || !parsedClock.valid) {
+      return { valid: false, error: parsedClock?.error || '出现时间时刻区间格式须为 [HH:MM, HH:MM]', raw };
+    }
+    clockWindow = parsedClock.clockWindow;
+    clockWindows = parsedClock.clockWindows;
+    datePart = normalized.slice(0, bracketMatch.index).trim();
+  }
+  if (/[\[\]]/.test(datePart)) {
+    return { valid: false, error: '出现时间时刻区间仅可置于末尾且须成对闭合（多段请拆分为「出现日期」与「时刻」字段）', raw };
+  }
+  let dateResult = null;
+  let weekdayResult = null;
+  if (datePart) {
+    const tokens = datePart.split(/[、,;；]+/).map(s => s.trim()).filter(Boolean);
+    const hasWeekday = tokens.some(t => /^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+    const hasDate = tokens.some(t => !/^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+    if (hasWeekday && hasDate) {
+      const monthOnly = tokens.filter(t => !/^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+      const weekOnly = tokens.filter(t => /^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+      const parsedDate = parseCalendarAppearDateExpr(monthOnly.join('、'));
+      if (!parsedDate?.valid) return { valid: false, error: parsedDate?.error || '出现时间日期片段无效', raw };
+      if (parsedDate.monthDays?.length || parsedDate.daysOfMonth?.length) {
+        return { valid: false, error: '出现时间第二层不可同时混写日期与周几', raw };
+      }
+      const parsedWk = parseCalendarWeekdayExpr(weekOnly.join('、'));
+      if (!parsedWk?.valid) return { valid: false, error: parsedWk?.error || '出现时间星期片段无效', raw };
+      dateResult = parsedDate;
+      weekdayResult = parsedWk;
+    } else if (hasWeekday) {
+      weekdayResult = parseCalendarWeekdayExpr(datePart);
+      if (!weekdayResult?.valid) return { valid: false, error: weekdayResult?.error || '出现时间星期片段无效', raw };
+    } else {
+      dateResult = parseCalendarAppearDateExpr(datePart);
+      if (!dateResult?.valid) return { valid: false, error: dateResult?.error || '出现时间日期片段无效', raw };
+    }
+  }
+  const hasConstraint = Boolean(
+    dateResult?.months?.length || dateResult?.monthDays?.length || dateResult?.daysOfMonth?.length ||
+    weekdayResult?.weekdays?.length || clockWindow
+  );
+  if (!hasConstraint) {
+    return { valid: false, error: '出现时间未解析出有效时间条件', raw };
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    ...(dateResult?.months?.length ? { months: dateResult.months } : {}),
+    ...(dateResult?.monthDays?.length ? { monthDays: dateResult.monthDays } : {}),
+    ...(dateResult?.daysOfMonth?.length ? { daysOfMonth: dateResult.daysOfMonth } : {}),
+    ...(weekdayResult?.weekdays?.length ? { weekdays: weekdayResult.weekdays } : {}),
+    ...(clockWindow ? { clockWindow, clockWindows } : {}),
+    raw
+  };
+}
+
+function compileCalendarSchedule({ dateText = '', weekdayText = '', clockText = '', legacyText = '' } = {}) {
+  const cleanDate = String(dateText ?? '').trim();
+  const cleanWeekday = String(weekdayText ?? '').trim();
+  const cleanClock = String(clockText ?? '').trim();
+  const cleanLegacy = String(legacyText ?? '').trim();
+  if (!cleanDate && !cleanWeekday && !cleanClock && !cleanLegacy) return null;
+
+  const errors = [];
+  let base = null;
+  if (cleanLegacy) {
+    base = parseCalendarAppearTimeLegacy(cleanLegacy);
+    if (base && !base.valid) errors.push({ fieldPath: '出现时间', error: base.error });
+  }
+  let parsedDate = null;
+  if (cleanDate) {
+    parsedDate = parseCalendarAppearDateExpr(cleanDate);
+    if (parsedDate && !parsedDate.valid) errors.push({ fieldPath: '出现日期', error: parsedDate.error });
+  }
+  let parsedWeekday = null;
+  if (cleanWeekday) {
+    parsedWeekday = parseCalendarWeekdayExpr(cleanWeekday);
+    if (parsedWeekday && !parsedWeekday.valid) errors.push({ fieldPath: '星期', error: parsedWeekday.error });
+  }
+  let parsedClock = null;
+  if (cleanClock) {
+    parsedClock = parseCalendarClockWindow(cleanClock);
+    if (parsedClock && !parsedClock.valid) errors.push({ fieldPath: '时刻', error: parsedClock.error });
+  }
+  if (errors.length) {
+    return {
+      valid: false,
+      error: errors[0].error,
+      fieldPath: errors[0].fieldPath,
+      errors,
+      raw: [cleanDate, cleanWeekday, cleanClock, cleanLegacy].filter(Boolean).join(' | ')
+    };
+  }
+
+  const months = parsedDate?.hasConstraint ? parsedDate.months : (!cleanDate ? base?.months : undefined);
+  const monthDays = parsedDate?.hasConstraint ? parsedDate.monthDays : (!cleanDate ? base?.monthDays : undefined);
+  const daysOfMonth = parsedDate?.hasConstraint ? parsedDate.daysOfMonth : (!cleanDate ? base?.daysOfMonth : undefined);
+  const weekdays = parsedWeekday?.hasConstraint ? parsedWeekday.weekdays : (!cleanWeekday ? base?.weekdays : undefined);
+  const clockWindows = parsedClock?.hasConstraint ? parsedClock.clockWindows : (!cleanClock ? base?.clockWindows : undefined);
+  const clockWindow = clockWindows?.[0] || (!cleanClock ? base?.clockWindow : undefined);
+  const hasConstraint = Boolean(months?.length || monthDays?.length || daysOfMonth?.length || weekdays?.length || clockWindow);
+
+  return {
+    valid: true,
+    hasConstraint,
+    ...(months?.length ? { months } : {}),
+    ...(monthDays?.length ? { monthDays } : {}),
+    ...(daysOfMonth?.length ? { daysOfMonth } : {}),
+    ...(weekdays?.length ? { weekdays } : {}),
+    ...(clockWindow ? { clockWindow, ...(clockWindows?.length ? { clockWindows } : {}) } : {}),
+    ...(cleanDate ? { appearDateText: cleanDate } : {}),
+    ...(cleanWeekday ? { appearWeekdayText: cleanWeekday } : {}),
+    ...(cleanClock ? { appearClockText: cleanClock } : {}),
+    raw: [cleanDate, cleanWeekday, cleanClock, cleanLegacy].filter(Boolean).join(' | ')
+  };
+}
+
+function calendarClockWindowMatches(win, time) {
+  if (!win || !time) return true;
+  const { startMin, endMin, overnight } = win;
+  if (time.hasExplicitClock === true && Number.isFinite(Number(time.hour))) {
+    const curMin = Number(time.hour) * 60 + (Number.isFinite(Number(time.minute)) ? Number(time.minute) : 0);
+    return overnight ? (curMin >= startMin || curMin <= endMin) : (curMin >= startMin && curMin <= endMin);
+  }
+  const periodRanges = CALENDAR_PERIOD_MINUTE_RANGES[time.periodId] || [];
+  const winRanges = overnight ? [[startMin, 1439], [0, endMin]] : [[startMin, endMin]];
+  return periodRanges.some(([ps, pe]) => winRanges.some(([ws, we]) => Math.max(ps, ws) <= Math.min(pe, we)));
+}
+
+function evaluateCalendarSchedule(schedule, view) {
+  if (!schedule) return true;
+  if (!schedule.valid) return false;
+  if (schedule.hasConstraint === false) return true;
+  if (view?.timeProvisional === true) return false;
+  const t = view?.time;
+  if (!t) return false;
+  const month = Number(t.month);
+  // Use raw day for fixed-date matching so Gregorian day=31 does not duplicate day=30 fixed phenology.
+  const exactDay = t.day != null ? Number(t.day) : (t.canonicalDay != null ? Number(t.canonicalDay) : null);
+  const weekdayChar = t.weekdayChar || '';
+
+  if (schedule.months?.length && !schedule.months.includes(month)) return false;
+  if (schedule.monthDays?.length) {
+    if (exactDay == null || !schedule.monthDays.some(md => md.month === month && md.day === exactDay)) return false;
+  }
+  if (schedule.daysOfMonth?.length) {
+    if (exactDay == null || !schedule.daysOfMonth.includes(exactDay)) return false;
+  }
+  if (schedule.weekdays?.length) {
+    if (!weekdayChar || !schedule.weekdays.includes(weekdayChar)) return false;
+  }
+  const windows = Array.isArray(schedule.clockWindows) && schedule.clockWindows.length
+    ? schedule.clockWindows
+    : (schedule.clockWindow ? [schedule.clockWindow] : []);
+  if (windows.length && !windows.some(win => calendarClockWindowMatches(win, t))) {
+    return false;
+  }
+  return true;
 }
 
 // ---- regions.js ----
@@ -3945,7 +4410,7 @@ function poolAdmResolve(entry,domainSpec={}){
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
-const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组'};
+const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现日期':'出现日期','星期':'星期','时刻':'时刻','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
 const xsmYamlBadKey=k=>['__proto__','constructor','prototype','<<'].includes(k);
 const xsmYamlHeader=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
@@ -4099,6 +4564,39 @@ function parseSafeNaturalYaml(split){
 
 const xsmYamlNumber='[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
 const xsmYamlScalar=n=>n?.kind==='scalar'?n.text:undefined;
+const xsmYamlClockScalarRe=/^\d{1,2}[:：]\d{2}$/;
+function xsmYamlScheduleText(node,kind){
+  if(node?.kind==='scalar')return String(node.text||'').trim();
+  if(node?.kind==='list'){
+    const items=node.items||[];
+    if(!items.length)return '';
+    if(kind==='scheduleClock'||kind==='scheduleLegacy'){
+      if(items.length===2&&items.every(x=>x?.kind==='scalar'&&xsmYamlClockScalarRe.test(String(x.text||'').trim()))){
+        return `[${items[0].text.trim()}, ${items[1].text.trim()}]`;
+      }
+      const chunks=[];
+      for(const it of items){
+        if(it?.kind==='scalar'){
+          const t=String(it.text||'').trim();
+          if(t)chunks.push(t);
+        }else if(it?.kind==='list'&&it.items?.length===2&&it.items.every(x=>x?.kind==='scalar'&&xsmYamlClockScalarRe.test(String(x.text||'').trim()))){
+          chunks.push(`[${it.items[0].text.trim()}, ${it.items[1].text.trim()}]`);
+        }else{
+          return undefined;
+        }
+      }
+      return chunks.join('、');
+    }
+    if(items.every(x=>x?.kind==='scalar'))return items.map(x=>String(x.text||'').trim()).filter(Boolean).join('、');
+  }
+  return undefined;
+}
+function xsmYamlValidateSchedule(kind,raw){
+  if(kind==='scheduleDate')return parseCalendarAppearDateExpr(raw);
+  if(kind==='scheduleWeekday')return parseCalendarWeekdayExpr(raw);
+  if(kind==='scheduleClock')return parseCalendarClockWindow(raw);
+  return parseCalendarAppearTimeLegacy(raw);
+}
 const xsmYamlEqual=(a,b)=>a===b||a&&b&&typeof a==='object'&&typeof b==='object'&&Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>xsmYamlOwn(b,k)&&xsmYamlEqual(a[k],b[k]));
 const xsmYamlGet=(o,path)=>path.reduce((v,k)=>xsmYamlOwn(v,k)?v[k]:undefined,o);
 function xsmYamlSet(o,path,value){for(const k of path.slice(0,-1))o=o[k]??={};o[path.at(-1)]=value;}
@@ -4204,6 +4702,19 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
       case 'interval':return readInterval(n,p,s);
       case 'number':case 'delta':return number(n,p,s,s.kind==='delta');
       case 'text':return xsmYamlScalar(n)??(badEnum(n,p),undefined);
+      case 'scheduleDate':case 'scheduleWeekday':case 'scheduleClock':case 'scheduleLegacy':{
+        const raw=xsmYamlScheduleText(n,s.kind);
+        if(!raw){
+          report('INVALID_APPEAR_SCHEDULE',n,p,`「${p}」缺少有效时间表达式。`,s.kind==='scheduleClock'?'例如 [14:00, 16:00] 或 14:00-16:00。':s.kind==='scheduleWeekday'?'例如 周六、周日 或 星期一~星期五。':'例如 8月、11~1月 或 3月1日、6月1日（每月1–30日）。');
+          return undefined;
+        }
+        const parsed=xsmYamlValidateSchedule(s.kind,raw);
+        if(!parsed||!parsed.valid){
+          report('INVALID_APPEAR_SCHEDULE',n,p,parsed?.error||`「${p}」格式无效。`,s.kind==='scheduleClock'?'例如 [14:00, 16:00] 或 14:00-16:00。':s.kind==='scheduleWeekday'?'例如 周六、周日 或 星期一~星期五。':'例如 8月、11~1月 或 3月1日、6月1日（每月1–30日）。');
+          return undefined;
+        }
+        return raw;
+      }
       case 'texts':return words(n).filter(x=>typeof x==='string');
       case 'enum':case 'enums':{
         const v=enumValue(n,p,s.enumId,s.kind==='enums');
@@ -4509,7 +5020,7 @@ const xsmW3Fields={
   periods:['出现时段','触发时段','活动时段','显现时机','时段'], sky:['天色前提'],
   geo:['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带','排除大区','排除子区','排除城市/区域','排除地点'],
   weather:['天象层级','气象层级','气象图标','图标','三维约束'],
-  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势','出现时间','现象组'],
+  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势','出现日期','星期','时刻','出现时间','现象组'],
   creature:['作息偏好','三维偏好','体型档位','食性角色','社会习性'],
   resource:['稀有权重','基础权重','权重','来源生物','关联来源','影响','品质与层级'],
   plant:['植物分类','三维约束','三维偏好'], material:['材料分类']
@@ -4583,11 +5094,26 @@ function xsmYamlNormalizeW3(rows,domain,effectiveGeo,{report,unknown,readInterva
     put(tier,'天象层级',['tier'],enumValue(tier,WEATHER_TIER_CODES));
     put(icon,'图标',['iconLabel'],text(icon));
   }else if(domain==='phenology'){
-    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势'),appearTimeRow=first('出现时间'),groupRow=first('现象组');
+    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势'),
+      appearDateRow=first('出现日期'),appearWeekdayRow=first('星期'),appearClockRow=first('时刻'),appearTimeRow=first('出现时间'),groupRow=first('现象组');
     put(valence,'现象分类',['valence'],enumValue(valence,PHENO_VALENCE_CODES));
     put(severity,'现象烈度',['severity'],xsmYamlGet(PHENO_SEVERITY_CODES,[text(severity)]));
     put(volume,'现象归卷',['volume'],text(volume));
-    if(appearTimeRow&&text(appearTimeRow))put(appearTimeRow,'出现时间',['appearTimeText'],text(appearTimeRow),'gate');
+    for(const [row,label,targetKey,kind,tip] of [
+      [appearDateRow,'出现日期','appearDateText','scheduleDate','例如 8月、11~1月 或 3月1日、6月1日（每月1–30日）。'],
+      [appearWeekdayRow,'星期','appearWeekdayText','scheduleWeekday','例如 周六、周日 或 星期一~星期五。'],
+      [appearClockRow,'时刻','appearClockText','scheduleClock','例如 [14:00, 16:00] 或 14:00-16:00。'],
+      [appearTimeRow,'出现时间','appearTimeText','scheduleLegacy','建议拆分为「出现日期」「星期」「时刻」字段。']
+    ]){
+      const val=text(row);
+      if(!row||!val)continue;
+      const parsed=xsmYamlValidateSchedule(kind,val);
+      if(!parsed||!parsed.valid){
+        report('INVALID_APPEAR_SCHEDULE',row,label,parsed?.error||`「${label}」格式无效。`,tip);
+      }else{
+        put(row,label,[targetKey],val,'gate');
+      }
+    }
     if(groupRow&&text(groupRow)&&!/^(?:无|不限|none|-|—)$/i.test(text(groupRow)))put(groupRow,'现象组',['phenologyGroup'],text(groupRow),'pool');
     const gates=[],seen=new Set();
     for(const clause of text(trend).normalize('NFKC').split(/[+\/]/).map(x=>x.trim()).filter(Boolean)){
@@ -4688,6 +5214,7 @@ function xsmYamlFormatRule(domain,rule,geo){
       let v=xsmYamlGet(obj,s.target);
       if(domain==='phenology'&&parent==='环境条件'){
         if(s.label==='触发时段')continue;
+        if(s.label==='出现时间'&&(obj.appearDateText||obj.appearWeekdayText||obj.appearClockText))continue;
         if(s.label==='安全度'){if(v===undefined&&obj.safetyMax===undefined)continue;v=[v??0,obj.safetyMax??100];}
         if(s.label==='前置天气'||s.label==='前置天象'){
           const groups=obj.conditions?.weatherGroups;if(!Array.isArray(groups))continue;
@@ -7321,7 +7848,7 @@ function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(S
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
-const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现时间 现象组 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
+const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现日期 星期 时刻 出现时间 现象组 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
 for (const key of '出现大区 出现子区 出现城市-区域 出现城市/区域 出现地貌 栖息地貌 栖息地 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
 const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态']);
@@ -9466,151 +9993,12 @@ function phenoGeography(macro, subs, legacy) {
     regions, subRegions, excludedRegions, excludedSubRegions };
 }
 
-const PHENO_PERIOD_MINUTE_RANGES = Object.freeze({
-  morning: Object.freeze([[300, 659]]),
-  noon: Object.freeze([[660, 1019]]),
-  dusk: Object.freeze([[1020, 1199]]),
-  night: Object.freeze([[1200, 1439], [0, 299]])
-});
-
 function parsePhenologyAppearTime(rawText) {
-  const raw = String(rawText ?? '').trim();
-  if (!raw || /^(?:不限|全年|无|none|-|—)$/i.test(raw)) return null;
-  const normalized = raw
-    .replace(/［/g, '[').replace(/］/g, ']')
-    .replace(/，/g, ',').replace(/：/g, ':').replace(/～/g, '~');
-
-  let datePart = normalized;
-  let clockWindow = null;
-  const bracketMatch = /\[([^\]]*)\]\s*$/.exec(normalized);
-  if (bracketMatch) {
-    datePart = normalized.slice(0, bracketMatch.index).trim();
-    const clockMatch = /^\s*(\d{1,2})\s*:\s*(\d{2})\s*,\s*(\d{1,2})\s*:\s*(\d{2})\s*$/.exec(bracketMatch[1]);
-    if (!clockMatch) {
-      return { valid: false, error: '出现时间时刻区间格式须为 [HH:MM, HH:MM]', raw };
-    }
-    const sh = Number(clockMatch[1]), sm = Number(clockMatch[2]);
-    const eh = Number(clockMatch[3]), em = Number(clockMatch[4]);
-    if (sh < 0 || sh > 23 || sm < 0 || sm > 59 || eh < 0 || eh > 23 || em < 0 || em > 59) {
-      return { valid: false, error: '出现时间时刻超出 00:00–23:59 合法范围', raw };
-    }
-    const startMin = sh * 60 + sm;
-    const endMin = eh * 60 + em;
-    clockWindow = { startMin, endMin, overnight: startMin > endMin };
-  }
-  if (/[\[\]]/.test(datePart)) {
-    return { valid: false, error: '出现时间时刻区间仅可置于末尾且须成对闭合', raw };
-  }
-
-  const months = [];
-  const monthDays = [];
-  const daysOfMonth = [];
-  const weekdays = [];
-  if (datePart) {
-    const tokens = datePart.split(/[、,;；\s]+/).map(s => s.trim()).filter(Boolean);
-    for (const token of tokens) {
-      let m;
-      if ((m = /^(\d{1,2})\s*[-~至到]\s*(\d{1,2})\s*月$/.exec(token))) {
-        const m1 = Number(m[1]), m2 = Number(m[2]);
-        if (m1 < 1 || m1 > 12 || m2 < 1 || m2 > 12) {
-          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
-        }
-        let cur = m1;
-        for (let step = 0; step < 12; step++) {
-          months.push(cur);
-          if (cur === m2) break;
-          cur = cur === 12 ? 1 : cur + 1;
-        }
-      } else if ((m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]$/.exec(token))) {
-        const mon = Number(m[1]), day = Number(m[2]);
-        if (mon < 1 || mon > 12) {
-          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
-        }
-        if (day < 1 || day > 30) {
-          return { valid: false, error: '出现时间日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
-        }
-        monthDays.push({ month: mon, day });
-      } else if ((m = /^每月\s*(\d{1,2})\s*[日号]$/.exec(token))) {
-        const day = Number(m[1]);
-        if (day < 1 || day > 30) {
-          return { valid: false, error: '出现时间日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
-        }
-        daysOfMonth.push(day);
-      } else if ((m = /^(\d{1,2})\s*月$/.exec(token))) {
-        const mon = Number(m[1]);
-        if (mon < 1 || mon > 12) {
-          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
-        }
-        months.push(mon);
-      } else if ((m = /^(?:周|星期)([一二三四五六日天])$/.exec(token))) {
-        weekdays.push(m[1] === '天' ? '日' : m[1]);
-      } else {
-        return { valid: false, error: `无法解析出现时间片段：${token}`, raw };
-      }
-    }
-  }
-
-  if ((monthDays.length > 0 || daysOfMonth.length > 0) && weekdays.length > 0) {
-    return { valid: false, error: '出现时间第二层不可同时混写日期与周几', raw };
-  }
-  if (monthDays.length > 0 && daysOfMonth.length > 0) {
-    return { valid: false, error: '出现时间第二层不可同时混写具体月日与每月几日', raw };
-  }
-  const uniqMonths = [...new Set(months)];
-  const uniqDays = [...new Set(daysOfMonth)];
-  const uniqWeekdays = [...new Set(weekdays)];
-  const seenMd = new Set();
-  const uniqMonthDays = monthDays.filter(md => {
-    const key = `${md.month}-${md.day}`;
-    if (seenMd.has(key)) return false;
-    seenMd.add(key);
-    return true;
-  });
-  return {
-    valid: true,
-    months: uniqMonths,
-    monthDays: uniqMonthDays,
-    daysOfMonth: uniqDays,
-    weekdays: uniqWeekdays,
-    clockWindow,
-    raw
-  };
+  return parseCalendarAppearTimeLegacy(rawText);
 }
 
 function evaluatePhenologyAppearTime(appearTime, view) {
-  if (!appearTime) return true;
-  if (!appearTime.valid) return false;
-  if (view?.timeProvisional === true) return false;
-  const time = view?.time;
-  if (!time) return false;
-  const month = Number(time.month);
-  const canonicalDay = Number.isInteger(time.canonicalDay)
-    ? time.canonicalDay
-    : (Number.isInteger(time.day) ? Math.min(30, time.day) : null);
-  const weekdayChar = time.weekdayChar
-    || (typeof time.weekday === 'string' ? time.weekday.replace(/^(?:星期|周)/, '') : '');
-  if (appearTime.months?.length && !appearTime.months.includes(month)) return false;
-  if (appearTime.monthDays?.length) {
-    if (canonicalDay == null || !appearTime.monthDays.some(md => md.month === month && md.day === canonicalDay)) return false;
-  }
-  if (appearTime.daysOfMonth?.length) {
-    if (canonicalDay == null || !appearTime.daysOfMonth.includes(canonicalDay)) return false;
-  }
-  if (appearTime.weekdays?.length) {
-    if (!weekdayChar || !appearTime.weekdays.includes(weekdayChar)) return false;
-  }
-  if (appearTime.clockWindow) {
-    const { startMin, endMin, overnight } = appearTime.clockWindow;
-    if (time.hasExplicitClock === true && Number.isInteger(time.hour)) {
-      const curMin = time.hour * 60 + (Number.isInteger(time.minute) ? time.minute : 0);
-      return overnight ? (curMin >= startMin || curMin <= endMin) : (curMin >= startMin && curMin <= endMin);
-    }
-    const pRanges = PHENO_PERIOD_MINUTE_RANGES[time.periodId];
-    if (!pRanges) return false;
-    const wRanges = overnight ? [[startMin, 1439], [0, endMin]] : [[startMin, endMin]];
-    return pRanges.some(([ps, pe]) => wRanges.some(([ws, we]) => Math.max(ps, ws) <= Math.min(pe, we)));
-  }
-  return true;
+  return evaluateCalendarSchedule(appearTime, view);
 }
 
 function phenoTime(text) {
@@ -9847,14 +10235,31 @@ function parsePhenomenaEntries(source) {
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
     const bounds=phenoParseSafety(safetyText,explicitRule);
+    const appearDateText=String(field('出现日期')||(typeof explicitRule.appearDateText==='string'?explicitRule.appearDateText:'')||(typeof v2?.appearDateText==='string'?v2.appearDateText:'')).trim();
+    const appearWeekdayText=String(field('星期')||(typeof explicitRule.appearWeekdayText==='string'?explicitRule.appearWeekdayText:'')||(typeof v2?.appearWeekdayText==='string'?v2.appearWeekdayText:'')).trim();
+    const appearClockText=String(field('时刻')||(typeof explicitRule.appearClockText==='string'?explicitRule.appearClockText:'')||(typeof v2?.appearClockText==='string'?v2.appearClockText:'')).trim();
     const appearTimeText=String(field('出现时间')||(typeof explicitRule.appearTimeText==='string'?explicitRule.appearTimeText:'')||(typeof v2?.appearTimeText==='string'?v2.appearTimeText:'')).trim();
-    const parsedAppearTime=appearTimeText?parsePhenologyAppearTime(appearTimeText):null;
-    if(parsedAppearTime&&!parsedAppearTime.valid&&!bounds.ruleError)bounds.ruleError=parsedAppearTime.error;
+    const parsedAppearTime=compileCalendarSchedule({dateText:appearDateText,weekdayText:appearWeekdayText,clockText:appearClockText,legacyText:appearTimeText});
+    const scheduleDiagnostics=[];
+    if(parsedAppearTime&&!parsedAppearTime.valid){
+      if(!bounds.ruleError)bounds.ruleError=parsedAppearTime.error;
+      for(const err of (parsedAppearTime.errors||[{fieldPath:parsedAppearTime.fieldPath||'出现日期',error:parsedAppearTime.error}])){
+        const line=dossier.records?.[err.fieldPath]?.line||1;
+        scheduleDiagnostics.push({
+          code:'INVALID_APPEAR_SCHEDULE',
+          severity:'error',
+          line,
+          fieldPath:err.fieldPath,
+          message:`第 ${line} 行：${err.error}`,
+          suggestion:err.fieldPath==='时刻'?'例如 [14:00, 16:00] 或 14:00-16:00。':err.fieldPath==='星期'?'例如 周六、周日 或 星期一~星期五。':'例如 8月、11~1月 或 3月1日、6月1日（阿斯塔利亚每月1–30日）。'
+        });
+      }
+    }
     const rawPhenoGroup=String(field('现象组')||(typeof explicitRule.phenologyGroup==='string'?explicitRule.phenologyGroup:'')||(typeof v2?.phenologyGroup==='string'?v2.phenologyGroup:'')).trim();
     const phenologyGroup=rawPhenoGroup&&!/^(?:无|不限|none|-|—)$/i.test(rawPhenoGroup)?rawPhenoGroup:'';
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
-    const timeOnly=Boolean(parsedAppearTime?.valid)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
+    const timeOnly=Boolean(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
     const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
     const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
       Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
@@ -9880,7 +10285,7 @@ function parsePhenomenaEntries(source) {
         rule.geoScope.restricted=true;rule.geoScope.wholeRegionIds=[];
       }
     }
-    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;delete rule.appearTimeText;
+    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;delete rule.appearTimeText;delete rule.appearDateText;delete rule.appearWeekdayText;delete rule.appearClockText;
     Object.assign(rule,bounds,{crossTickEffects});
     if(parsedAppearTime)rule.appearTime=parsedAppearTime;
     if(phenologyGroup)rule.phenologyGroup=phenologyGroup;
@@ -9890,7 +10295,8 @@ function parsePhenomenaEntries(source) {
       Boolean(trend&&phenoTrendParts(trend).some(p=>p.slot==='imbalance'&&!/不限/.test(p.note)));
     const stormOrSand=(Array.isArray(rule.conditions?.weatherGroups)?rule.conditions.weatherGroups:[]).some(group=>Array.isArray(group)&&
       group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
-    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand);
+    if(timeOnly)rule.timeOnly=true;
+    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand||timeOnly);
     rule.safetyOnly=Boolean(safetyOnly && bounded);
     // The compiler also reads flat dossier weight in mixed cards. Keep it below structured rules and raw weight.
     const structuredWeight = key => natural.sourceMap[key]?.fieldPath === '稀有权重' ? undefined : natural.patch[key];
@@ -9907,13 +10313,14 @@ function parsePhenomenaEntries(source) {
     const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
-      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||parsedAppearTime?.valid)}):null;
+      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint))}):null;
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
+    const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
     return [rememberLoreAuthorSource({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
 }
 
@@ -9960,7 +10367,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
     && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
   const safetyGate={value:safety,min:r.safetyMin??null,max:r.safetyMax??null,
     met:!r.ruleError&&(r.safetyMin==null||safety>=r.safetyMin)&&(r.safetyMax==null||safety<=r.safetyMax)};
-  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||safety<=62||value('imbalance')>=55:true;
+  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||r.timeOnly||safety<=62||value('imbalance')>=55:true;
   const requirements=(r.slotGates||[]).map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
     const stage=g.stage;
@@ -13944,9 +14351,11 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const promptText = promptRes.text;
 
   let pendingFloor;
+  let priorFloor = null;
   if (turn?.persistFloor !== false && msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
+    priorFloor = prior;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
     const creaturePicked = creature?.pickedId ? [creature.pickedId]
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
@@ -13963,9 +14372,18 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
         const receipt=prior.domains?.[domain]?.[key];
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }
+      if (prior.domains?.book && floor.domains) {
+        floor.domains.book = { ...prior.domains.book };
+      }
     }
     pendingFloor = turn?.persistStory === false
-      ? { msgId: id, snapshot: floor.snapshot, generated: false, projectionOnly: true }
+      ? {
+          msgId: id,
+          snapshot: floor.snapshot,
+          generated: false,
+          projectionOnly: true,
+          ...(evaluated?.outputs?.book?.nextShopRecord ? { domains: { book: { nextShop: evaluated.outputs.book.nextShopRecord } } } : {})
+        }
       : floor;
     history.push(pendingFloor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
@@ -13998,7 +14416,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       reduced = turn.reduce(evaluated,chatVars);
       if(pendingFloor && !pendingFloor.projectionOnly)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
         pendingFloor.domains ||= {};
-        pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
+        if (domain === 'book' && priorFloor?.generated && Array.isArray(priorFloor.domains?.book?.shelfIds)) {
+          pendingFloor.domains.book = {
+            ...priorFloor.domains.book,
+            ...(row?.nextShop ? { nextShop: row.nextShop } : {})
+          };
+        } else {
+          pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
+        }
       }
     }
     const patch = {
@@ -16698,8 +17123,13 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       const entry=parsePhenomenaEntries([draft])[0];
       const slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));
       const base=normalizeEnvironmentView(snap);
-      const environment=Number.isFinite(opt.safety)?projectSiteSafety(base,opt.safety):base;
-      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots,diagnostics} : {active:false,siteMatches:false,requirements:[],slots,diagnostics};
+      const parsedPreviewTime=opt.worldTime?parseWorldTime(opt.worldTime):null;
+      const sandboxBase=parsedPreviewTime
+        ? {...base,time:{...base.time,...parsedPreviewTime},timeProvisional:false}
+        : (opt.respectTimeProvisional===true?base:{...base,timeProvisional:false});
+      const environment=Number.isFinite(opt.safety)?projectSiteSafety(sandboxBase,opt.safety):sandboxBase;
+      const mergedDiagnostics=uniqueDiagnostics([...diagnostics,...(entry?.diagnostics||[])]);
+      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots,diagnostics:mergedDiagnostics,sandboxTimeProvisional:Boolean(snap?.timeProvisional&&!parsedPreviewTime)} : {active:false,siteMatches:false,requirements:[],slots,diagnostics:mergedDiagnostics};
     }
     if(id!=='weather'){
       const defaults = !opt.snapshot ? getSignalContext?.(id) : undefined;
@@ -16818,6 +17248,16 @@ function bookCatalogBindingAppearances(bindings, appearance) {
   }));
 }
 
+function bookCatalogFallbackId(name, sourceWorld = '') {
+  const seed = `${String(sourceWorld || '').trim()}\u0000${String(name || '').trim()}`;
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `book_auto_${(h >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 function parseBookEntries(rows) {
   const entries = [];
   for (const raw of expandWorldbookPackRows(rows)) {
@@ -16828,8 +17268,9 @@ function parseBookEntries(rows) {
     const { fields, records, bookHeader, note, warnings } = dossier;
     const { name, sourceKey } = classification;
     const meta = key => bookHeader?.[key] ?? raw._packMetadata?.find(item => item.key === key)?.value ?? fields[key] ?? '';
-    const id = meta('编号');
     const sourceWorld = String(raw._world ?? raw.world ?? raw.book ?? '');
+    const rawId = String(meta('编号') || '').trim();
+    const id = rawId || bookCatalogFallbackId(name, sourceWorld);
     const disabled = raw.disable === true || raw.disabled === true || raw.enabled === false
       || /^(?:停用|禁用|关闭|false|disabled)$/iu.test(meta('状态'));
     const category = fields['书籍分类'] ?? '';
@@ -16878,8 +17319,11 @@ function parseBookEntries(rows) {
       chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
       readingGain: fields['阅读收获'] ?? '',
       imageUrls, imageUrl: imageUrls[0] || '',
+      directMentionOnly: infoTier === '失传',
       admission: Object.freeze({ ...admission, ...(admission.channel === 'impact_only' ? { badgeText: '按需唤醒' } : {}),
-        onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传' }),
+        onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传',
+        directMentionOnly: infoTier === '失传',
+        directWakeEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier === '失传' }),
       sourceWorld, sourceType: raw._isPackedBlock ? 'packed' : 'standalone', sourceUid: raw.uid, sourceKey,
       diagnostics
     }, raw));
@@ -17047,10 +17491,17 @@ const bookPoolShopMaxCount = 5;
 const bookPoolWildMinCount = 1;
 const bookPoolWildMaxCount = 2;
 const BOOK_JOURNAL_KEY = 'astaria_domain_book_journal_v1';
+const bookPoolLostTomeRestriction = '限令：本书已失传，仅限书名、传闻或残迹提及（书店/报摊不可售卖，严禁虚构直接买到整本或原文全文复述）；玩家提起书名不代表在场 NPC 知道此书，除非公开定义中明确世人皆闻其名或剧情已有铺垫，否则旁人/NPC 默认不识此书，严禁借玩家提及顺口科普或全知接话。';
+
+function bookPoolIsLostTome(entry) {
+  return Boolean(entry && (entry.infoTier === '失传' || entry.directMentionOnly === true || entry.admission?.directMentionOnly === true));
+}
 
 function bookPoolCanWake(entry) {
-  return entry.enabled !== false && !entry.disabled && entry.refreshMode === '按需唤醒'
-    && entry.infoTier !== '失传' && entry.admission?.onDemandEligible !== false;
+  if (!entry || entry.enabled === false || entry.disabled || entry.refreshMode !== '按需唤醒') return false;
+  if (entry.admission?.channel && entry.admission.channel !== 'impact_only') return false;
+  if (bookPoolIsLostTome(entry)) return entry.admission?.directWakeEligible !== false;
+  return entry.admission?.onDemandEligible !== false;
 }
 
 function bookPoolIsPeriodical(entry) {
@@ -17192,9 +17643,11 @@ function bookPoolIssueBrief(schedule, calendarState, issueStatus) {
 // a regional tag: the environment kernel already resolved the actual leaf.
 function bookPoolRankWake(entry, direct, { site = {}, calendarState } = {}) {
   if (!bookPoolCanWake(entry)) return null;
+  const lostTome = bookPoolIsLostTome(entry);
+  if (lostTome && !direct) return null;
   const scope = entry.geoScope;
   const local = bookPoolLocal(scope, site);
-  const periodical = bookPoolIsPeriodical(entry);
+  const periodical = !lostTome && bookPoolIsPeriodical(entry);
   const civilized = bookPoolCivilizationModes.has(site.gateMode);
   const wild = site.gateMode === 'wild';
   const wildAllowed = !periodical && (!wild || bookPoolWildBiomeCompatible(entry, site));
@@ -17203,24 +17656,34 @@ function bookPoolRankWake(entry, direct, { site = {}, calendarState } = {}) {
     if (periodical && !civilized) return null;
     if (!periodical && wild && !wildAllowed) return null;
   }
-  const issueStatus = entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
+  const issueStatus = !lostTome && entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
   const today = Boolean(issueStatus?.isPublishedToday);
   const biomes = [...bookPoolSiteBiomeIds(site)];
   if (civilized) biomes.push('city');
   const affinity = biomeLexAffinity(entry.biomes, biomes);
-  const specificity = !local ? 0 : scope.places.length ? 3 : scope.subRegionIds.length ? 2 : scope.unrestricted ? 0 : 1;
+  const specificity = !local ? 0 : scope?.places?.length ? 3 : scope?.subRegionIds?.length ? 2 : scope?.unrestricted ? 0 : 1;
   const score = (entry.rarityWeight ?? 0) * affinity + specificity * 0.1 + (today ? 0.5 : 0);
-  const referenceOnly = !local || (periodical && !civilized) || (!periodical && wild && !wildAllowed);
-  return { score, today, issueStatus, periodical, referenceOnly };
+  const referenceOnly = lostTome || !local || (periodical && !civilized) || (!periodical && wild && !wildAllowed);
+  return { score, today, issueStatus, periodical, referenceOnly, lostTome };
 }
 
 function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?? ''), calendarState } = {}) {
   const { entry, rank } = hit;
   const name = scalar(entry.name);
-  const summary = scalar(entry.publicSummary);
+  const rawPublic = String(entry.publicSummary ?? '').split('；')[0].trim();
+  const summary = scalar(rawPublic);
   if (!name || !summary) return '';
+  const rawOccult = String(entry.occultNote ?? '').trim();
+  const note = occultEnabled && rawOccult && !/^(?:无|暂无|无固定|不限|未知|N\/A)$/i.test(rawOccult) ? scalar(rawOccult) : '';
+  if (rank?.lostTome || bookPoolIsLostTome(entry)) {
+    return [
+      `【书籍｜${name}】${scalar(entry.category)}｜失传`,
+      bookPoolLostTomeRestriction,
+      `核心定义：${summary}`,
+      note && `性质与神秘学定性：${note}`
+    ].filter(Boolean).join('\n');
+  }
   const binding = selectBookBinding(entry, site);
-  const note = occultEnabled && scalar(entry.occultNote);
   const rawSchedule = scalar(entry.publishSchedule);
   const schedule = rawSchedule && !/^(?:不适用|无|none|-|—)$/i.test(rawSchedule) ? rawSchedule : '';
   const issueStatus = rank.issueStatus || (schedule ? getBookIssueStatus(schedule, calendarState) : null);
@@ -17240,10 +17703,14 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
   ].filter(Boolean).join('\n');
 }
 
-function bookPoolEliteCollectionCompatible(entry) {
-  if (!entry || entry.infoTier !== '典藏') return false;
+function bookPoolCivilizationBiomeCompatible(entry) {
   const biomes = bookPoolEntryBiomeIds(entry);
   return !biomes.length || biomes.some(id => bookPoolCivilizationBiomes.has(id));
+}
+
+function bookPoolEliteCollectionCompatible(entry) {
+  if (!entry || entry.infoTier !== '典藏') return false;
+  return bookPoolCivilizationBiomeCompatible(entry);
 }
 
 function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds = [] } = {}) {
@@ -17264,7 +17731,8 @@ function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds =
     if (!String(entry.name || '').trim() || !String(entry.publicSummary || '').trim()) return false;
     if (!bookPoolLocal(entry.geoScope, site)) return false;
     if (civilized) {
-      return bookCatalogIsPurchasable(entry) || (elite && bookPoolEliteCollectionCompatible(entry));
+      return (bookCatalogIsPurchasable(entry) && bookPoolCivilizationBiomeCompatible(entry))
+        || (elite && bookPoolEliteCollectionCompatible(entry));
     }
     return !bookPoolIsPeriodical(entry) && bookPoolWildBiomeCompatible(entry, site);
   });
@@ -17298,7 +17766,9 @@ function bookPoolSelectShopCatalog({
   const civilized = bookPoolCivilizationModes.has(site?.gateMode);
   const weighted = candidates.map(entry => {
     const issueStatus = entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
-    const baseWeight = Number.isFinite(entry.rarityWeight) ? Math.max(0.05, entry.rarityWeight) : 0.5;
+    const baseWeight = Number.isFinite(entry.rarityWeight) && entry.rarityWeight > 0
+      ? Math.max(0.05, entry.rarityWeight)
+      : 0.5;
     const freshBoost = issueStatus?.isPublishedToday ? 1.5 : 1;
     const isEliteRare = civilized && !bookCatalogIsPurchasable(entry) && entry.infoTier === '典藏';
     return {
@@ -17409,6 +17879,17 @@ function bookPoolRenderShopIntent({ intent, catalog, site, calendarState } = {})
   return `<book_shop_prompt>\n${lines.join('\n')}\n</book_shop_prompt>`;
 }
 
+function bookPoolNormalizeTitleKey(raw) {
+  const s = String(raw || '').normalize('NFKC').trim();
+  if (!s) return '';
+  return s
+    .replace(/^[《〈「『【\[("'“‘]+|[》〉」』】\]"'”’]+$/gu, '')
+    .replace(/\s*(?:[×xX*]\s*\d+|（[^）]*）|\([^)]*\))\s*$/u, '')
+    .replace(/^[《〈「『【\[("'“‘]+|[》〉」』】\]"'”’]+$/gu, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
 function bookPoolEvaluateShopTurn({
   catalog,
   site,
@@ -17416,11 +17897,13 @@ function bookPoolEvaluateShopTurn({
   seed = 'astaria-default',
   msgId = 0,
   mutedIds = [],
-  bookShopIntent = null
+  bookShopIntent = null,
+  intentConsuming = false
 } = {}) {
   const normalizedIntent = normalizeBookShopIntent(bookShopIntent);
   const intentEntry = normalizedIntent ? bookPoolFindEntry(catalog, normalizedIntent) : null;
-  const shopIntentText = bookPoolRenderShopIntent({ intent: normalizedIntent, catalog, site, calendarState });
+  const rawIntentText = bookPoolRenderShopIntent({ intent: normalizedIntent, catalog, site, calendarState });
+  const shopIntentText = intentConsuming ? '' : rawIntentText;
   const excludeIds = intentEntry && shopIntentText ? [intentEntry.id, intentEntry.codexId].filter(Boolean) : [];
   const eligibleSite = Boolean(site && (bookPoolCivilizationModes.has(site.gateMode) || site.gateMode === 'wild'));
   const picked = eligibleSite
@@ -17433,8 +17916,8 @@ function bookPoolEvaluateShopTurn({
   return {
     shopPickedIds: picked.map(item => item.entry?.id).filter(Boolean),
     shopPickedNames: picked.map(item => item.entry?.name).filter(Boolean),
-    intentConsumed: Boolean(shopIntentText),
-    activeIntent: normalizedIntent && intentEntry
+    intentConsumed: Boolean(rawIntentText),
+    activeIntent: Boolean(rawIntentText) && normalizedIntent && intentEntry
       ? { entryId: intentEntry.id, mode: normalizedIntent.mode, requestedAtFloor: normalizedIntent.requestedAtFloor }
       : null,
     shopIntentText,
@@ -17480,31 +17963,117 @@ function createBookDomain() {
     worldbook: { includeDisabled: true, parseEntries: rows => bookPoolCatalog(parseBookEntries(rows)) },
     persistence: createBookJournalPersistence(),
     vglDomain: BOOK_POOL_VGL, injectionSlot: BOOK_INJECTION_SLOT, extraInjectionSlots: [BOOK_SHOP_SLOT],
-    evaluate: ({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx }) => {
+    evaluate: ({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx, history }) => {
       const mutedIds = poolPolicy.mutedIds || [];
       const site = bookPoolSiteFromSnapshot(snapshot, envView);
       const calendarState = envView?.time || snapshot?.time || null;
       const bookShopIntent = signalCtx?.bookShopIntent || turnCtx?.bookShopIntent || null;
+      const normalizedIntent = normalizeBookShopIntent(bookShopIntent);
+      const currentMsgId = Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId : 0;
+      const isUserTurn = Boolean(turnCtx?.isUserTurn);
+      const isCompletedAssistant = Boolean(turnCtx?.isCompletedAssistant);
+      const intentConsuming = Boolean(
+        isCompletedAssistant && normalizedIntent &&
+        Number.isSafeInteger(normalizedIntent.requestedAtFloor) &&
+        currentMsgId > normalizedIntent.requestedAtFloor
+      );
+      const seed = snapshot?.seed || envView?.seed || turnCtx?.seed || 'astaria-default';
+      const nextTargetFloor = isUserTurn
+        ? currentMsgId + 1
+        : (isCompletedAssistant ? currentMsgId + 2 : currentMsgId);
       const shop = bookPoolEvaluateShopTurn({
         catalog,
         site,
         calendarState,
-        seed: snapshot?.seed || envView?.seed || turnCtx?.seed || 'astaria-default',
-        msgId: turnCtx?.msgId ?? 0,
+        seed,
+        msgId: nextTargetFloor,
         mutedIds,
-        bookShopIntent
+        bookShopIntent,
+        intentConsuming
       });
       const mode = site?.gateMode === 'wild' ? 'wild' : (bookPoolCivilizationModes.has(site?.gateMode) ? 'city' : '');
-      const shelfIds = [...new Set([
+      const siteName = String(site?.landmark?.name || site?.raw || '');
+      const nextShelfIds = [...new Set([
         ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []),
-        ...(shop.intentConsumed && shop.activeIntent?.entryId ? [shop.activeIntent.entryId] : [])
+        ...(!intentConsuming && shop.intentConsumed && shop.activeIntent?.entryId ? [shop.activeIntent.entryId] : [])
       ])];
-      const floorRecord = {
-        shelfIds,
+      const nextShopRecord = {
+        targetFloor: nextTargetFloor,
+        shelfIds: nextShelfIds,
         mode,
-        siteName: String(site?.landmark?.name || site?.raw || '')
+        siteName
       };
-      return { mutedIds, ...shop, floorRecord };
+
+      const histRows = Array.isArray(signalCtx?.bookHistory)
+        ? signalCtx.bookHistory
+        : (Array.isArray(history) ? history : []);
+      const existingSameFloor = histRows.find(row =>
+        Number(row?.msgId) === currentMsgId && row?.generated === true && Array.isArray(row?.domains?.book?.shelfIds)
+      );
+      let floorRecord;
+      if (existingSameFloor) {
+        // Freeze already-generated floor's shelfIds/order during same-floor syncLatest (e.g. clicking 购入).
+        floorRecord = {
+          shelfIds: existingSameFloor.domains.book.shelfIds.slice(),
+          mode: String(existingSameFloor.domains.book.mode || mode),
+          siteName: String(existingSameFloor.domains.book.siteName || siteName),
+          nextShop: nextShopRecord
+        };
+      } else if (isCompletedAssistant) {
+        // Align AI reply floor whitelist with the exact prompt injected at sender floor U (or prior turn A-2).
+        let handed = null;
+        for (let i = histRows.length - 1; i >= 0; i--) {
+          const row = histRows[i];
+          if (!row || !(Number(row.msgId) < currentMsgId)) continue;
+          const ns = row.domains?.book?.nextShop;
+          if (ns && Array.isArray(ns.shelfIds) && ns.targetFloor === currentMsgId) {
+            handed = ns;
+            break;
+          }
+        }
+        if (!handed) {
+          for (let i = histRows.length - 1; i >= 0; i--) {
+            const row = histRows[i];
+            if (!row || Number(row.msgId) !== currentMsgId - 1) continue;
+            const ns = row.domains?.book?.nextShop;
+            if (ns && Array.isArray(ns.shelfIds)) {
+              handed = ns;
+              break;
+            }
+          }
+        }
+        if (handed) {
+          const mergedIds = handed.shelfIds.slice();
+          if (intentConsuming && shop.activeIntent?.entryId && !mergedIds.includes(shop.activeIntent.entryId)) {
+            mergedIds.push(shop.activeIntent.entryId);
+          }
+          floorRecord = {
+            shelfIds: mergedIds,
+            mode: String(handed.mode || mode),
+            siteName: String(handed.siteName || siteName),
+            nextShop: nextShopRecord
+          };
+        } else {
+          const curShop = bookPoolEvaluateShopTurn({
+            catalog,
+            site,
+            calendarState,
+            seed,
+            msgId: currentMsgId,
+            mutedIds,
+            bookShopIntent,
+            intentConsuming: false
+          });
+          const curShelfIds = [...new Set([
+            ...(Array.isArray(curShop.shopPickedIds) ? curShop.shopPickedIds : []),
+            ...(curShop.intentConsumed && curShop.activeIntent?.entryId ? [curShop.activeIntent.entryId] : [])
+          ])];
+          floorRecord = { shelfIds: curShelfIds, mode, siteName, nextShop: nextShopRecord };
+        }
+      } else {
+        floorRecord = { shelfIds: nextShelfIds, mode, siteName, nextShop: nextShopRecord };
+      }
+      return { mutedIds, ...shop, nextShopRecord, floorRecord };
     },
     collectTurnEvents: ({ turnCtx, evalResult, catalog, journalState, commitDelivery }) => {
       if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
@@ -17519,11 +18088,21 @@ function createBookDomain() {
       };
       const inventory = Array.isArray(turnCtx.statData?.inventoryItems) ? turnCtx.statData.inventoryItems : [];
       if (inventory.length) {
-        const invSet = new Set(inventory.map(item => String(item || '').trim()).filter(Boolean));
+        const invRawSet = new Set();
+        const invNormSet = new Set();
+        for (const item of inventory) {
+          const raw = String(item || '').trim();
+          if (!raw) continue;
+          invRawSet.add(raw);
+          const norm = bookPoolNormalizeTitleKey(raw);
+          if (norm) invNormSet.add(norm);
+        }
         for (const entry of books) {
           if (!entry || entry.disabled || entry.enabled === false) continue;
           const names = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
-          if (names.some(n => invSet.has(n))) emit(entry, 'inventory');
+          if (names.some(n => invRawSet.has(n) || invNormSet.has(bookPoolNormalizeTitleKey(n)))) {
+            emit(entry, 'inventory');
+          }
         }
       }
       const intent = evalResult?.activeIntent;
@@ -17534,7 +18113,7 @@ function createBookDomain() {
       return events;
     },
     wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
-      .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id))
+      .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id) && !output?.mutedIds?.includes(entry.codexId))
       .map(entry => ({ domain: 'book', entry })),
     projectCodex: ({ catalog, occultEnabled }) => ({ books: catalog?.books || [], occultEnabled }),
     projectCatalog: ({ catalog, snapshot }) => {
@@ -17603,7 +18182,7 @@ function w3DomainMetadata(registry, domain, subkind) { const key = w3DomainKey(d
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
 const W3_OCCULT_LABEL = /^(?:性质与神秘学定性|神秘学定性)$/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
-const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
+const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|出现日期|星期|时刻|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
 const W3_SECRET_CLAUSE = /弱点|隐(?:藏|蔽).{0,8}(?:能力|材料|掉落)|(?:掉落物|掉落材料|材料价值|作者注|编辑注)\s*[:：]/;
 const W3_FOOTNOTE = /^(?:无|暂无|无固定|不限|未知|N\/A)$/i;
 const W3_OCCULT_INTENT = /神秘学|(?:调[配制]|炼制|熬制|配制|提纯|研究|制作|处理|分析|实验).{0,9}(?:魔药|灵性|超凡材料|魔力材料|炼金|试剂)|(?:魔药|灵性|超凡材料|魔力材料|炼金|仪式|占星).{0,9}(?:调[配制]|炼制|熬制|配制|提纯|处理|准备|研究|制作|分析|实验|举行)|举行仪式|仪式准备|魔药调配|灵性提纯/;
@@ -17722,7 +18301,8 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     const policy = w3DomainMetadata(registry, ref.domain, ref.subkind);
     if (policy.rankWake) {
       const direct = new Set([name, ...(allowAliases ? w3Array(entry.aliases).map(w3Word) : [])]);
-      const related = allowAliases ? w3Array(entry.relatedTerms).map(w3Word) : [];
+      const allowRelated = allowAliases && !entry.directMentionOnly && !entry.admission?.directMentionOnly && entry.infoTier !== '失传';
+      const related = allowRelated ? w3Array(entry.relatedTerms).map(w3Word) : [];
       for (const term of new Set([...direct, ...related])) {
         if (!w3TermAllowed(term)) continue;
         if (!rankedTerms.has(term)) rankedTerms.set(term, []);
@@ -17881,7 +18461,7 @@ function w3ExtractFallbackProse(entry) {
     const text = line.trim();
     if (!text) return false;
     const label = /^([^\s:：]{1,24})\s*[:：]/.exec(text)?.[1];
-    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
+    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|出现日期|星期|时刻|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
   }).join('\n');
   return w3PublicProse(prose, undefined, false);
 }
@@ -21469,10 +22049,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (hostHasLiveChatSource(h)) {
       const cutoff = Number.isSafeInteger(msgId) ? msgId : -1;
       const vars = h.getVariables({ type: 'chat' }) || {};
+      const rawBookIntent = normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY], { includeConsumed: true });
       const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
         || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
         || nearRows(vars).some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)
-        || (normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY])?.requestedAtFloor > cutoff)
+        || Boolean(rawBookIntent && (rawBookIntent.requestedAtFloor > cutoff || (rawBookIntent.consumedAtFloor != null && rawBookIntent.consumedAtFloor > cutoff)))
         || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
       if (staleHistory) invalidateCreatureFloor(cutoff + 1);
     }
@@ -21484,10 +22065,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       pools.rollbackAfterFloor(chatVars, firstInvalidFloor - 1, { creatureEntries: STATE.creature.entries || [], replayCreature: replayCreatureJournal });
     }
     if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
-    const pendingBookIntent = loadBookShopIntent(h);
-    if (pendingBookIntent && (clearBookShopOnSync || (hostIsCompletedAssistant(message) && Number.isSafeInteger(msgId) && msgId > pendingBookIntent.requestedAtFloor))) {
-      clearBookShopIntent(h);
-    }
     const statData=readStatData(msgId);
     try { currentMeteorDays = h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays') ?? null; } catch { currentMeteorDays = null; }
     const timing = resolveTurnTiming(msgId, statData);
@@ -21574,8 +22151,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages]
         .slice(0, wakeConfig?.greenLightScanFloors ?? 4);
     }
+    const isUserTurn = Boolean(hostIsUserMessage(message) && hostIsCompletedChatMessage(message));
     const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
     const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
+      isUserTurn, isCompletedAssistant: completedAssistant,
       pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: occultEnabled(),
       statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
       wakeMessages,
@@ -21604,8 +22183,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       finalizePatch: patch => {
         if (cueDeliveryIds.length) Object.assign(patch, ackNextTurnCues(cues.patch, cueDeliveryIds, msgId));
         const activeBookIntent = normalizeBookShopIntent(varsNow()[BOOK_SHOP_INTENT_KEY]);
-        if (commitDelivery && activeBookIntent && Number.isSafeInteger(msgId) && msgId > activeBookIntent.requestedAtFloor) {
-          patch[BOOK_SHOP_INTENT_KEY] = { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, at: 0 };
+        if ((commitDelivery || (clearBookShopOnSync && completedAssistant)) && activeBookIntent && Number.isSafeInteger(msgId) && msgId > activeBookIntent.requestedAtFloor) {
+          patch[BOOK_SHOP_INTENT_KEY] = { ...activeBookIntent, active: false, consumedAtFloor: msgId };
         }
         if (auditProjection?.rendered.auditSlots.some(slot => patch[slot.varKey]?.text)) {
           const catalogs = Object.fromEntries(Object.entries(w3CatalogMap()).map(([id, catalog]) => [id, catalog?.all || []]));
@@ -21969,6 +22548,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         recentChatText:Object.freeze(recentChatText),
         occultSystemEnabled: occultEnabled,
         bookShopIntent: normalizeBookShopIntent(vars?.[BOOK_SHOP_INTENT_KEY]),
+        bookHistory: Array.isArray(vars?.astaria_weather_history) ? vars.astaria_weather_history : history,
         nextTurnCues });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const blocked = canEvaluate(spec) && silent;
@@ -22054,13 +22634,20 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const localWeather = [local?.special, snapshot.localSurprise].filter(Boolean);
       const companion = creature?.view?.companion;
       const creatures = catalogs[monsterId]?.all || [];
+      const bookId = active.find(spec => has(spec, 'bookShop'))?.id;
+      const bookOut = bookId ? outputs[bookId] : null;
+      const deliveredBookIds = [
+        ...(Array.isArray(bookOut?.shopPickedIds) ? bookOut.shopPickedIds : []),
+        ...(bookOut?.shopIntentText && bookOut?.activeIntent?.entryId ? [bookOut.activeIntent.entryId] : [])
+      ].filter(Boolean);
       const occupied = [
         ...localWeather.map(hit => w3EntryRef(catalogs[weatherId]?.byName?.[hit.name], 'weather')),
         w3EntryRef(phenomenon, 'phenology'),
         ...[...(creature?.revealedIds || []), creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
           .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
         ...[...(resources.plantNear || []), resources.plantFar].filter(Boolean)
-          .map(entry => w3EntryRef(entry, 'creature', 'plant'))
+          .map(entry => w3EntryRef(entry, 'creature', 'plant')),
+        ...deliveredBookIds.map(entryId => ({ domain: 'book', entryId }))
       ].filter(Boolean);
       const access = (entry, ref) => ref?.subkind === 'plant'
         ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
@@ -28731,15 +29318,20 @@ function getAwTextFloatCss() {
 
     .aw-book-shelf-card {
       margin: 10px 0 8px;
-      padding: 10px 12px 10px 14px;
-      border-left: 2px solid var(--aw-book-brass, #967238);
-      border-top: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
-      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
-      background: color-mix(in srgb, var(--theme-surface-muted, rgba(244, 236, 219, 0.55)) 78%, transparent);
-      color: var(--theme-text, #2b241c);
+      padding: 11px 14px 11px 15px;
+      border-radius: 6px;
+      border: 1px solid rgba(139, 115, 85, 0.34);
+      border-left: 3px solid var(--aw-book-brass, #967238);
+      background: var(--aw-book-paper, #faf5ea);
+      color: var(--aw-book-ink, #2b2117);
+      text-shadow: none;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
       font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
       line-height: 1.65;
       box-sizing: border-box;
+    }
+    .aw-book-shelf-card * {
+      text-shadow: none;
     }
     .aw-bs-card-head {
       display: flex;
@@ -28748,7 +29340,7 @@ function getAwTextFloatCss() {
       gap: 8px;
       padding-bottom: 6px;
       margin-bottom: 6px;
-      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 38%, transparent);
+      border-bottom: 1px dotted rgba(150, 114, 56, 0.42);
     }
     .aw-bs-card-head-title {
       display: inline-flex;
@@ -28757,11 +29349,11 @@ function getAwTextFloatCss() {
       font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
       font-size: calc(13px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: var(--theme-text, #2b241c);
+      color: var(--aw-book-ink, #2b2117);
     }
     .aw-bs-card-head-meta {
       font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--theme-text-muted, #6f5e49);
+      color: var(--aw-book-muted, #6f5d47);
       white-space: nowrap;
     }
     .aw-bs-card-list {
@@ -28770,8 +29362,8 @@ function getAwTextFloatCss() {
       gap: 8px;
     }
     .aw-bs-card-row {
-      padding-top: 6px;
-      border-top: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+      padding-top: 7px;
+      border-top: 1px dotted rgba(139, 115, 85, 0.3);
     }
     .aw-bs-card-row:first-child {
       padding-top: 0;
@@ -28787,11 +29379,11 @@ function getAwTextFloatCss() {
       font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
       font-size: calc(12.5px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: var(--theme-text, #2b241c);
+      color: var(--aw-book-ink, #2b2117);
     }
     .aw-bs-card-binding {
       font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--theme-text-muted, #6f5e49);
+      color: var(--aw-book-muted, #6f5d47);
     }
     .aw-bs-card-badge {
       display: inline-flex;
@@ -28799,14 +29391,15 @@ function getAwTextFloatCss() {
       padding: 1px 6px;
       border-radius: 3px;
       font-size: calc(10px * var(--aw-font-scale, 1));
-      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 45%, transparent);
-      color: var(--aw-book-brass, #967238);
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 8%, transparent);
+      border: 1px solid rgba(150, 114, 56, 0.48);
+      color: #7a5822;
+      background: rgba(150, 114, 56, 0.1);
     }
     .aw-bs-card-badge--fresh {
       font-weight: 700;
       border-color: var(--aw-book-brass, #967238);
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 16%, transparent);
+      color: #6b4914;
+      background: rgba(150, 114, 56, 0.18);
     }
     .aw-bs-card-badge--pending {
       opacity: 0.85;
@@ -28814,7 +29407,7 @@ function getAwTextFloatCss() {
     .aw-bs-card-summary {
       margin-top: 3px;
       font-size: calc(11.5px * var(--aw-font-scale, 1));
-      color: var(--theme-text-muted, #5c4e3d);
+      color: #5c4935;
       line-height: 1.62;
     }
     .aw-bs-card-actions {
@@ -28829,26 +29422,26 @@ function getAwTextFloatCss() {
       gap: 4px;
       padding: 3px 9px;
       border-radius: 4px;
-      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 55%, transparent);
-      background: transparent;
-      color: var(--theme-text, #2b241c);
+      border: 1px solid rgba(150, 114, 56, 0.58);
+      background: rgba(255, 252, 245, 0.72);
+      color: var(--aw-book-ink, #2b2117);
       font-size: calc(11px * var(--aw-font-scale, 1));
       line-height: 1.35;
       cursor: pointer;
       transition: background 140ms ease, border-color 140ms ease;
     }
     .aw-bs-card-btn:hover {
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 12%, transparent);
+      background: rgba(150, 114, 56, 0.14);
       border-color: var(--aw-book-brass, #967238);
     }
     .aw-bs-card-btn.is-active {
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 20%, transparent);
+      background: rgba(150, 114, 56, 0.22);
       border-color: var(--aw-book-brass, #967238);
       font-weight: 600;
     }
     .aw-bs-card-btn--codex {
       border-style: dotted;
-      color: var(--theme-text-muted, #5c4e3d);
+      color: #5c4935;
     }
 
   `;
@@ -41534,8 +42127,15 @@ function phenologyAuthoringCreateAdapter(deps) {
 
   function seedPhenoRuleSlotsFromQuickChips(pf, enableMatched) {
     const r = ensurePhenologyRuleUi(pf);
+    const slotTxt = String(pf.slotLabel || '').trim();
+    if (!slotTxt) {
+      PHENOLOGY_AUTHORING_SLOTS.forEach(([sid]) => {
+        r.slots[sid] = { enabled: false, min: 0, max: 45, explicitMax155: false };
+      });
+      return;
+    }
     const mainPair = PHENOLOGY_AUTHORING_SLOTS.find(([, lbl]) =>
-      lbl === pf.slotLabel || (lbl === '生态失衡' && pf.slotLabel === '失衡')
+      lbl === slotTxt || (lbl === '生态失衡' && slotTxt === '失衡')
     ) || ['mana', '魔力'];
     const mainId = mainPair[0];
     const stg = String(pf.stage || '低平稳定');
@@ -41583,6 +42183,11 @@ function phenologyAuthoringCreateAdapter(deps) {
       subRegionsText: '',
       season: '初春',
       seasonCustomText: '',
+      appearDateText: '',
+      appearWeekdayText: '',
+      appearClockText: '',
+      phenologyGroup: '',
+      _legacyAppearTimeText: '',
       valence: '中性',
       slotLabel: '魔力',
       stage: '低平稳定',
@@ -41651,9 +42256,13 @@ function phenologyAuthoringCreateAdapter(deps) {
       subRegionsText: String(pf.subRegionsText || ''),
       season: String(pf.season || '全年'),
       seasonCustomText: String(pf.seasonCustomText || ''),
+      appearDateText: String(pf.appearDateText || '').trim(),
+      appearWeekdayText: String(pf.appearWeekdayText || '').trim(),
+      appearClockText: String(pf.appearClockText || '').trim(),
+      phenologyGroup: String(pf.phenologyGroup || '').trim(),
       valence: String(pf.valence || '中性'),
-      slotLabel: String(pf.slotLabel || '魔力'),
-      stage: String(pf.stage || '低平稳定'),
+      slotLabel: String(pf.slotLabel ?? ''),
+      stage: String(pf.stage ?? ''),
       secondaryTrend: String(pf.secondaryTrend || ''),
       severity: String(pf.severity || '中度'),
       travelerNoteLabel: String(pf.travelerNoteLabel || ''),
@@ -41769,6 +42378,17 @@ function phenologyAuthoringCreateAdapter(deps) {
         if (sources.severity || wantsStruct) studioMarkDirtyPath(pf, 'severity');
         else studioMarkDirtyPath(pf, 'fields.现象烈度');
       }
+      for (const [prop, ruleKey, fieldKey] of [
+        ['appearDateText', 'appearDateText', 'fields.出现日期'],
+        ['appearWeekdayText', 'appearWeekdayText', 'fields.星期'],
+        ['appearClockText', 'appearClockText', 'fields.时刻'],
+        ['phenologyGroup', 'phenologyGroup', 'fields.现象组']
+      ]) {
+        if (String(pf[prop] || '').trim() !== snap[prop]) {
+          if (sources[ruleKey] || wantsStruct) studioMarkDirtyPath(pf, ruleKey);
+          else studioMarkDirtyPath(pf, fieldKey);
+        }
+      }
 
       const merged = xsmRuleDtoMerge(pf._baselineExplicitRule || {});
       const dirtyRules = (pf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
@@ -41838,6 +42458,19 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (dirtyRules.includes('severity') && PHENOLOGY_AUTHORING_SEVERITY_TO_RULE[pf.severity]) {
         merged.severity = PHENOLOGY_AUTHORING_SEVERITY_TO_RULE[pf.severity];
       }
+      for (const [prop, ruleKey] of [
+        ['appearDateText', 'appearDateText'],
+        ['appearWeekdayText', 'appearWeekdayText'],
+        ['appearClockText', 'appearClockText'],
+        ['phenologyGroup', 'phenologyGroup']
+      ]) {
+        if (dirtyRules.includes(ruleKey)) {
+          const val = String(pf[prop] || '').trim();
+          if (val) merged[ruleKey] = val;
+          else delete merged[ruleKey];
+          if (ruleKey !== 'phenologyGroup') delete merged.appearTimeText;
+        }
+      }
 
       return Object.keys(merged).length > 0 ? merged : undefined;
     }
@@ -41901,6 +42534,21 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (hasSMax) base.safetyMax = Number(rawSMax);
       else if (r.hadExplicitSafetyMax && (r.hadSafetyField || r.hadConditionSafety)) base.safetyMax = null;
     }
+    if (pf.ruleFormat === 'yaml' || pf.ruleFormat === 'ejs') {
+      const dTxt = String(pf.appearDateText || '').trim();
+      const wTxt = String(pf.appearWeekdayText || '').trim();
+      const cTxt = String(pf.appearClockText || '').trim();
+      const gTxt = String(pf.phenologyGroup || '').trim();
+      if (dTxt) base.appearDateText = dTxt;
+      else delete base.appearDateText;
+      if (wTxt) base.appearWeekdayText = wTxt;
+      else delete base.appearWeekdayText;
+      if (cTxt) base.appearClockText = cTxt;
+      else delete base.appearClockText;
+      if (gTxt) base.phenologyGroup = gTxt;
+      else delete base.phenologyGroup;
+      if (dTxt || wTxt || cTxt) delete base.appearTimeText;
+    }
 
     return Object.keys(base).length > 0 ? base : undefined;
   }
@@ -41957,18 +42605,18 @@ function phenologyAuthoringCreateAdapter(deps) {
     const valenceNormMap = { '好': '良性', '中': '中性', '坏': '恶性', good: '良性', neutral: '中性', bad: '恶性' };
     const stageNormMap = { '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发', low: '低平稳定', mid: '趋势渐浓', high: '积压爆发' };
 
-    const stageLabel = stageNormMap[pf.stage] || pf.stage || '低平稳定';
-    const mainSlot = pf.slotLabel || '魔力';
+    const mainSlot = String(pf.slotLabel || '').trim();
+    const stageLabel = mainSlot ? (stageNormMap[pf.stage] || pf.stage || '低平稳定') : '';
     const secTrend = String(pf.secondaryTrend || '').trim();
-    const trendText = secTrend
-      ? `主趋势：${mainSlot} / 副趋势：${secTrend}`
-      : `主趋势：${mainSlot}`;
+    const trendText = mainSlot
+      ? (secTrend ? `主趋势：${mainSlot} / 副趋势：${secTrend}` : `主趋势：${mainSlot}`)
+      : '';
 
     const r = ensurePhenologyRuleUi(pf);
     const extra = (pf._preservedExtraFields && typeof pf._preservedExtraFields === 'object')
       ? pf._preservedExtraFields
       : {};
-    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteKey]);
+    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '出现日期', '星期', '时刻', '出现时间', '现象组', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteKey]);
     const imageAliases = ['图鉴配图', '配图', '插图', '图片'];
     const fields = Object.assign({}, extra);
     if (!(pf.dirtyPaths || []).includes('fields.图鉴配图') && pf._sourceImageField) {
@@ -41988,14 +42636,26 @@ function phenologyAuthoringCreateAdapter(deps) {
       fields['现象归卷'] = extra['现象归卷'];
     }
     fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
-    fields['显现时机'] = stageLabel;
+    if (stageLabel) fields['显现时机'] = stageLabel;
     fields['现象烈度'] = PHENO_SEVERITY_DISPLAY[pf.severity] || pf.severity || '中度';
-    fields['关联趋势'] = trendText;
+    if (trendText) fields['关联趋势'] = trendText;
     const checkedImage = studioValidateHttpImageUrl(pf.imageUrl);
     if ((pf.dirtyPaths || []).includes('fields.图鉴配图') && !checkedImage.empty && checkedImage.ok) fields['图鉴配图'] = checkedImage.url;
     fields['适用大区'] = regionText;
     fields['适用子区'] = subRegsText || '适用大区全境';
     fields['时令倾向'] = String(pf.seasonCustomText || pf.season || '全年').trim();
+    const appearDateVal = String(pf.appearDateText || '').trim();
+    const appearWeekdayVal = String(pf.appearWeekdayText || '').trim();
+    const appearClockVal = String(pf.appearClockText || '').trim();
+    const phenoGroupVal = String(pf.phenologyGroup || '').trim();
+    const legacyAppearVal = String(pf._legacyAppearTimeText || '').trim();
+    if (appearDateVal) fields['出现日期'] = appearDateVal;
+    if (appearWeekdayVal) fields['星期'] = appearWeekdayVal;
+    if (appearClockVal) fields['时刻'] = appearClockVal;
+    if (!appearDateVal && !appearWeekdayVal && !appearClockVal && legacyAppearVal) {
+      fields['出现时间'] = legacyAppearVal;
+    }
+    if (phenoGroupVal) fields['现象组'] = phenoGroupVal;
     if (extra['出现条件']) {
       const rawCond = String(extra['出现条件']).trim();
       const hasSafetyEdited = r.safetyMin !== '' || r.safetyMax !== '' || r.hadSafetyField || r.hadConditionSafety;
@@ -42026,6 +42686,10 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (String(pf.season || '') !== snap.season || String(pf.seasonCustomText || '') !== snap.seasonCustomText) {
         studioMarkDirtyPath(pf, 'fields.时令倾向');
       }
+      if (String(pf.appearDateText || '').trim() !== snap.appearDateText) studioMarkDirtyPath(pf, 'fields.出现日期');
+      if (String(pf.appearWeekdayText || '').trim() !== snap.appearWeekdayText) studioMarkDirtyPath(pf, 'fields.星期');
+      if (String(pf.appearClockText || '').trim() !== snap.appearClockText) studioMarkDirtyPath(pf, 'fields.时刻');
+      if (String(pf.phenologyGroup || '').trim() !== snap.phenologyGroup) studioMarkDirtyPath(pf, 'fields.现象组');
       if (String(pf.slotLabel || '') !== snap.slotLabel || String(pf.stage || '') !== snap.stage || String(pf.secondaryTrend || '') !== snap.secondaryTrend) {
         studioMarkDirtyPath(pf, 'fields.关联趋势');
       }
@@ -42096,6 +42760,11 @@ function phenologyAuthoringCreateAdapter(deps) {
     pf.subRegionsText = '';
     pf.season = '全年';
     pf.seasonCustomText = '';
+    pf.appearDateText = '';
+    pf.appearWeekdayText = '';
+    pf.appearClockText = '';
+    pf.phenologyGroup = '';
+    pf._legacyAppearTimeText = '';
     pf.valence = '中性';
     pf.slotLabel = '魔力';
     pf.stage = '低平稳定';
@@ -42171,8 +42840,29 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (sMap[finalRule.seasons[0]]) pf.season = sMap[finalRule.seasons[0]];
     }
 
+    pf.appearDateText = String(fd['出现日期'] || explicitRule.appearDateText || finalRule.appearTime?.appearDateText || '').trim();
+    pf.appearWeekdayText = String(fd['星期'] || explicitRule.appearWeekdayText || finalRule.appearTime?.appearWeekdayText || '').trim();
+    pf.appearClockText = String(fd['时刻'] || explicitRule.appearClockText || finalRule.appearTime?.appearClockText || '').trim();
+    pf.phenologyGroup = String(fd['现象组'] || explicitRule.phenologyGroup || finalRule.phenologyGroup || effEntry.phenologyGroup || entry.phenologyGroup || '').trim();
+    pf._legacyAppearTimeText = (!pf.appearDateText && !pf.appearWeekdayText && !pf.appearClockText)
+      ? String(fd['出现时间'] || explicitRule.appearTimeText || '').trim()
+      : '';
+
     const rawTiming = String(fd['显现时机'] || '').trim();
     const rawTrend = String(fd['关联趋势'] || '').trim();
+    const hasExplicitSlotTrend = Boolean(
+      rawTiming || rawTrend ||
+      (Array.isArray(finalRule.slotGates) && finalRule.slotGates.length) ||
+      (Array.isArray(effEntry.requirements) && effEntry.requirements.length)
+    );
+    const hasScheduleOrSafetyOnly = Boolean(
+      pf.appearDateText || pf.appearWeekdayText || pf.appearClockText || pf._legacyAppearTimeText ||
+      finalRule.timeOnly || finalRule.safetyOnly
+    );
+    if (!hasExplicitSlotTrend && hasScheduleOrSafetyOnly) {
+      pf.slotLabel = '';
+      pf.stage = '';
+    }
     const findSlotInText = txt => {
       if (!txt) return null;
       return PHENOLOGY_AUTHORING_SLOTS.find(([, lbl]) => txt.includes(lbl) || (lbl === '生态失衡' && txt.includes('失衡')));
@@ -42279,7 +42969,7 @@ function phenologyAuthoringCreateAdapter(deps) {
     }
 
     const preservedExtra = {};
-    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteLabel, '图鉴配图', '配图', '插图', '图片']);
+    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '出现日期', '星期', '时刻', '出现时间', '现象组', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteLabel, '图鉴配图', '配图', '插图', '图片']);
     Object.keys(fd).forEach(key => {
       if (!managedKeys.has(key) && fd[key] != null && String(fd[key]).trim() !== '') {
         preservedExtra[key] = String(fd[key]).trim();
@@ -42392,8 +43082,12 @@ function phenologyAuthoringCreateAdapter(deps) {
       { key: 'subRegionsText', type: 'text', label: '适用子区文本 / 排除补充（可选，支持「适用大区全境」或「除…外」句式）', placeholder: '适用大区全境 / 指定子区（如：烬骨谷与炽岭火山带）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="subRegionsText"' },
       { key: 'season', type: 'chip-select', label: '维度 2 · 时令倾向（快捷点选或下方补充完整表述）', options: PHENOLOGY_AUTHORING_SEASONS, chipAttr: 'data-aw-dev-p-season' },
       { key: 'seasonCustomText', type: 'text', hideLabel: true, placeholder: '可选完整时令倾向（如：全年（尤以4月、10月最盛），留空则使用上方所选时令）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="seasonCustomText"' },
+      { key: 'appearDateText', type: 'text', label: '定点出现日期（可选，支持单月/区间/具体月日/每月几日，留空不限）', placeholder: '如：8月、11~1月、3月1日、6月1日、每月15日（每月1–30日）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="appearDateText"' },
+      { key: 'appearWeekdayText', type: 'text', label: '定点星期（可选，留空不限）', placeholder: '如：周六、周日 或 星期一~星期五', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="appearWeekdayText"' },
+      { key: 'appearClockText', type: 'text', label: '定点时刻（可选，支持跨午夜，留空不限）', placeholder: '如：[14:00, 16:00] 或 [23:00, 02:00] 或 14:00-16:00', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="appearClockText"' },
+      { key: 'phenologyGroup', type: 'text', label: '现象组（可选，同组权重封顶归一，留空独立）', placeholder: '如：季首钟鸣（同组共享最高单卡权重上限）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="phenologyGroup"' },
       { key: 'valence', type: 'chip-select', label: '维度 3 · 现象分类（良性 / 中性 / 恶性）', options: PHENOLOGY_AUTHORING_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
-      { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENOLOGY_AUTHORING_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
+      { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机；定点/安全度纯触发可选不限）', options: [['', '不限（仅时间/安全度）'], ...PHENOLOGY_AUTHORING_SLOTS.map(([, lbl]) => [lbl, lbl])], chipAttr: 'data-aw-dev-p-slot' },
       { key: 'stage', type: 'chip-select', bareChips: true, options: PHENOLOGY_AUTHORING_STAGES, chipAttr: 'data-aw-dev-p-stage' },
       { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENOLOGY_AUTHORING_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
       { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENOLOGY_AUTHORING_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' },
@@ -43394,6 +44088,10 @@ function createPhenologyStudioPlugin(deps) {
         pf.imageUrl = studioNormalizeImageUrlInput(pf.imageUrl);
         studioMarkDirtyPath(pf, 'fields.图鉴配图');
       }
+      if (changedKey === 'appearDateText') { pf._legacyAppearTimeText = ''; studioMarkDirtyPath(pf, 'fields.出现日期'); }
+      if (changedKey === 'appearWeekdayText') { pf._legacyAppearTimeText = ''; studioMarkDirtyPath(pf, 'fields.星期'); }
+      if (changedKey === 'appearClockText') { pf._legacyAppearTimeText = ''; studioMarkDirtyPath(pf, 'fields.时刻'); }
+      if (changedKey === 'phenologyGroup') studioMarkDirtyPath(pf, 'fields.现象组');
       pf.quote = pf.note || '';
       if (changedKey === 'subRegionIds') {
         pf.subRegionIdsEdited = true;
@@ -50071,6 +50769,498 @@ function createPhenologyCodexPage(ctx) {
   return bindDeclarativePageRender(page, baseCtx);
 }
 
+// ---- ui/units/bookShelfCardUnit.js ----
+const BOOK_SHELF_TAG_RE = /<world_book_shelf\b[^>]*>([\s\S]*?)<\/world_book_shelf\s*>|&lt;world_book_shelf\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_shelf\s*&gt;/gi;
+const BOOK_SHELF_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\s*>/gi;
+
+function bookShelfCardCleanText(raw) {
+  return String(raw || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(?:p|div|li|span|strong|em|b|i)\b[^>]*>/gi, '')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .trim();
+}
+
+function bookShelfCardParseTags(rawText) {
+  if (typeof rawText !== 'string' || !rawText) return [];
+  const cleanedSource = rawText.replace(BOOK_SHELF_STRIP_HIDDEN_RE, ' ');
+  const out = [];
+  for (const m of cleanedSource.matchAll(BOOK_SHELF_TAG_RE)) {
+    const rawBody = m[1] ?? m[2] ?? '';
+    const body = bookShelfCardCleanText(rawBody);
+    if (!body) continue;
+    const titleMatches = [...body.matchAll(/《([^《》\r\n]{1,60})》/g)].map(x => String(x[1] || '').trim()).filter(Boolean);
+    const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    let sceneName = '';
+    let mentionedTitles = [];
+    if (titleMatches.length) {
+      mentionedTitles = [...new Set(titleMatches)];
+      const head = body.split(/[｜|：:\r\n]/)[0].replace(/《[^《》]+》/g, '').trim();
+      sceneName = head || '当前书架';
+    } else if (lines.length === 1) {
+      sceneName = lines[0];
+    } else {
+      sceneName = lines[0] || '当前书架';
+      mentionedTitles = [...new Set(lines.slice(1).map(s => s.replace(/^[-•·*\d.、\s]+/, '').trim()).filter(Boolean))];
+    }
+    const residues = [...new Set([body, rawBody.trim(), sceneName, ...lines].filter(Boolean))];
+    out.push({ sceneName, mentionedTitles, residues, rawBody: body });
+  }
+  return out;
+}
+
+function bookShelfCardResolveItems(tagData, floorShelf) {
+  if (!tagData || !floorShelf || !Array.isArray(floorShelf.items) || !floorShelf.items.length) return [];
+  const validItems = floorShelf.items.filter(item => item && item.name && item.infoTier !== '失传');
+  if (!validItems.length) return [];
+  if (Array.isArray(tagData.mentionedTitles) && tagData.mentionedTitles.length > 0) {
+    const wanted = new Set(tagData.mentionedTitles.map(s => String(s || '').trim()).filter(Boolean));
+    return validItems.filter(item => wanted.has(String(item.name).trim()));
+  }
+  return validItems;
+}
+
+function bookShelfCardActionPhrase(item, mode) {
+  const title = `《${String(item?.name || '').trim()}》`;
+  if (mode === 'pickup') return `我俯身拾起${title}，仔细翻阅封面与扉页。`;
+  if (mode === 'latest') return `我向店员询问${title}是否已到最新一期。`;
+  return `我走上前仔细翻看${title}，准备购入。`;
+}
+
+function bookShelfCardFindTextarea(doc, host) {
+  const docs = [doc, host?.document, host?.top?.document].filter(Boolean);
+  for (const d of docs) {
+    if (typeof d.querySelector !== 'function') continue;
+    const el = d.querySelector('#send_textarea');
+    if (el && typeof el.value === 'string') return el;
+  }
+  return null;
+}
+
+function bookShelfCardToggleDraftPhrase(doc, host, phrase, add) {
+  const textarea = bookShelfCardFindTextarea(doc, host);
+  if (!textarea || !phrase) return;
+  const cur = String(textarea.value || '');
+  let next = cur;
+  if (add) {
+    if (!cur.includes(phrase)) {
+      next = cur.trim() ? `${cur.trimEnd()}\n${phrase}` : phrase;
+    }
+  } else if (cur.includes(phrase)) {
+    next = cur
+      .replace(new RegExp(`(?:\\r?\\n)?${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g'), '')
+      .trim();
+  }
+  if (next !== cur) {
+    textarea.value = next;
+    try {
+      const win = textarea.ownerDocument?.defaultView || host;
+      const Ev = win?.Event || (typeof Event === 'function' ? Event : null);
+      if (Ev && typeof textarea.dispatchEvent === 'function') {
+        textarea.dispatchEvent(new Ev('input', { bubbles: true }));
+      }
+    } catch (e) { /* ignore synthetic event error */ }
+  }
+}
+
+function bookShelfCardRetractDraftForIntent(doc, host, intent) {
+  if (!intent || !intent.name) return;
+  const modes = intent.mode ? [intent.mode, 'buy', 'latest', 'pickup'] : ['buy', 'latest', 'pickup'];
+  for (const m of new Set(modes)) {
+    bookShelfCardToggleDraftPhrase(doc, host, bookShelfCardActionPhrase({ name: intent.name }, m), false);
+  }
+}
+
+function bookShelfCardItemActionMode(item, shelfMode) {
+  if (shelfMode === 'wild' || !item?.purchasable) return 'pickup';
+  if (item?.isPeriodical) return 'latest';
+  return 'buy';
+}
+
+function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const isWild = floorShelf?.mode === 'wild';
+  const sceneTitle = tagData?.sceneName || floorShelf?.siteName || (isWild ? '野外书卷' : '当前书架');
+  const headerIcon = renderUiIcon(isWild ? 'stk_scroll' : 'book_tome', 14);
+  const modeBadge = isWild ? `野外偶遇 · ${items.length} 册` : `在架书目 · ${items.length} 册`;
+
+  const rowsHtml = items.map(item => {
+    const actionMode = bookShelfCardItemActionMode(item, floorShelf?.mode);
+    const isQueued = Boolean(
+      activeIntent && activeIntent.active !== false
+      && (activeIntent.entryId === item.id || activeIntent.id === item.id || activeIntent.codexId === item.codexId || activeIntent.name === item.name)
+      && activeIntent.mode === actionMode
+    );
+    const actionIcon = renderUiIcon(
+      actionMode === 'pickup' ? 'stk_scroll' : (actionMode === 'latest' ? 'periodical_issue' : 'book_bag'),
+      12
+    );
+    const actionLabel = isQueued
+      ? (actionMode === 'pickup' ? '已排入拾取 · 取消' : (actionMode === 'latest' ? '已排入追刊 · 取消' : '已排入购书 · 取消'))
+      : (actionMode === 'pickup' ? '拾取翻阅' : (actionMode === 'latest' ? '询问新刊' : '购入'));
+
+    let issueBadgeHtml = '';
+    if (item.isPeriodical) {
+      if (item.isPublishedToday) {
+        issueBadgeHtml = '<span class="aw-bs-card-badge aw-bs-card-badge--fresh">今日新刊</span>';
+      } else if (item.isPublishPendingToday) {
+        const clk = item.publishReleaseClock ? `${item.publishReleaseClock}出刊` : '今日稍晚出刊';
+        issueBadgeHtml = `<span class="aw-bs-card-badge aw-bs-card-badge--pending">${esc(clk)}</span>`;
+      } else if (item.publishSchedule) {
+        issueBadgeHtml = `<span class="aw-bs-card-badge">${esc(item.publishSchedule)}</span>`;
+      }
+    }
+
+    const bindingText = `${item.bindingName || '常规装帧'}（${item.bindingQuality || '普通'}）`;
+    const codexLabel = item.unlocked ? '查阅图鉴 ▸' : '收录图鉴';
+
+    return `<div class="aw-bs-card-row" data-aw-bs-book-id="${esc(item.id)}">
+      <div class="aw-bs-card-row-top">
+        <span class="aw-bs-card-title">《${esc(item.name)}》</span>
+        <span class="aw-bs-card-binding">${esc(bindingText)}</span>
+        ${issueBadgeHtml}
+      </div>
+      ${item.publicSummary ? `<div class="aw-bs-card-summary">${esc(item.publicSummary)}</div>` : ''}
+      <div class="aw-bs-card-actions">
+        <button type="button" class="aw-bs-card-btn${isQueued ? ' is-active' : ''}" data-aw-bs-card-action="1" data-aw-bs-book-id="${esc(item.id)}" data-aw-bs-book-name="${esc(item.name)}" data-aw-bs-mode="${esc(actionMode)}">${actionIcon}<span>${esc(actionLabel)}</span></button>
+        <button type="button" class="aw-bs-card-btn aw-bs-card-btn--codex" data-aw-bs-card-codex="1" data-aw-bs-book-id="${esc(item.id)}" data-aw-bs-book-name="${esc(item.name)}" data-aw-bs-unlocked="${item.unlocked ? '1' : '0'}">${esc(codexLabel)}</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `<div class="aw-book-shelf-card" data-aw-book-shelf="1" data-aw-ignore="1" data-aw-bs-scene="${esc(sceneTitle)}" data-aw-bs-mode="${esc(floorShelf?.mode || 'city')}">
+    <div class="aw-bs-card-head">
+      <span class="aw-bs-card-head-title">${headerIcon}<span>${esc(sceneTitle)}</span></span>
+      <span class="aw-bs-card-head-meta">${esc(modeBadge)}</span>
+    </div>
+    <div class="aw-bs-card-list">${rowsHtml}</div>
+  </div>`;
+}
+
+function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {}) {
+  if (!container || typeof container.querySelectorAll !== 'function') return;
+  const api = opts?.api;
+  container.querySelectorAll('[data-aw-bs-card-action="1"]').forEach(btn => {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const entryId = btn.getAttribute?.('data-aw-bs-book-id') || '';
+      const name = btn.getAttribute?.('data-aw-bs-book-name') || '';
+      const mode = btn.getAttribute?.('data-aw-bs-mode') || 'buy';
+      if (!entryId || typeof api?.codex?.queueBookShopIntent !== 'function') return;
+      const cur = typeof api.codex.getBookShopIntent === 'function' ? api.codex.getBookShopIntent() : null;
+      const curActive = Boolean(cur && cur.active !== false && (cur.entryId || cur.id || cur.name));
+      const same = Boolean(curActive && (cur.entryId === entryId || cur.id === entryId || cur.name === name) && cur.mode === mode);
+      const phrase = bookShelfCardActionPhrase({ name }, mode);
+      if (same) {
+        api.codex.clearBookShopIntent?.();
+        bookShelfCardToggleDraftPhrase(doc, host, phrase, false);
+      } else {
+        if (curActive && cur.name) {
+          bookShelfCardToggleDraftPhrase(doc, host, bookShelfCardActionPhrase({ name: cur.name }, cur.mode), false);
+        }
+        api.codex.queueBookShopIntent({ entryId, mode });
+        bookShelfCardToggleDraftPhrase(doc, host, phrase, true);
+      }
+      if (typeof onMutated === 'function') onMutated();
+    };
+  });
+  container.querySelectorAll('[data-aw-bs-card-codex="1"]').forEach(btn => {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const entryId = btn.getAttribute?.('data-aw-bs-book-id') || '';
+      const name = btn.getAttribute?.('data-aw-bs-book-name') || '';
+      const unlocked = btn.getAttribute?.('data-aw-bs-unlocked') === '1';
+      if (!entryId) return;
+      if (!unlocked && typeof api?.codex?.manualRecord === 'function') {
+        api.codex.manualRecord({ domain: 'book', entryId });
+        if (typeof onMutated === 'function') onMutated();
+        return;
+      }
+      if (typeof opts?.onOpenCodex === 'function') {
+        opts.onOpenCodex(name || entryId, 'book');
+      } else if (typeof opts?.openCodexEntry === 'function') {
+        opts.openCodexEntry('book', name || entryId);
+      } else if (typeof opts?.openCodex === 'function') {
+        opts.openCodex('book');
+      }
+    };
+  });
+}
+
+function bookShelfCardCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode, insertCard } = {}) {
+  if (!mesText || !Array.isArray(tags) || !tags.length) return false;
+  const exactSet = new Set();
+  const tailFragments = [];
+  for (const tag of tags) {
+    if (!tag) continue;
+    for (const r of (tag.residues || [])) {
+      const s = String(r || '').trim();
+      if (s) exactSet.add(s);
+    }
+    const rawBody = String(tag.rawBody || '').trim();
+    if (rawBody) tailFragments.push(rawBody);
+  }
+  tailFragments.sort((a, b) => b.length - a.length);
+  let inserted = false;
+
+  const isStandaloneLineMatch = text => {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return false;
+    if (/^<world_book_shelf\b[\s\S]*<\/world_book_shelf\s*>$/i.test(trimmed)) return true;
+    return exactSet.has(trimmed);
+  };
+
+  const tryRemoveEmptyBlock = el => {
+    if (!el || el === mesText || el.nodeType !== 1) return;
+    if (isNodeSkipped(el, mesText)) return;
+    const tagName = String(el.tagName || '').toUpperCase();
+    if (!['P', 'DIV', 'SPAN'].includes(tagName)) return;
+    const hasRichChild = el.children && el.children.length > 0;
+    if (!hasRichChild && !String(el.textContent || '').trim()) {
+      removeDomNode(el);
+    }
+  };
+
+  const visit = node => {
+    if (!node) return;
+    if (node !== mesText && node.nodeType === 1) {
+      if (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText)) return;
+    }
+    if (node.nodeType === 3) {
+      const rawVal = String(node.nodeValue || '');
+      const trimmed = rawVal.trim();
+      if (!trimmed) return;
+      const parent = node.parentNode;
+      if (!parent) return;
+
+      if (isStandaloneLineMatch(trimmed)) {
+        const siblings = parent.childNodes ? Array.from(parent.childNodes) : [];
+        const hasOtherText = siblings.some(s => {
+          if (s === node) return false;
+          if (s.nodeType === 1 && String(s.tagName || '').toUpperCase() === 'BR') return false;
+          if (s.nodeType === 1 && (s.getAttribute?.('data-aw-book-shelf') === '1' || s.getAttribute?.('data-aw-ignore') === '1')) return false;
+          return Boolean(String(s.textContent || '').trim());
+        });
+        if (!hasOtherText || /^<world_book_shelf\b/i.test(trimmed) || trimmed.includes('｜') || trimmed.includes('|')) {
+          if (insertCard && !inserted) {
+            if (!hasOtherText && parent !== mesText && parent.parentNode) {
+              parent.parentNode.insertBefore(insertCard, parent);
+            } else {
+              parent.insertBefore(insertCard, node);
+            }
+            inserted = true;
+          }
+          removeDomNode(node);
+          tryRemoveEmptyBlock(parent);
+          return;
+        }
+      }
+
+      let nextVal = rawVal.replace(BOOK_SHELF_TAG_RE, '');
+      const lines = nextVal.split(/\r?\n/);
+      if (lines.length > 1) {
+        const keptLines = lines.filter(line => !isStandaloneLineMatch(line));
+        if (keptLines.length !== lines.length) {
+          nextVal = keptLines.join('\n');
+        }
+      }
+      for (const frag of tailFragments) {
+        if (!frag) continue;
+        const trimmedEnd = nextVal.trimEnd();
+        if (trimmedEnd.endsWith(frag) && trimmedEnd.length > frag.length) {
+          const prefix = trimmedEnd.slice(0, trimmedEnd.length - frag.length);
+          const boundaryOk = /[\s。！？!?…」』》”’\.\n]$/.test(prefix);
+          const strongFrag = frag.includes('｜') || frag.includes('|') || frag.includes('《');
+          if (boundaryOk && (strongFrag || prefix.endsWith('\n') || /[。！？!?…」』》”’]$/.test(prefix))) {
+            nextVal = prefix.replace(/[ \t]+$/, '');
+          }
+        }
+      }
+      if (nextVal !== rawVal) {
+        if (!nextVal.trim()) {
+          if (insertCard && !inserted) {
+            if (parent !== mesText && parent.parentNode) {
+              parent.parentNode.insertBefore(insertCard, parent);
+            } else {
+              parent.insertBefore(insertCard, node);
+            }
+            inserted = true;
+          }
+          removeDomNode(node);
+          tryRemoveEmptyBlock(parent);
+        } else {
+          node.nodeValue = nextVal;
+          if (insertCard && !inserted && parent.parentNode) {
+            if (parent === mesText) {
+              if (node.nextSibling) parent.insertBefore(insertCard, node.nextSibling);
+              else parent.appendChild(insertCard);
+            } else if (parent.nextSibling) {
+              parent.parentNode.insertBefore(insertCard, parent.nextSibling);
+            } else {
+              parent.parentNode.appendChild(insertCard);
+            }
+            inserted = true;
+          }
+        }
+      }
+      return;
+    }
+    const kids = node.childNodes ? Array.from(node.childNodes) : [];
+    for (let i = kids.length - 1; i >= 0; i--) visit(kids[i]);
+  };
+  visit(mesText);
+  return inserted;
+}
+
+function createBookShelfCardRenderer(deps) {
+  const { TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
+
+  function renderBookShelfCardsInMesText(mesText, streamingChecked = false) {
+    if (!mesText || !TF.doc) return;
+    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
+    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
+    if (!streamingChecked) {
+      const streaming = readMesTextStreaming(mesText);
+      if (streaming.active) return;
+    }
+    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+    const rawMesId = idWrap?.getAttribute?.('mesid');
+    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
+    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
+    const floorNum = hasFloorId ? parsedFloor : 0;
+
+    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
+    if (rawLookup?.skip) return;
+
+    const existingCards = typeof mesText.querySelectorAll === 'function'
+      ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]'))
+      : [];
+
+    const removeDomNode = node => {
+      if (!node) return;
+      if (typeof node.remove === 'function') node.remove();
+      else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
+    };
+
+    const rawSource = typeof rawLookup?.text === 'string' ? rawLookup.text : '';
+    const domLiteralEls = typeof mesText.querySelectorAll === 'function'
+      ? Array.from(mesText.querySelectorAll('world_book_shelf')).filter(el => !isNodeSkipped(el, mesText))
+      : [];
+    const literalChunks = domLiteralEls.map(el => `<world_book_shelf>${el.textContent || ''}</world_book_shelf>`).join('\n');
+    const tags = bookShelfCardParseTags(rawSource || literalChunks);
+
+    const floorShelf = tags.length && typeof opts?.api?.codex?.getFloorBookShelf === 'function'
+      ? opts.api.codex.getFloorBookShelf(floorNum)
+      : null;
+    const activeIntent = tags.length && typeof opts?.api?.codex?.getBookShopIntent === 'function'
+      ? opts.api.codex.getBookShopIntent()
+      : null;
+
+    const resolvedCards = [];
+    for (const tag of tags) {
+      const items = bookShelfCardResolveItems(tag, floorShelf);
+      if (items.length) resolvedCards.push({ tag, items });
+    }
+
+    const fontScale = typeof resolveFontScale === 'function' ? resolveFontScale() : 1;
+    const intentSig = activeIntent && activeIntent.active !== false && (activeIntent.entryId || activeIntent.id || activeIntent.name)
+      ? `${activeIntent.entryId || activeIntent.id || activeIntent.name}:${activeIntent.mode || ''}`
+      : '';
+    const sig = resolvedCards.length
+      ? `${floorNum}|${floorShelf?.mode || ''}|${fontScale}|${intentSig}|${resolvedCards.map(c => `${c.tag.sceneName}:${c.items.map(i => `${i.id}:${i.unlocked ? 1 : 0}`).join(',')}`).join(';')}`
+      : '';
+    const prevSig = mesText.getAttribute?.('data-aw-book-shelf-sig') || '';
+
+    if (!resolvedCards.length) {
+      if (existingCards.length || prevSig || domLiteralEls.length || tags.length) {
+        TF.mutating = true;
+        try {
+          existingCards.forEach(removeDomNode);
+          domLiteralEls.forEach(removeDomNode);
+          if (tags.length) {
+            bookShelfCardCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode });
+          }
+          mesText.removeAttribute?.('data-aw-book-shelf-sig');
+        } finally {
+          TF.mutating = false;
+        }
+      }
+      return;
+    }
+
+    if (prevSig === sig && existingCards.length === resolvedCards.length && !domLiteralEls.length) {
+      return;
+    }
+
+    const htmlToNode = htmlStr => {
+      if (!htmlStr) return null;
+      const box = TF.doc.createElement('div');
+      box.innerHTML = htmlStr;
+      return box.firstElementChild || box.firstChild || null;
+    };
+
+    const appendBeforeProtectedTail = cardNode => {
+      if (!cardNode) return;
+      const kids = Array.from(mesText.children || []);
+      const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
+      if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
+        mesText.insertBefore(cardNode, tailAnchor);
+      } else {
+        mesText.appendChild(cardNode);
+      }
+    };
+
+    TF.mutating = true;
+    try {
+      const mountedNodes = [];
+      for (let i = 0; i < resolvedCards.length; i++) {
+        const { tag, items } = resolvedCards[i];
+        const cardNode = htmlToNode(bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
+        if (!cardNode) continue;
+        cardNode.style?.setProperty?.('--aw-font-scale', String(fontScale));
+        const litEl = domLiteralEls[i];
+        const prevCard = existingCards[i];
+        if (litEl && (litEl.parentNode || litEl.parentElement)) {
+          const p = litEl.parentNode || litEl.parentElement;
+          p.insertBefore(cardNode, litEl);
+          removeDomNode(litEl);
+          if (prevCard && prevCard !== litEl) removeDomNode(prevCard);
+        } else if (prevCard && (prevCard.parentNode || prevCard.parentElement)) {
+          const p = prevCard.parentNode || prevCard.parentElement;
+          p.insertBefore(cardNode, prevCard);
+          removeDomNode(prevCard);
+        } else if (!bookShelfCardCleanResidualsInDom(mesText, [tag], { isNodeSkipped, removeDomNode, insertCard: cardNode })) {
+          appendBeforeProtectedTail(cardNode);
+        }
+        mountedNodes.push(cardNode);
+      }
+      for (let j = resolvedCards.length; j < existingCards.length; j++) removeDomNode(existingCards[j]);
+      for (let j = resolvedCards.length; j < domLiteralEls.length; j++) removeDomNode(domLiteralEls[j]);
+      const resolvedTags = new Set(resolvedCards.map(c => c.tag));
+      const droppedTags = tags.filter(t => !resolvedTags.has(t));
+      if (droppedTags.length) {
+        bookShelfCardCleanResidualsInDom(mesText, droppedTags, { isNodeSkipped, removeDomNode });
+      }
+
+      mesText.setAttribute?.('data-aw-book-shelf-sig', sig);
+      for (const node of mountedNodes) {
+        bookShelfCardWireEvents(node, {
+          opts,
+          host,
+          doc: TF.doc,
+          onMutated: () => renderBookShelfCardsInMesText(mesText, true)
+        });
+      }
+    } finally {
+      TF.mutating = false;
+    }
+  }
+
+  return renderBookShelfCardsInMesText;
+}
+
 // ---- ui/units/bookShopToastUnit.js ----
 const BOOK_SHOP_TOAST_ID = '__aw_book_shop_toast__';
 const BOOK_SHOP_TOAST_POS_KEY = 'aw_book_shop_toast_pos_v1';
@@ -50398,6 +51588,7 @@ function bookShopSyncToast(ctx, options = {}) {
   if (cancelBtn) {
     cancelBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
+      bookShelfCardRetractDraftForIntent(doc, host, intent);
       if (typeof api?.codex?.clearBookShopIntent === 'function') {
         api.codex.clearBookShopIntent();
       }
@@ -62238,380 +63429,193 @@ function publicTermLabel(row) {
   return TF_TIER_LABELS[row.entry.tier] || row.entry.tierLabel || cleanMacro(row.entry.tier, '天象');
 }
 
-// ---- ui/units/bookShelfCardUnit.js ----
-const BOOK_SHELF_TAG_RE = /<world_book_shelf\b[^>]*>([\s\S]*?)<\/world_book_shelf\s*>|&lt;world_book_shelf\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_shelf\s*&gt;/gi;
-const BOOK_SHELF_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\s*>/gi;
+// ---- ui/units/textFloatStreamUnit.js ----
+'use strict';
 
-function bookShelfCardCleanText(raw) {
-  return String(raw || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?(?:p|div|li|span|strong|em|b|i)\b[^>]*>/gi, '')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .trim();
+function textFloatRowStreaming(row) {
+  return Boolean(row && (row.complete === false || row.is_streaming === true || row.streaming === true
+    || row.extra?.is_streaming === true || row.extra?.streaming === true));
 }
 
-function bookShelfCardParseTags(rawText) {
-  if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_SHELF_STRIP_HIDDEN_RE, ' ');
-  const out = [];
-  for (const m of cleanedSource.matchAll(BOOK_SHELF_TAG_RE)) {
-    const rawBody = m[1] ?? m[2] ?? '';
-    const body = bookShelfCardCleanText(rawBody);
-    if (!body) continue;
-    const titleMatches = [...body.matchAll(/《([^《》\r\n]{1,60})》/g)].map(x => String(x[1] || '').trim()).filter(Boolean);
-    const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    let sceneName = '';
-    let mentionedTitles = [];
-    if (titleMatches.length) {
-      mentionedTitles = [...new Set(titleMatches)];
-      const head = body.split(/[｜|：:\r\n]/)[0].replace(/《[^《》]+》/g, '').trim();
-      sceneName = head || '当前书架';
-    } else if (lines.length === 1) {
-      sceneName = lines[0];
-    } else {
-      sceneName = lines[0] || '当前书架';
-      mentionedTitles = [...new Set(lines.slice(1).map(s => s.replace(/^[-•·*\d.、\s]+/, '').trim()).filter(Boolean))];
-    }
-    const residues = [...new Set([body, rawBody.trim(), sceneName, ...lines].filter(Boolean))];
-    out.push({ sceneName, mentionedTitles, residues, rawBody: body });
+function textFloatUnclosedDisclosureTag(text) {
+  if (typeof text !== 'string') return false;
+  const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+  for (const tag of ['world_appear', 'books_info', 'world_book_shelf']) {
+    const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
+    const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
+    if (opens > closes) return true;
   }
-  return out;
+  return false;
 }
 
-function bookShelfCardResolveItems(tagData, floorShelf) {
-  if (!tagData || !floorShelf || !Array.isArray(floorShelf.items) || !floorShelf.items.length) return [];
-  const validItems = floorShelf.items.filter(item => item && item.name && item.infoTier !== '失传');
-  if (!validItems.length) return [];
-  if (Array.isArray(tagData.mentionedTitles) && tagData.mentionedTitles.length > 0) {
-    const wanted = new Set(tagData.mentionedTitles.map(s => String(s || '').trim()).filter(Boolean));
-    return validItems.filter(item => wanted.has(String(item.name).trim()));
+function createTextFloatStreamReader({ TF, host, opts, onStreamSettled }) {
+  function textFloatHostRoots() {
+    return [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
   }
-  return validItems;
-}
-
-function bookShelfCardActionPhrase(item, mode) {
-  const title = `《${String(item?.name || '').trim()}》`;
-  if (mode === 'pickup') return `我俯身拾起${title}，仔细翻阅封面与扉页。`;
-  if (mode === 'latest') return `我向店员询问${title}是否已到最新一期。`;
-  return `我走上前仔细翻看${title}，准备购入。`;
-}
-
-function bookShelfCardFindTextarea(doc, host) {
-  const docs = [doc, host?.document, host?.top?.document].filter(Boolean);
-  for (const d of docs) {
-    if (typeof d.querySelector !== 'function') continue;
-    const el = d.querySelector('#send_textarea');
-    if (el && typeof el.value === 'string') return el;
-  }
-  return null;
-}
-
-function bookShelfCardToggleDraftPhrase(doc, host, phrase, add) {
-  const textarea = bookShelfCardFindTextarea(doc, host);
-  if (!textarea || !phrase) return;
-  const cur = String(textarea.value || '');
-  let next = cur;
-  if (add) {
-    if (!cur.includes(phrase)) {
-      next = cur.trim() ? `${cur.trimEnd()}\n${phrase}` : phrase;
-    }
-  } else if (cur.includes(phrase)) {
-    next = cur
-      .replace(new RegExp(`(?:\\r?\\n)?${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g'), '')
-      .trim();
-  }
-  if (next !== cur) {
-    textarea.value = next;
+  function textFloatElementVisible(el) {
+    if (!el || el.hidden === true || el.getAttribute?.('aria-hidden') === 'true') return false;
+    const style = el.style || {};
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
     try {
-      const win = textarea.ownerDocument?.defaultView || host;
-      const Ev = win?.Event || (typeof Event === 'function' ? Event : null);
-      if (Ev && typeof textarea.dispatchEvent === 'function') {
-        textarea.dispatchEvent(new Ev('input', { bubbles: true }));
-      }
-    } catch (e) { /* ignore synthetic event error */ }
+      const win = el.ownerDocument?.defaultView || TF.doc?.defaultView;
+      const computed = win?.getComputedStyle?.(el);
+      if (computed && (computed.display === 'none' || computed.visibility === 'hidden')) return false;
+    } catch (e) { /* mock DOM / detached node */ }
+    return true;
   }
-}
-
-function bookShelfCardItemActionMode(item, shelfMode) {
-  if (shelfMode === 'wild' || !item?.purchasable) return 'pickup';
-  if (item?.isPeriodical) return 'latest';
-  return 'buy';
-}
-
-function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
-  if (!Array.isArray(items) || !items.length) return '';
-  const isWild = floorShelf?.mode === 'wild';
-  const sceneTitle = tagData?.sceneName || floorShelf?.siteName || (isWild ? '野外书卷' : '当前书架');
-  const headerIcon = renderUiIcon(isWild ? 'stk_scroll' : 'book_tome', 14);
-  const modeBadge = isWild ? `野外偶遇 · ${items.length} 册` : `在架书目 · ${items.length} 册`;
-
-  const rowsHtml = items.map(item => {
-    const actionMode = bookShelfCardItemActionMode(item, floorShelf?.mode);
-    const isQueued = Boolean(
-      activeIntent && activeIntent.active !== false
-      && (activeIntent.entryId === item.id || activeIntent.id === item.id || activeIntent.codexId === item.codexId || activeIntent.name === item.name)
-      && activeIntent.mode === actionMode
-    );
-    const actionIcon = renderUiIcon(
-      actionMode === 'pickup' ? 'stk_scroll' : (actionMode === 'latest' ? 'periodical_issue' : 'book_bag'),
-      12
-    );
-    const actionLabel = isQueued
-      ? (actionMode === 'pickup' ? '已排入拾取 · 取消' : (actionMode === 'latest' ? '已排入追刊 · 取消' : '已排入购书 · 取消'))
-      : (actionMode === 'pickup' ? '拾取翻阅' : (actionMode === 'latest' ? '询问新刊' : '购入'));
-
-    let issueBadgeHtml = '';
-    if (item.isPeriodical) {
-      if (item.isPublishedToday) {
-        issueBadgeHtml = '<span class="aw-bs-card-badge aw-bs-card-badge--fresh">今日新刊</span>';
-      } else if (item.isPublishPendingToday) {
-        const clk = item.publishReleaseClock ? `${item.publishReleaseClock}出刊` : '今日稍晚出刊';
-        issueBadgeHtml = `<span class="aw-bs-card-badge aw-bs-card-badge--pending">${esc(clk)}</span>`;
-      } else if (item.publishSchedule) {
-        issueBadgeHtml = `<span class="aw-bs-card-badge">${esc(item.publishSchedule)}</span>`;
+  function textFloatMesWrapStreaming(mesWrap) {
+    if (!mesWrap) return false;
+    const attr = mesWrap.getAttribute?.('is_streaming');
+    if (attr != null && attr !== 'false') return true;
+    if (mesWrap.classList?.contains?.('is_streaming')) return true;
+    const stop = typeof mesWrap.querySelector === 'function' ? mesWrap.querySelector('.mes_stop, #mes_stop') : null;
+    return textFloatElementVisible(stop);
+  }
+  function textFloatLatestChatRow() {
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
+        const row = chat[chat.length - 1];
+        if (row && typeof row === 'object') return { row, ctx, chat };
       }
     }
-
-    const bindingText = `${item.bindingName || '常规装帧'}（${item.bindingQuality || '普通'}）`;
-    const codexLabel = item.unlocked ? '查阅图鉴 ▸' : '收录图鉴';
-
-    return `<div class="aw-bs-card-row" data-aw-bs-book-id="${esc(item.id)}">
-      <div class="aw-bs-card-row-top">
-        <span class="aw-bs-card-title">《${esc(item.name)}》</span>
-        <span class="aw-bs-card-binding">${esc(bindingText)}</span>
-        ${issueBadgeHtml}
-      </div>
-      ${item.publicSummary ? `<div class="aw-bs-card-summary">${esc(item.publicSummary)}</div>` : ''}
-      <div class="aw-bs-card-actions">
-        <button type="button" class="aw-bs-card-btn${isQueued ? ' is-active' : ''}" data-aw-bs-card-action="1" data-aw-bs-book-id="${esc(item.id)}" data-aw-bs-book-name="${esc(item.name)}" data-aw-bs-mode="${esc(actionMode)}">${actionIcon}<span>${esc(actionLabel)}</span></button>
-        <button type="button" class="aw-bs-card-btn aw-bs-card-btn--codex" data-aw-bs-card-codex="1" data-aw-bs-book-id="${esc(item.id)}" data-aw-bs-book-name="${esc(item.name)}" data-aw-bs-unlocked="${item.unlocked ? '1' : '0'}">${esc(codexLabel)}</button>
-      </div>
-    </div>`;
-  }).join('');
-
-  return `<div class="aw-book-shelf-card" data-aw-book-shelf="1" data-aw-ignore="1" data-aw-bs-scene="${esc(sceneTitle)}" data-aw-bs-mode="${esc(floorShelf?.mode || 'city')}">
-    <div class="aw-bs-card-head">
-      <span class="aw-bs-card-head-title">${headerIcon}<span>${esc(sceneTitle)}</span></span>
-      <span class="aw-bs-card-head-meta">${esc(modeBadge)}</span>
-    </div>
-    <div class="aw-bs-card-list">${rowsHtml}</div>
-  </div>`;
-}
-
-function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {}) {
-  if (!container || typeof container.querySelectorAll !== 'function') return;
-  const api = opts?.api;
-  container.querySelectorAll('[data-aw-bs-card-action="1"]').forEach(btn => {
-    btn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      const entryId = btn.getAttribute?.('data-aw-bs-book-id') || '';
-      const name = btn.getAttribute?.('data-aw-bs-book-name') || '';
-      const mode = btn.getAttribute?.('data-aw-bs-mode') || 'buy';
-      if (!entryId || typeof api?.codex?.queueBookShopIntent !== 'function') return;
-      const cur = typeof api.codex.getBookShopIntent === 'function' ? api.codex.getBookShopIntent() : null;
-      const curActive = Boolean(cur && cur.active !== false && (cur.entryId || cur.id || cur.name));
-      const same = Boolean(curActive && (cur.entryId === entryId || cur.id === entryId || cur.name === name) && cur.mode === mode);
-      const phrase = bookShelfCardActionPhrase({ name }, mode);
-      if (same) {
-        api.codex.clearBookShopIntent?.();
-        bookShelfCardToggleDraftPhrase(doc, host, phrase, false);
-      } else {
-        if (curActive && cur.name) {
-          bookShelfCardToggleDraftPhrase(doc, host, bookShelfCardActionPhrase({ name: cur.name }, cur.mode), false);
-        }
-        api.codex.queueBookShopIntent({ entryId, mode });
-        bookShelfCardToggleDraftPhrase(doc, host, phrase, true);
+    return null;
+  }
+  function textFloatContextStreaming(floorId) {
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
+        const row = chat[floorId];
+        if (!row || typeof row !== 'object') continue;
+        if (textFloatRowStreaming(row)) return true;
+        if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false && floorId === chat.length - 1) return true;
       }
-      if (typeof onMutated === 'function') onMutated();
-    };
-  });
-  container.querySelectorAll('[data-aw-bs-card-codex="1"]').forEach(btn => {
-    btn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      const entryId = btn.getAttribute?.('data-aw-bs-book-id') || '';
-      const name = btn.getAttribute?.('data-aw-bs-book-name') || '';
-      const unlocked = btn.getAttribute?.('data-aw-bs-unlocked') === '1';
-      if (!entryId) return;
-      if (!unlocked && typeof api?.codex?.manualRecord === 'function') {
-        api.codex.manualRecord({ domain: 'book', entryId });
-        if (typeof onMutated === 'function') onMutated();
-        return;
-      }
-      if (typeof opts?.openCodexEntry === 'function') {
-        opts.openCodexEntry('book', name || entryId);
-      } else if (typeof opts?.openCodex === 'function') {
-        opts.openCodex('book');
-      }
-    };
-  });
-}
-
-function createBookShelfCardRenderer(deps) {
-  const { TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped } = deps;
-
-  function renderBookShelfCardsInMesText(mesText, streamingChecked = false) {
-    if (!mesText || !TF.doc) return;
-    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
-    if (!streamingChecked) {
-      const streaming = readMesTextStreaming(mesText);
-      if (streaming.active) return;
     }
-    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
-    const rawMesId = idWrap?.getAttribute?.('mesid');
-    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
-    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
-    const floorNum = hasFloorId ? parsedFloor : 0;
-
-    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
-    if (rawLookup?.skip) return;
-
-    const existingCards = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]'))
-      : [];
-
-    const removeDomNode = node => {
-      if (!node) return;
-      if (typeof node.remove === 'function') node.remove();
-      else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
-    };
-
-    const rawSource = typeof rawLookup?.text === 'string' ? rawLookup.text : '';
-    const domLiteralEls = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('world_book_shelf')).filter(el => !isNodeSkipped(el, mesText))
-      : [];
-    const literalChunks = domLiteralEls.map(el => `<world_book_shelf>${el.textContent || ''}</world_book_shelf>`).join('\n');
-    const tags = bookShelfCardParseTags(rawSource || literalChunks);
-
-    const floorShelf = tags.length && typeof opts?.api?.codex?.getFloorBookShelf === 'function'
-      ? opts.api.codex.getFloorBookShelf(floorNum)
-      : null;
-    const activeIntent = tags.length && typeof opts?.api?.codex?.getBookShopIntent === 'function'
-      ? opts.api.codex.getBookShopIntent()
-      : null;
-
-    const resolvedCards = [];
-    for (const tag of tags) {
-      const items = bookShelfCardResolveItems(tag, floorShelf);
-      if (items.length) resolvedCards.push({ tag, items });
+    return false;
+  }
+  function readHostStreamingState(includeLocal = true) {
+    if (includeLocal && TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
+    for (const root of textFloatHostRoots()) {
+      if (root.isGenerating === true || (root.is_send_press === true && !TF.streaming.endedAt)) return { active: true, reason: 'host-flag' };
     }
-
-    const intentSig = activeIntent && activeIntent.active !== false && (activeIntent.entryId || activeIntent.id || activeIntent.name)
-      ? `${activeIntent.entryId || activeIntent.id || activeIntent.name}:${activeIntent.mode || ''}`
-      : '';
-    const sig = resolvedCards.length
-      ? `${floorNum}|${floorShelf?.mode || ''}|${intentSig}|${resolvedCards.map(c => `${c.tag.sceneName}:${c.items.map(i => `${i.id}:${i.unlocked ? 1 : 0}`).join(',')}`).join(';')}`
-      : '';
-    const prevSig = mesText.getAttribute?.('data-aw-book-shelf-sig') || '';
-
-    if (!resolvedCards.length) {
-      if (existingCards.length || prevSig || domLiteralEls.length) {
-        TF.mutating = true;
-        try {
-          existingCards.forEach(removeDomNode);
-          domLiteralEls.forEach(removeDomNode);
-          mesText.removeAttribute?.('data-aw-book-shelf-sig');
-        } finally {
-          TF.mutating = false;
-        }
+    for (const w of [host, host?.top].filter(Boolean)) {
+      let ctx = null;
+      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false) return { active: true, reason: 'streaming-processor' };
+      if (ctx?.is_send_press === true && !TF.streaming.endedAt) return { active: true, reason: 'send-press' };
+    }
+    const latest = textFloatLatestChatRow();
+    if (latest && textFloatRowStreaming(latest.row)) return { active: true, reason: 'chat-row' };
+    const doc = TF.doc || host.document;
+    const stop = doc?.querySelector?.('#mes_stop');
+    if (textFloatElementVisible(stop)) return { active: true, reason: 'stop-button' };
+    const mesNodes = doc?.querySelectorAll?.('.mes') || [];
+    for (const mes of Array.from(mesNodes)) {
+      if (textFloatMesWrapStreaming(mes)) return { active: true, reason: 'message-dom' };
+    }
+    return { active: false, reason: '' };
+  }
+  function readRawFloorMessage(floorId) {
+    if (!Number.isInteger(floorId) || floorId < 0) return null;
+    if (textFloatContextStreaming(floorId)) return { skip: true, streaming: true, reason: 'chat-row', text: '' };
+    const range = `${floorId}-${floorId}`;
+    const helperRoots = [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
+    for (const root of helperRoots) {
+      if (typeof root.getChatMessages !== 'function') continue;
+      try {
+        const res = root.getChatMessages(range);
+        const row = Array.isArray(res) ? res[0] : null;
+        if (!row || typeof row !== 'object') continue;
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
+        if (textFloatRowStreaming(row)) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : '' };
+        const txt = typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : null;
+        if (txt != null) return { text: txt };
+      } catch (e) { /* try next chat source */ }
+    }
+    const winRoots = [host, host?.top].filter(Boolean);
+    for (const w of winRoots) {
+      let stCtx = null;
+      try { stCtx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
+      const chats = [stCtx?.chat, w.SillyTavern?.chat].filter(Array.isArray);
+      for (const chat of chats) {
+        const row = chat[floorId];
+        if (!row || typeof row !== 'object') continue;
+        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
+        const streaming = textFloatRowStreaming(row)
+          || Boolean(stCtx?.streamingProcessor && stCtx.streamingProcessor.isFinished === false && floorId === chat.length - 1);
+        if (streaming) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : '' };
+        const txt = typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : null;
+        if (txt != null) return { text: txt };
       }
+    }
+    return null;
+  }
+  function readMesTextStreaming(mesText) {
+    if (TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
+    const mesWrap = typeof mesText?.closest === 'function' ? mesText.closest('.mes') : null;
+    if (textFloatMesWrapStreaming(mesWrap)) return { active: true, reason: 'message-dom' };
+    const idWrap = typeof mesText?.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+    const rawId = idWrap?.getAttribute?.('mesid');
+    const floorId = rawId != null && String(rawId).trim() !== '' ? Number(rawId) : NaN;
+    if (Number.isInteger(floorId) && floorId >= 0) {
+      const raw = readRawFloorMessage(floorId);
+      if (raw?.streaming || textFloatUnclosedDisclosureTag(raw?.text) || textFloatUnclosedDisclosureTag(mesText.textContent)) {
+        return { active: true, reason: raw?.streaming ? 'chat-row' : 'unclosed-tag' };
+      }
+    }
+    return { active: false, reason: '' };
+  }
+  function armStreamSettlement(reason) {
+    if (TF.destroyed) return;
+    if (TF.settleTimer) clearTimeout(TF.settleTimer);
+    const delay = Number.isFinite(opts.streamSettleMs) ? Math.max(0, opts.streamSettleMs) : 500;
+    TF.settleTimer = setTimeout(() => {
+      TF.settleTimer = null;
+      if (TF.destroyed) return;
+      const current = readHostStreamingState(false);
+      if (current.active) { markHostStreaming(true, current.reason); return; }
+      TF.streaming.pending = false;
+      onStreamSettled?.('stream-settled');
+    }, delay);
+    TF.streaming.reason = reason;
+  }
+  function markHostStreaming(active, reason = '') {
+    if (active) {
+      TF.streaming.active = true; TF.streaming.pending = true; TF.streaming.reason = reason || 'host-event'; TF.streaming.endedAt = 0;
+      TF.streaming.lastActivityAt = Date.now();
+      if (TF.scanTimer) { clearTimeout(TF.scanTimer); TF.scanTimer = null; }
+      if (TF.settleTimer) { clearTimeout(TF.settleTimer); TF.settleTimer = null; }
       return;
     }
-
-    if (prevSig === sig && existingCards.length === resolvedCards.length && !domLiteralEls.length) {
-      return;
-    }
-
-    const htmlToNode = htmlStr => {
-      if (!htmlStr) return null;
-      const box = TF.doc.createElement('div');
-      box.innerHTML = htmlStr;
-      return box.firstElementChild || box.firstChild || null;
-    };
-
-    const appendBeforeProtectedTail = cardNode => {
-      if (!cardNode) return;
-      const kids = Array.from(mesText.children || []);
-      const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
-      if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
-        mesText.insertBefore(cardNode, tailAnchor);
-      } else {
-        mesText.appendChild(cardNode);
-      }
-    };
-
-    const replaceResidualTextInDom = (residues, cardNode) => {
-      if (!cardNode || !residues?.length) return false;
-      const candSet = new Set(residues.map(s => String(s || '').trim()).filter(Boolean));
-      const visit = node => {
-        if (!node) return false;
-        if (node !== mesText && node.nodeType === 1) {
-          if (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText)) return false;
-        }
-        if (node.nodeType === 3) {
-          const val = String(node.nodeValue || '').trim();
-          if (val && (candSet.has(val) || /^<world_book_shelf\b/i.test(val))) {
-            const p = node.parentNode;
-            if (p) {
-              p.insertBefore(cardNode, node);
-              removeDomNode(node);
-              return true;
-            }
-          }
-          return false;
-        }
-        const kids = node.childNodes ? Array.from(node.childNodes) : [];
-        for (const k of kids) {
-          if (visit(k)) return true;
-        }
-        return false;
-      };
-      return visit(mesText);
-    };
-
-    TF.mutating = true;
-    try {
-      const mountedNodes = [];
-      for (let i = 0; i < resolvedCards.length; i++) {
-        const { tag, items } = resolvedCards[i];
-        const cardNode = htmlToNode(bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
-        if (!cardNode) continue;
-        const litEl = domLiteralEls[i];
-        const prevCard = existingCards[i];
-        if (litEl && (litEl.parentNode || litEl.parentElement)) {
-          const p = litEl.parentNode || litEl.parentElement;
-          p.insertBefore(cardNode, litEl);
-          removeDomNode(litEl);
-          if (prevCard && prevCard !== litEl) removeDomNode(prevCard);
-        } else if (prevCard && (prevCard.parentNode || prevCard.parentElement)) {
-          const p = prevCard.parentNode || prevCard.parentElement;
-          p.insertBefore(cardNode, prevCard);
-          removeDomNode(prevCard);
-        } else if (!replaceResidualTextInDom(tag.residues, cardNode)) {
-          appendBeforeProtectedTail(cardNode);
-        }
-        mountedNodes.push(cardNode);
-      }
-      for (let j = resolvedCards.length; j < existingCards.length; j++) removeDomNode(existingCards[j]);
-      for (let j = resolvedCards.length; j < domLiteralEls.length; j++) removeDomNode(domLiteralEls[j]);
-
-      mesText.setAttribute?.('data-aw-book-shelf-sig', sig);
-      for (const node of mountedNodes) {
-        bookShelfCardWireEvents(node, {
-          opts,
-          host,
-          doc: TF.doc,
-          onMutated: () => renderBookShelfCardsInMesText(mesText, true)
-        });
-      }
-    } finally {
-      TF.mutating = false;
-    }
+    const wasActive = TF.streaming.active || TF.streaming.pending;
+    TF.streaming.active = false; TF.streaming.reason = reason || ''; TF.streaming.endedAt = Date.now();
+    if (wasActive) armStreamSettlement(reason || 'generation-ended');
   }
-
-  return renderBookShelfCardsInMesText;
+  function wireHostStreamingEvents() {
+    const eventRoot = typeof host.eventOn === 'function' ? host : host?.top;
+    if (typeof eventRoot?.eventOn !== 'function' || !eventRoot.tavern_events) return;
+    const EV = eventRoot.tavern_events; const bound = new Set();
+    const subscribe = (event, callback) => {
+      if (!event || bound.has(event)) return; bound.add(event);
+      try {
+        const returned = eventRoot.eventOn(event, callback);
+        if (typeof returned === 'function') TF.eventDisposers.push(returned);
+        else if (typeof eventRoot.eventOff === 'function') TF.eventDisposers.push(() => eventRoot.eventOff(event, callback));
+        else if (typeof eventRoot.eventRemoveListener === 'function') TF.eventDisposers.push(() => eventRoot.eventRemoveListener(event, callback));
+      } catch (e) { /* host event bridge unavailable */ }
+    };
+    [EV.GENERATION_STARTED, EV.STREAM_TOKEN_RECEIVED].forEach(event => subscribe(event, () => markHostStreaming(true, 'host-event')));
+    [EV.GENERATION_ENDED, EV.CHARACTER_MESSAGE_RENDERED].forEach(event => subscribe(event, () => markHostStreaming(false, 'generation-ended')));
+  }
+  return {
+    readHostStreamingState,
+    readMesTextStreaming,
+    readRawFloorMessage,
+    markHostStreaming,
+    wireHostStreamingEvents
+  };
 }
 
 // ---- ui/units/textFloatDisclosureUnit.js ----
@@ -66332,178 +67336,18 @@ function createTextFloatController(host, options) {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
-  function textFloatRowStreaming(row) {
-    return Boolean(row && (row.complete === false || row.is_streaming === true || row.streaming === true
-      || row.extra?.is_streaming === true || row.extra?.streaming === true));
-  }
-  function textFloatHostRoots() {
-    return [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
-  }
-  function textFloatElementVisible(el) {
-    if (!el || el.hidden === true || el.getAttribute?.('aria-hidden') === 'true') return false;
-    const style = el.style || {};
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    try {
-      const win = el.ownerDocument?.defaultView || TF.doc?.defaultView;
-      const computed = win?.getComputedStyle?.(el);
-      if (computed && (computed.display === 'none' || computed.visibility === 'hidden')) return false;
-    } catch (e) { /* mock DOM / detached node */ }
-    return true;
-  }
-  function textFloatMesWrapStreaming(mesWrap) {
-    if (!mesWrap) return false;
-    const attr = mesWrap.getAttribute?.('is_streaming');
-    if (attr != null && attr !== 'false') return true;
-    if (mesWrap.classList?.contains?.('is_streaming')) return true;
-    const stop = typeof mesWrap.querySelector === 'function' ? mesWrap.querySelector('.mes_stop, #mes_stop') : null;
-    return textFloatElementVisible(stop);
-  }
-  function textFloatLatestChatRow() {
-    for (const w of [host, host?.top].filter(Boolean)) {
-      let ctx = null;
-      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
-      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
-        const row = chat[chat.length - 1];
-        if (row && typeof row === 'object') return { row, ctx, chat };
-      }
-    }
-    return null;
-  }
-  function textFloatContextStreaming(floorId) {
-    for (const w of [host, host?.top].filter(Boolean)) {
-      let ctx = null;
-      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
-      for (const chat of [ctx?.chat, w.SillyTavern?.chat].filter(Array.isArray)) {
-        const row = chat[floorId];
-        if (!row || typeof row !== 'object') continue;
-        if (textFloatRowStreaming(row)) return true;
-        if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false && floorId === chat.length - 1) return true;
-      }
-    }
-    return false;
-  }
-  function readHostStreamingState(includeLocal = true) {
-    if (includeLocal && TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
-    for (const root of textFloatHostRoots()) {
-      if (root.isGenerating === true || (root.is_send_press === true && !TF.streaming.endedAt)) return { active: true, reason: 'host-flag' };
-    }
-    for (const w of [host, host?.top].filter(Boolean)) {
-      let ctx = null;
-      try { ctx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
-      if (ctx?.streamingProcessor && ctx.streamingProcessor.isFinished === false) return { active: true, reason: 'streaming-processor' };
-      if (ctx?.is_send_press === true && !TF.streaming.endedAt) return { active: true, reason: 'send-press' };
-    }
-    const latest = textFloatLatestChatRow();
-    if (latest && textFloatRowStreaming(latest.row)) return { active: true, reason: 'chat-row' };
-    const doc = TF.doc || host.document;
-    const stop = doc?.querySelector?.('#mes_stop');
-    if (textFloatElementVisible(stop)) return { active: true, reason: 'stop-button' };
-    const mesNodes = doc?.querySelectorAll?.('.mes') || [];
-    for (const mes of Array.from(mesNodes)) {
-      if (textFloatMesWrapStreaming(mes)) return { active: true, reason: 'message-dom' };
-    }
-    return { active: false, reason: '' };
-  }
-  function textFloatUnclosedDisclosureTag(text) {
-    if (typeof text !== 'string') return false;
-    const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
-    for (const tag of ['world_appear', 'books_info', 'world_book_shelf']) {
-      const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
-      const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
-      if (opens > closes) return true;
-    }
-    return false;
-  }
-  function readMesTextStreaming(mesText) {
-    if (TF.streaming.active) return { active: true, reason: TF.streaming.reason || 'host-event' };
-    const mesWrap = typeof mesText?.closest === 'function' ? mesText.closest('.mes') : null;
-    if (textFloatMesWrapStreaming(mesWrap)) return { active: true, reason: 'message-dom' };
-    const idWrap = typeof mesText?.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
-    const rawId = idWrap?.getAttribute?.('mesid');
-    const floorId = rawId != null && String(rawId).trim() !== '' ? Number(rawId) : NaN;
-    if (Number.isInteger(floorId) && floorId >= 0) {
-      const raw = readRawFloorMessage(floorId);
-      if (raw?.streaming || textFloatUnclosedDisclosureTag(raw?.text) || textFloatUnclosedDisclosureTag(mesText.textContent)) return { active: true, reason: raw?.streaming ? 'chat-row' : 'unclosed-tag' };
-    }
-    return { active: false, reason: '' };
-  }
-  function armStreamSettlement(reason) {
-    if (TF.destroyed) return;
-    if (TF.settleTimer) clearTimeout(TF.settleTimer);
-    const delay = Number.isFinite(opts.streamSettleMs) ? Math.max(0, opts.streamSettleMs) : 500;
-    TF.settleTimer = setTimeout(() => {
-      TF.settleTimer = null;
-      if (TF.destroyed) return;
-      const current = readHostStreamingState(false);
-      if (current.active) { markHostStreaming(true, current.reason); return; }
-      TF.streaming.pending = false;
-      scanNow('stream-settled');
-    }, delay);
-    TF.streaming.reason = reason;
-  }
-  function markHostStreaming(active, reason = '') {
-    if (active) {
-      TF.streaming.active = true; TF.streaming.pending = true; TF.streaming.reason = reason || 'host-event'; TF.streaming.endedAt = 0;
-      TF.streaming.lastActivityAt = Date.now();
-      if (TF.scanTimer) { clearTimeout(TF.scanTimer); TF.scanTimer = null; }
-      if (TF.settleTimer) { clearTimeout(TF.settleTimer); TF.settleTimer = null; }
-      return;
-    }
-    const wasActive = TF.streaming.active || TF.streaming.pending;
-    TF.streaming.active = false; TF.streaming.reason = reason || ''; TF.streaming.endedAt = Date.now();
-    if (wasActive) armStreamSettlement(reason || 'generation-ended');
-  }
-  function wireHostStreamingEvents() {
-    const eventRoot = typeof host.eventOn === 'function' ? host : host?.top;
-    if (typeof eventRoot?.eventOn !== 'function' || !eventRoot.tavern_events) return;
-    const EV = eventRoot.tavern_events; const bound = new Set();
-    const subscribe = (event, callback) => {
-      if (!event || bound.has(event)) return; bound.add(event);
-      try {
-        const returned = eventRoot.eventOn(event, callback);
-        if (typeof returned === 'function') TF.eventDisposers.push(returned);
-        else if (typeof eventRoot.eventOff === 'function') TF.eventDisposers.push(() => eventRoot.eventOff(event, callback));
-        else if (typeof eventRoot.eventRemoveListener === 'function') TF.eventDisposers.push(() => eventRoot.eventRemoveListener(event, callback));
-      } catch (e) { /* host event bridge unavailable */ }
-    };
-    [EV.GENERATION_STARTED, EV.STREAM_TOKEN_RECEIVED].forEach(event => subscribe(event, () => markHostStreaming(true, 'host-event')));
-    [EV.GENERATION_ENDED, EV.CHARACTER_MESSAGE_RENDERED].forEach(event => subscribe(event, () => markHostStreaming(false, 'generation-ended')));
-  }
-  function readRawFloorMessage(floorId) {
-    if (!Number.isInteger(floorId) || floorId < 0) return null;
-    if (textFloatContextStreaming(floorId)) return { skip: true, streaming: true, reason: 'chat-row', text: '' };
-    const range = `${floorId}-${floorId}`;
-    const helperRoots = [host, host?.TavernHelper, host?.top, host?.top?.TavernHelper].filter(Boolean);
-    for (const root of helperRoots) {
-      if (typeof root.getChatMessages !== 'function') continue;
-      try {
-        const res = root.getChatMessages(range);
-        const row = Array.isArray(res) ? res[0] : null;
-        if (!row || typeof row !== 'object') continue;
-        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
-        if (textFloatRowStreaming(row)) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : '' };
-        const txt = typeof row.message === 'string' ? row.message : typeof row.mes === 'string' ? row.mes : null;
-        if (txt != null) return { text: txt };
-      } catch (e) { /* try next chat source */ }
-    }
-    const winRoots = [host, host?.top].filter(Boolean);
-    for (const w of winRoots) {
-      let stCtx = null;
-      try { stCtx = typeof w.SillyTavern?.getContext === 'function' ? w.SillyTavern.getContext() : null; } catch (e) { /* ignore */ }
-      const chats = [stCtx?.chat, w.SillyTavern?.chat].filter(Array.isArray);
-      for (const chat of chats) {
-        const row = chat[floorId];
-        if (!row || typeof row !== 'object') continue;
-        if (row.is_user === true || row.is_system === true || row.role === 'user' || row.role === 'system') return { skip: true, reason: 'user-message' };
-        const streaming = textFloatRowStreaming(row)
-          || Boolean(stCtx?.streamingProcessor && stCtx.streamingProcessor.isFinished === false && floorId === chat.length - 1);
-        if (streaming) return { skip: true, streaming: true, reason: 'chat-row', text: typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : '' };
-        const txt = typeof row.mes === 'string' ? row.mes : typeof row.message === 'string' ? row.message : null;
-        if (txt != null) return { text: txt };
-      }
-    }
-    return null;
-  }
+  const {
+    readHostStreamingState,
+    readMesTextStreaming,
+    readRawFloorMessage,
+    markHostStreaming,
+    wireHostStreamingEvents
+  } = createTextFloatStreamReader({
+    TF,
+    host,
+    opts,
+    onStreamSettled: source => scanNow(source)
+  });
 
   const renderDisclosureCardsInMesText = createTextFloatDisclosureRenderer({
     TF,
@@ -66517,13 +67361,21 @@ function createTextFloatController(host, options) {
     distillBrief,
     isNodeSkipped
   });
+  const resolveBookShelfFontScale = () => {
+    const prefs = readSharedPrefs();
+    const raw = Number(prefs?.fontScale);
+    if (Number.isFinite(raw) && raw > 0) return Math.max(0.85, Math.min(1.25, raw));
+    const floatFs = resolveFontSize();
+    return Number.isFinite(floatFs) && floatFs > 0 ? Math.max(0.85, Math.min(1.25, Math.round((floatFs / 15) * 100) / 100)) : 1;
+  };
   const renderBookShelfCardsInMesText = createBookShelfCardRenderer({
     TF,
     opts,
     host,
     readMesTextStreaming,
     readRawFloorMessage,
-    isNodeSkipped
+    isNodeSkipped,
+    resolveFontScale: resolveBookShelfFontScale
   });
   function nearInspectionKey(name, floor) {
     return `${Number(floor) || 0}|${String(name || '').trim()}`;
@@ -66937,10 +67789,20 @@ function createTextFloatController(host, options) {
   let unsubStore = null; function start() {
     if (TF.destroyed) return;
     loadTfPrefs(); if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
-      unsubStore = opts.api.store.subscribe(['prefs', 'pendingNear'], changed => {
+      unsubStore = opts.api.store.subscribe(['prefs', 'pendingNear', 'bookShop', 'codex'], changed => {
         if (TF.destroyed) return; const keys = Array.isArray(changed) ? changed : []; if (keys.includes('pendingNear')) {
           syncPendingNearCards();
-          return;
+          if (keys.length === 1) return;
+        }
+        if (keys.includes('bookShop') || keys.includes('codex')) {
+          if (TF.doc && typeof TF.doc.querySelectorAll === 'function') {
+            TF.doc.querySelectorAll('.mes_text').forEach(mt => {
+              if (mt.getAttribute?.('data-aw-book-shelf-sig') || mt.querySelector?.('[data-aw-book-shelf="1"]')) {
+                renderBookShelfCardsInMesText(mt, false);
+              }
+            });
+          }
+          if (!keys.includes('prefs')) return;
         }
         if (keys.includes('prefs')) {
           const p = readSharedPrefs(); if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize)) && Number(p.textFloatFontSize) !== TF.prefs.fontSize) {
@@ -67319,6 +68181,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       '__aw_img_lightbox__',
       '__aw_memo_book__',
       '__aw_memo_toast__',
+      '__aw_book_shop_toast__',
       '__aw_chat_memo_btn__',
       '__aw_ext_memo_btn__',
       '__astaria_memo_book_css__',
