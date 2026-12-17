@@ -1,0 +1,246 @@
+{
+  "count": 30,
+  "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books",
+  "items": [
+    {
+      "id": "001",
+      "name": "勇者丝特拉",
+      "sourceFilename": "001_勇者丝特拉.webp",
+      "file": "001.webp",
+      "bytes": 164762,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/001.webp"
+    },
+    {
+      "id": "002",
+      "name": "丝特拉纪事",
+      "sourceFilename": "002_丝特拉纪事.webp",
+      "file": "002.webp",
+      "bytes": 136274,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/002.webp"
+    },
+    {
+      "id": "003",
+      "name": "折翼的伪谕",
+      "sourceFilename": "003_折翼的伪谕.webp",
+      "file": "003.webp",
+      "bytes": 129558,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/003.webp"
+    },
+    {
+      "id": "004",
+      "name": "天穹坠落之日",
+      "sourceFilename": "004_天穹坠落之日.webp",
+      "file": "004.webp",
+      "bytes": 121782,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/004.webp"
+    },
+    {
+      "id": "005",
+      "name": "林间白鸟之诗",
+      "sourceFilename": "005_林间白鸟之诗.webp",
+      "file": "005.webp",
+      "bytes": 107084,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/005.webp"
+    },
+    {
+      "id": "006",
+      "name": "海雾周刊",
+      "sourceFilename": "006_海雾周刊.webp",
+      "file": "006.webp",
+      "bytes": 106530,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/006.webp"
+    },
+    {
+      "id": "007",
+      "name": "钟摆评论",
+      "sourceFilename": "007_钟摆评论.webp",
+      "file": "007.webp",
+      "bytes": 127630,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/007.webp"
+    },
+    {
+      "id": "008",
+      "name": "一千零一夜",
+      "sourceFilename": "008_一千零一夜.webp",
+      "file": "008.webp",
+      "bytes": 170732,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/008.webp"
+    },
+    {
+      "id": "009",
+      "name": "赛瑞利亚旅游指南",
+      "sourceFilename": "009_赛瑞利亚旅游指南.webp",
+      "file": "009.webp",
+      "bytes": 184168,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/009.webp"
+    },
+    {
+      "id": "010",
+      "name": "环大陆旅行记·上卷",
+      "sourceFilename": "010_环大陆旅行记·上卷.webp",
+      "file": "010.webp",
+      "bytes": 230754,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/010.webp"
+    },
+    {
+      "id": "011",
+      "name": "环大陆旅行记·下卷",
+      "sourceFilename": "011_环大陆旅行记·下卷.webp",
+      "file": "011.webp",
+      "bytes": 184654,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/011.webp"
+    },
+    {
+      "id": "012",
+      "name": "向银冠行去",
+      "sourceFilename": "012_向银冠行去.webp",
+      "file": "012.webp",
+      "bytes": 122042,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/012.webp"
+    },
+    {
+      "id": "013",
+      "name": "今日餐桌",
+      "sourceFilename": "013_今日餐桌.webp",
+      "file": "013.webp",
+      "bytes": 200530,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/013.webp"
+    },
+    {
+      "id": "014",
+      "name": "银叉周评",
+      "sourceFilename": "014_银叉周评.webp",
+      "file": "014.webp",
+      "bytes": 103958,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/014.webp"
+    },
+    {
+      "id": "015",
+      "name": "世界的口舌",
+      "sourceFilename": "015_世界的口舌.webp",
+      "file": "015.webp",
+      "bytes": 177722,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/015.webp"
+    },
+    {
+      "id": "016",
+      "name": "生自浪沫",
+      "sourceFilename": "016_生自浪沫.webp",
+      "file": "016.webp",
+      "bytes": 178794,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/016.webp"
+    },
+    {
+      "id": "017",
+      "name": "四月的阿芙罗黛蒂",
+      "sourceFilename": "017_四月的阿芙罗黛蒂.webp",
+      "file": "017.webp",
+      "bytes": 187608,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/017.webp"
+    },
+    {
+      "id": "018",
+      "name": "衔金之狮",
+      "sourceFilename": "018_衔金之狮.webp",
+      "file": "018.webp",
+      "bytes": 170240,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/018.webp"
+    },
+    {
+      "id": "019",
+      "name": "双鹫金红报",
+      "sourceFilename": "019_双鹫金红报.webp",
+      "file": "019.webp",
+      "bytes": 201222,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/019.webp"
+    },
+    {
+      "id": "020",
+      "name": "拉开帷幕",
+      "sourceFilename": "020_拉开帷幕.webp",
+      "file": "020.webp",
+      "bytes": 166670,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/020.webp"
+    },
+    {
+      "id": "021",
+      "name": "十七色天穹",
+      "sourceFilename": "021_十七色天穹.webp",
+      "file": "021.webp",
+      "bytes": 142942,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/021.webp"
+    },
+    {
+      "id": "022",
+      "name": "鸟的檐下私语",
+      "sourceFilename": "022_鸟的檐下私语.webp",
+      "file": "022.webp",
+      "bytes": 84174,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/022.webp"
+    },
+    {
+      "id": "023",
+      "name": "蛋黄鼠鼠历险记",
+      "sourceFilename": "023_蛋黄鼠鼠历险记.webp",
+      "file": "023.webp",
+      "bytes": 163858,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/023.webp"
+    },
+    {
+      "id": "024",
+      "name": "雨林搭档培育手记",
+      "sourceFilename": "024_雨林搭档培育手记.webp",
+      "file": "024.webp",
+      "bytes": 161920,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/024.webp"
+    },
+    {
+      "id": "025",
+      "name": "人类通史·第一卷",
+      "sourceFilename": "025_人类通史·第一卷.webp",
+      "file": "025.webp",
+      "bytes": 229548,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/025.webp"
+    },
+    {
+      "id": "026",
+      "name": "人类通史·第二卷",
+      "sourceFilename": "026_人类通史·第二卷.webp",
+      "file": "026.webp",
+      "bytes": 156630,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/026.webp"
+    },
+    {
+      "id": "027",
+      "name": "人类通史·第三卷",
+      "sourceFilename": "027_人类通史·第三卷.webp",
+      "file": "027.webp",
+      "bytes": 171724,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/027.webp"
+    },
+    {
+      "id": "028",
+      "name": "帝国通史",
+      "sourceFilename": "028_帝国通史.webp",
+      "file": "028.webp",
+      "bytes": 155110,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/028.webp"
+    },
+    {
+      "id": "029",
+      "name": "垂羽圣典",
+      "sourceFilename": "029_垂羽圣典.webp",
+      "file": "029.webp",
+      "bytes": 148818,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/029.webp"
+    },
+    {
+      "id": "030",
+      "name": "逆羽书",
+      "sourceFilename": "030_逆羽书.webp",
+      "file": "030.webp",
+      "bytes": 80298,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/030.webp"
+    }
+  ]
+}

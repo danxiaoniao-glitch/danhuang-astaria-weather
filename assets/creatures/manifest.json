@@ -1,5 +1,5 @@
 {
-  "count": 43,
+  "count": 77,
   "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures",
   "items": [
     {
@@ -345,6 +345,278 @@
       "file": "043.webp",
       "bytes": 219190,
       "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/043.webp"
+    },
+    {
+      "id": "044",
+      "name": "冒险背包",
+      "sourceFilename": "044_冒险背包.webp",
+      "file": "044.webp",
+      "bytes": 95370,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/044.webp"
+    },
+    {
+      "id": "045",
+      "name": "滑翔鼠",
+      "sourceFilename": "045_滑翔鼠.webp",
+      "file": "045.webp",
+      "bytes": 113510,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/045.webp"
+    },
+    {
+      "id": "046",
+      "name": "飞雨蜂雀",
+      "sourceFilename": "046_飞雨蜂雀.webp",
+      "file": "046.webp",
+      "bytes": 95754,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/046.webp"
+    },
+    {
+      "id": "047",
+      "name": "安全鼹鼠",
+      "sourceFilename": "047_安全鼹鼠.webp",
+      "file": "047.webp",
+      "bytes": 87806,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/047.webp"
+    },
+    {
+      "id": "048",
+      "name": "顶叶幽",
+      "sourceFilename": "048_顶叶幽.webp",
+      "file": "048.webp",
+      "bytes": 59592,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/048.webp"
+    },
+    {
+      "id": "049",
+      "name": "顶花幽",
+      "sourceFilename": "049_顶花幽.webp",
+      "file": "049.webp",
+      "bytes": 88334,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/049.webp"
+    },
+    {
+      "id": "050",
+      "name": "淘气浣熊",
+      "sourceFilename": "050_淘气浣熊.webp",
+      "file": "050.webp",
+      "bytes": 117900,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/050.webp"
+    },
+    {
+      "id": "051",
+      "name": "百足棘龙",
+      "sourceFilename": "051_百足棘龙.webp",
+      "file": "051.webp",
+      "bytes": 149834,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/051.webp"
+    },
+    {
+      "id": "052",
+      "name": "甘蕉草龙",
+      "sourceFilename": "052_甘蕉草龙.webp",
+      "file": "052.webp",
+      "bytes": 148968,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/052.webp"
+    },
+    {
+      "id": "053",
+      "name": "白冠巨蟒",
+      "sourceFilename": "053_白冠巨蟒.webp",
+      "file": "053.webp",
+      "bytes": 124484,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/053.webp"
+    },
+    {
+      "id": "054",
+      "name": "雨林大蜗牛",
+      "sourceFilename": "054_雨林大蜗牛.webp",
+      "file": "054.webp",
+      "bytes": 102662,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/054.webp"
+    },
+    {
+      "id": "055",
+      "name": "拟态龙蜥",
+      "sourceFilename": "055_拟态龙蜥.webp",
+      "file": "055.webp",
+      "bytes": 118578,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/055.webp"
+    },
+    {
+      "id": "056",
+      "name": "树皮虫",
+      "sourceFilename": "056_树皮虫.webp",
+      "file": "056.webp",
+      "bytes": 97954,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/056.webp"
+    },
+    {
+      "id": "057",
+      "name": "雨林巨蜻蜓",
+      "sourceFilename": "057_雨林巨蜻蜓.webp",
+      "file": "057.webp",
+      "bytes": 220058,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/057.webp"
+    },
+    {
+      "id": "058",
+      "name": "泥鱼兽",
+      "sourceFilename": "058_泥鱼兽.webp",
+      "file": "058.webp",
+      "bytes": 254828,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/058.webp"
+    },
+    {
+      "id": "059",
+      "name": "拼接小恐龙",
+      "sourceFilename": "059_拼接小恐龙.webp",
+      "file": "059.webp",
+      "bytes": 145808,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/059.webp"
+    },
+    {
+      "id": "060",
+      "name": "巡林偶",
+      "sourceFilename": "060_巡林偶.webp",
+      "file": "060.webp",
+      "bytes": 232698,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/060.webp"
+    },
+    {
+      "id": "061",
+      "name": "彩毒树蛙",
+      "sourceFilename": "061_彩毒树蛙.webp",
+      "file": "061.webp",
+      "bytes": 99990,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/061.webp"
+    },
+    {
+      "id": "062",
+      "name": "六角羽鳃螈",
+      "sourceFilename": "062_六角羽鳃螈.webp",
+      "file": "062.webp",
+      "bytes": 208390,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/062.webp"
+    },
+    {
+      "id": "063",
+      "name": "提灯萤甲",
+      "sourceFilename": "063_提灯萤甲.webp",
+      "file": "063.webp",
+      "bytes": 173554,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/063.webp"
+    },
+    {
+      "id": "064",
+      "name": "水上长足虫",
+      "sourceFilename": "064_水上长足虫.webp",
+      "file": "064.webp",
+      "bytes": 93042,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/064.webp"
+    },
+    {
+      "id": "065",
+      "name": "摇篮猪笼",
+      "sourceFilename": "065_摇篮猪笼.webp",
+      "file": "065.webp",
+      "bytes": 69408,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/065.webp"
+    },
+    {
+      "id": "066",
+      "name": "处女猪笼",
+      "sourceFilename": "066_处女猪笼.webp",
+      "file": "066.webp",
+      "bytes": 119774,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/066.webp"
+    },
+    {
+      "id": "067",
+      "name": "蓝伞活菇",
+      "sourceFilename": "067_蓝伞活菇.webp",
+      "file": "067.webp",
+      "bytes": 57868,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/067.webp"
+    },
+    {
+      "id": "068",
+      "name": "红斑毒菇",
+      "sourceFilename": "068_红斑毒菇.webp",
+      "file": "068.webp",
+      "bytes": 93280,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/068.webp"
+    },
+    {
+      "id": "069",
+      "name": "绒球鸟",
+      "sourceFilename": "069_绒球鸟.webp",
+      "file": "069.webp",
+      "bytes": 74816,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/069.webp"
+    },
+    {
+      "id": "070",
+      "name": "绒球鸟·雷林的模样",
+      "sourceFilename": "070_绒球鸟·雷林的模样.webp",
+      "file": "070.webp",
+      "bytes": 167870,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/070.webp"
+    },
+    {
+      "id": "071",
+      "name": "寄居河蟹",
+      "sourceFilename": "071_寄居河蟹.webp",
+      "file": "071.webp",
+      "bytes": 181760,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/071.webp"
+    },
+    {
+      "id": "072",
+      "name": "寄铁蟹",
+      "sourceFilename": "072_寄铁蟹.webp",
+      "file": "072.webp",
+      "bytes": 189346,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/072.webp"
+    },
+    {
+      "id": "073",
+      "name": "拟牌怪",
+      "sourceFilename": "073_拟牌怪.webp",
+      "file": "073.webp",
+      "bytes": 83102,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/073.webp"
+    },
+    {
+      "id": "074",
+      "name": "拟碑怪",
+      "sourceFilename": "074_拟碑怪.webp",
+      "file": "074.webp",
+      "bytes": 79242,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/074.webp"
+    },
+    {
+      "id": "075",
+      "name": "吹箭鱼兽",
+      "sourceFilename": "075_吹箭鱼兽.webp",
+      "file": "075.webp",
+      "bytes": 114830,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/075.webp"
+    },
+    {
+      "id": "076",
+      "name": "褐伞活菇",
+      "sourceFilename": "076_褐伞活菇.webp",
+      "file": "076.webp",
+      "bytes": 51324,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/076.webp"
+    },
+    {
+      "id": "077",
+      "name": "迷咪",
+      "sourceFilename": "077_迷咪.webp",
+      "file": "077.webp",
+      "bytes": 83394,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/077.webp"
     }
   ]
 }

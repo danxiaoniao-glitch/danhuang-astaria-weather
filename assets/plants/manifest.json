@@ -1,5 +1,5 @@
 {
-  "count": 43,
+  "count": 56,
   "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants",
   "items": [
     {
@@ -345,6 +345,110 @@
       "file": "043.webp",
       "bytes": 113994,
       "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/043.webp"
+    },
+    {
+      "id": "044",
+      "name": "雾绒",
+      "sourceFilename": "044_雾绒.webp",
+      "file": "044.webp",
+      "bytes": 120194,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/044.webp"
+    },
+    {
+      "id": "045",
+      "name": "甜蕉巨木",
+      "sourceFilename": "045_甜蕉巨木.webp",
+      "file": "045.webp",
+      "bytes": 195046,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/045.webp"
+    },
+    {
+      "id": "046",
+      "name": "伞盖阔叶",
+      "sourceFilename": "046_伞盖阔叶.webp",
+      "file": "046.webp",
+      "bytes": 147532,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/046.webp"
+    },
+    {
+      "id": "047",
+      "name": "巨王莲",
+      "sourceFilename": "047_巨王莲.webp",
+      "file": "047.webp",
+      "bytes": 95062,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/047.webp"
+    },
+    {
+      "id": "048",
+      "name": "净水红树",
+      "sourceFilename": "048_净水红树.webp",
+      "file": "048.webp",
+      "bytes": 262548,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/048.webp"
+    },
+    {
+      "id": "049",
+      "name": "爆裂响果",
+      "sourceFilename": "049_爆裂响果.webp",
+      "file": "049.webp",
+      "bytes": 202770,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/049.webp"
+    },
+    {
+      "id": "050",
+      "name": "假人蕈",
+      "sourceFilename": "050_假人蕈.webp",
+      "file": "050.webp",
+      "bytes": 140442,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/050.webp"
+    },
+    {
+      "id": "051",
+      "name": "水泡藻",
+      "sourceFilename": "051_水泡藻.webp",
+      "file": "051.webp",
+      "bytes": 347878,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/051.webp"
+    },
+    {
+      "id": "052",
+      "name": "清毒苦藤",
+      "sourceFilename": "052_清毒苦藤.webp",
+      "file": "052.webp",
+      "bytes": 147458,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/052.webp"
+    },
+    {
+      "id": "053",
+      "name": "龙骨兰",
+      "sourceFilename": "053_龙骨兰.webp",
+      "file": "053.webp",
+      "bytes": 159276,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/053.webp"
+    },
+    {
+      "id": "054",
+      "name": "雷林木",
+      "sourceFilename": "054_雷林木.webp",
+      "file": "054.webp",
+      "bytes": 256562,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/054.webp"
+    },
+    {
+      "id": "055",
+      "name": "圣盾草",
+      "sourceFilename": "055_圣盾草.webp",
+      "file": "055.webp",
+      "bytes": 203176,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/055.webp"
+    },
+    {
+      "id": "056",
+      "name": "大公紫蔷薇",
+      "sourceFilename": "056_大公紫蔷薇.webp",
+      "file": "056.webp",
+      "bytes": 121284,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/056.webp"
     }
   ]
 }
