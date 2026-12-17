@@ -124,6 +124,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     getBookShopIntent: getBookShopIntentRuntime,
     queueBookShopIntent: queueBookShopIntentRuntime,
     clearBookShopIntent: clearBookShopIntentRuntime,
+    getFloorBookShelf: getFloorBookShelfRuntime,
     changeCreatureJournal, memoApi });
   const { publicCatalog, disclosureIndex, findDisclosureRow } = presentation;
   function attachRuntime() {
@@ -309,14 +310,18 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     }
     const entry = resolveBookShopEntry(payload);
     if (!entry) return domainFrozenDto({ ok: false, reason: 'book_not_found', intent: null });
-    if (!bookCatalogIsPurchasable(entry)) {
+    const rawMode = String(payload.mode || 'buy').trim();
+    if (rawMode === 'pickup') {
+      if (entry.infoTier === '失传' || entry.disabled || entry.enabled === false) {
+        return domainFrozenDto({ ok: false, reason: 'book_not_discoverable', intent: null });
+      }
+    } else if (!bookCatalogIsPurchasable(entry)) {
       return domainFrozenDto({ ok: false, reason: 'book_not_purchasable', intent: null });
     }
-    const rawMode = String(payload.mode || 'buy').trim();
     if (rawMode === 'latest' && !entry.isPeriodical) {
       return domainFrozenDto({ ok: false, reason: 'book_not_periodical', intent: null });
     }
-    const mode = rawMode === 'latest' ? 'latest' : 'buy';
+    const mode = rawMode === 'latest' ? 'latest' : (rawMode === 'pickup' ? 'pickup' : 'buy');
     const floor = journalFloor();
     let saved = null;
     chatVars.run(() => {
@@ -336,6 +341,64 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     publishApi(['bookShop', 'codex']);
     if (typeof syncLatest === 'function') syncLatest(false, { skipCodex: true });
     return domainFrozenDto({ ok: Boolean(saved), intent: dto });
+  }
+
+  function getFloorBookShelfRuntime(msgId) {
+    const floorNum = Number(msgId);
+    const vars = varsNow();
+    const history = readWeatherHistory(vars);
+    const floorRow = Number.isSafeInteger(floorNum)
+      ? history.find(row => Number(row?.msgId) === floorNum)
+      : history.at(-1);
+    const bookRecord = floorRow?.domains?.book
+      || (Number.isSafeInteger(floorNum) && floorNum === STATE.lastSnapshotFloor ? domains.getEvaluatedState('book')?.floorRecord : null)
+      || null;
+    const shelfIds = Array.isArray(bookRecord?.shelfIds) ? bookRecord.shelfIds : [];
+    const mode = String(bookRecord?.mode || '');
+    const catalog = publicCatalog('book') || domains.getCatalog('book');
+    const books = Array.isArray(catalog?.books) ? catalog.books : [];
+    const snap = floorRow?.snapshot || STATE.lastSnapshot;
+    const site = bookPoolSiteFromSnapshot(snap);
+    const time = snap?.awaitingWorldTime ? null : snap?.time;
+    const codexView = presentation?.namespaces?.codex?.getDomainCodex?.('book') || null;
+    const unlockedMap = codexView?.unlocked || codexView?.seen || {};
+    const items = [];
+    for (const id of shelfIds) {
+      const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
+      if (!entry || entry.disabled || entry.enabled === false || entry.infoTier === '失传') continue;
+      const binding = selectBookBinding(entry, site);
+      const issueStatus = entry.publishSchedule && time ? getBookIssueStatus(entry.publishSchedule, time) : null;
+      const isUnlocked = Boolean(
+        unlockedMap[entry.id]
+        || unlockedMap[entry.codexId]
+        || unlockedMap[entry.name]
+        || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
+      );
+      items.push({
+        id: entry.id,
+        codexId: entry.codexId || entry.id,
+        name: entry.name,
+        category: entry.category || '',
+        infoTier: entry.infoTier || '',
+        isPeriodical: Boolean(entry.isPeriodical),
+        publishSchedule: entry.publishSchedule || '',
+        isPublishedToday: Boolean(issueStatus?.isPublishedToday),
+        isPublishPendingToday: Boolean(issueStatus?.pendingToday),
+        publishReleaseClock: issueStatus?.releaseClock || '',
+        bindingName: binding?.name || '常规装帧',
+        bindingQuality: binding?.quality || '普通',
+        publicSummary: String(entry.publicSummary || '').trim(),
+        purchasable: bookCatalogIsPurchasable(entry),
+        unlocked: isUnlocked
+      });
+    }
+    return domainFrozenDto({
+      floor: Number.isSafeInteger(floorNum) ? floorNum : (floorRow?.msgId ?? -1),
+      mode,
+      siteName: String(bookRecord?.siteName || site?.landmark?.name || ''),
+      shelfIds: items.map(it => it.id),
+      items
+    });
   }
 
   function clearBookShopIntentRuntime() {

@@ -603,6 +603,22 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
     return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier * biomeLexAffinity(entry.biomeIds,site.location.biomes||biomeLexScan(site.location.raw,[...site.tags]))) };
   }).filter(row => row.weight > 0);
+  const groupTotals = new Map();
+  for (const row of rows) {
+    const grp = row.entry.rule?.phenologyGroup || row.entry.phenologyGroup || '';
+    if (!grp) continue;
+    const stats = groupTotals.get(grp) || { sum: 0, max: 0 };
+    stats.sum += row.weight;
+    if (row.weight > stats.max) stats.max = row.weight;
+    groupTotals.set(grp, stats);
+  }
+  if (groupTotals.size) {
+    for (const row of rows) {
+      const grp = row.entry.rule?.phenologyGroup || row.entry.phenologyGroup || '';
+      const stats = grp && groupTotals.get(grp);
+      if (stats && stats.sum > 0) row.weight = row.weight * stats.max / stats.sum;
+    }
+  }
   const totalWeight = rows.reduce((sum,row)=>sum+row.weight,0) + PHENOLOGY_EMPTY_WEIGHT;
   const probabilities = Object.fromEntries(rows.map(row=>[row.entry.id,row.weight/totalWeight]));
   const sampled = Boolean(options.turnCtx?.pureChassisMode) || options.sampled === true || options.pickRoll != null || msgId != null;

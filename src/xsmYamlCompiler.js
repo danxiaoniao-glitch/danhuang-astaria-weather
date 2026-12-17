@@ -7,7 +7,7 @@ const { poolAdmParseGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdm
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
-const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','安全度':'安全度','安全':'安全度','稀有权重':'基础权重'};
+const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
 const xsmYamlBadKey=k=>['__proto__','constructor','prototype','<<'].includes(k);
 const xsmYamlHeader=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
@@ -391,7 +391,7 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     const section=xsmYamlOwn(xsmYamlLexicon.sections,row.key)?xsmYamlLexicon.sections[row.key]:undefined;
     if(!section){
       if(xsmYamlOwn(xsmYamlFlat,row.key)){
-        const parent=row.key==='稀有权重'?'抽选调度':'环境条件',key=xsmYamlFlat[row.key];
+        const parent=row.key==='稀有权重'||row.key==='现象组'?'抽选调度':'环境条件',key=xsmYamlFlat[row.key];
         if(xsmYamlOwn(fields[parent],key)&&!(row.key==='安全度'&&domain==='weather'))push({...row,key},parent,row.key,true);
       }else push(row,'',row.key);
       continue;
@@ -571,7 +571,7 @@ const xsmW3Fields={
   periods:['出现时段','触发时段','活动时段','显现时机','时段'], sky:['天色前提'],
   geo:['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带','排除大区','排除子区','排除城市/区域','排除地点'],
   weather:['天象层级','气象层级','气象图标','图标','三维约束'],
-  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势'],
+  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势','出现时间','现象组'],
   creature:['作息偏好','三维偏好','体型档位','食性角色','社会习性'],
   resource:['稀有权重','基础权重','权重','来源生物','关联来源','影响','品质与层级'],
   plant:['植物分类','三维约束','三维偏好'], material:['材料分类']
@@ -645,10 +645,12 @@ function xsmYamlNormalizeW3(rows,domain,effectiveGeo,{report,unknown,readInterva
     put(tier,'天象层级',['tier'],enumValue(tier,WEATHER_TIER_CODES));
     put(icon,'图标',['iconLabel'],text(icon));
   }else if(domain==='phenology'){
-    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势');
+    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势'),appearTimeRow=first('出现时间'),groupRow=first('现象组');
     put(valence,'现象分类',['valence'],enumValue(valence,PHENO_VALENCE_CODES));
     put(severity,'现象烈度',['severity'],xsmYamlGet(PHENO_SEVERITY_CODES,[text(severity)]));
     put(volume,'现象归卷',['volume'],text(volume));
+    if(appearTimeRow&&text(appearTimeRow))put(appearTimeRow,'出现时间',['appearTimeText'],text(appearTimeRow),'gate');
+    if(groupRow&&text(groupRow)&&!/^(?:无|不限|none|-|—)$/i.test(text(groupRow)))put(groupRow,'现象组',['phenologyGroup'],text(groupRow),'pool');
     const gates=[],seen=new Set();
     for(const clause of text(trend).normalize('NFKC').split(/[+\/]/).map(x=>x.trim()).filter(Boolean)){
       if(/^(?:无|不限)$/.test(clause))continue;

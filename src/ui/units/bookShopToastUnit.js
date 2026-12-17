@@ -130,7 +130,10 @@ function bookShopToastIntentSig(intent) {
 
 function bookShopToastFormatSummary(intent) {
   const name = String((intent && intent.name) || '指定典籍').trim();
-  const mode = intent && intent.mode === 'latest' ? 'latest' : 'buy';
+  const mode = intent && intent.mode === 'latest' ? 'latest' : (intent && intent.mode === 'pickup' ? 'pickup' : 'buy');
+  if (mode === 'pickup') {
+    return `下轮拾取翻阅《${name}》`;
+  }
   if (mode === 'latest') {
     const schedule = String(intent.publishSchedule || '').trim();
     let suffix = '';
@@ -252,7 +255,7 @@ function bookShopSyncToast(ctx, options = {}) {
     return existing;
   }
 
-  const mode = intent.mode === 'latest' ? 'latest' : 'buy';
+  const mode = intent.mode === 'latest' ? 'latest' : (intent.mode === 'pickup' ? 'pickup' : 'buy');
   const toast = mountOverlayPortal(doc, host, {
     id: BOOK_SHOP_TOAST_ID,
     element: existing,
@@ -276,9 +279,9 @@ function bookShopSyncToast(ctx, options = {}) {
   toast.style?.setProperty?.('--aw-font-scale', String(clampedScale));
 
   const summaryText = bookShopToastFormatSummary(intent);
-  const modeIcon = renderUiIcon(mode === 'latest' ? 'periodical_issue' : 'book_bag', 14);
+  const modeIcon = renderUiIcon(mode === 'latest' ? 'periodical_issue' : (mode === 'pickup' ? 'stk_scroll' : 'book_bag'), 14);
   const gripIcon = renderUiIcon('grip_dots', 12);
-  const dragTitle = mode === 'latest' ? '拖动位置 · 下轮追刊提醒' : '拖动位置 · 下轮购书提醒';
+  const dragTitle = mode === 'latest' ? '拖动位置 · 下轮追刊提醒' : (mode === 'pickup' ? '拖动位置 · 下轮拾取提醒' : '拖动位置 · 下轮购书提醒');
 
   toast.innerHTML = `<div class="aw-bs-toast-drag" data-aw-bs-drag="1" title="按住此处自由拖动悬浮窗，避免遮挡输入栏">
       <span class="aw-bs-toast-drag-label">${gripIcon}${modeIcon}<span>${esc(dragTitle)}</span></span>
@@ -290,7 +293,7 @@ function bookShopSyncToast(ctx, options = {}) {
     </div>
     <div class="aw-bs-toast-actions" data-aw-bs-actions="1">
       <button type="button" class="aw-bs-toast-btn" data-aw-bs-reopen="1">回书籍图鉴</button>
-      <button type="button" class="aw-bs-toast-btn aw-bs-toast-btn--cancel" data-aw-bs-cancel="1" title="仅取消本次购书/追刊提醒，不影响手账递送">取消本次购书</button>
+      <button type="button" class="aw-bs-toast-btn aw-bs-toast-btn--cancel" data-aw-bs-cancel="1" title="仅取消本次购书/追刊/拾取提醒，不影响手账递送">${mode === 'pickup' ? '取消本次拾取' : '取消本次购书'}</button>
     </div>`;
 
   toast.style.display = 'flex';

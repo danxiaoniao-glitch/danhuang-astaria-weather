@@ -41,10 +41,11 @@
 | | `src/ui/units/ndimViewUnit.js` | 330 | 多维可视化单元：`computePolygonRadarGeometry`、`renderNDimViewHtml`（三轴环境雷达、五槽蓄压仪表、月度热力矩阵） |
 | | `src/ui/units/filterToolbarUnit.js` | 277 | 左页检索头声明式工具栏：`updateWorkbenchFilterBar`、`renderSegmentedPolicyHtml`、排序选择器与弹性搜索框 |
 | | `src/ui/units/codexGeoSummaryUnit.js` / `codexActionConfirmUnit.js` | 107 / 115 | 跨页复用的地理范围折叠摘要单元与「排入下轮正文 / 手动补录图鉴」统一确认流单元 |
-| | `src/ui/units/bookShopToastUnit.js` | 217 | 书籍购书/追刊独立可拖拽轻提醒条（`#__aw_book_shop_toast__`）：Top-Portal 挂接 `Z_LAYER.BOOK_SHOP_TOAST`、与手账 `#__aw_memo_toast__` 节点/位置键/取消态完全解耦、支持 Pointer 拖拽与实测宽高边界钳制、提供「回书籍图鉴 / 取消本次购书」且取消绝不干扰 `memoShare` |
+| | `src/ui/units/bookShopToastUnit.js` | 220+ | 书籍购书/追刊/拾取独立可拖拽轻提醒条（`#__aw_book_shop_toast__`）：Top-Portal 挂接 `Z_LAYER.BOOK_SHOP_TOAST`、与手账 `#__aw_memo_toast__` 节点/位置键/取消态完全解耦、支持 `buy / latest / pickup` 三态、支持 Pointer 拖拽与实测宽高边界钳制、提供「回书籍图鉴 / 取消本次意图」且取消绝不干扰 `memoShare` |
+| | `src/ui/units/bookShelfCardUnit.js` | 240+ | 正文 `<world_book_shelf>` 羊皮纸左黄铜线紧凑交互书单卡渲染器：流式结束后直读原生楼层消息，严格按 `api.codex.getFloorBookShelf(floor)` 白名单过滤（静默剔除主模型虚构或不在本轮白名单内的书名，全伪造/空池整卡不渲染）、仅展示公开表层信息（零 `hiddenSummary`/章节/`readingGain` 剧透）、局部 DOM 原位挂载隔离 `.TH-render`、联动城内「购入/询问新刊」与野外「拾取翻阅」+ `#send_textarea` 追加/撤销及「收录/查阅图鉴 ▸」 |
 | | `src/ui/units/creatureResourceUnit.js` | 1018 | 纯复用植物/材料详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（已迁入 `src/ui/units/`，零反向依赖 `pages/` 与 `studio/`） |
 | | `src/ui/units/loreDomainCacheUnit.js` / `loreArticleUnit.js` | 316 / 1354 | 域读缓存与自定义域排版（`loreDomainCacheUnit`）+ 统一详情卡七槽内核（`loreArticleUnit`，已移除 `stripOccultClause` 死代码） |
-| | `src/ui/units/textFloatTermIndexUnit.js` / `textFloatDisclosureUnit.js` | 233 / 675 | 正文词条公开投影索引与 `<world_appear>` / `<books_info>` 双卡片局部 DOM 渲染器 |
+| | `src/ui/units/textFloatTermIndexUnit.js` / `textFloatDisclosureUnit.js` | 233 / 675 | 正文词条公开投影索引与 `<world_appear>` / `<books_info>` 双卡片局部 DOM 渲染器（并将 `.aw-book-shelf-card` / `[data-aw-book-shelf="1"]` 纳入保护跳过列表） |
 | | `src/ui/units/memoBookPresetsUnit.js` / `memoBookRenderUnit.js` | 310 / 625 | 手账本纸纹/字体/贴纸预设、快照导出与页签/贴纸交互渲染单元 |
 | | `src/ui/units/tokenStatsUnit.js` | 244 | 注入槽位实时 Token 预算分解条（`createTokenStatsHelper`） |
 | | `src/ui/units/schemaFormUnit.js` | 1441 | 声明式表单引擎：`SchemaFormUnit`、`renderSchemaFormHtml`、`bindSchemaFormEvents`（驱动制作台三层规则双向编辑） |
@@ -210,6 +211,11 @@
 2. **图鉴点亮横幅 `.aw-books-info-banner`**（`src/textFloat.js:243-250,1406-1420,1769-1780`）：
    - 紧凑居中横幅，展示本次新点亮的条目真名与字段胶囊；渲染时把已解析的 `data-aw-books-domain` 写到横幅上，点击 `activateBooksInfoJump` 优先直接读取该域并按魔物/植物归入 `creature` 打开顶层完整图鉴。横幅不绑定 DOM0 `onclick`，只由文档级 `click` 委托处理，并用 `_awDisclosureHandled` 保证一次点击只跳转一次；域缺失时才使用 `TF.publicIndex` / 同修订 matcher 缓存查表，禁止每次点击全量重建目录索引。
    - `openCodexForTerm` 优先走 `renderCodexModal` / `requestRender` 的图鉴轻路径，只有旧上下文缺少该入口时才回退 `renderAll`；打开图鉴保持 `cm.style.display = 'flex'`。`buildCatalogMatcher` 按 `getDisclosureIndex().revision + bracket` 缓存同修订结果，`creatureResourceCollectPlants` 按 state/catalog/materialState 身份复用同轮收集结果。
+3. **交互书单卡 `.aw-book-shelf-card`**（`src/ui/units/bookShelfCardUnit.js`、`src/textFloat.js`、`src/ui/styles/textFloatStyles.js`）：
+   - 流式结束后由 `renderBookShelfCardsInMesText` 直读原生消息解析 `<world_book_shelf>场景名</world_book_shelf>`（支持 `场景名｜《书名》` 显式子集，兼容 DOM 字面与转义态；`textFloatUnclosedDisclosureTag` 同步保护未闭合 `<world_book_shelf>` 防止流式期误插）；
+   - 核对当楼 `api.codex.getFloorBookShelf(floor)` 的 `shelfIds` 白名单与本地合法目录：不存在或不在本轮白名单内的虚构书名一律静默剔除，全伪造或空池时整卡不渲染；
+   - 羊皮纸左黄铜线紧凑书单卡：仅展示书名、当地装帧品质、期刊状态与表层 `publicSummary`，严禁泄露 `hiddenSummary`、正文章节与 `readingGain`；100% 单色 SVG 图标（`src/icons.js`），零彩色 Emoji，`<12px` 字号统一乘 `var(--aw-font-scale, 1)`；
+   - 按钮交互：城内显示「购入 / 询问新刊」，野外或非可购典藏孤本显示「拾取翻阅」，点击联动 `api.codex.queueBookShopIntent`（`buy / latest / pickup`）弹出 `#__aw_book_shop_toast__` 并在 `#send_textarea` 追加/再次点击精准撤销行动短句；同时提供「收录图鉴 / 查阅图鉴 ▸」按钮；`.aw-book-shelf-card` 与 `[data-aw-book-shelf="1"]` 纳入 `isProtectedNode` 保护跳过列表，兜底插入仍严格走 `appendBeforeProtectedTail` 位于 `.TH-render` 之前。
 
 ### 5.3 局部 DOM 原位更新与 `.TH-render` 零覆写红线（最高优先级！）
 角色卡的酒馆助手状态栏/地图 iframe 挂载在 `.mes_text` 内的 `.TH-render` / `.TH-collapse-code-block-button` 容器中。**一旦对 `mesText.innerHTML` 做整块覆写，浏览器会瞬间销毁并重建内部 `<iframe>`，导致状态栏/地图闪烁、丢失上下文或彻底崩溃！**

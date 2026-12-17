@@ -1,4 +1,4 @@
-const { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogIsPurchasable, selectBookBinding } = require('./bookCatalog');
+const { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding } = require('./bookCatalog');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexScan, biomeLexResolve, biomeLexAffinity, REGION_BY_ID, SUBREGION_BY_ID } = require('./catalog/geoCatalog');
 const { drawWithoutReplacement, rand01 } = require('./poolKernel');
@@ -8,7 +8,10 @@ const { normalizeBookShopIntent } = require('./storageAdapter');
 const bookPoolCivilizationModes = new Set(['city', 'sanctuary']);
 const bookPoolCivilizationBiomes = new Set(['town', 'sanctum', 'city']);
 const bookPoolShopMinCount = 3;
-const bookPoolShopMaxCount = 6;
+const bookPoolShopMaxCount = 5;
+const bookPoolWildMinCount = 1;
+const bookPoolWildMaxCount = 2;
+const BOOK_JOURNAL_KEY = 'astaria_domain_book_journal_v1';
 
 function bookPoolCanWake(entry) {
   return entry.enabled !== false && !entry.disabled && entry.refreshMode === '按需唤醒'
@@ -202,20 +205,33 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
   ].filter(Boolean).join('\n');
 }
 
+function bookPoolEliteCollectionCompatible(entry) {
+  if (!entry || entry.infoTier !== '典藏') return false;
+  const biomes = bookPoolEntryBiomeIds(entry);
+  return !biomes.length || biomes.some(id => bookPoolCivilizationBiomes.has(id));
+}
+
 function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds = [] } = {}) {
   const rows = Array.isArray(catalog?.enabled) ? catalog.enabled : (Array.isArray(catalog?.books) ? catalog.books : []);
   if (!rows.length || !site) return [];
-  if (!bookPoolCivilizationModes.has(site.gateMode)) return [];
+  const civilized = bookPoolCivilizationModes.has(site.gateMode);
+  const wild = site.gateMode === 'wild';
+  if (!civilized && !wild) return [];
+  const elite = civilized && bookCatalogEliteLocation(site);
   const muted = new Set((mutedIds || []).map(String));
   const excluded = new Set((excludeIds || []).map(String));
   return rows.filter(entry => {
     if (!entry || entry.disabled || entry.enabled === false) return false;
+    if (entry.infoTier === '失传') return false;
     if (String(entry.refreshMode ?? '').includes('仅图鉴')) return false;
-    if (!bookCatalogIsPurchasable(entry)) return false;
     if (muted.has(String(entry.id)) || muted.has(String(entry.codexId || ''))) return false;
     if (excluded.has(String(entry.id)) || excluded.has(String(entry.codexId || ''))) return false;
     if (!String(entry.name || '').trim() || !String(entry.publicSummary || '').trim()) return false;
-    return bookPoolLocal(entry.geoScope, site);
+    if (!bookPoolLocal(entry.geoScope, site)) return false;
+    if (civilized) {
+      return bookCatalogIsPurchasable(entry) || (elite && bookPoolEliteCollectionCompatible(entry));
+    }
+    return !bookPoolIsPeriodical(entry) && bookPoolWildBiomeCompatible(entry, site);
   });
 }
 
@@ -227,33 +243,63 @@ function bookPoolSelectShopCatalog({
   msgId = 0,
   mutedIds = [],
   excludeIds = [],
-  minCount = bookPoolShopMinCount,
-  maxCount = bookPoolShopMaxCount
+  minCount,
+  maxCount
 } = {}) {
   const candidates = bookPoolListShopCandidates(catalog, site, { mutedIds, excludeIds });
   if (!candidates.length) return [];
-  const lower = Math.max(1, Math.min(minCount, maxCount));
-  const upper = Math.max(lower, maxCount);
-  const drawSeed = `${seed}|book-shop|${site?.regionId || 'unknown'}|${site?.subRegionId || 'macro'}|${calendarState?.totalDays ?? 0}|${calendarState?.periodIndex ?? 0}|${msgId ?? 0}`;
+  const isWild = site?.gateMode === 'wild';
+  const defaultMin = isWild ? bookPoolWildMinCount : bookPoolShopMinCount;
+  const defaultMax = isWild ? bookPoolWildMaxCount : bookPoolShopMaxCount;
+  const effMin = Number.isInteger(minCount) ? minCount : defaultMin;
+  const effMax = Number.isInteger(maxCount) ? maxCount : defaultMax;
+  const lower = Math.max(1, Math.min(effMin, effMax));
+  const upper = Math.max(lower, effMax);
+  const drawSeed = `${seed}|book-shop|${isWild ? 'wild' : 'city'}|${site?.regionId || 'unknown'}|${site?.subRegionId || 'macro'}|${calendarState?.totalDays ?? 0}|${calendarState?.periodIndex ?? 0}|${msgId ?? 0}`;
   const targetCount = candidates.length <= lower
     ? candidates.length
     : Math.min(candidates.length, lower + Math.floor(rand01(`${drawSeed}|count`) * (upper - lower + 1)));
 
+  const civilized = bookPoolCivilizationModes.has(site?.gateMode);
   const weighted = candidates.map(entry => {
     const issueStatus = entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
     const baseWeight = Number.isFinite(entry.rarityWeight) ? Math.max(0.05, entry.rarityWeight) : 0.5;
     const freshBoost = issueStatus?.isPublishedToday ? 1.5 : 1;
+    const isEliteRare = civilized && !bookCatalogIsPurchasable(entry) && entry.infoTier === '典藏';
     return {
       entry,
       issueStatus,
-      weight: baseWeight * freshBoost
+      isEliteRare,
+      weight: baseWeight * freshBoost * (isEliteRare ? 0.25 : 1)
     };
   });
-  return drawWithoutReplacement(weighted, targetCount, index => rand01(`${drawSeed}|draw|${index}`)).draws;
+  const drawn = drawWithoutReplacement(weighted, targetCount, index => rand01(`${drawSeed}|draw|${index}`)).draws;
+  if (!civilized) return drawn;
+  // Cap elite 典藏混入 to at most 1 book per turn in city/sanctuary.
+  let rareSeen = 0;
+  const kept = [];
+  for (const item of drawn) {
+    if (item.isEliteRare) {
+      if (rareSeen >= 1) continue;
+      rareSeen++;
+    }
+    kept.push(item);
+  }
+  if (kept.length < targetCount) {
+    const keptIds = new Set(kept.map(i => i.entry?.id));
+    const standardRest = weighted.filter(w => !w.isEliteRare && !keptIds.has(w.entry?.id));
+    if (standardRest.length) {
+      const fill = drawWithoutReplacement(standardRest, Math.min(targetCount - kept.length, standardRest.length),
+        index => rand01(`${drawSeed}|fill|${index}`)).draws;
+      kept.push(...fill);
+    }
+  }
+  return kept;
 }
 
 function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
   if (!Array.isArray(items) || !items.length) return '';
+  const isWild = site?.gateMode === 'wild';
   const lines = items.map(item => {
     const entry = item.entry || item;
     const binding = selectBookBinding(entry, site);
@@ -266,7 +312,11 @@ function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
     if (summary) parts.push(summary);
     return `- ${parts.join('｜')}`;
   });
-  return `<world_book_shop>\n以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：\n${lines.join('\n')}\n</world_book_shop>`;
+  const header = isWild
+    ? `以下为当前野外区域可偶遇或翻寻的典籍书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换参考，平时赶路或战斗勿强行插入）：`
+    : `以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：`;
+  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在正文末尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书目，切勿虚构名单外书名；未涉及翻书/购书/换书时勿输出此标签）。';
+  return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
 }
 
 function bookPoolFindEntry(catalog, intent) {
@@ -285,9 +335,11 @@ function bookPoolRenderShopIntent({ intent, catalog, site, calendarState } = {})
   const normalized = normalizeBookShopIntent(intent);
   if (!normalized) return '';
   const entry = bookPoolFindEntry(catalog, normalized);
-  if (!entry || !bookCatalogIsPurchasable(entry)) return '';
+  if (!entry || entry.disabled || entry.enabled === false || entry.infoTier === '失传') return '';
+  const isPickup = normalized.mode === 'pickup';
+  if (!isPickup && !bookCatalogIsPurchasable(entry)) return '';
   const periodical = bookPoolIsPeriodical(entry);
-  const mode = normalized.mode === 'latest' && periodical ? 'latest' : 'buy';
+  const mode = isPickup ? 'pickup' : (normalized.mode === 'latest' && periodical ? 'latest' : 'buy');
   const binding = selectBookBinding(entry, site);
   const bindingText = binding ? `${binding.name}（${binding.quality}）` : '常规装帧（普通）';
   const local = site ? bookPoolLocal(entry.geoScope, site) : true;
@@ -297,14 +349,18 @@ function bookPoolRenderShopIntent({ intent, catalog, site, calendarState } = {})
   const summary = String(entry.publicSummary || '').replace(/\s+/g, ' ').trim();
 
   const lines = [
-    mode === 'latest'
-      ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
-      : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
-    `当地在售装帧：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
+    mode === 'pickup'
+      ? `玩家意图：下一轮在当前场景拾取并翻阅《${entry.name}》。`
+      : mode === 'latest'
+        ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
+        : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
+    `${mode === 'pickup' ? '书卷装帧外观' : '当地在售装帧'}：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
   ];
   if (issueBrief) lines.push(`刊期状态：${issueBrief}`);
   if (summary) lines.push(`核心定义：${summary}`);
-  if (periodical && !civilized) {
+  if (mode === 'pickup') {
+    lines.push('叙事引导：自然承接角色拾取、检视封面与翻阅表层内容的动作；未深入研读前勿提前剧透暗层秘密。');
+  } else if (periodical && !civilized) {
     lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无报摊或书店，不得虚构当地报摊售卖；请提示待回城后再行购买。');
   } else if (!civilized) {
     lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无书店，不得虚构就地书店售卖；请提示待回城后再前往选购。');
@@ -331,7 +387,8 @@ function bookPoolEvaluateShopTurn({
   const intentEntry = normalizedIntent ? bookPoolFindEntry(catalog, normalizedIntent) : null;
   const shopIntentText = bookPoolRenderShopIntent({ intent: normalizedIntent, catalog, site, calendarState });
   const excludeIds = intentEntry && shopIntentText ? [intentEntry.id, intentEntry.codexId].filter(Boolean) : [];
-  const picked = site && bookPoolCivilizationModes.has(site.gateMode)
+  const eligibleSite = Boolean(site && (bookPoolCivilizationModes.has(site.gateMode) || site.gateMode === 'wild'));
+  const picked = eligibleSite
     ? bookPoolSelectShopCatalog({ catalog, site, calendarState, seed, msgId, mutedIds, excludeIds })
     : [];
   const shopCatalogText = picked.length
@@ -342,6 +399,9 @@ function bookPoolEvaluateShopTurn({
     shopPickedIds: picked.map(item => item.entry?.id).filter(Boolean),
     shopPickedNames: picked.map(item => item.entry?.name).filter(Boolean),
     intentConsumed: Boolean(shopIntentText),
+    activeIntent: normalizedIntent && intentEntry
+      ? { entryId: intentEntry.id, mode: normalizedIntent.mode, requestedAtFloor: normalizedIntent.requestedAtFloor }
+      : null,
     shopIntentText,
     shopCatalogText,
     shopPrompt
@@ -359,10 +419,31 @@ function bookPoolCatalog(entries) {
     byId: Object.fromEntries(entries.map(entry => [entry.id, entry])) };
 }
 
+function createBookJournalPersistence() {
+  return {
+    storageMode: 'namespaced',
+    journalKey: BOOK_JOURNAL_KEY,
+    initialState: () => ({ seen: [], unlocked: {}, acquired: {} }),
+    journalReducer: (state, event) => {
+      const base = state && typeof state === 'object' ? state : { seen: [], unlocked: {}, acquired: {} };
+      if (!event || event.domain !== 'book' || !event.entryId || !Number.isSafeInteger(event.floor)) return base;
+      const entryId = String(event.entryId);
+      const seen = Array.isArray(base.seen) ? (base.seen.includes(entryId) ? base.seen : [...base.seen, entryId]) : [entryId];
+      const unlocked = { ...(base.unlocked || {}) };
+      if (!Object.hasOwn(unlocked, entryId)) {
+        unlocked[entryId] = { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' };
+      }
+      const acquired = { ...(base.acquired || {}), [entryId]: true };
+      return { seen, unlocked, acquired };
+    }
+  };
+}
+
 function createBookDomain() {
   return {
     id: 'book', label: '书籍', version: 1, capabilities: ['wakeCatalog', 'bookShop'], skipSamplingInPureChassis: true,
     worldbook: { includeDisabled: true, parseEntries: rows => bookPoolCatalog(parseBookEntries(rows)) },
+    persistence: createBookJournalPersistence(),
     vglDomain: BOOK_POOL_VGL, injectionSlot: BOOK_INJECTION_SLOT, extraInjectionSlots: [BOOK_SHOP_SLOT],
     evaluate: ({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx }) => {
       const mutedIds = poolPolicy.mutedIds || [];
@@ -378,7 +459,44 @@ function createBookDomain() {
         mutedIds,
         bookShopIntent
       });
-      return { mutedIds, ...shop };
+      const mode = site?.gateMode === 'wild' ? 'wild' : (bookPoolCivilizationModes.has(site?.gateMode) ? 'city' : '');
+      const shelfIds = [...new Set([
+        ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []),
+        ...(shop.intentConsumed && shop.activeIntent?.entryId ? [shop.activeIntent.entryId] : [])
+      ])];
+      const floorRecord = {
+        shelfIds,
+        mode,
+        siteName: String(site?.landmark?.name || site?.raw || '')
+      };
+      return { mutedIds, ...shop, floorRecord };
+    },
+    collectTurnEvents: ({ turnCtx, evalResult, catalog, journalState, commitDelivery }) => {
+      if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
+      const books = Array.isArray(catalog?.books) ? catalog.books : [];
+      if (!books.length) return [];
+      const known = new Set(journalState?.seen || []);
+      const events = [];
+      const emit = (entry, source, mode = '') => {
+        if (!entry || !entry.id || known.has(entry.id)) return;
+        known.add(entry.id);
+        events.push({ domain: 'book', entryId: entry.id, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
+      };
+      const inventory = Array.isArray(turnCtx.statData?.inventoryItems) ? turnCtx.statData.inventoryItems : [];
+      if (inventory.length) {
+        const invSet = new Set(inventory.map(item => String(item || '').trim()).filter(Boolean));
+        for (const entry of books) {
+          if (!entry || entry.disabled || entry.enabled === false) continue;
+          const names = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
+          if (names.some(n => invSet.has(n))) emit(entry, 'inventory');
+        }
+      }
+      const intent = evalResult?.activeIntent;
+      if (commitDelivery && intent && Number.isSafeInteger(intent.requestedAtFloor) && turnCtx.msgId > intent.requestedAtFloor) {
+        const entry = bookPoolFindEntry(catalog, intent);
+        if (entry) emit(entry, 'shop_intent', intent.mode || 'buy');
+      }
+      return events;
     },
     wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
       .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id))

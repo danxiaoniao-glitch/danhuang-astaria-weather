@@ -75,6 +75,7 @@ const UI_MODULES = [
   'ui/map/mapModulesAndSettings.js',
   'ui/map/mapHudPanels.js',
   'ui/units/textFloatTermIndexUnit.js',
+  'ui/units/bookShelfCardUnit.js',
   'ui/units/textFloatDisclosureUnit.js',
   'ui/units/memoBookPresetsUnit.js',
   'ui/units/memoBookRenderUnit.js'

@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-8a0c9f6a';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-6380efd4';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -1035,7 +1035,7 @@ const xsmYamlLexicon = (() => {
       A(g,'出现城市-区域|出现城市/区域|常见地带|显现地带','text','locationInRegion');
       A(g,'出现地貌|栖息地貌|栖息地|常见地带','enums','terrainTags',en('tag'));
     }else{
-      E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');
+      E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');A('','现象组','text','phenologyGroup');A(g,'出现时间','text','appearTimeText');A(q,'现象组','text','phenologyGroup');
       A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
       L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
       A(q,'基础权重|稀有权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
@@ -2018,7 +2018,7 @@ function vaultEmptyBookShopIntent() {
 
 function normalizeBookShopIntent(raw) {
   if (!vaultRecord(raw) || raw.active !== true) return null;
-  const mode = raw.mode === 'latest' ? 'latest' : (raw.mode === 'buy' ? 'buy' : '');
+  const mode = raw.mode === 'latest' ? 'latest' : (raw.mode === 'pickup' ? 'pickup' : (raw.mode === 'buy' ? 'buy' : ''));
   const entryId = String(raw.entryId ?? raw.id ?? raw.codexId ?? '').trim();
   const id = String(raw.id ?? '').trim();
   const codexId = String(raw.codexId ?? '').trim();
@@ -2703,7 +2703,8 @@ function parseWorldTime(raw) {
   const tail=body.slice((chinese||digits)[0].length);
   const clock=/^\s*(?:[-/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
   if(!clock||/[\-/.·]\s*$/.test(tail))return null;
-  const hour=clock[2]!=null?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
+  const hasExplicitClock = clock[2] != null;
+  const hour=hasExplicitClock?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
   const minute=Number(clock[3]||0);
   if(!Number.isSafeInteger(year)||year<1)return null;
   if (month < 1 || month > 12 || rawDay < 1 || rawDay > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
@@ -2731,6 +2732,7 @@ function parseWorldTime(raw) {
     weekdayChar,
     hour,
     minute,
+    hasExplicitClock,
     periodId,
     periodLabel: periodLabel(periodId),
     periodIndex: pIdx,
@@ -2786,6 +2788,7 @@ function addDays(parsed, deltaDays) {
     weekdayChar: nextWdChar,
     hour: parsed.hour,
     minute: parsed.minute,
+    hasExplicitClock: parsed.hasExplicitClock === true,
     periodId: parsed.periodId,
     periodLabel: parsed.periodLabel,
     periodIndex: parsed.periodIndex,
@@ -3942,7 +3945,7 @@ function poolAdmResolve(entry,domainSpec={}){
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
-const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','安全度':'安全度','安全':'安全度','稀有权重':'基础权重'};
+const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
 const xsmYamlBadKey=k=>['__proto__','constructor','prototype','<<'].includes(k);
 const xsmYamlHeader=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
@@ -4326,7 +4329,7 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     const section=xsmYamlOwn(xsmYamlLexicon.sections,row.key)?xsmYamlLexicon.sections[row.key]:undefined;
     if(!section){
       if(xsmYamlOwn(xsmYamlFlat,row.key)){
-        const parent=row.key==='稀有权重'?'抽选调度':'环境条件',key=xsmYamlFlat[row.key];
+        const parent=row.key==='稀有权重'||row.key==='现象组'?'抽选调度':'环境条件',key=xsmYamlFlat[row.key];
         if(xsmYamlOwn(fields[parent],key)&&!(row.key==='安全度'&&domain==='weather'))push({...row,key},parent,row.key,true);
       }else push(row,'',row.key);
       continue;
@@ -4506,7 +4509,7 @@ const xsmW3Fields={
   periods:['出现时段','触发时段','活动时段','显现时机','时段'], sky:['天色前提'],
   geo:['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带','排除大区','排除子区','排除城市/区域','排除地点'],
   weather:['天象层级','气象层级','气象图标','图标','三维约束'],
-  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势'],
+  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势','出现时间','现象组'],
   creature:['作息偏好','三维偏好','体型档位','食性角色','社会习性'],
   resource:['稀有权重','基础权重','权重','来源生物','关联来源','影响','品质与层级'],
   plant:['植物分类','三维约束','三维偏好'], material:['材料分类']
@@ -4580,10 +4583,12 @@ function xsmYamlNormalizeW3(rows,domain,effectiveGeo,{report,unknown,readInterva
     put(tier,'天象层级',['tier'],enumValue(tier,WEATHER_TIER_CODES));
     put(icon,'图标',['iconLabel'],text(icon));
   }else if(domain==='phenology'){
-    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势');
+    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势'),appearTimeRow=first('出现时间'),groupRow=first('现象组');
     put(valence,'现象分类',['valence'],enumValue(valence,PHENO_VALENCE_CODES));
     put(severity,'现象烈度',['severity'],xsmYamlGet(PHENO_SEVERITY_CODES,[text(severity)]));
     put(volume,'现象归卷',['volume'],text(volume));
+    if(appearTimeRow&&text(appearTimeRow))put(appearTimeRow,'出现时间',['appearTimeText'],text(appearTimeRow),'gate');
+    if(groupRow&&text(groupRow)&&!/^(?:无|不限|none|-|—)$/i.test(text(groupRow)))put(groupRow,'现象组',['phenologyGroup'],text(groupRow),'pool');
     const gates=[],seen=new Set();
     for(const clause of text(trend).normalize('NFKC').split(/[+\/]/).map(x=>x.trim()).filter(Boolean)){
       if(/^(?:无|不限)$/.test(clause))continue;
@@ -4907,7 +4912,7 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
       } else if (!token[0].endsWith('/>')) stack.push(tag);
       if (!stack.length) visible += ' ';
     } else if (!stack.length) {
-      if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info')) {
+      if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info' || tag === 'world_book_shelf')) {
         disclosure = token[0].startsWith('</') ? null : tag;
         visible += token[0];
       } else if (tag === 'gametxt') {
@@ -5943,8 +5948,16 @@ function readEnvironmentIntensity(weather, axes) {
 }
 
 function readEnvironmentTime(time = {}) {
-  const { year, month, day, totalDays, totalSlots, periodId, seasonIndex, season } = time;
-  return Object.freeze({ year, month, day, totalDays, totalSlots, periodId, seasonIndex, season });
+  const { year, month, day, canonicalDay, weekdayChar, festival, hour, minute, hasExplicitClock, totalDays, totalSlots, periodId, seasonIndex, season } = time;
+  return Object.freeze({
+    year, month, day, totalDays, totalSlots, periodId, seasonIndex, season,
+    ...(canonicalDay !== undefined ? { canonicalDay } : {}),
+    ...(weekdayChar !== undefined ? { weekdayChar } : {}),
+    ...(festival !== undefined ? { festival } : {}),
+    ...(hour !== undefined ? { hour } : {}),
+    ...(minute !== undefined ? { minute } : {}),
+    ...(hasExplicitClock !== undefined ? { hasExplicitClock } : {})
+  });
 }
 
 function readEnvironmentAxes(axes = {}) {
@@ -6000,7 +6013,10 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   if (loc.tags || old.tags || overrides.tags) location.tags = Object.freeze([...new Set([...(loc.tags || []), ...(old.tags || []), ...(overrides.tags || [])])]);
   const { region, tags } = readPhenologySiteTags(location);
   const dt = { ...snap.time, ...old.time, ...overrides.time };
-  for (const key of ['periodId', 'month', 'seasonIndex', 'season', 'totalSlots']) dt[key] = overrides[key] ?? overrides.time?.[key] ?? old[key] ?? dt[key];
+  for (const key of ['periodId', 'month', 'day', 'canonicalDay', 'weekdayChar', 'festival', 'hour', 'minute', 'hasExplicitClock', 'seasonIndex', 'season', 'totalSlots']) {
+    const nextVal = overrides[key] ?? overrides.time?.[key] ?? old[key] ?? dt[key];
+    if (nextVal !== undefined) dt[key] = nextVal;
+  }
   if (dt.seasonIndex == null && dt.month >= 1 && dt.month <= 12) dt.seasonIndex = Math.floor((dt.month - 1) / 3);
   const time = readEnvironmentTime(dt);
   const simulationVersion = overrides.simulationVersion ?? old.simulationVersion ?? snap.simulationVersion;
@@ -6262,6 +6278,7 @@ function dateFromTotalSlots(baseParsed, targetSlot) {
     periodIndex: pIdx,
     hour: p.startHour + 1,
     minute: 0,
+    hasExplicitClock: false,
     totalSlots: targetSlot
   });
 }
@@ -7304,7 +7321,7 @@ function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(S
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
-const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
+const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现时间 现象组 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
 for (const key of '出现大区 出现子区 出现城市-区域 出现城市/区域 出现地貌 栖息地貌 栖息地 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
 const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态']);
@@ -9449,6 +9466,153 @@ function phenoGeography(macro, subs, legacy) {
     regions, subRegions, excludedRegions, excludedSubRegions };
 }
 
+const PHENO_PERIOD_MINUTE_RANGES = Object.freeze({
+  morning: Object.freeze([[300, 659]]),
+  noon: Object.freeze([[660, 1019]]),
+  dusk: Object.freeze([[1020, 1199]]),
+  night: Object.freeze([[1200, 1439], [0, 299]])
+});
+
+function parsePhenologyAppearTime(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw || /^(?:不限|全年|无|none|-|—)$/i.test(raw)) return null;
+  const normalized = raw
+    .replace(/［/g, '[').replace(/］/g, ']')
+    .replace(/，/g, ',').replace(/：/g, ':').replace(/～/g, '~');
+
+  let datePart = normalized;
+  let clockWindow = null;
+  const bracketMatch = /\[([^\]]*)\]\s*$/.exec(normalized);
+  if (bracketMatch) {
+    datePart = normalized.slice(0, bracketMatch.index).trim();
+    const clockMatch = /^\s*(\d{1,2})\s*:\s*(\d{2})\s*,\s*(\d{1,2})\s*:\s*(\d{2})\s*$/.exec(bracketMatch[1]);
+    if (!clockMatch) {
+      return { valid: false, error: '出现时间时刻区间格式须为 [HH:MM, HH:MM]', raw };
+    }
+    const sh = Number(clockMatch[1]), sm = Number(clockMatch[2]);
+    const eh = Number(clockMatch[3]), em = Number(clockMatch[4]);
+    if (sh < 0 || sh > 23 || sm < 0 || sm > 59 || eh < 0 || eh > 23 || em < 0 || em > 59) {
+      return { valid: false, error: '出现时间时刻超出 00:00–23:59 合法范围', raw };
+    }
+    const startMin = sh * 60 + sm;
+    const endMin = eh * 60 + em;
+    clockWindow = { startMin, endMin, overnight: startMin > endMin };
+  }
+  if (/[\[\]]/.test(datePart)) {
+    return { valid: false, error: '出现时间时刻区间仅可置于末尾且须成对闭合', raw };
+  }
+
+  const months = [];
+  const monthDays = [];
+  const daysOfMonth = [];
+  const weekdays = [];
+  if (datePart) {
+    const tokens = datePart.split(/[、,;；\s]+/).map(s => s.trim()).filter(Boolean);
+    for (const token of tokens) {
+      let m;
+      if ((m = /^(\d{1,2})\s*[-~至到]\s*(\d{1,2})\s*月$/.exec(token))) {
+        const m1 = Number(m[1]), m2 = Number(m[2]);
+        if (m1 < 1 || m1 > 12 || m2 < 1 || m2 > 12) {
+          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
+        }
+        let cur = m1;
+        for (let step = 0; step < 12; step++) {
+          months.push(cur);
+          if (cur === m2) break;
+          cur = cur === 12 ? 1 : cur + 1;
+        }
+      } else if ((m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]$/.exec(token))) {
+        const mon = Number(m[1]), day = Number(m[2]);
+        if (mon < 1 || mon > 12) {
+          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
+        }
+        if (day < 1 || day > 30) {
+          return { valid: false, error: '出现时间日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+        }
+        monthDays.push({ month: mon, day });
+      } else if ((m = /^每月\s*(\d{1,2})\s*[日号]$/.exec(token))) {
+        const day = Number(m[1]);
+        if (day < 1 || day > 30) {
+          return { valid: false, error: '出现时间日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+        }
+        daysOfMonth.push(day);
+      } else if ((m = /^(\d{1,2})\s*月$/.exec(token))) {
+        const mon = Number(m[1]);
+        if (mon < 1 || mon > 12) {
+          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
+        }
+        months.push(mon);
+      } else if ((m = /^(?:周|星期)([一二三四五六日天])$/.exec(token))) {
+        weekdays.push(m[1] === '天' ? '日' : m[1]);
+      } else {
+        return { valid: false, error: `无法解析出现时间片段：${token}`, raw };
+      }
+    }
+  }
+
+  if ((monthDays.length > 0 || daysOfMonth.length > 0) && weekdays.length > 0) {
+    return { valid: false, error: '出现时间第二层不可同时混写日期与周几', raw };
+  }
+  if (monthDays.length > 0 && daysOfMonth.length > 0) {
+    return { valid: false, error: '出现时间第二层不可同时混写具体月日与每月几日', raw };
+  }
+  const uniqMonths = [...new Set(months)];
+  const uniqDays = [...new Set(daysOfMonth)];
+  const uniqWeekdays = [...new Set(weekdays)];
+  const seenMd = new Set();
+  const uniqMonthDays = monthDays.filter(md => {
+    const key = `${md.month}-${md.day}`;
+    if (seenMd.has(key)) return false;
+    seenMd.add(key);
+    return true;
+  });
+  return {
+    valid: true,
+    months: uniqMonths,
+    monthDays: uniqMonthDays,
+    daysOfMonth: uniqDays,
+    weekdays: uniqWeekdays,
+    clockWindow,
+    raw
+  };
+}
+
+function evaluatePhenologyAppearTime(appearTime, view) {
+  if (!appearTime) return true;
+  if (!appearTime.valid) return false;
+  if (view?.timeProvisional === true) return false;
+  const time = view?.time;
+  if (!time) return false;
+  const month = Number(time.month);
+  const canonicalDay = Number.isInteger(time.canonicalDay)
+    ? time.canonicalDay
+    : (Number.isInteger(time.day) ? Math.min(30, time.day) : null);
+  const weekdayChar = time.weekdayChar
+    || (typeof time.weekday === 'string' ? time.weekday.replace(/^(?:星期|周)/, '') : '');
+  if (appearTime.months?.length && !appearTime.months.includes(month)) return false;
+  if (appearTime.monthDays?.length) {
+    if (canonicalDay == null || !appearTime.monthDays.some(md => md.month === month && md.day === canonicalDay)) return false;
+  }
+  if (appearTime.daysOfMonth?.length) {
+    if (canonicalDay == null || !appearTime.daysOfMonth.includes(canonicalDay)) return false;
+  }
+  if (appearTime.weekdays?.length) {
+    if (!weekdayChar || !appearTime.weekdays.includes(weekdayChar)) return false;
+  }
+  if (appearTime.clockWindow) {
+    const { startMin, endMin, overnight } = appearTime.clockWindow;
+    if (time.hasExplicitClock === true && Number.isInteger(time.hour)) {
+      const curMin = time.hour * 60 + (Number.isInteger(time.minute) ? time.minute : 0);
+      return overnight ? (curMin >= startMin || curMin <= endMin) : (curMin >= startMin && curMin <= endMin);
+    }
+    const pRanges = PHENO_PERIOD_MINUTE_RANGES[time.periodId];
+    if (!pRanges) return false;
+    const wRanges = overnight ? [[startMin, 1439], [0, endMin]] : [[startMin, endMin]];
+    return pRanges.some(([ps, pe]) => wRanges.some(([ws, we]) => Math.max(ps, ws) <= Math.min(pe, we)));
+  }
+  return true;
+}
+
 function phenoTime(text) {
   const annual = /^全年/.test(text);
   const clauses = text.split(/[，,；;（）()]/);
@@ -9683,13 +9847,19 @@ function parsePhenomenaEntries(source) {
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
     const bounds=phenoParseSafety(safetyText,explicitRule);
+    const appearTimeText=String(field('出现时间')||(typeof explicitRule.appearTimeText==='string'?explicitRule.appearTimeText:'')||(typeof v2?.appearTimeText==='string'?v2.appearTimeText:'')).trim();
+    const parsedAppearTime=appearTimeText?parsePhenologyAppearTime(appearTimeText):null;
+    if(parsedAppearTime&&!parsedAppearTime.valid&&!bounds.ruleError)bounds.ruleError=parsedAppearTime.error;
+    const rawPhenoGroup=String(field('现象组')||(typeof explicitRule.phenologyGroup==='string'?explicitRule.phenologyGroup:'')||(typeof v2?.phenologyGroup==='string'?v2.phenologyGroup:'')).trim();
+    const phenologyGroup=rawPhenoGroup&&!/^(?:无|不限|none|-|—)$/i.test(rawPhenoGroup)?rawPhenoGroup:'';
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
+    const timeOnly=Boolean(parsedAppearTime?.valid)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
     const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
     const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
       Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
     const inferred={ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
-      slotGates:safetyOnly?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', inferredSeverity),
+      slotGates:(safetyOnly||timeOnly)?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', inferredSeverity),
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:inferredSeverity };
@@ -9710,8 +9880,11 @@ function parsePhenomenaEntries(source) {
         rule.geoScope.restricted=true;rule.geoScope.wholeRegionIds=[];
       }
     }
-    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;
+    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;delete rule.appearTimeText;
     Object.assign(rule,bounds,{crossTickEffects});
+    if(parsedAppearTime)rule.appearTime=parsedAppearTime;
+    if(phenologyGroup)rule.phenologyGroup=phenologyGroup;
+    else delete rule.phenologyGroup;
     const bounded=bounds.safetyMin!=null||bounds.safetyMax!=null;
     const explicitImbalance=Array.isArray(explicitRule.slotGates)?explicitRule.slotGates.some(g=>g?.slot==='imbalance'&&(Number.isFinite(g.min)||Number.isFinite(g.max)||['low','mid','high'].includes(g.stage))) :
       Boolean(trend&&phenoTrendParts(trend).some(p=>p.slot==='imbalance'&&!/不限/.test(p.note)));
@@ -9734,11 +9907,11 @@ function parsePhenomenaEntries(source) {
     const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
-      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded)}):null;
-    if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
+      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||parsedAppearTime?.valid)}):null;
+    if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
     return [rememberLoreAuthorSource({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
-      ...(w3Entity || aliases.length ? { aliases } : {}),...bannerFields,
+      ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
       hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
@@ -9776,7 +9949,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const conditions=r.conditions||r;
   const groups=Array.isArray(conditions.weatherGroups)?conditions.weatherGroups:[];
   const negativeWeather=Array.isArray(conditions.excludeWeather)?conditions.excludeWeather:[];
-  const temporal=r.monthsValid!==false&&r.periodsValid!==false&&compatible(r.allowedPeriods,site.view.time.periodId)
+  const temporal=r.monthsValid!==false&&r.periodsValid!==false&&(!r.appearTime||evaluatePhenologyAppearTime(r.appearTime,site.view))&&compatible(r.allowedPeriods,site.view.time.periodId)
     && (!r.v2SkyGroups||poolAdmMatchSky(r.v2SkyGroups,{base:signals.base||site.view.weather,periodId:site.view.time.periodId,localNames:weatherNames}))
     && compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
@@ -10397,6 +10570,22 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
     return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier * biomeLexAffinity(entry.biomeIds,site.location.biomes||biomeLexScan(site.location.raw,[...site.tags]))) };
   }).filter(row => row.weight > 0);
+  const groupTotals = new Map();
+  for (const row of rows) {
+    const grp = row.entry.rule?.phenologyGroup || row.entry.phenologyGroup || '';
+    if (!grp) continue;
+    const stats = groupTotals.get(grp) || { sum: 0, max: 0 };
+    stats.sum += row.weight;
+    if (row.weight > stats.max) stats.max = row.weight;
+    groupTotals.set(grp, stats);
+  }
+  if (groupTotals.size) {
+    for (const row of rows) {
+      const grp = row.entry.rule?.phenologyGroup || row.entry.phenologyGroup || '';
+      const stats = grp && groupTotals.get(grp);
+      if (stats && stats.sum > 0) row.weight = row.weight * stats.max / stats.sum;
+    }
+  }
   const totalWeight = rows.reduce((sum,row)=>sum+row.weight,0) + PHENOLOGY_EMPTY_WEIGHT;
   const probabilities = Object.fromEntries(rows.map(row=>[row.entry.id,row.weight/totalWeight]));
   const sampled = Boolean(options.turnCtx?.pureChassisMode) || options.sampled === true || options.pickRoll != null || msgId != null;
@@ -16854,7 +17043,10 @@ function selectBookBinding(entry, location) {
 const bookPoolCivilizationModes = new Set(['city', 'sanctuary']);
 const bookPoolCivilizationBiomes = new Set(['town', 'sanctum', 'city']);
 const bookPoolShopMinCount = 3;
-const bookPoolShopMaxCount = 6;
+const bookPoolShopMaxCount = 5;
+const bookPoolWildMinCount = 1;
+const bookPoolWildMaxCount = 2;
+const BOOK_JOURNAL_KEY = 'astaria_domain_book_journal_v1';
 
 function bookPoolCanWake(entry) {
   return entry.enabled !== false && !entry.disabled && entry.refreshMode === '按需唤醒'
@@ -17048,20 +17240,33 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
   ].filter(Boolean).join('\n');
 }
 
+function bookPoolEliteCollectionCompatible(entry) {
+  if (!entry || entry.infoTier !== '典藏') return false;
+  const biomes = bookPoolEntryBiomeIds(entry);
+  return !biomes.length || biomes.some(id => bookPoolCivilizationBiomes.has(id));
+}
+
 function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds = [] } = {}) {
   const rows = Array.isArray(catalog?.enabled) ? catalog.enabled : (Array.isArray(catalog?.books) ? catalog.books : []);
   if (!rows.length || !site) return [];
-  if (!bookPoolCivilizationModes.has(site.gateMode)) return [];
+  const civilized = bookPoolCivilizationModes.has(site.gateMode);
+  const wild = site.gateMode === 'wild';
+  if (!civilized && !wild) return [];
+  const elite = civilized && bookCatalogEliteLocation(site);
   const muted = new Set((mutedIds || []).map(String));
   const excluded = new Set((excludeIds || []).map(String));
   return rows.filter(entry => {
     if (!entry || entry.disabled || entry.enabled === false) return false;
+    if (entry.infoTier === '失传') return false;
     if (String(entry.refreshMode ?? '').includes('仅图鉴')) return false;
-    if (!bookCatalogIsPurchasable(entry)) return false;
     if (muted.has(String(entry.id)) || muted.has(String(entry.codexId || ''))) return false;
     if (excluded.has(String(entry.id)) || excluded.has(String(entry.codexId || ''))) return false;
     if (!String(entry.name || '').trim() || !String(entry.publicSummary || '').trim()) return false;
-    return bookPoolLocal(entry.geoScope, site);
+    if (!bookPoolLocal(entry.geoScope, site)) return false;
+    if (civilized) {
+      return bookCatalogIsPurchasable(entry) || (elite && bookPoolEliteCollectionCompatible(entry));
+    }
+    return !bookPoolIsPeriodical(entry) && bookPoolWildBiomeCompatible(entry, site);
   });
 }
 
@@ -17073,33 +17278,63 @@ function bookPoolSelectShopCatalog({
   msgId = 0,
   mutedIds = [],
   excludeIds = [],
-  minCount = bookPoolShopMinCount,
-  maxCount = bookPoolShopMaxCount
+  minCount,
+  maxCount
 } = {}) {
   const candidates = bookPoolListShopCandidates(catalog, site, { mutedIds, excludeIds });
   if (!candidates.length) return [];
-  const lower = Math.max(1, Math.min(minCount, maxCount));
-  const upper = Math.max(lower, maxCount);
-  const drawSeed = `${seed}|book-shop|${site?.regionId || 'unknown'}|${site?.subRegionId || 'macro'}|${calendarState?.totalDays ?? 0}|${calendarState?.periodIndex ?? 0}|${msgId ?? 0}`;
+  const isWild = site?.gateMode === 'wild';
+  const defaultMin = isWild ? bookPoolWildMinCount : bookPoolShopMinCount;
+  const defaultMax = isWild ? bookPoolWildMaxCount : bookPoolShopMaxCount;
+  const effMin = Number.isInteger(minCount) ? minCount : defaultMin;
+  const effMax = Number.isInteger(maxCount) ? maxCount : defaultMax;
+  const lower = Math.max(1, Math.min(effMin, effMax));
+  const upper = Math.max(lower, effMax);
+  const drawSeed = `${seed}|book-shop|${isWild ? 'wild' : 'city'}|${site?.regionId || 'unknown'}|${site?.subRegionId || 'macro'}|${calendarState?.totalDays ?? 0}|${calendarState?.periodIndex ?? 0}|${msgId ?? 0}`;
   const targetCount = candidates.length <= lower
     ? candidates.length
     : Math.min(candidates.length, lower + Math.floor(rand01(`${drawSeed}|count`) * (upper - lower + 1)));
 
+  const civilized = bookPoolCivilizationModes.has(site?.gateMode);
   const weighted = candidates.map(entry => {
     const issueStatus = entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
     const baseWeight = Number.isFinite(entry.rarityWeight) ? Math.max(0.05, entry.rarityWeight) : 0.5;
     const freshBoost = issueStatus?.isPublishedToday ? 1.5 : 1;
+    const isEliteRare = civilized && !bookCatalogIsPurchasable(entry) && entry.infoTier === '典藏';
     return {
       entry,
       issueStatus,
-      weight: baseWeight * freshBoost
+      isEliteRare,
+      weight: baseWeight * freshBoost * (isEliteRare ? 0.25 : 1)
     };
   });
-  return drawWithoutReplacement(weighted, targetCount, index => rand01(`${drawSeed}|draw|${index}`)).draws;
+  const drawn = drawWithoutReplacement(weighted, targetCount, index => rand01(`${drawSeed}|draw|${index}`)).draws;
+  if (!civilized) return drawn;
+  // Cap elite 典藏混入 to at most 1 book per turn in city/sanctuary.
+  let rareSeen = 0;
+  const kept = [];
+  for (const item of drawn) {
+    if (item.isEliteRare) {
+      if (rareSeen >= 1) continue;
+      rareSeen++;
+    }
+    kept.push(item);
+  }
+  if (kept.length < targetCount) {
+    const keptIds = new Set(kept.map(i => i.entry?.id));
+    const standardRest = weighted.filter(w => !w.isEliteRare && !keptIds.has(w.entry?.id));
+    if (standardRest.length) {
+      const fill = drawWithoutReplacement(standardRest, Math.min(targetCount - kept.length, standardRest.length),
+        index => rand01(`${drawSeed}|fill|${index}`)).draws;
+      kept.push(...fill);
+    }
+  }
+  return kept;
 }
 
 function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
   if (!Array.isArray(items) || !items.length) return '';
+  const isWild = site?.gateMode === 'wild';
   const lines = items.map(item => {
     const entry = item.entry || item;
     const binding = selectBookBinding(entry, site);
@@ -17112,7 +17347,11 @@ function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
     if (summary) parts.push(summary);
     return `- ${parts.join('｜')}`;
   });
-  return `<world_book_shop>\n以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：\n${lines.join('\n')}\n</world_book_shop>`;
+  const header = isWild
+    ? `以下为当前野外区域可偶遇或翻寻的典籍书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换参考，平时赶路或战斗勿强行插入）：`
+    : `以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：`;
+  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在正文末尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书目，切勿虚构名单外书名；未涉及翻书/购书/换书时勿输出此标签）。';
+  return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
 }
 
 function bookPoolFindEntry(catalog, intent) {
@@ -17131,9 +17370,11 @@ function bookPoolRenderShopIntent({ intent, catalog, site, calendarState } = {})
   const normalized = normalizeBookShopIntent(intent);
   if (!normalized) return '';
   const entry = bookPoolFindEntry(catalog, normalized);
-  if (!entry || !bookCatalogIsPurchasable(entry)) return '';
+  if (!entry || entry.disabled || entry.enabled === false || entry.infoTier === '失传') return '';
+  const isPickup = normalized.mode === 'pickup';
+  if (!isPickup && !bookCatalogIsPurchasable(entry)) return '';
   const periodical = bookPoolIsPeriodical(entry);
-  const mode = normalized.mode === 'latest' && periodical ? 'latest' : 'buy';
+  const mode = isPickup ? 'pickup' : (normalized.mode === 'latest' && periodical ? 'latest' : 'buy');
   const binding = selectBookBinding(entry, site);
   const bindingText = binding ? `${binding.name}（${binding.quality}）` : '常规装帧（普通）';
   const local = site ? bookPoolLocal(entry.geoScope, site) : true;
@@ -17143,14 +17384,18 @@ function bookPoolRenderShopIntent({ intent, catalog, site, calendarState } = {})
   const summary = String(entry.publicSummary || '').replace(/\s+/g, ' ').trim();
 
   const lines = [
-    mode === 'latest'
-      ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
-      : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
-    `当地在售装帧：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
+    mode === 'pickup'
+      ? `玩家意图：下一轮在当前场景拾取并翻阅《${entry.name}》。`
+      : mode === 'latest'
+        ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
+        : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
+    `${mode === 'pickup' ? '书卷装帧外观' : '当地在售装帧'}：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
   ];
   if (issueBrief) lines.push(`刊期状态：${issueBrief}`);
   if (summary) lines.push(`核心定义：${summary}`);
-  if (periodical && !civilized) {
+  if (mode === 'pickup') {
+    lines.push('叙事引导：自然承接角色拾取、检视封面与翻阅表层内容的动作；未深入研读前勿提前剧透暗层秘密。');
+  } else if (periodical && !civilized) {
     lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无报摊或书店，不得虚构当地报摊售卖；请提示待回城后再行购买。');
   } else if (!civilized) {
     lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无书店，不得虚构就地书店售卖；请提示待回城后再前往选购。');
@@ -17177,7 +17422,8 @@ function bookPoolEvaluateShopTurn({
   const intentEntry = normalizedIntent ? bookPoolFindEntry(catalog, normalizedIntent) : null;
   const shopIntentText = bookPoolRenderShopIntent({ intent: normalizedIntent, catalog, site, calendarState });
   const excludeIds = intentEntry && shopIntentText ? [intentEntry.id, intentEntry.codexId].filter(Boolean) : [];
-  const picked = site && bookPoolCivilizationModes.has(site.gateMode)
+  const eligibleSite = Boolean(site && (bookPoolCivilizationModes.has(site.gateMode) || site.gateMode === 'wild'));
+  const picked = eligibleSite
     ? bookPoolSelectShopCatalog({ catalog, site, calendarState, seed, msgId, mutedIds, excludeIds })
     : [];
   const shopCatalogText = picked.length
@@ -17188,6 +17434,9 @@ function bookPoolEvaluateShopTurn({
     shopPickedIds: picked.map(item => item.entry?.id).filter(Boolean),
     shopPickedNames: picked.map(item => item.entry?.name).filter(Boolean),
     intentConsumed: Boolean(shopIntentText),
+    activeIntent: normalizedIntent && intentEntry
+      ? { entryId: intentEntry.id, mode: normalizedIntent.mode, requestedAtFloor: normalizedIntent.requestedAtFloor }
+      : null,
     shopIntentText,
     shopCatalogText,
     shopPrompt
@@ -17205,10 +17454,31 @@ function bookPoolCatalog(entries) {
     byId: Object.fromEntries(entries.map(entry => [entry.id, entry])) };
 }
 
+function createBookJournalPersistence() {
+  return {
+    storageMode: 'namespaced',
+    journalKey: BOOK_JOURNAL_KEY,
+    initialState: () => ({ seen: [], unlocked: {}, acquired: {} }),
+    journalReducer: (state, event) => {
+      const base = state && typeof state === 'object' ? state : { seen: [], unlocked: {}, acquired: {} };
+      if (!event || event.domain !== 'book' || !event.entryId || !Number.isSafeInteger(event.floor)) return base;
+      const entryId = String(event.entryId);
+      const seen = Array.isArray(base.seen) ? (base.seen.includes(entryId) ? base.seen : [...base.seen, entryId]) : [entryId];
+      const unlocked = { ...(base.unlocked || {}) };
+      if (!Object.hasOwn(unlocked, entryId)) {
+        unlocked[entryId] = { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' };
+      }
+      const acquired = { ...(base.acquired || {}), [entryId]: true };
+      return { seen, unlocked, acquired };
+    }
+  };
+}
+
 function createBookDomain() {
   return {
     id: 'book', label: '书籍', version: 1, capabilities: ['wakeCatalog', 'bookShop'], skipSamplingInPureChassis: true,
     worldbook: { includeDisabled: true, parseEntries: rows => bookPoolCatalog(parseBookEntries(rows)) },
+    persistence: createBookJournalPersistence(),
     vglDomain: BOOK_POOL_VGL, injectionSlot: BOOK_INJECTION_SLOT, extraInjectionSlots: [BOOK_SHOP_SLOT],
     evaluate: ({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx }) => {
       const mutedIds = poolPolicy.mutedIds || [];
@@ -17224,7 +17494,44 @@ function createBookDomain() {
         mutedIds,
         bookShopIntent
       });
-      return { mutedIds, ...shop };
+      const mode = site?.gateMode === 'wild' ? 'wild' : (bookPoolCivilizationModes.has(site?.gateMode) ? 'city' : '');
+      const shelfIds = [...new Set([
+        ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []),
+        ...(shop.intentConsumed && shop.activeIntent?.entryId ? [shop.activeIntent.entryId] : [])
+      ])];
+      const floorRecord = {
+        shelfIds,
+        mode,
+        siteName: String(site?.landmark?.name || site?.raw || '')
+      };
+      return { mutedIds, ...shop, floorRecord };
+    },
+    collectTurnEvents: ({ turnCtx, evalResult, catalog, journalState, commitDelivery }) => {
+      if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
+      const books = Array.isArray(catalog?.books) ? catalog.books : [];
+      if (!books.length) return [];
+      const known = new Set(journalState?.seen || []);
+      const events = [];
+      const emit = (entry, source, mode = '') => {
+        if (!entry || !entry.id || known.has(entry.id)) return;
+        known.add(entry.id);
+        events.push({ domain: 'book', entryId: entry.id, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
+      };
+      const inventory = Array.isArray(turnCtx.statData?.inventoryItems) ? turnCtx.statData.inventoryItems : [];
+      if (inventory.length) {
+        const invSet = new Set(inventory.map(item => String(item || '').trim()).filter(Boolean));
+        for (const entry of books) {
+          if (!entry || entry.disabled || entry.enabled === false) continue;
+          const names = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
+          if (names.some(n => invSet.has(n))) emit(entry, 'inventory');
+        }
+      }
+      const intent = evalResult?.activeIntent;
+      if (commitDelivery && intent && Number.isSafeInteger(intent.requestedAtFloor) && turnCtx.msgId > intent.requestedAtFloor) {
+        const entry = bookPoolFindEntry(catalog, intent);
+        if (entry) emit(entry, 'shop_intent', intent.mode || 'buy');
+      }
+      return events;
     },
     wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
       .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id))
@@ -17296,7 +17603,7 @@ function w3DomainMetadata(registry, domain, subkind) { const key = w3DomainKey(d
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
 const W3_OCCULT_LABEL = /^(?:性质与神秘学定性|神秘学定性)$/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
-const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
+const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
 const W3_SECRET_CLAUSE = /弱点|隐(?:藏|蔽).{0,8}(?:能力|材料|掉落)|(?:掉落物|掉落材料|材料价值|作者注|编辑注)\s*[:：]/;
 const W3_FOOTNOTE = /^(?:无|暂无|无固定|不限|未知|N\/A)$/i;
 const W3_OCCULT_INTENT = /神秘学|(?:调[配制]|炼制|熬制|配制|提纯|研究|制作|处理|分析|实验).{0,9}(?:魔药|灵性|超凡材料|魔力材料|炼金|试剂)|(?:魔药|灵性|超凡材料|魔力材料|炼金|仪式|占星).{0,9}(?:调[配制]|炼制|熬制|配制|提纯|处理|准备|研究|制作|分析|实验|举行)|举行仪式|仪式准备|魔药调配|灵性提纯/;
@@ -17574,7 +17881,7 @@ function w3ExtractFallbackProse(entry) {
     const text = line.trim();
     if (!text) return false;
     const label = /^([^\s:：]{1,24})\s*[:：]/.exec(text)?.[1];
-    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
+    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
   }).join('\n');
   return w3PublicProse(prose, undefined, false);
 }
@@ -20055,7 +20362,7 @@ const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 function createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads, getApi, effectiveMaxFloor, getChatRevision, occultEnabled,
   runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
   revokeNearInspection, getPendingNearInspections, isNearInspectionPending, publishApi,
-  getBookShopIntent, queueBookShopIntent, clearBookShopIntent,
+  getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf,
   changeCreatureJournal, memoApi }) {
   const { domains, chatVars, h, STATE, pools } = options;
   const { getLatestMessageId } = options.readers;
@@ -20315,7 +20622,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     },
     codex: {
       triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
-      getBookShopIntent, queueBookShopIntent, clearBookShopIntent,
+      getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf,
       normalizeCodexRef,
       manualRecord(ref, meta = {}) {
         const normalized = normalizeCodexRef(ref);
@@ -20472,7 +20779,10 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const manualTable = manualCodexTable();
         const state = domains.getEvaluatedState(catalogDomain);
         const journal = (domain === 'material' || domain === 'plant')
-          ? pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor())) : null;
+          ? pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()))
+          : domain === 'book'
+            ? pools.replay('book', pools.readJournal('book', runtime.vars, journalFloor()))
+            : null;
         const phenologyJournal = domain === 'phenology'
           ? pools.replay('phenology', pools.readJournal('phenology', runtime.vars, journalFloor())) : null;
         const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
@@ -20500,7 +20810,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             || runtime.codex.unlocked?.[entry.name]);
           else revealed = aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
           revealed ||= isManual;
-          const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material'
+          const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material' || domain === 'book'
             ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
             : false;
           if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
@@ -20511,7 +20821,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             for (const key of aliasKeys) plantImageUnmasked[key] = unmasked;
           }
           const raw = runtime.codex.unlocked?.[entry.name];
-          const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, ''))))),
+          const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))) || (domain === 'book' && aliasKeys.some(key => Boolean(journal?.unlocked?.[key])))),
             memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo), manual: isManual };
           for (const key of aliasKeys) sources[key] = sourceRow;
         }
@@ -20698,6 +21008,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     getBookShopIntent: getBookShopIntentRuntime,
     queueBookShopIntent: queueBookShopIntentRuntime,
     clearBookShopIntent: clearBookShopIntentRuntime,
+    getFloorBookShelf: getFloorBookShelfRuntime,
     changeCreatureJournal, memoApi });
   const { publicCatalog, disclosureIndex, findDisclosureRow } = presentation;
   function attachRuntime() {
@@ -20883,14 +21194,18 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     }
     const entry = resolveBookShopEntry(payload);
     if (!entry) return domainFrozenDto({ ok: false, reason: 'book_not_found', intent: null });
-    if (!bookCatalogIsPurchasable(entry)) {
+    const rawMode = String(payload.mode || 'buy').trim();
+    if (rawMode === 'pickup') {
+      if (entry.infoTier === '失传' || entry.disabled || entry.enabled === false) {
+        return domainFrozenDto({ ok: false, reason: 'book_not_discoverable', intent: null });
+      }
+    } else if (!bookCatalogIsPurchasable(entry)) {
       return domainFrozenDto({ ok: false, reason: 'book_not_purchasable', intent: null });
     }
-    const rawMode = String(payload.mode || 'buy').trim();
     if (rawMode === 'latest' && !entry.isPeriodical) {
       return domainFrozenDto({ ok: false, reason: 'book_not_periodical', intent: null });
     }
-    const mode = rawMode === 'latest' ? 'latest' : 'buy';
+    const mode = rawMode === 'latest' ? 'latest' : (rawMode === 'pickup' ? 'pickup' : 'buy');
     const floor = journalFloor();
     let saved = null;
     chatVars.run(() => {
@@ -20910,6 +21225,64 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     publishApi(['bookShop', 'codex']);
     if (typeof syncLatest === 'function') syncLatest(false, { skipCodex: true });
     return domainFrozenDto({ ok: Boolean(saved), intent: dto });
+  }
+
+  function getFloorBookShelfRuntime(msgId) {
+    const floorNum = Number(msgId);
+    const vars = varsNow();
+    const history = readWeatherHistory(vars);
+    const floorRow = Number.isSafeInteger(floorNum)
+      ? history.find(row => Number(row?.msgId) === floorNum)
+      : history.at(-1);
+    const bookRecord = floorRow?.domains?.book
+      || (Number.isSafeInteger(floorNum) && floorNum === STATE.lastSnapshotFloor ? domains.getEvaluatedState('book')?.floorRecord : null)
+      || null;
+    const shelfIds = Array.isArray(bookRecord?.shelfIds) ? bookRecord.shelfIds : [];
+    const mode = String(bookRecord?.mode || '');
+    const catalog = publicCatalog('book') || domains.getCatalog('book');
+    const books = Array.isArray(catalog?.books) ? catalog.books : [];
+    const snap = floorRow?.snapshot || STATE.lastSnapshot;
+    const site = bookPoolSiteFromSnapshot(snap);
+    const time = snap?.awaitingWorldTime ? null : snap?.time;
+    const codexView = presentation?.namespaces?.codex?.getDomainCodex?.('book') || null;
+    const unlockedMap = codexView?.unlocked || codexView?.seen || {};
+    const items = [];
+    for (const id of shelfIds) {
+      const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
+      if (!entry || entry.disabled || entry.enabled === false || entry.infoTier === '失传') continue;
+      const binding = selectBookBinding(entry, site);
+      const issueStatus = entry.publishSchedule && time ? getBookIssueStatus(entry.publishSchedule, time) : null;
+      const isUnlocked = Boolean(
+        unlockedMap[entry.id]
+        || unlockedMap[entry.codexId]
+        || unlockedMap[entry.name]
+        || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
+      );
+      items.push({
+        id: entry.id,
+        codexId: entry.codexId || entry.id,
+        name: entry.name,
+        category: entry.category || '',
+        infoTier: entry.infoTier || '',
+        isPeriodical: Boolean(entry.isPeriodical),
+        publishSchedule: entry.publishSchedule || '',
+        isPublishedToday: Boolean(issueStatus?.isPublishedToday),
+        isPublishPendingToday: Boolean(issueStatus?.pendingToday),
+        publishReleaseClock: issueStatus?.releaseClock || '',
+        bindingName: binding?.name || '常规装帧',
+        bindingQuality: binding?.quality || '普通',
+        publicSummary: String(entry.publicSummary || '').trim(),
+        purchasable: bookCatalogIsPurchasable(entry),
+        unlocked: isUnlocked
+      });
+    }
+    return domainFrozenDto({
+      floor: Number.isSafeInteger(floorNum) ? floorNum : (floorRow?.msgId ?? -1),
+      mode,
+      siteName: String(bookRecord?.siteName || site?.landmark?.name || ''),
+      shelfIds: items.map(it => it.id),
+      items
+    });
   }
 
   function clearBookShopIntentRuntime() {
@@ -28355,6 +28728,129 @@ function getAwTextFloatCss() {
     .aw-books-jump { flex: 0 0 auto; font-size: calc(11.5px * var(--aw-font-scale, 1)); font-weight: 600; color: #dfc082; white-space: nowrap; opacity: 0.92; }
     .aw-books-info-banner:hover .aw-books-jump { opacity: 1; color: #f3d79e; }
     @media (prefers-reduced-motion: reduce) { .aw-appear-flipper, .aw-appear-art-img { transition: none !important; } }
+
+    .aw-book-shelf-card {
+      margin: 10px 0 8px;
+      padding: 10px 12px 10px 14px;
+      border-left: 2px solid var(--aw-book-brass, #967238);
+      border-top: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
+      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(244, 236, 219, 0.55)) 78%, transparent);
+      color: var(--theme-text, #2b241c);
+      font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
+      line-height: 1.65;
+      box-sizing: border-box;
+    }
+    .aw-bs-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 38%, transparent);
+    }
+    .aw-bs-card-head-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
+      font-size: calc(13px * var(--aw-font-scale, 1));
+      font-weight: 700;
+      color: var(--theme-text, #2b241c);
+    }
+    .aw-bs-card-head-meta {
+      font-size: calc(10.5px * var(--aw-font-scale, 1));
+      color: var(--theme-text-muted, #6f5e49);
+      white-space: nowrap;
+    }
+    .aw-bs-card-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .aw-bs-card-row {
+      padding-top: 6px;
+      border-top: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+    }
+    .aw-bs-card-row:first-child {
+      padding-top: 0;
+      border-top: none;
+    }
+    .aw-bs-card-row-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .aw-bs-card-title {
+      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
+      font-size: calc(12.5px * var(--aw-font-scale, 1));
+      font-weight: 700;
+      color: var(--theme-text, #2b241c);
+    }
+    .aw-bs-card-binding {
+      font-size: calc(10.5px * var(--aw-font-scale, 1));
+      color: var(--theme-text-muted, #6f5e49);
+    }
+    .aw-bs-card-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-size: calc(10px * var(--aw-font-scale, 1));
+      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 45%, transparent);
+      color: var(--aw-book-brass, #967238);
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 8%, transparent);
+    }
+    .aw-bs-card-badge--fresh {
+      font-weight: 700;
+      border-color: var(--aw-book-brass, #967238);
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 16%, transparent);
+    }
+    .aw-bs-card-badge--pending {
+      opacity: 0.85;
+    }
+    .aw-bs-card-summary {
+      margin-top: 3px;
+      font-size: calc(11.5px * var(--aw-font-scale, 1));
+      color: var(--theme-text-muted, #5c4e3d);
+      line-height: 1.62;
+    }
+    .aw-bs-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .aw-bs-card-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 4px;
+      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 55%, transparent);
+      background: transparent;
+      color: var(--theme-text, #2b241c);
+      font-size: calc(11px * var(--aw-font-scale, 1));
+      line-height: 1.35;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .aw-bs-card-btn:hover {
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 12%, transparent);
+      border-color: var(--aw-book-brass, #967238);
+    }
+    .aw-bs-card-btn.is-active {
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 20%, transparent);
+      border-color: var(--aw-book-brass, #967238);
+      font-weight: 600;
+    }
+    .aw-bs-card-btn--codex {
+      border-style: dotted;
+      color: var(--theme-text-muted, #5c4e3d);
+    }
+
   `;
 }
 
@@ -49703,7 +50199,10 @@ function bookShopToastIntentSig(intent) {
 
 function bookShopToastFormatSummary(intent) {
   const name = String((intent && intent.name) || '指定典籍').trim();
-  const mode = intent && intent.mode === 'latest' ? 'latest' : 'buy';
+  const mode = intent && intent.mode === 'latest' ? 'latest' : (intent && intent.mode === 'pickup' ? 'pickup' : 'buy');
+  if (mode === 'pickup') {
+    return `下轮拾取翻阅《${name}》`;
+  }
   if (mode === 'latest') {
     const schedule = String(intent.publishSchedule || '').trim();
     let suffix = '';
@@ -49825,7 +50324,7 @@ function bookShopSyncToast(ctx, options = {}) {
     return existing;
   }
 
-  const mode = intent.mode === 'latest' ? 'latest' : 'buy';
+  const mode = intent.mode === 'latest' ? 'latest' : (intent.mode === 'pickup' ? 'pickup' : 'buy');
   const toast = mountOverlayPortal(doc, host, {
     id: BOOK_SHOP_TOAST_ID,
     element: existing,
@@ -49849,9 +50348,9 @@ function bookShopSyncToast(ctx, options = {}) {
   toast.style?.setProperty?.('--aw-font-scale', String(clampedScale));
 
   const summaryText = bookShopToastFormatSummary(intent);
-  const modeIcon = renderUiIcon(mode === 'latest' ? 'periodical_issue' : 'book_bag', 14);
+  const modeIcon = renderUiIcon(mode === 'latest' ? 'periodical_issue' : (mode === 'pickup' ? 'stk_scroll' : 'book_bag'), 14);
   const gripIcon = renderUiIcon('grip_dots', 12);
-  const dragTitle = mode === 'latest' ? '拖动位置 · 下轮追刊提醒' : '拖动位置 · 下轮购书提醒';
+  const dragTitle = mode === 'latest' ? '拖动位置 · 下轮追刊提醒' : (mode === 'pickup' ? '拖动位置 · 下轮拾取提醒' : '拖动位置 · 下轮购书提醒');
 
   toast.innerHTML = `<div class="aw-bs-toast-drag" data-aw-bs-drag="1" title="按住此处自由拖动悬浮窗，避免遮挡输入栏">
       <span class="aw-bs-toast-drag-label">${gripIcon}${modeIcon}<span>${esc(dragTitle)}</span></span>
@@ -49863,7 +50362,7 @@ function bookShopSyncToast(ctx, options = {}) {
     </div>
     <div class="aw-bs-toast-actions" data-aw-bs-actions="1">
       <button type="button" class="aw-bs-toast-btn" data-aw-bs-reopen="1">回书籍图鉴</button>
-      <button type="button" class="aw-bs-toast-btn aw-bs-toast-btn--cancel" data-aw-bs-cancel="1" title="仅取消本次购书/追刊提醒，不影响手账递送">取消本次购书</button>
+      <button type="button" class="aw-bs-toast-btn aw-bs-toast-btn--cancel" data-aw-bs-cancel="1" title="仅取消本次购书/追刊/拾取提醒，不影响手账递送">${mode === 'pickup' ? '取消本次拾取' : '取消本次购书'}</button>
     </div>`;
 
   toast.style.display = 'flex';
@@ -61739,6 +62238,382 @@ function publicTermLabel(row) {
   return TF_TIER_LABELS[row.entry.tier] || row.entry.tierLabel || cleanMacro(row.entry.tier, '天象');
 }
 
+// ---- ui/units/bookShelfCardUnit.js ----
+const BOOK_SHELF_TAG_RE = /<world_book_shelf\b[^>]*>([\s\S]*?)<\/world_book_shelf\s*>|&lt;world_book_shelf\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_shelf\s*&gt;/gi;
+const BOOK_SHELF_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\s*>/gi;
+
+function bookShelfCardCleanText(raw) {
+  return String(raw || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(?:p|div|li|span|strong|em|b|i)\b[^>]*>/gi, '')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .trim();
+}
+
+function bookShelfCardParseTags(rawText) {
+  if (typeof rawText !== 'string' || !rawText) return [];
+  const cleanedSource = rawText.replace(BOOK_SHELF_STRIP_HIDDEN_RE, ' ');
+  const out = [];
+  for (const m of cleanedSource.matchAll(BOOK_SHELF_TAG_RE)) {
+    const rawBody = m[1] ?? m[2] ?? '';
+    const body = bookShelfCardCleanText(rawBody);
+    if (!body) continue;
+    const titleMatches = [...body.matchAll(/《([^《》\r\n]{1,60})》/g)].map(x => String(x[1] || '').trim()).filter(Boolean);
+    const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    let sceneName = '';
+    let mentionedTitles = [];
+    if (titleMatches.length) {
+      mentionedTitles = [...new Set(titleMatches)];
+      const head = body.split(/[｜|：:\r\n]/)[0].replace(/《[^《》]+》/g, '').trim();
+      sceneName = head || '当前书架';
+    } else if (lines.length === 1) {
+      sceneName = lines[0];
+    } else {
+      sceneName = lines[0] || '当前书架';
+      mentionedTitles = [...new Set(lines.slice(1).map(s => s.replace(/^[-•·*\d.、\s]+/, '').trim()).filter(Boolean))];
+    }
+    const residues = [...new Set([body, rawBody.trim(), sceneName, ...lines].filter(Boolean))];
+    out.push({ sceneName, mentionedTitles, residues, rawBody: body });
+  }
+  return out;
+}
+
+function bookShelfCardResolveItems(tagData, floorShelf) {
+  if (!tagData || !floorShelf || !Array.isArray(floorShelf.items) || !floorShelf.items.length) return [];
+  const validItems = floorShelf.items.filter(item => item && item.name && item.infoTier !== '失传');
+  if (!validItems.length) return [];
+  if (Array.isArray(tagData.mentionedTitles) && tagData.mentionedTitles.length > 0) {
+    const wanted = new Set(tagData.mentionedTitles.map(s => String(s || '').trim()).filter(Boolean));
+    return validItems.filter(item => wanted.has(String(item.name).trim()));
+  }
+  return validItems;
+}
+
+function bookShelfCardActionPhrase(item, mode) {
+  const title = `《${String(item?.name || '').trim()}》`;
+  if (mode === 'pickup') return `我俯身拾起${title}，仔细翻阅封面与扉页。`;
+  if (mode === 'latest') return `我向店员询问${title}是否已到最新一期。`;
+  return `我走上前仔细翻看${title}，准备购入。`;
+}
+
+function bookShelfCardFindTextarea(doc, host) {
+  const docs = [doc, host?.document, host?.top?.document].filter(Boolean);
+  for (const d of docs) {
+    if (typeof d.querySelector !== 'function') continue;
+    const el = d.querySelector('#send_textarea');
+    if (el && typeof el.value === 'string') return el;
+  }
+  return null;
+}
+
+function bookShelfCardToggleDraftPhrase(doc, host, phrase, add) {
+  const textarea = bookShelfCardFindTextarea(doc, host);
+  if (!textarea || !phrase) return;
+  const cur = String(textarea.value || '');
+  let next = cur;
+  if (add) {
+    if (!cur.includes(phrase)) {
+      next = cur.trim() ? `${cur.trimEnd()}\n${phrase}` : phrase;
+    }
+  } else if (cur.includes(phrase)) {
+    next = cur
+      .replace(new RegExp(`(?:\\r?\\n)?${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g'), '')
+      .trim();
+  }
+  if (next !== cur) {
+    textarea.value = next;
+    try {
+      const win = textarea.ownerDocument?.defaultView || host;
+      const Ev = win?.Event || (typeof Event === 'function' ? Event : null);
+      if (Ev && typeof textarea.dispatchEvent === 'function') {
+        textarea.dispatchEvent(new Ev('input', { bubbles: true }));
+      }
+    } catch (e) { /* ignore synthetic event error */ }
+  }
+}
+
+function bookShelfCardItemActionMode(item, shelfMode) {
+  if (shelfMode === 'wild' || !item?.purchasable) return 'pickup';
+  if (item?.isPeriodical) return 'latest';
+  return 'buy';
+}
+
+function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const isWild = floorShelf?.mode === 'wild';
+  const sceneTitle = tagData?.sceneName || floorShelf?.siteName || (isWild ? '野外书卷' : '当前书架');
+  const headerIcon = renderUiIcon(isWild ? 'stk_scroll' : 'book_tome', 14);
+  const modeBadge = isWild ? `野外偶遇 · ${items.length} 册` : `在架书目 · ${items.length} 册`;
+
+  const rowsHtml = items.map(item => {
+    const actionMode = bookShelfCardItemActionMode(item, floorShelf?.mode);
+    const isQueued = Boolean(
+      activeIntent && activeIntent.active !== false
+      && (activeIntent.entryId === item.id || activeIntent.id === item.id || activeIntent.codexId === item.codexId || activeIntent.name === item.name)
+      && activeIntent.mode === actionMode
+    );
+    const actionIcon = renderUiIcon(
+      actionMode === 'pickup' ? 'stk_scroll' : (actionMode === 'latest' ? 'periodical_issue' : 'book_bag'),
+      12
+    );
+    const actionLabel = isQueued
+      ? (actionMode === 'pickup' ? '已排入拾取 · 取消' : (actionMode === 'latest' ? '已排入追刊 · 取消' : '已排入购书 · 取消'))
+      : (actionMode === 'pickup' ? '拾取翻阅' : (actionMode === 'latest' ? '询问新刊' : '购入'));
+
+    let issueBadgeHtml = '';
+    if (item.isPeriodical) {
+      if (item.isPublishedToday) {
+        issueBadgeHtml = '<span class="aw-bs-card-badge aw-bs-card-badge--fresh">今日新刊</span>';
+      } else if (item.isPublishPendingToday) {
+        const clk = item.publishReleaseClock ? `${item.publishReleaseClock}出刊` : '今日稍晚出刊';
+        issueBadgeHtml = `<span class="aw-bs-card-badge aw-bs-card-badge--pending">${esc(clk)}</span>`;
+      } else if (item.publishSchedule) {
+        issueBadgeHtml = `<span class="aw-bs-card-badge">${esc(item.publishSchedule)}</span>`;
+      }
+    }
+
+    const bindingText = `${item.bindingName || '常规装帧'}（${item.bindingQuality || '普通'}）`;
+    const codexLabel = item.unlocked ? '查阅图鉴 ▸' : '收录图鉴';
+
+    return `<div class="aw-bs-card-row" data-aw-bs-book-id="${esc(item.id)}">
+      <div class="aw-bs-card-row-top">
+        <span class="aw-bs-card-title">《${esc(item.name)}》</span>
+        <span class="aw-bs-card-binding">${esc(bindingText)}</span>
+        ${issueBadgeHtml}
+      </div>
+      ${item.publicSummary ? `<div class="aw-bs-card-summary">${esc(item.publicSummary)}</div>` : ''}
+      <div class="aw-bs-card-actions">
+        <button type="button" class="aw-bs-card-btn${isQueued ? ' is-active' : ''}" data-aw-bs-card-action="1" data-aw-bs-book-id="${esc(item.id)}" data-aw-bs-book-name="${esc(item.name)}" data-aw-bs-mode="${esc(actionMode)}">${actionIcon}<span>${esc(actionLabel)}</span></button>
+        <button type="button" class="aw-bs-card-btn aw-bs-card-btn--codex" data-aw-bs-card-codex="1" data-aw-bs-book-id="${esc(item.id)}" data-aw-bs-book-name="${esc(item.name)}" data-aw-bs-unlocked="${item.unlocked ? '1' : '0'}">${esc(codexLabel)}</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `<div class="aw-book-shelf-card" data-aw-book-shelf="1" data-aw-ignore="1" data-aw-bs-scene="${esc(sceneTitle)}" data-aw-bs-mode="${esc(floorShelf?.mode || 'city')}">
+    <div class="aw-bs-card-head">
+      <span class="aw-bs-card-head-title">${headerIcon}<span>${esc(sceneTitle)}</span></span>
+      <span class="aw-bs-card-head-meta">${esc(modeBadge)}</span>
+    </div>
+    <div class="aw-bs-card-list">${rowsHtml}</div>
+  </div>`;
+}
+
+function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {}) {
+  if (!container || typeof container.querySelectorAll !== 'function') return;
+  const api = opts?.api;
+  container.querySelectorAll('[data-aw-bs-card-action="1"]').forEach(btn => {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const entryId = btn.getAttribute?.('data-aw-bs-book-id') || '';
+      const name = btn.getAttribute?.('data-aw-bs-book-name') || '';
+      const mode = btn.getAttribute?.('data-aw-bs-mode') || 'buy';
+      if (!entryId || typeof api?.codex?.queueBookShopIntent !== 'function') return;
+      const cur = typeof api.codex.getBookShopIntent === 'function' ? api.codex.getBookShopIntent() : null;
+      const curActive = Boolean(cur && cur.active !== false && (cur.entryId || cur.id || cur.name));
+      const same = Boolean(curActive && (cur.entryId === entryId || cur.id === entryId || cur.name === name) && cur.mode === mode);
+      const phrase = bookShelfCardActionPhrase({ name }, mode);
+      if (same) {
+        api.codex.clearBookShopIntent?.();
+        bookShelfCardToggleDraftPhrase(doc, host, phrase, false);
+      } else {
+        if (curActive && cur.name) {
+          bookShelfCardToggleDraftPhrase(doc, host, bookShelfCardActionPhrase({ name: cur.name }, cur.mode), false);
+        }
+        api.codex.queueBookShopIntent({ entryId, mode });
+        bookShelfCardToggleDraftPhrase(doc, host, phrase, true);
+      }
+      if (typeof onMutated === 'function') onMutated();
+    };
+  });
+  container.querySelectorAll('[data-aw-bs-card-codex="1"]').forEach(btn => {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const entryId = btn.getAttribute?.('data-aw-bs-book-id') || '';
+      const name = btn.getAttribute?.('data-aw-bs-book-name') || '';
+      const unlocked = btn.getAttribute?.('data-aw-bs-unlocked') === '1';
+      if (!entryId) return;
+      if (!unlocked && typeof api?.codex?.manualRecord === 'function') {
+        api.codex.manualRecord({ domain: 'book', entryId });
+        if (typeof onMutated === 'function') onMutated();
+        return;
+      }
+      if (typeof opts?.openCodexEntry === 'function') {
+        opts.openCodexEntry('book', name || entryId);
+      } else if (typeof opts?.openCodex === 'function') {
+        opts.openCodex('book');
+      }
+    };
+  });
+}
+
+function createBookShelfCardRenderer(deps) {
+  const { TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped } = deps;
+
+  function renderBookShelfCardsInMesText(mesText, streamingChecked = false) {
+    if (!mesText || !TF.doc) return;
+    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
+    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
+    if (!streamingChecked) {
+      const streaming = readMesTextStreaming(mesText);
+      if (streaming.active) return;
+    }
+    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+    const rawMesId = idWrap?.getAttribute?.('mesid');
+    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
+    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
+    const floorNum = hasFloorId ? parsedFloor : 0;
+
+    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
+    if (rawLookup?.skip) return;
+
+    const existingCards = typeof mesText.querySelectorAll === 'function'
+      ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]'))
+      : [];
+
+    const removeDomNode = node => {
+      if (!node) return;
+      if (typeof node.remove === 'function') node.remove();
+      else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
+    };
+
+    const rawSource = typeof rawLookup?.text === 'string' ? rawLookup.text : '';
+    const domLiteralEls = typeof mesText.querySelectorAll === 'function'
+      ? Array.from(mesText.querySelectorAll('world_book_shelf')).filter(el => !isNodeSkipped(el, mesText))
+      : [];
+    const literalChunks = domLiteralEls.map(el => `<world_book_shelf>${el.textContent || ''}</world_book_shelf>`).join('\n');
+    const tags = bookShelfCardParseTags(rawSource || literalChunks);
+
+    const floorShelf = tags.length && typeof opts?.api?.codex?.getFloorBookShelf === 'function'
+      ? opts.api.codex.getFloorBookShelf(floorNum)
+      : null;
+    const activeIntent = tags.length && typeof opts?.api?.codex?.getBookShopIntent === 'function'
+      ? opts.api.codex.getBookShopIntent()
+      : null;
+
+    const resolvedCards = [];
+    for (const tag of tags) {
+      const items = bookShelfCardResolveItems(tag, floorShelf);
+      if (items.length) resolvedCards.push({ tag, items });
+    }
+
+    const intentSig = activeIntent && activeIntent.active !== false && (activeIntent.entryId || activeIntent.id || activeIntent.name)
+      ? `${activeIntent.entryId || activeIntent.id || activeIntent.name}:${activeIntent.mode || ''}`
+      : '';
+    const sig = resolvedCards.length
+      ? `${floorNum}|${floorShelf?.mode || ''}|${intentSig}|${resolvedCards.map(c => `${c.tag.sceneName}:${c.items.map(i => `${i.id}:${i.unlocked ? 1 : 0}`).join(',')}`).join(';')}`
+      : '';
+    const prevSig = mesText.getAttribute?.('data-aw-book-shelf-sig') || '';
+
+    if (!resolvedCards.length) {
+      if (existingCards.length || prevSig || domLiteralEls.length) {
+        TF.mutating = true;
+        try {
+          existingCards.forEach(removeDomNode);
+          domLiteralEls.forEach(removeDomNode);
+          mesText.removeAttribute?.('data-aw-book-shelf-sig');
+        } finally {
+          TF.mutating = false;
+        }
+      }
+      return;
+    }
+
+    if (prevSig === sig && existingCards.length === resolvedCards.length && !domLiteralEls.length) {
+      return;
+    }
+
+    const htmlToNode = htmlStr => {
+      if (!htmlStr) return null;
+      const box = TF.doc.createElement('div');
+      box.innerHTML = htmlStr;
+      return box.firstElementChild || box.firstChild || null;
+    };
+
+    const appendBeforeProtectedTail = cardNode => {
+      if (!cardNode) return;
+      const kids = Array.from(mesText.children || []);
+      const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
+      if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
+        mesText.insertBefore(cardNode, tailAnchor);
+      } else {
+        mesText.appendChild(cardNode);
+      }
+    };
+
+    const replaceResidualTextInDom = (residues, cardNode) => {
+      if (!cardNode || !residues?.length) return false;
+      const candSet = new Set(residues.map(s => String(s || '').trim()).filter(Boolean));
+      const visit = node => {
+        if (!node) return false;
+        if (node !== mesText && node.nodeType === 1) {
+          if (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText)) return false;
+        }
+        if (node.nodeType === 3) {
+          const val = String(node.nodeValue || '').trim();
+          if (val && (candSet.has(val) || /^<world_book_shelf\b/i.test(val))) {
+            const p = node.parentNode;
+            if (p) {
+              p.insertBefore(cardNode, node);
+              removeDomNode(node);
+              return true;
+            }
+          }
+          return false;
+        }
+        const kids = node.childNodes ? Array.from(node.childNodes) : [];
+        for (const k of kids) {
+          if (visit(k)) return true;
+        }
+        return false;
+      };
+      return visit(mesText);
+    };
+
+    TF.mutating = true;
+    try {
+      const mountedNodes = [];
+      for (let i = 0; i < resolvedCards.length; i++) {
+        const { tag, items } = resolvedCards[i];
+        const cardNode = htmlToNode(bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
+        if (!cardNode) continue;
+        const litEl = domLiteralEls[i];
+        const prevCard = existingCards[i];
+        if (litEl && (litEl.parentNode || litEl.parentElement)) {
+          const p = litEl.parentNode || litEl.parentElement;
+          p.insertBefore(cardNode, litEl);
+          removeDomNode(litEl);
+          if (prevCard && prevCard !== litEl) removeDomNode(prevCard);
+        } else if (prevCard && (prevCard.parentNode || prevCard.parentElement)) {
+          const p = prevCard.parentNode || prevCard.parentElement;
+          p.insertBefore(cardNode, prevCard);
+          removeDomNode(prevCard);
+        } else if (!replaceResidualTextInDom(tag.residues, cardNode)) {
+          appendBeforeProtectedTail(cardNode);
+        }
+        mountedNodes.push(cardNode);
+      }
+      for (let j = resolvedCards.length; j < existingCards.length; j++) removeDomNode(existingCards[j]);
+      for (let j = resolvedCards.length; j < domLiteralEls.length; j++) removeDomNode(domLiteralEls[j]);
+
+      mesText.setAttribute?.('data-aw-book-shelf-sig', sig);
+      for (const node of mountedNodes) {
+        bookShelfCardWireEvents(node, {
+          opts,
+          host,
+          doc: TF.doc,
+          onMutated: () => renderBookShelfCardsInMesText(mesText, true)
+        });
+      }
+    } finally {
+      TF.mutating = false;
+    }
+  }
+
+  return renderBookShelfCardsInMesText;
+}
+
 // ---- ui/units/textFloatDisclosureUnit.js ----
 function createTextFloatDisclosureRenderer(deps) {
   const {
@@ -61779,6 +62654,7 @@ function createTextFloatDisclosureRenderer(deps) {
     const isProtectedNode = node => {
       if (!node) return true;
       if (isInjectedEl(node)) return true;
+      if (node.nodeType === 1 && (node.classList?.contains?.('aw-book-shelf-card') || node.getAttribute?.('data-aw-book-shelf') === '1')) return true;
       if (node.nodeType === 1 && isNodeSkipped(node, mesText)) return true;
       if (node.nodeType === 3 && isNodeSkipped(node.parentNode || node.parentElement, mesText)) return true;
       return false;
@@ -65531,7 +66407,7 @@ function createTextFloatController(host, options) {
   function textFloatUnclosedDisclosureTag(text) {
     if (typeof text !== 'string') return false;
     const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
-    for (const tag of ['world_appear', 'books_info']) {
+    for (const tag of ['world_appear', 'books_info', 'world_book_shelf']) {
       const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
       const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
       if (opens > closes) return true;
@@ -65639,6 +66515,14 @@ function createTextFloatController(host, options) {
     activateAppearNearInspect: (...a) => activateAppearNearInspect(...a),
     activateBooksInfoJump: (...a) => activateBooksInfoJump(...a),
     distillBrief,
+    isNodeSkipped
+  });
+  const renderBookShelfCardsInMesText = createBookShelfCardRenderer({
+    TF,
+    opts,
+    host,
+    readMesTextStreaming,
+    readRawFloorMessage,
     isNodeSkipped
   });
   function nearInspectionKey(name, floor) {
@@ -65829,6 +66713,7 @@ function createTextFloatController(host, options) {
     const streaming = readMesTextStreaming(mesText);
     if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
     renderDisclosureCardsInMesText(mesText, matcher, true);
+    renderBookShelfCardsInMesText(mesText, true);
     const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {

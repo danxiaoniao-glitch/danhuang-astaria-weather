@@ -266,4 +266,4 @@ function selectBookBinding(entry, location) {
   return { name, quality, appearance: Object.hasOwn(appearances, name) ? appearances[name] : ranked.length === 1 ? entry.appearance ?? '' : '' };
 }
 
-module.exports = { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogIsPurchasable, selectBookBinding };
+module.exports = { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding };

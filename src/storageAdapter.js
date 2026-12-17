@@ -260,7 +260,7 @@ function vaultEmptyBookShopIntent() {
 
 function normalizeBookShopIntent(raw) {
   if (!vaultRecord(raw) || raw.active !== true) return null;
-  const mode = raw.mode === 'latest' ? 'latest' : (raw.mode === 'buy' ? 'buy' : '');
+  const mode = raw.mode === 'latest' ? 'latest' : (raw.mode === 'pickup' ? 'pickup' : (raw.mode === 'buy' ? 'buy' : ''));
   const entryId = String(raw.entryId ?? raw.id ?? raw.codexId ?? '').trim();
   const id = String(raw.id ?? '').trim();
   const codexId = String(raw.codexId ?? '').trim();

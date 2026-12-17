@@ -145,6 +145,129 @@ function getAwTextFloatCss() {
     .aw-books-jump { flex: 0 0 auto; font-size: calc(11.5px * var(--aw-font-scale, 1)); font-weight: 600; color: #dfc082; white-space: nowrap; opacity: 0.92; }
     .aw-books-info-banner:hover .aw-books-jump { opacity: 1; color: #f3d79e; }
     @media (prefers-reduced-motion: reduce) { .aw-appear-flipper, .aw-appear-art-img { transition: none !important; } }
+
+    .aw-book-shelf-card {
+      margin: 10px 0 8px;
+      padding: 10px 12px 10px 14px;
+      border-left: 2px solid var(--aw-book-brass, #967238);
+      border-top: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
+      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(244, 236, 219, 0.55)) 78%, transparent);
+      color: var(--theme-text, #2b241c);
+      font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
+      line-height: 1.65;
+      box-sizing: border-box;
+    }
+    .aw-bs-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 38%, transparent);
+    }
+    .aw-bs-card-head-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
+      font-size: calc(13px * var(--aw-font-scale, 1));
+      font-weight: 700;
+      color: var(--theme-text, #2b241c);
+    }
+    .aw-bs-card-head-meta {
+      font-size: calc(10.5px * var(--aw-font-scale, 1));
+      color: var(--theme-text-muted, #6f5e49);
+      white-space: nowrap;
+    }
+    .aw-bs-card-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .aw-bs-card-row {
+      padding-top: 6px;
+      border-top: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+    }
+    .aw-bs-card-row:first-child {
+      padding-top: 0;
+      border-top: none;
+    }
+    .aw-bs-card-row-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .aw-bs-card-title {
+      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
+      font-size: calc(12.5px * var(--aw-font-scale, 1));
+      font-weight: 700;
+      color: var(--theme-text, #2b241c);
+    }
+    .aw-bs-card-binding {
+      font-size: calc(10.5px * var(--aw-font-scale, 1));
+      color: var(--theme-text-muted, #6f5e49);
+    }
+    .aw-bs-card-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-size: calc(10px * var(--aw-font-scale, 1));
+      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 45%, transparent);
+      color: var(--aw-book-brass, #967238);
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 8%, transparent);
+    }
+    .aw-bs-card-badge--fresh {
+      font-weight: 700;
+      border-color: var(--aw-book-brass, #967238);
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 16%, transparent);
+    }
+    .aw-bs-card-badge--pending {
+      opacity: 0.85;
+    }
+    .aw-bs-card-summary {
+      margin-top: 3px;
+      font-size: calc(11.5px * var(--aw-font-scale, 1));
+      color: var(--theme-text-muted, #5c4e3d);
+      line-height: 1.62;
+    }
+    .aw-bs-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .aw-bs-card-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 4px;
+      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 55%, transparent);
+      background: transparent;
+      color: var(--theme-text, #2b241c);
+      font-size: calc(11px * var(--aw-font-scale, 1));
+      line-height: 1.35;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .aw-bs-card-btn:hover {
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 12%, transparent);
+      border-color: var(--aw-book-brass, #967238);
+    }
+    .aw-bs-card-btn.is-active {
+      background: color-mix(in srgb, var(--aw-book-brass, #967238) 20%, transparent);
+      border-color: var(--aw-book-brass, #967238);
+      font-weight: 600;
+    }
+    .aw-bs-card-btn--codex {
+      border-style: dotted;
+      color: var(--theme-text-muted, #5c4e3d);
+    }
+
   `;
 }
 

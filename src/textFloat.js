@@ -39,6 +39,7 @@ const {
   publicTermLabel
 } = require('./ui/units/textFloatTermIndexUnit');
 const { createTextFloatDisclosureRenderer } = require('./ui/units/textFloatDisclosureUnit');
+const { createBookShelfCardRenderer } = require('./ui/units/bookShelfCardUnit');
 const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
@@ -881,7 +882,7 @@ function createTextFloatController(host, options) {
   function textFloatUnclosedDisclosureTag(text) {
     if (typeof text !== 'string') return false;
     const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
-    for (const tag of ['world_appear', 'books_info']) {
+    for (const tag of ['world_appear', 'books_info', 'world_book_shelf']) {
       const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
       const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
       if (opens > closes) return true;
@@ -989,6 +990,14 @@ function createTextFloatController(host, options) {
     activateAppearNearInspect: (...a) => activateAppearNearInspect(...a),
     activateBooksInfoJump: (...a) => activateBooksInfoJump(...a),
     distillBrief,
+    isNodeSkipped
+  });
+  const renderBookShelfCardsInMesText = createBookShelfCardRenderer({
+    TF,
+    opts,
+    host,
+    readMesTextStreaming,
+    readRawFloorMessage,
     isNodeSkipped
   });
   function nearInspectionKey(name, floor) {
@@ -1179,6 +1188,7 @@ function createTextFloatController(host, options) {
     const streaming = readMesTextStreaming(mesText);
     if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
     renderDisclosureCardsInMesText(mesText, matcher, true);
+    renderBookShelfCardsInMesText(mesText, true);
     const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {

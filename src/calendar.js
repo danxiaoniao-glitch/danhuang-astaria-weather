@@ -57,7 +57,8 @@ function parseWorldTime(raw) {
   const tail=body.slice((chinese||digits)[0].length);
   const clock=/^\s*(?:[-/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
   if(!clock||/[\-/.·]\s*$/.test(tail))return null;
-  const hour=clock[2]!=null?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
+  const hasExplicitClock = clock[2] != null;
+  const hour=hasExplicitClock?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
   const minute=Number(clock[3]||0);
   if(!Number.isSafeInteger(year)||year<1)return null;
   if (month < 1 || month > 12 || rawDay < 1 || rawDay > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
@@ -85,6 +86,7 @@ function parseWorldTime(raw) {
     weekdayChar,
     hour,
     minute,
+    hasExplicitClock,
     periodId,
     periodLabel: periodLabel(periodId),
     periodIndex: pIdx,
@@ -140,6 +142,7 @@ function addDays(parsed, deltaDays) {
     weekdayChar: nextWdChar,
     hour: parsed.hour,
     minute: parsed.minute,
+    hasExplicitClock: parsed.hasExplicitClock === true,
     periodId: parsed.periodId,
     periodLabel: parsed.periodLabel,
     periodIndex: parsed.periodIndex,
