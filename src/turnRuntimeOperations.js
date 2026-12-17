@@ -585,10 +585,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (hostHasLiveChatSource(h)) {
       const cutoff = Number.isSafeInteger(msgId) ? msgId : -1;
       const vars = h.getVariables({ type: 'chat' }) || {};
+      const rawBookIntent = normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY], { includeConsumed: true });
       const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
         || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
         || nearRows(vars).some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)
-        || (normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY])?.requestedAtFloor > cutoff)
+        || Boolean(rawBookIntent && (rawBookIntent.requestedAtFloor > cutoff || (rawBookIntent.consumedAtFloor != null && rawBookIntent.consumedAtFloor > cutoff)))
         || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
       if (staleHistory) invalidateCreatureFloor(cutoff + 1);
     }
@@ -600,10 +601,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       pools.rollbackAfterFloor(chatVars, firstInvalidFloor - 1, { creatureEntries: STATE.creature.entries || [], replayCreature: replayCreatureJournal });
     }
     if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
-    const pendingBookIntent = loadBookShopIntent(h);
-    if (pendingBookIntent && (clearBookShopOnSync || (hostIsCompletedAssistant(message) && Number.isSafeInteger(msgId) && msgId > pendingBookIntent.requestedAtFloor))) {
-      clearBookShopIntent(h);
-    }
     const statData=readStatData(msgId);
     try { currentMeteorDays = h.getLocalStorage?.()?.getItem?.('asteria-sky:meteorDays') ?? null; } catch { currentMeteorDays = null; }
     const timing = resolveTurnTiming(msgId, statData);
@@ -690,8 +687,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages]
         .slice(0, wakeConfig?.greenLightScanFloors ?? 4);
     }
+    const isUserTurn = Boolean(hostIsUserMessage(message) && hostIsCompletedChatMessage(message));
     const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
     const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
+      isUserTurn, isCompletedAssistant: completedAssistant,
       pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: occultEnabled(),
       statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
       wakeMessages,
@@ -720,8 +719,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       finalizePatch: patch => {
         if (cueDeliveryIds.length) Object.assign(patch, ackNextTurnCues(cues.patch, cueDeliveryIds, msgId));
         const activeBookIntent = normalizeBookShopIntent(varsNow()[BOOK_SHOP_INTENT_KEY]);
-        if (commitDelivery && activeBookIntent && Number.isSafeInteger(msgId) && msgId > activeBookIntent.requestedAtFloor) {
-          patch[BOOK_SHOP_INTENT_KEY] = { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, at: 0 };
+        if ((commitDelivery || (clearBookShopOnSync && completedAssistant)) && activeBookIntent && Number.isSafeInteger(msgId) && msgId > activeBookIntent.requestedAtFloor) {
+          patch[BOOK_SHOP_INTENT_KEY] = { ...activeBookIntent, active: false, consumedAtFloor: msgId };
         }
         if (auditProjection?.rendered.auditSlots.some(slot => patch[slot.varKey]?.text)) {
           const catalogs = Object.fromEntries(Object.entries(w3CatalogMap()).map(([id, catalog]) => [id, catalog?.all || []]));

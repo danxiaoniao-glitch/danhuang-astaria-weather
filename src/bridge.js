@@ -688,9 +688,11 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const promptText = promptRes.text;
 
   let pendingFloor;
+  let priorFloor = null;
   if (turn?.persistFloor !== false && msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
+    priorFloor = prior;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
     const creaturePicked = creature?.pickedId ? [creature.pickedId]
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
@@ -707,9 +709,18 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
         const receipt=prior.domains?.[domain]?.[key];
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }
+      if (prior.domains?.book && floor.domains) {
+        floor.domains.book = { ...prior.domains.book };
+      }
     }
     pendingFloor = turn?.persistStory === false
-      ? { msgId: id, snapshot: floor.snapshot, generated: false, projectionOnly: true }
+      ? {
+          msgId: id,
+          snapshot: floor.snapshot,
+          generated: false,
+          projectionOnly: true,
+          ...(evaluated?.outputs?.book?.nextShopRecord ? { domains: { book: { nextShop: evaluated.outputs.book.nextShopRecord } } } : {})
+        }
       : floor;
     history.push(pendingFloor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
@@ -742,7 +753,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       reduced = turn.reduce(evaluated,chatVars);
       if(pendingFloor && !pendingFloor.projectionOnly)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
         pendingFloor.domains ||= {};
-        pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
+        if (domain === 'book' && priorFloor?.generated && Array.isArray(priorFloor.domains?.book?.shelfIds)) {
+          pendingFloor.domains.book = {
+            ...priorFloor.domains.book,
+            ...(row?.nextShop ? { nextShop: row.nextShop } : {})
+          };
+        } else {
+          pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
+        }
       }
     }
     const patch = {

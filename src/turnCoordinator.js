@@ -209,6 +209,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         recentChatText:Object.freeze(recentChatText),
         occultSystemEnabled: occultEnabled,
         bookShopIntent: normalizeBookShopIntent(vars?.[BOOK_SHOP_INTENT_KEY]),
+        bookHistory: Array.isArray(vars?.astaria_weather_history) ? vars.astaria_weather_history : history,
         nextTurnCues });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const blocked = canEvaluate(spec) && silent;
@@ -294,13 +295,20 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const localWeather = [local?.special, snapshot.localSurprise].filter(Boolean);
       const companion = creature?.view?.companion;
       const creatures = catalogs[monsterId]?.all || [];
+      const bookId = active.find(spec => has(spec, 'bookShop'))?.id;
+      const bookOut = bookId ? outputs[bookId] : null;
+      const deliveredBookIds = [
+        ...(Array.isArray(bookOut?.shopPickedIds) ? bookOut.shopPickedIds : []),
+        ...(bookOut?.shopIntentText && bookOut?.activeIntent?.entryId ? [bookOut.activeIntent.entryId] : [])
+      ].filter(Boolean);
       const occupied = [
         ...localWeather.map(hit => w3EntryRef(catalogs[weatherId]?.byName?.[hit.name], 'weather')),
         w3EntryRef(phenomenon, 'phenology'),
         ...[...(creature?.revealedIds || []), creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
           .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
         ...[...(resources.plantNear || []), resources.plantFar].filter(Boolean)
-          .map(entry => w3EntryRef(entry, 'creature', 'plant'))
+          .map(entry => w3EntryRef(entry, 'creature', 'plant')),
+        ...deliveredBookIds.map(entryId => ({ domain: 'book', entryId }))
       ].filter(Boolean);
       const access = (entry, ref) => ref?.subkind === 'plant'
         ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }

@@ -255,11 +255,20 @@ function vaultRollbackJournal(rows, cutoff) {
 }
 
 function vaultEmptyBookShopIntent() {
-  return { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, at: 0 };
+  return { active: false, mode: '', entryId: '', id: '', codexId: '', name: '', requestedAtFloor: -1, consumedAtFloor: null, at: 0 };
 }
 
-function normalizeBookShopIntent(raw) {
-  if (!vaultRecord(raw) || raw.active !== true) return null;
+function normalizeBookShopIntent(raw, options = {}) {
+  if (!vaultRecord(raw)) return null;
+  const includeConsumed = Boolean(options?.includeConsumed);
+  const rawConsumed = raw.consumedAtFloor;
+  const consumedAtFloor = (
+    rawConsumed !== null && rawConsumed !== undefined && rawConsumed !== '' &&
+    Number.isSafeInteger(Number(rawConsumed)) && Number(rawConsumed) >= 0
+  ) ? Number(rawConsumed) : null;
+  if (raw.active !== true) {
+    if (!includeConsumed || consumedAtFloor == null) return null;
+  }
   const mode = raw.mode === 'latest' ? 'latest' : (raw.mode === 'pickup' ? 'pickup' : (raw.mode === 'buy' ? 'buy' : ''));
   const entryId = String(raw.entryId ?? raw.id ?? raw.codexId ?? '').trim();
   const id = String(raw.id ?? '').trim();
@@ -268,7 +277,17 @@ function normalizeBookShopIntent(raw) {
   if (!mode || (!entryId && !id && !codexId && !name)) return null;
   const requestedAtFloor = Number.isSafeInteger(Number(raw.requestedAtFloor)) ? Number(raw.requestedAtFloor) : -1;
   const at = Number.isFinite(Number(raw.at)) ? Number(raw.at) : 0;
-  return { active: true, mode, entryId: entryId || id || codexId || name, id, codexId, name, requestedAtFloor, at };
+  return {
+    active: raw.active === true && consumedAtFloor == null,
+    mode,
+    entryId: entryId || id || codexId || name,
+    id,
+    codexId,
+    name,
+    requestedAtFloor,
+    consumedAtFloor,
+    at
+  };
 }
 
 function loadBookShopIntent(host) {
@@ -281,7 +300,7 @@ function loadBookShopIntent(host) {
 
 function saveBookShopIntent(host, payload) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const next = normalizeBookShopIntent({ ...payload, active: true, at: Number.isFinite(Number(payload?.at)) ? Number(payload.at) : Date.now() });
+  const next = normalizeBookShopIntent({ ...payload, active: true, consumedAtFloor: null, at: Number.isFinite(Number(payload?.at)) ? Number(payload.at) : Date.now() });
   if (!next) return null;
   if (typeof h.insertOrAssignVariables === 'function') {
     h.insertOrAssignVariables({ [BOOK_SHOP_INTENT_KEY]: next }, { type: 'chat' });
@@ -299,9 +318,13 @@ function clearBookShopIntent(host) {
 }
 
 function vaultRollbackBookShopIntent(raw, cutoff) {
-  const intent = normalizeBookShopIntent(raw);
-  if (intent && Number.isSafeInteger(intent.requestedAtFloor) && intent.requestedAtFloor > cutoff) {
+  const record = normalizeBookShopIntent(raw, { includeConsumed: true });
+  if (!record) return undefined;
+  if (Number.isSafeInteger(record.requestedAtFloor) && record.requestedAtFloor > cutoff) {
     return vaultEmptyBookShopIntent();
+  }
+  if (record.consumedAtFloor != null && record.consumedAtFloor > cutoff) {
+    return { ...record, active: true, consumedAtFloor: null };
   }
 }
 
