@@ -45,6 +45,16 @@ function bookCatalogBindingAppearances(bindings, appearance) {
   }));
 }
 
+function bookCatalogFallbackId(name, sourceWorld = '') {
+  const seed = `${String(sourceWorld || '').trim()}\u0000${String(name || '').trim()}`;
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `book_auto_${(h >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 function parseBookEntries(rows) {
   const entries = [];
   for (const raw of expandWorldbookPackRows(rows)) {
@@ -55,8 +65,9 @@ function parseBookEntries(rows) {
     const { fields, records, bookHeader, note, warnings } = dossier;
     const { name, sourceKey } = classification;
     const meta = key => bookHeader?.[key] ?? raw._packMetadata?.find(item => item.key === key)?.value ?? fields[key] ?? '';
-    const id = meta('编号');
     const sourceWorld = String(raw._world ?? raw.world ?? raw.book ?? '');
+    const rawId = String(meta('编号') || '').trim();
+    const id = rawId || bookCatalogFallbackId(name, sourceWorld);
     const disabled = raw.disable === true || raw.disabled === true || raw.enabled === false
       || /^(?:停用|禁用|关闭|false|disabled)$/iu.test(meta('状态'));
     const category = fields['书籍分类'] ?? '';
@@ -105,8 +116,11 @@ function parseBookEntries(rows) {
       chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
       readingGain: fields['阅读收获'] ?? '',
       imageUrls, imageUrl: imageUrls[0] || '',
+      directMentionOnly: infoTier === '失传',
       admission: Object.freeze({ ...admission, ...(admission.channel === 'impact_only' ? { badgeText: '按需唤醒' } : {}),
-        onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传' }),
+        onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传',
+        directMentionOnly: infoTier === '失传',
+        directWakeEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier === '失传' }),
       sourceWorld, sourceType: raw._isPackedBlock ? 'packed' : 'standalone', sourceUid: raw.uid, sourceKey,
       diagnostics
     }, raw));
