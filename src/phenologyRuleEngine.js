@@ -9,6 +9,11 @@ const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScop
 const { PHENO_SEVERITIES, PHENO_DRIVERS, PHENO_SLOT_IDS, PHENO_VALENCE_CODES, PHENO_VALENCE_LABELS, PHENO_SEVERITY_CODES, PHENO_AFTERMATH_SLOT_CODES, PHENO_WEATHER_PREDICATES } = require('./catalog/domainSignalCatalog');
 const { GEO_SITE_LABELS } = require('./catalog/geoCatalog');
 const { CALENDAR_OPENING_SEASONS } = require('./catalog/calendarCatalog');
+const {
+  parseCalendarAppearTimeLegacy,
+  compileCalendarSchedule,
+  evaluateCalendarSchedule
+} = require('./calendar');
 
 function phenoPositiveWeight(raw) {
   const value = typeof raw === 'string' ? Number(raw) : raw;
@@ -60,151 +65,12 @@ function phenoGeography(macro, subs, legacy) {
     regions, subRegions, excludedRegions, excludedSubRegions };
 }
 
-const PHENO_PERIOD_MINUTE_RANGES = Object.freeze({
-  morning: Object.freeze([[300, 659]]),
-  noon: Object.freeze([[660, 1019]]),
-  dusk: Object.freeze([[1020, 1199]]),
-  night: Object.freeze([[1200, 1439], [0, 299]])
-});
-
 function parsePhenologyAppearTime(rawText) {
-  const raw = String(rawText ?? '').trim();
-  if (!raw || /^(?:不限|全年|无|none|-|—)$/i.test(raw)) return null;
-  const normalized = raw
-    .replace(/［/g, '[').replace(/］/g, ']')
-    .replace(/，/g, ',').replace(/：/g, ':').replace(/～/g, '~');
-
-  let datePart = normalized;
-  let clockWindow = null;
-  const bracketMatch = /\[([^\]]*)\]\s*$/.exec(normalized);
-  if (bracketMatch) {
-    datePart = normalized.slice(0, bracketMatch.index).trim();
-    const clockMatch = /^\s*(\d{1,2})\s*:\s*(\d{2})\s*,\s*(\d{1,2})\s*:\s*(\d{2})\s*$/.exec(bracketMatch[1]);
-    if (!clockMatch) {
-      return { valid: false, error: '出现时间时刻区间格式须为 [HH:MM, HH:MM]', raw };
-    }
-    const sh = Number(clockMatch[1]), sm = Number(clockMatch[2]);
-    const eh = Number(clockMatch[3]), em = Number(clockMatch[4]);
-    if (sh < 0 || sh > 23 || sm < 0 || sm > 59 || eh < 0 || eh > 23 || em < 0 || em > 59) {
-      return { valid: false, error: '出现时间时刻超出 00:00–23:59 合法范围', raw };
-    }
-    const startMin = sh * 60 + sm;
-    const endMin = eh * 60 + em;
-    clockWindow = { startMin, endMin, overnight: startMin > endMin };
-  }
-  if (/[\[\]]/.test(datePart)) {
-    return { valid: false, error: '出现时间时刻区间仅可置于末尾且须成对闭合', raw };
-  }
-
-  const months = [];
-  const monthDays = [];
-  const daysOfMonth = [];
-  const weekdays = [];
-  if (datePart) {
-    const tokens = datePart.split(/[、,;；\s]+/).map(s => s.trim()).filter(Boolean);
-    for (const token of tokens) {
-      let m;
-      if ((m = /^(\d{1,2})\s*[-~至到]\s*(\d{1,2})\s*月$/.exec(token))) {
-        const m1 = Number(m[1]), m2 = Number(m[2]);
-        if (m1 < 1 || m1 > 12 || m2 < 1 || m2 > 12) {
-          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
-        }
-        let cur = m1;
-        for (let step = 0; step < 12; step++) {
-          months.push(cur);
-          if (cur === m2) break;
-          cur = cur === 12 ? 1 : cur + 1;
-        }
-      } else if ((m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]$/.exec(token))) {
-        const mon = Number(m[1]), day = Number(m[2]);
-        if (mon < 1 || mon > 12) {
-          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
-        }
-        if (day < 1 || day > 30) {
-          return { valid: false, error: '出现时间日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
-        }
-        monthDays.push({ month: mon, day });
-      } else if ((m = /^每月\s*(\d{1,2})\s*[日号]$/.exec(token))) {
-        const day = Number(m[1]);
-        if (day < 1 || day > 30) {
-          return { valid: false, error: '出现时间日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
-        }
-        daysOfMonth.push(day);
-      } else if ((m = /^(\d{1,2})\s*月$/.exec(token))) {
-        const mon = Number(m[1]);
-        if (mon < 1 || mon > 12) {
-          return { valid: false, error: '出现时间月份必须在 1–12 之间', raw };
-        }
-        months.push(mon);
-      } else if ((m = /^(?:周|星期)([一二三四五六日天])$/.exec(token))) {
-        weekdays.push(m[1] === '天' ? '日' : m[1]);
-      } else {
-        return { valid: false, error: `无法解析出现时间片段：${token}`, raw };
-      }
-    }
-  }
-
-  if ((monthDays.length > 0 || daysOfMonth.length > 0) && weekdays.length > 0) {
-    return { valid: false, error: '出现时间第二层不可同时混写日期与周几', raw };
-  }
-  if (monthDays.length > 0 && daysOfMonth.length > 0) {
-    return { valid: false, error: '出现时间第二层不可同时混写具体月日与每月几日', raw };
-  }
-  const uniqMonths = [...new Set(months)];
-  const uniqDays = [...new Set(daysOfMonth)];
-  const uniqWeekdays = [...new Set(weekdays)];
-  const seenMd = new Set();
-  const uniqMonthDays = monthDays.filter(md => {
-    const key = `${md.month}-${md.day}`;
-    if (seenMd.has(key)) return false;
-    seenMd.add(key);
-    return true;
-  });
-  return {
-    valid: true,
-    months: uniqMonths,
-    monthDays: uniqMonthDays,
-    daysOfMonth: uniqDays,
-    weekdays: uniqWeekdays,
-    clockWindow,
-    raw
-  };
+  return parseCalendarAppearTimeLegacy(rawText);
 }
 
 function evaluatePhenologyAppearTime(appearTime, view) {
-  if (!appearTime) return true;
-  if (!appearTime.valid) return false;
-  if (view?.timeProvisional === true) return false;
-  const time = view?.time;
-  if (!time) return false;
-  const month = Number(time.month);
-  const canonicalDay = Number.isInteger(time.canonicalDay)
-    ? time.canonicalDay
-    : (Number.isInteger(time.day) ? Math.min(30, time.day) : null);
-  const weekdayChar = time.weekdayChar
-    || (typeof time.weekday === 'string' ? time.weekday.replace(/^(?:星期|周)/, '') : '');
-  if (appearTime.months?.length && !appearTime.months.includes(month)) return false;
-  if (appearTime.monthDays?.length) {
-    if (canonicalDay == null || !appearTime.monthDays.some(md => md.month === month && md.day === canonicalDay)) return false;
-  }
-  if (appearTime.daysOfMonth?.length) {
-    if (canonicalDay == null || !appearTime.daysOfMonth.includes(canonicalDay)) return false;
-  }
-  if (appearTime.weekdays?.length) {
-    if (!weekdayChar || !appearTime.weekdays.includes(weekdayChar)) return false;
-  }
-  if (appearTime.clockWindow) {
-    const { startMin, endMin, overnight } = appearTime.clockWindow;
-    if (time.hasExplicitClock === true && Number.isInteger(time.hour)) {
-      const curMin = time.hour * 60 + (Number.isInteger(time.minute) ? time.minute : 0);
-      return overnight ? (curMin >= startMin || curMin <= endMin) : (curMin >= startMin && curMin <= endMin);
-    }
-    const pRanges = PHENO_PERIOD_MINUTE_RANGES[time.periodId];
-    if (!pRanges) return false;
-    const wRanges = overnight ? [[startMin, 1439], [0, endMin]] : [[startMin, endMin]];
-    return pRanges.some(([ps, pe]) => wRanges.some(([ws, we]) => Math.max(ps, ws) <= Math.min(pe, we)));
-  }
-  return true;
+  return evaluateCalendarSchedule(appearTime, view);
 }
 
 function phenoTime(text) {
@@ -444,14 +310,31 @@ function parsePhenomenaEntries(source) {
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
     const bounds=phenoParseSafety(safetyText,explicitRule);
+    const appearDateText=String(field('出现日期')||(typeof explicitRule.appearDateText==='string'?explicitRule.appearDateText:'')||(typeof v2?.appearDateText==='string'?v2.appearDateText:'')).trim();
+    const appearWeekdayText=String(field('星期')||(typeof explicitRule.appearWeekdayText==='string'?explicitRule.appearWeekdayText:'')||(typeof v2?.appearWeekdayText==='string'?v2.appearWeekdayText:'')).trim();
+    const appearClockText=String(field('时刻')||(typeof explicitRule.appearClockText==='string'?explicitRule.appearClockText:'')||(typeof v2?.appearClockText==='string'?v2.appearClockText:'')).trim();
     const appearTimeText=String(field('出现时间')||(typeof explicitRule.appearTimeText==='string'?explicitRule.appearTimeText:'')||(typeof v2?.appearTimeText==='string'?v2.appearTimeText:'')).trim();
-    const parsedAppearTime=appearTimeText?parsePhenologyAppearTime(appearTimeText):null;
-    if(parsedAppearTime&&!parsedAppearTime.valid&&!bounds.ruleError)bounds.ruleError=parsedAppearTime.error;
+    const parsedAppearTime=compileCalendarSchedule({dateText:appearDateText,weekdayText:appearWeekdayText,clockText:appearClockText,legacyText:appearTimeText});
+    const scheduleDiagnostics=[];
+    if(parsedAppearTime&&!parsedAppearTime.valid){
+      if(!bounds.ruleError)bounds.ruleError=parsedAppearTime.error;
+      for(const err of (parsedAppearTime.errors||[{fieldPath:parsedAppearTime.fieldPath||'出现日期',error:parsedAppearTime.error}])){
+        const line=dossier.records?.[err.fieldPath]?.line||1;
+        scheduleDiagnostics.push({
+          code:'INVALID_APPEAR_SCHEDULE',
+          severity:'error',
+          line,
+          fieldPath:err.fieldPath,
+          message:`第 ${line} 行：${err.error}`,
+          suggestion:err.fieldPath==='时刻'?'例如 [14:00, 16:00] 或 14:00-16:00。':err.fieldPath==='星期'?'例如 周六、周日 或 星期一~星期五。':'例如 8月、11~1月 或 3月1日、6月1日（阿斯塔利亚每月1–30日）。'
+        });
+      }
+    }
     const rawPhenoGroup=String(field('现象组')||(typeof explicitRule.phenologyGroup==='string'?explicitRule.phenologyGroup:'')||(typeof v2?.phenologyGroup==='string'?v2.phenologyGroup:'')).trim();
     const phenologyGroup=rawPhenoGroup&&!/^(?:无|不限|none|-|—)$/i.test(rawPhenoGroup)?rawPhenoGroup:'';
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
-    const timeOnly=Boolean(parsedAppearTime?.valid)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
+    const timeOnly=Boolean(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
     const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
     const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
       Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
@@ -477,7 +360,7 @@ function parsePhenomenaEntries(source) {
         rule.geoScope.restricted=true;rule.geoScope.wholeRegionIds=[];
       }
     }
-    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;delete rule.appearTimeText;
+    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;delete rule.appearTimeText;delete rule.appearDateText;delete rule.appearWeekdayText;delete rule.appearClockText;
     Object.assign(rule,bounds,{crossTickEffects});
     if(parsedAppearTime)rule.appearTime=parsedAppearTime;
     if(phenologyGroup)rule.phenologyGroup=phenologyGroup;
@@ -487,7 +370,8 @@ function parsePhenomenaEntries(source) {
       Boolean(trend&&phenoTrendParts(trend).some(p=>p.slot==='imbalance'&&!/不限/.test(p.note)));
     const stormOrSand=(Array.isArray(rule.conditions?.weatherGroups)?rule.conditions.weatherGroups:[]).some(group=>Array.isArray(group)&&
       group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
-    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand);
+    if(timeOnly)rule.timeOnly=true;
+    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand||timeOnly);
     rule.safetyOnly=Boolean(safetyOnly && bounded);
     // The compiler also reads flat dossier weight in mixed cards. Keep it below structured rules and raw weight.
     const structuredWeight = key => natural.sourceMap[key]?.fieldPath === '稀有权重' ? undefined : natural.patch[key];
@@ -504,13 +388,14 @@ function parsePhenomenaEntries(source) {
     const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
-      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||parsedAppearTime?.valid)}):null;
+      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint))}):null;
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
+    const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
     return [rememberLoreAuthorSource({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
 }
 
@@ -557,7 +442,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
     && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
   const safetyGate={value:safety,min:r.safetyMin??null,max:r.safetyMax??null,
     met:!r.ruleError&&(r.safetyMin==null||safety>=r.safetyMin)&&(r.safetyMax==null||safety<=r.safetyMax)};
-  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||safety<=62||value('imbalance')>=55:true;
+  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||r.timeOnly||safety<=62||value('imbalance')>=55:true;
   const requirements=(r.slotGates||[]).map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
     const stage=g.stage;

@@ -158,8 +158,15 @@ function phenologyAuthoringCreateAdapter(deps) {
 
   function seedPhenoRuleSlotsFromQuickChips(pf, enableMatched) {
     const r = ensurePhenologyRuleUi(pf);
+    const slotTxt = String(pf.slotLabel || '').trim();
+    if (!slotTxt) {
+      PHENOLOGY_AUTHORING_SLOTS.forEach(([sid]) => {
+        r.slots[sid] = { enabled: false, min: 0, max: 45, explicitMax155: false };
+      });
+      return;
+    }
     const mainPair = PHENOLOGY_AUTHORING_SLOTS.find(([, lbl]) =>
-      lbl === pf.slotLabel || (lbl === '生态失衡' && pf.slotLabel === '失衡')
+      lbl === slotTxt || (lbl === '生态失衡' && slotTxt === '失衡')
     ) || ['mana', '魔力'];
     const mainId = mainPair[0];
     const stg = String(pf.stage || '低平稳定');
@@ -207,6 +214,11 @@ function phenologyAuthoringCreateAdapter(deps) {
       subRegionsText: '',
       season: '初春',
       seasonCustomText: '',
+      appearDateText: '',
+      appearWeekdayText: '',
+      appearClockText: '',
+      phenologyGroup: '',
+      _legacyAppearTimeText: '',
       valence: '中性',
       slotLabel: '魔力',
       stage: '低平稳定',
@@ -275,9 +287,13 @@ function phenologyAuthoringCreateAdapter(deps) {
       subRegionsText: String(pf.subRegionsText || ''),
       season: String(pf.season || '全年'),
       seasonCustomText: String(pf.seasonCustomText || ''),
+      appearDateText: String(pf.appearDateText || '').trim(),
+      appearWeekdayText: String(pf.appearWeekdayText || '').trim(),
+      appearClockText: String(pf.appearClockText || '').trim(),
+      phenologyGroup: String(pf.phenologyGroup || '').trim(),
       valence: String(pf.valence || '中性'),
-      slotLabel: String(pf.slotLabel || '魔力'),
-      stage: String(pf.stage || '低平稳定'),
+      slotLabel: String(pf.slotLabel ?? ''),
+      stage: String(pf.stage ?? ''),
       secondaryTrend: String(pf.secondaryTrend || ''),
       severity: String(pf.severity || '中度'),
       travelerNoteLabel: String(pf.travelerNoteLabel || ''),
@@ -393,6 +409,17 @@ function phenologyAuthoringCreateAdapter(deps) {
         if (sources.severity || wantsStruct) studioMarkDirtyPath(pf, 'severity');
         else studioMarkDirtyPath(pf, 'fields.现象烈度');
       }
+      for (const [prop, ruleKey, fieldKey] of [
+        ['appearDateText', 'appearDateText', 'fields.出现日期'],
+        ['appearWeekdayText', 'appearWeekdayText', 'fields.星期'],
+        ['appearClockText', 'appearClockText', 'fields.时刻'],
+        ['phenologyGroup', 'phenologyGroup', 'fields.现象组']
+      ]) {
+        if (String(pf[prop] || '').trim() !== snap[prop]) {
+          if (sources[ruleKey] || wantsStruct) studioMarkDirtyPath(pf, ruleKey);
+          else studioMarkDirtyPath(pf, fieldKey);
+        }
+      }
 
       const merged = xsmRuleDtoMerge(pf._baselineExplicitRule || {});
       const dirtyRules = (pf.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
@@ -462,6 +489,19 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (dirtyRules.includes('severity') && PHENOLOGY_AUTHORING_SEVERITY_TO_RULE[pf.severity]) {
         merged.severity = PHENOLOGY_AUTHORING_SEVERITY_TO_RULE[pf.severity];
       }
+      for (const [prop, ruleKey] of [
+        ['appearDateText', 'appearDateText'],
+        ['appearWeekdayText', 'appearWeekdayText'],
+        ['appearClockText', 'appearClockText'],
+        ['phenologyGroup', 'phenologyGroup']
+      ]) {
+        if (dirtyRules.includes(ruleKey)) {
+          const val = String(pf[prop] || '').trim();
+          if (val) merged[ruleKey] = val;
+          else delete merged[ruleKey];
+          if (ruleKey !== 'phenologyGroup') delete merged.appearTimeText;
+        }
+      }
 
       return Object.keys(merged).length > 0 ? merged : undefined;
     }
@@ -525,6 +565,21 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (hasSMax) base.safetyMax = Number(rawSMax);
       else if (r.hadExplicitSafetyMax && (r.hadSafetyField || r.hadConditionSafety)) base.safetyMax = null;
     }
+    if (pf.ruleFormat === 'yaml' || pf.ruleFormat === 'ejs') {
+      const dTxt = String(pf.appearDateText || '').trim();
+      const wTxt = String(pf.appearWeekdayText || '').trim();
+      const cTxt = String(pf.appearClockText || '').trim();
+      const gTxt = String(pf.phenologyGroup || '').trim();
+      if (dTxt) base.appearDateText = dTxt;
+      else delete base.appearDateText;
+      if (wTxt) base.appearWeekdayText = wTxt;
+      else delete base.appearWeekdayText;
+      if (cTxt) base.appearClockText = cTxt;
+      else delete base.appearClockText;
+      if (gTxt) base.phenologyGroup = gTxt;
+      else delete base.phenologyGroup;
+      if (dTxt || wTxt || cTxt) delete base.appearTimeText;
+    }
 
     return Object.keys(base).length > 0 ? base : undefined;
   }
@@ -581,18 +636,18 @@ function phenologyAuthoringCreateAdapter(deps) {
     const valenceNormMap = { '好': '良性', '中': '中性', '坏': '恶性', good: '良性', neutral: '中性', bad: '恶性' };
     const stageNormMap = { '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发', low: '低平稳定', mid: '趋势渐浓', high: '积压爆发' };
 
-    const stageLabel = stageNormMap[pf.stage] || pf.stage || '低平稳定';
-    const mainSlot = pf.slotLabel || '魔力';
+    const mainSlot = String(pf.slotLabel || '').trim();
+    const stageLabel = mainSlot ? (stageNormMap[pf.stage] || pf.stage || '低平稳定') : '';
     const secTrend = String(pf.secondaryTrend || '').trim();
-    const trendText = secTrend
-      ? `主趋势：${mainSlot} / 副趋势：${secTrend}`
-      : `主趋势：${mainSlot}`;
+    const trendText = mainSlot
+      ? (secTrend ? `主趋势：${mainSlot} / 副趋势：${secTrend}` : `主趋势：${mainSlot}`)
+      : '';
 
     const r = ensurePhenologyRuleUi(pf);
     const extra = (pf._preservedExtraFields && typeof pf._preservedExtraFields === 'object')
       ? pf._preservedExtraFields
       : {};
-    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteKey]);
+    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '出现日期', '星期', '时刻', '出现时间', '现象组', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteKey]);
     const imageAliases = ['图鉴配图', '配图', '插图', '图片'];
     const fields = Object.assign({}, extra);
     if (!(pf.dirtyPaths || []).includes('fields.图鉴配图') && pf._sourceImageField) {
@@ -612,14 +667,26 @@ function phenologyAuthoringCreateAdapter(deps) {
       fields['现象归卷'] = extra['现象归卷'];
     }
     fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
-    fields['显现时机'] = stageLabel;
+    if (stageLabel) fields['显现时机'] = stageLabel;
     fields['现象烈度'] = PHENO_SEVERITY_DISPLAY[pf.severity] || pf.severity || '中度';
-    fields['关联趋势'] = trendText;
+    if (trendText) fields['关联趋势'] = trendText;
     const checkedImage = studioValidateHttpImageUrl(pf.imageUrl);
     if ((pf.dirtyPaths || []).includes('fields.图鉴配图') && !checkedImage.empty && checkedImage.ok) fields['图鉴配图'] = checkedImage.url;
     fields['适用大区'] = regionText;
     fields['适用子区'] = subRegsText || '适用大区全境';
     fields['时令倾向'] = String(pf.seasonCustomText || pf.season || '全年').trim();
+    const appearDateVal = String(pf.appearDateText || '').trim();
+    const appearWeekdayVal = String(pf.appearWeekdayText || '').trim();
+    const appearClockVal = String(pf.appearClockText || '').trim();
+    const phenoGroupVal = String(pf.phenologyGroup || '').trim();
+    const legacyAppearVal = String(pf._legacyAppearTimeText || '').trim();
+    if (appearDateVal) fields['出现日期'] = appearDateVal;
+    if (appearWeekdayVal) fields['星期'] = appearWeekdayVal;
+    if (appearClockVal) fields['时刻'] = appearClockVal;
+    if (!appearDateVal && !appearWeekdayVal && !appearClockVal && legacyAppearVal) {
+      fields['出现时间'] = legacyAppearVal;
+    }
+    if (phenoGroupVal) fields['现象组'] = phenoGroupVal;
     if (extra['出现条件']) {
       const rawCond = String(extra['出现条件']).trim();
       const hasSafetyEdited = r.safetyMin !== '' || r.safetyMax !== '' || r.hadSafetyField || r.hadConditionSafety;
@@ -650,6 +717,10 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (String(pf.season || '') !== snap.season || String(pf.seasonCustomText || '') !== snap.seasonCustomText) {
         studioMarkDirtyPath(pf, 'fields.时令倾向');
       }
+      if (String(pf.appearDateText || '').trim() !== snap.appearDateText) studioMarkDirtyPath(pf, 'fields.出现日期');
+      if (String(pf.appearWeekdayText || '').trim() !== snap.appearWeekdayText) studioMarkDirtyPath(pf, 'fields.星期');
+      if (String(pf.appearClockText || '').trim() !== snap.appearClockText) studioMarkDirtyPath(pf, 'fields.时刻');
+      if (String(pf.phenologyGroup || '').trim() !== snap.phenologyGroup) studioMarkDirtyPath(pf, 'fields.现象组');
       if (String(pf.slotLabel || '') !== snap.slotLabel || String(pf.stage || '') !== snap.stage || String(pf.secondaryTrend || '') !== snap.secondaryTrend) {
         studioMarkDirtyPath(pf, 'fields.关联趋势');
       }
@@ -720,6 +791,11 @@ function phenologyAuthoringCreateAdapter(deps) {
     pf.subRegionsText = '';
     pf.season = '全年';
     pf.seasonCustomText = '';
+    pf.appearDateText = '';
+    pf.appearWeekdayText = '';
+    pf.appearClockText = '';
+    pf.phenologyGroup = '';
+    pf._legacyAppearTimeText = '';
     pf.valence = '中性';
     pf.slotLabel = '魔力';
     pf.stage = '低平稳定';
@@ -795,8 +871,29 @@ function phenologyAuthoringCreateAdapter(deps) {
       if (sMap[finalRule.seasons[0]]) pf.season = sMap[finalRule.seasons[0]];
     }
 
+    pf.appearDateText = String(fd['出现日期'] || explicitRule.appearDateText || finalRule.appearTime?.appearDateText || '').trim();
+    pf.appearWeekdayText = String(fd['星期'] || explicitRule.appearWeekdayText || finalRule.appearTime?.appearWeekdayText || '').trim();
+    pf.appearClockText = String(fd['时刻'] || explicitRule.appearClockText || finalRule.appearTime?.appearClockText || '').trim();
+    pf.phenologyGroup = String(fd['现象组'] || explicitRule.phenologyGroup || finalRule.phenologyGroup || effEntry.phenologyGroup || entry.phenologyGroup || '').trim();
+    pf._legacyAppearTimeText = (!pf.appearDateText && !pf.appearWeekdayText && !pf.appearClockText)
+      ? String(fd['出现时间'] || explicitRule.appearTimeText || '').trim()
+      : '';
+
     const rawTiming = String(fd['显现时机'] || '').trim();
     const rawTrend = String(fd['关联趋势'] || '').trim();
+    const hasExplicitSlotTrend = Boolean(
+      rawTiming || rawTrend ||
+      (Array.isArray(finalRule.slotGates) && finalRule.slotGates.length) ||
+      (Array.isArray(effEntry.requirements) && effEntry.requirements.length)
+    );
+    const hasScheduleOrSafetyOnly = Boolean(
+      pf.appearDateText || pf.appearWeekdayText || pf.appearClockText || pf._legacyAppearTimeText ||
+      finalRule.timeOnly || finalRule.safetyOnly
+    );
+    if (!hasExplicitSlotTrend && hasScheduleOrSafetyOnly) {
+      pf.slotLabel = '';
+      pf.stage = '';
+    }
     const findSlotInText = txt => {
       if (!txt) return null;
       return PHENOLOGY_AUTHORING_SLOTS.find(([, lbl]) => txt.includes(lbl) || (lbl === '生态失衡' && txt.includes('失衡')));
@@ -903,7 +1000,7 @@ function phenologyAuthoringCreateAdapter(deps) {
     }
 
     const preservedExtra = {};
-    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteLabel, '图鉴配图', '配图', '插图', '图片']);
+    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '出现日期', '星期', '时刻', '出现时间', '现象组', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteLabel, '图鉴配图', '配图', '插图', '图片']);
     Object.keys(fd).forEach(key => {
       if (!managedKeys.has(key) && fd[key] != null && String(fd[key]).trim() !== '') {
         preservedExtra[key] = String(fd[key]).trim();
@@ -1016,8 +1113,12 @@ function phenologyAuthoringCreateAdapter(deps) {
       { key: 'subRegionsText', type: 'text', label: '适用子区文本 / 排除补充（可选，支持「适用大区全境」或「除…外」句式）', placeholder: '适用大区全境 / 指定子区（如：烬骨谷与炽岭火山带）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="subRegionsText"' },
       { key: 'season', type: 'chip-select', label: '维度 2 · 时令倾向（快捷点选或下方补充完整表述）', options: PHENOLOGY_AUTHORING_SEASONS, chipAttr: 'data-aw-dev-p-season' },
       { key: 'seasonCustomText', type: 'text', hideLabel: true, placeholder: '可选完整时令倾向（如：全年（尤以4月、10月最盛），留空则使用上方所选时令）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="seasonCustomText"' },
+      { key: 'appearDateText', type: 'text', label: '定点出现日期（可选，支持单月/区间/具体月日/每月几日，留空不限）', placeholder: '如：8月、11~1月、3月1日、6月1日、每月15日（每月1–30日）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="appearDateText"' },
+      { key: 'appearWeekdayText', type: 'text', label: '定点星期（可选，留空不限）', placeholder: '如：周六、周日 或 星期一~星期五', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="appearWeekdayText"' },
+      { key: 'appearClockText', type: 'text', label: '定点时刻（可选，支持跨午夜，留空不限）', placeholder: '如：[14:00, 16:00] 或 [23:00, 02:00] 或 14:00-16:00', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="appearClockText"' },
+      { key: 'phenologyGroup', type: 'text', label: '现象组（可选，同组权重封顶归一，留空独立）', placeholder: '如：季首钟鸣（同组共享最高单卡权重上限）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="phenologyGroup"' },
       { key: 'valence', type: 'chip-select', label: '维度 3 · 现象分类（良性 / 中性 / 恶性）', options: PHENOLOGY_AUTHORING_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
-      { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENOLOGY_AUTHORING_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
+      { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机；定点/安全度纯触发可选不限）', options: [['', '不限（仅时间/安全度）'], ...PHENOLOGY_AUTHORING_SLOTS.map(([, lbl]) => [lbl, lbl])], chipAttr: 'data-aw-dev-p-slot' },
       { key: 'stage', type: 'chip-select', bareChips: true, options: PHENOLOGY_AUTHORING_STAGES, chipAttr: 'data-aw-dev-p-stage' },
       { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENOLOGY_AUTHORING_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
       { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENOLOGY_AUTHORING_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' },
