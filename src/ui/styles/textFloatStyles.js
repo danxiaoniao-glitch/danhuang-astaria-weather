@@ -148,15 +148,20 @@ function getAwTextFloatCss() {
 
     .aw-book-shelf-card {
       margin: 10px 0 8px;
-      padding: 10px 12px 10px 14px;
-      border-left: 2px solid var(--aw-book-brass, #967238);
-      border-top: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
-      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 42%, transparent);
-      background: color-mix(in srgb, var(--theme-surface-muted, rgba(244, 236, 219, 0.55)) 78%, transparent);
-      color: var(--theme-text, #2b241c);
+      padding: 11px 14px 11px 15px;
+      border-radius: 6px;
+      border: 1px solid rgba(139, 115, 85, 0.34);
+      border-left: 3px solid var(--aw-book-brass, #967238);
+      background: var(--aw-book-paper, #faf5ea);
+      color: var(--aw-book-ink, #2b2117);
+      text-shadow: none;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
       font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
       line-height: 1.65;
       box-sizing: border-box;
+    }
+    .aw-book-shelf-card * {
+      text-shadow: none;
     }
     .aw-bs-card-head {
       display: flex;
@@ -165,7 +170,7 @@ function getAwTextFloatCss() {
       gap: 8px;
       padding-bottom: 6px;
       margin-bottom: 6px;
-      border-bottom: 1px dotted color-mix(in srgb, var(--aw-book-brass, #967238) 38%, transparent);
+      border-bottom: 1px dotted rgba(150, 114, 56, 0.42);
     }
     .aw-bs-card-head-title {
       display: inline-flex;
@@ -174,11 +179,11 @@ function getAwTextFloatCss() {
       font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
       font-size: calc(13px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: var(--theme-text, #2b241c);
+      color: var(--aw-book-ink, #2b2117);
     }
     .aw-bs-card-head-meta {
       font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--theme-text-muted, #6f5e49);
+      color: var(--aw-book-muted, #6f5d47);
       white-space: nowrap;
     }
     .aw-bs-card-list {
@@ -187,8 +192,8 @@ function getAwTextFloatCss() {
       gap: 8px;
     }
     .aw-bs-card-row {
-      padding-top: 6px;
-      border-top: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+      padding-top: 7px;
+      border-top: 1px dotted rgba(139, 115, 85, 0.3);
     }
     .aw-bs-card-row:first-child {
       padding-top: 0;
@@ -204,11 +209,11 @@ function getAwTextFloatCss() {
       font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
       font-size: calc(12.5px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: var(--theme-text, #2b241c);
+      color: var(--aw-book-ink, #2b2117);
     }
     .aw-bs-card-binding {
       font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--theme-text-muted, #6f5e49);
+      color: var(--aw-book-muted, #6f5d47);
     }
     .aw-bs-card-badge {
       display: inline-flex;
@@ -216,14 +221,15 @@ function getAwTextFloatCss() {
       padding: 1px 6px;
       border-radius: 3px;
       font-size: calc(10px * var(--aw-font-scale, 1));
-      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 45%, transparent);
-      color: var(--aw-book-brass, #967238);
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 8%, transparent);
+      border: 1px solid rgba(150, 114, 56, 0.48);
+      color: #7a5822;
+      background: rgba(150, 114, 56, 0.1);
     }
     .aw-bs-card-badge--fresh {
       font-weight: 700;
       border-color: var(--aw-book-brass, #967238);
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 16%, transparent);
+      color: #6b4914;
+      background: rgba(150, 114, 56, 0.18);
     }
     .aw-bs-card-badge--pending {
       opacity: 0.85;
@@ -231,7 +237,7 @@ function getAwTextFloatCss() {
     .aw-bs-card-summary {
       margin-top: 3px;
       font-size: calc(11.5px * var(--aw-font-scale, 1));
-      color: var(--theme-text-muted, #5c4e3d);
+      color: #5c4935;
       line-height: 1.62;
     }
     .aw-bs-card-actions {
@@ -246,26 +252,26 @@ function getAwTextFloatCss() {
       gap: 4px;
       padding: 3px 9px;
       border-radius: 4px;
-      border: 1px solid color-mix(in srgb, var(--aw-book-brass, #967238) 55%, transparent);
-      background: transparent;
-      color: var(--theme-text, #2b241c);
+      border: 1px solid rgba(150, 114, 56, 0.58);
+      background: rgba(255, 252, 245, 0.72);
+      color: var(--aw-book-ink, #2b2117);
       font-size: calc(11px * var(--aw-font-scale, 1));
       line-height: 1.35;
       cursor: pointer;
       transition: background 140ms ease, border-color 140ms ease;
     }
     .aw-bs-card-btn:hover {
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 12%, transparent);
+      background: rgba(150, 114, 56, 0.14);
       border-color: var(--aw-book-brass, #967238);
     }
     .aw-bs-card-btn.is-active {
-      background: color-mix(in srgb, var(--aw-book-brass, #967238) 20%, transparent);
+      background: rgba(150, 114, 56, 0.22);
       border-color: var(--aw-book-brass, #967238);
       font-weight: 600;
     }
     .aw-bs-card-btn--codex {
       border-style: dotted;
-      color: var(--theme-text-muted, #5c4e3d);
+      color: #5c4935;
     }
 
   `;

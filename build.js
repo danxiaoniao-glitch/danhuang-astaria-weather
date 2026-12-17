@@ -60,6 +60,7 @@ const UI_MODULES = [
   'ui/pages/weatherCodexPage.js',
   'ui/pages/creatureCodexPage.js',
   'ui/pages/phenologyCodexPage.js',
+  'ui/units/bookShelfCardUnit.js',
   'ui/units/bookShopToastUnit.js',
   'ui/pages/bookCodexPage.js',
   'ui/pages/masterControlDebugUnit.js',
@@ -75,7 +76,7 @@ const UI_MODULES = [
   'ui/map/mapModulesAndSettings.js',
   'ui/map/mapHudPanels.js',
   'ui/units/textFloatTermIndexUnit.js',
-  'ui/units/bookShelfCardUnit.js',
+  'ui/units/textFloatStreamUnit.js',
   'ui/units/textFloatDisclosureUnit.js',
   'ui/units/memoBookPresetsUnit.js',
   'ui/units/memoBookRenderUnit.js'

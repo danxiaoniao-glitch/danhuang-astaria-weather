@@ -2,6 +2,7 @@ const { esc } = require('../host/domUtils');
 const { resolveTavernHostDoc, mountOverlayPortal, Z_LAYER } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
 const { renderUiIcon } = require('../../icons');
+const { bookShelfCardRetractDraftForIntent } = require('./bookShelfCardUnit');
 
 const BOOK_SHOP_TOAST_ID = '__aw_book_shop_toast__';
 const BOOK_SHOP_TOAST_POS_KEY = 'aw_book_shop_toast_pos_v1';
@@ -329,6 +330,7 @@ function bookShopSyncToast(ctx, options = {}) {
   if (cancelBtn) {
     cancelBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
+      bookShelfCardRetractDraftForIntent(doc, host, intent);
       if (typeof api?.codex?.clearBookShopIntent === 'function') {
         api.codex.clearBookShopIntent();
       }

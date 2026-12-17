@@ -168,6 +168,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       '__aw_img_lightbox__',
       '__aw_memo_book__',
       '__aw_memo_toast__',
+      '__aw_book_shop_toast__',
       '__aw_chat_memo_btn__',
       '__aw_ext_memo_btn__',
       '__astaria_memo_book_css__',
