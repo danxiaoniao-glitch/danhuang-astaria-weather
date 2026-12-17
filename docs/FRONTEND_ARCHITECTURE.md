@@ -1,5 +1,4 @@
-| **正文浮窗与手账本** | `src/textFloat.js` | 1484 | 酒馆正文**方案二直读原生消息**控制器（协作 `textFloatTermIndexUnit` 与 `textFloatDisclosureUnit`）：局部 DOM 原位更新与 `.TH-render` 零覆写隔离、书名号词条高亮、即时浮窗与迷你图鉴 |
-| | `src/memoBook.js` | 1392 | 独立手账本控制器（协作 `memoBookPresetsUnit` 与 `memoBookRenderUnit`）：自动采集与手工编辑页、拖拽贴纸、HUD 解锁提示、主题/尺寸偏好 || | `src/ui/pages/masterControlCodexPage.js` / `masterControlDebugUnit.js` | 1406 / 183 | `[总控]` 筒子页与调试报告/配额只读渲染单元（双列独立书页栈、模块开关、默认关闭的神秘学开关、触发频率、12 项蓝灯配额、CDN 热更与 `debugInjectionLog` 审计） || | `src/ui/pages/bookCodexPage.js` | 1078 | 书籍图鉴页：`createBookCodexPage`（两行三下拉筛选栏 + 搜索框；**彻底全遮罩防剧透契约**：所有分级含 `公开/流通` 未揭示书籍在左栏目录统一遮罩为 `??? · 未知典籍`，右栏仅露纯装饰无字单色纹章、装帧外观与分类/分级/新刊胶囊，书名/背景故事/表层记述/暗层真意/各章标题与正文/阅读收获/神秘学定性/关联词条全部默认遮罩；已删重复「偷看全部暗线」按钮，仅保留每块点击独立偷看 + 顶栏唯一纯内存态 `[全览]`，切书/切页/关窗即时复位且零持久化写入） |# 阿斯塔利亚前端设计架构工程书
+# 阿斯塔利亚前端设计架构工程书
 
 文档版本：2.1
 适用发布基线：脚本版本以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
@@ -17,7 +16,7 @@
 2. **顶层标识符全局唯一**：所有模块顶层 `const / let / function` 共享同一平铺命名空间，模块私有辅助函数与常量必须带模块前缀（如 `splitShell*`、`creatureResource*`、`masterCtrl*`、`fbook*`）。
 3. **开发版专属模块隔离**：`src/ui/map/mapDevLassoGeometry.js`、`src/ui/map/mapDevLassoDock.js`、`src/ui/map/mapDevLassoTool.js` 仅在 `ORDER_DEV` 中插入 `ui/map/mapSubRegionHighlight.js` 之后，不进入玩家正式包 `ORDER_PLAYER`。正式代码引用时必须做 `typeof` 存在性保护。
 
-### 1.2 全量前端文件职责表（共 76 个源文件，单文件全部 <= 1500 行）
+### 1.2 全量前端文件职责表（共 78 个源文件：75 个正式包模块 + 3 个开发版套索模块，单文件全部 <= 1510 行）
 
 > **路径防误导提示**：仓库内不存在 `floatingBook.js`、`hudRegistry.js` 或 `segmentedPolicyUnit.js`。悬浮「掌中星轨典籍」在 `src/ui/registry/hudAppletRegistry.js`；分段权重控件在 `src/ui/units/filterToolbarUnit.js` 与 `src/ui/units/loreArticleUnit.js`。
 
@@ -34,18 +33,18 @@
 | | `src/ui/styles/mapHudStyles.js` | 717 | 地图视口、大区气泡徽标、左下星历与 5 槽现象条、地点详情抽屉样式 |
 | | `src/ui/styles/codexStyles.js` | 1506 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、两行紧凑筛选栏与暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
 | | `src/ui/styles/studioStyles.js` | 311 | 通用制作台样式表：`.aw-dev-shell`、对称双页 `.aw-dev-wrap`、表单控件与实时预览卡 |
-| | `src/ui/styles/textFloatStyles.js` / `memoStyles.js` | 153 / 287 | 从正文浮窗与手账本抽离的统一样式表（全部 `<12px` 字号均接入 `calc(Npx * var(--aw-font-scale, 1))`，由 `uiStyles.js` 聚合注入） |
+| | `src/ui/styles/textFloatStyles.js` / `memoStyles.js` | 283 / 287 | 从正文浮窗与手账本抽离的统一样式表（含羊皮纸高对比 `.aw-book-shelf-card`，全部 `<12px` 字号均接入 `calc(Npx * var(--aw-font-scale, 1))`，由 `uiStyles.js` 聚合注入） |
 | **复用单元层**（`src/ui/units/`） | `src/ui/units/codexViewportUnit.js` / `splitShellUnit.js` | 475 / 1184 | 典籍视口尺寸/缩放/预设坐标单元（`codexViewportUnit`）与翻开典籍外壳组装器（`splitShellUnit`）：双幕扉页、书脊中缝、手机抽屉与上下条翻页 |
 | | `src/ui/units/directoryTreeUnit.js` | 454 | 左页分卷折叠目录树：`renderDirectoryTreeHtml`、`mountOrUpdateDirectoryTree`（支持 `keepReaderScroll` 与同 HTML 跳过覆写，根治 850ms 轮询回顶） |
 | | `src/ui/units/directorySortUnit.js` | 380 | 五域与 `custom_*` 统一两级搜索引擎与目录排序：`codexSearchNormalize` / `codexSearchBuildGeoTokens` / `codexSearchEvaluate`（1 级名称/外号优先、2 级大区/子区/地点/地貌父区归并匹配）与 `sortCodexDirectoryEntries` / `sortCodexDirectoryGroups`（未揭晓名称分桶脱敏） |
 | | `src/ui/units/ndimViewUnit.js` | 330 | 多维可视化单元：`computePolygonRadarGeometry`、`renderNDimViewHtml`（三轴环境雷达、五槽蓄压仪表、月度热力矩阵） |
 | | `src/ui/units/filterToolbarUnit.js` | 277 | 左页检索头声明式工具栏：`updateWorkbenchFilterBar`、`renderSegmentedPolicyHtml`、排序选择器与弹性搜索框 |
 | | `src/ui/units/codexGeoSummaryUnit.js` / `codexActionConfirmUnit.js` | 107 / 115 | 跨页复用的地理范围折叠摘要单元与「排入下轮正文 / 手动补录图鉴」统一确认流单元 |
-| | `src/ui/units/bookShopToastUnit.js` | 220+ | 书籍购书/追刊/拾取独立可拖拽轻提醒条（`#__aw_book_shop_toast__`）：Top-Portal 挂接 `Z_LAYER.BOOK_SHOP_TOAST`、与手账 `#__aw_memo_toast__` 节点/位置键/取消态完全解耦、支持 `buy / latest / pickup` 三态、支持 Pointer 拖拽与实测宽高边界钳制、提供「回书籍图鉴 / 取消本次意图」且取消绝不干扰 `memoShare` |
-| | `src/ui/units/bookShelfCardUnit.js` | 240+ | 正文 `<world_book_shelf>` 羊皮纸左黄铜线紧凑交互书单卡渲染器：流式结束后直读原生楼层消息，严格按 `api.codex.getFloorBookShelf(floor)` 白名单过滤（静默剔除主模型虚构或不在本轮白名单内的书名，全伪造/空池整卡不渲染）、仅展示公开表层信息（零 `hiddenSummary`/章节/`readingGain` 剧透）、局部 DOM 原位挂载隔离 `.TH-render`、联动城内「购入/询问新刊」与野外「拾取翻阅」+ `#send_textarea` 追加/撤销及「收录/查阅图鉴 ▸」 |
+| | `src/ui/units/bookShopToastUnit.js` | 374 | 书籍购书/追刊/拾取独立可拖拽轻提醒条（`#__aw_book_shop_toast__`，已纳入 `src/main.js` `cleanupTopMountedUiNodes` 清理列表）：Top-Portal 挂接 `Z_LAYER.BOOK_SHOP_TOAST`、与手账 `#__aw_memo_toast__` 节点/位置键/取消态完全解耦、支持 `buy / latest / pickup` 三态、支持 Pointer 拖拽与实测宽高边界钳制、提供「回书籍图鉴 / 取消本次意图」且取消时联动撤回 `#send_textarea` 中已插入的行动短句，绝不干扰 `memoShare` |
+| | `src/ui/units/bookShelfCardUnit.js` | 498 | 正文 `<world_book_shelf>` 羊皮纸左黄铜线紧凑交互书单卡渲染器：流式结束后直读原生楼层消息，严格按 `api.codex.getFloorBookShelf(floor)` 白名单过滤（静默剔除主模型虚构或不在本轮白名单内的书名，全伪造/空池整卡不渲染并一并剥离被酒馆剥壳后的裸残留文本，支持独立行界保护与句尾拼接清理）、自动同步 `--aw-font-scale`、仅展示公开表层信息（零 `hiddenSummary`/章节/`readingGain` 剧透）、局部 DOM 原位挂载隔离 `.TH-render`、联动城内「购入/询问新刊」与野外「拾取翻阅」+ `#send_textarea` 追加/撤销及按 `opts.onOpenCodex(termName, 'book')` 契约跳转「收录/查阅图鉴 ▸」 |
 | | `src/ui/units/creatureResourceUnit.js` | 1018 | 纯复用植物/材料详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（已迁入 `src/ui/units/`，零反向依赖 `pages/` 与 `studio/`） |
 | | `src/ui/units/loreDomainCacheUnit.js` / `loreArticleUnit.js` | 316 / 1354 | 域读缓存与自定义域排版（`loreDomainCacheUnit`）+ 统一详情卡七槽内核（`loreArticleUnit`，已移除 `stripOccultClause` 死代码） |
-| | `src/ui/units/textFloatTermIndexUnit.js` / `textFloatDisclosureUnit.js` | 233 / 675 | 正文词条公开投影索引与 `<world_appear>` / `<books_info>` 双卡片局部 DOM 渲染器（并将 `.aw-book-shelf-card` / `[data-aw-book-shelf="1"]` 纳入保护跳过列表） |
+| | `src/ui/units/textFloatTermIndexUnit.js` / `textFloatStreamUnit.js` / `textFloatDisclosureUnit.js` | 233 / 194 / 675 | 正文词条公开投影索引、流式态检测与原生楼层消息直读器（`createTextFloatStreamReader`，抽离自 `textFloat.js` 以严守单文件 `< 1500` 行红线）、`<world_appear>` / `<books_info>` 双卡片局部 DOM 渲染器（并将 `.aw-book-shelf-card` / `[data-aw-book-shelf="1"]` 纳入保护跳过列表） |
 | | `src/ui/units/memoBookPresetsUnit.js` / `memoBookRenderUnit.js` | 310 / 625 | 手账本纸纹/字体/贴纸预设、快照导出与页签/贴纸交互渲染单元 |
 | | `src/ui/units/tokenStatsUnit.js` | 244 | 注入槽位实时 Token 预算分解条（`createTokenStatsHelper`） |
 | | `src/ui/units/schemaFormUnit.js` | 1441 | 声明式表单引擎：`SchemaFormUnit`、`renderSchemaFormHtml`、`bindSchemaFormEvents`（驱动制作台三层规则双向编辑） |
@@ -67,7 +66,7 @@
 | | `src/ui/studio/covenantSubview.js` | 188 | 共创公约只读子视图 |
 | | `src/ui/studio/weatherAuthoringAdapter.js` / `weatherPreviewUnit.js` / `weatherStudioPlugin.js` | 333 / 152 / 222 | 天象作者适配器、实时预览单元与制作台插件 |
 | | `src/ui/studio/creatureAuthoringAdapter.js` / `creaturePreviewUnit.js` / `creatureStudioPlugin.js` | 448 / 151 / 220 | 魔物作者适配器、实时预览单元与制作台插件 |
-| | `src/ui/studio/phenologyAuthoringAdapter.js` / `phenologyPreviewUnit.js` / `phenologyStudioPlugin.js` | 1245 / 230 / 170 | 现象作者适配器、实时预览单元与制作台插件 |
+| | `src/ui/studio/phenologyAuthoringAdapter.js` / `phenologyPreviewUnit.js` / `phenologyStudioPlugin.js` | 1270+ / 230 / 170 | 现象作者适配器（完整双向支持三独立时间字段 `出现日期` / `星期` / `时刻`、`现象组` 及旧 `出现时间` 兼容、不强行给平铺 `timeOnly` 卡补写旧 `显现时机` / `关联趋势`、沙箱预览支持 `ignoreProvisional: true`）、实时预览单元与制作台插件 |
 | | `src/ui/studio/resourceStudioPlugin.js` | 501 | 植物与材料统一制作台插件（`createW3ResourceStudioPlugin`，支持《阿斯塔利亚植物拓展》与《阿斯塔利亚材料拓展》及完整结构化 XSM 规则编辑） |
 | | `src/ui/studio/manifestAndCustomPlugin.js` | 1272 | 世界书 Manifest 与自定义扩展域制作台插件 |
 | **地图 HUD 层**（`src/ui/map/`） | `src/ui/map/mapSubRegionHighlight.js` | 934 | Voronoi / 最近邻子区高亮叠加层与开发工具挂载钩子 |
@@ -79,8 +78,8 @@
 | | `src/ui/map/mapChangelogModal.js` | 345 | 更新日志与反馈弹窗（内置 `v2.1.4` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
 | | `src/ui/map/mapModulesAndSettings.js` | 499 | 地图模块开关与设置弹出层 |
 | | `src/ui/map/mapHudPanels.js` | 763 | 地图顶栏工具条、大区徽标气泡、子区详情抽屉与图鉴/总控跳转 |
-| **正文浮窗与手账本** | `src/textFloat.js` | 2021 | 酒馆正文**方案二直读原生消息**双卡片渲染（`.aw-world-appear-card` 3D 翻面远景卡 / `.aw-books-info-banner` 图鉴点亮条）、局部 DOM 原位更新与 `.TH-render` 零覆写隔离、TreeWalker 书名号词条高亮、即时浮窗与迷你图鉴 |
-| | `src/memoBook.js` | 2482 | 独立手账本控制器（自动采集与手工编辑页、拖拽贴纸、HUD 解锁提示、主题/尺寸偏好） |
+| **正文浮窗与手账本** | `src/textFloat.js` | 1353 | 酒馆正文**方案二直读原生消息**控制器（协作 `textFloatTermIndexUnit`、`textFloatStreamUnit`、`textFloatDisclosureUnit` 与 `bookShelfCardUnit`）：局部 DOM 原位更新与 `.TH-render` 零覆写隔离、订阅 `bookShop/codex` 联动刷新书单卡与 `--aw-font-scale`、书名号词条高亮、即时浮窗与迷你图鉴 |
+| | `src/memoBook.js` | 1392 | 独立手账本控制器（协作 `memoBookPresetsUnit` 与 `memoBookRenderUnit`）：自动采集与手工编辑页、拖拽贴纸、HUD 解锁提示、主题/尺寸偏好 |
 
 ### 1.3 绝对禁越的单向依赖铁律
 - **允许方向**：`pages / map / studio / textFloat / memoBook` → `registry / units / styles / host` → 只读消费 `opts.api`（`astariaApi` 深度冻结 DTO）与 `opts` 桥接回调。
@@ -213,9 +212,9 @@
    - `openCodexForTerm` 优先走 `renderCodexModal` / `requestRender` 的图鉴轻路径，只有旧上下文缺少该入口时才回退 `renderAll`；打开图鉴保持 `cm.style.display = 'flex'`。`buildCatalogMatcher` 按 `getDisclosureIndex().revision + bracket` 缓存同修订结果，`creatureResourceCollectPlants` 按 state/catalog/materialState 身份复用同轮收集结果。
 3. **交互书单卡 `.aw-book-shelf-card`**（`src/ui/units/bookShelfCardUnit.js`、`src/textFloat.js`、`src/ui/styles/textFloatStyles.js`）：
    - 流式结束后由 `renderBookShelfCardsInMesText` 直读原生消息解析 `<world_book_shelf>场景名</world_book_shelf>`（支持 `场景名｜《书名》` 显式子集，兼容 DOM 字面与转义态；`textFloatUnclosedDisclosureTag` 同步保护未闭合 `<world_book_shelf>` 防止流式期误插）；
-   - 核对当楼 `api.codex.getFloorBookShelf(floor)` 的 `shelfIds` 白名单与本地合法目录：不存在或不在本轮白名单内的虚构书名一律静默剔除，全伪造或空池时整卡不渲染；
-   - 羊皮纸左黄铜线紧凑书单卡：仅展示书名、当地装帧品质、期刊状态与表层 `publicSummary`，严禁泄露 `hiddenSummary`、正文章节与 `readingGain`；100% 单色 SVG 图标（`src/icons.js`），零彩色 Emoji，`<12px` 字号统一乘 `var(--aw-font-scale, 1)`；
-   - 按钮交互：城内显示「购入 / 询问新刊」，野外或非可购典藏孤本显示「拾取翻阅」，点击联动 `api.codex.queueBookShopIntent`（`buy / latest / pickup`）弹出 `#__aw_book_shop_toast__` 并在 `#send_textarea` 追加/再次点击精准撤销行动短句；同时提供「收录图鉴 / 查阅图鉴 ▸」按钮；`.aw-book-shelf-card` 与 `[data-aw-book-shelf="1"]` 纳入 `isProtectedNode` 保护跳过列表，兜底插入仍严格走 `appendBeforeProtectedTail` 位于 `.TH-render` 之前。
+   - 核对当楼 `api.codex.getFloorBookShelf(floor)` 的 `shelfIds` 白名单与本地合法目录：不存在或不在本轮白名单内的虚构书名一律静默剔除，全伪造或空池时整卡不渲染并同步剥离被酒馆剥壳后的残留裸文本；残留文本替换具独立行界保护与句尾拼接清理，不误伤普通叙事段落；
+   - 羊皮纸左黄铜线紧凑书单卡：仅展示书名、当地装帧品质、期刊状态与表层 `publicSummary`，严禁泄露 `hiddenSummary`、正文章节与 `readingGain`；100% 单色 SVG 图标（`src/icons.js`），零彩色 Emoji，卡片根节点由 `textFloat.js` 同步注入 `--aw-font-scale`，`<12px` 字号统一乘 `var(--aw-font-scale, 1)`；
+   - 按钮交互：城内显示「购入 / 询问新刊」，野外或非可购典藏孤本显示「拾取翻阅」，点击联动 `api.codex.queueBookShopIntent`（`buy / latest / pickup`）弹出 `#__aw_book_shop_toast__` 并在 `#send_textarea` 追加/再次点击精准撤销行动短句（顶部浮条点击取消同样同步撤回输入框短句，且 `#__aw_book_shop_toast__` 已纳入 `src/main.js` `cleanupTopMountedUiNodes` 清理列表）；同时提供「收录图鉴 / 查阅图鉴 ▸」按钮，严格走 `opts.onOpenCodex(termName, 'book')` 契约直达书籍图鉴详情；`.aw-book-shelf-card` 与 `[data-aw-book-shelf="1"]` 纳入 `isProtectedNode` 保护跳过列表，兜底插入仍严格走 `appendBeforeProtectedTail` 位于 `.TH-render` 之前。
 
 ### 5.3 局部 DOM 原位更新与 `.TH-render` 零覆写红线（最高优先级！）
 角色卡的酒馆助手状态栏/地图 iframe 挂载在 `.mes_text` 内的 `.TH-render` / `.TH-collapse-code-block-button` 容器中。**一旦对 `mesText.innerHTML` 做整块覆写，浏览器会瞬间销毁并重建内部 `<iframe>`，导致状态栏/地图闪烁、丢失上下文或彻底崩溃！**
