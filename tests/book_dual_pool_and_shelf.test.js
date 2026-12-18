@@ -1137,3 +1137,423 @@ test('lost tomes (信息分级=失传): direct name/alias wake only, strict anti
   assert.deepEqual(bookShelfCardResolveItems(parsedTag, shelf1), []);
 });
 
+test('real 30-book worldbook classification (12 improvisable periodicals vs 18 fixed_canon) & 9 readingGain detection', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { bookCatalogContentMode, bookCatalogHasReadingGain } = require('../src/bookCatalog');
+  const wbPath = path.join(__dirname, '..', 'worldbooks', '世界的世界书.json');
+  const raw = JSON.parse(fs.readFileSync(wbPath, 'utf8'));
+  const entries = parseBookEntries(Object.values(raw.entries || {}));
+  assert.equal(entries.length, 30);
+  assert.ok(entries.every(e => Array.isArray(e.chapters) && e.chapters.length > 0), 'all 30 books have chapters/columns in real pack');
+
+  const periodicals = entries.filter(e => e.isPeriodical);
+  const monographs = entries.filter(e => !e.isPeriodical);
+  assert.equal(periodicals.length, 12);
+  assert.equal(monographs.length, 18);
+  for (const p of periodicals) {
+    assert.equal(bookCatalogContentMode(p), 'improvisable', `periodical ${p.name} must be improvisable even with column chapters`);
+  }
+  for (const m of monographs) {
+    assert.equal(bookCatalogContentMode(m), 'fixed_canon', `non-periodical ${m.name} with chapters must be fixed_canon`);
+  }
+  assert.equal(bookCatalogContentMode({ ...monographs[0], disabled: true }), 'codex_only');
+  assert.equal(bookCatalogContentMode({ ...monographs[0], refreshMode: '仅图鉴' }), 'codex_only');
+  assert.equal(bookCatalogContentMode({ ...monographs[0], infoTier: '失传' }), 'lost_tome');
+
+  const withGain = entries.filter(bookCatalogHasReadingGain).map(e => e.id).sort();
+  assert.deepEqual(withGain, ['002', '005', '023', '025', '026', '027', '028', '029', '030']);
+  for (const placeholder of ['', '   ', '无', '暂无', 'none', 'N/A', '-']) {
+    assert.equal(bookCatalogHasReadingGain({ readingGain: placeholder }), false);
+  }
+});
+
+test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refarm gating & floor<=cutoff rollback', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { resolveLocation } = require('../src/regions');
+  const { resolveSafetySite, createEnvironmentExtensionRegistry } = require('../src/envKernel');
+  const { createPhenologyExtensions } = require('../src/phenology');
+  const { createDomainRegistry } = require('../src/domainRegistry');
+  const { createPoolCodexService } = require('../src/poolCodexService');
+  const { createInjectionRegistry, BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT } = require('../src/injectionRegistry');
+  const { createTurnRuntime, createTurnCoordinator } = require('../src/turnCoordinator');
+  const { createHostReaders } = require('../src/hostResolver');
+  const { estimateTextTokens } = require('../src/bridge');
+  const { runVirtualGreenLightTurn } = require('../src/virtualGreenLight');
+  const { createWeatherDomain } = require('../src/engine');
+  const {
+    createChatVarVault,
+    createUiLayoutVault,
+    createSharedPrefsStore
+  } = require('../src/storageAdapter');
+  const {
+    bookPoolRenderShopCatalog,
+    bookPoolRenderShopIntent
+  } = require('../src/bookPool');
+
+  const wbPath = path.join(__dirname, '..', 'worldbooks', '世界的世界书.json');
+  const wbRows = Object.values(JSON.parse(fs.readFileSync(wbPath, 'utf8')).entries || {});
+  const domain = createBookDomain();
+  const catalog = domain.worldbook.parseEntries(wbRows);
+  const stella = catalog.byId['002']; // 丝特拉纪事 (fixed_canon, 典藏, has readingGain)
+  const seaMist = catalog.byId['006']; // 海雾周刊 (improvisable, periodical, 更新日: 每周六)
+  const reverseFeather = catalog.byId['030']; // 逆羽书 (fixed_canon, 典藏, has readingGain + hiddenSummary)
+
+  const makeSite = raw => {
+    const loc = resolveLocation(raw);
+    const safety = resolveSafetySite(loc);
+    return {
+      ...loc,
+      gateMode: safety.gateMode,
+      siteTags: [...safety.tags],
+      biomes: safety.biomes,
+      landmarkTerms: [loc.landmark?.name, ...(loc.landmark?.aliases || []), loc.city, loc.siteName].filter(Boolean)
+    };
+  };
+  const archiveSite = makeSite('奥古斯提姆帝国-艾瑟嘉德-皇家学院');
+  const portSite = makeSite('伯伦斯法环与雾晶港-雾晶港-书店');
+  const wildSite = makeSite('萨赫拉沙漠-荒野');
+  const satNoon = parseWorldTime('复兴纪元489年-4月-12日-星期六-12:00');
+
+  // 1. <world_book_shop>: 0 chapter titles, 0 readingGain, lightweight <world_book_read> tail rule
+  const shopCatPrompt = bookPoolRenderShopCatalog({ items: [stella, seaMist], site: archiveSite, calendarState: satNoon });
+  assert.match(shopCatPrompt, /<world_book_read>书名<\/world_book_read>（未实际到手翻阅时禁出）/);
+  assert.doesNotMatch(shopCatPrompt, /第一卷·火种与残军|头版·三院动态|阅读收获|尚武传统/);
+
+  // 2. <book_shop_prompt> for fixed_canon (丝特拉纪事 pickup): 1-line chapter anchor + first readingGain + anti-hallucination guard, 0 chapter prose
+  const stellaPickupPrompt = bookPoolRenderShopIntent({
+    intent: { entryId: '002', mode: 'pickup', requestedAtFloor: 1, active: true },
+    catalog,
+    site: archiveSite,
+    calendarState: satNoon,
+    journalState: domain.persistence.initialState()
+  });
+  assert.match(stellaPickupPrompt, /章节目录（仅作翻阅锚点）：第一卷·火种与残军｜第二卷·阵亡者的铭牌盾｜第三卷·驰原裂谷的寒夜｜第四卷·未见的黎明/);
+  assert.match(stellaPickupPrompt, /首次阅读收获：清晰洞悉帝国尚武传统与牺牲精神的历史源流/);
+  assert.match(stellaPickupPrompt, /严禁越权直写宿主 stat_data/);
+  assert.match(stellaPickupPrompt, /严禁现编具体段落情节或伪造原文引句[\s\S]*<world_book_read>丝特拉纪事<\/world_book_read>/);
+  assert.equal(stellaPickupPrompt.includes(stella.chapters[0].text.slice(0, 12)), false, 'must never inject full chapter body prose');
+  if (stella.hiddenSummary) {
+    assert.equal(stellaPickupPrompt.includes(stella.hiddenSummary.slice(0, 10)), false, 'must never leak hiddenSummary');
+  }
+
+  // 3. <book_shop_prompt> for improvisable periodical (海雾周刊): allows local/current-events improvisation + <world_book_read>, 0 chapter guard
+  const seaMistBuyPrompt = bookPoolRenderShopIntent({
+    intent: { entryId: '006', mode: 'latest', requestedAtFloor: 1, active: true },
+    catalog,
+    site: portSite,
+    calendarState: satNoon
+  });
+  assert.match(seaMistBuyPrompt, /允许结合当地城市与当日时事现编本期版面报道[\s\S]*<world_book_read>海雾周刊<\/world_book_read>/);
+  assert.doesNotMatch(seaMistBuyPrompt, /章节目录|严禁现编具体段落情节/);
+
+  // 4. Blocked <book_shop_prompt> (wild / out-of-region / pendingToday): 0 chapter anchor, 0 readingGain, 0 <world_book_read>
+  const blockedWildBuy = bookPoolRenderShopIntent({
+    intent: { entryId: '005', mode: 'buy', requestedAtFloor: 1, active: true },
+    catalog,
+    site: wildSite,
+    calendarState: satNoon
+  });
+  assert.match(blockedWildBuy, /场景限制：当前位于野外/);
+  assert.doesNotMatch(blockedWildBuy, /章节目录|阅读收获|领悟留存|<world_book_read>/);
+
+  const blockedOutRegionPickup = bookPoolRenderShopIntent({
+    intent: { entryId: '002', mode: 'pickup', requestedAtFloor: 1, active: true },
+    catalog,
+    site: wildSite,
+    calendarState: satNoon
+  });
+  assert.match(blockedOutRegionPickup, /场景限制/);
+  assert.doesNotMatch(blockedOutRegionPickup, /章节目录|阅读收获|<world_book_read>/);
+
+  const tongueBefore19 = bookPoolRenderShopIntent({
+    intent: { entryId: '013', mode: 'latest', requestedAtFloor: 1, active: true }, // 今日餐桌 每日清晨(07:00)
+    catalog,
+    site: makeSite('奥古斯提姆帝国-艾瑟嘉德-书店'),
+    calendarState: parseWorldTime('复兴纪元489年-4月-12日-星期六-05:30')
+  });
+  assert.match(tongueBefore19, /刊期提醒/);
+  assert.doesNotMatch(tongueBefore19, /<world_book_read>/);
+
+  // 5. Unowned passive wake (<world_books>) on 逆羽书: chapter title anchor present, 0 readingGain, 0 hiddenSummary
+  const unownedWake = runVirtualGreenLightTurn({
+    catalogRows: domain.wakeCatalogRows({ catalog, output: {} }),
+    site: archiveSite,
+    userText: '听说过《逆羽书》吗？',
+    calendarState: satNoon,
+    journalState: domain.persistence.initialState(),
+    inventoryItems: [],
+    estimateTokens: estimateTextTokens
+  });
+  assert.deepEqual(unownedWake.greenLightKeys, ['book:030']);
+  assert.match(unownedWake.slotTexts.book, /章节目录（禁现编卷章正文或伪造引句）：第一篇·失声的苍穹｜第二篇·断简里的远行｜第三篇·死物的回声｜终篇·不肯低垂的羽翼/);
+  assert.match(unownedWake.slotTexts.book, /翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，于正文末尾输出 <world_book_read>逆羽书<\/world_book_read>/);
+  assert.doesNotMatch(unownedWake.slotTexts.book, /阅读收获|领悟留存|历史伤疤与信仰危机/);
+  assert.equal(unownedWake.slotTexts.book.includes(reverseFeather.hiddenSummary.slice(0, 10)), false);
+
+  // 6. Full runtime closure: pickup 丝特拉纪事 -> first readingGain & op:'read_gain' -> next wake switches to 已读领悟留存 -> rollback restores 首次阅读收获 & stat_data untouched
+  const initialStatData = {
+    世界: { 时间: '复兴纪元489年-04月-12日-星期六-12:00', 地点: '奥古斯提姆帝国-艾瑟嘉德-皇家学院' },
+    主角: { 物品栏: [] }
+  };
+  const statSnapshotBefore = JSON.stringify(initialStatData);
+  const vars = { stat_data: initialStatData };
+  const bridgeEntries = [];
+  const messages = [
+    { is_user: true, message: '进入皇家学院藏书室。' },
+    { is_user: false, message: '长桌上陈列着数卷史书。' }
+  ];
+  const storageMap = new Map();
+  const storage = {
+    getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: k => storageMap.delete(k)
+  };
+  const h = {
+    getVariables: () => vars,
+    insertOrAssignVariables: patch => Object.assign(vars, patch),
+    replaceVariables: next => { for (const k of Object.keys(vars)) delete vars[k]; Object.assign(vars, next); },
+    getChatMessages: range => {
+      if (range === '0-0') return messages.slice(0, 1);
+      if (typeof range === 'number') return messages[range] ? [messages[range]] : [];
+      return messages.slice();
+    },
+    getLastMessageId: () => messages.length - 1,
+    getWorldbookNames: () => ['RealBooks'],
+    getWorldbook: name => name === 'RealBooks' ? wbRows : bridgeEntries.slice(),
+    createOrReplaceWorldbook: (_name, next) => { bridgeEntries.length = 0; bridgeEntries.push(...next); return true; },
+    rebindGlobalWorldbooks: () => true,
+    getGlobalWorldbookNames: () => ['RealBooks'],
+    getLocalStorage: () => storage
+  };
+  const domains = createDomainRegistry();
+  domains.registerDomain(createWeatherDomain());
+  domains.registerDomain(createBookDomain());
+  domains.ingest(wbRows);
+  const pools = createPoolCodexService(domains, storage);
+  const injection = createInjectionRegistry(domains);
+  const chatVars = createChatVarVault(h);
+  const txHost = chatVars.host;
+  const prefsStore = createSharedPrefsStore(createUiLayoutVault(storage), {});
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
+  const STATE = { creature: { entries: [] }, lastSnapshot: null };
+  const runtime = createTurnRuntime({
+    h: txHost, STATE, domains, injection, pools, coordinator, chatVars,
+    environmentExtensions: createEnvironmentExtensionRegistry(),
+    phenologyExtensions: createPhenologyExtensions(),
+    prefsStore, readers: createHostReaders(txHost), isActive: () => true, deferRuntimeAttachment: true
+  });
+  await injection.ensureBridgeWorldbookSlots(h, id => pools.isDomainEnabled(id));
+  await runtime.syncLatest(true);
+
+  // Queue pickup for 002 丝特拉纪事 at floor 1
+  assert.equal(runtime.astariaApi.codex.queueBookShopIntent({ entryId: '002', mode: 'pickup' }).ok, true);
+
+  // User floor 2: <book_shop_prompt> injects 首次阅读收获
+  messages.push({ is_user: true, message: '我俯身拾起《丝特拉纪事》，仔细翻阅封面与扉页。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.match(vars[BOOK_SHOP_SLOT.varKey]?.text || '', /首次阅读收获：清晰洞悉帝国尚武传统/);
+
+  // Assistant floor 3: completes deal -> records acquire + read_gain at floor 3
+  messages.push({ is_user: false, message: '你翻开深灰布面烫银硬壳的史馆铅印本。<world_book_read>丝特拉纪事</world_book_read>' });
+  runtime.clearBookShopIntentNextSync();
+  await runtime.syncLatest(false);
+
+  const journalAt3 = vars.astaria_domain_book_journal_v1 || [];
+  assert.ok(journalAt3.some(e => e.entryId === '002' && e.op === 'acquire' && e.floor === 3));
+  assert.ok(journalAt3.some(e => e.entryId === '002' && e.op === 'read_gain' && e.floor === 3));
+
+  // User floor 4: mentioning 丝特拉纪事 again -> <world_books> switches to 已读领悟留存 (never re-triggers 首次阅读收获)
+  messages.push({ is_user: true, message: '合上《丝特拉纪事》，回想其中的卷目。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  const wakeAt4 = vars[BOOK_INJECTION_SLOT.varKey]?.text || '';
+  assert.match(wakeAt4, /已读领悟留存：清晰洞悉帝国尚武传统/);
+  assert.doesNotMatch(wakeAt4, /首次阅读收获/);
+
+  // Rollback floor 4 & floor 3 (swipe/delete assistant reply floor 3 -> cutoff = 2): read_gain rolled back, restores 首次阅读收获!
+  messages.pop();
+  messages.pop();
+  runtime.invalidateCreatureFloor(3);
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.equal((vars.astaria_domain_book_journal_v1 || []).some(e => e.entryId === '002' && e.op === 'read_gain'), false);
+  assert.match(vars[BOOK_SHOP_SLOT.varKey]?.text || '', /首次阅读收获：清晰洞悉帝国尚武传统/);
+  assert.equal(JSON.stringify(vars.stat_data), statSnapshotBefore, 'stat_data must remain 100% read-only');
+});
+
+test('<world_book_read> parser, readEligibleIds floor whitelist, story_read unlock, lost-tome/off-scene rejection & anti-spoiler DTO', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
+  const { createPhenologyExtensions } = require('../src/phenology');
+  const { createDomainRegistry } = require('../src/domainRegistry');
+  const { createPoolCodexService } = require('../src/poolCodexService');
+  const { createInjectionRegistry } = require('../src/injectionRegistry');
+  const { createTurnRuntime, createTurnCoordinator } = require('../src/turnCoordinator');
+  const { createHostReaders } = require('../src/hostResolver');
+  const { estimateTextTokens } = require('../src/bridge');
+  const { createWeatherDomain } = require('../src/engine');
+  const {
+    createChatVarVault,
+    createUiLayoutVault,
+    createSharedPrefsStore
+  } = require('../src/storageAdapter');
+  const { bookPoolParseReadTags } = require('../src/bookPool');
+
+  const wbPath = path.join(__dirname, '..', 'worldbooks', '世界的世界书.json');
+  const wbRows = Object.values(JSON.parse(fs.readFileSync(wbPath, 'utf8')).entries || {});
+  const extraRows = [
+    ...wbRows,
+    {
+      uid: 9901,
+      comment: '[DLC][书籍][旧纪断章]',
+      content: [
+        '编号: LOST-9901',
+        '外号: 灰烬残卷',
+        '状态: 启用',
+        '旧纪断章:',
+        '  书籍分类: 秘闻禁书-禁忌残卷',
+        '  信息分级: 失传',
+        '  刷新模式: 按需唤醒',
+        '  出现大区: 全大陆',
+        '  出现地貌: 城镇、圣地',
+        '  装帧与版本: 石板残片（唯一）',
+        '  核心定义: 失传古卷；不可泄露的暗线。'
+      ].join('\n')
+    },
+    {
+      uid: 9902,
+      comment: '[DLC][书籍][静默馆藏谱]',
+      content: [
+        '编号: CODEX-9902',
+        '状态: 启用',
+        '静默馆藏谱:',
+        '  书籍分类: 历史地理-地方风物',
+        '  信息分级: 典藏',
+        '  刷新模式: 仅图鉴',
+        '  出现大区: 全大陆',
+        '  出现地貌: 城镇',
+        '  装帧与版本: 纸本（优良）',
+        '  核心定义: 仅图鉴条目。'
+      ].join('\n')
+    }
+  ];
+
+  const domain = createBookDomain();
+  const catalog = domain.worldbook.parseEntries(extraRows);
+
+  // 1. bookPoolParseReadTags handles raw + HTML-escaped tags, strips thinking/hidden & 《》, matches aliases, deduplicates, drops lost_tome & codex_only
+  const parsedTags = bookPoolParseReadTags([
+    '<thinking><world_book_read>逆羽书</world_book_read></thinking>',
+    '<tp><world_book_read>林间白鸟之诗</world_book_read></tp>',
+    '正文结束。<world_book_read>《丝特拉纪事》</world_book_read>',
+    '&lt;world_book_read&gt;丝特拉传记、海雾周刊&lt;/world_book_read&gt;',
+    '<world_book_read>旧纪断章</world_book_read>',
+    '<world_book_read>静默馆藏谱</world_book_read>',
+    '<world_book_read>主模型胡编乱造之书</world_book_read>'
+  ].join('\n'), catalog);
+  assert.deepEqual(parsedTags.map(e => e.id), ['002', '006']);
+
+  // 2. Full runtime whitelist verification:
+  // In 艾瑟嘉德王宫, player mentions local 孤本《人类通史·第一卷》(025) -> wakes locally (!referenceOnly) -> <world_book_read> unlocks story_read;
+  // Meanwhile hallucinated book, lost tome (旧纪断章), codex_only (静默馆藏谱), and unowned off-scene book not woken or on shelf (赛瑞利亚旅游指南 009) are rejected!
+  const vars = {
+    stat_data: {
+      世界: { 时间: '复兴纪元489年-04月-12日-星期六-12:00', 地点: '奥古斯提姆帝国-艾瑟嘉德-王宫' },
+      主角: { 物品栏: [] }
+    }
+  };
+  const bridgeEntries = [];
+  const messages = [
+    { is_user: true, message: '在王宫史馆请求借阅《人类通史·第一卷》。' }
+  ];
+  const storageMap = new Map();
+  const storage = {
+    getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: k => storageMap.delete(k)
+  };
+  const h = {
+    getVariables: () => vars,
+    insertOrAssignVariables: patch => Object.assign(vars, patch),
+    replaceVariables: next => { for (const k of Object.keys(vars)) delete vars[k]; Object.assign(vars, next); },
+    getChatMessages: range => {
+      if (range === '0-0') return messages.slice(0, 1);
+      if (typeof range === 'number') return messages[range] ? [messages[range]] : [];
+      return messages.slice();
+    },
+    getLastMessageId: () => messages.length - 1,
+    getWorldbookNames: () => ['WhitelistBooks'],
+    getWorldbook: name => name === 'WhitelistBooks' ? extraRows : bridgeEntries.slice(),
+    createOrReplaceWorldbook: (_name, next) => { bridgeEntries.length = 0; bridgeEntries.push(...next); return true; },
+    rebindGlobalWorldbooks: () => true,
+    getGlobalWorldbookNames: () => ['WhitelistBooks'],
+    getLocalStorage: () => storage
+  };
+  const domains = createDomainRegistry();
+  domains.registerDomain(createWeatherDomain());
+  domains.registerDomain(createBookDomain());
+  domains.ingest(extraRows);
+  const pools = createPoolCodexService(domains, storage);
+  const injection = createInjectionRegistry(domains);
+  const chatVars = createChatVarVault(h);
+  const txHost = chatVars.host;
+  const prefsStore = createSharedPrefsStore(createUiLayoutVault(storage), {});
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
+  const STATE = { creature: { entries: [] }, lastSnapshot: null };
+  const runtime = createTurnRuntime({
+    h: txHost, STATE, domains, injection, pools, coordinator, chatVars,
+    environmentExtensions: createEnvironmentExtensionRegistry(),
+    phenologyExtensions: createPhenologyExtensions(),
+    prefsStore, readers: createHostReaders(txHost), isActive: () => true, deferRuntimeAttachment: true
+  });
+  await injection.ensureBridgeWorldbookSlots(h, id => pools.isDomainEnabled(id));
+  await runtime.syncLatest(true, { skipCodex: true });
+
+  // Assistant replies on floor 1 attempting valid 025 + invalid lost tome + codex_only + off-scene 009 + fake book
+  messages.push({
+    is_user: false,
+    message: [
+      '史官取出孤本供你翻阅。',
+      '<world_book_read>人类通史·第一卷</world_book_read>',
+      '<world_book_read>旧纪断章</world_book_read>',
+      '<world_book_read>静默馆藏谱</world_book_read>',
+      '<world_book_read>赛瑞利亚旅游指南</world_book_read>',
+      '<world_book_read>虚空伪造神典</world_book_read>'
+    ].join('\n')
+  });
+  await runtime.syncLatest(false);
+
+  const journal = vars.astaria_domain_book_journal_v1 || [];
+  assert.deepEqual(
+    journal.map(ev => ({ entryId: ev.entryId, op: ev.op, source: ev.source, floor: ev.floor })),
+    [{ entryId: '025', op: 'acquire', source: 'story_read', floor: 1 }]
+  );
+
+  const resolvedRead = runtime.astariaApi.codex.resolveFloorBookReadItems(1, [
+    '人类通史·第一卷',
+    '旧纪断章',
+    '静默馆藏谱',
+    '赛瑞利亚旅游指南',
+    '虚空伪造神典'
+  ]);
+  assert.equal(resolvedRead.length, 1);
+  assert.equal(resolvedRead[0].id, '025');
+  assert.equal(resolvedRead[0].contentMode, 'fixed_canon');
+  assert.equal(resolvedRead[0].chapterCount, 4);
+  assert.equal(resolvedRead[0].unlocked, true);
+  assert.equal(Object.isFrozen(resolvedRead), true);
+  assert.equal(Object.isFrozen(resolvedRead[0]), true);
+  // Strict anti-spoiler DTO check: zero hiddenSummary, chapters, readingGain
+  assert.equal('hiddenSummary' in resolvedRead[0], false);
+  assert.equal('chapters' in resolvedRead[0], false);
+  assert.equal('readingGain' in resolvedRead[0], false);
+
+  const shelfDto = runtime.astariaApi.codex.getFloorBookShelf(1);
+  for (const item of shelfDto.readItems) {
+    assert.equal('hiddenSummary' in item, false);
+    assert.equal('chapters' in item, false);
+    assert.equal('readingGain' in item, false);
+  }
+});
+

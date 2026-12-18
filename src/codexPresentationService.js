@@ -18,7 +18,7 @@ const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 function createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads, getApi, effectiveMaxFloor, getChatRevision, occultEnabled,
   runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
   revokeNearInspection, getPendingNearInspections, isNearInspectionPending, publishApi,
-  getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf,
+  getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
   changeCreatureJournal, memoApi }) {
   const { domains, chatVars, h, STATE, pools } = options;
   const { getLatestMessageId } = options.readers;
@@ -278,7 +278,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     },
     codex: {
       triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
-      getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf,
+      getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
       normalizeCodexRef,
       manualRecord(ref, meta = {}) {
         const normalized = normalizeCodexRef(ref);

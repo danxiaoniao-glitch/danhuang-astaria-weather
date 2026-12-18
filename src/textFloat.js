@@ -41,6 +41,7 @@ const {
 const { createTextFloatStreamReader } = require('./ui/units/textFloatStreamUnit');
 const { createTextFloatDisclosureRenderer } = require('./ui/units/textFloatDisclosureUnit');
 const { createBookShelfCardRenderer } = require('./ui/units/bookShelfCardUnit');
+const { createBookReadBannerRenderer } = require('./ui/units/bookReadBannerUnit');
 const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
@@ -55,7 +56,7 @@ const SKIP_TAGS = new Set([
   'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',
   'thought', 'thoughts', 'thinking', 'analysis', 'analysis-box',
   'TH-render', 'TH-collapse-code-block-button',
-  'aw-world-appear-card', 'aw-books-info-banner'
+  'aw-world-appear-card', 'aw-books-info-banner', 'aw-book-shelf-card', 'aw-book-read-banner'
 ]); const INLINE_TEXT_TAGS = new Set([
   'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'DATA', 'DEL', 'DFN', 'EM', 'FONT', 'I',
   'INS', 'MARK', 'Q', 'S', 'SMALL', 'SPAN', 'STRIKE', 'STRONG', 'SUB', 'SUP',
@@ -849,6 +850,14 @@ function createTextFloatController(host, options) {
     isNodeSkipped,
     resolveFontScale: resolveBookShelfFontScale
   });
+  const renderBookReadBannersInMesText = createBookReadBannerRenderer({
+    TF,
+    opts,
+    readMesTextStreaming,
+    readRawFloorMessage,
+    isNodeSkipped,
+    resolveFontScale: resolveBookShelfFontScale
+  });
   function nearInspectionKey(name, floor) {
     return `${Number(floor) || 0}|${String(name || '').trim()}`;
   }
@@ -1038,6 +1047,7 @@ function createTextFloatController(host, options) {
     if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
     renderDisclosureCardsInMesText(mesText, matcher, true);
     renderBookShelfCardsInMesText(mesText, true);
+    renderBookReadBannersInMesText(mesText, true);
     const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {
@@ -1271,6 +1281,9 @@ function createTextFloatController(host, options) {
             TF.doc.querySelectorAll('.mes_text').forEach(mt => {
               if (mt.getAttribute?.('data-aw-book-shelf-sig') || mt.querySelector?.('[data-aw-book-shelf="1"]')) {
                 renderBookShelfCardsInMesText(mt, false);
+              }
+              if (mt.getAttribute?.('data-aw-book-read-sig') || mt.querySelector?.('[data-aw-book-read="1"]')) {
+                renderBookReadBannersInMesText(mt, false);
               }
             });
           }

@@ -684,7 +684,14 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected, true) : projected;
     const nextAnchor = passiveAnchor || Boolean(card.occultRelevant);
     const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
-    const body = policy.renderPassive ? policy.renderPassive(hit, { site: window.site, occultEnabled, scalar: w3Scalar, calendarState: window.calendarState }) : w3CardLines(card);
+    const body = policy.renderPassive ? policy.renderPassive(hit, {
+      site: window.site,
+      occultEnabled,
+      scalar: w3Scalar,
+      calendarState: window.calendarState,
+      journalState: window.bookJournalState ?? window.journalState,
+      inventoryItems: window.inventoryItems
+    }) : w3CardLines(card);
     if (!body) { block('无有效正文描述'); continue; }
     const line = routed(body, slotId);
     if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }

@@ -751,11 +751,16 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     };
     if(evaluated){
       reduced = turn.reduce(evaluated,chatVars);
+      if (pendingFloor?.projectionOnly && reduced?.floors?.book?.nextShop) {
+        pendingFloor.domains ||= {};
+        pendingFloor.domains.book = { ...pendingFloor.domains.book, nextShop: reduced.floors.book.nextShop };
+      }
       if(pendingFloor && !pendingFloor.projectionOnly)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
         pendingFloor.domains ||= {};
         if (domain === 'book' && priorFloor?.generated && Array.isArray(priorFloor.domains?.book?.shelfIds)) {
           pendingFloor.domains.book = {
             ...priorFloor.domains.book,
+            ...(Array.isArray(priorFloor.domains.book.readEligibleIds) ? {} : (Array.isArray(row?.readEligibleIds) ? { readEligibleIds: row.readEligibleIds } : {})),
             ...(row?.nextShop ? { nextShop: row.nextShop } : {})
           };
         } else {

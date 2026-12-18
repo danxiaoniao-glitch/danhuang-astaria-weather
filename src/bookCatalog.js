@@ -248,12 +248,40 @@ function isBookPublishedToday(schedule, calendarState) {
   return getBookIssueStatus(schedule, calendarState).isPublishedToday;
 }
 
+function bookCatalogIsPeriodicalEntry(entry) {
+  if (!entry) return false;
+  const schedule = String(entry.publishSchedule ?? '').trim();
+  return Boolean(
+    entry.isPeriodical
+    || entry.category === '文学民俗-期刊杂志'
+    || (schedule && !/^(?:不适用|无|none|-|—)$/iu.test(schedule))
+  );
+}
+
+function bookCatalogContentMode(entry) {
+  if (!entry || entry.disabled || entry.enabled === false || String(entry.refreshMode ?? '').includes('仅图鉴')) {
+    return 'codex_only';
+  }
+  if (entry.infoTier === '失传' || entry.directMentionOnly === true || entry.admission?.directMentionOnly === true) {
+    return 'lost_tome';
+  }
+  const hasChapters = Array.isArray(entry.chapters)
+    && entry.chapters.some(ch => String(ch?.title || '').trim() || String(ch?.text || '').trim());
+  if (bookCatalogIsPeriodicalEntry(entry) || !hasChapters) {
+    return 'improvisable';
+  }
+  return 'fixed_canon';
+}
+
+function bookCatalogHasReadingGain(entry) {
+  const raw = String(entry?.readingGain ?? '').trim();
+  return Boolean(raw && !/^(?:无|暂无|无固定|不限|未知|none|null|n\/a|-|—)$/iu.test(raw));
+}
+
 function bookCatalogIsPurchasable(entry) {
   if (!entry || entry.enabled === false || entry.disabled === true) return false;
   if (entry.infoTier === '失传') return false;
-  const periodical = Boolean(entry.isPeriodical || entry.category === '文学民俗-期刊杂志'
-    || (entry.publishSchedule && !/^(?:不适用|无|none|-|—)$/i.test(String(entry.publishSchedule).trim())));
-  if (periodical) return true;
+  if (bookCatalogIsPeriodicalEntry(entry)) return true;
   return entry.infoTier === '公开' || entry.infoTier === '流通';
 }
 
@@ -280,4 +308,4 @@ function selectBookBinding(entry, location) {
   return { name, quality, appearance: Object.hasOwn(appearances, name) ? appearances[name] : ranked.length === 1 ? entry.appearance ?? '' : '' };
 }
 
-module.exports = { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding };
+module.exports = { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogContentMode, bookCatalogHasReadingGain, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding };

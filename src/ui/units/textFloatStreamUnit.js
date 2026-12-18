@@ -8,7 +8,7 @@ function textFloatRowStreaming(row) {
 function textFloatUnclosedDisclosureTag(text) {
   if (typeof text !== 'string') return false;
   const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
-  for (const tag of ['world_appear', 'books_info', 'world_book_shelf']) {
+  for (const tag of ['world_appear', 'books_info', 'world_book_shelf', 'world_book_read']) {
     const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
     const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
     if (opens > closes) return true;

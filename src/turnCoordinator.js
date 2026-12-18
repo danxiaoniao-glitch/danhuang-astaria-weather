@@ -297,10 +297,12 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const creatures = catalogs[monsterId]?.all || [];
       const bookId = active.find(spec => has(spec, 'bookShop'))?.id;
       const bookOut = bookId ? outputs[bookId] : null;
-      const deliveredBookIds = [
-        ...(Array.isArray(bookOut?.shopPickedIds) ? bookOut.shopPickedIds : []),
-        ...(bookOut?.shopIntentText && bookOut?.activeIntent?.entryId ? [bookOut.activeIntent.entryId] : [])
-      ].filter(Boolean);
+      const deliveredBookIds = Array.isArray(bookOut?.shopOccupiedIds)
+        ? bookOut.shopOccupiedIds.filter(Boolean)
+        : [
+            ...(Array.isArray(bookOut?.shopPickedIds) ? bookOut.shopPickedIds : []),
+            ...(bookOut?.shopIntentText && bookOut?.activeIntent?.entryId ? [bookOut.activeIntent.entryId] : [])
+          ].filter(Boolean);
       const occupied = [
         ...localWeather.map(hit => w3EntryRef(catalogs[weatherId]?.byName?.[hit.name], 'weather')),
         w3EntryRef(phenomenon, 'phenology'),
@@ -334,6 +336,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         },
         resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
         occultEnabled:occultEnabled,wakeMessages:turnCtx.wakeMessages,
+        bookJournalState: bookId ? journals[bookId]?.state || null : null,
+        inventoryItems: Array.isArray(turnCtx.statData?.inventoryItems) ? turnCtx.statData.inventoryItems : [],
         userText: currentVisible,
         previousAssistantText:previousVisible,
         estimateTokens,resolveNarrativeAccess:access,audit:turnCtx.auditInjection,

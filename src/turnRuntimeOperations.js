@@ -16,8 +16,8 @@ const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, evaluateUpdate
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent,
   saveBookShopIntent, clearBookShopIntent, loadPureChassisMode, loadBlacklist, loadMutedPool } = require('./storageAdapter');
-const { bookCatalogIsPurchasable, getBookIssueStatus, selectBookBinding } = require('./bookCatalog');
-const { bookPoolSiteFromSnapshot } = require('./bookPool');
+const { bookCatalogContentMode, bookCatalogIsPurchasable, getBookIssueStatus, selectBookBinding } = require('./bookCatalog');
+const { bookPoolSiteFromSnapshot, bookPoolNormalizeTitleKey } = require('./bookPool');
 const { hashStr } = require('./poolKernel');
 const { loadCreatureJournal, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const { turnAuditFormatterReport, turnAuditFormatterLog } = require('./turnAuditFormatter');
@@ -125,6 +125,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     queueBookShopIntent: queueBookShopIntentRuntime,
     clearBookShopIntent: clearBookShopIntentRuntime,
     getFloorBookShelf: getFloorBookShelfRuntime,
+    resolveFloorBookReadItems: resolveFloorBookReadItemsRuntime,
     changeCreatureJournal, memoApi });
   const { publicCatalog, disclosureIndex, findDisclosureRow } = presentation;
   function attachRuntime() {
@@ -362,18 +363,19 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const time = snap?.awaitingWorldTime ? null : snap?.time;
     const codexView = presentation?.namespaces?.codex?.getDomainCodex?.('book') || null;
     const unlockedMap = codexView?.unlocked || codexView?.seen || {};
+    const isEntryUnlocked = entry => Boolean(
+      unlockedMap[entry.id]
+      || unlockedMap[entry.codexId]
+      || unlockedMap[entry.name]
+      || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
+    );
     const items = [];
     for (const id of shelfIds) {
       const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
       if (!entry || entry.disabled || entry.enabled === false || entry.infoTier === '失传') continue;
       const binding = selectBookBinding(entry, site);
       const issueStatus = entry.publishSchedule && time ? getBookIssueStatus(entry.publishSchedule, time) : null;
-      const isUnlocked = Boolean(
-        unlockedMap[entry.id]
-        || unlockedMap[entry.codexId]
-        || unlockedMap[entry.name]
-        || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
-      );
+      const isUnlocked = isEntryUnlocked(entry);
       items.push({
         id: entry.id,
         codexId: entry.codexId || entry.id,
@@ -392,13 +394,71 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         unlocked: isUnlocked
       });
     }
+    const unlockedEligibleIds = books
+      .filter(b => b && ['fixed_canon', 'improvisable'].includes(bookCatalogContentMode(b)) && isEntryUnlocked(b))
+      .map(b => b.id);
+    const rawReadEligibleIds = Array.isArray(bookRecord?.readEligibleIds)
+      ? [...new Set([...shelfIds, ...bookRecord.readEligibleIds, ...unlockedEligibleIds])]
+      : [...new Set([...shelfIds, ...unlockedEligibleIds])];
+    const readItems = [];
+    for (const id of rawReadEligibleIds) {
+      const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
+      if (!entry) continue;
+      const contentMode = bookCatalogContentMode(entry);
+      if (contentMode !== 'fixed_canon' && contentMode !== 'improvisable') continue;
+      const chapterCount = Array.isArray(entry.chapters)
+        ? entry.chapters.filter(ch => String(ch?.title || '').trim() || String(ch?.text || '').trim()).length
+        : 0;
+      readItems.push({
+        id: entry.id,
+        codexId: entry.codexId || entry.id,
+        name: entry.name,
+        aliases: Array.isArray(entry.aliases) ? entry.aliases.slice() : [],
+        category: entry.category || '',
+        infoTier: entry.infoTier || '',
+        contentMode,
+        isPeriodical: Boolean(entry.isPeriodical),
+        chapterCount,
+        unlocked: isEntryUnlocked(entry)
+      });
+    }
     return domainFrozenDto({
       floor: Number.isSafeInteger(floorNum) ? floorNum : (floorRow?.msgId ?? -1),
       mode,
       siteName: String(bookRecord?.siteName || site?.landmark?.name || ''),
       shelfIds: items.map(it => it.id),
-      items
+      items,
+      readEligibleIds: readItems.map(it => it.id),
+      readItems
     });
+  }
+
+  function resolveFloorBookReadItemsRuntime(msgId, rawTitles) {
+    const titles = Array.isArray(rawTitles) ? rawTitles : (rawTitles == null ? [] : [rawTitles]);
+    if (!titles.length) return domainFrozenDto([]);
+    const floorDto = getFloorBookShelfRuntime(msgId);
+    const candidates = Array.isArray(floorDto?.readItems) ? floorDto.readItems : [];
+    if (!candidates.length) return domainFrozenDto([]);
+    const byNorm = new Map();
+    for (const item of candidates) {
+      if (!item || item.infoTier === '失传' || item.contentMode === 'codex_only') continue;
+      for (const key of [item.name, ...(Array.isArray(item.aliases) ? item.aliases : []), item.id, item.codexId]) {
+        const norm = bookPoolNormalizeTitleKey(key);
+        if (norm && !byNorm.has(norm)) byNorm.set(norm, item);
+      }
+    }
+    const out = [];
+    const seen = new Set();
+    for (const raw of titles) {
+      const norm = bookPoolNormalizeTitleKey(raw);
+      if (!norm) continue;
+      const hit = byNorm.get(norm);
+      if (hit && !seen.has(hit.id)) {
+        seen.add(hit.id);
+        out.push(hit);
+      }
+    }
+    return domainFrozenDto(out);
   }
 
   function clearBookShopIntentRuntime() {

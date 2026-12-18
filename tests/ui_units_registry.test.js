@@ -10054,6 +10054,333 @@ runTest('v2.1.5 tt-tavern font blur & image fallback contracts', 'verifies --aw-
   assert.strictEqual(w3Entity.imageUrl, 'https://img.example.test/crystal.webp');
 });
 
+runTest('V2.2 bookReadBannerUnit & TH-render iframe identity', 'preserves .TH-render iframe reference across <world_book_read> streaming freeze -> steady mount alongside <books_info> & <world_book_shelf> -> click/keyboard jump -> edit retract', () => {
+  const { createTextFloatController } = require('../src/textFloat');
+  const { textFloatUnclosedDisclosureTag } = require('../src/ui/units/textFloatStreamUnit');
+
+  assert.strictEqual(textFloatUnclosedDisclosureTag('他翻开史书。<world_book_read>丝特拉纪事'), true, 'unclosed <world_book_read> detected');
+  assert.strictEqual(textFloatUnclosedDisclosureTag('他翻开史书。&lt;world_book_read&gt;丝特拉纪事'), true, 'HTML-escaped unclosed <world_book_read> detected');
+  assert.strictEqual(textFloatUnclosedDisclosureTag('他翻开史书。<world_book_read>丝特拉纪事</world_book_read>'), false, 'closed <world_book_read> passes');
+
+  const doc = createMockDocument();
+  doc.head = doc.body;
+  doc.documentElement = doc.body;
+  doc.createTextNode = value => ({
+    nodeType: 3,
+    nodeValue: String(value),
+    parentNode: null,
+    parentElement: null,
+    get previousSibling() {
+      const list = this.parentNode?.childNodes || [];
+      const idx = list.indexOf(this);
+      return idx > 0 ? list[idx - 1] : null;
+    },
+    get nextSibling() {
+      const list = this.parentNode?.childNodes || [];
+      const idx = list.indexOf(this);
+      return idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+    },
+    remove() {
+      if (!this.parentNode) return;
+      this.parentNode.childNodes = (this.parentNode.childNodes || []).filter(n => n !== this);
+      this.parentNode = null;
+      this.parentElement = null;
+    }
+  });
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const base = origCreateEl(tag);
+    const el = Object.create(base);
+    el.tagName = base.tagName;
+    el.nodeType = 1;
+    el.nodeName = String(tag).toUpperCase();
+    el.attributes = base.attributes;
+    el.style = base.style;
+    el.classList = base.classList;
+    el.dataset = base.dataset;
+    el.children = base.children;
+    el.childNodes = el.children;
+    const syncChildren = () => {
+      el.children = (el.childNodes || []).filter(n => n && n.nodeType === 1);
+      base.children = el.children;
+    };
+    el.appendChild = child => {
+      if (child.parentNode) child.remove?.();
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes = el.childNodes || [];
+      el.childNodes.push(child);
+      syncChildren();
+      return child;
+    };
+    el.insertBefore = (child, ref) => {
+      if (child.parentNode) child.remove?.();
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes = el.childNodes || [];
+      const idx = ref ? el.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) el.childNodes.splice(idx, 0, child);
+      else el.childNodes.push(child);
+      syncChildren();
+      return child;
+    };
+    el.removeChild = child => {
+      el.childNodes = (el.childNodes || []).filter(n => n !== child);
+      syncChildren();
+      if (child) {
+        child.parentNode = null;
+        child.parentElement = null;
+      }
+      return child;
+    };
+    el.remove = () => {
+      if (el.parentNode && typeof el.parentNode.removeChild === 'function') el.parentNode.removeChild(el);
+    };
+    Object.defineProperty(el, 'previousSibling', {
+      configurable: true,
+      get() {
+        const list = el.parentNode?.childNodes || [];
+        const idx = list.indexOf(el);
+        return idx > 0 ? list[idx - 1] : null;
+      }
+    });
+    Object.defineProperty(el, 'nextSibling', {
+      configurable: true,
+      get() {
+        const list = el.parentNode?.childNodes || [];
+        const idx = list.indexOf(el);
+        return idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+      }
+    });
+    Object.defineProperty(el, 'firstElementChild', {
+      configurable: true,
+      get() { return (el.children || [])[0] || null; }
+    });
+    Object.defineProperty(el, 'firstChild', {
+      configurable: true,
+      get() { return (el.childNodes || [])[0] || null; }
+    });
+    Object.defineProperty(el, 'textContent', {
+      configurable: true,
+      get() {
+        if (!el.childNodes || !el.childNodes.length) return el._text || '';
+        return el.childNodes.map(n => n.nodeType === 3 ? n.nodeValue : (n.textContent || '')).join('');
+      },
+      set(v) {
+        el._text = String(v ?? '');
+        base.textContent = el._text;
+        el.childNodes = el._text ? [doc.createTextNode(el._text)] : [];
+        el.childNodes.forEach(n => { n.parentNode = el; n.parentElement = el; });
+        syncChildren();
+      }
+    });
+    Object.defineProperty(el, 'innerHTML', {
+      configurable: true,
+      get() { return base.innerHTML; },
+      set(v) {
+        base.innerHTML = v;
+        el.children = base.children;
+        el.childNodes = el.children.slice();
+      }
+    });
+    el.querySelectorAll = sel => base.querySelectorAll(sel);
+    el.querySelector = sel => base.querySelector(sel);
+    el.setAttribute = (k, v) => base.setAttribute(k, v);
+    el.getAttribute = k => base.getAttribute(k);
+    el.removeAttribute = k => base.removeAttribute(k);
+    el.hasAttribute = k => base.hasAttribute(k);
+    el.matchesSelector = sel => base.matchesSelector(sel);
+    Object.defineProperty(el, 'id', {
+      configurable: true,
+      get() { return base.id; },
+      set(v) { base.id = v; }
+    });
+    el.closest = sel => {
+      let cur = el;
+      while (cur) {
+        if (typeof cur.matchesSelector === 'function' && cur.matchesSelector(sel)) return cur;
+        cur = cur.parentNode || cur.parentElement;
+      }
+      return null;
+    };
+    return el;
+  };
+
+  const chatRoot = doc.createElement('div');
+  chatRoot.setAttribute('id', 'chat');
+  doc.body.appendChild(chatRoot);
+
+  const mes = doc.createElement('div');
+  mes.setAttribute('class', 'mes');
+  mes.setAttribute('mesid', '0');
+  mes.setAttribute('is_user', 'false');
+  const mesText = doc.createElement('div');
+  mesText.setAttribute('class', 'mes_text');
+  mes.appendChild(mesText);
+  chatRoot.appendChild(mes);
+
+  let mesTextInnerHtmlWrites = 0;
+  const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(mesText, 'innerHTML');
+  Object.defineProperty(mesText, 'innerHTML', {
+    configurable: true,
+    get() { return origInnerHtmlDesc.get.call(mesText); },
+    set(v) {
+      mesTextInnerHtmlWrites += 1;
+      origInnerHtmlDesc.set.call(mesText, v);
+    }
+  });
+
+  const pProse = doc.createElement('p');
+  pProse.appendChild(doc.createTextNode('你在皇家学院书库翻开了《丝特拉纪事》。'));
+  const pShelfResidue = doc.createElement('p');
+  pShelfResidue.appendChild(doc.createTextNode('皇家史馆｜《丝特拉纪事》'));
+  const pReadResidue = doc.createElement('p');
+  pReadResidue.appendChild(doc.createTextNode('丝特拉纪事'));
+  const pFakeResidue = doc.createElement('p');
+  pFakeResidue.appendChild(doc.createTextNode('旧纪失传伪书'));
+  const thDiv = doc.createElement('div');
+  thDiv.setAttribute('class', 'TH-render');
+  const thIframe = doc.createElement('iframe');
+  thIframe.setAttribute('data-th-keep', '1');
+  thDiv.appendChild(thIframe);
+
+  mesText.appendChild(pProse);
+  mesText.appendChild(pShelfResidue);
+  mesText.appendChild(pReadResidue);
+  mesText.appendChild(pFakeResidue);
+  mesText.appendChild(thDiv);
+
+  const monsterEntry = {
+    codexId: 'creature:余烬跳火',
+    name: '余烬跳火',
+    subkind: 'monster',
+    domain: 'monster',
+    category: '元素魔物',
+    content: '外观特征: 跳动火球。'
+  };
+  const rawChat = [{
+    is_user: false,
+    is_system: false,
+    mes: '你在皇家学院书库翻开了《丝特拉纪事》。\n<books_info>魔物|余烬跳火|外观特征</books_info>\n<world_book_shelf>皇家史馆｜《丝特拉纪事》</world_book_shelf>\n<world_book_read>丝特拉纪事</world_book_read'
+  }];
+
+  const host = {
+    document: doc,
+    frames: [],
+    localStorage: { getItem: () => null, setItem: () => {} },
+    SillyTavern: { getContext: () => ({ chat: rawChat }) }
+  };
+  host.top = host;
+  host.parent = host;
+
+  const floorShelfDto = {
+    floor: 0,
+    mode: 'city',
+    siteName: '皇家史馆',
+    shelfIds: ['002'],
+    items: [{
+      id: '002',
+      codexId: 'book:["","002","丝特拉纪事"]',
+      name: '丝特拉纪事',
+      category: '历史地理-人物传记',
+      infoTier: '典藏',
+      isPeriodical: false,
+      bindingName: '皇家史馆铅印本',
+      bindingQuality: '稀有',
+      publicSummary: '帝国皇家史馆根据第一次位面战争末期的残存军报编纂的写实传记。',
+      purchasable: false,
+      unlocked: true
+    }],
+    readEligibleIds: ['002'],
+    readItems: [{
+      id: '002',
+      codexId: 'book:["","002","丝特拉纪事"]',
+      name: '丝特拉纪事',
+      aliases: ['丝特拉传记'],
+      category: '历史地理-人物传记',
+      infoTier: '典藏',
+      contentMode: 'fixed_canon',
+      isPeriodical: false,
+      chapterCount: 4,
+      unlocked: true
+    }]
+  };
+
+  const openCodexCalls = [];
+  const api = {
+    store: {
+      getPrefs: () => ({ modTextFloat: true, modCreature: true, fontScale: 1.1, weatherBracket: '『』' }),
+      getSnapshot: () => ({ currentSubRegion: { base: { label: '晴朗' } } }),
+      subscribe: () => () => {}
+    },
+    domains: {
+      getCatalog: d => (d === 'creature'
+        ? { all: [monsterEntry], enabled: [monsterEntry], byName: { '余烬跳火': monsterEntry } }
+        : { all: [], enabled: [], byName: {} }),
+      getEvaluatedState: d => (d === 'creature'
+        ? { enabled: true, all: [monsterEntry], candidates: [], pickedIds: [], unlocked: { 'creature:余烬跳火': true } }
+        : { enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex: () => ({ unlocked: { 'creature:余烬跳火': true, '002': true }, fragmentLights: {}, imageUnmasked: {} }),
+      getFloorBookShelf: () => floorShelfDto,
+      getBookShopIntent: () => null,
+      resolveFloorBookReadItems: (_f, titles) => floorShelfDto.readItems.filter(it => titles.includes(it.name))
+    }
+  };
+
+  const ctrl = createTextFloatController(host, {
+    api,
+    onOpenCodex: (id, domain) => openCodexCalls.push([id, domain])
+  });
+
+  try {
+    // Phase 1: Streaming unclosed <world_book_read> -> skipped cleanly, zero banners mounted, iframe untouched
+    ctrl.scanNow('book-read-phase-1-streaming-unclosed');
+    assert.strictEqual(mesTextInnerHtmlWrites, 0, 'Phase 1: zero mesText.innerHTML writes');
+    assert.strictEqual(mesText.querySelector('.aw-book-read-banner'), null, 'Phase 1: unclosed stream must not mount half-baked banner');
+    assert.strictEqual(mesText.querySelector('.TH-render').querySelector('iframe'), thIframe, 'Phase 1: TH-render iframe preserved');
+
+    // Phase 2: Stream finishes with valid 丝特拉纪事 + hallucinated/lost 旧纪失传伪书
+    rawChat[0].mes = '你在皇家学院书库翻开了《丝特拉纪事》。\n<books_info>魔物|余烬跳火|外观特征</books_info>\n<world_book_shelf>皇家史馆｜《丝特拉纪事》</world_book_shelf>\n<world_book_read>丝特拉纪事</world_book_read>\n<world_book_read>旧纪失传伪书</world_book_read>';
+    ctrl.scanNow('book-read-phase-2-settled');
+
+    assert.strictEqual(mesTextInnerHtmlWrites, 0, 'Phase 2: steady mount performs zero mesText.innerHTML writes');
+    assert.strictEqual(mesText.querySelector('.TH-render'), thDiv, 'Phase 2: .TH-render node identity ===');
+    assert.strictEqual(mesText.querySelector('.TH-render').querySelector('iframe'), thIframe, 'Phase 2: .TH-render iframe identity ===');
+    assert.ok(mesText.querySelector('.aw-books-info-banner'), 'Phase 2: coexisting <books_info> banner mounted');
+    assert.ok(mesText.querySelector('.aw-book-shelf-card'), 'Phase 2: coexisting <world_book_shelf> card mounted');
+
+    const banners = mesText.querySelectorAll('.aw-book-read-banner');
+    assert.strictEqual(banners.length, 1, 'Phase 2: mounts exactly 1 valid banner and drops hallucinated book');
+    const banner = banners[0];
+    assert.strictEqual(banner.getAttribute('data-aw-book-id'), '002');
+    assert.strictEqual(banner.style.getPropertyValue('--aw-font-scale'), '1.1', 'Phase 2: syncs --aw-font-scale');
+    assert.ok(banner.innerHTML.includes('典籍展卷') && banner.innerHTML.includes('《丝特拉纪事》') && banner.innerHTML.includes('4 节正文章节已收录图鉴') && banner.innerHTML.includes('翻阅真本 ▸'));
+    assert.strictEqual(/[\u{1F300}-\u{1FAFF}]/u.test(banner.innerHTML), false, 'Phase 2: zero colored emoji');
+    assert.strictEqual(mesText.textContent.includes('旧纪失传伪书'), false, 'Phase 2: stripped bare residue of rejected tag removed');
+    assert.ok(pProse.textContent.includes('你在皇家学院书库翻开了《丝特拉纪事》。'), 'Phase 2: narrative prose mention untouched');
+
+    // Click and keyboard Enter/Space trigger opts.onOpenCodex('002', 'book')
+    banner.onclick({ stopPropagation() {} });
+    banner.onkeydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    banner.onkeydown({ key: ' ', preventDefault() {}, stopPropagation() {} });
+    assert.deepStrictEqual(openCodexCalls, [['002', 'book'], ['002', 'book'], ['002', 'book']]);
+
+    // Phase 3: Message edit retracts <world_book_read> while keeping <books_info> & <world_book_shelf>
+    rawChat[0].mes = '你在皇家学院书库翻开了《丝特拉纪事》。\n<books_info>魔物|余烬跳火|外观特征</books_info>\n<world_book_shelf>皇家史馆｜《丝特拉纪事》</world_book_shelf>';
+    ctrl.scanNow('book-read-phase-3-edit-retract');
+
+    assert.strictEqual(mesTextInnerHtmlWrites, 0, 'Phase 3: retract performs zero mesText.innerHTML writes');
+    assert.strictEqual(mesText.querySelectorAll('.aw-book-read-banner').length, 0, 'Phase 3: retracted <world_book_read> removes banner');
+    assert.ok(mesText.querySelector('.aw-books-info-banner'), 'Phase 3: sibling <books_info> banner intact');
+    assert.ok(mesText.querySelector('.aw-book-shelf-card'), 'Phase 3: sibling <world_book_shelf> card intact');
+    assert.strictEqual(mesText.querySelector('.TH-render').querySelector('iframe'), thIframe, 'Phase 3: .TH-render iframe identity ===');
+  } finally {
+    ctrl.destroy();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

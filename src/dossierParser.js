@@ -98,7 +98,7 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
       } else if (!token[0].endsWith('/>')) stack.push(tag);
       if (!stack.length) visible += ' ';
     } else if (!stack.length) {
-      if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info' || tag === 'world_book_shelf')) {
+      if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info' || tag === 'world_book_shelf' || tag === 'world_book_read')) {
         disclosure = token[0].startsWith('</') ? null : tag;
         visible += token[0];
       } else if (tag === 'gametxt') {

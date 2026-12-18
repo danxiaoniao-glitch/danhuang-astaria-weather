@@ -274,6 +274,84 @@ function getAwTextFloatCss() {
       color: #5c4935;
     }
 
+    .aw-book-read-banner {
+      box-sizing: border-box;
+      width: 100%;
+      margin: 8px 0 6px;
+      padding: 7px 12px 7px 13px;
+      border-radius: 5px;
+      border: 1px solid rgba(139, 115, 85, 0.36);
+      border-left: 3px solid var(--aw-book-brass, #967238);
+      background: var(--aw-book-paper, #faf5ea);
+      color: var(--aw-book-ink, #2b2117);
+      text-shadow: none;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+      font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
+      line-height: 1.5;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .aw-book-read-banner * {
+      text-shadow: none;
+    }
+    .aw-book-read-banner:hover,
+    .aw-book-read-banner:focus-visible {
+      border-color: var(--aw-book-brass, #967238);
+      background: #f6eedf;
+      box-shadow: 0 3px 11px rgba(0, 0, 0, 0.18);
+      outline: none;
+    }
+    .aw-br-banner-main {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .aw-br-banner-seal {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: 0 0 auto;
+      padding: 1px 7px;
+      border-radius: 3px;
+      border: 1px solid rgba(150, 114, 56, 0.45);
+      background: rgba(150, 114, 56, 0.12);
+      color: #6b4914;
+      font-size: calc(10.5px * var(--aw-font-scale, 1));
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .aw-br-banner-title {
+      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--aw-book-ink, #2b2117);
+      overflow-wrap: anywhere;
+    }
+    .aw-br-banner-meta {
+      font-size: calc(11px * var(--aw-font-scale, 1));
+      color: var(--aw-book-muted, #6f5d47);
+      overflow-wrap: anywhere;
+    }
+    .aw-br-banner-cta {
+      flex: 0 0 auto;
+      font-size: calc(11px * var(--aw-font-scale, 1));
+      font-weight: 700;
+      color: #7a5822;
+      white-space: nowrap;
+    }
+    .aw-book-read-banner:hover .aw-br-banner-cta {
+      color: #5a3d10;
+    }
+
   `;
 }
 
