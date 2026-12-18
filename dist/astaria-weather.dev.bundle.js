@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-9b824a27';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-eabd9217';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -9777,18 +9777,17 @@ function evaluateCreature(creature, context = {}) {
 
 const WORLD_APPEAR_RULE_TEXT = [
   '[生态远景候选]',
-  '下方列表格式为「分类|名字|远景钩子|条目解锁状态|解锁:名已/未/貌已/未」；名指真名、貌指外观，必须按标记区分系统识别名与角色已知真名。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
+  '分类|名字|[钩子|]状态|解锁:名/貌。识别名非角色已知真名。仅场景契合且未解锁时随文写 <world_appear>名字</world_appear>；勿强提，未近观勿细写未知特征。'
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT = [
   '[图鉴渐进披露规则]',
-  '仅当剧情中角色真实观察、接触、交手或验证到本轮任一生物或植物卡片中标注「尚未解锁」的小标题所对应的具体表现时（仅口头提及或道听途说不算），在正文推进至合适处声明：',
+  '仅当场验证本轮生物/植物卡未解锁项的具体表现后随文声明（口头提及或耳闻不算），勿编造、勿转述未知或重复已解锁。',
   '<books_info>',
-  '条目名|尚未解锁列表中的准确小标题',
-  '</books_info>',
-  '可先描写角色当场能够观察的表象，再按准确小标题声明；不得凭空编造表象、转述尚未知晓的档案细节，或重复声明已解锁项目。'
+  '条目名|准确小标题',
+  '</books_info>'
 ].join('\n');
 
-const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁，请按照正文推演情况用声明披露，不得自己编造。';
+const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁（???）';
 
 function disclosureFragmentTitle(fragment) {
   const index = /^(?:ability|drop)_(\d+)$/.exec(fragment.key);
@@ -10330,8 +10329,9 @@ function parsePhenomenaEntries(source) {
   });
 }
 
-function formatPhenomenonCue(entry) {
-  return [`【现象】${entry.name}（${entry.categoryLabel}·${entry.severityLabel}）`,
+function formatPhenomenonCue(entry, pair) {
+  const name = pair?.open && pair.close ? `${pair.open}${entry.name}${pair.close}` : entry.name;
+  return [`【现象】${name}（${entry.categoryLabel}·${entry.severityLabel}）`,
     entry.summary && `景象: ${entry.summary}`, entry.hook && `叙事钩子: ${entry.hook}`].filter(Boolean).join('\n');
 }
 
@@ -13713,16 +13713,16 @@ const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
-const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
-const STORY_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写天气或遭遇时以玩家正文为先；否则天色、气温体感、风湿与当轮天象必须严格以 <weather_current> 为准，严禁沿用旧楼层 <tp> 或自行推演覆盖。';
-const CREATURE_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写遭遇时以玩家正文为先。';
+const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅作环境氛围，勿扭转主角情绪或打断主线。';
+const STORY_YIELD_RULE = '玩家当楼明示改写天气/遭遇时以玩家为准；否则天色与天象严格用 <weather_current>，勿沿用旧 <tp>。';
+const BRIDGE_CONTINENT_BRIEF = '他地传讯/远望参照，勿播报:';
 function resolveCreatureYieldRule(snapshot, pureChassisMode = false) {
   if (pureChassisMode) return '';
   const hasWeatherChassis = Boolean(
     snapshot && snapshot.awaitingWorldTime !== true && snapshot.timeProvisional !== true
     && snapshot.timeSource !== 'seed-fallback' && snapshot.time && snapshot.location && snapshot.currentRegion
   );
-  return hasWeatherChassis ? CREATURE_YIELD_RULE : STORY_YIELD_RULE;
+  return hasWeatherChassis ? '' : STORY_YIELD_RULE;
 }
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
@@ -13730,8 +13730,8 @@ const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 const OCCULT_SYSTEM_KEY = '__astaria_occult_system_enabled__';
 const OCCULT_CHAT_KEY = 'astaria_occult_system_enabled';
 
-const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
-const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
+const REALISM_RULE_ATMOSPHERE = '[天象] 仅作氛围与非战斗互动，勿擅改战斗数值或造绝境。';
+const REALISM_RULE_BETA = '[天象·写实] 据实演算天气对剧情、状态、探索及战斗的影响（伤害、遮蔽、体耗或探索机遇）；可致伤亡或逆转，因果须公正自洽，禁无端秒杀。';
 
 // Only booleans override the fallback, which is evaluated lazily.
 function resolveOccultSystemEnabled(vars, fallback) {
@@ -13886,7 +13886,7 @@ function buildPureChassisPrompt(snapshot, phenologyInput, projectionText) {
   const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc, sanctuary);
   const provisional=bridgeTimeMode(snapshot)==='provisional';
   const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
-  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与现象蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n纯底盘留白：读数仅表倾向，异变与遭遇自由推演，勿套外部词条。\n</weather_current>`;
 }
 
 function estimateTextTokens(text) {
@@ -13945,7 +13945,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
     let key = section;
     if (section === 'atmosBase') {
       if (inPhenomenon || value === PHENOMENON_DIRECTOR_BOUNDARY || value.startsWith('现象监测：') || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
-      else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
+      else if (value.startsWith('本区各子区实况:') || value.startsWith(BRIDGE_CONTINENT_BRIEF)) key = 'brief';
     }
     chunks[key] += line;
     if (value === '</weather_lore>' || value === '</memo_page_shown>') section = 'atmosBase';
@@ -13998,7 +13998,7 @@ function formatPhenomenonForPrompt(entry, continued, pair) {
   // The six built-in fallback prototypes have no book entry; retain their sensory-only contract.
   if (!entry.rule) return entry.summary || '';
   if (continued) return `续效：【现象】${pair.open}${entry.name}${pair.close}仍在持续，沿用前文景象与设定。`;
-  return formatPhenomenonCue(entry);
+  return formatPhenomenonCue(entry, pair);
 }
 
 function buildPromptResult(snapshot, extraOpts) {
@@ -14027,7 +14027,7 @@ function buildPromptResult(snapshot, extraOpts) {
   lines.push('<weather_current>');
   const timeMode=bridgeTimeMode(snapshot);
   const provisional=timeMode==='provisional';
-  if(timeMode==='confirmed')lines.push(specialWeatherOff ? '[系统接管声明] 依本栏天气描写，严禁推翻重抽。' : '[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  if(timeMode==='confirmed')lines.push('[系统接管] 依本栏描写，勿推翻。');
   else if(provisional)lines.push('以下由参考日期推算的天色、节日、月相与其他环境变化均为背景参考。');
   const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
   const shortDay = String(t.weekday || '').replace(/^星期/, '周');
@@ -14117,7 +14117,7 @@ function buildPromptResult(snapshot, extraOpts) {
       })
     : [];
   if (otherBriefs.length) {
-    lines.push(`全大陆此刻简况(仅他地传讯/远望参照勿播报):${otherBriefs.join('|')}`);
+    lines.push(`${BRIDGE_CONTINENT_BRIEF}${otherBriefs.join('|')}`);
   }
 
   const bPair = resolveWeatherBracket(opt.bracketPair);
@@ -14130,7 +14130,7 @@ function buildPromptResult(snapshot, extraOpts) {
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
   if (!specialWeatherOff || phenomenonText) {
-    lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
+    lines.push(`天象与现象名用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   }
   if (phenomenonText) {
     lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
@@ -14138,16 +14138,14 @@ function buildPromptResult(snapshot, extraOpts) {
       probability: opt.phenology?.probabilities?.[phenology.id], weight: opt.phenology?.auditPickedWeight,
       text: `${phenomenonText}\n${PHENOMENON_DIRECTOR_BOUNDARY}` });
   }
-  if(opt.phenology?.aftermathCue)lines.push(opt.phenology.aftermathCue);
+  const { aftermathCue, picked } = opt.phenology || {};
+  if (aftermathCue) lines.push(picked?.name
+    ? aftermathCue.replace(`：${picked.name}过后`, () => `：${bPair.open}${picked.name}${bPair.close}过后`)
+    : aftermathCue);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const fullDeliveredNames = [];
 
-  for (const sr of (!specialWeatherOff && includeSubBrief) ? subList : []) {
-    const entry = sr.special?.entry;
-    if (!entry || sr.isHere || sr.id === loc.subRegionId || triggeredEntries.some(e => e.name === entry.name)) continue;
-    triggeredEntries.push(entry);
-  }
   if (triggeredEntries.length > 0) {
     lines.push('');
     lines.push('<weather_lore>');
@@ -14158,8 +14156,7 @@ function buildPromptResult(snapshot, extraOpts) {
       fullDeliveredNames.push(e.name);
       if (auditItems) {
         const existing = auditItems.find(row => row.domain === 'weather' && row.name === e.name);
-        if (existing) existing.fragments.push(lines.at(-1));
-        else auditWeather(e, lines.at(-1), 'here', 'regional_brief');
+        existing?.fragments.push(trimmed);
       }
     }
     lines.push('</weather_lore>');
@@ -15448,7 +15445,7 @@ function buildRegionalRumorPrompt(rows = [], { regionId = '', subRegionId = '', 
   });
   return [
     `【区域生态名录·客观背景】（${[place, context].filter(Boolean).join('｜')}）`,
-    '边界：仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀；不强制遭遇或出<world_appear>/<books_info>，严禁补写未解锁能力、弱点或隐藏材料。',
+    '边界：仅供告示板/酒桌/委托/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>/<books_info>。',
     ...lines
   ].join('\n');
 }
@@ -15493,7 +15490,7 @@ function buildCreatureEcologySlice(entry, snapshot, seed = '', allowedIndices = 
   if (compact) return `生态动向：${actions}`;
   const context = [weather && `天气=${weather}`, period && `时段=${period}`].filter(Boolean).join('，') || '当前天气与时段未明确';
   const camera = ['镜头A·声息先至', '镜头B·局部特写与天光交织', '镜头C·周边连锁反应', '镜头D·鲜活遗痕与远影留白'][Math.floor(rand01(`ecology-camera:${seed}:${entry.codexId || entry.name}`) * 4)];
-  return `生态动态切面（供模型参考发散，${context}）：可选生态池（14类）按需不展开；本轮仅取${actions}；${camera}。自由编排，不强制事件、遭遇或解锁，不泄露未解锁机制，避免复读。`;
+  return `生态动态切面（${context}）：可选生态池（14类）取${actions}；${camera}。供自由编排，勿强推事件/遭遇/解锁或泄密。`;
 }
 
 function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[],stateLabel='',ecologyState=''}={}) {
@@ -15525,7 +15522,8 @@ function buildCompanionPrompt(rows = [], observe) {
   if(!rows.length)return '';
   const lines=rows.map(entry=>`- 【${entry.classification||'伴生生灵'}｜${entry.name||'???'}】（${entry.sizeClass||'常规'}｜常见于当前场景）：${compactCreatureText(entry.fields?.['外形']||entry.fields?.['外观特征']||entry.summary||'一闪而过的自然身影')}`);
   if (observe) rows.forEach((entry, index) => observe(entry, lines[index]));
-  return ['[日常伴生风物 · 生活气息点缀]','当前场景周遭自然存在着以下无害伴生生灵（可同框融于环境细节，非敌对遭遇）：',...lines,'叙事边界：仅作市井/居所的自然背景生灵顺带入镜（1~2句神态点缀即可），除非角色主动逗弄或上前互动，切勿强行打断当前主线对话抢戏；未深交前不直接透底隐藏能力与炼金材料价值。'].join('\n');
+  return ['[日常伴生风物 · 无害生灵]', ...lines,
+    '边界：非敌对遭遇；未主动互动仅点缀1~2句，勿打断主线；未深交勿透隐藏能力或材料价值。'].join('\n');
 }
 
 function hasCreatureApproachIntent(text, entry) {
@@ -15544,9 +15542,10 @@ function hasCreatureApproachIntent(text, entry) {
   });
 }
 
-const CREATURE_PROMPT_RULE = '【生态认知与防超游铁律】以下为当前场景生灵的图鉴解锁态。严禁在<gametxt>与NPC台词中剧透未解锁(???)设定或照抄后台底稿。';
-const CREATURE_BLUE_RULE = '[规则: 仅使用已列情报；角色/图鉴面板遇 ??? 字段原样填 ???，正文被问及须表现未知，严禁脑补]';
-const CREATURE_LOCKED_TITLES_MARKER = '尚未解锁小标题';
+const CREATURE_PROMPT_RULE = '【图鉴解锁态】严禁在正文/<gametxt>/面板剧透未解锁(???)或照抄后台底稿。';
+const CREATURE_BLUE_RULE = '[仅用已列情报；??? 原样保持，勿脑补]';
+const CREATURE_PASSIVE_BOUNDARY = '- 被动提及：仅谈资/见闻，勿凭空在场。';
+const CREATURE_LOCKED_TITLES_MARKER = '未解锁小标题';
 const CREATURE_COMPACT_LABELS = { definition: '定位', habitat: '栖息', ecology: '习性', taming: '驯养', occultProperty: '神秘学定性' };
 const CREATURE_COMPACT_GROUPS = [['ability', '能力', '项'], ['drop', '材料', '种']];
 
@@ -15596,19 +15595,20 @@ function buildNearCreaturePrompt(entry, pair, litKeys, { occultEnabled = true } 
   if (unlitAbilities.length) unlitModeling.push(`未亮能力：${unlitAbilities.join(' | ')}`);
   const backendLines = unlitModeling.length
     ? [
-        '【后台建模参考】（仅首次按<角色生成>构建<char_info>换算五维、体长与技能倾向时参考，不生成<char_info>则忽略；严禁在正文、<gametxt>或面板照抄原话及剧透未解锁弱点与生态秘密）：',
+        '【后台建模参考】（仅首次生成<char_info>换算用；勿照抄正文/剧透弱点）：',
+        '按<角色生成>换算五维/体长/技能倾向；勿泄未亮生态。',
         `- 未亮底稿：${unlitModeling.join('｜')}`
       ]
     : [];
   return [
     `[生灵：${pair.open}${entry.name}${pair.close}（近距遭遇）]`,
     `解锁:名已/貌${lit.has('appearance') ? '已' : '未'}`,
-    '【前台可见事实】（图鉴当前仅点亮以下项，正文叙事仅限在此范围内表现）：',
+    '【前台可见事实】（正文仅限已点亮项）：',
     `- 基础：${entry.classification || entry.category} · ${entry.lifeLevel?.text || '???'} | 体型：${visible('size')} | 栖息地：${visible('habitat')}`,
     `- 外形：${visible('appearance')}`,
     `- 已明维度：${known.join(' | ') || '无'}`,
     lockedTitles.length
-      ? `- ${CREATURE_LOCKED_TITLES_MARKER}（均保持 ??? 严禁脑补；仅当场真实观察/交手验证时按此准确小标题声明<books_info>）：${lockedTitles.join(' / ')}`
+      ? `- ${CREATURE_LOCKED_TITLES_MARKER}（保持 ???；仅当场验证后按小标题声明<books_info>）：${lockedTitles.join(' / ')}`
       : '- 未明遮罩：无',
     ...backendLines
   ].join('\n');
@@ -15620,7 +15620,7 @@ function buildCreatureBluePrompt(entry, litKeys, { unlocked = true, publicMateri
   if (!fragments.some(item => lit.has(item.key))) {
     return [`[生灵：${entry.name}（传闻局部认知）] 解锁:名${unlocked ? '已' : '未'}/貌未`,
       `- 公开传闻：${creaturePublicSummary(entry, null, publicMaterials)}`,
-      '- 仅限耳闻；能力、弱点及隐藏材料未知(???)，禁凭传闻声明<books_info>。'].join('\n');
+      '- 耳闻：能力/弱点/隐藏材料为 ???；不出<books_info>。'].join('\n');
   }
   const full = fragments.length > 0 && fragments.every(item => lit.has(item.key));
   const include = item => lit.has(item.key);
@@ -15638,15 +15638,14 @@ function buildCreatureBluePrompt(entry, litKeys, { unlocked = true, publicMateri
   }
   const lockedTitles = fragments.filter(item => !include(item)).map(disclosureFragmentTitle);
   if (lockedTitles.length) {
-    lines.push(`- ${CREATURE_LOCKED_TITLES_MARKER}（未知=???）：${lockedTitles.join(' / ')}`);
+    lines.push(`- ${CREATURE_LOCKED_TITLES_MARKER}（未知=???，问及仍未知）：${lockedTitles.join(' / ')}`);
   }
   return [
     `[生灵：${entry.name}（${full ? '全量解析100%' : '传闻局部认知'}）]`,
     `解锁:名${unlocked === false ? '未' : '已'}/貌${lit.has('appearance') ? '已' : '未'}`,
     '- 前台可用设定：',
     ...lines,
-    ...(unlocked === false ? ['- 当前仅为提及触发的基础收录，不代表已近观或在场。'] : []),
-    `- 叙事许可：${full ? '已掌握生态全貌，允许在叙事、战术博弈与驯养拆解中自然调用' : '未列明项仍为 ???，不可越界'}`
+    ...(unlocked === false ? ['- 仅提及，非已近观或在场。'] : [])
   ].join('\n');
 }
 
@@ -15685,7 +15684,7 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
       if (!byTier.has(tier)) byTier.set(tier, []);
       byTier.get(tier).push(name);
     }
-    const lines = [`[命定名录·${category}(Tier ${tierRange}全集) | 仅亮真名与阶位，未解锁详情禁剧透]:`,
+    const lines = [`[命定名录·${category}(Tier ${tierRange}全集) | 仅真名与阶位]:`,
       ...Array.from(byTier, ([tier, names]) => `T${tier}: ${names.join('、')}`)];
     // A catalogue request alone does not confer protection on any of its members.
     const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -15704,7 +15703,7 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
     const identified = candidates.filter(({ name }) => explicitNames.has(name.normalize('NFKC')));
     if (identified.length === 1) {
       lines.push(`[核心锁定：${identified[0].name}（命定生态锚点·三道锁激活）]`,
-        '- 铁律：此个体受世界线核心保护。前台仅暴露[真名/生命层级]；严禁私自覆写其生命层级与本质，未满足剧情前置条件前，严禁强行完杀、驯化或爆出核心材料。');
+        '- 核心保护：前台仅真名/阶位；禁改阶位/本质；未满足剧情前置，禁强杀、驯化或掉落核心材料。');
     }
     return lines.join('\n');
   }
@@ -15728,7 +15727,7 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
     [candidates[index], candidates[pick]] = [candidates[pick], candidates[index]];
   }
   const names = candidates.slice(0, limit).sort(compare).map(({ name, tier }) => `${name}(T${tier})`);
-  return `[检索小抄·${category}(Tier ${tierRange}抽样) | 仅作传闻/目录提及，无蓝灯档案者禁编造生态与能力细节]:\n${names.join(' / ')}`;
+  return `[检索小抄·${category}(Tier ${tierRange}抽样) | 仅作传闻/目录，未知勿编]:\n${names.join(' / ')}`;
 }
 
 function buildCreatureNearEvent(name, floor, entries = []) {
@@ -15739,30 +15738,35 @@ function buildCreatureNearEvent(name, floor, entries = []) {
 function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
   const lines = candidates.filter(row => row?.entry?.name).map(row => {
     const entry = row.entry;
-    const hookText = (row.hook || creatureSelectRemoteHook(entry, hookCtx)).text;
+    // A supplied hook may be the only description (e.g. plants). Omit it only when already rendered in this scene.
+    const hookColumn = row.hookInScene === true ? [] : [(row.hook || creatureSelectRemoteHook(entry, hookCtx)).text];
     const state = row.unlocked ? '已解锁' : '尚未解锁';
     const nameUnlocked = row.nameUnlocked === undefined ? Boolean(row.unlocked) : row.nameUnlocked === true;
     const appearanceUnlocked = row.appearanceUnlocked === undefined ? Boolean(row.unlocked) : row.appearanceUnlocked === true;
     const nameState = nameUnlocked ? '已' : '未';
     const appearanceState = appearanceUnlocked ? '已' : '未';
     const anonymousPlant = entry.subkind === 'plant' && !nameUnlocked;
-    return `${anonymousPlant ? '植物' : entry.category || entry.classification || '生物'}|${anonymousPlant ? plantRemoteKey(entry) : entry.name}|${hookText}|${state}|解锁:名${nameState}/貌${appearanceState}`;
+    return [anonymousPlant ? '植物' : entry.category || entry.classification || '生物',
+      anonymousPlant ? plantRemoteKey(entry) : entry.name, ...hookColumn, state, `解锁:名${nameState}/貌${appearanceState}`].join('|');
   });
   const remoteRule = candidates.some(row => row?.entry?.subkind === 'plant' && !(row.nameUnlocked ?? row.unlocked))
-    ? '\n植物的「远植-」编号仅用于标签，声明时原样填入名字栏，正文只写远景，不写编号或真名。' : '';
+    ? '\n远植编号仅原样填入标签；正文只写远景，勿写编号或真名。' : '';
   return lines.length ? `${WORLD_APPEAR_RULE_TEXT}${remoteRule}\n${lines.join('\n')}` : '';
 }
 function appendCreatureBlueLines(prompt, lines) {
   if (!lines.length) return prompt;
-  const boundary = '- 被动提及只作谈资、见闻或既有在场对象描写，不得凭空刷新魔物。';
   const rumorsOnly = lines.every(line => line.includes('\n- 公开传闻：'));
-  const text = [rumorsOnly ? '' : CREATURE_BLUE_RULE, boundary, ...lines].filter(Boolean).join('\n');
+  const text = [rumorsOnly ? '' : CREATURE_BLUE_RULE, CREATURE_PASSIVE_BOUNDARY, ...lines].filter(Boolean).join('\n');
   const body = prompt.replace(`\n${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`, '\n</creature_ecology>');
   return body ? body.replace('</creature_ecology>', () => `${text}\n</creature_ecology>`)
     : `<creature_ecology>\n${rumorsOnly ? '' : `${CREATURE_PROMPT_RULE}\n`}${text}\n</creature_ecology>`;
 }
+function hasCreatureLockedSections(prompt = '') {
+  return prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT) || prompt.split('\n').some(line =>
+    line.startsWith(`- ${CREATURE_LOCKED_TITLES_MARKER}（`) || line.startsWith(`- 尚${CREATURE_LOCKED_TITLES_MARKER}（`));
+}
 function appendCreatureDisclosureRule(prompt) {
-  return (prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT) || prompt.includes(CREATURE_LOCKED_TITLES_MARKER)) && !prompt.includes(BOOKS_INFO_RULE_TEXT)
+  return hasCreatureLockedSections(prompt) && !prompt.includes(BOOKS_INFO_RULE_TEXT)
     ? prompt.replace('</creature_ecology>', () => `${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`) : prompt;
 }
 function buildCreaturePrompt(entry, bracketPair, opts = {}) {
@@ -15773,7 +15777,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   else if (entry) sections.push([
     '[生灵：???（远景掠影）]',
     `- 前台可见：外形(${entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动'}) | 体型(远处难以判明) | 栖息地(仅见当前地点痕迹)`,
-    '- 认知限制：解锁状态=真名未解锁/外观特征未解锁；仅参考远景轮廓，不代表已近观或正式收录；其余维度全未知(???)，严禁点破真名、能力或触发<char_info>。'
+    '- 认知限制：解锁:名未/貌未；仅远景轮廓，非已近观或收录；其余 ???，勿点破真名/能力或触发<char_info>。'
   ].join('\n'));
   if (entry && !revealed && opts.wildSighting !== false && entry.subkind !== 'plant') {
     const ecologySlice = buildCreatureEcologySlice(entry, opts.snapshot, opts.ecologySeed || '');
@@ -15790,7 +15794,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     blues.push(line);
     opts.observe?.(known, line, 'green_light');
   }
-  if (blues.length) sections.push([CREATURE_BLUE_RULE, ...blues].join('\n'));
+  if (blues.length) sections.push([CREATURE_BLUE_RULE, CREATURE_PASSIVE_BOUNDARY, ...blues].join('\n'));
   if (opts.worldAppearCandidates?.length) sections.push(buildWorldAppearPrompt(opts.worldAppearCandidates, opts.hookCtx));
   if (opts.nearDisclosure) sections.push(opts.nearDisclosure);
   if (opts.query) {
@@ -17640,7 +17644,19 @@ function selectBookBinding(entry, location) {
 const BOOK_POOL_READ_TAG_RE = /<world_book_read\b[^>]*>([\s\S]*?)<\/world_book_read\s*>|&lt;world_book_read\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_read\s*&gt;/gi;
 const BOOK_POOL_ESCAPED_HIDDEN_RE = /&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
 const BOOK_JOURNAL_KEY = 'astaria_domain_book_journal_v1';
-const bookPoolLostTomeRestriction = '限令：本书已失传，仅限书名、传闻或残迹提及（书店/报摊不可售卖，严禁虚构直接买到整本或原文全文复述）；玩家提起书名不代表在场 NPC 知道此书，除非公开定义中明确世人皆闻其名或剧情已有铺垫，否则旁人/NPC 默认不识此书，严禁借玩家提及顺口科普或全知接话。';
+const bookPoolLostTomeRestriction = '限令：本书已失传，仅可提及书名/传闻/残迹（不可售、勿复述原文）；默认旁人不知此书，勿借玩家提及顺口科普。';
+const bookPoolReadablePrefix = '【可翻阅】';
+
+function bookPoolReadRule(name, scope = '') {
+  return `翻阅点亮：${scope}实际翻阅后在对应段落后立即输出 <world_book_read>${name}</world_book_read>（勿拖末尾，仅提及不出）。`;
+}
+
+function bookPoolWrapPassive(lines) {
+  const readRule = lines.some(line => line.startsWith(bookPoolReadablePrefix))
+    ? bookPoolReadRule('书名', `仅限标有${bookPoolReadablePrefix}的书，`)
+    : '';
+  return ['<world_books>', '仅谈资/参考，未辨明只写外观，非已获取。', ...lines, readRule, '</world_books>'].filter(Boolean).join('\n');
+}
 
 function bookPoolIsLostTome(entry) {
   return Boolean(entry && (entry.infoTier === '失传' || entry.directMentionOnly === true || entry.admission?.directMentionOnly === true));
@@ -17697,9 +17713,9 @@ function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v =>
   const gain = scalar(String(entry.readingGain || '').replace(/\s+/g, ' ').trim());
   if (!gain) return '';
   if (alreadyRead) {
-    return `已读领悟留存：${gain}（角色此前已读过此书，仅作既有认知与交涉底色，勿重复描写初次读完的顿悟或重复结算收益，严禁越权直写宿主 stat_data 变量）`;
+    return `已读领悟留存：${gain}（未实际翻阅勿用；只作既有认知，勿复演首读或重复结算；严禁越权直写宿主 stat_data 变量）`;
   }
-  return `首次阅读收获：${gain}（仅在角色实际翻阅内文后自然融入叙事认知、谈资或心境，严禁未读先知，严禁越权直写宿主 stat_data 未授权属性或物品变量）`;
+  return `首次阅读收获：${gain}（未实际翻阅勿用；严禁越权直写宿主 stat_data 变量）`;
 }
 
 function bookPoolInventoryMatchedEntries(books, inventoryItems) {
@@ -17852,18 +17868,16 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
   const isOwned = bookPoolIsEntryOwned(entry, { journalState, inventoryItems });
   const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
   const gainLine = isOwned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
-  const readLightRule = (!rank.referenceOnly || isOwned)
-    ? `翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，在写完翻阅/阅读本书的那段叙事后立即随文输出 <world_book_read>${name}</world_book_read>（勿拖到全文最末尾，仅口头谈及书名时禁出）。`
-    : '';
+  // Keep the marker on the rendered card: budget trials and final wrapping see the same authorized subset.
+  const readable = !rank.referenceOnly || isOwned;
   return [
-    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${issueBrief ? `｜${scalar(issueBrief)}` : ''}`,
+    `${readable ? bookPoolReadablePrefix : ''}【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${issueBrief ? `｜${scalar(issueBrief)}` : ''}`,
     restriction,
     binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）${binding.appearance ? `｜${scalar(binding.appearance)}` : ''}`,
     `核心定义：${summary}`,
     chapterLine && `章节目录（禁现编卷章正文或伪造引句）：${chapterLine}`,
     gainLine,
-    note && `性质与神秘学定性：${note}`,
-    readLightRule
+    note && `性质与神秘学定性：${note}`
   ].filter(Boolean).join('\n');
 }
 
@@ -17880,10 +17894,8 @@ function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
     if (issueBrief) parts.push(issueBrief);
     return `- ${parts.join('｜')}`;
   });
-  const header = isWild
-    ? `当前野外可偶遇或翻寻书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换白名单参考，平时赶路或战斗勿强插）：`
-    : `当前城镇/圣地在架可购书目（${lines.length} 册，仅作书店/报摊书架陈列白名单参考）：`;
-  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在该段逛店/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书名，严禁虚构名单外书目；未涉及翻书/购书/换书时勿输出此标签）。';
+  const header = isWild ? '野外可寻书卷（遗迹/遗物/交换，勿强插）：' : '城镇/圣地在架书目：';
+  const triggerRule = '仅逛书店/书摊、翻查藏书/遗卷或交换书籍时，在对应段落或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>；只限清单书名，未涉及不出。';
   return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
 }
 
@@ -17906,11 +17918,11 @@ function bookPoolComposeShopIntentResult({
 
   const lines = [
     mode === 'pickup'
-      ? `玩家意图：下一轮在当前场景拾取并翻阅《${entry.name}》。`
+      ? `玩家意图：就地拾取翻阅《${entry.name}》。`
       : mode === 'latest'
-        ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
-        : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
-    `${mode === 'pickup' ? '书卷装帧外观' : '当地在售装帧'}：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
+        ? `玩家意图：询问《${entry.name}》最新一期。`
+        : `玩家意图：到书店/书摊选购《${entry.name}》。`,
+    `装帧：${bindingText}${binding?.appearance ? `｜${binding.appearance}` : ''}`
   ];
   if (issueBrief) lines.push(`刊期状态：${issueBrief}`);
   if (summary) lines.push(`核心定义：${summary}`);
@@ -17920,23 +17932,23 @@ function bookPoolComposeShopIntentResult({
   if (mode === 'pickup') {
     if (site && !local) {
       blocked = true;
-      lines.push('场景限制：当前地域不在该书卷可偶遇或馆藏范围，不得虚构就地拾得此书。');
+      lines.push('场景限制：地域不符，勿虚构就地拾得。');
     } else if (site && site.gateMode === 'wild' && !wildBiomeOk) {
       blocked = true;
-      lines.push('场景限制：当前野外地貌不在该书卷可偶遇范围，不得虚构就地拾得此书。');
+      lines.push('场景限制：地貌不符，勿虚构就地拾得。');
     }
   } else if (periodical && !civilized) {
     blocked = true;
-    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无报摊或书店，不得虚构当地报摊售卖；请提示待回城后再行购买。');
+    lines.push('场景限制：当前位于野外，无书店/报摊；勿编当地售卖，回城再购。');
   } else if (!civilized) {
     blocked = true;
-    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无书店，不得虚构就地书店售卖；请提示待回城后再前往选购。');
+    lines.push('场景限制：当前位于野外，无书店；勿编当地售卖，回城再购。');
   } else if (!local) {
     blocked = true;
-    lines.push('场景限制：当前地域不在该书常规流通范围，不得虚构当地报摊或书店现货常售；书商可表示暂缺或需跨区调货。');
+    lines.push('场景限制：异地勿编现货常售，可答缺货或跨区调货。');
   } else if (periodical && issueStatus?.pendingToday) {
     blocked = true;
-    lines.push(`刊期提醒：今日尚早（${issueStatus.releaseClock ? `${issueStatus.releaseClock}起` : '稍晚'}才出新刊），最新一期暂未上架，可先购上期或稍后再来。`);
+    lines.push('刊期提醒：新刊未上架，可先购上期或稍后再来。');
   }
 
   if (!blocked) {
@@ -17953,13 +17965,12 @@ function bookPoolComposeShopIntentResult({
         firstGainInjected = !alreadyRead;
       }
     }
-    if (contentMode === 'fixed_canon') {
-      lines.push(`防幻觉与点亮指令：${mode === 'pickup' ? '自然承接角色拾取与检视封面的动作；' : ''}本书含固定正文章节，实际到手翻开时仅描写装帧触感、表层主旨与卷名印象，严禁现编具体段落情节或伪造原文引句，未深入研读前勿剧透暗线，并在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read> 点亮图鉴真本（勿拖到全文最末尾）。`);
-    } else if (periodical) {
-      lines.push(`叙事引导：自然安排进店${mode === 'latest' ? '询问新刊与' : ''}购阅，允许结合当地城市与当日时事现编本期版面报道，勿提前剧透暗线；实际购得翻阅时在写完翻阅本刊的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read>（勿拖到全文最末尾）。`);
-    } else {
-      lines.push(`叙事引导：${mode === 'pickup' ? '自然承接角色拾取、检视封面与翻阅表层内容的动作' : '自然安排进店询价与翻看外观'}，勿提前剧透暗线；实际到手翻阅时在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read>（勿拖到全文最末尾）。`);
-    }
+    const action = mode === 'pickup' ? '承接拾取、检视'
+      : mode === 'latest' ? '询新刊、购阅' : periodical ? '进店购阅' : '进店询价、翻看';
+    const boundary = contentMode === 'fixed_canon'
+      ? '仅写装帧、表层主旨与卷名，禁编卷章情节或伪造引句'
+      : periodical ? '可结合当地当日时事现编本期报道' : '仅写外观与表层内容';
+    lines.push(`叙事引导：${action}；${boundary}，勿提前剧透暗线。`, bookPoolReadRule(entry.name));
   }
 
   return {
@@ -18442,7 +18453,7 @@ function bookPoolEvaluateShopTurn({
 const BOOK_POOL_VGL = Object.freeze({
   label: '书籍', passive: true, manualCue: false, quotaBucket: 'book', capKey: 'capBook', cap: 2, hardCap: 2,
   receiptSlot: 'book', rankWake: bookPoolRankWake, renderPassive: bookPoolRenderWake,
-  wrapPassive: lines => ['<world_books>', '仅作谈资或阅读参考，不代表已获取；未辨认时只描述外观。', ...lines, '</world_books>'].join('\n')
+  wrapPassive: bookPoolWrapPassive
 });
 
 function bookPoolCatalog(entries) {
@@ -18781,8 +18792,8 @@ function createBookDomain() {
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
 const W3_OCCULT_ANCHOR = '[超凡材料体系准则] 神秘学材料须遵循灵性活性保存、相性共鸣与调配禁忌；未经处理的生材不可直接吞服，高阶超凡特性受环境魔力潮汐与容器材质制约。';
-const W3_PASSIVE_BOUNDARY = '引用边界: 以上词条因对话/环境提及而唤醒以保证设定一致；若非主角身处对应产地且具备获取条件，仅作谈资、见闻或既有库存描写，严禁违背时令地貌凭空刷新在脚下。';
-const W3_STORY_DIRECTIVE = '[玩家指定本轮引入线索] 请顺应当前情节，自然引入上述词条或其直接线索、实物、见闻，勿生硬罗列。';
+const W3_PASSIVE_BOUNDARY = '引用边界：仅作谈资、见闻或既有库存，勿违背时令地貌凭空刷新。';
+const W3_STORY_DIRECTIVE = '[玩家指定引入线索] 顺剧情自然引入，勿生硬罗列。';
 const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' });
 const VGL_DEFAULT_DOMAINS = Object.freeze({
   book: BOOK_POOL_VGL,
@@ -19158,7 +19169,7 @@ function w3CardLines(card) {
   const known = card.appearanceUnlocked ?? Boolean(card.appearance && card.appearance !== '???');
   const state = `解锁:名${card.nameUnlocked ? '已' : '未'}/貌${known ? '已' : '未'}`;
   const season = card.season ? `｜时令:${card.season}` : '';
-  if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，不得据此声明<books_info>。`;
+  if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，禁报<books_info>。`;
   const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${season}｜${state}）`;
   if (card.disclosureLines) return [first, ...card.disclosureLines].join('\n');
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
@@ -19240,7 +19251,7 @@ function ackNextTurnCues(vars, deliveryIds, msgId) {
 function w3CausalLine(card, source) {
   const reason=w3Scalar(source);
   if(!reason||!card.appearance)return '';
-  return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅作环境风物；未实际采集，不写入背包。`;
+  return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅环境风物，未采集不入包。`;
 }
 function w3ResourceLines(resources, options, occupied, skip) {
   const rows = [];
@@ -19381,7 +19392,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const cueSlot = policy.cueSlot || (policy.renderer === 'monster' ? 'material' : policy.receiptSlot);
     const question = w3SafeCueText(cue.question), directive = w3SafeCueText(cue.directive);
     const questionLine = question || directive
-      ? `【玩家本轮询问线索（防剧透边界）】${question ? `玩家询问：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''} 仅依据上方已授权条目回答；不得扩写未解锁能力、弱点、材料或规则。`
+      ? `【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。${question ? `问题：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''}`
       : '';
     const combined = questionLine ? `${line}\n${questionLine}` : line;
     if (cost({ active:[...active,routed(combined, cueSlot)], passive:[], resources:[] }, nextAnchor) > activeBudget) {
@@ -22328,10 +22339,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   function stripConsumedCreatureNearBlocks(rawPrompt) {
     if (!rawPrompt) return '';
     let stripped = rawPrompt.replace(
-      /\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[规则:|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
+      /\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[仅用已列情报|\[规则:|- 被动提及|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
       ''
     );
-    if (!stripped.includes('尚未解锁')) {
+    if (!hasCreatureLockedSections(stripped)) {
       stripped = stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`, '');
     }
     const hasContent = /\[生灵：|\[日常伴生风物|\[生态远景候选\]|\[检索小抄|\[命定名录|【区域生态名录/.test(stripped);
@@ -22341,10 +22352,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   function stripConsumedPlantNearBlocks(rawMaterial) {
     if (!rawMaterial) return '';
     let stripped = rawMaterial.replace(
-      /\n?\[植物近距观察 · 已观察外观与生长形态\]\n[\s\S]*?(?=\n(?:- 【|\[生态远景候选\]|\[天象\/现象伴生风物|\[玩家指定本轮引入线索\]|引用边界:|\[图鉴渐进披露规则\]|<\/world_materials>))/g,
+      /\n?\[植物近距观察 · 已观察外观与生长形态\]\n[\s\S]*?(?=\n(?:- 【|\[生态远景候选\]|\[天象\/现象伴生风物|\[玩家指定(?:本轮)?引入线索\]|引用边界[:：]|\[图鉴渐进披露规则\]|<\/world_materials>))/g,
       ''
     );
-    if (!stripped.includes('尚未解锁')) {
+    if (!stripped.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) {
       stripped = stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`, '');
     }
     const hasContent = /- 【|\[生态远景候选\]|\[植物近距观察/.test(stripped);
@@ -23556,14 +23567,17 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       let auditItems = creature.auditItems;
       if (creature.distantEntry) {
         const hook = creatureSelectRemoteHook(creature.distantEntry, hookCtx);
-        if (hook.matched) {
-          const replace = text => text.replace(/(^- 前台可见：.*$)/m, `$1\n- 远景动静：${hook.text}`);
+        const visible = /^- 前台可见：.*$/m;
+        const silhouetteShown = visible.exec(promptText)?.[0].includes(hook.text);
+        if (hook.matched && !silhouetteShown) {
+          const replace = text => text.replace(visible, line => `${line}\n- 远景动静：${hook.text}`);
           promptText = replace(promptText);
           auditItems = auditItems?.map(row => ({ ...row, text: replace(row.text) }));
         }
         if (creature.worldAppearEntry) {
           const entry = creature.worldAppearEntry;
-          const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
+          const hookInScene = Boolean(silhouetteShown || promptText.includes(`- 远景动静：${hook.text}`));
+          const block = buildWorldAppearPrompt([{ entry, hook, hookInScene, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
             nameUnlocked: Boolean(creature.unlocked?.[entry.codexId]),
             appearanceUnlocked: creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance') }]);
           promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
