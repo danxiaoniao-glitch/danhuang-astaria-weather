@@ -256,7 +256,7 @@ test('provisional dates are nonbinding in both saved prompt modes and a later st
   assert.equal(vars.astaria_weather_inject.text,'');
   const b=computeWorldWeather({seed:a.seed,worldLocation:'渡鸦港',worldTime:'489年8月24日 上午'});
   assert.equal(saveWeatherToChat(host,1,b),true);
-  assert.match(vars.astaria_weather_inject.text,/系统接管声明/);
+  assert.match(vars.astaria_weather_inject.text,/系统接管/);
   assert.equal(vars.astaria_weather_history[0].snapshot.timeSource,'seed-fallback');
   assert.equal(vars.astaria_weather_state.timeSource,'stat-data');
   assert.equal(vars.astaria_weather_history[1].snapshot.environment.timeProvisional,false);
@@ -314,7 +314,7 @@ test('runtime commits one resolved view, rewinds history and reconstructs the sa
   assert.equal(f.domains.getEvaluatedState('weather').environment.axes.safety,safety);
   assert.equal(readSignalValue('axis.safety',{envView:b.environment}),safety);
   assert.match(f.vars.astaria_weather_inject.text,/weather_current/);
-  assert.match(f.vars.astaria_weather_inject.text,/系统接管声明/);
+  assert.match(f.vars.astaria_weather_inject.text,/系统接管/);
   const before=f.writes();const old=f.runtime.astariaApi.store.getFloorSnapshot(0);
   assert.equal(f.writes(),before);
   assert.equal(old.awaitingWorldTime,undefined);

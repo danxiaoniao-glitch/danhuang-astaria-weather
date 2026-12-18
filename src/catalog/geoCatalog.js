@@ -104,6 +104,12 @@ function biomeLexAffinity(required,siteIds) {
   const have = new Set((Array.isArray(siteIds)?siteIds:[siteIds]).map(biomeLexResolve).filter(Boolean));
   return wanted.some(id=>have.has(id)) ? 1.5 : 0.75;
 }
+// Commission rosters only. These links never extend settlement or encounter geography.
+const GEO_COMMISSION_RANGES = Object.freeze([
+  Object.freeze({ regionId: 'endless_trees', subRegionId: 'trees_valencia_city',
+    wildSubRegionIds: Object.freeze(['trees_outposts', 'trees_thunder_rot', 'trees_south_coast']) })
+]);
+
 const REGIONS = [
   {
     id: "exile_frozen",
@@ -429,4 +435,4 @@ REGIONS.forEach(r => {
   });
 });
 
-module.exports = { biomeLexTable, biomeLexResolve, biomeLexScan, biomeLexAffinity, GEO_BIOME_OPTIONS, GEO_BIOME_LABELS, GEO_ECOLOGY_TERRAIN_PATTERNS, GEO_ECOLOGY_TERRAIN_ALIASES, GEO_SITE_LABELS, GEO_SITE_TERRAIN_PATTERNS, GEO_VESSEL_TERMS, GEO_COMPOUND_PLACE_SUFFIX, GEO_MACRO_POLITY_SUFFIX, REGIONS, REGION_BY_ID, SUBREGION_BY_ID, LEGACY_GEO_REDIRECTS, LEGACY_REGION_TERMS, LEGACY_SUBREGION_REDIRECTS, LEGACY_SUBREGION_TERMS };
+module.exports = { GEO_COMMISSION_RANGES, biomeLexTable, biomeLexResolve, biomeLexScan, biomeLexAffinity, GEO_BIOME_OPTIONS, GEO_BIOME_LABELS, GEO_ECOLOGY_TERRAIN_PATTERNS, GEO_ECOLOGY_TERRAIN_ALIASES, GEO_SITE_LABELS, GEO_SITE_TERRAIN_PATTERNS, GEO_VESSEL_TERMS, GEO_COMPOUND_PLACE_SUFFIX, GEO_MACRO_POLITY_SUFFIX, REGIONS, REGION_BY_ID, SUBREGION_BY_ID, LEGACY_GEO_REDIRECTS, LEGACY_REGION_TERMS, LEGACY_SUBREGION_REDIRECTS, LEGACY_SUBREGION_TERMS };

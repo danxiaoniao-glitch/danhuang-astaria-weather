@@ -18,6 +18,7 @@ const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 function createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads, getApi, effectiveMaxFloor, getChatRevision, occultEnabled,
   runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
   revokeNearInspection, getPendingNearInspections, isNearInspectionPending, publishApi,
+  getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
   changeCreatureJournal, memoApi }) {
   const { domains, chatVars, h, STATE, pools } = options;
   const { getLatestMessageId } = options.readers;
@@ -277,6 +278,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     },
     codex: {
       triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
+      getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
       normalizeCodexRef,
       manualRecord(ref, meta = {}) {
         const normalized = normalizeCodexRef(ref);
@@ -433,7 +435,10 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const manualTable = manualCodexTable();
         const state = domains.getEvaluatedState(catalogDomain);
         const journal = (domain === 'material' || domain === 'plant')
-          ? pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor())) : null;
+          ? pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()))
+          : domain === 'book'
+            ? pools.replay('book', pools.readJournal('book', runtime.vars, journalFloor()))
+            : null;
         const phenologyJournal = domain === 'phenology'
           ? pools.replay('phenology', pools.readJournal('phenology', runtime.vars, journalFloor())) : null;
         const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
@@ -461,7 +466,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             || runtime.codex.unlocked?.[entry.name]);
           else revealed = aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
           revealed ||= isManual;
-          const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material'
+          const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material' || domain === 'book'
             ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
             : false;
           if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
@@ -472,7 +477,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             for (const key of aliasKeys) plantImageUnmasked[key] = unmasked;
           }
           const raw = runtime.codex.unlocked?.[entry.name];
-          const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, ''))))),
+          const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))) || (domain === 'book' && aliasKeys.some(key => Boolean(journal?.unlocked?.[key])))),
             memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo), manual: isManual };
           for (const key of aliasKeys) sources[key] = sourceRow;
         }

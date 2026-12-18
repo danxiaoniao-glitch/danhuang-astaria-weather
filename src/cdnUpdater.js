@@ -339,15 +339,15 @@ function scheduleInitialAutoReload(host, opts) {
         'display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
         'border:1px solid var(--theme-card-border,rgba(145,114,70,0.58));',
         'background:var(--theme-card-bg,rgba(248,241,226,0.97));',
-        'color:var(--theme-text-primary,#2b2015);',
+        'color:var(--theme-text-primary,#2b2015);text-shadow:none;',
         'font:12px/1.55 "Noto Serif SC","Noto Sans SC","Microsoft YaHei",serif;',
         'box-shadow:0 10px 28px rgba(0,0,0,0.34);backdrop-filter:blur(6px);'
       ].join('');
       if (!notice.parentElement) doc.body.appendChild(notice);
     }
     notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚世界 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
-      '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#8b3a2b);background:var(--theme-primary-bg,#8b3a2b);color:var(--theme-primary-text,#fffaf0)">立即刷新</button>' +
-      '<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632)">暂不刷新</button>';
+      '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#9a7438);background:var(--theme-primary-bg,#9a7438);color:var(--theme-primary-text,#fffaf0);text-shadow:none">立即刷新</button>' +
+      '<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632);text-shadow:none">暂不刷新</button>';
     const nowBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="now"]') : null;
     if (nowBtn) nowBtn.onclick = () => doReload();
     const cancelBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="cancel"]') : null;

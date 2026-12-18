@@ -32,6 +32,16 @@ function createTokenStatsHelper(ctx) {
       memoShareTokens: 0,
       creatureChars: 0,
       creatureTokens: 0,
+      materialChars: 0,
+      materialTokens: 0,
+      bookWakeChars: 0,
+      bookWakeTokens: 0,
+      bookShopChars: 0,
+      bookShopTokens: 0,
+      extensionsChars: 0,
+      extensionsTokens: 0,
+      extensionsMounted: false,
+      extensionsTruncated: false,
       customDomainsChars: 0,
       customDomainsTokens: 0,
       atmosChars: 0,
@@ -89,17 +99,54 @@ function createTokenStatsHelper(ctx) {
           pureChassisMode: pureChassis
         }));
     const breakdown = api?.injection?.getTokenBreakdown ? api.injection.getTokenBreakdown() : null;
-    const extSlot = Array.isArray(breakdown?.slots)
-      ? breakdown.slots.find(s => s && (s.id === 'extensions' || s.domainId === 'extensions'))
+    const findSlot = id => Array.isArray(breakdown?.slots)
+      ? breakdown.slots.find(s => s && (s.slotId === id || s.id === id || s.domainId === id))
       : null;
-    const memoShareChars = Number(tStats.memoShareChars ?? breakdown?.memoShareChars) || 0;
-    const memoShareTokens = Number(tStats.memoShareTokens ?? breakdown?.memoShareTokens) || 0;
+    const matSlot = findSlot('material');
+    const bookSlot = findSlot('book');
+    const bookShopSlot = findSlot('bookShop');
+    const extSlot = findSlot('extensions');
+    const readDomainOn = id => (api?.pool?.isDomainEnabled ? Boolean(api.pool.isDomainEnabled(id)) : true);
+    const weatherEnabled = readDomainOn('weather');
+    const phenologyEnabled = readDomainOn('phenology');
+    const plantEnabled = readDomainOn('plant');
+    const materialEnabled = readDomainOn('material');
+    const bookEnabled = readDomainOn('book');
+
+    const memoShareChars = Number(tStats.memoShareChars || breakdown?.memoShareChars) || 0;
+    const memoShareTokens = Number(tStats.memoShareTokens || breakdown?.memoShareTokens) || 0;
+    const materialChars = !pureChassis && (plantEnabled || materialEnabled)
+      ? (Number(tStats.materialChars ?? matSlot?.chars) || 0)
+      : 0;
+    const materialTokens = !pureChassis && (plantEnabled || materialEnabled)
+      ? (Number(tStats.materialTokens ?? matSlot?.tokens) || 0)
+      : 0;
+    const bookWakeChars = !pureChassis && bookEnabled
+      ? (Number(tStats.bookWakeChars ?? bookSlot?.chars) || 0)
+      : 0;
+    const bookWakeTokens = !pureChassis && bookEnabled
+      ? (Number(tStats.bookWakeTokens ?? bookSlot?.tokens) || 0)
+      : 0;
+    const bookShopChars = !pureChassis && bookEnabled
+      ? (Number(tStats.bookShopChars ?? bookShopSlot?.chars) || 0)
+      : 0;
+    const bookShopTokens = !pureChassis && bookEnabled
+      ? (Number(tStats.bookShopTokens ?? bookShopSlot?.tokens) || 0)
+      : 0;
     const customDomainsChars = !pureChassis
-      ? (Number(tStats.customDomainsChars || breakdown?.customDomainsChars || extSlot?.chars) || 0)
+      ? (Number(tStats.customDomainsChars ?? extSlot?.chars) || 0)
       : 0;
     const customDomainsTokens = !pureChassis
-      ? (Number(tStats.customDomainsTokens || breakdown?.customDomainsTokens || extSlot?.tokens) || 0)
+      ? (Number(tStats.customDomainsTokens ?? extSlot?.tokens) || 0)
       : 0;
+    const extensionsTokens = !pureChassis
+      ? (Number(tStats.extensionsTokens !== undefined ? (tStats.extensionsTokens || (!tStats.extensionsMounted && customDomainsTokens > 0 ? customDomainsTokens : 0)) : (extSlot?.tokens ?? customDomainsTokens)) || 0)
+      : 0;
+    const extensionsMounted = Boolean(tStats.extensionsMounted || extSlot || customDomainsChars > 0);
+    const extensionsTruncated = Boolean(!pureChassis && (tStats.extensionsTruncated || extSlot?.truncated));
+    const customBudgetWarn = Boolean(!pureChassis && (extensionsTruncated || extensionsTokens >= 440));
+    const pendingNearCount = Number(tStats.pendingNearCount ?? (api?.codex?.getPendingNearInspections?.()?.length || 0)) || 0;
+    const bookShopHasIntent = Boolean(tStats.bookShopHasIntent ?? api?.codex?.getBookShopIntent?.()?.active);
 
     const creatureCat = api?.domains?.getCatalog ? api.domains.getCatalog('creature') : null;
     const creatureCount = Array.isArray(creatureCat?.entries)
@@ -122,13 +169,24 @@ function createTokenStatsHelper(ctx) {
 
     return {
       tStats, rMode, pureChassis, bPair, cBrief, srBrief,
+      weatherEnabled, phenologyEnabled, plantEnabled, materialEnabled, bookEnabled,
       hasCreature, creatureEnabled, extraItems,
-      memoShareChars, memoShareTokens, customDomainsChars, customDomainsTokens
+      memoShareChars, memoShareTokens,
+      materialChars, materialTokens,
+      bookWakeChars, bookWakeTokens,
+      bookShopChars, bookShopTokens,
+      extensionsMounted, extensionsTruncated, customBudgetWarn,
+      pendingNearCount, bookShopHasIntent,
+      customDomainsChars, customDomainsTokens
     };
   }
 
   function buildCollapsibleTokenStatsHtml(info, isOpen, extraAttr = '') {
-    const { tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, extraItems = [] } = info;
+    const {
+      tStats, rMode, pureChassis, cBrief, srBrief,
+      weatherEnabled = true, phenologyEnabled = true, plantEnabled = true, materialEnabled = true, bookEnabled = true,
+      hasCreature, creatureEnabled, extraItems = []
+    } = info;
     const extraChars = extraItems.reduce((acc, it) => acc + (Number(it.chars) || 0), 0);
     const extraTokens = extraItems.reduce((acc, it) => acc + (Number(it.tokens) || 0), 0);
     const atmosBaseChars = Number(tStats.atmosBaseChars) || 0;
@@ -143,11 +201,23 @@ function createTokenStatsHelper(ctx) {
     const memoShareTokens = Number(info.memoShareTokens ?? tStats.memoShareTokens) || 0;
     const creatureChars = Number(tStats.creatureChars) || 0;
     const creatureTokens = Number(tStats.creatureTokens) || 0;
+    const materialChars = !pureChassis ? (Number(info.materialChars ?? tStats.materialChars) || 0) : 0;
+    const materialTokens = !pureChassis ? (Number(info.materialTokens ?? tStats.materialTokens) || 0) : 0;
+    const bookWakeChars = !pureChassis ? (Number(info.bookWakeChars ?? tStats.bookWakeChars) || 0) : 0;
+    const bookWakeTokens = !pureChassis ? (Number(info.bookWakeTokens ?? tStats.bookWakeTokens) || 0) : 0;
+    const bookShopChars = !pureChassis ? (Number(info.bookShopChars ?? tStats.bookShopChars) || 0) : 0;
+    const bookShopTokens = !pureChassis ? (Number(info.bookShopTokens ?? tStats.bookShopTokens) || 0) : 0;
     const customDomainsChars = !pureChassis ? (Number(info.customDomainsChars ?? tStats.customDomainsChars) || 0) : 0;
     const customDomainsTokens = !pureChassis ? (Number(info.customDomainsTokens ?? tStats.customDomainsTokens) || 0) : 0;
+    const extensionsMounted = Boolean(info.extensionsMounted ?? tStats.extensionsMounted ?? customDomainsChars > 0);
+    const customBudgetWarn = Boolean(!pureChassis && (info.customBudgetWarn ?? (tStats.extensionsTruncated || customDomainsTokens >= 440)));
+    const pendingNearCount = Number(info.pendingNearCount ?? tStats.pendingNearCount) || 0;
+    const bookShopHasIntent = Boolean(info.bookShopHasIntent ?? tStats.bookShopHasIntent);
 
-    const sliceCharsSum = atmosBaseChars + weatherLoreChars + briefChars + phenologyChars + memoShareChars + creatureChars + customDomainsChars + extraChars;
-    const sliceTokensSum = atmosBaseTokens + weatherLoreTokens + briefTokens + phenologyTokens + memoShareTokens + creatureTokens + customDomainsTokens + extraTokens;
+    const sliceCharsSum = atmosBaseChars + weatherLoreChars + briefChars + phenologyChars + memoShareChars
+      + creatureChars + materialChars + bookWakeChars + bookShopChars + customDomainsChars + extraChars;
+    const sliceTokensSum = atmosBaseTokens + weatherLoreTokens + briefTokens + phenologyTokens + memoShareTokens
+      + creatureTokens + materialTokens + bookWakeTokens + bookShopTokens + customDomainsTokens + extraTokens;
     const totalChars = sliceCharsSum;
     const totalTokens = sliceTokensSum;
 
@@ -156,9 +226,41 @@ function createTokenStatsHelper(ctx) {
       ? '未挂载魔物世界书（0 字）'
       : !creatureEnabled
         ? '当前已关闭 · 按回合触发'
-        : creatureTokens > 0
-          ? '本轮已触发注入'
-          : '本轮未触发（0 字） · 按回合动态触发';
+        : pureChassis
+          ? '纯底盘模式已静默（0 字）'
+          : creatureTokens > 0
+            ? (pendingNearCount > 0 ? '含待下一轮兑现循迹近观' : '本轮已触发注入')
+            : '本轮未触发（0 字） · 按回合动态触发';
+
+    const materialStatus = !plantEnabled && !materialEnabled
+      ? '植物与材料当前已关闭（0 字）'
+      : pureChassis
+        ? '纯底盘模式已静默（0 字）'
+        : materialTokens > 0
+          ? `植物${plantEnabled ? '开' : '关'}/材料${materialEnabled ? '开' : '关'} · 本轮已触发`
+          : `植物${plantEnabled ? '开' : '关'}/材料${materialEnabled ? '开' : '关'} · 按需/远景触发（0 字）`;
+
+    const bookWakeStatus = !bookEnabled
+      ? '当前已关闭（0 字）'
+      : pureChassis
+        ? '纯底盘模式已静默（0 字）'
+        : bookWakeTokens > 0
+          ? '对话提及按需触发'
+          : '未提及（0 字）';
+
+    const bookShopStatus = !bookEnabled
+      ? '当前已关闭（0 字）'
+      : pureChassis
+        ? '纯底盘模式已静默（0 字）'
+        : bookShopHasIntent
+          ? '待下一轮兑现购书/追刊/拾取意图'
+          : bookShopTokens > 0
+            ? '极简在架白名单'
+            : '当前地貌无在架书目（0 字）';
+
+    const customStatus = !extensionsMounted && customDomainsChars === 0
+      ? '未挂载自建扩展域（0 字） · 自建域共享 ≤450 Tokens 上限'
+      : '自建域共享 ≤450 Tokens 上限';
 
     const memoRowHtml = memoShareChars > 0
       ? `
@@ -167,12 +269,27 @@ function createTokenStatsHelper(ctx) {
           <span>${memoShareChars} 字 · 约 ${memoShareTokens} Tokens</span>
         </div>`
       : '';
-    const customBudgetWarnHtml = customDomainsTokens >= 440
+    const materialRowHtml = `
+        <div class="aw-token-row" data-aw-token-row="material">
+          <span><b>植物与风物材料</b>（<code>&lt;world_materials&gt;</code> · ${esc(materialStatus)}）</span>
+          <span>${materialChars} 字 · 约 ${materialTokens} Tokens</span>
+        </div>`;
+    const bookWakeRowHtml = `
+        <div class="aw-token-row" data-aw-token-row="bookWake">
+          <span><b>书籍按需唤醒</b>（<code>&lt;world_books&gt;</code> · ${esc(bookWakeStatus)}）</span>
+          <span>${bookWakeChars} 字 · 约 ${bookWakeTokens} Tokens</span>
+        </div>`;
+    const bookShopRowHtml = `
+        <div class="aw-token-row" data-aw-token-row="bookShop">
+          <span><b>书店/遗迹引导</b>（<code>${bookShopHasIntent ? '&lt;book_shop_prompt&gt;' : '&lt;world_book_shop&gt;'}</code> · ${esc(bookShopStatus)}）</span>
+          <span>${bookShopChars} 字 · 约 ${bookShopTokens} Tokens</span>
+        </div>`;
+    const customBudgetWarnHtml = customBudgetWarn
       ? '<span class="aw-ver-badge aw-ver-badge--warn" data-aw-custom-budget-warn="1" style="margin-left:6px">已触发 ≤450 Tokens 汇总槽预算熔断</span>'
       : '';
     const customRowHtml = `
         <div class="aw-token-row" data-aw-token-row="customDomains">
-          <span><b>自定义扩展汇总槽</b>（自建域共享 ≤450 Tokens 上限）${customBudgetWarnHtml}</span>
+          <span><b>自定义扩展汇总槽</b>（${esc(customStatus)}）${customBudgetWarnHtml}</span>
           <span>${customDomainsChars} 字 · 约 ${customDomainsTokens} Tokens</span>
         </div>`;
 
@@ -182,8 +299,15 @@ function createTokenStatsHelper(ctx) {
           <span>${Number(item.chars) || 0} 字 · 约 ${Number(item.tokens) || 0} Tokens</span>
         </div>`).join('');
 
+    const weatherLoreHint = !weatherEnabled
+      ? '天象扩展当前已关闭（0 字）'
+      : '<code>&lt;weather_lore&gt;</code> · 仅本轮有特殊天象触发时计入';
+    const phenologyHint = !phenologyEnabled
+      ? '当前已关闭（0 字）'
+      : '本轮激活时计入';
+
     return `<details class="aw-mod-details aw-mod-token-details aw-token-details" data-aw-token-stats="1" data-aw-token-details="1"${extraAttr ? ` ${extraAttr}` : ''}${isOpen ? ' open' : ''}>
-      <summary>下一轮Token上传公示 <span class="aw-token-summary-hint" style="opacity:0.72;font-weight:500">（Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens · ${totalChars} 字 · 含天象/现象/生物动态明细 ▾）</span></summary>
+      <summary>下一轮Token上传公示 <span class="aw-token-summary-hint" style="opacity:0.72;font-weight:500">（Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens · ${totalChars} 字 · 含天象/现象/生物/风物/书籍明细 ▾）</span></summary>
       <div class="aw-mod-token-stats aw-token-breakdown" data-aw-token-breakdown="1">
         <div class="aw-token-row">
           <span><b>天象底盘</b>（时间/地点/气候基线/星穹/${pureChassis ? '纯底盘留白' : (rMode === 'realism' ? '最真实演算' : '氛围感规则')}）</span>
@@ -193,7 +317,7 @@ function createTokenStatsHelper(ctx) {
           <span>规则条对比：${esc(ruleSummary)}</span>
         </div>
         <div class="aw-token-row">
-          <span><b>特殊天象词条</b>（<code>&lt;weather_lore&gt;</code> · 仅本轮有特殊天象触发时计入）</span>
+          <span><b>特殊天象词条</b>（${weatherLoreHint}）</span>
           <span>${weatherLoreChars} 字 · 约 ${weatherLoreTokens} Tokens</span>
         </div>
         <div class="aw-token-row">
@@ -201,13 +325,13 @@ function createTokenStatsHelper(ctx) {
           <span>${briefChars} 字 · 约 ${briefTokens} Tokens</span>
         </div>
         <div class="aw-token-row">
-          <span><b>现象引擎</b>（本轮激活时计入）</span>
+          <span><b>现象引擎</b>（${esc(phenologyHint)}）</span>
           <span>${phenologyChars} 字 · 约 ${phenologyTokens} Tokens</span>
         </div>${memoRowHtml}
         <div class="aw-token-row">
           <span><b>生物引擎</b>（${esc(creatureStatus)}）</span>
           <span>生物 ${creatureChars} 字 · 约 ${creatureTokens} Tokens</span>
-        </div>${customRowHtml}${extraRowsHtml}
+        </div>${materialRowHtml}${bookWakeRowHtml}${bookShopRowHtml}${customRowHtml}${extraRowsHtml}
         <div class="aw-token-row aw-token-row--total">
           <span><b>本轮实际合计</b>（以上各子引擎当轮实发总和）</span>
           <span><b>${totalChars} 字 · 约 ${totalTokens} Tokens</b></span>

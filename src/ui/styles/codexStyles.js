@@ -185,6 +185,7 @@ function getAwCodexCss() {
         border: 0; border-radius: 12px;
         background: transparent;
         color: var(--theme-text-primary, #2b2117);
+        text-shadow: none;
         font: 12px/1.55 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
         -webkit-font-smoothing: auto;
         -moz-osx-font-smoothing: auto;
@@ -1290,6 +1291,126 @@ function getAwCodexCss() {
       .aw-book-peek-entry-btn {
         font-size: calc(11px * var(--aw-font-scale, 1));
       }
+      .aw-book-mask-actions {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .aw-book-shop-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: calc(11px * var(--aw-font-scale, 1));
+      }
+      .aw-book-shop-btn .aw-icon-svg {
+        flex-shrink: 0;
+      }
+      #__aw_book_shop_toast__ {
+        position: fixed;
+        bottom: 186px;
+        right: 18px;
+        z-index: ${Z_LAYER.BOOK_SHOP_TOAST};
+        display: none;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        box-sizing: border-box;
+        width: min(372px, calc(100vw - 36px));
+        max-width: min(372px, calc(100vw - 36px));
+        padding: 8px 11px;
+        border-radius: 10px;
+        border: 1.5px solid var(--aw-book-border, var(--theme-card-border, rgba(165, 122, 54, 0.65)));
+        background: var(--aw-book-page-bg, var(--theme-card-bg, rgba(250, 245, 234, 0.98)));
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2117));
+        font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", sans-serif);
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+        backdrop-filter: blur(6px);
+        touch-action: none;
+      }
+      #__aw_book_shop_toast__.aw-bs-toast--dragging,
+      #__aw_book_shop_toast__.aw-bs-toast--dragging * {
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .aw-bs-toast-drag {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: grab;
+        user-select: none;
+        touch-action: none;
+        font-size: calc(10.5px * var(--aw-font-scale, 1));
+        color: var(--aw-book-muted, var(--theme-text-secondary, #6f5d47));
+        padding-bottom: 4px;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, rgba(145, 114, 70, 0.45)) 70%, transparent);
+      }
+      .aw-bs-toast-drag:active { cursor: grabbing; }
+      .aw-bs-toast-drag-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .aw-bs-toast-close {
+        flex-shrink: 0;
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        color: inherit;
+        opacity: 0.72;
+        font-size: 14px;
+        line-height: 1;
+        padding: 0 3px;
+      }
+      .aw-bs-toast-close:hover { opacity: 1; }
+      .aw-bs-toast-body {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        line-height: 1.48;
+      }
+      .aw-bs-toast-msg {
+        font-weight: 600;
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2117));
+        word-break: break-word;
+      }
+      .aw-bs-toast-hint {
+        font-size: calc(10.5px * var(--aw-font-scale, 1));
+        color: var(--aw-book-muted, var(--theme-text-secondary, #6f5d47));
+        font-style: italic;
+      }
+      .aw-bs-toast-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .aw-bs-toast-btn {
+        border-radius: 999px;
+        padding: 3px 10px;
+        font: inherit;
+        font-size: calc(11px * var(--aw-font-scale, 1));
+        line-height: 1.35;
+        cursor: pointer;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.12)) 75%, transparent);
+        color: var(--aw-book-ink, var(--theme-text-primary, #2b2117));
+      }
+      .aw-bs-toast-btn:hover {
+        border-color: var(--theme-primary-bg, #967238);
+      }
+      .aw-bs-toast-btn--cancel {
+        border-color: color-mix(in srgb, var(--theme-primary-bg, #967238) 65%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
+        font-weight: 600;
+      }
       .aw-book-geo-titled {
         display: flex;
         flex-direction: row !important;
@@ -1326,6 +1447,8 @@ function getAwCodexCss() {
       }
       .aw-phenology-column.is-supercritical > strong {
         color: #b91c1c;
+      }
+      #__aw_codex_modal__:not([data-aw-no-shadows="1"]) .aw-phenology-column.is-supercritical > strong {
         text-shadow: 0 0 6px rgba(217, 119, 6, 0.35);
       }
       .aw-tag-pill[data-aw-pheno-cooldown="1"] {

@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const WB_ENTRIES = require('./pack5in1_turn_fixture').readPack214();
 
 const {
   codexSearchNormalize,
@@ -26,9 +25,6 @@ const { createMapUiController } = require('../src/ui');
 const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
 const { createCodexPageRegistry } = require('../src/ui/registry/codexPageRegistry');
 const { registerBuiltinCodexPages } = require('../src/ui/pages/builtinCodexPages');
-
-const WB_PATH = path.join(__dirname, '..', 'worldbooks', '世界的世界书.json');
-const WB_ENTRIES = Object.values(JSON.parse(fs.readFileSync(WB_PATH, 'utf8')).entries);
 
 function createMiniDom() {
   const makeEl = (tag, doc) => {

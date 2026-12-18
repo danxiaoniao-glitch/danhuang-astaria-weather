@@ -48,9 +48,49 @@ function createDevStudioController(ctx) {
     else if (typeof c.requestRender === 'function') c.requestRender(force);
   }
 
+  function safeReadDomainMeta(authoring, domainId) {
+    const id = String(domainId || '').trim();
+    if (!id || id === '__manifest__' || typeof authoring?.getDomainMeta !== 'function') return null;
+    try {
+      return authoring.getDomainMeta(id) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function isValidStudioDomain(domainId) {
+    const raw = String(domainId || '').trim();
+    if (!raw) return false;
+    const id = raw === 'phenomena' ? 'phenology' : raw;
+    if (id === '__manifest__') return Boolean(studioRegistry && studioRegistry.getPlugin('__manifest__'));
+    if (studioRegistry) {
+      const direct = studioRegistry.getPlugin(id);
+      if (direct && direct.id !== '__custom__') return true;
+    }
+    const opts = getOpts();
+    if (safeReadDomainMeta(opts.api?.authoring, id)) return true;
+    return studioAuthoringDomainList(opts).some(d => d && d.id === id);
+  }
+
+  function resolveStudioTargetDomain(domainId) {
+    const UI = getUI();
+    const raw = String(domainId || '').trim();
+    const candidate = raw === 'phenomena' ? 'phenology' : raw;
+    if (candidate && isValidStudioDomain(candidate)) return candidate;
+    const lastValid = String(UI._devLastValidDomain || '').trim();
+    if (lastValid && isValidStudioDomain(lastValid)) return lastValid;
+    const builtinTabs = studioRegistry ? studioRegistry.list({ tabVisible: true }) : [];
+    const firstNonManifest = builtinTabs.find(t => t && t.id && t.id !== '__manifest__');
+    if (firstNonManifest) return firstNonManifest.id;
+    const firstCustom = studioAuthoringDomainList(getOpts())[0];
+    if (firstCustom && firstCustom.id) return firstCustom.id;
+    return builtinTabs[0]?.id || 'weather';
+  }
+
   function getAuthoringMeta(domainId) {
     const authoring = getOpts().api?.authoring;
-    const apiMeta = authoring?.getDomainMeta?.(domainId || getUI().devActiveDomain || 'weather');
+    const preferred = resolveStudioTargetDomain(domainId || getUI().devActiveDomain || 'weather');
+    const apiMeta = safeReadDomainMeta(authoring, preferred) || safeReadDomainMeta(authoring, 'weather') || {};
     const covenant = typeof authoring?.getCovenant === 'function' ? authoring.getCovenant() : null;
     const defaults = typeof authoring?.createDefaultDevForm === 'function'
       ? { createDefaultDevForm: authoring.createDefaultDevForm.bind(authoring) }
@@ -80,8 +120,10 @@ function createDevStudioController(ctx) {
 
   function getActiveDomain() {
     const UI = getUI();
-    if (!UI.devActiveDomain) UI.devActiveDomain = 'weather';
-    return UI.devActiveDomain;
+    const resolved = resolveStudioTargetDomain(UI.devActiveDomain);
+    UI.devActiveDomain = resolved;
+    if (resolved && resolved !== '__manifest__') UI._devLastValidDomain = resolved;
+    return resolved;
   }
 
   const studioRegistry = createStudioPluginRegistry();
@@ -152,8 +194,10 @@ function createDevStudioController(ctx) {
   function openAndLoadEntry(domainId, entryOrId) {
     if (!isDevEditionAvailable()) return false;
     const UI = getUI();
-    const targetDomain = domainId === 'phenomena' ? 'phenology' : String(domainId || UI.codexDomain || 'weather');
+    const rawDomain = domainId === 'phenomena' ? 'phenology' : String(domainId || UI.codexDomain || 'weather');
+    const targetDomain = resolveStudioTargetDomain(rawDomain);
     UI.devActiveDomain = targetDomain;
+    if (targetDomain && targetDomain !== '__manifest__') UI._devLastValidDomain = targetDomain;
     UI.codexStyleMenuOpen = false;
 
     const list = listCatalogEntriesForDomain(targetDomain);
@@ -422,7 +466,9 @@ function createDevStudioController(ctx) {
         ev.stopPropagation();
         const nextDomain = btn.getAttribute('data-aw-dev-domain');
         if (nextDomain) {
-          UI.devActiveDomain = nextDomain;
+          const safeNext = resolveStudioTargetDomain(nextDomain);
+          UI.devActiveDomain = safeNext;
+          if (safeNext && safeNext !== '__manifest__') UI._devLastValidDomain = safeNext;
           rebuildStudio();
         }
       };
@@ -698,6 +744,8 @@ function createDevStudioController(ctx) {
   return {
     isDevEditionAvailable,
     isPlayerEdition,
+    resolveStudioTargetDomain,
+    getCovenantClauses: () => getAuthoringMeta().COVENANT_CLAUSES,
     ensureDevDraft: () => weatherDefinition.getDraft('weather'),
     applyEntryToDevDraft: entry => weatherDefinition.hydrate('weather', entry),
     applyEntryToCreatureDraft: entry => creatureDefinition.hydrate('creature', entry),

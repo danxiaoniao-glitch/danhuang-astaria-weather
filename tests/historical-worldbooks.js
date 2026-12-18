@@ -11,6 +11,8 @@ const blobs = {
   weather: '83b40ff29be860452f582c69e7223a62112baa8f',
   creature: '22b5db069d47d73b362300f0bd48f5439406fb43',
   phenology: '6483577ed41a6908ff89409b84223d96c3374d26',
+  // c29ff3d: the six-volume pack behind the v2.1.4 count and content assertions.
+  pack214: '78914091209015f20f3a38483d3840237196a4e7',
 };
 
 function readHistoricalWorldbook(domain) {
@@ -22,7 +24,7 @@ function readHistoricalWorldbook(domain) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
-    throw new Error(`Historical ${domain} worldbook unavailable (411587e blob ${blobs[domain]}); fetch the repository history`, { cause: error });
+    throw new Error(`Historical ${domain} worldbook unavailable (blob ${blobs[domain]}); fetch the repository history`, { cause: error });
   }
   return JSON.parse(json);
 }

@@ -173,7 +173,7 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
     ['impact_guaranteed', '山泉活水', /山泉活水/],
     ['green_light', '沙之魔晶', /沙之魔晶/],
     ['manual_cue', '温银天泪', /温银天泪/],
-    ['silent_ask', '日曜石', /玩家询问：有什么外观特征？/]
+    ['silent_ask', '日曜石', /【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。问题：有什么外观特征？/]
   ]) {
     const block = blocks.find(item => item.channel === channel && item.name === name);
     assert.ok(block, `${channel}: ${name}`);

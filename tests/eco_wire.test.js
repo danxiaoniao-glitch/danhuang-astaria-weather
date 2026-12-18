@@ -2,20 +2,23 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ecologyWire } = require('./eco_wire_fixture');
-const { estimateTextTokens } = require('../src/bridge');
+const { estimateTextTokens, STORY_YIELD_RULE } = require('../src/bridge');
 const { ecologyPublicFeature, parseCreatureEntries, parseWorldAppearAndBooksInfoTags, plantRemoteKey, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT } = require('../src/creatures');
 const { buildCreatureBluePrompt } = require('../src/creaturePool');
 const { buildPlantEcologySlice, computeRegionalPlantRumorPool, parseW3ResourceEntries } = require('../src/floraMaterialPool');
 const { PLANT_WILD_SIGHTING_SLICES } = require('../src/catalog/creatureEcologyCatalog');
-const { worldbook } = require('./pack5in1_turn_fixture');
+const { worldbook, readPack214 } = require('./pack5in1_turn_fixture');
 const { plants } = parseW3ResourceEntries(worldbook);
 const marker = '【区域生态名录·客观背景】';
 const roster = text => text.split(marker)[1].split('</creature_ecology>')[0];
 const woke = vars => vars.astaria_weather_history.at(-1).domains.material.wake.passiveKeys;
 
 test('daily and news turns inject a bounded, named background without a random or passive hit', async () => {
+  const pack = readPack214();
+  const { plants } = parseW3ResourceEntries(pack);
+  const books = [...pack, ...Object.values(require('../docs/命定拓展-魔兽拓展_已配图.json').entries)];
   for (const [message, count] of [['出发。', 1], ['在酒馆看看公告栏的采药委托。', 2]]) {
-    const { vars, api } = await ecologyWire({ message });
+    const { vars, api } = await ecologyWire({ message, books });
     const creatures = api.domains.getCatalog('creature').all;
     assert.equal(creatures.length, 155);
     assert.equal(creatures.filter(row => !row.disabled).length, 154);
@@ -28,18 +31,38 @@ test('daily and news turns inject a bounded, named background without a random o
     assert.equal(text.split(marker).length, 2);
     assert.equal(vars.astaria_inject_material.text, '');
     assert.deepEqual(woke(vars), []);
-    assert.match(text, /仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀/);
+    assert.match(text, /仅供告示板\/酒桌\/委托\/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>\/<books_info>/);
     assert.doesNotMatch(text, /当地植株|切面参考|xerophytic_volcanic|、无、|近郊·大陆外海岸线地区与近海/);
     const rows = api.domains.getEvaluatedState('material').plantRumorRows;
     assert.equal(rows.length, count);
-    assert.equal(plants.filter(row => text.includes(`｜${row.name}；`)).length, count);
+    assert.equal(plants.filter(row => text.includes(`｜${row.name}｜`)).length, count);
     for (const { entry } of rows) {
-      assert.ok(text.includes(`｜${entry.name}；${entry.grade}；`));
+      assert.ok(text.includes(`｜${entry.name}｜${entry.grade}｜`));
       assert.ok(!api.codex.getDomainCodex('plant').unlocked[entry.id]);
     }
     for (const { label } of Object.values(PLANT_WILD_SIGHTING_SLICES)) assert.ok(!text.includes(label));
-    assert.match(text, /苍羽隼；Tier 2；以高速俯冲和精准猎杀闻名.*关联材料：苍羽隼落羽、苍羽隼爪/);
+    assert.match(text, /苍羽隼｜Tier 2｜以高速俯冲和精准猎杀闻名.*（关联材料：苍羽隼落羽、苍羽隼爪）/);
   }
+});
+
+test('Valencia uses the mounted commission roster only in the regional background, never as a discovery', async () => {
+  const originalPack = worldbook.some(row => row.comment === '[DLC][天气][世界天象总览] v2.1.4');
+  const { vars, api } = await ecologyWire({ books: worldbook, location: '瓦伦蒂亚内城', message: '来一份冒险委托' });
+  const text = vars.astaria_creature_inject.text;
+  const lines = roster(text).split('\n').filter(line => /^- [^｜]+｜[^｜]+｜Tier /.test(line));
+  assert.equal(lines.length, originalPack ? 1 : 3);
+  const outside = lines.filter(line => line.includes('城外·'));
+  assert.equal(outside.length, originalPack ? 0 : 3);
+  const catalog = api.domains.getCatalog('creature').all;
+  const codex = api.codex.getDomainCodex('creature');
+  for (const line of outside) {
+    const name = line.split('｜')[1];
+    const entry = catalog.find(row => row.name === name);
+    assert.ok(entry && entry.v2GeoScope.places.length === 0);
+    assert.ok(!codex.unlocked[entry.codexId]);
+    assert.ok(!text.split(marker)[0].includes(name));
+  }
+  assert.deepEqual(woke(vars), []);
 });
 
 test('four named monsters plus a plant deliver 2+1 inside the default 800-token incremental budget and retain receipts', async () => {
@@ -59,7 +82,7 @@ test('four named monsters plus a plant deliver 2+1 inside the default 800-token 
   for (const row of delivery.receipts) {
     const entry = api.domains.getCatalog(row.ref.subkind === 'plant' ? 'material' : 'creature').all
       .find(item => (item.codexId || item.id) === row.ref.entryId);
-    assert.ok(!roster(text).includes(`｜${entry.name}；`));
+    assert.ok(!roster(text).includes(`｜${entry.name}｜`));
   }
 });
 
@@ -68,12 +91,17 @@ test('simultaneous far sightings beat named wakes; accepted wakes beat a fresh b
   const text = vars.astaria_creature_inject.text, material = vars.astaria_inject_material.text;
   const state = api.domains.getEvaluatedState('material');
   assert.equal(state.plantFar.name, '血根草');
-  assert.match(text, /元素\|余烬跳火\|/);
+  const expectedHook = '将熄的灶膛与锻炉余热沟边，一团拳头大小的橘红小火苗忽地弹起半尺高，下方几缕短焰像小脚丫似的颠颠跳向那块刚掉出来的干木炭';
+  assert.ok(text.includes(`\n- 远景动静：${expectedHook}\n`));
+  assert.equal(text.split(expectedHook).length - 1, 1, 'matched monster hook appears only in the foreground');
+  assert.match(text, /^元素\|余烬跳火\|尚未解锁\|解锁:名未\/貌未$/m);
+  assert.equal(state.virtualGreenLight.creatureText, text);
   assert.match(material, /植物\|远植-[a-z0-9]+\|[^|]+；切面参考:[^|]+\|尚未解锁\|解锁:名未\/貌未/);
   assert.doesNotMatch(material, /血根草|药用|特性与用途|剥开|烘烤|xerophytic_volcanic/);
   const key = plantRemoteKey(state.plantFar);
-  const parsed = parseWorldAppearAndBooksInfoTags(`<world_appear>${key}</world_appear><books_info>${key}|外观特征</books_info>`, [state.plantFar]);
-  assert.deepEqual(parsed.worldAppear, [state.plantFar]);
+  const monster = api.domains.getCatalog('creature').all.find(row => row.name === '余烬跳火');
+  const parsed = parseWorldAppearAndBooksInfoTags(`<world_appear>${monster.name}</world_appear><world_appear>${key}</world_appear><books_info>${key}|外观特征</books_info>`, [monster, state.plantFar]);
+  assert.deepEqual(parsed.worldAppear, [monster, state.plantFar]);
   assert.deepEqual(parsed.booksInfo, []);
   assert.equal(woke(vars).length, 2);
   assert.match(text, /林鹿（传闻局部认知/);
@@ -106,4 +134,33 @@ test('public summaries prefer nature, fall back to appearance, and never copy dr
   const card = buildCreatureBluePrompt(row, [], { unlocked: false });
   assert.match(card, /浅灰色/);
   assert.doesNotMatch(card, /秘密掉落|尚未解锁/);
+});
+
+test('near encounters preserve only broad regional rosters and defer player priority to the weather slot', async () => {
+  const { runtime, vars, messages, api } = await ecologyWire({ location: '索伦蒂斯王城', message: '在街头漫步。' });
+  const falcon = api.domains.getCatalog('creature').all.find(e => e.name === '苍羽隼');
+  assert.ok(falcon);
+
+  // Trigger pendingNear on completed assistant floor 1, then send user floor 2 -> near prompt injected, regional rumor roster skipped!
+  const q1 = await api.codex.triggerNearInspection(falcon.name, 1);
+  assert.equal(q1?.status, 'pendingNear');
+  messages.push({ role: 'user', message: '走上前仔细观察这只禽鸟。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  const nearText = vars.astaria_creature_inject.text;
+  assert.match(nearText, /苍羽隼.*（近距遭遇）/);
+  assert.equal(nearText.includes(marker), false, 'near encounter without broad rumor cue must skip regional rumor roster');
+  const assertYieldAndWire = text => {
+    const weather = vars.astaria_weather_inject.text;
+    assert.equal(weather.split(STORY_YIELD_RULE).length - 1, 1, 'weather text owns the sole player-priority rule');
+    assert.ok(!text.includes(STORY_YIELD_RULE));
+    assert.doesNotMatch(text, /\[自由让步\]|以玩家(?:正文)?为(?:先|准)/);
+    assert.equal(api.domains.getEvaluatedState('material').virtualGreenLight.creatureText, text);
+  };
+  assertYieldAndWire(nearText);
+
+  // Broad commission turn even during near encounter -> preserves regional rumor roster!
+  messages[messages.length - 1] = { role: 'user', message: '对照公会公告栏上的悬赏委托观察这只禽鸟。' };
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.equal(vars.astaria_creature_inject.text.includes(marker), true, 'broad commission cue retains regional rumor roster even on near turn');
+  assertYieldAndWire(vars.astaria_creature_inject.text);
 });

@@ -367,8 +367,13 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       const entry=parsePhenomenaEntries([draft])[0];
       const slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));
       const base=normalizeEnvironmentView(snap);
-      const environment=Number.isFinite(opt.safety)?projectSiteSafety(base,opt.safety):base;
-      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots,diagnostics} : {active:false,siteMatches:false,requirements:[],slots,diagnostics};
+      const parsedPreviewTime=opt.worldTime?parseWorldTime(opt.worldTime):null;
+      const sandboxBase=parsedPreviewTime
+        ? {...base,time:{...base.time,...parsedPreviewTime},timeProvisional:false}
+        : (opt.respectTimeProvisional===true?base:{...base,timeProvisional:false});
+      const environment=Number.isFinite(opt.safety)?projectSiteSafety(sandboxBase,opt.safety):sandboxBase;
+      const mergedDiagnostics=uniqueDiagnostics([...diagnostics,...(entry?.diagnostics||[])]);
+      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots,diagnostics:mergedDiagnostics,sandboxTimeProvisional:Boolean(snap?.timeProvisional&&!parsedPreviewTime)} : {active:false,siteMatches:false,requirements:[],slots,diagnostics:mergedDiagnostics};
     }
     if(id!=='weather'){
       const defaults = !opt.snapshot ? getSignalContext?.(id) : undefined;

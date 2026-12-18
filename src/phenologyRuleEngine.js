@@ -9,6 +9,11 @@ const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScop
 const { PHENO_SEVERITIES, PHENO_DRIVERS, PHENO_SLOT_IDS, PHENO_VALENCE_CODES, PHENO_VALENCE_LABELS, PHENO_SEVERITY_CODES, PHENO_AFTERMATH_SLOT_CODES, PHENO_WEATHER_PREDICATES } = require('./catalog/domainSignalCatalog');
 const { GEO_SITE_LABELS } = require('./catalog/geoCatalog');
 const { CALENDAR_OPENING_SEASONS } = require('./catalog/calendarCatalog');
+const {
+  parseCalendarAppearTimeLegacy,
+  compileCalendarSchedule,
+  evaluateCalendarSchedule
+} = require('./calendar');
 
 function phenoPositiveWeight(raw) {
   const value = typeof raw === 'string' ? Number(raw) : raw;
@@ -58,6 +63,14 @@ function phenoGeography(macro, subs, legacy) {
   const broadRegions=regions.filter(regionId=>!Object.values(SUBREGION_BY_ID).some(sub=>sub.regionId===regionId&&subRegions.includes(sub.id)));
   return { geoMode:'union', wholeRegion:!subs || local.includes('适用大区全境'), wholeRegionIds:[...new Set([...broadRegions,...(local.includes('适用大区全境')?regions:[])])],
     regions, subRegions, excludedRegions, excludedSubRegions };
+}
+
+function parsePhenologyAppearTime(rawText) {
+  return parseCalendarAppearTimeLegacy(rawText);
+}
+
+function evaluatePhenologyAppearTime(appearTime, view) {
+  return evaluateCalendarSchedule(appearTime, view);
 }
 
 function phenoTime(text) {
@@ -297,13 +310,36 @@ function parsePhenomenaEntries(source) {
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
     const bounds=phenoParseSafety(safetyText,explicitRule);
+    const appearDateText=String(field('出现日期')||(typeof explicitRule.appearDateText==='string'?explicitRule.appearDateText:'')||(typeof v2?.appearDateText==='string'?v2.appearDateText:'')).trim();
+    const appearWeekdayText=String(field('星期')||(typeof explicitRule.appearWeekdayText==='string'?explicitRule.appearWeekdayText:'')||(typeof v2?.appearWeekdayText==='string'?v2.appearWeekdayText:'')).trim();
+    const appearClockText=String(field('时刻')||(typeof explicitRule.appearClockText==='string'?explicitRule.appearClockText:'')||(typeof v2?.appearClockText==='string'?v2.appearClockText:'')).trim();
+    const appearTimeText=String(field('出现时间')||(typeof explicitRule.appearTimeText==='string'?explicitRule.appearTimeText:'')||(typeof v2?.appearTimeText==='string'?v2.appearTimeText:'')).trim();
+    const parsedAppearTime=compileCalendarSchedule({dateText:appearDateText,weekdayText:appearWeekdayText,clockText:appearClockText,legacyText:appearTimeText});
+    const scheduleDiagnostics=[];
+    if(parsedAppearTime&&!parsedAppearTime.valid){
+      if(!bounds.ruleError)bounds.ruleError=parsedAppearTime.error;
+      for(const err of (parsedAppearTime.errors||[{fieldPath:parsedAppearTime.fieldPath||'出现日期',error:parsedAppearTime.error}])){
+        const line=dossier.records?.[err.fieldPath]?.line||1;
+        scheduleDiagnostics.push({
+          code:'INVALID_APPEAR_SCHEDULE',
+          severity:'error',
+          line,
+          fieldPath:err.fieldPath,
+          message:`第 ${line} 行：${err.error}`,
+          suggestion:err.fieldPath==='时刻'?'例如 [14:00, 16:00] 或 14:00-16:00。':err.fieldPath==='星期'?'例如 周六、周日 或 星期一~星期五。':'例如 8月、11~1月 或 3月1日、6月1日（阿斯塔利亚每月1–30日）。'
+        });
+      }
+    }
+    const rawPhenoGroup=String(field('现象组')||(typeof explicitRule.phenologyGroup==='string'?explicitRule.phenologyGroup:'')||(typeof v2?.phenologyGroup==='string'?v2.phenologyGroup:'')).trim();
+    const phenologyGroup=rawPhenoGroup&&!/^(?:无|不限|none|-|—)$/i.test(rawPhenoGroup)?rawPhenoGroup:'';
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
+    const timeOnly=Boolean(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
     const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
     const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
       Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
     const inferred={ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
-      slotGates:safetyOnly?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', inferredSeverity),
+      slotGates:(safetyOnly||timeOnly)?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', inferredSeverity),
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:inferredSeverity };
@@ -324,14 +360,18 @@ function parsePhenomenaEntries(source) {
         rule.geoScope.restricted=true;rule.geoScope.wholeRegionIds=[];
       }
     }
-    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;
+    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;delete rule.appearTimeText;delete rule.appearDateText;delete rule.appearWeekdayText;delete rule.appearClockText;
     Object.assign(rule,bounds,{crossTickEffects});
+    if(parsedAppearTime)rule.appearTime=parsedAppearTime;
+    if(phenologyGroup)rule.phenologyGroup=phenologyGroup;
+    else delete rule.phenologyGroup;
     const bounded=bounds.safetyMin!=null||bounds.safetyMax!=null;
     const explicitImbalance=Array.isArray(explicitRule.slotGates)?explicitRule.slotGates.some(g=>g?.slot==='imbalance'&&(Number.isFinite(g.min)||Number.isFinite(g.max)||['low','mid','high'].includes(g.stage))) :
       Boolean(trend&&phenoTrendParts(trend).some(p=>p.slot==='imbalance'&&!/不限/.test(p.note)));
     const stormOrSand=(Array.isArray(rule.conditions?.weatherGroups)?rule.conditions.weatherGroups:[]).some(group=>Array.isArray(group)&&
       group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
-    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand);
+    if(timeOnly)rule.timeOnly=true;
+    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand||timeOnly);
     rule.safetyOnly=Boolean(safetyOnly && bounded);
     // The compiler also reads flat dossier weight in mixed cards. Keep it below structured rules and raw weight.
     const structuredWeight = key => natural.sourceMap[key]?.fieldPath === '稀有权重' ? undefined : natural.patch[key];
@@ -348,18 +388,20 @@ function parsePhenomenaEntries(source) {
     const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
-      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded)}):null;
-    if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
+      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint))}):null;
+    if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
+    const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
     return [rememberLoreAuthorSource({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
-      ...(w3Entity || aliases.length ? { aliases } : {}),...bannerFields,
+      ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
 }
 
-function formatPhenomenonCue(entry) {
-  return [`【现象】${entry.name}（${entry.categoryLabel}·${entry.severityLabel}）`,
+function formatPhenomenonCue(entry, pair) {
+  const name = pair?.open && pair.close ? `${pair.open}${entry.name}${pair.close}` : entry.name;
+  return [`【现象】${name}（${entry.categoryLabel}·${entry.severityLabel}）`,
     entry.summary && `景象: ${entry.summary}`, entry.hook && `叙事钩子: ${entry.hook}`].filter(Boolean).join('\n');
 }
 
@@ -390,7 +432,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const conditions=r.conditions||r;
   const groups=Array.isArray(conditions.weatherGroups)?conditions.weatherGroups:[];
   const negativeWeather=Array.isArray(conditions.excludeWeather)?conditions.excludeWeather:[];
-  const temporal=r.monthsValid!==false&&r.periodsValid!==false&&compatible(r.allowedPeriods,site.view.time.periodId)
+  const temporal=r.monthsValid!==false&&r.periodsValid!==false&&(!r.appearTime||evaluatePhenologyAppearTime(r.appearTime,site.view))&&compatible(r.allowedPeriods,site.view.time.periodId)
     && (!r.v2SkyGroups||poolAdmMatchSky(r.v2SkyGroups,{base:signals.base||site.view.weather,periodId:site.view.time.periodId,localNames:weatherNames}))
     && compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
@@ -401,7 +443,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
     && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
   const safetyGate={value:safety,min:r.safetyMin??null,max:r.safetyMax??null,
     met:!r.ruleError&&(r.safetyMin==null||safety>=r.safetyMin)&&(r.safetyMax==null||safety<=r.safetyMax)};
-  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||safety<=62||value('imbalance')>=55:true;
+  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||r.timeOnly||safety<=62||value('imbalance')>=55:true;
   const requirements=(r.slotGates||[]).map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
     const stage=g.stage;
@@ -414,4 +456,4 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
   return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:poolAdmissionAllows(entry)&&!entry.xsmRuleError&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoRuleWeight(r) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
-module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES,PHENO_V2_STAGE_RANGES};
+module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,parsePhenologyAppearTime,evaluatePhenologyAppearTime,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES,PHENO_V2_STAGE_RANGES};

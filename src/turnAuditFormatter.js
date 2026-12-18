@@ -20,7 +20,7 @@ function turnAuditFormatterPromptBlocks(text, items) {
     }
   }
   const tags = [...text.matchAll(/^<(\w+)>\r?$/gm)].filter(match =>
-    ['weather_current', 'weather_lore', 'memo_page_shown', 'creature_ecology', 'world_materials', 'world_books'].includes(match[1]));
+    ['weather_current', 'weather_lore', 'memo_page_shown', 'creature_ecology', 'world_materials', 'world_books', 'world_book_shop', 'book_shop_prompt'].includes(match[1]));
   const blocks = [];
   const addBlock = (start, end, item) => {
     if (start === end) return;

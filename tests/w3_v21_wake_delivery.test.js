@@ -85,7 +85,8 @@ test('question and directive survive queue/prepare and render as bounded silent 
     index, cues: prepared, estimateTokens: text => Math.ceil(String(text).length / 4),
     resolveNarrativeAccess: () => ({ unlocked: false, litKeys: [] }), activeBudget: 1000, passiveBudget: 0
   });
-  assert.match(output.text, /玩家本轮询问线索（防剧透边界）/);
+  assert.match(output.text, /【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。/);
+  assert.match(output.text, /\[玩家指定引入线索\] 顺剧情自然引入，勿生硬罗列。/);
   assert.match(output.text, /它会飞吗/);
   assert.match(output.text, /只回答已经点亮的内容/);
   assert.doesNotMatch(output.text, /<script/i);
@@ -209,7 +210,8 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
 });
 
 test('all real monster notes and companion channels survive the frozen disclosure DTO', async () => {
-  const { runtime } = await wakeRuntimeFixture();
+  const worldbook = require('./pack5in1_turn_fixture').readPack214();
+  const { runtime } = await wakeRuntimeFixture({ rows: worldbook });
   const api = runtime.astariaApi;
   const { expandWorldbookPackRows } = require('../src/loreScanner');
   const authored = new Map(expandWorldbookPackRows(worldbook).flatMap(raw => {
@@ -555,7 +557,7 @@ test('a real 清泉涌现 pick stages one bounded causal card and journal entry 
   assert.match(text, /^<world_materials>/);
   const lines = text.split('\n').filter(line => line.includes('【材料｜山泉活水】'));
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /受「清泉涌现」影响.*未实际采集，不写入背包/);
+  assert.match(lines[0], /受「清泉涌现」影响.*仅环境风物，未采集不入包/);
   assert.ok(estimateTextTokens(lines[0]) > 0);
   assert.equal(committed.astaria_domain_material_journal[0].entryId, target.id);
   assert.deepEqual(committed.astaria_weather_history.at(-1).domains.material.wake.guaranteedKeys, [w3RefKey(target)]);

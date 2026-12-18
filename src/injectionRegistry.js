@@ -8,6 +8,11 @@ const BOOK_INJECTION_SLOT = Object.freeze({
   receiptSource: 'rendered', receiptKinds: Object.freeze(['passive']),
   renderPrompt: ({ delivery }) => delivery?.slotTexts?.book || ''
 });
+const BOOK_SHOP_SLOT = Object.freeze({
+  domainId: 'bookShop', ownerDomainId: 'book', slotId: 'bookShop',
+  varKey: 'astaria_book_shop_inject', entryName: '[DLC][扩展][书店目录与购书引导]', depth: 0, order: 509,
+  renderPrompt: ({ output }) => output?.shopPrompt || ''
+});
 
 function createInjectionRegistry(domains, readDomainEnabled) {
   const slots = new Map();
@@ -19,17 +24,21 @@ function createInjectionRegistry(domains, readDomainEnabled) {
   let breakdown = domainFrozenDto({ slots: [], totalTokens: 0 });
   function installSlot(spec, identity, owner) {
     const { domainId } = spec;
-    if (typeof domainId !== 'string' || !/^[a-z][a-z0-9_]*$/.test(domainId) || typeof spec.renderPrompt !== 'function') {
+    const ownerDomainId = spec.ownerDomainId ?? domainId;
+    if (typeof domainId !== 'string' || !/^[a-z][a-zA-Z0-9_]*$/.test(domainId) || typeof spec.renderPrompt !== 'function') {
+      throw new TypeError('Invalid injection slot');
+    }
+    if (typeof ownerDomainId !== 'string' || !/^[a-z][a-z0-9_]*$/.test(ownerDomainId)) {
       throw new TypeError('Invalid injection slot');
     }
     const previous = slots.get(identity);
     const builtin = domainId === 'weather' || domainId === 'creature';
-    const uid = spec.uid ?? (builtin ? Number(domainId === 'creature') : 2 + (hashStr(domainId) >>> 0));
+    const uid = spec.uid ?? (builtin ? Number(domainId === 'creature') : 2 + (hashStr(spec.slotId ?? domainId) >>> 0));
     const varKey = spec.varKey ?? (builtin ? `astaria_${domainId}_inject` : `astaria_inject_${domainId}`);
     if (!Number.isSafeInteger(uid) || uid < 0 || typeof varKey !== 'string' || !/^[a-z][a-z0-9_]*$/.test(varKey)) throw new TypeError('Invalid injection slot declaration');
     if ([...slots.values()].some(slot => slot.uid === uid && slots.get(identity) !== slot)) throw new Error('Injection UID collision');
     if ([...slots.values()].some(slot => slot.varKey === varKey && slots.get(identity) !== slot)) throw new Error('Injection varKey collision');
-    owner ??= requireOwner(domainId);
+    owner ??= requireOwner(ownerDomainId);
     if (previous && isActive(previous) && slotOwners.get(previous) !== owner) throw new Error('Injection slot identity collision');
     const receiptSlotIds = spec.receiptSlotIds ?? [domainId];
     const receiptKinds = spec.receiptKinds ?? null;
@@ -37,7 +46,7 @@ function createInjectionRegistry(domains, readDomainEnabled) {
       || receiptKinds != null && (!Array.isArray(receiptKinds) || receiptKinds.some(kind => typeof kind !== 'string' || !kind))) {
       throw new TypeError('Invalid injection receipt declaration');
     }
-    const slot = Object.freeze({ ...spec, uid, varKey, receiptSlotIds: Object.freeze([...receiptSlotIds]),
+    const slot = Object.freeze({ ...spec, ownerDomainId, uid, varKey, receiptSlotIds: Object.freeze([...receiptSlotIds]),
       receiptKinds: receiptKinds && Object.freeze([...receiptKinds]) });
     if (previous && previous.varKey !== slot.varKey) retiredKeys.add(previous.varKey);
     slots.set(identity, slot);
@@ -82,22 +91,53 @@ function createInjectionRegistry(domains, readDomainEnabled) {
   if (domains?.bindLifecycle) domains.bindLifecycle(spec => {
     // The lifecycle callback receives the new descriptor before it is published.
     const fallback = spec.id === 'weather' ? weatherSlot : spec.id === 'creature' ? creatureSlot : null;
+    const disposers = [];
     if (spec.injectionSlot || fallback) {
-      return installSlot({ ...fallback, ...spec.injectionSlot, domainId: spec.id }, spec.id, spec);
+      disposers.push(installSlot({ ...fallback, ...spec.injectionSlot, domainId: spec.id, ownerDomainId: spec.id }, spec.id, spec));
     }
+    if (Array.isArray(spec.extraInjectionSlots)) {
+      for (const extra of spec.extraInjectionSlots) {
+        if (!extra || typeof extra !== 'object') continue;
+        const extraIdentity = extra.slotId ?? extra.domainId;
+        disposers.push(installSlot({ ...extra, ownerDomainId: spec.id }, extraIdentity, spec));
+      }
+    }
+    if (!disposers.length) return;
+    return () => {
+      let removed = false;
+      for (const dispose of disposers) removed = dispose() || removed;
+      return removed;
+    };
   });
   else { registerSlot(weatherSlot); registerSlot(creatureSlot); }
   function registerSummarySlot() {
     return installSlot({ domainId:'extensions',entryName:'[DLC][扩展][前端自定义域汇总注入]',depth:0,order:506,
       renderPrompt:({domainOutputs,estimateTokens})=>{
         const truncate=(text,limit)=>{let lo=0,hi=text.length;while(lo<hi){const n=Math.ceil((lo+hi)/2);if(estimateTokens(text.slice(0,n))<=limit)lo=n;else hi=n-1;}return text.slice(0,lo);};
-        const parts=Object.keys(domainOutputs).sort().flatMap(id=>domainOutputs[id]?.customSummary?[truncate(domainOutputs[id].customSummary,200)]:[]);
-        return truncate(parts.join('\n'),450);
+        let perDomainTruncated = false;
+        const parts=Object.keys(domainOutputs).sort().flatMap(id=>{
+          const raw = domainOutputs[id]?.customSummary;
+          if (!raw) return [];
+          const cut = truncate(raw, 200);
+          if (cut.length < raw.length) perDomainTruncated = true;
+          return [cut];
+        });
+        const joined = parts.join('\n');
+        const rawTokens = joined ? estimateTokens(joined) : 0;
+        const finalOut = truncate(joined, 450);
+        return {
+          text: finalOut,
+          meta: {
+            truncated: rawTokens > 450 || perDomainTruncated || finalOut.length < joined.length,
+            rawTokens
+          }
+        };
       }}, 'extensions', serviceOwner);
   }
   function isActive(slot) {
     const owner = slotOwners.get(slot);
-    return owner === serviceOwner || owner === standaloneOwner || Boolean(owner && domains?.getDescriptor(slot.domainId) === owner);
+    const ownerId = slot.ownerDomainId || slot.domainId;
+    return owner === serviceOwner || owner === standaloneOwner || Boolean(owner && domains?.getDescriptor(ownerId) === owner);
   }
   function domainEnabled(id, isDomainEnabled) {
     const descriptor = domains?.getDescriptor(id);
@@ -106,8 +146,9 @@ function createInjectionRegistry(domains, readDomainEnabled) {
   }
   function isEnabled(slot, isDomainEnabled) {
     const owner = slotOwners.get(slot);
+    const ownerId = slot.ownerDomainId || slot.domainId;
     return isActive(slot) && (owner === serviceOwner || owner === standaloneOwner
-      || slot.allowWhenDomainDisabled === true || domainEnabled(slot.domainId, isDomainEnabled));
+      || slot.allowWhenDomainDisabled === true || domainEnabled(ownerId, isDomainEnabled));
   }
   const ordered = () => [...slots.values()].filter(isActive).sort((a, b) => a.uid - b.uid);
   function retiredVarKeys() {
@@ -159,11 +200,13 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     });
     const readings = visibleSlots.map(slot => {
       const outputs = slotOwners.get(slot) === serviceOwner ? serviceOutputs : domainOutputs;
+      const ownerId = slot.ownerDomainId || slot.domainId;
       let enabled = isEnabled(slot, isDomainEnabled) && (!turnCtx.pureChassisMode || slot.allowInPureChassis === true);
-      const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs: outputs, delivery, output: outputs[slot.domainId] }) : '';
+      const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs: outputs, delivery, output: outputs[ownerId] ?? outputs[slot.domainId] }) : '';
       enabled = enabled && isEnabled(slot, isDomainEnabled);
       const { text = '', meta = {} } = !enabled ? {} : typeof value === 'string' ? { text: value } : value || {};
-      patch[slot.varKey] = { ...meta, msgId: turnCtx.msgId, text };
+      const { truncated, rawTokens, ...wireMeta } = meta || {};
+      patch[slot.varKey] = { ...wireMeta, msgId: turnCtx.msgId, text };
       auditSlots?.push({ slotId: slot.slotId ?? slot.domainId, varKey: slot.varKey, label: slot.entryName });
       if (text) for (const row of delivery?.receipts || []) {
         if (!slot.receiptSlotIds.includes(row.slotId) || (slot.receiptKinds && !slot.receiptKinds.includes(row.kind))) continue;
@@ -173,7 +216,10 @@ function createInjectionRegistry(domains, readDomainEnabled) {
               ? delivery.slotTexts[row.slotId] : undefined;
         if (text === expected && !receipts.includes(row)) receipts.push(row);
       }
-      return { id: slot.domainId, domainId: slot.domainId, label: slot.entryName, enabled, chars: text.length, tokens: estimateTokens(text) };
+      const tokens = estimateTokens(text);
+      return { id: slot.domainId, slotId: slot.slotId ?? slot.domainId, domainId: slot.domainId, ownerDomainId: ownerId,
+        varKey: slot.varKey, label: slot.entryName, enabled, chars: text.length, tokens,
+        truncated: Boolean(truncated), rawTokens: Number.isFinite(rawTokens) ? rawTokens : tokens };
     });
     return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
@@ -183,4 +229,4 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
 
-module.exports = { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME, BOOK_INJECTION_SLOT };
+module.exports = { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME, BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT };

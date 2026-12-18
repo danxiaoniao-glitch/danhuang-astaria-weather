@@ -1,13 +1,13 @@
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 const { PHENO_SLOT_DOSSIER_CODES, PHENO_SEVERITY_CODES, PHENO_VALENCE_CODES, SKY_DOSSIER_WEATHER_CODES, SKY_JUST_CLEARED_LABEL, WEATHER_TIER_CODES } = require('./catalog/domainSignalCatalog');
-const { FESTIVALS } = require('./calendar');
+const { FESTIVALS, parseCalendarAppearDateExpr, parseCalendarWeekdayExpr, parseCalendarClockWindow, parseCalendarAppearTimeLegacy } = require('./calendar');
 const { biomeLexResolve } = require('./catalog/geoCatalog');
 const { poolAdmParseGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmResourceWeight } = require('./poolAdmission');
 
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
-const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','安全度':'安全度','安全':'安全度','稀有权重':'基础权重'};
+const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现日期':'出现日期','星期':'星期','时刻':'时刻','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
 const xsmYamlBadKey=k=>['__proto__','constructor','prototype','<<'].includes(k);
 const xsmYamlHeader=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
@@ -161,6 +161,39 @@ function parseSafeNaturalYaml(split){
 
 const xsmYamlNumber='[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
 const xsmYamlScalar=n=>n?.kind==='scalar'?n.text:undefined;
+const xsmYamlClockScalarRe=/^\d{1,2}[:：]\d{2}$/;
+function xsmYamlScheduleText(node,kind){
+  if(node?.kind==='scalar')return String(node.text||'').trim();
+  if(node?.kind==='list'){
+    const items=node.items||[];
+    if(!items.length)return '';
+    if(kind==='scheduleClock'||kind==='scheduleLegacy'){
+      if(items.length===2&&items.every(x=>x?.kind==='scalar'&&xsmYamlClockScalarRe.test(String(x.text||'').trim()))){
+        return `[${items[0].text.trim()}, ${items[1].text.trim()}]`;
+      }
+      const chunks=[];
+      for(const it of items){
+        if(it?.kind==='scalar'){
+          const t=String(it.text||'').trim();
+          if(t)chunks.push(t);
+        }else if(it?.kind==='list'&&it.items?.length===2&&it.items.every(x=>x?.kind==='scalar'&&xsmYamlClockScalarRe.test(String(x.text||'').trim()))){
+          chunks.push(`[${it.items[0].text.trim()}, ${it.items[1].text.trim()}]`);
+        }else{
+          return undefined;
+        }
+      }
+      return chunks.join('、');
+    }
+    if(items.every(x=>x?.kind==='scalar'))return items.map(x=>String(x.text||'').trim()).filter(Boolean).join('、');
+  }
+  return undefined;
+}
+function xsmYamlValidateSchedule(kind,raw){
+  if(kind==='scheduleDate')return parseCalendarAppearDateExpr(raw);
+  if(kind==='scheduleWeekday')return parseCalendarWeekdayExpr(raw);
+  if(kind==='scheduleClock')return parseCalendarClockWindow(raw);
+  return parseCalendarAppearTimeLegacy(raw);
+}
 const xsmYamlEqual=(a,b)=>a===b||a&&b&&typeof a==='object'&&typeof b==='object'&&Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>xsmYamlOwn(b,k)&&xsmYamlEqual(a[k],b[k]));
 const xsmYamlGet=(o,path)=>path.reduce((v,k)=>xsmYamlOwn(v,k)?v[k]:undefined,o);
 function xsmYamlSet(o,path,value){for(const k of path.slice(0,-1))o=o[k]??={};o[path.at(-1)]=value;}
@@ -266,6 +299,19 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
       case 'interval':return readInterval(n,p,s);
       case 'number':case 'delta':return number(n,p,s,s.kind==='delta');
       case 'text':return xsmYamlScalar(n)??(badEnum(n,p),undefined);
+      case 'scheduleDate':case 'scheduleWeekday':case 'scheduleClock':case 'scheduleLegacy':{
+        const raw=xsmYamlScheduleText(n,s.kind);
+        if(!raw){
+          report('INVALID_APPEAR_SCHEDULE',n,p,`「${p}」缺少有效时间表达式。`,s.kind==='scheduleClock'?'例如 [14:00, 16:00] 或 14:00-16:00。':s.kind==='scheduleWeekday'?'例如 周六、周日 或 星期一~星期五。':'例如 8月、11~1月 或 3月1日、6月1日（每月1–30日）。');
+          return undefined;
+        }
+        const parsed=xsmYamlValidateSchedule(s.kind,raw);
+        if(!parsed||!parsed.valid){
+          report('INVALID_APPEAR_SCHEDULE',n,p,parsed?.error||`「${p}」格式无效。`,s.kind==='scheduleClock'?'例如 [14:00, 16:00] 或 14:00-16:00。':s.kind==='scheduleWeekday'?'例如 周六、周日 或 星期一~星期五。':'例如 8月、11~1月 或 3月1日、6月1日（每月1–30日）。');
+          return undefined;
+        }
+        return raw;
+      }
       case 'texts':return words(n).filter(x=>typeof x==='string');
       case 'enum':case 'enums':{
         const v=enumValue(n,p,s.enumId,s.kind==='enums');
@@ -391,7 +437,7 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     const section=xsmYamlOwn(xsmYamlLexicon.sections,row.key)?xsmYamlLexicon.sections[row.key]:undefined;
     if(!section){
       if(xsmYamlOwn(xsmYamlFlat,row.key)){
-        const parent=row.key==='稀有权重'?'抽选调度':'环境条件',key=xsmYamlFlat[row.key];
+        const parent=row.key==='稀有权重'||row.key==='现象组'?'抽选调度':'环境条件',key=xsmYamlFlat[row.key];
         if(xsmYamlOwn(fields[parent],key)&&!(row.key==='安全度'&&domain==='weather'))push({...row,key},parent,row.key,true);
       }else push(row,'',row.key);
       continue;
@@ -571,7 +617,7 @@ const xsmW3Fields={
   periods:['出现时段','触发时段','活动时段','显现时机','时段'], sky:['天色前提'],
   geo:['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带','排除大区','排除子区','排除城市/区域','排除地点'],
   weather:['天象层级','气象层级','气象图标','图标','三维约束'],
-  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势'],
+  phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势','出现日期','星期','时刻','出现时间','现象组'],
   creature:['作息偏好','三维偏好','体型档位','食性角色','社会习性'],
   resource:['稀有权重','基础权重','权重','来源生物','关联来源','影响','品质与层级'],
   plant:['植物分类','三维约束','三维偏好'], material:['材料分类']
@@ -645,10 +691,27 @@ function xsmYamlNormalizeW3(rows,domain,effectiveGeo,{report,unknown,readInterva
     put(tier,'天象层级',['tier'],enumValue(tier,WEATHER_TIER_CODES));
     put(icon,'图标',['iconLabel'],text(icon));
   }else if(domain==='phenology'){
-    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势');
+    const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势'),
+      appearDateRow=first('出现日期'),appearWeekdayRow=first('星期'),appearClockRow=first('时刻'),appearTimeRow=first('出现时间'),groupRow=first('现象组');
     put(valence,'现象分类',['valence'],enumValue(valence,PHENO_VALENCE_CODES));
     put(severity,'现象烈度',['severity'],xsmYamlGet(PHENO_SEVERITY_CODES,[text(severity)]));
     put(volume,'现象归卷',['volume'],text(volume));
+    for(const [row,label,targetKey,kind,tip] of [
+      [appearDateRow,'出现日期','appearDateText','scheduleDate','例如 8月、11~1月 或 3月1日、6月1日（每月1–30日）。'],
+      [appearWeekdayRow,'星期','appearWeekdayText','scheduleWeekday','例如 周六、周日 或 星期一~星期五。'],
+      [appearClockRow,'时刻','appearClockText','scheduleClock','例如 [14:00, 16:00] 或 14:00-16:00。'],
+      [appearTimeRow,'出现时间','appearTimeText','scheduleLegacy','建议拆分为「出现日期」「星期」「时刻」字段。']
+    ]){
+      const val=text(row);
+      if(!row||!val)continue;
+      const parsed=xsmYamlValidateSchedule(kind,val);
+      if(!parsed||!parsed.valid){
+        report('INVALID_APPEAR_SCHEDULE',row,label,parsed?.error||`「${label}」格式无效。`,tip);
+      }else{
+        put(row,label,[targetKey],val,'gate');
+      }
+    }
+    if(groupRow&&text(groupRow)&&!/^(?:无|不限|none|-|—)$/i.test(text(groupRow)))put(groupRow,'现象组',['phenologyGroup'],text(groupRow),'pool');
     const gates=[],seen=new Set();
     for(const clause of text(trend).normalize('NFKC').split(/[+\/]/).map(x=>x.trim()).filter(Boolean)){
       if(/^(?:无|不限)$/.test(clause))continue;
@@ -748,6 +811,7 @@ function xsmYamlFormatRule(domain,rule,geo){
       let v=xsmYamlGet(obj,s.target);
       if(domain==='phenology'&&parent==='环境条件'){
         if(s.label==='触发时段')continue;
+        if(s.label==='出现时间'&&(obj.appearDateText||obj.appearWeekdayText||obj.appearClockText))continue;
         if(s.label==='安全度'){if(v===undefined&&obj.safetyMax===undefined)continue;v=[v??0,obj.safetyMax??100];}
         if(s.label==='前置天气'||s.label==='前置天象'){
           const groups=obj.conditions?.weatherGroups;if(!Array.isArray(groups))continue;

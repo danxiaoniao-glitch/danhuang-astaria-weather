@@ -1,13 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createAuthoringRegistry } = require('../src/authoringRegistry');
-const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
+const { parsePhenomenaEntries, evaluatePhenomenaRule, formatPhenomenonCue } = require('../src/phenologyRuleEngine');
 const { computeWorldWeather, evaluateEntryRadar, isManaResonanceConflict } = require('../src/engine');
 const { expandWorldbookPackRows, parseLoreEntries } = require('../src/loreScanner');
 const { migrateChatVarsOnce } = require('../src/saveMigration');
 const { buildPromptResult, getRealismTokenStats, estimateTextTokens, saveWeatherToChat } = require('../src/bridge');
 const { REGIONS, SUBREGION_BY_ID } = require('../src/regions');
-const directorBoundary = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
+const directorBoundary = '现象仅作环境氛围，勿扭转主角情绪或打断主线。';
 const packedWorldbook = Object.values(require('../worldbooks/世界的世界书.json').entries);
 const book = require('./historical-worldbooks').readHistoricalWorldbook('phenology');
 const entries = parsePhenomenaEntries(book);
@@ -128,8 +128,58 @@ test('studio cue matches the delivered worldbook fragment, even when optional fi
     const expected=['【现象】微雨（良性·轻度）',summary && `景象: ${summary}`,hook && `叙事钩子: ${hook}`].filter(Boolean).join('\n');
     assert.equal(live.cue,expected);
     const {text}=buildPromptResult(snapshot,{phenology:{active:[live]}});
-    assert.ok(text.includes('\n'+live.cue+'\n'+directorBoundary+'\n[自由让步]'));
+    assert.ok(text.includes('\n'+live.cue.replace('】微雨', '】『微雨』')+'\n'+directorBoundary+'\n玩家当楼明示'));
     assert.doesNotMatch(text,/旅人手记|不公开的手记/);
+  }
+});
+
+test('first, continued and aftermath cues follow the same delimiters without changing evaluated data', () => {
+  const picked = byUid(0);
+  const plain = formatPhenomenonCue(picked);
+  assert.equal(formatPhenomenonCue(picked, { open: '[' }), plain);
+  assert.equal(formatPhenomenonCue(picked, { close: ']' }), plain);
+  const aftermathCue = `余势牵动：${picked.name}过后，附近环境仍有余波。`;
+  const phenology = Object.freeze({ picked, sampled: true, aftermathCue });
+  for (const [open, close] of [['【','】'], ['[[',']]'], ['「','」']]) {
+    for (const continued of [false, true]) {
+      const result = buildPromptResult({ ...snapshot, specialWeatherEnabled: false }, {
+        phenology, bracketPair: { open, close }, recentPhenomena: new Set(continued ? [picked.id] : []), auditInjection: true
+      });
+      const name = `${open}${picked.name}${close}`;
+      assert.ok(result.text.includes(`天象与现象名用${open}精确全名${close}括起，普通词禁加。`));
+      assert.ok(result.phenomenonCue.startsWith(`${continued ? '续效：' : ''}【现象】${name}`));
+      assert.ok(result.text.includes(`余势牵动：${name}过后`));
+      assert.ok(result.auditItems.find(row => row.domain === 'phenology').text.includes(result.phenomenonCue));
+      assert.deepEqual(result.phenomenonFull, continued ? undefined : [picked.id]);
+    }
+  }
+  assert.equal(formatPhenomenonCue(picked), plain);
+  assert.equal(phenology.aftermathCue, aftermathCue);
+});
+
+test('neighbor weather remains a brief, not full lore, audit delivery or a change to the forecast', () => {
+  const entry = { name: '隔岸日晕', content: '景象: 邻岸独有景象。\n旅途钩子: 邻岸独有钩子。' };
+  const special = { name: entry.name, kind: 'region', entry, summary: '一圈彩光' };
+  const here = { ...snapshot.currentSubRegion, id: 'here' };
+  const neighbor = { id: 'next', name: '对岸', base: { label: '晴' }, special, forecastNext: [{ special }] };
+  const site = { ...snapshot, currentSubRegion: here, globalPhenomena: [], localSurprise: null,
+    location: { ...snapshot.location, sanctuary: null, subRegionId: here.id },
+    currentRegion: { ...snapshot.currentRegion, special: null, subRegions: [here, neighbor] } };
+  const before = JSON.stringify(site.currentRegion);
+  for (const subRegionBrief of [true, false]) {
+    const result = buildPromptResult(site, { subRegionBrief, auditInjection: true });
+    assert.equal(result.text.includes('本区各子区实况:对岸:晴(隔岸日晕)'), subRegionBrief);
+    assert.doesNotMatch(result.text, /邻岸独有|<weather_lore>/);
+    assert.deepEqual(result.fullDeliveredNames, []);
+    assert.ok(!result.auditItems.some(row => row.name === entry.name));
+    assert.equal(JSON.stringify(site.currentRegion), before);
+  }
+  for (const source of [{ localSurprise: special }, { globalPhenomena: [special] },
+    { currentRegion: { ...site.currentRegion, special } }]) {
+    const result = buildPromptResult({ ...site, ...source }, { subRegionBrief: true, auditInjection: true });
+    assert.deepEqual(result.fullDeliveredNames, [entry.name]);
+    assert.equal(result.text.split('邻岸独有钩子').length, 2);
+    assert.equal(result.auditItems.filter(row => row.name === entry.name).length, 1);
   }
 });
 
@@ -267,7 +317,7 @@ test('trend heads ignore aftermath prose; annual exclusions are hard, preference
 });
 
 test('actual floor prompt and token slices: first full, next three continued, reroll full; no private fields',()=>{
-  const ph=byUid(0), phenology={active:[ph],picked:ph,sampled:true}, text=`【现象】${ph.name}（中性·中度）\n景象: ${ph.summary}\n叙事钩子: ${ph.hook}`;
+  const ph=byUid(0), phenology={active:[ph],picked:ph,sampled:true}, text=`【现象】『${ph.name}』（中性·中度）\n景象: ${ph.summary}\n叙事钩子: ${ph.hook}`;
   const host={getVariables:()=>vars,insertOrAssignVariables:p=>Object.assign(vars,p)},vars={};
   const turn={evaluate:()=>({outputs:{phenology}}),reduce:()=>({floors:{}}),project:(_,p)=>({astaria_weather_inject:p.weather})};
   for(const [n,full] of [[1,true],[2,false],[3,false],[4,false],[5,true],[1,true]]) {

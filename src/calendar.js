@@ -48,16 +48,17 @@ function parseWorldTime(raw) {
   const eraMatch=/^([\p{Script=Han}A-Za-z]{1,8})纪元\s*/u.exec(body);
   const era=eraMatch?.[1] || '复兴';
   if(eraMatch)body=body.slice(eraMatch[0].length);
-  const chinese=/^(?:(\d+)\s*年\s*(?:[-/.·]\s*)?)?(\d{1,2})\s*月\s*(?:[-/.·]\s*)?(\d{1,2})\s*日/.exec(body);
+  const chinese=/^(?:(\d+)\s*年\s*(?:[-–—－/.·]\s*)?)?(\d{1,2})\s*月\s*(?:[-–—－/.·]\s*)?(\d{1,2})\s*日/.exec(body);
   const digits=!chinese&&/^(\d+)(?:\s*([-/.·])\s*(\d{1,2})\s*\2\s*(\d{1,2})|\s+(\d{1,2})\s+(\d{1,2}))(?!\d)/.exec(body);
   if(!chinese&&!digits)return null;
   const year=Number(chinese?chinese[1]||488:digits[1]);
   const month=Number(chinese?chinese[2]:digits[3]||digits[5]);
   const rawDay=Number(chinese?chinese[3]:digits[4]||digits[6]);
   const tail=body.slice((chinese||digits)[0].length);
-  const clock=/^\s*(?:[-/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
-  if(!clock||/[\-/.·]\s*$/.test(tail))return null;
-  const hour=clock[2]!=null?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
+  const clock=/^\s*(?:[-–—－/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-–—－/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
+  if(!clock||/[-–—－/.·]\s*$/.test(tail))return null;
+  const hasExplicitClock = clock[2] != null;
+  const hour=hasExplicitClock?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
   const minute=Number(clock[3]||0);
   if(!Number.isSafeInteger(year)||year<1)return null;
   if (month < 1 || month > 12 || rawDay < 1 || rawDay > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
@@ -85,6 +86,7 @@ function parseWorldTime(raw) {
     weekdayChar,
     hour,
     minute,
+    hasExplicitClock,
     periodId,
     periodLabel: periodLabel(periodId),
     periodIndex: pIdx,
@@ -140,6 +142,7 @@ function addDays(parsed, deltaDays) {
     weekdayChar: nextWdChar,
     hour: parsed.hour,
     minute: parsed.minute,
+    hasExplicitClock: parsed.hasExplicitClock === true,
     periodId: parsed.periodId,
     periodLabel: parsed.periodLabel,
     periodIndex: parsed.periodIndex,
@@ -279,16 +282,463 @@ function getCelestialState(parsed, opts) {
   };
 }
 
+const CALENDAR_PERIOD_MINUTE_RANGES = Object.freeze({
+  morning: [[5 * 60, 10 * 60 + 59]],
+  noon: [[11 * 60, 16 * 60 + 59]],
+  dusk: [[17 * 60, 19 * 60 + 59]],
+  night: [[20 * 60, 23 * 60 + 59], [0, 4 * 60 + 59]]
+});
+
+const CALENDAR_UNRESTRICTED_RE = /^(?:不限|全年|全天|全周|每天|每日|无|none|[-—–])$/i;
+const CALENDAR_DAY_SEP_SRC = '(?:[-–—－/.·]\\s*)?';
+
+function calendarNormalizeScheduleInput(rawText) {
+  return String(rawText ?? '')
+    .trim()
+    .replace(/［/g, '[')
+    .replace(/］/g, ']')
+    .replace(/：/g, ':')
+    .replace(/，/g, ',')
+    .replace(/～/g, '~')
+    .replace(/－/g, '-');
+}
+
+function calendarSplitScheduleWindows(text) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '[') depth++;
+    else if (ch === ']' && depth > 0) depth--;
+    else if (depth === 0 && (ch === '、' || ch === ';' || ch === '；')) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function parseCalendarClockWindow(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  if (CALENDAR_UNRESTRICTED_RE.test(raw)) {
+    return { valid: true, hasConstraint: false, raw };
+  }
+  const normalized = calendarNormalizeScheduleInput(raw);
+  const chunks = calendarSplitScheduleWindows(normalized);
+  if (!chunks.length) {
+    return { valid: false, error: '时刻区间格式须为 [HH:MM, HH:MM] 或 HH:MM-HH:MM', raw };
+  }
+  const windows = [];
+  for (const chunk of chunks) {
+    const bracketed = /^\[\s*([^\]]*)\s*\]$/.exec(chunk);
+    if (!bracketed && /[\[\]]/.test(chunk)) {
+      return { valid: false, error: '时刻区间方括号必须成对闭合', raw };
+    }
+    const inner = bracketed ? bracketed[1].trim() : chunk;
+    const match = /^(\d{1,2}):(\d{2})\s*(?:,|[-–—~至到])\s*(\d{1,2}):(\d{2})$/.exec(inner);
+    if (!match) {
+      return { valid: false, error: '时刻区间格式须为 [HH:MM, HH:MM] 或 HH:MM-HH:MM', raw };
+    }
+    const sh = Number(match[1]), sm = Number(match[2]);
+    const eh = Number(match[3]), em = Number(match[4]);
+    if (sh < 0 || sh > 23 || sm < 0 || sm > 59 || eh < 0 || eh > 23 || em < 0 || em > 59) {
+      return { valid: false, error: '时刻超出 00:00–23:59 合法范围', raw };
+    }
+    const startMin = sh * 60 + sm;
+    const endMin = eh * 60 + em;
+    windows.push({ startMin, endMin, overnight: startMin > endMin });
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    clockWindow: windows[0],
+    clockWindows: windows,
+    raw
+  };
+}
+
+function parseCalendarWeekdayExpr(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  if (CALENDAR_UNRESTRICTED_RE.test(raw)) {
+    return { valid: true, hasConstraint: false, raw };
+  }
+  const normalized = calendarNormalizeScheduleInput(raw);
+  if (/[\[\]]/.test(normalized)) {
+    return { valid: false, error: '星期字段不可包含时刻区间，请填写在「时刻」字段', raw };
+  }
+  const tokens = normalized.split(/[、,;；/／\s]+/).map(s => s.trim()).filter(Boolean);
+  if (!tokens.length) {
+    return { valid: false, error: '星期字段内容为空', raw };
+  }
+  const weekdays = new Set();
+  const normDay = ch => (ch === '天' ? '日' : ch);
+  for (const token of tokens) {
+    const rangeMatch = /^(?:星期|周|礼拜)([一二三四五六日天])\s*[~至到\-–—]\s*(?:星期|周|礼拜)?([一二三四五六日天])$/.exec(token);
+    if (rangeMatch) {
+      const startIdx = WEEKDAYS.indexOf(normDay(rangeMatch[1]));
+      const endIdx = WEEKDAYS.indexOf(normDay(rangeMatch[2]));
+      if (startIdx < 0 || endIdx < 0) {
+        return { valid: false, error: `无法解析星期范围：${token}`, raw };
+      }
+      let idx = startIdx;
+      for (let step = 0; step < 7; step++) {
+        weekdays.add(WEEKDAYS[idx]);
+        if (idx === endIdx) break;
+        idx = (idx + 1) % 7;
+      }
+      continue;
+    }
+    const singleMatch = /^(?:星期|周|礼拜)([一二三四五六日天])$/.exec(token);
+    if (singleMatch) {
+      weekdays.add(normDay(singleMatch[1]));
+      continue;
+    }
+    return { valid: false, error: `无法解析星期片段：${token}`, raw };
+  }
+  if (!weekdays.size) {
+    return { valid: false, error: '星期字段未解析出有效星期条件', raw };
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    weekdays: [...weekdays],
+    raw
+  };
+}
+
+function parseCalendarAppearDateExpr(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  if (CALENDAR_UNRESTRICTED_RE.test(raw)) {
+    return { valid: true, hasConstraint: false, raw };
+  }
+  const normalized = calendarNormalizeScheduleInput(raw);
+  if (/[\[\]]/.test(normalized)) {
+    return { valid: false, error: '出现日期不可包含时刻区间，请填写在「时刻」字段', raw };
+  }
+  const tokens = normalized.split(/[、,;；]+/).map(s => s.trim()).filter(Boolean);
+  if (!tokens.length) {
+    return { valid: false, error: '出现日期内容为空', raw };
+  }
+  const months = new Set();
+  const monthDays = [];
+  const monthDayKeys = new Set();
+  const daysOfMonth = new Set();
+
+  const addMonthDay = (m, d) => {
+    const key = `${m}-${d}`;
+    if (!monthDayKeys.has(key)) {
+      monthDayKeys.add(key);
+      monthDays.push({ month: m, day: d });
+    }
+  };
+
+  const monthRangeRe = /^(\d{1,2})\s*月?\s*[~至到\-–—]\s*(\d{1,2})\s*月$/;
+  const crossMonthDayRangeRe = new RegExp(`^(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]\\s*[~至到\\-–—]\\s*(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]$`);
+  const sameMonthDayRangeRe = new RegExp(`^(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})(?:\\s*[日号]\\s*[~至到\\-–—]|\\s*[~至到])\\s*(\\d{1,2})\\s*[日号]$`);
+  const singleMonthDayRe = new RegExp(`^(\\d{1,2})\\s*月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]$`);
+  const monthlyDayRangeRe = new RegExp(`^每月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})(?:\\s*[日号]\\s*[~至到\\-–—]|\\s*[~至到])\\s*(\\d{1,2})\\s*[日号]$`);
+  const monthlyDayRe = new RegExp(`^每月\\s*${CALENDAR_DAY_SEP_SRC}(\\d{1,2})\\s*[日号]$`);
+  const singleMonthRe = /^(\d{1,2})\s*月$/;
+
+  for (const token of tokens) {
+    if (/^(?:星期|周|礼拜)[一二三四五六日天]/.test(token)) {
+      return { valid: false, error: '出现日期仅填写月份或日期，星期请填写在「星期」字段', raw };
+    }
+    const mr = monthRangeRe.exec(token);
+    if (mr) {
+      const a = Number(mr[1]), b = Number(mr[2]);
+      if (a < 1 || a > 12 || b < 1 || b > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      let cur = a;
+      for (let step = 0; step < 12; step++) {
+        months.add(cur);
+        if (cur === b) break;
+        cur = (cur % 12) + 1;
+      }
+      continue;
+    }
+    const cmdr = crossMonthDayRangeRe.exec(token);
+    if (cmdr) {
+      const m1 = Number(cmdr[1]), d1 = Number(cmdr[2]), m2 = Number(cmdr[3]), d2 = Number(cmdr[4]);
+      if (m1 < 1 || m1 > 12 || m2 < 1 || m2 > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      if (d1 < 1 || d1 > 30 || d2 < 1 || d2 > 30) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      const startIdx = (m1 - 1) * 30 + (d1 - 1);
+      const endIdx = (m2 - 1) * 30 + (d2 - 1);
+      let cur = startIdx;
+      for (let step = 0; step < 360; step++) {
+        addMonthDay(Math.floor(cur / 30) + 1, (cur % 30) + 1);
+        if (cur === endIdx) break;
+        cur = (cur + 1) % 360;
+      }
+      continue;
+    }
+    const smdr = sameMonthDayRangeRe.exec(token);
+    if (smdr) {
+      const m = Number(smdr[1]), d1 = Number(smdr[2]), d2 = Number(smdr[3]);
+      if (m < 1 || m > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      if (d1 < 1 || d1 > 30 || d2 < 1 || d2 > 30 || d1 > d2) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      for (let d = d1; d <= d2; d++) addMonthDay(m, d);
+      continue;
+    }
+    const md = singleMonthDayRe.exec(token);
+    if (md) {
+      const m = Number(md[1]), d = Number(md[2]);
+      if (m < 1 || m > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      if (d < 1 || d > 30) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      addMonthDay(m, d);
+      continue;
+    }
+    const mdr = monthlyDayRangeRe.exec(token);
+    if (mdr) {
+      const d1 = Number(mdr[1]), d2 = Number(mdr[2]);
+      if (d1 < 1 || d1 > 30 || d2 < 1 || d2 > 30 || d1 > d2) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      for (let d = d1; d <= d2; d++) daysOfMonth.add(d);
+      continue;
+    }
+    const dm = monthlyDayRe.exec(token);
+    if (dm) {
+      const d = Number(dm[1]);
+      if (d < 1 || d > 30) {
+        return { valid: false, error: '出现日期日号必须在 1–30 之间（阿斯塔利亚历法每月30日）', raw };
+      }
+      daysOfMonth.add(d);
+      continue;
+    }
+    const mo = singleMonthRe.exec(token);
+    if (mo) {
+      const m = Number(mo[1]);
+      if (m < 1 || m > 12) {
+        return { valid: false, error: '出现日期月份必须在 1–12 之间', raw };
+      }
+      months.add(m);
+      continue;
+    }
+    return { valid: false, error: `无法解析出现日期片段：${token}`, raw };
+  }
+
+  if (monthDays.length && daysOfMonth.size) {
+    return { valid: false, error: '出现日期不可同时混写具体月日与每月几日', raw };
+  }
+  const hasConstraint = Boolean(months.size || monthDays.length || daysOfMonth.size);
+  if (!hasConstraint) {
+    return { valid: false, error: '出现日期未解析出有效日期条件', raw };
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    ...(months.size ? { months: [...months] } : {}),
+    ...(monthDays.length ? { monthDays } : {}),
+    ...(daysOfMonth.size ? { daysOfMonth: [...daysOfMonth].sort((a, b) => a - b) } : {}),
+    raw
+  };
+}
+
+function parseCalendarAppearTimeLegacy(rawText) {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return null;
+  const normalized = calendarNormalizeScheduleInput(raw);
+  let clockWindow = null;
+  let clockWindows = null;
+  let datePart = normalized;
+  const bracketMatch = /\[([^\]]*)\]\s*$/.exec(normalized);
+  if (bracketMatch) {
+    const parsedClock = parseCalendarClockWindow(`[${bracketMatch[1]}]`);
+    if (!parsedClock || !parsedClock.valid) {
+      return { valid: false, error: parsedClock?.error || '出现时间时刻区间格式须为 [HH:MM, HH:MM]', raw };
+    }
+    clockWindow = parsedClock.clockWindow;
+    clockWindows = parsedClock.clockWindows;
+    datePart = normalized.slice(0, bracketMatch.index).trim();
+  }
+  if (/[\[\]]/.test(datePart)) {
+    return { valid: false, error: '出现时间时刻区间仅可置于末尾且须成对闭合（多段请拆分为「出现日期」与「时刻」字段）', raw };
+  }
+  let dateResult = null;
+  let weekdayResult = null;
+  if (datePart) {
+    const tokens = datePart.split(/[、,;；]+/).map(s => s.trim()).filter(Boolean);
+    const hasWeekday = tokens.some(t => /^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+    const hasDate = tokens.some(t => !/^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+    if (hasWeekday && hasDate) {
+      const monthOnly = tokens.filter(t => !/^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+      const weekOnly = tokens.filter(t => /^(?:星期|周|礼拜)[一二三四五六日天]/.test(t));
+      const parsedDate = parseCalendarAppearDateExpr(monthOnly.join('、'));
+      if (!parsedDate?.valid) return { valid: false, error: parsedDate?.error || '出现时间日期片段无效', raw };
+      if (parsedDate.monthDays?.length || parsedDate.daysOfMonth?.length) {
+        return { valid: false, error: '出现时间第二层不可同时混写日期与周几', raw };
+      }
+      const parsedWk = parseCalendarWeekdayExpr(weekOnly.join('、'));
+      if (!parsedWk?.valid) return { valid: false, error: parsedWk?.error || '出现时间星期片段无效', raw };
+      dateResult = parsedDate;
+      weekdayResult = parsedWk;
+    } else if (hasWeekday) {
+      weekdayResult = parseCalendarWeekdayExpr(datePart);
+      if (!weekdayResult?.valid) return { valid: false, error: weekdayResult?.error || '出现时间星期片段无效', raw };
+    } else {
+      dateResult = parseCalendarAppearDateExpr(datePart);
+      if (!dateResult?.valid) return { valid: false, error: dateResult?.error || '出现时间日期片段无效', raw };
+    }
+  }
+  const hasConstraint = Boolean(
+    dateResult?.months?.length || dateResult?.monthDays?.length || dateResult?.daysOfMonth?.length ||
+    weekdayResult?.weekdays?.length || clockWindow
+  );
+  if (!hasConstraint) {
+    return { valid: false, error: '出现时间未解析出有效时间条件', raw };
+  }
+  return {
+    valid: true,
+    hasConstraint: true,
+    ...(dateResult?.months?.length ? { months: dateResult.months } : {}),
+    ...(dateResult?.monthDays?.length ? { monthDays: dateResult.monthDays } : {}),
+    ...(dateResult?.daysOfMonth?.length ? { daysOfMonth: dateResult.daysOfMonth } : {}),
+    ...(weekdayResult?.weekdays?.length ? { weekdays: weekdayResult.weekdays } : {}),
+    ...(clockWindow ? { clockWindow, clockWindows } : {}),
+    raw
+  };
+}
+
+function compileCalendarSchedule({ dateText = '', weekdayText = '', clockText = '', legacyText = '' } = {}) {
+  const cleanDate = String(dateText ?? '').trim();
+  const cleanWeekday = String(weekdayText ?? '').trim();
+  const cleanClock = String(clockText ?? '').trim();
+  const cleanLegacy = String(legacyText ?? '').trim();
+  if (!cleanDate && !cleanWeekday && !cleanClock && !cleanLegacy) return null;
+
+  const errors = [];
+  let base = null;
+  if (cleanLegacy) {
+    base = parseCalendarAppearTimeLegacy(cleanLegacy);
+    if (base && !base.valid) errors.push({ fieldPath: '出现时间', error: base.error });
+  }
+  let parsedDate = null;
+  if (cleanDate) {
+    parsedDate = parseCalendarAppearDateExpr(cleanDate);
+    if (parsedDate && !parsedDate.valid) errors.push({ fieldPath: '出现日期', error: parsedDate.error });
+  }
+  let parsedWeekday = null;
+  if (cleanWeekday) {
+    parsedWeekday = parseCalendarWeekdayExpr(cleanWeekday);
+    if (parsedWeekday && !parsedWeekday.valid) errors.push({ fieldPath: '星期', error: parsedWeekday.error });
+  }
+  let parsedClock = null;
+  if (cleanClock) {
+    parsedClock = parseCalendarClockWindow(cleanClock);
+    if (parsedClock && !parsedClock.valid) errors.push({ fieldPath: '时刻', error: parsedClock.error });
+  }
+  if (errors.length) {
+    return {
+      valid: false,
+      error: errors[0].error,
+      fieldPath: errors[0].fieldPath,
+      errors,
+      raw: [cleanDate, cleanWeekday, cleanClock, cleanLegacy].filter(Boolean).join(' | ')
+    };
+  }
+
+  const months = parsedDate?.hasConstraint ? parsedDate.months : (!cleanDate ? base?.months : undefined);
+  const monthDays = parsedDate?.hasConstraint ? parsedDate.monthDays : (!cleanDate ? base?.monthDays : undefined);
+  const daysOfMonth = parsedDate?.hasConstraint ? parsedDate.daysOfMonth : (!cleanDate ? base?.daysOfMonth : undefined);
+  const weekdays = parsedWeekday?.hasConstraint ? parsedWeekday.weekdays : (!cleanWeekday ? base?.weekdays : undefined);
+  const clockWindows = parsedClock?.hasConstraint ? parsedClock.clockWindows : (!cleanClock ? base?.clockWindows : undefined);
+  const clockWindow = clockWindows?.[0] || (!cleanClock ? base?.clockWindow : undefined);
+  const hasConstraint = Boolean(months?.length || monthDays?.length || daysOfMonth?.length || weekdays?.length || clockWindow);
+
+  return {
+    valid: true,
+    hasConstraint,
+    ...(months?.length ? { months } : {}),
+    ...(monthDays?.length ? { monthDays } : {}),
+    ...(daysOfMonth?.length ? { daysOfMonth } : {}),
+    ...(weekdays?.length ? { weekdays } : {}),
+    ...(clockWindow ? { clockWindow, ...(clockWindows?.length ? { clockWindows } : {}) } : {}),
+    ...(cleanDate ? { appearDateText: cleanDate } : {}),
+    ...(cleanWeekday ? { appearWeekdayText: cleanWeekday } : {}),
+    ...(cleanClock ? { appearClockText: cleanClock } : {}),
+    raw: [cleanDate, cleanWeekday, cleanClock, cleanLegacy].filter(Boolean).join(' | ')
+  };
+}
+
+function calendarClockWindowMatches(win, time) {
+  if (!win || !time) return true;
+  const { startMin, endMin, overnight } = win;
+  if (time.hasExplicitClock === true && Number.isFinite(Number(time.hour))) {
+    const curMin = Number(time.hour) * 60 + (Number.isFinite(Number(time.minute)) ? Number(time.minute) : 0);
+    return overnight ? (curMin >= startMin || curMin <= endMin) : (curMin >= startMin && curMin <= endMin);
+  }
+  const periodRanges = CALENDAR_PERIOD_MINUTE_RANGES[time.periodId] || [];
+  const winRanges = overnight ? [[startMin, 1439], [0, endMin]] : [[startMin, endMin]];
+  return periodRanges.some(([ps, pe]) => winRanges.some(([ws, we]) => Math.max(ps, ws) <= Math.min(pe, we)));
+}
+
+function evaluateCalendarSchedule(schedule, view) {
+  if (!schedule) return true;
+  if (!schedule.valid) return false;
+  if (schedule.hasConstraint === false) return true;
+  if (view?.timeProvisional === true) return false;
+  const t = view?.time;
+  if (!t) return false;
+  const month = Number(t.month);
+  // Use raw day for fixed-date matching so Gregorian day=31 does not duplicate day=30 fixed phenology.
+  const exactDay = t.day != null ? Number(t.day) : (t.canonicalDay != null ? Number(t.canonicalDay) : null);
+  const weekdayChar = t.weekdayChar || '';
+
+  if (schedule.months?.length && !schedule.months.includes(month)) return false;
+  if (schedule.monthDays?.length) {
+    if (exactDay == null || !schedule.monthDays.some(md => md.month === month && md.day === exactDay)) return false;
+  }
+  if (schedule.daysOfMonth?.length) {
+    if (exactDay == null || !schedule.daysOfMonth.includes(exactDay)) return false;
+  }
+  if (schedule.weekdays?.length) {
+    if (!weekdayChar || !schedule.weekdays.includes(weekdayChar)) return false;
+  }
+  const windows = Array.isArray(schedule.clockWindows) && schedule.clockWindows.length
+    ? schedule.clockWindows
+    : (schedule.clockWindow ? [schedule.clockWindow] : []);
+  if (windows.length && !windows.some(win => calendarClockWindowMatches(win, t))) {
+    return false;
+  }
+  return true;
+}
+
 module.exports = { deriveSeededOpeningTime, resolveOpeningTime,
   SEASONS,
   MONTH_NAMES,
   WEEKDAYS,
   PERIODS,
   FESTIVALS,
+  CALENDAR_PERIOD_MINUTE_RANGES,
   periodFromHour,
   periodLabel,
   periodIndex,
   parseWorldTime,
   addDays,
-  getCelestialState
+  getCelestialState,
+  parseCalendarClockWindow,
+  parseCalendarWeekdayExpr,
+  parseCalendarAppearDateExpr,
+  parseCalendarAppearTimeLegacy,
+  compileCalendarSchedule,
+  evaluateCalendarSchedule
 };

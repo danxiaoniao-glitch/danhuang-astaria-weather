@@ -574,3 +574,126 @@ test('v2.1.5 tt-tavern fixes: codex font-scale injection, text-rendering: auto, 
   ]);
 });
 
+test('SillyTavern Dark V 1.0 isolation: syncThemeVariablesTo never leaks --SmartThemeBodyColor onto parchment, enforces atomic bg+ink contrast pairing, and resets host text-shadow', () => {
+  const { syncThemeVariablesTo } = require('../src/ui/host/docBridge');
+  const { buildCombinedUiStylesheet } = require('../src/ui/styles/uiStyles');
+
+  const makeTarget = ownerDoc => {
+    const props = new Map();
+    const attrs = new Map();
+    return {
+      props,
+      attrs,
+      el: {
+        ownerDocument: ownerDoc,
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        removeAttribute: k => attrs.delete(k),
+        style: {
+          setProperty: (k, v) => props.set(k, String(v)),
+          removeProperty: k => props.delete(k)
+        }
+      }
+    };
+  };
+
+  // 1. Native SillyTavern Dark V 1.0 (only --SmartTheme* vars, body.noShadows, no Astaria status-bar --theme-* frame)
+  const stRoot = { tagName: 'HTML' };
+  const stBody = { tagName: 'BODY', classList: { contains: cls => cls === 'noShadows' } };
+  const stDoc = {
+    documentElement: stRoot,
+    body: stBody,
+    querySelectorAll: () => [],
+    querySelector: () => null
+  };
+  const stWin = {
+    document: stDoc,
+    getComputedStyle: el => ({
+      fontFamily: '"Noto Sans SC", sans-serif',
+      getPropertyValue: k => {
+        if (el !== stRoot && el !== stBody) return '';
+        const stVars = {
+          '--SmartThemeBodyColor': '#e2e2e2',
+          '--SmartThemeEmColor': '#b8b8b8',
+          '--SmartThemeShadowColor': '#000000',
+          '--SmartThemeBlurTintColor': 'rgba(23, 23, 23, 0.85)',
+          '--SmartThemeBorderColor': 'rgba(255, 255, 255, 0.2)'
+        };
+        return stVars[k] || '';
+      }
+    })
+  };
+  stDoc.defaultView = stWin;
+
+  const target1 = makeTarget(stDoc);
+  // Pre-seed stale overrides to ensure fallback atomically clears them
+  target1.props.set('--theme-text-primary', '#e2e2e2');
+  target1.props.set('--aw-host-ink', '#e2e2e2');
+  syncThemeVariablesTo(target1.el, stDoc, { top: { frames: [], document: stDoc }, document: stDoc });
+
+  assert.equal(target1.props.has('--theme-text-primary'), false, 'must not leak --SmartThemeBodyColor into --theme-text-primary');
+  assert.equal(target1.props.has('--theme-text-secondary'), false, 'must not leak --SmartThemeBodyColor into --theme-text-secondary');
+  assert.equal(target1.props.has('--theme-card-bg'), false, 'must not inject --SmartThemeBlurTintColor into --theme-card-bg');
+  assert.equal(target1.props.has('--aw-host-ink'), false, 'stale --aw-host-ink must be cleared on parchment fallback');
+  assert.equal(target1.attrs.get('data-aw-no-shadows'), '1', 'mirrors host body.noShadows onto Top-Portal root');
+
+  // 2. Atomic contrast pairing guard: unpaired / translucent / low-contrast status-bar themes must fall back cleanly
+  const makeStatusHost = varsObj => {
+    const mapEl = { tagName: 'DIV' };
+    const doc = {
+      documentElement: { tagName: 'HTML' },
+      body: { tagName: 'BODY', firstElementChild: mapEl, classList: { contains: () => false } },
+      querySelectorAll: () => [mapEl],
+      querySelector: () => mapEl
+    };
+    const win = {
+      document: doc,
+      getComputedStyle: el => ({
+        fontFamily: 'serif',
+        getPropertyValue: k => (el === mapEl && varsObj[k]) ? varsObj[k] : ''
+      })
+    };
+    doc.defaultView = win;
+    return { doc, host: { top: { frames: [win], document: doc }, document: doc } };
+  };
+
+  for (const [label, brokenVars] of [
+    ['light ink without card bg', { '--theme-primary-bg': '#9a7438', '--theme-text-primary': '#e2e2e2' }],
+    ['light ink on light parchment (contrast < 3.0)', { '--theme-card-bg': '#faf5ea', '--theme-text-primary': '#dcdcdc' }],
+    ['dark ink on dark card (contrast < 3.0)', { '--theme-card-bg': '#1e1b18', '--theme-text-primary': '#2b2117' }],
+    ['translucent card bg (alpha < 0.55)', { '--theme-card-bg': 'rgba(23, 23, 23, 0.25)', '--theme-text-primary': '#f5efe4' }]
+  ]) {
+    const { doc, host } = makeStatusHost(brokenVars);
+    const t = makeTarget(doc);
+    syncThemeVariablesTo(t.el, doc, host);
+    assert.equal(t.props.has('--aw-host-card-bg'), false, `${label}: rejects unpaired/low-contrast --aw-host-card-bg`);
+    assert.equal(t.props.has('--aw-host-ink'), false, `${label}: rejects unpaired/low-contrast --aw-host-ink`);
+    assert.equal(t.props.has('--theme-text-primary'), false, `${label}: never writes orphaned inline --theme-text-primary`);
+  }
+
+  // 3. Valid high-contrast dark theme IS accepted atomically with derived secondary ink if raw secondary is unreadable
+  {
+    const { doc, host } = makeStatusHost({
+      '--theme-card-bg': '#1f1714',
+      '--theme-text-primary': '#f4ead8',
+      '--theme-text-secondary': '#2a201c', // unreadable dark-on-dark secondary -> must be auto-derived
+      '--theme-primary-bg': '#c49a52'
+    });
+    const t = makeTarget(doc);
+    syncThemeVariablesTo(t.el, doc, host);
+    assert.equal(t.props.get('--aw-host-card-bg'), '#1f1714');
+    assert.equal(t.props.get('--aw-host-ink'), '#f4ead8');
+    assert.equal(t.props.get('color-scheme'), 'dark');
+    assert.match(t.props.get('--aw-host-muted') || '', /^color-mix\(/, 'low-contrast secondary ink is auto-derived from verified primary ink + card bg');
+  }
+
+  // 4. Combined CSS isolates host text-shadow across all Top-Portal / HUD / card surfaces and respects body.noShadows
+  const css = buildCombinedUiStylesheet();
+  assert.match(css, /#__aw_codex_modal__,\s*#__aw_codex_modal__ \*[\s\S]*text-shadow:\s*none;/);
+  assert.match(css, /\[data-aw-top-portal="1"\],\s*\[data-aw-top-portal="1"\] \*[\s\S]*text-shadow:\s*none;/);
+  assert.match(css, /#__aw_memo_book__,\s*#__aw_memo_book__ \*/);
+  assert.match(css, /#__aw_text_popover__,\s*#__aw_text_popover__ \*/);
+  assert.match(css, /#__aw_changelog_modal__,\s*#__aw_changelog_modal__ \*/);
+  assert.match(css, /\.aw-world-appear-card,\s*\.aw-world-appear-card \*/);
+  assert.match(css, /html:has\(body\.noShadows\)\s*#__aw_codex_modal__/);
+  assert.match(css, /\[data-aw-no-shadows="1"\],\s*\[data-aw-no-shadows="1"\] \*[\s\S]*text-shadow:\s*none !important;/);
+});

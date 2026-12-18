@@ -79,6 +79,10 @@ function createPhenologyStudioPlugin(deps) {
         pf.imageUrl = studioNormalizeImageUrlInput(pf.imageUrl);
         studioMarkDirtyPath(pf, 'fields.图鉴配图');
       }
+      if (changedKey === 'appearDateText') { pf._legacyAppearTimeText = ''; studioMarkDirtyPath(pf, 'fields.出现日期'); }
+      if (changedKey === 'appearWeekdayText') { pf._legacyAppearTimeText = ''; studioMarkDirtyPath(pf, 'fields.星期'); }
+      if (changedKey === 'appearClockText') { pf._legacyAppearTimeText = ''; studioMarkDirtyPath(pf, 'fields.时刻'); }
+      if (changedKey === 'phenologyGroup') studioMarkDirtyPath(pf, 'fields.现象组');
       pf.quote = pf.note || '';
       if (changedKey === 'subRegionIds') {
         pf.subRegionIdsEdited = true;

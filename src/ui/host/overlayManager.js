@@ -66,6 +66,9 @@ function ensureLightboxStyles(doc) {
   const st = doc.createElement('style');
   st.id = '__aw_lightbox_css__';
   st.textContent = `
+    #__aw_lightbox__, #__aw_lightbox__ * {
+      text-shadow: none;
+    }
     #__aw_lightbox__ {
       position: fixed; inset: 0; z-index: ${Z_LAYER.LIGHTBOX};
       display: none; align-items: center; justify-content: center; flex-direction: column; gap: 10px;

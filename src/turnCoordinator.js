@@ -1,4 +1,4 @@
-const { isEnvironmentCrossTickAxis, projectSiteSafety, buildBlackboardBase } = require('./envKernel');
+const { isEnvironmentCrossTickAxis, projectSiteSafety, buildBlackboardBase, resolveSafetySite } = require('./envKernel');
 const { domainFrozenDto } = require('./domainRegistry');
 const { creatureSelectRemoteHook, createCreatureDomain, buildWorldAppearPrompt, appendCreatureDisclosureRule,
   appendCreatureBlueLines, buildCreatureBluePrompt, computeRegionalRumorPool,
@@ -11,9 +11,10 @@ const { collectImpactContributions, createImpactRegistry, buildImpactIndex } = r
 const { readRecentSignalChat } = require('./dossierParser');
 const { vglDescriptorMetadata, readNextTurnCues, createVglRegistry, w3NarrativeOnly, w3EntryRef,
   runVirtualGreenLightTurn } = require('./virtualGreenLight');
-const { resolveOccultSystemEnabled, STORY_YIELD_RULE } = require('./bridge');
+const { resolveOccultSystemEnabled, resolveCreatureYieldRule } = require('./bridge');
 const { creatureLitKeys, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const { getEffectiveGeo, getSubRegionShape } = require('./effectiveGeo');
+const { BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent } = require('./storageAdapter');
 const { createTurnRuntimeOperations } = require('./turnRuntimeOperations');
 
 // Effects are data returned by a descriptor, not mutations applied by that descriptor.
@@ -207,6 +208,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
         recentChatText:Object.freeze(recentChatText),
         occultSystemEnabled: occultEnabled,
+        bookShopIntent: normalizeBookShopIntent(vars?.[BOOK_SHOP_INTENT_KEY]),
+        bookHistory: Array.isArray(vars?.astaria_weather_history) ? vars.astaria_weather_history : history,
         nextTurnCues });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const blocked = canEvaluate(spec) && silent;
@@ -261,14 +264,17 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       let auditItems = creature.auditItems;
       if (creature.distantEntry) {
         const hook = creatureSelectRemoteHook(creature.distantEntry, hookCtx);
-        if (hook.matched) {
-          const replace = text => text.replace(/(^- 前台可见：.*$)/m, `$1\n- 远景动静：${hook.text}`);
+        const visible = /^- 前台可见：.*$/m;
+        const silhouetteShown = visible.exec(promptText)?.[0].includes(hook.text);
+        if (hook.matched && !silhouetteShown) {
+          const replace = text => text.replace(visible, line => `${line}\n- 远景动静：${hook.text}`);
           promptText = replace(promptText);
           auditItems = auditItems?.map(row => ({ ...row, text: replace(row.text) }));
         }
         if (creature.worldAppearEntry) {
           const entry = creature.worldAppearEntry;
-          const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
+          const hookInScene = Boolean(silhouetteShown || promptText.includes(`- 远景动静：${hook.text}`));
+          const block = buildWorldAppearPrompt([{ entry, hook, hookInScene, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
             nameUnlocked: Boolean(creature.unlocked?.[entry.codexId]),
             appearanceUnlocked: creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance') }]);
           promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
@@ -292,13 +298,22 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const localWeather = [local?.special, snapshot.localSurprise].filter(Boolean);
       const companion = creature?.view?.companion;
       const creatures = catalogs[monsterId]?.all || [];
+      const bookId = active.find(spec => has(spec, 'bookShop'))?.id;
+      const bookOut = bookId ? outputs[bookId] : null;
+      const deliveredBookIds = Array.isArray(bookOut?.shopOccupiedIds)
+        ? bookOut.shopOccupiedIds.filter(Boolean)
+        : [
+            ...(Array.isArray(bookOut?.shopPickedIds) ? bookOut.shopPickedIds : []),
+            ...(bookOut?.shopIntentText && bookOut?.activeIntent?.entryId ? [bookOut.activeIntent.entryId] : [])
+          ].filter(Boolean);
       const occupied = [
         ...localWeather.map(hit => w3EntryRef(catalogs[weatherId]?.byName?.[hit.name], 'weather')),
         w3EntryRef(phenomenon, 'phenology'),
         ...[...(creature?.revealedIds || []), creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
           .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
         ...[...(resources.plantNear || []), resources.plantFar].filter(Boolean)
-          .map(entry => w3EntryRef(entry, 'creature', 'plant'))
+          .map(entry => w3EntryRef(entry, 'creature', 'plant')),
+        ...deliveredBookIds.map(entryId => ({ domain: 'book', entryId }))
       ].filter(Boolean);
       const access = (entry, ref) => ref?.subkind === 'plant'
         ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
@@ -310,29 +325,39 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, hook: plantFarHook,
         unlocked: false, nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
       const location = { ...currentEnvView?.location, ...snapshot.location };
+      const safetySite = resolveSafetySite(location);
+      const siteTags = Array.isArray(location.siteTags) ? location.siteTags : [...(safetySite.tags || [])];
+      const siteBiomes = Array.isArray(location.biomes) ? location.biomes : (safetySite.biomes || []);
+      const creatureYieldRule = resolveCreatureYieldRule({ ...snapshot, environment: currentEnvView }, turnCtx.pureChassisMode);
       const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
-        calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode,
+        calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode ?? safetySite.gateMode,
+          siteTags, biomes: siteBiomes,
           landmarkTerms: [location.landmark?.name, ...(location.landmark?.aliases || []), location.city, location.siteName].filter(Boolean) },
         plantNear: resources.plantNear, plantFar: plantFarText,
         renderCreatureSlot: lines => {
           const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
-          return prompt ? { text: `${prompt}\n${STORY_YIELD_RULE}`, raw: prompt } : { text: '', raw: '' };
+          return prompt ? { text: creatureYieldRule ? `${prompt}\n${creatureYieldRule}` : prompt, raw: prompt } : { text: '', raw: '' };
         },
         resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
         occultEnabled:occultEnabled,wakeMessages:turnCtx.wakeMessages,
+        bookJournalState: bookId ? journals[bookId]?.state || null : null,
+        inventoryItems: Array.isArray(turnCtx.statData?.inventoryItems) ? turnCtx.statData.inventoryItems : [],
         userText: currentVisible,
         previousAssistantText:previousVisible,
         estimateTokens,resolveNarrativeAccess:access,audit:turnCtx.auditInjection,
         renderMonster: entry => {
           if (!creature?.enabled) return '';
           const { unlocked, litKeys } = access(entry);
-          return buildCreatureBluePrompt(entry, litKeys, { unlocked, publicMaterials: publicMaterials(entry) });
+          return buildCreatureBluePrompt(entry, litKeys, { unlocked, publicMaterials: publicMaterials(entry), occultEnabled });
         } });
       const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
       delivery = virtual;
       // Only accepted receipts reserve a wake slot. Draw background rows last, outside the passive budget.
       let plantRumorRows = [];
-      if (creature?.enabled && creature.rumorContext) {
+      const contextText = `${currentVisible} ${previousVisible}`;
+      const broadRumor = creatureBroadRumorContext(contextText);
+      const hasNearEncounter = Boolean(creature?.revealedId || creature?.revealedIds?.length);
+      if (creature?.enabled && creature.rumorContext && (!hasNearEncounter || broadRumor)) {
         const excluded = new Set(creature.rumorExcluded);
         for (const ref of [...occupied, ...virtual.receipts.map(row => row.ref)]) {
           if (ref.domain !== 'creature') continue;
@@ -341,12 +366,11 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
             ?.find(item => w3EntryRef(item, 'creature', ref.subkind)?.entryId === ref.entryId);
           if (entry) excluded.add(entry.name);
         }
-        const contextText = `${currentVisible} ${previousVisible}`;
         const policy = policies.get(monsterId);
         const monsterRows = computeRegionalRumorPool({ entries: creatures, snapshot: { ...snapshot, environment: currentEnvView },
           selected: [...excluded], contextText, publicMaterials, mutedIds: policy.mutedIds, poolModes: policy.modes });
         if (resourceId && policies.get(resourceId)?.plantEnabled !== false) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
-          excluded, broad: creatureBroadRumorContext(contextText), catalogs: { creatures }, policy: policies.get(resourceId),
+          excluded, broad: broadRumor, catalogs: { creatures }, policy: policies.get(resourceId),
           seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled });
         const rumorRows = [...monsterRows, ...plantRumorRows];
         const tail = buildRegionalRumorPrompt(rumorRows, creature.rumorContext);
@@ -355,7 +379,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           const raw = body ? body.replace('</creature_ecology>', () => `${tail}\n</creature_ecology>`)
             : `<creature_ecology>\n${tail}\n</creature_ecology>`;
           // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
-          delivery = domainFrozenDto({ ...virtual, creatureTextRaw: raw, creatureText: `${raw}\n${STORY_YIELD_RULE}` });
+          delivery = domainFrozenDto({ ...virtual, creatureTextRaw: raw, creatureText: creatureYieldRule ? `${raw}\n${creatureYieldRule}` : raw });
           outputs[monsterId] = domainFrozenDto({ ...creature, rumorRows });
         }
       }

@@ -148,6 +148,7 @@ test('every supported DLC domain contributes title and content versions while di
 });
 
 test('the unified 2.1.4 book matches the 2.0.0 baseline while older and newer overviews follow compatibility rules', () => {
+  const worldbook = require('./pack5in1_turn_fixture').readPack214();
   const overview = worldbook.find(row => row.comment === '[DLC][天气][世界天象总览] v2.1.4');
   assert.ok(overview, 'the pack keeps its versioned overview as a standalone row');
   assert.equal(overview.content.split('\n', 1)[0].trim(), '// @version v2.1.4');

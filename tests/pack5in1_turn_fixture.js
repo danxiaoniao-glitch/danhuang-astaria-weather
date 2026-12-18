@@ -37,4 +37,9 @@ function editPackedDossier(title, edit) {
   });
 }
 
-module.exports = { worldbook, worldbookHost, scanFixtureCatalog, editPackedDossier };
+// Only version-specific assertions opt into the original six-volume dataset.
+function readPack214() {
+  return Object.values(require('./historical-worldbooks').readHistoricalWorldbook('pack214').entries);
+}
+
+module.exports = { worldbook, worldbookHost, scanFixtureCatalog, editPackedDossier, readPack214 };

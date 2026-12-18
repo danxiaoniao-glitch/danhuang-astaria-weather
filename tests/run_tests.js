@@ -286,12 +286,12 @@ test('Engine is deterministic, enforces Storm Desert 5-day rain & non-spoiler 3-
 
   // Silent mana rule on non-tide day (day 5) + default off vs opt-in 14-region brief check
   const promptNormal = buildPromptText(snapA);
-  assert.ok(promptNormal.includes('[系统接管声明]'));
-  assert.ok(promptNormal.includes('严禁借天象擅改战斗协议数值'));
+  assert.ok(promptNormal.includes('[系统接管]'));
+  assert.ok(promptNormal.includes('勿擅改战斗数值或造绝境'));
   assert.ok(!promptNormal.includes('魔力浓度'));
-  assert.ok(!promptNormal.includes('全大陆此刻简况'), '14-region brief defaults to OFF in v1.5.2 to save tokens');
+  assert.ok(!promptNormal.includes('他地传讯/远望参照，勿播报:'), '14-region brief defaults to OFF in v1.5.2 to save tokens');
   const promptWithBrief = buildPromptText(snapA, { continentBrief: true });
-  assert.ok(promptWithBrief.includes('全大陆此刻简况'));
+  assert.ok(promptWithBrief.includes('他地传讯/远望参照，勿播报:'));
   assert.ok(promptWithBrief.includes('索伦蒂斯:'));
   assert.ok(!promptWithBrief.includes('兽族大草原:'), 'the migrated current macro is omitted from other-region brief');
   assert.ok(!promptWithBrief.includes('(火风暴·灾厄)'), 'continent brief does not stamp a blanket disaster on the migrated desert');
@@ -306,7 +306,7 @@ test('Engine is deterministic, enforces Storm Desert 5-day rain & non-spoiler 3-
   });
   const promptTide = buildPromptText(snapTide, { continentBrief: true });
   assert.ok(promptTide.includes('魔力涨潮'));
-  const briefLine = promptTide.split('\n').find(l => l.startsWith('全大陆此刻简况')) || '';
+  const briefLine = promptTide.split('\n').find(l => l.startsWith('他地传讯/远望参照，勿播报:')) || '';
   assert.ok(briefLine && !briefLine.includes('(魔力涨潮)'));
 
   // Eternal Night overrides all 15 regions even at 14:00 daytime & blocks sunlit entries
@@ -3647,13 +3647,13 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   const rHost = { localStorage: { getItem: k => lsStore[k] || null, setItem: (k, v) => { lsStore[k] = String(v); } } };
   assert.strictEqual(loadRealismMode(rHost), 'atmosphere', 'Defaults safely to 氛围感渲染');
   assert.strictEqual(loadWeatherBracket(rHost), '『』', 'Defaults safely to Prime-compatible 『』 bracket delimiter');
-  assert.ok(buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost), bracketPair: loadWeatherBracket(rHost) }).includes('必须用『精确全名』括起'), 'Default prompt guides AI to use 『』 to avoid 「...」 dialogue collisions');
+  assert.ok(buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost), bracketPair: loadWeatherBracket(rHost) }).includes('天象与现象名用『精确全名』括起'), 'Default prompt guides AI to use 『』 to avoid 「...」 dialogue collisions');
   saveRealismMode(rHost, 'realism');
   saveWeatherBracket(rHost, '【】');
   assert.strictEqual(loadRealismMode(rHost), 'realism', 'Persists 最真实演算 beta mode');
   assert.strictEqual(loadWeatherBracket(rHost), '【】', 'Persists custom bracket pair');
   const realPrompt = buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost), bracketPair: loadWeatherBracket(rHost) });
-  assert.ok(realPrompt.includes('最真实演算·测试版') && realPrompt.includes('探索机遇') && realPrompt.includes('必须用【精确全名】括起'), 'Prompt switches to 探索机遇 wording and custom 【】 bracket instructions');
+  assert.ok(realPrompt.includes('[天象·写实]') && realPrompt.includes('禁无端秒杀') && realPrompt.includes('探索机遇') && realPrompt.includes('天象与现象名用【精确全名】括起'), 'Prompt switches to 探索机遇 wording and custom 【】 bracket instructions');
 
   const tokStats = getRealismTokenStats(coldSnap, { realismMode: 'realism', bracketPair: '【】' });
   assert.ok(tokStats.deltaTokens > 0 && tokStats.totalTokens > tokStats.realismTokens, 'Computes transparent Token overhead stats for realism beta and full prompt block');
@@ -3701,8 +3701,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
 
   // 1. Token compression & zero obsolete d20 phrasing
   const compressedPrompt = buildPromptText(snapEarly, { realismMode: 'atmosphere', bracketPair: '『』' });
-  assert.ok(!compressedPrompt.includes('d20') && compressedPrompt.includes('[系统接管声明]') && compressedPrompt.includes('严禁推翻重抽'), 'Removes obsolete d20 phrasing while keeping lock declaration');
-  assert.ok(compressedPrompt.includes('必须用『精确全名』括起') && compressedPrompt.includes('严禁借天象擅改战斗协议数值'), 'Retains exact bracket and combat rules in compact form');
+  assert.ok(!compressedPrompt.includes('d20') && compressedPrompt.includes('[系统接管]') && compressedPrompt.includes('依本栏描写，勿推翻'), 'Removes obsolete d20 phrasing while keeping lock declaration');
+  assert.ok(compressedPrompt.includes('天象与现象名用『精确全名』括起') && compressedPrompt.includes('勿擅改战斗数值或造绝境'), 'Retains exact bracket and combat rules in compact form');
 
   // 2. MVU timestamp drift on the SAME msgId (t=0ms vs t=350ms) NEVER deposits a 2nd paper in Inbox
   const chatVars1 = {};
@@ -3874,7 +3874,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   saveContinentBrief(bHost, true);
   assert.strictEqual(loadContinentBrief(bHost), true, 'Persists Continent brief opt-in state');
   const pCompactOff = buildPromptText(snapEarly, { realismMode: 'atmosphere', bracketPair: '『』', continentBrief: false });
-  assert.ok(!pCompactOff.includes('全大陆此刻简况') && pCompactOff.includes('<weather_current>') && pCompactOff.includes('[系统接管声明]'), 'Turning off 14-region brief trims continent summary cleanly while retaining core directives');
+  assert.ok(!pCompactOff.includes('他地传讯/远望参照，勿播报:') && pCompactOff.includes('<weather_current>') && pCompactOff.includes('[系统接管]'), 'Turning off 14-region brief trims continent summary cleanly while retaining core directives');
 
   const upgStore = {
     '__astaria_weather_changelog_cur__': '## v1.3.3 旧缓存公告\n- 旧版本备注',
@@ -5517,8 +5517,8 @@ test('Chat bridge keeps objective monitoring but excludes fixed phenology entrie
   let phenology;
   const prepareCreature = () => ({ enabled: true, promptText: '<creature_ecology>远处有动静。</creature_ecology>', unlocked: {} });
   assert.ok(saveWeatherToChat(host, 8, hot, prepareCreature, result => { phenology = result; }));
-  assert.match(vars.astaria_weather_inject.text, /\[自由让步\].*以玩家正文为先/);
-  assert.match(vars.astaria_creature_inject.text, /\[自由让步\].*以玩家正文为先/);
+  assert.equal(vars.astaria_weather_inject.text.split('玩家当楼明示改写天气/遭遇时以玩家为准').length, 2);
+  assert.doesNotMatch(vars.astaria_creature_inject.text, /\[自由让步\]|以玩家为准/);
   const thaw = phenology.active.find(entry => entry.id === 'glacier_thaw');
   assert.ok(thaw);
   assert.equal(vars.astaria_weather_inject.text.split('\n').filter(line => line === thaw.summary).length, 1);
@@ -5531,7 +5531,7 @@ test('Chat bridge keeps objective monitoring but excludes fixed phenology entrie
   assert.match(vars.astaria_weather_inject.text, /^现象监测：\[/m);
   assert.ok(vars.astaria_weather_inject.text.includes(phenology.projection.cue));
   assert.deepEqual(Object.keys(phenology.slots), ['heat', 'cold', 'drought', 'mana', 'imbalance']);
-  assert.doesNotMatch(vars.astaria_weather_inject.text, /<weather_lore>|<creature_ecology>|大区天象:|局部天象:|全大陆共鸣:|\[自由让步\]|安全度|气候烈度|\d+\/100/);
+  assert.doesNotMatch(vars.astaria_weather_inject.text, /<weather_lore>|<creature_ecology>|大区天象:|局部天象:|全大陆共鸣:|\[自由让步\]|以玩家为准|安全度|气候烈度|\d+\/100/);
   assert.equal(vars.astaria_creature_inject.text, '');
   for (const { name, summary } of PHENOLOGY_PROTOTYPES) {
     assert.ok(!vars.astaria_weather_inject.text.includes(summary));
@@ -5698,7 +5698,7 @@ test('Pure chassis monitor renders exact calm, sanctuary, ranked and venting syn
   const prompt = buildPromptResult(live, options).text;
   assert.match(prompt, /；寒意将深。/);
   assert.equal(buildPromptResult(compact, options).text, prompt);
-  assert.ok(prompt.endsWith('[纯底盘留白模式] 仅提供客观时令、天色与现象蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>'));
+  assert.ok(prompt.endsWith('纯底盘留白：读数仅表倾向，异变与遭遇自由推演，勿套外部词条。\n</weather_current>'));
 });
 
 test('Phenomenon terminology keeps legacy worldbook labels and config aliases readable', () => {
@@ -6467,10 +6467,14 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
     { scriptVersion: '2.2.0', worldbookVersion: '2.0.0' });
   assert.strictEqual(resolvedNoMinimum.compatibleFrontend.tag, 'v2.2.0', 'high worldbook without manifest minimum falls back to the global minimum');
 
-  // 2. The real unified release book and current script match without overrides.
-  assert.match(unifiedWorldbook.entries[125].comment, /\bv2\.1\.4\b/);
-  assert.match(unifiedWorldbook.entries[125].content, /^\/\/ @version v2\.1\.4$/m);
-  const releaseCatalog = parseLoreEntries(unifiedWorldbook.entries);
+  // 2. Verify both the mounted pack and the exact v2.1.4 release fixture.
+  const mounted = parseLoreEntries(unifiedWorldbook.entries);
+  assert.strictEqual(mounted.worldbookMeta.status, 'matched');
+  assert.strictEqual(mounted.worldbookMeta.installedWorldbookTag, unifiedWorldbook.entries[125].comment.match(/v\d+\.\d+\.\d+$/)[0]);
+  const release = readHistoricalWorldbook('pack214');
+  assert.match(release.entries[125].comment, /\bv2\.1\.4\b/);
+  assert.match(release.entries[125].content, /^\/\/ @version v2\.1\.4$/m);
+  const releaseCatalog = parseLoreEntries(release.entries);
   assert.strictEqual(releaseCatalog.worldbookMeta.status, 'matched');
   assert.strictEqual(releaseCatalog.worldbookMeta.installedWorldbookTag, 'v2.1.4');
 

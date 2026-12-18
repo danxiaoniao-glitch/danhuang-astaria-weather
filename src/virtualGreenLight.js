@@ -6,8 +6,8 @@ const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFr
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
 const W3_OCCULT_ANCHOR = '[超凡材料体系准则] 神秘学材料须遵循灵性活性保存、相性共鸣与调配禁忌；未经处理的生材不可直接吞服，高阶超凡特性受环境魔力潮汐与容器材质制约。';
-const W3_PASSIVE_BOUNDARY = '引用边界: 以上词条因对话/环境提及而唤醒以保证设定一致；若非主角身处对应产地且具备获取条件，仅作谈资、见闻或既有库存描写，严禁违背时令地貌凭空刷新在脚下。';
-const W3_STORY_DIRECTIVE = '[玩家指定本轮引入线索] 请顺应当前情节，自然引入上述词条或其直接线索、实物、见闻，勿生硬罗列。';
+const W3_PASSIVE_BOUNDARY = '引用边界：仅作谈资、见闻或既有库存，勿违背时令地貌凭空刷新。';
+const W3_STORY_DIRECTIVE = '[玩家指定引入线索] 顺剧情自然引入，勿生硬罗列。';
 const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' });
 const VGL_DEFAULT_DOMAINS = Object.freeze({
   book: BOOK_POOL_VGL,
@@ -43,7 +43,7 @@ function w3DomainMetadata(registry, domain, subkind) { const key = w3DomainKey(d
 const W3_GENERIC_NAMES = new Set(('世界脚本托管中 天气 气象 天象 灾厄 现象 物候 生物 魔物 魔兽 魔宠 植物 材料 掉落素材 素材 晴朗 晴天 少云 多云 阴天 雾天 雨天 雪天 小雨 中雨 大雨 风暴 雷暴 暴雨 暴雪 暴风雨 暴风雪 沙尘暴 大风 强风 降水 冻雨 雨雪 冰雹 山地 森林 沙漠 海岸 海洋 天空 月光 露水 蜂蜜 矿石 草药 药草 魔晶 冰晶 宝石 石头 麦穗 面包 谷物 野兽 [必现] 必现 环境伴生风物 天象格式 材料 炼金').split(' '));
 const W3_OCCULT_LABEL = /^(?:性质与神秘学定性|神秘学定性)$/;
 const W3_OCCULT_CLAUSE = /神秘学|七曜|星曜|超凡|灵性|魔力|魔法|魔晶|魔导|魔药|仪式|占星|相性|诅咒|祈愿|神明|禁忌|赐福|附魔|炼金|法术|施法|属性塑能/;
-const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
+const W3_RULE_CLAUSE = /(?:^|[\s\[【（(；;])(?:影响|三维(?:约束|偏好)?|五槽|关联趋势|硬?门控|安全度|跨槽(?:改写|余波)|稀有权重|(?:出现|触发)条件|出现日期|星期|时刻|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏(?:弱点|能力|掉落)|系统指令)\s*[:：]|\b(?:weather|phenology|creature|plant|material|custom)-rules\b|\[\s*[-+]?\d+(?:\.\d+)?\s*[,，]\s*[-+]?\d+(?:\.\d+)?\s*\]|[↑↓]\s*\d|\[必现\]/i;
 const W3_SECRET_CLAUSE = /弱点|隐(?:藏|蔽).{0,8}(?:能力|材料|掉落)|(?:掉落物|掉落材料|材料价值|作者注|编辑注)\s*[:：]/;
 const W3_FOOTNOTE = /^(?:无|暂无|无固定|不限|未知|N\/A)$/i;
 const W3_OCCULT_INTENT = /神秘学|(?:调[配制]|炼制|熬制|配制|提纯|研究|制作|处理|分析|实验).{0,9}(?:魔药|灵性|超凡材料|魔力材料|炼金|试剂)|(?:魔药|灵性|超凡材料|魔力材料|炼金|仪式|占星).{0,9}(?:调[配制]|炼制|熬制|配制|提纯|处理|准备|研究|制作|分析|实验|举行)|举行仪式|仪式准备|魔药调配|灵性提纯/;
@@ -165,7 +165,8 @@ function buildVirtualGreenLightIndex(rows, { scanRevision = null, approvedAliase
     const policy = w3DomainMetadata(registry, ref.domain, ref.subkind);
     if (policy.rankWake) {
       const direct = new Set([name, ...(allowAliases ? w3Array(entry.aliases).map(w3Word) : [])]);
-      const related = allowAliases ? w3Array(entry.relatedTerms).map(w3Word) : [];
+      const allowRelated = allowAliases && !entry.directMentionOnly && !entry.admission?.directMentionOnly && entry.infoTier !== '失传';
+      const related = allowRelated ? w3Array(entry.relatedTerms).map(w3Word) : [];
       for (const term of new Set([...direct, ...related])) {
         if (!w3TermAllowed(term)) continue;
         if (!rankedTerms.has(term)) rankedTerms.set(term, []);
@@ -324,7 +325,7 @@ function w3ExtractFallbackProse(entry) {
     const text = line.trim();
     if (!text) return false;
     const label = /^([^\s:：]{1,24})\s*[:：]/.exec(text)?.[1];
-    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
+    return !label || !/^(?:影响|三维|五槽|关联趋势|门控|安全度|稀有权重|出现条件|触发条件|出现日期|星期|时刻|出现时间|现象组|天色前提|生态族|参数|数值区间|规则节|作者注|隐藏弱点|隐藏能力|隐藏掉落|系统指令|材料分类|植物分类|天象分类|现象分类|品质与层级|生命层级|栖息地貌|出现地貌|出现大区|出现子区|出现城市\/区域)$/.test(label);
   }).join('\n');
   return w3PublicProse(prose, undefined, false);
 }
@@ -385,7 +386,7 @@ function w3CardLines(card) {
   const known = card.appearanceUnlocked ?? Boolean(card.appearance && card.appearance !== '???');
   const state = `解锁:名${card.nameUnlocked ? '已' : '未'}/貌${known ? '已' : '未'}`;
   const season = card.season ? `｜时令:${card.season}` : '';
-  if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，不得据此声明<books_info>。`;
+  if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，禁报<books_info>。`;
   const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${season}｜${state}）`;
   if (card.disclosureLines) return [first, ...card.disclosureLines].join('\n');
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
@@ -467,7 +468,7 @@ function ackNextTurnCues(vars, deliveryIds, msgId) {
 function w3CausalLine(card, source) {
   const reason=w3Scalar(source);
   if(!reason||!card.appearance)return '';
-  return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅作环境风物；未实际采集，不写入背包。`;
+  return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅环境风物，未采集不入包。`;
 }
 function w3ResourceLines(resources, options, occupied, skip) {
   const rows = [];
@@ -608,7 +609,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const cueSlot = policy.cueSlot || (policy.renderer === 'monster' ? 'material' : policy.receiptSlot);
     const question = w3SafeCueText(cue.question), directive = w3SafeCueText(cue.directive);
     const questionLine = question || directive
-      ? `【玩家本轮询问线索（防剧透边界）】${question ? `玩家询问：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''} 仅依据上方已授权条目回答；不得扩写未解锁能力、弱点、材料或规则。`
+      ? `【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。${question ? `问题：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''}`
       : '';
     const combined = questionLine ? `${line}\n${questionLine}` : line;
     if (cost({ active:[...active,routed(combined, cueSlot)], passive:[], resources:[] }, nextAnchor) > activeBudget) {
@@ -683,7 +684,14 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected, true) : projected;
     const nextAnchor = passiveAnchor || Boolean(card.occultRelevant);
     const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
-    const body = policy.renderPassive ? policy.renderPassive(hit, { site: window.site, occultEnabled, scalar: w3Scalar }) : w3CardLines(card);
+    const body = policy.renderPassive ? policy.renderPassive(hit, {
+      site: window.site,
+      occultEnabled,
+      scalar: w3Scalar,
+      calendarState: window.calendarState,
+      journalState: window.bookJournalState ?? window.journalState,
+      inventoryItems: window.inventoryItems
+    }) : w3CardLines(card);
     if (!body) { block('无有效正文描述'); continue; }
     const line = routed(body, slotId);
     if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }

@@ -42,6 +42,7 @@ function createTextFloatDisclosureRenderer(deps) {
     const isProtectedNode = node => {
       if (!node) return true;
       if (isInjectedEl(node)) return true;
+      if (node.nodeType === 1 && (node.classList?.contains?.('aw-book-shelf-card') || node.getAttribute?.('data-aw-book-shelf') === '1' || node.classList?.contains?.('aw-book-read-banner') || node.getAttribute?.('data-aw-book-read') === '1')) return true;
       if (node.nodeType === 1 && isNodeSkipped(node, mesText)) return true;
       if (node.nodeType === 3 && isNodeSkipped(node.parentNode || node.parentElement, mesText)) return true;
       return false;

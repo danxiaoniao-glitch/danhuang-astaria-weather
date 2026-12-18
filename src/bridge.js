@@ -1,4 +1,4 @@
-const { BOOK_INJECTION_SLOT } = require('./injectionRegistry');
+const { BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT } = require('./injectionRegistry');
 const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
@@ -21,8 +21,17 @@ const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
-const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
-const STORY_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写天气或遭遇时以玩家正文为先；否则天色、气温体感、风湿与当轮天象必须严格以 <weather_current> 为准，严禁沿用旧楼层 <tp> 或自行推演覆盖。';
+const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅作环境氛围，勿扭转主角情绪或打断主线。';
+const STORY_YIELD_RULE = '玩家当楼明示改写天气/遭遇时以玩家为准；否则天色与天象严格用 <weather_current>，勿沿用旧 <tp>。';
+const BRIDGE_CONTINENT_BRIEF = '他地传讯/远望参照，勿播报:';
+function resolveCreatureYieldRule(snapshot, pureChassisMode = false) {
+  if (pureChassisMode) return '';
+  const hasWeatherChassis = Boolean(
+    snapshot && snapshot.awaitingWorldTime !== true && snapshot.timeProvisional !== true
+    && snapshot.timeSource !== 'seed-fallback' && snapshot.time && snapshot.location && snapshot.currentRegion
+  );
+  return hasWeatherChassis ? '' : STORY_YIELD_RULE;
+}
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const { CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
@@ -30,8 +39,8 @@ const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 const OCCULT_SYSTEM_KEY = '__astaria_occult_system_enabled__';
 const OCCULT_CHAT_KEY = 'astaria_occult_system_enabled';
 
-const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
-const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
+const REALISM_RULE_ATMOSPHERE = '[天象] 仅作氛围与非战斗互动，勿擅改战斗数值或造绝境。';
+const REALISM_RULE_BETA = '[天象·写实] 据实演算天气对剧情、状态、探索及战斗的影响（伤害、遮蔽、体耗或探索机遇）；可致伤亡或逆转，因果须公正自洽，禁无端秒杀。';
 
 // Only booleans override the fallback, which is evaluated lazily.
 function resolveOccultSystemEnabled(vars, fallback) {
@@ -188,7 +197,7 @@ function buildPureChassisPrompt(snapshot, phenologyInput, projectionText) {
   const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc, sanctuary);
   const provisional=bridgeTimeMode(snapshot)==='provisional';
   const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
-  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与现象蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n纯底盘留白：读数仅表倾向，异变与遭遇自由推演，勿套外部词条。\n</weather_current>`;
 }
 
 function estimateTextTokens(text) {
@@ -213,7 +222,27 @@ function getRealismTokenStats(snapshot, extraOpts) {
   const realismChars = REALISM_RULE_BETA.length;
   const realismTokens = estimateTextTokens(REALISM_RULE_BETA);
   const text = extraOpts?.weatherText ?? (snapshot?.currentRegion ? buildPromptText(snapshot, extraOpts) : '');
-  const chunks = { atmosBase: '', weatherLore: '', brief: '', phenology: '', memoShare: '', creature: extraOpts?.creatureText || '', customDomains: '' };
+  const slotTexts = extraOpts?.slotTexts && typeof extraOpts.slotTexts === 'object' ? extraOpts.slotTexts : null;
+  const materialText = slotTexts ? String(slotTexts.material || '') : '';
+  const bookWakeText = slotTexts ? String(slotTexts.book || '') : '';
+  const bookShopText = slotTexts ? String(slotTexts.bookShop || '') : '';
+  const extensionsText = slotTexts ? String(slotTexts.extensions || '') : '';
+  const extraSlotTexts = slotTexts && Array.isArray(slotTexts.extraSlots)
+    ? slotTexts.extraSlots.map(item => String(typeof item === 'string' ? item : (item?.text || ''))).filter(Boolean)
+    : [];
+  const customDomainTexts = slotTexts
+    ? [extensionsText, ...extraSlotTexts].filter(Boolean)
+    : (extraOpts?.customTexts || []);
+  const chunks = {
+    atmosBase: '',
+    weatherLore: '',
+    brief: '',
+    phenology: '',
+    memoShare: '',
+    creature: extraOpts?.creatureText || '',
+    ...(slotTexts ? { material: materialText, bookWake: bookWakeText, bookShop: bookShopText } : {}),
+    customDomains: ''
+  };
   let section = 'atmosBase';
   const prototypeSummary = extraOpts?.phenology?.picked?.summary ?? (!extraOpts?.phenology?.sampled ? extraOpts?.phenology?.active?.[0]?.summary : undefined);
   let inPhenomenon = false;
@@ -227,16 +256,26 @@ function getRealismTokenStats(snapshot, extraOpts) {
     let key = section;
     if (section === 'atmosBase') {
       if (inPhenomenon || value === PHENOMENON_DIRECTOR_BOUNDARY || value.startsWith('现象监测：') || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
-      else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
+      else if (value.startsWith('本区各子区实况:') || value.startsWith(BRIDGE_CONTINENT_BRIEF)) key = 'brief';
     }
     chunks[key] += line;
     if (value === '</weather_lore>' || value === '</memo_page_shown>') section = 'atmosBase';
   }
-  const stats = { atmosChars, atmosTokens, realismChars, realismTokens,
+  const extensionsChars = extensionsText.length;
+  const extensionsTokens = extensionsText ? estimateTextTokens(extensionsText) : 0;
+  const stats = {
+    atmosChars, atmosTokens, realismChars, realismTokens,
     deltaChars: Math.max(0, realismChars - atmosChars), deltaTokens: Math.max(0, realismTokens - atmosTokens),
-    totalChars: 0, totalTokens: 0, slices: {} };
+    materialChars: 0, materialTokens: 0,
+    bookWakeChars: 0, bookWakeTokens: 0,
+    bookShopChars: 0, bookShopTokens: 0,
+    extensionsChars, extensionsTokens,
+    extensionsMounted: Boolean(slotTexts?.extensionsMounted),
+    extensionsTruncated: Boolean(slotTexts?.extensionsTruncated),
+    totalChars: 0, totalTokens: 0, slices: {}
+  };
   for (const [key, chunk] of Object.entries(chunks)) {
-    const texts = key === 'customDomains' ? extraOpts?.customTexts || [] : [chunk];
+    const texts = key === 'customDomains' ? customDomainTexts : [chunk];
     const chars = texts.reduce((n, t) => n + t.length, 0);
     const tokens = texts.reduce((n, t) => n + estimateTextTokens(t), 0);
     stats.slices[key] = { chars, tokens };
@@ -270,7 +309,7 @@ function formatPhenomenonForPrompt(entry, continued, pair) {
   // The six built-in fallback prototypes have no book entry; retain their sensory-only contract.
   if (!entry.rule) return entry.summary || '';
   if (continued) return `续效：【现象】${pair.open}${entry.name}${pair.close}仍在持续，沿用前文景象与设定。`;
-  return formatPhenomenonCue(entry);
+  return formatPhenomenonCue(entry, pair);
 }
 
 function buildPromptResult(snapshot, extraOpts) {
@@ -299,7 +338,7 @@ function buildPromptResult(snapshot, extraOpts) {
   lines.push('<weather_current>');
   const timeMode=bridgeTimeMode(snapshot);
   const provisional=timeMode==='provisional';
-  if(timeMode==='confirmed')lines.push(specialWeatherOff ? '[系统接管声明] 依本栏天气描写，严禁推翻重抽。' : '[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  if(timeMode==='confirmed')lines.push('[系统接管] 依本栏描写，勿推翻。');
   else if(provisional)lines.push('以下由参考日期推算的天色、节日、月相与其他环境变化均为背景参考。');
   const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
   const shortDay = String(t.weekday || '').replace(/^星期/, '周');
@@ -389,7 +428,7 @@ function buildPromptResult(snapshot, extraOpts) {
       })
     : [];
   if (otherBriefs.length) {
-    lines.push(`全大陆此刻简况(仅他地传讯/远望参照勿播报):${otherBriefs.join('|')}`);
+    lines.push(`${BRIDGE_CONTINENT_BRIEF}${otherBriefs.join('|')}`);
   }
 
   const bPair = resolveWeatherBracket(opt.bracketPair);
@@ -402,7 +441,7 @@ function buildPromptResult(snapshot, extraOpts) {
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
   if (!specialWeatherOff || phenomenonText) {
-    lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
+    lines.push(`天象与现象名用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   }
   if (phenomenonText) {
     lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
@@ -410,16 +449,14 @@ function buildPromptResult(snapshot, extraOpts) {
       probability: opt.phenology?.probabilities?.[phenology.id], weight: opt.phenology?.auditPickedWeight,
       text: `${phenomenonText}\n${PHENOMENON_DIRECTOR_BOUNDARY}` });
   }
-  if(opt.phenology?.aftermathCue)lines.push(opt.phenology.aftermathCue);
+  const { aftermathCue, picked } = opt.phenology || {};
+  if (aftermathCue) lines.push(picked?.name
+    ? aftermathCue.replace(`：${picked.name}过后`, () => `：${bPair.open}${picked.name}${bPair.close}过后`)
+    : aftermathCue);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const fullDeliveredNames = [];
 
-  for (const sr of (!specialWeatherOff && includeSubBrief) ? subList : []) {
-    const entry = sr.special?.entry;
-    if (!entry || sr.isHere || sr.id === loc.subRegionId || triggeredEntries.some(e => e.name === entry.name)) continue;
-    triggeredEntries.push(entry);
-  }
   if (triggeredEntries.length > 0) {
     lines.push('');
     lines.push('<weather_lore>');
@@ -430,8 +467,7 @@ function buildPromptResult(snapshot, extraOpts) {
       fullDeliveredNames.push(e.name);
       if (auditItems) {
         const existing = auditItems.find(row => row.domain === 'weather' && row.name === e.name);
-        if (existing) existing.fragments.push(lines.at(-1));
-        else auditWeather(e, lines.at(-1), 'here', 'regional_brief');
+        existing?.fragments.push(trimmed);
       }
     }
     lines.push('</weather_lore>');
@@ -688,9 +724,11 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const promptText = promptRes.text;
 
   let pendingFloor;
+  let priorFloor = null;
   if (turn?.persistFloor !== false && msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
+    priorFloor = prior;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
     const creaturePicked = creature?.pickedId ? [creature.pickedId]
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
@@ -707,9 +745,18 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
         const receipt=prior.domains?.[domain]?.[key];
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }
+      if (prior.domains?.book && floor.domains) {
+        floor.domains.book = { ...prior.domains.book };
+      }
     }
     pendingFloor = turn?.persistStory === false
-      ? { msgId: id, snapshot: floor.snapshot, generated: false, projectionOnly: true }
+      ? {
+          msgId: id,
+          snapshot: floor.snapshot,
+          generated: false,
+          projectionOnly: true,
+          ...(evaluated?.outputs?.book?.nextShopRecord ? { domains: { book: { nextShop: evaluated.outputs.book.nextShopRecord } } } : {})
+        }
       : floor;
     history.push(pendingFloor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
@@ -724,7 +771,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   };
 
   try {
-    const creatureText = creature?.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : '';
+    const creatureYieldRule = resolveCreatureYieldRule(snapshot, pureChassisMode);
+    const creatureText = creature?.promptText
+      ? (creatureYieldRule ? `${creature.promptText}\n${creatureYieldRule}` : creature.promptText)
+      : '';
     const injectionPatch = evaluated ? turn.project(evaluated, {
       weather: { text: promptText, meta: { v: injectObj.v, at: injectObj.at } },
       creature: creatureText,
@@ -735,13 +785,26 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     }) : {
       [VAR_INJECT]: injectObj,
       ...(chatVars[BOOK_INJECTION_SLOT.varKey] ? { [BOOK_INJECTION_SLOT.varKey]: { msgId, text: '' } } : {}),
+      ...(chatVars[BOOK_SHOP_SLOT.varKey] ? { [BOOK_SHOP_SLOT.varKey]: { msgId, text: '' } } : {}),
       ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})
     };
     if(evaluated){
       reduced = turn.reduce(evaluated,chatVars);
+      if (pendingFloor?.projectionOnly && reduced?.floors?.book?.nextShop) {
+        pendingFloor.domains ||= {};
+        pendingFloor.domains.book = { ...pendingFloor.domains.book, nextShop: reduced.floors.book.nextShop };
+      }
       if(pendingFloor && !pendingFloor.projectionOnly)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
         pendingFloor.domains ||= {};
-        pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
+        if (domain === 'book' && priorFloor?.generated && Array.isArray(priorFloor.domains?.book?.shelfIds)) {
+          pendingFloor.domains.book = {
+            ...priorFloor.domains.book,
+            ...(Array.isArray(priorFloor.domains.book.readEligibleIds) ? {} : (Array.isArray(row?.readEligibleIds) ? { readEligibleIds: row.readEligibleIds } : {})),
+            ...(row?.nextShop ? { nextShop: row.nextShop } : {})
+          };
+        } else {
+          pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
+        }
       }
     }
     const patch = {
@@ -963,7 +1026,7 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
 
 
 module.exports = {
-  STORY_YIELD_RULE, VAR_MAGE_BIAS,
+  STORY_YIELD_RULE, resolveCreatureYieldRule, VAR_MAGE_BIAS,
   formatCurrentLandmarkNote, capturePresentCharacters, extractStorySnippetForMemo,
   buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, buildCompactSnapshot, buildThinFloorRecord,
   readWeatherHistory, saveWeatherToChat, loadChasePins, toggleChasePin,

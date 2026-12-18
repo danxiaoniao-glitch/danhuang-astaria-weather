@@ -75,7 +75,7 @@ function parseIndentedFields(text, options = {}) {
   return { roots, children, lineEntries, warnings, lineCount: lines.length, source };
 }
 
-const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
+const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
 
 // Scan boundaries before selecting gametxt. This deliberately prevents a gametxt
 // nested inside analysis/thinking from becoming visible to any caller.
@@ -98,7 +98,7 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
       } else if (!token[0].endsWith('/>')) stack.push(tag);
       if (!stack.length) visible += ' ';
     } else if (!stack.length) {
-      if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info')) {
+      if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info' || tag === 'world_book_shelf' || tag === 'world_book_read')) {
         disclosure = token[0].startsWith('</') ? null : tag;
         visible += token[0];
       } else if (tag === 'gametxt') {

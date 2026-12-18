@@ -108,7 +108,7 @@ test('B2: only committed weather cue text authorizes a phenology banner; weather
     assert.ok(!snapshot.globalPhenomena.some(x => x.name === state.picked.name));
     assert.equal(state.bannerItems.length, suppressWeather ? 0 : 1);
     const prompt = vars.astaria_weather_inject.text.split('</weather_current>')[0];
-    assert.equal(prompt.includes(`【现象】${treeName}`), !suppressWeather);
+    assert.equal(prompt.includes(`【现象】『${treeName}』`), !suppressWeather);
     assert.equal(prompt.includes('全大陆共鸣: 测试全球天象'), !suppressWeather);
   }
 });

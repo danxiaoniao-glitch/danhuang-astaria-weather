@@ -189,8 +189,16 @@ function readEnvironmentIntensity(weather, axes) {
 }
 
 function readEnvironmentTime(time = {}) {
-  const { year, month, day, totalDays, totalSlots, periodId, seasonIndex, season } = time;
-  return Object.freeze({ year, month, day, totalDays, totalSlots, periodId, seasonIndex, season });
+  const { year, month, day, canonicalDay, weekdayChar, festival, hour, minute, hasExplicitClock, totalDays, totalSlots, periodId, seasonIndex, season } = time;
+  return Object.freeze({
+    year, month, day, totalDays, totalSlots, periodId, seasonIndex, season,
+    ...(canonicalDay !== undefined ? { canonicalDay } : {}),
+    ...(weekdayChar !== undefined ? { weekdayChar } : {}),
+    ...(festival !== undefined ? { festival } : {}),
+    ...(hour !== undefined ? { hour } : {}),
+    ...(minute !== undefined ? { minute } : {}),
+    ...(hasExplicitClock !== undefined ? { hasExplicitClock } : {})
+  });
 }
 
 function readEnvironmentAxes(axes = {}) {
@@ -246,7 +254,10 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   if (loc.tags || old.tags || overrides.tags) location.tags = Object.freeze([...new Set([...(loc.tags || []), ...(old.tags || []), ...(overrides.tags || [])])]);
   const { region, tags } = readPhenologySiteTags(location);
   const dt = { ...snap.time, ...old.time, ...overrides.time };
-  for (const key of ['periodId', 'month', 'seasonIndex', 'season', 'totalSlots']) dt[key] = overrides[key] ?? overrides.time?.[key] ?? old[key] ?? dt[key];
+  for (const key of ['periodId', 'month', 'day', 'canonicalDay', 'weekdayChar', 'festival', 'hour', 'minute', 'hasExplicitClock', 'seasonIndex', 'season', 'totalSlots']) {
+    const nextVal = overrides[key] ?? overrides.time?.[key] ?? old[key] ?? dt[key];
+    if (nextVal !== undefined) dt[key] = nextVal;
+  }
   if (dt.seasonIndex == null && dt.month >= 1 && dt.month <= 12) dt.seasonIndex = Math.floor((dt.month - 1) / 3);
   const time = readEnvironmentTime(dt);
   const simulationVersion = overrides.simulationVersion ?? old.simulationVersion ?? snap.simulationVersion;
@@ -508,6 +519,7 @@ function dateFromTotalSlots(baseParsed, targetSlot) {
     periodIndex: pIdx,
     hour: p.startHour + 1,
     minute: 0,
+    hasExplicitClock: false,
     totalSlots: targetSlot
   });
 }
