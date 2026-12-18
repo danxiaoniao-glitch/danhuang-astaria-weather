@@ -937,13 +937,10 @@ test('lost tomes (信息分级=失传): direct name/alias wake only, strict anti
       assert.deepEqual(res.greenLightKeys, ['book:LOST-301'], `should wake on "${mention}"`);
       const text = res.slotTexts.book;
       assert.match(text, /【书籍｜旧纪断章】秘闻禁书-禁忌残卷｜失传/);
-      assert.match(text, /本书已失传，仅限书名、传闻或残迹提及/);
-      assert.match(text, /书店\/报摊不可售卖，严禁虚构直接买到整本或原文全文复述/);
-      assert.match(text, /玩家提起书名不代表在场 NPC 知道此书/);
-      assert.match(text, /旁人\/NPC 默认不识此书，严禁借玩家提及顺口科普或全知接话/);
+      assert.match(text, /本书已失传，仅可提及书名\/传闻\/残迹（不可售、勿复述原文）；默认旁人不知此书，勿借玩家提及顺口科普/);
       assert.match(text, /核心定义：相传记载第一纪末日余烬与古王盟约的失传古籍$/m);
       // Zero spoilers & zero misleading purchase/edition cues
-      assert.doesNotMatch(text, /弑神真相|皇室血脉|残篇一|焦土|阅读收获|祭品|装帧：|灰烬石板拓本|边缘焦黑龟裂|更新日：|星灵耳鸣/);
+      assert.doesNotMatch(text, /弑神真相|皇室血脉|残篇一|焦土|阅读收获|祭品|装帧：|灰烬石板拓本|边缘焦黑龟裂|更新日：|星灵耳鸣|【可翻阅】|<world_book_read>/);
     }
   }
 
@@ -1116,7 +1113,7 @@ test('lost tomes (信息分级=失传): direct name/alias wake only, strict anti
   const bookInjectU0 = vars[BOOK_INJECTION_SLOT.varKey]?.text || '';
   const shopInjectU0 = vars[BOOK_SHOP_SLOT.varKey]?.text || '';
   assert.match(bookInjectU0, /【书籍｜旧纪断章】秘闻禁书-禁忌残卷｜失传/);
-  assert.match(bookInjectU0, /旁人\/NPC 默认不识此书/);
+  assert.match(bookInjectU0, /默认旁人不知此书，勿借玩家提及顺口科普/);
   assert.doesNotMatch(bookInjectU0, /弑神真相/);
   assert.doesNotMatch(shopInjectU0, /旧纪断章|失传禁书|沉没海图志|熄灭星典/);
 
@@ -1228,7 +1225,7 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   // 1. <world_book_shop>: slim title-only shelf (0 publicSummary, 0 chapter titles, 0 readingGain, 0 <world_book_read>; <world_book_shelf> whitelist only)
   const shopCatPrompt = bookPoolRenderShopCatalog({ items: [stella, seaMist], site: archiveSite, calendarState: satNoon });
   assert.match(shopCatPrompt, /- 《丝特拉纪事》｜史馆牛皮四卷本（稀有）\n- 《海雾周刊》｜年度硬壳合订卷（优良）｜更新日：每周六｜今日已出最新一期/);
-  assert.match(shopCatPrompt, /在该段逛店\/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名<\/world_book_shelf>/);
+  assert.match(shopCatPrompt, /在对应段落或叙事收尾输出 <world_book_shelf>场景名<\/world_book_shelf>；只限清单书名，未涉及不出/);
   assert.doesNotMatch(shopCatPrompt, /<world_book_read>|公开概况|于正文末尾|在末尾输出|第一卷·火种与残军|头版·三院动态|阅读收获|尚武传统/);
   assert.equal(shopCatPrompt.includes(stella.publicSummary.slice(0, 12)), false, 'slim <world_book_shop> must not carry per-book publicSummary prose');
   assert.equal(shopCatPrompt.includes(seaMist.publicSummary.slice(0, 12)), false, 'slim <world_book_shop> must not carry periodical publicSummary prose');
@@ -1243,8 +1240,9 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   });
   assert.match(stellaPickupPrompt, /章节目录（仅作翻阅锚点）：第一卷·火种与残军｜第二卷·阵亡者的铭牌盾｜第三卷·驰原裂谷的寒夜｜第四卷·未见的黎明/);
   assert.match(stellaPickupPrompt, /首次阅读收获：清晰洞悉帝国尚武传统与牺牲精神的历史源流/);
-  assert.match(stellaPickupPrompt, /严禁越权直写宿主 stat_data/);
-  assert.match(stellaPickupPrompt, /严禁现编具体段落情节或伪造原文引句[\s\S]*在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>丝特拉纪事<\/world_book_read> 点亮图鉴真本（勿拖到全文最末尾）/);
+  assert.match(stellaPickupPrompt, /未实际翻阅勿用；严禁越权直写宿主 stat_data/);
+  assert.match(stellaPickupPrompt, /仅写装帧、表层主旨与卷名，禁编卷章情节或伪造引句，勿提前剧透暗线/);
+  assert.match(stellaPickupPrompt, /实际翻阅后在对应段落后立即输出 <world_book_read>丝特拉纪事<\/world_book_read>（勿拖末尾，仅提及不出）/);
   assert.doesNotMatch(stellaPickupPrompt, /于正文末尾|在末尾输出/);
   assert.equal(stellaPickupPrompt.includes(stella.chapters[0].text.slice(0, 12)), false, 'must never inject full chapter body prose');
   if (stella.hiddenSummary) {
@@ -1258,8 +1256,9 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
     site: portSite,
     calendarState: satNoon
   });
-  assert.match(seaMistBuyPrompt, /允许结合当地城市与当日时事现编本期版面报道[\s\S]*在写完翻阅本刊的那段叙事后立即随文输出 <world_book_read>海雾周刊<\/world_book_read>（勿拖到全文最末尾）/);
-  assert.doesNotMatch(seaMistBuyPrompt, /于正文末尾|在末尾输出|章节目录|严禁现编具体段落情节/);
+  assert.match(seaMistBuyPrompt, /可结合当地当日时事现编本期报道，勿提前剧透暗线/);
+  assert.match(seaMistBuyPrompt, /实际翻阅后在对应段落后立即输出 <world_book_read>海雾周刊<\/world_book_read>（勿拖末尾，仅提及不出）/);
+  assert.doesNotMatch(seaMistBuyPrompt, /于正文末尾|在末尾输出|章节目录|禁编卷章情节/);
 
   // 4. Blocked <book_shop_prompt> (wild / out-of-region / pendingToday): 0 chapter anchor, 0 readingGain, 0 <world_book_read>
   const blockedWildBuy = bookPoolRenderShopIntent({
@@ -1301,7 +1300,8 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   });
   assert.deepEqual(unownedWake.greenLightKeys, ['book:030']);
   assert.match(unownedWake.slotTexts.book, /章节目录（禁现编卷章正文或伪造引句）：第一篇·失声的苍穹｜第二篇·断简里的远行｜第三篇·死物的回声｜终篇·不肯低垂的羽翼/);
-  assert.match(unownedWake.slotTexts.book, /翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，在写完翻阅\/阅读本书的那段叙事后立即随文输出 <world_book_read>逆羽书<\/world_book_read>（勿拖到全文最末尾，仅口头谈及书名时禁出）/);
+  assert.match(unownedWake.slotTexts.book, /^【可翻阅】【书籍｜逆羽书】/m);
+  assert.match(unownedWake.slotTexts.book, /翻阅点亮：仅限标有【可翻阅】的书，实际翻阅后在对应段落后立即输出 <world_book_read>书名<\/world_book_read>（勿拖末尾，仅提及不出）。\n<\/world_books>$/u);
   assert.doesNotMatch(unownedWake.slotTexts.book, /于正文末尾|阅读收获|领悟留存|历史伤疤与信仰危机/);
   assert.equal(unownedWake.slotTexts.book.includes(reverseFeather.hiddenSummary.slice(0, 10)), false);
 

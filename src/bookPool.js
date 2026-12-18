@@ -9,6 +9,7 @@ const {
   bookPoolParseReadTags,
   bookPoolFindEntry,
   bookPoolRenderWake,
+  bookPoolWrapPassive,
   bookPoolRenderShopCatalog,
   bookPoolComposeShopIntentResult,
   createBookJournalPersistence,
@@ -348,7 +349,7 @@ function bookPoolEvaluateShopTurn({
 const BOOK_POOL_VGL = Object.freeze({
   label: '书籍', passive: true, manualCue: false, quotaBucket: 'book', capKey: 'capBook', cap: 2, hardCap: 2,
   receiptSlot: 'book', rankWake: bookPoolRankWake, renderPassive: bookPoolRenderWake,
-  wrapPassive: lines => ['<world_books>', '仅作谈资或阅读参考，不代表已获取；未辨认时只描述外观。', ...lines, '</world_books>'].join('\n')
+  wrapPassive: bookPoolWrapPassive
 });
 
 function bookPoolCatalog(entries) {

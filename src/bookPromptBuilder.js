@@ -4,7 +4,19 @@ const { readVisibleDossierText } = require('./dossierParser');
 const BOOK_POOL_READ_TAG_RE = /<world_book_read\b[^>]*>([\s\S]*?)<\/world_book_read\s*>|&lt;world_book_read\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_read\s*&gt;/gi;
 const BOOK_POOL_ESCAPED_HIDDEN_RE = /&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
 const BOOK_JOURNAL_KEY = 'astaria_domain_book_journal_v1';
-const bookPoolLostTomeRestriction = '限令：本书已失传，仅限书名、传闻或残迹提及（书店/报摊不可售卖，严禁虚构直接买到整本或原文全文复述）；玩家提起书名不代表在场 NPC 知道此书，除非公开定义中明确世人皆闻其名或剧情已有铺垫，否则旁人/NPC 默认不识此书，严禁借玩家提及顺口科普或全知接话。';
+const bookPoolLostTomeRestriction = '限令：本书已失传，仅可提及书名/传闻/残迹（不可售、勿复述原文）；默认旁人不知此书，勿借玩家提及顺口科普。';
+const bookPoolReadablePrefix = '【可翻阅】';
+
+function bookPoolReadRule(name, scope = '') {
+  return `翻阅点亮：${scope}实际翻阅后在对应段落后立即输出 <world_book_read>${name}</world_book_read>（勿拖末尾，仅提及不出）。`;
+}
+
+function bookPoolWrapPassive(lines) {
+  const readRule = lines.some(line => line.startsWith(bookPoolReadablePrefix))
+    ? bookPoolReadRule('书名', `仅限标有${bookPoolReadablePrefix}的书，`)
+    : '';
+  return ['<world_books>', '仅谈资/参考，未辨明只写外观，非已获取。', ...lines, readRule, '</world_books>'].filter(Boolean).join('\n');
+}
 
 function bookPoolIsLostTome(entry) {
   return Boolean(entry && (entry.infoTier === '失传' || entry.directMentionOnly === true || entry.admission?.directMentionOnly === true));
@@ -61,9 +73,9 @@ function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v =>
   const gain = scalar(String(entry.readingGain || '').replace(/\s+/g, ' ').trim());
   if (!gain) return '';
   if (alreadyRead) {
-    return `已读领悟留存：${gain}（角色此前已读过此书，仅作既有认知与交涉底色，勿重复描写初次读完的顿悟或重复结算收益，严禁越权直写宿主 stat_data 变量）`;
+    return `已读领悟留存：${gain}（未实际翻阅勿用；只作既有认知，勿复演首读或重复结算；严禁越权直写宿主 stat_data 变量）`;
   }
-  return `首次阅读收获：${gain}（仅在角色实际翻阅内文后自然融入叙事认知、谈资或心境，严禁未读先知，严禁越权直写宿主 stat_data 未授权属性或物品变量）`;
+  return `首次阅读收获：${gain}（未实际翻阅勿用；严禁越权直写宿主 stat_data 变量）`;
 }
 
 function bookPoolInventoryMatchedEntries(books, inventoryItems) {
@@ -216,18 +228,16 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
   const isOwned = bookPoolIsEntryOwned(entry, { journalState, inventoryItems });
   const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
   const gainLine = isOwned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
-  const readLightRule = (!rank.referenceOnly || isOwned)
-    ? `翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，在写完翻阅/阅读本书的那段叙事后立即随文输出 <world_book_read>${name}</world_book_read>（勿拖到全文最末尾，仅口头谈及书名时禁出）。`
-    : '';
+  // Keep the marker on the rendered card: budget trials and final wrapping see the same authorized subset.
+  const readable = !rank.referenceOnly || isOwned;
   return [
-    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${issueBrief ? `｜${scalar(issueBrief)}` : ''}`,
+    `${readable ? bookPoolReadablePrefix : ''}【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${issueBrief ? `｜${scalar(issueBrief)}` : ''}`,
     restriction,
     binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）${binding.appearance ? `｜${scalar(binding.appearance)}` : ''}`,
     `核心定义：${summary}`,
     chapterLine && `章节目录（禁现编卷章正文或伪造引句）：${chapterLine}`,
     gainLine,
-    note && `性质与神秘学定性：${note}`,
-    readLightRule
+    note && `性质与神秘学定性：${note}`
   ].filter(Boolean).join('\n');
 }
 
@@ -244,10 +254,8 @@ function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
     if (issueBrief) parts.push(issueBrief);
     return `- ${parts.join('｜')}`;
   });
-  const header = isWild
-    ? `当前野外可偶遇或翻寻书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换白名单参考，平时赶路或战斗勿强插）：`
-    : `当前城镇/圣地在架可购书目（${lines.length} 册，仅作书店/报摊书架陈列白名单参考）：`;
-  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在该段逛店/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书名，严禁虚构名单外书目；未涉及翻书/购书/换书时勿输出此标签）。';
+  const header = isWild ? '野外可寻书卷（遗迹/遗物/交换，勿强插）：' : '城镇/圣地在架书目：';
+  const triggerRule = '仅逛书店/书摊、翻查藏书/遗卷或交换书籍时，在对应段落或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>；只限清单书名，未涉及不出。';
   return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
 }
 
@@ -270,11 +278,11 @@ function bookPoolComposeShopIntentResult({
 
   const lines = [
     mode === 'pickup'
-      ? `玩家意图：下一轮在当前场景拾取并翻阅《${entry.name}》。`
+      ? `玩家意图：就地拾取翻阅《${entry.name}》。`
       : mode === 'latest'
-        ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
-        : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
-    `${mode === 'pickup' ? '书卷装帧外观' : '当地在售装帧'}：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
+        ? `玩家意图：询问《${entry.name}》最新一期。`
+        : `玩家意图：到书店/书摊选购《${entry.name}》。`,
+    `装帧：${bindingText}${binding?.appearance ? `｜${binding.appearance}` : ''}`
   ];
   if (issueBrief) lines.push(`刊期状态：${issueBrief}`);
   if (summary) lines.push(`核心定义：${summary}`);
@@ -284,23 +292,23 @@ function bookPoolComposeShopIntentResult({
   if (mode === 'pickup') {
     if (site && !local) {
       blocked = true;
-      lines.push('场景限制：当前地域不在该书卷可偶遇或馆藏范围，不得虚构就地拾得此书。');
+      lines.push('场景限制：地域不符，勿虚构就地拾得。');
     } else if (site && site.gateMode === 'wild' && !wildBiomeOk) {
       blocked = true;
-      lines.push('场景限制：当前野外地貌不在该书卷可偶遇范围，不得虚构就地拾得此书。');
+      lines.push('场景限制：地貌不符，勿虚构就地拾得。');
     }
   } else if (periodical && !civilized) {
     blocked = true;
-    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无报摊或书店，不得虚构当地报摊售卖；请提示待回城后再行购买。');
+    lines.push('场景限制：当前位于野外，无书店/报摊；勿编当地售卖，回城再购。');
   } else if (!civilized) {
     blocked = true;
-    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无书店，不得虚构就地书店售卖；请提示待回城后再前往选购。');
+    lines.push('场景限制：当前位于野外，无书店；勿编当地售卖，回城再购。');
   } else if (!local) {
     blocked = true;
-    lines.push('场景限制：当前地域不在该书常规流通范围，不得虚构当地报摊或书店现货常售；书商可表示暂缺或需跨区调货。');
+    lines.push('场景限制：异地勿编现货常售，可答缺货或跨区调货。');
   } else if (periodical && issueStatus?.pendingToday) {
     blocked = true;
-    lines.push(`刊期提醒：今日尚早（${issueStatus.releaseClock ? `${issueStatus.releaseClock}起` : '稍晚'}才出新刊），最新一期暂未上架，可先购上期或稍后再来。`);
+    lines.push('刊期提醒：新刊未上架，可先购上期或稍后再来。');
   }
 
   if (!blocked) {
@@ -317,13 +325,12 @@ function bookPoolComposeShopIntentResult({
         firstGainInjected = !alreadyRead;
       }
     }
-    if (contentMode === 'fixed_canon') {
-      lines.push(`防幻觉与点亮指令：${mode === 'pickup' ? '自然承接角色拾取与检视封面的动作；' : ''}本书含固定正文章节，实际到手翻开时仅描写装帧触感、表层主旨与卷名印象，严禁现编具体段落情节或伪造原文引句，未深入研读前勿剧透暗线，并在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read> 点亮图鉴真本（勿拖到全文最末尾）。`);
-    } else if (periodical) {
-      lines.push(`叙事引导：自然安排进店${mode === 'latest' ? '询问新刊与' : ''}购阅，允许结合当地城市与当日时事现编本期版面报道，勿提前剧透暗线；实际购得翻阅时在写完翻阅本刊的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read>（勿拖到全文最末尾）。`);
-    } else {
-      lines.push(`叙事引导：${mode === 'pickup' ? '自然承接角色拾取、检视封面与翻阅表层内容的动作' : '自然安排进店询价与翻看外观'}，勿提前剧透暗线；实际到手翻阅时在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read>（勿拖到全文最末尾）。`);
-    }
+    const action = mode === 'pickup' ? '承接拾取、检视'
+      : mode === 'latest' ? '询新刊、购阅' : periodical ? '进店购阅' : '进店询价、翻看';
+    const boundary = contentMode === 'fixed_canon'
+      ? '仅写装帧、表层主旨与卷名，禁编卷章情节或伪造引句'
+      : periodical ? '可结合当地当日时事现编本期报道' : '仅写外观与表层内容';
+    lines.push(`叙事引导：${action}；${boundary}，勿提前剧透暗线。`, bookPoolReadRule(entry.name));
   }
 
   return {
@@ -488,6 +495,7 @@ module.exports = {
   bookPoolParseReadTags,
   bookPoolFindEntry,
   bookPoolRenderWake,
+  bookPoolWrapPassive,
   bookPoolRenderShopCatalog,
   bookPoolComposeShopIntentResult,
   createBookJournalPersistence,

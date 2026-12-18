@@ -94,6 +94,62 @@ function makeBookRow(id, name, opts = {}) {
   };
 }
 
+test('passive book read rule has one footer and only marks books authorized by the existing gate', () => {
+  const domain = createBookDomain();
+  const catalog = domain.worldbook.parseEntries([
+    makeBookRow('A', '青枝纪事', { weight: 0.25 }),
+    makeBookRow('B', '庭园花谱', { weight: 0.3 }),
+    makeBookRow('R', '远港书讯', { region: '无', city: '雾晶港', weight: 0.95 }),
+    makeBookRow('L', '遗火孤卷', { infoTier: '失传' }),
+    makeBookRow('C', '静默书档', { mode: '仅图鉴' })
+  ]);
+  const site = makeSite('奥古斯提姆帝国-艾瑟嘉德-王宫');
+  const wake = (userText, opts = {}) => runVirtualGreenLightTurn({
+    catalogRows: domain.wakeCatalogRows({ catalog, output: {} }), site, userText, estimateTokens: estimateTextTokens, ...opts
+  });
+  const check = (result, delivered, readable) => {
+    assert.deepEqual(result.receipts.map(row => row.key).sort(), delivered.map(id => `book:${id}`).sort());
+    const text = result.slotTexts.book || '';
+    const marked = [...text.matchAll(/^【可翻阅】【书籍｜([^】]+)】/gm)].map(m => m[1]);
+    assert.deepEqual(marked.sort(), readable.map(id => catalog.byId[id].name).sort());
+    assert.equal((text.match(/<world_book_read>/g) || []).length, readable.length ? 1 : 0);
+    if (readable.length) {
+      assert.match(text, /\n翻阅点亮：仅限标有【可翻阅】的书，实际翻阅后在对应段落后立即输出 <world_book_read>书名<\/world_book_read>（勿拖末尾，仅提及不出）。\n<\/world_books>$/u);
+    }
+    return text;
+  };
+
+  check(wake('青枝纪事、庭园花谱'), ['A', 'B'], ['A', 'B']);
+  check(wake('青枝纪事、遗火孤卷'), ['A', 'L'], ['A']);
+  const mixed = wake('青枝纪事、远港书讯');
+  assert.match(check(mixed, ['A', 'R'], ['A']), /^<world_books>\n仅谈资\/参考，未辨明只写外观，非已获取。\n/u);
+  const restricted = check(wake('远港书讯、遗火孤卷、静默书档', { inventoryItems: ['遗火孤卷', '静默书档'] }), ['L', 'R'], []);
+  assert.doesNotMatch(restricted, /静默书档|首次阅读收获|已读领悟留存/);
+  const owned = { inventoryItems: ['远港书讯'] };
+  assert.match(check(wake('远港书讯', owned), ['R'], ['R']), /首次阅读收获：[^\n]+未实际翻阅勿用；严禁越权直写宿主 stat_data/);
+  assert.match(check(wake('远港书讯', { ...owned, journalState: { readApplied: { R: { floor: 1 } } } }), ['R'], ['R']),
+    /已读领悟留存：[^\n]+未实际翻阅勿用；只作既有认知，勿复演首读或重复结算；严禁越权直写宿主 stat_data 变量/);
+
+  // The first (higher-ranked) reference card is still delivered if the readable card plus footer exceeds the budget.
+  assert.deepEqual(mixed.greenLightKeys, ['book:R', 'book:A']);
+  const cost = estimateTextTokens(mixed.slotTexts.book);
+  check(wake('青枝纪事、远港书讯', { config: { greenLightTokenBudget: cost } }), ['A', 'R'], ['A']);
+  check(wake('青枝纪事、远港书讯', { config: { greenLightTokenBudget: cost - 1 } }), ['R'], []);
+  const readableCost = estimateTextTokens(wake('青枝纪事').slotTexts.book);
+  assert.equal(check(wake('青枝纪事', { config: { greenLightTokenBudget: readableCost - 1 } }), [], []), '');
+
+  const domains = createDomainRegistry();
+  domains.registerDomain(domain);
+  const injection = createInjectionRegistry(domains);
+  const render = () => injection.renderAll({ msgId: 9 }, {}, {}, estimateTextTokens, mixed, () => true);
+  const accepted = render();
+  assert.equal(accepted.patch[BOOK_INJECTION_SLOT.varKey].text, mixed.slotTexts.book);
+  assert.equal(accepted.breakdown.totalTokens, cost);
+  assert.deepEqual(accepted.receipts, mixed.receipts);
+  injection.registerSlot({ ...BOOK_INJECTION_SLOT, renderPrompt: () => `${mixed.slotTexts.book}\n` });
+  assert.deepEqual(render().receipts, [], 'a different slot text cannot acknowledge either book');
+});
+
 test('selectBookBinding selects epic binding (协会金章编号本) for 世界的口舌 at elite venues', () => {
   const tongueRow = makeBookRow('015', '世界的口舌', {
     category: '文学民俗-期刊杂志',
