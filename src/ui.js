@@ -45,7 +45,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const syncManifestCodexPages = () => pageRegistry.syncManifestPages();
   function renderCodexModal(forceRebuild) {
     if (!UI.codexOpen) {
-      const cm = UI.codexModal; if (!cm) return;
+      UI._codexHeroDeferred = false; const cm = UI.codexModal; if (!cm) return;
       pageRegistry.resetEphemeralPeeks(); pageRegistry.runLifecycleHook('clearCreaturePeek');
       if (pageRegistry.getPage(cm._awShell?.domain)?.capabilities?.includes('creatureLightbox')) { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
       cm.style.display = 'none'; return;

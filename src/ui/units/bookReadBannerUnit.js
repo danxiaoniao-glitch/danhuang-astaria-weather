@@ -1,8 +1,21 @@
 const { esc } = require('../host/domUtils');
 const { renderUiIcon } = require('../../icons');
+const {
+  BOOK_TAG_STRIP_HIDDEN_RE,
+  bookTagCleanText,
+  bookTagExtractAnchors,
+  bookTagRemoveDomNode,
+  bookTagHtmlToNode,
+  bookTagAppendBeforeProtectedTail,
+  bookTagReadFloorContext,
+  bookTagCollectLiteralElements,
+  bookTagMatchLiteralElement,
+  bookTagReplaceLiteralElement,
+  bookTagCleanResidualsInDom
+} = require('./bookTagDomUnit');
 
 const BOOK_READ_TAG_RE = /<world_book_read\b[^>]*>([\s\S]*?)<\/world_book_read\s*>|&lt;world_book_read\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_read\s*&gt;/gi;
-const BOOK_READ_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
+const BOOK_READ_STANDALONE_RE = /^(?:<world_book_read\b[\s\S]*<\/world_book_read\s*>|&lt;world_book_read\b[\s\S]*&lt;\/world_book_read\s*&gt;)$/i;
 
 function bookReadBannerNormalizeTitle(raw) {
   const s = String(raw || '').normalize('NFKC').trim();
@@ -15,24 +28,13 @@ function bookReadBannerNormalizeTitle(raw) {
     .trim();
 }
 
-function bookReadBannerCleanText(raw) {
-  return String(raw || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?(?:p|div|li|span|strong|em|b|i)\b[^>]*>/gi, '')
-    .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .trim();
-}
-
 function bookReadBannerParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_READ_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_READ_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';
-    const body = bookReadBannerCleanText(rawBody);
+    const body = bookTagCleanText(rawBody);
     if (!body) continue;
     const titles = [];
     for (const line of body.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
@@ -54,7 +56,8 @@ function bookReadBannerParseTags(rawText) {
       ...uniqueTitles,
       ...uniqueTitles.map(t => `《${t}》`)
     ].filter(Boolean))];
-    out.push({ titles: uniqueTitles, residues, rawBody: body });
+    const anchors = bookTagExtractAnchors(cleanedSource, m.index ?? 0, m[0].length);
+    out.push({ titles: uniqueTitles, residues, rawBody: body, ...anchors });
   }
   return out;
 }
@@ -144,175 +147,19 @@ function bookReadBannerWireEvents(bannerNode, { opts } = {}) {
   };
 }
 
-function bookReadBannerCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode, insertNodes } = {}) {
-  if (!mesText || !Array.isArray(tags) || !tags.length) return false;
-  const exactSet = new Set();
-  const tailFragments = [];
-  for (const tag of tags) {
-    if (!tag) continue;
-    for (const r of (tag.residues || [])) {
-      const s = String(r || '').trim();
-      if (s) exactSet.add(s);
-    }
-    const rawBody = String(tag.rawBody || '').trim();
-    if (rawBody) tailFragments.push(rawBody);
-    for (const t of (tag.titles || [])) {
-      if (t) {
-        tailFragments.push(`《${t}》`);
-        tailFragments.push(t);
-      }
-    }
-  }
-  const uniqueFragments = [...new Set(tailFragments.filter(Boolean))].sort((a, b) => b.length - a.length);
-  const nodesToInsert = Array.isArray(insertNodes) ? insertNodes.filter(Boolean) : (insertNodes ? [insertNodes] : []);
-  let inserted = false;
-  let cleanedCount = 0;
-  const maxCleanCount = Math.max(1, tags.length);
-
-  const insertAllBefore = (parent, refNode) => {
-    if (!nodesToInsert.length || inserted || !parent) return;
-    for (const n of nodesToInsert) {
-      if (refNode) parent.insertBefore(n, refNode);
-      else parent.appendChild(n);
-    }
-    inserted = true;
-  };
-
-  const isStandaloneLineMatch = text => {
-    const trimmed = String(text || '').trim();
-    if (!trimmed) return false;
-    if (/^(?:<world_book_read\b[\s\S]*<\/world_book_read\s*>|&lt;world_book_read\b[\s\S]*&lt;\/world_book_read\s*&gt;)$/i.test(trimmed)) return true;
-    return exactSet.has(trimmed);
-  };
-
-  const tryRemoveEmptyBlock = el => {
-    if (!el || el === mesText || el.nodeType !== 1) return;
-    if (isNodeSkipped(el, mesText)) return;
-    const tagName = String(el.tagName || '').toUpperCase();
-    if (!['P', 'DIV', 'SPAN'].includes(tagName)) return;
-    const hasRichChild = el.children && el.children.length > 0;
-    if (!hasRichChild && !String(el.textContent || '').trim()) {
-      removeDomNode(el);
-    }
-  };
-
-  const visit = node => {
-    if (!node || cleanedCount >= maxCleanCount) return;
-    if (node !== mesText && node.nodeType === 1) {
-      if (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText)) return;
-    }
-    if (node.nodeType === 3) {
-      const rawVal = String(node.nodeValue || '');
-      const trimmed = rawVal.trim();
-      if (!trimmed) return;
-      const parent = node.parentNode;
-      if (!parent) return;
-
-      if (isStandaloneLineMatch(trimmed)) {
-        const siblings = parent.childNodes ? Array.from(parent.childNodes) : [];
-        const hasOtherText = siblings.some(s => {
-          if (s === node) return false;
-          if (s.nodeType === 1 && String(s.tagName || '').toUpperCase() === 'BR') return false;
-          if (s.nodeType === 1 && s.getAttribute?.('data-aw-ignore') === '1') return false;
-          return Boolean(String(s.textContent || '').trim());
-        });
-        if (!hasOtherText || /^(?:<world_book_read\b|&lt;world_book_read\b)/i.test(trimmed)) {
-          if (!hasOtherText && parent !== mesText && parent.parentNode) {
-            insertAllBefore(parent.parentNode, parent);
-          } else {
-            insertAllBefore(parent, node);
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-          cleanedCount++;
-          return;
-        }
-      }
-
-      let nextVal = rawVal.replace(BOOK_READ_TAG_RE, '');
-      if (nextVal === rawVal) {
-        const lines = nextVal.split(/\r?\n/);
-        if (lines.length > 1 && isStandaloneLineMatch(lines[lines.length - 1])) {
-          nextVal = lines.slice(0, -1).join('\n');
-        } else {
-          for (const frag of uniqueFragments) {
-            const trimmedEnd = nextVal.trimEnd();
-            if (trimmedEnd.endsWith(frag) && trimmedEnd.length > frag.length) {
-              const prefix = trimmedEnd.slice(0, trimmedEnd.length - frag.length);
-              if (/[\n。！？!?…」』”’]$/.test(prefix)) {
-                nextVal = prefix.replace(/[ \t]+$/, '');
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      if (nextVal !== rawVal) {
-        cleanedCount++;
-        if (!nextVal.trim()) {
-          if (parent !== mesText && parent.parentNode) {
-            insertAllBefore(parent.parentNode, parent);
-          } else {
-            insertAllBefore(parent, node);
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-        } else {
-          node.nodeValue = nextVal;
-          if (parent === mesText) {
-            insertAllBefore(parent, node.nextSibling || null);
-          } else if (parent.parentNode) {
-            insertAllBefore(parent.parentNode, parent.nextSibling || null);
-          }
-        }
-      }
-      return;
-    }
-    const kids = node.childNodes ? Array.from(node.childNodes) : [];
-    for (let i = kids.length - 1; i >= 0; i--) visit(kids[i]);
-  };
-
-  visit(mesText);
-  return inserted;
-}
-
 function createBookReadBannerRenderer(deps) {
   const { TF, opts, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
   function renderBookReadBannersInMesText(mesText, streamingChecked = false) {
     if (!mesText || !TF.doc) return;
-    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
-    if (!streamingChecked) {
-      const streaming = readMesTextStreaming(mesText);
-      if (streaming.active) return;
-    }
-    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
-    const rawMesId = idWrap?.getAttribute?.('mesid');
-    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
-    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
-    const floorNum = hasFloorId ? parsedFloor : 0;
-
-    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
-    if (rawLookup?.skip) return;
+    const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
+    if (floorCtx.skip) return;
+    const { floorNum, rawSource } = floorCtx;
 
     const existingBanners = typeof mesText.querySelectorAll === 'function'
       ? Array.from(mesText.querySelectorAll('[data-aw-book-read="1"], .aw-book-read-banner'))
       : [];
-
-    const removeDomNode = node => {
-      if (!node) return;
-      const parent = node.parentNode || node.parentElement;
-      if (parent && typeof parent.removeChild === 'function') parent.removeChild(node);
-      else if (typeof node.remove === 'function') node.remove();
-    };
-
-    const rawSource = typeof rawLookup?.text === 'string' ? rawLookup.text : '';
-    const domLiteralEls = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('world_book_read')).filter(el => !isNodeSkipped(el, mesText))
-      : [];
-    const literalChunks = domLiteralEls.map(el => `<world_book_read>${el.textContent || ''}</world_book_read>`).join('\n');
+    const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_read', isNodeSkipped);
     const tags = bookReadBannerParseTags(rawSource || literalChunks);
 
     const api = opts?.api;
@@ -323,7 +170,8 @@ function createBookReadBannerRenderer(deps) {
     const resolvedGroups = [];
     const resolvedItemsFlat = [];
     const seenBookIds = new Set();
-    for (const tag of tags) {
+    for (let tagIdx = 0; tagIdx < tags.length; tagIdx++) {
+      const tag = tags[tagIdx];
       const items = bookReadBannerResolveTagItems(tag, { api, floorNum, floorShelf })
         .filter(item => {
           const key = String(item.id || item.name);
@@ -332,7 +180,7 @@ function createBookReadBannerRenderer(deps) {
           return true;
         });
       if (items.length) {
-        resolvedGroups.push({ tag, items });
+        resolvedGroups.push({ tag, items, tagIdx });
         resolvedItemsFlat.push(...items);
       }
     }
@@ -344,15 +192,22 @@ function createBookReadBannerRenderer(deps) {
       : '';
     const prevSig = mesText.getAttribute?.('data-aw-book-read-sig') || '';
 
+    const cleanResiduals = (targetTags, insertNodes = []) => bookTagCleanResidualsInDom(mesText, targetTags, {
+      doc: TF.doc,
+      tagRegex: BOOK_READ_TAG_RE,
+      standaloneTagRe: BOOK_READ_STANDALONE_RE,
+      isNodeSkipped,
+      insertNodes,
+      allowTitleFragments: true
+    });
+
     if (!resolvedItemsFlat.length) {
-      if (existingBanners.length || prevSig || domLiteralEls.length || tags.length) {
+      if (existingBanners.length || prevSig || allLiteralEls.length || tags.length) {
         TF.mutating = true;
         try {
-          existingBanners.forEach(removeDomNode);
-          domLiteralEls.forEach(removeDomNode);
-          if (tags.length) {
-            bookReadBannerCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode });
-          }
+          existingBanners.forEach(bookTagRemoveDomNode);
+          allLiteralEls.forEach(bookTagRemoveDomNode);
+          if (tags.length) cleanResiduals(tags);
           mesText.removeAttribute?.('data-aw-book-read-sig');
         } finally {
           TF.mutating = false;
@@ -361,72 +216,51 @@ function createBookReadBannerRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingBanners.length === resolvedItemsFlat.length && !domLiteralEls.length) {
+    if (prevSig === sig && existingBanners.length === resolvedItemsFlat.length && !allLiteralEls.length) {
       return;
     }
-
-    const htmlToNode = htmlStr => {
-      if (!htmlStr) return null;
-      const box = TF.doc.createElement('div');
-      box.innerHTML = htmlStr;
-      return box.firstElementChild || box.firstChild || null;
-    };
-
-    const appendBeforeProtectedTail = bannerNode => {
-      if (!bannerNode) return;
-      const kids = Array.from(mesText.children || []);
-      const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
-      if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
-        mesText.insertBefore(bannerNode, tailAnchor);
-      } else {
-        mesText.appendChild(bannerNode);
-      }
-    };
 
     TF.mutating = true;
     try {
       const mountedNodes = [];
+      const consumedLiteralEls = new Set();
       let prevIdx = 0;
-      for (let gIdx = 0; gIdx < resolvedGroups.length; gIdx++) {
-        const { tag, items } = resolvedGroups[gIdx];
+
+      for (const { tag, items, tagIdx } of resolvedGroups) {
         const groupNodes = items.map(item => {
-          const node = htmlToNode(bookReadBannerBuildHtml(item));
+          const node = bookTagHtmlToNode(TF.doc, bookReadBannerBuildHtml(item));
           if (node) node.style?.setProperty?.('--aw-font-scale', String(fontScale));
           return node;
         }).filter(Boolean);
         if (!groupNodes.length) continue;
 
-        const litEl = domLiteralEls[gIdx];
+        const litEl = bookTagMatchLiteralElement(nonEmptyLiteralEls, consumedLiteralEls, tagIdx, tag.rawBody);
         const prevAnchor = existingBanners[prevIdx];
         if (litEl && (litEl.parentNode || litEl.parentElement)) {
-          const p = litEl.parentNode || litEl.parentElement;
-          for (const n of groupNodes) p.insertBefore(n, litEl);
-          removeDomNode(litEl);
+          bookTagReplaceLiteralElement(TF.doc, litEl, mesText, groupNodes, isNodeSkipped);
           for (let k = 0; k < groupNodes.length && prevIdx < existingBanners.length; k++, prevIdx++) {
-            if (existingBanners[prevIdx] && existingBanners[prevIdx] !== litEl) removeDomNode(existingBanners[prevIdx]);
+            if (existingBanners[prevIdx] && existingBanners[prevIdx] !== litEl) bookTagRemoveDomNode(existingBanners[prevIdx]);
           }
         } else if (prevAnchor && (prevAnchor.parentNode || prevAnchor.parentElement)) {
           const p = prevAnchor.parentNode || prevAnchor.parentElement;
           for (const n of groupNodes) p.insertBefore(n, prevAnchor);
           for (let k = 0; k < groupNodes.length && prevIdx < existingBanners.length; k++, prevIdx++) {
-            removeDomNode(existingBanners[prevIdx]);
+            bookTagRemoveDomNode(existingBanners[prevIdx]);
           }
-        } else {
-          if (!bookReadBannerCleanResidualsInDom(mesText, [tag], { isNodeSkipped, removeDomNode, insertNodes: groupNodes })) {
-            for (const n of groupNodes) appendBeforeProtectedTail(n);
-          }
+        } else if (!cleanResiduals([tag], groupNodes)) {
+          for (const n of groupNodes) bookTagAppendBeforeProtectedTail(mesText, n);
         }
         mountedNodes.push(...groupNodes);
       }
 
-      for (let j = prevIdx; j < existingBanners.length; j++) removeDomNode(existingBanners[j]);
-      for (let j = resolvedGroups.length; j < domLiteralEls.length; j++) removeDomNode(domLiteralEls[j]);
+      for (let j = prevIdx; j < existingBanners.length; j++) bookTagRemoveDomNode(existingBanners[j]);
+      for (const el of allLiteralEls) {
+        if (!consumedLiteralEls.has(el)) bookTagRemoveDomNode(el);
+      }
 
       const resolvedTags = new Set(resolvedGroups.map(g => g.tag));
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
-      if (droppedTags.length) {
-        bookReadBannerCleanResidualsInDom(mesText, droppedTags, { isNodeSkipped, removeDomNode });
-      }
+      if (droppedTags.length) cleanResiduals(droppedTags);
 
       mesText.setAttribute?.('data-aw-book-read-sig', sig);
       for (const node of mountedNodes) {
@@ -441,11 +275,5 @@ function createBookReadBannerRenderer(deps) {
 }
 
 module.exports = {
-  bookReadBannerNormalizeTitle,
-  bookReadBannerParseTags,
-  bookReadBannerResolveTagItems,
-  bookReadBannerBuildHtml,
-  bookReadBannerWireEvents,
-  bookReadBannerCleanResidualsInDom,
   createBookReadBannerRenderer
 };

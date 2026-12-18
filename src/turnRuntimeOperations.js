@@ -369,6 +369,25 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       || unlockedMap[entry.name]
       || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
     );
+    const floorCutoff = Number.isSafeInteger(floorNum) ? floorNum : journalFloor();
+    const floorBookJournal = pools?.replay && pools?.readJournal
+      ? pools.replay('book', pools.readJournal('book', vars, floorCutoff))
+      : null;
+    const manualBookRows = vars?.astaria_codex_manual_v1?.book || {};
+    const isEntryUnlockedAtFloor = entry => {
+      const keys = [entry.id, entry.codexId, entry.name].filter(Boolean).map(String);
+      if (floorBookJournal) {
+        for (const key of keys) {
+          if (floorBookJournal.unlocked?.[key] || floorBookJournal.acquired?.[key]) return true;
+          if (Array.isArray(floorBookJournal.seen) && floorBookJournal.seen.includes(key)) return true;
+        }
+      }
+      for (const key of keys) {
+        const rec = manualBookRows[key];
+        if (rec?.manual === true && (!Number.isSafeInteger(rec.floor) || rec.floor <= floorCutoff)) return true;
+      }
+      return false;
+    };
     const items = [];
     for (const id of shelfIds) {
       const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
@@ -395,7 +414,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       });
     }
     const unlockedEligibleIds = books
-      .filter(b => b && ['fixed_canon', 'improvisable'].includes(bookCatalogContentMode(b)) && isEntryUnlocked(b))
+      .filter(b => b && ['fixed_canon', 'improvisable'].includes(bookCatalogContentMode(b)) && isEntryUnlockedAtFloor(b))
       .map(b => b.id);
     const rawReadEligibleIds = Array.isArray(bookRecord?.readEligibleIds)
       ? [...new Set([...shelfIds, ...bookRecord.readEligibleIds, ...unlockedEligibleIds])]

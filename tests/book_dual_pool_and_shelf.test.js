@@ -381,7 +381,7 @@ test('P0-1/P0-2/P1-3: shop_intent writes book journal, survives U->U+1 parity, f
   const vars = {
     stat_data: {
       世界: { 时间: '复兴纪元488年-03月-01日-星期一-10:00', 地点: '奥古斯提姆帝国-艾瑟嘉德-商业街书店' },
-      主角: { 物品栏: [] }
+      主角: { 背包: [] }
     }
   };
   const bridgeEntries = [];
@@ -1216,10 +1216,11 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   const wildSite = makeSite('萨赫拉沙漠-荒野');
   const satNoon = parseWorldTime('复兴纪元489年-4月-12日-星期六-12:00');
 
-  // 1. <world_book_shop>: 0 chapter titles, 0 readingGain, lightweight <world_book_read> tail rule
+  // 1. <world_book_shop>: 0 chapter titles, 0 readingGain, lightweight inline follow-prose <world_book_read> rule
   const shopCatPrompt = bookPoolRenderShopCatalog({ items: [stella, seaMist], site: archiveSite, calendarState: satNoon });
-  assert.match(shopCatPrompt, /<world_book_read>书名<\/world_book_read>（未实际到手翻阅时禁出）/);
-  assert.doesNotMatch(shopCatPrompt, /第一卷·火种与残军|头版·三院动态|阅读收获|尚武传统/);
+  assert.match(shopCatPrompt, /在该段逛店\/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名<\/world_book_shelf>/);
+  assert.match(shopCatPrompt, /在写完翻阅该书的那段叙事后立即随文输出 <world_book_read>书名<\/world_book_read>（勿拖到全文最末尾，未实际到手翻阅时禁出）/);
+  assert.doesNotMatch(shopCatPrompt, /于正文末尾|在末尾输出|第一卷·火种与残军|头版·三院动态|阅读收获|尚武传统/);
 
   // 2. <book_shop_prompt> for fixed_canon (丝特拉纪事 pickup): 1-line chapter anchor + first readingGain + anti-hallucination guard, 0 chapter prose
   const stellaPickupPrompt = bookPoolRenderShopIntent({
@@ -1232,7 +1233,8 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   assert.match(stellaPickupPrompt, /章节目录（仅作翻阅锚点）：第一卷·火种与残军｜第二卷·阵亡者的铭牌盾｜第三卷·驰原裂谷的寒夜｜第四卷·未见的黎明/);
   assert.match(stellaPickupPrompt, /首次阅读收获：清晰洞悉帝国尚武传统与牺牲精神的历史源流/);
   assert.match(stellaPickupPrompt, /严禁越权直写宿主 stat_data/);
-  assert.match(stellaPickupPrompt, /严禁现编具体段落情节或伪造原文引句[\s\S]*<world_book_read>丝特拉纪事<\/world_book_read>/);
+  assert.match(stellaPickupPrompt, /严禁现编具体段落情节或伪造原文引句[\s\S]*在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>丝特拉纪事<\/world_book_read> 点亮图鉴真本（勿拖到全文最末尾）/);
+  assert.doesNotMatch(stellaPickupPrompt, /于正文末尾|在末尾输出/);
   assert.equal(stellaPickupPrompt.includes(stella.chapters[0].text.slice(0, 12)), false, 'must never inject full chapter body prose');
   if (stella.hiddenSummary) {
     assert.equal(stellaPickupPrompt.includes(stella.hiddenSummary.slice(0, 10)), false, 'must never leak hiddenSummary');
@@ -1245,8 +1247,8 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
     site: portSite,
     calendarState: satNoon
   });
-  assert.match(seaMistBuyPrompt, /允许结合当地城市与当日时事现编本期版面报道[\s\S]*<world_book_read>海雾周刊<\/world_book_read>/);
-  assert.doesNotMatch(seaMistBuyPrompt, /章节目录|严禁现编具体段落情节/);
+  assert.match(seaMistBuyPrompt, /允许结合当地城市与当日时事现编本期版面报道[\s\S]*在写完翻阅本刊的那段叙事后立即随文输出 <world_book_read>海雾周刊<\/world_book_read>（勿拖到全文最末尾）/);
+  assert.doesNotMatch(seaMistBuyPrompt, /于正文末尾|在末尾输出|章节目录|严禁现编具体段落情节/);
 
   // 4. Blocked <book_shop_prompt> (wild / out-of-region / pendingToday): 0 chapter anchor, 0 readingGain, 0 <world_book_read>
   const blockedWildBuy = bookPoolRenderShopIntent({
@@ -1288,8 +1290,8 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   });
   assert.deepEqual(unownedWake.greenLightKeys, ['book:030']);
   assert.match(unownedWake.slotTexts.book, /章节目录（禁现编卷章正文或伪造引句）：第一篇·失声的苍穹｜第二篇·断简里的远行｜第三篇·死物的回声｜终篇·不肯低垂的羽翼/);
-  assert.match(unownedWake.slotTexts.book, /翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，于正文末尾输出 <world_book_read>逆羽书<\/world_book_read>/);
-  assert.doesNotMatch(unownedWake.slotTexts.book, /阅读收获|领悟留存|历史伤疤与信仰危机/);
+  assert.match(unownedWake.slotTexts.book, /翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，在写完翻阅\/阅读本书的那段叙事后立即随文输出 <world_book_read>逆羽书<\/world_book_read>（勿拖到全文最末尾，仅口头谈及书名时禁出）/);
+  assert.doesNotMatch(unownedWake.slotTexts.book, /于正文末尾|阅读收获|领悟留存|历史伤疤与信仰危机/);
   assert.equal(unownedWake.slotTexts.book.includes(reverseFeather.hiddenSummary.slice(0, 10)), false);
 
   // 6. Full runtime closure: pickup 丝特拉纪事 -> first readingGain & op:'read_gain' -> next wake switches to 已读领悟留存 -> rollback restores 首次阅读收获 & stat_data untouched
@@ -1555,5 +1557,120 @@ test('<world_book_read> parser, readEligibleIds floor whitelist, story_read unlo
     assert.equal('chapters' in item, false);
     assert.equal('readingGain' in item, false);
   }
+
+  // 3. P2-3 Historical floor cutoff isolation: acquiring or manually unlocking 009 on later floor 3 must NOT retroactively light up rejected <world_book_read>赛瑞利亚旅游指南</world_book_read> on floor 1
+  messages.push({ is_user: true, message: '数日后我抵达赛瑞利亚，买下了《赛瑞利亚旅游指南》。' });
+  vars.stat_data.主角.背包 = ['赛瑞利亚旅游指南'];
+  await runtime.syncLatest(false, { skipCodex: true });
+  messages.push({ is_user: false, message: '你翻开了新买的指南。<world_book_read>赛瑞利亚旅游指南</world_book_read>' });
+  await runtime.syncLatest(false);
+  runtime.astariaApi.codex.manualRecord({ domain: 'book', entryId: '009' });
+
+  const floor1Recheck = runtime.astariaApi.codex.resolveFloorBookReadItems(1, ['人类通史·第一卷', '赛瑞利亚旅游指南']);
+  assert.deepEqual(floor1Recheck.map(it => it.id), ['025'], 'historical floor 1 must replay book eligibility at cutoff=1 without retroactive pollution from floor 3');
+  const floor3Check = runtime.astariaApi.codex.resolveFloorBookReadItems(3, ['赛瑞利亚旅游指南']);
+  assert.deepEqual(floor3Check.map(it => it.id), ['009'], 'floor 3 legitimately resolves newly acquired 009');
+});
+
+test('P2-5 4-floor VGL lookback does not prematurely burn op: read_gain unless current user turn mentioned book or AI emitted <world_book_read>', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
+  const { createPhenologyExtensions } = require('../src/phenology');
+  const { createDomainRegistry } = require('../src/domainRegistry');
+  const { createPoolCodexService } = require('../src/poolCodexService');
+  const { createInjectionRegistry, BOOK_INJECTION_SLOT } = require('../src/injectionRegistry');
+  const { createTurnRuntime, createTurnCoordinator } = require('../src/turnCoordinator');
+  const { createHostReaders } = require('../src/hostResolver');
+  const { estimateTextTokens } = require('../src/bridge');
+  const { createWeatherDomain } = require('../src/engine');
+  const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore } = require('../src/storageAdapter');
+
+  const wbPath = path.join(__dirname, '..', 'worldbooks', '世界的世界书.json');
+  const wbRows = Object.values(JSON.parse(fs.readFileSync(wbPath, 'utf8')).entries || {});
+  const vars = {
+    stat_data: {
+      世界: { 时间: '复兴纪元489年-04月-12日-星期六-12:00', 地点: '奥古斯提姆帝国-艾瑟嘉德-皇家学院' },
+      主角: { 背包: [] }
+    }
+  };
+  const bridgeEntries = [];
+  const messages = [
+    { is_user: true, message: '向管理员领走封好的古卷包裹先收进背包。' },
+    { is_user: false, message: '管理员将《逆羽书》包好递给你，你暂未拆封翻看便收入行囊。' }
+  ];
+  const storageMap = new Map();
+  const storage = {
+    getItem: k => storageMap.has(k) ? storageMap.get(k) : null,
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: k => storageMap.delete(k)
+  };
+  const h = {
+    getVariables: () => vars,
+    insertOrAssignVariables: patch => Object.assign(vars, patch),
+    replaceVariables: next => { for (const k of Object.keys(vars)) delete vars[k]; Object.assign(vars, next); },
+    getChatMessages: range => {
+      if (range === '0-0') return messages.slice(0, 1);
+      if (typeof range === 'number') return messages[range] ? [messages[range]] : [];
+      return messages.slice();
+    },
+    getLastMessageId: () => messages.length - 1,
+    getWorldbookNames: () => ['LookbackBooks'],
+    getWorldbook: name => name === 'LookbackBooks' ? wbRows : bridgeEntries.slice(),
+    createOrReplaceWorldbook: (_name, next) => { bridgeEntries.length = 0; bridgeEntries.push(...next); return true; },
+    rebindGlobalWorldbooks: () => true,
+    getGlobalWorldbookNames: () => ['LookbackBooks'],
+    getLocalStorage: () => storage
+  };
+  const domains = createDomainRegistry();
+  domains.registerDomain(createWeatherDomain());
+  domains.registerDomain(createBookDomain());
+  domains.ingest(wbRows);
+  const pools = createPoolCodexService(domains, storage);
+  const injection = createInjectionRegistry(domains);
+  const chatVars = createChatVarVault(h);
+  const txHost = chatVars.host;
+  const prefsStore = createSharedPrefsStore(createUiLayoutVault(storage), {});
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
+  const STATE = { creature: { entries: [] }, lastSnapshot: null };
+  const runtime = createTurnRuntime({
+    h: txHost, STATE, domains, injection, pools, coordinator, chatVars,
+    environmentExtensions: createEnvironmentExtensionRegistry(),
+    phenologyExtensions: createPhenologyExtensions(),
+    prefsStore, readers: createHostReaders(txHost), isActive: () => true, deferRuntimeAttachment: true
+  });
+  await injection.ensureBridgeWorldbookSlots(h, id => pools.isDomainEnabled(id));
+  vars.stat_data.主角.背包 = ['逆羽书'];
+  await runtime.syncLatest(true);
+
+  // Floor 2: 逆羽书 is in inventory, and user goes to buy bread without mentioning 逆羽书 (wakes via 4-floor VGL lookback from floor 1 assistant prose!)
+  messages.push({ is_user: true, message: '离开书院去街角买一块黑麦面包。' }); // floor 2
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.match(vars[BOOK_INJECTION_SLOT.varKey]?.text || '', /首次阅读收获/, '4-floor lookback injects available first readingGain context');
+
+  // Floor 3: AI only narrates buying bread (no <world_book_read>逆羽书</world_book_read>) -> must NOT burn read_gain!
+  messages.push({ is_user: false, message: '面包师递给你一块刚出炉的黑麦面包。' }); // floor 3
+  await runtime.syncLatest(false);
+  const journalAfterBread = vars.astaria_domain_book_journal_v1 || [];
+  assert.equal(journalAfterBread.some(e => e.entryId === '030' && e.op === 'read_gain'), false, 'lookback without <world_book_read> must NOT prematurely burn read_gain');
+
+  // Advance past 2-turn passive cooldown and now player directly opens 逆羽书 to read:
+  messages.push({ is_user: true, message: '回到旅店坐下喝口热茶。' }); // floor 4
+  await runtime.syncLatest(false, { skipCodex: true });
+  messages.push({ is_user: false, message: '茶香袅袅升起。' }); // floor 5
+  await runtime.syncLatest(false);
+  messages.push({ is_user: true, message: '吹灭多余烛火，专心备读。' }); // floor 6
+  await runtime.syncLatest(false, { skipCodex: true });
+  messages.push({ is_user: false, message: '屋内一片静谧。' }); // floor 7
+  await runtime.syncLatest(false);
+
+  messages.push({ is_user: true, message: '现在正式翻开《逆羽书》细读内文。' }); // floor 8 (direct mention!)
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.match(vars[BOOK_INJECTION_SLOT.varKey]?.text || '', /首次阅读收获/, 'direct read turn still receives intact 首次阅读收获');
+
+  messages.push({ is_user: false, message: '你逐页研读《逆羽书》。<world_book_read>逆羽书</world_book_read>合卷后久久沉思。' }); // floor 9
+  await runtime.syncLatest(false);
+  const journalAfterRead = vars.astaria_domain_book_journal_v1 || [];
+  assert.ok(journalAfterRead.some(e => e.entryId === '030' && e.op === 'read_gain' && e.floor === 9), 'direct read turn settles op: read_gain');
 });
 

@@ -10381,6 +10381,328 @@ runTest('V2.2 bookReadBannerUnit & TH-render iframe identity', 'preserves .TH-re
   }
 });
 
+runTest('V2.2 bookReadBannerUnit :: mid-prose inline <world_book_read>, <br>/same-line residuals, P2-4 multi-tag alignment & P2-5 deep-link hero deferral', 'mounts banners inline right after reading passages without deleting prose mentions, aligns [fakeEl, validEl] by tagIdx, and defers .aw-codex-hero on deep-link open', () => {
+  const doc = createMockDocument();
+  const wrapTextEl = base => {
+    if (!base || base._awTextWrapped) return base;
+    const el = Object.create(base);
+    el._awTextWrapped = true;
+    el.tagName = base.tagName;
+    el.nodeType = 1;
+    el.nodeName = base.tagName;
+    el.attributes = base.attributes;
+    el.style = base.style;
+    el.classList = base.classList;
+    el.dataset = base.dataset;
+    el.children = base.children;
+    el.childNodes = base.children.slice();
+    const syncTextFromChildren = () => {
+      el.children = el.childNodes.filter(c => c && c.nodeType === 1);
+      base.children = el.children;
+    };
+    el.appendChild = child => {
+      if (child.parentNode && Array.isArray(child.parentNode.childNodes)) {
+        child.parentNode.childNodes = child.parentNode.childNodes.filter(c => c !== child);
+        if (child.parentNode.children) child.parentNode.children = child.parentNode.childNodes.filter(c => c.nodeType === 1);
+      }
+      child.parentNode = el;
+      child.parentElement = el;
+      el.childNodes.push(child);
+      syncTextFromChildren();
+      return child;
+    };
+    el.insertBefore = (newNode, refNode) => {
+      if (!refNode) return el.appendChild(newNode);
+      if (newNode.parentNode && Array.isArray(newNode.parentNode.childNodes)) {
+        newNode.parentNode.childNodes = newNode.parentNode.childNodes.filter(c => c !== newNode);
+        if (newNode.parentNode.children) newNode.parentNode.children = newNode.parentNode.childNodes.filter(c => c.nodeType === 1);
+      }
+      const idx = el.childNodes.indexOf(refNode);
+      newNode.parentNode = el;
+      newNode.parentElement = el;
+      if (idx >= 0) el.childNodes.splice(idx, 0, newNode);
+      else el.childNodes.push(newNode);
+      syncTextFromChildren();
+      return newNode;
+    };
+    el.removeChild = child => {
+      el.childNodes = el.childNodes.filter(c => c !== child);
+      child.parentNode = null;
+      child.parentElement = null;
+      syncTextFromChildren();
+      return child;
+    };
+    Object.defineProperty(el, 'firstChild', {
+      configurable: true,
+      get() { return el.childNodes[0] || null; }
+    });
+    Object.defineProperty(el, 'firstElementChild', {
+      configurable: true,
+      get() { return el.children[0] || null; }
+    });
+    Object.defineProperty(el, 'nextSibling', {
+      configurable: true,
+      get() {
+        const p = el.parentNode;
+        if (!p || !Array.isArray(p.childNodes)) return null;
+        const idx = p.childNodes.indexOf(el);
+        return idx >= 0 && idx + 1 < p.childNodes.length ? p.childNodes[idx + 1] : null;
+      }
+    });
+    Object.defineProperty(el, 'textContent', {
+      configurable: true,
+      get() {
+        if (!el.childNodes.length) return el._text || '';
+        return el.childNodes.map(c => (c.nodeType === 3 ? (c.nodeValue || '') : (c.textContent || ''))).join('');
+      },
+      set(v) {
+        el._text = String(v == null ? '' : v);
+        el.childNodes = [];
+        el.children = [];
+      }
+    });
+    el.setAttribute = (k, v) => base.setAttribute(k, v);
+    el.getAttribute = k => base.getAttribute(k);
+    el.removeAttribute = k => base.removeAttribute(k);
+    el.hasAttribute = k => base.hasAttribute(k);
+    el.matchesSelector = sel => base.matchesSelector(sel);
+    el.querySelectorAll = sel => {
+      const res = [];
+      const parts = String(sel).split(',').map(s => s.trim()).filter(Boolean);
+      const walk = node => {
+        for (const ch of node.children || []) {
+          if (parts.some(p => ch.matchesSelector(p))) res.push(ch);
+          walk(ch);
+        }
+      };
+      walk(el);
+      return res;
+    };
+    el.querySelector = sel => el.querySelectorAll(sel)[0] || null;
+    Object.defineProperty(el, 'innerHTML', {
+      configurable: true,
+      get() { return base.innerHTML; },
+      set(v) {
+        base.innerHTML = v;
+        el.children = base.children.map(wrapTextEl);
+        base.children = el.children;
+        el.childNodes = el.children.slice();
+      }
+    });
+    Object.defineProperty(el, 'id', {
+      configurable: true,
+      get() { return base.id; },
+      set(v) { base.id = v; }
+    });
+    el.closest = sel => {
+      let cur = el;
+      while (cur) {
+        if (typeof cur.matchesSelector === 'function' && cur.matchesSelector(sel)) return cur;
+        cur = cur.parentNode || cur.parentElement;
+      }
+      return null;
+    };
+    return el;
+  };
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = tag => wrapTextEl(origCreateEl(tag));
+  doc.createTextNode = text => {
+    const tn = {
+      nodeType: 3,
+      nodeValue: String(text == null ? '' : text),
+      parentNode: null,
+      parentElement: null,
+      remove() {
+        if (this.parentNode && typeof this.parentNode.removeChild === 'function') this.parentNode.removeChild(this);
+      }
+    };
+    Object.defineProperty(tn, 'nextSibling', {
+      configurable: true,
+      get() {
+        const p = tn.parentNode;
+        if (!p || !Array.isArray(p.childNodes)) return null;
+        const idx = p.childNodes.indexOf(tn);
+        return idx >= 0 && idx + 1 < p.childNodes.length ? p.childNodes[idx + 1] : null;
+      }
+    });
+    return tn;
+  };
+  doc.body = wrapTextEl(doc.body);
+  doc.head = doc.body;
+  doc.documentElement = doc.body;
+
+  const chatRoot = doc.createElement('div');
+  chatRoot.setAttribute('id', 'chat');
+  doc.body.appendChild(chatRoot);
+
+  const makeFloor = (mesId, rawMes) => {
+    const mes = doc.createElement('div');
+    mes.setAttribute('class', 'mes');
+    mes.setAttribute('mesid', String(mesId));
+    mes.setAttribute('is_user', 'false');
+    const mt = doc.createElement('div');
+    mt.setAttribute('class', 'mes_text');
+    mes.appendChild(mt);
+    chatRoot.appendChild(mes);
+    rawChat[mesId] = { is_user: false, is_system: false, mes: rawMes };
+    return mt;
+  };
+
+  const rawChat = [];
+  // Floor 0: <br>-delimited mid-paragraph stripped tag + same-line inline stripped tag in multi-part reply
+  const mt0 = makeFloor(0, '她翻开《丝特拉纪事》细读序章。\n<world_book_read>丝特拉纪事</world_book_read>\n合上《丝特拉纪事》后，她又拿起《双鹫金红报》浏览头版。<world_book_read>双鹫金红报</world_book_read>随后推门步入雨夜。');
+  const p0 = doc.createElement('p');
+  p0.appendChild(doc.createTextNode('她翻开《丝特拉纪事》细读序章。'));
+  p0.appendChild(doc.createElement('br'));
+  p0.appendChild(doc.createTextNode('丝特拉纪事'));
+  p0.appendChild(doc.createElement('br'));
+  p0.appendChild(doc.createTextNode('合上《丝特拉纪事》后，她又拿起《双鹫金红报》浏览头版。双鹫金红报随后推门步入雨夜。'));
+  mt0.appendChild(p0);
+
+  // Floor 1 (P2-4): Unstripped host with [fakeEl, validEl] across 3 paragraphs
+  const mt1 = makeFloor(1, '她随口提起一部伪书。\n<world_book_read>虚空伪造秘典</world_book_read>\n接着翻开真正的史书细读。\n<world_book_read>丝特拉纪事</world_book_read>\n读罢转身离去。');
+  const f1p1 = doc.createElement('p'); f1p1.appendChild(doc.createTextNode('她随口提起一部伪书。'));
+  const fakeLit = doc.createElement('world_book_read'); fakeLit.appendChild(doc.createTextNode('虚空伪造秘典'));
+  const f1p2 = doc.createElement('p'); f1p2.appendChild(doc.createTextNode('接着翻开真正的史书细读。'));
+  const validLit = doc.createElement('world_book_read'); validLit.appendChild(doc.createTextNode('丝特拉纪事'));
+  const f1p3 = doc.createElement('p'); f1p3.appendChild(doc.createTextNode('读罢转身离去。'));
+  mt1.appendChild(f1p1);
+  mt1.appendChild(fakeLit);
+  mt1.appendChild(f1p2);
+  mt1.appendChild(validLit);
+  mt1.appendChild(f1p3);
+
+  const readItems = [
+    { id: '002', name: '丝特拉纪事', contentMode: 'fixed_canon', isPeriodical: false, chapterCount: 4, unlocked: true },
+    { id: '001', name: '双鹫金红报', contentMode: 'improvisable', isPeriodical: true, chapterCount: 0, unlocked: true }
+  ];
+  const host = {
+    document: doc,
+    frames: [],
+    localStorage: { getItem: () => null, setItem: () => {} },
+    SillyTavern: { getContext: () => ({ chat: rawChat }) }
+  };
+  host.top = host;
+  host.parent = host;
+
+  const api = {
+    store: {
+      getPrefs: () => ({ modTextFloat: true, modCreature: true, fontScale: 1, weatherBracket: '『』' }),
+      getSnapshot: () => ({ currentSubRegion: { base: { label: '晴朗' } } }),
+      subscribe: () => () => {}
+    },
+    domains: {
+      getCatalog: () => ({ all: [], enabled: [], byName: {} }),
+      getEvaluatedState: () => ({ enabled: true, all: [], candidates: [], pickedIds: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex: () => ({ unlocked: { '002': true, '001': true }, fragmentLights: {}, imageUnmasked: {} }),
+      getFloorBookShelf: () => ({ items: [], readItems }),
+      getBookShopIntent: () => null,
+      resolveFloorBookReadItems: (_f, titles) => readItems.filter(it => titles.includes(it.name))
+    }
+  };
+
+  const ctrl = createTextFloatController(host, { api, onOpenCodex() {} });
+  try {
+    ctrl.scanNow('mid-prose-and-p2-4');
+
+    // Floor 0 checks: <p> split cleanly into [P(reading 002), Banner(002), P(closing 002 + reading 001), Banner(001), P(closing walk)]
+    const mt0Kids = mt0.children;
+    assert.strictEqual(mt0Kids.length, 5, 'Floor 0 splits mid-paragraph <br> and inline tags into 3 prose paragraphs + 2 inline banners');
+    assert.strictEqual(mt0Kids[0].tagName, 'P');
+    assert.strictEqual(mt0Kids[0].textContent, '她翻开《丝特拉纪事》细读序章。');
+    assert.ok(mt0Kids[1].classList.contains('aw-book-read-banner') && mt0Kids[1].getAttribute('data-aw-book-id') === '002');
+    assert.strictEqual(mt0Kids[2].tagName, 'P');
+    assert.strictEqual(mt0Kids[2].textContent, '合上《丝特拉纪事》后，她又拿起《双鹫金红报》浏览头版。');
+    assert.ok(mt0Kids[3].classList.contains('aw-book-read-banner') && mt0Kids[3].getAttribute('data-aw-book-id') === '001');
+    assert.strictEqual(mt0Kids[4].tagName, 'P');
+    assert.strictEqual(mt0Kids[4].textContent, '随后推门步入雨夜。');
+
+    // Floor 1 (P2-4) checks: fakeLit deleted, valid banner mounted strictly between f1p2 and f1p3 (index 2 of [f1p1, f1p2, banner, f1p3])
+    const mt1Kids = mt1.children;
+    assert.strictEqual(mt1.querySelectorAll('world_book_read').length, 0, 'all raw <world_book_read> custom elements cleaned');
+    assert.strictEqual(mt1Kids.length, 4);
+    assert.strictEqual(mt1Kids[0], f1p1);
+    assert.strictEqual(mt1Kids[1], f1p2);
+    assert.ok(mt1Kids[2].classList.contains('aw-book-read-banner') && mt1Kids[2].getAttribute('data-aw-book-id') === '002', 'valid banner placed right after f1p2, not shifted to fakeLit slot');
+    assert.strictEqual(mt1Kids[3], f1p3);
+  } finally {
+    ctrl.destroy();
+  }
+
+  // P2-5: First-time openCodexForTerm deep-link defers .aw-codex-hero without burning seen flag; subsequent general open still shows hero
+  const modalDoc = createMockDocument();
+  modalDoc.head = modalDoc.body;
+  modalDoc.documentElement = modalDoc.body;
+  const modalChat = modalDoc.createElement('div');
+  modalChat.setAttribute('id', 'chat');
+  modalDoc.body.appendChild(modalChat);
+  let storedHeroSeen = null;
+  const modalStorage = {
+    getItem: k => (k === 'aw_codex_hero_seen_v2_0_0' ? storedHeroSeen : null),
+    setItem: (k, v) => { if (k === 'aw_codex_hero_seen_v2_0_0') storedHeroSeen = String(v); }
+  };
+  const modalHost = {
+    document: modalDoc,
+    localStorage: modalStorage,
+    frames: [],
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  modalHost.top = modalHost;
+  modalHost.parent = modalHost;
+  modalDoc.defaultView = modalHost;
+  const bookRow = {
+    id: '002',
+    codexId: 'book:["","002","丝特拉纪事"]',
+    name: '丝特拉纪事',
+    category: '历史地理-人物传记',
+    infoTier: '典藏',
+    contentMode: 'fixed_canon',
+    publicSummary: '写实传记。',
+    chapters: [{ title: '第一卷·火种与残军', text: '正文一。' }],
+    enabled: true
+  };
+  const uiCtrl = createMapUiController(modalHost, {
+    api: {
+      store: {
+        getPrefs: () => ({ codexTheme: 'journal', fontScale: 1 }),
+        setPrefs: () => {},
+        getSnapshot: () => ({}),
+        subscribe: () => () => {}
+      },
+      environment: createTestEnvironmentApi(),
+      authoring: createTestAuthoringApi(),
+      domains: {
+        list: () => [{ id: 'book', label: '书籍' }],
+        getCatalog: d => (d === 'book' ? { all: [bookRow], books: [bookRow], enabled: [bookRow], byId: { '002': bookRow } } : { all: [], enabled: [] }),
+        getEvaluatedState: () => ({ enabled: true, all: [bookRow], books: [bookRow], candidates: [], pickedIds: [] }),
+        projectCodex: d => (d === 'book' ? { books: [bookRow], occultEnabled: false } : {})
+      },
+      codex: {
+        getDomainCodex: () => ({ seen: ['002'], unlocked: { '002': { floor: 1, source: 'story_read' } }, acquired: { '002': true }, readApplied: {} })
+      },
+      injection: { getNextTurnCues: () => [] }
+    }
+  });
+  try {
+    uiCtrl.openCodexForTerm('002', 'book');
+    const modal = modalDoc.querySelector('#__aw_codex_modal__');
+    assert.ok(modal, 'codex modal mounted');
+    assert.strictEqual(modal.querySelector('[data-aw-codex-hero]'), null, 'deep-link openCodexForTerm defers .aw-codex-hero curtain so book detail is immediately visible');
+    assert.strictEqual(storedHeroSeen, null, 'deferred hero must not prematurely mark aw_codex_hero_seen_v2_0_0');
+    modal.querySelector('[data-aw-codex-close]')?.onclick?.({ stopPropagation() {} });
+    uiCtrl.openCodexForTerm('', 'book');
+    const modal2 = modalDoc.querySelector('#__aw_codex_modal__');
+    assert.ok(modal2 && modal2.querySelector('[data-aw-codex-hero]'), 'subsequent general codex open still displays two-stage hero');
+  } finally {
+    uiCtrl.destroy?.();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

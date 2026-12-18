@@ -532,6 +532,7 @@ function createCodexPageRegistry(ctx) {
 
     clearSubviews();
     if (liveCtx.UI) {
+      liveCtx.UI._codexHeroDeferred = Boolean(name.trim());
       liveCtx.UI.codexDomain = targetDomain;
       liveCtx.UI.codexOpen = true;
     }

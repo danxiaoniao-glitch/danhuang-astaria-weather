@@ -89,9 +89,15 @@ function persistCodexHeroSeen(ctx, doc) {
 function renderCodexHero(codexModal, ctx, replay) {
   if (!codexModal || !ctx?.UI) return;
   const UI = ctx.UI;
-  if (replay) UI.codexHeroStage = 0;
-  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx, codexModal) ? -1 : 0;
   const old = codexModal.querySelector('[data-aw-codex-hero]');
+  if (replay) {
+    UI._codexHeroDeferred = false;
+    UI.codexHeroStage = 0;
+  } else if (UI._codexHeroDeferred) {
+    old?.remove();
+    return;
+  }
+  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx, codexModal) ? -1 : 0;
   if (UI.codexHeroStage < 0) { old?.remove(); return; }
   const doc = codexModal.ownerDocument || UI.doc;
   if (!doc?.createElement) return;

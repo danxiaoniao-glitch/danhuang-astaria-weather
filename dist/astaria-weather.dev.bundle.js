@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-969a04b8';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-f2d57938';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -12441,7 +12441,6 @@ const UI_ICON_PATHS = {
   plant_sprout: '<path d="M12 21V10M12 14C5 14 4 9 4 5c6 0 8 3 8 9ZM12 10c0-5 3-7 8-7 0 5-3 7-8 7Z"/>',
   material_crystal: '<path d="m12 2 7 6-3 12H8L5 8l7-6ZM5 8h14M12 2v18M8 20l4-12 4 12"/>',
   book_tome: '<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11v16H4.5A2.5 2.5 0 0 0 2 21V5.5ZM22 5.5A2.5 2.5 0 0 0 19.5 3H13v16h6.5a2.5 2.5 0 0 1 2.5 2v-15.5ZM11 19a2 2 0 0 1 2 0"/><path d="M5.5 7.5h3.5M5.5 11h3.5M15 7.5h3.5M15 11h3.5"/>',
-  book_bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1Z"/><path d="M9.5 9h5"/>',
   book_bag: '<path d="M6 8h12l-1 12H7L6 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
   periodical_issue: '<path d="M4 5h13v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5ZM17 9h3v10a2 2 0 0 1-2 2h-1M8 9h5M8 13h5M8 17h3"/>',
   grip_dots: '<circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/>',
@@ -17544,27 +17543,14 @@ function selectBookBinding(entry, location) {
   return { name, quality, appearance: Object.hasOwn(appearances, name) ? appearances[name] : ranked.length === 1 ? entry.appearance ?? '' : '' };
 }
 
-// ---- bookPool.js ----
-const bookPoolCivilizationModes = new Set(['city', 'sanctuary']);
-const bookPoolCivilizationBiomes = new Set(['town', 'sanctum', 'city']);
-const bookPoolShopMinCount = 3;
-const bookPoolShopMaxCount = 5;
-const bookPoolWildMinCount = 1;
-const bookPoolWildMaxCount = 2;
-const BOOK_JOURNAL_KEY = 'astaria_domain_book_journal_v1';
+// ---- bookPromptBuilder.js ----
 const BOOK_POOL_READ_TAG_RE = /<world_book_read\b[^>]*>([\s\S]*?)<\/world_book_read\s*>|&lt;world_book_read\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_read\s*&gt;/gi;
 const BOOK_POOL_ESCAPED_HIDDEN_RE = /&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
+const BOOK_JOURNAL_KEY = 'astaria_domain_book_journal_v1';
 const bookPoolLostTomeRestriction = '限令：本书已失传，仅限书名、传闻或残迹提及（书店/报摊不可售卖，严禁虚构直接买到整本或原文全文复述）；玩家提起书名不代表在场 NPC 知道此书，除非公开定义中明确世人皆闻其名或剧情已有铺垫，否则旁人/NPC 默认不识此书，严禁借玩家提及顺口科普或全知接话。';
 
 function bookPoolIsLostTome(entry) {
   return Boolean(entry && (entry.infoTier === '失传' || entry.directMentionOnly === true || entry.admission?.directMentionOnly === true));
-}
-
-function bookPoolCanWake(entry) {
-  if (!entry || entry.enabled === false || entry.disabled || entry.refreshMode !== '按需唤醒') return false;
-  if (entry.admission?.channel && entry.admission.channel !== 'impact_only') return false;
-  if (bookPoolIsLostTome(entry)) return entry.admission?.directWakeEligible !== false;
-  return entry.admission?.onDemandEligible !== false;
 }
 
 function bookPoolIsPeriodical(entry) {
@@ -17574,6 +17560,482 @@ function bookPoolIsPeriodical(entry) {
     || entry?.category === '文学民俗-期刊杂志'
     || (schedule && !/^(?:不适用|无|none|-|—)$/i.test(schedule))
   );
+}
+
+function bookPoolNormalizeTitleKey(raw) {
+  const s = String(raw || '').normalize('NFKC').trim();
+  if (!s) return '';
+  return s
+    .replace(/^[《〈「『【\[("'“‘]+|[》〉」』】\]"'”’]+$/gu, '')
+    .replace(/\s*(?:[×xX*]\s*\d+|（[^）]*）|\([^)]*\))\s*$/u, '')
+    .replace(/^[《〈「『【\[("'“‘]+|[》〉」』】\]"'”’]+$/gu, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function bookPoolIsEntryReadEligibleType(entry) {
+  const mode = bookCatalogContentMode(entry);
+  return mode === 'fixed_canon' || mode === 'improvisable';
+}
+
+function bookPoolIssueBrief(schedule, calendarState, issueStatus) {
+  const clean = String(schedule ?? '').trim();
+  if (!clean || /^(?:不适用|无|none|-|—)$/i.test(clean)) return '';
+  const status = issueStatus || getBookIssueStatus(clean, calendarState);
+  const parts = [`更新日：${clean}`];
+  if (status?.isPublishedToday) {
+    parts.push('今日已出最新一期');
+  } else if (status?.pendingToday) {
+    parts.push(status.releaseClock ? `今日${status.releaseClock}更新（当前暂未更新）` : '今日暂未更新');
+  }
+  return parts.join('｜');
+}
+
+function bookPoolChapterTitlesLine(entry, scalar = v => String(v ?? '')) {
+  if (bookCatalogContentMode(entry) !== 'fixed_canon') return '';
+  const titles = (Array.isArray(entry?.chapters) ? entry.chapters : [])
+    .map(ch => scalar(String(ch?.title || '').trim()))
+    .filter(Boolean);
+  return titles.join('｜');
+}
+
+function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v => String(v ?? '')) {
+  if (!bookCatalogHasReadingGain(entry)) return '';
+  const gain = scalar(String(entry.readingGain || '').replace(/\s+/g, ' ').trim());
+  if (!gain) return '';
+  if (alreadyRead) {
+    return `已读领悟留存：${gain}（角色此前已读过此书，仅作既有认知与交涉底色，勿重复描写初次读完的顿悟或重复结算收益，严禁越权直写宿主 stat_data 变量）`;
+  }
+  return `首次阅读收获：${gain}（仅在角色实际翻阅内文后自然融入叙事认知、谈资或心境，严禁未读先知，严禁越权直写宿主 stat_data 未授权属性或物品变量）`;
+}
+
+function bookPoolInventoryMatchedEntries(books, inventoryItems) {
+  const rows = Array.isArray(books) ? books : [];
+  const inventory = Array.isArray(inventoryItems) ? inventoryItems : [];
+  if (!rows.length || !inventory.length) return [];
+  const invRawSet = new Set();
+  const invNormSet = new Set();
+  for (const item of inventory) {
+    const raw = String(item || '').trim();
+    if (!raw) continue;
+    invRawSet.add(raw);
+    const norm = bookPoolNormalizeTitleKey(raw);
+    if (norm) invNormSet.add(norm);
+  }
+  if (!invRawSet.size && !invNormSet.size) return [];
+  const out = [];
+  for (const entry of rows) {
+    if (!entry || entry.disabled || entry.enabled === false) continue;
+    const names = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
+    if (names.some(n => invRawSet.has(n) || invNormSet.has(bookPoolNormalizeTitleKey(n)))) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+function bookPoolIsEntryOwned(entry, { journalState, inventoryItems } = {}) {
+  if (!entry || !entry.id) return false;
+  const id = String(entry.id);
+  if (journalState && (
+    journalState.acquired?.[id]
+    || journalState.unlocked?.[id]
+    || (Array.isArray(journalState.seen) && journalState.seen.includes(id))
+  )) {
+    return true;
+  }
+  return bookPoolInventoryMatchedEntries([entry], inventoryItems).length > 0;
+}
+
+function bookPoolHasDirectTermMention(rawText, entry) {
+  if (typeof rawText !== 'string' || !rawText || !entry) return false;
+  const visible = readVisibleDossierText(rawText.replace(BOOK_POOL_ESCAPED_HIDDEN_RE, ' '), false);
+  if (!visible) return false;
+  const compactVisible = visible.normalize('NFKC').replace(/\s+/g, '');
+  const terms = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
+  for (const term of terms) {
+    const norm = bookPoolNormalizeTitleKey(term);
+    if (norm && compactVisible.includes(norm)) return true;
+  }
+  return false;
+}
+
+function bookPoolParseReadTags(rawText, catalog) {
+  if (typeof rawText !== 'string' || !rawText) return [];
+  const rows = Array.isArray(catalog)
+    ? catalog
+    : (Array.isArray(catalog?.books) ? catalog.books : (Array.isArray(catalog?.all) ? catalog.all : []));
+  const eligible = rows.filter(bookPoolIsEntryReadEligibleType);
+  if (!eligible.length) return [];
+  const byNorm = new Map();
+  for (const entry of eligible) {
+    const keys = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
+    for (const key of keys) {
+      const norm = bookPoolNormalizeTitleKey(key);
+      if (norm && !byNorm.has(norm)) byNorm.set(norm, entry);
+    }
+  }
+  if (!byNorm.size) return [];
+  const preCleaned = rawText.replace(BOOK_POOL_ESCAPED_HIDDEN_RE, ' ');
+  const visible = readVisibleDossierText(preCleaned, false, { preserveDisclosureTags: true });
+  if (!visible) return [];
+  const matched = [];
+  const seenIds = new Set();
+  const pushHit = candidate => {
+    const norm = bookPoolNormalizeTitleKey(candidate);
+    if (!norm) return false;
+    const entry = byNorm.get(norm);
+    if (!entry) return false;
+    if (!seenIds.has(entry.id)) {
+      seenIds.add(entry.id);
+      matched.push(entry);
+    }
+    return true;
+  };
+  for (const m of visible.matchAll(BOOK_POOL_READ_TAG_RE)) {
+    const rawBody = String(m[1] ?? m[2] ?? '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?[a-z][\w-]*\b[^>]*>/gi, '')
+      .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&amp;/gi, '&')
+      .trim();
+    if (!rawBody) continue;
+    for (const line of rawBody.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+      if (pushHit(line)) continue;
+      const bracketed = [...line.matchAll(/《([^《》\r\n]{1,60})》/g)].map(x => x[1]);
+      if (bracketed.length) {
+        for (const t of bracketed) pushHit(t);
+        continue;
+      }
+      for (const token of line.split(/[、，,;；｜|]/u)) pushHit(token);
+    }
+  }
+  return matched;
+}
+
+function bookPoolFindEntry(catalog, intent) {
+  if (!catalog || !intent) return null;
+  const all = Array.isArray(catalog.books) ? catalog.books : [];
+  const keys = [intent.entryId, intent.id, intent.codexId, intent.name].filter(Boolean).map(String);
+  for (const key of keys) {
+    if (catalog.byId?.[key]) return catalog.byId[key];
+    const hit = all.find(entry => entry && (entry.id === key || entry.codexId === key || entry.name === key));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?? ''), calendarState, journalState, inventoryItems } = {}) {
+  const { entry, rank } = hit;
+  const name = scalar(entry.name);
+  const rawPublic = String(entry.publicSummary ?? '').split('；')[0].trim();
+  const summary = scalar(rawPublic);
+  if (!name || !summary) return '';
+  const rawOccult = String(entry.occultNote ?? '').trim();
+  const note = occultEnabled && rawOccult && !/^(?:无|暂无|无固定|不限|未知|N\/A)$/i.test(rawOccult) ? scalar(rawOccult) : '';
+  if (rank?.lostTome || bookPoolIsLostTome(entry)) {
+    return [
+      `【书籍｜${name}】${scalar(entry.category)}｜失传`,
+      bookPoolLostTomeRestriction,
+      `核心定义：${summary}`,
+      note && `性质与神秘学定性：${note}`
+    ].filter(Boolean).join('\n');
+  }
+  const binding = selectBookBinding(entry, site);
+  const rawSchedule = scalar(entry.publishSchedule);
+  const schedule = rawSchedule && !/^(?:不适用|无|none|-|—)$/i.test(rawSchedule) ? rawSchedule : '';
+  const issueStatus = rank.issueStatus || (schedule ? getBookIssueStatus(schedule, calendarState) : null);
+  const effectiveStatus = issueStatus ? { ...issueStatus, isPublishedToday: Boolean(rank.today || issueStatus.isPublishedToday) } : null;
+  const issueBrief = schedule ? bookPoolIssueBrief(schedule, calendarState, effectiveStatus) : '';
+  const restriction = rank.referenceOnly
+    ? (rank.periodical
+      ? '限令：当前不在该刊流通地或处于野外，不得虚构当地报摊售卖。'
+      : '限令：当前不在该书流通或可偶遇范围，不得虚构当地售卖或实物偶遇。')
+    : '';
+  const contentMode = bookCatalogContentMode(entry);
+  const chapterLine = contentMode === 'fixed_canon' ? bookPoolChapterTitlesLine(entry, scalar) : '';
+  const isOwned = bookPoolIsEntryOwned(entry, { journalState, inventoryItems });
+  const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
+  const gainLine = isOwned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
+  const readLightRule = (!rank.referenceOnly || isOwned)
+    ? `翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，在写完翻阅/阅读本书的那段叙事后立即随文输出 <world_book_read>${name}</world_book_read>（勿拖到全文最末尾，仅口头谈及书名时禁出）。`
+    : '';
+  return [
+    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${issueBrief ? `｜${scalar(issueBrief)}` : ''}`,
+    restriction,
+    binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）${binding.appearance ? `｜${scalar(binding.appearance)}` : ''}`,
+    `核心定义：${summary}`,
+    chapterLine && `章节目录（禁现编卷章正文或伪造引句）：${chapterLine}`,
+    gainLine,
+    note && `性质与神秘学定性：${note}`,
+    readLightRule
+  ].filter(Boolean).join('\n');
+}
+
+function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const isWild = site?.gateMode === 'wild';
+  const lines = items.map(item => {
+    const entry = item.entry || item;
+    const binding = selectBookBinding(entry, site);
+    const issueStatus = item.issueStatus || (entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null);
+    const issueBrief = entry.publishSchedule ? bookPoolIssueBrief(entry.publishSchedule, calendarState, issueStatus) : '';
+    const summary = String(entry.publicSummary || '').replace(/\s+/g, ' ').trim();
+    const bindingText = binding ? `${binding.name}（${binding.quality}）` : '常规装帧（普通）';
+    const parts = [`《${entry.name}》`, bindingText];
+    if (issueBrief) parts.push(issueBrief);
+    if (summary) parts.push(summary);
+    return `- ${parts.join('｜')}`;
+  });
+  const header = isWild
+    ? `以下为当前野外区域可偶遇或翻寻的典籍书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换参考，平时赶路或战斗勿强行插入）：`
+    : `以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：`;
+  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在该段逛店/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书目，切勿虚构名单外书名；未涉及翻书/购书/换书时勿输出此标签）；若角色当场购得或拾起其中某册并翻开阅读，在写完翻阅该书的那段叙事后立即随文输出 <world_book_read>书名</world_book_read>（勿拖到全文最末尾，未实际到手翻阅时禁出）。';
+  return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
+}
+
+function bookPoolComposeShopIntentResult({
+  entry,
+  mode,
+  periodical,
+  site,
+  calendarState,
+  journalState,
+  local = true,
+  civilized = true,
+  wildBiomeOk = true
+} = {}) {
+  const binding = selectBookBinding(entry, site);
+  const bindingText = binding ? `${binding.name}（${binding.quality}）` : '常规装帧（普通）';
+  const issueStatus = entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
+  const issueBrief = entry.publishSchedule ? bookPoolIssueBrief(entry.publishSchedule, calendarState, issueStatus) : '';
+  const summary = String(entry.publicSummary || '').replace(/\s+/g, ' ').trim();
+
+  const lines = [
+    mode === 'pickup'
+      ? `玩家意图：下一轮在当前场景拾取并翻阅《${entry.name}》。`
+      : mode === 'latest'
+        ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
+        : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
+    `${mode === 'pickup' ? '书卷装帧外观' : '当地在售装帧'}：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
+  ];
+  if (issueBrief) lines.push(`刊期状态：${issueBrief}`);
+  if (summary) lines.push(`核心定义：${summary}`);
+
+  let blocked = false;
+  let firstGainInjected = false;
+  if (mode === 'pickup') {
+    if (site && !local) {
+      blocked = true;
+      lines.push('场景限制：当前地域不在该书卷可偶遇或馆藏范围，不得虚构就地拾得此书。');
+    } else if (site && site.gateMode === 'wild' && !wildBiomeOk) {
+      blocked = true;
+      lines.push('场景限制：当前野外地貌不在该书卷可偶遇范围，不得虚构就地拾得此书。');
+    }
+  } else if (periodical && !civilized) {
+    blocked = true;
+    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无报摊或书店，不得虚构当地报摊售卖；请提示待回城后再行购买。');
+  } else if (!civilized) {
+    blocked = true;
+    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无书店，不得虚构就地书店售卖；请提示待回城后再前往选购。');
+  } else if (!local) {
+    blocked = true;
+    lines.push('场景限制：当前地域不在该书常规流通范围，不得虚构当地报摊或书店现货常售；书商可表示暂缺或需跨区调货。');
+  } else if (periodical && issueStatus?.pendingToday) {
+    blocked = true;
+    lines.push(`刊期提醒：今日尚早（${issueStatus.releaseClock ? `${issueStatus.releaseClock}起` : '稍晚'}才出新刊），最新一期暂未上架，可先购上期或稍后再来。`);
+  }
+
+  if (!blocked) {
+    const contentMode = bookCatalogContentMode(entry);
+    if (contentMode === 'fixed_canon') {
+      const chapterLine = bookPoolChapterTitlesLine(entry);
+      if (chapterLine) lines.push(`章节目录（仅作翻阅锚点）：${chapterLine}`);
+    }
+    if (bookCatalogHasReadingGain(entry)) {
+      const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
+      const gainLine = bookPoolFormatReadingGainLine(entry, alreadyRead);
+      if (gainLine) {
+        lines.push(gainLine);
+        firstGainInjected = !alreadyRead;
+      }
+    }
+    if (contentMode === 'fixed_canon') {
+      lines.push(`防幻觉与点亮指令：${mode === 'pickup' ? '自然承接角色拾取与检视封面的动作；' : ''}本书含固定正文章节，实际到手翻开时仅描写装帧触感、表层主旨与卷名印象，严禁现编具体段落情节或伪造原文引句，未深入研读前勿剧透暗线，并在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read> 点亮图鉴真本（勿拖到全文最末尾）。`);
+    } else if (periodical) {
+      lines.push(`叙事引导：自然安排进店${mode === 'latest' ? '询问新刊与' : ''}购阅，允许结合当地城市与当日时事现编本期版面报道，勿提前剧透暗线；实际购得翻阅时在写完翻阅本刊的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read>（勿拖到全文最末尾）。`);
+    } else {
+      lines.push(`叙事引导：${mode === 'pickup' ? '自然承接角色拾取、检视封面与翻阅表层内容的动作' : '自然安排进店询价与翻看外观'}，勿提前剧透暗线；实际到手翻阅时在写完翻阅本书的那段叙事后立即随文输出 <world_book_read>${entry.name}</world_book_read>（勿拖到全文最末尾）。`);
+    }
+  }
+
+  return {
+    text: `<book_shop_prompt>\n${lines.join('\n')}\n</book_shop_prompt>`,
+    blocked,
+    fulfillable: !blocked,
+    firstGainInjected,
+    entry,
+    mode
+  };
+}
+
+function createBookJournalPersistence() {
+  return {
+    storageMode: 'namespaced',
+    journalKey: BOOK_JOURNAL_KEY,
+    initialState: () => ({ seen: [], unlocked: {}, acquired: {}, readApplied: {} }),
+    journalReducer: (state, event) => {
+      const base = state && typeof state === 'object' ? state : { seen: [], unlocked: {}, acquired: {}, readApplied: {} };
+      if (!event || event.domain !== 'book' || !event.entryId || !Number.isSafeInteger(event.floor)) return base;
+      const entryId = String(event.entryId);
+      const op = String(event.op || 'acquire');
+      const prevSeen = Array.isArray(base.seen) ? base.seen : [];
+      const prevUnlocked = { ...(base.unlocked || {}) };
+      const prevAcquired = { ...(base.acquired || {}) };
+      const prevReadApplied = { ...(base.readApplied || {}) };
+      if (op === 'read_gain') {
+        if (!Object.hasOwn(prevReadApplied, entryId)) {
+          prevReadApplied[entryId] = { floor: event.floor, ...(event.source ? { source: event.source } : {}) };
+        }
+        return { seen: prevSeen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
+      }
+      const seen = prevSeen.includes(entryId) ? prevSeen : [...prevSeen, entryId];
+      if (!Object.hasOwn(prevUnlocked, entryId)) {
+        prevUnlocked[entryId] = { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' };
+      }
+      prevAcquired[entryId] = true;
+      return { seen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
+    }
+  };
+}
+
+function bookPoolFindHandedNextShop(histRows, currentMsgId) {
+  for (let i = histRows.length - 1; i >= 0; i--) {
+    const row = histRows[i];
+    if (!row || !(Number(row.msgId) < currentMsgId)) continue;
+    const ns = row.domains?.book?.nextShop;
+    if (ns && Array.isArray(ns.shelfIds) && ns.targetFloor === currentMsgId) return ns;
+  }
+  for (let i = histRows.length - 1; i >= 0; i--) {
+    const row = histRows[i];
+    if (!row || Number(row.msgId) !== currentMsgId - 1) continue;
+    const ns = row.domains?.book?.nextShop;
+    if (ns && Array.isArray(ns.shelfIds)) return ns;
+  }
+  return null;
+}
+
+function bookPoolResolveFloorState({
+  existingSameFloor,
+  isCompletedAssistant,
+  histRows,
+  currentMsgId,
+  intentConsuming,
+  shop,
+  nextShelfIds,
+  nextShopRecord,
+  mode,
+  siteName,
+  evalCurShop
+}) {
+  if (existingSameFloor) {
+    const floorFrozenReadEligibleIds = Array.isArray(existingSameFloor.domains.book.readEligibleIds)
+      ? existingSameFloor.domains.book.readEligibleIds.slice()
+      : null;
+    return {
+      floorFrozenReadEligibleIds,
+      effectiveActiveIntent: shop.activeIntent,
+      handedWokenIds: [],
+      handedFirstGainIds: [],
+      handedConditionalFirstGainIds: [],
+      curShopFirstGainIds: [],
+      hasHandedNextShop: false,
+      floorRecord: {
+        shelfIds: existingSameFloor.domains.book.shelfIds.slice(),
+        ...(floorFrozenReadEligibleIds ? { readEligibleIds: floorFrozenReadEligibleIds } : {}),
+        mode: String(existingSameFloor.domains.book.mode || mode),
+        siteName: String(existingSameFloor.domains.book.siteName || siteName),
+        nextShop: nextShopRecord
+      }
+    };
+  }
+  if (!isCompletedAssistant) {
+    return {
+      floorFrozenReadEligibleIds: null,
+      effectiveActiveIntent: shop.activeIntent,
+      handedWokenIds: [],
+      handedFirstGainIds: [],
+      handedConditionalFirstGainIds: [],
+      curShopFirstGainIds: [],
+      hasHandedNextShop: false,
+      floorRecord: { shelfIds: nextShelfIds, mode, siteName, nextShop: nextShopRecord }
+    };
+  }
+  const handed = bookPoolFindHandedNextShop(histRows, currentMsgId);
+  if (handed) {
+    let effectiveActiveIntent = shop.activeIntent;
+    const mergedIds = handed.shelfIds.slice();
+    if (intentConsuming && shop.activeIntent) {
+      const wasFulfillable = handed.fulfillableIntentId !== undefined
+        ? handed.fulfillableIntentId === shop.activeIntent.entryId
+        : Boolean(shop.intentFulfillable);
+      effectiveActiveIntent = { ...shop.activeIntent, fulfillable: wasFulfillable };
+      if (wasFulfillable && !mergedIds.includes(shop.activeIntent.entryId)) {
+        mergedIds.push(shop.activeIntent.entryId);
+      }
+    }
+    return {
+      floorFrozenReadEligibleIds: null,
+      effectiveActiveIntent,
+      handedWokenIds: Array.isArray(handed.wokenIds) ? handed.wokenIds.slice() : [],
+      handedFirstGainIds: Array.isArray(handed.firstGainIds) ? handed.firstGainIds.slice() : [],
+      handedConditionalFirstGainIds: Array.isArray(handed.conditionalFirstGainIds) ? handed.conditionalFirstGainIds.slice() : [],
+      curShopFirstGainIds: [],
+      hasHandedNextShop: true,
+      floorRecord: {
+        shelfIds: mergedIds,
+        mode: String(handed.mode || mode),
+        siteName: String(handed.siteName || siteName),
+        nextShop: nextShopRecord
+      }
+    };
+  }
+  const curShop = evalCurShop();
+  const curShopFirstGainIds = (curShop.firstGainInjected && curShop.activeIntent?.entryId)
+    ? [curShop.activeIntent.entryId]
+    : [];
+  const effectiveActiveIntent = (intentConsuming && curShop.activeIntent) ? curShop.activeIntent : shop.activeIntent;
+  const curShelfIds = [...new Set([
+    ...(Array.isArray(curShop.shopPickedIds) ? curShop.shopPickedIds : []),
+    ...(curShop.intentFulfillable && curShop.activeIntent?.entryId ? [curShop.activeIntent.entryId] : [])
+  ])];
+  return {
+    floorFrozenReadEligibleIds: null,
+    effectiveActiveIntent,
+    handedWokenIds: [],
+    handedFirstGainIds: [],
+    handedConditionalFirstGainIds: [],
+    curShopFirstGainIds,
+    hasHandedNextShop: false,
+    floorRecord: { shelfIds: curShelfIds, mode, siteName, nextShop: nextShopRecord }
+  };
+}
+
+// ---- bookPool.js ----
+const bookPoolCivilizationModes = new Set(['city', 'sanctuary']);
+const bookPoolCivilizationBiomes = new Set(['town', 'sanctum', 'city']);
+const bookPoolShopMinCount = 3;
+const bookPoolShopMaxCount = 5;
+const bookPoolWildMinCount = 1;
+const bookPoolWildMaxCount = 2;
+
+function bookPoolCanWake(entry) {
+  if (!entry || entry.enabled === false || entry.disabled || entry.refreshMode !== '按需唤醒') return false;
+  if (entry.admission?.channel && entry.admission.channel !== 'impact_only') return false;
+  if (bookPoolIsLostTome(entry)) return entry.admission?.directWakeEligible !== false;
+  return entry.admission?.onDemandEligible !== false;
 }
 
 function bookPoolLocal(scope, site) {
@@ -17634,8 +18096,6 @@ function bookPoolSiteBiomeIds(site) {
     if (!text) continue;
     for (const id of biomeLexScan(String(text))) ids.add(id);
   }
-  // If no natural biome was directly provided on site, consult subregion/region tags so wild terrain
-  // (e.g. grassland / desert / forest / mountain / coast) still aligns cleanly.
   const hasWild = [...ids].some(id => !bookPoolCivilizationBiomes.has(id));
   if (!hasWild) {
     const subTags = SUBREGION_BY_ID[site.subRegionId]?.tags || [];
@@ -17646,10 +18106,6 @@ function bookPoolSiteBiomeIds(site) {
     }
   }
   return ids;
-}
-
-function bookPoolHasWildBiome(entry) {
-  return bookPoolEntryBiomeIds(entry).some(id => !bookPoolCivilizationBiomes.has(id));
 }
 
 function bookPoolWildBiomeCompatible(entry, site) {
@@ -17689,19 +18145,6 @@ function bookPoolSiteFromSnapshot(snapshot, envView) {
   };
 }
 
-function bookPoolIssueBrief(schedule, calendarState, issueStatus) {
-  const clean = String(schedule ?? '').trim();
-  if (!clean || /^(?:不适用|无|none|-|—)$/i.test(clean)) return '';
-  const status = issueStatus || getBookIssueStatus(clean, calendarState);
-  const parts = [`更新日：${clean}`];
-  if (status?.isPublishedToday) {
-    parts.push('今日已出最新一期');
-  } else if (status?.pendingToday) {
-    parts.push(status.releaseClock ? `今日${status.releaseClock}更新（当前暂未更新）` : '今日暂未更新');
-  }
-  return parts.join('｜');
-}
-
 // Scope is a hard gate for topical matches only. Never infer a settlement from
 // a regional tag: the environment kernel already resolved the actual leaf.
 function bookPoolRankWake(entry, direct, { site = {}, calendarState } = {}) {
@@ -17728,169 +18171,6 @@ function bookPoolRankWake(entry, direct, { site = {}, calendarState } = {}) {
   const score = (entry.rarityWeight ?? 0) * affinity + specificity * 0.1 + (today ? 0.5 : 0);
   const referenceOnly = lostTome || !local || (periodical && !civilized) || (!periodical && wild && !wildAllowed);
   return { score, today, issueStatus, periodical, referenceOnly, lostTome };
-}
-
-function bookPoolIsEntryReadEligibleType(entry) {
-  const mode = bookCatalogContentMode(entry);
-  return mode === 'fixed_canon' || mode === 'improvisable';
-}
-
-function bookPoolChapterTitlesLine(entry, scalar = v => String(v ?? '')) {
-  if (bookCatalogContentMode(entry) !== 'fixed_canon') return '';
-  const titles = (Array.isArray(entry?.chapters) ? entry.chapters : [])
-    .map(ch => scalar(String(ch?.title || '').trim()))
-    .filter(Boolean);
-  return titles.join('｜');
-}
-
-function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v => String(v ?? '')) {
-  if (!bookCatalogHasReadingGain(entry)) return '';
-  const gain = scalar(String(entry.readingGain || '').replace(/\s+/g, ' ').trim());
-  if (!gain) return '';
-  if (alreadyRead) {
-    return `已读领悟留存：${gain}（角色此前已读过此书，仅作既有认知与交涉底色，勿重复描写初次读完的顿悟或重复结算收益，严禁越权直写宿主 stat_data 变量）`;
-  }
-  return `首次阅读收获：${gain}（仅在角色实际翻阅内文后自然融入叙事认知、谈资或心境，严禁未读先知，严禁越权直写宿主 stat_data 未授权属性或物品变量）`;
-}
-
-function bookPoolInventoryMatchedEntries(books, inventoryItems) {
-  const rows = Array.isArray(books) ? books : [];
-  const inventory = Array.isArray(inventoryItems) ? inventoryItems : [];
-  if (!rows.length || !inventory.length) return [];
-  const invRawSet = new Set();
-  const invNormSet = new Set();
-  for (const item of inventory) {
-    const raw = String(item || '').trim();
-    if (!raw) continue;
-    invRawSet.add(raw);
-    const norm = bookPoolNormalizeTitleKey(raw);
-    if (norm) invNormSet.add(norm);
-  }
-  if (!invRawSet.size && !invNormSet.size) return [];
-  const out = [];
-  for (const entry of rows) {
-    if (!entry || entry.disabled || entry.enabled === false) continue;
-    const names = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
-    if (names.some(n => invRawSet.has(n) || invNormSet.has(bookPoolNormalizeTitleKey(n)))) {
-      out.push(entry);
-    }
-  }
-  return out;
-}
-
-function bookPoolIsEntryOwned(entry, { journalState, inventoryItems } = {}) {
-  if (!entry || !entry.id) return false;
-  const id = String(entry.id);
-  if (journalState && (
-    journalState.acquired?.[id]
-    || journalState.unlocked?.[id]
-    || (Array.isArray(journalState.seen) && journalState.seen.includes(id))
-  )) {
-    return true;
-  }
-  return bookPoolInventoryMatchedEntries([entry], inventoryItems).length > 0;
-}
-
-function bookPoolParseReadTags(rawText, catalog) {
-  if (typeof rawText !== 'string' || !rawText) return [];
-  const rows = Array.isArray(catalog)
-    ? catalog
-    : (Array.isArray(catalog?.books) ? catalog.books : (Array.isArray(catalog?.all) ? catalog.all : []));
-  const eligible = rows.filter(bookPoolIsEntryReadEligibleType);
-  if (!eligible.length) return [];
-  const byNorm = new Map();
-  for (const entry of eligible) {
-    const keys = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
-    for (const key of keys) {
-      const norm = bookPoolNormalizeTitleKey(key);
-      if (norm && !byNorm.has(norm)) byNorm.set(norm, entry);
-    }
-  }
-  if (!byNorm.size) return [];
-  const preCleaned = rawText.replace(BOOK_POOL_ESCAPED_HIDDEN_RE, ' ');
-  const visible = readVisibleDossierText(preCleaned, false, { preserveDisclosureTags: true });
-  if (!visible) return [];
-  const matched = [];
-  const seenIds = new Set();
-  const pushHit = candidate => {
-    const norm = bookPoolNormalizeTitleKey(candidate);
-    if (!norm) return false;
-    const entry = byNorm.get(norm);
-    if (!entry) return false;
-    if (!seenIds.has(entry.id)) {
-      seenIds.add(entry.id);
-      matched.push(entry);
-    }
-    return true;
-  };
-  for (const m of visible.matchAll(BOOK_POOL_READ_TAG_RE)) {
-    const rawBody = String(m[1] ?? m[2] ?? '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/?[a-z][\w-]*\b[^>]*>/gi, '')
-      .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&amp;/gi, '&')
-      .trim();
-    if (!rawBody) continue;
-    for (const line of rawBody.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
-      if (pushHit(line)) continue;
-      const bracketed = [...line.matchAll(/《([^《》\r\n]{1,60})》/g)].map(x => x[1]);
-      if (bracketed.length) {
-        for (const t of bracketed) pushHit(t);
-        continue;
-      }
-      for (const token of line.split(/[、，,;；｜|]/u)) pushHit(token);
-    }
-  }
-  return matched;
-}
-
-function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?? ''), calendarState, journalState, inventoryItems } = {}) {
-  const { entry, rank } = hit;
-  const name = scalar(entry.name);
-  const rawPublic = String(entry.publicSummary ?? '').split('；')[0].trim();
-  const summary = scalar(rawPublic);
-  if (!name || !summary) return '';
-  const rawOccult = String(entry.occultNote ?? '').trim();
-  const note = occultEnabled && rawOccult && !/^(?:无|暂无|无固定|不限|未知|N\/A)$/i.test(rawOccult) ? scalar(rawOccult) : '';
-  if (rank?.lostTome || bookPoolIsLostTome(entry)) {
-    return [
-      `【书籍｜${name}】${scalar(entry.category)}｜失传`,
-      bookPoolLostTomeRestriction,
-      `核心定义：${summary}`,
-      note && `性质与神秘学定性：${note}`
-    ].filter(Boolean).join('\n');
-  }
-  const binding = selectBookBinding(entry, site);
-  const rawSchedule = scalar(entry.publishSchedule);
-  const schedule = rawSchedule && !/^(?:不适用|无|none|-|—)$/i.test(rawSchedule) ? rawSchedule : '';
-  const issueStatus = rank.issueStatus || (schedule ? getBookIssueStatus(schedule, calendarState) : null);
-  const effectiveStatus = issueStatus ? { ...issueStatus, isPublishedToday: Boolean(rank.today || issueStatus.isPublishedToday) } : null;
-  const issueBrief = schedule ? bookPoolIssueBrief(schedule, calendarState, effectiveStatus) : '';
-  const restriction = rank.referenceOnly
-    ? (rank.periodical
-      ? '限令：当前不在该刊流通地或处于野外，不得虚构当地报摊售卖。'
-      : '限令：当前不在该书流通或可偶遇范围，不得虚构当地售卖或实物偶遇。')
-    : '';
-  const contentMode = bookCatalogContentMode(entry);
-  const chapterLine = contentMode === 'fixed_canon' ? bookPoolChapterTitlesLine(entry, scalar) : '';
-  const isOwned = bookPoolIsEntryOwned(entry, { journalState, inventoryItems });
-  const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
-  const gainLine = isOwned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
-  const readLightRule = (!rank.referenceOnly || isOwned)
-    ? `翻阅点亮：仅当角色在场实际持有、借阅或翻开本书时，于正文末尾输出 <world_book_read>${name}</world_book_read>（仅口头谈及书名时禁出）。`
-    : '';
-  return [
-    `【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${issueBrief ? `｜${scalar(issueBrief)}` : ''}`,
-    restriction,
-    binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）${binding.appearance ? `｜${scalar(binding.appearance)}` : ''}`,
-    `核心定义：${summary}`,
-    chapterLine && `章节目录（禁现编卷章正文或伪造引句）：${chapterLine}`,
-    gainLine,
-    note && `性质与神秘学定性：${note}`,
-    readLightRule
-  ].filter(Boolean).join('\n');
 }
 
 function bookPoolCivilizationBiomeCompatible(entry) {
@@ -17992,40 +18272,6 @@ function bookPoolSelectShopCatalog({
   return kept;
 }
 
-function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
-  if (!Array.isArray(items) || !items.length) return '';
-  const isWild = site?.gateMode === 'wild';
-  const lines = items.map(item => {
-    const entry = item.entry || item;
-    const binding = selectBookBinding(entry, site);
-    const issueStatus = item.issueStatus || (entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null);
-    const issueBrief = entry.publishSchedule ? bookPoolIssueBrief(entry.publishSchedule, calendarState, issueStatus) : '';
-    const summary = String(entry.publicSummary || '').replace(/\s+/g, ' ').trim();
-    const bindingText = binding ? `${binding.name}（${binding.quality}）` : '常规装帧（普通）';
-    const parts = [`《${entry.name}》`, bindingText];
-    if (issueBrief) parts.push(issueBrief);
-    if (summary) parts.push(summary);
-    return `- ${parts.join('｜')}`;
-  });
-  const header = isWild
-    ? `以下为当前野外区域可偶遇或翻寻的典籍书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换参考，平时赶路或战斗勿强行插入）：`
-    : `以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：`;
-  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在正文末尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书目，切勿虚构名单外书名；未涉及翻书/购书/换书时勿输出此标签）；若角色当场购得或拾起其中某册并翻开阅读，另在末尾输出 <world_book_read>书名</world_book_read>（未实际到手翻阅时禁出）。';
-  return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
-}
-
-function bookPoolFindEntry(catalog, intent) {
-  if (!catalog || !intent) return null;
-  const all = Array.isArray(catalog.books) ? catalog.books : [];
-  const keys = [intent.entryId, intent.id, intent.codexId, intent.name].filter(Boolean).map(String);
-  for (const key of keys) {
-    if (catalog.byId?.[key]) return catalog.byId[key];
-    const hit = all.find(entry => entry && (entry.id === key || entry.codexId === key || entry.name === key));
-    if (hit) return hit;
-  }
-  return null;
-}
-
 function bookPoolBuildShopIntent({ intent, catalog, site, calendarState, journalState } = {}) {
   const empty = { text: '', blocked: false, fulfillable: false, firstGainInjected: false, entry: null, mode: '' };
   const normalized = normalizeBookShopIntent(intent);
@@ -18036,95 +18282,24 @@ function bookPoolBuildShopIntent({ intent, catalog, site, calendarState, journal
   if (!isPickup && !bookCatalogIsPurchasable(entry)) return empty;
   const periodical = bookPoolIsPeriodical(entry);
   const mode = isPickup ? 'pickup' : (normalized.mode === 'latest' && periodical ? 'latest' : 'buy');
-  const binding = selectBookBinding(entry, site);
-  const bindingText = binding ? `${binding.name}（${binding.quality}）` : '常规装帧（普通）';
   const local = site ? bookPoolLocal(entry.geoScope, site) : true;
   const civilized = site ? bookPoolCivilizationModes.has(site.gateMode) : true;
-  const issueStatus = entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
-  const issueBrief = entry.publishSchedule ? bookPoolIssueBrief(entry.publishSchedule, calendarState, issueStatus) : '';
-  const summary = String(entry.publicSummary || '').replace(/\s+/g, ' ').trim();
-
-  const lines = [
-    mode === 'pickup'
-      ? `玩家意图：下一轮在当前场景拾取并翻阅《${entry.name}》。`
-      : mode === 'latest'
-        ? `玩家意图：下一轮向书商/报摊询问《${entry.name}》的最新一期。`
-        : `玩家意图：下一轮前往书店/书摊选购《${entry.name}》。`,
-    `${mode === 'pickup' ? '书卷装帧外观' : '当地在售装帧'}：${bindingText}${binding?.appearance ? `（${binding.appearance}）` : ''}`
-  ];
-  if (issueBrief) lines.push(`刊期状态：${issueBrief}`);
-  if (summary) lines.push(`核心定义：${summary}`);
-
-  let blocked = false;
-  let firstGainInjected = false;
-  if (mode === 'pickup') {
-    if (site && !local) {
-      blocked = true;
-      lines.push('场景限制：当前地域不在该书卷可偶遇或馆藏范围，不得虚构就地拾得此书。');
-    } else if (site && site.gateMode === 'wild' && !bookPoolWildBiomeCompatible(entry, site)) {
-      blocked = true;
-      lines.push('场景限制：当前野外地貌不在该书卷可偶遇范围，不得虚构就地拾得此书。');
-    }
-  } else if (periodical && !civilized) {
-    blocked = true;
-    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无报摊或书店，不得虚构当地报摊售卖；请提示待回城后再行购买。');
-  } else if (!civilized) {
-    blocked = true;
-    lines.push('场景限制：当前位于野外（非城镇/非圣地），附近无书店，不得虚构就地书店售卖；请提示待回城后再前往选购。');
-  } else if (!local) {
-    blocked = true;
-    lines.push('场景限制：当前地域不在该书常规流通范围，不得虚构当地报摊或书店现货常售；书商可表示暂缺或需跨区调货。');
-  } else if (periodical && issueStatus?.pendingToday) {
-    blocked = true;
-    lines.push(`刊期提醒：今日尚早（${issueStatus.releaseClock ? `${issueStatus.releaseClock}起` : '稍晚'}才出新刊），最新一期暂未上架，可先购上期或稍后再来。`);
-  }
-
-  if (!blocked) {
-    const contentMode = bookCatalogContentMode(entry);
-    if (contentMode === 'fixed_canon') {
-      const chapterLine = bookPoolChapterTitlesLine(entry);
-      if (chapterLine) lines.push(`章节目录（仅作翻阅锚点）：${chapterLine}`);
-    }
-    if (bookCatalogHasReadingGain(entry)) {
-      const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
-      const gainLine = bookPoolFormatReadingGainLine(entry, alreadyRead);
-      if (gainLine) {
-        lines.push(gainLine);
-        firstGainInjected = !alreadyRead;
-      }
-    }
-    if (contentMode === 'fixed_canon') {
-      lines.push(`防幻觉与点亮指令：${mode === 'pickup' ? '自然承接角色拾取与检视封面的动作；' : ''}本书含固定正文章节，实际到手翻开时仅描写装帧触感、表层主旨与卷名印象，严禁现编具体段落情节或伪造原文引句，未深入研读前勿剧透暗线，并在正文末尾输出 <world_book_read>${entry.name}</world_book_read> 点亮图鉴真本。`);
-    } else if (periodical) {
-      lines.push(`叙事引导：自然安排进店${mode === 'latest' ? '询问新刊与' : ''}购阅，允许结合当地城市与当日时事现编本期版面报道，勿提前剧透暗线；实际购得翻阅时在正文末尾输出 <world_book_read>${entry.name}</world_book_read>。`);
-    } else {
-      lines.push(`叙事引导：${mode === 'pickup' ? '自然承接角色拾取、检视封面与翻阅表层内容的动作' : '自然安排进店询价与翻看外观'}，勿提前剧透暗线；实际到手翻阅时在正文末尾输出 <world_book_read>${entry.name}</world_book_read>。`);
-    }
-  }
-
-  return {
-    text: `<book_shop_prompt>\n${lines.join('\n')}\n</book_shop_prompt>`,
-    blocked,
-    fulfillable: !blocked,
-    firstGainInjected,
+  const wildBiomeOk = site && site.gateMode === 'wild' ? bookPoolWildBiomeCompatible(entry, site) : true;
+  return bookPoolComposeShopIntentResult({
     entry,
-    mode
-  };
+    mode,
+    periodical,
+    site,
+    calendarState,
+    journalState,
+    local,
+    civilized,
+    wildBiomeOk
+  });
 }
 
 function bookPoolRenderShopIntent(opts = {}) {
   return bookPoolBuildShopIntent(opts).text;
-}
-
-function bookPoolNormalizeTitleKey(raw) {
-  const s = String(raw || '').normalize('NFKC').trim();
-  if (!s) return '';
-  return s
-    .replace(/^[《〈「『【\[("'“‘]+|[》〉」』】\]"'”’]+$/gu, '')
-    .replace(/\s*(?:[×xX*]\s*\d+|（[^）]*）|\([^)]*\))\s*$/u, '')
-    .replace(/^[《〈「『【\[("'“‘]+|[》〉」』】\]"'”’]+$/gu, '')
-    .replace(/\s+/g, '')
-    .trim();
 }
 
 function bookPoolEvaluateShopTurn({
@@ -18183,34 +18358,312 @@ function bookPoolCatalog(entries) {
     byId: Object.fromEntries(entries.map(entry => [entry.id, entry])) };
 }
 
-function createBookJournalPersistence() {
-  return {
-    storageMode: 'namespaced',
-    journalKey: BOOK_JOURNAL_KEY,
-    initialState: () => ({ seen: [], unlocked: {}, acquired: {}, readApplied: {} }),
-    journalReducer: (state, event) => {
-      const base = state && typeof state === 'object' ? state : { seen: [], unlocked: {}, acquired: {}, readApplied: {} };
-      if (!event || event.domain !== 'book' || !event.entryId || !Number.isSafeInteger(event.floor)) return base;
-      const entryId = String(event.entryId);
-      const op = String(event.op || 'acquire');
-      const prevSeen = Array.isArray(base.seen) ? base.seen : [];
-      const prevUnlocked = { ...(base.unlocked || {}) };
-      const prevAcquired = { ...(base.acquired || {}) };
-      const prevReadApplied = { ...(base.readApplied || {}) };
-      if (op === 'read_gain') {
-        if (!Object.hasOwn(prevReadApplied, entryId)) {
-          prevReadApplied[entryId] = { floor: event.floor, ...(event.source ? { source: event.source } : {}) };
-        }
-        return { seen: prevSeen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
-      }
-      const seen = prevSeen.includes(entryId) ? prevSeen : [...prevSeen, entryId];
-      if (!Object.hasOwn(prevUnlocked, entryId)) {
-        prevUnlocked[entryId] = { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' };
-      }
-      prevAcquired[entryId] = true;
-      return { seen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
-    }
+function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx, history, journalState }) {
+  const mutedIds = poolPolicy.mutedIds || [];
+  const site = bookPoolSiteFromSnapshot(snapshot, envView);
+  const calendarState = envView?.time || snapshot?.time || null;
+  const bookShopIntent = signalCtx?.bookShopIntent || turnCtx?.bookShopIntent || null;
+  const normalizedIntent = normalizeBookShopIntent(bookShopIntent);
+  const currentMsgId = Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId : 0;
+  const isUserTurn = Boolean(turnCtx?.isUserTurn);
+  const isCompletedAssistant = Boolean(turnCtx?.isCompletedAssistant);
+  const intentConsuming = Boolean(
+    isCompletedAssistant && normalizedIntent
+    && Number.isSafeInteger(normalizedIntent.requestedAtFloor)
+    && currentMsgId > normalizedIntent.requestedAtFloor
+  );
+  const seed = snapshot?.seed || envView?.seed || turnCtx?.seed || 'astaria-default';
+  const nextTargetFloor = isUserTurn ? currentMsgId + 1 : (isCompletedAssistant ? currentMsgId + 2 : currentMsgId);
+  const shop = bookPoolEvaluateShopTurn({
+    catalog, site, calendarState, journalState, seed, msgId: nextTargetFloor, mutedIds, bookShopIntent, intentConsuming
+  });
+
+  const books = Array.isArray(catalog?.books) ? catalog.books : [];
+  const inventoryMatched = bookPoolInventoryMatchedEntries(books, turnCtx?.statData?.inventoryItems);
+  const ownedIds = [...new Set([
+    ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k]),
+    ...Object.keys(journalState?.unlocked || {}).filter(k => journalState.unlocked[k]),
+    ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
+    ...inventoryMatched.map(entry => entry.id)
+  ])].filter(id => bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
+  const localWakeEligibleIds = books
+    .filter(entry => bookPoolIsEntryReadEligibleType(entry) && bookPoolRankWake(entry, true, { site: site || {}, calendarState })?.referenceOnly === false)
+    .map(entry => entry.id);
+
+  const mode = site?.gateMode === 'wild' ? 'wild' : (bookPoolCivilizationModes.has(site?.gateMode) ? 'city' : '');
+  const siteName = String(site?.landmark?.name || site?.raw || '');
+  const nextFulfillableIntentId = (!intentConsuming && shop.intentFulfillable && shop.activeIntent?.entryId)
+    ? shop.activeIntent.entryId
+    : null;
+  const nextShopFirstGainIds = (!intentConsuming && shop.firstGainInjected && shop.activeIntent?.entryId)
+    ? [shop.activeIntent.entryId]
+    : [];
+  const nextShelfIds = [...new Set([
+    ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []),
+    ...(nextFulfillableIntentId ? [nextFulfillableIntentId] : [])
+  ])];
+  const nextShopRecord = {
+    targetFloor: nextTargetFloor,
+    shelfIds: nextShelfIds,
+    fulfillableIntentId: nextFulfillableIntentId,
+    ...(nextShopFirstGainIds.length ? { firstGainIds: nextShopFirstGainIds } : {}),
+    mode,
+    siteName
   };
+
+  const histRows = Array.isArray(signalCtx?.bookHistory) ? signalCtx.bookHistory : (Array.isArray(history) ? history : []);
+  const existingSameFloor = histRows.find(row =>
+    Number(row?.msgId) === currentMsgId && row?.generated === true && Array.isArray(row?.domains?.book?.shelfIds)
+  );
+  const resolved = bookPoolResolveFloorState({
+    existingSameFloor,
+    isCompletedAssistant,
+    histRows,
+    currentMsgId,
+    intentConsuming,
+    shop,
+    nextShelfIds,
+    nextShopRecord,
+    mode,
+    siteName,
+    evalCurShop: () => bookPoolEvaluateShopTurn({
+      catalog, site, calendarState, journalState, seed, msgId: currentMsgId, mutedIds, bookShopIntent, intentConsuming: false
+    })
+  });
+
+  const initialReadEligibleIds = resolved.floorFrozenReadEligibleIds
+    ? [...new Set([...resolved.floorFrozenReadEligibleIds, ...ownedIds])]
+    : [...new Set([
+        ...(Array.isArray(resolved.floorRecord.shelfIds) ? resolved.floorRecord.shelfIds : []),
+        ...(resolved.effectiveActiveIntent?.fulfillable !== false && resolved.effectiveActiveIntent?.entryId ? [resolved.effectiveActiveIntent.entryId] : []),
+        ...resolved.handedWokenIds,
+        ...ownedIds
+      ])].filter(id => bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
+  const floorRecord = { ...resolved.floorRecord, readEligibleIds: initialReadEligibleIds };
+
+  const ownedSetForShop = new Set(ownedIds);
+  const shopOccupiedIds = [...new Set([
+    ...((shop.shopIntentText || intentConsuming) && resolved.effectiveActiveIntent?.entryId ? [resolved.effectiveActiveIntent.entryId] : []),
+    ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []).filter(id => {
+      const entry = catalog?.byId?.[id];
+      if (!entry) return true;
+      if (bookCatalogContentMode(entry) === 'fixed_canon') return false;
+      if (ownedSetForShop.has(id) && bookCatalogHasReadingGain(entry)) return false;
+      return true;
+    })
+  ])];
+
+  return {
+    mutedIds,
+    ...shop,
+    shopOccupiedIds,
+    activeIntent: resolved.effectiveActiveIntent,
+    ownedIds,
+    localWakeEligibleIds,
+    handedWokenIds: resolved.handedWokenIds,
+    handedFirstGainIds: resolved.handedFirstGainIds,
+    handedConditionalFirstGainIds: resolved.handedConditionalFirstGainIds,
+    curShopFirstGainIds: resolved.curShopFirstGainIds,
+    hasHandedNextShop: resolved.hasHandedNextShop,
+    floorFrozenReadEligibleIds: resolved.floorFrozenReadEligibleIds,
+    readEligibleIds: initialReadEligibleIds,
+    firstGainDeliveredIds: resolved.hasHandedNextShop ? resolved.handedFirstGainIds : resolved.curShopFirstGainIds,
+    conditionalFirstGainIds: resolved.hasHandedNextShop ? resolved.handedConditionalFirstGainIds : [],
+    nextShopRecord,
+    floorRecord
+  };
+}
+
+function bookPoolReduceDomainDelivery({ result, receipts, turnCtx, catalog, journalState }) {
+  if (!result || typeof result !== 'object') return result;
+  const ownedSet = new Set(Array.isArray(result.ownedIds) ? result.ownedIds : []);
+  const localWakeSet = new Set(Array.isArray(result.localWakeEligibleIds) ? result.localWakeEligibleIds : []);
+  const deliveredBookIds = (Array.isArray(receipts) ? receipts : [])
+    .filter(row => row && row.slotId === 'book' && row.ref?.domain === 'book' && row.ref?.entryId)
+    .map(row => String(row.ref.entryId));
+  const deliveredReadableWokenIds = deliveredBookIds.filter(id => {
+    const entry = catalog?.byId?.[id];
+    return bookPoolIsEntryReadEligibleType(entry) && (localWakeSet.has(id) || ownedSet.has(id));
+  });
+  const deliveredFirstGainWokenIds = deliveredBookIds.filter(id => {
+    const entry = catalog?.byId?.[id];
+    return bookPoolIsEntryReadEligibleType(entry)
+      && ownedSet.has(id)
+      && bookCatalogHasReadingGain(entry)
+      && !journalState?.readApplied?.[id];
+  });
+
+  // Only eagerly commit passive wake readingGain when the current user turn directly mentioned the book;
+  // 4-floor lookback hits require the AI reply to actually emit <world_book_read> before burning read_gain.
+  const currentUserText = String(turnCtx?.recentUserTexts?.[0] ?? turnCtx?.userText ?? '');
+  const eagerWakeGainIds = [];
+  const lookbackWakeGainIds = [];
+  for (const id of deliveredFirstGainWokenIds) {
+    const entry = catalog?.byId?.[id];
+    if (bookPoolHasDirectTermMention(currentUserText, entry)) eagerWakeGainIds.push(id);
+    else lookbackWakeGainIds.push(id);
+  }
+
+  let nextShopRecord = result.nextShopRecord;
+  if (nextShopRecord && !turnCtx?.isCompletedAssistant) {
+    const mergedNextFirstGain = [...new Set([
+      ...(Array.isArray(nextShopRecord.firstGainIds) ? nextShopRecord.firstGainIds : []),
+      ...eagerWakeGainIds
+    ])];
+    const mergedConditionalGain = [...new Set([
+      ...(Array.isArray(nextShopRecord.conditionalFirstGainIds) ? nextShopRecord.conditionalFirstGainIds : []),
+      ...lookbackWakeGainIds
+    ])].filter(id => !mergedNextFirstGain.includes(id));
+    nextShopRecord = {
+      ...nextShopRecord,
+      ...(deliveredReadableWokenIds.length ? { wokenIds: deliveredReadableWokenIds } : {}),
+      ...(mergedNextFirstGain.length ? { firstGainIds: mergedNextFirstGain } : {}),
+      ...(mergedConditionalGain.length ? { conditionalFirstGainIds: mergedConditionalGain } : {})
+    };
+  }
+
+  const readEligibleIds = Array.isArray(result.floorFrozenReadEligibleIds)
+    ? [...new Set([...result.floorFrozenReadEligibleIds, ...ownedSet])]
+    : [...new Set([
+        ...(Array.isArray(result.floorRecord?.shelfIds) ? result.floorRecord.shelfIds : []),
+        ...(result.activeIntent?.fulfillable !== false && result.activeIntent?.entryId ? [result.activeIntent.entryId] : []),
+        ...(Array.isArray(result.handedWokenIds) ? result.handedWokenIds : []),
+        ...(turnCtx?.isCompletedAssistant ? deliveredReadableWokenIds : []),
+        ...ownedSet
+      ])].filter(id => bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
+
+  const firstGainDeliveredIds = result.hasHandedNextShop
+    ? [...new Set(Array.isArray(result.handedFirstGainIds) ? result.handedFirstGainIds : [])]
+    : [...new Set([
+        ...(Array.isArray(result.curShopFirstGainIds) ? result.curShopFirstGainIds : []),
+        ...eagerWakeGainIds
+      ])];
+  const conditionalFirstGainIds = result.hasHandedNextShop
+    ? [...new Set(Array.isArray(result.handedConditionalFirstGainIds) ? result.handedConditionalFirstGainIds : [])]
+    : [...new Set(lookbackWakeGainIds)];
+
+  const floorRecord = result.floorRecord
+    ? { ...result.floorRecord, readEligibleIds, nextShop: nextShopRecord }
+    : result.floorRecord;
+
+  return {
+    ...result,
+    readEligibleIds,
+    firstGainDeliveredIds,
+    conditionalFirstGainIds,
+    nextShopRecord,
+    floorRecord
+  };
+}
+
+function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery }) {
+  if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
+  const books = Array.isArray(catalog?.books) ? catalog.books : [];
+  if (!books.length) return [];
+  const known = new Set([
+    ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
+    ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k])
+  ]);
+  const readGainKnown = new Set(Object.keys(journalState?.readApplied || {}).filter(k => journalState.readApplied[k]));
+  const events = [];
+  const emitAcquire = (entry, source, mode = '') => {
+    if (!entry || !entry.id || !bookPoolIsEntryReadEligibleType(entry) || known.has(entry.id)) return;
+    known.add(entry.id);
+    events.push({ domain: 'book', entryId: entry.id, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
+  };
+  const emitReadGain = (entry, source = 'wake') => {
+    if (!entry || !entry.id || !bookPoolIsEntryReadEligibleType(entry) || !bookCatalogHasReadingGain(entry) || readGainKnown.has(entry.id)) return;
+    readGainKnown.add(entry.id);
+    events.push({ domain: 'book', entryId: entry.id, op: 'read_gain', source, originFloor: turnCtx.msgId });
+  };
+
+  for (const entry of bookPoolInventoryMatchedEntries(books, turnCtx.statData?.inventoryItems)) {
+    emitAcquire(entry, 'inventory');
+  }
+
+  const intent = evalResult?.activeIntent;
+  const intentSettling = Boolean(
+    commitDelivery && intent && intent.fulfillable !== false
+    && Number.isSafeInteger(intent.requestedAtFloor) && turnCtx.msgId > intent.requestedAtFloor
+  );
+  if (intentSettling) {
+    const entry = bookPoolFindEntry(catalog, intent);
+    if (entry) emitAcquire(entry, 'shop_intent', intent.mode || 'buy');
+  }
+
+  const latestRow = Array.isArray(turnCtx?.chat) ? turnCtx.chat.at(-1) : null;
+  const latestFloor = latestRow ? (latestRow.message_id ?? latestRow.msgId ?? latestRow.id) : null;
+  let assistantRawText = '';
+  if (latestRow) {
+    if (hostIsCompletedAssistant(latestRow) && (latestFloor == null || Number(latestFloor) === turnCtx.msgId)) {
+      assistantRawText = String(latestRow.message ?? latestRow.mes ?? '');
+    }
+  } else if (turnCtx?.isCompletedAssistant || commitDelivery) {
+    assistantRawText = String(turnCtx?.latestRawAiMessage ?? turnCtx?.recentAiTexts?.[0] ?? '');
+  }
+
+  const verifiedReadIdSet = new Set();
+  if (assistantRawText) {
+    const parsedReadEntries = bookPoolParseReadTags(assistantRawText, catalog);
+    if (parsedReadEntries.length) {
+      const explicitEligible = Array.isArray(evalResult?.readEligibleIds)
+        ? evalResult.readEligibleIds
+        : (Array.isArray(evalResult?.floorRecord?.readEligibleIds)
+          ? evalResult.floorRecord.readEligibleIds
+          : (Array.isArray(evalResult?.floorRecord?.shelfIds) ? evalResult.floorRecord.shelfIds : []));
+      const eligibleSet = new Set([...explicitEligible, ...known]);
+      for (const entry of parsedReadEntries) {
+        if (eligibleSet.has(entry.id)) {
+          verifiedReadIdSet.add(entry.id);
+          emitAcquire(entry, 'story_read');
+        }
+      }
+    }
+  }
+
+  if (commitDelivery) {
+    const eagerGainIds = Array.isArray(evalResult?.firstGainDeliveredIds)
+      ? evalResult.firstGainDeliveredIds
+      : (intentSettling && intent?.entryId ? [intent.entryId] : []);
+    for (const id of eagerGainIds) {
+      const entry = catalog?.byId?.[id] || books.find(b => b && b.id === id);
+      if (entry) {
+        const gainSource = intentSettling && intent?.entryId === entry.id ? 'shop_intent' : 'wake';
+        emitReadGain(entry, gainSource);
+      }
+    }
+    const condGainIds = Array.isArray(evalResult?.conditionalFirstGainIds) ? evalResult.conditionalFirstGainIds : [];
+    for (const id of condGainIds) {
+      if (!verifiedReadIdSet.has(id)) continue;
+      const entry = catalog?.byId?.[id] || books.find(b => b && b.id === id);
+      if (entry) emitReadGain(entry, 'story_read');
+    }
+  }
+
+  return events;
+}
+
+function bookPoolProjectCatalog({ catalog, snapshot }) {
+  const awaiting = Boolean(snapshot?.awaitingWorldTime);
+  const time = awaiting ? null : snapshot?.time;
+  const activeSite = bookPoolSiteFromSnapshot(snapshot);
+  const hasSite = Boolean(activeSite && (activeSite.regionId || activeSite.subRegionId || activeSite.raw));
+  return bookPoolCatalog(catalog.books.map(entry => {
+    const issueStatus = awaiting || !entry.publishSchedule ? null : getBookIssueStatus(entry.publishSchedule, time);
+    const isPublishedToday = Boolean(issueStatus?.isPublishedToday);
+    const isLocalRegion = hasSite ? bookPoolMatchesFreshRegion(entry.geoScope, activeSite) : true;
+    const isPublishedTodayHere = isPublishedToday && isLocalRegion;
+    const isPublishPendingToday = Boolean(issueStatus?.pendingToday) && isLocalRegion;
+    return {
+      ...entry,
+      purchasable: bookCatalogIsPurchasable(entry),
+      isPublishedToday,
+      isPublishedTodayHere,
+      isPublishPendingToday,
+      publishReleaseClock: issueStatus?.releaseClock || '',
+      isLocalRegion
+    };
+  }));
 }
 
 function createBookDomain() {
@@ -18219,370 +18672,14 @@ function createBookDomain() {
     worldbook: { includeDisabled: true, parseEntries: rows => bookPoolCatalog(parseBookEntries(rows)) },
     persistence: createBookJournalPersistence(),
     vglDomain: BOOK_POOL_VGL, injectionSlot: BOOK_INJECTION_SLOT, extraInjectionSlots: [BOOK_SHOP_SLOT],
-    evaluate: ({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx, history, journalState }) => {
-      const mutedIds = poolPolicy.mutedIds || [];
-      const site = bookPoolSiteFromSnapshot(snapshot, envView);
-      const calendarState = envView?.time || snapshot?.time || null;
-      const bookShopIntent = signalCtx?.bookShopIntent || turnCtx?.bookShopIntent || null;
-      const normalizedIntent = normalizeBookShopIntent(bookShopIntent);
-      const currentMsgId = Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId : 0;
-      const isUserTurn = Boolean(turnCtx?.isUserTurn);
-      const isCompletedAssistant = Boolean(turnCtx?.isCompletedAssistant);
-      const intentConsuming = Boolean(
-        isCompletedAssistant && normalizedIntent &&
-        Number.isSafeInteger(normalizedIntent.requestedAtFloor) &&
-        currentMsgId > normalizedIntent.requestedAtFloor
-      );
-      const seed = snapshot?.seed || envView?.seed || turnCtx?.seed || 'astaria-default';
-      const nextTargetFloor = isUserTurn
-        ? currentMsgId + 1
-        : (isCompletedAssistant ? currentMsgId + 2 : currentMsgId);
-      const shop = bookPoolEvaluateShopTurn({
-        catalog,
-        site,
-        calendarState,
-        journalState,
-        seed,
-        msgId: nextTargetFloor,
-        mutedIds,
-        bookShopIntent,
-        intentConsuming
-      });
-      const books = Array.isArray(catalog?.books) ? catalog.books : [];
-      const inventoryMatched = bookPoolInventoryMatchedEntries(books, turnCtx?.statData?.inventoryItems);
-      const ownedIds = [...new Set([
-        ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k]),
-        ...Object.keys(journalState?.unlocked || {}).filter(k => journalState.unlocked[k]),
-        ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
-        ...inventoryMatched.map(entry => entry.id)
-      ])].filter(id => bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
-      const localWakeEligibleIds = books
-        .filter(entry => bookPoolIsEntryReadEligibleType(entry) && bookPoolRankWake(entry, true, { site: site || {}, calendarState })?.referenceOnly === false)
-        .map(entry => entry.id);
-
-      const mode = site?.gateMode === 'wild' ? 'wild' : (bookPoolCivilizationModes.has(site?.gateMode) ? 'city' : '');
-      const siteName = String(site?.landmark?.name || site?.raw || '');
-      const nextFulfillableIntentId = (!intentConsuming && shop.intentFulfillable && shop.activeIntent?.entryId)
-        ? shop.activeIntent.entryId
-        : null;
-      const nextShopFirstGainIds = (!intentConsuming && shop.firstGainInjected && shop.activeIntent?.entryId)
-        ? [shop.activeIntent.entryId]
-        : [];
-      const nextShelfIds = [...new Set([
-        ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []),
-        ...(nextFulfillableIntentId ? [nextFulfillableIntentId] : [])
-      ])];
-      const nextShopRecord = {
-        targetFloor: nextTargetFloor,
-        shelfIds: nextShelfIds,
-        fulfillableIntentId: nextFulfillableIntentId,
-        ...(nextShopFirstGainIds.length ? { firstGainIds: nextShopFirstGainIds } : {}),
-        mode,
-        siteName
-      };
-
-      const histRows = Array.isArray(signalCtx?.bookHistory)
-        ? signalCtx.bookHistory
-        : (Array.isArray(history) ? history : []);
-      const existingSameFloor = histRows.find(row =>
-        Number(row?.msgId) === currentMsgId && row?.generated === true && Array.isArray(row?.domains?.book?.shelfIds)
-      );
-      let floorRecord;
-      let effectiveActiveIntent = shop.activeIntent;
-      let handedWokenIds = [];
-      let handedFirstGainIds = [];
-      let curShopFirstGainIds = [];
-      let hasHandedNextShop = false;
-      let floorFrozenReadEligibleIds = null;
-
-      if (existingSameFloor) {
-        floorFrozenReadEligibleIds = Array.isArray(existingSameFloor.domains.book.readEligibleIds)
-          ? existingSameFloor.domains.book.readEligibleIds.slice()
-          : null;
-        // Freeze already-generated floor's shelfIds/order during same-floor syncLatest (e.g. clicking 购入).
-        floorRecord = {
-          shelfIds: existingSameFloor.domains.book.shelfIds.slice(),
-          ...(floorFrozenReadEligibleIds ? { readEligibleIds: floorFrozenReadEligibleIds } : {}),
-          mode: String(existingSameFloor.domains.book.mode || mode),
-          siteName: String(existingSameFloor.domains.book.siteName || siteName),
-          nextShop: nextShopRecord
-        };
-      } else if (isCompletedAssistant) {
-        // Align AI reply floor whitelist with the exact prompt injected at sender floor U (or prior turn A-2).
-        let handed = null;
-        for (let i = histRows.length - 1; i >= 0; i--) {
-          const row = histRows[i];
-          if (!row || !(Number(row.msgId) < currentMsgId)) continue;
-          const ns = row.domains?.book?.nextShop;
-          if (ns && Array.isArray(ns.shelfIds) && ns.targetFloor === currentMsgId) {
-            handed = ns;
-            break;
-          }
-        }
-        if (!handed) {
-          for (let i = histRows.length - 1; i >= 0; i--) {
-            const row = histRows[i];
-            if (!row || Number(row.msgId) !== currentMsgId - 1) continue;
-            const ns = row.domains?.book?.nextShop;
-            if (ns && Array.isArray(ns.shelfIds)) {
-              handed = ns;
-              break;
-            }
-          }
-        }
-        if (handed) {
-          hasHandedNextShop = true;
-          handedWokenIds = Array.isArray(handed.wokenIds) ? handed.wokenIds.slice() : [];
-          handedFirstGainIds = Array.isArray(handed.firstGainIds) ? handed.firstGainIds.slice() : [];
-          const mergedIds = handed.shelfIds.slice();
-          if (intentConsuming && shop.activeIntent) {
-            const wasFulfillable = handed.fulfillableIntentId !== undefined
-              ? handed.fulfillableIntentId === shop.activeIntent.entryId
-              : Boolean(shop.intentFulfillable);
-            effectiveActiveIntent = { ...shop.activeIntent, fulfillable: wasFulfillable };
-            if (wasFulfillable && !mergedIds.includes(shop.activeIntent.entryId)) {
-              mergedIds.push(shop.activeIntent.entryId);
-            }
-          }
-          floorRecord = {
-            shelfIds: mergedIds,
-            mode: String(handed.mode || mode),
-            siteName: String(handed.siteName || siteName),
-            nextShop: nextShopRecord
-          };
-        } else {
-          const curShop = bookPoolEvaluateShopTurn({
-            catalog,
-            site,
-            calendarState,
-            journalState,
-            seed,
-            msgId: currentMsgId,
-            mutedIds,
-            bookShopIntent,
-            intentConsuming: false
-          });
-          if (curShop.firstGainInjected && curShop.activeIntent?.entryId) {
-            curShopFirstGainIds = [curShop.activeIntent.entryId];
-          }
-          if (intentConsuming && curShop.activeIntent) {
-            effectiveActiveIntent = curShop.activeIntent;
-          }
-          const curShelfIds = [...new Set([
-            ...(Array.isArray(curShop.shopPickedIds) ? curShop.shopPickedIds : []),
-            ...(curShop.intentFulfillable && curShop.activeIntent?.entryId ? [curShop.activeIntent.entryId] : [])
-          ])];
-          floorRecord = { shelfIds: curShelfIds, mode, siteName, nextShop: nextShopRecord };
-        }
-      } else {
-        floorRecord = { shelfIds: nextShelfIds, mode, siteName, nextShop: nextShopRecord };
-      }
-
-      const initialReadEligibleIds = floorFrozenReadEligibleIds
-        ? [...new Set([...floorFrozenReadEligibleIds, ...ownedIds])]
-        : [...new Set([
-            ...(Array.isArray(floorRecord.shelfIds) ? floorRecord.shelfIds : []),
-            ...(effectiveActiveIntent?.fulfillable !== false && effectiveActiveIntent?.entryId ? [effectiveActiveIntent.entryId] : []),
-            ...handedWokenIds,
-            ...ownedIds
-          ])].filter(id => bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
-      floorRecord = { ...floorRecord, readEligibleIds: initialReadEligibleIds };
-
-      const ownedSetForShop = new Set(ownedIds);
-      const shopOccupiedIds = [...new Set([
-        ...((shop.shopIntentText || intentConsuming) && effectiveActiveIntent?.entryId ? [effectiveActiveIntent.entryId] : []),
-        ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []).filter(id => {
-          const entry = catalog?.byId?.[id];
-          if (!entry) return true;
-          if (bookCatalogContentMode(entry) === 'fixed_canon') return false;
-          if (ownedSetForShop.has(id) && bookCatalogHasReadingGain(entry)) return false;
-          return true;
-        })
-      ])];
-
-      return {
-        mutedIds,
-        ...shop,
-        shopOccupiedIds,
-        activeIntent: effectiveActiveIntent,
-        ownedIds,
-        localWakeEligibleIds,
-        handedWokenIds,
-        handedFirstGainIds,
-        curShopFirstGainIds,
-        hasHandedNextShop,
-        floorFrozenReadEligibleIds,
-        readEligibleIds: initialReadEligibleIds,
-        firstGainDeliveredIds: hasHandedNextShop ? handedFirstGainIds : curShopFirstGainIds,
-        nextShopRecord,
-        floorRecord
-      };
-    },
-    reduceDelivery: ({ result, receipts, turnCtx, catalog, journalState }) => {
-      if (!result || typeof result !== 'object') return result;
-      const ownedSet = new Set(Array.isArray(result.ownedIds) ? result.ownedIds : []);
-      const localWakeSet = new Set(Array.isArray(result.localWakeEligibleIds) ? result.localWakeEligibleIds : []);
-      const deliveredBookIds = (Array.isArray(receipts) ? receipts : [])
-        .filter(row => row && row.slotId === 'book' && row.ref?.domain === 'book' && row.ref?.entryId)
-        .map(row => String(row.ref.entryId));
-      const deliveredReadableWokenIds = deliveredBookIds.filter(id => {
-        const entry = catalog?.byId?.[id];
-        return bookPoolIsEntryReadEligibleType(entry) && (localWakeSet.has(id) || ownedSet.has(id));
-      });
-      const deliveredFirstGainWokenIds = deliveredBookIds.filter(id => {
-        const entry = catalog?.byId?.[id];
-        return bookPoolIsEntryReadEligibleType(entry)
-          && ownedSet.has(id)
-          && bookCatalogHasReadingGain(entry)
-          && !journalState?.readApplied?.[id];
-      });
-
-      let nextShopRecord = result.nextShopRecord;
-      if (nextShopRecord && !turnCtx?.isCompletedAssistant) {
-        const mergedNextFirstGain = [...new Set([
-          ...(Array.isArray(nextShopRecord.firstGainIds) ? nextShopRecord.firstGainIds : []),
-          ...deliveredFirstGainWokenIds
-        ])];
-        nextShopRecord = {
-          ...nextShopRecord,
-          ...(deliveredReadableWokenIds.length ? { wokenIds: deliveredReadableWokenIds } : {}),
-          ...(mergedNextFirstGain.length ? { firstGainIds: mergedNextFirstGain } : {})
-        };
-      }
-
-      const readEligibleIds = Array.isArray(result.floorFrozenReadEligibleIds)
-        ? [...new Set([...result.floorFrozenReadEligibleIds, ...ownedSet])]
-        : [...new Set([
-            ...(Array.isArray(result.floorRecord?.shelfIds) ? result.floorRecord.shelfIds : []),
-            ...(result.activeIntent?.fulfillable !== false && result.activeIntent?.entryId ? [result.activeIntent.entryId] : []),
-            ...(Array.isArray(result.handedWokenIds) ? result.handedWokenIds : []),
-            ...(turnCtx?.isCompletedAssistant ? deliveredReadableWokenIds : []),
-            ...ownedSet
-          ])].filter(id => bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
-
-      const firstGainDeliveredIds = result.hasHandedNextShop
-        ? [...new Set(Array.isArray(result.handedFirstGainIds) ? result.handedFirstGainIds : [])]
-        : [...new Set([
-            ...(Array.isArray(result.curShopFirstGainIds) ? result.curShopFirstGainIds : []),
-            ...deliveredFirstGainWokenIds
-          ])];
-
-      const floorRecord = result.floorRecord
-        ? { ...result.floorRecord, readEligibleIds, nextShop: nextShopRecord }
-        : result.floorRecord;
-
-      return {
-        ...result,
-        readEligibleIds,
-        firstGainDeliveredIds,
-        nextShopRecord,
-        floorRecord
-      };
-    },
-    collectTurnEvents: ({ turnCtx, evalResult, catalog, journalState, commitDelivery }) => {
-      if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
-      const books = Array.isArray(catalog?.books) ? catalog.books : [];
-      if (!books.length) return [];
-      const known = new Set([
-        ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
-        ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k])
-      ]);
-      const readGainKnown = new Set(Object.keys(journalState?.readApplied || {}).filter(k => journalState.readApplied[k]));
-      const events = [];
-      const emitAcquire = (entry, source, mode = '') => {
-        if (!entry || !entry.id || !bookPoolIsEntryReadEligibleType(entry) || known.has(entry.id)) return;
-        known.add(entry.id);
-        events.push({ domain: 'book', entryId: entry.id, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
-      };
-      const emitReadGain = (entry, source = 'wake') => {
-        if (!entry || !entry.id || !bookPoolIsEntryReadEligibleType(entry) || !bookCatalogHasReadingGain(entry) || readGainKnown.has(entry.id)) return;
-        readGainKnown.add(entry.id);
-        events.push({ domain: 'book', entryId: entry.id, op: 'read_gain', source, originFloor: turnCtx.msgId });
-      };
-
-      for (const entry of bookPoolInventoryMatchedEntries(books, turnCtx.statData?.inventoryItems)) {
-        emitAcquire(entry, 'inventory');
-      }
-
-      const intent = evalResult?.activeIntent;
-      const intentSettling = Boolean(
-        commitDelivery && intent && intent.fulfillable !== false
-        && Number.isSafeInteger(intent.requestedAtFloor) && turnCtx.msgId > intent.requestedAtFloor
-      );
-      if (intentSettling) {
-        const entry = bookPoolFindEntry(catalog, intent);
-        if (entry) emitAcquire(entry, 'shop_intent', intent.mode || 'buy');
-      }
-
-      const latestRow = Array.isArray(turnCtx?.chat) ? turnCtx.chat.at(-1) : null;
-      const latestFloor = latestRow ? (latestRow.message_id ?? latestRow.msgId ?? latestRow.id) : null;
-      let assistantRawText = '';
-      if (latestRow) {
-        if (hostIsCompletedAssistant(latestRow) && (latestFloor == null || Number(latestFloor) === turnCtx.msgId)) {
-          assistantRawText = String(latestRow.message ?? latestRow.mes ?? '');
-        }
-      } else if (turnCtx?.isCompletedAssistant || commitDelivery) {
-        assistantRawText = String(turnCtx?.latestRawAiMessage ?? turnCtx?.recentAiTexts?.[0] ?? '');
-      }
-
-      if (assistantRawText) {
-        const parsedReadEntries = bookPoolParseReadTags(assistantRawText, catalog);
-        if (parsedReadEntries.length) {
-          const explicitEligible = Array.isArray(evalResult?.readEligibleIds)
-            ? evalResult.readEligibleIds
-            : (Array.isArray(evalResult?.floorRecord?.readEligibleIds)
-              ? evalResult.floorRecord.readEligibleIds
-              : (Array.isArray(evalResult?.floorRecord?.shelfIds) ? evalResult.floorRecord.shelfIds : []));
-          const eligibleSet = new Set([...explicitEligible, ...known]);
-          for (const entry of parsedReadEntries) {
-            if (eligibleSet.has(entry.id)) {
-              emitAcquire(entry, 'story_read');
-            }
-          }
-        }
-      }
-
-      if (commitDelivery) {
-        const gainIds = Array.isArray(evalResult?.firstGainDeliveredIds)
-          ? evalResult.firstGainDeliveredIds
-          : (intentSettling && intent?.entryId ? [intent.entryId] : []);
-        for (const id of gainIds) {
-          const entry = catalog?.byId?.[id] || books.find(b => b && b.id === id);
-          if (entry) {
-            const gainSource = intentSettling && intent?.entryId === entry.id ? 'shop_intent' : 'wake';
-            emitReadGain(entry, gainSource);
-          }
-        }
-      }
-
-      return events;
-    },
+    evaluate: bookPoolEvaluateDomain,
+    reduceDelivery: bookPoolReduceDomainDelivery,
+    collectTurnEvents: bookPoolCollectDomainEvents,
     wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
       .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id) && !output?.mutedIds?.includes(entry.codexId))
       .map(entry => ({ domain: 'book', entry })),
     projectCodex: ({ catalog, occultEnabled }) => ({ books: catalog?.books || [], occultEnabled }),
-    projectCatalog: ({ catalog, snapshot }) => {
-      const awaiting = Boolean(snapshot?.awaitingWorldTime);
-      const time = awaiting ? null : snapshot?.time;
-      const activeSite = bookPoolSiteFromSnapshot(snapshot);
-      const hasSite = Boolean(activeSite && (activeSite.regionId || activeSite.subRegionId || activeSite.raw));
-      return bookPoolCatalog(catalog.books.map(entry => {
-        const issueStatus = awaiting || !entry.publishSchedule ? null : getBookIssueStatus(entry.publishSchedule, time);
-        const isPublishedToday = Boolean(issueStatus?.isPublishedToday);
-        const isLocalRegion = hasSite ? bookPoolMatchesFreshRegion(entry.geoScope, activeSite) : true;
-        const isPublishedTodayHere = isPublishedToday && isLocalRegion;
-        const isPublishPendingToday = Boolean(issueStatus?.pendingToday) && isLocalRegion;
-        return {
-          ...entry,
-          purchasable: bookCatalogIsPurchasable(entry),
-          isPublishedToday,
-          isPublishedTodayHere,
-          isPublishPendingToday,
-          publishReleaseClock: issueStatus?.releaseClock || '',
-          isLocalRegion
-        };
-      }));
-    }
+    projectCatalog: bookPoolProjectCatalog
   };
 }
 
@@ -22285,6 +22382,25 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       || unlockedMap[entry.name]
       || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
     );
+    const floorCutoff = Number.isSafeInteger(floorNum) ? floorNum : journalFloor();
+    const floorBookJournal = pools?.replay && pools?.readJournal
+      ? pools.replay('book', pools.readJournal('book', vars, floorCutoff))
+      : null;
+    const manualBookRows = vars?.astaria_codex_manual_v1?.book || {};
+    const isEntryUnlockedAtFloor = entry => {
+      const keys = [entry.id, entry.codexId, entry.name].filter(Boolean).map(String);
+      if (floorBookJournal) {
+        for (const key of keys) {
+          if (floorBookJournal.unlocked?.[key] || floorBookJournal.acquired?.[key]) return true;
+          if (Array.isArray(floorBookJournal.seen) && floorBookJournal.seen.includes(key)) return true;
+        }
+      }
+      for (const key of keys) {
+        const rec = manualBookRows[key];
+        if (rec?.manual === true && (!Number.isSafeInteger(rec.floor) || rec.floor <= floorCutoff)) return true;
+      }
+      return false;
+    };
     const items = [];
     for (const id of shelfIds) {
       const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
@@ -22311,7 +22427,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       });
     }
     const unlockedEligibleIds = books
-      .filter(b => b && ['fixed_canon', 'improvisable'].includes(bookCatalogContentMode(b)) && isEntryUnlocked(b))
+      .filter(b => b && ['fixed_canon', 'improvisable'].includes(bookCatalogContentMode(b)) && isEntryUnlockedAtFloor(b))
       .map(b => b.id);
     const rawReadEligibleIds = Array.isArray(bookRecord?.readEligibleIds)
       ? [...new Set([...shelfIds, ...bookRecord.readEligibleIds, ...unlockedEligibleIds])]
@@ -30855,9 +30971,15 @@ function persistCodexHeroSeen(ctx, doc) {
 function renderCodexHero(codexModal, ctx, replay) {
   if (!codexModal || !ctx?.UI) return;
   const UI = ctx.UI;
-  if (replay) UI.codexHeroStage = 0;
-  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx, codexModal) ? -1 : 0;
   const old = codexModal.querySelector('[data-aw-codex-hero]');
+  if (replay) {
+    UI._codexHeroDeferred = false;
+    UI.codexHeroStage = 0;
+  } else if (UI._codexHeroDeferred) {
+    old?.remove();
+    return;
+  }
+  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx, codexModal) ? -1 : 0;
   if (UI.codexHeroStage < 0) { old?.remove(); return; }
   const doc = codexModal.ownerDocument || UI.doc;
   if (!doc?.createElement) return;
@@ -38037,6 +38159,7 @@ function createCodexPageRegistry(ctx) {
 
     clearSubviews();
     if (liveCtx.UI) {
+      liveCtx.UI._codexHeroDeferred = Boolean(name.trim());
       liveCtx.UI.codexDomain = targetDomain;
       liveCtx.UI.codexOpen = true;
     }
@@ -51363,27 +51486,515 @@ function createPhenologyCodexPage(ctx) {
   return bindDeclarativePageRender(page, baseCtx);
 }
 
-// ---- ui/units/bookShelfCardUnit.js ----
-const BOOK_SHELF_TAG_RE = /<world_book_shelf\b[^>]*>([\s\S]*?)<\/world_book_shelf\s*>|&lt;world_book_shelf\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_shelf\s*&gt;/gi;
-const BOOK_SHELF_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\s*>/gi;
+// ---- ui/units/bookTagDomUnit.js ----
+const BOOK_TAG_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
 
-function bookShelfCardCleanText(raw) {
+function bookTagCleanText(raw) {
   return String(raw || '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/?(?:p|div|li|span|strong|em|b|i)\b[^>]*>/gi, '')
+    .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&amp;/gi, '&')
     .trim();
 }
 
+function bookTagStripInlineFormatting(raw) {
+  return String(raw || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?[a-z][\w-]*\b[^>]*>/gi, '')
+    .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/[*_~`]+/g, '');
+}
+
+function bookTagExtractAnchors(cleanedSource, matchIndex, matchLength) {
+  const src = String(cleanedSource || '');
+  const idx = Number.isInteger(matchIndex) && matchIndex >= 0 ? matchIndex : 0;
+  const len = Number.isInteger(matchLength) && matchLength >= 0 ? matchLength : 0;
+  const rawBefore = src.slice(Math.max(0, idx - 72), idx);
+  const rawAfter = src.slice(idx + len, idx + len + 72);
+  const hasBreakBefore = !rawBefore.trim() || /\n[ \t]*$/.test(rawBefore);
+  const hasBreakAfter = !rawAfter.trim() || /^[ \t]*\n/.test(rawAfter);
+
+  const trimmedBefore = rawBefore.replace(/[ \t\r\n]+$/, '');
+  const directTailMatch = /([^\r\n<>`*_~]{2,12})$/u.exec(trimmedBefore);
+  const beforeAnchor = directTailMatch ? bookTagStripInlineFormatting(directTailMatch[1]).trim() : '';
+  const beforeLastLine = bookTagStripInlineFormatting(trimmedBefore).split(/\r?\n/).pop()?.trim() || '';
+  const blockBeforeAnchor = beforeLastLine.slice(-12);
+
+  const trimmedAfter = rawAfter.replace(/^[ \t\r\n]+/, '');
+  const afterFirstLine = bookTagStripInlineFormatting(trimmedAfter).split(/\r?\n/)[0]?.trim() || '';
+  const afterAnchor = afterFirstLine.slice(0, 10);
+
+  return { beforeAnchor, blockBeforeAnchor, afterAnchor, hasBreakBefore, hasBreakAfter };
+}
+
+function bookTagRemoveDomNode(node) {
+  if (!node) return;
+  const parent = node.parentNode || node.parentElement;
+  if (parent && typeof parent.removeChild === 'function') parent.removeChild(node);
+  else if (typeof node.remove === 'function') node.remove();
+}
+
+function bookTagHtmlToNode(doc, htmlStr) {
+  if (!doc || !htmlStr) return null;
+  const box = doc.createElement('div');
+  box.innerHTML = htmlStr;
+  return box.firstElementChild || box.firstChild || null;
+}
+
+function bookTagAppendBeforeProtectedTail(mesText, node) {
+  if (!mesText || !node) return;
+  const kids = Array.from(mesText.children || []);
+  const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
+  if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
+    mesText.insertBefore(node, tailAnchor);
+  } else {
+    mesText.appendChild(node);
+  }
+}
+
+function bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked = false) {
+  const mesWrap = typeof mesText?.closest === 'function' ? mesText.closest('.mes') : null;
+  if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) {
+    return { skip: true, floorNum: 0, rawSource: '' };
+  }
+  if (!streamingChecked && typeof readMesTextStreaming === 'function') {
+    const streaming = readMesTextStreaming(mesText);
+    if (streaming?.active) return { skip: true, floorNum: 0, rawSource: '' };
+  }
+  const idWrap = typeof mesText?.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+  const rawMesId = idWrap?.getAttribute?.('mesid');
+  const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
+  const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
+  const floorNum = hasFloorId ? parsedFloor : 0;
+  const rawLookup = hasFloorId && typeof readRawFloorMessage === 'function' ? readRawFloorMessage(floorNum) : null;
+  if (rawLookup?.skip) return { skip: true, floorNum, rawSource: '' };
+  return {
+    skip: false,
+    floorNum,
+    rawSource: typeof rawLookup?.text === 'string' ? rawLookup.text : ''
+  };
+}
+
+function bookTagCollectLiteralElements(mesText, tagName, isNodeSkipped) {
+  const allLiteralEls = typeof mesText?.querySelectorAll === 'function'
+    ? Array.from(mesText.querySelectorAll(tagName)).filter(el => !isNodeSkipped(el, mesText))
+    : [];
+  const nonEmptyLiteralEls = allLiteralEls.filter(el => Boolean(bookTagCleanText(el.textContent || '')));
+  const literalChunks = nonEmptyLiteralEls
+    .map(el => `<${tagName}>${el.textContent || ''}</${tagName}>`)
+    .join('\n');
+  return { allLiteralEls, nonEmptyLiteralEls, literalChunks };
+}
+
+function bookTagMatchLiteralElement(nonEmptyLiteralEls, consumedSet, tagIdx, rawBody) {
+  if (!Array.isArray(nonEmptyLiteralEls) || !nonEmptyLiteralEls.length) return null;
+  const targetBody = String(rawBody || '').trim();
+  const direct = Number.isInteger(tagIdx) ? nonEmptyLiteralEls[tagIdx] : null;
+  if (direct && !consumedSet.has(direct)) {
+    if (!targetBody || bookTagCleanText(direct.textContent || '') === targetBody) {
+      consumedSet.add(direct);
+      return direct;
+    }
+  }
+  if (targetBody) {
+    for (const el of nonEmptyLiteralEls) {
+      if (!consumedSet.has(el) && bookTagCleanText(el.textContent || '') === targetBody) {
+        consumedSet.add(el);
+        return el;
+      }
+    }
+  }
+  if (direct && !consumedSet.has(direct)) {
+    consumedSet.add(direct);
+    return direct;
+  }
+  return null;
+}
+
+function bookTagCloneCleanContainer(doc, parent) {
+  const tag = String(parent?.tagName || 'p').toLowerCase();
+  const copy = doc.createElement(tag);
+  const cls = parent?.getAttribute?.('class');
+  const st = parent?.getAttribute?.('style');
+  if (cls) copy.setAttribute('class', cls);
+  if (st) copy.setAttribute('style', st);
+  return copy;
+}
+
+function bookTagIsBrNode(n) {
+  return Boolean(n && n.nodeType === 1 && String(n.tagName || '').toUpperCase() === 'BR');
+}
+
+function bookTagIsMeaningfulSibling(n) {
+  if (!n || bookTagIsBrNode(n)) return false;
+  if (n.nodeType === 1 && n.getAttribute?.('data-aw-ignore') === '1') return false;
+  return Boolean(String(n.textContent ?? n.nodeValue ?? '').trim());
+}
+
+function bookTagFollowingSiblingText(node) {
+  const parent = node?.parentNode;
+  if (!parent) return '';
+  const kids = Array.from(parent.childNodes || []);
+  const idx = kids.indexOf(node);
+  if (idx < 0) return '';
+  return kids.slice(idx + 1)
+    .filter(s => !(s.nodeType === 1 && s.getAttribute?.('data-aw-ignore') === '1'))
+    .map(s => bookTagIsBrNode(s) ? '\n' : String(s.textContent ?? s.nodeValue ?? ''))
+    .join('');
+}
+
+function bookTagReplaceLiteralElement(doc, litEl, mesText, nodesToInsert, isNodeSkipped) {
+  const parent = litEl?.parentNode || litEl?.parentElement;
+  if (!parent) return false;
+  const list = Array.isArray(nodesToInsert) ? nodesToInsert.filter(Boolean) : [];
+  const pTag = String(parent.tagName || '').toUpperCase();
+  if (parent !== mesText && parent.parentNode && ['P', 'DIV', 'SPAN'].includes(pTag) && !isNodeSkipped(parent, mesText)) {
+    const kids = Array.from(parent.childNodes || parent.children || []);
+    const idx = kids.indexOf(litEl);
+    if (idx >= 0) {
+      const hasBefore = kids.slice(0, idx).some(bookTagIsMeaningfulSibling);
+      const hasAfter = kids.slice(idx + 1).some(bookTagIsMeaningfulSibling);
+      const containerParent = parent.parentNode;
+      if (!hasBefore && !hasAfter) {
+        for (const n of list) containerParent.insertBefore(n, parent);
+        bookTagRemoveDomNode(litEl);
+        bookTagRemoveDomNode(parent);
+        return true;
+      }
+      if (hasBefore && !hasAfter) {
+        for (let k = idx - 1; k >= 0 && bookTagIsBrNode(kids[k]); k--) bookTagRemoveDomNode(kids[k]);
+        bookTagRemoveDomNode(litEl);
+        const ref = parent.nextSibling || null;
+        for (const n of list) {
+          if (ref) containerParent.insertBefore(n, ref);
+          else containerParent.appendChild(n);
+        }
+        return true;
+      }
+      if (!hasBefore && hasAfter) {
+        for (let k = idx + 1; k < kids.length && bookTagIsBrNode(kids[k]); k++) bookTagRemoveDomNode(kids[k]);
+        bookTagRemoveDomNode(litEl);
+        for (const n of list) containerParent.insertBefore(n, parent);
+        return true;
+      }
+      if (list.length && doc) {
+        for (let k = idx - 1; k >= 0 && bookTagIsBrNode(kids[k]); k--) bookTagRemoveDomNode(kids[k]);
+        let moveStart = idx + 1;
+        while (moveStart < kids.length && bookTagIsBrNode(kids[moveStart])) {
+          bookTagRemoveDomNode(kids[moveStart]);
+          moveStart++;
+        }
+        const afterBlock = bookTagCloneCleanContainer(doc, parent);
+        for (let k = moveStart; k < kids.length; k++) afterBlock.appendChild(kids[k]);
+        bookTagRemoveDomNode(litEl);
+        const ref = parent.nextSibling || null;
+        for (const n of list) {
+          if (ref) containerParent.insertBefore(n, ref);
+          else containerParent.appendChild(n);
+        }
+        if (ref) containerParent.insertBefore(afterBlock, ref);
+        else containerParent.appendChild(afterBlock);
+        return true;
+      }
+    }
+  }
+  for (const n of list) parent.insertBefore(n, litEl);
+  bookTagRemoveDomNode(litEl);
+  return true;
+}
+
+function bookTagBuildResidualSpec(tags, allowTitleFragments) {
+  const exactSet = new Set();
+  const tailFragments = [];
+  const anchors = [];
+  for (const tag of tags) {
+    if (!tag) continue;
+    for (const r of (tag.residues || [])) {
+      const s = String(r || '').trim();
+      if (s) exactSet.add(s);
+    }
+    const rawBody = String(tag.rawBody || '').trim();
+    if (rawBody) tailFragments.push(rawBody);
+    if (allowTitleFragments) {
+      for (const t of (tag.titles || [])) {
+        if (t) {
+          tailFragments.push(`《${t}》`);
+          tailFragments.push(t);
+        }
+      }
+    }
+    if (tag.beforeAnchor || tag.blockBeforeAnchor || tag.afterAnchor) {
+      anchors.push({
+        beforeAnchor: String(tag.beforeAnchor || ''),
+        blockBeforeAnchor: String(tag.blockBeforeAnchor || ''),
+        afterAnchor: String(tag.afterAnchor || ''),
+        hasBreakAfter: tag.hasBreakAfter !== false
+      });
+    }
+  }
+  return {
+    exactSet,
+    uniqueFragments: [...new Set(tailFragments.filter(Boolean))].sort((a, b) => b.length - a.length),
+    anchors
+  };
+}
+
+function bookTagApplySpanCut({
+  node,
+  cutStart,
+  cutEnd,
+  keepLineBreakWhenEmpty = false,
+  mesText,
+  doc,
+  nodesToInsert,
+  isNodeSkipped,
+  insertAllAt
+}) {
+  const rawVal = String(node.nodeValue || '');
+  const beforePart = rawVal.slice(0, cutStart);
+  const afterPart = rawVal.slice(cutEnd);
+  const parent = node.parentNode;
+  if (!parent) return;
+  const pTag = String(parent.tagName || '').toUpperCase();
+  const isSubBlock = parent !== mesText && Boolean(parent.parentNode) && ['P', 'DIV', 'SPAN'].includes(pTag) && !isNodeSkipped(parent, mesText);
+  const kids = Array.from(parent.childNodes || parent.children || []);
+  const idx = kids.indexOf(node);
+  const hasBefore = Boolean(beforePart.trim()) || (idx > 0 && kids.slice(0, idx).some(bookTagIsMeaningfulSibling));
+  const hasAfter = Boolean(afterPart.trim()) || (idx >= 0 && kids.slice(idx + 1).some(bookTagIsMeaningfulSibling));
+
+  if (!hasBefore && !hasAfter) {
+    if (isSubBlock) insertAllAt(parent.parentNode, parent);
+    else insertAllAt(parent, node);
+    bookTagRemoveDomNode(node);
+    if (isSubBlock) {
+      const hasRichChild = Array.from(parent.children || []).some(ch => !bookTagIsBrNode(ch));
+      if (!hasRichChild && !String(parent.textContent || '').trim()) bookTagRemoveDomNode(parent);
+    }
+    return;
+  }
+  if (hasBefore && !hasAfter) {
+    if (beforePart.trim()) node.nodeValue = beforePart.replace(/[ \t\r\n]+$/, '');
+    else {
+      for (let k = idx - 1; k >= 0 && bookTagIsBrNode(kids[k]); k--) bookTagRemoveDomNode(kids[k]);
+      bookTagRemoveDomNode(node);
+    }
+    if (isSubBlock) insertAllAt(parent.parentNode, parent.nextSibling || null);
+    else insertAllAt(parent, node.parentNode === parent ? (node.nextSibling || null) : null);
+    return;
+  }
+  if (!hasBefore && hasAfter) {
+    if (afterPart.trim()) node.nodeValue = afterPart.replace(/^[ \t\r\n]+/, '');
+    else {
+      for (let k = idx + 1; k < kids.length && bookTagIsBrNode(kids[k]); k++) bookTagRemoveDomNode(kids[k]);
+      bookTagRemoveDomNode(node);
+    }
+    if (isSubBlock) insertAllAt(parent.parentNode, parent);
+    else insertAllAt(parent, node.parentNode === parent ? node : parent.firstChild || null);
+    return;
+  }
+  if (nodesToInsert.length && doc && isSubBlock) {
+    if (beforePart.trim()) node.nodeValue = beforePart.replace(/[ \t\r\n]+$/, '');
+    else {
+      for (let k = idx - 1; k >= 0 && bookTagIsBrNode(kids[k]); k--) bookTagRemoveDomNode(kids[k]);
+      bookTagRemoveDomNode(node);
+    }
+    let moveStart = idx + 1;
+    if (!afterPart.trim()) {
+      while (moveStart < kids.length && bookTagIsBrNode(kids[moveStart])) {
+        bookTagRemoveDomNode(kids[moveStart]);
+        moveStart++;
+      }
+    }
+    const afterBlock = bookTagCloneCleanContainer(doc, parent);
+    const cleanAfter = afterPart.replace(/^[ \t\r\n]+/, '');
+    if (cleanAfter) afterBlock.appendChild(doc.createTextNode(cleanAfter));
+    for (let k = moveStart; k < kids.length; k++) afterBlock.appendChild(kids[k]);
+    const ref = parent.nextSibling || null;
+    insertAllAt(parent.parentNode, ref);
+    if (ref) parent.parentNode.insertBefore(afterBlock, ref);
+    else parent.parentNode.appendChild(afterBlock);
+    return;
+  }
+  node.nodeValue = keepLineBreakWhenEmpty
+    ? `${beforePart.replace(/[ \t\r\n]+$/, '')}\n${afterPart.replace(/^[ \t\r\n]+/, '')}`
+    : `${beforePart}${afterPart}`;
+}
+
+function bookTagFindAnchorOrTailCut(node, rawVal, { anchors, uniqueFragments, allowTitleFragments }) {
+  if (!uniqueFragments.length) return null;
+  const restSibText = bookTagFollowingSiblingText(node);
+  if (anchors.length) {
+    for (const anc of anchors) {
+      if (!anc.beforeAnchor && !anc.afterAnchor) continue;
+      for (const frag of uniqueFragments) {
+        let searchFrom = 0;
+        while (searchFrom <= rawVal.length - frag.length) {
+          const pos = rawVal.indexOf(frag, searchFrom);
+          if (pos < 0) break;
+          searchFrom = pos + 1;
+          const beforeText = rawVal.slice(0, pos).replace(/[ \t]+$/, '');
+          const afterCombined = (rawVal.slice(pos + frag.length) + restSibText).replace(/^[ \t]+/, '');
+          const beforeOk = anc.beforeAnchor
+            ? (beforeText.endsWith(anc.beforeAnchor) || (anc.blockBeforeAnchor && beforeText.endsWith(anc.blockBeforeAnchor)))
+            : beforeText.length === 0;
+          const afterStripped = afterCombined.replace(/^[\r\n]+/, '');
+          const afterOk = (!anc.hasBreakAfter && anc.afterAnchor)
+            ? afterCombined.startsWith(anc.afterAnchor)
+            : (!afterStripped.length || (anc.afterAnchor && afterStripped.startsWith(anc.afterAnchor)));
+          if (beforeOk && afterOk && (anc.beforeAnchor || anc.afterAnchor)) {
+            return { start: pos, end: pos + frag.length };
+          }
+        }
+      }
+    }
+    return null;
+  }
+  if (restSibText.trim()) return null;
+  const trimmedEnd = rawVal.trimEnd();
+  for (const frag of uniqueFragments) {
+    if (trimmedEnd.endsWith(frag) && trimmedEnd.length > frag.length) {
+      const prefix = trimmedEnd.slice(0, trimmedEnd.length - frag.length);
+      const strongFrag = !allowTitleFragments && (frag.includes('｜') || frag.includes('|') || frag.includes('《'));
+      const boundaryOk = allowTitleFragments
+        ? /[\n。！？!?…」』”’]$/.test(prefix)
+        : (/[\s。！？!?…」』》”’.\n]$/.test(prefix) && (strongFrag || /[\n。！？!?…」』》”’]$/.test(prefix)));
+      if (boundaryOk) return { start: prefix.replace(/[ \t]+$/, '').length, end: rawVal.length };
+    }
+  }
+  return null;
+}
+
+function bookTagCleanResidualsInDom(mesText, tags, {
+  doc,
+  tagRegex,
+  standaloneTagRe,
+  isNodeSkipped,
+  insertNodes = [],
+  allowTitleFragments = false
+} = {}) {
+  if (!mesText || !Array.isArray(tags) || !tags.length) return false;
+  const nodesToInsert = Array.isArray(insertNodes) ? insertNodes.filter(Boolean) : (insertNodes ? [insertNodes] : []);
+  const { exactSet, uniqueFragments, anchors } = bookTagBuildResidualSpec(tags, allowTitleFragments);
+  let inserted = false;
+  let cleanedCount = 0;
+  const maxCleanCount = Math.max(1, tags.length);
+
+  const insertAllAt = (parent, refNode) => {
+    if (!nodesToInsert.length || inserted || !parent) return;
+    for (const n of nodesToInsert) {
+      if (refNode) parent.insertBefore(n, refNode);
+      else parent.appendChild(n);
+    }
+    inserted = true;
+  };
+  const isStandaloneLineMatch = text => {
+    const trimmed = String(text || '').trim();
+    return Boolean(trimmed && ((standaloneTagRe && standaloneTagRe.test(trimmed)) || exactSet.has(trimmed)));
+  };
+  const cut = (node, cutStart, cutEnd, keepLineBreakWhenEmpty = false) => bookTagApplySpanCut({
+    node, cutStart, cutEnd, keepLineBreakWhenEmpty, mesText, doc, nodesToInsert, isNodeSkipped, insertAllAt
+  });
+
+  const textNodes = [];
+  const collect = node => {
+    if (!node) return;
+    if (node !== mesText && node.nodeType === 1 && (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText))) return;
+    if (node.nodeType === 3) {
+      if (String(node.nodeValue || '').trim()) textNodes.push(node);
+      return;
+    }
+    for (const ch of Array.from(node.childNodes || [])) collect(ch);
+  };
+  collect(mesText);
+
+  for (const node of textNodes) {
+    if (cleanedCount >= maxCleanCount) break;
+    if (!node.parentNode) continue;
+    const rawVal = String(node.nodeValue || '');
+    if (isStandaloneLineMatch(rawVal)) {
+      const kids = Array.from(node.parentNode.childNodes || []);
+      const idx = kids.indexOf(node);
+      let prevIdx = idx - 1;
+      while (prevIdx >= 0 && !bookTagIsBrNode(kids[prevIdx]) && !bookTagIsMeaningfulSibling(kids[prevIdx])) prevIdx--;
+      let nextIdx = idx + 1;
+      while (nextIdx < kids.length && !bookTagIsBrNode(kids[nextIdx]) && !bookTagIsMeaningfulSibling(kids[nextIdx])) nextIdx++;
+      if ((prevIdx < 0 || bookTagIsBrNode(kids[prevIdx])) && (nextIdx >= kids.length || bookTagIsBrNode(kids[nextIdx]))) {
+        if (!nodesToInsert.length && prevIdx >= 0 && nextIdx < kids.length && bookTagIsBrNode(kids[prevIdx]) && bookTagIsBrNode(kids[nextIdx])) {
+          bookTagRemoveDomNode(kids[nextIdx]);
+          bookTagRemoveDomNode(node);
+        } else {
+          cut(node, 0, rawVal.length, false);
+        }
+        cleanedCount++;
+        continue;
+      }
+    }
+    if (tagRegex) {
+      tagRegex.lastIndex = 0;
+      const m = tagRegex.exec(rawVal);
+      if (m) {
+        cut(node, m.index, m.index + m[0].length, false);
+        cleanedCount++;
+        continue;
+      }
+    }
+    if (rawVal.includes('\n')) {
+      const lineRe = /[^\r\n]+/g;
+      let lm;
+      while ((lm = lineRe.exec(rawVal)) !== null) {
+        if (isStandaloneLineMatch(lm[0])) break;
+      }
+      if (lm) {
+        let sIdx = lm.index;
+        let eIdx = lm.index + lm[0].length;
+        const keepBr = sIdx > 0 && eIdx < rawVal.length && /[\r\n]/.test(rawVal[sIdx - 1]) && /[\r\n]/.test(rawVal[eIdx]);
+        while (sIdx > 0 && (rawVal[sIdx - 1] === '\r' || rawVal[sIdx - 1] === '\n')) sIdx--;
+        while (eIdx < rawVal.length && (rawVal[eIdx] === '\r' || rawVal[eIdx] === '\n')) eIdx++;
+        cut(node, sIdx, eIdx, keepBr);
+        cleanedCount++;
+        continue;
+      }
+    }
+    const anchorOrTail = bookTagFindAnchorOrTailCut(node, rawVal, { anchors, uniqueFragments, allowTitleFragments });
+    if (anchorOrTail) {
+      cut(node, anchorOrTail.start, anchorOrTail.end, false);
+      cleanedCount++;
+    }
+  }
+
+  if (!inserted && nodesToInsert.length && anchors.length) {
+    const blocks = Array.from(mesText.children || []).filter(ch =>
+      ch && ch.nodeType === 1 && ch.getAttribute?.('data-aw-ignore') !== '1' && !isNodeSkipped(ch, mesText)
+    );
+    for (const anc of anchors) {
+      const needle = anc.blockBeforeAnchor || anc.beforeAnchor;
+      const hitBlock = needle ? blocks.find(b => String(b.textContent || '').trim().endsWith(needle)) : null;
+      if (hitBlock) {
+        insertAllAt(mesText, hitBlock.nextSibling || null);
+        break;
+      }
+    }
+  }
+  return inserted;
+}
+
+// ---- ui/units/bookShelfCardUnit.js ----
+const BOOK_SHELF_TAG_RE = /<world_book_shelf\b[^>]*>([\s\S]*?)<\/world_book_shelf\s*>|&lt;world_book_shelf\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_shelf\s*&gt;/gi;
+const BOOK_SHELF_STANDALONE_RE = /^(?:<world_book_shelf\b[\s\S]*<\/world_book_shelf\s*>|&lt;world_book_shelf\b[\s\S]*&lt;\/world_book_shelf\s*&gt;)$/i;
+
 function bookShelfCardParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_SHELF_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_SHELF_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';
-    const body = bookShelfCardCleanText(rawBody);
+    const body = bookTagCleanText(rawBody);
     if (!body) continue;
     const titleMatches = [...body.matchAll(/《([^《》\r\n]{1,60})》/g)].map(x => String(x[1] || '').trim()).filter(Boolean);
     const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -51400,7 +52011,8 @@ function bookShelfCardParseTags(rawText) {
       mentionedTitles = [...new Set(lines.slice(1).map(s => s.replace(/^[-•·*\d.、\s]+/, '').trim()).filter(Boolean))];
     }
     const residues = [...new Set([body, rawBody.trim(), sceneName, ...lines].filter(Boolean))];
-    out.push({ sceneName, mentionedTitles, residues, rawBody: body });
+    const anchors = bookTagExtractAnchors(cleanedSource, m.index ?? 0, m[0].length);
+    out.push({ sceneName, mentionedTitles, residues, rawBody: body, ...anchors });
   }
   return out;
 }
@@ -51583,166 +52195,19 @@ function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {})
   });
 }
 
-function bookShelfCardCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode, insertCard } = {}) {
-  if (!mesText || !Array.isArray(tags) || !tags.length) return false;
-  const exactSet = new Set();
-  const tailFragments = [];
-  for (const tag of tags) {
-    if (!tag) continue;
-    for (const r of (tag.residues || [])) {
-      const s = String(r || '').trim();
-      if (s) exactSet.add(s);
-    }
-    const rawBody = String(tag.rawBody || '').trim();
-    if (rawBody) tailFragments.push(rawBody);
-  }
-  tailFragments.sort((a, b) => b.length - a.length);
-  let inserted = false;
-
-  const isStandaloneLineMatch = text => {
-    const trimmed = String(text || '').trim();
-    if (!trimmed) return false;
-    if (/^<world_book_shelf\b[\s\S]*<\/world_book_shelf\s*>$/i.test(trimmed)) return true;
-    return exactSet.has(trimmed);
-  };
-
-  const tryRemoveEmptyBlock = el => {
-    if (!el || el === mesText || el.nodeType !== 1) return;
-    if (isNodeSkipped(el, mesText)) return;
-    const tagName = String(el.tagName || '').toUpperCase();
-    if (!['P', 'DIV', 'SPAN'].includes(tagName)) return;
-    const hasRichChild = el.children && el.children.length > 0;
-    if (!hasRichChild && !String(el.textContent || '').trim()) {
-      removeDomNode(el);
-    }
-  };
-
-  const visit = node => {
-    if (!node) return;
-    if (node !== mesText && node.nodeType === 1) {
-      if (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText)) return;
-    }
-    if (node.nodeType === 3) {
-      const rawVal = String(node.nodeValue || '');
-      const trimmed = rawVal.trim();
-      if (!trimmed) return;
-      const parent = node.parentNode;
-      if (!parent) return;
-
-      if (isStandaloneLineMatch(trimmed)) {
-        const siblings = parent.childNodes ? Array.from(parent.childNodes) : [];
-        const hasOtherText = siblings.some(s => {
-          if (s === node) return false;
-          if (s.nodeType === 1 && String(s.tagName || '').toUpperCase() === 'BR') return false;
-          if (s.nodeType === 1 && (s.getAttribute?.('data-aw-book-shelf') === '1' || s.getAttribute?.('data-aw-ignore') === '1')) return false;
-          return Boolean(String(s.textContent || '').trim());
-        });
-        if (!hasOtherText || /^<world_book_shelf\b/i.test(trimmed) || trimmed.includes('｜') || trimmed.includes('|')) {
-          if (insertCard && !inserted) {
-            if (!hasOtherText && parent !== mesText && parent.parentNode) {
-              parent.parentNode.insertBefore(insertCard, parent);
-            } else {
-              parent.insertBefore(insertCard, node);
-            }
-            inserted = true;
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-          return;
-        }
-      }
-
-      let nextVal = rawVal.replace(BOOK_SHELF_TAG_RE, '');
-      const lines = nextVal.split(/\r?\n/);
-      if (lines.length > 1) {
-        const keptLines = lines.filter(line => !isStandaloneLineMatch(line));
-        if (keptLines.length !== lines.length) {
-          nextVal = keptLines.join('\n');
-        }
-      }
-      for (const frag of tailFragments) {
-        if (!frag) continue;
-        const trimmedEnd = nextVal.trimEnd();
-        if (trimmedEnd.endsWith(frag) && trimmedEnd.length > frag.length) {
-          const prefix = trimmedEnd.slice(0, trimmedEnd.length - frag.length);
-          const boundaryOk = /[\s。！？!?…」』》”’\.\n]$/.test(prefix);
-          const strongFrag = frag.includes('｜') || frag.includes('|') || frag.includes('《');
-          if (boundaryOk && (strongFrag || prefix.endsWith('\n') || /[。！？!?…」』》”’]$/.test(prefix))) {
-            nextVal = prefix.replace(/[ \t]+$/, '');
-          }
-        }
-      }
-      if (nextVal !== rawVal) {
-        if (!nextVal.trim()) {
-          if (insertCard && !inserted) {
-            if (parent !== mesText && parent.parentNode) {
-              parent.parentNode.insertBefore(insertCard, parent);
-            } else {
-              parent.insertBefore(insertCard, node);
-            }
-            inserted = true;
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-        } else {
-          node.nodeValue = nextVal;
-          if (insertCard && !inserted && parent.parentNode) {
-            if (parent === mesText) {
-              if (node.nextSibling) parent.insertBefore(insertCard, node.nextSibling);
-              else parent.appendChild(insertCard);
-            } else if (parent.nextSibling) {
-              parent.parentNode.insertBefore(insertCard, parent.nextSibling);
-            } else {
-              parent.parentNode.appendChild(insertCard);
-            }
-            inserted = true;
-          }
-        }
-      }
-      return;
-    }
-    const kids = node.childNodes ? Array.from(node.childNodes) : [];
-    for (let i = kids.length - 1; i >= 0; i--) visit(kids[i]);
-  };
-  visit(mesText);
-  return inserted;
-}
-
 function createBookShelfCardRenderer(deps) {
   const { TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
   function renderBookShelfCardsInMesText(mesText, streamingChecked = false) {
     if (!mesText || !TF.doc) return;
-    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
-    if (!streamingChecked) {
-      const streaming = readMesTextStreaming(mesText);
-      if (streaming.active) return;
-    }
-    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
-    const rawMesId = idWrap?.getAttribute?.('mesid');
-    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
-    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
-    const floorNum = hasFloorId ? parsedFloor : 0;
-
-    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
-    if (rawLookup?.skip) return;
+    const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
+    if (floorCtx.skip) return;
+    const { floorNum, rawSource } = floorCtx;
 
     const existingCards = typeof mesText.querySelectorAll === 'function'
       ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]'))
       : [];
-
-    const removeDomNode = node => {
-      if (!node) return;
-      if (typeof node.remove === 'function') node.remove();
-      else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
-    };
-
-    const rawSource = typeof rawLookup?.text === 'string' ? rawLookup.text : '';
-    const domLiteralEls = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('world_book_shelf')).filter(el => !isNodeSkipped(el, mesText))
-      : [];
-    const literalChunks = domLiteralEls.map(el => `<world_book_shelf>${el.textContent || ''}</world_book_shelf>`).join('\n');
+    const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_shelf', isNodeSkipped);
     const tags = bookShelfCardParseTags(rawSource || literalChunks);
 
     const floorShelf = tags.length && typeof opts?.api?.codex?.getFloorBookShelf === 'function'
@@ -51753,9 +52218,10 @@ function createBookShelfCardRenderer(deps) {
       : null;
 
     const resolvedCards = [];
-    for (const tag of tags) {
+    for (let tagIdx = 0; tagIdx < tags.length; tagIdx++) {
+      const tag = tags[tagIdx];
       const items = bookShelfCardResolveItems(tag, floorShelf);
-      if (items.length) resolvedCards.push({ tag, items });
+      if (items.length) resolvedCards.push({ tag, items, tagIdx });
     }
 
     const fontScale = typeof resolveFontScale === 'function' ? resolveFontScale() : 1;
@@ -51767,15 +52233,22 @@ function createBookShelfCardRenderer(deps) {
       : '';
     const prevSig = mesText.getAttribute?.('data-aw-book-shelf-sig') || '';
 
+    const cleanResiduals = (targetTags, insertNodes = []) => bookTagCleanResidualsInDom(mesText, targetTags, {
+      doc: TF.doc,
+      tagRegex: BOOK_SHELF_TAG_RE,
+      standaloneTagRe: BOOK_SHELF_STANDALONE_RE,
+      isNodeSkipped,
+      insertNodes,
+      allowTitleFragments: false
+    });
+
     if (!resolvedCards.length) {
-      if (existingCards.length || prevSig || domLiteralEls.length || tags.length) {
+      if (existingCards.length || prevSig || allLiteralEls.length || tags.length) {
         TF.mutating = true;
         try {
-          existingCards.forEach(removeDomNode);
-          domLiteralEls.forEach(removeDomNode);
-          if (tags.length) {
-            bookShelfCardCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode });
-          }
+          existingCards.forEach(bookTagRemoveDomNode);
+          allLiteralEls.forEach(bookTagRemoveDomNode);
+          if (tags.length) cleanResiduals(tags);
           mesText.removeAttribute?.('data-aw-book-shelf-sig');
         } finally {
           TF.mutating = false;
@@ -51784,59 +52257,43 @@ function createBookShelfCardRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingCards.length === resolvedCards.length && !domLiteralEls.length) {
+    if (prevSig === sig && existingCards.length === resolvedCards.length && !allLiteralEls.length) {
       return;
     }
-
-    const htmlToNode = htmlStr => {
-      if (!htmlStr) return null;
-      const box = TF.doc.createElement('div');
-      box.innerHTML = htmlStr;
-      return box.firstElementChild || box.firstChild || null;
-    };
-
-    const appendBeforeProtectedTail = cardNode => {
-      if (!cardNode) return;
-      const kids = Array.from(mesText.children || []);
-      const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
-      if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
-        mesText.insertBefore(cardNode, tailAnchor);
-      } else {
-        mesText.appendChild(cardNode);
-      }
-    };
 
     TF.mutating = true;
     try {
       const mountedNodes = [];
+      const consumedLiteralEls = new Set();
+
       for (let i = 0; i < resolvedCards.length; i++) {
-        const { tag, items } = resolvedCards[i];
-        const cardNode = htmlToNode(bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
+        const { tag, items, tagIdx } = resolvedCards[i];
+        const cardNode = bookTagHtmlToNode(TF.doc, bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
         if (!cardNode) continue;
         cardNode.style?.setProperty?.('--aw-font-scale', String(fontScale));
-        const litEl = domLiteralEls[i];
+        const litEl = bookTagMatchLiteralElement(nonEmptyLiteralEls, consumedLiteralEls, tagIdx, tag.rawBody);
         const prevCard = existingCards[i];
         if (litEl && (litEl.parentNode || litEl.parentElement)) {
-          const p = litEl.parentNode || litEl.parentElement;
-          p.insertBefore(cardNode, litEl);
-          removeDomNode(litEl);
-          if (prevCard && prevCard !== litEl) removeDomNode(prevCard);
+          bookTagReplaceLiteralElement(TF.doc, litEl, mesText, [cardNode], isNodeSkipped);
+          if (prevCard && prevCard !== litEl) bookTagRemoveDomNode(prevCard);
         } else if (prevCard && (prevCard.parentNode || prevCard.parentElement)) {
           const p = prevCard.parentNode || prevCard.parentElement;
           p.insertBefore(cardNode, prevCard);
-          removeDomNode(prevCard);
-        } else if (!bookShelfCardCleanResidualsInDom(mesText, [tag], { isNodeSkipped, removeDomNode, insertCard: cardNode })) {
-          appendBeforeProtectedTail(cardNode);
+          bookTagRemoveDomNode(prevCard);
+        } else if (!cleanResiduals([tag], [cardNode])) {
+          bookTagAppendBeforeProtectedTail(mesText, cardNode);
         }
         mountedNodes.push(cardNode);
       }
-      for (let j = resolvedCards.length; j < existingCards.length; j++) removeDomNode(existingCards[j]);
-      for (let j = resolvedCards.length; j < domLiteralEls.length; j++) removeDomNode(domLiteralEls[j]);
+
+      for (let j = resolvedCards.length; j < existingCards.length; j++) bookTagRemoveDomNode(existingCards[j]);
+      for (const el of allLiteralEls) {
+        if (!consumedLiteralEls.has(el)) bookTagRemoveDomNode(el);
+      }
+
       const resolvedTags = new Set(resolvedCards.map(c => c.tag));
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
-      if (droppedTags.length) {
-        bookShelfCardCleanResidualsInDom(mesText, droppedTags, { isNodeSkipped, removeDomNode });
-      }
+      if (droppedTags.length) cleanResiduals(droppedTags);
 
       mesText.setAttribute?.('data-aw-book-shelf-sig', sig);
       for (const node of mountedNodes) {
@@ -51857,7 +52314,7 @@ function createBookShelfCardRenderer(deps) {
 
 // ---- ui/units/bookReadBannerUnit.js ----
 const BOOK_READ_TAG_RE = /<world_book_read\b[^>]*>([\s\S]*?)<\/world_book_read\s*>|&lt;world_book_read\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_read\s*&gt;/gi;
-const BOOK_READ_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
+const BOOK_READ_STANDALONE_RE = /^(?:<world_book_read\b[\s\S]*<\/world_book_read\s*>|&lt;world_book_read\b[\s\S]*&lt;\/world_book_read\s*&gt;)$/i;
 
 function bookReadBannerNormalizeTitle(raw) {
   const s = String(raw || '').normalize('NFKC').trim();
@@ -51870,24 +52327,13 @@ function bookReadBannerNormalizeTitle(raw) {
     .trim();
 }
 
-function bookReadBannerCleanText(raw) {
-  return String(raw || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?(?:p|div|li|span|strong|em|b|i)\b[^>]*>/gi, '')
-    .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .trim();
-}
-
 function bookReadBannerParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_READ_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_READ_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';
-    const body = bookReadBannerCleanText(rawBody);
+    const body = bookTagCleanText(rawBody);
     if (!body) continue;
     const titles = [];
     for (const line of body.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
@@ -51909,7 +52355,8 @@ function bookReadBannerParseTags(rawText) {
       ...uniqueTitles,
       ...uniqueTitles.map(t => `《${t}》`)
     ].filter(Boolean))];
-    out.push({ titles: uniqueTitles, residues, rawBody: body });
+    const anchors = bookTagExtractAnchors(cleanedSource, m.index ?? 0, m[0].length);
+    out.push({ titles: uniqueTitles, residues, rawBody: body, ...anchors });
   }
   return out;
 }
@@ -51999,175 +52446,19 @@ function bookReadBannerWireEvents(bannerNode, { opts } = {}) {
   };
 }
 
-function bookReadBannerCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode, insertNodes } = {}) {
-  if (!mesText || !Array.isArray(tags) || !tags.length) return false;
-  const exactSet = new Set();
-  const tailFragments = [];
-  for (const tag of tags) {
-    if (!tag) continue;
-    for (const r of (tag.residues || [])) {
-      const s = String(r || '').trim();
-      if (s) exactSet.add(s);
-    }
-    const rawBody = String(tag.rawBody || '').trim();
-    if (rawBody) tailFragments.push(rawBody);
-    for (const t of (tag.titles || [])) {
-      if (t) {
-        tailFragments.push(`《${t}》`);
-        tailFragments.push(t);
-      }
-    }
-  }
-  const uniqueFragments = [...new Set(tailFragments.filter(Boolean))].sort((a, b) => b.length - a.length);
-  const nodesToInsert = Array.isArray(insertNodes) ? insertNodes.filter(Boolean) : (insertNodes ? [insertNodes] : []);
-  let inserted = false;
-  let cleanedCount = 0;
-  const maxCleanCount = Math.max(1, tags.length);
-
-  const insertAllBefore = (parent, refNode) => {
-    if (!nodesToInsert.length || inserted || !parent) return;
-    for (const n of nodesToInsert) {
-      if (refNode) parent.insertBefore(n, refNode);
-      else parent.appendChild(n);
-    }
-    inserted = true;
-  };
-
-  const isStandaloneLineMatch = text => {
-    const trimmed = String(text || '').trim();
-    if (!trimmed) return false;
-    if (/^(?:<world_book_read\b[\s\S]*<\/world_book_read\s*>|&lt;world_book_read\b[\s\S]*&lt;\/world_book_read\s*&gt;)$/i.test(trimmed)) return true;
-    return exactSet.has(trimmed);
-  };
-
-  const tryRemoveEmptyBlock = el => {
-    if (!el || el === mesText || el.nodeType !== 1) return;
-    if (isNodeSkipped(el, mesText)) return;
-    const tagName = String(el.tagName || '').toUpperCase();
-    if (!['P', 'DIV', 'SPAN'].includes(tagName)) return;
-    const hasRichChild = el.children && el.children.length > 0;
-    if (!hasRichChild && !String(el.textContent || '').trim()) {
-      removeDomNode(el);
-    }
-  };
-
-  const visit = node => {
-    if (!node || cleanedCount >= maxCleanCount) return;
-    if (node !== mesText && node.nodeType === 1) {
-      if (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText)) return;
-    }
-    if (node.nodeType === 3) {
-      const rawVal = String(node.nodeValue || '');
-      const trimmed = rawVal.trim();
-      if (!trimmed) return;
-      const parent = node.parentNode;
-      if (!parent) return;
-
-      if (isStandaloneLineMatch(trimmed)) {
-        const siblings = parent.childNodes ? Array.from(parent.childNodes) : [];
-        const hasOtherText = siblings.some(s => {
-          if (s === node) return false;
-          if (s.nodeType === 1 && String(s.tagName || '').toUpperCase() === 'BR') return false;
-          if (s.nodeType === 1 && s.getAttribute?.('data-aw-ignore') === '1') return false;
-          return Boolean(String(s.textContent || '').trim());
-        });
-        if (!hasOtherText || /^(?:<world_book_read\b|&lt;world_book_read\b)/i.test(trimmed)) {
-          if (!hasOtherText && parent !== mesText && parent.parentNode) {
-            insertAllBefore(parent.parentNode, parent);
-          } else {
-            insertAllBefore(parent, node);
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-          cleanedCount++;
-          return;
-        }
-      }
-
-      let nextVal = rawVal.replace(BOOK_READ_TAG_RE, '');
-      if (nextVal === rawVal) {
-        const lines = nextVal.split(/\r?\n/);
-        if (lines.length > 1 && isStandaloneLineMatch(lines[lines.length - 1])) {
-          nextVal = lines.slice(0, -1).join('\n');
-        } else {
-          for (const frag of uniqueFragments) {
-            const trimmedEnd = nextVal.trimEnd();
-            if (trimmedEnd.endsWith(frag) && trimmedEnd.length > frag.length) {
-              const prefix = trimmedEnd.slice(0, trimmedEnd.length - frag.length);
-              if (/[\n。！？!?…」』”’]$/.test(prefix)) {
-                nextVal = prefix.replace(/[ \t]+$/, '');
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      if (nextVal !== rawVal) {
-        cleanedCount++;
-        if (!nextVal.trim()) {
-          if (parent !== mesText && parent.parentNode) {
-            insertAllBefore(parent.parentNode, parent);
-          } else {
-            insertAllBefore(parent, node);
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-        } else {
-          node.nodeValue = nextVal;
-          if (parent === mesText) {
-            insertAllBefore(parent, node.nextSibling || null);
-          } else if (parent.parentNode) {
-            insertAllBefore(parent.parentNode, parent.nextSibling || null);
-          }
-        }
-      }
-      return;
-    }
-    const kids = node.childNodes ? Array.from(node.childNodes) : [];
-    for (let i = kids.length - 1; i >= 0; i--) visit(kids[i]);
-  };
-
-  visit(mesText);
-  return inserted;
-}
-
 function createBookReadBannerRenderer(deps) {
   const { TF, opts, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
   function renderBookReadBannersInMesText(mesText, streamingChecked = false) {
     if (!mesText || !TF.doc) return;
-    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
-    if (!streamingChecked) {
-      const streaming = readMesTextStreaming(mesText);
-      if (streaming.active) return;
-    }
-    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
-    const rawMesId = idWrap?.getAttribute?.('mesid');
-    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
-    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
-    const floorNum = hasFloorId ? parsedFloor : 0;
-
-    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
-    if (rawLookup?.skip) return;
+    const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
+    if (floorCtx.skip) return;
+    const { floorNum, rawSource } = floorCtx;
 
     const existingBanners = typeof mesText.querySelectorAll === 'function'
       ? Array.from(mesText.querySelectorAll('[data-aw-book-read="1"], .aw-book-read-banner'))
       : [];
-
-    const removeDomNode = node => {
-      if (!node) return;
-      const parent = node.parentNode || node.parentElement;
-      if (parent && typeof parent.removeChild === 'function') parent.removeChild(node);
-      else if (typeof node.remove === 'function') node.remove();
-    };
-
-    const rawSource = typeof rawLookup?.text === 'string' ? rawLookup.text : '';
-    const domLiteralEls = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('world_book_read')).filter(el => !isNodeSkipped(el, mesText))
-      : [];
-    const literalChunks = domLiteralEls.map(el => `<world_book_read>${el.textContent || ''}</world_book_read>`).join('\n');
+    const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_read', isNodeSkipped);
     const tags = bookReadBannerParseTags(rawSource || literalChunks);
 
     const api = opts?.api;
@@ -52178,7 +52469,8 @@ function createBookReadBannerRenderer(deps) {
     const resolvedGroups = [];
     const resolvedItemsFlat = [];
     const seenBookIds = new Set();
-    for (const tag of tags) {
+    for (let tagIdx = 0; tagIdx < tags.length; tagIdx++) {
+      const tag = tags[tagIdx];
       const items = bookReadBannerResolveTagItems(tag, { api, floorNum, floorShelf })
         .filter(item => {
           const key = String(item.id || item.name);
@@ -52187,7 +52479,7 @@ function createBookReadBannerRenderer(deps) {
           return true;
         });
       if (items.length) {
-        resolvedGroups.push({ tag, items });
+        resolvedGroups.push({ tag, items, tagIdx });
         resolvedItemsFlat.push(...items);
       }
     }
@@ -52199,15 +52491,22 @@ function createBookReadBannerRenderer(deps) {
       : '';
     const prevSig = mesText.getAttribute?.('data-aw-book-read-sig') || '';
 
+    const cleanResiduals = (targetTags, insertNodes = []) => bookTagCleanResidualsInDom(mesText, targetTags, {
+      doc: TF.doc,
+      tagRegex: BOOK_READ_TAG_RE,
+      standaloneTagRe: BOOK_READ_STANDALONE_RE,
+      isNodeSkipped,
+      insertNodes,
+      allowTitleFragments: true
+    });
+
     if (!resolvedItemsFlat.length) {
-      if (existingBanners.length || prevSig || domLiteralEls.length || tags.length) {
+      if (existingBanners.length || prevSig || allLiteralEls.length || tags.length) {
         TF.mutating = true;
         try {
-          existingBanners.forEach(removeDomNode);
-          domLiteralEls.forEach(removeDomNode);
-          if (tags.length) {
-            bookReadBannerCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode });
-          }
+          existingBanners.forEach(bookTagRemoveDomNode);
+          allLiteralEls.forEach(bookTagRemoveDomNode);
+          if (tags.length) cleanResiduals(tags);
           mesText.removeAttribute?.('data-aw-book-read-sig');
         } finally {
           TF.mutating = false;
@@ -52216,72 +52515,51 @@ function createBookReadBannerRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingBanners.length === resolvedItemsFlat.length && !domLiteralEls.length) {
+    if (prevSig === sig && existingBanners.length === resolvedItemsFlat.length && !allLiteralEls.length) {
       return;
     }
-
-    const htmlToNode = htmlStr => {
-      if (!htmlStr) return null;
-      const box = TF.doc.createElement('div');
-      box.innerHTML = htmlStr;
-      return box.firstElementChild || box.firstChild || null;
-    };
-
-    const appendBeforeProtectedTail = bannerNode => {
-      if (!bannerNode) return;
-      const kids = Array.from(mesText.children || []);
-      const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
-      if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
-        mesText.insertBefore(bannerNode, tailAnchor);
-      } else {
-        mesText.appendChild(bannerNode);
-      }
-    };
 
     TF.mutating = true;
     try {
       const mountedNodes = [];
+      const consumedLiteralEls = new Set();
       let prevIdx = 0;
-      for (let gIdx = 0; gIdx < resolvedGroups.length; gIdx++) {
-        const { tag, items } = resolvedGroups[gIdx];
+
+      for (const { tag, items, tagIdx } of resolvedGroups) {
         const groupNodes = items.map(item => {
-          const node = htmlToNode(bookReadBannerBuildHtml(item));
+          const node = bookTagHtmlToNode(TF.doc, bookReadBannerBuildHtml(item));
           if (node) node.style?.setProperty?.('--aw-font-scale', String(fontScale));
           return node;
         }).filter(Boolean);
         if (!groupNodes.length) continue;
 
-        const litEl = domLiteralEls[gIdx];
+        const litEl = bookTagMatchLiteralElement(nonEmptyLiteralEls, consumedLiteralEls, tagIdx, tag.rawBody);
         const prevAnchor = existingBanners[prevIdx];
         if (litEl && (litEl.parentNode || litEl.parentElement)) {
-          const p = litEl.parentNode || litEl.parentElement;
-          for (const n of groupNodes) p.insertBefore(n, litEl);
-          removeDomNode(litEl);
+          bookTagReplaceLiteralElement(TF.doc, litEl, mesText, groupNodes, isNodeSkipped);
           for (let k = 0; k < groupNodes.length && prevIdx < existingBanners.length; k++, prevIdx++) {
-            if (existingBanners[prevIdx] && existingBanners[prevIdx] !== litEl) removeDomNode(existingBanners[prevIdx]);
+            if (existingBanners[prevIdx] && existingBanners[prevIdx] !== litEl) bookTagRemoveDomNode(existingBanners[prevIdx]);
           }
         } else if (prevAnchor && (prevAnchor.parentNode || prevAnchor.parentElement)) {
           const p = prevAnchor.parentNode || prevAnchor.parentElement;
           for (const n of groupNodes) p.insertBefore(n, prevAnchor);
           for (let k = 0; k < groupNodes.length && prevIdx < existingBanners.length; k++, prevIdx++) {
-            removeDomNode(existingBanners[prevIdx]);
+            bookTagRemoveDomNode(existingBanners[prevIdx]);
           }
-        } else {
-          if (!bookReadBannerCleanResidualsInDom(mesText, [tag], { isNodeSkipped, removeDomNode, insertNodes: groupNodes })) {
-            for (const n of groupNodes) appendBeforeProtectedTail(n);
-          }
+        } else if (!cleanResiduals([tag], groupNodes)) {
+          for (const n of groupNodes) bookTagAppendBeforeProtectedTail(mesText, n);
         }
         mountedNodes.push(...groupNodes);
       }
 
-      for (let j = prevIdx; j < existingBanners.length; j++) removeDomNode(existingBanners[j]);
-      for (let j = resolvedGroups.length; j < domLiteralEls.length; j++) removeDomNode(domLiteralEls[j]);
+      for (let j = prevIdx; j < existingBanners.length; j++) bookTagRemoveDomNode(existingBanners[j]);
+      for (const el of allLiteralEls) {
+        if (!consumedLiteralEls.has(el)) bookTagRemoveDomNode(el);
+      }
 
       const resolvedTags = new Set(resolvedGroups.map(g => g.tag));
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
-      if (droppedTags.length) {
-        bookReadBannerCleanResidualsInDom(mesText, droppedTags, { isNodeSkipped, removeDomNode });
-      }
+      if (droppedTags.length) cleanResiduals(droppedTags);
 
       mesText.setAttribute?.('data-aw-book-read-sig', sig);
       for (const node of mountedNodes) {
@@ -68948,7 +69226,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const syncManifestCodexPages = () => pageRegistry.syncManifestPages();
   function renderCodexModal(forceRebuild) {
     if (!UI.codexOpen) {
-      const cm = UI.codexModal; if (!cm) return;
+      UI._codexHeroDeferred = false; const cm = UI.codexModal; if (!cm) return;
       pageRegistry.resetEphemeralPeeks(); pageRegistry.runLifecycleHook('clearCreaturePeek');
       if (pageRegistry.getPage(cm._awShell?.domain)?.capabilities?.includes('creatureLightbox')) { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
       cm.style.display = 'none'; return;

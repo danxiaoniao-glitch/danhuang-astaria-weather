@@ -1,26 +1,29 @@
 const { esc } = require('../host/domUtils');
 const { renderUiIcon } = require('../../icons');
+const {
+  BOOK_TAG_STRIP_HIDDEN_RE,
+  bookTagCleanText,
+  bookTagExtractAnchors,
+  bookTagRemoveDomNode,
+  bookTagHtmlToNode,
+  bookTagAppendBeforeProtectedTail,
+  bookTagReadFloorContext,
+  bookTagCollectLiteralElements,
+  bookTagMatchLiteralElement,
+  bookTagReplaceLiteralElement,
+  bookTagCleanResidualsInDom
+} = require('./bookTagDomUnit');
 
 const BOOK_SHELF_TAG_RE = /<world_book_shelf\b[^>]*>([\s\S]*?)<\/world_book_shelf\s*>|&lt;world_book_shelf\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_shelf\s*&gt;/gi;
-const BOOK_SHELF_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|world_book_shop|book_shop_prompt|world_books|script|style)\s*>/gi;
-
-function bookShelfCardCleanText(raw) {
-  return String(raw || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?(?:p|div|li|span|strong|em|b|i)\b[^>]*>/gi, '')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .trim();
-}
+const BOOK_SHELF_STANDALONE_RE = /^(?:<world_book_shelf\b[\s\S]*<\/world_book_shelf\s*>|&lt;world_book_shelf\b[\s\S]*&lt;\/world_book_shelf\s*&gt;)$/i;
 
 function bookShelfCardParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_SHELF_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_SHELF_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';
-    const body = bookShelfCardCleanText(rawBody);
+    const body = bookTagCleanText(rawBody);
     if (!body) continue;
     const titleMatches = [...body.matchAll(/《([^《》\r\n]{1,60})》/g)].map(x => String(x[1] || '').trim()).filter(Boolean);
     const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -37,7 +40,8 @@ function bookShelfCardParseTags(rawText) {
       mentionedTitles = [...new Set(lines.slice(1).map(s => s.replace(/^[-•·*\d.、\s]+/, '').trim()).filter(Boolean))];
     }
     const residues = [...new Set([body, rawBody.trim(), sceneName, ...lines].filter(Boolean))];
-    out.push({ sceneName, mentionedTitles, residues, rawBody: body });
+    const anchors = bookTagExtractAnchors(cleanedSource, m.index ?? 0, m[0].length);
+    out.push({ sceneName, mentionedTitles, residues, rawBody: body, ...anchors });
   }
   return out;
 }
@@ -220,166 +224,19 @@ function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {})
   });
 }
 
-function bookShelfCardCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode, insertCard } = {}) {
-  if (!mesText || !Array.isArray(tags) || !tags.length) return false;
-  const exactSet = new Set();
-  const tailFragments = [];
-  for (const tag of tags) {
-    if (!tag) continue;
-    for (const r of (tag.residues || [])) {
-      const s = String(r || '').trim();
-      if (s) exactSet.add(s);
-    }
-    const rawBody = String(tag.rawBody || '').trim();
-    if (rawBody) tailFragments.push(rawBody);
-  }
-  tailFragments.sort((a, b) => b.length - a.length);
-  let inserted = false;
-
-  const isStandaloneLineMatch = text => {
-    const trimmed = String(text || '').trim();
-    if (!trimmed) return false;
-    if (/^<world_book_shelf\b[\s\S]*<\/world_book_shelf\s*>$/i.test(trimmed)) return true;
-    return exactSet.has(trimmed);
-  };
-
-  const tryRemoveEmptyBlock = el => {
-    if (!el || el === mesText || el.nodeType !== 1) return;
-    if (isNodeSkipped(el, mesText)) return;
-    const tagName = String(el.tagName || '').toUpperCase();
-    if (!['P', 'DIV', 'SPAN'].includes(tagName)) return;
-    const hasRichChild = el.children && el.children.length > 0;
-    if (!hasRichChild && !String(el.textContent || '').trim()) {
-      removeDomNode(el);
-    }
-  };
-
-  const visit = node => {
-    if (!node) return;
-    if (node !== mesText && node.nodeType === 1) {
-      if (node.getAttribute?.('data-aw-ignore') === '1' || isNodeSkipped(node, mesText)) return;
-    }
-    if (node.nodeType === 3) {
-      const rawVal = String(node.nodeValue || '');
-      const trimmed = rawVal.trim();
-      if (!trimmed) return;
-      const parent = node.parentNode;
-      if (!parent) return;
-
-      if (isStandaloneLineMatch(trimmed)) {
-        const siblings = parent.childNodes ? Array.from(parent.childNodes) : [];
-        const hasOtherText = siblings.some(s => {
-          if (s === node) return false;
-          if (s.nodeType === 1 && String(s.tagName || '').toUpperCase() === 'BR') return false;
-          if (s.nodeType === 1 && (s.getAttribute?.('data-aw-book-shelf') === '1' || s.getAttribute?.('data-aw-ignore') === '1')) return false;
-          return Boolean(String(s.textContent || '').trim());
-        });
-        if (!hasOtherText || /^<world_book_shelf\b/i.test(trimmed) || trimmed.includes('｜') || trimmed.includes('|')) {
-          if (insertCard && !inserted) {
-            if (!hasOtherText && parent !== mesText && parent.parentNode) {
-              parent.parentNode.insertBefore(insertCard, parent);
-            } else {
-              parent.insertBefore(insertCard, node);
-            }
-            inserted = true;
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-          return;
-        }
-      }
-
-      let nextVal = rawVal.replace(BOOK_SHELF_TAG_RE, '');
-      const lines = nextVal.split(/\r?\n/);
-      if (lines.length > 1) {
-        const keptLines = lines.filter(line => !isStandaloneLineMatch(line));
-        if (keptLines.length !== lines.length) {
-          nextVal = keptLines.join('\n');
-        }
-      }
-      for (const frag of tailFragments) {
-        if (!frag) continue;
-        const trimmedEnd = nextVal.trimEnd();
-        if (trimmedEnd.endsWith(frag) && trimmedEnd.length > frag.length) {
-          const prefix = trimmedEnd.slice(0, trimmedEnd.length - frag.length);
-          const boundaryOk = /[\s。！？!?…」』》”’\.\n]$/.test(prefix);
-          const strongFrag = frag.includes('｜') || frag.includes('|') || frag.includes('《');
-          if (boundaryOk && (strongFrag || prefix.endsWith('\n') || /[。！？!?…」』》”’]$/.test(prefix))) {
-            nextVal = prefix.replace(/[ \t]+$/, '');
-          }
-        }
-      }
-      if (nextVal !== rawVal) {
-        if (!nextVal.trim()) {
-          if (insertCard && !inserted) {
-            if (parent !== mesText && parent.parentNode) {
-              parent.parentNode.insertBefore(insertCard, parent);
-            } else {
-              parent.insertBefore(insertCard, node);
-            }
-            inserted = true;
-          }
-          removeDomNode(node);
-          tryRemoveEmptyBlock(parent);
-        } else {
-          node.nodeValue = nextVal;
-          if (insertCard && !inserted && parent.parentNode) {
-            if (parent === mesText) {
-              if (node.nextSibling) parent.insertBefore(insertCard, node.nextSibling);
-              else parent.appendChild(insertCard);
-            } else if (parent.nextSibling) {
-              parent.parentNode.insertBefore(insertCard, parent.nextSibling);
-            } else {
-              parent.parentNode.appendChild(insertCard);
-            }
-            inserted = true;
-          }
-        }
-      }
-      return;
-    }
-    const kids = node.childNodes ? Array.from(node.childNodes) : [];
-    for (let i = kids.length - 1; i >= 0; i--) visit(kids[i]);
-  };
-  visit(mesText);
-  return inserted;
-}
-
 function createBookShelfCardRenderer(deps) {
   const { TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
   function renderBookShelfCardsInMesText(mesText, streamingChecked = false) {
     if (!mesText || !TF.doc) return;
-    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
-    if (!streamingChecked) {
-      const streaming = readMesTextStreaming(mesText);
-      if (streaming.active) return;
-    }
-    const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
-    const rawMesId = idWrap?.getAttribute?.('mesid');
-    const parsedFloor = rawMesId != null && String(rawMesId).trim() !== '' ? Number(rawMesId) : NaN;
-    const hasFloorId = Number.isInteger(parsedFloor) && parsedFloor >= 0;
-    const floorNum = hasFloorId ? parsedFloor : 0;
-
-    const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
-    if (rawLookup?.skip) return;
+    const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
+    if (floorCtx.skip) return;
+    const { floorNum, rawSource } = floorCtx;
 
     const existingCards = typeof mesText.querySelectorAll === 'function'
       ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]'))
       : [];
-
-    const removeDomNode = node => {
-      if (!node) return;
-      if (typeof node.remove === 'function') node.remove();
-      else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
-    };
-
-    const rawSource = typeof rawLookup?.text === 'string' ? rawLookup.text : '';
-    const domLiteralEls = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('world_book_shelf')).filter(el => !isNodeSkipped(el, mesText))
-      : [];
-    const literalChunks = domLiteralEls.map(el => `<world_book_shelf>${el.textContent || ''}</world_book_shelf>`).join('\n');
+    const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_shelf', isNodeSkipped);
     const tags = bookShelfCardParseTags(rawSource || literalChunks);
 
     const floorShelf = tags.length && typeof opts?.api?.codex?.getFloorBookShelf === 'function'
@@ -390,9 +247,10 @@ function createBookShelfCardRenderer(deps) {
       : null;
 
     const resolvedCards = [];
-    for (const tag of tags) {
+    for (let tagIdx = 0; tagIdx < tags.length; tagIdx++) {
+      const tag = tags[tagIdx];
       const items = bookShelfCardResolveItems(tag, floorShelf);
-      if (items.length) resolvedCards.push({ tag, items });
+      if (items.length) resolvedCards.push({ tag, items, tagIdx });
     }
 
     const fontScale = typeof resolveFontScale === 'function' ? resolveFontScale() : 1;
@@ -404,15 +262,22 @@ function createBookShelfCardRenderer(deps) {
       : '';
     const prevSig = mesText.getAttribute?.('data-aw-book-shelf-sig') || '';
 
+    const cleanResiduals = (targetTags, insertNodes = []) => bookTagCleanResidualsInDom(mesText, targetTags, {
+      doc: TF.doc,
+      tagRegex: BOOK_SHELF_TAG_RE,
+      standaloneTagRe: BOOK_SHELF_STANDALONE_RE,
+      isNodeSkipped,
+      insertNodes,
+      allowTitleFragments: false
+    });
+
     if (!resolvedCards.length) {
-      if (existingCards.length || prevSig || domLiteralEls.length || tags.length) {
+      if (existingCards.length || prevSig || allLiteralEls.length || tags.length) {
         TF.mutating = true;
         try {
-          existingCards.forEach(removeDomNode);
-          domLiteralEls.forEach(removeDomNode);
-          if (tags.length) {
-            bookShelfCardCleanResidualsInDom(mesText, tags, { isNodeSkipped, removeDomNode });
-          }
+          existingCards.forEach(bookTagRemoveDomNode);
+          allLiteralEls.forEach(bookTagRemoveDomNode);
+          if (tags.length) cleanResiduals(tags);
           mesText.removeAttribute?.('data-aw-book-shelf-sig');
         } finally {
           TF.mutating = false;
@@ -421,59 +286,43 @@ function createBookShelfCardRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingCards.length === resolvedCards.length && !domLiteralEls.length) {
+    if (prevSig === sig && existingCards.length === resolvedCards.length && !allLiteralEls.length) {
       return;
     }
-
-    const htmlToNode = htmlStr => {
-      if (!htmlStr) return null;
-      const box = TF.doc.createElement('div');
-      box.innerHTML = htmlStr;
-      return box.firstElementChild || box.firstChild || null;
-    };
-
-    const appendBeforeProtectedTail = cardNode => {
-      if (!cardNode) return;
-      const kids = Array.from(mesText.children || []);
-      const tailAnchor = kids.find(ch => ch.classList?.contains?.('TH-render') || ch.classList?.contains?.('TH-collapse-code-block-button'));
-      if (tailAnchor && tailAnchor.parentNode === mesText && typeof mesText.insertBefore === 'function') {
-        mesText.insertBefore(cardNode, tailAnchor);
-      } else {
-        mesText.appendChild(cardNode);
-      }
-    };
 
     TF.mutating = true;
     try {
       const mountedNodes = [];
+      const consumedLiteralEls = new Set();
+
       for (let i = 0; i < resolvedCards.length; i++) {
-        const { tag, items } = resolvedCards[i];
-        const cardNode = htmlToNode(bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
+        const { tag, items, tagIdx } = resolvedCards[i];
+        const cardNode = bookTagHtmlToNode(TF.doc, bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
         if (!cardNode) continue;
         cardNode.style?.setProperty?.('--aw-font-scale', String(fontScale));
-        const litEl = domLiteralEls[i];
+        const litEl = bookTagMatchLiteralElement(nonEmptyLiteralEls, consumedLiteralEls, tagIdx, tag.rawBody);
         const prevCard = existingCards[i];
         if (litEl && (litEl.parentNode || litEl.parentElement)) {
-          const p = litEl.parentNode || litEl.parentElement;
-          p.insertBefore(cardNode, litEl);
-          removeDomNode(litEl);
-          if (prevCard && prevCard !== litEl) removeDomNode(prevCard);
+          bookTagReplaceLiteralElement(TF.doc, litEl, mesText, [cardNode], isNodeSkipped);
+          if (prevCard && prevCard !== litEl) bookTagRemoveDomNode(prevCard);
         } else if (prevCard && (prevCard.parentNode || prevCard.parentElement)) {
           const p = prevCard.parentNode || prevCard.parentElement;
           p.insertBefore(cardNode, prevCard);
-          removeDomNode(prevCard);
-        } else if (!bookShelfCardCleanResidualsInDom(mesText, [tag], { isNodeSkipped, removeDomNode, insertCard: cardNode })) {
-          appendBeforeProtectedTail(cardNode);
+          bookTagRemoveDomNode(prevCard);
+        } else if (!cleanResiduals([tag], [cardNode])) {
+          bookTagAppendBeforeProtectedTail(mesText, cardNode);
         }
         mountedNodes.push(cardNode);
       }
-      for (let j = resolvedCards.length; j < existingCards.length; j++) removeDomNode(existingCards[j]);
-      for (let j = resolvedCards.length; j < domLiteralEls.length; j++) removeDomNode(domLiteralEls[j]);
+
+      for (let j = resolvedCards.length; j < existingCards.length; j++) bookTagRemoveDomNode(existingCards[j]);
+      for (const el of allLiteralEls) {
+        if (!consumedLiteralEls.has(el)) bookTagRemoveDomNode(el);
+      }
+
       const resolvedTags = new Set(resolvedCards.map(c => c.tag));
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
-      if (droppedTags.length) {
-        bookShelfCardCleanResidualsInDom(mesText, droppedTags, { isNodeSkipped, removeDomNode });
-      }
+      if (droppedTags.length) cleanResiduals(droppedTags);
 
       mesText.setAttribute?.('data-aw-book-shelf-sig', sig);
       for (const node of mountedNodes) {
@@ -498,8 +347,6 @@ module.exports = {
   bookShelfCardBuildHtml,
   bookShelfCardWireEvents,
   bookShelfCardActionPhrase,
-  bookShelfCardToggleDraftPhrase,
   bookShelfCardRetractDraftForIntent,
-  bookShelfCardCleanResidualsInDom,
   createBookShelfCardRenderer
 };
