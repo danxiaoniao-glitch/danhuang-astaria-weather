@@ -45,6 +45,26 @@ test('daily and news turns inject a bounded, named background without a random o
   }
 });
 
+test('Valencia uses the mounted commission roster only in the regional background, never as a discovery', async () => {
+  const originalPack = worldbook.some(row => row.comment === '[DLC][天气][世界天象总览] v2.1.4');
+  const { vars, api } = await ecologyWire({ books: worldbook, location: '瓦伦蒂亚内城', message: '来一份冒险委托' });
+  const text = vars.astaria_creature_inject.text;
+  const lines = roster(text).split('\n').filter(line => /^- \d+\. .*；Tier /.test(line));
+  assert.equal(lines.length, originalPack ? 1 : 3);
+  const outside = lines.filter(line => line.includes('城外·'));
+  assert.equal(outside.length, originalPack ? 0 : 3);
+  const catalog = api.domains.getCatalog('creature').all;
+  const codex = api.codex.getDomainCodex('creature');
+  for (const line of outside) {
+    const name = line.split('｜')[1].split('；')[0];
+    const entry = catalog.find(row => row.name === name);
+    assert.ok(entry && entry.v2GeoScope.places.length === 0);
+    assert.ok(!codex.unlocked[entry.codexId]);
+    assert.ok(!text.split(marker)[0].includes(name));
+  }
+  assert.deepEqual(woke(vars), []);
+});
+
 test('four named monsters plus a plant deliver 2+1 inside the default 800-token incremental budget and retain receipts', async () => {
   const { vars, api } = await ecologyWire({ message: '打听云帆信鸥、暴潮海龙、月之麋鹿、诺斯加德大雪熊和迷迭香。' });
   const text = vars.astaria_creature_inject.text, material = vars.astaria_inject_material.text;

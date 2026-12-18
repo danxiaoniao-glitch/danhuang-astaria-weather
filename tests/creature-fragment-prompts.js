@@ -1,6 +1,7 @@
 const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS, extractPublicAppearance } = require('../src/creatures');
-const { buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent, buildCreatureEcologySlice, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureSelectRemoteHook } = require('../src/creaturePool');
-const { CREATURE_ECOLOGY_DYNAMIC_MATRIX } = require('../src/catalog/creatureEcologyCatalog');
+const { computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent, buildCreatureEcologySlice, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureSelectRemoteHook } = require('../src/creaturePool');
+const { CREATURE_ECOLOGY_DYNAMIC_MATRIX, SEASON_NAMES } = require('../src/catalog/creatureEcologyCatalog');
+const { resolveLocation } = require('../src/regions');
 const { existsSync } = require('node:fs');
 const { join } = require('node:path');
 const { readHistoricalWorldbook } = require('./historical-worldbooks');
@@ -130,6 +131,89 @@ function register(test, assert) {
     assert.match(slice, /生态动态切面/);
     assert.match(slice, /可选生态池（14类）/);
     assert.doesNotMatch(slice, /本轮偏好切面：。/);
+  });
+
+  test('Valencia commissions mix all three slots without relaxing eligibility or falling back to companions and landmarks', () => {
+    const site = resolveLocation('瓦伦蒂亚内城');
+    const sub = ['trees_outposts', 'trees_thunder_rot', 'trees_south_coast'];
+    const make = (name, id, extra = {}) => ({ name, tier: 3, codexId: name, v2GeoScope: { subRegionIds: [id] }, ...extra });
+    const wild = sub.map((id, i) => make(`林兽${i}`, id));
+    const local = make('城内兽', site.subRegionId);
+    const draw = (entries, opts = {}) => computeRegionalRumorPool({ entries, contextText: '来一份冒险委托',
+      snapshot: { location: site, time: { seasonIndex: 0 } }, ...opts });
+    for (const contextText of ['委托', '悬赏', '冒险者公会', '行会', '公告栏', '布告栏', '告示板', '任务']) {
+      const rows = draw(wild, { contextText });
+      assert.equal(rows.length, 3);
+      const prompt = buildRegionalRumorPrompt(rows);
+      for (const [i, label] of ['北部', '中部', '南部与沿海'].entries()) {
+        assert.ok(prompt.includes(`. 城外·无尽树海${label}｜林兽${i}；`), prompt);
+      }
+    }
+    const outcomes = new Set();
+    for (let seed = 0; seed < 128; seed++) {
+      const entries = [...wild, local];
+      const rows = draw(entries, { worldSeed: seed });
+      assert.deepEqual(rows, draw(entries, { worldSeed: seed }));
+      assert.equal(new Set(rows.map(row => row.key)).size, 3);
+      outcomes.add(rows.filter(row => !row.local).length);
+    }
+    assert.deepEqual([...outcomes].sort(), [2, 3]);
+    const authored = { name: '手填', authoredGeo: { subRegions: ['无尽树海中部'] } };
+    assert.equal(draw([authored])[0].locationTag, '城外·无尽树海中部');
+    assert.equal(draw([{ ...local, v2GeoScope: { subRegionIds: [sub[2], site.subRegionId] } }])[0].locationTag, '本地');
+    assert.equal(draw([{ ...wild[0], v2GeoScope: { subRegionIds: [sub[2], sub[0]], excludedSubRegionIds: [sub[2]] } }])[0].locationTag, '城外·无尽树海北部');
+    const invalid = [make('伴生', site.subRegionId, { admission: { channel: 'companion' } }),
+      make('休眠', sub[0], { ecologicalProfile: { dormantSeasons: [SEASON_NAMES[0]] } }), make('停用', sub[0], { disabled: true }),
+      make('超阶', sub[1], { tier: 6 }), make('外省', 'trees_valencia'), make('地标', sub[0], { authoredGeo: { places: ['别处'] } }),
+      { ...wild[0], v2GeoScope: { subRegionIds: sub, authoredGeo: { places: ['别处'] } } },
+      { ...wild[1], v2GeoScope: { subRegionIds: sub, places: [{ term: '别处', parents: [] }] } }];
+    assert.deepEqual(draw([...invalid, ...wild, local], { selected: [wild[0]], monsterEntries: [wild[1]],
+      mutedIds: [wild[2].name], poolModes: { [local.name]: 'mute' } }), []);
+    for (const contextText of ['酒馆闲谈', '新闻', '采药', '风闻', '出发']) {
+      assert.ok(draw(wild, { contextText }).every(row => row.locationTag.startsWith('邻近·')));
+    }
+    const wrongRegion = { ...site, regionId: 'augustium' };
+    assert.deepEqual(draw(wild, { snapshot: { location: wrongRegion } }), []);
+  });
+
+  test('Mounted worldbook: Valencia commission tags stay out of street encounters, daily rumors and other cities', () => {
+    const book = require('../worldbooks/世界的世界书.json');
+    const originalPack = Object.values(book.entries).some(row => row.comment === '[DLC][天气][世界天象总览] v2.1.4');
+    const entries = parseCreatureEntries(book);
+    const time = { seasonIndex: 0, month: 1, periodId: 'day', totalDays: 1 };
+    const draw = (snapshot, contextText, worldSeed) => computeRegionalRumorPool({ entries, snapshot, contextText, worldSeed });
+    for (const name of ['瓦伦蒂亚内城', '诺瓦·瓦伦蒂亚城', '瓦伦蒂亚外环']) {
+      const snapshot = { location: resolveLocation(name), time };
+      assert.equal(snapshot.location.subRegionId, 'trees_valencia_city');
+      const outer = name.endsWith('外环');
+      const encounter = computeCreaturePool(entries, snapshot, { enabled: true, msgId: 1, turnIndex: 1, history: [] });
+      assert.equal(encounter.poolGateMode, outer ? 'city' : 'sanctuary');
+      assert.equal(encounter.poolGatePct, outer ? 4 : 0);
+      const daily = draw(snapshot, '出发。', 'daily');
+      assert.equal(daily.length, 2);
+      assert.ok(daily.every(row => row.local));
+      const counts = new Set();
+      for (let i = 0; i < 128; i++) {
+        const rows = draw(snapshot, '来一份冒险委托', `guild-${i}`);
+        assert.equal(rows.length, originalPack ? 1 : 3);
+        assert.doesNotMatch(buildRegionalRumorPrompt(rows), /｜(?:拼接小恐龙|巡林偶|安全鼹鼠|飞雨蜂雀|滑翔鼠|冒险背包|绒球鸟·雷林的模样|林鹿|大南瓜妖|迷咪)；/);
+        for (const row of rows) {
+          assert.equal(row.kind, 'monster');
+          if (row.local) continue;
+          assert.match(row.locationTag, /^城外·无尽树海(?:北部|中部|南部与沿海)$/);
+          assert.equal(row.entry.v2GeoScope.places.length, 0);
+          assert.equal(encounter.rows.find(x => x.entry === row.entry).weight, 0);
+        }
+        counts.add(rows.filter(row => !row.local).length);
+      }
+      // The original six-volume v2.1.4 pack predates the forest expansion.
+      if (originalPack) assert.deepEqual([...counts], [0]);
+      else assert.ok(counts.has(2) && counts.has(3));
+    }
+    for (const name of ['索伦蒂斯王城', '白港', '时钟塔城', '翠庭城', '帝国西南行省地区']) {
+      const snapshot = { location: resolveLocation(name), time };
+      assert.deepEqual(draw(snapshot, '冒险委托', 'same'), draw(snapshot, '酒馆新闻', 'same'), name);
+    }
   });
 
   test('Regional rumor pool filters occupied/legendary entries and remote hooks select compatible branches', () => {

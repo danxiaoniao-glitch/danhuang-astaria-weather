@@ -139,6 +139,7 @@
 玩家看到的六类内容（天象、现象、魔物、植物、材料、书籍）通过后端注册域与前端单管线协同呈现：后端注册 `weather / creature / phenology / material / book`（植物按 `creature / plant` 标识并与魔物在生物页合流，`material` 与 `book` 均为独立顶层页签，`master` 为总控页）。
 
 ### 4.1 生物页唯一合流管线（`creatureCodexPage.js` + `src/ui/units/creatureResourceUnit.js`）
+- **委托名录与现场分离**：瓦伦蒂亚委托名录的 `城外·子区名` 仅标示任务目的地，不表示当前街道存在该物种。图鉴概率、雷达和收录仍只读原有遭遇与披露 DTO，不从名录反推入池或解锁。
 - 魔物（`monster`）与植物（`plant`）统一在生物图鉴页合流，页面可见性取决于 `isDomainEnabled('creature') || isDomainEnabled('plant')`；两者均启用时顶栏显示 `全部 (N+M) / 魔物 (N) / 植物 (M)`，仅启用其一时自动切换至对应子域视图并隐藏已关闭子域入口，筛选区严守两行紧凑排布（`生态频度 ▾` 与 `批量 ▾` 均收纳为点击展开弹层，与现象域的 `性质/分类/状态/排序` 下拉两行排布一致）。
 - `setupKey`、`headKey`、`filterKey`、`bodySig` 四个增量签名首位必须拼入 `activeSubkind` 与 `monsterEnabled/plantEnabled`，防止切页死锁。
 

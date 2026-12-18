@@ -48,7 +48,7 @@
 | 文件路径 | 行数 | 核心职责与导出 |
 |---|---:|---|
 | `src/catalog/calendarCatalog.js` | 60 | 历法枚举：`SEASONS`、`MONTH_NAMES`、`WEEKDAYS`、`PERIODS`、开场时段默认配置 |
-| `src/catalog/geoCatalog.js` | 432 | 地理与生态地貌词表：`REGIONS`、`REGION_BY_ID`、`SUBREGION_BY_ID`、`GEO_VESSEL_TERMS`、`GEO_COMPOUND_PLACE_SUFFIX`、`GEO_MACRO_POLITY_SUFFIX`、`scopedMacroKeywords`/`scopedTextKeywords` 词表、`biomeLexTable`、`biomeLexResolve`、`GEO_BIOME_OPTIONS`、地貌同义词正则 |
+| `src/catalog/geoCatalog.js` | 438 | 地理与生态地貌词表、委托目的地 `GEO_COMMISSION_RANGES`：`REGIONS`、`REGION_BY_ID`、`SUBREGION_BY_ID`、`GEO_VESSEL_TERMS`、`GEO_COMPOUND_PLACE_SUFFIX`、`GEO_MACRO_POLITY_SUFFIX`、`scopedMacroKeywords`/`scopedTextKeywords` 词表、`biomeLexTable`、`biomeLexResolve`、`GEO_BIOME_OPTIONS`、地貌同义词正则 |
 | `src/catalog/domainSignalCatalog.js` | 74 | 现象严重度/效价枚举与权重表：`PHENO_SEVERITIES`、`PHENO_VALENCE_ROWS` 等 |
 | `src/catalog/weatherLoreCatalog.js` | 205 | 天象目录书名号配置、`weatherLegacyPresets`、`weatherEffectOverlay`、星穹/神恩/尊位/微观名录 |
 | `src/catalog/creatureEcologyCatalog.js` | 132 | 魔物身份/配图/碎片字段表：`CREATURE_BASE_FRAGMENT_KEYS`、`CREATURE_FRAGMENT_FIELDS`、`HABITAT_LANDMARKS` |
@@ -98,7 +98,7 @@
 | `src/memoStorage.js` | 1146 | 图鉴/手账持久化与正文词条提取：`memoStorageLoreNameIndex`、`memoStorageBracketedLoreEntries`、`recordCodexFromSnapshot`、`memoStorageLoadCodex` |
 | `src/bridge.js` | 971 | 宿主变量与提示词：`saveWeatherToChat`、`buildCompactSnapshot`（无损保留 `ambiguousLocation`、`geoScopeSubRegionId` 与 `sanctuary.regionId/subRegionId`）、`STORY_YIELD_RULE`、`estimateTextTokens`；`resolveOccultSystemEnabled` 统一开关回退。手账与偏好直接由各自存储模块提供 |
 | `src/poolCodexService.js` | 126 | 池策略与图鉴服务的统一适配桥：`createPoolCodexService`、`createLegacyPoolAdapters` |
-| `src/creaturePool.js` | 1001 | 魔物抽样池、场所门控与双线提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`，`:18-21`）、`COOLDOWN_TURNS = 5`（`:26`）、`computeCreaturePool`（`:79`）、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`（区域风闻背景池，按委托向过滤 14 类生态动态，禁止强制遭遇）、`buildNearCreaturePrompt`（`:655`）、`buildCreatureBluePrompt`（`:690`）、`buildWorldAppearPrompt`（`:816`）、`evaluateCreatureTurn`（`:880`）、`createCreatureDomain`（`:981`） |
+| `src/creaturePool.js` | 1022 | 魔物抽样池、场所门控与双线提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`，`:18-21`）、`COOLDOWN_TURNS = 5`（`:26`）、`computeCreaturePool`（`:79`）、`computeRegionalRumorPool`（`:503`）/ `buildRegionalRumorPrompt`（`:559`）仅生成区域背景，禁止强制遭遇；`buildNearCreaturePrompt`（`:676`）、`buildCreatureBluePrompt`（`:711`）、`buildWorldAppearPrompt`（`:837`）、`evaluateCreatureTurn`（`:901`）、`createCreatureDomain`（`:1002`） |
 | `src/devEditor.js` | 418 | 制作台条目序列化与世界书持久化协议：`createW3ResourcePersistence`、`buildLoreEntryContent`、`COVENANT_CLAUSES` |
 | `src/authoringRegistry.js` | 449 | 作者域清单与扩展域注册器：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain` |
 | `src/floraMaterialPool.js` | 577 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`。通过 `poolAdmission` 共用有效地理、月份与时段门控；植物逐节披露，静态材料仅 `guaranteedEffective` 入池 |
@@ -157,7 +157,8 @@
 
 **V5.1 三路注入顺序**（`turnCoordinator.evaluateDomains`）：先定现场（近观、魔物远景、伴生、`plantNear/plantFar` 与必现资源），再由 `runVirtualGreenLightTurn` 投递线索和点名，最后剔除现场及实际回执中的物种，再抽区域名录。落选、预算拒绝不冒充回执。名录即使独占 `<creature_ecology>` 也投递到 `astaria_creature_inject`；合成时同步 `creatureTextRaw`、带一次自由让步的 `creatureText` 及域视图，保持 `InjectionRegistry` 的逐字回执校验。名录不算现场抽中、不计被动增量、不写发现或冷却，纯底盘/关域不借此恢复注入。
 
-- **客观名录**：`computeRegionalRumorPool` 排除停用、静音、休眠、Tier ≥6、传说及无害全域元素，本地优先，缺额才用同大区邻区；`computeRegionalPlantRumorPool` 保留地理、月份、来源和策略门控，已见不排除。两者按种子、地区、子区及每两日窗口加权不放回。日常城镇 2 只生灵（可由本地伴生补位）、野外 1 只；另有 1 株植物。新闻、酒馆、公告栏、采药等泛查语境最多 3 只生灵、2 株植物，不为凑数跨区放宽硬门。`buildRegionalRumorPrompt` 明牌列地点、名称、层级/品质、核心定义或公开外观及已知关联材料；仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀，不设计任务或生成标签。
+- **瓦伦蒂亚委托例外**：仅在 `endless_trees / trees_valencia_city` 且名录上下文（当轮玩家正文与最近助手正文）含委托、悬赏、公告栏、布告栏、公会、行会、告示板或任务时，已过通用过滤的本地魔物与城外野生魔物共用 3 个加权不放回名额，不预留比例。双重归属优先按本地记一次；城外必须无具体 `places`（含作者原词），按条目声明顺序取首个仍属本大区且通过地理门控的 `trees_outposts`、`trees_thunder_rot` 或 `trees_south_coast`，用有效地理名标注 `城外·子区名`。不足不借伴生或普通邻区补位。`augustium / trees_valencia` 不适用。酒馆、新闻、采药等单独出现只扩展原名录数量。该规则不改变植物、街道遭遇、概率、冷却或图鉴收录。
+- **客观名录**：`computeRegionalRumorPool` 排除停用、静音、休眠、Tier ≥6、传说及无害全域元素，默认本地优先，缺额才用同大区邻区；`computeRegionalPlantRumorPool` 保留地理、月份、来源和策略门控，已见不排除。两者按种子、地区、子区及每两日窗口加权不放回。日常城镇 2 只生灵（可由本地伴生补位）、野外 1 只；另有 1 株植物。新闻、酒馆、公告栏、采药等泛查语境最多 3 只生灵、2 株植物，不为凑数跨区放宽硬门。`buildRegionalRumorPrompt` 明牌列地点、名称、层级/品质、核心定义或公开外观及已知关联材料；仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀，不设计任务或生成标签。
 - **公开投影**：`ecologyPublicFeature` 魔物优先取核心定义，缺失回退体貌，保留庇护/共生习性；植物优先取静态外观。材料只投递已点亮的掉落名、可公开的精确静态来源或影响关联名，不展开价值正文。栖息地不拼地貌枚举及“无”。零有效碎片的被动魔物、植物只发耳闻摘要和认知边界，不铺逐节占位或整段披露规则。被动预算仍按实际多槽文本增量估算，默认 800 Token，总计 4 张，魔物上限 2；不等于含天气、实景和名录的总注入上限。
 - **植物远景**：`plantRemoteKey` 产生 `远植-<短码>`，替代未解锁植物的表格名字；只给远景识别和披露索引，不作为点名别名或 `<books_info>` 点亮键。旧真名标签仍可读。优先使用安全短钩子，回退匿名体貌，剔除近观与用途；`buildPlantEcologySlice` 的七类切面只用于现场，岩缝残垣需生境依据，旱生不抽雨露，内部键不出现在正文。
 1. **生物四道硬门控**（`src/creatures.js` 的 `evaluateGates`）：地理 / 体型空间 / 时段与季节休眠 / 冷暖生境冲突。显式 `出现时段` 使用编译后的白名单精确判断；只有未声明白名单的作息偏好才沿用清晨／黄昏可重叠规则。四门控全失败或候选全暂退时必须返回空池、注入 0 token，绝不跨区硬捞兜底。魔物大类由 `loreCreatureMacroCategory` 统一，魔造使魔、魔造生物、人造造物归 `魔造`，原 `classification` 不变。
@@ -296,14 +297,14 @@
 - 仓库根目录保留 **3 件正式镜像**（`astaria-weather.bundle.js`、`阿斯塔利亚 · 世界.json`、`version.json`），清理根目录多余的开发版/云端加载器副本，并以 `cmp -s` 校验三对文件逐字节一致。
 
 ### 5.2 四套核心测试入口
-`tests/` 共 79 个文件（73 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。四套入口分别为 537 项、105 项、103 项另加 Stage G 6 项、7 项；入口之间有重叠，不作去重相加。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
+`tests/` 共 86 个文件（80 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。固定 v2.1.4 数量和条目内容的用例从 Git 读取 `c29ff3d` 原书，委托与街道回归直接读取工作区世界书。四套入口分别为 585 项、107 项、103 项另加 Stage G 6 项、9 项；入口之间有重叠，不作去重相加。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
 ```bash
 node --test tests/*.test.js
 node tests/run_tests.js
 node tests/ui_units_registry.test.js
 node tests/creature-fragment-prompts.js
 ```
-（注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 73 个 `*.test.js` 模块级与回归契约测试。）
+（注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 80 个 `*.test.js` 模块级与回归契约测试。）
 
 ### 5.3 读路径缓存与快照复用（回归见 `tests/perf_map_weather_opt.test.js`）
 - **`STATE.lastSnapshot` 是深度冻结 DTO**：`runSyncLatest` 以 `domainFrozenDto(turn.snap)` 落库，因此 `api.store.getSnapshot()` 经 `wrapMethods` 的二次 `domainFrozenDto` 时命中 `DOMAIN_FROZEN_DTO_SET` 零拷贝返回同一对象，不再每次深拷贝整份大陆快照。
