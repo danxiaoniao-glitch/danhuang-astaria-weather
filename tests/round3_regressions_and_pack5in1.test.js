@@ -236,7 +236,7 @@ test('runtime commits picked phenomenon, banner and held material and rewinds on
   assert.match(vars.astaria_weather_inject.text, /广度测试/u);
   assert.equal(runtime.astariaApi.domains.getEvaluatedState('phenology').bannerItems.find(item => item.name === '广度测试').durationText, '3~7日');
   assert.ok(!snapshot.globalPhenomena.some(item => item.name === '广度测试'));
-  assert.match(vars.astaria_weather_inject.text.split('</weather_current>')[0], /【现象】广度测试/u);
+  assert.match(vars.astaria_weather_inject.text.split('</weather_current>')[0], /【现象】『广度测试』/u);
   assert.deepEqual(vars.astaria_weather_codex.unlocked.广度测试.storyFloors, [1]);
   const material = domains.getCatalog('material').all[0];
   const presentation = () => runtime.astariaApi.codex.getEntryPresentation({ domain: 'material', entryId: material.id });

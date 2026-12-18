@@ -80,10 +80,10 @@ test('weather slot is depth zero and preserves the strengthened story yield mark
   assert.equal(registry.listSlots().find(slot => slot.domainId === 'weather').depth, 0);
   const bridge = require('../src/bridge');
   const rule = bridge.STORY_YIELD_RULE;
-  assert.match(rule, /^\[自由让步\]/);
+  assert.match(rule, /^玩家当楼明示改写天气\/遭遇时以玩家为准/);
   assert.match(rule, /<weather_current>/);
-  assert.match(rule, /旧楼层 <tp>/);
-  assert.match(rule, /自行推演覆盖/);
+  assert.match(rule, /勿沿用旧 <tp>/);
+  assert.match(rule, /天色与天象严格用 <weather_current>/);
 });
 
 test('strict TavernHelper getChatMessages(range) host and opening standby evaluateItemNDim never throw', async () => {

@@ -399,8 +399,9 @@ function parsePhenomenaEntries(source) {
   });
 }
 
-function formatPhenomenonCue(entry) {
-  return [`【现象】${entry.name}（${entry.categoryLabel}·${entry.severityLabel}）`,
+function formatPhenomenonCue(entry, pair) {
+  const name = pair?.open && pair.close ? `${pair.open}${entry.name}${pair.close}` : entry.name;
+  return [`【现象】${name}（${entry.categoryLabel}·${entry.severityLabel}）`,
     entry.summary && `景象: ${entry.summary}`, entry.hook && `叙事钩子: ${entry.hook}`].filter(Boolean).join('\n');
 }
 
