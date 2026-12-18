@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-4bead857';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-bf58fb0c';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -178,6 +178,12 @@ function biomeLexAffinity(required,siteIds) {
   const have = new Set((Array.isArray(siteIds)?siteIds:[siteIds]).map(biomeLexResolve).filter(Boolean));
   return wanted.some(id=>have.has(id)) ? 1.5 : 0.75;
 }
+// Commission rosters only. These links never extend settlement or encounter geography.
+const GEO_COMMISSION_RANGES = Object.freeze([
+  Object.freeze({ regionId: 'endless_trees', subRegionId: 'trees_valencia_city',
+    wildSubRegionIds: Object.freeze(['trees_outposts', 'trees_thunder_rot', 'trees_south_coast']) })
+]);
+
 const REGIONS = [
   {
     id: "exile_frozen",
@@ -15250,11 +15256,17 @@ function creatureRumorLocation(snapshot, regionId, subRegionId) {
     raw: location.raw || location.siteName || location.landmark?.name || location.name || location.label || snapshot.place || '' };
 }
 
-function creatureRumorGeography(entry, site, geo) {
+function creatureRumorGeography(entry, site, geo, commission) {
   const { regionId, subRegionId, raw } = site;
   if (!regionId && !subRegionId) return { local: true, tag: '本地' };
-  const scope = entry.v2GeoScope || entry.geoScope;
   const geoEntry = entry.geography || {};
+  let scope = entry.v2GeoScope || entry.geoScope;
+  const authored = entry.authoredGeo || scope?.authoredGeo;
+  const authoredSubs = authored?.subRegionIds?.length ? authored.subRegionIds : authored?.subRegions;
+  if (commission && !scope?.subRegionIds?.length && !scope?.places?.length && authoredSubs?.length) {
+    const parsed = poolAdmParseGeo({ 出现子区: authoredSubs, '出现城市/区域': authored.places }, geo);
+    scope = { ...scope, subRegionIds: parsed.subRegionIds, places: parsed.places };
+  }
   const authoredPlaces = entry.authoredGeo?.places || scope?.authoredGeo?.places || [];
   const landmarks = entry.habitatLandmarks || [];
   const regionName = geo.regionById?.[regionId]?.name || geo.regions?.find?.(item => item.id === regionId)?.name;
@@ -15273,6 +15285,14 @@ function creatureRumorGeography(entry, site, geo) {
   const atPlace = place => ({ ...site, raw: place.term, siteName: place.term, landmark: undefined, landmarkTerms: [] });
   if ((scope && poolAdmMatchGeo(scope, site)) || legacyLocal
       || localPlaces.some(place => poolAdmMatchGeo(scope, atPlace(place)))) return { local: true, tag: localName ? `${localName}附近` : '本地' };
+  // Keep dual-scope residents local. A commission never falls back to a landmark or ordinary neighbor.
+  if (commission) {
+    if (scope?.places?.length || scope?.authoredGeo?.places?.length || entry.authoredGeo?.places?.length) return null;
+    const ids = scope?.subRegionIds || geoEntry.subRegionIds || [];
+    const id = ids.find(sub => commission.wildSubRegionIds.includes(sub) && geo.subRegionById[sub]?.regionId === regionId
+      && geo.subRegionById[sub].name && poolAdmMatchGeo(scope, { regionId, subRegionId: sub }));
+    return id ? { local: false, tag: `城外·${geo.subRegionById[id].name}` } : null;
+  }
   const neighbors = [...new Set([...(scope?.subRegionIds || geoEntry.subRegionIds || []),
     ...(scope?.places || []).flatMap(place => (place.parents || []).filter(parent => parent.regionId === regionId).map(parent => parent.subRegionId)),
     ...landmarks.filter(place => place.regionId === regionId).map(place => place.subRegionId)])];
@@ -15292,6 +15312,8 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
   const view = snapshot.environment || snapshot;
   const location = creatureRumorLocation(snapshot, regionId, subRegionId);
   const time = view.time || snapshot.time || {};
+  const commission = CREATURE_COMMISSION_CONTEXT.test(contextText) && GEO_COMMISSION_RANGES.find(range =>
+    range.regionId === location.regionId && range.subRegionId === location.subRegionId);
   const rotation = Math.floor((Number(time.totalDays ?? snapshot.totalDays) || 0) / 2);
   const seed = String(worldSeed ?? snapshot.seed ?? view.seed ?? '') + '|regional-ecology|' + location.regionId + '|' + location.subRegionId + '|' + rotation;
   const settled = ['city', 'sanctuary'].includes(getCreaturePoolGateMode({ ...snapshot, environment: { ...view, location } })) || creatureCompanionSite(snapshot).human;
@@ -15307,7 +15329,8 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
     if (!entry?.name || entry.disabled || entry.geoDenied || entry.xsmRuleError || entry.admission?.reason === 'xsm_rule_error' || ['事件总纲', '传说级'].includes(entry.category) || Number(entry.tier) >= 6 || ids.some(id => blocked.has(id) || muted.has(id) || poolModes[id] === 'mute') || (season && entry.ecologicalProfile?.dormantSeasons?.some(value => String(value).includes(season)))) return [];
     const body = entry.admission?.channel === 'companion' ? 'companion' : resolveCreaturePhysiologyBody(entry);
     if (body === 'elemental' && (entry.v2GeoScope?.unrestricted || /无害|全大陆|大陆各地/.test(entry.habitat || '')) && Number(entry.tier || 1) <= 2) return [];
-    const place = creatureRumorGeography(entry, location, geo);
+    if (commission && body === 'companion') return [];
+    const place = creatureRumorGeography(entry, location, geo, commission);
     if (!place || (body === 'companion' && (!settled || !place.local))) return [];
     return [{ entry, kind: body === 'companion' ? 'companion' : 'monster', key: ids[0], body, weight: resolveEcologyRarityWeight(entry) * poolModeMultiplier(ids.map(id => poolModes[id]).find(Boolean)), local: place.local, locationTag: body === 'companion' ? '当地伴生' : place.tag }];
   });
@@ -15322,14 +15345,18 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
       if (hit.entry.ecologyFamily) families.add(hit.entry.ecologyFamily);
     }
   };
-  draw(creatures.filter(row => row.local && row.kind === 'monster'), target, 'creatures');
-  if (settled && rows.length < target) draw(creatures.filter(row => row.kind === 'companion'), rows.length + 1, 'companion');
-  draw(creatures.filter(row => !row.local), target, 'nearby');
+  if (commission) draw(creatures, target, 'creatures');
+  else {
+    draw(creatures.filter(row => row.local && row.kind === 'monster'), target, 'creatures');
+    if (settled && rows.length < target) draw(creatures.filter(row => row.kind === 'companion'), rows.length + 1, 'companion');
+    draw(creatures.filter(row => !row.local), target, 'nearby');
+  }
   return rows.map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry), publicMaterials: publicMaterials(row.entry) }));
 }
 
+const CREATURE_COMMISSION_CONTEXT = /委托|悬赏|公告栏|布告栏|公会|行会|告示板|任务/;
 function creatureBroadRumorContext(text) {
-  return /委托|悬赏|公告栏|布告栏|公会|行会|新闻|告示板|酒馆|酒桌|闲谈|采集|采药|药草|风闻|任务/.test(text);
+  return CREATURE_COMMISSION_CONTEXT.test(text) || /新闻|酒馆|酒桌|闲谈|采集|采药|药草|风闻/.test(text);
 }
 
 function creaturePublicSummary(entry, feature, materials = []) {
