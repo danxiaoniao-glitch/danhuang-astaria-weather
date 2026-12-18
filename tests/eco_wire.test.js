@@ -7,15 +7,18 @@ const { ecologyPublicFeature, parseCreatureEntries, parseWorldAppearAndBooksInfo
 const { buildCreatureBluePrompt } = require('../src/creaturePool');
 const { buildPlantEcologySlice, computeRegionalPlantRumorPool, parseW3ResourceEntries } = require('../src/floraMaterialPool');
 const { PLANT_WILD_SIGHTING_SLICES } = require('../src/catalog/creatureEcologyCatalog');
-const { worldbook } = require('./pack5in1_turn_fixture');
+const { worldbook, readPack214 } = require('./pack5in1_turn_fixture');
 const { plants } = parseW3ResourceEntries(worldbook);
 const marker = '【区域生态名录·客观背景】';
 const roster = text => text.split(marker)[1].split('</creature_ecology>')[0];
 const woke = vars => vars.astaria_weather_history.at(-1).domains.material.wake.passiveKeys;
 
 test('daily and news turns inject a bounded, named background without a random or passive hit', async () => {
+  const pack = readPack214();
+  const { plants } = parseW3ResourceEntries(pack);
+  const books = [...pack, ...Object.values(require('../docs/命定拓展-魔兽拓展_已配图.json').entries)];
   for (const [message, count] of [['出发。', 1], ['在酒馆看看公告栏的采药委托。', 2]]) {
-    const { vars, api } = await ecologyWire({ message });
+    const { vars, api } = await ecologyWire({ message, books });
     const creatures = api.domains.getCatalog('creature').all;
     assert.equal(creatures.length, 155);
     assert.equal(creatures.filter(row => !row.disabled).length, 154);

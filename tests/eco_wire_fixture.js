@@ -13,10 +13,10 @@ const { createInjectionRegistry } = require('../src/injectionRegistry');
 const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
 const expansion = Object.values(require('../docs/命定拓展-魔兽拓展_已配图.json').entries);
 
-async function ecologyWire({ seed = 'v51', location = '索伦蒂斯王城', message = '出发。', time = '489年5月5日 12:00' } = {}) {
+async function ecologyWire({ books = [...worldbook, ...expansion], seed = 'v51', location = '索伦蒂斯王城', message = '出发。', time = '489年5月5日 12:00' } = {}) {
   const vars = { astaria_weather_seed: seed, stat_data: { 世界: { 地点: location, 时间: time } } };
   const messages = [{ role: 'user', message }, { role: 'assistant', message: '风吹过。' }];
-  const host = { ...worldbookHost([...worldbook, ...expansion]), getLastMessageId: () => messages.length - 1,
+  const host = { ...worldbookHost(books), getLastMessageId: () => messages.length - 1,
     getChatMessages: () => messages, getVariables: opts => opts.type === 'chat' ? vars : {},
     insertOrAssignVariables: patch => Object.assign(vars, patch) };
   const data = new Map();

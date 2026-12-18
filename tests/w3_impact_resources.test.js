@@ -10,7 +10,7 @@ const { estimateTextTokens } = require('../src/bridge');
 const { poolAdmParseGeo, poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods } = require('../src/poolAdmission');
 const { getEffectiveGeo } = require('../src/effectiveGeo');
 
-const { worldbook, editPackedDossier } = require('./pack5in1_turn_fixture');
+const { worldbook, editPackedDossier, readPack214 } = require('./pack5in1_turn_fixture');
 const catalogs = parseW3ResourceEntries(worldbook);
 const { plants, materials } = catalogs;
 
@@ -28,6 +28,8 @@ function resource(name) {
 }
 
 test('real W3 plant/material catalogs produce stable, non-injecting resource snapshots', () => {
+  const catalogs = parseW3ResourceEntries(readPack214());
+  const { plants, materials } = catalogs;
   assert.equal(plants.length, 43);
   assert.equal(materials.length, 41);
   assert.equal(catalogs.all.length, 84);
@@ -219,7 +221,8 @@ test('guaranteed impact retains an eligible resource, while source-creature drop
     }
   }
 
-  const drop = resource('龙涎香');
+  // v2.1.4 declares this material as a creature drop; v2.2.0 no longer does.
+  const drop = parseW3ResourceEntries(readPack214()).materials.find(entry => entry.name === '龙涎香');
   assert.equal(drop.sourceCreature, '深海巨鲸');
   const dropSite = site({ subRegionId: 'nosgard_outer_pale_sea', siteName: '外苍白海', siteTags: ['ocean'] });
   assert.equal(floraMaterialEntryGate(drop, dropSite).ok, true);

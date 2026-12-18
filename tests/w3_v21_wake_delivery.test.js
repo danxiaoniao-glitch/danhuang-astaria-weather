@@ -209,7 +209,8 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
 });
 
 test('all real monster notes and companion channels survive the frozen disclosure DTO', async () => {
-  const { runtime } = await wakeRuntimeFixture();
+  const worldbook = require('./pack5in1_turn_fixture').readPack214();
+  const { runtime } = await wakeRuntimeFixture({ rows: worldbook });
   const api = runtime.astariaApi;
   const { expandWorldbookPackRows } = require('../src/loreScanner');
   const authored = new Map(expandWorldbookPackRows(worldbook).flatMap(raw => {

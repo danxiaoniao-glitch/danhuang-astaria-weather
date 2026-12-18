@@ -6467,10 +6467,14 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
     { scriptVersion: '2.2.0', worldbookVersion: '2.0.0' });
   assert.strictEqual(resolvedNoMinimum.compatibleFrontend.tag, 'v2.2.0', 'high worldbook without manifest minimum falls back to the global minimum');
 
-  // 2. The real unified release book and current script match without overrides.
-  assert.match(unifiedWorldbook.entries[125].comment, /\bv2\.1\.4\b/);
-  assert.match(unifiedWorldbook.entries[125].content, /^\/\/ @version v2\.1\.4$/m);
-  const releaseCatalog = parseLoreEntries(unifiedWorldbook.entries);
+  // 2. Verify both the mounted pack and the exact v2.1.4 release fixture.
+  const mounted = parseLoreEntries(unifiedWorldbook.entries);
+  assert.strictEqual(mounted.worldbookMeta.status, 'matched');
+  assert.strictEqual(mounted.worldbookMeta.installedWorldbookTag, unifiedWorldbook.entries[125].comment.match(/v\d+\.\d+\.\d+$/)[0]);
+  const release = readHistoricalWorldbook('pack214');
+  assert.match(release.entries[125].comment, /\bv2\.1\.4\b/);
+  assert.match(release.entries[125].content, /^\/\/ @version v2\.1\.4$/m);
+  const releaseCatalog = parseLoreEntries(release.entries);
   assert.strictEqual(releaseCatalog.worldbookMeta.status, 'matched');
   assert.strictEqual(releaseCatalog.worldbookMeta.installedWorldbookTag, 'v2.1.4');
 

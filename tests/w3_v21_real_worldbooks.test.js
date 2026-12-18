@@ -19,7 +19,7 @@ function readBook(file) {
   console.log(`${file} raw=${entries.length} enabled=${entries.filter(row=>row.enabled!==false&&!row.disable).length} sha256=${createHash('sha256').update(bytes).digest('hex')}`);
   return entries;
 }
-const W=readBook(`${__dirname}/../worldbooks/世界的世界书.json`);
+const W=require('./pack5in1_turn_fixture').readPack214();
 const external=process.env.AW_MONSTER_BOOK||`${__dirname}/../docs/命定拓展-魔兽拓展_已配图.json`;
 const M=readBook(external);
 const weather=parseLoreEntries(W), phenomena=parsePhenomenaEntries(W), resources=parseW3ResourceEntries(W);
