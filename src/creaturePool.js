@@ -6,7 +6,7 @@ const { biomeLexAffinity, GEO_COMMISSION_RANGES } = require('./catalog/geoCatalo
 const { resolveEcologyRarityWeight, PERIOD_LABELS, CREATURE_WILD_SIGHTING_SLICES, SEASON_NAMES } = require('./catalog/creatureEcologyCatalog');
 const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
 const { parseCreatureEntries, readEnvironment, evaluateGates, ecologyPublicFeature, plantRemoteKey, resolveCreaturePhysiologyBody, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
-  BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('./creatures');
+  BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, disclosureFragmentTitle } = require('./creatures');
 const { replayCreatureJournal, creatureLitKeys, applyDisclosureTagEvents } = require('./creatureJournal');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket, WEATHER_DIRECTORY_BRACKETS } = require('./catalog/weatherLoreCatalog');
 const { memoStorageBracketedLoreEntries } = require('./memoStorage');
@@ -558,11 +558,24 @@ function creaturePublicSummary(entry, feature, materials = []) {
 
 function buildRegionalRumorPrompt(rows = [], { regionId = '', subRegionId = '', location = '', weather = '', period = '' } = {}) {
   if (!rows.length) return '';
+  const place = location || subRegionId || regionId || '当地周边';
   const context = [weather && '天气=' + weather, period && '时段=' + period].filter(Boolean).join('，');
-  const lines = rows.map((row, index) => {
-    return `- ${index + 1}. ${row.locationTag || '本地'}｜${row.entry.name}；${creaturePublicSummary(row.entry, row.appearance, row.publicMaterials)}`;
+  const lines = rows.map(row => {
+    const entry = row.entry || {};
+    const tier = entry.subkind === 'plant'
+      ? (entry.grade || entry.fields?.['品质与层级'] || '品质未明')
+      : `Tier ${entry.tier ?? '未明'}`;
+    const feature = row.appearance || ecologyPublicFeature(entry);
+    const mats = Array.isArray(row.publicMaterials) && row.publicMaterials.length
+      ? `（关联材料：${row.publicMaterials.join('、')}）`
+      : '';
+    return `- ${row.locationTag || '本地'}｜${entry.name}｜${tier}｜${feature}${mats}`;
   });
-  return ['【区域生态名录·客观背景】', '- 范围：' + (regionId || '当前大区') + ' / ' + (subRegionId || '当前小区') + '；地点：' + (location || '当地周边') + (context ? '；' + context : '') + '。', '- 说明：以下仅客观列出当前地区近期存在的魔物与植物（层级、核心定义或公开外观、公开关联材料），仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀；是否采纳及如何编排由正文与任务系统自行决定，不强制遭遇或生成 <world_appear>/<books_info>，严禁补写未解锁能力、弱点或隐藏材料，不复读静态远景钩子。', ...lines].join('\n');
+  return [
+    `【区域生态名录·客观背景】（${[place, context].filter(Boolean).join('｜')}）`,
+    '边界：仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀；不强制遭遇或出<world_appear>/<books_info>，严禁补写未解锁能力、弱点或隐藏材料。',
+    ...lines
+  ].join('\n');
 }
 
 function buildCreatureEcologySlice(entry, snapshot, seed = '', allowedIndices = null, { compact = false } = {}) {
@@ -658,11 +671,18 @@ function hasCreatureApproachIntent(text, entry) {
 
 const CREATURE_PROMPT_RULE = '【生态认知与防超游铁律】以下为当前场景生灵的图鉴解锁态。严禁在<gametxt>与NPC台词中剧透未解锁(???)设定或照抄后台底稿。';
 const CREATURE_BLUE_RULE = '[规则: 仅使用已列情报；角色/图鉴面板遇 ??? 字段原样填 ???，正文被问及须表现未知，严禁脑补]';
-const CREATURE_COMPACT_LABELS = { definition: '定位', habitat: '栖息', ecology: '习性', taming: '驯养' };
+const CREATURE_LOCKED_TITLES_MARKER = '尚未解锁小标题';
+const CREATURE_COMPACT_LABELS = { definition: '定位', habitat: '栖息', ecology: '习性', taming: '驯养', occultProperty: '神秘学定性' };
 const CREATURE_COMPACT_GROUPS = [['ability', '能力', '项'], ['drop', '材料', '种']];
 
 function compactCreatureText(text) {
   return String(text ?? '').trim().replace(/\s*\r?\n\s*/g, '；');
+}
+
+function creatureFilterFragments(entry, occultEnabled = true) {
+  return (entry?.fragments || []).filter(item =>
+    item && item.key !== 'period' && item.key !== 'weight' && (occultEnabled || item.key !== 'occultProperty')
+  );
 }
 
 function formatFragmentGroup(fragments, group, include, unit) {
@@ -673,43 +693,54 @@ function formatFragmentGroup(fragments, group, include, unit) {
   return parts.join(' | ');
 }
 
-function buildNearCreaturePrompt(entry, pair, litKeys) {
-  const fragments = entry.fragments || [];
+function buildNearCreaturePrompt(entry, pair, litKeys, { occultEnabled = true } = {}) {
+  const fragments = creatureFilterFragments(entry, occultEnabled);
   const lit = new Set(litKeys ?? CREATURE_BASE_FRAGMENT_KEYS);
   const base = new Set(CREATURE_BASE_FRAGMENT_KEYS);
   const find = key => compactCreatureText(fragments.find(fragment => fragment.key === key)?.text) || '???';
   const visible = key => lit.has(key) ? find(key) : '???';
   const known = fragments.filter(item => item.group === 'field' && !base.has(item.key) && lit.has(item.key))
     .map(item => `${item.label}：${compactCreatureText(item.text)}`);
-  const hidden = fragments.filter(item => item.group === 'field' && !lit.has(item.key)).map(item => item.label);
   for (const [group, label, unit] of CREATURE_COMPACT_GROUPS) {
     const items = fragments.filter(item => item.group === group);
     if (items.some(item => lit.has(item.key))) known.push(`${label}：${formatFragmentGroup(items, group, item => lit.has(item.key), unit)}`);
-    const remaining = items.filter(item => !lit.has(item.key)).length;
-    if (remaining) hidden.push(`${label === '材料' ? '材料价值' : label}(余${remaining}${unit})`);
   }
-  const backend = ['nature', 'definition', 'ecology'].map(find).concat(
-    CREATURE_COMPACT_GROUPS.map(([group, , unit]) => formatFragmentGroup(fragments, group, () => true, unit) || '???')
-  ).join('｜');
+  const lockedTitles = fragments.filter(item => !lit.has(item.key)).map(disclosureFragmentTitle);
+  const unlitModeling = ['nature', 'definition', 'ecology']
+    .filter(key => !lit.has(key))
+    .map(key => {
+      const item = fragments.find(fragment => fragment.key === key);
+      const val = compactCreatureText(item?.text);
+      return val ? `${item.label}：${val}` : '';
+    })
+    .filter(Boolean);
+  const unlitAbilities = fragments
+    .filter(item => item.group === 'ability' && !lit.has(item.key))
+    .map(({ name, text }) => [name ? `[${name}]` : '', compactCreatureText(text)].filter(Boolean).join(' '))
+    .filter(Boolean);
+  if (unlitAbilities.length) unlitModeling.push(`未亮能力：${unlitAbilities.join(' | ')}`);
+  const backendLines = unlitModeling.length
+    ? [
+        '【后台建模参考】（仅首次按<角色生成>构建<char_info>换算五维、体长与技能倾向时参考，不生成<char_info>则忽略；严禁在正文、<gametxt>或面板照抄原话及剧透未解锁弱点与生态秘密）：',
+        `- 未亮底稿：${unlitModeling.join('｜')}`
+      ]
+    : [];
   return [
     `[生灵：${pair.open}${entry.name}${pair.close}（近距遭遇）]`,
     `解锁:名已/貌${lit.has('appearance') ? '已' : '未'}`,
     '【前台可见事实】（图鉴当前仅点亮以下项，正文叙事仅限在此范围内表现）：',
     `- 基础：${entry.classification || entry.category} · ${entry.lifeLevel?.text || '???'} | 体型：${visible('size')} | 栖息地：${visible('habitat')}`,
     `- 外形：${visible('appearance')}`,
-    '- 逐项索引：外形/体型/栖息地',
     `- 已明维度：${known.join(' | ') || '无'}`,
-    `- 未明遮罩：${hidden.length ? `${hidden.join('/')}均为 ???（严禁脑补或提前道破）` : '无'}`,
-    ...formatDisclosureFragmentLines(fragments, lit, item => compactCreatureText(item.text)),
-    `【后台建模参考】（内部隐性底稿：${backend}）：`,
-    '- 死命令①：若本轮按<角色生成>首次构建<char_info>，须参考此底稿换算匹配其五维、体长、技能与倾向；但严禁在面板或<gametxt>照抄词条原话，严禁泄露未交手/未解锁的弱点攻略、生态秘密与可拆解掉落材料表！',
-    '- 死命令②：若本轮不生成<char_info>，彻底忽略本段，正文对 ??? 项严格保持未知。',
-    '- 死命令③：无论是否生成面板，图鉴解锁进度只认【前台可见事实】。'
+    lockedTitles.length
+      ? `- ${CREATURE_LOCKED_TITLES_MARKER}（均保持 ??? 严禁脑补；仅当场真实观察/交手验证时按此准确小标题声明<books_info>）：${lockedTitles.join(' / ')}`
+      : '- 未明遮罩：无',
+    ...backendLines
   ].join('\n');
 }
 
-function buildCreatureBluePrompt(entry, litKeys, { unlocked = true, publicMaterials = [] } = {}) {
-  const fragments = entry.fragments || [];
+function buildCreatureBluePrompt(entry, litKeys, { unlocked = true, publicMaterials = [], occultEnabled = true } = {}) {
+  const fragments = creatureFilterFragments(entry, occultEnabled);
   const lit = new Set(litKeys);
   if (!fragments.some(item => lit.has(item.key))) {
     return [`[生灵：${entry.name}（传闻局部认知）] 解锁:名${unlocked ? '已' : '未'}/貌未`,
@@ -720,7 +751,7 @@ function buildCreatureBluePrompt(entry, litKeys, { unlocked = true, publicMateri
   const include = item => lit.has(item.key);
   const fields = new Map(fragments.filter(item => item.group === 'field').map(item => [item.key, item]));
   const labelOf = item => CREATURE_COMPACT_LABELS[item.key] || item.label;
-  const orderedFields = [['definition', 'nature', 'size', 'habitat'], ['appearance'], ['ecology', 'taming']];
+  const orderedFields = [['definition', 'nature', 'size', 'habitat'], ['appearance'], ['ecology', 'taming', 'occultProperty']];
   const lines = [
     `■ ${entry.name} | ${entry.classification || entry.category} | Tier ${entry.tier ?? '???'}${full ? ' [已摸透]' : ''}`,
     ...orderedFields.map(keys => keys.map(key => fields.get(key)).filter(item => item && include(item))
@@ -730,20 +761,16 @@ function buildCreatureBluePrompt(entry, litKeys, { unlocked = true, publicMateri
     const value = formatFragmentGroup(fragments, group, include, unit);
     if (value) lines.push(`${label}: ${value}`);
   }
-  const hidden = [...fields.values()].filter(item => !include(item)).map(labelOf);
-  if (!hidden.length) {
-    for (const [group, label] of CREATURE_COMPACT_GROUPS) {
-      if (fragments.some(item => item.group === group && !include(item))) hidden.push(label);
-    }
+  const lockedTitles = fragments.filter(item => !include(item)).map(disclosureFragmentTitle);
+  if (lockedTitles.length) {
+    lines.push(`- ${CREATURE_LOCKED_TITLES_MARKER}（未知=???）：${lockedTitles.join(' / ')}`);
   }
-  if (hidden.length) lines.push(`未知=???(${hidden.join('/')})`);
   return [
     `[生灵：${entry.name}（${full ? '全量解析100%' : '传闻局部认知'}）]`,
     `解锁:名${unlocked === false ? '未' : '已'}/貌${lit.has('appearance') ? '已' : '未'}`,
     '- 前台可用设定：',
     ...lines,
     ...(unlocked === false ? ['- 当前仅为提及触发的基础收录，不代表已近观或在场。'] : []),
-    ...formatDisclosureFragmentLines(fragments, lit, item => compactCreatureText(item.text)),
     `- 叙事许可：${full ? '已掌握生态全貌，允许在叙事、战术博弈与驯养拆解中自然调用' : '未列明项仍为 ???，不可越界'}`
   ].join('\n');
 }
@@ -860,13 +887,14 @@ function appendCreatureBlueLines(prompt, lines) {
     : `<creature_ecology>\n${rumorsOnly ? '' : `${CREATURE_PROMPT_RULE}\n`}${text}\n</creature_ecology>`;
 }
 function appendCreatureDisclosureRule(prompt) {
-  return prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT) && !prompt.includes(BOOKS_INFO_RULE_TEXT)
+  return (prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT) || prompt.includes(CREATURE_LOCKED_TITLES_MARKER)) && !prompt.includes(BOOKS_INFO_RULE_TEXT)
     ? prompt.replace('</creature_ecology>', () => `${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`) : prompt;
 }
 function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   const sections = [];
+  const occultEnabled = opts.occultEnabled !== false;
   const revealed = entry && (opts.phase === 'revealed' || opts.revealed === true || hasCreatureApproachIntent(opts.userText, entry));
-  if (revealed) sections.push(buildNearCreaturePrompt(entry, resolveWeatherBracket(bracketPair), opts.litKeys));
+  if (revealed) sections.push(buildNearCreaturePrompt(entry, resolveWeatherBracket(bracketPair), opts.litKeys, { occultEnabled }));
   else if (entry) sections.push([
     '[生灵：???（远景掠影）]',
     `- 前台可见：外形(${entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动'}) | 体型(远处难以判明) | 栖息地(仅见当前地点痕迹)`,
@@ -883,7 +911,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     const known = mention?.entry;
     if (!known?.name || known.disabled || seen.has(known.name)) continue;
     seen.add(known.name);
-    const line = buildCreatureBluePrompt(known, mention.litKeys, { unlocked: mention.unlocked });
+    const line = buildCreatureBluePrompt(known, mention.litKeys, { unlocked: mention.unlocked, occultEnabled });
     blues.push(line);
     opts.observe?.(known, line, 'green_light');
   }
@@ -977,12 +1005,15 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
         channel: kind === 'encounter' ? selected ? 'random_pool' : 'encounter_continuation' : kind,
         weight: row?.weight, probability: row?.probability });
     } : undefined;
+    const occultEnabled = signalCtx && Object.hasOwn(signalCtx, 'occultSystemEnabled')
+      ? Boolean(signalCtx.occultSystemEnabled)
+      : (turnCtx && Object.hasOwn(turnCtx, 'occultSystemEnabled') ? Boolean(turnCtx.occultSystemEnabled) : true);
     const pair = resolveWeatherBracket(bracketSpec);
     const additionalNear = revealedEntries.filter(entry => entry !== foreground);
     const wildText=buildCreaturePrompt(foreground,pair,{
-      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions: mentions.map(row => ({ ...row, unlocked: true })),query,observe, snapshot, ecologySeed: `${snapshot?.seed || ''}|${snapshot?.environment?.location?.regionId || snapshot?.location?.regionId || ''}|${turnIndex || msgId || 0}`, deferDisclosureRule:true,
+      revealed:Boolean(near || reveal),litKeys:lit(foreground),mentions: mentions.map(row => ({ ...row, unlocked: true })),query,observe, snapshot, occultEnabled, ecologySeed: `${snapshot?.seed || ''}|${snapshot?.environment?.location?.regionId || snapshot?.location?.regionId || ''}|${turnIndex || msgId || 0}`, deferDisclosureRule:true,
       wildSighting: Boolean(selected && foreground === selected && getCreaturePoolGateMode(snapshot) === 'wild' && !creatureCompanionSite(snapshot).human),
-      nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry))).join('\n')
+      nearDisclosure: additionalNear.map(entry => buildNearCreaturePrompt(entry, pair, lit(entry), { occultEnabled })).join('\n')
     });
     const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
     const { regionId, subRegionId, raw: location } = creatureRumorLocation(snapshot);
@@ -1018,5 +1049,5 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext, evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext, evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildNearCreaturePrompt, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
 };

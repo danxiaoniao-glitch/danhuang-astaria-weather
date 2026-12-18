@@ -39,7 +39,7 @@ const PLANT_WILD_SIGHTING_SLICES = Object.freeze({
   fallen_trace: { label: '零星落瓣与风吹遗痕' }
 });
 const CREATURE_FRAGMENT_FIELDS = [
-  ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外观特征', '外形'], ['size', '体型'], ['habitat', '出现地貌', '栖息地'], ['period', '触发时段'], ['weight', '稀有权重'],
+  ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外观特征', '外形'], ['size', '体型'], ['habitat', '出现地貌', '栖息地'],
   ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途'], ['occultProperty', '性质与神秘学定性']
 ];
 const CREATURE_FRAGMENT_GROUPS = [

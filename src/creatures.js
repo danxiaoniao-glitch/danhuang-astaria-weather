@@ -809,5 +809,5 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   return { worldAppear, booksInfo };
 }
 module.exports = { readEnvironment, evaluateGates, extractPublicAppearance, ecologyPublicFeature, creaturePublicHabitat, plantRemoteKey, resolveCreaturePhysiologyBody, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
-  WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines,
+  WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, disclosureFragmentTitle, formatDisclosureFragmentLines,
   parseWorldAppearAndBooksInfoTags };

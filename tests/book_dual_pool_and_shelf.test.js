@@ -433,6 +433,14 @@ test('P0-1/P0-2/P1-3: shop_intent writes book journal, survives U->U+1 parity, f
   await injection.ensureBridgeWorldbookSlots(h, id => pools.isDomainEnabled(id));
   await runtime.syncLatest(true);
 
+  // Normal non-intent floor 1: <world_book_shop> is slim title-only shelf (>= 2 books, 0 publicSummary), while UI shelf items keep full publicSummary
+  const shopTextAt1 = vars[BOOK_SHOP_SLOT.varKey]?.text || '';
+  assert.match(shopTextAt1, /<world_book_shop>/);
+  const shelfTitlesAt1 = [...shopTextAt1.matchAll(/《([^》]+)》/g)].map(m => m[1]);
+  assert.ok(shelfTitlesAt1.length >= 2, `expected >=2 slim-shelf books on normal turn, got ${JSON.stringify(shelfTitlesAt1)}`);
+  const shelfAt1 = runtime.astariaApi.codex.getFloorBookShelf(1);
+  assert.ok(shelfAt1.items.length >= 2 && shelfAt1.items.every(it => Boolean(it.publicSummary)), 'UI shelf card runtime retains full catalog publicSummary');
+
   // Queue buy intent on floor 1 for 无编号手札 (book without explicit 编号:)
   const liveNoIdBook = domains.getCatalog('book').books.find(b => b.name === '无编号手札');
   assert.ok(liveNoIdBook && /^book_auto_[0-9a-f]{8}$/.test(liveNoIdBook.id));
@@ -451,9 +459,10 @@ test('P0-1/P0-2/P1-3: shop_intent writes book journal, survives U->U+1 parity, f
   assert.doesNotMatch(passiveTextAtU, /无编号手札/, 'active shop intent book must not duplicate into passive <world_books>');
   assert.match(passiveTextAtU, /远方秘录/, 'non-shop on-demand book must still wake via passive <world_books>');
 
-  // Record exact books injected in <world_book_shop> at sender floor U=2
+  // Active shop_intent turn exclusively injects <book_shop_prompt> without concatenating random <world_book_shop>
+  assert.doesNotMatch(shopTextAtU, /<world_book_shop>/, 'active bookShopIntent turn must exclusively inject <book_shop_prompt>');
   const injectedShopTitles = [...shopTextAtU.matchAll(/《([^》]+)》/g)].map(m => m[1]);
-  assert.ok(injectedShopTitles.length >= 2);
+  assert.deepEqual(injectedShopTitles, ['无编号手札']);
 
   // AI replies at floor U+1=3 (simulate real MESSAGE_RECEIVED calling clearBookShopIntentNextSync!)
   messages.push({ is_user: false, message: '老板把书递给你。<world_book_shelf>灰胡子旧书摊</world_book_shelf>' });
@@ -1216,11 +1225,13 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   const wildSite = makeSite('萨赫拉沙漠-荒野');
   const satNoon = parseWorldTime('复兴纪元489年-4月-12日-星期六-12:00');
 
-  // 1. <world_book_shop>: 0 chapter titles, 0 readingGain, lightweight inline follow-prose <world_book_read> rule
+  // 1. <world_book_shop>: slim title-only shelf (0 publicSummary, 0 chapter titles, 0 readingGain, 0 <world_book_read>; <world_book_shelf> whitelist only)
   const shopCatPrompt = bookPoolRenderShopCatalog({ items: [stella, seaMist], site: archiveSite, calendarState: satNoon });
+  assert.match(shopCatPrompt, /- 《丝特拉纪事》｜史馆牛皮四卷本（稀有）\n- 《海雾周刊》｜年度硬壳合订卷（优良）｜更新日：每周六｜今日已出最新一期/);
   assert.match(shopCatPrompt, /在该段逛店\/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名<\/world_book_shelf>/);
-  assert.match(shopCatPrompt, /在写完翻阅该书的那段叙事后立即随文输出 <world_book_read>书名<\/world_book_read>（勿拖到全文最末尾，未实际到手翻阅时禁出）/);
-  assert.doesNotMatch(shopCatPrompt, /于正文末尾|在末尾输出|第一卷·火种与残军|头版·三院动态|阅读收获|尚武传统/);
+  assert.doesNotMatch(shopCatPrompt, /<world_book_read>|公开概况|于正文末尾|在末尾输出|第一卷·火种与残军|头版·三院动态|阅读收获|尚武传统/);
+  assert.equal(shopCatPrompt.includes(stella.publicSummary.slice(0, 12)), false, 'slim <world_book_shop> must not carry per-book publicSummary prose');
+  assert.equal(shopCatPrompt.includes(seaMist.publicSummary.slice(0, 12)), false, 'slim <world_book_shop> must not carry periodical publicSummary prose');
 
   // 2. <book_shop_prompt> for fixed_canon (丝特拉纪事 pickup): 1-line chapter anchor + first readingGain + anti-hallucination guard, 0 chapter prose
   const stellaPickupPrompt = bookPoolRenderShopIntent({
@@ -1672,5 +1683,16 @@ test('P2-5 4-floor VGL lookback does not prematurely burn op: read_gain unless c
   await runtime.syncLatest(false);
   const journalAfterRead = vars.astaria_domain_book_journal_v1 || [];
   assert.ok(journalAfterRead.some(e => e.entryId === '030' && e.op === 'read_gain' && e.floor === 9), 'direct read turn settles op: read_gain');
+
+  // Direct mention of a non-fixed_canon periodical currently on the slim <world_book_shop> shelf wakes full details in <world_books>:
+  const slimShelfText = vars.astaria_book_shop_inject?.text || '';
+  const shelfBookNames = [...slimShelfText.matchAll(/《([^》]+)》/g)].map(m => m[1]);
+  const shelfPeriodical = domains.getCatalog('book').books.find(b => shelfBookNames.includes(b.name) && b.isPeriodical);
+  if (shelfPeriodical) {
+    messages.push({ is_user: true, message: `我在书摊上拿起《${shelfPeriodical.name}》想翻看一眼。` }); // floor 10
+    await runtime.syncLatest(false, { skipCodex: true });
+    const wakeOnDirectMention = vars.astaria_book_inject?.text || '';
+    assert.ok(wakeOnDirectMention.includes(`【书籍｜${shelfPeriodical.name}】`), `direct chat mention of slim-shelf book ${shelfPeriodical.name} must wake full details in <world_books>`);
+  }
 });
 

@@ -114,8 +114,24 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     return installSlot({ domainId:'extensions',entryName:'[DLC][扩展][前端自定义域汇总注入]',depth:0,order:506,
       renderPrompt:({domainOutputs,estimateTokens})=>{
         const truncate=(text,limit)=>{let lo=0,hi=text.length;while(lo<hi){const n=Math.ceil((lo+hi)/2);if(estimateTokens(text.slice(0,n))<=limit)lo=n;else hi=n-1;}return text.slice(0,lo);};
-        const parts=Object.keys(domainOutputs).sort().flatMap(id=>domainOutputs[id]?.customSummary?[truncate(domainOutputs[id].customSummary,200)]:[]);
-        return truncate(parts.join('\n'),450);
+        let perDomainTruncated = false;
+        const parts=Object.keys(domainOutputs).sort().flatMap(id=>{
+          const raw = domainOutputs[id]?.customSummary;
+          if (!raw) return [];
+          const cut = truncate(raw, 200);
+          if (cut.length < raw.length) perDomainTruncated = true;
+          return [cut];
+        });
+        const joined = parts.join('\n');
+        const rawTokens = joined ? estimateTokens(joined) : 0;
+        const finalOut = truncate(joined, 450);
+        return {
+          text: finalOut,
+          meta: {
+            truncated: rawTokens > 450 || perDomainTruncated || finalOut.length < joined.length,
+            rawTokens
+          }
+        };
       }}, 'extensions', serviceOwner);
   }
   function isActive(slot) {
@@ -189,7 +205,8 @@ function createInjectionRegistry(domains, readDomainEnabled) {
       const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs: outputs, delivery, output: outputs[ownerId] ?? outputs[slot.domainId] }) : '';
       enabled = enabled && isEnabled(slot, isDomainEnabled);
       const { text = '', meta = {} } = !enabled ? {} : typeof value === 'string' ? { text: value } : value || {};
-      patch[slot.varKey] = { ...meta, msgId: turnCtx.msgId, text };
+      const { truncated, rawTokens, ...wireMeta } = meta || {};
+      patch[slot.varKey] = { ...wireMeta, msgId: turnCtx.msgId, text };
       auditSlots?.push({ slotId: slot.slotId ?? slot.domainId, varKey: slot.varKey, label: slot.entryName });
       if (text) for (const row of delivery?.receipts || []) {
         if (!slot.receiptSlotIds.includes(row.slotId) || (slot.receiptKinds && !slot.receiptKinds.includes(row.kind))) continue;
@@ -199,7 +216,10 @@ function createInjectionRegistry(domains, readDomainEnabled) {
               ? delivery.slotTexts[row.slotId] : undefined;
         if (text === expected && !receipts.includes(row)) receipts.push(row);
       }
-      return { id: slot.domainId, domainId: slot.domainId, label: slot.entryName, enabled, chars: text.length, tokens: estimateTokens(text) };
+      const tokens = estimateTokens(text);
+      return { id: slot.domainId, slotId: slot.slotId ?? slot.domainId, domainId: slot.domainId, ownerDomainId: ownerId,
+        varKey: slot.varKey, label: slot.entryName, enabled, chars: text.length, tokens,
+        truncated: Boolean(truncated), rawTokens: Number.isFinite(rawTokens) ? rawTokens : tokens };
     });
     return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };

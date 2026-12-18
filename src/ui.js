@@ -59,23 +59,20 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const codexCache = awLoreGetCodexCache(UI, UI.codexDomain, cacheSignature);
     shell._awCodexRenderCache = codexCache;
     const needsCreatureState = UI.codexDomain === 'creature' || Boolean(UI.creatureCodex?.lightbox);
-    const creatureState = needsCreatureState
-      ? awLoreWithCodexCache(codexCache, () => awLoreCachedDomainState(api, 'creature', opts.getCreatureState?.()))
-      : {};
+    const creatureState = needsCreatureState ? awLoreWithCodexCache(codexCache, () => awLoreCachedDomainState(api, 'creature', opts.getCreatureState?.())) : {};
     if (needsCreatureState) pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', creatureState);
     if (!pageRegistry.activePageHasCapability('creatureLightbox')) pageRegistry.runLifecycleHook('clearCreaturePeek');
     if (shell.tokenBarDiv) {
-      const tokenCacheSig = `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}`;
+      const prefsNow = api?.store?.getPrefs ? (api.store.getPrefs() || {}) : null;
+      const tokenCacheSig = `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}|${prefsNow?.realismMode ?? UI.realismMode}|${prefsNow?.pureChassisMode ?? ''}|${prefsNow?.continentBrief ?? ''}|${prefsNow?.subRegionBrief ?? ''}|${prefsNow?.weatherBracket ?? UI.weatherBracket}|${UI._tickRevision || 0}`;
       if (shell._awTokenCacheSig !== tokenCacheSig) {
         shell._awTokenCacheSig = tokenCacheSig;
         const ti = tokenHelper.computeCurrentTokenStats();
-        const sig = JSON.stringify([ti.tStats, ti.rMode, ti.pureChassis, ti.cBrief, ti.srBrief, ti.hasCreature, ti.creatureEnabled, ti.memoShareChars, ti.customDomainsChars, ti.extraItems]);
+        const sig = JSON.stringify([ti.tStats, ti.rMode, ti.pureChassis, ti.cBrief, ti.srBrief, ti.weatherEnabled, ti.phenologyEnabled, ti.plantEnabled, ti.materialEnabled, ti.bookEnabled, ti.hasCreature, ti.creatureEnabled, ti.memoShareChars, ti.materialChars, ti.bookWakeChars, ti.bookShopChars, ti.customDomainsChars, ti.customBudgetWarn, ti.extraItems]);
         if (shell.tokenBarDiv._awTokenSig !== sig) {
-          shell.tokenBarDiv._awTokenSig = sig;
-          UI.codexTokenDetailsOpen = Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open ?? UI.codexTokenDetailsOpen);
+          shell.tokenBarDiv._awTokenSig = sig; UI.codexTokenDetailsOpen = Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open ?? UI.codexTokenDetailsOpen);
           shell.tokenBarDiv.innerHTML = tokenHelper.buildCollapsibleTokenStatsHtml(ti, UI.codexTokenDetailsOpen, 'data-aw-codex-token-stats="1"');
-          const nxt = shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]');
-          if (nxt) nxt.ontoggle = () => { UI.codexTokenDetailsOpen = Boolean(nxt.open); };
+          const nxt = shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]'); if (nxt) nxt.ontoggle = () => { UI.codexTokenDetailsOpen = Boolean(nxt.open); };
         }
       }
     }
@@ -85,9 +82,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell._awCodexSelectionCache = null; shell._awCreatureSelectionCache = null; }
       Object.assign(shell, { domain: UI.codexDomain }); cm._awKey = shell.headDiv._awKey = shell.filterBtnsSpan._awKey = UI._lastCxFilterSig = null; shell.syncTabs(ctx);
     }
-    const phenologyState = UI.codexDomain === 'phenology'
-      ? awLoreWithCodexCache(codexCache, () => awLoreCachedEvaluatedState(api, 'phenology', opts.getPhenology?.()))
-      : null;
+    const phenologyState = UI.codexDomain === 'phenology' ? awLoreWithCodexCache(codexCache, () => awLoreCachedEvaluatedState(api, 'phenology', opts.getPhenology?.())) : null;
     pageRegistry.renderActivePage(shell, { forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState, codexCache });
     if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer = setTimeout(() => { UI._codexPrewarmTimer = null; if (!UI.destroyed && UI.codexOpen) pageRegistry.prewarmDomainPages(shell, ctx, undefined, awLoreCodexCacheSignature(UI)); }, 0);
     awLoreScheduleCodexCacheWarm(UI, api, cacheSignature, { creature: opts.getCreatureState });
@@ -111,10 +106,10 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   }
   const themeSig = () => ['iconMode', 'codexTheme', 'fontScale'].map(k => String(UI[k])).join('|');
-  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
+  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     UI._tickRevision = (UI._tickRevision || 0) + 1;
-    if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
+    if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
     const before = themeSig(); if (list.includes('prefs')) syncSharedPrefsFromApi();
     const force = list.includes('catalog') || themeSig() !== before; // Perf: only catalog/theme/icon swaps may bypass the _awKey/_awLastHtml caches
     if (list.includes('catalog')) syncManifestCodexPages(); if (list.includes('snapshot')) refreshSnapshot(); if (list.includes('version')) hudRegistry.syncHostCodexShortcuts(ctx);

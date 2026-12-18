@@ -75,7 +75,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo', 'version'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -260,50 +260,17 @@ function createMasterControlCodexPage(ctx) {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
       input: UI.modCodexInputButton !== false
     };
-    const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
-    const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
-    const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
     const isEditingWakeInput = Boolean(activeEl && activeEl.getAttribute && activeEl.getAttribute('data-aw-wake-quota') && activeEl.tagName === 'INPUT');
     if (hasMasterDom && ((!forceRebuild && mp._awKey === key) || (!forceRebuild && isEditingWakeInput))) {
-      if (mp._awTokenSig !== tokenSig) {
-        mp._awTokenSig = tokenSig;
-        const statsEl = mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
-        if (statsEl) {
-          const wasOpen = Boolean(statsEl.open);
-          UI.tokenStatsOpen = wasOpen;
-          UI.modTokenDetailsOpen = wasOpen;
-          statsEl.outerHTML = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, wasOpen, 'data-aw-mod-token-stats="1"');
-          const fbookReset = mp.querySelector('[data-aw-fbook-reset]');
-    if (fbookReset) fbookReset.onclick = ev => {
-      ev.stopPropagation();
-      if (typeof getHudRegistry()?.resetBookPosition === 'function') getHudRegistry().resetBookPosition(c);
-      else { UI.codexBookPos = { xRatio: null, yRatio: 0.72, side: 'right', docked: false }; savePrefs(); }
-      renderMaster(true);
-    };
-    mp.querySelectorAll('[data-aw-master-theme]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        UI.codexTheme = btn.getAttribute('data-aw-master-theme') || 'journal';
-        savePrefs(); renderMaster(true);
-      };
-    });
-    tokenStatsHelper.bindTokenStatsToggle(mp, open => {
-            UI.tokenStatsOpen = open;
-            UI.modTokenDetailsOpen = open;
-            savePrefs();
-          });
-        }
-      }
       return;
     }
     mp._awKey = key;
-    mp._awTokenSig = tokenSig;
 
     const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
       || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
@@ -619,12 +586,6 @@ function createMasterControlCodexPage(ctx) {
     mp.innerHTML = `<div class="aw-master-workbench">${html}</div>`;
     const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
-
-    tokenStatsHelper.bindTokenStatsToggle(mp, open => {
-      UI.tokenStatsOpen = open;
-      UI.modTokenDetailsOpen = open;
-      savePrefs();
-    });
 
     const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');
     if (fbookResetBtn) {

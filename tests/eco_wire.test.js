@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ecologyWire } = require('./eco_wire_fixture');
-const { estimateTextTokens } = require('../src/bridge');
+const { estimateTextTokens, CREATURE_YIELD_RULE, CREATURE_FREE_TEXT_RULE } = require('../src/bridge');
 const { ecologyPublicFeature, parseCreatureEntries, parseWorldAppearAndBooksInfoTags, plantRemoteKey, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT } = require('../src/creatures');
 const { buildCreatureBluePrompt } = require('../src/creaturePool');
 const { buildPlantEcologySlice, computeRegionalPlantRumorPool, parseW3ResourceEntries } = require('../src/floraMaterialPool');
@@ -35,13 +35,13 @@ test('daily and news turns inject a bounded, named background without a random o
     assert.doesNotMatch(text, /当地植株|切面参考|xerophytic_volcanic|、无、|近郊·大陆外海岸线地区与近海/);
     const rows = api.domains.getEvaluatedState('material').plantRumorRows;
     assert.equal(rows.length, count);
-    assert.equal(plants.filter(row => text.includes(`｜${row.name}；`)).length, count);
+    assert.equal(plants.filter(row => text.includes(`｜${row.name}｜`)).length, count);
     for (const { entry } of rows) {
-      assert.ok(text.includes(`｜${entry.name}；${entry.grade}；`));
+      assert.ok(text.includes(`｜${entry.name}｜${entry.grade}｜`));
       assert.ok(!api.codex.getDomainCodex('plant').unlocked[entry.id]);
     }
     for (const { label } of Object.values(PLANT_WILD_SIGHTING_SLICES)) assert.ok(!text.includes(label));
-    assert.match(text, /苍羽隼；Tier 2；以高速俯冲和精准猎杀闻名.*关联材料：苍羽隼落羽、苍羽隼爪/);
+    assert.match(text, /苍羽隼｜Tier 2｜以高速俯冲和精准猎杀闻名.*（关联材料：苍羽隼落羽、苍羽隼爪）/);
   }
 });
 
@@ -49,14 +49,14 @@ test('Valencia uses the mounted commission roster only in the regional backgroun
   const originalPack = worldbook.some(row => row.comment === '[DLC][天气][世界天象总览] v2.1.4');
   const { vars, api } = await ecologyWire({ books: worldbook, location: '瓦伦蒂亚内城', message: '来一份冒险委托' });
   const text = vars.astaria_creature_inject.text;
-  const lines = roster(text).split('\n').filter(line => /^- \d+\. .*；Tier /.test(line));
+  const lines = roster(text).split('\n').filter(line => /^- [^｜]+｜[^｜]+｜Tier /.test(line));
   assert.equal(lines.length, originalPack ? 1 : 3);
   const outside = lines.filter(line => line.includes('城外·'));
   assert.equal(outside.length, originalPack ? 0 : 3);
   const catalog = api.domains.getCatalog('creature').all;
   const codex = api.codex.getDomainCodex('creature');
   for (const line of outside) {
-    const name = line.split('｜')[1].split('；')[0];
+    const name = line.split('｜')[1];
     const entry = catalog.find(row => row.name === name);
     assert.ok(entry && entry.v2GeoScope.places.length === 0);
     assert.ok(!codex.unlocked[entry.codexId]);
@@ -82,7 +82,7 @@ test('four named monsters plus a plant deliver 2+1 inside the default 800-token 
   for (const row of delivery.receipts) {
     const entry = api.domains.getCatalog(row.ref.subkind === 'plant' ? 'material' : 'creature').all
       .find(item => (item.codexId || item.id) === row.ref.entryId);
-    assert.ok(!roster(text).includes(`｜${entry.name}；`));
+    assert.ok(!roster(text).includes(`｜${entry.name}｜`));
   }
 });
 
@@ -129,4 +129,27 @@ test('public summaries prefer nature, fall back to appearance, and never copy dr
   const card = buildCreatureBluePrompt(row, [], { unlocked: false });
   assert.match(card, /浅灰色/);
   assert.doesNotMatch(card, /秘密掉落|尚未解锁/);
+});
+
+test('near creature encounter skips non-broad regional rumor roster, preserves broad roster, and uses compact yield rule when weather chassis is active', async () => {
+  const { runtime, vars, messages, api } = await ecologyWire({ location: '索伦蒂斯王城', message: '在街头漫步。' });
+  const falcon = api.domains.getCatalog('creature').all.find(e => e.name === '苍羽隼');
+  assert.ok(falcon);
+
+  // Trigger pendingNear on completed assistant floor 1, then send user floor 2 -> near prompt injected, regional rumor roster skipped!
+  const q1 = await api.codex.triggerNearInspection(falcon.name, 1);
+  assert.equal(q1?.status, 'pendingNear');
+  messages.push({ role: 'user', message: '走上前仔细观察这只禽鸟。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  const nearText = vars.astaria_creature_inject.text;
+  assert.match(nearText, /苍羽隼.*（近距遭遇）/);
+  assert.equal(nearText.includes(marker), false, 'near encounter without broad rumor cue must skip regional rumor roster');
+  assert.equal(nearText.includes(CREATURE_YIELD_RULE), true, 'active weather chassis uses compact CREATURE_YIELD_RULE');
+  assert.equal(nearText.includes(CREATURE_FREE_TEXT_RULE), false, 'must not repeat full 104-char weather yield paragraph when weather chassis is on');
+  assert.equal(api.domains.getEvaluatedState('material').virtualGreenLight.creatureText, nearText);
+
+  // Broad commission turn even during near encounter -> preserves regional rumor roster!
+  messages[messages.length - 1] = { role: 'user', message: '对照公会公告栏上的悬赏委托观察这只禽鸟。' };
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.equal(vars.astaria_creature_inject.text.includes(marker), true, 'broad commission cue retains regional rumor roster even on near turn');
 });

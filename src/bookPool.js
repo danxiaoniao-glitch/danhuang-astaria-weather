@@ -315,15 +315,16 @@ function bookPoolEvaluateShopTurn({
   const builtIntent = bookPoolBuildShopIntent({ intent: normalizedIntent, catalog, site, calendarState, journalState });
   const rawIntentText = builtIntent.text;
   const shopIntentText = intentConsuming ? '' : rawIntentText;
-  const excludeIds = intentEntry && shopIntentText ? [intentEntry.id, intentEntry.codexId].filter(Boolean) : [];
-  const eligibleSite = Boolean(site && (bookPoolCivilizationModes.has(site.gateMode) || site.gateMode === 'wild'));
+  const hasActiveShopPrompt = Boolean(shopIntentText);
+  const excludeIds = intentEntry && hasActiveShopPrompt ? [intentEntry.id, intentEntry.codexId].filter(Boolean) : [];
+  const eligibleSite = !hasActiveShopPrompt && Boolean(site && (bookPoolCivilizationModes.has(site.gateMode) || site.gateMode === 'wild'));
   const picked = eligibleSite
     ? bookPoolSelectShopCatalog({ catalog, site, calendarState, seed, msgId, mutedIds, excludeIds })
     : [];
   const shopCatalogText = picked.length
     ? bookPoolRenderShopCatalog({ items: picked, site, calendarState })
     : '';
-  const shopPrompt = [shopIntentText, shopCatalogText].filter(Boolean).join('\n\n');
+  const shopPrompt = hasActiveShopPrompt ? shopIntentText : shopCatalogText;
   return {
     shopPickedIds: picked.map(item => item.entry?.id).filter(Boolean),
     shopPickedNames: picked.map(item => item.entry?.name).filter(Boolean),
@@ -438,12 +439,14 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
       ])].filter(id => bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
   const floorRecord = { ...resolved.floorRecord, readEligibleIds: initialReadEligibleIds };
 
+  const currentUserText = String(turnCtx?.recentUserTexts?.[0] ?? turnCtx?.userText ?? '');
   const ownedSetForShop = new Set(ownedIds);
   const shopOccupiedIds = [...new Set([
     ...((shop.shopIntentText || intentConsuming) && resolved.effectiveActiveIntent?.entryId ? [resolved.effectiveActiveIntent.entryId] : []),
     ...(Array.isArray(shop.shopPickedIds) ? shop.shopPickedIds : []).filter(id => {
       const entry = catalog?.byId?.[id];
       if (!entry) return true;
+      if (bookPoolHasDirectTermMention(currentUserText, entry)) return false;
       if (bookCatalogContentMode(entry) === 'fixed_canon') return false;
       if (ownedSetForShop.has(id) && bookCatalogHasReadingGain(entry)) return false;
       return true;

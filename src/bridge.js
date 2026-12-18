@@ -23,6 +23,15 @@ const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
 const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
 const STORY_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写天气或遭遇时以玩家正文为先；否则天色、气温体感、风湿与当轮天象必须严格以 <weather_current> 为准，严禁沿用旧楼层 <tp> 或自行推演覆盖。';
+const CREATURE_YIELD_RULE = '[自由让步] 仅当玩家在当楼最新发言中主动显式改写遭遇时以玩家正文为先。';
+function resolveCreatureYieldRule(snapshot, pureChassisMode = false) {
+  if (pureChassisMode) return '';
+  const hasWeatherChassis = Boolean(
+    snapshot && snapshot.awaitingWorldTime !== true && snapshot.timeProvisional !== true
+    && snapshot.timeSource !== 'seed-fallback' && snapshot.time && snapshot.location && snapshot.currentRegion
+  );
+  return hasWeatherChassis ? CREATURE_YIELD_RULE : STORY_YIELD_RULE;
+}
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const { CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
@@ -213,7 +222,27 @@ function getRealismTokenStats(snapshot, extraOpts) {
   const realismChars = REALISM_RULE_BETA.length;
   const realismTokens = estimateTextTokens(REALISM_RULE_BETA);
   const text = extraOpts?.weatherText ?? (snapshot?.currentRegion ? buildPromptText(snapshot, extraOpts) : '');
-  const chunks = { atmosBase: '', weatherLore: '', brief: '', phenology: '', memoShare: '', creature: extraOpts?.creatureText || '', customDomains: '' };
+  const slotTexts = extraOpts?.slotTexts && typeof extraOpts.slotTexts === 'object' ? extraOpts.slotTexts : null;
+  const materialText = slotTexts ? String(slotTexts.material || '') : '';
+  const bookWakeText = slotTexts ? String(slotTexts.book || '') : '';
+  const bookShopText = slotTexts ? String(slotTexts.bookShop || '') : '';
+  const extensionsText = slotTexts ? String(slotTexts.extensions || '') : '';
+  const extraSlotTexts = slotTexts && Array.isArray(slotTexts.extraSlots)
+    ? slotTexts.extraSlots.map(item => String(typeof item === 'string' ? item : (item?.text || ''))).filter(Boolean)
+    : [];
+  const customDomainTexts = slotTexts
+    ? [extensionsText, ...extraSlotTexts].filter(Boolean)
+    : (extraOpts?.customTexts || []);
+  const chunks = {
+    atmosBase: '',
+    weatherLore: '',
+    brief: '',
+    phenology: '',
+    memoShare: '',
+    creature: extraOpts?.creatureText || '',
+    ...(slotTexts ? { material: materialText, bookWake: bookWakeText, bookShop: bookShopText } : {}),
+    customDomains: ''
+  };
   let section = 'atmosBase';
   const prototypeSummary = extraOpts?.phenology?.picked?.summary ?? (!extraOpts?.phenology?.sampled ? extraOpts?.phenology?.active?.[0]?.summary : undefined);
   let inPhenomenon = false;
@@ -232,11 +261,21 @@ function getRealismTokenStats(snapshot, extraOpts) {
     chunks[key] += line;
     if (value === '</weather_lore>' || value === '</memo_page_shown>') section = 'atmosBase';
   }
-  const stats = { atmosChars, atmosTokens, realismChars, realismTokens,
+  const extensionsChars = extensionsText.length;
+  const extensionsTokens = extensionsText ? estimateTextTokens(extensionsText) : 0;
+  const stats = {
+    atmosChars, atmosTokens, realismChars, realismTokens,
     deltaChars: Math.max(0, realismChars - atmosChars), deltaTokens: Math.max(0, realismTokens - atmosTokens),
-    totalChars: 0, totalTokens: 0, slices: {} };
+    materialChars: 0, materialTokens: 0,
+    bookWakeChars: 0, bookWakeTokens: 0,
+    bookShopChars: 0, bookShopTokens: 0,
+    extensionsChars, extensionsTokens,
+    extensionsMounted: Boolean(slotTexts?.extensionsMounted),
+    extensionsTruncated: Boolean(slotTexts?.extensionsTruncated),
+    totalChars: 0, totalTokens: 0, slices: {}
+  };
   for (const [key, chunk] of Object.entries(chunks)) {
-    const texts = key === 'customDomains' ? extraOpts?.customTexts || [] : [chunk];
+    const texts = key === 'customDomains' ? customDomainTexts : [chunk];
     const chars = texts.reduce((n, t) => n + t.length, 0);
     const tokens = texts.reduce((n, t) => n + estimateTextTokens(t), 0);
     stats.slices[key] = { chars, tokens };
@@ -735,7 +774,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   };
 
   try {
-    const creatureText = creature?.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : '';
+    const creatureYieldRule = resolveCreatureYieldRule(snapshot, pureChassisMode);
+    const creatureText = creature?.promptText
+      ? (creatureYieldRule ? `${creature.promptText}\n${creatureYieldRule}` : creature.promptText)
+      : '';
     const injectionPatch = evaluated ? turn.project(evaluated, {
       weather: { text: promptText, meta: { v: injectObj.v, at: injectObj.at } },
       creature: creatureText,
@@ -987,7 +1029,7 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
 
 
 module.exports = {
-  STORY_YIELD_RULE, VAR_MAGE_BIAS,
+  STORY_YIELD_RULE, CREATURE_YIELD_RULE, resolveCreatureYieldRule, VAR_MAGE_BIAS,
   formatCurrentLandmarkNote, capturePresentCharacters, extractStorySnippetForMemo,
   buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, buildCompactSnapshot, buildThinFloorRecord,
   readWeatherHistory, saveWeatherToChat, loadChasePins, toggleChasePin,

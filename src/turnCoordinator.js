@@ -11,7 +11,7 @@ const { collectImpactContributions, createImpactRegistry, buildImpactIndex } = r
 const { readRecentSignalChat } = require('./dossierParser');
 const { vglDescriptorMetadata, readNextTurnCues, createVglRegistry, w3NarrativeOnly, w3EntryRef,
   runVirtualGreenLightTurn } = require('./virtualGreenLight');
-const { resolveOccultSystemEnabled, STORY_YIELD_RULE } = require('./bridge');
+const { resolveOccultSystemEnabled, resolveCreatureYieldRule } = require('./bridge');
 const { creatureLitKeys, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const { getEffectiveGeo, getSubRegionShape } = require('./effectiveGeo');
 const { BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent } = require('./storageAdapter');
@@ -325,6 +325,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const safetySite = resolveSafetySite(location);
       const siteTags = Array.isArray(location.siteTags) ? location.siteTags : [...(safetySite.tags || [])];
       const siteBiomes = Array.isArray(location.biomes) ? location.biomes : (safetySite.biomes || []);
+      const creatureYieldRule = resolveCreatureYieldRule({ ...snapshot, environment: currentEnvView }, turnCtx.pureChassisMode);
       const virtual = runVirtualGreenLightTurn({ catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
         calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode ?? safetySite.gateMode,
           siteTags, biomes: siteBiomes,
@@ -332,7 +333,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         plantNear: resources.plantNear, plantFar: plantFarText,
         renderCreatureSlot: lines => {
           const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
-          return prompt ? { text: `${prompt}\n${STORY_YIELD_RULE}`, raw: prompt } : { text: '', raw: '' };
+          return prompt ? { text: creatureYieldRule ? `${prompt}\n${creatureYieldRule}` : prompt, raw: prompt } : { text: '', raw: '' };
         },
         resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
         occultEnabled:occultEnabled,wakeMessages:turnCtx.wakeMessages,
@@ -344,13 +345,16 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         renderMonster: entry => {
           if (!creature?.enabled) return '';
           const { unlocked, litKeys } = access(entry);
-          return buildCreatureBluePrompt(entry, litKeys, { unlocked, publicMaterials: publicMaterials(entry) });
+          return buildCreatureBluePrompt(entry, litKeys, { unlocked, publicMaterials: publicMaterials(entry), occultEnabled });
         } });
       const deliveredResources = virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
       delivery = virtual;
       // Only accepted receipts reserve a wake slot. Draw background rows last, outside the passive budget.
       let plantRumorRows = [];
-      if (creature?.enabled && creature.rumorContext) {
+      const contextText = `${currentVisible} ${previousVisible}`;
+      const broadRumor = creatureBroadRumorContext(contextText);
+      const hasNearEncounter = Boolean(creature?.revealedId || creature?.revealedIds?.length);
+      if (creature?.enabled && creature.rumorContext && (!hasNearEncounter || broadRumor)) {
         const excluded = new Set(creature.rumorExcluded);
         for (const ref of [...occupied, ...virtual.receipts.map(row => row.ref)]) {
           if (ref.domain !== 'creature') continue;
@@ -359,12 +363,11 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
             ?.find(item => w3EntryRef(item, 'creature', ref.subkind)?.entryId === ref.entryId);
           if (entry) excluded.add(entry.name);
         }
-        const contextText = `${currentVisible} ${previousVisible}`;
         const policy = policies.get(monsterId);
         const monsterRows = computeRegionalRumorPool({ entries: creatures, snapshot: { ...snapshot, environment: currentEnvView },
           selected: [...excluded], contextText, publicMaterials, mutedIds: policy.mutedIds, poolModes: policy.modes });
         if (resourceId && policies.get(resourceId)?.plantEnabled !== false) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
-          excluded, broad: creatureBroadRumorContext(contextText), catalogs: { creatures }, policy: policies.get(resourceId),
+          excluded, broad: broadRumor, catalogs: { creatures }, policy: policies.get(resourceId),
           seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled });
         const rumorRows = [...monsterRows, ...plantRumorRows];
         const tail = buildRegionalRumorPrompt(rumorRows, creature.rumorContext);
@@ -373,7 +376,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           const raw = body ? body.replace('</creature_ecology>', () => `${tail}\n</creature_ecology>`)
             : `<creature_ecology>\n${tail}\n</creature_ecology>`;
           // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
-          delivery = domainFrozenDto({ ...virtual, creatureTextRaw: raw, creatureText: `${raw}\n${STORY_YIELD_RULE}` });
+          delivery = domainFrozenDto({ ...virtual, creatureTextRaw: raw, creatureText: creatureYieldRule ? `${raw}\n${creatureYieldRule}` : raw });
           outputs[monsterId] = domainFrozenDto({ ...creature, rumorRows });
         }
       }

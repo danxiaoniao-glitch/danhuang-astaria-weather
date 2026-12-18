@@ -2189,6 +2189,75 @@ runTest('Batch E3 :: TokenStatsUnit', 'renders 现象引擎 label, empty creatur
   assert.ok(html.includes(`<b>${expectedChars} 字 · 约 ${expectedTokens} Tokens</b>`), 'total chars/tokens equals exact sum of slices');
 });
 
+runTest('Batch E3 :: TokenStatsUnit Split Slots & 450 Fuse Isolation', 'separates material/bookWake/bookShop from customDomains and suppresses false 450 warning when extensions are unmounted', () => {
+  let extMounted = false;
+  let extChars = 0;
+  let extTokens = 0;
+  let extTruncated = false;
+  const helper = createTokenStatsHelper({
+    UI: { realismMode: 'atmos', weatherBracket: '『』' },
+    opts: {
+      api: {
+        store: { getPrefs: () => ({ realismMode: 'atmos', pureChassisMode: false, continentBrief: true, subRegionBrief: true }) },
+        domains: {
+          getCatalog: id => {
+            if (id === 'creature') return { entries: [{ id: 'c1' }], all: [{ id: 'c1' }] };
+            if (id === 'material') return { plants: [{ id: 'p1' }], materials: [{ id: 'm1' }], all: [{ id: 'p1' }, { id: 'm1' }] };
+            if (id === 'book') return { books: [{ id: 'b1' }], all: [{ id: 'b1' }] };
+            return { all: [] };
+          }
+        },
+        pool: { isDomainEnabled: () => true },
+        codex: {
+          getBookShopIntent: () => ({ entryId: 'b1', name: '雨林搭档培育手记', mode: 'buy', active: true }),
+          getPendingNearInspections: () => [{ domain: 'creature', entryId: 'c1', active: true }]
+        },
+        injection: {
+          previewTokenStats: () => ({
+            atmosBaseChars: 327, atmosBaseTokens: 273,
+            weatherLoreChars: 155, weatherLoreTokens: 144,
+            briefChars: 88, briefTokens: 90,
+            phenologyChars: 377, phenologyTokens: 425,
+            memoShareChars: 0, memoShareTokens: 0,
+            creatureChars: 1120, creatureTokens: 1110,
+            materialChars: 320, materialTokens: 310,
+            bookWakeChars: 180, bookWakeTokens: 175,
+            bookShopChars: 451, bookShopTokens: 417,
+            extensionsChars: extChars, extensionsTokens: extTokens,
+            extensionsMounted: extMounted, extensionsTruncated: extTruncated,
+            customDomainsChars: extChars, customDomainsTokens: extTokens,
+            atmosChars: 327, atmosTokens: 273,
+            realismChars: 482, realismTokens: 417,
+            deltaTokens: 144,
+            totalChars: 3018 + extChars, totalTokens: 2944 + extTokens
+          }),
+          getTokenBreakdown: () => null
+        }
+      }
+    }
+  });
+
+  // Case 1: Built-in material + bookWake + bookShop total 951 chars / 902 tokens (> 450), no third-party custom domain mounted
+  const info1 = helper.computeCurrentTokenStats();
+  const html1 = helper.buildCollapsibleTokenStatsHtml(info1, true);
+  assert.ok(html1.includes('data-aw-token-row="material"') && html1.includes('<b>植物与风物材料</b>'), 'renders dedicated material row');
+  assert.ok(html1.includes('data-aw-token-row="bookWake"') && html1.includes('<b>书籍按需唤醒</b>'), 'renders dedicated bookWake row');
+  assert.ok(html1.includes('data-aw-token-row="bookShop"') && html1.includes('<b>书店/遗迹引导</b>') && html1.includes('&lt;book_shop_prompt&gt;') && html1.includes('待下一轮兑现购书/追刊/拾取意图'), 'renders dedicated bookShop row with active intent status');
+  assert.ok(html1.includes('含待下一轮兑现循迹近观'), 'renders pendingNear status on creature row');
+  assert.ok(html1.includes('data-aw-token-row="customDomains"') && html1.includes('未挂载自建扩展域（0 字）'), 'unmounted custom domains explicitly show 0 chars');
+  assert.strictEqual(html1.includes('data-aw-custom-budget-warn="1"'), false, 'must NOT trigger false 450 warning from built-in material/book slots');
+  assert.ok(html1.includes('<b>3018 字 · 约 2944 Tokens</b>'), 'total sum matches all split rows');
+
+  // Case 2: Real third-party custom domain mounted and truncated at <=450 summary cap (e.g. post-truncation 390 tokens < 440, but extensionsTruncated=true)
+  extMounted = true;
+  extChars = 410;
+  extTokens = 390;
+  extTruncated = true;
+  const info2 = helper.computeCurrentTokenStats();
+  const html2 = helper.buildCollapsibleTokenStatsHtml(info2, true);
+  assert.strictEqual(html2.includes('data-aw-custom-budget-warn="1"'), true, 'real summary-slot truncation triggers 450 fuse warning even when post-truncation tokens < 440');
+});
+
 runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders 4th custom dimension track in detail card & subreg drawer, and unregisterHudApplet/unregisterChatPortal clean DOM', () => {
   const doc = createMockDocument();
   const store = {};

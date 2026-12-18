@@ -239,17 +239,15 @@ function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
     const binding = selectBookBinding(entry, site);
     const issueStatus = item.issueStatus || (entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null);
     const issueBrief = entry.publishSchedule ? bookPoolIssueBrief(entry.publishSchedule, calendarState, issueStatus) : '';
-    const summary = String(entry.publicSummary || '').replace(/\s+/g, ' ').trim();
     const bindingText = binding ? `${binding.name}（${binding.quality}）` : '常规装帧（普通）';
     const parts = [`《${entry.name}》`, bindingText];
     if (issueBrief) parts.push(issueBrief);
-    if (summary) parts.push(summary);
     return `- ${parts.join('｜')}`;
   });
   const header = isWild
-    ? `以下为当前野外区域可偶遇或翻寻的典籍书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换参考，平时赶路或战斗勿强行插入）：`
-    : `以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：`;
-  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在该段逛店/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书目，切勿虚构名单外书名；未涉及翻书/购书/换书时勿输出此标签）；若角色当场购得或拾起其中某册并翻开阅读，在写完翻阅该书的那段叙事后立即随文输出 <world_book_read>书名</world_book_read>（勿拖到全文最末尾，未实际到手翻阅时禁出）。';
+    ? `当前野外可偶遇或翻寻书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换白名单参考，平时赶路或战斗勿强插）：`
+    : `当前城镇/圣地在架可购书目（${lines.length} 册，仅作书店/报摊书架陈列白名单参考）：`;
+  const triggerRule = '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在该段逛店/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书名，严禁虚构名单外书目；未涉及翻书/购书/换书时勿输出此标签）。';
   return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
 }
 

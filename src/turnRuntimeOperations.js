@@ -1,12 +1,13 @@
 const { normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
+const { resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 const { createCdnVersionChecker } = require('./cdnUpdater');
 const { hostHasLiveChatSource, hostIsCompletedChatMessage, hostIsUserMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { memoStorageLoadCodex, loadMemoShare, clearMemoShare, recordCodexFromSnapshot, buildTurnKey,
   loadMemoBook } = require('./memoStorage');
-const { readWeatherHistory, resolveOccultSystemEnabled, getRealismTokenStats, STORY_YIELD_RULE,
+const { readWeatherHistory, resolveOccultSystemEnabled, getRealismTokenStats, resolveCreatureYieldRule,
   syncOccultWorldbooks, saveWeatherToChat } = require('./bridge');
 const { createVglRegistry, vglDescriptorMetadata, readNextTurnCues, queueNextTurnCue, prepareNextTurnCuesPatch,
-  W3_CUE_VAR, ackNextTurnCues, w3NarrativeOnly, w3EntryRef } = require('./virtualGreenLight');
+  W3_CUE_VAR, ackNextTurnCues, w3NarrativeOnly, w3EntryRef, buildWorldMaterialsPrompt } = require('./virtualGreenLight');
 const { domainFrozenDto } = require('./domainRegistry');
 const { createTurnExtensionService } = require('./turnExtensionService');
 const { createTurnEnvironmentService } = require('./turnEnvironmentService');
@@ -16,11 +17,18 @@ const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, evaluateUpdate
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent,
   saveBookShopIntent, clearBookShopIntent, loadPureChassisMode, loadBlacklist, loadMutedPool } = require('./storageAdapter');
+const { CREATURE_BASE_FRAGMENT_KEYS, BOOKS_INFO_RULE_TEXT } = require('./creatures');
+const { buildCreaturePrompt, buildNearCreaturePrompt, appendCreatureDisclosureRule } = require('./creaturePool');
 const { bookCatalogContentMode, bookCatalogIsPurchasable, getBookIssueStatus, selectBookBinding } = require('./bookCatalog');
-const { bookPoolSiteFromSnapshot, bookPoolNormalizeTitleKey } = require('./bookPool');
+const { bookPoolSiteFromSnapshot, bookPoolNormalizeTitleKey, bookPoolEvaluateShopTurn } = require('./bookPool');
 const { hashStr } = require('./poolKernel');
-const { loadCreatureJournal, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
+const { loadCreatureJournal, replayCreatureJournal, creatureLitKeys, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const { turnAuditFormatterReport, turnAuditFormatterLog } = require('./turnAuditFormatter');
+
+const TURN_BUILTIN_SLOT_VAR_KEYS = new Set([
+  'astaria_weather_inject', 'astaria_creature_inject', 'astaria_inject_material',
+  'astaria_book_inject', 'astaria_book_shop_inject', 'astaria_inject_extensions'
+]);
 
 function turnApiNormalizeCreatureRarity(value) {
   if (typeof value !== 'string') throw new TypeError('Invalid creature rarity');
@@ -171,19 +179,235 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         compareVersions: (left, right) => compareSemVer(left, right) }
     }
   });
+  function buildStructuredSlotTexts(patchSource, breakdownSlots, {
+    pureChassisMode = false,
+    plantEnabled = true,
+    materialEnabled = true,
+    bookEnabled = true,
+    overrideMaterialText,
+    overrideBookWakeText,
+    overrideBookShopText
+  } = {}) {
+    const activeSlots = injection.listSlots ? injection.listSlots() : [];
+    const extInstalled = activeSlots.some(s => s && s.domainId === 'extensions');
+    const extReading = Array.isArray(breakdownSlots)
+      ? breakdownSlots.find(s => s && (s.slotId === 'extensions' || s.id === 'extensions'))
+      : null;
+    const readVarText = key => String(patchSource?.[key]?.text || '');
+    const material = !pureChassisMode && (plantEnabled || materialEnabled)
+      ? (overrideMaterialText !== undefined ? overrideMaterialText : readVarText('astaria_inject_material'))
+      : '';
+    const book = !pureChassisMode && bookEnabled
+      ? (overrideBookWakeText !== undefined ? overrideBookWakeText : readVarText('astaria_book_inject'))
+      : '';
+    const bookShop = !pureChassisMode && bookEnabled
+      ? (overrideBookShopText !== undefined ? overrideBookShopText : readVarText('astaria_book_shop_inject'))
+      : '';
+    const extensions = !pureChassisMode && extInstalled ? readVarText('astaria_inject_extensions') : '';
+    const extraSlots = !pureChassisMode
+      ? activeSlots
+          .filter(s => s && !TURN_BUILTIN_SLOT_VAR_KEYS.has(s.varKey) && policyFor(s.ownerDomainId || s.domainId).enabled !== false)
+          .map(s => readVarText(s.varKey))
+          .filter(Boolean)
+      : [];
+    return {
+      material,
+      book,
+      bookShop,
+      extensions,
+      extraSlots,
+      extensionsMounted: extInstalled,
+      extensionsTruncated: Boolean(!pureChassisMode && extInstalled && extReading?.truncated)
+    };
+  }
+
+  function stripConsumedCreatureNearBlocks(rawPrompt) {
+    if (!rawPrompt) return '';
+    let stripped = rawPrompt.replace(
+      /\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[规则:|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
+      ''
+    );
+    if (!stripped.includes('尚未解锁')) {
+      stripped = stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`, '');
+    }
+    const hasContent = /\[生灵：|\[日常伴生风物|\[生态远景候选\]|\[检索小抄|\[命定名录|【区域生态名录/.test(stripped);
+    return hasContent ? stripped : '';
+  }
+
+  function stripConsumedPlantNearBlocks(rawMaterial) {
+    if (!rawMaterial) return '';
+    let stripped = rawMaterial.replace(
+      /\n?\[植物近距观察 · 已观察外观与生长形态\]\n[\s\S]*?(?=\n(?:- 【|\[生态远景候选\]|\[天象\/现象伴生风物|\[玩家指定本轮引入线索\]|引用边界:|\[图鉴渐进披露规则\]|<\/world_materials>))/g,
+      ''
+    );
+    if (!stripped.includes('尚未解锁')) {
+      stripped = stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`, '');
+    }
+    const hasContent = /- 【|\[生态远景候选\]|\[植物近距观察/.test(stripped);
+    return hasContent ? stripped : '';
+  }
+
   function previewTurnTokenStats(overrides = {}) {
-    const pureChassisMode = overrides.pureChassisMode ?? prefsStore.get('pureChassisMode');
-    const creatureEnabled = overrides.modCreature ?? STATE.creature.enabled;
-    const prompt = STATE.creature.promptText;
-    return getRealismTokenStats(STATE.lastSnapshot, {
+    const snap = STATE.lastSnapshot;
+    const standby = !snap || snap.awaitingWorldTime === true || snap.timeProvisional === true;
+    const pureChassisMode = Boolean(overrides.pureChassisMode ?? prefsStore.get('pureChassisMode'));
+    const weatherEnabled = overrides.modWeather !== undefined ? Boolean(overrides.modWeather) : policyFor('weather').enabled !== false;
+    const phenologyEnabled = overrides.modPhenology !== undefined ? Boolean(overrides.modPhenology) : policyFor('phenology').enabled !== false;
+    const creatureEnabled = Boolean(overrides.modCreature ?? (policyFor('creature').enabled !== false && STATE.creature.enabled !== false));
+    const matPolicy = policyFor('material');
+    const plantEnabled = overrides.modPlant !== undefined ? Boolean(overrides.modPlant) : matPolicy.plantEnabled !== false;
+    const materialEnabled = overrides.modMaterial !== undefined ? Boolean(overrides.modMaterial) : matPolicy.materialEnabled !== false;
+    const bookEnabled = overrides.modBook !== undefined ? Boolean(overrides.modBook) : policyFor('book').enabled !== false;
+    const bracketSpec = overrides.weatherBracket ?? overrides.bracketPair ?? prefsStore.get('weatherBracket');
+    const occultSysEnabled = occultEnabled();
+    const effectiveSnap = (!weatherEnabled && snap && snap.specialWeatherEnabled !== false)
+      ? { ...snap, specialWeatherEnabled: false }
+      : snap;
+
+    const vars = varsNow() || {};
+    const msgId = journalFloor();
+    const latestMsg = !standby && msgId >= 0 ? readChatSlice(msgId)?.at(-1) : null;
+    const onCompletedAssistant = Boolean(latestMsg && hostIsCompletedAssistant(latestMsg));
+    const history = readWeatherHistory(vars);
+    const floorGenerated = onCompletedAssistant && history.some(row => row?.generated === true && Number(row?.msgId) === msgId);
+    const pendingNears = !standby && !pureChassisMode ? getPendingNearInspections() : [];
+
+    let creatureText = '';
+    if (!standby && !pureChassisMode && creatureEnabled) {
+      let rawCreature = String(STATE.creature.promptText || '');
+      const creatureEvents = loadCreatureJournal(vars, msgId);
+      const hasConsumedCreatureNear = floorGenerated && creatureEvents.some(ev =>
+        ev.op === 'near' && ev.floor < msgId && !history.some(row => row.generated === true && row.msgId > ev.floor && row.msgId < msgId)
+      );
+      if (hasConsumedCreatureNear) {
+        rawCreature = stripConsumedCreatureNearBlocks(rawCreature);
+      }
+      const pendingCreatureNears = pendingNears.filter(row => row.domain === 'creature');
+      if (pendingCreatureNears.length) {
+        const creatureEntries = domains.getCatalog('creature')?.all || STATE.creature.entries || [];
+        const pendingEntries = pendingCreatureNears
+          .map(row => creatureEntries.find(e => e && !e.disabled && nearEntryId(e, 'creature') === row.entryId))
+          .filter(Boolean);
+        if (pendingEntries.length) {
+          const replayed = replayCreatureJournal(creatureEvents, creatureEntries);
+          const nextLit = entry => [...new Set([
+            ...creatureLitKeys(replayed.fragmentLights?.[entry.codexId]),
+            ...CREATURE_BASE_FRAGMENT_KEYS
+          ])];
+          const pair = resolveWeatherBracket(bracketSpec);
+          const [firstEntry, ...restEntries] = pendingEntries;
+          rawCreature = appendCreatureDisclosureRule(buildCreaturePrompt(firstEntry, bracketSpec, {
+            revealed: true,
+            litKeys: nextLit(firstEntry),
+            occultEnabled: occultSysEnabled,
+            nearDisclosure: restEntries.map(e => buildNearCreaturePrompt(e, pair, nextLit(e), { occultEnabled: occultSysEnabled })).join('\n')
+          }));
+        }
+      }
+      const yieldRule = resolveCreatureYieldRule(effectiveSnap, pureChassisMode);
+      creatureText = rawCreature ? (yieldRule ? `${rawCreature}\n${yieldRule}` : rawCreature) : '';
+    }
+
+    let overrideMaterialText;
+    if (!standby && !pureChassisMode && (plantEnabled || materialEnabled)) {
+      let matText = String(vars.astaria_inject_material?.text || '');
+      const matEvents = pools.readJournal ? pools.readJournal('material', vars, msgId) : [];
+      const hasConsumedPlantNear = floorGenerated && matEvents.some(ev =>
+        ev.op === 'near' && ev.floor < msgId && !history.some(row => row.generated === true && row.msgId > ev.floor && row.msgId < msgId)
+      );
+      if (hasConsumedPlantNear && matText) {
+        matText = stripConsumedPlantNearBlocks(matText);
+      }
+      const pendingPlantNears = plantEnabled ? pendingNears.filter(row => row.domain === 'plant') : [];
+      if (pendingPlantNears.length) {
+        const plantCatalog = domains.getCatalog('material')?.plants || [];
+        const pendingPlants = pendingPlantNears
+          .map(row => plantCatalog.find(e => e && !e.disabled && nearEntryId(e, 'plant') === row.entryId))
+          .filter(Boolean);
+        if (pendingPlants.length) {
+          const matState = pools.replay ? pools.replay('material', matEvents) : {};
+          const pendingPlantPrompt = buildWorldMaterialsPrompt({
+            plantNear: pendingPlants,
+            estimateTokens: s => String(s || '').length,
+            occultEnabled: occultSysEnabled,
+            resolveNarrativeAccess: entry => ({
+              unlocked: true,
+              litKeys: [...new Set([
+                ...Object.keys(matState?.sectionFloors?.[nearEntryId(entry, 'plant')] || {}),
+                'appearance', 'growth'
+              ])]
+            })
+          }).text;
+          matText = pendingPlantPrompt || matText;
+        }
+      }
+      overrideMaterialText = matText;
+    }
+
+    let overrideBookShopText;
+    let overrideBookWakeText;
+    const activeBookIntent = !standby && !pureChassisMode && bookEnabled
+      ? normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY])
+      : null;
+    if (!standby && !pureChassisMode && bookEnabled) {
+      const bookCat = domains.getCatalog('book');
+      if (bookCat?.books?.length) {
+        const site = bookPoolSiteFromSnapshot(effectiveSnap, effectiveSnap?.environment);
+        const bookJournal = pools.replay && pools.readJournal
+          ? pools.replay('book', pools.readJournal('book', vars, msgId))
+          : null;
+        const nextFloor = onCompletedAssistant ? msgId + 2 : (msgId >= 0 ? msgId + 1 : 0);
+        const shopEval = bookPoolEvaluateShopTurn({
+          catalog: bookCat,
+          site,
+          calendarState: effectiveSnap?.environment?.time || effectiveSnap?.time || null,
+          journalState: bookJournal,
+          seed: effectiveSnap?.seed || 'astaria-default',
+          msgId: nextFloor,
+          mutedIds: policyFor('book').mutedIds || [],
+          bookShopIntent: activeBookIntent,
+          intentConsuming: false
+        });
+        overrideBookShopText = shopEval.shopPrompt || '';
+      }
+      let wakeText = String(vars.astaria_book_inject?.text || '');
+      if (activeBookIntent?.name && wakeText.includes(`【书籍｜${activeBookIntent.name}】`) && (wakeText.match(/【书籍｜/g) || []).length === 1) {
+        wakeText = '';
+      }
+      overrideBookWakeText = wakeText;
+    }
+
+    const breakdownSlots = injection.getTokenBreakdown()?.slots || [];
+    const slotTexts = standby
+      ? { material: '', book: '', bookShop: '', extensions: '', extraSlots: [],
+          extensionsMounted: Boolean(injection.listSlots?.().some(s => s && s.domainId === 'extensions')),
+          extensionsTruncated: false }
+      : buildStructuredSlotTexts(vars, breakdownSlots, {
+          pureChassisMode,
+          plantEnabled,
+          materialEnabled,
+          bookEnabled,
+          overrideMaterialText,
+          overrideBookWakeText,
+          overrideBookShopText
+        });
+
+    const stats = getRealismTokenStats(effectiveSnap, {
       realismMode: overrides.realismMode ?? prefsStore.get('realismMode'),
-      bracketPair: overrides.weatherBracket ?? overrides.bracketPair ?? prefsStore.get('weatherBracket'),
+      bracketPair: bracketSpec,
       continentBrief: overrides.continentBrief ?? prefsStore.get('continentBrief'),
       subRegionBrief: overrides.subRegionBrief ?? prefsStore.get('subRegionBrief'),
       pureChassisMode,
-      phenology: operations.getPhenology(),
-      creatureText: creatureEnabled && !pureChassisMode && prompt ? `${prompt}\n${STORY_YIELD_RULE}` : ''
+      memoShare: !pureChassisMode && !standby ? loadMemoShare(h) : null,
+      phenology: !standby && phenologyEnabled ? operations.getPhenology() : null,
+      creatureText,
+      slotTexts
     });
+    return {
+      ...stats,
+      bookShopHasIntent: Boolean(activeBookIntent),
+      pendingNearCount: pendingNears.length
+    };
   }
   function journalFloor() {
     const id = getLatestMessageId();
@@ -839,10 +1063,18 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
           if (evaluated.journals.material?.policy.enabled) floor.domains.material = {...floor.domains.material,wake:floor.wake};
         }
         if (commitDelivery) cueDeliveryIds = computed.receipts.filter(row => row.kind === 'cue').map(row => row.deliveryId).filter(Boolean);
-        const fields = getRealismTokenStats(snap, { weatherText: computed.patch.astaria_weather_inject?.text ?? '',
+        const matPolicyNow = policyFor('material');
+        const fields = getRealismTokenStats(snap, {
+          weatherText: computed.patch.astaria_weather_inject?.text ?? '',
           creatureText: computed.patch.astaria_creature_inject?.text ?? '',
-          phenology: evaluated.outputs.phenology, customTexts: Object.entries(computed.patch)
-            .filter(([key]) => !['astaria_weather_inject', 'astaria_creature_inject'].includes(key)).map(([, slot]) => slot.text) });
+          phenology: evaluated.outputs.phenology,
+          slotTexts: buildStructuredSlotTexts(computed.patch, computed.breakdown?.slots, {
+            pureChassisMode: turnCtx.pureChassisMode,
+            plantEnabled: matPolicyNow.plantEnabled !== false,
+            materialEnabled: matPolicyNow.materialEnabled !== false,
+            bookEnabled: policyFor('book').enabled !== false
+          })
+        });
         breakdown = { ...computed.breakdown, ...fields };
         return computed.patch;
       }
@@ -955,8 +1187,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       lastTurnDebugReport = null;
       lastPreSendAudit = null;
       STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+      clearCreatureProjection();
+      injection.publishBreakdown({ slots: [], totalTokens: 0 });
       const pendingGeo = environment.resetEnvironment();
-      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear','bookShop']:['landmarks','snapshot','catalog','debug','pendingNear','bookShop'];
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget']:['landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget'];
       publishApi(topics);
     },
     releaseGeo() {

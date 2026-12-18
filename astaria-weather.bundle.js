@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-player-7fad088a';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-player-19babe8f';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -785,7 +785,7 @@ substrate_frame:{label:'残垣盘根与岩缝共生'},
 fallen_trace:{label:'零星落瓣与风吹遗痕'}
 });
 const CREATURE_FRAGMENT_FIELDS= [
-['definition','核心定义'],['nature','生命本质'],['appearance','外观特征','外形'],['size','体型'],['habitat','出现地貌','栖息地'],['period','触发时段'],['weight','稀有权重'],
+['definition','核心定义'],['nature','生命本质'],['appearance','外观特征','外形'],['size','体型'],['habitat','出现地貌','栖息地'],
 ['ecology','生态与习性'],['taming','驯养与用途','互动与用途'],['occultProperty','性质与神秘学定性']
 ];
 const CREATURE_FRAGMENT_GROUPS= [
@@ -11388,8 +11388,24 @@ function registerSummarySlot(){
 return installSlot({domainId:'extensions',entryName:'[DLC][扩展][前端自定义域汇总注入]',depth:0,order:506,
 renderPrompt:({domainOutputs,estimateTokens})=>{
 const truncate=(text,limit)=>{let lo=0,hi=text.length;while(lo<hi){const n=Math.ceil((lo+hi)/2);if(estimateTokens(text.slice(0,n))<=limit)lo=n;else hi=n-1;}return text.slice(0,lo);};
-const parts=Object.keys(domainOutputs).sort().flatMap(id=>domainOutputs[id]?.customSummary?[truncate(domainOutputs[id].customSummary,200)]:[]);
-return truncate(parts.join('\n'),450);
+let perDomainTruncated= false;
+const parts=Object.keys(domainOutputs).sort().flatMap(id=>{
+const raw= domainOutputs[id]?.customSummary;
+if (!raw) return [];
+const cut= truncate(raw,200);
+if (cut.length < raw.length) perDomainTruncated= true;
+return [cut];
+});
+const joined= parts.join('\n');
+const rawTokens= joined? estimateTokens(joined):0;
+const finalOut= truncate(joined,450);
+return{
+text:finalOut,
+meta:{
+truncated:rawTokens > 450|| perDomainTruncated|| finalOut.length < joined.length,
+rawTokens
+}
+};
 }},'extensions',serviceOwner);
 }
 function isActive(slot){
@@ -11460,7 +11476,8 @@ let enabled= isEnabled(slot,isDomainEnabled)&&(!turnCtx.pureChassisMode|| slot.a
 const value= enabled? slot.renderPrompt({estimateTokens,turnCtx,envView,domainOutputs:outputs,delivery,output:outputs[ownerId]?? outputs[slot.domainId]}):'';
 enabled= enabled&& isEnabled(slot,isDomainEnabled);
 const{text= '',meta={}}= !enabled?{}:typeof value=== 'string'?{text:value}:value||{};
-patch[slot.varKey]={...meta,msgId:turnCtx.msgId,text};
+const{truncated,rawTokens,...wireMeta}= meta||{};
+patch[slot.varKey]={...wireMeta,msgId:turnCtx.msgId,text};
 auditSlots?.push({slotId:slot.slotId?? slot.domainId,varKey:slot.varKey,label:slot.entryName});
 if (text) for (const row of delivery?.receipts|| []){
 if (!slot.receiptSlotIds.includes(row.slotId)||(slot.receiptKinds&& !slot.receiptKinds.includes(row.kind))) continue;
@@ -11470,7 +11487,10 @@ const expected= slot.receiptSource=== 'delivery'&& row.slotId=== 'material'? del
 ? delivery.slotTexts[row.slotId]:undefined;
 if (text=== expected&& !receipts.includes(row)) receipts.push(row);
 }
-return{id:slot.domainId,domainId:slot.domainId,label:slot.entryName,enabled,chars:text.length,tokens:estimateTokens(text)};
+const tokens= estimateTokens(text);
+return{id:slot.domainId,slotId:slot.slotId?? slot.domainId,domainId:slot.domainId,ownerDomainId:ownerId,
+varKey:slot.varKey,label:slot.entryName,enabled,chars:text.length,tokens,
+truncated:Boolean(truncated),rawTokens:Number.isFinite(rawTokens)? rawTokens:tokens};
 });
 return{patch,receipts,...(auditSlots&&{auditSlots}),breakdown:{pureChassisMode:turnCtx.pureChassisMode,slots:readings,
 totalTokens:readings.reduce((sum,item)=> sum + item.tokens,0)}};
@@ -12669,6 +12689,15 @@ const VAR_INJECT= 'astaria_weather_inject';
 const VAR_CREATURE_INJECT= 'astaria_creature_inject';
 const PHENOMENON_DIRECTOR_BOUNDARY= '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
 const STORY_YIELD_RULE= '[自由让步] 仅当玩家在当楼最新发言中主动显式改写天气或遭遇时以玩家正文为先；否则天色、气温体感、风湿与当轮天象必须严格以 <weather_current> 为准，严禁沿用旧楼层 <tp> 或自行推演覆盖。';
+const CREATURE_YIELD_RULE= '[自由让步] 仅当玩家在当楼最新发言中主动显式改写遭遇时以玩家正文为先。';
+function resolveCreatureYieldRule(snapshot,pureChassisMode= false){
+if (pureChassisMode) return '';
+const hasWeatherChassis= Boolean(
+snapshot&& snapshot.awaitingWorldTime !== true&& snapshot.timeProvisional !== true
+&& snapshot.timeSource !== 'seed-fallback'&& snapshot.time&& snapshot.location&& snapshot.currentRegion
+);
+return hasWeatherChassis? CREATURE_YIELD_RULE:STORY_YIELD_RULE;
+}
 const VAR_CREATURE_CODEX= 'astaria_creature_codex';
 const VAR_MAGE_BIAS= 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS= 'astaria_weather_chase_pins';
@@ -12846,7 +12875,27 @@ const atmosTokens= estimateTextTokens(REALISM_RULE_ATMOSPHERE);
 const realismChars= REALISM_RULE_BETA.length;
 const realismTokens= estimateTextTokens(REALISM_RULE_BETA);
 const text= extraOpts?.weatherText??(snapshot?.currentRegion? buildPromptText(snapshot,extraOpts):'');
-const chunks={atmosBase:'',weatherLore:'',brief:'',phenology:'',memoShare:'',creature:extraOpts?.creatureText|| '',customDomains:''};
+const slotTexts= extraOpts?.slotTexts&& typeof extraOpts.slotTexts=== 'object'? extraOpts.slotTexts:null;
+const materialText= slotTexts? String(slotTexts.material|| ''):'';
+const bookWakeText= slotTexts? String(slotTexts.book|| ''):'';
+const bookShopText= slotTexts? String(slotTexts.bookShop|| ''):'';
+const extensionsText= slotTexts? String(slotTexts.extensions|| ''):'';
+const extraSlotTexts= slotTexts&& Array.isArray(slotTexts.extraSlots)
+? slotTexts.extraSlots.map(item=> String(typeof item=== 'string'? item:(item?.text|| ''))).filter(Boolean)
+:[];
+const customDomainTexts= slotTexts
+? [extensionsText,...extraSlotTexts].filter(Boolean)
+:(extraOpts?.customTexts|| []);
+const chunks={
+atmosBase:'',
+weatherLore:'',
+brief:'',
+phenology:'',
+memoShare:'',
+creature:extraOpts?.creatureText|| '',
+...(slotTexts?{material:materialText,bookWake:bookWakeText,bookShop:bookShopText}:{}),
+customDomains:''
+};
 let section= 'atmosBase';
 const prototypeSummary= extraOpts?.phenology?.picked?.summary??(!extraOpts?.phenology?.sampled? extraOpts?.phenology?.active?.[0]?.summary:undefined);
 let inPhenomenon= false;
@@ -12864,11 +12913,21 @@ else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key= '
 chunks[key] += line;
 if (value=== '</weather_lore>'|| value=== '</memo_page_shown>') section= 'atmosBase';
 }
-const stats={atmosChars,atmosTokens,realismChars,realismTokens,
+const extensionsChars= extensionsText.length;
+const extensionsTokens= extensionsText? estimateTextTokens(extensionsText):0;
+const stats={
+atmosChars,atmosTokens,realismChars,realismTokens,
 deltaChars:Math.max(0,realismChars - atmosChars),deltaTokens:Math.max(0,realismTokens - atmosTokens),
-totalChars:0,totalTokens:0,slices:{}};
+materialChars:0,materialTokens:0,
+bookWakeChars:0,bookWakeTokens:0,
+bookShopChars:0,bookShopTokens:0,
+extensionsChars,extensionsTokens,
+extensionsMounted:Boolean(slotTexts?.extensionsMounted),
+extensionsTruncated:Boolean(slotTexts?.extensionsTruncated),
+totalChars:0,totalTokens:0,slices:{}
+};
 for (const [key,chunk] of Object.entries(chunks)){
-const texts= key=== 'customDomains'? extraOpts?.customTexts|| []:[chunk];
+const texts= key=== 'customDomains'? customDomainTexts:[chunk];
 const chars= texts.reduce((n,t)=> n + t.length,0);
 const tokens= texts.reduce((n,t)=> n + estimateTextTokens(t),0);
 stats.slices[key]={chars,tokens};
@@ -13336,7 +13395,10 @@ msgId:msgId,
 text:promptText
 };
 try{
-const creatureText= creature?.promptText? `${creature.promptText}\n${STORY_YIELD_RULE}`:'';
+const creatureYieldRule= resolveCreatureYieldRule(snapshot,pureChassisMode);
+const creatureText= creature?.promptText
+?(creatureYieldRule? `${creature.promptText}\n${creatureYieldRule}`:creature.promptText)
+:'';
 const injectionPatch= evaluated? turn.project(evaluated,{
 weather:{text:promptText,meta:{v:injectObj.v,at:injectObj.at}},
 creature:creatureText,
@@ -14260,11 +14322,24 @@ return `${tier}；${feature|| ecologyPublicFeature(entry)}${materials.length? `�
 }
 function buildRegionalRumorPrompt(rows= [],{regionId= '',subRegionId= '',location= '',weather= '',period= ''}={}){
 if (!rows.length) return '';
+const place= location|| subRegionId|| regionId|| '当地周边';
 const context= [weather&& '天气=' + weather,period&& '时段=' + period].filter(Boolean).join('，');
-const lines= rows.map((row,index)=>{
-return `- ${index + 1}. ${row.locationTag|| '本地'}｜${row.entry.name}；${creaturePublicSummary(row.entry,row.appearance,row.publicMaterials)}`;
+const lines= rows.map(row=>{
+const entry= row.entry||{};
+const tier= entry.subkind=== 'plant'
+?(entry.grade|| entry.fields?.['品质与层级']|| '品质未明')
+:`Tier ${entry.tier?? '未明'}`;
+const feature= row.appearance|| ecologyPublicFeature(entry);
+const mats= Array.isArray(row.publicMaterials)&& row.publicMaterials.length
+? `（关联材料：${row.publicMaterials.join('、')}）`
+:'';
+return `- ${row.locationTag|| '本地'}｜${entry.name}｜${tier}｜${feature}${mats}`;
 });
-return ['【区域生态名录·客观背景】','- 范围：' +(regionId|| '当前大区') + ' / ' +(subRegionId|| '当前小区') + '；地点：' +(location|| '当地周边') +(context? '；' + context:'') + '。','- 说明：以下仅客观列出当前地区近期存在的魔物与植物（层级、核心定义或公开外观、公开关联材料），仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀；是否采纳及如何编排由正文与任务系统自行决定，不强制遭遇或生成 <world_appear>/<books_info>，严禁补写未解锁能力、弱点或隐藏材料，不复读静态远景钩子。',...lines].join('\n');
+return [
+`【区域生态名录·客观背景】（${[place,context].filter(Boolean).join('｜')}）`,
+'边界：仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀；不强制遭遇或出<world_appear>/<books_info>，严禁补写未解锁能力、弱点或隐藏材料。',
+...lines
+].join('\n');
 }
 function buildCreatureEcologySlice(entry,snapshot,seed= '',allowedIndices= null,{compact= false}={}){
 if (!entry) return '';
@@ -14354,10 +14429,16 @@ return /靠近|接近|走近|凑近|追踪|追查|跟踪|观察|查看|互动|�
 }
 const CREATURE_PROMPT_RULE= '【生态认知与防超游铁律】以下为当前场景生灵的图鉴解锁态。严禁在<gametxt>与NPC台词中剧透未解锁(???)设定或照抄后台底稿。';
 const CREATURE_BLUE_RULE= '[规则: 仅使用已列情报；角色/图鉴面板遇 ??? 字段原样填 ???，正文被问及须表现未知，严禁脑补]';
-const CREATURE_COMPACT_LABELS={definition:'定位',habitat:'栖息',ecology:'习性',taming:'驯养'};
+const CREATURE_LOCKED_TITLES_MARKER= '尚未解锁小标题';
+const CREATURE_COMPACT_LABELS={definition:'定位',habitat:'栖息',ecology:'习性',taming:'驯养',occultProperty:'神秘学定性'};
 const CREATURE_COMPACT_GROUPS= [['ability','能力','项'],['drop','材料','种']];
 function compactCreatureText(text){
 return String(text?? '').trim().replace(/\s*\r?\n\s*/g,'；');
+}
+function creatureFilterFragments(entry,occultEnabled= true){
+return (entry?.fragments|| []).filter(item=>
+item&& item.key !== 'period'&& item.key !== 'weight'&&(occultEnabled|| item.key !== 'occultProperty')
+);
 }
 function formatFragmentGroup(fragments,group,include,unit){
 const items= fragments.filter(fragment=> fragment.group=== group);
@@ -14366,42 +14447,53 @@ const parts= known.map(({name,text})=> [name? `[${name}]`:'',compactCreatureText
 if (known.length < items.length) parts.push(`???(余${items.length - known.length}${unit})`);
 return parts.join(' | ');
 }
-function buildNearCreaturePrompt(entry,pair,litKeys){
-const fragments= entry.fragments|| [];
+function buildNearCreaturePrompt(entry,pair,litKeys,{occultEnabled= true}={}){
+const fragments= creatureFilterFragments(entry,occultEnabled);
 const lit= new Set(litKeys?? CREATURE_BASE_FRAGMENT_KEYS);
 const base= new Set(CREATURE_BASE_FRAGMENT_KEYS);
 const find= key=> compactCreatureText(fragments.find(fragment=> fragment.key=== key)?.text)|| '???';
 const visible= key=> lit.has(key)? find(key):'???';
 const known= fragments.filter(item=> item.group=== 'field'&& !base.has(item.key)&& lit.has(item.key))
 .map(item=> `${item.label}：${compactCreatureText(item.text)}`);
-const hidden= fragments.filter(item=> item.group=== 'field'&& !lit.has(item.key)).map(item=> item.label);
 for (const [group,label,unit] of CREATURE_COMPACT_GROUPS){
 const items= fragments.filter(item=> item.group=== group);
 if (items.some(item=> lit.has(item.key))) known.push(`${label}：${formatFragmentGroup(items,group,item=> lit.has(item.key),unit)}`);
-const remaining= items.filter(item=> !lit.has(item.key)).length;
-if (remaining) hidden.push(`${label=== '材料'? '材料价值':label}(余${remaining}${unit})`);
 }
-const backend= ['nature','definition','ecology'].map(find).concat(
-CREATURE_COMPACT_GROUPS.map(([group,,unit])=> formatFragmentGroup(fragments,group,()=> true,unit)|| '???')
-).join('｜');
+const lockedTitles= fragments.filter(item=> !lit.has(item.key)).map(disclosureFragmentTitle);
+const unlitModeling= ['nature','definition','ecology']
+.filter(key=> !lit.has(key))
+.map(key=>{
+const item= fragments.find(fragment=> fragment.key=== key);
+const val= compactCreatureText(item?.text);
+return val? `${item.label}：${val}`:'';
+})
+.filter(Boolean);
+const unlitAbilities= fragments
+.filter(item=> item.group=== 'ability'&& !lit.has(item.key))
+.map(({name,text})=> [name? `[${name}]`:'',compactCreatureText(text)].filter(Boolean).join(' '))
+.filter(Boolean);
+if (unlitAbilities.length) unlitModeling.push(`未亮能力：${unlitAbilities.join(' | ')}`);
+const backendLines= unlitModeling.length
+? [
+'【后台建模参考】（仅首次按<角色生成>构建<char_info>换算五维、体长与技能倾向时参考，不生成<char_info>则忽略；严禁在正文、<gametxt>或面板照抄原话及剧透未解锁弱点与生态秘密）：',
+`- 未亮底稿：${unlitModeling.join('｜')}`
+]
+:[];
 return [
 `[生灵：${pair.open}${entry.name}${pair.close}（近距遭遇）]`,
 `解锁:名已/貌${lit.has('appearance')? '已':'未'}`,
 '【前台可见事实】（图鉴当前仅点亮以下项，正文叙事仅限在此范围内表现）：',
 `- 基础：${entry.classification|| entry.category} · ${entry.lifeLevel?.text|| '???'} | 体型：${visible('size')} | 栖息地：${visible('habitat')}`,
 `- 外形：${visible('appearance')}`,
-'- 逐项索引：外形/体型/栖息地',
 `- 已明维度：${known.join(' | ')|| '无'}`,
-`- 未明遮罩：${hidden.length? `${hidden.join('/')}均为 ???（严禁脑补或提前道破）`:'无'}`,
-...formatDisclosureFragmentLines(fragments,lit,item=> compactCreatureText(item.text)),
-`【后台建模参考】（内部隐性底稿：${backend}）：`,
-'- 死命令①：若本轮按<角色生成>首次构建<char_info>，须参考此底稿换算匹配其五维、体长、技能与倾向；但严禁在面板或<gametxt>照抄词条原话，严禁泄露未交手/未解锁的弱点攻略、生态秘密与可拆解掉落材料表！',
-'- 死命令②：若本轮不生成<char_info>，彻底忽略本段，正文对 ??? 项严格保持未知。',
-'- 死命令③：无论是否生成面板，图鉴解锁进度只认【前台可见事实】。'
+lockedTitles.length
+? `- ${CREATURE_LOCKED_TITLES_MARKER}（均保持 ??? 严禁脑补；仅当场真实观察/交手验证时按此准确小标题声明<books_info>）：${lockedTitles.join(' / ')}`
+:'- 未明遮罩：无',
+...backendLines
 ].join('\n');
 }
-function buildCreatureBluePrompt(entry,litKeys,{unlocked= true,publicMaterials= []}={}){
-const fragments= entry.fragments|| [];
+function buildCreatureBluePrompt(entry,litKeys,{unlocked= true,publicMaterials= [],occultEnabled= true}={}){
+const fragments= creatureFilterFragments(entry,occultEnabled);
 const lit= new Set(litKeys);
 if (!fragments.some(item=> lit.has(item.key))){
 return [`[生灵：${entry.name}（传闻局部认知）] 解锁:名${unlocked? '已':'未'}/貌未`,
@@ -14412,7 +14504,7 @@ const full= fragments.length > 0&& fragments.every(item=> lit.has(item.key));
 const include= item=> lit.has(item.key);
 const fields= new Map(fragments.filter(item=> item.group=== 'field').map(item=> [item.key,item]));
 const labelOf= item=> CREATURE_COMPACT_LABELS[item.key]|| item.label;
-const orderedFields= [['definition','nature','size','habitat'],['appearance'],['ecology','taming']];
+const orderedFields= [['definition','nature','size','habitat'],['appearance'],['ecology','taming','occultProperty']];
 const lines= [
 `■ ${entry.name} | ${entry.classification|| entry.category} | Tier ${entry.tier?? '???'}${full? ' [已摸透]':''}`,
 ...orderedFields.map(keys=> keys.map(key=> fields.get(key)).filter(item=> item&& include(item))
@@ -14422,20 +14514,16 @@ for (const [group,label,unit] of CREATURE_COMPACT_GROUPS){
 const value= formatFragmentGroup(fragments,group,include,unit);
 if (value) lines.push(`${label}: ${value}`);
 }
-const hidden= [...fields.values()].filter(item=> !include(item)).map(labelOf);
-if (!hidden.length){
-for (const [group,label] of CREATURE_COMPACT_GROUPS){
-if (fragments.some(item=> item.group=== group&& !include(item))) hidden.push(label);
+const lockedTitles= fragments.filter(item=> !include(item)).map(disclosureFragmentTitle);
+if (lockedTitles.length){
+lines.push(`- ${CREATURE_LOCKED_TITLES_MARKER}（未知=???）：${lockedTitles.join(' / ')}`);
 }
-}
-if (hidden.length) lines.push(`未知=???(${hidden.join('/')})`);
 return [
 `[生灵：${entry.name}（${full? '全量解析100%':'传闻局部认知'}）]`,
 `解锁:名${unlocked=== false? '未':'已'}/貌${lit.has('appearance')? '已':'未'}`,
 '- 前台可用设定：',
 ...lines,
 ...(unlocked=== false? ['- 当前仅为提及触发的基础收录，不代表已近观或在场。']:[]),
-...formatDisclosureFragmentLines(fragments,lit,item=> compactCreatureText(item.text)),
 `- 叙事许可：${full? '已掌握生态全貌，允许在叙事、战术博弈与驯养拆解中自然调用':'未列明项仍为 ???，不可越界'}`
 ].join('\n');
 }
@@ -14546,13 +14634,14 @@ return body? body.replace('</creature_ecology>',()=> `${text}\n</creature_ecolog
 :`<creature_ecology>\n${rumorsOnly? '':`${CREATURE_PROMPT_RULE}\n`}${text}\n</creature_ecology>`;
 }
 function appendCreatureDisclosureRule(prompt){
-return prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)&& !prompt.includes(BOOKS_INFO_RULE_TEXT)
+return (prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)|| prompt.includes(CREATURE_LOCKED_TITLES_MARKER))&& !prompt.includes(BOOKS_INFO_RULE_TEXT)
 ? prompt.replace('</creature_ecology>',()=> `${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`):prompt;
 }
 function buildCreaturePrompt(entry,bracketPair,opts={}){
 const sections= [];
+const occultEnabled= opts.occultEnabled !== false;
 const revealed= entry&&(opts.phase=== 'revealed'|| opts.revealed=== true|| hasCreatureApproachIntent(opts.userText,entry));
-if (revealed) sections.push(buildNearCreaturePrompt(entry,resolveWeatherBracket(bracketPair),opts.litKeys));
+if (revealed) sections.push(buildNearCreaturePrompt(entry,resolveWeatherBracket(bracketPair),opts.litKeys,{occultEnabled}));
 else if (entry) sections.push([
 '[生灵：???（远景掠影）]',
 `- 前台可见：外形(${entry.silhouette|| '远处有一道轮廓模糊的身影在视野边缘缓缓移动'}) | 体型(远处难以判明) | 栖息地(仅见当前地点痕迹)`,
@@ -14569,7 +14658,7 @@ for (const mention of opts.mentions|| []){
 const known= mention?.entry;
 if (!known?.name|| known.disabled|| seen.has(known.name)) continue;
 seen.add(known.name);
-const line= buildCreatureBluePrompt(known,mention.litKeys,{unlocked:mention.unlocked});
+const line= buildCreatureBluePrompt(known,mention.litKeys,{unlocked:mention.unlocked,occultEnabled});
 blues.push(line);
 opts.observe?.(known,line,'green_light');
 }
@@ -14659,12 +14748,15 @@ auditItems.push({domain:kind=== 'companion_rail'? 'companion':'creature',name:en
 channel:kind=== 'encounter'? selected? 'random_pool':'encounter_continuation':kind,
 weight:row?.weight,probability:row?.probability});
 }:undefined;
+const occultEnabled= signalCtx&& Object.hasOwn(signalCtx,'occultSystemEnabled')
+? Boolean(signalCtx.occultSystemEnabled)
+:(turnCtx&& Object.hasOwn(turnCtx,'occultSystemEnabled')? Boolean(turnCtx.occultSystemEnabled):true);
 const pair= resolveWeatherBracket(bracketSpec);
 const additionalNear= revealedEntries.filter(entry=> entry !== foreground);
 const wildText=buildCreaturePrompt(foreground,pair,{
-revealed:Boolean(near|| reveal),litKeys:lit(foreground),mentions:mentions.map(row=>({...row,unlocked:true})),query,observe,snapshot,ecologySeed:`${snapshot?.seed|| ''}|${snapshot?.environment?.location?.regionId|| snapshot?.location?.regionId|| ''}|${turnIndex|| msgId|| 0}`,deferDisclosureRule:true,
+revealed:Boolean(near|| reveal),litKeys:lit(foreground),mentions:mentions.map(row=>({...row,unlocked:true})),query,observe,snapshot,occultEnabled,ecologySeed:`${snapshot?.seed|| ''}|${snapshot?.environment?.location?.regionId|| snapshot?.location?.regionId|| ''}|${turnIndex|| msgId|| 0}`,deferDisclosureRule:true,
 wildSighting:Boolean(selected&& foreground=== selected&& getCreaturePoolGateMode(snapshot)=== 'wild'&& !creatureCompanionSite(snapshot).human),
-nearDisclosure:additionalNear.map(entry=> buildNearCreaturePrompt(entry,pair,lit(entry))).join('\n')
+nearDisclosure:additionalNear.map(entry=> buildNearCreaturePrompt(entry,pair,lit(entry),{occultEnabled})).join('\n')
 });
 const pets=buildCompanionPrompt(companion.template,observe&&((entry,text)=> observe(entry,text,'companion_rail')));
 const{regionId,subRegionId,raw:location}= creatureRumorLocation(snapshot);
@@ -16550,17 +16642,15 @@ const entry= item.entry|| item;
 const binding= selectBookBinding(entry,site);
 const issueStatus= item.issueStatus||(entry.publishSchedule? getBookIssueStatus(entry.publishSchedule,calendarState):null);
 const issueBrief= entry.publishSchedule? bookPoolIssueBrief(entry.publishSchedule,calendarState,issueStatus):'';
-const summary= String(entry.publicSummary|| '').replace(/\s+/g,' ').trim();
 const bindingText= binding? `${binding.name}（${binding.quality}）`:'常规装帧（普通）';
 const parts= [`《${entry.name}》`,bindingText];
 if (issueBrief) parts.push(issueBrief);
-if (summary) parts.push(summary);
 return `- ${parts.join('｜')}`;
 });
 const header= isWild
-? `以下为当前野外区域可偶遇或翻寻的典籍书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换参考，平时赶路或战斗勿强行插入）：`
-:`以下为当前城镇/圣地书店与报摊在架可购书目（${lines.length} 册，仅作书架陈列与选购参考）：`;
-const triggerRule= '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在该段逛店/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书目，切勿虚构名单外书名；未涉及翻书/购书/换书时勿输出此标签）；若角色当场购得或拾起其中某册并翻开阅读，在写完翻阅该书的那段叙事后立即随文输出 <world_book_read>书名</world_book_read>（勿拖到全文最末尾，未实际到手翻阅时禁出）。';
+? `当前野外可偶遇或翻寻书卷（${lines.length} 册，仅作遗迹翻查、前人遗物或旅途交换白名单参考，平时赶路或战斗勿强插）：`
+:`当前城镇/圣地在架可购书目（${lines.length} 册，仅作书店/报摊书架陈列白名单参考）：`;
+const triggerRule= '情景指令：仅当正文自然出现逛书店/书摊、翻查藏书/遗迹书卷或交换书籍时，在该段逛店/翻找藏书情节处或叙事收尾输出 <world_book_shelf>场景名</world_book_shelf>（仅限上述白名单书名，严禁虚构名单外书目；未涉及翻书/购书/换书时勿输出此标签）。';
 return `<world_book_shop>\n${header}\n${lines.join('\n')}\n${triggerRule}\n</world_book_shop>`;
 }
 function bookPoolComposeShopIntentResult({
@@ -17053,15 +17143,16 @@ const intentEntry= normalizedIntent? bookPoolFindEntry(catalog,normalizedIntent)
 const builtIntent= bookPoolBuildShopIntent({intent:normalizedIntent,catalog,site,calendarState,journalState});
 const rawIntentText= builtIntent.text;
 const shopIntentText= intentConsuming? '':rawIntentText;
-const excludeIds= intentEntry&& shopIntentText? [intentEntry.id,intentEntry.codexId].filter(Boolean):[];
-const eligibleSite= Boolean(site&&(bookPoolCivilizationModes.has(site.gateMode)|| site.gateMode=== 'wild'));
+const hasActiveShopPrompt= Boolean(shopIntentText);
+const excludeIds= intentEntry&& hasActiveShopPrompt? [intentEntry.id,intentEntry.codexId].filter(Boolean):[];
+const eligibleSite= !hasActiveShopPrompt&& Boolean(site&&(bookPoolCivilizationModes.has(site.gateMode)|| site.gateMode=== 'wild'));
 const picked= eligibleSite
 ? bookPoolSelectShopCatalog({catalog,site,calendarState,seed,msgId,mutedIds,excludeIds})
 :[];
 const shopCatalogText= picked.length
 ? bookPoolRenderShopCatalog({items:picked,site,calendarState})
 :'';
-const shopPrompt= [shopIntentText,shopCatalogText].filter(Boolean).join('\n\n');
+const shopPrompt= hasActiveShopPrompt? shopIntentText:shopCatalogText;
 return{
 shopPickedIds:picked.map(item=> item.entry?.id).filter(Boolean),
 shopPickedNames:picked.map(item=> item.entry?.name).filter(Boolean),
@@ -17168,12 +17259,14 @@ const initialReadEligibleIds= resolved.floorFrozenReadEligibleIds
 ...ownedIds
 ])].filter(id=> bookPoolIsEntryReadEligibleType(catalog?.byId?.[id]));
 const floorRecord={...resolved.floorRecord,readEligibleIds:initialReadEligibleIds};
+const currentUserText= String(turnCtx?.recentUserTexts?.[0]?? turnCtx?.userText?? '');
 const ownedSetForShop= new Set(ownedIds);
 const shopOccupiedIds= [...new Set([
 ...((shop.shopIntentText|| intentConsuming)&& resolved.effectiveActiveIntent?.entryId? [resolved.effectiveActiveIntent.entryId]:[]),
 ...(Array.isArray(shop.shopPickedIds)? shop.shopPickedIds:[]).filter(id=>{
 const entry= catalog?.byId?.[id];
 if (!entry) return true;
+if (bookPoolHasDirectTermMention(currentUserText,entry)) return false;
 if (bookCatalogContentMode(entry)=== 'fixed_canon') return false;
 if (ownedSetForShop.has(id)&& bookCatalogHasReadingGain(entry)) return false;
 return true;
@@ -20606,6 +20699,10 @@ return{namespaces,views,publicCatalog,disclosureIndex,findDisclosureRow,
 invalidateDisclosure(){disclosureIndexCache= null;}};
 }
 // ---- turnRuntimeOperations.js ----
+const TURN_BUILTIN_SLOT_VAR_KEYS= new Set([
+'astaria_weather_inject','astaria_creature_inject','astaria_inject_material',
+'astaria_book_inject','astaria_book_shop_inject','astaria_inject_extensions'
+]);
 function turnApiNormalizeCreatureRarity(value){
 if (typeof value !== 'string') throw new TypeError('Invalid creature rarity');
 return normalizeCreatureRarity(value);
@@ -20752,19 +20849,226 @@ evaluateVersionState:input=> domainFrozenDto(evaluateUpdateState(input)),
 compareVersions:(left,right)=> compareSemVer(left,right)}
 }
 });
+function buildStructuredSlotTexts(patchSource,breakdownSlots,{
+pureChassisMode= false,
+plantEnabled= true,
+materialEnabled= true,
+bookEnabled= true,
+overrideMaterialText,
+overrideBookWakeText,
+overrideBookShopText
+}={}){
+const activeSlots= injection.listSlots? injection.listSlots():[];
+const extInstalled= activeSlots.some(s=> s&& s.domainId=== 'extensions');
+const extReading= Array.isArray(breakdownSlots)
+? breakdownSlots.find(s=> s&&(s.slotId=== 'extensions'|| s.id=== 'extensions'))
+:null;
+const readVarText= key=> String(patchSource?.[key]?.text|| '');
+const material= !pureChassisMode&&(plantEnabled|| materialEnabled)
+?(overrideMaterialText !== undefined? overrideMaterialText:readVarText('astaria_inject_material'))
+:'';
+const book= !pureChassisMode&& bookEnabled
+?(overrideBookWakeText !== undefined? overrideBookWakeText:readVarText('astaria_book_inject'))
+:'';
+const bookShop= !pureChassisMode&& bookEnabled
+?(overrideBookShopText !== undefined? overrideBookShopText:readVarText('astaria_book_shop_inject'))
+:'';
+const extensions= !pureChassisMode&& extInstalled? readVarText('astaria_inject_extensions'):'';
+const extraSlots= !pureChassisMode
+? activeSlots
+.filter(s=> s&& !TURN_BUILTIN_SLOT_VAR_KEYS.has(s.varKey)&& policyFor(s.ownerDomainId|| s.domainId).enabled !== false)
+.map(s=> readVarText(s.varKey))
+.filter(Boolean)
+:[];
+return{
+material,
+book,
+bookShop,
+extensions,
+extraSlots,
+extensionsMounted:extInstalled,
+extensionsTruncated:Boolean(!pureChassisMode&& extInstalled&& extReading?.truncated)
+};
+}
+function stripConsumedCreatureNearBlocks(rawPrompt){
+if (!rawPrompt) return '';
+let stripped= rawPrompt.replace(
+/\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[规则:|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
+''
+);
+if (!stripped.includes('尚未解锁')){
+stripped= stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`,'');
+}
+const hasContent= /\[生灵：|\[日常伴生风物|\[生态远景候选\]|\[检索小抄|\[命定名录|【区域生态名录/.test(stripped);
+return hasContent? stripped:'';
+}
+function stripConsumedPlantNearBlocks(rawMaterial){
+if (!rawMaterial) return '';
+let stripped= rawMaterial.replace(
+/\n?\[植物近距观察 · 已观察外观与生长形态\]\n[\s\S]*?(?=\n(?:- 【|\[生态远景候选\]|\[天象\/现象伴生风物|\[玩家指定本轮引入线索\]|引用边界:|\[图鉴渐进披露规则\]|<\/world_materials>))/g,
+''
+);
+if (!stripped.includes('尚未解锁')){
+stripped= stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`,'');
+}
+const hasContent= /- 【|\[生态远景候选\]|\[植物近距观察/.test(stripped);
+return hasContent? stripped:'';
+}
 function previewTurnTokenStats(overrides={}){
-const pureChassisMode= overrides.pureChassisMode?? prefsStore.get('pureChassisMode');
-const creatureEnabled= overrides.modCreature?? STATE.creature.enabled;
-const prompt= STATE.creature.promptText;
-return getRealismTokenStats(STATE.lastSnapshot,{
+const snap= STATE.lastSnapshot;
+const standby= !snap|| snap.awaitingWorldTime=== true|| snap.timeProvisional=== true;
+const pureChassisMode= Boolean(overrides.pureChassisMode?? prefsStore.get('pureChassisMode'));
+const weatherEnabled= overrides.modWeather !== undefined? Boolean(overrides.modWeather):policyFor('weather').enabled !== false;
+const phenologyEnabled= overrides.modPhenology !== undefined? Boolean(overrides.modPhenology):policyFor('phenology').enabled !== false;
+const creatureEnabled= Boolean(overrides.modCreature??(policyFor('creature').enabled !== false&& STATE.creature.enabled !== false));
+const matPolicy= policyFor('material');
+const plantEnabled= overrides.modPlant !== undefined? Boolean(overrides.modPlant):matPolicy.plantEnabled !== false;
+const materialEnabled= overrides.modMaterial !== undefined? Boolean(overrides.modMaterial):matPolicy.materialEnabled !== false;
+const bookEnabled= overrides.modBook !== undefined? Boolean(overrides.modBook):policyFor('book').enabled !== false;
+const bracketSpec= overrides.weatherBracket?? overrides.bracketPair?? prefsStore.get('weatherBracket');
+const occultSysEnabled= occultEnabled();
+const effectiveSnap=(!weatherEnabled&& snap&& snap.specialWeatherEnabled !== false)
+?{...snap,specialWeatherEnabled:false}
+:snap;
+const vars= varsNow()||{};
+const msgId= journalFloor();
+const latestMsg= !standby&& msgId >= 0? readChatSlice(msgId)?.at(-1):null;
+const onCompletedAssistant= Boolean(latestMsg&& hostIsCompletedAssistant(latestMsg));
+const history= readWeatherHistory(vars);
+const floorGenerated= onCompletedAssistant&& history.some(row=> row?.generated=== true&& Number(row?.msgId)=== msgId);
+const pendingNears= !standby&& !pureChassisMode? getPendingNearInspections():[];
+let creatureText= '';
+if (!standby&& !pureChassisMode&& creatureEnabled){
+let rawCreature= String(STATE.creature.promptText|| '');
+const creatureEvents= loadCreatureJournal(vars,msgId);
+const hasConsumedCreatureNear= floorGenerated&& creatureEvents.some(ev=>
+ev.op=== 'near'&& ev.floor < msgId&& !history.some(row=> row.generated=== true&& row.msgId > ev.floor&& row.msgId < msgId)
+);
+if (hasConsumedCreatureNear){
+rawCreature= stripConsumedCreatureNearBlocks(rawCreature);
+}
+const pendingCreatureNears= pendingNears.filter(row=> row.domain=== 'creature');
+if (pendingCreatureNears.length){
+const creatureEntries= domains.getCatalog('creature')?.all|| STATE.creature.entries|| [];
+const pendingEntries= pendingCreatureNears
+.map(row=> creatureEntries.find(e=> e&& !e.disabled&& nearEntryId(e,'creature')=== row.entryId))
+.filter(Boolean);
+if (pendingEntries.length){
+const replayed= replayCreatureJournal(creatureEvents,creatureEntries);
+const nextLit= entry=> [...new Set([
+...creatureLitKeys(replayed.fragmentLights?.[entry.codexId]),
+...CREATURE_BASE_FRAGMENT_KEYS
+])];
+const pair= resolveWeatherBracket(bracketSpec);
+const [firstEntry,...restEntries]= pendingEntries;
+rawCreature= appendCreatureDisclosureRule(buildCreaturePrompt(firstEntry,bracketSpec,{
+revealed:true,
+litKeys:nextLit(firstEntry),
+occultEnabled:occultSysEnabled,
+nearDisclosure:restEntries.map(e=> buildNearCreaturePrompt(e,pair,nextLit(e),{occultEnabled:occultSysEnabled})).join('\n')
+}));
+}
+}
+const yieldRule= resolveCreatureYieldRule(effectiveSnap,pureChassisMode);
+creatureText= rawCreature?(yieldRule? `${rawCreature}\n${yieldRule}`:rawCreature):'';
+}
+let overrideMaterialText;
+if (!standby&& !pureChassisMode&&(plantEnabled|| materialEnabled)){
+let matText= String(vars.astaria_inject_material?.text|| '');
+const matEvents= pools.readJournal? pools.readJournal('material',vars,msgId):[];
+const hasConsumedPlantNear= floorGenerated&& matEvents.some(ev=>
+ev.op=== 'near'&& ev.floor < msgId&& !history.some(row=> row.generated=== true&& row.msgId > ev.floor&& row.msgId < msgId)
+);
+if (hasConsumedPlantNear&& matText){
+matText= stripConsumedPlantNearBlocks(matText);
+}
+const pendingPlantNears= plantEnabled? pendingNears.filter(row=> row.domain=== 'plant'):[];
+if (pendingPlantNears.length){
+const plantCatalog= domains.getCatalog('material')?.plants|| [];
+const pendingPlants= pendingPlantNears
+.map(row=> plantCatalog.find(e=> e&& !e.disabled&& nearEntryId(e,'plant')=== row.entryId))
+.filter(Boolean);
+if (pendingPlants.length){
+const matState= pools.replay? pools.replay('material',matEvents):{};
+const pendingPlantPrompt= buildWorldMaterialsPrompt({
+plantNear:pendingPlants,
+estimateTokens:s=> String(s|| '').length,
+occultEnabled:occultSysEnabled,
+resolveNarrativeAccess:entry=>({
+unlocked:true,
+litKeys:[...new Set([
+...Object.keys(matState?.sectionFloors?.[nearEntryId(entry,'plant')]||{}),
+'appearance','growth'
+])]
+})
+}).text;
+matText= pendingPlantPrompt|| matText;
+}
+}
+overrideMaterialText= matText;
+}
+let overrideBookShopText;
+let overrideBookWakeText;
+const activeBookIntent= !standby&& !pureChassisMode&& bookEnabled
+? normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY])
+:null;
+if (!standby&& !pureChassisMode&& bookEnabled){
+const bookCat= domains.getCatalog('book');
+if (bookCat?.books?.length){
+const site= bookPoolSiteFromSnapshot(effectiveSnap,effectiveSnap?.environment);
+const bookJournal= pools.replay&& pools.readJournal
+? pools.replay('book',pools.readJournal('book',vars,msgId))
+:null;
+const nextFloor= onCompletedAssistant? msgId + 2:(msgId >= 0? msgId + 1:0);
+const shopEval= bookPoolEvaluateShopTurn({
+catalog:bookCat,
+site,
+calendarState:effectiveSnap?.environment?.time|| effectiveSnap?.time|| null,
+journalState:bookJournal,
+seed:effectiveSnap?.seed|| 'astaria-default',
+msgId:nextFloor,
+mutedIds:policyFor('book').mutedIds|| [],
+bookShopIntent:activeBookIntent,
+intentConsuming:false
+});
+overrideBookShopText= shopEval.shopPrompt|| '';
+}
+let wakeText= String(vars.astaria_book_inject?.text|| '');
+if (activeBookIntent?.name&& wakeText.includes(`【书籍｜${activeBookIntent.name}】`)&&(wakeText.match(/【书籍｜/g)|| []).length=== 1){
+wakeText= '';
+}
+overrideBookWakeText= wakeText;
+}
+const breakdownSlots= injection.getTokenBreakdown()?.slots|| [];
+const slotTexts= standby
+?{material:'',book:'',bookShop:'',extensions:'',extraSlots:[],
+extensionsMounted:Boolean(injection.listSlots?.().some(s=> s&& s.domainId=== 'extensions')),
+extensionsTruncated:false}
+:buildStructuredSlotTexts(vars,breakdownSlots,{
+pureChassisMode,
+plantEnabled,
+materialEnabled,
+bookEnabled,
+overrideMaterialText,
+overrideBookWakeText,
+overrideBookShopText
+});
+const stats= getRealismTokenStats(effectiveSnap,{
 realismMode:overrides.realismMode?? prefsStore.get('realismMode'),
-bracketPair:overrides.weatherBracket?? overrides.bracketPair?? prefsStore.get('weatherBracket'),
+bracketPair:bracketSpec,
 continentBrief:overrides.continentBrief?? prefsStore.get('continentBrief'),
 subRegionBrief:overrides.subRegionBrief?? prefsStore.get('subRegionBrief'),
 pureChassisMode,
-phenology:operations.getPhenology(),
-creatureText:creatureEnabled&& !pureChassisMode&& prompt? `${prompt}\n${STORY_YIELD_RULE}`:''
+memoShare:!pureChassisMode&& !standby? loadMemoShare(h):null,
+phenology:!standby&& phenologyEnabled? operations.getPhenology():null,
+creatureText,
+slotTexts
 });
+return{
+...stats,
+bookShopHasIntent:Boolean(activeBookIntent),
+pendingNearCount:pendingNears.length
+};
 }
 function journalFloor(){
 const id= getLatestMessageId();
@@ -21398,10 +21702,18 @@ guaranteedKeys:computed.receipts.filter(row=>row.kind==='guaranteed').map(row=>r
 if (evaluated.journals.material?.policy.enabled) floor.domains.material={...floor.domains.material,wake:floor.wake};
 }
 if (commitDelivery) cueDeliveryIds= computed.receipts.filter(row=> row.kind=== 'cue').map(row=> row.deliveryId).filter(Boolean);
-const fields= getRealismTokenStats(snap,{weatherText:computed.patch.astaria_weather_inject?.text?? '',
+const matPolicyNow= policyFor('material');
+const fields= getRealismTokenStats(snap,{
+weatherText:computed.patch.astaria_weather_inject?.text?? '',
 creatureText:computed.patch.astaria_creature_inject?.text?? '',
-phenology:evaluated.outputs.phenology,customTexts:Object.entries(computed.patch)
-.filter(([key])=> !['astaria_weather_inject','astaria_creature_inject'].includes(key)).map(([,slot])=> slot.text)});
+phenology:evaluated.outputs.phenology,
+slotTexts:buildStructuredSlotTexts(computed.patch,computed.breakdown?.slots,{
+pureChassisMode:turnCtx.pureChassisMode,
+plantEnabled:matPolicyNow.plantEnabled !== false,
+materialEnabled:matPolicyNow.materialEnabled !== false,
+bookEnabled:policyFor('book').enabled !== false
+})
+});
 breakdown={...computed.breakdown,...fields};
 return computed.patch;
 }
@@ -21510,8 +21822,10 @@ clearBookShopOnSync= false;
 lastTurnDebugReport= null;
 lastPreSendAudit= null;
 STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+clearCreatureProjection();
+injection.publishBreakdown({slots:[],totalTokens:0});
 const pendingGeo= environment.resetEnvironment();
-const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear','bookShop']:['landmarks','snapshot','catalog','debug','pendingNear','bookShop'];
+const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget']:['landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget'];
 publishApi(topics);
 },
 releaseGeo(){
@@ -21822,6 +22136,7 @@ const location={...currentEnvView?.location,...snapshot.location};
 const safetySite= resolveSafetySite(location);
 const siteTags= Array.isArray(location.siteTags)? location.siteTags:[...(safetySite.tags|| [])];
 const siteBiomes= Array.isArray(location.biomes)? location.biomes:(safetySite.biomes|| []);
+const creatureYieldRule= resolveCreatureYieldRule({...snapshot,environment:currentEnvView},turnCtx.pureChassisMode);
 const virtual= runVirtualGreenLightTurn({catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
 calendarState:snapshot.time,site:{...location,gateMode:currentEnvView?.ecology?.gateMode?? safetySite.gateMode,
 siteTags,biomes:siteBiomes,
@@ -21829,7 +22144,7 @@ landmarkTerms:[location.landmark?.name,...(location.landmark?.aliases|| []),loca
 plantNear:resources.plantNear,plantFar:plantFarText,
 renderCreatureSlot:lines=>{
 const prompt= appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText|| '',lines));
-return prompt?{text:`${prompt}\n${STORY_YIELD_RULE}`,raw:prompt}:{text:'',raw:''};
+return prompt?{text:creatureYieldRule? `${prompt}\n${creatureYieldRule}`:prompt,raw:prompt}:{text:'',raw:''};
 },
 resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
 occultEnabled:occultEnabled,wakeMessages:turnCtx.wakeMessages,
@@ -21841,12 +22156,15 @@ estimateTokens,resolveNarrativeAccess:access,audit:turnCtx.auditInjection,
 renderMonster:entry=>{
 if (!creature?.enabled) return '';
 const{unlocked,litKeys}= access(entry);
-return buildCreatureBluePrompt(entry,litKeys,{unlocked,publicMaterials:publicMaterials(entry)});
+return buildCreatureBluePrompt(entry,litKeys,{unlocked,publicMaterials:publicMaterials(entry),occultEnabled});
 }});
 const deliveredResources= virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
 delivery= virtual;
 let plantRumorRows= [];
-if (creature?.enabled&& creature.rumorContext){
+const contextText= `${currentVisible} ${previousVisible}`;
+const broadRumor= creatureBroadRumorContext(contextText);
+const hasNearEncounter= Boolean(creature?.revealedId|| creature?.revealedIds?.length);
+if (creature?.enabled&& creature.rumorContext&&(!hasNearEncounter|| broadRumor)){
 const excluded= new Set(creature.rumorExcluded);
 for (const ref of [...occupied,...virtual.receipts.map(row=> row.ref)]){
 if (ref.domain !== 'creature') continue;
@@ -21855,12 +22173,11 @@ const entry=(ref.subkind=== 'plant'? catalogs[resourceId]?.plants:creatures)
 ?.find(item=> w3EntryRef(item,'creature',ref.subkind)?.entryId=== ref.entryId);
 if (entry) excluded.add(entry.name);
 }
-const contextText= `${currentVisible} ${previousVisible}`;
 const policy= policies.get(monsterId);
 const monsterRows= computeRegionalRumorPool({entries:creatures,snapshot:{...snapshot,environment:currentEnvView},
 selected:[...excluded],contextText,publicMaterials,mutedIds:policy.mutedIds,poolModes:policy.modes});
 if (resourceId&& policies.get(resourceId)?.plantEnabled !== false) plantRumorRows= computeRegionalPlantRumorPool(catalogs[resourceId]?.plants,currentEnvView,{
-excluded,broad:creatureBroadRumorContext(contextText),catalogs:{creatures},policy:policies.get(resourceId),
+excluded,broad:broadRumor,catalogs:{creatures},policy:policies.get(resourceId),
 seed:snapshot.seed|| turnCtx.seed,occultEnabled:occultEnabled});
 const rumorRows= [...monsterRows,...plantRumorRows];
 const tail= buildRegionalRumorPrompt(rumorRows,creature.rumorContext);
@@ -21868,7 +22185,7 @@ if (tail){
 const body= virtual.creatureTextRaw|| creature.promptText|| '';
 const raw= body? body.replace('</creature_ecology>',()=> `${tail}\n</creature_ecology>`)
 :`<creature_ecology>\n${tail}\n</creature_ecology>`;
-delivery= domainFrozenDto({...virtual,creatureTextRaw:raw,creatureText:`${raw}\n${STORY_YIELD_RULE}`});
+delivery= domainFrozenDto({...virtual,creatureTextRaw:raw,creatureText:creatureYieldRule? `${raw}\n${creatureYieldRule}`:raw});
 outputs[monsterId]= domainFrozenDto({...creature,rumorRows});
 }
 }
@@ -33344,6 +33661,16 @@ memoShareChars:0,
 memoShareTokens:0,
 creatureChars:0,
 creatureTokens:0,
+materialChars:0,
+materialTokens:0,
+bookWakeChars:0,
+bookWakeTokens:0,
+bookShopChars:0,
+bookShopTokens:0,
+extensionsChars:0,
+extensionsTokens:0,
+extensionsMounted:false,
+extensionsTruncated:false,
 customDomainsChars:0,
 customDomainsTokens:0,
 atmosChars:0,
@@ -33400,17 +33727,53 @@ subRegionBrief:srBrief,
 pureChassisMode:pureChassis
 }));
 const breakdown= api?.injection?.getTokenBreakdown? api.injection.getTokenBreakdown():null;
-const extSlot= Array.isArray(breakdown?.slots)
-? breakdown.slots.find(s=> s&&(s.id=== 'extensions'|| s.domainId=== 'extensions'))
+const findSlot= id=> Array.isArray(breakdown?.slots)
+? breakdown.slots.find(s=> s&&(s.slotId=== id|| s.id=== id|| s.domainId=== id))
 :null;
-const memoShareChars= Number(tStats.memoShareChars?? breakdown?.memoShareChars)|| 0;
-const memoShareTokens= Number(tStats.memoShareTokens?? breakdown?.memoShareTokens)|| 0;
+const matSlot= findSlot('material');
+const bookSlot= findSlot('book');
+const bookShopSlot= findSlot('bookShop');
+const extSlot= findSlot('extensions');
+const readDomainOn= id=>(api?.pool?.isDomainEnabled? Boolean(api.pool.isDomainEnabled(id)):true);
+const weatherEnabled= readDomainOn('weather');
+const phenologyEnabled= readDomainOn('phenology');
+const plantEnabled= readDomainOn('plant');
+const materialEnabled= readDomainOn('material');
+const bookEnabled= readDomainOn('book');
+const memoShareChars= Number(tStats.memoShareChars|| breakdown?.memoShareChars)|| 0;
+const memoShareTokens= Number(tStats.memoShareTokens|| breakdown?.memoShareTokens)|| 0;
+const materialChars= !pureChassis&&(plantEnabled|| materialEnabled)
+?(Number(tStats.materialChars?? matSlot?.chars)|| 0)
+:0;
+const materialTokens= !pureChassis&&(plantEnabled|| materialEnabled)
+?(Number(tStats.materialTokens?? matSlot?.tokens)|| 0)
+:0;
+const bookWakeChars= !pureChassis&& bookEnabled
+?(Number(tStats.bookWakeChars?? bookSlot?.chars)|| 0)
+:0;
+const bookWakeTokens= !pureChassis&& bookEnabled
+?(Number(tStats.bookWakeTokens?? bookSlot?.tokens)|| 0)
+:0;
+const bookShopChars= !pureChassis&& bookEnabled
+?(Number(tStats.bookShopChars?? bookShopSlot?.chars)|| 0)
+:0;
+const bookShopTokens= !pureChassis&& bookEnabled
+?(Number(tStats.bookShopTokens?? bookShopSlot?.tokens)|| 0)
+:0;
 const customDomainsChars= !pureChassis
-?(Number(tStats.customDomainsChars|| breakdown?.customDomainsChars|| extSlot?.chars)|| 0)
+?(Number(tStats.customDomainsChars?? extSlot?.chars)|| 0)
 :0;
 const customDomainsTokens= !pureChassis
-?(Number(tStats.customDomainsTokens|| breakdown?.customDomainsTokens|| extSlot?.tokens)|| 0)
+?(Number(tStats.customDomainsTokens?? extSlot?.tokens)|| 0)
 :0;
+const extensionsTokens= !pureChassis
+?(Number(tStats.extensionsTokens !== undefined?(tStats.extensionsTokens||(!tStats.extensionsMounted&& customDomainsTokens > 0? customDomainsTokens:0)):(extSlot?.tokens?? customDomainsTokens))|| 0)
+:0;
+const extensionsMounted= Boolean(tStats.extensionsMounted|| extSlot|| customDomainsChars > 0);
+const extensionsTruncated= Boolean(!pureChassis&&(tStats.extensionsTruncated|| extSlot?.truncated));
+const customBudgetWarn= Boolean(!pureChassis&&(extensionsTruncated|| extensionsTokens >= 440));
+const pendingNearCount= Number(tStats.pendingNearCount??(api?.codex?.getPendingNearInspections?.()?.length|| 0))|| 0;
+const bookShopHasIntent= Boolean(tStats.bookShopHasIntent?? api?.codex?.getBookShopIntent?.()?.active);
 const creatureCat= api?.domains?.getCatalog? api.domains.getCatalog('creature'):null;
 const creatureCount= Array.isArray(creatureCat?.entries)
 ? creatureCat.entries.length
@@ -33430,12 +33793,23 @@ if (Array.isArray(res)) extraItems= res.filter(Boolean);
 }
 return{
 tStats,rMode,pureChassis,bPair,cBrief,srBrief,
+weatherEnabled,phenologyEnabled,plantEnabled,materialEnabled,bookEnabled,
 hasCreature,creatureEnabled,extraItems,
-memoShareChars,memoShareTokens,customDomainsChars,customDomainsTokens
+memoShareChars,memoShareTokens,
+materialChars,materialTokens,
+bookWakeChars,bookWakeTokens,
+bookShopChars,bookShopTokens,
+extensionsMounted,extensionsTruncated,customBudgetWarn,
+pendingNearCount,bookShopHasIntent,
+customDomainsChars,customDomainsTokens
 };
 }
 function buildCollapsibleTokenStatsHtml(info,isOpen,extraAttr= ''){
-const{tStats,rMode,pureChassis,cBrief,srBrief,hasCreature,creatureEnabled,extraItems= []}= info;
+const{
+tStats,rMode,pureChassis,cBrief,srBrief,
+weatherEnabled= true,phenologyEnabled= true,plantEnabled= true,materialEnabled= true,bookEnabled= true,
+hasCreature,creatureEnabled,extraItems= []
+}= info;
 const extraChars= extraItems.reduce((acc,it)=> acc +(Number(it.chars)|| 0),0);
 const extraTokens= extraItems.reduce((acc,it)=> acc +(Number(it.tokens)|| 0),0);
 const atmosBaseChars= Number(tStats.atmosBaseChars)|| 0;
@@ -33450,10 +33824,22 @@ const memoShareChars= Number(info.memoShareChars?? tStats.memoShareChars)|| 0;
 const memoShareTokens= Number(info.memoShareTokens?? tStats.memoShareTokens)|| 0;
 const creatureChars= Number(tStats.creatureChars)|| 0;
 const creatureTokens= Number(tStats.creatureTokens)|| 0;
+const materialChars= !pureChassis?(Number(info.materialChars?? tStats.materialChars)|| 0):0;
+const materialTokens= !pureChassis?(Number(info.materialTokens?? tStats.materialTokens)|| 0):0;
+const bookWakeChars= !pureChassis?(Number(info.bookWakeChars?? tStats.bookWakeChars)|| 0):0;
+const bookWakeTokens= !pureChassis?(Number(info.bookWakeTokens?? tStats.bookWakeTokens)|| 0):0;
+const bookShopChars= !pureChassis?(Number(info.bookShopChars?? tStats.bookShopChars)|| 0):0;
+const bookShopTokens= !pureChassis?(Number(info.bookShopTokens?? tStats.bookShopTokens)|| 0):0;
 const customDomainsChars= !pureChassis?(Number(info.customDomainsChars?? tStats.customDomainsChars)|| 0):0;
 const customDomainsTokens= !pureChassis?(Number(info.customDomainsTokens?? tStats.customDomainsTokens)|| 0):0;
-const sliceCharsSum= atmosBaseChars + weatherLoreChars + briefChars + phenologyChars + memoShareChars + creatureChars + customDomainsChars + extraChars;
-const sliceTokensSum= atmosBaseTokens + weatherLoreTokens + briefTokens + phenologyTokens + memoShareTokens + creatureTokens + customDomainsTokens + extraTokens;
+const extensionsMounted= Boolean(info.extensionsMounted?? tStats.extensionsMounted?? customDomainsChars > 0);
+const customBudgetWarn= Boolean(!pureChassis&&(info.customBudgetWarn??(tStats.extensionsTruncated|| customDomainsTokens >= 440)));
+const pendingNearCount= Number(info.pendingNearCount?? tStats.pendingNearCount)|| 0;
+const bookShopHasIntent= Boolean(info.bookShopHasIntent?? tStats.bookShopHasIntent);
+const sliceCharsSum= atmosBaseChars + weatherLoreChars + briefChars + phenologyChars + memoShareChars
++ creatureChars + materialChars + bookWakeChars + bookShopChars + customDomainsChars + extraChars;
+const sliceTokensSum= atmosBaseTokens + weatherLoreTokens + briefTokens + phenologyTokens + memoShareTokens
++ creatureTokens + materialTokens + bookWakeTokens + bookShopTokens + customDomainsTokens + extraTokens;
 const totalChars= sliceCharsSum;
 const totalTokens= sliceTokensSum;
 const ruleSummary= `氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）`;
@@ -33461,9 +33847,37 @@ const creatureStatus= !hasCreature
 ? '未挂载魔物世界书（0 字）'
 :!creatureEnabled
 ? '当前已关闭 · 按回合触发'
+:pureChassis
+? '纯底盘模式已静默（0 字）'
 :creatureTokens > 0
-? '本轮已触发注入'
+?(pendingNearCount > 0? '含待下一轮兑现循迹近观':'本轮已触发注入')
 :'本轮未触发（0 字） · 按回合动态触发';
+const materialStatus= !plantEnabled&& !materialEnabled
+? '植物与材料当前已关闭（0 字）'
+:pureChassis
+? '纯底盘模式已静默（0 字）'
+:materialTokens > 0
+? `植物${plantEnabled? '开':'关'}/材料${materialEnabled? '开':'关'} · 本轮已触发`
+:`植物${plantEnabled? '开':'关'}/材料${materialEnabled? '开':'关'} · 按需/远景触发（0 字）`;
+const bookWakeStatus= !bookEnabled
+? '当前已关闭（0 字）'
+:pureChassis
+? '纯底盘模式已静默（0 字）'
+:bookWakeTokens > 0
+? '对话提及按需触发'
+:'未提及（0 字）';
+const bookShopStatus= !bookEnabled
+? '当前已关闭（0 字）'
+:pureChassis
+? '纯底盘模式已静默（0 字）'
+:bookShopHasIntent
+? '待下一轮兑现购书/追刊/拾取意图'
+:bookShopTokens > 0
+? '极简在架白名单'
+:'当前地貌无在架书目（0 字）';
+const customStatus= !extensionsMounted&& customDomainsChars=== 0
+? '未挂载自建扩展域（0 字） · 自建域共享 ≤450 Tokens 上限'
+:'自建域共享 ≤450 Tokens 上限';
 const memoRowHtml= memoShareChars > 0
 ? `
         <div class="aw-token-row" data-aw-token-row="memoShare">
@@ -33471,12 +33885,27 @@ const memoRowHtml= memoShareChars > 0
           <span>${memoShareChars} 字 · 约 ${memoShareTokens} Tokens</span>
         </div>`
 :'';
-const customBudgetWarnHtml= customDomainsTokens >= 440
+const materialRowHtml= `
+        <div class="aw-token-row" data-aw-token-row="material">
+          <span><b>植物与风物材料</b>（<code>&lt;world_materials&gt;</code> · ${esc(materialStatus)}）</span>
+          <span>${materialChars} 字 · 约 ${materialTokens} Tokens</span>
+        </div>`;
+const bookWakeRowHtml= `
+        <div class="aw-token-row" data-aw-token-row="bookWake">
+          <span><b>书籍按需唤醒</b>（<code>&lt;world_books&gt;</code> · ${esc(bookWakeStatus)}）</span>
+          <span>${bookWakeChars} 字 · 约 ${bookWakeTokens} Tokens</span>
+        </div>`;
+const bookShopRowHtml= `
+        <div class="aw-token-row" data-aw-token-row="bookShop">
+          <span><b>书店/遗迹引导</b>（<code>${bookShopHasIntent? '&lt;book_shop_prompt&gt;':'&lt;world_book_shop&gt;'}</code> · ${esc(bookShopStatus)}）</span>
+          <span>${bookShopChars} 字 · 约 ${bookShopTokens} Tokens</span>
+        </div>`;
+const customBudgetWarnHtml= customBudgetWarn
 ? '<span class="aw-ver-badge aw-ver-badge--warn" data-aw-custom-budget-warn="1" style="margin-left:6px">已触发 ≤450 Tokens 汇总槽预算熔断</span>'
 :'';
 const customRowHtml= `
         <div class="aw-token-row" data-aw-token-row="customDomains">
-          <span><b>自定义扩展汇总槽</b>（自建域共享 ≤450 Tokens 上限）${customBudgetWarnHtml}</span>
+          <span><b>自定义扩展汇总槽</b>（${esc(customStatus)}）${customBudgetWarnHtml}</span>
           <span>${customDomainsChars} 字 · 约 ${customDomainsTokens} Tokens</span>
         </div>`;
 const extraRowsHtml= extraItems.map(item=> `
@@ -33484,8 +33913,14 @@ const extraRowsHtml= extraItems.map(item=> `
           <span><b>${esc(item.label|| '扩展引擎')}</b>${item.desc? `（${esc(item.desc)}）`:''}</span>
           <span>${Number(item.chars)|| 0} 字 · 约 ${Number(item.tokens)|| 0} Tokens</span>
         </div>`).join('');
+const weatherLoreHint= !weatherEnabled
+? '天象扩展当前已关闭（0 字）'
+:'<code>&lt;weather_lore&gt;</code> · 仅本轮有特殊天象触发时计入';
+const phenologyHint= !phenologyEnabled
+? '当前已关闭（0 字）'
+:'本轮激活时计入';
 return `<details class="aw-mod-details aw-mod-token-details aw-token-details" data-aw-token-stats="1" data-aw-token-details="1"${extraAttr? ` ${extraAttr}`:''}${isOpen? ' open':''}>
-      <summary>下一轮Token上传公示 <span class="aw-token-summary-hint" style="opacity:0.72;font-weight:500">（Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens · ${totalChars} 字 · 含天象/现象/生物动态明细 ▾）</span></summary>
+      <summary>下一轮Token上传公示 <span class="aw-token-summary-hint" style="opacity:0.72;font-weight:500">（Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens · ${totalChars} 字 · 含天象/现象/生物/风物/书籍明细 ▾）</span></summary>
       <div class="aw-mod-token-stats aw-token-breakdown" data-aw-token-breakdown="1">
         <div class="aw-token-row">
           <span><b>天象底盘</b>（时间/地点/气候基线/星穹/${pureChassis? '纯底盘留白':(rMode=== 'realism'? '最真实演算':'氛围感规则')}）</span>
@@ -33495,7 +33930,7 @@ return `<details class="aw-mod-details aw-mod-token-details aw-token-details" da
           <span>规则条对比：${esc(ruleSummary)}</span>
         </div>
         <div class="aw-token-row">
-          <span><b>特殊天象词条</b>（<code>&lt;weather_lore&gt;</code> · 仅本轮有特殊天象触发时计入）</span>
+          <span><b>特殊天象词条</b>（${weatherLoreHint}）</span>
           <span>${weatherLoreChars} 字 · 约 ${weatherLoreTokens} Tokens</span>
         </div>
         <div class="aw-token-row">
@@ -33503,13 +33938,13 @@ return `<details class="aw-mod-details aw-mod-token-details aw-token-details" da
           <span>${briefChars} 字 · 约 ${briefTokens} Tokens</span>
         </div>
         <div class="aw-token-row">
-          <span><b>现象引擎</b>（本轮激活时计入）</span>
+          <span><b>现象引擎</b>（${esc(phenologyHint)}）</span>
           <span>${phenologyChars} 字 · 约 ${phenologyTokens} Tokens</span>
         </div>${memoRowHtml}
         <div class="aw-token-row">
           <span><b>生物引擎</b>（${esc(creatureStatus)}）</span>
           <span>生物 ${creatureChars} 字 · 约 ${creatureTokens} Tokens</span>
-        </div>${customRowHtml}${extraRowsHtml}
+        </div>${materialRowHtml}${bookWakeRowHtml}${bookShopRowHtml}${customRowHtml}${extraRowsHtml}
         <div class="aw-token-row aw-token-row--total">
           <span><b>本轮实际合计</b>（以上各子引擎当轮实发总和）</span>
           <span><b>${totalChars} 字 · 约 ${totalTokens} Tokens</b></span>
@@ -51063,7 +51498,7 @@ const isActive= shell=> !destroyed&& activeShell=== shell;
 function ensureMasterStoreSubscription(store){
 if (destroyed|| _storeUnsubscribe|| !store|| typeof store.subscribe !== 'function') return;
 try{
-_storeUnsubscribe= store.subscribe(['prefs','debug','wakeQuota','catalog','snapshot','geo','version'],()=>{
+_storeUnsubscribe= store.subscribe(['prefs','debug','wakeQuota','catalog','snapshot','pool','codex','bookShop','memo','tokenBudget','pendingNear','geo','version'],()=>{
 const UI= getUI();
 if (UI&& UI.codexOpen&& UI.codexDomain=== 'master'){
 renderMaster(true);
@@ -51241,49 +51676,16 @@ const shortcutState={
 floating:UI.modCodexFloatingBall=== true,tavern:UI.modCodexTavernPortal=== true,
 input:UI.modCodexInputButton !== false
 };
-const tokenOpen= Boolean(UI.tokenStatsOpen|| UI.modTokenDetailsOpen);
 const wbRep= verState.wbReport||{};
 const verSig= `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend? verState.latestFrontend.raw:''}|${verState.compatibleFrontend? verState.compatibleFrontend.raw:''}|${verState.checkedAt}|${verState.remoteError}`;
-const key= `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale|| 1}|${UI.codexW|| 0}x${UI.codexH|| 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency? frequency.preset:''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
-const tokenSig= JSON.stringify([tStats,rMode,pureChassis,cBrief,srBrief,hasCreature,creatureEnabled,tokenInfo.extraItems]);
-const tokenHtml= tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo,tokenOpen,'data-aw-mod-token-stats="1"');
+const key= `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale|| 1}|${UI.codexW|| 0}x${UI.codexH|| 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency? frequency.preset:''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 const hasMasterDom= Boolean(mp.querySelector&& mp.querySelector('.aw-master-workbench'));
 const activeEl= ownerDoc&& ownerDoc.activeElement;
 const isEditingWakeInput= Boolean(activeEl&& activeEl.getAttribute&& activeEl.getAttribute('data-aw-wake-quota')&& activeEl.tagName=== 'INPUT');
 if (hasMasterDom&&((!forceRebuild&& mp._awKey=== key)||(!forceRebuild&& isEditingWakeInput))){
-if (mp._awTokenSig !== tokenSig){
-mp._awTokenSig= tokenSig;
-const statsEl= mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
-if (statsEl){
-const wasOpen= Boolean(statsEl.open);
-UI.tokenStatsOpen= wasOpen;
-UI.modTokenDetailsOpen= wasOpen;
-statsEl.outerHTML= tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo,wasOpen,'data-aw-mod-token-stats="1"');
-const fbookReset= mp.querySelector('[data-aw-fbook-reset]');
-if (fbookReset) fbookReset.onclick= ev=>{
-ev.stopPropagation();
-if (typeof getHudRegistry()?.resetBookPosition=== 'function') getHudRegistry().resetBookPosition(c);
-else{UI.codexBookPos={xRatio:null,yRatio:0.72,side:'right',docked:false};savePrefs();}
-renderMaster(true);
-};
-mp.querySelectorAll('[data-aw-master-theme]').forEach(btn=>{
-btn.onclick= ev=>{
-ev.stopPropagation();
-UI.codexTheme= btn.getAttribute('data-aw-master-theme')|| 'journal';
-savePrefs();renderMaster(true);
-};
-});
-tokenStatsHelper.bindTokenStatsToggle(mp,open=>{
-UI.tokenStatsOpen= open;
-UI.modTokenDetailsOpen= open;
-savePrefs();
-});
-}
-}
 return;
 }
 mp._awKey= key;
-mp._awTokenSig= tokenSig;
 const canToggleDomain= id=> typeof opts.api?.pool?.setDomainEnabled=== 'function'
 ||(id=== 'creature'&& typeof opts.setCreatureEnabled=== 'function');
 const domainButtonsHtml= domainToggleDefs.map(([id,label,on])=>{
@@ -51586,11 +51988,6 @@ const prevScrollTop= prevWbEl?(prevWbEl.scrollTop|| 0):0;
 mp.innerHTML= `<div class="aw-master-workbench">${html}</div>`;
 const nextWbEl= mp.querySelector? mp.querySelector('.aw-master-workbench'):null;
 if (nextWbEl&& prevScrollTop > 0) nextWbEl.scrollTop= prevScrollTop;
-tokenStatsHelper.bindTokenStatsToggle(mp,open=>{
-UI.tokenStatsOpen= open;
-UI.modTokenDetailsOpen= open;
-savePrefs();
-});
 const fbookResetBtn= mp.querySelector('[data-aw-fbook-reset]');
 if (fbookResetBtn){
 fbookResetBtn.onclick= ev=>{
@@ -62631,23 +63028,20 @@ const cacheSignature= awLoreCodexCacheSignature(UI);
 const codexCache= awLoreGetCodexCache(UI,UI.codexDomain,cacheSignature);
 shell._awCodexRenderCache= codexCache;
 const needsCreatureState= UI.codexDomain=== 'creature'|| Boolean(UI.creatureCodex?.lightbox);
-const creatureState= needsCreatureState
-? awLoreWithCodexCache(codexCache,()=> awLoreCachedDomainState(api,'creature',opts.getCreatureState?.()))
-:{};
+const creatureState= needsCreatureState? awLoreWithCodexCache(codexCache,()=> awLoreCachedDomainState(api,'creature',opts.getCreatureState?.())):{};
 if (needsCreatureState) pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox',creatureState);
 if (!pageRegistry.activePageHasCapability('creatureLightbox')) pageRegistry.runLifecycleHook('clearCreaturePeek');
 if (shell.tokenBarDiv){
-const tokenCacheSig= `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}`;
+const prefsNow= api?.store?.getPrefs?(api.store.getPrefs()||{}):null;
+const tokenCacheSig= `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}|${prefsNow?.realismMode?? UI.realismMode}|${prefsNow?.pureChassisMode?? ''}|${prefsNow?.continentBrief?? ''}|${prefsNow?.subRegionBrief?? ''}|${prefsNow?.weatherBracket?? UI.weatherBracket}|${UI._tickRevision|| 0}`;
 if (shell._awTokenCacheSig !== tokenCacheSig){
 shell._awTokenCacheSig= tokenCacheSig;
 const ti= tokenHelper.computeCurrentTokenStats();
-const sig= JSON.stringify([ti.tStats,ti.rMode,ti.pureChassis,ti.cBrief,ti.srBrief,ti.hasCreature,ti.creatureEnabled,ti.memoShareChars,ti.customDomainsChars,ti.extraItems]);
+const sig= JSON.stringify([ti.tStats,ti.rMode,ti.pureChassis,ti.cBrief,ti.srBrief,ti.weatherEnabled,ti.phenologyEnabled,ti.plantEnabled,ti.materialEnabled,ti.bookEnabled,ti.hasCreature,ti.creatureEnabled,ti.memoShareChars,ti.materialChars,ti.bookWakeChars,ti.bookShopChars,ti.customDomainsChars,ti.customBudgetWarn,ti.extraItems]);
 if (shell.tokenBarDiv._awTokenSig !== sig){
-shell.tokenBarDiv._awTokenSig= sig;
-UI.codexTokenDetailsOpen= Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open?? UI.codexTokenDetailsOpen);
+shell.tokenBarDiv._awTokenSig= sig;UI.codexTokenDetailsOpen= Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open?? UI.codexTokenDetailsOpen);
 shell.tokenBarDiv.innerHTML= tokenHelper.buildCollapsibleTokenStatsHtml(ti,UI.codexTokenDetailsOpen,'data-aw-codex-token-stats="1"');
-const nxt= shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]');
-if (nxt) nxt.ontoggle=()=>{UI.codexTokenDetailsOpen= Boolean(nxt.open);};
+const nxt= shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]');if (nxt) nxt.ontoggle=()=>{UI.codexTokenDetailsOpen= Boolean(nxt.open);};
 }
 }
 }
@@ -62657,9 +63051,7 @@ pageRegistry.resetEphemeralPeeks();
 if (shell.domain=== 'creature'){shell.bodyDiv.innerHTML= '';shell._awCodexSelectionCache= null;shell._awCreatureSelectionCache= null;}
 Object.assign(shell,{domain:UI.codexDomain});cm._awKey= shell.headDiv._awKey= shell.filterBtnsSpan._awKey= UI._lastCxFilterSig= null;shell.syncTabs(ctx);
 }
-const phenologyState= UI.codexDomain=== 'phenology'
-? awLoreWithCodexCache(codexCache,()=> awLoreCachedEvaluatedState(api,'phenology',opts.getPhenology?.()))
-:null;
+const phenologyState= UI.codexDomain=== 'phenology'? awLoreWithCodexCache(codexCache,()=> awLoreCachedEvaluatedState(api,'phenology',opts.getPhenology?.())):null;
 pageRegistry.renderActivePage(shell,{forceRebuild:Boolean(forceRebuild),domainChanged,creatureState:creatureState||{},phenologyState,codexCache});
 if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer= setTimeout(()=>{UI._codexPrewarmTimer= null;if (!UI.destroyed&& UI.codexOpen) pageRegistry.prewarmDomainPages(shell,ctx,undefined,awLoreCodexCacheSignature(UI));},0);
 awLoreScheduleCodexCacheWarm(UI,api,cacheSignature,{creature:opts.getCreatureState});
@@ -62683,10 +63075,10 @@ UI.snapshot=(UI.msgId != null? opts.computeFallback?.(UI.msgId):null)|| opts.get
 const prefs= opts.api?.store?.getPrefs?.();if (!prefs|| typeof prefs !== 'object') return;for (const k of ['modMapView','modTextFloat','modMemoBook','modMemoAutoCollect','textFloatFontSize','fontScale','iconMode','codexTheme','memoWidthPct','memoHeightPct','realismMode','weatherBracket']) if (prefs[k] !== undefined) UI[k]= prefs[k];
 }
 const themeSig=()=> ['iconMode','codexTheme','fontScale'].map(k=> String(UI[k])).join('|');
-let unsubscribeStore= opts.api?.store?.subscribe? opts.api.store.subscribe(['prefs','snapshot','catalog','pool','codex','cues','version'],changed=>{
+let unsubscribeStore= opts.api?.store?.subscribe? opts.api.store.subscribe(['prefs','snapshot','catalog','pool','codex','cues','memo','bookShop','tokenBudget','pendingNear','version'],changed=>{
 if (UI.destroyed) return;const list= Array.isArray(changed)? changed:[];
 UI._tickRevision=(UI._tickRevision|| 0) + 1;
-if (list.some(key=> ['catalog','snapshot','pool','codex','cues'].includes(key))) UI._codexDataRevision=(UI._codexDataRevision|| 0) + 1;
+if (list.some(key=> ['catalog','snapshot','pool','codex','cues','memo','bookShop','tokenBudget','pendingNear'].includes(key))) UI._codexDataRevision=(UI._codexDataRevision|| 0) + 1;
 const before= themeSig();if (list.includes('prefs')) syncSharedPrefsFromApi();
 const force= list.includes('catalog')|| themeSig() !== before;
 if (list.includes('catalog')) syncManifestCodexPages();if (list.includes('snapshot')) refreshSnapshot();if (list.includes('version')) hudRegistry.syncHostCodexShortcuts(ctx);
