@@ -746,18 +746,17 @@ function evaluateCreature(creature, context = {}) {
 
 const WORLD_APPEAR_RULE_TEXT = [
   '[生态远景候选]',
-  '下方列表格式为「分类|名字|远景钩子|条目解锁状态|解锁:名已/未/貌已/未」；名指真名、貌指外观，必须按标记区分系统识别名与角色已知真名。请仅在当前场景、地貌与氛围自然契合时，于正文合适处声明 <world_appear>名字</world_appear> 并顺势展开远景掠影叙事；若场合不合理，切勿强行声明或提及。已解锁的条目不得再次声明 <world_appear>，未近观的条目严禁借此超前细致描写未披露特征。'
+  '分类|名字|[钩子|]状态|解锁:名/貌。识别名非角色已知真名。仅场景契合且未解锁时随文写 <world_appear>名字</world_appear>；勿强提，未近观勿细写未知特征。'
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT = [
   '[图鉴渐进披露规则]',
-  '仅当剧情中角色真实观察、接触、交手或验证到本轮任一生物或植物卡片中标注「尚未解锁」的小标题所对应的具体表现时（仅口头提及或道听途说不算），在正文推进至合适处声明：',
+  '仅当场验证本轮生物/植物卡未解锁项的具体表现后随文声明（口头提及或耳闻不算），勿编造、勿转述未知或重复已解锁。',
   '<books_info>',
-  '条目名|尚未解锁列表中的准确小标题',
-  '</books_info>',
-  '可先描写角色当场能够观察的表象，再按准确小标题声明；不得凭空编造表象、转述尚未知晓的档案细节，或重复声明已解锁项目。'
+  '条目名|准确小标题',
+  '</books_info>'
 ].join('\n');
 
-const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁，请按照正文推演情况用声明披露，不得自己编造。';
+const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁（???）';
 
 function disclosureFragmentTitle(fragment) {
   const index = /^(?:ability|drop)_(\d+)$/.exec(fragment.key);

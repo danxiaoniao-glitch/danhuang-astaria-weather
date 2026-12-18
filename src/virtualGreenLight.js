@@ -6,8 +6,8 @@ const { BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFr
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
 const W3_OCCULT_ANCHOR = '[超凡材料体系准则] 神秘学材料须遵循灵性活性保存、相性共鸣与调配禁忌；未经处理的生材不可直接吞服，高阶超凡特性受环境魔力潮汐与容器材质制约。';
-const W3_PASSIVE_BOUNDARY = '引用边界: 以上词条因对话/环境提及而唤醒以保证设定一致；若非主角身处对应产地且具备获取条件，仅作谈资、见闻或既有库存描写，严禁违背时令地貌凭空刷新在脚下。';
-const W3_STORY_DIRECTIVE = '[玩家指定本轮引入线索] 请顺应当前情节，自然引入上述词条或其直接线索、实物、见闻，勿生硬罗列。';
+const W3_PASSIVE_BOUNDARY = '引用边界：仅作谈资、见闻或既有库存，勿违背时令地貌凭空刷新。';
+const W3_STORY_DIRECTIVE = '[玩家指定引入线索] 顺剧情自然引入，勿生硬罗列。';
 const W3_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' });
 const VGL_DEFAULT_DOMAINS = Object.freeze({
   book: BOOK_POOL_VGL,
@@ -386,7 +386,7 @@ function w3CardLines(card) {
   const known = card.appearanceUnlocked ?? Boolean(card.appearance && card.appearance !== '???');
   const state = `解锁:名${card.nameUnlocked ? '已' : '未'}/貌${known ? '已' : '未'}`;
   const season = card.season ? `｜时令:${card.season}` : '';
-  if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，不得据此声明<books_info>。`;
+  if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，禁报<books_info>。`;
   const first = `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${season}｜${state}）`;
   if (card.disclosureLines) return [first, ...card.disclosureLines].join('\n');
   const source = card.source ? `\n  关联来源: ${card.source}` : '';
@@ -468,7 +468,7 @@ function ackNextTurnCues(vars, deliveryIds, msgId) {
 function w3CausalLine(card, source) {
   const reason=w3Scalar(source);
   if(!reason||!card.appearance)return '';
-  return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅作环境风物；未实际采集，不写入背包。`;
+  return `- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：${card.appearance.replace(/[。；]$/,'')}。仅环境风物，未采集不入包。`;
 }
 function w3ResourceLines(resources, options, occupied, skip) {
   const rows = [];
@@ -609,7 +609,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const cueSlot = policy.cueSlot || (policy.renderer === 'monster' ? 'material' : policy.receiptSlot);
     const question = w3SafeCueText(cue.question), directive = w3SafeCueText(cue.directive);
     const questionLine = question || directive
-      ? `【玩家本轮询问线索（防剧透边界）】${question ? `玩家询问：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''} 仅依据上方已授权条目回答；不得扩写未解锁能力、弱点、材料或规则。`
+      ? `【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。${question ? `问题：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''}`
       : '';
     const combined = questionLine ? `${line}\n${questionLine}` : line;
     if (cost({ active:[...active,routed(combined, cueSlot)], passive:[], resources:[] }, nextAnchor) > activeBudget) {

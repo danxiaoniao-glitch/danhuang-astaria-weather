@@ -1,5 +1,6 @@
-const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS, extractPublicAppearance } = require('../src/creatures');
-const { computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent, buildCreatureEcologySlice, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureSelectRemoteHook } = require('../src/creaturePool');
+const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS, extractPublicAppearance, plantRemoteKey, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('../src/creatures');
+const { computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent, buildCreatureEcologySlice, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureSelectRemoteHook, buildWorldAppearPrompt, hasCreatureLockedSections, appendCreatureDisclosureRule } = require('../src/creaturePool');
+const { estimateTextTokens } = require('../src/bridge');
 const { CREATURE_ECOLOGY_DYNAMIC_MATRIX, CREATURE_FRAGMENT_FIELDS, SEASON_NAMES } = require('../src/catalog/creatureEcologyCatalog');
 const { resolveLocation } = require('../src/regions');
 const { existsSync } = require('node:fs');
@@ -73,7 +74,7 @@ function register(test, assert) {
     assert.match(far, /\[生灵：\?\?\?（远景掠影）\]/);
     assert.ok(far.includes(entry.silhouette));
     assert.doesNotMatch(far, /霜脊白狼|白影假名|肩高1.5m|密林暗记|寒息吐纳|【后台建模参考】/);
-    assert.match(far, /严禁点破真名、能力或触发<char_info>。/);
+    assert.match(far, /解锁:名未\/貌未；仅远景轮廓，非已近观或收录；其余 \?\?\?，勿点破真名\/能力或触发<char_info>。/);
     assert.equal(hasCreatureApproachIntent('我前去与它互动'), true);
     assert.equal(hasCreatureApproachIntent('我不与它互动'), false);
     assert.equal(hasCreatureApproachIntent('(ooc)靠近它'), false);
@@ -84,15 +85,18 @@ function register(test, assert) {
     assert.match(front, /自然魔物-犬科 · 第二层级 \| 体型：肩高1.5m \| 栖息地：凛风雪原密林暗记/);
     assert.match(front, /- 外形：.*冰晶骨刺/);
     assert.match(front, /- 已明维度：无/);
-    assert.match(front, /- 尚未解锁小标题（均保持 \?\?\? 严禁脑补；仅当场真实观察\/交手验证时按此准确小标题声明<books_info>）：核心定义 \/ 生命本质 \/ 生态与习性 \/ 驯养与用途 \/ 能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(front, /严禁在正文\/<gametxt>\/面板剧透未解锁\(\?\?\?\)或照抄后台底稿。/);
+    assert.match(front, /【前台可见事实】（正文仅限已点亮项）/);
+    assert.match(front, /- 未解锁小标题（保持 \?\?\?；仅当场验证后按小标题声明<books_info>）：核心定义 \/ 生命本质 \/ 生态与习性 \/ 驯养与用途 \/ 能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
     assert.doesNotMatch(front, /定位暗记|本质暗记|习性暗记|冰脊突刺|霜脊髓|幼崽可|逐项索引/);
     assert.match(back, /- 未亮底稿：生命本质：隐性本质暗记｜核心定义：某种定位暗记｜生态与习性：此处存放隐性习性暗记｜未亮能力：\[寒息吐纳\] 呼出冻气迟缓目标 \| \[冰脊突刺\] 背刺格挡暗记/);
     assert.doesNotMatch(back, /霜脊髓|冰晶骨刺|肩高1\.5m|密林暗记/);
-    assert.match(back, /仅首次按<角色生成>构建<char_info>换算五维、体长与技能倾向时参考，不生成<char_info>则忽略；严禁在正文、<gametxt>或面板照抄原话及剧透未解锁弱点与生态秘密/);
+    assert.match(back, /^（仅首次生成<char_info>换算用；勿照抄正文\/剧透弱点）：\n按<角色生成>换算五维\/体长\/技能倾向；勿泄未亮生态。/);
+    assert.equal(first.split(BOOKS_INFO_RULE_TEXT).length - 1, 1);
     const manualPrompt = buildCreaturePrompt(entry, pair, { revealed: true, litKeys: ['definition', 'ability_0'] });
     const [manual, manualBack] = manualPrompt.split('【后台建模参考】');
     assert.match(manual, /核心定义：某种定位暗记 \| 能力：\[寒息吐纳\] 呼出冻气迟缓目标/);
-    assert.match(manual, /- 尚未解锁小标题.*外观特征 \/ 体型 \/ 出现地貌 \/ 生态与习性 \/ 驯养与用途 \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(manual, /- 未解锁小标题.*外观特征 \/ 体型 \/ 出现地貌 \/ 生态与习性 \/ 驯养与用途 \/ 能力（第2项） \/ 材料价值（第1项）/);
     assert.doesNotMatch(manual, /冰脊突刺|霜脊髓|冰晶骨刺|肩高1.5m|密林暗记|逐项索引/);
     assert.doesNotMatch(manualBack, /某种定位暗记|寒息吐纳|霜脊髓/);
     assert.match(manualBack, /冰脊突刺/);
@@ -102,11 +106,47 @@ function register(test, assert) {
     });
     assert.doesNotMatch(allModelingLit, /【后台建模参考】/, 'when all modeling fields are lit in front, differential modeling section must be omitted');
     const fullNear = buildCreaturePrompt(entry, pair, { revealed: true, litKeys: entry.fragments.map(f => f.key) });
-    assert.doesNotMatch(fullNear, /尚未解锁小标题|【后台建模参考】|\[图鉴渐进披露规则\]/);
+    assert.doesNotMatch(fullNear, /未解锁小标题|【后台建模参考】|\[图鉴渐进披露规则\]/);
     const reset = buildCreaturePrompt(entry, pair, { revealed: true, litKeys: [] }).split('【后台建模参考】')[0];
     assert.match(reset, /体型：\?\?\? \| 栖息地：\?\?\?\n- 外形：\?\?\?/);
-    assert.match(reset, /- 尚未解锁小标题.*外观特征 \/ 体型 \/ 出现地貌/);
+    assert.match(reset, /- 未解锁小标题.*外观特征 \/ 体型 \/ 出现地貌/);
     assert.doesNotMatch(reset, /冰晶骨刺|肩高1.5m|密林暗记|逐项索引/);
+  });
+
+  test('Far candidates omit only an already rendered hook, retaining standalone and plant descriptions', () => {
+    const [entry] = parseCreatureEntries([fixture]);
+    const hook = { text: '雪泥里一声簌响', matched: true };
+    const plant = { name: '隐名植物', subkind: 'plant', id: 'test-plant', silhouette: '水边一抹野叶' };
+    const options = { entry, hook, unlocked: false, nameUnlocked: true, appearanceUnlocked: false };
+    const prompt = buildWorldAppearPrompt([{ ...options, hookInScene: true }, { entry: plant }]);
+    assert.ok(prompt.includes(`\n自然|${entry.name}|尚未解锁|解锁:名已/貌未\n`));
+    assert.ok(!prompt.includes(hook.text));
+    const key = plantRemoteKey(plant);
+    assert.ok(prompt.includes(`\n植物|${key}|${plant.silhouette}|尚未解锁|解锁:名未/貌未`));
+    assert.match(prompt, /远植编号仅原样填入标签；正文只写远景，勿写编号或真名/);
+    assert.ok(!prompt.includes(plant.name));
+    assert.ok(buildWorldAppearPrompt([options]).includes(`|${hook.text}|`), 'a supplied hook alone does not imply scene rendering');
+    assert.ok(buildCreaturePrompt(null, pair, { worldAppearCandidates: [options] }).includes(`|${hook.text}|`));
+    assert.ok(buildWorldAppearPrompt([{ entry }]).includes(`|${entry.silhouette}|`));
+    const tag = name => `<world_appear>${name}</world_appear>`;
+    assert.deepEqual(parseWorldAppearAndBooksInfoTags(tag(entry.name) + tag(key), [entry, plant]).worldAppear, [entry, plant]);
+    assert.match(WORLD_APPEAR_RULE_TEXT, /识别名非角色已知真名。仅场景契合且未解锁时随文写 <world_appear>名字<\/world_appear>；勿强提，未近观勿细写未知特征/);
+    assert.ok(estimateTextTokens(WORLD_APPEAR_RULE_TEXT) <= 90);
+  });
+
+  test('Disclosure rules require actual locked headings, preserve the multiline protocol and never duplicate', () => {
+    assert.match(BOOKS_INFO_RULE_TEXT, /仅当场验证本轮生物\/植物卡未解锁项的具体表现后随文声明（口头提及或耳闻不算），勿编造、勿转述未知或重复已解锁。\n<books_info>\n条目名\|准确小标题\n<\/books_info>$/);
+    assert.ok(estimateTextTokens(BOOKS_INFO_RULE_TEXT) <= 100);
+    const fragments = [{ key: 'appearance', label: '外观特征', text: '圆叶' }, { key: 'definition', label: '核心定义', text: '隐藏设定' }];
+    assert.deepEqual(formatDisclosureFragmentLines(fragments, ['appearance'], part => part.text),
+      ['外观特征：圆叶', '核心定义：尚未解锁（???）']);
+    for (const line of ['- 未解锁小标题（未知=???）：核心定义', '- 尚未解锁小标题（未知=???）：核心定义', `外观特征：${BOOKS_INFO_LOCKED_SECTION_TEXT}`]) {
+      assert.equal(hasCreatureLockedSections(line), true);
+      const prompt = appendCreatureDisclosureRule(`<creature_ecology>\n${line}\n</creature_ecology>`);
+      assert.equal(prompt.includes(BOOKS_INFO_RULE_TEXT), true);
+      assert.equal(appendCreatureDisclosureRule(prompt), prompt);
+    }
+    assert.equal(hasCreatureLockedSections(`- 传闻：未解锁小标题不是实见。\n${BOOKS_INFO_RULE_TEXT}`), false);
   });
 
   test('Creature blue prompts count only existing unique lit switches and fully disclose only at 100%', () => {
@@ -119,19 +159,22 @@ function register(test, assert) {
     assert.match(partial, /■ 霜脊白狼 \| 自然魔物-犬科 \| Tier 2/);
     assert.match(partial, /能力: \[寒息吐纳\] 呼出冻气迟缓目标 \| \?\?\?\(余1项\)/);
     assert.match(partial, /材料: \?\?\?\(余1种\)/);
-    assert.match(partial, /- 尚未解锁小标题（未知=\?\?\?）：生命本质 \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(partial, /\[仅用已列情报；\?\?\? 原样保持，勿脑补\]/);
+    assert.match(partial, /- 被动提及：仅谈资\/见闻，勿凭空在场。/);
+    assert.match(partial, /- 未解锁小标题（未知=\?\?\?，问及仍未知）：生命本质 \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.doesNotMatch(partial, /叙事许可/);
     assert.doesNotMatch(partial, /已摸透|本质暗记|冰脊突刺|霜脊髓|【后台建模参考】|尚未解锁（当前图鉴未知/);
     const groupsOnlyUnknown = mention([...seven.filter(key => key !== 'ability_0'), 'nature']);
-    assert.match(groupsOnlyUnknown, /- 尚未解锁小标题（未知=\?\?\?）：能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(groupsOnlyUnknown, /- 未解锁小标题（未知=\?\?\?，问及仍未知）：能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
     const eighty = mention([...seven, 'nature']);
     assert.doesNotMatch(eighty, /已摸透|冰脊突刺|霜脊髓|尚未解锁（当前图鉴未知/);
-    assert.match(eighty, /- 尚未解锁小标题（未知=\?\?\?）：能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(eighty, /- 未解锁小标题（未知=\?\?\?，问及仍未知）：能力（第2项） \/ 材料价值（第1项）/);
     const full = mention(entry.fragments.map(fragment => fragment.key));
     assert.match(full, /全量解析100%/);
     assert.match(full, /Tier 2 \[已摸透\]/);
     assert.match(full, /本质暗记/);
     assert.match(full, /冰脊突刺.*\n材料: \[霜脊髓\] 炼金主材暗记/);
-    assert.doesNotMatch(full, /未知=|余\d|【后台建模参考】/);
+    assert.doesNotMatch(full, /未知=|余\d|【后台建模参考】|未解锁小标题|\[图鉴渐进披露规则\]/);
     const second = { ...entry, name: '次要生物' };
     const combined = buildCreaturePrompt(entry, pair, { revealed: true, mentions: [
       { entry, litKeys: seven }, { entry: second, litKeys: seven }, { entry: second, litKeys: seven }
@@ -153,6 +196,7 @@ function register(test, assert) {
     const slice = buildCreatureEcologySlice(entry, { weather: { label: '暴风雪' }, period: 'night', ecology: { safety: 20 } }, 'fixed-seed');
     assert.match(slice, /生态动态切面/);
     assert.match(slice, /可选生态池（14类）/);
+    assert.match(slice, /供自由编排，勿强推事件\/遭遇\/解锁或泄密/);
     assert.doesNotMatch(slice, /本轮偏好切面：。/);
   });
 
@@ -250,7 +294,7 @@ function register(test, assert) {
     assert.equal(compactPrompt.match(/可选生态池（14类）/g)?.length ?? 0, 0);
     assert.match(compactPrompt, /天气=暴风雪，时段=夜/);
     const prompt = buildRegionalRumorPrompt(rows, { regionId: '北境', subRegionId: '雪原', location: '白港' });
-    assert.match(prompt, /仅供告示板、酒桌传闻、NPC闲谈/);
+    assert.match(prompt, /仅供告示板\/酒桌\/委托\/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>\/<books_info>/);
     assert.doesNotMatch(prompt, /寒息吐纳|冰脊突刺|霜脊髓|炼金主材暗记/);
     const hook = creatureSelectRemoteHook({ codexId: 'wolf', name: '霜脊白狼', distantHook: '在[暴风雪·带伤]: 雪线下有断续拖痕；在[风闻]: 酒桌传来低声警告；普通远影' }, { weatherLabel: '暴风雪', ecologyState: '带伤', localEventNames: [] });
     assert.equal(hook.text, '雪线下有断续拖痕');
@@ -267,12 +311,11 @@ function register(test, assert) {
       regionId: 'solentis', subRegionId: 'solentis_throne', contextText: '新闻与采集背景' });
     const realPrompt = buildRegionalRumorPrompt(realTownRows, { regionId: 'solentis', subRegionId: 'solentis_throne', location: '索伦蒂斯王城', weather: '暴雪', period: '夜' });
     assert.ok(realTownRows.length >= 3 && realTownRows.length <= 4);
-    assert.match(realPrompt, /仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀/);
+    assert.match(realPrompt, /仅供告示板\/酒桌\/委托\/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>\/<books_info>/);
     assert.doesNotMatch(realPrompt, /公会.{1,3}级|狩猎.{1,3}阶|雇主|近郊·大陆外海岸线地区与近海/);
     assert.equal(realPrompt.match(/可选生态池（14类）/g)?.length ?? 0, 0);
     assert.match(realPrompt, /索伦蒂斯王城/);
     assert.match(realPrompt, /天气=暴雪，时段=夜/);
-    assert.match(realPrompt, /仅供告示板、酒桌传闻、NPC闲谈/);
   });
 
   test('Creature wake delivery keeps raw creature text separate from protocol suffix', () => {
@@ -300,7 +343,7 @@ function register(test, assert) {
     const sample = directory('自然有哪些', 2);
     assert.equal(sample, directory('自然有哪些', 2));
     assert.equal(sample, buildCreatureDirectory(entries, rows.slice().reverse(), '自然有哪些', 2, 'seed'));
-    assert.match(sample, /^\[检索小抄·自然\(Tier 1~3抽样\) \| 仅作传闻\/目录提及，无蓝灯档案者禁编造生态与能力细节\]:/);
+    assert.match(sample, /^\[检索小抄·自然\(Tier 1~3抽样\) \| 仅作传闻\/目录，未知勿编\]:/);
     const names = sample.split('\n')[1].split(' / ');
     assert.ok(names.length >= 3 && names.length <= 6);
     assert.equal(new Set(names).size, names.length);
@@ -308,12 +351,12 @@ function register(test, assert) {
     assert.ok(new Set(Array.from({ length: 12 }, (_, n) => directory('自然有哪些', 2, n))).size > 1);
     assert.match(directory('查询自然第４层级', 3), /生物9\(T4\)/);
     const all = directory('命定核心自然名录');
-    assert.match(all, /^\[命定名录·自然\(Tier 1~3全集\) \| 仅亮真名与阶位，未解锁详情禁剧透\]:/);
+    assert.match(all, /^\[命定名录·自然\(Tier 1~3全集\) \| 仅真名与阶位\]:/);
     assert.match(all, /T1: 生物0、生物3、生物6\nT2: 生物1、生物4、生物7\nT3: 生物2、生物5/);
     assert.doesNotMatch(all, /生物8|生物9|生物10|生物11|内容禁止外泄|核心锁定/);
     const single = directory('查询自然命定核心『生物1』');
     assert.match(single, /\[核心锁定：生物1（命定生态锚点·三道锁激活）\]/);
-    assert.match(single, /前台仅暴露\[真名\/生命层级\]；严禁私自覆写其生命层级与本质/);
+    assert.match(single, /前台仅真名\/阶位；禁改阶位\/本质；未满足剧情前置，禁强杀、驯化或掉落核心材料/);
     assert.doesNotMatch(directory('命定核心：生物10，自然名录'), /核心锁定/);
     assert.match(directory('查询自然：『生物1』是否为命定核心'), /核心锁定：生物1/);
     assert.doesNotMatch(directory('查询自然命定核心名录，另提到『生物1』'), /核心锁定/);
@@ -321,7 +364,8 @@ function register(test, assert) {
     assert.match(directory('命定核心自然第六层级名录', 5), /T6: 生物10/);
     const queryOnly = buildCreaturePrompt(null, pair, { query: all });
     assert.ok(queryOnly.includes(all));
-    assert.doesNotMatch(queryOnly, /远景掠影|近距遭遇|【后台建模参考】/);
+    assert.match(queryOnly, /严禁在正文\/<gametxt>\/面板剧透未解锁\(\?\?\?\)或照抄后台底稿。/);
+    assert.doesNotMatch(queryOnly, /远景掠影|近距遭遇|【后台建模参考】|\[图鉴渐进披露规则\]/);
   });
 }
 

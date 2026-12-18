@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ecologyWire } = require('./eco_wire_fixture');
-const { estimateTextTokens, CREATURE_YIELD_RULE, CREATURE_FREE_TEXT_RULE } = require('../src/bridge');
+const { estimateTextTokens, STORY_YIELD_RULE } = require('../src/bridge');
 const { ecologyPublicFeature, parseCreatureEntries, parseWorldAppearAndBooksInfoTags, plantRemoteKey, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT } = require('../src/creatures');
 const { buildCreatureBluePrompt } = require('../src/creaturePool');
 const { buildPlantEcologySlice, computeRegionalPlantRumorPool, parseW3ResourceEntries } = require('../src/floraMaterialPool');
@@ -31,7 +31,7 @@ test('daily and news turns inject a bounded, named background without a random o
     assert.equal(text.split(marker).length, 2);
     assert.equal(vars.astaria_inject_material.text, '');
     assert.deepEqual(woke(vars), []);
-    assert.match(text, /仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀/);
+    assert.match(text, /仅供告示板\/酒桌\/委托\/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>\/<books_info>/);
     assert.doesNotMatch(text, /当地植株|切面参考|xerophytic_volcanic|、无、|近郊·大陆外海岸线地区与近海/);
     const rows = api.domains.getEvaluatedState('material').plantRumorRows;
     assert.equal(rows.length, count);
@@ -91,12 +91,17 @@ test('simultaneous far sightings beat named wakes; accepted wakes beat a fresh b
   const text = vars.astaria_creature_inject.text, material = vars.astaria_inject_material.text;
   const state = api.domains.getEvaluatedState('material');
   assert.equal(state.plantFar.name, '血根草');
-  assert.match(text, /元素\|余烬跳火\|/);
+  const expectedHook = '将熄的灶膛与锻炉余热沟边，一团拳头大小的橘红小火苗忽地弹起半尺高，下方几缕短焰像小脚丫似的颠颠跳向那块刚掉出来的干木炭';
+  assert.ok(text.includes(`\n- 远景动静：${expectedHook}\n`));
+  assert.equal(text.split(expectedHook).length - 1, 1, 'matched monster hook appears only in the foreground');
+  assert.match(text, /^元素\|余烬跳火\|尚未解锁\|解锁:名未\/貌未$/m);
+  assert.equal(state.virtualGreenLight.creatureText, text);
   assert.match(material, /植物\|远植-[a-z0-9]+\|[^|]+；切面参考:[^|]+\|尚未解锁\|解锁:名未\/貌未/);
   assert.doesNotMatch(material, /血根草|药用|特性与用途|剥开|烘烤|xerophytic_volcanic/);
   const key = plantRemoteKey(state.plantFar);
-  const parsed = parseWorldAppearAndBooksInfoTags(`<world_appear>${key}</world_appear><books_info>${key}|外观特征</books_info>`, [state.plantFar]);
-  assert.deepEqual(parsed.worldAppear, [state.plantFar]);
+  const monster = api.domains.getCatalog('creature').all.find(row => row.name === '余烬跳火');
+  const parsed = parseWorldAppearAndBooksInfoTags(`<world_appear>${monster.name}</world_appear><world_appear>${key}</world_appear><books_info>${key}|外观特征</books_info>`, [monster, state.plantFar]);
+  assert.deepEqual(parsed.worldAppear, [monster, state.plantFar]);
   assert.deepEqual(parsed.booksInfo, []);
   assert.equal(woke(vars).length, 2);
   assert.match(text, /林鹿（传闻局部认知/);
@@ -131,7 +136,7 @@ test('public summaries prefer nature, fall back to appearance, and never copy dr
   assert.doesNotMatch(card, /秘密掉落|尚未解锁/);
 });
 
-test('near creature encounter skips non-broad regional rumor roster, preserves broad roster, and uses compact yield rule when weather chassis is active', async () => {
+test('near encounters preserve only broad regional rosters and defer player priority to the weather slot', async () => {
   const { runtime, vars, messages, api } = await ecologyWire({ location: '索伦蒂斯王城', message: '在街头漫步。' });
   const falcon = api.domains.getCatalog('creature').all.find(e => e.name === '苍羽隼');
   assert.ok(falcon);
@@ -144,12 +149,18 @@ test('near creature encounter skips non-broad regional rumor roster, preserves b
   const nearText = vars.astaria_creature_inject.text;
   assert.match(nearText, /苍羽隼.*（近距遭遇）/);
   assert.equal(nearText.includes(marker), false, 'near encounter without broad rumor cue must skip regional rumor roster');
-  assert.equal(nearText.includes(CREATURE_YIELD_RULE), true, 'active weather chassis uses compact CREATURE_YIELD_RULE');
-  assert.equal(nearText.includes(CREATURE_FREE_TEXT_RULE), false, 'must not repeat full 104-char weather yield paragraph when weather chassis is on');
-  assert.equal(api.domains.getEvaluatedState('material').virtualGreenLight.creatureText, nearText);
+  const assertYieldAndWire = text => {
+    const weather = vars.astaria_weather_inject.text;
+    assert.equal(weather.split(STORY_YIELD_RULE).length - 1, 1, 'weather text owns the sole player-priority rule');
+    assert.ok(!text.includes(STORY_YIELD_RULE));
+    assert.doesNotMatch(text, /\[自由让步\]|以玩家(?:正文)?为(?:先|准)/);
+    assert.equal(api.domains.getEvaluatedState('material').virtualGreenLight.creatureText, text);
+  };
+  assertYieldAndWire(nearText);
 
   // Broad commission turn even during near encounter -> preserves regional rumor roster!
   messages[messages.length - 1] = { role: 'user', message: '对照公会公告栏上的悬赏委托观察这只禽鸟。' };
   await runtime.syncLatest(false, { skipCodex: true });
   assert.equal(vars.astaria_creature_inject.text.includes(marker), true, 'broad commission cue retains regional rumor roster even on near turn');
+  assertYieldAndWire(vars.astaria_creature_inject.text);
 });

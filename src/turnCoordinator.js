@@ -264,14 +264,17 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       let auditItems = creature.auditItems;
       if (creature.distantEntry) {
         const hook = creatureSelectRemoteHook(creature.distantEntry, hookCtx);
-        if (hook.matched) {
-          const replace = text => text.replace(/(^- 前台可见：.*$)/m, `$1\n- 远景动静：${hook.text}`);
+        const visible = /^- 前台可见：.*$/m;
+        const silhouetteShown = visible.exec(promptText)?.[0].includes(hook.text);
+        if (hook.matched && !silhouetteShown) {
+          const replace = text => text.replace(visible, line => `${line}\n- 远景动静：${hook.text}`);
           promptText = replace(promptText);
           auditItems = auditItems?.map(row => ({ ...row, text: replace(row.text) }));
         }
         if (creature.worldAppearEntry) {
           const entry = creature.worldAppearEntry;
-          const block = buildWorldAppearPrompt([{ entry, hook, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
+          const hookInScene = Boolean(silhouetteShown || promptText.includes(`- 远景动静：${hook.text}`));
+          const block = buildWorldAppearPrompt([{ entry, hook, hookInScene, unlocked: Boolean(creature.unlocked?.[entry.codexId]),
             nameUnlocked: Boolean(creature.unlocked?.[entry.codexId]),
             appearanceUnlocked: creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance') }]);
           promptText = promptText.replace('</creature_ecology>', () => `${block}\n</creature_ecology>`);
