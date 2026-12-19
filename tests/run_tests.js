@@ -4527,7 +4527,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: SCRIPT_VERSION, worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: SCRIPT_VERSION, worldbookVersion: '2.2.0', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -6435,7 +6435,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
   assert.strictEqual(require('../package.json').version, SCRIPT_VERSION, 'package.json version mirrors the runtime version SSOT');
-  assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
+  assert.strictEqual(WORLDBOOK_VERSION, '2.2.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
   assert.strictEqual(compareSemVer('v1.10.0', 'v1.6.0'), 1);
@@ -6721,6 +6721,25 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.ok(rdHtml.includes('当前世界书：v1.6.0（远端版本：v1.6.0）') && rdHtml.includes('✓ 与脚本匹配'));
   assert.ok(rdHtml.includes('适配当前最新前端：v1.6.2（可更新）'));
   assert.ok(rdHtml.includes('当前脚本：v1.6.1 ｜ 最新前端：v1.6.2'));
+
+  // Compatible v2.0.0 worldbook against v2.2.0 baseline surfaces a non-blocking update hint without red dot
+  const wb200Compat = inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v2.0.0', '// @version v2.0.0\n总览'),
+    mkLore('流星雨 v2.0.0'), mkBridge()
+  ]);
+  curVerState = evaluateUpdateState({
+    wbReport: wb200Compat,
+    remoteReport: { ok: true, source: 'github', tags: [`v${SCRIPT_VERSION}`], manifest: { scriptVersion: SCRIPT_VERSION, worldbookVersion: WORLDBOOK_VERSION, minWorldbookVersion: MIN_WORLDBOOK_VERSION }, checkedAt: curNow }
+  });
+  assert.strictEqual(curVerState.showRedDot, false);
+  assert.strictEqual(curVerState.hasWorldbookUpdate, true);
+  rdCtrl.renderAll(true);
+  const compatHtml = masterCodexHtml(rdCtrl);
+  assert.ok(compatHtml.includes('data-aw-wb-update-hint="1"') && compatHtml.includes('v2.2.0') && compatHtml.includes('✓ 与脚本匹配'), 'Compatible v2.0.0 worldbook renders non-blocking v2.2.0 update hint');
+  assert.strictEqual(rdCtrl.UI.toolbar.querySelectorAll('[data-aw-red-dot]').length, 0, 'Compatible older worldbook does not light up toolbar red dot');
+
+  curVerState = updateState;
+  rdCtrl.renderAll(true);
   const qSwitch = rdMaster.querySelector('[data-aw-cdn-quick]');
   assert.ok(qSwitch && qSwitch.getAttribute('data-aw-cdn-quick') === '1.6.2', 'Renders quick-switch button for v1.6.2');
   await qSwitch.onclick({ stopPropagation() {} });
@@ -6738,7 +6757,7 @@ test('Version checker skips loopback and reads tags and manifest for a remote re
   const checker = createCdnVersionChecker(host, () => null, () => {}, async url => {
     urls.push(url);
     return { ok: true, json: async () => url.endsWith('/version.json')
-      ? { scriptVersion: nextVersion, worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' }
+      ? { scriptVersion: nextVersion, worldbookVersion: WORLDBOOK_VERSION, minWorldbookVersion: MIN_WORLDBOOK_VERSION }
       : [{ name: `v${nextVersion}` }] };
   });
   for (const repo of ['http://localhost:8788', 'http://127.0.0.1:8788']) {

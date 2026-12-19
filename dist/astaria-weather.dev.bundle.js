@@ -1,7 +1,7 @@
-// @version v2.2.0
+// @version v2.2.1
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.2.0)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.2.1)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-4612bf6a';
+  const ASTARIA_BUILD_TOKEN = '2.2.1-dev-51b96b2e';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -6013,8 +6013,8 @@ function readWorldbookEnvironmentText(rows = []) {
 // Three-part Semantic Versioning (Major.Minor.Patch), Decoupled Worldbook Baseline & Remote Update Checker
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
-const SCRIPT_VERSION = '2.2.0';
-const WORLDBOOK_VERSION = '2.0.0';
+const SCRIPT_VERSION = '2.2.1';
+const WORLDBOOK_VERSION = '2.2.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
 const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -6456,9 +6456,9 @@ function evaluateUpdateState(params) {
   const p = params || {};
   const scriptSem = parseSemVer(p.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
   const loadedSem = parseSemVer(p.loadedRef) || scriptSem;
-  const expectedWbSem = parseSemVer(p.worldbookVersion || WORLDBOOK_VERSION)
+  const expectedWbSem = parseSemVer(p.worldbookVersion || (p.wbReport && p.wbReport.expectedWorldbook) || WORLDBOOK_VERSION)
     || parseSemVer(deriveWorldbookVersion(scriptSem));
-  const minWbSem = parseSemVer(p.minWorldbookVersion || MIN_WORLDBOOK_VERSION) || expectedWbSem;
+  const minWbSem = parseSemVer(p.minWorldbookVersion || (p.wbReport && p.wbReport.minWorldbook) || MIN_WORLDBOOK_VERSION) || expectedWbSem;
   const wbReport = p.wbReport || inspectWorldbookCompatibility([], {
     scriptVersion: scriptSem.raw,
     worldbookVersion: expectedWbSem.raw,
@@ -6477,10 +6477,13 @@ function evaluateUpdateState(params) {
   const hasCompatibleUpdate = Boolean(compatibleFrontend && compareSemVer(compatibleFrontend, scriptSem) > 0);
   const installedWbSem = wbReport.installedWorldbook ? parseSemVer(wbReport.installedWorldbook) : null;
   const effectiveWbForCompare = installedWbSem || expectedWbSem;
+  const recommendedWorldbook = (latestWorldbook && expectedWbSem)
+    ? (compareSemVer(latestWorldbook, expectedWbSem) >= 0 ? latestWorldbook : expectedWbSem)
+    : (latestWorldbook || expectedWbSem);
   const hasWorldbookUpdate = Boolean(
-    latestWorldbook && (
+    recommendedWorldbook && (
       (wbReport.status === 'wb_outdated' && !installedWbSem)
-      || compareSemVer(latestWorldbook, effectiveWbForCompare) > 0
+      || compareSemVer(recommendedWorldbook, effectiveWbForCompare) > 0
     )
   );
 
@@ -6494,13 +6497,16 @@ function evaluateUpdateState(params) {
   if (wbAnomaly) reasons.push(wbReport.statusLabel);
   if (hasCompatibleUpdate) reasons.push(`适配新版 ${compatibleFrontend.tag}`);
   else if (hasFrontendUpdate) reasons.push(`最新前端 ${latestFrontend.tag}`);
-  if (hasWorldbookUpdate && latestWorldbook) reasons.push(`最新世界书 ${latestWorldbook.tag}`);
+  if (hasWorldbookUpdate && recommendedWorldbook) reasons.push(`最新世界书 ${recommendedWorldbook.tag}`);
 
   const latestWbDisplay = latestWorldbook
     ? (installedWbSem && compareSemVer(installedWbSem, latestWorldbook) > 0 ? `${latestWorldbook.tag}（本地更高，兼容）` : latestWorldbook.tag)
-    : expectedWbSem.tag;
+    : (installedWbSem && expectedWbSem && compareSemVer(installedWbSem, expectedWbSem) > 0 ? `${expectedWbSem.tag}（本地更高，兼容）` : expectedWbSem.tag);
   const latestFeDisplay = latestFrontend ? latestFrontend.tag : scriptSem.tag;
   const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（远端版本：${latestWbDisplay}）`;
+  const worldbookUpdateHint = (wbReport.status === 'matched' && hasWorldbookUpdate && recommendedWorldbook)
+    ? `当前世界书（${wbReport.installedWorldbookLabel}）兼容运行；已有新版世界书 ${recommendedWorldbook.tag} 可更新。`
+    : '';
 
   let compatLine = '';
   if (wbReport.status === 'wb_outdated' && compatibleFrontend) {
@@ -6543,6 +6549,7 @@ function evaluateUpdateState(params) {
     badgeLevel,
     reasons,
     wbLine,
+    worldbookUpdateHint,
     compatLine,
     scriptLine
   };
@@ -55403,7 +55410,7 @@ function createMasterControlCodexPage(ctx) {
       input: UI.modCodexInputButton !== false
     };
     const wbRep = verState.wbReport || {};
-    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.hasWorldbookUpdate ? 1 : 0}|${verState.worldbookUpdateHint || ''}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
     const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
@@ -55669,7 +55676,9 @@ function createMasterControlCodexPage(ctx) {
           <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
           ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
         </div>
-        ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
+        ${wbRep.detailMessage
+          ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>`
+          : (verState.worldbookUpdateHint ? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(verState.worldbookUpdateHint)}</div>` : '')}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.8">目标版本</label>
@@ -63732,12 +63741,19 @@ const BUILT_IN_CHANGELOG_V155 = [
   '升级提示：脚本热更或导入仅更新脚本本身；若需使用 2.2.0 新增书籍图鉴与新条目，请同步重新导入配套新版《世界的世界书.json》（保留 2.1.4 世界书仍可兼容运行，但不包含书籍与 2.2.0 新增条目）。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.2.0》',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.2.1》',
   '无额外 API 调用，日常 Token 稳居 1000 以内。单脚本日常静态底色实测约 300 至 400 Tokens，连同常驻世界天象总览日常合计约 580 至 680 Tokens；按需唤醒默认 800 Tokens 封顶护栏，最高支持开放至 4000 Tokens。',
   '',
   '从单一气象蜕变为六大类活世界底座（天象、现象、魔物、植物、材料、书籍；图鉴合编为五大内容分页外加总控）：全面重构升级为 134 个正式内核与界面模块；主世界书总集已更新至 393 条展开条目（391 启用，含 30 本书籍），配合可选独立拓展条目，支持单条散装世界书与总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
   '',
   '四大独立前端模块：掌中星轨典籍（图鉴、制作台与总控）、地图世界视图、正文随文浮窗、旅途手账本。',
+  '',
+  '---',
+  '## v2.2.1 植物材料物品卡解锁、免按钮近观修复与世界书基线同步',
+  '',
+  '一、植物与材料图鉴识别及免按钮近观修复：支持自动识别正文绿色物品卡与背包新增物品，直接解锁对应植物或材料的外观、生长与出处段落及原彩插画；补齐植物免按钮近观桥接，靠近、采摘或细看即可自动带出真名，并将全仓旧「拨雾」文案统一调整为更自然的「上前细看 / 上前靠近查看」。',
+  '',
+  '二、世界书版本基线同步：脚本内置配套世界书基准正式升至 v2.2.0（最低兼容仍为 v2.0.0），在保留旧版 2.0.0 与 2.1.x 世界书兼容运行的同时，可在总控直观核对当前世界书是否已升级至最新 v2.2.0 版本。',
   '',
   '---',
   '## v2.2.0 书籍图鉴上线、生态名录轮换与全链路精简加固',

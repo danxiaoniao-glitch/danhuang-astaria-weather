@@ -5,8 +5,8 @@
 const { expandWorldbookPackRows } = require('./lorePack');
 const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 
-const SCRIPT_VERSION = '2.2.0';
-const WORLDBOOK_VERSION = '2.0.0';
+const SCRIPT_VERSION = '2.2.1';
+const WORLDBOOK_VERSION = '2.2.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
 const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -448,9 +448,9 @@ function evaluateUpdateState(params) {
   const p = params || {};
   const scriptSem = parseSemVer(p.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
   const loadedSem = parseSemVer(p.loadedRef) || scriptSem;
-  const expectedWbSem = parseSemVer(p.worldbookVersion || WORLDBOOK_VERSION)
+  const expectedWbSem = parseSemVer(p.worldbookVersion || (p.wbReport && p.wbReport.expectedWorldbook) || WORLDBOOK_VERSION)
     || parseSemVer(deriveWorldbookVersion(scriptSem));
-  const minWbSem = parseSemVer(p.minWorldbookVersion || MIN_WORLDBOOK_VERSION) || expectedWbSem;
+  const minWbSem = parseSemVer(p.minWorldbookVersion || (p.wbReport && p.wbReport.minWorldbook) || MIN_WORLDBOOK_VERSION) || expectedWbSem;
   const wbReport = p.wbReport || inspectWorldbookCompatibility([], {
     scriptVersion: scriptSem.raw,
     worldbookVersion: expectedWbSem.raw,
@@ -469,10 +469,13 @@ function evaluateUpdateState(params) {
   const hasCompatibleUpdate = Boolean(compatibleFrontend && compareSemVer(compatibleFrontend, scriptSem) > 0);
   const installedWbSem = wbReport.installedWorldbook ? parseSemVer(wbReport.installedWorldbook) : null;
   const effectiveWbForCompare = installedWbSem || expectedWbSem;
+  const recommendedWorldbook = (latestWorldbook && expectedWbSem)
+    ? (compareSemVer(latestWorldbook, expectedWbSem) >= 0 ? latestWorldbook : expectedWbSem)
+    : (latestWorldbook || expectedWbSem);
   const hasWorldbookUpdate = Boolean(
-    latestWorldbook && (
+    recommendedWorldbook && (
       (wbReport.status === 'wb_outdated' && !installedWbSem)
-      || compareSemVer(latestWorldbook, effectiveWbForCompare) > 0
+      || compareSemVer(recommendedWorldbook, effectiveWbForCompare) > 0
     )
   );
 
@@ -486,13 +489,16 @@ function evaluateUpdateState(params) {
   if (wbAnomaly) reasons.push(wbReport.statusLabel);
   if (hasCompatibleUpdate) reasons.push(`适配新版 ${compatibleFrontend.tag}`);
   else if (hasFrontendUpdate) reasons.push(`最新前端 ${latestFrontend.tag}`);
-  if (hasWorldbookUpdate && latestWorldbook) reasons.push(`最新世界书 ${latestWorldbook.tag}`);
+  if (hasWorldbookUpdate && recommendedWorldbook) reasons.push(`最新世界书 ${recommendedWorldbook.tag}`);
 
   const latestWbDisplay = latestWorldbook
     ? (installedWbSem && compareSemVer(installedWbSem, latestWorldbook) > 0 ? `${latestWorldbook.tag}（本地更高，兼容）` : latestWorldbook.tag)
-    : expectedWbSem.tag;
+    : (installedWbSem && expectedWbSem && compareSemVer(installedWbSem, expectedWbSem) > 0 ? `${expectedWbSem.tag}（本地更高，兼容）` : expectedWbSem.tag);
   const latestFeDisplay = latestFrontend ? latestFrontend.tag : scriptSem.tag;
   const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（远端版本：${latestWbDisplay}）`;
+  const worldbookUpdateHint = (wbReport.status === 'matched' && hasWorldbookUpdate && recommendedWorldbook)
+    ? `当前世界书（${wbReport.installedWorldbookLabel}）兼容运行；已有新版世界书 ${recommendedWorldbook.tag} 可更新。`
+    : '';
 
   let compatLine = '';
   if (wbReport.status === 'wb_outdated' && compatibleFrontend) {
@@ -535,6 +541,7 @@ function evaluateUpdateState(params) {
     badgeLevel,
     reasons,
     wbLine,
+    worldbookUpdateHint,
     compatLine,
     scriptLine
   };

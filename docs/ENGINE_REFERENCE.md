@@ -1,7 +1,7 @@
 # 阿斯塔利亚引擎参考手册
 
-文档版本：2.2.0
-适用发布基线：脚本 `2.2.0`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+文档版本：2.2.1
+适用发布基线：脚本 `2.2.1`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步，bundle 头、build token、loader 与 `version.json` 均由同一信源派生。
 适用对象：所有参与后端设计、域扩展、规则编译、注入审计与验收的工程师与模型。
 
@@ -79,7 +79,7 @@
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/lorePack.js` | 114 | 5 合 1 总集世界书与散装世界书统一展开：`expandWorldbookPackRows`、`readWorldbookRowTitle`、`worldbookDlcTitle`、`loreScannerAliases` |
-| `src/versioning.js` | 576 | 三段语义版本与解耦世界书基线：`SCRIPT_VERSION`（`:8`，唯一手工版本信源）、`WORLDBOOK_VERSION = '2.0.0'`（`:9`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:10`）、`compareSemVer`、`resolveRemoteVersionsFromTags` |
+| `src/versioning.js` | 583 | 三段语义版本与解耦世界书基线：`SCRIPT_VERSION`（`:8`，唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.0'`（`:9`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:10`）、`compareSemVer`、`resolveRemoteVersionsFromTags`、`evaluateUpdateState`（含非阻断 `worldbookUpdateHint`） |
 | `src/envKernel.js` | 979 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:317`）、`buildStandardEnvironment`（`:226`，透传 `ambiguousLocation` 与 `geoScopeSubRegionId`）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 223 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
 | `src/weatherRuleEngine.js` | 189 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
@@ -242,7 +242,7 @@
 
 ### 3.5 安全启动与 CDN 热更新（`src/cdnUpdater.js` + `src/main.js`）
 1. **启动只读版本链**：`getVersionState()` 在当前仓库还没有内存报告时预读同仓库五分钟内的持久化标签缓存，首屏直接投影版本与红点；过期或不属于当前仓库的缓存不可用于投影。`init()` 启动文本浮窗后、标记 SDK ready 前登记一次 1.2 秒的非阻塞 `checkUpdates(false)`，卸载时撤销且执行前检查当前激活 token。版本检查最多读取远端标签和版本 manifest、更新版本缓存，并在仍激活时广播 `version`；不会下载或接管脚本、写入宿主脚本库或用户世界书。热更新仍只接受显式操作。
-2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。总览和 DLC 计数匹配标题行首，说明中的引用不计入。`MIN_WORLDBOOK_VERSION` 是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION` / manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；本地更高的 `v2.1.0`、`v2.2.0`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
+2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。总览和 DLC 计数匹配标题行首，说明中的引用不计入。`MIN_WORLDBOOK_VERSION`（`2.0.0`）是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION`（`2.2.0`）/ manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；当本地版本处于 `[minWbSem, WORLDBOOK_VERSION)` 兼容区间（如 `2.0.0` / `2.1.x`）时保持 `matched` 与零红点，同时 `evaluateUpdateState` 置 `hasWorldbookUpdate = true` 并给出非阻断 `worldbookUpdateHint` 提示可升级至 `v2.2.0`；本地更高的 `v2.2.0`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
 3. **固定版本防漂移**（`src/cdnUpdater.js:149,158,196-200`）：当目标为语义化固定版本（如 `vX.Y.Z`）时，允许切换镜像节点但**绝不静默回退至 `main` 分支**，且必须核验脚本头 `@version` / `SCRIPT_VERSION` 与固定标签一致。
 3. **先新后旧 Staged-v1 接管握手**（`src/cdnUpdater.js:244`、`src/main.js:548-573`）：
    - 替换运行中实例时拒绝缺少 `// @astaria-activation staged-v1` 标记的旧包（`unstaged_bundle`）；
@@ -262,7 +262,7 @@
 
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 
-当前 `v2.2.0` 实际对外暴露 **9 个顶层命名空间**：
+当前 `v2.2.1` 实际对外暴露 **9 个顶层命名空间**：
 1. `store`（`turnRuntimeActions.js:316`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
 2. `domains`（`turnRuntimeOperations.js:131`）：领域列表、评估状态 `getEvaluatedState`、`triggerNearInspection` 等
 3. `pool`（`codexPresentationService.js:160`）：条目权重模式（`normal / up / down`）与静默开关读写
