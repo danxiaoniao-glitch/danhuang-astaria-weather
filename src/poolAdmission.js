@@ -148,7 +148,7 @@ function poolAdmMatchSky(groups,ctx={}){
   const rain=['rain','rain_light'].includes(kind)||storm&&['rain','thunder','typhoon'].includes(type);
   const snow=kind==='snow'||storm&&type==='snow';
   const sand=['sand','sandstorm','sand_heat'].includes(kind)||['sand','sandstorm','sand_heat'].includes(type);
-  const predicates={晴朗:kind==='clear',晴:kind==='clear',晴天:kind==='clear',多云:kind==='cloudy',阴:kind==='cloudy',雨:rain,降雨:rain,降水:rain,雨雪:rain||snow,小雨:kind==='rain_light',雪:snow,降雪:snow,雾:['mist','fog'].includes(kind),浓雾:['mist','fog'].includes(kind),起风:kind==='wind',风:kind==='wind',大风:kind==='wind',强风:kind==='wind'||storm&&type==='wind',风暴:storm,暴风:storm,暴雨:storm&&type==='rain',暴雪:storm&&type==='snow',雷暴:storm&&type==='thunder',沙暴:storm&&sand,沙尘暴:storm&&sand,风沙:sand,扬沙:sand,雨后初晴:Boolean(ctx.justCleared??base?.justCleared)};
+  const predicates={晴朗:kind==='clear',晴:kind==='clear',晴天:kind==='clear',晴空:kind==='clear',晴夜:kind==='clear'&&periodId==='night',多云:kind==='cloudy',云:kind==='cloudy',阴:kind==='cloudy',雨:rain,降雨:rain,降水:rain,雨雪:rain||snow,小雨:kind==='rain_light',雪:snow,降雪:snow,雾:['mist','fog'].includes(kind),浓雾:['mist','fog'].includes(kind),起风:kind==='wind',风:kind==='wind',大风:kind==='wind',强风:kind==='wind'||storm&&type==='wind',风暴:storm,暴风:storm,暴雨:storm&&type==='rain',暴雪:storm&&type==='snow',雷暴:storm&&type==='thunder',沙暴:storm&&sand,沙尘暴:storm&&sand,风沙:sand,扬沙:sand,雨后初晴:Boolean(ctx.justCleared??base?.justCleared)};
   return (groups||[]).every(group=>group.some(({kind:atomKind,value,not})=>{
     if(atomKind==='period') return Boolean(periodId) && (not?periodId!=='night':periodId==='night');
     if(poolAdmOwn(predicates,value)) return not?!predicates[value]:predicates[value];
@@ -163,7 +163,7 @@ function poolAdmResourceWeight(value) {
   return Number.isFinite(weight) ? weight : undefined;
 }
 function poolAdmField(entry,key){return entry?.fields?.[key]??entry?.rule?.[key]??entry?.[key];}
-function poolAdmBadge(channel,reason){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
+function poolAdmBadge(channel,reason,scheduleKind){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':scheduleKind==='guaranteed_scene'?'条件显现':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
 function poolAdmResolve(entry,domainSpec={}){
   const name=poolAdmText(entry?.name), domain=domainSpec.id||entry?.domain;
   const plant=domain==='plant'||entry?.subkind==='plant';
@@ -176,6 +176,15 @@ function poolAdmResolve(entry,domainSpec={}){
   if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
   else if(/^(按需唤醒|伴生唤醒)$/.test(ex)){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
   else if(ex&&domain==='creature'&&!plant&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
+  else if(/^(条件必现|固定显现|达成必现)$/.test(ex)&&(domain==='weather'||domain==='phenology')){
+    if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.length){
+      channel='codex_only';reason='empty_geo_scope';scheduleKind='none';
+    }else {
+      channel=domain==='weather'?'weather_pool':'phenology_pool';
+      reason='guaranteed_scene';
+      scheduleKind='guaranteed_scene';
+    }
+  }
   else if(/^(周期固定|星历固定)$/.test(ex)&&domain==='weather'&&entry.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
   else if(ex){channel='codex_only';reason='unsupported_channel';scheduleKind='none';}
   else if(!plant&&(domain==='material'||domainSpec.defaultChannel==='impact_only')){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
@@ -186,6 +195,6 @@ function poolAdmResolve(entry,domainSpec={}){
   else if(domain==='creature'&&/魔宠|使魔|伴生/.test(String(poolAdmField(entry,'生物分类')||entry.classification||''))){channel='companion';}
   else channel=domainSpec.classifyChannel?domainSpec.classifyChannel(entry):domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?'wild_encounter':domainSpec.defaultChannel||'wild_encounter';
   const poolEligible=!['codex_only','impact_only'].includes(channel);
-  return Object.freeze({wikiEligible:true,poolEligible,channel,badgeText:poolAdmBadge(channel,reason),reason,scheduleKind});
+  return Object.freeze({wikiEligible:true,poolEligible,channel,badgeText:poolAdmBadge(channel,reason,scheduleKind),reason,scheduleKind});
 }
 module.exports={poolAdmResourceWeight,poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky};

@@ -594,9 +594,14 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     && cooldownRemainingSlots[entry.id] <= 0
     && !(regionGuardRemainingSlots > 0 && entry.rule?.severity === 'extreme')
     && !(site.location.sanctuary && entry.rule?.valence !== 'good' && entry.rule?.allowSanctuary !== true && entry.rule?.globalScope !== 'always'));
+  const isGuaranteedEntry = e => Boolean(e?.rule?.guaranteedScene || e?.scheduleKind === 'guaranteed_scene' || e?.admission?.scheduleKind === 'guaranteed_scene');
+  const guaranteedEligible = eligible.filter(isGuaranteedEntry);
   const unlocked = options.journalState?.unlocked || {};
   const globalMode = options.poolPolicy?.global?.unlockedMode;
-  const rows = eligible.map(entry => {
+  const rows = (guaranteedEligible.length ? guaranteedEligible : eligible).map(entry => {
+    if (isGuaranteedEntry(entry)) {
+      return { entry, weight: Math.max(0.001, Number(entry.baseWeight ?? entry.rule?.weight ?? 1)) };
+    }
     const mode = options.poolPolicy?.modes?.[entry.id];
     let multiplier = poolModeMultiplier(mode);
     if (unlocked[entry.id] && globalMode === 'mute') multiplier = 0;
@@ -619,16 +624,17 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
       if (stats && stats.sum > 0) row.weight = row.weight * stats.max / stats.sum;
     }
   }
-  const totalWeight = rows.reduce((sum,row)=>sum+row.weight,0) + PHENOLOGY_EMPTY_WEIGHT;
-  const probabilities = Object.fromEntries(rows.map(row=>[row.entry.id,row.weight/totalWeight]));
+  const effectiveEmptyWeight = guaranteedEligible.length ? 0 : PHENOLOGY_EMPTY_WEIGHT;
+  const totalWeight = rows.reduce((sum,row)=>sum+row.weight,0) + effectiveEmptyWeight;
+  const probabilities = Object.fromEntries(rows.map(row=>[row.entry.id,totalWeight>0?row.weight/totalWeight:0]));
   const sampled = Boolean(options.turnCtx?.pureChassisMode) || options.sampled === true || options.pickRoll != null || msgId != null;
   const canDraw = sampled && !options.turnCtx?.pureChassisMode && options.poolPolicy?.enabled !== false;
   const roll = canDraw ? (Number.isFinite(Number(options.pickRoll)) ? Number(options.pickRoll)
     : rand01(`pheno_pick|${site.seed}|${site.location.regionId || ''}|${site.location.subRegionId || ''}|${site.totalSlots}`)) : null;
-  const pickedRow = canDraw ? drawSingleWithBlank(rows, roll, PHENOLOGY_EMPTY_WEIGHT).row : null;
+  const pickedRow = canDraw ? drawSingleWithBlank(rows, roll, effectiveEmptyWeight).row : null;
   const picked = pickedRow?.entry || null;
   const auditDraw = options.turnCtx?.auditInjection ? {
-    domain: 'phenology', channel: 'phenology_pool', roll, emptyProbability: PHENOLOGY_EMPTY_WEIGHT / totalWeight,
+    domain: 'phenology', channel: 'phenology_pool', roll, emptyProbability: totalWeight > 0 ? effectiveEmptyWeight / totalWeight : 1,
     outcome: !canDraw ? 'blocked' : picked ? 'picked' : rows.length ? 'miss' : 'empty',
     reason: !canDraw ? '当前回合未开放抽选' : picked ? '命中候选权重区间' : rows.length ? '随机抽签未中（空签）' : '无符合条件的候选',
     picked: picked ? [picked.id] : [],

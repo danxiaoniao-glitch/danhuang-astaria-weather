@@ -104,7 +104,7 @@ const { poolAdmResolve, poolAdmParseGeo, poolAdmMonths, poolAdmPeriods } = requi
 const { inspectWorldbookCompatibility } = require('./versioning');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
 const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields } = require('./lorePack');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 
 
 
@@ -231,7 +231,7 @@ function w3ReadDossier(raw) {
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
   const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
-  const isBook = title.startsWith('[DLC][书籍]') || (!title.startsWith('[DLC]') && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  const isBook = title.startsWith('[DLC][书籍]') || ((!title.startsWith('[DLC]') || (title.startsWith('[DLC][玩法机制]') && worldbookHasManagedKey(raw))) && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
   let headerEnd = 0;
   if (isBook) while (rows[headerEnd]?.indent === 0 && loreW3BookHeaderKeys.has(rows[headerEnd].key)) headerEnd++;
   const [first, second, third] = rows.slice(headerEnd, headerEnd + 3);
@@ -318,14 +318,19 @@ function classifyWorldbookEntry(raw, options) {
   if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
   const originalTitle=readWorldbookRowTitle(raw);
   const title=worldbookDlcTitle(originalTitle);
+  const workshopForeign=/^\[DLC\]\[玩法机制\]/u.test(title) && !worldbookHasManagedKey(raw);
   const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
   const dossier=(!explicit||!(explicit[2]||explicit[3].trim()))?w3ReadDossier(raw):null;
   let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||originalTitle), role='entry';
   if(explicit?.[1]==='神秘学')role='occultMeta';
-  if(!route && dossier?.w3 && options?.allowDossierFallback !== false){
+  if(!route && !workshopForeign && dossier?.w3 && (options?.allowDossierFallback !== false || worldbookHasManagedKey(raw))){
     const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料'],['书籍分类','书籍']];
     const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
-    if(found.length===1){route=loreW3Domains[found[0]];name=(dossier.parent||originalTitle).replace(/^.+天象[-－]/,'');}
+    if(found.length===1){
+      route=loreW3Domains[found[0]];
+      const cleanRawName=title.replace(/^\[DLC\]\[玩法机制\]/u,'').replace(/^\[([^\[\]]+)\]$/u,'$1').trim();
+      name=(dossier.parent||cleanRawName||originalTitle).replace(/^.+天象[-－]/,'');
+    }
   }
   if(!route){
     const legacyPhenomenon=/^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title);
@@ -780,11 +785,13 @@ function parseLoreEntries(rawEntries, opts) {
     if (/^\s*<%[_=]?/.test(source) && !/^\s*<%#\s*astaria-rules\b/.test(source) && /^\s*(?:<event>|$)/.test(source.replace(/<%[\s\S]*?%>/g,''))) continue;
     const title = readWorldbookRowTitle(raw);
     const disabled = raw.disable === true || raw.enabled === false;
-    const m = /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(worldbookDlcTitle(title));
-    if (!m) continue;
+    const normalizedDlcTitle = worldbookDlcTitle(title);
+    const m = /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(normalizedDlcTitle);
+    const fallbackWeather = !m && worldbookHasManagedKey(raw) ? classifyWorldbookEntry(raw) : null;
+    if (!m && fallbackWeather?.domain !== 'weather') continue;
 
-    const categoryTag = m[1];
-    const name = m[2].trim();
+    const categoryTag = m ? m[1] : (fallbackWeather.subkind === 'disaster' ? '灾厄' : '天气');
+    const name = (m ? m[2] : fallbackWeather.name).trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
     const w3Classification = classifyWorldbookEntry(raw);
@@ -888,18 +895,29 @@ function parseLoreEntries(rawEntries, opts) {
     const dossierScope=compiledDossier?.geo?.dossierScope || w3Entity?.geoScope;
     const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&dossierScope?.declared?dossierScope:null;
     const cadence = Object.fromEntries(loreScannerAdmissionFields.map(key => [key, w3Entity?.fields?.[key] || fields[key] || extractField(body, [key])]));
+    const scheduleErrors = [];
+    if (rule.time?.appearTime && !rule.time.appearTime.valid) {
+      for (const err of (rule.time.appearTime.errors || [{ fieldPath: rule.time.appearTime.fieldPath || '出现日期', error: rule.time.appearTime.error }])) {
+        const line = w3Dossier.records?.[err.fieldPath]?.line || 1;
+        scheduleErrors.push({ code: 'INVALID_APPEAR_SCHEDULE', severity: 'error', line, fieldPath: err.fieldPath, message: `第 ${line} 行：${err.error}` });
+      }
+    }
     let admission=poolAdmResolve({name,body,summary,disabled,fields:{...fields,...cadence},rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
-    if((hasNatural&&natural.hasErrors)||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
+    if((hasNatural&&natural.hasErrors)||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||scheduleErrors.length)admission=xsmFailClosedAdmission(admission);
     if (admission.poolEligible === false) {
       rule.pool = { ...rule.pool, randomEligible: false };
       delete rule.pool.priorityStep;
+    } else if (admission.scheduleKind === 'guaranteed_scene') {
+      rule.pool = { ...rule.pool, guaranteedScene: true, priorityStep: { order: 0, baseOdds: 1, chasedOdds: 1, blockedOdds: 1 } };
     }
+    const mergedDiagnostics = [...(hasNatural ? authored.diagnostics : []), ...scheduleErrors];
     const aliases = loreScannerAliases(raw, name, sceneFields);
     const rec = {
       ...(geoScope?{geoScope}:{}),
       ...(w3Entity?{admission,scheduleKind:admission.scheduleKind,allowedMonths:rule.time.months||[],excludedMonths:rule.time.excludedMonths||[],allowedPeriods:rule.time.periods||[],biomeIds:w3Entity.rule?.biomeIds||[],occultProperty:fields['性质与神秘学定性']||null}:{}),
+      ...(!w3Entity&&admission.scheduleKind==='guaranteed_scene'?{scheduleKind:'guaranteed_scene'}:{}),
       ...(v2GeoScope?{v2GeoScope}:{}),
-      ...(hasNatural?{diagnostics:authored.diagnostics}:{}),
+      ...(hasNatural||mergedDiagnostics.length?{diagnostics:mergedDiagnostics}:{}),
       entryId: w3Entity?.w3Id || name,
       name,
       title,

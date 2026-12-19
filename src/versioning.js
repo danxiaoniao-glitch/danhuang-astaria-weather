@@ -3,7 +3,7 @@
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
 const { expandWorldbookPackRows } = require('./lorePack');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 
 const SCRIPT_VERSION = '2.2.1';
 const WORLDBOOK_VERSION = '2.2.0';
@@ -108,14 +108,16 @@ function extractEntryVersion(rawEntry) {
   return null;
 }
 
-function isOverviewTitle(title) {
+function isOverviewTitle(title, rawEntry) {
   const s = worldbookDlcTitle(title);
-  return /^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
+  if (/^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
     || /^\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
-    || /^\[DLC\]\[世界\]\[世界总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s);
+    || /^\[DLC\]\[世界\]\[世界总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)) return true;
+  if (rawEntry && worldbookHasManagedKey(rawEntry) && /(?:世界天象总览|世界总览)/.test(s)) return true;
+  return false;
 }
 
-const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|世界)\]\[([^\]]+)\]/;
+const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
 
 function isBridgeEntry(rawEntry) {
   if (!rawEntry || typeof rawEntry !== 'object') return false;
@@ -148,17 +150,18 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       continue;
     }
 
-    if (isOverviewTitle(title)) {
+    if (isOverviewTitle(title, raw)) {
       overviewEntries.push({ raw, disabled, ver, title });
       if (!disabled && ver) enabledVersions.set(ver.raw, ver);
       continue;
     }
 
     const dlc = versionWorldbookDlcTitle.exec(worldbookDlcTitle(title));
-    if (!dlc) continue;
+    if (!dlc && !worldbookHasManagedKey(raw)) continue;
     if (!disabled && ver) enabledVersions.set(ver.raw, ver);
-    const innerName = dlc[1].trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');
-    if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端天象同步注入') continue;
+    const innerName = (dlc ? dlc[1] : title.replace(/^(?:\[[^\]]+\]\s*)+/u, '')).trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');
+    if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端天象同步注入' || innerName === '七曜星辰与群星司职总则') continue;
+    if (!dlc && !/\S\s*[:：]/.test(String(raw.content || ''))) continue;
     loreEntries.push({ raw, disabled, ver, title });
   }
 

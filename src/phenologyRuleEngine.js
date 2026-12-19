@@ -1,7 +1,7 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { poolAdmissionAllows } = require('./poolKernel');
@@ -279,7 +279,7 @@ function parsePhenomenaEntries(source) {
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const dlc = title.startsWith('[DLC]');
     const dlcName = /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
-    if (dlc && !dlcName) return [];
+    if (dlc && !dlcName && !(title.startsWith('[DLC][玩法机制]') && worldbookHasManagedKey(raw))) return [];
     const classification = classifyWorldbookEntry(raw);
     const w3Entity = classification?.domain === 'phenology' ? w3ReadEntity(raw, classification) : null;
     const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);
@@ -332,14 +332,17 @@ function parsePhenomenaEntries(source) {
     }
     const rawPhenoGroup=String(field('现象组')||(typeof explicitRule.phenologyGroup==='string'?explicitRule.phenologyGroup:'')||(typeof v2?.phenologyGroup==='string'?v2.phenologyGroup:'')).trim();
     const phenologyGroup=rawPhenoGroup&&!/^(?:无|不限|none|-|—)$/i.test(rawPhenoGroup)?rawPhenoGroup:'';
+    const explicitRefreshMode = String(field('刷新模式','入池策略','调度模式') || '').trim();
+    const isGuaranteedMode = /^(?:条件必现|固定显现|达成必现)$/u.test(explicitRefreshMode);
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
     const timeOnly=Boolean(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
+    const gateExempt = safetyOnly || timeOnly || (isGuaranteedMode && !trend && !timing && !explicitRule.slotGates?.length && !v2?.slotGates?.length);
     const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
     const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
       Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
     const inferred={ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
-      slotGates:(safetyOnly||timeOnly)?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', inferredSeverity),
+      slotGates:gateExempt?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', inferredSeverity),
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:inferredSeverity };
@@ -370,8 +373,9 @@ function parsePhenomenaEntries(source) {
       Boolean(trend&&phenoTrendParts(trend).some(p=>p.slot==='imbalance'&&!/不限/.test(p.note)));
     const stormOrSand=(Array.isArray(rule.conditions?.weatherGroups)?rule.conditions.weatherGroups:[]).some(group=>Array.isArray(group)&&
       group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
-    if(timeOnly)rule.timeOnly=true;
-    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand||timeOnly);
+    if(timeOnly || isGuaranteedMode)rule.timeOnly=true;
+    if(isGuaranteedMode)rule.guaranteedScene=true;
+    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand||timeOnly||isGuaranteedMode);
     rule.safetyOnly=Boolean(safetyOnly && bounded);
     // The compiler also reads flat dossier weight in mixed cards. Keep it below structured rules and raw weight.
     const structuredWeight = key => natural.sourceMap[key]?.fieldPath === '稀有权重' ? undefined : natural.patch[key];
@@ -388,7 +392,8 @@ function parsePhenomenaEntries(source) {
     const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
-      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint))}):null;
+      {id:'phenology',hasPoolPrerequisites:()=>Boolean(isGuaranteedMode||v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint))})
+      : isGuaranteedMode ? poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},{id:'phenology',hasPoolPrerequisites:()=>true}) : null;
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
     const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
     return [rememberLoreAuthorSource({

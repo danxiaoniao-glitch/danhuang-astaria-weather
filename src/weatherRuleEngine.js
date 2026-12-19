@@ -2,6 +2,7 @@
 // No code evaluation, references, tags, or object prototype keys.
 const { poolAdmMatchSky } = require('./poolAdmission');
 const { matchPeriodSet } = require('./rulePredicates');
+const { compileCalendarSchedule, evaluateCalendarSchedule } = require('./calendar');
 
 function ruleDataKey(key) {
   if (!key || ['__proto__','constructor','prototype'].includes(key)) throw Error('Invalid data key');
@@ -128,6 +129,15 @@ function normalizeWeatherRule(r={}, {naturalPaths}={}) {
     const primary=naturalPaths.includes(`${group}.${canonical}`),secondary=naturalPaths.includes(`${group}.${alias}`);
     if(primary||secondary){const value=keys[primary?canonical:alias];keys[canonical]=keys[alias]=value?.length?value:null;}
   }
+  if (out.time && (out.time.appearDateText || out.time.appearWeekdayText || out.time.appearClockText || out.time.appearTimeText)) {
+    const parsedSchedule = compileCalendarSchedule({
+      dateText: out.time.appearDateText,
+      weekdayText: out.time.appearWeekdayText,
+      clockText: out.time.appearClockText,
+      legacyText: out.time.appearTimeText
+    });
+    if (parsedSchedule) out.time.appearTime = parsedSchedule;
+  }
   if (out.effects) {
     const keepFalse=naturalPaths&&out.effects.suppressBaseOverride===false;
     out.effects = normalizeWeatherEffects(out.effects);
@@ -148,7 +158,7 @@ function weatherPrunePresetConstraints(preset, { geo, months, periods, tier }) {
 function weatherMergeDossierRule(base, dossier) {
   const rule = mergeAstariaRules(base);
   if (!dossier) return rule;
-  const {monthSpec,periodSpec,skyGroups,requireJustCleared,axes} = dossier;
+  const {monthSpec,periodSpec,skyGroups,requireJustCleared,axes,time:dossierTime} = dossier;
   if (monthSpec?.declared) delete rule.time?.regionMonthOverrides;
   if (periodSpec?.declared) delete rule.time?.allowedPeriods;
   if (skyGroups) {
@@ -160,18 +170,23 @@ function weatherMergeDossierRule(base, dossier) {
   }
   return mergeAstariaRules(rule, {
     time:{...(monthSpec?.declared?{months:monthSpec.allowedMonths,excludedMonths:monthSpec.excludedMonths,monthsValid:monthSpec.valid}:{}),
-      ...(periodSpec?.declared?{periods:periodSpec.allowedPeriods,periodsValid:periodSpec.valid}:{})},
+      ...(periodSpec?.declared?{periods:periodSpec.allowedPeriods,periodsValid:periodSpec.valid}:{}),
+      ...(dossierTime?.appearDateText?{appearDateText:dossierTime.appearDateText}:{}),
+      ...(dossierTime?.appearWeekdayText?{appearWeekdayText:dossierTime.appearWeekdayText}:{}),
+      ...(dossierTime?.appearClockText?{appearClockText:dossierTime.appearClockText}:{}),
+      ...(dossierTime?.appearTimeText?{appearTimeText:dossierTime.appearTimeText}:{})},
     ...(skyGroups||requireJustCleared===true?{sky:{...(skyGroups?{weatherCondition:'any',groups:skyGroups}:{}),
       ...(requireJustCleared===true?{requireJustCleared:true}:{})}}:{}), ...(axes?{axes}:{})
   });
 }
-function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,celsius,disjointGeo=false}) {
+function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,celsius,disjointGeo=false,timeProvisional=false}) {
   const {geo:g={},time:t={},sky:s={},celestial:c={}}=rule||{};
   const tag=x=>!!(locInfo?locInfo.microTags?.[x]:region.tags?.includes(x));
   const site=x=>region.tags?.includes(x)||tag(x);
   const gate=k=>String(k).split('.').reduce((v,p)=>v?.[p],cel);
   if(!disjointGeo&&g.allowedRegions&&!g.allowedRegions.includes(region.id)||!t.periods&&t.allowedPeriods&&!t.allowedPeriods.includes(dt.periodId))return false;
   if(t.monthsValid===false||t.periodsValid===false||t.excludedMonths?.includes(dt.month))return false;
+  if(t.appearTime&&!evaluateCalendarSchedule(t.appearTime,{time:dt,timeProvisional}))return false;
   if(s.groups&&!poolAdmMatchSky(s.groups,{base,periodId:dt.periodId,dark}))return false;
   if(g.requiredMicroTags?.some(x=>!tag(x))||g.requiredSiteTags?.some(x=>!site(x))||g.excludeLocationKeywords?.some(x=>locInfo?.raw?.includes(x)))return false;
   if(!disjointGeo&&g.regionOrMicroTags&&!g.regionOrMicroTags.regionIds?.includes(region.id)&&!g.regionOrMicroTags.microTags?.some(tag))return false;

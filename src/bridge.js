@@ -1,5 +1,5 @@
 const { BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT } = require('./injectionRegistry');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
@@ -68,7 +68,10 @@ function saveOccultSystemEnabled(host, enabled, { chatOverride = false } = {}) {
 }
 
 function occultHostIsManaged(row) {
-  return worldbookDlcTitle(readWorldbookRowTitle(row)).startsWith('[DLC][神秘学]');
+  const title = worldbookDlcTitle(readWorldbookRowTitle(row));
+  if (title.startsWith('[DLC][神秘学]')) return true;
+  if (!worldbookHasManagedKey(row)) return false;
+  return /七曜星辰与群星司职总则/u.test(title) || (/^\s*定性铁律\s*[:：]/mu.test(String(row?.content || '')) && /七曜与次级司职/u.test(String(row?.content || '')));
 }
 function occultHostRowMatchesTarget(row, target) {
   const nextEnabled = target === true;

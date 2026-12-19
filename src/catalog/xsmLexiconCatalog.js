@@ -11,6 +11,7 @@ const xsmYamlLexicon = (() => {
     fields: {
       天象层级: ['tier'], 气象层级: ['tier'], 气象图标: ['icon'], 图标: ['icon'],
       出现地貌: ['biomeIds'], 时令: ['time','months'], 触发时段: ['time','periods'],
+      出现日期: ['time','appearDateText'], 星期: ['time','appearWeekdayText'], 时刻: ['time','appearClockText'], 出现时间: ['time','appearTimeText'],
       天色前提: ['sky','groups'], 三维约束: ['axes']
     }
   };
@@ -77,7 +78,7 @@ const xsmYamlLexicon = (() => {
       for(const [name,key] of [['微观地貌','requiredMicroTags'],['场地标签','requiredSiteTags']])L(g,name,`geo.${key}`,'tag');
       A(g,'排除地点词','texts','geo.excludeLocationKeywords');A(g,'分大区月份','regionMap','time.regionMonthOverrides',{child:'months'});
       A(g,'大区地点词','regionMap','geo.locationInRegion',{child:'text'});A(g,'大区或微地貌','object','geo.regionOrMicroTags');
-      A(g,'星期','weekdays','time.weekdays');A(g,'节庆','festivals','time.festivals');E(g,'历法组合','time.weekdayOrFestivalMode','calendar');
+      A(g,'出现日期','scheduleDate','time.appearDateText');A(g,'星期','weekdays','time.weekdays');A(g,'时刻','scheduleClock','time.appearClockText');A(g,'出现时间','scheduleLegacy','time.appearTimeText');A(g,'节庆','festivals','time.festivals');E(g,'历法组合','time.weekdayOrFestivalMode','calendar');
       for(const k of ['temp','moist','magic','celsius'])ax(g,k,`axes.${k}`);
       A(g,'条件轴覆写','objects','axes.conditionalOverrides');L(`${g}.条件轴覆写`,'非天色','whenNotBaseKinds','weather');A(`${g}.条件轴覆写`,'月份','months','whenMonths');
       for(const k of ['temp','moist','magic'])ax(`${g}.条件轴覆写`,k,k);

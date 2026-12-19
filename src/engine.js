@@ -551,7 +551,10 @@ function computeWorldWeather(params) {
     downweighted: Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : [],
     unlocked: unlockedSet,
     pinned: manualPinnedSet,
-    isExempt: name => loreCatalog?.byName?.[name]?.tier === 'disaster'
+    isExempt: name => {
+      const entry = loreCatalog?.byName?.[name];
+      return entry?.tier === 'disaster' || entry?.admission?.scheduleKind === 'guaranteed_scene' || entry?.scheduleKind === 'guaranteed_scene';
+    }
   });
 
   const isWeatherMage = detectWeatherMageAffinity(statData);
@@ -835,7 +838,9 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
   const globalFixedVisible = isWeatherGlobalFixedActive(entry, snap);
   const sid = o.subRegionId ?? (reg?.id && snap.location?.regionId === reg.id ? snap.location?.explicitSubRegionId : reg?.activeSubRegionId);
-  const scopeAllows=effGeoMatchesScope(entry.geoScope,reg?.id,sid);
+  const scopeAllows = entry.v2GeoScope
+    ? poolAdmMatchGeo(entry.v2GeoScope, { ...(snap.location || {}), regionId: reg?.id, subRegionId: sid, geoScopeSubRegionId: sid ?? null })
+    : effGeoMatchesScope(entry.geoScope, reg?.id, sid);
   const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
   const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
@@ -983,7 +988,16 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
     if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)
       || step.requiresEnabled&&(!byName[step.requiresEnabled]||byName[step.requiresEnabled].disabled) || step.requireJustCleared&&!base.justCleared) continue;
-    if(matchEntryCondition(e,region,dt,base,axes,cel,locInfoOpt,false))addStep(e,isBlocked(e.name)?step.blockedOdds:isChased(e.name)?step.chasedOdds??step.baseOdds:step.baseOdds);
+    if(matchEntryCondition(e,region,dt,base,axes,cel,locInfoOpt,false)){
+      const guaranteed=Boolean(weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind==='guaranteed_scene' || e.admission?.scheduleKind==='guaranteed_scene');
+      if(guaranteed && remaining>0 && !mutedSet?.has(e.name)){
+        const p = remaining;
+        appendPlanCandidate(candidates, e, p, 'macro', chasedSet, blacklistSet, mutedSet);
+        remaining = 0;
+        continue;
+      }
+      addStep(e,isBlocked(e.name)?step.blockedOdds:isChased(e.name)?step.chasedOdds??step.baseOdds:step.baseOdds);
+    }
   }
   const independent = new Set(candidates.map(c => c.entry.name));
   const tiers = loreCatalog.enabledByTier;
@@ -1027,8 +1041,16 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
   if (audit) result.excluded = entries.filter(entry => excl.has(entry.name) && weatherCanSample(entry) && !mutedSet?.has(entry.name)
     && ['local_rare', 'local_micro'].includes(channelOf(entry)) && matchEntryCondition(entry, locInfo.region, dt, base, axes, cel, locInfo, false))
     .map(entry => ({ id: entry.entryId ?? entry.name, name: entry.name, reason: '已由大区天象抽中（局部池防重抽）' }));
-  const rare = eligible.filter(e => channelOf(e) === 'local_rare');
-  const micro = eligible.filter(e => channelOf(e) === 'local_micro');
+  const rare = eligible.filter(e => channelOf(e) === 'local_rare' && !(weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind === 'guaranteed_scene' || e.admission?.scheduleKind === 'guaranteed_scene'));
+  const micro = eligible.filter(e => channelOf(e) === 'local_micro' && !(weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind === 'guaranteed_scene' || e.admission?.scheduleKind === 'guaranteed_scene'));
+  const guaranteedLocal = eligible.filter(e => (weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind === 'guaranteed_scene' || e.admission?.scheduleKind === 'guaranteed_scene') && ['local_rare', 'local_micro'].includes(channelOf(e)));
+  if (guaranteedLocal.length) {
+    appendPlanCandidate(result.candidates, guaranteedLocal[0], 1, 'local', chasedSet, blacklistSet, mutedSet, 1);
+    result.candidates[0].start = 0;
+    result.candidates[0].end = 1;
+    result.totalProbability = 1;
+    return result;
+  }
   const blocked = e => Boolean(blacklistSet && blacklistSet.has(e.name));
   const chased = pool => Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !blocked(e)));
   const rareGate = rare.length && rare.every(blocked) ? 0.01 : (chased(rare) ? 0.22 : 0.07);

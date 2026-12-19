@@ -463,6 +463,12 @@ function getAwCodexCss() {
       }
       .aw-book-ribbon-grip:active, .aw-book-ribbon:active { cursor: grabbing; }
       .aw-codex-item--locked { opacity: 0.72; }
+      #__aw_codex_modal__ .aw-codex-item--guaranteed-masked {
+        opacity: 0.92;
+      }
+      #__aw_codex_modal__ .aw-codex-item--guaranteed-masked > .aw-codex-item-main > b {
+        color: #5b338a;
+      }
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
       .aw-codex-detail-head {
         position: sticky; top: -14px; z-index: 15;
