@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.1-player-b6cdff77';
+  const ASTARIA_BUILD_TOKEN = '2.2.1-player-08540fd3';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -27400,22 +27400,10 @@ filter: drop-shadow(0 4px 7px rgba(120, 18, 18, 0.56)) brightness(1.08);
 .aw-book-ribbon-grip:active, .aw-book-ribbon:active { cursor: grabbing; }
 .aw-codex-item--locked { opacity: 0.72; }
 #__aw_codex_modal__ .aw-codex-item--guaranteed-masked {
-opacity: 0.90;
-border-color: color-mix(in srgb, #6b3fa0 34%, var(--theme-card-border, #8b7355));
-border-left: 2.5px solid color-mix(in srgb, #6b3fa0 68%, var(--aw-book-brass, #9a7438));
-background: color-mix(in srgb, #6b3fa0 6.5%, var(--theme-surface-muted, rgba(160,130,90,0.08)));
+opacity: 0.92;
 }
 #__aw_codex_modal__ .aw-codex-item--guaranteed-masked > .aw-codex-item-main > b {
 color: #5b338a;
-letter-spacing: 0.15px;
-}
-#__aw_codex_modal__ .aw-codex-item--guaranteed-masked > .aw-icon-svg,
-#__aw_codex_modal__ .aw-codex-item--guaranteed-masked > svg {
-color: #6b3fa0;
-}
-#__aw_codex_modal__ .aw-codex-item--guaranteed-masked.aw-codex-item--sel {
-border-color: color-mix(in srgb, #6b3fa0 65%, var(--theme-primary-bg));
-box-shadow: 0 0 0 1px color-mix(in srgb, #6b3fa0 34%, transparent);
 }
 .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
 .aw-codex-detail-head {
@@ -57468,6 +57456,8 @@ const BUILT_IN_CHANGELOG_V155= [
 '一、植物与材料图鉴识别及免按钮近观修复：支持自动识别正文绿色物品卡与背包新增物品，直接解锁对应植物或材料的外观、生长与出处段落及原彩插画；补齐植物免按钮近观桥接，靠近、采摘或细看即可自动带出真名，并将全仓旧植物远景交互与探查文案统一调整为更贴合场景的「上前细看 / 上前靠近查看」。',
 '',
 '二、世界书版本基线同步：脚本内置配套世界书基准正式升至 v2.2.0（最低兼容仍为 v2.0.0），在保留旧版 2.0.0 与 2.1.x 世界书兼容运行的同时，可在总控直观核对当前世界书是否已升级至最新 v2.2.0 版本。',
+'',
+'三、创意工坊改名防冲毁兼容与「条件必现」史诗奇景：全面兼容新版创意工坊强制覆写的 [工坊][DLC][玩法机制] 条目前缀，支持通过总集正文首行标头与托管关键词精准解包六大域总集、世界天象总览、七曜总则及灾厄调度器，同时严格隔离非托管外人词条防误抓；天象与现象域新增「刷新模式: 条件必现」，当时间、地理与天色前提全部契合时 100% 确定性显现史诗景观，未收录时在图鉴目录仅将 ??? 标题字色微染为古雅紫调作悬念提示，收录后自动恢复常规墨色。',
 '',
 '---',
 '## v2.2.0 书籍图鉴上线、生态名录轮换与全链路精简加固',

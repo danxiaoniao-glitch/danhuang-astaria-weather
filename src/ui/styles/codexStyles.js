@@ -464,22 +464,10 @@ function getAwCodexCss() {
       .aw-book-ribbon-grip:active, .aw-book-ribbon:active { cursor: grabbing; }
       .aw-codex-item--locked { opacity: 0.72; }
       #__aw_codex_modal__ .aw-codex-item--guaranteed-masked {
-        opacity: 0.90;
-        border-color: color-mix(in srgb, #6b3fa0 34%, var(--theme-card-border, #8b7355));
-        border-left: 2.5px solid color-mix(in srgb, #6b3fa0 68%, var(--aw-book-brass, #9a7438));
-        background: color-mix(in srgb, #6b3fa0 6.5%, var(--theme-surface-muted, rgba(160,130,90,0.08)));
+        opacity: 0.92;
       }
       #__aw_codex_modal__ .aw-codex-item--guaranteed-masked > .aw-codex-item-main > b {
         color: #5b338a;
-        letter-spacing: 0.15px;
-      }
-      #__aw_codex_modal__ .aw-codex-item--guaranteed-masked > .aw-icon-svg,
-      #__aw_codex_modal__ .aw-codex-item--guaranteed-masked > svg {
-        color: #6b3fa0;
-      }
-      #__aw_codex_modal__ .aw-codex-item--guaranteed-masked.aw-codex-item--sel {
-        border-color: color-mix(in srgb, #6b3fa0 65%, var(--theme-primary-bg));
-        box-shadow: 0 0 0 1px color-mix(in srgb, #6b3fa0 34%, transparent);
       }
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
       .aw-codex-detail-head {

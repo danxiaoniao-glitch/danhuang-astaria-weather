@@ -175,7 +175,7 @@
   - **严格防剧透搜索门控**：未解锁/未解盲（`sectionFloors` / `fragmentLights` / `imageUnmasked` 未开放且非 `browseAll` 全览、非单条 `peek`）的魔物、植物、材料等条目，严禁把隐藏真名、外号、含真名的 `entry.id`、未解锁地区或未点亮档案节放入检索桶；仅在已解锁（对应信息可见）或显式 `[全览]` 模式下才开放对应已暴露字段匹配。
   - **搜索输入顺滑保焦**：`filterToolbarUnit.js` 与 `ui.js` 在周期 `tick()` / `store` 刷新及实时过滤重绘期间保持 `input.aw-codex-search` 同一 DOM 节点、焦点与光标选区（`selectionStart / selectionEnd`）不丢失，生物页切换 `[全览]` 保留当前搜索词。
   - **无搜索常态排序**：`searchTier === 0` 时归一化元数据携带 `codexOnly`；所有排序模式（概率、名称正反、已录、图鉴原序）均先把仅图鉴条目压到目录末尾，组内排序同样生效，组壳顺序与成员归属保持不变。`prob_desc` 在非仅图鉴桶内优先 `pinTop → inHerePool → probFrac → isCollected`；`name_asc / name_desc` 先按 `isRevealed` 分桶，遮罩桶严禁把隐藏 `entry.name` 传入比较器。
-  - **条件必现未收录目录微染（`.aw-codex-item--guaranteed-masked`）**：天象与现象域中 `scheduleKind === 'guaranteed_scene'`（`刷新模式: 条件必现`）的条目在未揭晓态不额外堆叠胶囊徽章，仅在左栏目录项以克制的古书典藏暮紫（`#5b338a` / `#6b3fa0` 与纸面底色 `color-mix` 融合 + `2.5px` 左竖线）微染 `??? · 未知...` 标题与单色 SVG 图标，提示玩家该未知条目属于满足特定时空条件即必现的史诗造景；一旦自然收录、全览或临时翻开，即刻恢复常规已揭晓排版。
+  - **条件必现未收录目录字色微染（`.aw-codex-item--guaranteed-masked`）**：天象与现象域中 `scheduleKind === 'guaranteed_scene'`（`刷新模式: 条件必现`）的条目在未揭晓态不额外堆叠胶囊徽章、不添加紫框或底色渲染，仅将左栏目录项的 `??? · 未知...` 标题字色微染为克制的古书典藏暮紫（`#5b338a`），提示玩家该未知条目属于满足特定时空条件即必现的史诗造景；一旦自然收录、全览或临时翻开，即刻恢复常规墨色排版。
 
 ### 4.4 植物随机池概率与生态频率来源契约
 - 植物目录、详情与排序只消费后端 `getEntryPresentation({domain:'creature',subkind:'plant',entryId})` 的 `probFrac`；资源行 `probability` 仅作兼容回退。前端严禁用 `weight/totalWeight` 重算，因为真实概率是 `wildAppearChance × poolShare`，且随机分母只能是 `material` evaluated state 的 `plantPoolSummary.totalWeight`。

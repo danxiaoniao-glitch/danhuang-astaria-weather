@@ -275,7 +275,8 @@ test('刷新模式: 条件必现 triggers 100% deterministically in weather & ph
 
 test('uncollected guaranteed-scene entries render subtle violet masked class in codex directory and drop it once revealed', () => {
   const css = buildCombinedUiStylesheet();
-  assert.match(css, /\.aw-codex-item--guaranteed-masked/);
+  assert.match(css, /\.aw-codex-item--guaranteed-masked\s*>\s*\.aw-codex-item-main\s*>\s*b/);
+  assert.doesNotMatch(css, /\.aw-codex-item--guaranteed-masked\s*\{[^}]*border-left/s);
 
   const catalog = parseLoreEntries([
     {
