@@ -293,8 +293,12 @@ function createCreatureCodexPage(ctx) {
       || view.browseAll
       || Boolean(peekView.target && pageState?.peek?.image)
     );
+    const livePlantCodex = view._selectedKind === 'plant'
+      ? (awLoreCachedDomainCodex(baseCtx.opts?.api, 'plant', null) || awLoreCachedDomainCodex(baseCtx.opts?.api, 'material', null) || {})
+      : null;
     const canKeepUnlockedPlant = view._selectedKind === 'plant' && Boolean(
-      UI?.plantManualUnlocked?.[image.id]
+      livePlantCodex?.imageUnmasked?.[image.id]
+      || UI?.plantManualUnlocked?.[image.id]
       || view.browseAll
       || peekView.image
     );

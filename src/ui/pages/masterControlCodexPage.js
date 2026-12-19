@@ -261,7 +261,7 @@ function createMasterControlCodexPage(ctx) {
       input: UI.modCodexInputButton !== false
     };
     const wbRep = verState.wbReport || {};
-    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.hasWorldbookUpdate ? 1 : 0}|${verState.worldbookUpdateHint || ''}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
     const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
@@ -527,7 +527,9 @@ function createMasterControlCodexPage(ctx) {
           <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
           ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
         </div>
-        ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
+        ${wbRep.detailMessage
+          ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>`
+          : (verState.worldbookUpdateHint ? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(verState.worldbookUpdateHint)}</div>` : '')}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.8">目标版本</label>

@@ -315,8 +315,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           .map(entry => w3EntryRef(entry, 'creature', 'plant')),
         ...deliveredBookIds.map(entryId => ({ domain: 'book', entryId }))
       ].filter(Boolean);
+      const nearPlantRefSet = new Set((resources.plantNear || []).map(item => w3EntryRef(item, 'creature', 'plant')?.entryId).filter(Boolean));
       const access = (entry, ref) => ref?.subkind === 'plant'
-        ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
+        ? { unlocked: Boolean(journals[resourceId]?.state?.seen?.includes(ref.entryId) || nearPlantRefSet.has(ref.entryId)),
+          litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
         : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
       const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || []);
       const plantFar = resources.plantFar;

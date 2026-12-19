@@ -1,5 +1,4 @@
-const { extractNarrativeBodyForCodex } = require('./dossierParser');
-const { readVisibleDossierText } = require('./dossierParser');
+const { extractNarrativeBodyForCodex, readVisibleDossierText, extractAcquiredItemsFromMessage, matchAcquiredLoreEntries } = require('./dossierParser');
 const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 const { poolAdmMatchGeo, poolAdmParseGeo, poolAdmResolve } = require('./poolAdmission');
 const { biomeLexAffinity, GEO_COMMISSION_RANGES } = require('./catalog/geoCatalog');
@@ -962,13 +961,22 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       for (const entry of memoStorageBracketedLoreEntries(prose, state.entries, bracketSpec)) meet(entry);
     }
     if (state.enabled && collect && Number.isSafeInteger(msgId) && msgId >= 0) {
-      const inventory = new Set(turnCtx.statData?.inventoryItems || []);
-      if (inventory.size) for (const entry of state.entries) {
-        if (entry.disabled) continue;
-        const lit = creatureLitKeys(journal.fragmentLights[entry.codexId]);
-        for (const fragment of entry.fragments || []) {
-          if (fragment.group !== 'drop' || !inventory.has(fragment.name) || lit.includes(fragment.key)) continue;
-          events.push({ op: 'on', id: entry.codexId, key: fragment.key, floor: msgId });
+      const cardItems = assistant && latest === assistant
+        ? extractAcquiredItemsFromMessage(assistant.message ?? assistant.mes ?? '')
+        : [];
+      const rawAcquired = [...(turnCtx.statData?.inventoryItems || []), ...cardItems];
+      if (rawAcquired.length) {
+        const dropEntries = [];
+        for (const entry of state.entries) {
+          if (entry.disabled) continue;
+          const lit = creatureLitKeys(journal.fragmentLights[entry.codexId]);
+          for (const fragment of entry.fragments || []) {
+            if (fragment.group !== 'drop' || !fragment.name || lit.includes(fragment.key)) continue;
+            dropEntries.push({ name: fragment.name, entry, fragment });
+          }
+        }
+        for (const hit of matchAcquiredLoreEntries(rawAcquired, dropEntries)) {
+          events.push({ op: 'on', id: hit.entry.codexId, key: hit.fragment.key, floor: msgId });
         }
       }
       if (events.length !== journalEvents.length) journal = replayCreatureJournal(events, state.entries);

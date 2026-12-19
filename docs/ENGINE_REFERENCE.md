@@ -1,7 +1,7 @@
 # 阿斯塔利亚引擎参考手册
 
-文档版本：2.2.0
-适用发布基线：脚本 `2.2.0`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+文档版本：2.2.1
+适用发布基线：脚本 `2.2.1`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步，bundle 头、build token、loader 与 `version.json` 均由同一信源派生。
 适用对象：所有参与后端设计、域扩展、规则编译、注入审计与验收的工程师与模型。
 
@@ -72,14 +72,14 @@
 | `src/poolAdmission.js` | 191 | 统一入池准入解析器：`poolAdmParseGeo`、`poolAdmHasExactSpan`、`poolAdmMatchGeo`（支持多段 MVU 路径分隔边界精确城市跨度匹配，同时拒绝郊区/商号子串与歧义位置）、`poolAdmMonths`、`poolAdmPeriods`、`poolAdmParseSky`、`poolAdmMatchSky` |
 | `src/xsmYamlCompiler.js` | 859 | 自然 YAML 三层规则编译器：`parseSafeNaturalYaml`、`normalizeToXsmIR`、`validateXsmIR`、`mergeThreeLayerRules`、`compileXsmNaturalYaml`、`stripXsmRuleSectionsForProse` |
 | `src/chatMessageState.js` | 16 | 宿主消息态判定：`hostIsUserMessage`（`:2`）、`hostIsCompletedChatMessage`（`:6`）、`hostIsCompletedAssistant`（`:12`） |
-| `src/dossierParser.js` | 152 | 世界书正文与档案解析：`stripWorkshopMeta`、`splitStorySections`、`parseIndentedFields`、`readVisibleDossierText`、`extractNarrativeBodyForCodex` |
+| `src/dossierParser.js` | 425 | 世界书正文、档案与获得物品卡解析：`stripWorkshopMeta`、`splitStorySections`、`parseIndentedFields`、`readVisibleDossierText`、`extractNarrativeBodyForCodex`、`normalizeAcquiredItemKey`、`extractAcquiredItemsFromMessage`、`matchAcquiredLoreEntries` |
 | `src/environmentTextConfig.js` | 148 | 世界书自定义环境/庇护文案补丁解析与合并：`readWorldbookEnvironmentText`、`mergeEnvironmentTextPatches` |
 
 ### 2.3 世界书、版本、环境核与五域基础层（13 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/lorePack.js` | 114 | 5 合 1 总集世界书与散装世界书统一展开：`expandWorldbookPackRows`、`readWorldbookRowTitle`、`worldbookDlcTitle`、`loreScannerAliases` |
-| `src/versioning.js` | 576 | 三段语义版本与解耦世界书基线：`SCRIPT_VERSION`（`:8`，唯一手工版本信源）、`WORLDBOOK_VERSION = '2.0.0'`（`:9`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:10`）、`compareSemVer`、`resolveRemoteVersionsFromTags` |
+| `src/versioning.js` | 583 | 三段语义版本与解耦世界书基线：`SCRIPT_VERSION`（`:8`，唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.0'`（`:9`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:10`）、`compareSemVer`、`resolveRemoteVersionsFromTags`、`evaluateUpdateState`（含非阻断 `worldbookUpdateHint`） |
 | `src/envKernel.js` | 979 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:317`）、`buildStandardEnvironment`（`:226`，透传 `ambiguousLocation` 与 `geoScopeSubRegionId`）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 223 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
 | `src/weatherRuleEngine.js` | 189 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
@@ -98,10 +98,10 @@
 | `src/memoStorage.js` | 1146 | 图鉴/手账持久化与正文词条提取：`memoStorageLoreNameIndex`、`memoStorageBracketedLoreEntries`、`recordCodexFromSnapshot`、`memoStorageLoadCodex` |
 | `src/bridge.js` | 1034 | 宿主变量、提示词与分槽 Token 核算：`saveWeatherToChat`、`buildCompactSnapshot`（无损保留 `ambiguousLocation`、`geoScopeSubRegionId` 与 `sanctuary.regionId/subRegionId`）、`STORY_YIELD_RULE` / `resolveCreatureYieldRule`（天气底盘统一声明玩家当楼优先，生物槽不重复）、`getRealismTokenStats`（支持结构化 `slotTexts` 拆出 `material / bookWake / bookShop / extensions` 并把 `customDomains` 严格收敛至真实自建扩展域）、`estimateTextTokens`、`resolveOccultSystemEnabled` |
 | `src/poolCodexService.js` | 126 | 池策略与图鉴服务的统一适配桥：`createPoolCodexService`、`createLegacyPoolAdapters` |
-| `src/creaturePool.js` | 1060 | 魔物抽样池、场所门控与去重提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`）、`COOLDOWN_TURNS = 5`、`computeCreaturePool`、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`（单行紧凑 `｜` 分隔格式，仅生成区域背景，禁止强制遭遇）；`buildNearCreaturePrompt`（单点输出已解锁字段、单行合并未解锁 `<books_info>` 准确小标题、仅注入未点亮非掉落建模字段的差分 `【后台建模参考】` 及 `occultEnabled` 定性门控）、`buildCreatureBluePrompt`（单行合并未解锁小标题，零重复遮罩列表）、`buildWorldAppearPrompt`、`evaluateCreatureTurn`、`createCreatureDomain` |
+| `src/creaturePool.js` | 1068 | 魔物抽样池、场所门控与去重提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`）、`COOLDOWN_TURNS = 5`、`computeCreaturePool`、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`（单行紧凑 `｜` 分隔格式，仅生成区域背景，禁止强制遭遇）；`buildNearCreaturePrompt`（单点输出已解锁字段、单行合并未解锁 `<books_info>` 准确小标题、仅注入未点亮非掉落建模字段的差分 `【后台建模参考】` 及 `occultEnabled` 定性门控）、`buildCreatureBluePrompt`（单行合并未解锁小标题，零重复遮罩列表）、`buildWorldAppearPrompt`、`evaluateCreatureTurn`、`createCreatureDomain` |
 | `src/devEditor.js` | 418 | 制作台条目序列化与世界书持久化协议：`createW3ResourcePersistence`、`buildLoreEntryContent`、`COVENANT_CLAUSES` |
 | `src/authoringRegistry.js` | 449 | 作者域清单与扩展域注册器：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain` |
-| `src/floraMaterialPool.js` | 577 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`。通过 `poolAdmission` 共用有效地理、月份与时段门控；植物逐节披露，静态材料仅 `guaranteedEffective` 入池 |
+| `src/floraMaterialPool.js` | 703 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`。通过 `poolAdmission` 共用有效地理、月份与时段门控；支持远景植物免按钮自由靠近/采摘桥接、`<item_info>` 物品卡与背包归一解锁（`op: 'acquire'` 点亮 `appearance + growth` 解盲），静态材料仅 `guaranteedEffective` 入池 |
 | `src/bookCatalog.js` | 311 | 书籍档案、内容四分类、刊期与版本：`parseBookEntries`、`bookCatalogContentMode`（`codex_only / lost_tome / improvisable / fixed_canon`，先判 `isPeriodical` 再判章节）、`bookCatalogHasReadingGain`、`parseBookPublishSchedule`（支持可选 `HH:MM`）、`isBookPublishedToday`、`getBookIssueStatus`、`bookCatalogIsPurchasable`、`bookCatalogEliteLocation`、`selectBookBinding` |
 | `src/bookPromptBuilder.js` | 503 | 书籍提示词拼装、极简书架 `<world_book_shop>`（仅书名+装帧品质+刊期状态，0 `publicSummary`）、`<world_book_read>` 随文标签解析与双态楼层账本持久化：`bookPoolRenderWake`、`bookPoolWrapPassive`、`bookPoolRenderShopCatalog`、`bookPoolComposeShopIntentResult`、`bookPoolParseReadTags`、`bookPoolHasDirectTermMention`、`createBookJournalPersistence`（`acquired` + `readApplied` / `op: 'read_gain'`）、`bookPoolResolveFloorState` |
 | `src/bookPool.js` | 704 | `createBookDomain` 注册独立城野双档书籍发现槽（`BOOK_SHOP_SLOT`）与被动蓝灯唤醒槽（`BOOK_INJECTION_SLOT`）：`bookPoolSelectShopCatalog`、`bookPoolEvaluateShopTurn`（激活 `bookShopIntent` 时独占投递 `<book_shop_prompt>`，不拼接随机 `<world_book_shop>`）、`shopOccupiedIds` 选择性互斥去重（豁免当轮玩家直呼的极简在架书以便 `<world_books>` 按需唤醒完整摘要）、当楼可读白名单 `readEligibleIds` 及直呼/回溯分层 `read_gain` 结算 |
@@ -114,7 +114,7 @@
 | `src/turnRuntimeActions.js` | 392 | `createTurnRuntimeActions`：楼层快照查询、偏好和神秘学开关写入、运行时操作与 CDN 控制 |
 | `src/codexPresentationService.js` | 538 | `createCodexPresentationService`：池策略、手账、披露投影、`getDomainCodex`（`:391`）与条目详情查询 |
 | `src/turnRuntimeOperations.js` | 1207 | `createTurnRuntimeOperations`：装配运行时服务、串行同步、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 结构 100% 同构的实时下一轮分槽预算推演 `previewTurnTokenStats`（计入 `memoShare`、实时开关归零、已完成回复楼自动剔除已消费 `near` 并预览待发 `pendingNear / bookShopIntent`）、`changeChat` 重置 `publishBreakdown`、提交后通知与审计发布 |
-| `src/turnCoordinator.js` | 501 | `createTurnCoordinator` 负责域 DAG 求值、投递（近距遭遇非泛查轮次跳过区域传闻名录避免挤占预算，并通过 `resolveCreatureYieldRule` 保持 `delivery.creatureText` 与桥接槽逐字一致）、账本归约与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
+| `src/turnCoordinator.js` | 503 | `createTurnCoordinator` 负责域 DAG 求值、投递（近距遭遇非泛查轮次跳过区域传闻名录避免挤占预算，并通过 `resolveCreatureYieldRule` 保持 `delivery.creatureText` 与桥接槽逐字一致）、账本归约与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
 | `src/main.js` | 584 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:107-108`）、`waitEnv` 只读启动检查（`:527`）、`activate()`（`:548`）、`stage.register` 握手（`:573`） |
 
 ---
@@ -172,7 +172,7 @@
    - 规则原文由 `WORLD_APPEAR_RULE_TEXT`（`creatures.js:747`）与 `BOOKS_INFO_RULE_TEXT`（`creatures.js:751`）统一定义，未解锁段落占位文本为 `BOOKS_INFO_LOCKED_SECTION_TEXT`（`creatures.js:759`）；解析统一走 `parseWorldAppearAndBooksInfoTags`（`creatures.js:773`）；
    - **远景掠影（`<world_appear>`）**：仅记录远景日志，**不直接解锁条目也不解盲插画**（`floraMaterialPool.js:384`、`creatureJournal.js:75-96`）。`turnCoordinator.projectTurnDelivery` 仅在前台轮廓或「远景动静」已给出同一钩子时传 `hookInScene`，候选简写为 `分类|识别名|解锁状态|解锁:名未/貌未`；独立候选和远植仍在识别名后保留安全钩子列。名、貌分别按实际披露状态标记。识别名不等于角色已知真名，仅场景契合且未解锁才随文声明，未近观不细写未知特征。
    - **循迹预约（`pendingNear`）**：`astariaApi.domains` 与 `astariaApi.codex` 都提供 `await triggerNearInspection(targetName, floor?)`（预约 DTO 或 `null`）、`await revokeNearInspection(targetName, floor?)`（布尔值）、同步 `getPendingNearInspections()` 与 `isNearInspectionPending(targetName, floor?)`。`floor` 默认当前楼层；DTO 为 `{domain, entryId, name, originFloor, requestedAtFloor, status:'pendingNear'}`。点击只保存当前聊天的预约；窗口刷新、助手消息均不解盲。下一有效玩家消息才将预约转换为该楼层的 `near`，进入既有提示词与解盲管线。下一棒前端可订阅 `pendingNear`，以查询结果刷新按钮，勿以点击时的返回值充当解盲事实。删楼时按预约、撤销、兑现各自的楼层回放。
-   - **近距遭遇（`near`）与三重去重/差分建模契约**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js:384`），其余字段保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。`CREATURE_FRAGMENT_FIELDS` 剔除调度元数据 `period / weight`；`occultProperty`（`性质与神秘学定性`）严格受 `occultEnabled` 门控。`buildNearCreaturePrompt` 与 `buildCreatureBluePrompt` 彻底消除三重重复：已解锁字段在【前台可见事实】仅输出一次，不再附加 `- 逐项索引` 与重复的 `formatDisclosureFragmentLines` 遮罩块；未解锁项统一通过 `disclosureFragmentTitle` 合并为单行 `- 未解锁小标题（…）：…`（确保与 `<books_info>` 识别标题 100% 同构，100% 全点亮时自动省略整套未解锁行与 `BOOKS_INFO_RULE_TEXT`）；`buildNearCreaturePrompt` 的 `【后台建模参考】` 实行**差分输出**，仅注入当前尚未在前台点亮的 `nature / definition / ecology / ability` 字段，硬性剔除掉落材料 `drop` 与前台已亮项（建模字段全部点亮时整段 `【后台建模参考】` 自动归零省略）。近距与蓝灯块按账本标记名/貌，植物外观灯只认 `sectionFloors.appearance`，不能由公开外观文字反推。
+   - **近距遭遇（`near`）、实物采集获得（`acquire`）与三重去重/差分建模契约**：触发建卡并解盲插画（`imageUnmasked: true`），魔物仅点亮基础外观字段、植物点亮 `appearance` + `growth`（`floraMaterialPool.js`），其余深层字段（`背后的故事`、`核心定义`、`特性与用途`、`性质与神秘学定性`）保持遮罩并由后续剧情按 `<books_info>条目名|小标题</books_info>` 逐节解锁。除点击 `<world_appear>` 卡片预约 `pendingNear` 外：① 当近期楼层存在同大区未解盲 `worldAppear` 植物且玩家当轮自由输入明确表达靠近查看或采摘植株意图（排除否定句、`/ooc` 与非植物日常词）时，`floraMaterialPool` 自动桥接当轮 `plantNear` 近距观察提示词并在完成回复楼落盘 `op: 'near'`，避免模型因不知远植真名而自造别名；② `dossierParser.extractAcquiredItemsFromMessage` 在剥离思考链、代码围栏、注入块、商店菜单与武器技能卡后，只读提取可见 `<gametxt>` 内 `<item_info>` 卡片、带品质类型徽章的独立 HTML 物品卡及 `<UpdateVariable><JSONPatch>` 正向入包项，与只读 `stat_data.主角.背包` 合流经 `matchAcquiredLoreEntries`（兼容 `× 数量`、括号后缀及 `>= 3` 字专名中心语修饰前缀消歧，严格排除药剂/制品后缀与伪造前缀）触发材料收录、魔物掉落材料点亮与植物 `op: 'acquire'` 解盲，且全程服从 `floor <= cutoff` 删楼/重骰回滚。`CREATURE_FRAGMENT_FIELDS` 剔除调度元数据 `period / weight`；`occultProperty`（`性质与神秘学定性`）严格受 `occultEnabled` 门控。`buildNearCreaturePrompt` 与 `buildCreatureBluePrompt` 彻底消除三重重复：已解锁字段在【前台可见事实】仅输出一次，不再附加 `- 逐项索引` 与重复的 `formatDisclosureFragmentLines` 遮罩块；未解锁项统一通过 `disclosureFragmentTitle` 合并为单行 `- 未解锁小标题（…）：…`（确保与 `<books_info>` 识别标题 100% 同构，100% 全点亮时自动省略整套未解锁行与 `BOOKS_INFO_RULE_TEXT`）；`buildNearCreaturePrompt` 的 `【后台建模参考】` 实行**差分输出**，仅注入当前尚未在前台点亮的 `nature / definition / ecology / ability` 字段，硬性剔除掉落材料 `drop` 与前台已亮项（建模字段全部点亮时整段 `【后台建模参考】` 自动归零省略）。近距与蓝灯块按账本标记名/貌，植物外观灯只认 `sectionFloors.appearance`，不能由公开外观文字反推。
    - **账本重放**：提示中的解锁状态只由当前楼层重放后的 `journalState` / `sectionFloors` 计算，不能由远景行或模型输出自行推断；`creatureDisclosureState`（`creatureJournal.js:75-96`）与 `floraMaterialPool` 均以 `floor <= cutoff` 折放 `sectionFloors` 与 `imageUnmasked`，经 `codexPresentationService.js:391` 的 `getDomainCodex` 冻结暴露给前端。
 
 #### 书籍：独立书店目录槽、双层唤醒、刊期小时级解析与购书意图
@@ -242,7 +242,7 @@
 
 ### 3.5 安全启动与 CDN 热更新（`src/cdnUpdater.js` + `src/main.js`）
 1. **启动只读版本链**：`getVersionState()` 在当前仓库还没有内存报告时预读同仓库五分钟内的持久化标签缓存，首屏直接投影版本与红点；过期或不属于当前仓库的缓存不可用于投影。`init()` 启动文本浮窗后、标记 SDK ready 前登记一次 1.2 秒的非阻塞 `checkUpdates(false)`，卸载时撤销且执行前检查当前激活 token。版本检查最多读取远端标签和版本 manifest、更新版本缓存，并在仍激活时广播 `version`；不会下载或接管脚本、写入宿主脚本库或用户世界书。热更新仍只接受显式操作。
-2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。总览和 DLC 计数匹配标题行首，说明中的引用不计入。`MIN_WORLDBOOK_VERSION` 是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION` / manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；本地更高的 `v2.1.0`、`v2.2.0`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
+2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。总览和 DLC 计数匹配标题行首，说明中的引用不计入。`MIN_WORLDBOOK_VERSION`（`2.0.0`）是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION`（`2.2.0`）/ manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；当本地版本处于 `[minWbSem, WORLDBOOK_VERSION)` 兼容区间（如 `2.0.0` / `2.1.x`）时保持 `matched` 与零红点，同时 `evaluateUpdateState` 置 `hasWorldbookUpdate = true` 并给出非阻断 `worldbookUpdateHint` 提示可升级至 `v2.2.0`；本地更高的 `v2.2.0`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
 3. **固定版本防漂移**（`src/cdnUpdater.js:149,158,196-200`）：当目标为语义化固定版本（如 `vX.Y.Z`）时，允许切换镜像节点但**绝不静默回退至 `main` 分支**，且必须核验脚本头 `@version` / `SCRIPT_VERSION` 与固定标签一致。
 3. **先新后旧 Staged-v1 接管握手**（`src/cdnUpdater.js:244`、`src/main.js:548-573`）：
    - 替换运行中实例时拒绝缺少 `// @astaria-activation staged-v1` 标记的旧包（`unstaged_bundle`）；
@@ -262,7 +262,7 @@
 
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 
-当前 `v2.2.0` 实际对外暴露 **9 个顶层命名空间**：
+当前 `v2.2.1` 实际对外暴露 **9 个顶层命名空间**：
 1. `store`（`turnRuntimeActions.js:316`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
 2. `domains`（`turnRuntimeOperations.js:131`）：领域列表、评估状态 `getEvaluatedState`、`triggerNearInspection` 等
 3. `pool`（`codexPresentationService.js:160`）：条目权重模式（`normal / up / down`）与静默开关读写
