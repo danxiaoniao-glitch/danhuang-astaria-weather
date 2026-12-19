@@ -297,10 +297,10 @@ function createTextFloatDisclosureRenderer(deps) {
       const displayName = unlocked ? (entry.name || cleanName) : `??? · ${categoryText}`;
       const nearPending = isNearInspectionPending(entry.name || cleanName, floorNum);
       const nearPrompt = unlocked
-        ? (isPlant ? `上前拨雾靠近查看「${entry.name || cleanName}」` : `循迹靠近查看「${entry.name || cleanName}」`)
-        : (isPlant ? `上前拨雾靠近查看远处那株${categoryText}` : `循迹靠近查看远处那道${categoryText}的身影`);
-      const btnLabel = isPlant ? '拨雾一探究竟' : '循迹近观';
-      const footHint = isPlant ? '上前拨看将在下一轮揭示植株细节' : '循声靠近将在下一轮揭示近距面貌';
+        ? (isPlant ? `上前靠近查看「${entry.name || cleanName}」` : `循迹靠近查看「${entry.name || cleanName}」`)
+        : (isPlant ? `上前靠近查看远处那株${categoryText}` : `循迹靠近查看远处那道${categoryText}的身影`);
+      const btnLabel = isPlant ? '上前细看' : '循迹近观';
+      const footHint = isPlant ? '上前细看将在下一轮揭示植株细节' : '循声靠近将在下一轮揭示近距面貌';
       const hasImage = Boolean(rawImg);
       const stageHtml = hasImage
         ? `<div class="aw-appear-stage">

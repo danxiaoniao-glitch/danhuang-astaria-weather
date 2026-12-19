@@ -1,10 +1,10 @@
 'use strict';
 
 const { classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
-const { memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
+const { memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
 const { parseWorldAppearAndBooksInfoTags, ecologyPublicFeature } = require('./creatures');
-const { readVisibleDossierText } = require('./dossierParser');
-const { hostIsCompletedAssistant } = require('./chatMessageState');
+const { readVisibleDossierText, extractAcquiredItemsFromMessage, matchAcquiredLoreEntries } = require('./dossierParser');
+const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
 const { GEO_BIOME_LABELS, biomeLexResolve } = require('./catalog/geoCatalog');
@@ -373,6 +373,57 @@ function parseW3ResourceEntries(rows) {
     byId: Object.fromEntries([...plants, ...materials].map(entry => [entry.id, entry])) };
 }
 
+const FLORA_PLANT_APPROACH_VERB_RE = /靠近|接近|走近|凑近|上前|近前|细看|仔细(?:查看|观察|辨认|打量)|查看|观察|辨认|拨开|采摘|采集|采下|采收|摘下|摘取|摘走|去摘|伸手摘|拔起|拔下|挖出|挖取|折下|剪取|剪下|收入囊中|收进(?:背包|行囊)/u;
+const FLORA_PLANT_APPROACH_NEG_RE = /(?:不是|不会|不想|不要|不去|不再|不敢|不打算|不必|不能|不宜|不|别|勿|避免|拒绝|绕开|避开|放弃)(?:再|继续|贸然|去|上前|伸手)?(?:靠近|接近|走近|凑近|上前|近前|细看|查看|观察|辨认|拨开|采摘|采集|采下|采收|摘|拔|挖|折|剪|收)/u;
+const FLORA_PLANT_TARGET_NOUN_RE = /植物|植株|草药|药草|奇花|异草|花草|野草|小草|蕨草|小蕨|蕨类|蕨叶|藤蔓|苦藤|苔藓|菌菇|幻菌|蘑菇|浆果|花朵|花苞|叶片|嫩叶|根茎|药材|(?:那|这|远处|石缝|岩缝|石壁|水边|林间|地上|崖边)[^。！？；\n，]{0,10}(?:株|丛|簇|朵|棵|片)/u;
+const FLORA_PLANT_FALSE_TARGET_RE = /草帽|草鞋|草席|草垛|草稿|草率|草案|草图|火花|水花|浪花|雪花|泪花|眼花|花钱|花费/u;
+
+function floraMaterialHasPlantApproachIntent(text, entry) {
+  const input = String(text || '').trim();
+  if (!input || /^(?:\/|[（(]\s*ooc)/iu.test(input)) return false;
+  const names = [entry?.name, ...(Array.isArray(entry?.aliases) ? entry.aliases : [])]
+    .map(v => String(v || '').trim()).filter(Boolean);
+  return input.split(/[。！？；\n，,]+/).some(clause => {
+    const trimmed = clause.trim();
+    if (!trimmed || /^(?:\/|[（(]\s*ooc)/iu.test(trimmed) || FLORA_PLANT_APPROACH_NEG_RE.test(trimmed)) return false;
+    if (!FLORA_PLANT_APPROACH_VERB_RE.test(trimmed)) return false;
+    if (names.some(n => trimmed.includes(n))) return true;
+    const cleaned = trimmed.replace(FLORA_PLANT_FALSE_TARGET_RE, '');
+    return FLORA_PLANT_TARGET_NOUN_RE.test(cleaned);
+  });
+}
+
+function floraMaterialResolveTurnUserContext(turnCtx) {
+  const chat = Array.isArray(turnCtx?.chat) ? turnCtx.chat : [];
+  const latest = chat.at(-1);
+  if (latest && hostIsCompletedChatMessage(latest) && hostIsUserMessage(latest)) {
+    const floor = Number(latest.message_id ?? latest.msgId ?? latest.id ?? turnCtx?.msgId);
+    return {
+      floor: Number.isSafeInteger(floor) ? floor : 0,
+      text: String(latest.message ?? latest.mes ?? turnCtx?.userText ?? turnCtx?.recentUserTexts?.[0] ?? '')
+    };
+  }
+  if (latest && hostIsCompletedAssistant(latest)) {
+    for (let i = chat.length - 2; i >= 0; i--) {
+      const row = chat[i];
+      if (!row || !hostIsCompletedChatMessage(row)) continue;
+      if (hostIsCompletedAssistant(row)) return null;
+      if (hostIsUserMessage(row)) {
+        const rawFloor = Number(row.message_id ?? row.msgId ?? row.id);
+        const fallbackFloor = Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId - 1 : -1;
+        return {
+          floor: Number.isSafeInteger(rawFloor) && rawFloor >= 0 ? rawFloor : fallbackFloor,
+          text: String(row.message ?? row.mes ?? '')
+        };
+      }
+    }
+    return null;
+  }
+  const direct = String(turnCtx?.userText || turnCtx?.recentUserText || turnCtx?.recentUserTexts?.[0] || '');
+  if (!direct) return null;
+  return { floor: Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId : 0, text: direct };
+}
+
 function createMaterialDomain() {
   const persistence = createW3ResourcePersistence('material', 'seen');
   const replaySeen = persistence.journalReducer;
@@ -381,7 +432,8 @@ function createMaterialDomain() {
     if (event?.op === 'worldAppear') return state;
     const seen = replaySeen(state, event);
     if (event?.domain !== 'material' || !event.entryId || !Number.isSafeInteger(event.floor)) return seen;
-    const keys = event.op === 'near' ? ['appearance', 'growth'] : event.op === 'booksInfo' && event.key ? [event.key] : [];
+    const keys = (event.op === 'near' || event.op === 'acquire') ? ['appearance', 'growth']
+      : event.op === 'booksInfo' && event.key ? [event.key] : [];
     const sections = { ...state.sectionFloors?.[event.entryId] };
     const missing = keys.filter(key => !Object.hasOwn(sections, key));
     if (!missing.length) return seen;
@@ -420,18 +472,47 @@ function createMaterialDomain() {
       const rows = Array.isArray(evalResult?.pickedIds) ? evalResult.pickedIds :
         (Array.isArray(evalResult?.all) ? evalResult.all.filter(row => row?.picked || row?.selected).map(row => row.id) : []);
       const entries = (catalog?.all || []).filter(entry => (entry?.subkind === 'plant' ? plantOn : materialOn));
-      const inventory = turnCtx.statData?.inventoryItems || [];
-      const index = memoStorageLoreNameIndex(entries);
-      const held = inventory.flatMap(name => index.get(name) || []);
+      const plantIdSet = new Set((catalog?.plants || []).map(entry => floraMaterialEntryId(entry, 'plant')));
       const latest = turnCtx.chat?.at(-1);
-      const prose = hostIsCompletedAssistant(latest) ? memoStorageExtractNarrativeBody(latest.message ?? latest.mes ?? '') : '';
+      const rawLatest = hostIsCompletedAssistant(latest) ? String(latest.message ?? latest.mes ?? '') : '';
+      const cardItems = rawLatest ? extractAcquiredItemsFromMessage(rawLatest) : [];
+      const held = matchAcquiredLoreEntries([...(turnCtx.statData?.inventoryItems || []), ...cardItems], entries);
+      const prose = rawLatest ? memoStorageExtractNarrativeBody(rawLatest) : '';
       const mentioned = memoStorageBracketedLoreEntries(prose, entries, turnCtx.prefs?.weatherBracket);
       const known = new Set(journalState?.seen || []);
-      const discoveries = [...held, ...mentioned].map(entry => floraMaterialEntryId(entry, entry.subkind || entry.domain)).filter(id => !known.has(id));
+      const hasPlantAppearance = id => Object.hasOwn(journalState?.sectionFloors?.[id] || {}, 'appearance');
       const delivered = commitDelivery === false ? [] : rows;
-      const record = entryId => ({ domain: 'material', entryId, slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
-        siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null, originFloor: turnCtx.msgId });
-      return [...[...new Set([...delivered, ...discoveries])].filter(id => typeof id === 'string' && id).map(record),
+      const primaryOps = new Map();
+      for (const id of delivered) {
+        if (typeof id === 'string' && id) primaryOps.set(id, null);
+      }
+      for (const entry of mentioned) {
+        const id = floraMaterialEntryId(entry, entry.subkind || entry.domain);
+        if (typeof id === 'string' && id && !known.has(id) && !primaryOps.has(id)) primaryOps.set(id, null);
+      }
+      for (const entry of held) {
+        const id = floraMaterialEntryId(entry, entry.subkind || entry.domain);
+        if (typeof id !== 'string' || !id) continue;
+        if (plantIdSet.has(id)) {
+          if (!known.has(id) || !hasPlantAppearance(id)) primaryOps.set(id, 'acquire');
+        } else if (!known.has(id)) {
+          if (!primaryOps.has(id)) primaryOps.set(id, null);
+        }
+      }
+      if (plantOn) {
+        for (const id of (evalResult?.autoNearPlantIds || [])) {
+          if (typeof id === 'string' && id && !hasPlantAppearance(id)) primaryOps.set(id, 'near');
+        }
+      }
+      const record = (entryId, op) => ({
+        domain: 'material',
+        entryId,
+        slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
+        siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null,
+        originFloor: turnCtx.msgId,
+        ...(op ? { op, ...(op === 'near' ? { imageUnmasked: true } : {}) } : {})
+      });
+      return [...Array.from(primaryOps, ([id, op]) => record(id, op)),
         ...(plantOn ? (evalResult?.plantAppearances || []).map(entryId => ({ ...record(entryId), op: 'worldAppear' })) : []),
         ...(plantOn ? (evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }]) : [])];
@@ -447,6 +528,25 @@ function createMaterialDomain() {
       const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
       const nearIds = plantOn ? new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
         row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId)) : new Set();
+      const autoNearIds = new Set();
+      if (plantOn) {
+        const userCtx = floraMaterialResolveTurnUserContext(turnCtx);
+        const curRegion = String(impactSiteKey(envView.location) || '').split('/')[0] || '';
+        if (userCtx && userCtx.text && Number.isSafeInteger(userCtx.floor)) {
+          for (const ev of journalEvents) {
+            if (ev?.op !== 'worldAppear' || !ev.entryId || nearIds.has(ev.entryId)) continue;
+            if (!Number.isSafeInteger(ev.floor) || userCtx.floor <= ev.floor || userCtx.floor - ev.floor > 4) continue;
+            if (Object.hasOwn(journalState?.sectionFloors?.[ev.entryId] || {}, 'appearance')) continue;
+            const evRegion = typeof ev.siteKey === 'string' ? ev.siteKey.split('/')[0] : '';
+            if (curRegion && evRegion && curRegion !== evRegion) continue;
+            const candidatePlant = (catalog?.plants || []).find(item => !item.disabled && floraMaterialEntryId(item, 'plant') === ev.entryId);
+            if (candidatePlant && floraMaterialHasPlantApproachIntent(userCtx.text, candidatePlant)) {
+              nearIds.add(ev.entryId);
+              autoNearIds.add(ev.entryId);
+            }
+          }
+        }
+      }
       const creatureOutput = upstream.creature || {};
       const creatureCatalog = floraMaterialRows(upstream.creature?.catalog || signalCtx?.creatureCatalog || catalog?.creatures);
       const pickedCreatureIds = [creatureOutput.pickedId, creatureOutput.revealedId, ...(creatureOutput.revealedIds || []), ...(signalCtx?.creaturePickedIds || [])].filter(Boolean);
@@ -478,6 +578,10 @@ function createMaterialDomain() {
       const plantAppearances = plantOn ? disclosure.worldAppear.map(entry => floraMaterialEntryId(entry, 'plant')) : [];
       const plantDisclosures = plantOn ? disclosure.booksInfo.map(({ entry, key }) => ({ entryId: floraMaterialEntryId(entry, 'plant'), key })) : [];
       const sectionFloors = { ...journalState?.sectionFloors };
+      for (const nearId of autoNearIds) {
+        const floorVal = Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId : 0;
+        sectionFloors[nearId] = { appearance: floorVal, growth: floorVal, ...sectionFloors[nearId] };
+      }
       for (const { entryId, key } of plantDisclosures) {
         sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
       }
@@ -487,7 +591,7 @@ function createMaterialDomain() {
       const { wildAppearChance, totalWeight } = resources.plantPoolSummary;
       const plantFar = plantOn && rand01(rollKey) < wildAppearChance
         ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), totalWeight)?.entry : null;
-      return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar};
+      return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar, autoNearPlantIds: [...autoNearIds]};
     },
     evaluateSilent: () => buildRegionalResources({ policy: { enabled: false } })
   };

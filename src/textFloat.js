@@ -1278,7 +1278,11 @@ function createTextFloatController(host, options) {
         }
         if (keys.includes('bookShop') || keys.includes('codex')) {
           if (TF.doc && typeof TF.doc.querySelectorAll === 'function') {
+            const liveMatcher = keys.includes('codex') ? buildCatalogMatcher() : null;
             TF.doc.querySelectorAll('.mes_text').forEach(mt => {
+              if (keys.includes('codex') && (mt.getAttribute?.('data-aw-disclosure-sig') || mt.querySelector?.('[data-aw-disclosure-injected="1"]'))) {
+                renderDisclosureCardsInMesText(mt, liveMatcher, false);
+              }
               if (mt.getAttribute?.('data-aw-book-shelf-sig') || mt.querySelector?.('[data-aw-book-shelf="1"]')) {
                 renderBookShelfCardsInMesText(mt, false);
               }

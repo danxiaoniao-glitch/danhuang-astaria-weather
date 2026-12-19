@@ -55,7 +55,7 @@
 | | `src/ui/registry/hudAppletRegistry.js` | 751 | 跨窗悬浮挂件中心：`createHudAppletRegistry`；管理常驻顶层的「掌中星轨典籍」（`#__aw_codex_floating_book__`）、魔棒/发送栏快捷入口及 `registerHudApplet` / `registerChatPortal` |
 | **业务页面层**（`src/ui/pages/`） | `src/ui/pages/weatherCodexPage.js` | 12 | 天象图鉴页声明式薄壳：将 `weatherCodexAdapter` 绑定到 `bindDeclarativePageRender` |
 | | `src/ui/pages/weatherCodexAdapter.js` | 718 | 天象图鉴页适配器：`createWeatherCodexPageDefinition`（`isWeatherGlobalFixedActive` 置顶、本区可遇池统计、天象雷达、追猎/权重与手动补录） |
-| | `src/ui/pages/creatureCodexPage.js` | 1434 | 生物图鉴页控制器：`createCreatureCodexPage`（合并魔物+植物，恒定 `全部/魔物/植物` 单管线，已移除常驻禁用的「普通生态」死按钮，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
+| | `src/ui/pages/creatureCodexPage.js` | 1500 | 生物图鉴页控制器：`createCreatureCodexPage`（合并魔物+植物，恒定 `全部/魔物/植物` 单管线，已移除常驻禁用的「普通生态」死按钮，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
 | | `src/ui/pages/materialCodexPage.js` | 347 | 独立顶层材料图鉴页：`createMaterialCodexPage`（两行紧凑筛选栏：状态/分类/品质下拉 + 搜索框，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
 | | `src/ui/pages/phenologyCodexPage.js` | 350 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
 | | `src/ui/pages/phenologyCodexAdapter.js` | 547 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
@@ -80,7 +80,7 @@
 | | `src/ui/map/mapChangelogModal.js` | 403 | 更新日志与反馈弹窗（内置 `v2.2.0` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
 | | `src/ui/map/mapModulesAndSettings.js` | 499 | 地图模块开关与设置弹出层 |
 | | `src/ui/map/mapHudPanels.js` | 763 | 地图顶栏工具条、大区徽标气泡、子区详情抽屉与图鉴/总控跳转 |
-| **正文浮窗与手账本** | `src/textFloat.js` | 1365 | 酒馆正文**方案二直读原生消息**控制器（协作 `textFloatTermIndexUnit`、`textFloatStreamUnit`、`textFloatDisclosureUnit`、`bookTagDomUnit`、`bookShelfCardUnit` 与 `bookReadBannerUnit`）：局部 DOM 原位更新与 `.TH-render` 零覆写隔离、订阅 `bookShop/codex` 联动刷新书单卡与展卷横幅及 `--aw-font-scale`、书名号词条高亮、即时浮窗与迷你图鉴 |
+| **正文浮窗与手账本** | `src/textFloat.js` | 1369 | 酒馆正文**方案二直读原生消息**控制器（协作 `textFloatTermIndexUnit`、`textFloatStreamUnit`、`textFloatDisclosureUnit`、`bookTagDomUnit`、`bookShelfCardUnit` 与 `bookReadBannerUnit`）：局部 DOM 原位更新与 `.TH-render` 零覆写隔离、订阅 `bookShop/codex` 联动原位刷新远景/披露卡、书单卡与展卷横幅及 `--aw-font-scale`、书名号词条高亮、即时浮窗与迷你图鉴 |
 | | `src/memoBook.js` | 1392 | 独立手账本控制器（协作 `memoBookPresetsUnit` 与 `memoBookRenderUnit`）：自动采集与手工编辑页、拖拽贴纸、HUD 解锁提示、主题/尺寸偏好 |
 
 ### 1.3 绝对禁越的单向依赖铁律
@@ -209,7 +209,7 @@
 1. **远景生态掠影卡 `.aw-world-appear-card`**（`src/textFloat.js:211-242,1350-1405,1683-1768`）：
    - 居中自适应宽度：`syncAppearCardAspect` 根据立绘真实宽高比 `nw / nh` 动态写入 `--aw-appear-card-w`（横图 `ratio >= 1.18` 取 `620px`，竖图按 `clamp(340, 620, round(480 * ratio + 52))` 自适应）；
    - **3D 翻面**：有配图时正面展示立绘（`data-aw-image-unmasked="0"` 锁纯黑剪影 + 「远景未知剪影」印记，`data-aw-image-unmasked="1"` 展示全彩真容），点击 `.aw-appear-flipper` 触发 `toggleAppearCardFlip` 沿 Y 轴旋转 `180deg` 至背面「远景目击纪要」；翻到背面时按当前快照环境重新调用 `getRemoteAppearance`，仅以非空字符串 `text` 局部更新 `.aw-appear-hook-prose.textContent`，禁止字符串化对象或重建 DOM；
-   - **循迹近观/拨雾一探究竟**：按钮由 `isNearInspectionPending(target, floor)` 派生为可撤销切换态；首次点击调用 `triggerNearInspection` 后只更新 `data-aw-near-pending` 与按钮文案，**严禁提前修改 `data-aw-image-unmasked` 或图片遮罩**。预约成功时经 `findTavernChatInput` / `writeTavernChatInput` 将防剧透行动句追加到酒馆输入框：未解锁只使用大类安全指代，解锁后才允许真名；只有本次控制器实际追加的片段才记录所有权与区间，再次点击调用 `revokeNearInspection` 时仅摘除该精确片段，玩家预先手写的同句、其他文字与格式必须原样保留。`pendingNear` 订阅只原位刷新已有按钮，不重写 `.mes_text`。
+   - **循迹近观/上前细看**：按钮由 `isNearInspectionPending(target, floor)` 派生为可撤销切换态（魔物按钮文案为「循迹近观」，植物采用场景中性文案「上前细看」，行动引导句为「上前靠近查看远处那株...」/「上前靠近查看『...』」，避免无雾场景出现违和预设动作）；首次点击调用 `triggerNearInspection` 后只更新 `data-aw-near-pending` 与按钮文案，**严禁提前修改 `data-aw-image-unmasked` 或图片遮罩**。预约成功时经 `findTavernChatInput` / `writeTavernChatInput` 将防剧透行动句追加到酒馆输入框：未解锁只使用大类安全指代，解锁后才允许真名；只有本次控制器实际追加的片段才记录所有权与区间，再次点击调用 `revokeNearInspection` 时仅摘除该精确片段，玩家预先手写的同句、其他文字与格式必须原样保留。`pendingNear` 订阅只原位刷新已有按钮，`codex` 订阅同步原位刷新已有远景卡遮罩态，全程不重写 `.mes_text`。
 2. **图鉴点亮横幅 `.aw-books-info-banner`**（`src/textFloat.js:243-250,1406-1420,1769-1780`）：
    - 紧凑居中横幅，展示本次新点亮的条目真名与字段胶囊；渲染时把已解析的 `data-aw-books-domain` 写到横幅上，点击 `activateBooksInfoJump` 优先直接读取该域并按魔物/植物归入 `creature` 打开顶层完整图鉴。横幅不绑定 DOM0 `onclick`，只由文档级 `click` 委托处理，并用 `_awDisclosureHandled` 保证一次点击只跳转一次；域缺失时才使用 `TF.publicIndex` / 同修订 matcher 缓存查表，禁止每次点击全量重建目录索引。
    - `openCodexForTerm` 优先走 `renderCodexModal` / `requestRender` 的图鉴轻路径，只有旧上下文缺少该入口时才回退 `renderAll`；打开图鉴保持 `cm.style.display = 'flex'`。`buildCatalogMatcher` 按 `getDisclosureIndex().revision + bracket` 缓存同修订结果，`creatureResourceCollectPlants` 按 state/catalog/materialState 身份复用同轮收集结果。

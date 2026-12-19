@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-dd4dbfed';
+  const ASTARIA_BUILD_TOKEN = '2.2.0-dev-4612bf6a';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -5473,6 +5473,276 @@ function extractNarrativeBodyForCodex(rawText) {
   return readNarrativeStoryBody(rawText)
     .replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ')
     .trim();
+}
+
+const DOSSIER_ITEM_STRIP_NOISE_RE = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)/g;
+const DOSSIER_ITEM_ESCAPED_HIDDEN_RE = /&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)\s*&gt;/gi;
+const DOSSIER_ITEM_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|tp|system|prompt|injection|hidden|script|style|details|summary|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)$/i;
+const DOSSIER_ITEM_MENU_HEADER_RE = /^(?:菜单|商品菜单|价目表|酒水单|货单|今日货单|新货单|在售商品|商品列表|商品清单|店铺货架|商店菜单)$/u;
+const DOSSIER_ITEM_NON_RESOURCE_CARD_RE = /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地|法术|契约)|\b类型\s*[:：]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地)/u;
+const DOSSIER_ITEM_RESOURCE_BADGE_RE = /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:材料|消耗品|道具|植物|草药|药材|矿石|素材|炼金素材|生物材料|元素材料|炼金|战利品|杂物|藏品|书籍|典籍)/u;
+const DOSSIER_ITEM_STAT_NOISE_RE = /(?:伤害|检定|修正|先攻|属性|层级|回合|范围|面积|卧室|房间|集群|目标|基础DC|最终DC|威力|防御|闪避|经验|报酬|叙事技巧|电影剪辑)/u;
+
+function normalizeAcquiredItemKey(raw) {
+  let s = String(raw ?? '').normalize('NFKC').trim();
+  if (!s) return '';
+  s = s
+    .replace(/^(?:【?(?:获得(?:物品|材料|道具|战利品)?|战利品|采集所得|物品名称|物品|名称)】?\s*[:：]\s*)/u, '')
+    .replace(/^[《〈「『【\[("'“‘༺]+|[》〉」』】\]"'”’༻]+$/gu, '')
+    .replace(/\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册|捆|包|袋|盒|箱|只|条))?\s*$/u, '')
+    .replace(/\s*(?:（[^）]{1,18}）|\([^)]{1,18}\))\s*$/u, '')
+    .replace(/\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册|捆|包|袋|盒|箱|只|条))?\s*$/u, '')
+    .replace(/^[《〈「『【\[("'“‘༺]+|[》〉」』】\]"'”’༻]+$/gu, '')
+    .replace(/[\u3000\s]+/g, ' ')
+    .trim();
+  if (!s || /^(?:无|空|暂无|空无|未知|none|null|undefined|\$__META_EXTENSIBLE__\$)$/iu.test(s)) return '';
+  return s;
+}
+
+function dossierParserDecodeCardEntities(html) {
+  return String(html ?? '')
+    .replace(/&times;|&#215;|&#x0*d7;/gi, '×')
+    .replace(/&middot;|&#183;|&#x0*b7;/gi, '·')
+    .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
+function dossierParserHtmlToCardLines(html) {
+  const decoded = dossierParserDecodeCardEntities(html)
+    .replace(/<style\b[^>]*>[\s\S]*?(?:<\/style>|$)/gi, '\n')
+    .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script>|$)/gi, '\n')
+    .replace(/<\/?(?:div|p|li|tr|h[1-6]|header|section|article|br|hr|table|thead|tbody|dl|dt|dd)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  return decoded
+    .split(/\r?\n/)
+    .map(line => line.replace(/[\u3000\t ]+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+function dossierParserExtractCardLines(lines, { fromExplicitItemTag = false } = {}) {
+  if (!Array.isArray(lines) || !lines.length) return [];
+  const headSample = lines.slice(0, 6);
+  const fullText = lines.join(' | ');
+  if (headSample.some(line => DOSSIER_ITEM_MENU_HEADER_RE.test(line))) return [];
+  if (DOSSIER_ITEM_NON_RESOURCE_CARD_RE.test(fullText)) return [];
+  if (fromExplicitItemTag && /(?:售价|单价|价格)\s*[:：]?\s*\d+\s*(?:Z|FP|金币|银币|铜币)/iu.test(fullText) && !/(?:获得|入包|入手|采得|摘得|拾得|存入)/u.test(fullText)) {
+    const pricedLines = lines.filter(line => /\d+\s*(?:Z|FP|金币|银币|铜币)\b/iu.test(line));
+    if (pricedLines.length >= 2) return [];
+  }
+  const results = [];
+  const scanLimit = fromExplicitItemTag ? Math.min(lines.length, 8) : lines.length;
+  for (let i = 0; i < scanLimit; i++) {
+    const rawLine = lines[i];
+    if (/\d+\s*(?:Z|FP|金币|银币|铜币)\s*(?:\/|每|$)/iu.test(rawLine)) continue;
+    const strippedBadge = rawLine
+      .replace(/\s+(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*\S+.*$/u, '')
+      .trim();
+    const qtyMatch = /^(?:【?(?:获得(?:物品|材料|道具|战利品)?|战利品|采集所得|物品名称|物品|名称)】?\s*[:：]?\s*)?([^\r\n|｜:：×xX✕✖*=+\d][^\r\n|｜:：×xX✕✖*=]{1,27}?)\s*[×xX✕✖*]\s*(\d+)(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册|捆|包|袋|盒|箱|只|条))?$/u.exec(strippedBadge);
+    if (qtyMatch && Number(qtyMatch[2]) > 0) {
+      const candidate = normalizeAcquiredItemKey(qtyMatch[1]);
+      if (!candidate || DOSSIER_ITEM_STAT_NOISE_RE.test(candidate)) continue;
+      const nearby = lines.slice(i, i + 5).join(' | ');
+      if (DOSSIER_ITEM_NON_RESOURCE_CARD_RE.test(nearby)) continue;
+      if (fromExplicitItemTag || DOSSIER_ITEM_RESOURCE_BADGE_RE.test(nearby)) {
+        results.push(candidate);
+      }
+    }
+  }
+  if (!results.length && fromExplicitItemTag) {
+    const first = lines[0]
+      .replace(/\s+(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*\S+.*$/u, '')
+      .trim();
+    const second = lines[1] || '';
+    const hasSplitQty = /^[×xX✕✖*]\s*[1-9]\d*(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册))?$/u.test(second);
+    const hasBadgeOrSchema = hasSplitQty
+      || DOSSIER_ITEM_RESOURCE_BADGE_RE.test(lines.slice(0, 5).join(' | '))
+      || /^(?:品质|类型)\s*[:：]/u.test(second);
+    if (hasBadgeOrSchema && !/[:：|｜=<>。！？]/u.test(first)) {
+      const candidate = normalizeAcquiredItemKey(first);
+      if (candidate && Array.from(candidate).length <= 24 && !DOSSIER_ITEM_STAT_NOISE_RE.test(candidate)
+        && !/^(?:唯一|普通|优良|稀有|史诗|传说|神话|材料|消耗品|道具|植物|草药|炼金|物品详情|物品信息|获得物品)$/u.test(candidate)) {
+        results.push(candidate);
+      }
+    }
+  }
+  return results;
+}
+
+function dossierParserExtractPatchItems(updateVarXml) {
+  const out = [];
+  for (const patchMatch of String(updateVarXml ?? '').matchAll(/<JSONPatch\b[^>]*>([\s\S]*?)<\/JSONPatch\s*>/gi)) {
+    const rawJson = String(patchMatch[1] || '').trim();
+    if (!rawJson) continue;
+    let ops = null;
+    try { ops = JSON.parse(rawJson); } catch { ops = null; }
+    if (!Array.isArray(ops)) continue;
+    for (const opObj of ops) {
+      const op = String(opObj?.op || '').toLowerCase();
+      if (!['insert', 'add', 'replace', 'delta'].includes(op)) continue;
+      const pathMatch = /^\/(?:主角\/)?(?:背包|物品)\/([^/]+)(?:\/(数量|count|quantity))?$/u.exec(String(opObj?.path || ''));
+      if (!pathMatch) continue;
+      const itemKey = pathMatch[1].replace(/~1/g, '/').replace(/~0/g, '~').trim();
+      const countField = pathMatch[2] || '';
+      const val = opObj.value;
+      if (countField) {
+        if (!(Number(val) > 0)) continue;
+      } else {
+        if (val == null || val === false || val === 0 || val === '0') continue;
+        if (typeof val === 'number' && val <= 0) continue;
+        if (typeof val === 'object' && !Array.isArray(val)) {
+          const cnt = val.数量 ?? val.count ?? val.quantity;
+          if (cnt === 0 || cnt === '0' || cnt === false || (typeof cnt === 'number' && cnt <= 0)) continue;
+          const typ = String(val.类型 ?? val.type ?? '').trim();
+          if (/^(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地)$/u.test(typ)) continue;
+        }
+      }
+      const norm = normalizeAcquiredItemKey(itemKey);
+      if (norm) out.push(norm);
+    }
+  }
+  return out;
+}
+
+function extractAcquiredItemsFromMessage(rawText) {
+  const source = String(rawText ?? '');
+  if (!source || (!source.includes('<') && !source.includes('&lt;'))) return [];
+  const cleaned = source
+    .replace(DOSSIER_ITEM_STRIP_NOISE_RE, ' ')
+    .replace(DOSSIER_ITEM_ESCAPED_HIDDEN_RE, ' ');
+  const tokenRe = /<\/?([\w-]+)\b[^>]*(?:>|$)/g;
+  const stack = [];
+  let cursor = 0;
+  let visibleHtml = '';
+  const updateBlocks = [];
+  let updateStart = -1;
+  for (const token of cleaned.matchAll(tokenRe)) {
+    const rawTag = token[0];
+    const tag = String(token[1] || '').toLowerCase();
+    const normTag = tag.replace(/-/g, '_');
+    const isClose = rawTag.startsWith('</');
+    const isSelfClose = rawTag.endsWith('/>');
+    if (normTag === 'updatevariable') {
+      if (!stack.length) {
+        visibleHtml += cleaned.slice(cursor, token.index);
+        if (!isClose && !isSelfClose) {
+          stack.push(tag);
+          updateStart = token.index + rawTag.length;
+        }
+      } else if (isClose && stack[stack.length - 1] === tag) {
+        stack.pop();
+        if (!stack.length && updateStart >= 0) {
+          updateBlocks.push(cleaned.slice(updateStart, token.index));
+          updateStart = -1;
+        }
+      }
+      cursor = token.index + rawTag.length;
+      continue;
+    }
+    const inUpdate = stack.includes('updatevariable');
+    const isHidden = DOSSIER_ITEM_HIDDEN_TAG.test(normTag) || (normTag === 'analysis' && !inUpdate);
+    if (isHidden) {
+      if (!stack.length) visibleHtml += cleaned.slice(cursor, token.index);
+      if (isClose) {
+        if (stack[stack.length - 1] === tag) stack.pop();
+      } else if (!isSelfClose) {
+        stack.push(tag);
+      }
+      cursor = token.index + rawTag.length;
+      continue;
+    }
+    if (!stack.length) {
+      visibleHtml += cleaned.slice(cursor, token.index) + rawTag;
+    }
+    cursor = token.index + rawTag.length;
+  }
+  if (!stack.length) visibleHtml += cleaned.slice(cursor);
+
+  const gameBodies = [...visibleHtml.matchAll(/<gametxt\b[^>]*>([\s\S]*?)<\/gametxt\s*>/gi)];
+  const bodyHtml = gameBodies.length
+    ? gameBodies.map(m => m[1]).join('\n')
+    : visibleHtml.replace(/<\/?gametxt\b[^>]*>/gi, '\n');
+
+  const collected = [];
+  const itemTagRe = /<item_info\b[^>]*>([\s\S]*?)<\/item_info\s*>|&lt;item_info\b[^&]*&gt;([\s\S]*?)&lt;\/item_info\s*&gt;/gi;
+  let residualHtml = bodyHtml;
+  for (const match of bodyHtml.matchAll(itemTagRe)) {
+    const inner = match[1] ?? match[2] ?? '';
+    collected.push(...dossierParserExtractCardLines(dossierParserHtmlToCardLines(inner), { fromExplicitItemTag: true }));
+  }
+  residualHtml = residualHtml.replace(itemTagRe, '\n');
+  if (/<(?:div|span|section|article|table)\b/i.test(residualHtml) && DOSSIER_ITEM_RESOURCE_BADGE_RE.test(residualHtml)) {
+    collected.push(...dossierParserExtractCardLines(dossierParserHtmlToCardLines(residualHtml), { fromExplicitItemTag: false }));
+  }
+  for (const block of updateBlocks) {
+    collected.push(...dossierParserExtractPatchItems(block));
+  }
+  return [...new Set(collected.filter(Boolean))];
+}
+
+function matchAcquiredLoreEntries(rawItemNames, entries) {
+  const names = Array.isArray(rawItemNames) ? rawItemNames : [];
+  const list = Array.isArray(entries) ? entries : [];
+  if (!names.length || !list.length) return [];
+  const aliasMap = new Map();
+  const canonicalMap = new Map();
+  const suffixList = [];
+  for (const entry of list) {
+    if (!entry?.name || entry.disabled) continue;
+    for (const alias of (Array.isArray(entry.aliases) ? entry.aliases : [])) {
+      const normAlias = normalizeAcquiredItemKey(alias);
+      if (!normAlias) continue;
+      if (!aliasMap.has(normAlias)) aliasMap.set(normAlias, []);
+      aliasMap.get(normAlias).push(entry);
+      const glyphLen = Array.from(normAlias).length;
+      if (glyphLen >= 3 && /^[\u4e00-\u9fff·•]+$/u.test(normAlias)) {
+        suffixList.push({ key: normAlias, len: glyphLen, entry });
+      }
+    }
+    const normName = normalizeAcquiredItemKey(entry.name);
+    if (!normName) continue;
+    if (!canonicalMap.has(normName)) canonicalMap.set(normName, []);
+    canonicalMap.get(normName).push(entry);
+    const glyphLen = Array.from(normName).length;
+    if (glyphLen >= 3 && /^[\u4e00-\u9fff·•]+$/u.test(normName)) {
+      suffixList.push({ key: normName, len: glyphLen, entry });
+    }
+  }
+  suffixList.sort((a, b) => b.len - a.len);
+
+  const matched = [];
+  const seenEntries = new Set();
+  const addEntry = entry => {
+    if (entry && !seenEntries.has(entry)) {
+      seenEntries.add(entry);
+      matched.push(entry);
+    }
+  };
+  for (const raw of names) {
+    const norm = normalizeAcquiredItemKey(raw);
+    if (!norm) continue;
+    const exactHits = canonicalMap.get(norm) || aliasMap.get(norm);
+    if (exactHits?.length) {
+      exactHits.forEach(addEntry);
+      continue;
+    }
+    let bestLen = 0;
+    const bestEntries = new Set();
+    for (const cand of suffixList) {
+      if (bestLen > 0 && cand.len < bestLen) break;
+      if (norm.length <= cand.key.length || !norm.endsWith(cand.key)) continue;
+      const prefix = norm.slice(0, norm.length - cand.key.length);
+      if (!/^[\u4e00-\u9fff]{1,5}的?$/u.test(prefix)) continue;
+      if (/^(?:伪|假|仿|仿制|人造|并非|不是|克制|反)/u.test(prefix)) continue;
+      bestLen = cand.len;
+      bestEntries.add(cand.entry);
+    }
+    if (bestEntries.size === 1) {
+      addEntry([...bestEntries][0]);
+    }
+  }
+  return matched;
 }
 function readRecentSignalChat(source, msgId) {
   const rows = Array.isArray(source) ? source : source == null ? [] : [source];
@@ -15834,13 +16104,22 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       for (const entry of memoStorageBracketedLoreEntries(prose, state.entries, bracketSpec)) meet(entry);
     }
     if (state.enabled && collect && Number.isSafeInteger(msgId) && msgId >= 0) {
-      const inventory = new Set(turnCtx.statData?.inventoryItems || []);
-      if (inventory.size) for (const entry of state.entries) {
-        if (entry.disabled) continue;
-        const lit = creatureLitKeys(journal.fragmentLights[entry.codexId]);
-        for (const fragment of entry.fragments || []) {
-          if (fragment.group !== 'drop' || !inventory.has(fragment.name) || lit.includes(fragment.key)) continue;
-          events.push({ op: 'on', id: entry.codexId, key: fragment.key, floor: msgId });
+      const cardItems = assistant && latest === assistant
+        ? extractAcquiredItemsFromMessage(assistant.message ?? assistant.mes ?? '')
+        : [];
+      const rawAcquired = [...(turnCtx.statData?.inventoryItems || []), ...cardItems];
+      if (rawAcquired.length) {
+        const dropEntries = [];
+        for (const entry of state.entries) {
+          if (entry.disabled) continue;
+          const lit = creatureLitKeys(journal.fragmentLights[entry.codexId]);
+          for (const fragment of entry.fragments || []) {
+            if (fragment.group !== 'drop' || !fragment.name || lit.includes(fragment.key)) continue;
+            dropEntries.push({ name: fragment.name, entry, fragment });
+          }
+        }
+        for (const hit of matchAcquiredLoreEntries(rawAcquired, dropEntries)) {
+          events.push({ op: 'on', id: hit.entry.codexId, key: hit.fragment.key, floor: msgId });
         }
       }
       if (events.length !== journalEvents.length) journal = replayCreatureJournal(events, state.entries);
@@ -16684,6 +16963,57 @@ function parseW3ResourceEntries(rows) {
     byId: Object.fromEntries([...plants, ...materials].map(entry => [entry.id, entry])) };
 }
 
+const FLORA_PLANT_APPROACH_VERB_RE = /靠近|接近|走近|凑近|上前|近前|细看|仔细(?:查看|观察|辨认|打量)|查看|观察|辨认|拨开|采摘|采集|采下|采收|摘下|摘取|摘走|去摘|伸手摘|拔起|拔下|挖出|挖取|折下|剪取|剪下|收入囊中|收进(?:背包|行囊)/u;
+const FLORA_PLANT_APPROACH_NEG_RE = /(?:不是|不会|不想|不要|不去|不再|不敢|不打算|不必|不能|不宜|不|别|勿|避免|拒绝|绕开|避开|放弃)(?:再|继续|贸然|去|上前|伸手)?(?:靠近|接近|走近|凑近|上前|近前|细看|查看|观察|辨认|拨开|采摘|采集|采下|采收|摘|拔|挖|折|剪|收)/u;
+const FLORA_PLANT_TARGET_NOUN_RE = /植物|植株|草药|药草|奇花|异草|花草|野草|小草|蕨草|小蕨|蕨类|蕨叶|藤蔓|苦藤|苔藓|菌菇|幻菌|蘑菇|浆果|花朵|花苞|叶片|嫩叶|根茎|药材|(?:那|这|远处|石缝|岩缝|石壁|水边|林间|地上|崖边)[^。！？；\n，]{0,10}(?:株|丛|簇|朵|棵|片)/u;
+const FLORA_PLANT_FALSE_TARGET_RE = /草帽|草鞋|草席|草垛|草稿|草率|草案|草图|火花|水花|浪花|雪花|泪花|眼花|花钱|花费/u;
+
+function floraMaterialHasPlantApproachIntent(text, entry) {
+  const input = String(text || '').trim();
+  if (!input || /^(?:\/|[（(]\s*ooc)/iu.test(input)) return false;
+  const names = [entry?.name, ...(Array.isArray(entry?.aliases) ? entry.aliases : [])]
+    .map(v => String(v || '').trim()).filter(Boolean);
+  return input.split(/[。！？；\n，,]+/).some(clause => {
+    const trimmed = clause.trim();
+    if (!trimmed || /^(?:\/|[（(]\s*ooc)/iu.test(trimmed) || FLORA_PLANT_APPROACH_NEG_RE.test(trimmed)) return false;
+    if (!FLORA_PLANT_APPROACH_VERB_RE.test(trimmed)) return false;
+    if (names.some(n => trimmed.includes(n))) return true;
+    const cleaned = trimmed.replace(FLORA_PLANT_FALSE_TARGET_RE, '');
+    return FLORA_PLANT_TARGET_NOUN_RE.test(cleaned);
+  });
+}
+
+function floraMaterialResolveTurnUserContext(turnCtx) {
+  const chat = Array.isArray(turnCtx?.chat) ? turnCtx.chat : [];
+  const latest = chat.at(-1);
+  if (latest && hostIsCompletedChatMessage(latest) && hostIsUserMessage(latest)) {
+    const floor = Number(latest.message_id ?? latest.msgId ?? latest.id ?? turnCtx?.msgId);
+    return {
+      floor: Number.isSafeInteger(floor) ? floor : 0,
+      text: String(latest.message ?? latest.mes ?? turnCtx?.userText ?? turnCtx?.recentUserTexts?.[0] ?? '')
+    };
+  }
+  if (latest && hostIsCompletedAssistant(latest)) {
+    for (let i = chat.length - 2; i >= 0; i--) {
+      const row = chat[i];
+      if (!row || !hostIsCompletedChatMessage(row)) continue;
+      if (hostIsCompletedAssistant(row)) return null;
+      if (hostIsUserMessage(row)) {
+        const rawFloor = Number(row.message_id ?? row.msgId ?? row.id);
+        const fallbackFloor = Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId - 1 : -1;
+        return {
+          floor: Number.isSafeInteger(rawFloor) && rawFloor >= 0 ? rawFloor : fallbackFloor,
+          text: String(row.message ?? row.mes ?? '')
+        };
+      }
+    }
+    return null;
+  }
+  const direct = String(turnCtx?.userText || turnCtx?.recentUserText || turnCtx?.recentUserTexts?.[0] || '');
+  if (!direct) return null;
+  return { floor: Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId : 0, text: direct };
+}
+
 function createMaterialDomain() {
   const persistence = createW3ResourcePersistence('material', 'seen');
   const replaySeen = persistence.journalReducer;
@@ -16692,7 +17022,8 @@ function createMaterialDomain() {
     if (event?.op === 'worldAppear') return state;
     const seen = replaySeen(state, event);
     if (event?.domain !== 'material' || !event.entryId || !Number.isSafeInteger(event.floor)) return seen;
-    const keys = event.op === 'near' ? ['appearance', 'growth'] : event.op === 'booksInfo' && event.key ? [event.key] : [];
+    const keys = (event.op === 'near' || event.op === 'acquire') ? ['appearance', 'growth']
+      : event.op === 'booksInfo' && event.key ? [event.key] : [];
     const sections = { ...state.sectionFloors?.[event.entryId] };
     const missing = keys.filter(key => !Object.hasOwn(sections, key));
     if (!missing.length) return seen;
@@ -16731,18 +17062,47 @@ function createMaterialDomain() {
       const rows = Array.isArray(evalResult?.pickedIds) ? evalResult.pickedIds :
         (Array.isArray(evalResult?.all) ? evalResult.all.filter(row => row?.picked || row?.selected).map(row => row.id) : []);
       const entries = (catalog?.all || []).filter(entry => (entry?.subkind === 'plant' ? plantOn : materialOn));
-      const inventory = turnCtx.statData?.inventoryItems || [];
-      const index = memoStorageLoreNameIndex(entries);
-      const held = inventory.flatMap(name => index.get(name) || []);
+      const plantIdSet = new Set((catalog?.plants || []).map(entry => floraMaterialEntryId(entry, 'plant')));
       const latest = turnCtx.chat?.at(-1);
-      const prose = hostIsCompletedAssistant(latest) ? memoStorageExtractNarrativeBody(latest.message ?? latest.mes ?? '') : '';
+      const rawLatest = hostIsCompletedAssistant(latest) ? String(latest.message ?? latest.mes ?? '') : '';
+      const cardItems = rawLatest ? extractAcquiredItemsFromMessage(rawLatest) : [];
+      const held = matchAcquiredLoreEntries([...(turnCtx.statData?.inventoryItems || []), ...cardItems], entries);
+      const prose = rawLatest ? memoStorageExtractNarrativeBody(rawLatest) : '';
       const mentioned = memoStorageBracketedLoreEntries(prose, entries, turnCtx.prefs?.weatherBracket);
       const known = new Set(journalState?.seen || []);
-      const discoveries = [...held, ...mentioned].map(entry => floraMaterialEntryId(entry, entry.subkind || entry.domain)).filter(id => !known.has(id));
+      const hasPlantAppearance = id => Object.hasOwn(journalState?.sectionFloors?.[id] || {}, 'appearance');
       const delivered = commitDelivery === false ? [] : rows;
-      const record = entryId => ({ domain: 'material', entryId, slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
-        siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null, originFloor: turnCtx.msgId });
-      return [...[...new Set([...delivered, ...discoveries])].filter(id => typeof id === 'string' && id).map(record),
+      const primaryOps = new Map();
+      for (const id of delivered) {
+        if (typeof id === 'string' && id) primaryOps.set(id, null);
+      }
+      for (const entry of mentioned) {
+        const id = floraMaterialEntryId(entry, entry.subkind || entry.domain);
+        if (typeof id === 'string' && id && !known.has(id) && !primaryOps.has(id)) primaryOps.set(id, null);
+      }
+      for (const entry of held) {
+        const id = floraMaterialEntryId(entry, entry.subkind || entry.domain);
+        if (typeof id !== 'string' || !id) continue;
+        if (plantIdSet.has(id)) {
+          if (!known.has(id) || !hasPlantAppearance(id)) primaryOps.set(id, 'acquire');
+        } else if (!known.has(id)) {
+          if (!primaryOps.has(id)) primaryOps.set(id, null);
+        }
+      }
+      if (plantOn) {
+        for (const id of (evalResult?.autoNearPlantIds || [])) {
+          if (typeof id === 'string' && id && !hasPlantAppearance(id)) primaryOps.set(id, 'near');
+        }
+      }
+      const record = (entryId, op) => ({
+        domain: 'material',
+        entryId,
+        slot: Number.isSafeInteger(turnCtx.slot) ? turnCtx.slot : null,
+        siteKey: typeof turnCtx.siteKey === 'string' ? turnCtx.siteKey : null,
+        originFloor: turnCtx.msgId,
+        ...(op ? { op, ...(op === 'near' ? { imageUnmasked: true } : {}) } : {})
+      });
+      return [...Array.from(primaryOps, ([id, op]) => record(id, op)),
         ...(plantOn ? (evalResult?.plantAppearances || []).map(entryId => ({ ...record(entryId), op: 'worldAppear' })) : []),
         ...(plantOn ? (evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }]) : [])];
@@ -16758,6 +17118,25 @@ function createMaterialDomain() {
       const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
       const nearIds = plantOn ? new Set(journalEvents.filter(event => event.op === 'near' && !history.some(row =>
         row.generated === true && row.msgId > event.floor && row.msgId < turnCtx?.msgId)).map(event => event.entryId)) : new Set();
+      const autoNearIds = new Set();
+      if (plantOn) {
+        const userCtx = floraMaterialResolveTurnUserContext(turnCtx);
+        const curRegion = String(impactSiteKey(envView.location) || '').split('/')[0] || '';
+        if (userCtx && userCtx.text && Number.isSafeInteger(userCtx.floor)) {
+          for (const ev of journalEvents) {
+            if (ev?.op !== 'worldAppear' || !ev.entryId || nearIds.has(ev.entryId)) continue;
+            if (!Number.isSafeInteger(ev.floor) || userCtx.floor <= ev.floor || userCtx.floor - ev.floor > 4) continue;
+            if (Object.hasOwn(journalState?.sectionFloors?.[ev.entryId] || {}, 'appearance')) continue;
+            const evRegion = typeof ev.siteKey === 'string' ? ev.siteKey.split('/')[0] : '';
+            if (curRegion && evRegion && curRegion !== evRegion) continue;
+            const candidatePlant = (catalog?.plants || []).find(item => !item.disabled && floraMaterialEntryId(item, 'plant') === ev.entryId);
+            if (candidatePlant && floraMaterialHasPlantApproachIntent(userCtx.text, candidatePlant)) {
+              nearIds.add(ev.entryId);
+              autoNearIds.add(ev.entryId);
+            }
+          }
+        }
+      }
       const creatureOutput = upstream.creature || {};
       const creatureCatalog = floraMaterialRows(upstream.creature?.catalog || signalCtx?.creatureCatalog || catalog?.creatures);
       const pickedCreatureIds = [creatureOutput.pickedId, creatureOutput.revealedId, ...(creatureOutput.revealedIds || []), ...(signalCtx?.creaturePickedIds || [])].filter(Boolean);
@@ -16789,6 +17168,10 @@ function createMaterialDomain() {
       const plantAppearances = plantOn ? disclosure.worldAppear.map(entry => floraMaterialEntryId(entry, 'plant')) : [];
       const plantDisclosures = plantOn ? disclosure.booksInfo.map(({ entry, key }) => ({ entryId: floraMaterialEntryId(entry, 'plant'), key })) : [];
       const sectionFloors = { ...journalState?.sectionFloors };
+      for (const nearId of autoNearIds) {
+        const floorVal = Number.isSafeInteger(turnCtx?.msgId) ? turnCtx.msgId : 0;
+        sectionFloors[nearId] = { appearance: floorVal, growth: floorVal, ...sectionFloors[nearId] };
+      }
       for (const { entryId, key } of plantDisclosures) {
         sectionFloors[entryId] = { ...sectionFloors[entryId], [key]: sectionFloors[entryId]?.[key] ?? turnCtx.msgId };
       }
@@ -16798,7 +17181,7 @@ function createMaterialDomain() {
       const { wildAppearChance, totalWeight } = resources.plantPoolSummary;
       const plantFar = plantOn && rand01(rollKey) < wildAppearChance
         ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), totalWeight)?.entry : null;
-      return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar};
+      return {...resources, pickedIds, resourceIntent:intent, plantAppearances, plantDisclosures, sectionFloors, plantNear, plantFar, autoNearPlantIds: [...autoNearIds]};
     },
     evaluateSilent: () => buildRegionalResources({ policy: { enabled: false } })
   };
@@ -23618,8 +24001,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           .map(entry => w3EntryRef(entry, 'creature', 'plant')),
         ...deliveredBookIds.map(entryId => ({ domain: 'book', entryId }))
       ].filter(Boolean);
+      const nearPlantRefSet = new Set((resources.plantNear || []).map(item => w3EntryRef(item, 'creature', 'plant')?.entryId).filter(Boolean));
       const access = (entry, ref) => ref?.subkind === 'plant'
-        ? { unlocked: journals[resourceId]?.state?.seen?.includes(ref.entryId), litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
+        ? { unlocked: Boolean(journals[resourceId]?.state?.seen?.includes(ref.entryId) || nearPlantRefSet.has(ref.entryId)),
+          litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
         : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
       const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || []);
       const plantFar = resources.plantFar;
@@ -50401,8 +50786,12 @@ function createCreatureCodexPage(ctx) {
       || view.browseAll
       || Boolean(peekView.target && pageState?.peek?.image)
     );
+    const livePlantCodex = view._selectedKind === 'plant'
+      ? (awLoreCachedDomainCodex(baseCtx.opts?.api, 'plant', null) || awLoreCachedDomainCodex(baseCtx.opts?.api, 'material', null) || {})
+      : null;
     const canKeepUnlockedPlant = view._selectedKind === 'plant' && Boolean(
-      UI?.plantManualUnlocked?.[image.id]
+      livePlantCodex?.imageUnmasked?.[image.id]
+      || UI?.plantManualUnlocked?.[image.id]
       || view.browseAll
       || peekView.image
     );
@@ -63386,7 +63775,7 @@ const BUILT_IN_CHANGELOG_V155 = [
   '',
   '一、图鉴与点亮卡响应大幅提升：复用对外冻结 DTO 与共享引用，结合世界书扫描和披露索引缓存，避免点击图鉴点亮条时重复全量深拷贝与同步重绘整页 HUD；移除易被浏览器扩展悬停误触的卡片内联事件，改用统一委托与轻路径跳转，点开图鉴从十余秒降至毫秒级。',
   '',
-  '二、远景发现卡交互全面补全：修复翻面读取远景钩子时意外显示 [object Object] 的问题，翻面时会按当前天气与现场事件动态刷新远景描述；循迹近观与拨雾一探究竟不再提前掀开立绘剪影，改为可随时二次点击撤销的下轮近观预约；预约后自动将防剧透行动引导短句写入酒馆输入框，未解锁绝不泄露真名，撤销时精准撤回引导句并完整保留玩家自写文字。',
+  '二、远景发现卡交互全面补全：修复翻面读取远景钩子时意外显示 [object Object] 的问题，翻面时会按当前天气与现场事件动态刷新远景描述；循迹近观与上前细看不再提前掀开立绘剪影，改为可随时二次点击撤销的下轮近观预约；预约后自动将防剧透行动引导短句写入酒馆输入框，未解锁绝不泄露真名，撤销时精准撤回引导句并完整保留玩家自写文字。',
   '',
   '三、生态披露、地理与资源制作台统一升级：统一生态、魔物雷达与近郊定位呈现，完善 V2.2 地理规范中的 13 大区、53 子区与 208 细分节点，并加固启动期版本检查与更新红点检测；补全植物与材料制作台的结构化 XSM 规则编辑与校验，统一五大域声明式注册和快插拔架构，收紧虚拟蓝灯唤醒、伴生轨门控与披露账本回滚一致性。',
   '',
@@ -63423,7 +63812,7 @@ const BUILT_IN_CHANGELOG_V155 = [
   '## v2.1.0 植物入池与渐进揭露双卡片 · 推荐搭配菲欧娜实时星历 · 材料静态化与随文小窗回归 · 热更新防回退（兼容散装与 5 合 1 总集世界书）',
   '',
   '### 1. 植物并入随机刷新池 · 远景发现卡片与图鉴渐进解锁双卡片',
-  '植物正式与魔物一同加入野外随机刷新池。旅途中偶遇未曾谋面的魔物或奇异植物时，正文只会出现自然的远景掠影，并在聊天界面呈现一张羊皮卷发现卡片：未揭晓真容的配图以黑影遮罩展示，点击卡片即可翻面阅读世界书原汁原味的远景描述，点击下方的循迹近观或拨雾一探究竟按钮即可在下一轮靠近细看并揭开黑影。',
+  '植物正式与魔物一同加入野外随机刷新池。旅途中偶遇未曾谋面的魔物或奇异植物时，正文只会出现自然的远景掠影，并在聊天界面呈现一张羊皮卷发现卡片：未揭晓真容的配图以黑影遮罩展示，点击卡片即可翻面阅读世界书原汁原味的远景描述，点击下方的循迹近观或上前细看按钮即可在下一轮靠近细看并揭开黑影。',
   '',
   '当你在剧情中真正接触、观察或交手并了解到某只魔物或植物的外观特征、习性或能力时，正文中会浮现精巧的图鉴记录更新条幅，逐项点亮对应图鉴小标题；发现卡片与解锁条幅仅在画面显示层呈现，绝不污染后续对话记录，删楼或重骰时全图鉴进度也会分毫不差地自动回退。',
   '',
@@ -65656,10 +66045,10 @@ function createTextFloatDisclosureRenderer(deps) {
       const displayName = unlocked ? (entry.name || cleanName) : `??? · ${categoryText}`;
       const nearPending = isNearInspectionPending(entry.name || cleanName, floorNum);
       const nearPrompt = unlocked
-        ? (isPlant ? `上前拨雾靠近查看「${entry.name || cleanName}」` : `循迹靠近查看「${entry.name || cleanName}」`)
-        : (isPlant ? `上前拨雾靠近查看远处那株${categoryText}` : `循迹靠近查看远处那道${categoryText}的身影`);
-      const btnLabel = isPlant ? '拨雾一探究竟' : '循迹近观';
-      const footHint = isPlant ? '上前拨看将在下一轮揭示植株细节' : '循声靠近将在下一轮揭示近距面貌';
+        ? (isPlant ? `上前靠近查看「${entry.name || cleanName}」` : `循迹靠近查看「${entry.name || cleanName}」`)
+        : (isPlant ? `上前靠近查看远处那株${categoryText}` : `循迹靠近查看远处那道${categoryText}的身影`);
+      const btnLabel = isPlant ? '上前细看' : '循迹近观';
+      const footHint = isPlant ? '上前细看将在下一轮揭示植株细节' : '循声靠近将在下一轮揭示近距面貌';
       const hasImage = Boolean(rawImg);
       const stageHtml = hasImage
         ? `<div class="aw-appear-stage">
@@ -69548,7 +69937,11 @@ function createTextFloatController(host, options) {
         }
         if (keys.includes('bookShop') || keys.includes('codex')) {
           if (TF.doc && typeof TF.doc.querySelectorAll === 'function') {
+            const liveMatcher = keys.includes('codex') ? buildCatalogMatcher() : null;
             TF.doc.querySelectorAll('.mes_text').forEach(mt => {
+              if (keys.includes('codex') && (mt.getAttribute?.('data-aw-disclosure-sig') || mt.querySelector?.('[data-aw-disclosure-injected="1"]'))) {
+                renderDisclosureCardsInMesText(mt, liveMatcher, false);
+              }
               if (mt.getAttribute?.('data-aw-book-shelf-sig') || mt.querySelector?.('[data-aw-book-shelf="1"]')) {
                 renderBookShelfCardsInMesText(mt, false);
               }
