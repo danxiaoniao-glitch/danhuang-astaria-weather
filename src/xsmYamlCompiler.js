@@ -616,7 +616,7 @@ const xsmW3Fields={
   terrain:['出现地貌','栖息地貌','栖息地','常见地带'], months:['时令','适用月份','适用月份范围'],
   periods:['出现时段','触发时段','活动时段','显现时机','时段'], sky:['天色前提'],
   geo:['出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带','排除大区','排除子区','排除城市/区域','排除地点'],
-  weather:['天象层级','气象层级','气象图标','图标','三维约束'],
+  weather:['天象层级','气象层级','气象图标','图标','三维约束','出现日期','星期','时刻','出现时间'],
   phenology:['现象分类','现象性质','现象烈度','现象归卷','关联趋势','出现日期','星期','时刻','出现时间','现象组'],
   creature:['作息偏好','三维偏好','体型档位','食性角色','社会习性'],
   resource:['稀有权重','基础权重','权重','来源生物','关联来源','影响','品质与层级'],
@@ -690,6 +690,22 @@ function xsmYamlNormalizeW3(rows,domain,effectiveGeo,{report,unknown,readInterva
     const tier=first('天象层级','气象层级'),icon=first('气象图标','图标');
     put(tier,'天象层级',['tier'],enumValue(tier,WEATHER_TIER_CODES));
     put(icon,'图标',['iconLabel'],text(icon));
+    const appearDateRow=first('出现日期'),appearWeekdayRow=first('星期'),appearClockRow=first('时刻'),appearTimeRow=first('出现时间');
+    for(const [row,label,targetKey,kind,tip] of [
+      [appearDateRow,'出现日期','appearDateText','scheduleDate','例如 8月、11~1月 或 3月1日、6月1日（每月1–30日）。'],
+      [appearWeekdayRow,'星期','appearWeekdayText','scheduleWeekday','例如 周六、周日 或 星期一~星期五。'],
+      [appearClockRow,'时刻','appearClockText','scheduleClock','例如 [14:00, 16:00] 或 14:00-16:00。'],
+      [appearTimeRow,'出现时间','appearTimeText','scheduleLegacy','建议拆分为「出现日期」「星期」「时刻」字段。']
+    ]){
+      const val=text(row);
+      if(!row||!val)continue;
+      const parsed=xsmYamlValidateSchedule(kind,val);
+      if(!parsed||!parsed.valid){
+        report('INVALID_APPEAR_SCHEDULE',row,label,parsed?.error||`「${label}」格式无效。`,tip);
+      }else{
+        put(row,label,['time',targetKey],val,'gate');
+      }
+    }
   }else if(domain==='phenology'){
     const valence=first('现象分类','现象性质'),severity=first('现象烈度'),volume=first('现象归卷'),trend=first('关联趋势'),
       appearDateRow=first('出现日期'),appearWeekdayRow=first('星期'),appearClockRow=first('时刻'),appearTimeRow=first('出现时间'),groupRow=first('现象组');

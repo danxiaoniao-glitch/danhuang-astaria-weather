@@ -3,7 +3,7 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xs
   xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet, stripXsmRuleSectionsForProse, splitEntrySections } = require('./xsmYamlCompiler');
 const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule, readSignalValue } = require('./domainSignals');
 const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry, readLoreDossier, parseMonths } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { parseW3ResourceEntries } = require('./floraMaterialPool');
@@ -213,7 +213,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     if (!Object.hasOwn(specs, id)) return Boolean(entryPrefix && title.startsWith(entryPrefix));
     // A tagged instruction can contain a complete example dossier; its body cannot opt it into an import.
-    const untagged = !title.startsWith('[');
+    const untagged = !title.startsWith('[') || (title.startsWith('[DLC][玩法机制]') && worldbookHasManagedKey(raw));
     const classification = classifyWorldbookEntry(raw, { allowDossierFallback: untagged });
     if (classification) return (classification.subkind === 'plant' ? 'plant' : classification.domain) === id && classification.role === 'entry';
     return Boolean(entryPrefix && title.startsWith(entryPrefix)) || (!raw?._isPackedBlock && untagged);

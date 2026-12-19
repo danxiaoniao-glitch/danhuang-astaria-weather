@@ -37,8 +37,18 @@ test('all catalog modules load and expose central static values', () => {
   assert.deepEqual(authoring.listCatalogFieldSlots('celestial'), []);
   assert.equal(signals.PHENO_SLOT_LABELS.heat, '炽暖');
   assert.equal(environment.SANCTUARY_TEXT_DEFAULTS.securityCue, '结界内平静');
-  assert.deepEqual(Object.keys(titles).sort(), ['isStructuredWorldbookTitle', 'readWorldbookRowTitle', 'worldbookDlcTitle']);
-  for (const name of Object.keys(titles)) assert.equal(typeof titles[name], 'function', name);
+  assert.deepEqual(Object.keys(titles).sort(), [
+    'WORLDBOOK_MANAGED_KEYS',
+    'isStructuredWorldbookTitle',
+    'readWorldbookPackFirstLineHeader',
+    'readWorldbookRowTitle',
+    'worldbookDlcTitle',
+    'worldbookHasManagedKey'
+  ]);
+  assert.ok(Array.isArray(titles.WORLDBOOK_MANAGED_KEYS) && Object.isFrozen(titles.WORLDBOOK_MANAGED_KEYS));
+  for (const name of Object.keys(titles).filter(key => key !== 'WORLDBOOK_MANAGED_KEYS')) {
+    assert.equal(typeof titles[name], 'function', name);
+  }
 });
 
 test('remaining domain re-exports retain the same catalog object references', () => {

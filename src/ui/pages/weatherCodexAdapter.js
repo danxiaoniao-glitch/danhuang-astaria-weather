@@ -135,6 +135,16 @@ function weatherCodexAdapterPageDefinition(ctx) {
         probFrac: active ? 1 : 0, badgeText: active ? '周期显现 · 全域生效 100%' : '周期显现'
       };
     }
+    if (schedKind === 'guaranteed_scene') {
+      const probFrac = (d.pureChassis || d.domainEnabled === false || d.mutedSet.has(entry.name))
+        ? 0 : weatherCodexAdapterProbability(d.candMap[entry.name]);
+      const active = probFrac > 0;
+      return {
+        isGlobalActive: active, isFixedCycle: false, isGuaranteedScene: true, isCodexOnly: false,
+        inHerePool: active, probFrac,
+        badgeText: `本区概率 ${formatEncounterPercent(probFrac)}`
+      };
+    }
     if (d.pureChassis || d.domainEnabled === false || d.mutedSet.has(entry.name)) {
       return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
     }
@@ -411,9 +421,11 @@ function weatherCodexAdapterPageDefinition(ctx) {
         const revealed = peekView.isRevealed;
         const status = rowStatus(entry, d);
         const tier = weatherCodexAdapterTierNames[entry.tier] || formatCodexEntryIdentity(entry, 'weather', false).macroCategory || '天象';
+        const isGuaranteedMasked = !revealed && Boolean(status.isGuaranteedScene || entry.scheduleKind === 'guaranteed_scene' || entry.admission?.scheduleKind === 'guaranteed_scene');
         return {
           id: entry.name, pickAttrName: 'data-aw-cx-pick', pickAttrValue: entry.name, active: isSel,
           locked: !revealed, muted: d.mutedSet.has(entry.name),
+          ...(isGuaranteedMasked ? { extraClass: 'aw-codex-item--guaranteed-masked', extraAttrs: 'data-aw-guaranteed-masked="1"' } : {}),
           iconHtml: renderWeatherIcon(revealed ? entry.iconKey : 'cloudy', UI.iconMode, 15),
           title: revealed ? entry.name : `??? · 未知${tier}`, subtitle: `[${tier}]`,
           badgeHtml: `<span class="aw-tag-pill"${status.isCodexOnly ? ' data-aw-admission-badge="codex_only"' : status.isFixedCycle ? ' data-aw-schedule-kind="fixed_cycle"' : ''}>${esc(status.badgeText)}</span>`,

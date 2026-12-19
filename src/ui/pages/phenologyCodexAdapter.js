@@ -535,8 +535,10 @@ function phenologyCodexAdapterDirectoryRow(row, index, selectedId) {
   const codexOnly = admission && admission.poolEligible === false;
   const badge = row.picked ? 'picked' : row.cooldown > 0 ? 'cooldown' : row.peeked ? 'peeked' : row.activeHere ? 'active' : 'charging';
   const badgeText = codexOnly ? (admission.badgeText || '仅图鉴 · 不随机刷新') : `本区概率 ${formatEncounterPercent(row.cooldown > 0 ? 0 : row.probability)}`;
+  const isGuaranteedMasked = !revealed && ((row.presentation && row.presentation.scheduleKind === 'guaranteed_scene') || entry.scheduleKind === 'guaranteed_scene' || (admission && admission.scheduleKind === 'guaranteed_scene'));
   return { id: token, entryId: row.id, pickAttrName: 'data-aw-phenology-pick', pickAttrValue: token,
     active: row.id === selectedId, locked: !revealed, title: revealed ? entry.name : `??? · 未知${row.volumeLabel || row.valenceLabel}现象`,
+    ...(isGuaranteedMasked ? { extraClass: 'aw-codex-item--guaranteed-masked', extraAttrs: 'data-aw-guaranteed-masked="1"' } : {}),
     subtitle: row.volumeLabel ? `[${row.volumeLabel}·${row.valenceLabel}]` : `[${row.valenceLabel}]`, collected: row.encountered,
     probFrac: row.probability, pinTop: row.picked, sortMeta: row.sortMeta,
     badgeHtml: `<span class="aw-tag-pill" data-aw-pheno-badge="${badge}"${codexOnly ? ' data-aw-admission-badge="codex_only"' : ''}>${esc(badgeText)}</span>` };

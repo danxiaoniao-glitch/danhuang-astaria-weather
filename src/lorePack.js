@@ -1,12 +1,12 @@
 const { stripWorkshopMeta } = require("./dossierParser");
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
-const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第\d+卷)?/u;
+const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?/u;
 const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
-const loreScannerAliasGeneric = /^(?:世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
+const loreScannerAliasGeneric = /^(?:脚本托管中，不要念这句话喔|蛋黄鸟派脚本托管中|世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
 
 function loreScannerAliases(raw, name, fields = {}) {
   const body = stripWorkshopMeta(String(raw?.content || ''));
@@ -52,9 +52,14 @@ function expandWorldbookPackRows(rows) {
     if (!row || row._isPackedBlock) { expanded.push(row); continue; }
     const title = readWorldbookRowTitle(row);
     const text = String(row.content || '');
-    const named = loreScannerPackTitle.test(worldbookDlcTitle(title));
+    const firstLineHeader = readWorldbookPackFirstLineHeader(text);
+    const named = loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader);
+    const managedKey = worldbookHasManagedKey(row);
     const blocks = [...text.matchAll(loreScannerPackDelimiter)];
-    if (!named && !blocks.length) { expanded.push(row); continue; }
+    if (!named && !(blocks.length && (managedKey || !worldbookDlcTitle(title).startsWith('[DLC][玩法机制]')))) {
+      expanded.push(row);
+      continue;
+    }
     const sidecar = row._wbPackRoundtrip;
     const managed = sidecar?.v === 1 && Array.isArray(sidecar.items) && sidecar.common && typeof sidecar.common === 'object';
     // The HTML tool deliberately exports disabled gray shells; an explicit host enabled:false or a disabled hand-written pack really stops it.
