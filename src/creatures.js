@@ -195,21 +195,27 @@ function creaturePublicHabitat(fields) {
 }
 
 // Only the designated public fields, never the dossier body, hidden fragments or usage prose.
-function ecologyPublicFeature(entry) {
+function ecologyPublicFeature(entry, options = {}) {
   const fields = entry.fields || {};
   const plant = entry.subkind === 'plant';
+  const compact = options?.compact === true;
   const definition = fields['核心定义'] || entry.definition;
   const appearance = extractPublicAppearance(entry, { anonymous: false }) || fields['景象'];
-  const limit = plant ? 64 : 80;
-  for (const field of plant ? [appearance, definition] : [definition, appearance]) {
+  const limit = compact ? 30 : (plant ? 64 : 80);
+  const candidates = compact ? [definition, appearance] : (plant ? [appearance, definition] : [definition, appearance]);
+  for (const field of candidates) {
     const text = String(field || '').trim();
     if (!text || /^(?:无|未知|暂无|[-—]+)$/.test(text)) continue;
     const clauses = text.split(/[；;。\n]/).filter(clause => clause && !/(?:材料价值|弱点|掉落物|特殊能力|特性与用途|药用|剥开|切开|研磨|服用|入药|烘烤|[<>])/.test(clause));
     const clean = clauses.join('；').replace(/\s+/g, ' ').trim();
     if (!clean) continue;
+    if (compact) {
+      const firstClause = clean.split(/[，,；]/)[0]?.trim() || '';
+      if (firstClause.length >= 10 && firstClause.length <= limit) return firstClause;
+    }
     if (clean.length <= limit) return clean;
     const parts = clean.split(/(?<=[，,；])/);
-    const nature = !plant && parts.find(part => /庇护|共生|守序|亲人|温顺|护佑/.test(part));
+    const nature = !compact && !plant && parts.find(part => /庇护|共生|守序|亲人|温顺|护佑/.test(part));
     let brief = '';
     for (const part of parts) {
       if ((brief + part + (nature && !brief.includes(nature) && part !== nature ? nature : '')).length > limit) break;
@@ -440,8 +446,10 @@ function parseCreatureEntries(entries) {
     const normalizedTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const title = loreCreatureTitle(normalizedTitle);
     const event = EVENT_TITLE.exec(normalizedTitle);
+    const hasManagedKey = !event && !title ? worldbookHasManagedKey(raw) : false;
+    if (!event && !title && !hasManagedKey) continue;
     const classificationInfo = classifyWorldbookEntry(raw);
-    const managedMonster = !event && !title && worldbookHasManagedKey(raw) && classificationInfo?.domain === 'creature' && classificationInfo.subkind === 'monster';
+    const managedMonster = !event && !title && hasManagedKey && classificationInfo?.domain === 'creature' && classificationInfo.subkind === 'monster';
     if (!event && !title && !managedMonster) continue;
     const w3Entity = classificationInfo?.domain === 'creature' ? w3ReadEntity(raw, classificationInfo) : null;
     const legacy=readAstariaRuleBlock(raw.content,'creature-rules');

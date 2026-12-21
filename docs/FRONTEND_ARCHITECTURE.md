@@ -1,7 +1,7 @@
 # 阿斯塔利亚前端设计架构工程书
 
-文档版本：2.2.2
-适用发布基线：脚本 `2.2.2`（配套世界书基线 `2.2.0`、最低兼容 `2.0.0`），以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+文档版本：2.2.3
+适用发布基线：脚本 `2.2.3`（配套世界书基线 `2.2.0`、最低兼容 `2.0.0`），以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）与 `build.js` 生成的 `version.json`，不从公告标题推导；`package.json.version` 由正式构建自动同步。
 适用对象：所有参与前端设计、开发、重构与验收的工程师与模型。
 
@@ -48,7 +48,7 @@
 | | `src/ui/units/loreDomainCacheUnit.js` / `loreArticleUnit.js` | 316 / 1354 | 域读缓存与自定义域排版（`loreDomainCacheUnit`）+ 统一详情卡七槽内核（`loreArticleUnit`，已移除 `stripOccultClause` 死代码） |
 | | `src/ui/units/textFloatTermIndexUnit.js` / `textFloatStreamUnit.js` / `textFloatDisclosureUnit.js` | 233 / 193 / 676 | 正文词条公开投影索引、流式态检测与原生楼层消息直读器（`createTextFloatStreamReader`，未闭合标签守护覆盖 `world_appear / books_info / world_book_shelf / world_book_read`）、`<world_appear>` / `<books_info>` 双卡片局部 DOM 渲染器（并将 `.aw-book-shelf-card` 与 `.aw-book-read-banner` 纳入保护跳过列表） |
 | | `src/ui/units/memoBookPresetsUnit.js` / `memoBookRenderUnit.js` | 310 / 625 | 手账本纸纹/字体/贴纸预设、快照导出与页签/贴纸交互渲染单元 |
-| | `src/ui/units/tokenStatsUnit.js` | 371 | 注入槽位实时下一轮 Token 预算分解条（`createTokenStatsHelper`：独立拆出「植物与风物材料」「书籍按需唤醒」「书店/遗迹引导」与纯自建「自定义扩展汇总槽」，450 Token 熔断黄牌严格仅认真实 `extensions` 截断或 `extensionsTokens >= 440`） |
+| | `src/ui/units/tokenStatsUnit.js` | 404 | 注入槽位实时下一轮 Token 预算分解条（`createTokenStatsHelper`：独立拆出「植物与风物材料」「书籍按需唤醒」「书店/遗迹引导」、按协议检出条件显隐的「冒险手记委托桥接」与纯自建「自定义扩展汇总槽」，450 Token 熔断黄牌严格仅认真实 `extensions` 截断或 `extensionsTokens >= 440`） |
 | | `src/ui/units/schemaFormUnit.js` | 1441 | 声明式表单引擎：`SchemaFormUnit`、`renderSchemaFormHtml`、`bindSchemaFormEvents`（驱动制作台三层规则双向编辑） |
 | **注册中心层**（`src/ui/registry/`） | `src/ui/registry/codexManifestPageFactory.js` / `codexPageRegistry.js` | 447 / 1403 | Manifest 自定义域页面工厂与图鉴页面注册中心：管理声明式页面、能力发现、`openCodexForTerm` 深链扉页延后（`_codexHeroDeferred`）、`pageState`、`subviewStack`、Error Boundary 与后台预热 |
 | | `src/ui/pages/builtinCodexPages.js` | 28 | 六个内置图鉴页（天象、生物、现象、材料、书籍、总控）的声明式注册入口；`ui.js` 不再写死内置页装配 |
@@ -77,7 +77,7 @@
 | | `src/ui/map/mapDevLassoGeometry.js` / `mapDevLassoDock.js` / `mapDevLassoTool.js` | 405 / 997 / 1376 | 开发版专属：多边形套索几何审计、Dock/SVG 渲染与交互控制器（仅编入 `ORDER_DEV`） |
 | | `src/ui/map/mapVeilAndFx.js` | 1066 | 地图迷雾/天色动态特效（30fps 上限）、左下角**菲欧娜实时星历只读展示 + 经典星象历兜底**与 5 槽现象条 |
 | | `src/ui/map/mapHudLayoutEditor.js` | 541 | HUD 拖拽排版、窗口缩放钳制与布局重置 |
-| | `src/ui/map/mapChangelogModal.js` | 416 | 更新日志与反馈弹窗（内置 `v2.2.2` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
+| | `src/ui/map/mapChangelogModal.js` | 426 | 更新日志与反馈弹窗（内置 `v2.2.3` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
 | | `src/ui/map/mapModulesAndSettings.js` | 499 | 地图模块开关与设置弹出层 |
 | | `src/ui/map/mapHudPanels.js` | 763 | 地图顶栏工具条、大区徽标气泡、子区详情抽屉与图鉴/总控跳转 |
 | **正文浮窗与手账本** | `src/textFloat.js` | 1369 | 酒馆正文**方案二直读原生消息**控制器（协作 `textFloatTermIndexUnit`、`textFloatStreamUnit`、`textFloatDisclosureUnit`、`bookTagDomUnit`、`bookShelfCardUnit` 与 `bookReadBannerUnit`）：局部 DOM 原位更新与 `.TH-render` 零覆写隔离、订阅 `bookShop/codex` 联动原位刷新远景/披露卡、书单卡与展卷横幅及 `--aw-font-scale`、书名号词条高亮、即时浮窗与迷你图鉴 |
@@ -272,7 +272,7 @@
 - **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`，支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
 - **静默版本检查与红点**：打开图鉴、展开工具栏或切入总控均触发非强制 `checkUpdates(false)`；HUD 与总控各自维护 inflight 去重，时间戳只在 Promise `finally` 落笔，同步抛错与失败均不会永久上锁。缺少 `api.cdn` 时优先保留旧式 `checkVersionUpdates` 返回的已缓存版本状态；彻底无版本桥接时明确标记 `remoteOk:false`，不得伪装成“已确认最新”。总控订阅 `version` topic，后端广播后即时刷新版本卡、页签与工具栏红点。
 - **红点可见性**：`#__aw_toolbar__` 明确 `overflow: visible`，`.aw-red-dot` 不接收指针事件；折叠态、横排/竖排与手机端均不得被上级裁切。
-- **扩展投递槽与顶栏「下一轮Token上传公示」实时同步**：域注册后可通过 `opts.api.injection.registerDeliverySlot` 绑定其 `vglDomain.receiptSlot` 对应的 `delivery.slotTexts`；未实际渲染的内容不计入回执。典籍外壳顶栏 `shell.tokenBarDiv` 统一由 `ui.js` + `tokenStatsUnit.js` 驱动（已清理 `masterControlCodexPage.js` 内未挂载的局部 `tokenHtml` 死代码），订阅 `prefs / snapshot / catalog / pool / codex / cues / memo / bookShop / tokenBudget / pendingNear`，将内置 `植物与风物材料 (<world_materials>)`、`书籍按需唤醒 (<world_books>)`、`书店/遗迹引导 (<world_book_shop> / <book_shop_prompt>)` 与真实第三方 `自定义扩展汇总槽 (≤450 Tokens)` 分行独立展示；未挂载自建域时明确显示 `未挂载自建扩展域（0 字）`，`data-aw-custom-budget-warn="1"` 熔断警告严格仅在真实自建汇总槽发生截断或 `extensionsTokens >= 440` 时亮起，彻底杜绝内置风物/书店槽混入误报。
+- **扩展投递槽与顶栏「下一轮Token上传公示」实时同步**：域注册后可通过 `opts.api.injection.registerDeliverySlot` 绑定其 `vglDomain.receiptSlot` 对应的 `delivery.slotTexts`；未实际渲染的内容不计入回执。典籍外壳顶栏 `shell.tokenBarDiv` 统一由 `ui.js` + `tokenStatsUnit.js` 驱动（已清理 `masterControlCodexPage.js` 内未挂载的局部 `tokenHtml` 死代码），订阅 `prefs / snapshot / catalog / pool / codex / cues / memo / bookShop / tokenBudget / pendingNear`，将内置 `植物与风物材料 (<world_materials>)`、`书籍按需唤醒 (<world_books>)`、`书店/遗迹引导 (<world_book_shop> / <book_shop_prompt>)`、仅当检测到启用任务助手协议条目（`questAssistantMounted === true`）时才动态挂载并与生物槽严格去重拆算的 `冒险手记委托桥接`（未搭载时完全隐去）以及真实第三方 `自定义扩展汇总槽 (≤450 Tokens)` 分行独立展示；未挂载自建域时明确显示 `未挂载自建扩展域（0 字）`，`data-aw-custom-budget-warn="1"` 熔断警告严格仅在真实自建汇总槽发生截断或 `extensionsTokens >= 440` 时亮起，彻底杜绝内置风物/书店槽混入误报。
 - **开发者注入审计**：开启 `debugInjectionLog` 后读取 `opts.api.debug.getLastTurnReport()` 冻结报告，展示真实非空注入槽、归因、跳过原因与估算 Token。
 
 ### 6.3 大地图 HUD 与菲欧娜实时星历（`mapVeilAndFx.js` + `mapHudPanels.js` + `mapChangelogModal.js`）
@@ -298,7 +298,7 @@
   - `formatCreatureSections` 补齐魔物第一视角手记引用块（优先使用 `entry.travelerNoteLabel || '旅人手记'`，如 `水手手记`、`猎魔人手记`、`捕雾者手记`，`.aw-lore-quote.aw-creature-note`）：严格受防剧透门控保护，未收录且未处于 `[全览]`（`browseAll`）或 `[偷偷看]`（`peek`）时渲染斜线遮罩按钮（`data-aw-codex-fragment="travelerNote"`），绝不泄露手记原文；已收录、全览或偷看时完整展示第一视角叙述。
   - 左栏目录采用舒展双行卡片结构：分组头 `.aw-dir-group-hdr` 升至 `calc(12.5px * var(--aw-font-scale, 1))`（`padding: 5px 10px; margin-top: 4px`），条目 `.aw-codex-item` 放宽至 `padding: 8px 10px; gap: 8px; contain-intrinsic-size: auto 56px`，主标题 `.aw-codex-item > .aw-codex-item-main` / `> b` 为 `calc(14px * var(--aw-font-scale, 1))`（`line-height: 1.48`），副标题 `.aw-codex-item > .aw-codex-item-main > .aw-note-muted` 独立换行（`display: block; font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.45; margin-top: 3px`），胶囊 `calc(11.5px * var(--aw-font-scale, 1))`（窄屏等比缩放不缩水）；`splitShellUnit.js`、`masterControlCodexPage.js` 与 `mapModulesAndSettings.js` 三处统一复用四档字号预设（`0.9 小 / 1 标准 / 1.12 大 / 1.25 特大`）及 `applyCodexFontScale` / `isCodexFontScalePresetMatch`。
   - `creatureResourceBuildPublicSummaryHtml` 默认可见区收束为单组紧凑摘要（池状态行 + `.aw-resource-compact-summary`「出没范围 · 地貌 · 时令 · 频度」），将完整「出现大区 / 出现子区 / 出现城市/区域 / 出现地貌 / 时令 / 地貌软加权 / 生态频率」收进默认折叠的 `<details class="aw-lore-details aw-resource-geo-details" data-aw-resource-geo-details="1"><summary class="aw-resource-geo-summary">...展开产地与演算详情...</summary><div class="aw-lore-meta">...</div></details>`。
-- **更新日志弹窗**（`mapChangelogModal.js`）：内置 `v2.2.2` 公告，经 `mountOverlayPortal(..., { zLayer: 'CHANGELOG_MODAL' })` 挂载，版本切换时仅备份旧自定义覆盖稿而不强覆盖未变版本，受限 Markdown 先 `esc` 再解析。
+- **更新日志弹窗**（`mapChangelogModal.js`）：内置 `v2.2.3` 公告，经 `mountOverlayPortal(..., { zLayer: 'CHANGELOG_MODAL' })` 挂载，版本切换时仅备份旧自定义覆盖稿而不强覆盖未变版本，受限 Markdown 先 `esc` 再解析。
 
 ---
 

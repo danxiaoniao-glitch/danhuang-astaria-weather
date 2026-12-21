@@ -2,9 +2,9 @@ const { isEnvironmentCrossTickAxis, projectSiteSafety, buildBlackboardBase, reso
 const { domainFrozenDto } = require('./domainRegistry');
 const { creatureSelectRemoteHook, createCreatureDomain, buildWorldAppearPrompt, appendCreatureDisclosureRule,
   appendCreatureBlueLines, buildCreatureBluePrompt, computeRegionalRumorPool,
-  creatureBroadRumorContext, buildRegionalRumorPrompt } = require('./creaturePool');
+  creatureBroadRumorContext, detectQuestAssistantCommissionTurn, buildRegionalRumorPrompt } = require('./creaturePool');
 const { extractPublicAppearance } = require('./creatures');
-const { buildPlantEcologySlice, createMaterialDomain, computeRegionalPlantRumorPool } = require('./floraMaterialPool');
+const { buildPlantEcologySlice, createMaterialDomain, computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool } = require('./floraMaterialPool');
 const { createWeatherDomain } = require('./engine');
 const { createPhenologyDomain } = require('./phenology');
 const { collectImpactContributions, createImpactRegistry, buildImpactIndex } = require('./impactBridge');
@@ -356,12 +356,25 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       delivery = virtual;
       // Only accepted receipts reserve a wake slot. Draw background rows last, outside the passive budget.
       let plantRumorRows = [];
+      let materialRumorRows = [];
       const contextText = `${currentVisible} ${previousVisible}`;
       const broadRumor = creatureBroadRumorContext(contextText);
+      const questAssistantActive = detectQuestAssistantCommissionTurn({
+        statData: turnCtx.statData,
+        snapshot: { ...snapshot, environment: currentEnvView },
+        questAssistantWorldbook: turnCtx.questAssistantWorldbook === true
+      });
       const hasNearEncounter = Boolean(creature?.revealedId || creature?.revealedIds?.length);
-      if (creature?.enabled && creature.rumorContext && (!hasNearEncounter || broadRumor)) {
+      if (creature?.enabled && creature.rumorContext && (!hasNearEncounter || broadRumor || questAssistantActive)) {
         const excluded = new Set(creature.rumorExcluded);
+        const materialExcluded = new Set();
         for (const ref of [...occupied, ...virtual.receipts.map(row => row.ref)]) {
+          if (ref.domain === 'material') {
+            materialExcluded.add(ref.entryId);
+            const matEntry = catalogs[resourceId]?.materials?.find(item => w3EntryRef(item, 'material')?.entryId === ref.entryId);
+            if (matEntry) materialExcluded.add(matEntry.name);
+            continue;
+          }
           if (ref.domain !== 'creature') continue;
           excluded.add(ref.entryId);
           const entry = (ref.subkind === 'plant' ? catalogs[resourceId]?.plants : creatures)
@@ -370,12 +383,22 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         }
         const policy = policies.get(monsterId);
         const monsterRows = computeRegionalRumorPool({ entries: creatures, snapshot: { ...snapshot, environment: currentEnvView },
-          selected: [...excluded], contextText, publicMaterials, mutedIds: policy.mutedIds, poolModes: policy.modes });
-        if (resourceId && policies.get(resourceId)?.plantEnabled !== false) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
-          excluded, broad: broadRumor, catalogs: { creatures }, policy: policies.get(resourceId),
+          selected: [...excluded], contextText, publicMaterials, mutedIds: policy.mutedIds, poolModes: policy.modes,
+          questAssistant: questAssistantActive });
+        const resourcePolicy = resourceId ? policies.get(resourceId) : null;
+        if (resourceId && resourcePolicy?.plantEnabled !== false) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
+          excluded, broad: broadRumor, commission: questAssistantActive, catalogs: { creatures }, policy: resourcePolicy,
           seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled });
-        const rumorRows = [...monsterRows, ...plantRumorRows];
-        const tail = buildRegionalRumorPrompt(rumorRows, creature.rumorContext);
+        if (questAssistantActive && resourceId && resourcePolicy?.materialEnabled !== false) {
+          for (const row of monsterRows) for (const matName of row.publicMaterials || []) materialExcluded.add(matName);
+          materialRumorRows = computeRegionalMaterialCommissionPool(catalogs[resourceId]?.materials, currentEnvView, {
+            excluded: materialExcluded, catalogs: { creatures }, policy: resourcePolicy,
+            seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled,
+            guaranteedIds: new Set(resources.pickedIds || [])
+          });
+        }
+        const rumorRows = [...monsterRows, ...plantRumorRows, ...materialRumorRows];
+        const tail = buildRegionalRumorPrompt(rumorRows, { ...creature.rumorContext, questAssistant: questAssistantActive });
         if (tail) {
           const body = virtual.creatureTextRaw || creature.promptText || '';
           const raw = body ? body.replace('</creature_ecology>', () => `${tail}\n</creature_ecology>`)

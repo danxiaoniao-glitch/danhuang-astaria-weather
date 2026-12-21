@@ -279,7 +279,7 @@ function parsePhenomenaEntries(source) {
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const dlc = title.startsWith('[DLC]');
     const dlcName = /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
-    if (dlc && !dlcName && !(title.startsWith('[DLC][玩法机制]') && worldbookHasManagedKey(raw))) return [];
+    if (dlc && !dlcName && !(/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw))) return [];
     const classification = classifyWorldbookEntry(raw);
     const w3Entity = classification?.domain === 'phenology' ? w3ReadEntity(raw, classification) : null;
     const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);

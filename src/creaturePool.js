@@ -499,11 +499,11 @@ function creatureRumorGeography(entry, site, geo, commission) {
 }
 
 
-function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [] } = {}) {
+function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [], questAssistant = false } = {}) {
   const view = snapshot.environment || snapshot;
   const location = creatureRumorLocation(snapshot, regionId, subRegionId);
   const time = view.time || snapshot.time || {};
-  const commission = CREATURE_COMMISSION_CONTEXT.test(contextText) && GEO_COMMISSION_RANGES.find(range =>
+  const commission = (questAssistant || CREATURE_COMMISSION_CONTEXT.test(contextText)) && GEO_COMMISSION_RANGES.find(range =>
     range.regionId === location.regionId && range.subRegionId === location.subRegionId);
   const rotation = Math.floor((Number(time.totalDays ?? snapshot.totalDays) || 0) / 2);
   const seed = String(worldSeed ?? snapshot.seed ?? view.seed ?? '') + '|regional-ecology|' + location.regionId + '|' + location.subRegionId + '|' + rotation;
@@ -520,12 +520,12 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
     if (!entry?.name || entry.disabled || entry.geoDenied || entry.xsmRuleError || entry.admission?.reason === 'xsm_rule_error' || ['事件总纲', '传说级'].includes(entry.category) || Number(entry.tier) >= 6 || ids.some(id => blocked.has(id) || muted.has(id) || poolModes[id] === 'mute') || (season && entry.ecologicalProfile?.dormantSeasons?.some(value => String(value).includes(season)))) return [];
     const body = entry.admission?.channel === 'companion' ? 'companion' : resolveCreaturePhysiologyBody(entry);
     if (body === 'elemental' && (entry.v2GeoScope?.unrestricted || /无害|全大陆|大陆各地/.test(entry.habitat || '')) && Number(entry.tier || 1) <= 2) return [];
-    if (commission && body === 'companion') return [];
+    if ((commission || questAssistant) && body === 'companion') return [];
     const place = creatureRumorGeography(entry, location, geo, commission);
     if (!place || (body === 'companion' && (!settled || !place.local))) return [];
     return [{ entry, kind: body === 'companion' ? 'companion' : 'monster', key: ids[0], body, weight: resolveEcologyRarityWeight(entry) * poolModeMultiplier(ids.map(id => poolModes[id]).find(Boolean)), local: place.local, locationTag: body === 'companion' ? '当地伴生' : place.tag }];
   });
-  const target = creatureBroadRumorContext(contextText) ? 3 : settled ? 2 : 1;
+  const target = questAssistant ? 3 : creatureBroadRumorContext(contextText) ? 3 : settled ? 2 : 1;
   const draw = (items, limit, salt) => {
     while (rows.length < limit) {
       const eligible = items.filter(row => !rows.some(hit => hit.key === row.key || hit.entry.name === row.entry.name)
@@ -542,12 +542,74 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
     if (settled && rows.length < target) draw(creatures.filter(row => row.kind === 'companion'), rows.length + 1, 'companion');
     draw(creatures.filter(row => !row.local), target, 'nearby');
   }
-  return rows.map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry), publicMaterials: publicMaterials(row.entry) }));
+  return rows.map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: questAssistant }), publicMaterials: publicMaterials(row.entry) }));
 }
 
 const CREATURE_COMMISSION_CONTEXT = /委托|悬赏|公告栏|布告栏|公会|行会|告示板|任务/;
+const CREATURE_PRIVATE_QUIET_LOC_RE = /(?:^|[-·/\s>＞])(?:卧室|主卧|次卧|客房|套房|浴室|书房|寝室|私室|闺房|自宅|私宅|向日葵之居|图书馆之梦|虚空回廊|纯白庭院|黄金摇篮|荒废神国|神国)$/u;
 function creatureBroadRumorContext(text) {
   return CREATURE_COMMISSION_CONTEXT.test(text) || /新闻|酒馆|酒桌|闲谈|采集|采药|药草|风闻/.test(text);
+}
+
+function detectQuestAssistantCommissionTurn({ statData, snapshot, questAssistantWorldbook = false } = {}) {
+  try {
+    if (!statData || typeof statData !== 'object') return false;
+    const loc = creatureRumorLocation(snapshot || {});
+    const rawLoc = String(loc.raw || statData?.['世界']?.['地点'] || '').trim();
+    if (!rawLoc && !loc.regionId && !loc.subRegionId) return false;
+    if (rawLoc && CREATURE_PRIVATE_QUIET_LOC_RE.test(rawLoc)) return false;
+    const ev = statData['事件'];
+    const hasEv = Boolean(ev && typeof ev === 'object' && !Array.isArray(ev));
+    const qb = hasEv && ev['任务情报板'] && typeof ev['任务情报板'] === 'object' && !Array.isArray(ev['任务情报板'])
+      ? ev['任务情报板']
+      : null;
+    const rescan = qb && qb['待重扫'] && typeof qb['待重扫'] === 'object' && !Array.isArray(qb['待重扫'])
+      ? qb['待重扫']
+      : null;
+    if (rescan && Object.keys(rescan).length > 0) return true;
+    if (hasEv && ev['开启'] === true && ev['结束'] !== true) return false;
+    const view = snapshot?.environment || snapshot || {};
+    const gateMode = getCreaturePoolGateMode({ ...(snapshot || {}), environment: { ...view, location: loc } });
+    const leafSeg = rawLoc.split(/[-－—·>＞/／,，、;；\s]+/).filter(Boolean).at(-1) || '';
+    const settled = ['city', 'sanctuary'].includes(gateMode)
+      || creatureCompanionSite(snapshot || {}).human
+      || (!GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leafSeg)
+        && /(?:城|镇|村|港|堡|关|渡|京|前哨站|哨站|据点|酒馆|旅馆|集市|学院|商会|公会|行会|驿站)$/u.test(leafSeg));
+    if (!settled) return false;
+    if (!qb) return Boolean(questAssistantWorldbook);
+    const rawListProp = qb['列表'];
+    const rawItems = Array.isArray(rawListProp)
+      ? rawListProp
+      : (rawListProp && typeof rawListProp === 'object' ? Object.values(rawListProp) : []);
+    const validItems = rawItems.filter(it => it && typeof it === 'object' && !Array.isArray(it) && String(it['标题'] ?? '').trim());
+    if (validItems.length === 0) return true;
+    const boardRegion = String(qb['区域'] || qb['区域键'] || '').trim();
+    if (boardRegion) {
+      const geo = getEffectiveGeo();
+      const reg = geo.regionById?.[loc.regionId];
+      const sub = geo.subRegionById?.[loc.subRegionId];
+      const placeTokens = [rawLoc, sub?.name, reg?.name, reg?.shortName, loc.subRegionId, loc.regionId]
+        .map(v => String(v || '').trim()).filter(Boolean);
+      const norm = s => s.toLowerCase().replace(/\s+/g, '');
+      const nb = norm(boardRegion);
+      const samePlace = !placeTokens.length || placeTokens.some(tok => {
+        const nt = norm(tok);
+        return nt === nb || nt.includes(nb) || nb.includes(nt);
+      });
+      if (!samePlace) return true;
+    }
+    const formalRoot = statData['任务列表'];
+    const formalKeys = formalRoot && typeof formalRoot === 'object' && !Array.isArray(formalRoot)
+      ? new Set(Object.keys(formalRoot).map(k => String(k || '').trim()).filter(Boolean))
+      : new Set();
+    const openCount = validItems.filter(it => {
+      const t = String(it['标题'] ?? '').trim();
+      return t && !formalKeys.has(t);
+    }).length;
+    return openCount < 3;
+  } catch {
+    return false;
+  }
 }
 
 function creaturePublicSummary(entry, feature, materials = []) {
@@ -555,15 +617,17 @@ function creaturePublicSummary(entry, feature, materials = []) {
   return `${tier}；${feature || ecologyPublicFeature(entry)}${materials.length ? `；关联材料：${materials.join('、')}` : ''}`;
 }
 
-function buildRegionalRumorPrompt(rows = [], { regionId = '', subRegionId = '', location = '', weather = '', period = '' } = {}) {
+function buildRegionalRumorPrompt(rows = [], { regionId = '', subRegionId = '', location = '', weather = '', period = '', questAssistant = false } = {}) {
   if (!rows.length) return '';
   const place = location || subRegionId || regionId || '当地周边';
   const context = [weather && '天气=' + weather, period && '时段=' + period].filter(Boolean).join('，');
   const lines = rows.map(row => {
     const entry = row.entry || {};
-    const tier = entry.subkind === 'plant'
-      ? (entry.grade || entry.fields?.['品质与层级'] || '品质未明')
-      : `Tier ${entry.tier ?? '未明'}`;
+    const tier = entry.domain === 'material'
+      ? `材料·${entry.grade || entry.fields?.['品质与层级'] || '品质未明'}`
+      : entry.subkind === 'plant'
+        ? (entry.grade || entry.fields?.['品质与层级'] || '品质未明')
+        : `Tier ${entry.tier ?? '未明'}`;
     const feature = row.appearance || ecologyPublicFeature(entry);
     const mats = Array.isArray(row.publicMaterials) && row.publicMaterials.length
       ? `（关联材料：${row.publicMaterials.join('、')}）`
@@ -573,6 +637,7 @@ function buildRegionalRumorPrompt(rows = [], { regionId = '', subRegionId = '', 
   return [
     `【区域生态名录·客观背景】（${[place, context].filter(Boolean).join('｜')}）`,
     '边界：仅供告示板/酒桌/委托/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>/<books_info>。',
+    ...(questAssistant ? ['委托对齐：本轮若刷新任务情报板或野外机遇，生态物种与物产优先取材本名录，勿凭空自造同名生态位词条。'] : []),
     ...lines
   ].join('\n');
 }
@@ -1064,5 +1129,5 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule, hasCreatureLockedSections,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext, evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildNearCreaturePrompt, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext, detectQuestAssistantCommissionTurn, evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildNearCreaturePrompt, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
 };

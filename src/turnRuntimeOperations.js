@@ -5,7 +5,7 @@ const { hostHasLiveChatSource, hostIsCompletedChatMessage, hostIsUserMessage, ho
 const { memoStorageLoadCodex, loadMemoShare, clearMemoShare, recordCodexFromSnapshot, buildTurnKey,
   loadMemoBook } = require('./memoStorage');
 const { readWeatherHistory, resolveOccultSystemEnabled, getRealismTokenStats, resolveCreatureYieldRule,
-  syncOccultWorldbooks, saveWeatherToChat } = require('./bridge');
+  syncOccultWorldbooks, saveWeatherToChat, estimateTextTokens } = require('./bridge');
 const { createVglRegistry, vglDescriptorMetadata, readNextTurnCues, queueNextTurnCue, prepareNextTurnCuesPatch,
   W3_CUE_VAR, ackNextTurnCues, w3NarrativeOnly, w3EntryRef, buildWorldMaterialsPrompt } = require('./virtualGreenLight');
 const { domainFrozenDto } = require('./domainRegistry');
@@ -18,7 +18,9 @@ const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots 
 const { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent,
   saveBookShopIntent, clearBookShopIntent, loadPureChassisMode, loadBlacklist, loadMutedPool } = require('./storageAdapter');
 const { CREATURE_BASE_FRAGMENT_KEYS, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT } = require('./creatures');
-const { buildCreaturePrompt, buildNearCreaturePrompt, appendCreatureDisclosureRule, hasCreatureLockedSections } = require('./creaturePool');
+const { buildCreaturePrompt, buildNearCreaturePrompt, appendCreatureDisclosureRule, hasCreatureLockedSections,
+  detectQuestAssistantCommissionTurn, computeRegionalRumorPool, buildRegionalRumorPrompt } = require('./creaturePool');
+const { computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool } = require('./floraMaterialPool');
 const { bookCatalogContentMode, bookCatalogIsPurchasable, getBookIssueStatus, selectBookBinding } = require('./bookCatalog');
 const { bookPoolSiteFromSnapshot, bookPoolNormalizeTitleKey, bookPoolEvaluateShopTurn } = require('./bookPool');
 const { hashStr } = require('./poolKernel');
@@ -271,8 +273,18 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const history = readWeatherHistory(vars);
     const floorGenerated = onCompletedAssistant && history.some(row => row?.generated === true && Number(row?.msgId) === msgId);
     const pendingNears = !standby && !pureChassisMode ? getPendingNearInspections() : [];
+    const questAssistantMounted = Boolean(environment.hasQuestAssistantWorldbook?.());
+    const liveStatData = questAssistantMounted && !standby && !pureChassisMode ? readStatData(msgId) : null;
+    const questAssistantActive = Boolean(questAssistantMounted && !standby && !pureChassisMode && creatureEnabled
+      && detectQuestAssistantCommissionTurn({
+        statData: liveStatData,
+        snapshot: effectiveSnap,
+        questAssistantWorldbook: true
+      }));
 
     let creatureText = '';
+    let questAssistantChars = 0;
+    let questAssistantTokens = 0;
     if (!standby && !pureChassisMode && creatureEnabled) {
       let rawCreature = String(STATE.creature.promptText || '');
       const creatureEvents = loadCreatureJournal(vars, msgId);
@@ -302,6 +314,60 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
             occultEnabled: occultSysEnabled,
             nearDisclosure: restEntries.map(e => buildNearCreaturePrompt(e, pair, nextLit(e), { occultEnabled: occultSysEnabled })).join('\n')
           }));
+        }
+      }
+      let qaBlockText = '';
+      if (questAssistantMounted) {
+        const qaBlockRe = /\n?【区域生态名录·客观背景】[^\n]*\n边界：[^\n]*\n委托对齐：[\s\S]*?(?=\n<\/creature_ecology>|$)/;
+        const existingMatch = qaBlockRe.exec(rawCreature);
+        if (existingMatch) {
+          if (questAssistantActive) qaBlockText = existingMatch[0].replace(/^\n/, '');
+          rawCreature = rawCreature.replace(qaBlockRe, '');
+          if (!/\[生灵：|\[日常伴生风物|\[生态远景候选\]|\[检索小抄|\[命定名录|【区域生态名录/.test(rawCreature)) {
+            rawCreature = '';
+          }
+        }
+        if (questAssistantActive && !qaBlockText) {
+          const creatureEntries = domains.getCatalog('creature')?.all || STATE.creature.entries || [];
+          const creaturePol = policyFor('creature');
+          const mRows = computeRegionalRumorPool({
+            entries: creatureEntries,
+            snapshot: effectiveSnap,
+            mutedIds: creaturePol.mutedIds,
+            poolModes: creaturePol.modes,
+            questAssistant: true
+          });
+          const resCat = domains.getCatalog('material');
+          const pRows = plantEnabled
+            ? computeRegionalPlantRumorPool(resCat?.plants, effectiveSnap?.environment || effectiveSnap, {
+                commission: true,
+                catalogs: { creatures: creatureEntries },
+                policy: matPolicy,
+                seed: effectiveSnap?.seed,
+                occultEnabled: occultSysEnabled
+              })
+            : [];
+          const matRows = materialEnabled
+            ? computeRegionalMaterialCommissionPool(resCat?.materials, effectiveSnap?.environment || effectiveSnap, {
+                catalogs: { creatures: creatureEntries },
+                policy: matPolicy,
+                seed: effectiveSnap?.seed,
+                occultEnabled: occultSysEnabled
+              })
+            : [];
+          const subOrReg = effectiveSnap?.currentSubRegion || effectiveSnap?.currentRegion;
+          qaBlockText = buildRegionalRumorPrompt([...mRows, ...pRows, ...matRows], {
+            regionId: effectiveSnap?.location?.regionId || '',
+            subRegionId: effectiveSnap?.location?.subRegionId || '',
+            location: effectiveSnap?.location?.raw || '',
+            weather: subOrReg?.base?.label || '',
+            period: effectiveSnap?.periodLabel || effectiveSnap?.time?.periodLabel || '',
+            questAssistant: true
+          });
+        }
+        if (qaBlockText) {
+          questAssistantChars = qaBlockText.length;
+          questAssistantTokens = estimateTextTokens(qaBlockText);
         }
       }
       const yieldRule = resolveCreatureYieldRule(effectiveSnap, pureChassisMode);
@@ -405,6 +471,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     });
     return {
       ...stats,
+      totalChars: stats.totalChars + questAssistantChars,
+      totalTokens: stats.totalTokens + questAssistantTokens,
+      questAssistantMounted,
+      questAssistantActive,
+      questAssistantChars,
+      questAssistantTokens,
       bookShopHasIntent: Boolean(activeBookIntent),
       pendingNearCount: pendingNears.length
     };
@@ -995,6 +1067,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
       isUserTurn, isCompletedAssistant: completedAssistant,
       pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: occultEnabled(),
+      questAssistantWorldbook: environment.hasQuestAssistantWorldbook?.() === true,
       statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
       wakeMessages,
       chat: readChatContext(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
@@ -1149,7 +1222,9 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       const previousBridge = STATE.bridgeResult;
       STATE.bridgeResult = bridgeResult;
-      if (previousBridge?.ok !== bridgeResult.ok || previousBridge?.reason !== bridgeResult.reason) {
+      const prevBridgeBroken = Boolean(previousBridge && previousBridge.ok === false && previousBridge.reason && previousBridge.reason !== 'no_api');
+      const curBridgeBroken = Boolean(bridgeResult && bridgeResult.ok === false && bridgeResult.reason && bridgeResult.reason !== 'no_api');
+      if (prevBridgeBroken !== curBridgeBroken || (previousBridge && prevBridgeBroken && previousBridge.reason !== bridgeResult.reason)) {
         await refreshCatalog(true);
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       }

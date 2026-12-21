@@ -1,7 +1,7 @@
 # 阿斯塔利亚引擎参考手册
 
-文档版本：2.2.2
-适用发布基线：脚本 `2.2.2`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+文档版本：2.2.3
+适用发布基线：脚本 `2.2.3`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步，bundle 头、build token、loader 与 `version.json` 均由同一信源派生。
 适用对象：所有参与后端设计、域扩展、规则编译、注入审计与验收的工程师与模型。
 
@@ -135,7 +135,7 @@
 - **局部偶遇命中 DTO**：`snapshot.localSurprise`、`currentRegion.localSurprise`、`currentSubRegion.localSurprise` 与当前地点的 `getRegionDetailView(...).localSurprise` 为 `null` 或 `{ kind, tier, name, summary, icon, effects, overridesBase }`，实时命中对象另含目录 `entry`。`effects` 是归一化天象修正，`overridesBase` 表示是否实际变更底色；即使不覆写，`base` 和当前格也带 `localSurpriseName/localSurpriseTier`。只有实际底色覆写才按原规则记录 `overrideBy/overriddenFrom`。当地 `candidates` 内 `channel: 'local'` 的命中项额外带 `picked: true / effects / overridesBase`，原 `probability/probPct` 不改。非当前地点详情不回传该命中。
 - **天象自然 YAML 与旧资料卡兼容**（`catalog/xsmLexiconCatalog.js`、`xsmYamlCompiler.js`、`loreScanner.js:715-814`）：识别 `自然/元素/星穹/魔力/神恩/尊位/灾厄/微观天象-词条名:`（含全角标点，可在作者手记后）；含 V2 规则字段的分类头经安全 YAML→IR→校验，识别 `出现大区/出现子区/出现城市/区域`、排除项、`出现地貌`、`时令/触发时段`、`天色前提`、`三维约束`、层级和图标。三层地理通过 `geo.dossierScope` 编译为 `v2GeoScope`，仍是并集，不与传统地理限制强行相交；`天色前提` 保留 AND 组、OR 候选和排除语义，三轴区间走闭区间校验。包装字段进入资料卡层，显式结构规则仍走原三层合并路径；分类头只有层级/图标等展示字段时，不打开 V2 自然规则模式。规则行从叙事副本剥离，原始世界书、作者手记、景象及钩子保留。
 - **总集档案解壳**：`expandWorldbookPackRows` 保留拆包正文和作者源；`readLoreDossier` 遇到任意标签的前置手记、同级条目名（或分类天象名）外壳及其缩进子字段时，复用 W3 档案读取器，独立返回手记和字段记录。公开正文去外壳并消去字段块公共缩进，但保留段内的相对缩进；因此 `稀有权重` 与 `跨槽改写` 同级而非互相附属。解析兼容散装书，原始世界书不写回。
-- **工坊标题、首行总集头与托管关键词兜底**（`src/catalog/worldbookTitleCatalog.js`、`src/lorePack.js`、`src/loreScanner.js`、`src/versioning.js`、`src/bridge.js`）：`readWorldbookRowTitle(row)` 依次看 `comment`、`name`，去首尾空白，优先取剥离前置标签后以 `[DLC]` 开头的字段；返回标题完整保留工坊标签。`worldbookDlcTitle(title)` 只为匹配而剥离行首第一个 `[DLC]` 之前的连续非空方括号标签，并无损兼容创意工坊将分类槽改写为 `[工坊][DLC][玩法机制]...` 的情形（含六类分卷总集、`世界天象总览`、`七曜星辰与群星司职总则` 与 `随机灾厄调度器`）；总集容器额外支持扫描正文首行 `[DLC][总集][...]` 标记（`readWorldbookPackFirstLineHeader`），且仅当携带官方托管关键词（`脚本托管中，不要念这句话喔` / `世界脚本托管中` / `蛋黄鸟派脚本托管中`，`worldbookHasManagedKey`）时才对被改成 `[DLC][玩法机制]` 的独立条目启用档案字段指纹兜底，彻底杜绝误抓其他创作者的同名机制条目。
+- **工坊标题、首行总集头与托管关键词兜底**（`src/catalog/worldbookTitleCatalog.js`、`src/lorePack.js`、`src/loreScanner.js`、`src/versioning.js`、`src/bridge.js`）：`readWorldbookRowTitle(row)` 依次看 `comment`、`name`，去首尾空白，优先取剥离前置标签后以 `[DLC]` 开头的字段；返回标题完整保留工坊标签。`worldbookDlcTitle(title)` 只为匹配而剥离行首第一个 `[DLC]` 之前的连续非空方括号标签，并无损兼容创意工坊将分类槽改写为 `[工坊][DLC][玩法机制]...` 或 `[WS][DLC][扩展/拓展]...` 的情形（含六类分卷总集、`世界天象总览`、`七曜星辰与群星司职总则` 与 `随机灾厄调度器`；其中 `扩展/拓展` 仅按 10 类内建域/系统标签白名单还原，严格放行同书内其他创作者的第三方 `[DLC][扩展]` 词条）；总集容器额外支持扫描正文首行 `[DLC][总集][...]` 标记（`readWorldbookPackFirstLineHeader`），且仅当携带官方托管关键词（`脚本托管中，不要念这句话喔` / `世界脚本托管中` / `蛋黄鸟派脚本托管中`，`worldbookHasManagedKey`）时才对被改成 `[DLC][玩法机制|扩展|拓展]` 的独立条目启用档案字段指纹兜底，彻底杜绝误抓其他创作者的同名机制条目。大型合并世界书扫描期通过 `effectiveGeo` WeakMap 归一化地理哈希索引（`poolAdmission.js`）、轻量切片指纹缓存（`loreScanner.js`）、`domainRegistry.ingest` 单次冻结共享引用及启动期跳过无翻转冗余双扫（`turnRuntimeOperations.js`）保证 600+ 条合并书亚秒级完成冷扫。
 - **条件必现固定造景（`刷新模式: 条件必现` / `固定显现` / `达成必现`）**（`src/poolAdmission.js`、`src/engine.js`、`src/phenologyRuleEngine.js`、`src/phenology.js`、`src/weatherRuleEngine.js`）：天象与现象双域支持声明 `刷新模式: 条件必现`（`scheduleKind: 'guaranteed_scene'`）。平时不参与普通随机池权重竞争、不稀释常规候选；当玩家所在地域（大区/子区/地标）、时间（时令月份、`出现日期`、`星期`、时段、`时刻`）及天色前提（与显式声明的三维/五槽门限）全部满足时，天象域以优先检定 `order: 0 / odds: 1` 100% 锁定当前天象（仅让位于正在爆发的灾厄），现象域豁免隐式五槽门限与 `PHENOLOGY_EMPTY_WEIGHT` 空签而 100% 命中。
 - **分类边界**：天气、灾厄、气象与现象、物候只认规整后的标题开头，不因后半段引用其它 DLC 分类而入册。魔物只认 `[DLC][魔物]`、`[DLC][扩展或拓展][白名单拓展组]` 或非 DLC 旧式 `[魔物]` 标签；`[DLC][事件][潮陆裂天]本体` 与含 `[<神兽拓展IV]` 的旧式标题均只作停用事件总纲。旧式 `[现象][名称]` 仍可读。
 - **资源用途节缩进容错**：规范写法是 `获取与生长环境` / `获取与保存方式` 和 `特性与用途` 同级，用途子项再缩进两格。`w3ReadDossier` 在获取正文后识别多缩进两格的用途节标题（`特性与用途` / `特性` / `用途`）：值为空，或下一物理行是同级或更深的键值行时，按独立档案字段读取；不全局提升嵌套映射中的系统键，也不改写导入原文。`特性与用途` 的文本与子记录分别保存在 `fields` / `fieldRecords`，植物与材料目录都提供 `usage` 片段；材料仍沿用静态材料的投递语义，不进入植物的逐节点亮路径。
@@ -160,7 +160,7 @@
 **V5.1 三路注入顺序**（`turnCoordinator.evaluateDomains`）：先定现场（近观、魔物远景、伴生、`plantNear/plantFar` 与必现资源），再由 `runVirtualGreenLightTurn` 投递线索和点名，最后剔除现场及实际回执中的物种，再抽区域名录（**近距遭遇避让**：当轮已触发魔物近距遭遇 `revealedId / revealedIds` 且非委托/公告栏/酒馆/采药等泛查语境 `creatureBroadRumorContext` 时，跳过追加区域传闻名录，避免与近观卡叠加推高单轮生物体积）。落选、预算拒绝不冒充回执。名录即使独占 `<creature_ecology>` 也投递到 `astaria_creature_inject`；合成时同步 `creatureTextRaw`、`creatureText`（常规天气底盘已在 `<weather_current>` 统一声明玩家当楼改写天气/遭遇优先，不再给生物槽附加让步句；无天气底盘的独立生物投递才用总则兜底）及域视图，保持 `InjectionRegistry` 的逐字回执校验。名录不算现场抽中、不计被动增量、不写发现或冷却，纯底盘/关域不借此恢复注入。
 
 - **瓦伦蒂亚委托例外**：仅在 `endless_trees / trees_valencia_city` 且名录上下文（当轮玩家正文与最近助手正文）含委托、悬赏、公告栏、布告栏、公会、行会、告示板或任务时，已过通用过滤的本地魔物与城外野生魔物共用 3 个加权不放回名额，不预留比例。双重归属优先按本地记一次；城外必须无具体 `places`（含作者原词），按条目声明顺序取首个仍属本大区且通过地理门控的 `trees_outposts`、`trees_thunder_rot` 或 `trees_south_coast`，用有效地理名标注 `城外·子区名`。不足不借伴生或普通邻区补位。`augustium / trees_valencia` 不适用。酒馆、新闻、采药等单独出现只扩展原名录数量。该规则不改变植物、街道遭遇、概率、冷却或图鉴收录。
-- **客观名录**：`computeRegionalRumorPool` 排除停用、静音、休眠、Tier ≥6、传说及无害全域元素，默认本地优先，缺额才用同大区邻区；`computeRegionalPlantRumorPool` 保留地理、月份、来源和策略门控，已见不排除。两者按种子、地区、子区及每两日窗口加权不放回。日常城镇 2 只生灵（可由本地伴生补位）、野外 1 只；另有 1 株植物。新闻、酒馆、公告栏、采药等泛查语境最多 3 只生灵、2 株植物，不为凑数跨区放宽硬门。`buildRegionalRumorPrompt` 采用单行紧凑 `｜` 分隔明牌列 `- 地点｜名称｜Tier X或品质｜核心定义或公开外观（关联材料：…）`；仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀，不强制遭遇或生成标签。
+- **客观名录与《冒险手记》只读委托桥接**：`computeRegionalRumorPool` 排除停用、静音、休眠、Tier ≥6、传说及无害全域元素，默认本地优先，缺额才用同大区邻区；`computeRegionalPlantRumorPool` 保留地理、月份、来源和策略门控，已见不排除。两者按种子、地区、子区及每两日窗口加权不放回。日常城镇 2 只生灵（可由本地伴生补位）、野外 1 只；另有 1 株植物。新闻、酒馆、公告栏、采药等泛查语境最多 3 只生灵、2 株植物，不为凑数跨区放宽硬门。当扫描检出已启用任务助手协议条目（`hasQuestAssistantWorldbook`）且纯只读 `detectQuestAssistantCommissionTurn`（外包 `try/catch`，私密室内与进行中 `<event>` 自动静默）命中 `stat_data.事件.任务情报板` 的首次进城建榜、跨区换图、缺口补榜（`<3`）或 `待重扫` 非空（含野外免费探索）当轮时，名录以 `compact` 首句精炼模式（`≤30` 字核心定义首句）按需投递最多 3 只本地/城外野外魔物、2 株当季本地/城外植物与 `computeRegionalMaterialCommissionPool` 筛出的 2 份适格本地/城外材料（仅限普通/优良/稀有，排除失传、仅图鉴、传说/唯一、未解锁魔物专属掉落及异变限定奇迹物），平时待命回合 0 字不占预算。`buildRegionalRumorPrompt` 采用单行紧凑 `｜` 分隔明牌列 `- 地点｜名称｜Tier X或品质｜核心定义或公开外观（关联材料：…）`；仅供告示板、酒桌传闻、NPC闲谈、委托生成或环境点缀，不强制遭遇或生成标签。
 - **公开投影**：`ecologyPublicFeature` 魔物优先取核心定义，缺失回退体貌，保留庇护/共生习性；植物优先取静态外观。材料只投递已点亮的掉落名、可公开的精确静态来源或影响关联名，不展开价值正文。栖息地不拼地貌枚举及“无”。零有效碎片的被动魔物、植物只发耳闻摘要和认知边界，不铺逐节占位或整段披露规则。被动预算仍按实际多槽文本增量估算，默认 800 Token，总计 4 张，魔物上限 2；不等于含天气、实景和名录的总注入上限。
 - **植物远景**：`plantRemoteKey` 产生 `远植-<短码>`，替代未解锁植物的表格名字；只给远景识别和披露索引，不作为点名别名或 `<books_info>` 点亮键。旧真名标签仍可读。优先使用安全短钩子，回退匿名体貌，剔除近观与用途；`buildPlantEcologySlice` 的七类切面只用于现场，岩缝残垣需生境依据，旱生不抽雨露，内部键不出现在正文。
 1. **生物四道硬门控**（`src/creatures.js` 的 `evaluateGates`）：地理 / 体型空间 / 时段与季节休眠 / 冷暖生境冲突。显式 `出现时段` 使用编译后的白名单精确判断；只有未声明白名单的作息偏好才沿用清晨／黄昏可重叠规则。四门控全失败或候选全暂退时必须返回空池、注入 0 token，绝不跨区硬捞兜底。魔物大类由 `loreCreatureMacroCategory` 统一，魔造使魔、魔造生物、人造造物归 `魔造`，原 `classification` 不变。
@@ -263,7 +263,7 @@
 
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 
-当前 `v2.2.2` 实际对外暴露 **9 个顶层命名空间**：
+当前 `v2.2.3` 实际对外暴露 **9 个顶层命名空间**：
 1. `store`（`turnRuntimeActions.js:316`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
 2. `domains`（`turnRuntimeOperations.js:131`）：领域列表、评估状态 `getEvaluatedState`、`triggerNearInspection` 等
 3. `pool`（`codexPresentationService.js:160`）：条目权重模式（`normal / up / down`）与静默开关读写

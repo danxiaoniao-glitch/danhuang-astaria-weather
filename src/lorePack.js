@@ -55,8 +55,8 @@ function expandWorldbookPackRows(rows) {
     const firstLineHeader = readWorldbookPackFirstLineHeader(text);
     const named = loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader);
     const managedKey = worldbookHasManagedKey(row);
-    const blocks = [...text.matchAll(loreScannerPackDelimiter)];
-    if (!named && !(blocks.length && (managedKey || !worldbookDlcTitle(title).startsWith('[DLC][玩法机制]')))) {
+    const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)] : [];
+    if (!named && !(blocks.length && (managedKey || !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))) {
       expanded.push(row);
       continue;
     }

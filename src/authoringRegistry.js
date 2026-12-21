@@ -213,7 +213,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     if (!Object.hasOwn(specs, id)) return Boolean(entryPrefix && title.startsWith(entryPrefix));
     // A tagged instruction can contain a complete example dossier; its body cannot opt it into an import.
-    const untagged = !title.startsWith('[') || (title.startsWith('[DLC][玩法机制]') && worldbookHasManagedKey(raw));
+    const untagged = !title.startsWith('[') || (/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw));
     const classification = classifyWorldbookEntry(raw, { allowDossierFallback: untagged });
     if (classification) return (classification.subkind === 'plant' ? 'plant' : classification.domain) === id && classification.role === 'entry';
     return Boolean(entryPrefix && title.startsWith(entryPrefix)) || (!raw?._isPackedBlock && untagged);

@@ -6,6 +6,7 @@ const { effGeoError, normalizeGeoPatchPayload, applyEffectiveGeoPatches, getActi
 const { loreGeoMetadataOnly, scanActiveWorldbooks, extractGeoPatchesFromLorebooks,
   loreScannerEvaluateEphemeris } = require('./loreScanner');
 const { isEnvironmentTextConfigRow, readWorldbookEnvironmentText } = require('./environmentTextConfig');
+const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { REGION_BY_ID, SUBREGION_BY_ID, resolveLocation, REGIONS, BASE_REGIONS } = require('./regions');
 const { resolveSafetySite, projectPhysicalTempC } = require('./envKernel');
 const { readWeatherHistory, loadChasePins } = require('./bridge');
@@ -33,6 +34,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
   let scanWarnings = [];
   let catalogScanCache = {};
   let ephemerisRows = [];
+  let questAssistantWorldbook = false;
   let geoSources=[], geoBooks=new Map(), lastGeoRows=[], geoWarnings=[], pendingGeo=false, lastLandmarkSignature='[]';
   let localGeo;
   function normalizeRuntimeLocal(value) {
@@ -174,6 +176,8 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
         if(before!==getGeoRevision())pendingGeo=true;
         geoBooks=bookRows;lastGeoRows=rows;
         ephemerisRows = rows;
+        questAssistantWorldbook = rows.some(item => item && item.disable !== true && item.disabled !== true && item.enabled !== false
+          && (/任务助手/u.test(readWorldbookRowTitle(item)) || String(item.content || '').includes('任务情报板变量更新协议')));
         const bookText = books.every(book => book.status === 'read') ? environmentText : null;
         environmentExtensions.setWorldbookEnvironmentText?.(bookText ?? readWorldbookEnvironmentText(rows));
         ingestGeoRows(rows);
@@ -296,6 +300,8 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
     environmentExtensions.setWorldbookEnvironmentText?.();
     catalogScanCache = {};
+    ephemerisRows = [];
+    questAssistantWorldbook = false;
     ingestGeoRows([]);
     const changed = pendingGeo;
     pendingGeo = false;
@@ -309,7 +315,8 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     applyEffectiveGeoPatches([]);
   }
   return { computeForMessage, resolveTurnTiming, refreshCatalog, environmentMethods, attachLandmarks,
-    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => scanWarnings };
+    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => scanWarnings,
+    hasQuestAssistantWorldbook: () => questAssistantWorldbook };
 }
 
 module.exports = { createTurnEnvironmentService };

@@ -8,6 +8,7 @@ const { readWorldbookEnvironmentText } = require('./environmentTextConfig');
 // Supports both existing 106-entry lorebook formats AND optional future metadata tags:
 //   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
 
+const { hashStr } = require('./poolKernel');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const loreScannerEphemerisCache = new Map();
 const loreScannerEphemerisTitle = /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[(俗名|通用名)\]\[阿斯塔利亚实时星历\]$/u;
@@ -52,8 +53,9 @@ function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
     const row = (rows || []).find(item => {
       if (!item || item.disable === true || item.disabled === true || item.enabled === false) return false;
       const title = readWorldbookRowTitle(item);
+      if (!loreScannerEphemerisTitle.test(title)) return false;
       const content = String(item.content || '');
-      return loreScannerEphemerisTitle.test(title) && content.includes('阿斯塔利亚全天体实时星历') &&
+      return content.includes('阿斯塔利亚全天体实时星历') &&
         content.includes('<阿斯塔利亚实时星历>') && content.includes('</阿斯塔利亚实时星历>') && content.includes('<%');
     });
     if (!row) return null;
@@ -179,10 +181,12 @@ function extractGeoPatchesFromLorebooks(rawRows) {
   const patches=[],warnings=[];
   for (const [rowIndex,row] of Object.entries(rawRows||[])) {
     if (!row) continue;
+    const rawContent=String(row.content||'');
+    if (!rawContent.includes('astaria-geo-patch')) continue;
     const book=String(row._world??row.world??''), ordinalBase=Number(rowIndex)||0;
     const uid=Number.isFinite(row.uid)?row.uid:ordinalBase;
     let block=0;
-    for(const match of String(row.content||'').matchAll(/<%#\s*astaria-geo-patch:v1\s+([\s\S]*?)%>/g)) {
+    for(const match of rawContent.matchAll(/<%#\s*astaria-geo-patch:v1\s+([\s\S]*?)%>/g)) {
       const ordinal=ordinalBase*65536+block++;
       try {const patch=normalizeGeoPatchPayload(match[1]);patch.patchId||=`${book}:${uid}:${ordinal}`;patches.push({book,uid,ordinal,patch});}
       catch(error){warnings.push({code:error.code||'INVALID_PATCH',source:book,path:`${uid}:${error.path||ordinal}`});}
@@ -218,6 +222,8 @@ function loreCreatureTitle(title) {
 }
 const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
 const loreW3DossierCache = new WeakMap();
+const loreW3DossierHintRe = /(?:书籍分类|出现大区|出现子区|出现城市[-/]区域|出现地貌|栖息地貌|栖息地|性质与神秘学定性|三维约束|三维偏好|天色前提)[ \t]*[:：]/u;
+const loreWorkshopWrapperRe = /^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u;
 
 function w3ReadDossier(raw) {
   if (raw && typeof raw === 'object') {
@@ -231,7 +237,7 @@ function w3ReadDossier(raw) {
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
   const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
-  const isBook = title.startsWith('[DLC][书籍]') || ((!title.startsWith('[DLC]') || (title.startsWith('[DLC][玩法机制]') && worldbookHasManagedKey(raw))) && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  const isBook = title.startsWith('[DLC][书籍]') || ((!title.startsWith('[DLC]') || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw))) && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
   let headerEnd = 0;
   if (isBook) while (rows[headerEnd]?.indent === 0 && loreW3BookHeaderKeys.has(rows[headerEnd].key)) headerEnd++;
   const [first, second, third] = rows.slice(headerEnd, headerEnd + 3);
@@ -318,23 +324,28 @@ function classifyWorldbookEntry(raw, options) {
   if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
   const originalTitle=readWorldbookRowTitle(raw);
   const title=worldbookDlcTitle(originalTitle);
-  const workshopForeign=/^\[DLC\]\[玩法机制\]/u.test(title) && !worldbookHasManagedKey(raw);
   const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
-  const dossier=(!explicit||!(explicit[2]||explicit[3].trim()))?w3ReadDossier(raw):null;
+  const legacyPhenomenon=!explicit ? /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title) : null;
+  const legacyCreature=!explicit&&!legacyPhenomenon ? loreCreatureTitle(title) : null;
+  const managedKey=!explicit ? worldbookHasManagedKey(raw) : false;
+  if(!explicit && !legacyPhenomenon && !legacyCreature && title.startsWith('[DLC]') && !managedKey) return null;
+  const workshopForeign=loreWorkshopWrapperRe.test(title) && !managedKey;
+  const needDossier=(explicit && !(explicit[2]||explicit[3].trim())) || Boolean(legacyPhenomenon || legacyCreature)
+    || (!explicit && !workshopForeign && (options?.allowDossierFallback !== false || managedKey) && loreW3DossierHintRe.test(content));
+  const dossier=needDossier?w3ReadDossier(raw):null;
   let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||originalTitle), role='entry';
   if(explicit?.[1]==='神秘学')role='occultMeta';
-  if(!route && !workshopForeign && dossier?.w3 && (options?.allowDossierFallback !== false || worldbookHasManagedKey(raw))){
+  if(!route && !workshopForeign && dossier?.w3 && (options?.allowDossierFallback !== false || managedKey)){
     const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料'],['书籍分类','书籍']];
     const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
     if(found.length===1){
       route=loreW3Domains[found[0]];
-      const cleanRawName=title.replace(/^\[DLC\]\[玩法机制\]/u,'').replace(/^\[([^\[\]]+)\]$/u,'$1').trim();
+      const cleanRawName=title.replace(loreWorkshopWrapperRe,'').replace(/^\[([^\[\]]+)\]$/u,'$1').trim();
       name=(dossier.parent||cleanRawName||originalTitle).replace(/^.+天象[-－]/,'');
     }
   }
   if(!route){
-    const legacyPhenomenon=/^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title);
-    if(!legacyPhenomenon&&!loreCreatureTitle(title))return null;
+    if(!legacyPhenomenon&&!legacyCreature)return null;
     route=loreW3Domains[legacyPhenomenon?'现象':'魔物'];
     name=legacyPhenomenon?.[1]||dossier?.fields['真名']||dossier?.parent||title.replace(/^(?:\[[^\]]+\]\s*)+/,'').trim();
   }
@@ -1034,11 +1045,17 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   let allUnchanged = Boolean(cache?.catalog && cachedNames?.size === bookNames.size
     && [...bookNames].every(name => cachedNames.has(name)));
   let cacheValid = true;
-  const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([
-    entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disabled, entry.disable,
-    entry.constant, entry.key, entry.keys, entry.keysecondary, entry.strategy?.type, entry.strategy?.keys, entry.strategy?.keys_secondary,
-    entry.position, entry.order, entry.world, entry._world, entry.content?.length, entry._packBlockIndex, entry._wbPackRoundtrip
-  ]) : String(entry);
+  const stableEntryKey = entry => {
+    if (!entry || typeof entry !== 'object') return String(entry);
+    const text = String(entry.content ?? '');
+    return JSON.stringify([
+      entry.uid, entry.comment, entry.name, hashStr(text), text.length, text.slice(0, 24), text.slice(-24),
+      entry.enabled, entry.disabled, entry.disable,
+      entry.constant, entry.key, entry.keys, entry.keysecondary, entry.strategy?.type, entry.strategy?.keys, entry.strategy?.keys_secondary,
+      entry.position, entry.order, entry.world, entry._world, entry._packBlockIndex,
+      entry._wbPackRoundtrip ? entry._wbPackRoundtrip.items?.length : null
+    ]);
+  };
   for (const wbName of bookNames) {
     try {
       const entries = await getWorldbook(wbName);
@@ -1073,8 +1090,10 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
     cache.bookNames = cacheValid ? new Set(bookNames) : new Set();
   }
   // The domain callback may return a prebuilt multi-domain catalog, so collect
-  // warnings from the same cached dossier objects without reparsing their text.
-  const warnings = allEntries.flatMap(raw => w3ReadDossier(raw).warnings || []);
+  // warnings from cached or classified Astaria dossiers without reparsing foreign lore.
+  const warnings = allEntries.flatMap(raw => (raw && typeof raw === 'object' && (loreW3DossierCache.has(raw) || classifyWorldbookEntry(raw)))
+    ? (w3ReadDossier(raw).warnings || [])
+    : []);
   if (cache) cache.warnings = warnings;
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,

@@ -7,7 +7,7 @@ const { readVisibleDossierText, extractAcquiredItemsFromMessage, matchAcquiredLo
 const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant } = require('./chatMessageState');
 
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
-const { GEO_BIOME_LABELS, biomeLexResolve } = require('./catalog/geoCatalog');
+const { GEO_BIOME_LABELS, biomeLexResolve, GEO_COMMISSION_RANGES } = require('./catalog/geoCatalog');
 const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, PLANT_WILD_SIGHTING_SLICES } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./devEditor');
 const { rand01, pickPoolRow, poolModeMultiplier, drawWithoutReplacement } = require('./poolKernel');
@@ -282,6 +282,23 @@ function buildPlantEcologySlice(entry, snapshot = {}, seed = '') {
   return { key, label: floraMaterialDisplayText(slice.label), toxicLabel: toxic ? floraMaterialDisplayText(slice.toxicLabel) : '' };
 }
 
+function floraMaterialMatchCommissionOutskirts(entry, site, commissionRange, { plant = true, localNames = [] } = {}) {
+  if (!commissionRange) return null;
+  const placeField = floraMaterialField(entry, '出现城市/区域', '常见地带', '显现地带', 'locationInRegion');
+  if (placeField && !floraMaterialIsNone(placeField)) return null;
+  const geo = getEffectiveGeo();
+  for (const wildSubId of commissionRange.wildSubRegionIds || []) {
+    const subMeta = geo.subRegionById?.[wildSubId];
+    if (!subMeta || subMeta.regionId !== site.regionId) continue;
+    const wildSite = { ...site, subRegionId: wildSubId, siteName: subMeta.name, environment: { ...(site.environment || {}), location: { ...(site.environment?.location || {}), regionId: site.regionId, subRegionId: wildSubId, explicitSubRegionId: wildSubId, raw: subMeta.name } } };
+    const gate = floraMaterialEntryGate(entry, wildSite, { plant, localNames });
+    if (gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false) {
+      return `城外·${subMeta.name}`;
+    }
+  }
+  return null;
+}
+
 function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}) {
   const view = snapshot?.environment || snapshot || {};
   const site = { environment: view, regionId: view.location?.regionId || snapshot?.regionId,
@@ -290,6 +307,9 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
     month: view.time?.month, periodId: view.time?.periodId, totalSlots: view.time?.totalSlots };
   const catalogs = options.catalogs || {};
   const policy = options.policy || {};
+  const commission = options.commission === true;
+  const commissionRange = commission && GEO_COMMISSION_RANGES.find(range =>
+    range.regionId === site.regionId && range.subRegionId === site.subRegionId);
   const muted = new Set(floraMaterialArray(options.mutedIds || policy.mutedIds).map(String));
   const excluded = options.excluded || new Set();
   const rows = [];
@@ -305,21 +325,75 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
     // gates belong to disclosure/encounter sampling, not to this non-consuming pool.
     const regionalGate = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk
       && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false);
+    const outskirtsTag = !regionalGate && commissionRange
+      ? floraMaterialMatchCommissionOutskirts(entry, site, commissionRange, { plant: true, localNames: options.localNames || [] })
+      : null;
     const source = floraMaterialResolveSource(entry, catalogs);
     const sourceBlocked = typeof options.sourceBlocked === 'function'
       ? options.sourceBlocked(entry, source)
       : Boolean(source.name) && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name });
-    if (!regionalGate || sourceBlocked) continue;
+    if ((!regionalGate && !outskirtsTag) || sourceBlocked) continue;
     const rarity = floraMaterialPlantRarity(entry);
     const multiplier = Number(options.weightMultiplier?.[id] ?? options.weightMultiplier ?? 1);
     const weight = Number(rarity.baseWeight) * (Number.isFinite(multiplier) ? multiplier : 1)
       * poolModeMultiplier(policy.modes?.[id] || policy.modes?.[name]);
-    if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'plant', locationTag: '本地' });
+    if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'plant', locationTag: outskirtsTag || '本地' });
   }
   const rotation = Math.floor((view.time?.totalDays ?? snapshot.totalDays ?? 0) / 2);
   const seed = `${options.seed || view.seed || snapshot.seed || 'astaria'}|plant-rumor|${site.regionId}|${site.subRegionId}|${rotation}`;
-  return drawWithoutReplacement(rows, options.broad ? 2 : 1, i => rand01(`${seed}|${i}`)).draws
-    .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry) }));
+  const drawLimit = commission ? 2 : options.broad ? 2 : 1;
+  return drawWithoutReplacement(rows, drawLimit, i => rand01(`${seed}|${i}`)).draws
+    .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: commission }) }));
+}
+
+function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, options = {}) {
+  const view = snapshot?.environment || snapshot || {};
+  const site = { environment: view, regionId: view.location?.regionId || snapshot?.regionId,
+    subRegionId: view.location?.subRegionId || snapshot?.subRegionId, siteName: view.location?.landmark?.name || view.location?.raw,
+    siteTags: view.location?.siteTags || view.location?.tags, isOutdoor: view.location?.isOutdoor,
+    month: view.time?.month, periodId: view.time?.periodId, totalSlots: view.time?.totalSlots };
+  const catalogs = options.catalogs || {};
+  const policy = options.policy || {};
+  const commissionRange = GEO_COMMISSION_RANGES.find(range =>
+    range.regionId === site.regionId && range.subRegionId === site.subRegionId);
+  const muted = new Set(floraMaterialArray(options.mutedIds || policy.mutedIds).map(String));
+  const excluded = options.excluded || new Set();
+  const guaranteedIds = options.guaranteedIds instanceof Set ? options.guaranteedIds : new Set();
+  const rows = [];
+  for (const entry of floraMaterialRows(entries)) {
+    if (!entry || entry.disabled || entry.geoDenied || (entry.role && entry.role !== 'entry')
+      || floraMaterialDomain(entry, 'material') !== 'material'
+      || entry.admission?.wikiEligible === false || entry.admission?.channel === 'codex_only' || entry.admission?.reason === 'xsm_rule_error'
+      || (!options.occultEnabled && (entry.occultExclusive || entry.w3?.occultExclusive))) continue;
+    const id = floraMaterialEntryId(entry, 'material');
+    const name = floraMaterialEntryName(entry);
+    if (!name || muted.has(id) || muted.has(name) || excluded.has(id) || excluded.has(name)) continue;
+    const infoTier = floraMaterialField(entry, '信息分级');
+    if (infoTier === '失传') continue;
+    const grade = String(entry.grade || floraMaterialField(entry, '品质与层级') || '').trim();
+    if (grade && !/普通|优良|稀有/u.test(grade)) continue;
+    if (/传说|神话|唯一/u.test(grade)) continue;
+    const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
+    if (!guaranteedIds.has(id) && /仅在.+期间|唯有在.+异变后/u.test(acquisition)) continue;
+    const source = floraMaterialResolveSource(entry, catalogs);
+    if (source.name && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name })) continue;
+    const gate = floraMaterialEntryGate(entry, site, { plant: false, localNames: options.localNames || [] });
+    const regionalGate = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk
+      && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false);
+    const outskirtsTag = !regionalGate && commissionRange
+      ? floraMaterialMatchCommissionOutskirts(entry, site, commissionRange, { plant: false, localNames: options.localNames || [] })
+      : null;
+    if (!regionalGate && !outskirtsTag) continue;
+    const base = [entry.baseWeight, entry.weight, entry.rule?.baseWeight, floraMaterialField(entry, '稀有权重', '基础权重', '权重')]
+      .map(poolAdmResourceWeight).find(w => w !== undefined)
+      ?? averageGradeWeight(grade) ?? 1;
+    const weight = Number(base) * poolModeMultiplier(policy.modes?.[id] || policy.modes?.[name]);
+    if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'material', locationTag: outskirtsTag || '本地' });
+  }
+  const rotation = Math.floor((view.time?.totalDays ?? snapshot.totalDays ?? 0) / 2);
+  const seed = `${options.seed || view.seed || snapshot.seed || 'astaria'}|material-commission|${site.regionId}|${site.subRegionId}|${rotation}`;
+  return drawWithoutReplacement(rows, options.limit ?? 2, i => rand01(`${seed}|${i}`)).draws
+    .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: true }) }));
 }
 
 function parseW3ResourceEntries(rows) {
@@ -700,4 +774,4 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
 }
 
 module.exports = { createMaterialDomain, parseW3ResourceEntries, buildRegionalResources,
-  floraMaterialEntryGate, computeRegionalPlantRumorPool, buildPlantEcologySlice };
+  floraMaterialEntryGate, computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool, buildPlantEcologySlice };

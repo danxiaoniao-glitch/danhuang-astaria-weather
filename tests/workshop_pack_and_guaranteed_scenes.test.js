@@ -14,13 +14,13 @@ const { expandWorldbookPackRows } = require('../src/lorePack');
 const { parseLoreEntries, classifyWorldbookEntry, scanActiveWorldbooks } = require('../src/loreScanner');
 const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 const { parseCreatureEntries } = require('../src/creatures');
-const { parseW3ResourceEntries, createMaterialDomain } = require('../src/floraMaterialPool');
+const { parseW3ResourceEntries, createMaterialDomain, computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool } = require('../src/floraMaterialPool');
 const { parseBookEntries } = require('../src/bookCatalog');
 const { inspectWorldbookCompatibility } = require('../src/versioning');
 const { syncOccultWorldbooks } = require('../src/bridge');
 const { computeWorldWeather, evaluateEntryRadar, createWeatherDomain } = require('../src/engine');
 const { evaluatePhenology, createPhenologyDomain, createPhenologyExtensions } = require('../src/phenology');
-const { createCreatureDomain } = require('../src/creaturePool');
+const { createCreatureDomain, detectQuestAssistantCommissionTurn, computeRegionalRumorPool, buildRegionalRumorPrompt } = require('../src/creaturePool');
 const { createDomainRegistry } = require('../src/domainRegistry');
 const { createWeatherCodexPageDefinition } = require('../src/ui/pages/weatherCodexAdapter');
 const { directoryRow: phenologyDirectoryRow } = require('../src/ui/pages/phenologyCodexAdapter');
@@ -340,4 +340,251 @@ test('uncollected guaranteed-scene entries render subtle violet masked class in 
     sortMeta: {}
   }, 0, '');
   assert.equal(phenoLockedRow.extraClass, 'aw-codex-item--guaranteed-masked');
+});
+
+test('workshop [WS][DLC][扩展/拓展] rewrite matches v2.2.0 overview, toggles occult, ignores third-party [DLC][扩展], and scans fast', async () => {
+  const rawBook = JSON.parse(fs.readFileSync(WB_PATH, 'utf8'));
+  const originalRows = Object.values(rawBook.entries);
+  const rewrittenRows = originalRows.map((row, idx) => {
+    const srcTitle = String(row.comment || row.name || '').trim();
+    const prefix = idx % 2 === 0 ? '[WS][DLC][扩展]' : '[WS][DLC][拓展]';
+    const rewrittenTitle = srcTitle.replace(/^\[DLC\]\[[^\[\]]+\]/u, prefix);
+    return { ...row, comment: rewrittenTitle, name: rewrittenTitle };
+  });
+  const foreignRows = [
+    {
+      uid: 70,
+      comment: '[DLC][扩展][克苏鲁扩展]种族-深潜者',
+      key: ['深潜者'],
+      disable: false,
+      content: '深潜者:\n  生物分类: 异种\n  生命层级: 第三层级\n  出现大区: 全大陆\n  核心定义: 外神眷族'
+    },
+    {
+      uid: 21605,
+      comment: '[WS][DLC][扩展][冒险区域][放逐之地]隐风关⭐',
+      key: ['隐风关'],
+      disable: false,
+      content: '<%# poem-workshop-meta:v1-start %>\n隐风关:\n  出现大区: 西北大陆\n  核心定义: 放逐之地关口'
+    },
+    {
+      uid: 289026,
+      comment: '[WS][DLC][扩展][世界主设定]',
+      key: [],
+      constant: true,
+      disable: false,
+      content: '世界设定:\n  核心定义: 大陆背景'
+    },
+    ...Array.from({ length: 400 }, (_, i) => ({
+      uid: 10000 + i,
+      comment: `[本体][角色]测试角色_${i}`,
+      key: [`角色_${i}`],
+      disable: false,
+      content: `角色_${i}:\n  阵营: 奥古斯提姆帝国\n  简介: ${'这是一段较长的角色背景描述文本，包含各种设定细节。'.repeat(20)}`
+    }))
+  ];
+  const combined = [...rewrittenRows, ...foreignRows];
+
+  const baselineCounts = {
+    weather: parseLoreEntries(originalRows).all.length,
+    phenology: parsePhenomenaEntries(originalRows).length,
+    creature: parseCreatureEntries(originalRows).length,
+    plants: parseW3ResourceEntries(originalRows).plants.length,
+    materials: parseW3ResourceEntries(originalRows).materials.length,
+    books: parseBookEntries(originalRows).length
+  };
+
+  const compat = inspectWorldbookCompatibility(combined);
+  assert.equal(compat.status, 'matched');
+  assert.equal(compat.installedWorldbook, '2.2.0');
+  assert.equal(compat.anomalies.length, 0);
+
+  let mutableRows = combined.map(r => ({ ...r }));
+  const host = {
+    getWorldbookNames: () => ['命定之诗与黄昏之歌v4.3'],
+    getCharWorldbookNames: () => ({ primary: '命定之诗与黄昏之歌v4.3', additional: [] }),
+    getWorldbook: () => mutableRows,
+    createOrReplaceWorldbook: (_, next) => { mutableRows = next; }
+  };
+  const occultOn = await syncOccultWorldbooks(host, true);
+  assert.equal(occultOn.entries, 1);
+  assert.equal(mutableRows.find(r => /七曜星辰与群星司职总则/.test(r.comment)).disable, false);
+
+  const cache = {};
+  const t0 = performance.now();
+  await scanActiveWorldbooks(host, { cache, reuseRawProjection: true }, rows => {
+    const w = parseLoreEntries(rows);
+    assert.equal(w.all.length, baselineCounts.weather);
+    assert.equal(parsePhenomenaEntries(rows).length, baselineCounts.phenology);
+    assert.equal(parseCreatureEntries(rows).length, baselineCounts.creature);
+    const curRes = parseW3ResourceEntries(rows);
+    assert.equal(curRes.plants.length, baselineCounts.plants);
+    assert.equal(curRes.materials.length, baselineCounts.materials);
+    assert.equal(parseBookEntries(rows).length, baselineCounts.books);
+    return w;
+  });
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 750, `merged workshop scan took ${elapsedMs.toFixed(1)}ms, expected < 750ms`);
+});
+
+test('quest-assistant compatibility bridge delivers authentic local monsters, plants, and commission-suitable materials on board refresh & wild rescan', () => {
+  const { resolveLocation } = require('../src/regions');
+  const { createBookDomain } = require('../src/bookPool');
+  const { createPoolCodexService, createLegacyPoolAdapters } = require('../src/poolCodexService');
+  const { createInjectionRegistry } = require('../src/injectionRegistry');
+  const { createTurnCoordinator } = require('../src/turnCoordinator');
+  const { estimateTextTokens } = require('../src/bridge');
+  const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
+
+  const rawBook = JSON.parse(fs.readFileSync(WB_PATH, 'utf8'));
+  const rows = Object.values(rawBook.entries);
+
+  // 1. Unit check on detectQuestAssistantCommissionTurn across Wild Rescan, Town Init, Relocate, Refill, and Quiet Room
+  const wildSnap = computeWorldWeather({
+    seed: 'qa-wild',
+    worldLocation: '无尽树海-第一前哨站外围雨林',
+    worldTime: '复兴纪元488年-5月-2日-星期一-10:00'
+  });
+  // Wild without rescan -> false
+  assert.equal(detectQuestAssistantCommissionTurn({
+    statData: { 世界: { 地点: '无尽树海' }, 事件: { 任务情报板: { 区域: '诺瓦·瓦伦蒂亚城', 列表: [{ 标题: '旧委托1' }, { 标题: '旧委托2' }, { 标题: '旧委托3' }] } } },
+    snapshot: wildSnap
+  }), false);
+  // Wild WITH 待重扫 (野外免费探索 / 100 FP 重扫) -> true!
+  assert.equal(detectQuestAssistantCommissionTurn({
+    statData: { 世界: { 地点: '无尽树海' }, 事件: { 任务情报板: { 待重扫: { 野外免费探索: true, 消息数: 12 }, 列表: [] } } },
+    snapshot: wildSnap
+  }), true);
+
+  const valenciaSnap = computeWorldWeather({
+    seed: 'qa-city',
+    worldLocation: '诺瓦·瓦伦蒂亚城',
+    worldTime: '复兴纪元488年-5月-2日-星期一-10:00'
+  });
+  // First-ever entry into town when quest-assistant worldbook is active -> true!
+  assert.equal(detectQuestAssistantCommissionTurn({
+    statData: { 世界: { 地点: '诺瓦·瓦伦蒂亚城' }, 事件: {} },
+    snapshot: valenciaSnap,
+    questAssistantWorldbook: true
+  }), true);
+  // Relocate from 雾晶港 to 诺瓦·瓦伦蒂亚城 -> true!
+  assert.equal(detectQuestAssistantCommissionTurn({
+    statData: { 世界: { 地点: '诺瓦·瓦伦蒂亚城' }, 事件: { 任务情报板: { 区域: '雾晶港', 列表: [{ 标题: 'A' }, { 标题: 'B' }, { 标题: 'C' }] } } },
+    snapshot: valenciaSnap
+  }), true);
+  // Private bedroom -> false!
+  assert.equal(detectQuestAssistantCommissionTurn({
+    statData: { 世界: { 地点: '我的卧室' }, 事件: {} },
+    snapshot: { location: { raw: '我的卧室' } },
+    questAssistantWorldbook: true
+  }), false);
+
+  // 2. Material suitability check: excludes miracle-only orbs & legendary dragon blood, keeps authentic local minerals/resins
+  const parsedRes = parseW3ResourceEntries(rows);
+  const mistSnap = computeWorldWeather({
+    seed: 'qa-mist',
+    worldLocation: '雾晶港',
+    worldTime: '复兴纪元488年-4月-10日-星期二-14:00'
+  });
+  const mistMats = computeRegionalMaterialCommissionPool(parsedRes.materials, mistSnap.environment, { seed: 'qa-mist', occultEnabled: true });
+  assert.ok(mistMats.length >= 1 && mistMats.length <= 2);
+  for (const m of mistMats) {
+    assert.doesNotMatch(m.entry.name, /白金色雾球|青蓝色雾球|金橙色雾球|倒转日月耀石|龙血/);
+  }
+
+  // 3. Full TurnCoordinator end-to-end simulation in 无尽树海 (player only says "继续赶路", zero "委托" keyword, even with near encounter!)
+  const envExt = createEnvironmentExtensionRegistry();
+  const phenoExt = createPhenologyExtensions();
+  const domains = createDomainRegistry();
+  domains.ingest(rows, {}, {
+    upsert: [createWeatherDomain(), createCreatureDomain(), createPhenologyDomain(phenoExt, envExt), createMaterialDomain(), createBookDomain()]
+  });
+  const memStore = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  const fakePrefs = { get: key => key === 'modCreature' ? true : false };
+  const creatureState = { enabled: true, poolModes: {}, mutedIds: [], entries: domains.getCatalog('creature').all };
+  const pools = createPoolCodexService(domains, memStore, createLegacyPoolAdapters({}, creatureState, fakePrefs, () => {}));
+  const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions: phenoExt });
+
+  const treeSeaSnap = computeWorldWeather({
+    seed: 'qa-treesea-e2e',
+    worldLocation: '无尽树海-龙骨丘陵',
+    worldTime: '复兴纪元488年-5月-2日-星期一-10:00',
+    loreCatalog: domains.getCatalog('weather')
+  });
+  const firstTreeMonster = domains.getCatalog('creature').all.find(e => !e.disabled && (e.v2GeoScope?.subRegionIds || []).includes(treeSeaSnap.location.subRegionId));
+  const vars = firstTreeMonster ? { astaria_creature_journal_v1: [{ op: 'near', id: firstTreeMonster.codexId, floor: 1 }] } : {};
+  const turnCtx = {
+    msgId: 2,
+    isUserTurn: true,
+    allowCollect: false,
+    seed: treeSeaSnap.seed,
+    pureChassisMode: false,
+    occultSystemEnabled: true,
+    questAssistantWorldbook: true,
+    statData: {
+      世界: { 时间: '复兴纪元488年-5月-2日-星期一-10:00', 地点: '无尽树海-龙骨丘陵' },
+      事件: { 任务情报板: { 待重扫: { 野外免费探索: true, 消息数: 2 }, 列表: [] } }
+    },
+    chat: [{ message_id: 2, role: 'user', is_user: true, message: '继续沿着山道向前走。' }],
+    recentUserTexts: ['继续沿着山道向前走。'],
+    recentAiTexts: ['雨后的林间腾起白雾。'],
+    latestRawAiMessage: '雨后的林间腾起白雾。'
+  };
+  const evaluated = coordinator.evaluateDomains(turnCtx, treeSeaSnap.environment, [], vars, treeSeaSnap);
+  const projected = coordinator.projectPrompts(turnCtx, treeSeaSnap.environment, evaluated.outputs, evaluated.delivery, {
+    creature: evaluated.delivery?.creatureText || ''
+  });
+  const creatureWire = projected.patch.astaria_creature_inject?.text || '';
+
+  assert.match(creatureWire, /【区域生态名录·客观背景】/);
+  assert.match(creatureWire, /委托对齐：本轮若刷新任务情报板或野外机遇/);
+  const rosterLines = creatureWire.split('\n').filter(line => /^- (?:本地|城外·.+|邻近·.+|.+附近)｜/.test(line));
+  assert.ok(rosterLines.length >= 5 && rosterLines.length <= 7, `expected compact monster+plant+material roster (5..7 lines), got ${rosterLines.length}:\n${rosterLines.join('\n')}`);
+  assert.ok(rosterLines.some(line => /｜Tier [1-5]｜/.test(line)), 'includes authentic local monsters');
+  assert.ok(rosterLines.some(line => !/｜Tier |｜材料·/.test(line)), 'includes authentic local seasonal plants');
+  assert.ok(rosterLines.some(line => /｜材料·/.test(line)), 'includes authentic commission-suitable local materials');
+  const qaOnlySlice = creatureWire.slice(creatureWire.indexOf('【区域生态名录·客观背景】')).replace(/\n(?:\[图鉴渐进披露规则\]|<\/creature_ecology>)[\s\S]*$/, '');
+  assert.ok(estimateTextTokens(qaOnlySlice) <= 460, `expected slimmed quest-assistant roster <= 460 tokens, got ${estimateTextTokens(qaOnlySlice)}`);
+
+  // 4. Conditional Token disclosure row: hidden when 任务助手 is NOT mounted, visible when 任务助手 IS mounted
+  const { createTokenStatsHelper } = require('../src/ui/units/tokenStatsUnit');
+  const helperNoQa = createTokenStatsHelper({
+    UI: {},
+    opts: {
+      getCreatureState: () => ({ enabled: true, entries: [{ id: 'c1' }] }),
+      api: {
+        injection: {
+          previewTokenStats: () => ({
+            atmosBaseChars: 200, atmosBaseTokens: 210,
+            atmosChars: 50, atmosTokens: 55, realismChars: 90, realismTokens: 98, deltaTokens: 43,
+            creatureChars: 0, creatureTokens: 0,
+            questAssistantMounted: false, questAssistantActive: false, questAssistantChars: 0, questAssistantTokens: 0
+          })
+        }
+      }
+    }
+  });
+  assert.doesNotMatch(helperNoQa.renderTokenStatsBarHtml(true).html, /data-aw-token-row="questAssistant"/);
+
+  const helperWithQa = createTokenStatsHelper({
+    UI: {},
+    opts: {
+      getCreatureState: () => ({ enabled: true, entries: [{ id: 'c1' }] }),
+      api: {
+        injection: {
+          previewTokenStats: () => ({
+            atmosBaseChars: 200, atmosBaseTokens: 210,
+            atmosChars: 50, atmosTokens: 55, realismChars: 90, realismTokens: 98, deltaTokens: 43,
+            creatureChars: 0, creatureTokens: 0,
+            questAssistantMounted: true, questAssistantActive: true, questAssistantChars: 292, questAssistantTokens: 318
+          })
+        }
+      }
+    }
+  });
+  const htmlWithQa = helperWithQa.renderTokenStatsBarHtml(true).html;
+  assert.match(htmlWithQa, /data-aw-token-row="questAssistant"/);
+  assert.match(htmlWithQa, /冒险手记委托桥接/);
+  assert.match(htmlWithQa, /292 字 · 约 318 Tokens/);
+  assert.match(htmlWithQa, /528<\/b> Tokens · 492 字/);
 });

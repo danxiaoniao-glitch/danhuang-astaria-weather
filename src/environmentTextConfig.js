@@ -122,7 +122,8 @@ function readWorldbookEnvironmentText(rows = []) {
     const kind = rawKind === '物候景象词典' ? '现象景象词典' : rawKind;
     const overview = /(?:总览|概览)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.test(title) || /\[总览\]/u.test(title);
     const name = /(?:^|\][^\S\r\n]*)\[([^\[\]]+)\]\s*(?:v\d+(?:\.\d+)*)?$/iu.exec(title)?.[1] || title;
-    if (!kind && !overview && !/(?:结界说明|庇护规则)\s*[:：]/u.test(row.content || '')) continue;
+    const rawText = String(row.content || '');
+    if (!kind && !overview && ((!rawText.includes('结界说明') && !rawText.includes('庇护规则')) || !/(?:结界说明|庇护规则)\s*[:：]/u.test(rawText))) continue;
     const data = parseEnvironmentTextMap(row.content);
     const body = environmentTextOwn(data, name) || data;
     if (kind === '结界与庇护' || overview) {

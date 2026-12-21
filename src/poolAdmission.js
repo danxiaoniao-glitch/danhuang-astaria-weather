@@ -9,8 +9,52 @@ const poolAdmText=v=>String(v??'').normalize('NFKC').trim();
 const poolAdmList=v=>Array.isArray(v)?v.flatMap(x=>String(x).split(/[、,，/／|｜]/)).map(poolAdmText).filter(Boolean):poolAdmText(v).split(/[、,，/／|｜]/).map(poolAdmText).filter(Boolean);
 const poolAdmNone=v=>poolAdmList(v).length===0||poolAdmList(v).every(x=>/^(?:无|没有|不限)$/.test(x));
 const poolAdmUnique=a=>[...new Set(a.filter(Boolean))];
+const poolAdmGeoIndexCache = new WeakMap();
+function poolAdmGetGeoIndex(geo) {
+  if (!geo || typeof geo !== 'object') return null;
+  const cached = poolAdmGeoIndexCache.get(geo);
+  if (cached) return cached;
+  const regionByNorm = new Map();
+  for (const [id, row] of Object.entries(geo.regionById || {})) {
+    for (const raw of [id, row.name, row.shortName, ...(geo.macroTerms?.[id] || []), ...(row.keywords || [])]) {
+      const t = poolAdmText(raw);
+      if (!t) continue;
+      if (!regionByNorm.has(t)) regionByNorm.set(t, id);
+      const low = t.toLowerCase();
+      if (!regionByNorm.has(low)) regionByNorm.set(low, id);
+    }
+  }
+  const subByNorm = new Map();
+  const placeParents = new Map();
+  for (const [id, row] of Object.entries(geo.subRegionById || {})) {
+    const terms = [id, row.name, row.shortName, ...(geo.subTerms?.[id] || []), ...(row.keywords || [])];
+    const seenExact = new Set();
+    for (const raw of terms) {
+      const t = poolAdmText(raw);
+      if (!t) continue;
+      if (!subByNorm.has(t)) subByNorm.set(t, id);
+      const low = t.toLowerCase();
+      if (!subByNorm.has(low)) subByNorm.set(low, id);
+      if (!seenExact.has(t)) {
+        seenExact.add(t);
+        let arr = placeParents.get(t);
+        if (!arr) { arr = []; placeParents.set(t, arr); }
+        arr.push({ regionId: row.regionId, subRegionId: id });
+      }
+    }
+  }
+  const built = { regionByNorm, subByNorm, placeParents, allRegions: Object.keys(geo.regionById || {}) };
+  poolAdmGeoIndexCache.set(geo, built);
+  return built;
+}
 function poolAdmResolveToken(token,kind,geo){
-  const t=poolAdmText(token), n=t.toLowerCase(); if(!t)return null;
+  const t=poolAdmText(token); if(!t)return null;
+  const idx=poolAdmGetGeoIndex(geo);
+  if(idx){
+    const map=kind==='region'?idx.regionByNorm:idx.subByNorm;
+    return map.get(t)??map.get(t.toLowerCase())??null;
+  }
+  const n=t.toLowerCase();
   const table=kind==='region'?geo?.regionById:geo?.subRegionById;
   const terms=kind==='region'?geo?.macroTerms:geo?.subTerms;
   for(const [id,row] of Object.entries(table||{})) if([id,row.name,row.shortName,...(terms?.[id]||[]),...(row.keywords||[])].some(x=>poolAdmText(x)===t||poolAdmText(x).toLowerCase()===n)) return id;
@@ -22,15 +66,18 @@ function poolAdmParseGeo(fields={},effectiveGeo={}){
   const placeText=poolAdmOwn(fields,'出现城市/区域')?fields['出现城市/区域']:(poolAdmOwn(fields,'常见地带')?fields['常见地带']:fields['显现地带']);
   const declared=regionText!==undefined||subText!==undefined||placeText!==undefined
     || ['排除大区','排除子区','排除城市/区域','排除地点'].some(key=>poolAdmOwn(fields,key));
-  const allRegions=Object.keys(effectiveGeo.regionById||{});
+  const geoIdx=poolAdmGetGeoIndex(effectiveGeo);
+  const allRegions=geoIdx?geoIdx.allRegions:Object.keys(effectiveGeo.regionById||{});
   const parse=(value,kind)=>poolAdmList(value).filter(x=>!poolAdmNone(x)).map(x=>({token:x,id:poolAdmResolveToken(x,kind,effectiveGeo)}));
   const regions=parse(regionText,'region'), subs=parse(subText,'subregion');
   const places=[];
   for(const token of poolAdmList(placeText)) if(!poolAdmNone(token)){
-    const parents=[];
-    for(const [id,row] of Object.entries(effectiveGeo.subRegionById||{})){
-      const terms=[id,row.name,row.shortName,...(effectiveGeo.subTerms?.[id]||[]),...(row.keywords||[])];
-      if(terms.some(x=>poolAdmText(x)===token)) parents.push({regionId:row.regionId,subRegionId:id});
+    const parents=geoIdx ? (geoIdx.placeParents.get(token)||[]) : [];
+    if(!geoIdx){
+      for(const [id,row] of Object.entries(effectiveGeo.subRegionById||{})){
+        const terms=[id,row.name,row.shortName,...(effectiveGeo.subTerms?.[id]||[]),...(row.keywords||[])];
+        if(terms.some(x=>poolAdmText(x)===token)) parents.push({regionId:row.regionId,subRegionId:id});
+      }
     }
     places.push({term:token,parents});
   }

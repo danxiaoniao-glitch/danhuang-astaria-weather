@@ -109,7 +109,7 @@ async function syncOccultWorldbooks(host, enabled) {
     let source;
     try { source = await Promise.resolve(h.getWorldbook(bookName)); }
     catch (error) { report.push({ book: bookName, status: 'error', error: error.message }); continue; }
-    if (!Array.isArray(source)) continue;
+    if (!Array.isArray(source) || !source.some(occultHostIsManaged)) continue;
     const rows = source.map(row => row && typeof row === 'object' ? { ...row } : row);
     let changed = false, count = 0;
     rows.forEach(row => {

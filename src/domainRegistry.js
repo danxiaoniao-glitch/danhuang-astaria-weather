@@ -237,6 +237,7 @@ function createDomainRegistry() {
     return true;
   }
   function ingest(entries, options, { remove = [], upsert = [] } = {}) {
+    const frozenEntries = domainFrozenDto(entries);
     const table = new Map(descriptors);
     for (const id of remove) table.delete(id);
     for (const spec of upsert) table.set(spec.id, makeDescriptor(spec));
@@ -246,9 +247,9 @@ function createDomainRegistry() {
     }
     validateJournalOwnership(table);
     const plan = ordered(table);
-    const next = plan.map(spec => [spec.id, parse(spec, entries, options)]);
+    const next = plan.map(spec => [spec.id, parse(spec, frozenEntries, options)]);
     commit(table, plan);
-    rawEntries = entries;
+    rawEntries = frozenEntries;
     parseOptions = options;
     catalogs.clear();
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);

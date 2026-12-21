@@ -147,6 +147,7 @@ function createTokenStatsHelper(ctx) {
     const customBudgetWarn = Boolean(!pureChassis && (extensionsTruncated || extensionsTokens >= 440));
     const pendingNearCount = Number(tStats.pendingNearCount ?? (api?.codex?.getPendingNearInspections?.()?.length || 0)) || 0;
     const bookShopHasIntent = Boolean(tStats.bookShopHasIntent ?? api?.codex?.getBookShopIntent?.()?.active);
+    const questAssistantMounted = Boolean(tStats.questAssistantMounted ?? breakdown?.questAssistantMounted);
 
     const creatureCat = api?.domains?.getCatalog ? api.domains.getCatalog('creature') : null;
     const creatureCount = Array.isArray(creatureCat?.entries)
@@ -160,6 +161,13 @@ function createTokenStatsHelper(ctx) {
       : (typeof opts.getCreatureEnabled === 'function'
         ? Boolean(opts.getCreatureEnabled())
         : Boolean(opts.getCreatureState?.()?.enabled)));
+    const questAssistantActive = Boolean(questAssistantMounted && !pureChassis && creatureEnabled && (tStats.questAssistantActive ?? breakdown?.questAssistantActive));
+    const questAssistantChars = questAssistantMounted && !pureChassis && creatureEnabled
+      ? (Number(tStats.questAssistantChars ?? breakdown?.questAssistantChars) || 0)
+      : 0;
+    const questAssistantTokens = questAssistantMounted && !pureChassis && creatureEnabled
+      ? (Number(tStats.questAssistantTokens ?? breakdown?.questAssistantTokens) || 0)
+      : 0;
 
     let extraItems = [];
     if (c.pageRegistry && typeof c.pageRegistry.getExtraTokenItems === 'function') {
@@ -172,6 +180,7 @@ function createTokenStatsHelper(ctx) {
       weatherEnabled, phenologyEnabled, plantEnabled, materialEnabled, bookEnabled,
       hasCreature, creatureEnabled, extraItems,
       memoShareChars, memoShareTokens,
+      questAssistantMounted, questAssistantActive, questAssistantChars, questAssistantTokens,
       materialChars, materialTokens,
       bookWakeChars, bookWakeTokens,
       bookShopChars, bookShopTokens,
@@ -201,6 +210,14 @@ function createTokenStatsHelper(ctx) {
     const memoShareTokens = Number(info.memoShareTokens ?? tStats.memoShareTokens) || 0;
     const creatureChars = Number(tStats.creatureChars) || 0;
     const creatureTokens = Number(tStats.creatureTokens) || 0;
+    const questAssistantMounted = Boolean(info.questAssistantMounted ?? tStats.questAssistantMounted);
+    const questAssistantActive = Boolean(!pureChassis && creatureEnabled && (info.questAssistantActive ?? tStats.questAssistantActive));
+    const questAssistantChars = questAssistantMounted && !pureChassis && creatureEnabled
+      ? (Number(info.questAssistantChars ?? tStats.questAssistantChars) || 0)
+      : 0;
+    const questAssistantTokens = questAssistantMounted && !pureChassis && creatureEnabled
+      ? (Number(info.questAssistantTokens ?? tStats.questAssistantTokens) || 0)
+      : 0;
     const materialChars = !pureChassis ? (Number(info.materialChars ?? tStats.materialChars) || 0) : 0;
     const materialTokens = !pureChassis ? (Number(info.materialTokens ?? tStats.materialTokens) || 0) : 0;
     const bookWakeChars = !pureChassis ? (Number(info.bookWakeChars ?? tStats.bookWakeChars) || 0) : 0;
@@ -215,9 +232,9 @@ function createTokenStatsHelper(ctx) {
     const bookShopHasIntent = Boolean(info.bookShopHasIntent ?? tStats.bookShopHasIntent);
 
     const sliceCharsSum = atmosBaseChars + weatherLoreChars + briefChars + phenologyChars + memoShareChars
-      + creatureChars + materialChars + bookWakeChars + bookShopChars + customDomainsChars + extraChars;
+      + creatureChars + questAssistantChars + materialChars + bookWakeChars + bookShopChars + customDomainsChars + extraChars;
     const sliceTokensSum = atmosBaseTokens + weatherLoreTokens + briefTokens + phenologyTokens + memoShareTokens
-      + creatureTokens + materialTokens + bookWakeTokens + bookShopTokens + customDomainsTokens + extraTokens;
+      + creatureTokens + questAssistantTokens + materialTokens + bookWakeTokens + bookShopTokens + customDomainsTokens + extraTokens;
     const totalChars = sliceCharsSum;
     const totalTokens = sliceTokensSum;
 
@@ -267,6 +284,22 @@ function createTokenStatsHelper(ctx) {
         <div class="aw-token-row" data-aw-token-row="memoShare">
           <span><b>手账展示页</b>（<code>&lt;memo_page_shown&gt;</code>）</span>
           <span>${memoShareChars} 字 · 约 ${memoShareTokens} Tokens</span>
+        </div>`
+      : '';
+    const questAssistantStatus = !hasCreature
+      ? '未挂载魔物世界书（0 字）'
+      : !creatureEnabled
+        ? '生物引擎已关闭（0 字）'
+        : pureChassis
+          ? '纯底盘模式已静默（0 字）'
+          : (questAssistantTokens > 0 || questAssistantActive)
+            ? '检出待建榜/换图/重扫 · 下轮按需投递名录'
+            : '已检出任务助手协议 · 本轮待命（0 字）';
+    const questAssistantRowHtml = questAssistantMounted
+      ? `
+        <div class="aw-token-row" data-aw-token-row="questAssistant">
+          <span><b>冒险手记委托桥接</b>（<code>&lt;creature_ecology&gt;</code> · ${esc(questAssistantStatus)}）</span>
+          <span>${questAssistantChars} 字 · 约 ${questAssistantTokens} Tokens</span>
         </div>`
       : '';
     const materialRowHtml = `
@@ -331,7 +364,7 @@ function createTokenStatsHelper(ctx) {
         <div class="aw-token-row">
           <span><b>生物引擎</b>（${esc(creatureStatus)}）</span>
           <span>生物 ${creatureChars} 字 · 约 ${creatureTokens} Tokens</span>
-        </div>${materialRowHtml}${bookWakeRowHtml}${bookShopRowHtml}${customRowHtml}${extraRowsHtml}
+        </div>${questAssistantRowHtml}${materialRowHtml}${bookWakeRowHtml}${bookShopRowHtml}${customRowHtml}${extraRowsHtml}
         <div class="aw-token-row aw-token-row--total">
           <span><b>本轮实际合计</b>（以上各子引擎当轮实发总和）</span>
           <span><b>${totalChars} 字 · 约 ${totalTokens} Tokens</b></span>
