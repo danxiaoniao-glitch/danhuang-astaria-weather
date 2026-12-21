@@ -1,7 +1,7 @@
 // Standalone HD image lightbox, codex illustration peek/zoom primitive & scoped modal confirm overlay primitives.
 
-const { esc } = require('./domUtils');
-const { findTavernChatInput, writeTavernChatInput, resolveTopLevelMountHost, Z_LAYER, mountOverlayPortal } = require('./docBridge');
+const { esc, Z_LAYER } = require('./domUtils');
+const { findTavernChatInput, writeTavernChatInput, resolveTopLevelMountHost, mountOverlayPortal } = require('./docBridge');
 
 let awOverlayActiveCodexCache = null;
 
@@ -595,20 +595,33 @@ function showCodexDomNotice(UI, message, isError = false) {
   const text = String(message || '').trim();
   if (!UI || !text) return;
   const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc));
-  const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
+  const candidateModal = UI.codexModal || (doc && typeof doc.querySelector === 'function' ? doc.querySelector('.aw-codex-modal, #__aw_codex_modal__') : null);
+  const modalOpen = Boolean(
+    candidateModal
+    && UI.codexOpen !== false
+    && candidateModal.style?.display !== 'none'
+    && candidateModal.getAttribute?.('data-aw-closed') !== '1'
+  );
+  const host = modalOpen ? candidateModal : (doc && (doc.body || doc.documentElement));
   if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
   try {
-    if (typeof host.querySelectorAll === 'function') {
-      host.querySelectorAll('[data-aw-codex-notice]').forEach(el => {
-        if (typeof el.remove === 'function') el.remove();
-      });
+    for (const scope of [candidateModal, host, doc?.body].filter(Boolean)) {
+      if (typeof scope.querySelectorAll === 'function') {
+        scope.querySelectorAll('[data-aw-codex-notice]').forEach(el => {
+          if (typeof el.remove === 'function') el.remove();
+        });
+      }
     }
   } catch (e) { /* ignore */ }
   const notice = doc.createElement('div');
   notice.setAttribute?.('role', isError ? 'alert' : 'status');
   notice.setAttribute?.('data-aw-codex-notice', isError ? 'error' : 'info');
+  notice.setAttribute?.('data-aw-codex-notice-anchor', modalOpen ? 'modal' : 'viewport');
   notice.textContent = text;
-  notice.style.cssText = 'position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;max-width:min(92vw,560px);padding:9px 13px;border-radius:8px;border:1px solid rgba(214,178,114,.55);background:rgba(24,22,20,.96);color:#f5efe4;font:13px/1.5 var(--aw-chat-font,sans-serif);box-shadow:0 8px 28px rgba(0,0,0,.35);white-space:pre-wrap;pointer-events:none;';
+  const posCss = modalOpen
+    ? `position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:${Z_LAYER.CODEX_NOTICE};max-width:min(92%,560px);`
+    : `position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:${Z_LAYER.CODEX_NOTICE};max-width:min(92vw,560px);`;
+  notice.style.cssText = `${posCss}padding:9px 13px;border-radius:8px;border:1px solid rgba(214,178,114,.55);background:rgba(24,22,20,.96);color:#f5efe4;font:13px/1.5 var(--aw-chat-font,sans-serif);box-shadow:0 8px 28px rgba(0,0,0,.35);white-space:pre-wrap;pointer-events:none;text-shadow:none;`;
   host.appendChild(notice);
   setTimeout(() => { if (typeof notice.remove === 'function') notice.remove(); }, isError ? 6000 : 4500);
 }
@@ -1206,10 +1219,6 @@ function renderEntryMaskDualActionsHtml(spec) {
   </div>`;
 }
 
-function renderEntryPeekBannerHtml(_spec) {
-  return '';
-}
-
 function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
   if (pageStatesMap && typeof pageStatesMap.forEach === 'function') {
     pageStatesMap.forEach(st => {
@@ -1281,6 +1290,6 @@ module.exports = {
   dismissCodexConfirmDialog,
   toggleStoryShareForUnlockedEntry,
   renderEntryMaskDualActionsHtml,
-  renderEntryPeekBannerHtml,
+  showCodexDomNotice,
   resetAllCodexEphemeralPeeks
 };

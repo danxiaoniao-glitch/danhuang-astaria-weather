@@ -187,7 +187,6 @@ function createTextFloatStreamReader({ TF, host, opts, onStreamSettled }) {
 }
 
 module.exports = {
-  textFloatRowStreaming,
   textFloatUnclosedDisclosureTag,
   createTextFloatStreamReader
 };

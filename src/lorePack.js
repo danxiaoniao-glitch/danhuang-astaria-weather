@@ -2,7 +2,7 @@ const { stripWorkshopMeta } = require("./dossierParser");
 const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
-const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?/u;
+const loreScannerPackTitle = /^\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?|(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?(?=$|\s))/u;
 const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
@@ -53,9 +53,9 @@ function expandWorldbookPackRows(rows) {
     const title = readWorldbookRowTitle(row);
     const text = String(row.content || '');
     const firstLineHeader = readWorldbookPackFirstLineHeader(text);
-    const named = loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader);
-    const managedKey = worldbookHasManagedKey(row);
     const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)] : [];
+    const named = loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
+    const managedKey = worldbookHasManagedKey(row);
     if (!named && !(blocks.length && (managedKey || !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))) {
       expanded.push(row);
       continue;

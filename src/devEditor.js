@@ -5,7 +5,7 @@
 
 const { REGIONS } = require('./regions');
 const { expandWorldbookPackRows } = require('./lorePack');
-const { worldbookDlcTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
 const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./catalog/authoringCatalog');
 
 const DEV_TIER_META = {
@@ -219,8 +219,17 @@ function devPackedReplacement(container, block, draft) {
   const text = container.content;
   const body = text.slice(start, end);
   const delimiter = text.slice(block._packBlockStart, start);
-  const proposed = expandWorldbookPackRows([{ comment: block._packContainerComment,
-    content: `${delimiter}${/[\r\n]$/.test(delimiter) ? '' : '\n'}${draft}` }]);
+  const firstLineHeader = readWorldbookPackFirstLineHeader(text);
+  const headerPrefix = firstLineHeader ? `${firstLineHeader}\n` : '';
+  const proposed = expandWorldbookPackRows([{
+    comment: container.comment ?? block._packContainerComment,
+    name: container.name,
+    key: container.key,
+    keys: container.keys,
+    keysecondary: container.keysecondary,
+    strategy: container.strategy,
+    content: `${headerPrefix}${delimiter}${/[\r\n]$/.test(delimiter) ? '' : '\n'}${draft}`
+  }]);
   if (proposed.length !== 1 || !proposed[0]._isPackedBlock) return null;
 
   const sidecar = container._wbPackRoundtrip;

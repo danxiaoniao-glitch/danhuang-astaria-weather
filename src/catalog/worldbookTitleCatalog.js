@@ -7,7 +7,7 @@ const WORLDBOOK_MANAGED_KEYS = Object.freeze([
 
 const WORLDBOOK_WORKSHOP_CATEGORY_RE = /^\[DLC\]\[(玩法机制|扩展|拓展)\]/u;
 const WORLDBOOK_PACK_DOMAINS_RE = /^(?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?$/u;
-const WORLDBOOK_FIRST_LINE_PACK_RE = /^[ \t]*(?:(?:\/\/|#)[ \t]*)?\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?[ \t]*$/u;
+const WORLDBOOK_FIRST_LINE_PACK_RE = /^[ \t]*(?:(?:\/\/|#)[ \t]*)?\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)))?(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?[ \t]*$/u;
 
 function worldbookHasManagedKey(row) {
   if (!row || typeof row !== 'object') return false;

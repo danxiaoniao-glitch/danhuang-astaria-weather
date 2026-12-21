@@ -449,5 +449,24 @@ function hostExtractOpeningHint(text) {
   return partial;
 }
 
-module.exports = { getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders, extractStatInventoryItems,
+const Z_LAYER = Object.freeze({
+  MAP_CANVAS: 99980,
+  MAP_HUD: 99990,
+  FLOATING_BOOK: 99991,
+  FLOATING_BOOK_DRAG: 2147482900,
+  MINI_CODEX: 2147482910,
+  CODEX_MODAL: 2147482920,
+  MEMO_BOOK: 2147482930,
+  MEMO_DRAG_PROXY: 2147482935,
+  CHANGELOG_MODAL: 2147482940,
+  TEXT_POPOVER: 2147482950,
+  LIGHTBOX: 2147482960,
+  TOAST: 2147482970,
+  MEMO_TOAST: 2147482975,
+  BOOK_SHOP_TOAST: 2147482976,
+  RELOAD_NOTICE: 2147482978,
+  CODEX_NOTICE: 2147482980
+});
+
+module.exports = { Z_LAYER, getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders, extractStatInventoryItems,
   hostHasLiveChatSource, hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant };

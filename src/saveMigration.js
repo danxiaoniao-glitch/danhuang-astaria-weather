@@ -105,4 +105,4 @@ function migrateChatVarsOnce(vars) {
   return { vars: migration.vars, changedKeys: migration.changedKeys, changed: migration.changedKeys.length > 0 };
 }
 
-module.exports = { migrateChatVarsOnce, saveMigrationHistory, saveMigrationCreatureJournal, saveMigrationFloorLedger, saveMigrationSceneKey };
+module.exports = { migrateChatVarsOnce };

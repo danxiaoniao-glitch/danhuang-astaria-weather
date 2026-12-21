@@ -161,6 +161,12 @@ function createTokenStatsHelper(ctx) {
       : (typeof opts.getCreatureEnabled === 'function'
         ? Boolean(opts.getCreatureEnabled())
         : Boolean(opts.getCreatureState?.()?.enabled)));
+    const creatureChars = !pureChassis && creatureEnabled
+      ? (Number(tStats.creatureChars ?? breakdown?.creatureChars) || 0)
+      : 0;
+    const creatureTokens = !pureChassis && creatureEnabled
+      ? (Number(tStats.creatureTokens ?? breakdown?.creatureTokens) || 0)
+      : 0;
     const questAssistantActive = Boolean(questAssistantMounted && !pureChassis && creatureEnabled && (tStats.questAssistantActive ?? breakdown?.questAssistantActive));
     const questAssistantChars = questAssistantMounted && !pureChassis && creatureEnabled
       ? (Number(tStats.questAssistantChars ?? breakdown?.questAssistantChars) || 0)
@@ -179,6 +185,7 @@ function createTokenStatsHelper(ctx) {
       tStats, rMode, pureChassis, bPair, cBrief, srBrief,
       weatherEnabled, phenologyEnabled, plantEnabled, materialEnabled, bookEnabled,
       hasCreature, creatureEnabled, extraItems,
+      creatureChars, creatureTokens,
       memoShareChars, memoShareTokens,
       questAssistantMounted, questAssistantActive, questAssistantChars, questAssistantTokens,
       materialChars, materialTokens,
@@ -208,8 +215,8 @@ function createTokenStatsHelper(ctx) {
     const phenologyTokens = Number(tStats.phenologyTokens) || 0;
     const memoShareChars = Number(info.memoShareChars ?? tStats.memoShareChars) || 0;
     const memoShareTokens = Number(info.memoShareTokens ?? tStats.memoShareTokens) || 0;
-    const creatureChars = Number(tStats.creatureChars) || 0;
-    const creatureTokens = Number(tStats.creatureTokens) || 0;
+    const creatureChars = !pureChassis && creatureEnabled ? (Number(info.creatureChars ?? tStats.creatureChars) || 0) : 0;
+    const creatureTokens = !pureChassis && creatureEnabled ? (Number(info.creatureTokens ?? tStats.creatureTokens) || 0) : 0;
     const questAssistantMounted = Boolean(info.questAssistantMounted ?? tStats.questAssistantMounted);
     const questAssistantActive = Boolean(!pureChassis && creatureEnabled && (info.questAssistantActive ?? tStats.questAssistantActive));
     const questAssistantChars = questAssistantMounted && !pureChassis && creatureEnabled

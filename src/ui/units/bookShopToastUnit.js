@@ -365,9 +365,7 @@ function bookShopDestroyToast(ctx) {
 
 module.exports = {
   BOOK_SHOP_TOAST_ID,
-  BOOK_SHOP_TOAST_POS_KEY,
   bookShopToastClampPosition,
-  bookShopToastFormatSummary,
   bookShopSyncToast,
   bookShopDestroyToast
 };

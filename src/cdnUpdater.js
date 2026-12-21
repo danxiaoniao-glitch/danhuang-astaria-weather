@@ -1,5 +1,9 @@
 const { resolveAstariaStorage } = require('./storageAdapter');
-const { logTextFloatDebug } = require('./hostResolver');
+const { logTextFloatDebug, Z_LAYER } = require('./hostResolver');
+
+const RELOAD_NOTICE_ID = '__aw_reload_notice__';
+const CDN_BUNDLE_TIMEOUT_MS = 15000;
+const CDN_MANIFEST_TIMEOUT_MS = 5000;
 
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
@@ -129,6 +133,43 @@ function fetchAndRunCdnBundle(host, cfg, opts = {}) {
   return switchingPromise;
 }
 
+async function cdnFetchTextWithTimeout(fetcher, url, timeoutMs = CDN_BUNDLE_TIMEOUT_MS) {
+  const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.max(25, Math.round(timeoutMs)) : CDN_BUNDLE_TIMEOUT_MS;
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const fetchOpts = { cache: 'no-store' };
+  if (ctrl?.signal) fetchOpts.signal = ctrl.signal;
+  else if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    fetchOpts.signal = AbortSignal.timeout(ms);
+  }
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`CDN 请求超时 (${ms}ms)`);
+      err.name = 'TimeoutError';
+      try { ctrl?.abort(err); } catch (e) { /* ignore */ }
+      reject(err);
+    }, ms);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  });
+  try {
+    return await Promise.race([
+      (async () => {
+        const res = await fetcher(url, fetchOpts);
+        if (!res || !res.ok) return { ok: false, status: res?.status || 0, contentType: '', text: '' };
+        const ct = (res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
+        if (ct && !/^(application|text)\/(x-)?javascript|application\/json|text\/plain/i.test(ct)) {
+          return { ok: false, status: res.status || 200, contentType: ct, badMime: true, text: '' };
+        }
+        const text = typeof res.text === 'function' ? await res.text() : '';
+        return { ok: true, status: res.status || 200, contentType: ct, text };
+      })(),
+      timeoutPromise
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function runCdnBundleSwitch(h, TOP, cfg, o) {
   const urls = buildJsdelivrUrls(cfg);
   if (!urls.length) return { ok: false, reason: 'invalid_repo', message: '未配置有效的 GitHub 仓库（格式：用户名/仓库名）' };
@@ -177,23 +218,22 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
   let remoteVersion = null;
   let rejectedVersion = null;
   const currentVersion = String(o.currentVersion || SCRIPT_VERSION).replace(/^v/i, '');
+  const bundleTimeoutMs = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : CDN_BUNDLE_TIMEOUT_MS;
   for (const url of tryUrls) {
     try {
-      const fetchOpts = { cache: 'no-store' };
-      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-        fetchOpts.signal = AbortSignal.timeout(10000);
-      }
-      const res = await fetcher(url, fetchOpts);
-      if (!res || !res.ok) {
-        lastErr = `HTTP ${(res && res.status) || 'ERR'}`; saw404 ||= res?.status === 404;
+      const urlTimeoutMs = /\/version\.json(?:[?#]|$)/i.test(url)
+        ? (Number.isFinite(o.manifestTimeoutMs) && o.manifestTimeoutMs > 0 ? o.manifestTimeoutMs : CDN_MANIFEST_TIMEOUT_MS)
+        : bundleTimeoutMs;
+      const fetched = await cdnFetchTextWithTimeout(fetcher, url, urlTimeoutMs);
+      if (!fetched.ok) {
+        if (fetched.badMime) {
+          lastErr = `MIME 异常(${fetched.contentType})`;
+          continue;
+        }
+        lastErr = `HTTP ${fetched.status || 'ERR'}`; saw404 ||= fetched.status === 404;
         continue;
       }
-      const ct = (res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
-      if (ct && !/^(application|text)\/(x-)?javascript|application\/json|text\/plain/i.test(ct)) {
-        lastErr = `MIME 异常(${ct})`;
-        continue;
-      }
-      let txt = typeof res.text === 'function' ? await res.text() : '';
+      let txt = fetched.text;
       if (txt && txt.trim().startsWith('{')) {
         try {
           const parsed = JSON.parse(txt);
@@ -331,10 +371,10 @@ function scheduleInitialAutoReload(host, opts) {
   const renderNotice = () => {
     if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
     if (!notice) {
-      notice = doc.getElementById('__aw_reload_notice__') || doc.createElement('div');
-      notice.id = '__aw_reload_notice__';
+      notice = doc.getElementById(RELOAD_NOTICE_ID) || doc.createElement('div');
+      notice.id = RELOAD_NOTICE_ID;
       notice.style.cssText = [
-        'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99995;',
+        `position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:${Z_LAYER.RELOAD_NOTICE};`,
         'max-width:min(520px,calc(100vw - 24px));padding:9px 14px;border-radius:10px;',
         'display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
         'border:1px solid var(--theme-card-border,rgba(145,114,70,0.58));',
@@ -344,6 +384,7 @@ function scheduleInitialAutoReload(host, opts) {
         'box-shadow:0 10px 28px rgba(0,0,0,0.34);backdrop-filter:blur(6px);'
       ].join('');
       if (!notice.parentElement) doc.body.appendChild(notice);
+      notice._awDispose = cleanup;
     }
     notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚世界 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
       '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#9a7438);background:var(--theme-primary-bg,#9a7438);color:var(--theme-primary-text,#fffaf0);text-shadow:none">立即刷新</button>' +
@@ -529,4 +570,4 @@ function extractBundleHeaderVersion(code) {
   const raw = head.match(/^\/\/\s*@version[ \t]+(\S+)/im)?.[1] || head.match(/SCRIPT_VERSION\s*=\s*['"]([^'"]+)['"]/i)?.[1];
   return parseSemVer(raw)?.tag.slice(1) || null;
 }
-module.exports = { SCRIPT_VERSION, createCdnVersionChecker, DEFAULT_CDN_REPO, SCRIPT_REF_KEY, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, cleanStaleOverrideOnBoot, persistVersionToHostScriptTree, compareSemver, extractBundleHeaderVersion };
+module.exports = { SCRIPT_VERSION, RELOAD_NOTICE_ID, createCdnVersionChecker, DEFAULT_CDN_REPO, SCRIPT_REF_KEY, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle, cleanStaleOverrideOnBoot, persistVersionToHostScriptTree, compareSemver, extractBundleHeaderVersion };

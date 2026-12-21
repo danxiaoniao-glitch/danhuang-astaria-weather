@@ -6,26 +6,6 @@ function stripWorkshopMeta(text) {
   return String(text ?? '').replace(/<%#[\s\S]*?%>/g, '').trim();
 }
 
-function maskWorkshopMeta(text) {
-  return String(text ?? '').replace(/<%#[\s\S]*?%>/g, block => block.replace(/[^\r\n]/g, ' '));
-}
-
-function splitStorySections(text) {
-  const lines = String(text ?? '').split(/\r?\n/);
-  let noteStart = -1;
-  for (let index = 0; index < lines.length; index++) {
-    if (/^\s*(?:旅行者手记|旅人手记|手记|故事)\s*[:：]/.test(lines[index])) {
-      noteStart = index;
-      break;
-    }
-  }
-  return {
-    publicLines: noteStart < 0 ? lines : lines.slice(0, noteStart),
-    storyLines: noteStart < 0 ? [] : lines.slice(noteStart),
-    storyStartLine: noteStart < 0 ? null : noteStart + 1
-  };
-}
-
 function dossierParserIndent(line) {
   const match = /^(\s*)/.exec(String(line ?? ''));
   return match ? match[1].replace(/\t/g, '  ').length : 0;
@@ -112,10 +92,6 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
   if (!preferGameText) return visible.replace(/<\/?gametxt\b[^>]*>/gi, ' ').trim();
   const bodies = [...visible.matchAll(/<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi)];
   return (bodies.length ? bodies.map(match => match[1]).join('\n') : visible.replace(/<\/?gametxt\b[^>]*>/gi, ' ')).trim();
-}
-
-function stripNonNarrativeBlocks(text) {
-  return readVisibleDossierText(text, false);
 }
 
 function readNarrativeStoryBody(rawText) {
@@ -411,10 +387,7 @@ function readRecentSignalChat(source, msgId) {
 
 module.exports = {
   stripWorkshopMeta,
-  maskWorkshopMeta,
-  splitStorySections,
   parseIndentedFields,
-  stripNonNarrativeBlocks,
   readVisibleDossierText,
   readNarrativeStoryBody,
   extractNarrativeBodyForCodex,

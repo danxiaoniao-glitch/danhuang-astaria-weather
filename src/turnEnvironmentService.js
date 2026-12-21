@@ -6,7 +6,7 @@ const { effGeoError, normalizeGeoPatchPayload, applyEffectiveGeoPatches, getActi
 const { loreGeoMetadataOnly, scanActiveWorldbooks, extractGeoPatchesFromLorebooks,
   loreScannerEvaluateEphemeris } = require('./loreScanner');
 const { isEnvironmentTextConfigRow, readWorldbookEnvironmentText } = require('./environmentTextConfig');
-const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { isQuestAssistantProtocolEntry } = require('./creaturePool');
 const { REGION_BY_ID, SUBREGION_BY_ID, resolveLocation, REGIONS, BASE_REGIONS } = require('./regions');
 const { resolveSafetySite, projectPhysicalTempC } = require('./envKernel');
 const { readWeatherHistory, loadChasePins } = require('./bridge');
@@ -176,8 +176,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
         if(before!==getGeoRevision())pendingGeo=true;
         geoBooks=bookRows;lastGeoRows=rows;
         ephemerisRows = rows;
-        questAssistantWorldbook = rows.some(item => item && item.disable !== true && item.disabled !== true && item.enabled !== false
-          && (/任务助手/u.test(readWorldbookRowTitle(item)) || String(item.content || '').includes('任务情报板变量更新协议')));
+        questAssistantWorldbook = rows.some(isQuestAssistantProtocolEntry);
         const bookText = books.every(book => book.status === 'read') ? environmentText : null;
         environmentExtensions.setWorldbookEnvironmentText?.(bookText ?? readWorldbookEnvironmentText(rows));
         ingestGeoRows(rows);

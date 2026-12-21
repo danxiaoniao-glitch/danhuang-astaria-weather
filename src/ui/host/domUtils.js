@@ -1,5 +1,7 @@
 // Shared stateless DOM/string/storage utilities and constants for UI modules.
 
+const { Z_LAYER } = require('../../hostResolver');
+
 
 const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
@@ -403,6 +405,7 @@ function uiResolveOccultSystemEnabled(codex, api, opts) {
 }
 
 module.exports = {
+  Z_LAYER,
   uiResolveOccultSystemEnabled,
   PREFS_KEY,
   AW_CHANGELOG_CUR_KEY,

@@ -185,32 +185,127 @@ function debugAlternativeStructures(doc) {
   }
   shadow.truncated = Boolean(el); return { href: debugDocHref(doc), selectors: counts, shadow };
 }
+function formatPopImgErrorHtml(concealed) {
+  const msg = concealed
+    ? '未收录剪影加载失败（宿主网络或图床受限）'
+    : '配图加载失败（宿主网络或图床受限）';
+  const retryLabel = concealed ? '重试' : '重试加载';
+  return `<div class="aw-pop-img-err aw-codex-img-err${concealed ? ' aw-codex-img-err--silhouette' : ''}" data-aw-img-err="1" data-aw-img-err-msg="${msg}" style="display:none"><span class="aw-codex-img-err-msg">${msg}</span><button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">${retryLabel}</button></div>`;
+}
 function formatCreatureImage(entry, concealed, surface, options = {}) {
   // Legacy cards retain the historical silhouette; reveal URLs never leave the DTO projection.
   if (concealed) {
-    if (!entry?.imageUrl) return ''; return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette aw-codex-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
+    if (!entry?.imageUrl) return '';
+    return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette aw-codex-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy">${formatPopImgErrorHtml(true)}</div>`;
   }
   const urls = publicTermImageUrls(entry);
   if (!urls.length) return '';
-  return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img aw-pop-img--contain" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span></div>`;
+  return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img aw-pop-img--contain" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
 function formatFallbackImage(entry, concealed, extraClass = '') {
-  if (concealed) return ''; const urls = publicTermImageUrls(entry); if (!urls.length) return ''; return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span></div>`;
+  if (concealed) return '';
+  const urls = publicTermImageUrls(entry);
+  if (!urls.length) return '';
+  return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
+}
+function setPopImgErrorState(container, wrap, img, hasErr) {
+  if (wrap && typeof wrap.setAttribute === 'function') {
+    if (hasErr) wrap.setAttribute('data-aw-img-error', '1');
+    else if (typeof wrap.removeAttribute === 'function') wrap.removeAttribute('data-aw-img-error');
+  }
+  if (img && img.style) img.style.display = hasErr ? 'none' : '';
+  if (hasErr && img) {
+    if (typeof img.removeAttribute === 'function') img.removeAttribute('src');
+    else img.src = '';
+  }
+  const hintEl = wrap?.querySelector?.('.aw-pop-img-hint') || container?.querySelector?.('.aw-pop-img-hint');
+  if (hintEl && hintEl.style) hintEl.style.display = hasErr ? 'none' : '';
+  const errBox = wrap?.querySelector?.('[data-aw-img-err="1"]') || container?.querySelector?.('[data-aw-img-err="1"]');
+  if (errBox && errBox.style) errBox.style.display = hasErr ? 'flex' : 'none';
 }
 function bindLegacyCreatureSilhouetteError(container) {
-  const wrap = container?.querySelector('[data-aw-creature-image]'); const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img--silhouette'); if (!wrap || !img) return; img.onerror = () => { if (typeof wrap.remove === 'function') wrap.remove(); };
+  const wrap = container?.querySelector('[data-aw-creature-image]');
+  const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img--silhouette');
+  if (!wrap || !img) return;
+  const origUrl = img.getAttribute?.('src') || img.src || '';
+  const retryBtn = wrap.querySelector?.('[data-aw-img-retry="1"]') || container?.querySelector?.('[data-aw-img-retry="1"]');
+  img.onload = () => setPopImgErrorState(container, wrap, img, false);
+  img.onerror = () => setPopImgErrorState(container, wrap, img, true);
+  if (img.complete === true && img.naturalWidth === 0 && origUrl) img.onerror();
+  if (retryBtn && origUrl) {
+    retryBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      setPopImgErrorState(container, wrap, img, false);
+      const seq = (Number(img._awRetrySeq) || 0) + 1;
+      img._awRetrySeq = seq;
+      const sep = origUrl.includes('?') ? '&' : '?';
+      const nextUrl = /^https?:\/\//i.test(origUrl) ? `${origUrl}${sep}_aw_retry=${seq}` : origUrl;
+      if (typeof img.setAttribute === 'function') img.setAttribute('src', nextUrl);
+      img.src = nextUrl;
+    };
+  }
 }
 function bindImageFallback(container, entry, onOpen) {
   const wrap = container?.querySelector('[data-aw-pop-zoom]') || container?.querySelector('[data-aw-creature-image]') || container?.querySelector('[data-aw-image-urls]');
   // Some host/test DOMs flatten generated HTML; do not require img to be a descendant of wrap.
-  const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img'); if (!wrap || !img) return () => {}; let urls = []; try { urls = JSON.parse(wrap.getAttribute('data-aw-image-urls') || '[]'); } catch (error) { /* invalid markup */ }
-  if (!Array.isArray(urls) || !urls.length) urls = publicTermImageUrls(entry); let index = Math.max(0, urls.indexOf(img.getAttribute('src'))); const open = () => {
-    const url = urls[index] || img.getAttribute('src'); if (url && typeof onOpen === 'function') onOpen(url);
-  }; img.onerror = () => {
-    index++; if (index < urls.length) img.src = urls[index]; else wrap.remove();
-  }; if (wrap.getAttribute('data-aw-creature-image-zoom') === '1' || wrap.getAttribute('data-aw-image-zoom') === '1' || wrap.getAttribute('data-aw-pop-zoom') === '1') wrap.onclick = ev => {
-    ev.stopPropagation(); open();
-  }; return () => { img.onerror = null; wrap.onclick = null; };
+  const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img');
+  if (!wrap || !img) return () => {};
+  const isSilhouette = Boolean(wrap.classList?.contains('aw-pop-img-wrap--silhouette') || img.classList?.contains('aw-pop-img--silhouette'));
+  const origSrc = img.getAttribute?.('src') || img.src || '';
+  let urls = [];
+  try { urls = JSON.parse(wrap.getAttribute('data-aw-image-urls') || '[]'); } catch (error) { /* invalid markup */ }
+  if (!Array.isArray(urls) || !urls.length) urls = isSilhouette ? (origSrc ? [origSrc] : []) : publicTermImageUrls(entry);
+  let index = Math.max(0, urls.indexOf(origSrc));
+  let hasError = false;
+  const open = () => {
+    if (hasError || isSilhouette) return;
+    const url = urls[index] || img.getAttribute('src');
+    if (url && typeof onOpen === 'function') onOpen(url);
+  };
+  img.onload = () => {
+    hasError = false;
+    setPopImgErrorState(container, wrap, img, false);
+  };
+  img.onerror = () => {
+    index++;
+    if (!isSilhouette && index < urls.length) {
+      const nextSrc = urls[index];
+      if (typeof img.setAttribute === 'function') img.setAttribute('src', nextSrc);
+      img.src = nextSrc;
+      return;
+    }
+    hasError = true;
+    setPopImgErrorState(container, wrap, img, true);
+  };
+  const retryBtn = wrap.querySelector?.('[data-aw-img-retry="1"]') || container?.querySelector?.('[data-aw-img-retry="1"]');
+  if (retryBtn && urls.length) {
+    retryBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      index = 0;
+      hasError = false;
+      setPopImgErrorState(container, wrap, img, false);
+      const base = urls[0];
+      const seq = (Number(img._awRetrySeq) || 0) + 1;
+      img._awRetrySeq = seq;
+      const sep = base.includes('?') ? '&' : '?';
+      const nextUrl = /^https?:\/\//i.test(base) ? `${base}${sep}_aw_retry=${seq}` : base;
+      if (typeof img.setAttribute === 'function') img.setAttribute('src', nextUrl);
+      img.src = nextUrl;
+    };
+  }
+  if (!isSilhouette && (wrap.getAttribute('data-aw-creature-image-zoom') === '1' || wrap.getAttribute('data-aw-image-zoom') === '1' || wrap.getAttribute('data-aw-pop-zoom') === '1')) {
+    wrap.onclick = ev => {
+      ev.stopPropagation();
+      open();
+    };
+  }
+  if (img.complete === true && img.naturalWidth === 0 && origSrc) img.onerror();
+  return () => {
+    img.onload = null;
+    img.onerror = null;
+    wrap.onclick = null;
+    if (retryBtn) retryBtn.onclick = null;
+  };
 }
 function bindCreatureImage(container, entry, doc, subtitle, onLightbox) {
   const wrap = container.querySelector('[data-aw-creature-image]'); if (!wrap) return; bindImageFallback(container, entry, url => {
@@ -735,10 +830,19 @@ function createTextFloatController(host, options) {
       signature: JSON.stringify([state.chatRevision || 0, id, unlocked, visible.map(item => item.key), brief, entry.imageUrl])
     };
   }
+  function buildPublicPopoverSignature(publicRow) {
+    return publicRow ? JSON.stringify([
+      publicRow.domain,
+      publicTermId(publicRow.entry),
+      publicRow.unlocked,
+      publicRow.imageUnmasked,
+      publicRow.fragments.map(item => item.key),
+      publicRow.entry.imageUrl
+    ]) : '';
+  }
   function revalidateCreaturePopover({ close = false } = {}) {
     if (TF.activePublicSignature) {
-      const { publicRow } = findTermEntry(TF.activeName, TF.activeDomain); const signature = publicRow ? JSON.stringify([publicRow.domain, publicTermId(publicRow.entry), publicRow.unlocked,
-        publicRow.fragments.map(item => item.key), publicRow.entry.imageUrl]) : ''; if (close || TF.activeTermEl?.isConnected === false || !publicRow || signature !== TF.activePublicSignature) hidePopover(true);
+      const { publicRow } = findTermEntry(TF.activeName, TF.activeDomain); const signature = buildPublicPopoverSignature(publicRow); if (close || TF.activeTermEl?.isConnected === false || !publicRow || signature !== TF.activePublicSignature) hidePopover(true);
     } else if (TF.activeCreatureProgress) {
       const { entry, state } = findTermEntry(TF.activeName, true); if (close || TF.activeTermEl?.isConnected === false || !entry ||
           creaturePopoverProgress(entry, state).signature !== TF.activeCreatureProgress) hidePopover(true);
@@ -784,8 +888,7 @@ function createTextFloatController(host, options) {
         `<div><span class="aw-mj-chip">${label}</span><span>${esc(value)}</span></div>`); if (rows.length) html += `<div class="aw-mj-meta">${rows.join('')}</div>`;
     }
     const imageConcealed = concealed || (publicRow && publicRow.imageUnmasked === false);
-    html += `<div class="aw-pop-body">${esc(brief)}</div>`; if (isCreature) html += formatCreatureImage(entry, imageConcealed, 'popover', { legacySilhouette: legacyCreature || imageConcealed }); else html += formatFallbackImage(entry, imageConcealed); html += `<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">${renderUiIcon('resize_se', 11)}</div>`; pop.innerHTML = html; pop.style.display = 'block'; TF.activeTermEl = termEl; TF.activeName = name; TF.activeDomain = domain; TF.activeFromClick = Boolean(click); TF.activeCreatureProgress = progress?.signature || null; TF.activePublicSignature = publicRow ? JSON.stringify([publicRow.domain, publicTermId(publicRow.entry), publicRow.unlocked, publicRow.imageUnmasked,
-      publicRow.fragments.map(item => item.key), publicRow.entry.imageUrl]) : ''; positionPopover(termEl); if (click) click.reason = 'shown'; const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]'); if (popGrip) wireCornerResize(popGrip, pop, 'pop'); const popHead = pop.querySelector('.aw-pop-head'); if (popHead) wireFloatingDrag(popHead, pop); const closeBtn = pop.querySelector('[data-aw-pop-close]'); if (closeBtn) {
+    html += `<div class="aw-pop-body">${esc(brief)}</div>`; if (isCreature) html += formatCreatureImage(entry, imageConcealed, 'popover', { legacySilhouette: legacyCreature || imageConcealed }); else html += formatFallbackImage(entry, imageConcealed); html += `<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">${renderUiIcon('resize_se', 11)}</div>`; pop.innerHTML = html; pop.style.display = 'block'; TF.activeTermEl = termEl; TF.activeName = name; TF.activeDomain = domain; TF.activeFromClick = Boolean(click); TF.activeCreatureProgress = progress?.signature || null; TF.activePublicSignature = buildPublicPopoverSignature(publicRow); positionPopover(termEl); if (click) click.reason = 'shown'; const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]'); if (popGrip) wireCornerResize(popGrip, pop, 'pop'); const popHead = pop.querySelector('.aw-pop-head'); if (popHead) wireFloatingDrag(popHead, pop); const closeBtn = pop.querySelector('[data-aw-pop-close]'); if (closeBtn) {
       closeBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); hidePopover(true);
       };

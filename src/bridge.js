@@ -243,6 +243,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
     phenology: '',
     memoShare: '',
     creature: extraOpts?.creatureText || '',
+    questAssistant: extraOpts?.questAssistantText || '',
     ...(slotTexts ? { material: materialText, bookWake: bookWakeText, bookShop: bookShopText } : {}),
     customDomains: ''
   };
@@ -744,7 +745,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
     if(prior?.generated){
       floor.generated=true;
-      for(const [domain,key] of [['creature','companion'],['material','wake']]){
+      for(const [domain,key] of [['creature','companion'],['creature','questAssistant'],['material','wake']]){
         const receipt=prior.domains?.[domain]?.[key];
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }

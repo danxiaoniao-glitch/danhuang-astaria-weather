@@ -121,7 +121,8 @@ function createDomainRegistry() {
     if (!source?.parseEntries) return null;
     const matching = raw.filter(entry => (source.includeDisabled || (entry.enabled !== false && !entry.disable))
       && (!source.matchEntry || source.matchEntry(entry)));
-    const output = source.parseEntries(domainFrozenDto(matching), options);
+    const matchingInput = DOMAIN_FROZEN_DTO_SET.has(raw) ? Object.freeze(matching) : domainFrozenDto(matching);
+    const output = source.parseEntries(matchingInput, options);
     if (!Array.isArray(output)) return domainFrozenDto(output);
     return domainFrozenDto({ all: output, enabled: output.filter(entry => !entry.disabled),
       byId: Object.fromEntries(output.map(entry => [entry.id ?? entry.codexId ?? entry.name, entry])) });

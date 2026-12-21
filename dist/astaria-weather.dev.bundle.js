@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.3-dev-6eebe4f4';
+  const ASTARIA_BUILD_TOKEN = '2.2.3-dev-40b5908e';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -60,7 +60,6 @@ const CALENDAR_PERIOD_TERMS = Object.freeze([
 const CALENDAR_PERIOD_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label})=>[id,label])));
 const CALENDAR_PERIOD_DETAIL_LABELS = Object.freeze(Object.fromEntries(CALENDAR_PERIOD_TERMS.map(({id,label,qualifier})=>[id,label+qualifier])));
 const CALENDAR_PERIOD_OPTIONS = Object.freeze(Object.entries(CALENDAR_PERIOD_LABELS).map(Object.freeze));
-const CALENDAR_PERIOD_IDS = Object.freeze(CALENDAR_PERIOD_OPTIONS.map(([id])=>id));
 
 const FESTIVALS = {
   '1-1': '创生之日',
@@ -1208,7 +1207,7 @@ const WORLDBOOK_MANAGED_KEYS = Object.freeze([
 
 const WORLDBOOK_WORKSHOP_CATEGORY_RE = /^\[DLC\]\[(玩法机制|扩展|拓展)\]/u;
 const WORLDBOOK_PACK_DOMAINS_RE = /^(?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?$/u;
-const WORLDBOOK_FIRST_LINE_PACK_RE = /^[ \t]*(?:(?:\/\/|#)[ \t]*)?\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?[ \t]*$/u;
+const WORLDBOOK_FIRST_LINE_PACK_RE = /^[ \t]*(?:(?:\/\/|#)[ \t]*)?\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)))?(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?[ \t]*$/u;
 
 function worldbookHasManagedKey(row) {
   if (!row || typeof row !== 'object') return false;
@@ -1707,12 +1706,6 @@ function collectImpactContributions(sources, index, site = {}) {
     contributions.push(...resolved.contributions);
   }
   return { contributions: poolUniqueImpacts(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
-}
-
-function impactContributionsFor(contributions, entryId, { domain, subkind, siteKey, appliesAtSlot } = {}) {
-  return (contributions ?? []).filter(row => row.entryId === entryId && (!domain || row.domain === domain)
-    && (!subkind || row.subkind === subkind) && (row.siteKey == null || row.siteKey === siteKey)
-    && (row.appliesAtSlot == null || row.appliesAtSlot === appliesAtSlot));
 }
 
 // ---- saveMigration.js ----
@@ -5482,26 +5475,6 @@ function stripWorkshopMeta(text) {
   return String(text ?? '').replace(/<%#[\s\S]*?%>/g, '').trim();
 }
 
-function maskWorkshopMeta(text) {
-  return String(text ?? '').replace(/<%#[\s\S]*?%>/g, block => block.replace(/[^\r\n]/g, ' '));
-}
-
-function splitStorySections(text) {
-  const lines = String(text ?? '').split(/\r?\n/);
-  let noteStart = -1;
-  for (let index = 0; index < lines.length; index++) {
-    if (/^\s*(?:旅行者手记|旅人手记|手记|故事)\s*[:：]/.test(lines[index])) {
-      noteStart = index;
-      break;
-    }
-  }
-  return {
-    publicLines: noteStart < 0 ? lines : lines.slice(0, noteStart),
-    storyLines: noteStart < 0 ? [] : lines.slice(noteStart),
-    storyStartLine: noteStart < 0 ? null : noteStart + 1
-  };
-}
-
 function dossierParserIndent(line) {
   const match = /^(\s*)/.exec(String(line ?? ''));
   return match ? match[1].replace(/\t/g, '  ').length : 0;
@@ -5588,10 +5561,6 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
   if (!preferGameText) return visible.replace(/<\/?gametxt\b[^>]*>/gi, ' ').trim();
   const bodies = [...visible.matchAll(/<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi)];
   return (bodies.length ? bodies.map(match => match[1]).join('\n') : visible.replace(/<\/?gametxt\b[^>]*>/gi, ' ')).trim();
-}
-
-function stripNonNarrativeBlocks(text) {
-  return readVisibleDossierText(text, false);
 }
 
 function readNarrativeStoryBody(rawText) {
@@ -5886,7 +5855,7 @@ function readRecentSignalChat(source, msgId) {
 // ---- lorePack.js ----
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
-const loreScannerPackTitle = /^\[DLC\]\[总集\](?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?/u;
+const loreScannerPackTitle = /^\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?|(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?(?=$|\s))/u;
 const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
@@ -5937,9 +5906,9 @@ function expandWorldbookPackRows(rows) {
     const title = readWorldbookRowTitle(row);
     const text = String(row.content || '');
     const firstLineHeader = readWorldbookPackFirstLineHeader(text);
-    const named = loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader);
-    const managedKey = worldbookHasManagedKey(row);
     const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)] : [];
+    const named = loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
+    const managedKey = worldbookHasManagedKey(row);
     if (!named && !(blocks.length && (managedKey || !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))) {
       expanded.push(row);
       continue;
@@ -6501,15 +6470,38 @@ async function fetchRemoteVersionTags(opts) {
     return { ok: false, source: 'no_fetch', tags: [], manifest: null, checkedAt: 0, fromCache: false, error: '当前环境不支持网络请求' };
   }
 
-  const timeoutSignal = () => {
-    try {
-      return (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
-        ? AbortSignal.timeout(6000)
-        : undefined;
-    } catch (e) {
-      return undefined;
+  const manifestTimeoutMs = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? Math.max(25, Math.round(o.timeoutMs)) : 5000;
+  async function fetchJsonWithTimeout(url, extraOpts = {}) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const reqOpts = { cache: 'no-store', ...extraOpts };
+    if (ctrl?.signal) reqOpts.signal = ctrl.signal;
+    else if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      reqOpts.signal = AbortSignal.timeout(manifestTimeoutMs);
     }
-  };
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`版本清单请求超时 (${manifestTimeoutMs}ms)`);
+        err.name = 'TimeoutError';
+        try { ctrl?.abort(err); } catch (e) { /* ignore */ }
+        reject(err);
+      }, manifestTimeoutMs);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const r = await fetcher(url, reqOpts);
+          if (!r || !r.ok) return { ok: false, status: r?.status || 0, data: null };
+          const data = typeof r.json === 'function' ? await r.json() : JSON.parse(await r.text());
+          return { ok: true, status: r.status || 200, data };
+        })(),
+        timeoutPromise
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   async function fetchRemoteManifest(tags) {
     const resolved = resolveRemoteVersionsFromTags(tags);
@@ -6520,12 +6512,9 @@ async function fetchRemoteVersionTags(opts) {
     ];
     for (const url of urls) {
       try {
-        const optsM = { cache: 'no-store' };
-        const sig = timeoutSignal();
-        if (sig) optsM.signal = sig;
-        const r = await fetcher(url, optsM);
-        if (!r || !r.ok) continue;
-        const m = typeof r.json === 'function' ? await r.json() : JSON.parse(await r.text());
+        const r = await fetchJsonWithTimeout(url);
+        if (!r.ok) continue;
+        const m = r.data;
         if (m && typeof m === 'object' && (m.worldbookVersion || m.scriptVersion)) {
           return {
             scriptVersion: m.scriptVersion ? String(m.scriptVersion) : '',
@@ -6542,12 +6531,9 @@ async function fetchRemoteVersionTags(opts) {
   // 1. Primary: GitHub Tags API
   try {
     const ghUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
-    const ghOpts = { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } };
-    const sig = timeoutSignal();
-    if (sig) ghOpts.signal = sig;
-    const res = await fetcher(ghUrl, ghOpts);
-    if (res && res.ok) {
-      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+    const res = await fetchJsonWithTimeout(ghUrl, { headers: { Accept: 'application/vnd.github+json' } });
+    if (res.ok) {
+      const data = res.data;
       if (Array.isArray(data)) {
         const tags = data.map(t => t && t.name).filter(Boolean);
         const manifest = await fetchRemoteManifest(tags);
@@ -6557,7 +6543,7 @@ async function fetchRemoteVersionTags(opts) {
       }
       lastErr = 'GitHub 标签格式异常';
     } else {
-      lastErr = `GitHub HTTP ${(res && res.status) || 'ERR'}`;
+      lastErr = `GitHub HTTP ${res.status || 'ERR'}`;
     }
   } catch (e) {
     lastErr = (e && e.message) ? e.message : 'GitHub 请求失败';
@@ -6566,12 +6552,9 @@ async function fetchRemoteVersionTags(opts) {
   // 2. Fallback: jsDelivr package version API
   try {
     const jsdUrl = `https://data.jsdelivr.com/v1/package/gh/${repo}`;
-    const jsdOpts = { cache: 'no-store' };
-    const sig = timeoutSignal();
-    if (sig) jsdOpts.signal = sig;
-    const res = await fetcher(jsdUrl, jsdOpts);
-    if (res && res.ok) {
-      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+    const res = await fetchJsonWithTimeout(jsdUrl);
+    if (res.ok) {
+      const data = res.data;
       const tags = extractTagsFromJsdelivrPayload(data);
       if (tags.length) {
         const manifest = await fetchRemoteManifest(tags);
@@ -6581,7 +6564,7 @@ async function fetchRemoteVersionTags(opts) {
       }
       lastErr = 'jsDelivr 无可用版本标签';
     } else {
-      lastErr = `jsDelivr HTTP ${(res && res.status) || 'ERR'}`;
+      lastErr = `jsDelivr HTTP ${res.status || 'ERR'}`;
     }
   } catch (e) {
     lastErr = (e && e.message) ? e.message : 'jsDelivr 请求失败';
@@ -8308,16 +8291,53 @@ function loreCreatureTitle(title) {
     : /^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?\[(魔物)\]/u.exec(title);
 }
 const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
-const loreW3DossierCache = new WeakMap();
+const LORE_W3_DOSSIER_CACHE_LIMIT = 2048;
+const loreW3DossierCache = new Map();
+const loreW3DossierStats = { hits: 0, misses: 0 };
+function loreW3DossierCacheKey(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const content = String(raw.content ?? '');
+  const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
+  const managed = worldbookHasManagedKey(raw) ? 1 : 0;
+  const uid = raw.uid ?? '';
+  const world = String(raw._world ?? raw.world ?? raw.book ?? '');
+  return `${title}\u0000${managed}\u0000${uid}\u0000${world}\u0000${content.length}\u0000${hashStr(content)}`;
+}
+function loreHasCachedW3Dossier(raw) {
+  const key = loreW3DossierCacheKey(raw);
+  if (!key) return false;
+  const hit = loreW3DossierCache.get(key);
+  return Boolean(hit && hit.original === String(raw.content ?? ''));
+}
+function getW3DossierCacheStats() {
+  return { hits: loreW3DossierStats.hits, misses: loreW3DossierStats.misses, size: loreW3DossierCache.size };
+}
+function resetW3DossierCacheStats({ clearEntries = false } = {}) {
+  loreW3DossierStats.hits = 0;
+  loreW3DossierStats.misses = 0;
+  if (clearEntries) loreW3DossierCache.clear();
+}
 const loreW3DossierHintRe = /(?:书籍分类|出现大区|出现子区|出现城市[-/]区域|出现地貌|栖息地貌|栖息地|性质与神秘学定性|三维约束|三维偏好|天色前提)[ \t]*[:：]/u;
 const loreWorkshopWrapperRe = /^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u;
+const loreAstariaSubpackRe = /^\[DLC\]\[(?:扩展|拓展)\]\[([^\[\]\r\n]+)\]\[([^\[\]\r\n]+)\](?:\s+v?\d+\.\d+\.\d+)?$/u;
+const loreAstariaExclusiveFieldKeys = ['三维约束', '三维偏好', '栖息地貌', '出现地貌', '天色前提', '性质与神秘学定性', '天象层级', '气象层级', '现象归卷', '现象烈度', '植物分类', '材料分类', '书籍分类'];
+function isAstariaExtensionSubpackTitle(title) {
+  return loreAstariaSubpackRe.test(worldbookDlcTitle(title));
+}
 
 function w3ReadDossier(raw) {
-  if (raw && typeof raw === 'object') {
-    const cached = loreW3DossierCache.get(raw);
-    if (cached) return cached;
-  }
   const original=String(raw?.content??raw??'');
+  const cacheKey = loreW3DossierCacheKey(raw);
+  if (cacheKey) {
+    const cached = loreW3DossierCache.get(cacheKey);
+    if (cached && cached.original === original) {
+      loreW3DossierStats.hits++;
+      loreW3DossierCache.delete(cacheKey);
+      loreW3DossierCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
+  loreW3DossierStats.misses++;
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
   const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
   const lines=body.split(/\r\n|\n|\r/u), rows=lines.flatMap((text,i)=>{
@@ -8401,7 +8421,13 @@ function w3ReadDossier(raw) {
     : noteRow ? {label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text} : null;
   const w3=(isBook && Object.hasOwn(fields, '书籍分类')) || ['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
   const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings,...(isBook ? { bookHeader } : {})};
-  if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
+  if (cacheKey) {
+    if (loreW3DossierCache.size >= LORE_W3_DOSSIER_CACHE_LIMIT) {
+      const oldestKey = loreW3DossierCache.keys().next().value;
+      if (oldestKey !== undefined) loreW3DossierCache.delete(oldestKey);
+    }
+    loreW3DossierCache.set(cacheKey, result);
+  }
   return result;
 }
 
@@ -8415,19 +8441,21 @@ function classifyWorldbookEntry(raw, options) {
   const legacyPhenomenon=!explicit ? /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title) : null;
   const legacyCreature=!explicit&&!legacyPhenomenon ? loreCreatureTitle(title) : null;
   const managedKey=!explicit ? worldbookHasManagedKey(raw) : false;
-  if(!explicit && !legacyPhenomenon && !legacyCreature && title.startsWith('[DLC]') && !managedKey) return null;
-  const workshopForeign=loreWorkshopWrapperRe.test(title) && !managedKey;
+  const subpackMatch=!explicit&&!legacyPhenomenon&&!legacyCreature ? loreAstariaSubpackRe.exec(title) : null;
+  if(!explicit && !legacyPhenomenon && !legacyCreature && title.startsWith('[DLC]') && !managedKey && !subpackMatch) return null;
+  const workshopForeign=loreWorkshopWrapperRe.test(title) && !managedKey && !subpackMatch;
   const needDossier=(explicit && !(explicit[2]||explicit[3].trim())) || Boolean(legacyPhenomenon || legacyCreature)
-    || (!explicit && !workshopForeign && (options?.allowDossierFallback !== false || managedKey) && loreW3DossierHintRe.test(content));
+    || (!explicit && !workshopForeign && (options?.allowDossierFallback !== false || managedKey || Boolean(subpackMatch)) && loreW3DossierHintRe.test(content));
   const dossier=needDossier?w3ReadDossier(raw):null;
   let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||originalTitle), role='entry';
   if(explicit?.[1]==='神秘学')role='occultMeta';
-  if(!route && !workshopForeign && dossier?.w3 && (options?.allowDossierFallback !== false || managedKey)){
+  if(!route && !workshopForeign && dossier?.w3 && (options?.allowDossierFallback !== false || managedKey || Boolean(subpackMatch))){
     const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料'],['书籍分类','书籍']];
     const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
-    if(found.length===1){
+    const subpackVerified=!subpackMatch || managedKey || loreAstariaExclusiveFieldKeys.some(k=>Object.hasOwn(dossier.fields,k));
+    if(found.length===1 && subpackVerified){
       route=loreW3Domains[found[0]];
-      const cleanRawName=title.replace(loreWorkshopWrapperRe,'').replace(/^\[([^\[\]]+)\]$/u,'$1').trim();
+      const cleanRawName=subpackMatch ? subpackMatch[2].trim() : title.replace(loreWorkshopWrapperRe,'').replace(/^\[([^\[\]]+)\]$/u,'$1').trim();
       name=(dossier.parent||cleanRawName||originalTitle).replace(/^.+天象[-－]/,'');
     }
   }
@@ -8885,7 +8913,7 @@ function parseLoreEntries(rawEntries, opts) {
     const disabled = raw.disable === true || raw.enabled === false;
     const normalizedDlcTitle = worldbookDlcTitle(title);
     const m = /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(normalizedDlcTitle);
-    const fallbackWeather = !m && worldbookHasManagedKey(raw) ? classifyWorldbookEntry(raw) : null;
+    const fallbackWeather = !m && (worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedDlcTitle)) ? classifyWorldbookEntry(raw) : null;
     if (!m && fallbackWeather?.domain !== 'weather') continue;
 
     const categoryTag = m ? m[1] : (fallbackWeather.subkind === 'disaster' ? '灾厄' : '天气');
@@ -9135,12 +9163,13 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const stableEntryKey = entry => {
     if (!entry || typeof entry !== 'object') return String(entry);
     const text = String(entry.content ?? '');
+    const roundtripText = entry._wbPackRoundtrip ? JSON.stringify(entry._wbPackRoundtrip) : '';
     return JSON.stringify([
       entry.uid, entry.comment, entry.name, hashStr(text), text.length, text.slice(0, 24), text.slice(-24),
       entry.enabled, entry.disabled, entry.disable,
       entry.constant, entry.key, entry.keys, entry.keysecondary, entry.strategy?.type, entry.strategy?.keys, entry.strategy?.keys_secondary,
       entry.position, entry.order, entry.world, entry._world, entry._packBlockIndex,
-      entry._wbPackRoundtrip ? entry._wbPackRoundtrip.items?.length : null
+      roundtripText ? [roundtripText.length, hashStr(roundtripText), roundtripText.slice(0, 32), roundtripText.slice(-32)] : null
     ]);
   };
   for (const wbName of bookNames) {
@@ -9178,9 +9207,30 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   }
   // The domain callback may return a prebuilt multi-domain catalog, so collect
   // warnings from cached or classified Astaria dossiers without reparsing foreign lore.
-  const warnings = allEntries.flatMap(raw => (raw && typeof raw === 'object' && (loreW3DossierCache.has(raw) || classifyWorldbookEntry(raw)))
-    ? (w3ReadDossier(raw).warnings || [])
-    : []);
+  const warnings = allEntries.flatMap(raw => {
+    if (!raw || typeof raw !== 'object') return [];
+    if (loreHasCachedW3Dossier(raw) || classifyWorldbookEntry(raw)) {
+      return w3ReadDossier(raw).warnings || [];
+    }
+    const normTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
+    const rawBody = String(raw.content || '');
+    if (loreWorkshopWrapperRe.test(normTitle) && !worldbookHasManagedKey(raw) && loreW3DossierHintRe.test(rawBody)) {
+      const d = w3ReadDossier(raw);
+      if (d.w3 && loreAstariaExclusiveFieldKeys.some(k => Object.hasOwn(d.fields, k))) {
+        const rowTitle = readWorldbookRowTitle(raw);
+        const uid = raw.uid ?? null;
+        return [{
+          code: 'W3_EXTENSION_MISSING_MANAGED_KEY',
+          severity: 'warning',
+          name: rowTitle,
+          uid,
+          source: String(raw._world ?? raw.world ?? raw.book ?? ''),
+          message: `扩展条目「${rowTitle}」${uid == null ? '' : `（UID ${uid}）`}包含阿斯塔利亚专有档案字段但缺少四段式 [DLC][扩展][子包名][条目名] 标题或托管 Key，已跳过入池。`
+        }];
+      }
+    }
+    return [];
+  });
   if (cache) cache.warnings = warnings;
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
@@ -9357,7 +9407,8 @@ function createDomainRegistry() {
     if (!source?.parseEntries) return null;
     const matching = raw.filter(entry => (source.includeDisabled || (entry.enabled !== false && !entry.disable))
       && (!source.matchEntry || source.matchEntry(entry)));
-    const output = source.parseEntries(domainFrozenDto(matching), options);
+    const matchingInput = DOMAIN_FROZEN_DTO_SET.has(raw) ? Object.freeze(matching) : domainFrozenDto(matching);
+    const output = source.parseEntries(matchingInput, options);
     if (!Array.isArray(output)) return domainFrozenDto(output);
     return domainFrozenDto({ all: output, enabled: output.filter(entry => !entry.disabled),
       byId: Object.fromEntries(output.map(entry => [entry.id ?? entry.codexId ?? entry.name, entry])) });
@@ -9943,7 +9994,7 @@ function parseCreatureEntries(entries) {
     const normalizedTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const title = loreCreatureTitle(normalizedTitle);
     const event = EVENT_TITLE.exec(normalizedTitle);
-    const hasManagedKey = !event && !title ? worldbookHasManagedKey(raw) : false;
+    const hasManagedKey = !event && !title ? (worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedTitle)) : false;
     if (!event && !title && !hasManagedKey) continue;
     const classificationInfo = classifyWorldbookEntry(raw);
     const managedMonster = !event && !title && hasManagedKey && classificationInfo?.domain === 'creature' && classificationInfo.subkind === 'monster';
@@ -10684,7 +10735,7 @@ function parsePhenomenaEntries(source) {
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const dlc = title.startsWith('[DLC]');
     const dlcName = /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
-    if (dlc && !dlcName && !(/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw))) return [];
+    if (dlc && !dlcName && !(isAstariaExtensionSubpackTitle(title) || (/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw)))) return [];
     const classification = classifyWorldbookEntry(raw);
     const w3Entity = classification?.domain === 'phenology' ? w3ReadEntity(raw, classification) : null;
     const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);
@@ -10876,7 +10927,6 @@ const PRESSURE_CAP = 155;
 const SLOT_VALUE_MAX = 155;
 const SEVERE_THRESHOLD = 82;
 const LEGACY_HIGH_THRESHOLD = 88;
-const EXTREME_THRESHOLD = 98;
 const SUPERCRITICAL_VALVE = 112;
 const SUPERCRITICAL_STREAK_LIMIT = 3;
 const RELEASE_DAMPING = Object.freeze({ severe: 0.55, extreme: 0.38 });
@@ -14440,6 +14490,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
     phenology: '',
     memoShare: '',
     creature: extraOpts?.creatureText || '',
+    questAssistant: extraOpts?.questAssistantText || '',
     ...(slotTexts ? { material: materialText, bookWake: bookWakeText, bookShop: bookShopText } : {}),
     customDomains: ''
   };
@@ -14941,7 +14992,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
     if(prior?.generated){
       floor.generated=true;
-      for(const [domain,key] of [['creature','companion'],['material','wake']]){
+      for(const [domain,key] of [['creature','companion'],['creature','questAssistant'],['material','wake']]){
         const receipt=prior.domains?.[domain]?.[key];
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }
@@ -15931,17 +15982,73 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
 
 const CREATURE_COMMISSION_CONTEXT = /委托|悬赏|公告栏|布告栏|公会|行会|告示板|任务/;
 const CREATURE_PRIVATE_QUIET_LOC_RE = /(?:^|[-·/\s>＞])(?:卧室|主卧|次卧|客房|套房|浴室|书房|寝室|私室|闺房|自宅|私宅|向日葵之居|图书馆之梦|虚空回廊|纯白庭院|黄金摇篮|荒废神国|神国)$/u;
+const CREATURE_SETTLEMENT_LEAF_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点|城区|街区|商业街|步行街|街道|广场|集市|市集|商会|公会|行会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
+const CREATURE_SETTLEMENT_ENTITY_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点)$/u;
+const CREATURE_GENERIC_FACILITY_RE = /^(?:外城|内城|老城|新城|上城|下城|城内|镇内|城区|街区|商业街|步行街|街道|广场|中央广场|钟楼广场|喷泉广场|集市|市集|商会|公会|行会|冒险者公会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
+const CREATURE_WILD_ROAD_OR_FARM_RE = /(?:官道|大道|商道|驿道|军道|山道|林道|古道|荒道|野道|农庄|牧场|猎场|林场|矿坑|荒野|旷野|深沼|古战场|海面|甲板|商船|破冰船|战船|海船|船上)$/u;
+
 function creatureBroadRumorContext(text) {
   return CREATURE_COMMISSION_CONTEXT.test(text) || /新闻|酒馆|酒桌|闲谈|采集|采药|药草|风闻/.test(text);
 }
 
-function detectQuestAssistantCommissionTurn({ statData, snapshot, questAssistantWorldbook = false } = {}) {
+function isQuestAssistantProtocolEntry(item) {
+  if (!item || typeof item !== 'object' || item.disable === true || item.disabled === true || item.enabled === false) return false;
+  const content = String(item.content || '');
+  if (content.includes('任务情报板变量更新协议')) return true;
+  const title = readWorldbookRowTitle(item);
+  return /^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?\[mvu_plot\]\s*任务助手/iu.test(title) && /任务情报板/.test(content);
+}
+
+function resolveQuestAssistantLastConsumedSig(history, msgId, { isCompletedAssistant = false } = {}) {
+  const rows = Array.isArray(history) ? history : [];
+  if (!rows.length) return '';
+  const floor = Number.isSafeInteger(msgId) ? msgId : Infinity;
+  if (isCompletedAssistant && Number.isSafeInteger(msgId)) {
+    const sameGenerated = rows.find(row => row && Number(row.msgId) === msgId && row.generated === true);
+    if (sameGenerated?.domains?.creature?.questAssistant !== undefined) {
+      return String(sameGenerated.domains.creature.questAssistant.consumedSig || '');
+    }
+    const prior = rows
+      .filter(row => row && Number.isSafeInteger(Number(row.msgId)) && Number(row.msgId) < floor)
+      .sort((a, b) => Number(a.msgId) - Number(b.msgId))
+      .at(-1);
+    const prevQa = prior?.domains?.creature?.questAssistant;
+    return String(prevQa?.stagedSig || prevQa?.consumedSig || '');
+  }
+  const prevGen = rows
+    .filter(row => row && row.generated === true && Number.isSafeInteger(Number(row.msgId)) && Number(row.msgId) < floor)
+    .sort((a, b) => Number(a.msgId) - Number(b.msgId))
+    .at(-1);
+  return String(prevGen?.domains?.creature?.questAssistant?.consumedSig || '');
+}
+
+function extractSettlementEntityFromPath(rawPath, macroNamesSet) {
+  const segs = String(rawPath || '').split(/[-－—·>＞/／,，、;；\s]+/).map(s => s.trim()).filter(Boolean);
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const seg = segs[i];
+    if (macroNamesSet.has(seg) || CREATURE_GENERIC_FACILITY_RE.test(seg) || GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(seg)) continue;
+    if (CREATURE_SETTLEMENT_ENTITY_RE.test(seg)) return seg;
+  }
+  return '';
+}
+
+function computeQuestAssistantCommissionState({ statData, snapshot, questAssistantWorldbook = false, msgId = null, lastInjectedSignature = null } = {}) {
+  const idle = { active: false, rawActive: false, throttled: false, mode: 'none', signature: '', openCount: 0, placeKey: '' };
   try {
-    if (!statData || typeof statData !== 'object') return false;
+    if (!statData || typeof statData !== 'object') return idle;
     const loc = creatureRumorLocation(snapshot || {});
     const rawLoc = String(loc.raw || statData?.['世界']?.['地点'] || '').trim();
-    if (!rawLoc && !loc.regionId && !loc.subRegionId) return false;
-    if (rawLoc && CREATURE_PRIVATE_QUIET_LOC_RE.test(rawLoc)) return false;
+    if (!rawLoc && !loc.regionId && !loc.subRegionId) return idle;
+    if (rawLoc && CREATURE_PRIVATE_QUIET_LOC_RE.test(rawLoc)) return idle;
+
+    const geo = getEffectiveGeo();
+    const reg = geo.regionById?.[loc.regionId];
+    const sub = geo.subRegionById?.[loc.subRegionId];
+    const macroNames = new Set([reg?.name, reg?.shortName, ...(reg?.adminRegions || [])].map(v => String(v || '').trim()).filter(Boolean));
+    const curSettlement = extractSettlementEntityFromPath(rawLoc, macroNames);
+    const placeKey = [loc.subRegionId || loc.regionId || '', curSettlement || sub?.name || rawLoc].filter(Boolean).join(':');
+    const prevSig = typeof lastInjectedSignature === 'string' ? lastInjectedSignature : '';
+
     const ev = statData['事件'];
     const hasEv = Boolean(ev && typeof ev === 'object' && !Array.isArray(ev));
     const qb = hasEv && ev['任务情报板'] && typeof ev['任务情报板'] === 'object' && !Array.isArray(ev['任务情报板'])
@@ -15950,50 +16057,111 @@ function detectQuestAssistantCommissionTurn({ statData, snapshot, questAssistant
     const rescan = qb && qb['待重扫'] && typeof qb['待重扫'] === 'object' && !Array.isArray(qb['待重扫'])
       ? qb['待重扫']
       : null;
-    if (rescan && Object.keys(rescan).length > 0) return true;
-    if (hasEv && ev['开启'] === true && ev['结束'] !== true) return false;
+    if (rescan && Object.keys(rescan).length > 0) {
+      const signature = `rescan|${placeKey}|${JSON.stringify(rescan)}`;
+      const throttled = Boolean(prevSig && prevSig === signature);
+      return { active: !throttled, rawActive: true, throttled, mode: 'rescan', signature, openCount: 0, placeKey };
+    }
+    if (hasEv && ev['开启'] === true && ev['结束'] !== true) return idle;
+    if (loc.isolatedSky === true) return idle;
+
     const view = snapshot?.environment || snapshot || {};
-    const gateMode = getCreaturePoolGateMode({ ...(snapshot || {}), environment: { ...view, location: loc } });
     const leafSeg = rawLoc.split(/[-－—·>＞/／,，、;；\s]+/).filter(Boolean).at(-1) || '';
-    const settled = ['city', 'sanctuary'].includes(gateMode)
-      || creatureCompanionSite(snapshot || {}).human
-      || (!GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leafSeg)
-        && /(?:城|镇|村|港|堡|关|渡|京|前哨站|哨站|据点|酒馆|旅馆|集市|学院|商会|公会|行会|驿站)$/u.test(leafSeg));
-    if (!settled) return false;
-    if (!qb) return Boolean(questAssistantWorldbook);
+    if (leafSeg && (GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leafSeg) || CREATURE_WILD_ROAD_OR_FARM_RE.test(leafSeg))) {
+      return idle;
+    }
+    const gateMode = getCreaturePoolGateMode({ ...(snapshot || {}), environment: { ...view, location: loc } });
+    const settled = ['city', 'sanctuary'].includes(gateMode) || CREATURE_SETTLEMENT_LEAF_RE.test(leafSeg);
+    if (!settled) return idle;
+
+    if (!qb) {
+      if (!questAssistantWorldbook) return idle;
+      const signature = `init|${placeKey}|no_qb`;
+      const throttled = Boolean(prevSig && prevSig === signature);
+      return { active: !throttled, rawActive: true, throttled, mode: 'init', signature, openCount: 0, placeKey };
+    }
+
     const rawListProp = qb['列表'];
     const rawItems = Array.isArray(rawListProp)
       ? rawListProp
       : (rawListProp && typeof rawListProp === 'object' ? Object.values(rawListProp) : []);
     const validItems = rawItems.filter(it => it && typeof it === 'object' && !Array.isArray(it) && String(it['标题'] ?? '').trim());
-    if (validItems.length === 0) return true;
+    if (validItems.length === 0) {
+      const signature = `init|${placeKey}|empty`;
+      const throttled = Boolean(prevSig && prevSig === signature);
+      return { active: !throttled, rawActive: true, throttled, mode: 'init', signature, openCount: 0, placeKey };
+    }
+
+    const norm = s => String(s || '').toLowerCase().replace(/\s+/g, '');
     const boardRegion = String(qb['区域'] || qb['区域键'] || '').trim();
     if (boardRegion) {
-      const geo = getEffectiveGeo();
-      const reg = geo.regionById?.[loc.regionId];
-      const sub = geo.subRegionById?.[loc.subRegionId];
-      const placeTokens = [rawLoc, sub?.name, reg?.name, reg?.shortName, loc.subRegionId, loc.regionId]
-        .map(v => String(v || '').trim()).filter(Boolean);
-      const norm = s => s.toLowerCase().replace(/\s+/g, '');
-      const nb = norm(boardRegion);
-      const samePlace = !placeTokens.length || placeTokens.some(tok => {
-        const nt = norm(tok);
-        return nt === nb || nt.includes(nb) || nb.includes(nt);
-      });
-      if (!samePlace) return true;
+      const boardLoc = resolveLocation(boardRegion);
+      const boardReg = geo.regionById?.[boardLoc?.regionId];
+      const boardMacroNames = new Set([...macroNames, boardReg?.name, boardReg?.shortName, ...(boardReg?.adminRegions || [])]
+        .map(v => String(v || '').trim()).filter(Boolean));
+      const boardSettlement = extractSettlementEntityFromPath(boardRegion, boardMacroNames);
+      const curExplicitSub = loc.explicitSubRegionId || loc.subRegionId || '';
+      const boardExplicitSub = boardLoc?.explicitSubRegionId || '';
+      let samePlace;
+      if (curExplicitSub && boardExplicitSub && curExplicitSub !== boardExplicitSub) {
+        samePlace = false;
+      } else if (curSettlement && boardSettlement) {
+        const nc = norm(curSettlement), nbSettle = norm(boardSettlement);
+        samePlace = nc === nbSettle || nc.includes(nbSettle) || nbSettle.includes(nc);
+      } else if (curExplicitSub && boardExplicitSub && curExplicitSub === boardExplicitSub) {
+        samePlace = true;
+      } else {
+        const hasSubPrecision = Boolean(loc.subRegionId || sub?.name || curSettlement);
+        const stripSegs = text => String(text || '').split(/[-－—·>＞/／,，、;；\s]+/)
+          .map(s => s.trim())
+          .filter(s => s && !boardMacroNames.has(s) && !CREATURE_GENERIC_FACILITY_RE.test(s));
+        const boardCore = hasSubPrecision ? (stripSegs(boardRegion).join('·') || boardRegion) : boardRegion;
+        const nb = norm(boardCore);
+        const specificLeaf = leafSeg && !macroNames.has(leafSeg) && !CREATURE_GENERIC_FACILITY_RE.test(leafSeg) ? leafSeg : '';
+        const placeTokens = (hasSubPrecision
+          ? [sub?.name, sub?.shortName, loc.subRegionId, curSettlement, specificLeaf]
+          : [rawLoc, reg?.name, reg?.shortName, loc.regionId]
+        ).map(v => String(v || '').trim()).filter(Boolean);
+        samePlace = !placeTokens.length || placeTokens.some(tok => {
+          const nt = norm(tok);
+          return Boolean(nt && nb && (nt === nb || nt.includes(nb) || nb.includes(nt)));
+        });
+      }
+      if (!samePlace) {
+        const signature = `relocate|${placeKey}|from:${norm(boardRegion)}`;
+        const throttled = Boolean(prevSig && prevSig === signature);
+        return { active: !throttled, rawActive: true, throttled, mode: 'relocate', signature, openCount: 0, placeKey };
+      }
     }
+
+    const director = qb['导演状态'] && typeof qb['导演状态'] === 'object' && !Array.isArray(qb['导演状态']) ? qb['导演状态'] : null;
+    const interludeUntil = director ? Number(director['间章至消息数']) : NaN;
+    const interludeActive = Boolean(
+      (director && director['间章'] === true)
+      || (director && Number(director['间章剩余']) > 0)
+      || (Number.isFinite(interludeUntil) && interludeUntil > 0 && Number.isSafeInteger(msgId) && msgId >= 0 && msgId < Math.floor(interludeUntil))
+    );
+    if (interludeActive) return idle;
+
     const formalRoot = statData['任务列表'];
     const formalKeys = formalRoot && typeof formalRoot === 'object' && !Array.isArray(formalRoot)
       ? new Set(Object.keys(formalRoot).map(k => String(k || '').trim()).filter(Boolean))
       : new Set();
-    const openCount = validItems.filter(it => {
-      const t = String(it['标题'] ?? '').trim();
-      return t && !formalKeys.has(t);
-    }).length;
-    return openCount < 3;
+    const allTitles = validItems.map(it => String(it['标题'] ?? '').trim()).filter(Boolean);
+    const openTitles = allTitles.filter(t => !formalKeys.has(t));
+    const openCount = openTitles.length;
+    if (openCount >= 3) return { ...idle, openCount, placeKey };
+
+    const signature = `refill|${placeKey}|open:${openCount}|${openTitles.join(',')}|all:${allTitles.join(',')}`;
+    const throttled = Boolean(prevSig && prevSig === signature);
+    return { active: !throttled, rawActive: true, throttled, mode: 'refill', signature, openCount, placeKey };
   } catch {
-    return false;
+    return idle;
   }
+}
+
+function detectQuestAssistantCommissionTurn(opts = {}) {
+  return computeQuestAssistantCommissionState(opts).active;
 }
 
 function creaturePublicSummary(entry, feature, materials = []) {
@@ -16490,7 +16658,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       .filter(Boolean).map(entry => entry.codexId);
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
-    const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
+    const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null, poolSummary, cooldownActive, playerTier: tier };
     return { view, enabled: state.enabled, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, worldAppearEntry: !near && !reveal ? selected : null, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
   }
 
@@ -16728,8 +16896,17 @@ function devPackedReplacement(container, block, draft) {
   const text = container.content;
   const body = text.slice(start, end);
   const delimiter = text.slice(block._packBlockStart, start);
-  const proposed = expandWorldbookPackRows([{ comment: block._packContainerComment,
-    content: `${delimiter}${/[\r\n]$/.test(delimiter) ? '' : '\n'}${draft}` }]);
+  const firstLineHeader = readWorldbookPackFirstLineHeader(text);
+  const headerPrefix = firstLineHeader ? `${firstLineHeader}\n` : '';
+  const proposed = expandWorldbookPackRows([{
+    comment: container.comment ?? block._packContainerComment,
+    name: container.name,
+    key: container.key,
+    keys: container.keys,
+    keysecondary: container.keysecondary,
+    strategy: container.strategy,
+    content: `${headerPrefix}${delimiter}${/[\r\n]$/.test(delimiter) ? '' : '\n'}${draft}`
+  }]);
   if (proposed.length !== 1 || !proposed[0]._isPackedBlock) return null;
 
   const sidecar = container._wbPackRoundtrip;
@@ -20740,7 +20917,30 @@ function hostExtractOpeningHint(text) {
   return partial;
 }
 
+const Z_LAYER = Object.freeze({
+  MAP_CANVAS: 99980,
+  MAP_HUD: 99990,
+  FLOATING_BOOK: 99991,
+  FLOATING_BOOK_DRAG: 2147482900,
+  MINI_CODEX: 2147482910,
+  CODEX_MODAL: 2147482920,
+  MEMO_BOOK: 2147482930,
+  MEMO_DRAG_PROXY: 2147482935,
+  CHANGELOG_MODAL: 2147482940,
+  TEXT_POPOVER: 2147482950,
+  LIGHTBOX: 2147482960,
+  TOAST: 2147482970,
+  MEMO_TOAST: 2147482975,
+  BOOK_SHOP_TOAST: 2147482976,
+  RELOAD_NOTICE: 2147482978,
+  CODEX_NOTICE: 2147482980
+});
+
 // ---- cdnUpdater.js ----
+const RELOAD_NOTICE_ID = '__aw_reload_notice__';
+const CDN_BUNDLE_TIMEOUT_MS = 15000;
+const CDN_MANIFEST_TIMEOUT_MS = 5000;
+
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
@@ -20868,6 +21068,43 @@ function fetchAndRunCdnBundle(host, cfg, opts = {}) {
   return switchingPromise;
 }
 
+async function cdnFetchTextWithTimeout(fetcher, url, timeoutMs = CDN_BUNDLE_TIMEOUT_MS) {
+  const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.max(25, Math.round(timeoutMs)) : CDN_BUNDLE_TIMEOUT_MS;
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const fetchOpts = { cache: 'no-store' };
+  if (ctrl?.signal) fetchOpts.signal = ctrl.signal;
+  else if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    fetchOpts.signal = AbortSignal.timeout(ms);
+  }
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`CDN 请求超时 (${ms}ms)`);
+      err.name = 'TimeoutError';
+      try { ctrl?.abort(err); } catch (e) { /* ignore */ }
+      reject(err);
+    }, ms);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  });
+  try {
+    return await Promise.race([
+      (async () => {
+        const res = await fetcher(url, fetchOpts);
+        if (!res || !res.ok) return { ok: false, status: res?.status || 0, contentType: '', text: '' };
+        const ct = (res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
+        if (ct && !/^(application|text)\/(x-)?javascript|application\/json|text\/plain/i.test(ct)) {
+          return { ok: false, status: res.status || 200, contentType: ct, badMime: true, text: '' };
+        }
+        const text = typeof res.text === 'function' ? await res.text() : '';
+        return { ok: true, status: res.status || 200, contentType: ct, text };
+      })(),
+      timeoutPromise
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function runCdnBundleSwitch(h, TOP, cfg, o) {
   const urls = buildJsdelivrUrls(cfg);
   if (!urls.length) return { ok: false, reason: 'invalid_repo', message: '未配置有效的 GitHub 仓库（格式：用户名/仓库名）' };
@@ -20916,23 +21153,22 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
   let remoteVersion = null;
   let rejectedVersion = null;
   const currentVersion = String(o.currentVersion || SCRIPT_VERSION).replace(/^v/i, '');
+  const bundleTimeoutMs = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : CDN_BUNDLE_TIMEOUT_MS;
   for (const url of tryUrls) {
     try {
-      const fetchOpts = { cache: 'no-store' };
-      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-        fetchOpts.signal = AbortSignal.timeout(10000);
-      }
-      const res = await fetcher(url, fetchOpts);
-      if (!res || !res.ok) {
-        lastErr = `HTTP ${(res && res.status) || 'ERR'}`; saw404 ||= res?.status === 404;
+      const urlTimeoutMs = /\/version\.json(?:[?#]|$)/i.test(url)
+        ? (Number.isFinite(o.manifestTimeoutMs) && o.manifestTimeoutMs > 0 ? o.manifestTimeoutMs : CDN_MANIFEST_TIMEOUT_MS)
+        : bundleTimeoutMs;
+      const fetched = await cdnFetchTextWithTimeout(fetcher, url, urlTimeoutMs);
+      if (!fetched.ok) {
+        if (fetched.badMime) {
+          lastErr = `MIME 异常(${fetched.contentType})`;
+          continue;
+        }
+        lastErr = `HTTP ${fetched.status || 'ERR'}`; saw404 ||= fetched.status === 404;
         continue;
       }
-      const ct = (res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
-      if (ct && !/^(application|text)\/(x-)?javascript|application\/json|text\/plain/i.test(ct)) {
-        lastErr = `MIME 异常(${ct})`;
-        continue;
-      }
-      let txt = typeof res.text === 'function' ? await res.text() : '';
+      let txt = fetched.text;
       if (txt && txt.trim().startsWith('{')) {
         try {
           const parsed = JSON.parse(txt);
@@ -21070,10 +21306,10 @@ function scheduleInitialAutoReload(host, opts) {
   const renderNotice = () => {
     if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
     if (!notice) {
-      notice = doc.getElementById('__aw_reload_notice__') || doc.createElement('div');
-      notice.id = '__aw_reload_notice__';
+      notice = doc.getElementById(RELOAD_NOTICE_ID) || doc.createElement('div');
+      notice.id = RELOAD_NOTICE_ID;
       notice.style.cssText = [
-        'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99995;',
+        `position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:${Z_LAYER.RELOAD_NOTICE};`,
         'max-width:min(520px,calc(100vw - 24px));padding:9px 14px;border-radius:10px;',
         'display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
         'border:1px solid var(--theme-card-border,rgba(145,114,70,0.58));',
@@ -21083,6 +21319,7 @@ function scheduleInitialAutoReload(host, opts) {
         'box-shadow:0 10px 28px rgba(0,0,0,0.34);backdrop-filter:blur(6px);'
       ].join('');
       if (!notice.parentElement) doc.body.appendChild(notice);
+      notice._awDispose = cleanup;
     }
     notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚世界 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
       '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#9a7438);background:var(--theme-primary-bg,#9a7438);color:var(--theme-primary-text,#fffaf0);text-shadow:none">立即刷新</button>' +
@@ -21842,8 +22079,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
         if(before!==getGeoRevision())pendingGeo=true;
         geoBooks=bookRows;lastGeoRows=rows;
         ephemerisRows = rows;
-        questAssistantWorldbook = rows.some(item => item && item.disable !== true && item.disabled !== true && item.enabled !== false
-          && (/任务助手/u.test(readWorldbookRowTitle(item)) || String(item.content || '').includes('任务情报板变量更新协议')));
+        questAssistantWorldbook = rows.some(isQuestAssistantProtocolEntry);
         const bookText = books.every(book => book.status === 'read') ? environmentText : null;
         environmentExtensions.setWorldbookEnvironmentText?.(bookText ?? readWorldbookEnvironmentText(rows));
         ingestGeoRows(rows);
@@ -23157,18 +23393,28 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const pendingNears = !standby && !pureChassisMode ? getPendingNearInspections() : [];
     const questAssistantMounted = Boolean(environment.hasQuestAssistantWorldbook?.());
     const liveStatData = questAssistantMounted && !standby && !pureChassisMode ? readStatData(msgId) : null;
-    const questAssistantActive = Boolean(questAssistantMounted && !standby && !pureChassisMode && creatureEnabled
-      && detectQuestAssistantCommissionTurn({
-        statData: liveStatData,
-        snapshot: effectiveSnap,
-        questAssistantWorldbook: true
-      }));
+    const consumedQaSig = questAssistantMounted && !standby && !pureChassisMode
+      ? resolveQuestAssistantLastConsumedSig(history, msgId, { isCompletedAssistant: onCompletedAssistant })
+      : '';
+    const qaPreviewState = questAssistantMounted && !standby && !pureChassisMode && creatureEnabled
+      ? computeQuestAssistantCommissionState({
+          statData: liveStatData,
+          snapshot: effectiveSnap,
+          questAssistantWorldbook: true,
+          msgId,
+          lastInjectedSignature: consumedQaSig
+        })
+      : { active: false, signature: '' };
+    const questAssistantActive = Boolean(qaPreviewState.active);
 
     let creatureText = '';
-    let questAssistantChars = 0;
-    let questAssistantTokens = 0;
+    let questAssistantText = '';
     if (!standby && !pureChassisMode && creatureEnabled) {
-      let rawCreature = String(STATE.creature.promptText || '');
+      let rawCreature = String(
+        STATE.creature.creatureEcologyRaw !== undefined
+          ? STATE.creature.creatureEcologyRaw
+          : (STATE.creature.promptText || '')
+      );
       const creatureEvents = loadCreatureJournal(vars, msgId);
       const hasConsumedCreatureNear = floorGenerated && creatureEvents.some(ev =>
         ev.op === 'near' && ev.floor < msgId && !history.some(row => row.generated === true && row.msgId > ev.floor && row.msgId < msgId)
@@ -23177,9 +23423,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         rawCreature = stripConsumedCreatureNearBlocks(rawCreature);
       }
       const pendingCreatureNears = pendingNears.filter(row => row.domain === 'creature');
+      let pendingEntries = [];
       if (pendingCreatureNears.length) {
         const creatureEntries = domains.getCatalog('creature')?.all || STATE.creature.entries || [];
-        const pendingEntries = pendingCreatureNears
+        pendingEntries = pendingCreatureNears
           .map(row => creatureEntries.find(e => e && !e.disabled && nearEntryId(e, 'creature') === row.entryId))
           .filter(Boolean);
         if (pendingEntries.length) {
@@ -23199,61 +23446,44 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         }
       }
       let qaBlockText = '';
-      if (questAssistantMounted) {
-        const qaBlockRe = /\n?【区域生态名录·客观背景】[^\n]*\n边界：[^\n]*\n委托对齐：[\s\S]*?(?=\n<\/creature_ecology>|$)/;
-        const existingMatch = qaBlockRe.exec(rawCreature);
-        if (existingMatch) {
-          if (questAssistantActive) qaBlockText = existingMatch[0].replace(/^\n/, '');
-          rawCreature = rawCreature.replace(qaBlockRe, '');
-          if (!/\[生灵：|\[日常伴生风物|\[生态远景候选\]|\[检索小抄|\[命定名录|【区域生态名录/.test(rawCreature)) {
-            rawCreature = '';
-          }
-        }
-        if (questAssistantActive && !qaBlockText) {
-          const creatureEntries = domains.getCatalog('creature')?.all || STATE.creature.entries || [];
-          const creaturePol = policyFor('creature');
-          const mRows = computeRegionalRumorPool({
-            entries: creatureEntries,
+      if (questAssistantActive) {
+        const canReuseStagedQa = Boolean(
+          STATE.creature.questAssistantActive
+          && STATE.creature.questAssistantRaw
+          && STATE.creature.questAssistantSignature === qaPreviewState.signature
+          && STATE.creature.questAssistantMeta?.plantEnabled === plantEnabled
+          && STATE.creature.questAssistantMeta?.materialEnabled === materialEnabled
+          && !pendingEntries.length
+        );
+        if (canReuseStagedQa) {
+          qaBlockText = String(STATE.creature.questAssistantRaw);
+        } else if (typeof coordinator?.composeQuestAssistantRumor === 'function') {
+          const recentUsers = readRecentUserMessages?.(msgId, 1) || [];
+          const recentAis = readRecentAssistantMessages?.(msgId, 1) || [];
+          const contextText = `${w3NarrativeOnly(recentUsers[0] || '', false)} ${w3NarrativeOnly(recentAis[0] || '').slice(-800)}`;
+          qaBlockText = coordinator.composeQuestAssistantRumor({
             snapshot: effectiveSnap,
-            mutedIds: creaturePol.mutedIds,
-            poolModes: creaturePol.modes,
-            questAssistant: true
+            creatureState: STATE.creature,
+            vars,
+            msgId,
+            contextText,
+            plantEnabled,
+            materialEnabled,
+            extraExcluded: pendingEntries.flatMap(e => [e.codexId, e.name]).filter(Boolean),
+            occultEnabled: occultSysEnabled
           });
-          const resCat = domains.getCatalog('material');
-          const pRows = plantEnabled
-            ? computeRegionalPlantRumorPool(resCat?.plants, effectiveSnap?.environment || effectiveSnap, {
-                commission: true,
-                catalogs: { creatures: creatureEntries },
-                policy: matPolicy,
-                seed: effectiveSnap?.seed,
-                occultEnabled: occultSysEnabled
-              })
-            : [];
-          const matRows = materialEnabled
-            ? computeRegionalMaterialCommissionPool(resCat?.materials, effectiveSnap?.environment || effectiveSnap, {
-                catalogs: { creatures: creatureEntries },
-                policy: matPolicy,
-                seed: effectiveSnap?.seed,
-                occultEnabled: occultSysEnabled
-              })
-            : [];
-          const subOrReg = effectiveSnap?.currentSubRegion || effectiveSnap?.currentRegion;
-          qaBlockText = buildRegionalRumorPrompt([...mRows, ...pRows, ...matRows], {
-            regionId: effectiveSnap?.location?.regionId || '',
-            subRegionId: effectiveSnap?.location?.subRegionId || '',
-            location: effectiveSnap?.location?.raw || '',
-            weather: subOrReg?.base?.label || '',
-            period: effectiveSnap?.periodLabel || effectiveSnap?.time?.periodLabel || '',
-            questAssistant: true
-          });
-        }
-        if (qaBlockText) {
-          questAssistantChars = qaBlockText.length;
-          questAssistantTokens = estimateTextTokens(qaBlockText);
         }
       }
       const yieldRule = resolveCreatureYieldRule(effectiveSnap, pureChassisMode);
       creatureText = rawCreature ? (yieldRule ? `${rawCreature}\n${yieldRule}` : rawCreature) : '';
+      if (qaBlockText) {
+        if (!rawCreature) {
+          const wrappedQa = `<creature_ecology>\n${qaBlockText}\n</creature_ecology>`;
+          questAssistantText = yieldRule ? `${wrappedQa}\n${yieldRule}` : wrappedQa;
+        } else {
+          questAssistantText = `\n${qaBlockText}`;
+        }
+      }
     }
 
     let overrideMaterialText;
@@ -23349,16 +23579,13 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       memoShare: !pureChassisMode && !standby ? loadMemoShare(h) : null,
       phenology: !standby && phenologyEnabled ? operations.getPhenology() : null,
       creatureText,
+      questAssistantText,
       slotTexts
     });
     return {
       ...stats,
-      totalChars: stats.totalChars + questAssistantChars,
-      totalTokens: stats.totalTokens + questAssistantTokens,
       questAssistantMounted,
-      questAssistantActive,
-      questAssistantChars,
-      questAssistantTokens,
+      questAssistantActive: Boolean(questAssistantActive && stats.questAssistantChars > 0),
       bookShopHasIntent: Boolean(activeBookIntent),
       pendingNearCount: pendingNears.length
     };
@@ -24004,6 +24231,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         if (floor) {
           floor.generated = commitDelivery || alreadyGenerated;
           if (priorGeneratedFloor?.wake) floor.wake = priorGeneratedFloor.wake;
+          if (evaluated.delivery?.questAssistantLedger) {
+            floor.domains ||= {};
+            floor.domains.creature = { ...(floor.domains.creature || {}), questAssistant: evaluated.delivery.questAssistantLedger };
+          }
         }
         if (floor && !floor.projectionOnly && commitDelivery) {
           const companion=evaluated.outputs.creature?.view?.companion;
@@ -24019,9 +24250,16 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         }
         if (commitDelivery) cueDeliveryIds = computed.receipts.filter(row => row.kind === 'cue').map(row => row.deliveryId).filter(Boolean);
         const matPolicyNow = policyFor('material');
+        const wireCreatureText = computed.patch.astaria_creature_inject?.text ?? '';
+        const qaMountedNow = turnCtx.questAssistantWorldbook === true;
+        const qaActiveNow = Boolean(qaMountedNow && !turnCtx.pureChassisMode && wireCreatureText
+          && evaluated.delivery?.questAssistantActive && evaluated.delivery?.questAssistantBody);
+        const creatureOnlyWire = qaActiveNow ? String(evaluated.delivery.creatureEcologyBody ?? '') : wireCreatureText;
+        const questAssistantWire = qaActiveNow ? String(evaluated.delivery.questAssistantBody ?? '') : '';
         const fields = getRealismTokenStats(snap, {
           weatherText: computed.patch.astaria_weather_inject?.text ?? '',
-          creatureText: computed.patch.astaria_creature_inject?.text ?? '',
+          creatureText: creatureOnlyWire,
+          questAssistantText: questAssistantWire,
           phenology: evaluated.outputs.phenology,
           slotTexts: buildStructuredSlotTexts(computed.patch, computed.breakdown?.slots, {
             pureChassisMode: turnCtx.pureChassisMode,
@@ -24030,7 +24268,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
             bookEnabled: policyFor('book').enabled !== false
           })
         });
-        breakdown = { ...computed.breakdown, ...fields };
+        breakdown = {
+          ...computed.breakdown,
+          ...fields,
+          questAssistantMounted: qaMountedNow,
+          questAssistantActive: qaActiveNow
+        };
         return computed.patch;
       }
     });
@@ -24072,7 +24315,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         clearBookShopOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
         STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
-        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
         const bridgeResult = await syncInjectionBridge();
@@ -24162,7 +24405,23 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
 }
 
 // ---- turnCoordinator.js ----
-// Effects are data returned by a descriptor, not mutations applied by that descriptor.
+function turnSplitCreatureAndQuestAssistantWire(creatureEcologyRaw, questAssistantRaw, creatureYieldRule) {
+  const baseRaw = String(creatureEcologyRaw || '');
+  const qaRaw = String(questAssistantRaw || '');
+  const creatureEcologyBody = baseRaw ? (creatureYieldRule ? `${baseRaw}\n${creatureYieldRule}` : baseRaw) : '';
+  if (!qaRaw) {
+    return { creatureTextRaw: baseRaw, creatureText: creatureEcologyBody, creatureEcologyRaw: baseRaw, creatureEcologyBody, questAssistantRaw: '', questAssistantBody: '' };
+  }
+  if (!baseRaw) {
+    const creatureTextRaw = `<creature_ecology>\n${qaRaw}\n</creature_ecology>`;
+    const creatureText = creatureYieldRule ? `${creatureTextRaw}\n${creatureYieldRule}` : creatureTextRaw;
+    return { creatureTextRaw, creatureText, creatureEcologyRaw: '', creatureEcologyBody: '', questAssistantRaw: qaRaw, questAssistantBody: creatureText };
+  }
+  const creatureTextRaw = baseRaw.replace('</creature_ecology>', () => `${qaRaw}\n</creature_ecology>`);
+  const creatureText = creatureYieldRule ? `${creatureTextRaw}\n${creatureYieldRule}` : creatureTextRaw;
+  const questAssistantBody = `\n${qaRaw}`;
+  return { creatureTextRaw, creatureText, creatureEcologyRaw: baseRaw, creatureEcologyBody, questAssistantRaw: qaRaw, questAssistantBody };
+}
 function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, turnCtx) {
   if (!modifiers) return {envView,blackboard,effects:[]};
   const permitted = new Set(spec.modifierAxes || (spec.id === 'creature'
@@ -24379,7 +24638,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       }
       journals[spec.id] = { state:journalState, policy, silent };
     }
-    const delivery = projectTurnDelivery({ turnCtx, history, snapshot, currentEnvView, catalogs, active, policies,
+    const delivery = projectTurnDelivery({ turnCtx, history, rawHistory: readWeatherHistory(vars || {}), snapshot, currentEnvView, catalogs, active, policies,
       outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled });
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
@@ -24388,7 +24647,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     return {outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects),
       diagnostics: domainFrozenDto({ pressureSlotConflicts })};
   }
-  function projectTurnDelivery({ turnCtx, history, snapshot, currentEnvView, catalogs, active, policies,
+  function projectTurnDelivery({ turnCtx, history, rawHistory, snapshot, currentEnvView, catalogs, active, policies,
     outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled }) {
     const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
     const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
@@ -24502,14 +24761,23 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       // Only accepted receipts reserve a wake slot. Draw background rows last, outside the passive budget.
       let plantRumorRows = [];
       let materialRumorRows = [];
+      let baseCreatureRaw = virtual.creatureTextRaw || (creature ? appendCreatureDisclosureRule(creature.promptText || '') : '');
+      let questAssistantRaw = '';
       const contextText = `${currentVisible} ${previousVisible}`;
       const broadRumor = creatureBroadRumorContext(contextText);
-      const questAssistantActive = detectQuestAssistantCommissionTurn({
+      const consumedQaSig = turnCtx.lastQuestAssistantSignature !== undefined
+        ? String(turnCtx.lastQuestAssistantSignature || '')
+        : resolveQuestAssistantLastConsumedSig(rawHistory || history, turnCtx.msgId, { isCompletedAssistant: turnCtx.isCompletedAssistant === true });
+      const qaState = computeQuestAssistantCommissionState({
         statData: turnCtx.statData,
         snapshot: { ...snapshot, environment: currentEnvView },
-        questAssistantWorldbook: turnCtx.questAssistantWorldbook === true
+        questAssistantWorldbook: turnCtx.questAssistantWorldbook === true,
+        msgId: turnCtx.msgId,
+        lastInjectedSignature: consumedQaSig
       });
+      const questAssistantActive = qaState.active;
       const hasNearEncounter = Boolean(creature?.revealedId || creature?.revealedIds?.length);
+      const resourcePolicy = resourceId ? policies.get(resourceId) : null;
       if (creature?.enabled && creature.rumorContext && (!hasNearEncounter || broadRumor || questAssistantActive)) {
         const excluded = new Set(creature.rumorExcluded);
         const materialExcluded = new Set();
@@ -24530,7 +24798,6 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const monsterRows = computeRegionalRumorPool({ entries: creatures, snapshot: { ...snapshot, environment: currentEnvView },
           selected: [...excluded], contextText, publicMaterials, mutedIds: policy.mutedIds, poolModes: policy.modes,
           questAssistant: questAssistantActive });
-        const resourcePolicy = resourceId ? policies.get(resourceId) : null;
         if (resourceId && resourcePolicy?.plantEnabled !== false) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
           excluded, broad: broadRumor, commission: questAssistantActive, catalogs: { creatures }, policy: resourcePolicy,
           seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled });
@@ -24545,14 +24812,31 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const rumorRows = [...monsterRows, ...plantRumorRows, ...materialRumorRows];
         const tail = buildRegionalRumorPrompt(rumorRows, { ...creature.rumorContext, questAssistant: questAssistantActive });
         if (tail) {
-          const body = virtual.creatureTextRaw || creature.promptText || '';
-          const raw = body ? body.replace('</creature_ecology>', () => `${tail}\n</creature_ecology>`)
-            : `<creature_ecology>\n${tail}\n</creature_ecology>`;
-          // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
-          delivery = domainFrozenDto({ ...virtual, creatureTextRaw: raw, creatureText: creatureYieldRule ? `${raw}\n${creatureYieldRule}` : raw });
+          if (questAssistantActive) {
+            questAssistantRaw = tail;
+          } else {
+            baseCreatureRaw = baseCreatureRaw
+              ? baseCreatureRaw.replace('</creature_ecology>', () => `${tail}\n</creature_ecology>`)
+              : `<creature_ecology>\n${tail}\n</creature_ecology>`;
+          }
           outputs[monsterId] = domainFrozenDto({ ...creature, rumorRows });
         }
       }
+      const splitWire = turnSplitCreatureAndQuestAssistantWire(baseCreatureRaw, questAssistantRaw, creatureYieldRule);
+      const nextStagedSig = questAssistantActive && questAssistantRaw ? qaState.signature : '';
+      const nextConsumedSig = qaState.rawActive ? consumedQaSig : '';
+      // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
+      delivery = domainFrozenDto({
+        ...virtual,
+        ...splitWire,
+        questAssistantActive: Boolean(questAssistantActive && questAssistantRaw),
+        questAssistantSignature: nextStagedSig,
+        questAssistantLedger: { stagedSig: nextStagedSig, consumedSig: nextConsumedSig },
+        questAssistantMeta: {
+          plantEnabled: Boolean(resourceId && resourcePolicy?.plantEnabled !== false),
+          materialEnabled: Boolean(resourceId && resourcePolicy?.materialEnabled !== false)
+        }
+      });
       if (resourceId) outputs[resourceId] = domainFrozenDto({ ...resources, plantRumorRows, pickedIds:deliveredResources.map(row=>row.ref.entryId),
         deliveredRefs:deliveredResources.map(row=>row.ref),promptText:virtual.text,virtualGreenLight:delivery });
     }
@@ -24561,9 +24845,92 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const rendered = delivery?.creatureText;
       const promptText = rendered === undefined ? appendCreatureDisclosureRule(creature.promptText || '')
         : delivery?.creatureTextRaw || '';
-      outputs[monsterId]=domainFrozenDto({...creature,promptText,view:{...creature.view,promptText}});
+      const creatureEcologyRaw = rendered === undefined ? promptText : (delivery?.creatureEcologyRaw ?? '');
+      const questAssistantRaw = delivery?.questAssistantRaw || '';
+      const questAssistantActive = Boolean(delivery?.questAssistantActive);
+      const questAssistantSignature = delivery?.questAssistantSignature || '';
+      const questAssistantMeta = delivery?.questAssistantMeta || null;
+      outputs[monsterId]=domainFrozenDto({...creature,promptText,creatureEcologyRaw,questAssistantRaw,questAssistantActive,questAssistantSignature,questAssistantMeta,
+        view:{...creature.view,promptText,creatureEcologyRaw,questAssistantRaw,questAssistantActive,questAssistantSignature,questAssistantMeta}});
     }
     return delivery;
+  }
+  function composeQuestAssistantRumor({ snapshot, creatureState, vars = {}, msgId = -1, contextText = '', plantEnabled, materialEnabled, extraExcluded = [], occultEnabled = false } = {}) {
+    const specs = orderedSpecs();
+    const monsterId = specs.find(spec => has(spec, 'monsterDisclosure'))?.id || 'creature';
+    const resourceId = specs.find(spec => has(spec, 'resourceDisclosure'))?.id || 'material';
+    const creatures = domains.getCatalog(monsterId)?.all || creatureState?.entries || [];
+    const resCat = resourceId ? domains.getCatalog(resourceId) : null;
+    const creaturePol = pools.getPoolPolicy(monsterId);
+    const matPol = resourceId ? pools.getPoolPolicy(resourceId) : {};
+    const effectivePlantOn = plantEnabled !== undefined ? Boolean(plantEnabled) : matPol.plantEnabled !== false;
+    const effectiveMatOn = materialEnabled !== undefined ? Boolean(materialEnabled) : matPol.materialEnabled !== false;
+    const envView = snapshot?.environment || snapshot || {};
+    const excluded = new Set([...(creatureState?.rumorExcluded || []), ...extraExcluded].filter(Boolean));
+    const materialExcluded = new Set();
+    const matEval = domains.getEvaluatedState?.(resourceId) || {};
+    for (const ref of matEval.deliveredRefs || []) {
+      if (ref?.domain === 'material') {
+        materialExcluded.add(ref.entryId);
+        const mHit = resCat?.materials?.find(item => w3EntryRef(item, 'material')?.entryId === ref.entryId);
+        if (mHit) materialExcluded.add(mHit.name);
+      } else if (ref?.domain === 'creature') {
+        excluded.add(ref.entryId);
+        const cHit = (ref.subkind === 'plant' ? resCat?.plants : creatures)
+          ?.find(item => w3EntryRef(item, 'creature', ref.subkind)?.entryId === ref.entryId);
+        if (cHit) excluded.add(cHit.name);
+      }
+    }
+    const fragLights = creatureState?.fragmentLights || {};
+    const publicMaterials = entry => turnPublicMaterialNames(
+      entry,
+      creatureLitKeys(fragLights[entry.codexId]),
+      resCat?.materials,
+      []
+    );
+    const mRows = computeRegionalRumorPool({
+      entries: creatures,
+      snapshot,
+      selected: [...excluded],
+      contextText,
+      publicMaterials,
+      mutedIds: creaturePol.mutedIds,
+      poolModes: creaturePol.modes,
+      questAssistant: true
+    });
+    const pRows = effectivePlantOn
+      ? computeRegionalPlantRumorPool(resCat?.plants, envView, {
+          excluded,
+          broad: creatureBroadRumorContext(contextText),
+          commission: true,
+          catalogs: { creatures },
+          policy: matPol,
+          seed: snapshot?.seed,
+          occultEnabled
+        })
+      : [];
+    const matRows = effectiveMatOn
+      ? (() => {
+          for (const row of mRows) for (const matName of row.publicMaterials || []) materialExcluded.add(matName);
+          return computeRegionalMaterialCommissionPool(resCat?.materials, envView, {
+            excluded: materialExcluded,
+            catalogs: { creatures },
+            policy: matPol,
+            seed: snapshot?.seed,
+            occultEnabled,
+            guaranteedIds: new Set(matEval.pickedIds || [])
+          });
+        })()
+      : [];
+    const subOrReg = snapshot?.currentSubRegion || snapshot?.currentRegion;
+    const rumorCtx = creatureState?.rumorContext || {
+      regionId: snapshot?.location?.regionId || '',
+      subRegionId: snapshot?.location?.subRegionId || '',
+      location: snapshot?.location?.raw || '',
+      weather: subOrReg?.base?.label || '',
+      period: snapshot?.periodLabel || snapshot?.time?.periodLabel || ''
+    };
+    return buildRegionalRumorPrompt([...mRows, ...pRows, ...matRows], { ...rumorCtx, questAssistant: true });
   }
   function reduceJournals(turnCtx, evaluated, vars, receipts, { commitDelivery = turnCtx.allowCollect } = {}) {
     const patch = {};
@@ -24624,7 +24991,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const rendered = injection.renderAll(turnCtx, envView, outputs, estimateTokens, delivery, id => pools.getPoolPolicy(id).enabled);
     return {receipts:[], ...rendered};
   }
-  return Object.freeze({ evaluateDomains, reduceJournals, projectPrompts,
+  return Object.freeze({ evaluateDomains, reduceJournals, projectPrompts, composeQuestAssistantRumor,
     commitAndPublish(reduced, breakdown) {
       domains.publishViews(reduced.views);
       injection.publishBreakdown(breakdown);
@@ -24670,8 +25037,6 @@ function createTurnRuntime(options) {
 
 // ---- ui/host/domUtils.js ----
 // Shared stateless DOM/string/storage utilities and constants for UI modules.
-
-
 const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
@@ -25439,23 +25804,6 @@ function resolveTopLevelMountHost(doc) {
   if (fullscreen && fullscreen !== doc.documentElement && typeof fullscreen.appendChild === 'function') return fullscreen;
   return doc.documentElement || doc.body || null;
 }
-
-const Z_LAYER = Object.freeze({
-  MAP_CANVAS: 99980,
-  MAP_HUD: 99990,
-  FLOATING_BOOK: 99991,
-  FLOATING_BOOK_DRAG: 2147482900,
-  MINI_CODEX: 2147482910,
-  CODEX_MODAL: 2147482920,
-  MEMO_BOOK: 2147482930,
-  MEMO_DRAG_PROXY: 2147482935,
-  CHANGELOG_MODAL: 2147482940,
-  TEXT_POPOVER: 2147482950,
-  LIGHTBOX: 2147482960,
-  TOAST: 2147482970,
-  MEMO_TOAST: 2147482975,
-  BOOK_SHOP_TOAST: 2147482976
-});
 
 function mountOverlayPortal(doc, host, spec = {}) {
   const targetDoc = doc || resolveTavernHostDoc(host, null);
@@ -27505,20 +27853,33 @@ function showCodexDomNotice(UI, message, isError = false) {
   const text = String(message || '').trim();
   if (!UI || !text) return;
   const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc));
-  const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
+  const candidateModal = UI.codexModal || (doc && typeof doc.querySelector === 'function' ? doc.querySelector('.aw-codex-modal, #__aw_codex_modal__') : null);
+  const modalOpen = Boolean(
+    candidateModal
+    && UI.codexOpen !== false
+    && candidateModal.style?.display !== 'none'
+    && candidateModal.getAttribute?.('data-aw-closed') !== '1'
+  );
+  const host = modalOpen ? candidateModal : (doc && (doc.body || doc.documentElement));
   if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
   try {
-    if (typeof host.querySelectorAll === 'function') {
-      host.querySelectorAll('[data-aw-codex-notice]').forEach(el => {
-        if (typeof el.remove === 'function') el.remove();
-      });
+    for (const scope of [candidateModal, host, doc?.body].filter(Boolean)) {
+      if (typeof scope.querySelectorAll === 'function') {
+        scope.querySelectorAll('[data-aw-codex-notice]').forEach(el => {
+          if (typeof el.remove === 'function') el.remove();
+        });
+      }
     }
   } catch (e) { /* ignore */ }
   const notice = doc.createElement('div');
   notice.setAttribute?.('role', isError ? 'alert' : 'status');
   notice.setAttribute?.('data-aw-codex-notice', isError ? 'error' : 'info');
+  notice.setAttribute?.('data-aw-codex-notice-anchor', modalOpen ? 'modal' : 'viewport');
   notice.textContent = text;
-  notice.style.cssText = 'position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;max-width:min(92vw,560px);padding:9px 13px;border-radius:8px;border:1px solid rgba(214,178,114,.55);background:rgba(24,22,20,.96);color:#f5efe4;font:13px/1.5 var(--aw-chat-font,sans-serif);box-shadow:0 8px 28px rgba(0,0,0,.35);white-space:pre-wrap;pointer-events:none;';
+  const posCss = modalOpen
+    ? `position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:${Z_LAYER.CODEX_NOTICE};max-width:min(92%,560px);`
+    : `position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:${Z_LAYER.CODEX_NOTICE};max-width:min(92vw,560px);`;
+  notice.style.cssText = `${posCss}padding:9px 13px;border-radius:8px;border:1px solid rgba(214,178,114,.55);background:rgba(24,22,20,.96);color:#f5efe4;font:13px/1.5 var(--aw-chat-font,sans-serif);box-shadow:0 8px 28px rgba(0,0,0,.35);white-space:pre-wrap;pointer-events:none;text-shadow:none;`;
   host.appendChild(notice);
   setTimeout(() => { if (typeof notice.remove === 'function') notice.remove(); }, isError ? 6000 : 4500);
 }
@@ -28114,10 +28475,6 @@ function renderEntryMaskDualActionsHtml(spec) {
     <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${askExtraAttr}${pureChassis ? ' disabled aria-disabled="true"' : ''} title="把询问填入聊天输入框，并只在本轮递交防剧透线索">问正文</button>
     ${extraBtnsHtml}
   </div>`;
-}
-
-function renderEntryPeekBannerHtml(_spec) {
-  return '';
 }
 
 function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
@@ -31058,6 +31415,11 @@ function getAwTextFloatCss() {
     .aw-pop-img-wrap--creature .aw-pop-img--contain { object-fit: contain; max-height: 148px; transform: none; }
     .aw-pop-img-hint {
     position: absolute; right: 5px; bottom: 4px; padding: 1px 6px; border-radius: 999px; font-size: calc(9.5px * var(--aw-font-scale, 1)); background: rgba(15, 18, 28, 0.68); color: #f8fafc; pointer-events: none; }
+    .aw-pop-img-wrap[data-aw-img-error="1"] { cursor: default; }
+    .aw-pop-img-err {
+    min-height: 54px; padding: 8px 10px; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 5px; text-align: center; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.45; color: var(--theme-text-secondary, #5a4632); background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.12)) 78%, transparent); text-shadow: none; }
+    .aw-pop-img-err .aw-codex-img-retry-btn {
+    padding: 2px 8px; border-radius: 999px; cursor: pointer; font-size: calc(10.5px * var(--aw-font-scale, 1)); border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent); background: transparent; color: var(--theme-text-primary, #2b2015); text-shadow: none; }
     .aw-pop-close {
     background: transparent; border: none; padding: 0 4px; cursor: pointer; color: var(--theme-text-muted, #7d6b56); font-size: 14px; line-height: 1; }
     #__aw_mini_codex__ {
@@ -36884,6 +37246,12 @@ function createTokenStatsHelper(ctx) {
       : (typeof opts.getCreatureEnabled === 'function'
         ? Boolean(opts.getCreatureEnabled())
         : Boolean(opts.getCreatureState?.()?.enabled)));
+    const creatureChars = !pureChassis && creatureEnabled
+      ? (Number(tStats.creatureChars ?? breakdown?.creatureChars) || 0)
+      : 0;
+    const creatureTokens = !pureChassis && creatureEnabled
+      ? (Number(tStats.creatureTokens ?? breakdown?.creatureTokens) || 0)
+      : 0;
     const questAssistantActive = Boolean(questAssistantMounted && !pureChassis && creatureEnabled && (tStats.questAssistantActive ?? breakdown?.questAssistantActive));
     const questAssistantChars = questAssistantMounted && !pureChassis && creatureEnabled
       ? (Number(tStats.questAssistantChars ?? breakdown?.questAssistantChars) || 0)
@@ -36902,6 +37270,7 @@ function createTokenStatsHelper(ctx) {
       tStats, rMode, pureChassis, bPair, cBrief, srBrief,
       weatherEnabled, phenologyEnabled, plantEnabled, materialEnabled, bookEnabled,
       hasCreature, creatureEnabled, extraItems,
+      creatureChars, creatureTokens,
       memoShareChars, memoShareTokens,
       questAssistantMounted, questAssistantActive, questAssistantChars, questAssistantTokens,
       materialChars, materialTokens,
@@ -36931,8 +37300,8 @@ function createTokenStatsHelper(ctx) {
     const phenologyTokens = Number(tStats.phenologyTokens) || 0;
     const memoShareChars = Number(info.memoShareChars ?? tStats.memoShareChars) || 0;
     const memoShareTokens = Number(info.memoShareTokens ?? tStats.memoShareTokens) || 0;
-    const creatureChars = Number(tStats.creatureChars) || 0;
-    const creatureTokens = Number(tStats.creatureTokens) || 0;
+    const creatureChars = !pureChassis && creatureEnabled ? (Number(info.creatureChars ?? tStats.creatureChars) || 0) : 0;
+    const creatureTokens = !pureChassis && creatureEnabled ? (Number(info.creatureTokens ?? tStats.creatureTokens) || 0) : 0;
     const questAssistantMounted = Boolean(info.questAssistantMounted ?? tStats.questAssistantMounted);
     const questAssistantActive = Boolean(!pureChassis && creatureEnabled && (info.questAssistantActive ?? tStats.questAssistantActive));
     const questAssistantChars = questAssistantMounted && !pureChassis && creatureEnabled
@@ -69404,32 +69773,127 @@ function debugAlternativeStructures(doc) {
   }
   shadow.truncated = Boolean(el); return { href: debugDocHref(doc), selectors: counts, shadow };
 }
+function formatPopImgErrorHtml(concealed) {
+  const msg = concealed
+    ? '未收录剪影加载失败（宿主网络或图床受限）'
+    : '配图加载失败（宿主网络或图床受限）';
+  const retryLabel = concealed ? '重试' : '重试加载';
+  return `<div class="aw-pop-img-err aw-codex-img-err${concealed ? ' aw-codex-img-err--silhouette' : ''}" data-aw-img-err="1" data-aw-img-err-msg="${msg}" style="display:none"><span class="aw-codex-img-err-msg">${msg}</span><button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">${retryLabel}</button></div>`;
+}
 function formatCreatureImage(entry, concealed, surface, options = {}) {
   // Legacy cards retain the historical silhouette; reveal URLs never leave the DTO projection.
   if (concealed) {
-    if (!entry?.imageUrl) return ''; return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette aw-codex-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
+    if (!entry?.imageUrl) return '';
+    return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1"><img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette aw-codex-img--silhouette" src="${esc(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy">${formatPopImgErrorHtml(true)}</div>`;
   }
   const urls = publicTermImageUrls(entry);
   if (!urls.length) return '';
-  return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img aw-pop-img--contain" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span></div>`;
+  return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img aw-pop-img--contain" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
 function formatFallbackImage(entry, concealed, extraClass = '') {
-  if (concealed) return ''; const urls = publicTermImageUrls(entry); if (!urls.length) return ''; return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span></div>`;
+  if (concealed) return '';
+  const urls = publicTermImageUrls(entry);
+  if (!urls.length) return '';
+  return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
+}
+function setPopImgErrorState(container, wrap, img, hasErr) {
+  if (wrap && typeof wrap.setAttribute === 'function') {
+    if (hasErr) wrap.setAttribute('data-aw-img-error', '1');
+    else if (typeof wrap.removeAttribute === 'function') wrap.removeAttribute('data-aw-img-error');
+  }
+  if (img && img.style) img.style.display = hasErr ? 'none' : '';
+  if (hasErr && img) {
+    if (typeof img.removeAttribute === 'function') img.removeAttribute('src');
+    else img.src = '';
+  }
+  const hintEl = wrap?.querySelector?.('.aw-pop-img-hint') || container?.querySelector?.('.aw-pop-img-hint');
+  if (hintEl && hintEl.style) hintEl.style.display = hasErr ? 'none' : '';
+  const errBox = wrap?.querySelector?.('[data-aw-img-err="1"]') || container?.querySelector?.('[data-aw-img-err="1"]');
+  if (errBox && errBox.style) errBox.style.display = hasErr ? 'flex' : 'none';
 }
 function bindLegacyCreatureSilhouetteError(container) {
-  const wrap = container?.querySelector('[data-aw-creature-image]'); const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img--silhouette'); if (!wrap || !img) return; img.onerror = () => { if (typeof wrap.remove === 'function') wrap.remove(); };
+  const wrap = container?.querySelector('[data-aw-creature-image]');
+  const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img--silhouette');
+  if (!wrap || !img) return;
+  const origUrl = img.getAttribute?.('src') || img.src || '';
+  const retryBtn = wrap.querySelector?.('[data-aw-img-retry="1"]') || container?.querySelector?.('[data-aw-img-retry="1"]');
+  img.onload = () => setPopImgErrorState(container, wrap, img, false);
+  img.onerror = () => setPopImgErrorState(container, wrap, img, true);
+  if (img.complete === true && img.naturalWidth === 0 && origUrl) img.onerror();
+  if (retryBtn && origUrl) {
+    retryBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      setPopImgErrorState(container, wrap, img, false);
+      const seq = (Number(img._awRetrySeq) || 0) + 1;
+      img._awRetrySeq = seq;
+      const sep = origUrl.includes('?') ? '&' : '?';
+      const nextUrl = /^https?:\/\//i.test(origUrl) ? `${origUrl}${sep}_aw_retry=${seq}` : origUrl;
+      if (typeof img.setAttribute === 'function') img.setAttribute('src', nextUrl);
+      img.src = nextUrl;
+    };
+  }
 }
 function bindImageFallback(container, entry, onOpen) {
   const wrap = container?.querySelector('[data-aw-pop-zoom]') || container?.querySelector('[data-aw-creature-image]') || container?.querySelector('[data-aw-image-urls]');
   // Some host/test DOMs flatten generated HTML; do not require img to be a descendant of wrap.
-  const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img'); if (!wrap || !img) return () => {}; let urls = []; try { urls = JSON.parse(wrap.getAttribute('data-aw-image-urls') || '[]'); } catch (error) { /* invalid markup */ }
-  if (!Array.isArray(urls) || !urls.length) urls = publicTermImageUrls(entry); let index = Math.max(0, urls.indexOf(img.getAttribute('src'))); const open = () => {
-    const url = urls[index] || img.getAttribute('src'); if (url && typeof onOpen === 'function') onOpen(url);
-  }; img.onerror = () => {
-    index++; if (index < urls.length) img.src = urls[index]; else wrap.remove();
-  }; if (wrap.getAttribute('data-aw-creature-image-zoom') === '1' || wrap.getAttribute('data-aw-image-zoom') === '1' || wrap.getAttribute('data-aw-pop-zoom') === '1') wrap.onclick = ev => {
-    ev.stopPropagation(); open();
-  }; return () => { img.onerror = null; wrap.onclick = null; };
+  const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img');
+  if (!wrap || !img) return () => {};
+  const isSilhouette = Boolean(wrap.classList?.contains('aw-pop-img-wrap--silhouette') || img.classList?.contains('aw-pop-img--silhouette'));
+  const origSrc = img.getAttribute?.('src') || img.src || '';
+  let urls = [];
+  try { urls = JSON.parse(wrap.getAttribute('data-aw-image-urls') || '[]'); } catch (error) { /* invalid markup */ }
+  if (!Array.isArray(urls) || !urls.length) urls = isSilhouette ? (origSrc ? [origSrc] : []) : publicTermImageUrls(entry);
+  let index = Math.max(0, urls.indexOf(origSrc));
+  let hasError = false;
+  const open = () => {
+    if (hasError || isSilhouette) return;
+    const url = urls[index] || img.getAttribute('src');
+    if (url && typeof onOpen === 'function') onOpen(url);
+  };
+  img.onload = () => {
+    hasError = false;
+    setPopImgErrorState(container, wrap, img, false);
+  };
+  img.onerror = () => {
+    index++;
+    if (!isSilhouette && index < urls.length) {
+      const nextSrc = urls[index];
+      if (typeof img.setAttribute === 'function') img.setAttribute('src', nextSrc);
+      img.src = nextSrc;
+      return;
+    }
+    hasError = true;
+    setPopImgErrorState(container, wrap, img, true);
+  };
+  const retryBtn = wrap.querySelector?.('[data-aw-img-retry="1"]') || container?.querySelector?.('[data-aw-img-retry="1"]');
+  if (retryBtn && urls.length) {
+    retryBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      index = 0;
+      hasError = false;
+      setPopImgErrorState(container, wrap, img, false);
+      const base = urls[0];
+      const seq = (Number(img._awRetrySeq) || 0) + 1;
+      img._awRetrySeq = seq;
+      const sep = base.includes('?') ? '&' : '?';
+      const nextUrl = /^https?:\/\//i.test(base) ? `${base}${sep}_aw_retry=${seq}` : base;
+      if (typeof img.setAttribute === 'function') img.setAttribute('src', nextUrl);
+      img.src = nextUrl;
+    };
+  }
+  if (!isSilhouette && (wrap.getAttribute('data-aw-creature-image-zoom') === '1' || wrap.getAttribute('data-aw-image-zoom') === '1' || wrap.getAttribute('data-aw-pop-zoom') === '1')) {
+    wrap.onclick = ev => {
+      ev.stopPropagation();
+      open();
+    };
+  }
+  if (img.complete === true && img.naturalWidth === 0 && origSrc) img.onerror();
+  return () => {
+    img.onload = null;
+    img.onerror = null;
+    wrap.onclick = null;
+    if (retryBtn) retryBtn.onclick = null;
+  };
 }
 function bindCreatureImage(container, entry, doc, subtitle, onLightbox) {
   const wrap = container.querySelector('[data-aw-creature-image]'); if (!wrap) return; bindImageFallback(container, entry, url => {
@@ -69954,10 +70418,19 @@ function createTextFloatController(host, options) {
       signature: JSON.stringify([state.chatRevision || 0, id, unlocked, visible.map(item => item.key), brief, entry.imageUrl])
     };
   }
+  function buildPublicPopoverSignature(publicRow) {
+    return publicRow ? JSON.stringify([
+      publicRow.domain,
+      publicTermId(publicRow.entry),
+      publicRow.unlocked,
+      publicRow.imageUnmasked,
+      publicRow.fragments.map(item => item.key),
+      publicRow.entry.imageUrl
+    ]) : '';
+  }
   function revalidateCreaturePopover({ close = false } = {}) {
     if (TF.activePublicSignature) {
-      const { publicRow } = findTermEntry(TF.activeName, TF.activeDomain); const signature = publicRow ? JSON.stringify([publicRow.domain, publicTermId(publicRow.entry), publicRow.unlocked,
-        publicRow.fragments.map(item => item.key), publicRow.entry.imageUrl]) : ''; if (close || TF.activeTermEl?.isConnected === false || !publicRow || signature !== TF.activePublicSignature) hidePopover(true);
+      const { publicRow } = findTermEntry(TF.activeName, TF.activeDomain); const signature = buildPublicPopoverSignature(publicRow); if (close || TF.activeTermEl?.isConnected === false || !publicRow || signature !== TF.activePublicSignature) hidePopover(true);
     } else if (TF.activeCreatureProgress) {
       const { entry, state } = findTermEntry(TF.activeName, true); if (close || TF.activeTermEl?.isConnected === false || !entry ||
           creaturePopoverProgress(entry, state).signature !== TF.activeCreatureProgress) hidePopover(true);
@@ -70003,8 +70476,7 @@ function createTextFloatController(host, options) {
         `<div><span class="aw-mj-chip">${label}</span><span>${esc(value)}</span></div>`); if (rows.length) html += `<div class="aw-mj-meta">${rows.join('')}</div>`;
     }
     const imageConcealed = concealed || (publicRow && publicRow.imageUnmasked === false);
-    html += `<div class="aw-pop-body">${esc(brief)}</div>`; if (isCreature) html += formatCreatureImage(entry, imageConcealed, 'popover', { legacySilhouette: legacyCreature || imageConcealed }); else html += formatFallbackImage(entry, imageConcealed); html += `<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">${renderUiIcon('resize_se', 11)}</div>`; pop.innerHTML = html; pop.style.display = 'block'; TF.activeTermEl = termEl; TF.activeName = name; TF.activeDomain = domain; TF.activeFromClick = Boolean(click); TF.activeCreatureProgress = progress?.signature || null; TF.activePublicSignature = publicRow ? JSON.stringify([publicRow.domain, publicTermId(publicRow.entry), publicRow.unlocked, publicRow.imageUnmasked,
-      publicRow.fragments.map(item => item.key), publicRow.entry.imageUrl]) : ''; positionPopover(termEl); if (click) click.reason = 'shown'; const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]'); if (popGrip) wireCornerResize(popGrip, pop, 'pop'); const popHead = pop.querySelector('.aw-pop-head'); if (popHead) wireFloatingDrag(popHead, pop); const closeBtn = pop.querySelector('[data-aw-pop-close]'); if (closeBtn) {
+    html += `<div class="aw-pop-body">${esc(brief)}</div>`; if (isCreature) html += formatCreatureImage(entry, imageConcealed, 'popover', { legacySilhouette: legacyCreature || imageConcealed }); else html += formatFallbackImage(entry, imageConcealed); html += `<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">${renderUiIcon('resize_se', 11)}</div>`; pop.innerHTML = html; pop.style.display = 'block'; TF.activeTermEl = termEl; TF.activeName = name; TF.activeDomain = domain; TF.activeFromClick = Boolean(click); TF.activeCreatureProgress = progress?.signature || null; TF.activePublicSignature = buildPublicPopoverSignature(publicRow); positionPopover(termEl); if (click) click.reason = 'shown'; const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]'); if (popGrip) wireCornerResize(popGrip, pop, 'pop'); const popHead = pop.querySelector('.aw-pop-head'); if (popHead) wireFloatingDrag(popHead, pop); const closeBtn = pop.querySelector('[data-aw-pop-close]'); if (closeBtn) {
       closeBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); hidePopover(true);
       };
@@ -70893,6 +71365,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       '__aw_tf_lightbox__',
       '__astaria_text_float_css__',
       '__astaria_weather_css__',
+      '__aw_reload_notice__',
       '__aw_initial_reload_toast__',
       '__aw_hud_unlock_toast__',
       '__aw_mb_drag_proxy__',

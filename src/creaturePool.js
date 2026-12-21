@@ -13,6 +13,8 @@ const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode }
 const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, drawWithoutReplacement, scanPriorWindow, combineImpactWeights, poolModeMultiplier, poolCooldownRemaining } = require('./poolKernel');
 const { impactSiteKey } = require('./impactBridge');
 const { getEffectiveGeo } = require('./effectiveGeo');
+const { resolveLocation } = require('./regions');
+const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 
 const CREATURE_POOL_GATES = {
   sanctuary: { limit: 0, label: '结界庇护' },
@@ -547,17 +549,73 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
 
 const CREATURE_COMMISSION_CONTEXT = /委托|悬赏|公告栏|布告栏|公会|行会|告示板|任务/;
 const CREATURE_PRIVATE_QUIET_LOC_RE = /(?:^|[-·/\s>＞])(?:卧室|主卧|次卧|客房|套房|浴室|书房|寝室|私室|闺房|自宅|私宅|向日葵之居|图书馆之梦|虚空回廊|纯白庭院|黄金摇篮|荒废神国|神国)$/u;
+const CREATURE_SETTLEMENT_LEAF_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点|城区|街区|商业街|步行街|街道|广场|集市|市集|商会|公会|行会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
+const CREATURE_SETTLEMENT_ENTITY_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点)$/u;
+const CREATURE_GENERIC_FACILITY_RE = /^(?:外城|内城|老城|新城|上城|下城|城内|镇内|城区|街区|商业街|步行街|街道|广场|中央广场|钟楼广场|喷泉广场|集市|市集|商会|公会|行会|冒险者公会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
+const CREATURE_WILD_ROAD_OR_FARM_RE = /(?:官道|大道|商道|驿道|军道|山道|林道|古道|荒道|野道|农庄|牧场|猎场|林场|矿坑|荒野|旷野|深沼|古战场|海面|甲板|商船|破冰船|战船|海船|船上)$/u;
+
 function creatureBroadRumorContext(text) {
   return CREATURE_COMMISSION_CONTEXT.test(text) || /新闻|酒馆|酒桌|闲谈|采集|采药|药草|风闻/.test(text);
 }
 
-function detectQuestAssistantCommissionTurn({ statData, snapshot, questAssistantWorldbook = false } = {}) {
+function isQuestAssistantProtocolEntry(item) {
+  if (!item || typeof item !== 'object' || item.disable === true || item.disabled === true || item.enabled === false) return false;
+  const content = String(item.content || '');
+  if (content.includes('任务情报板变量更新协议')) return true;
+  const title = readWorldbookRowTitle(item);
+  return /^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?\[mvu_plot\]\s*任务助手/iu.test(title) && /任务情报板/.test(content);
+}
+
+function resolveQuestAssistantLastConsumedSig(history, msgId, { isCompletedAssistant = false } = {}) {
+  const rows = Array.isArray(history) ? history : [];
+  if (!rows.length) return '';
+  const floor = Number.isSafeInteger(msgId) ? msgId : Infinity;
+  if (isCompletedAssistant && Number.isSafeInteger(msgId)) {
+    const sameGenerated = rows.find(row => row && Number(row.msgId) === msgId && row.generated === true);
+    if (sameGenerated?.domains?.creature?.questAssistant !== undefined) {
+      return String(sameGenerated.domains.creature.questAssistant.consumedSig || '');
+    }
+    const prior = rows
+      .filter(row => row && Number.isSafeInteger(Number(row.msgId)) && Number(row.msgId) < floor)
+      .sort((a, b) => Number(a.msgId) - Number(b.msgId))
+      .at(-1);
+    const prevQa = prior?.domains?.creature?.questAssistant;
+    return String(prevQa?.stagedSig || prevQa?.consumedSig || '');
+  }
+  const prevGen = rows
+    .filter(row => row && row.generated === true && Number.isSafeInteger(Number(row.msgId)) && Number(row.msgId) < floor)
+    .sort((a, b) => Number(a.msgId) - Number(b.msgId))
+    .at(-1);
+  return String(prevGen?.domains?.creature?.questAssistant?.consumedSig || '');
+}
+
+function extractSettlementEntityFromPath(rawPath, macroNamesSet) {
+  const segs = String(rawPath || '').split(/[-－—·>＞/／,，、;；\s]+/).map(s => s.trim()).filter(Boolean);
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const seg = segs[i];
+    if (macroNamesSet.has(seg) || CREATURE_GENERIC_FACILITY_RE.test(seg) || GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(seg)) continue;
+    if (CREATURE_SETTLEMENT_ENTITY_RE.test(seg)) return seg;
+  }
+  return '';
+}
+
+function computeQuestAssistantCommissionState({ statData, snapshot, questAssistantWorldbook = false, msgId = null, lastInjectedSignature = null } = {}) {
+  const idle = { active: false, rawActive: false, throttled: false, mode: 'none', signature: '', openCount: 0, placeKey: '' };
   try {
-    if (!statData || typeof statData !== 'object') return false;
+    if (!statData || typeof statData !== 'object') return idle;
     const loc = creatureRumorLocation(snapshot || {});
     const rawLoc = String(loc.raw || statData?.['世界']?.['地点'] || '').trim();
-    if (!rawLoc && !loc.regionId && !loc.subRegionId) return false;
-    if (rawLoc && CREATURE_PRIVATE_QUIET_LOC_RE.test(rawLoc)) return false;
+    if (!rawLoc && !loc.regionId && !loc.subRegionId) return idle;
+    if (rawLoc && CREATURE_PRIVATE_QUIET_LOC_RE.test(rawLoc)) return idle;
+
+    const geo = getEffectiveGeo();
+    const reg = geo.regionById?.[loc.regionId];
+    const sub = geo.subRegionById?.[loc.subRegionId];
+    const macroNames = new Set([reg?.name, reg?.shortName, ...(reg?.adminRegions || [])].map(v => String(v || '').trim()).filter(Boolean));
+    const curSettlement = extractSettlementEntityFromPath(rawLoc, macroNames);
+    const placeKey = [loc.subRegionId || loc.regionId || '', curSettlement || sub?.name || rawLoc].filter(Boolean).join(':');
+    const prevSig = typeof lastInjectedSignature === 'string' ? lastInjectedSignature : '';
+
     const ev = statData['事件'];
     const hasEv = Boolean(ev && typeof ev === 'object' && !Array.isArray(ev));
     const qb = hasEv && ev['任务情报板'] && typeof ev['任务情报板'] === 'object' && !Array.isArray(ev['任务情报板'])
@@ -566,50 +624,111 @@ function detectQuestAssistantCommissionTurn({ statData, snapshot, questAssistant
     const rescan = qb && qb['待重扫'] && typeof qb['待重扫'] === 'object' && !Array.isArray(qb['待重扫'])
       ? qb['待重扫']
       : null;
-    if (rescan && Object.keys(rescan).length > 0) return true;
-    if (hasEv && ev['开启'] === true && ev['结束'] !== true) return false;
+    if (rescan && Object.keys(rescan).length > 0) {
+      const signature = `rescan|${placeKey}|${JSON.stringify(rescan)}`;
+      const throttled = Boolean(prevSig && prevSig === signature);
+      return { active: !throttled, rawActive: true, throttled, mode: 'rescan', signature, openCount: 0, placeKey };
+    }
+    if (hasEv && ev['开启'] === true && ev['结束'] !== true) return idle;
+    if (loc.isolatedSky === true) return idle;
+
     const view = snapshot?.environment || snapshot || {};
-    const gateMode = getCreaturePoolGateMode({ ...(snapshot || {}), environment: { ...view, location: loc } });
     const leafSeg = rawLoc.split(/[-－—·>＞/／,，、;；\s]+/).filter(Boolean).at(-1) || '';
-    const settled = ['city', 'sanctuary'].includes(gateMode)
-      || creatureCompanionSite(snapshot || {}).human
-      || (!GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leafSeg)
-        && /(?:城|镇|村|港|堡|关|渡|京|前哨站|哨站|据点|酒馆|旅馆|集市|学院|商会|公会|行会|驿站)$/u.test(leafSeg));
-    if (!settled) return false;
-    if (!qb) return Boolean(questAssistantWorldbook);
+    if (leafSeg && (GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(leafSeg) || CREATURE_WILD_ROAD_OR_FARM_RE.test(leafSeg))) {
+      return idle;
+    }
+    const gateMode = getCreaturePoolGateMode({ ...(snapshot || {}), environment: { ...view, location: loc } });
+    const settled = ['city', 'sanctuary'].includes(gateMode) || CREATURE_SETTLEMENT_LEAF_RE.test(leafSeg);
+    if (!settled) return idle;
+
+    if (!qb) {
+      if (!questAssistantWorldbook) return idle;
+      const signature = `init|${placeKey}|no_qb`;
+      const throttled = Boolean(prevSig && prevSig === signature);
+      return { active: !throttled, rawActive: true, throttled, mode: 'init', signature, openCount: 0, placeKey };
+    }
+
     const rawListProp = qb['列表'];
     const rawItems = Array.isArray(rawListProp)
       ? rawListProp
       : (rawListProp && typeof rawListProp === 'object' ? Object.values(rawListProp) : []);
     const validItems = rawItems.filter(it => it && typeof it === 'object' && !Array.isArray(it) && String(it['标题'] ?? '').trim());
-    if (validItems.length === 0) return true;
+    if (validItems.length === 0) {
+      const signature = `init|${placeKey}|empty`;
+      const throttled = Boolean(prevSig && prevSig === signature);
+      return { active: !throttled, rawActive: true, throttled, mode: 'init', signature, openCount: 0, placeKey };
+    }
+
+    const norm = s => String(s || '').toLowerCase().replace(/\s+/g, '');
     const boardRegion = String(qb['区域'] || qb['区域键'] || '').trim();
     if (boardRegion) {
-      const geo = getEffectiveGeo();
-      const reg = geo.regionById?.[loc.regionId];
-      const sub = geo.subRegionById?.[loc.subRegionId];
-      const placeTokens = [rawLoc, sub?.name, reg?.name, reg?.shortName, loc.subRegionId, loc.regionId]
-        .map(v => String(v || '').trim()).filter(Boolean);
-      const norm = s => s.toLowerCase().replace(/\s+/g, '');
-      const nb = norm(boardRegion);
-      const samePlace = !placeTokens.length || placeTokens.some(tok => {
-        const nt = norm(tok);
-        return nt === nb || nt.includes(nb) || nb.includes(nt);
-      });
-      if (!samePlace) return true;
+      const boardLoc = resolveLocation(boardRegion);
+      const boardReg = geo.regionById?.[boardLoc?.regionId];
+      const boardMacroNames = new Set([...macroNames, boardReg?.name, boardReg?.shortName, ...(boardReg?.adminRegions || [])]
+        .map(v => String(v || '').trim()).filter(Boolean));
+      const boardSettlement = extractSettlementEntityFromPath(boardRegion, boardMacroNames);
+      const curExplicitSub = loc.explicitSubRegionId || loc.subRegionId || '';
+      const boardExplicitSub = boardLoc?.explicitSubRegionId || '';
+      let samePlace;
+      if (curExplicitSub && boardExplicitSub && curExplicitSub !== boardExplicitSub) {
+        samePlace = false;
+      } else if (curSettlement && boardSettlement) {
+        const nc = norm(curSettlement), nbSettle = norm(boardSettlement);
+        samePlace = nc === nbSettle || nc.includes(nbSettle) || nbSettle.includes(nc);
+      } else if (curExplicitSub && boardExplicitSub && curExplicitSub === boardExplicitSub) {
+        samePlace = true;
+      } else {
+        const hasSubPrecision = Boolean(loc.subRegionId || sub?.name || curSettlement);
+        const stripSegs = text => String(text || '').split(/[-－—·>＞/／,，、;；\s]+/)
+          .map(s => s.trim())
+          .filter(s => s && !boardMacroNames.has(s) && !CREATURE_GENERIC_FACILITY_RE.test(s));
+        const boardCore = hasSubPrecision ? (stripSegs(boardRegion).join('·') || boardRegion) : boardRegion;
+        const nb = norm(boardCore);
+        const specificLeaf = leafSeg && !macroNames.has(leafSeg) && !CREATURE_GENERIC_FACILITY_RE.test(leafSeg) ? leafSeg : '';
+        const placeTokens = (hasSubPrecision
+          ? [sub?.name, sub?.shortName, loc.subRegionId, curSettlement, specificLeaf]
+          : [rawLoc, reg?.name, reg?.shortName, loc.regionId]
+        ).map(v => String(v || '').trim()).filter(Boolean);
+        samePlace = !placeTokens.length || placeTokens.some(tok => {
+          const nt = norm(tok);
+          return Boolean(nt && nb && (nt === nb || nt.includes(nb) || nb.includes(nt)));
+        });
+      }
+      if (!samePlace) {
+        const signature = `relocate|${placeKey}|from:${norm(boardRegion)}`;
+        const throttled = Boolean(prevSig && prevSig === signature);
+        return { active: !throttled, rawActive: true, throttled, mode: 'relocate', signature, openCount: 0, placeKey };
+      }
     }
+
+    const director = qb['导演状态'] && typeof qb['导演状态'] === 'object' && !Array.isArray(qb['导演状态']) ? qb['导演状态'] : null;
+    const interludeUntil = director ? Number(director['间章至消息数']) : NaN;
+    const interludeActive = Boolean(
+      (director && director['间章'] === true)
+      || (director && Number(director['间章剩余']) > 0)
+      || (Number.isFinite(interludeUntil) && interludeUntil > 0 && Number.isSafeInteger(msgId) && msgId >= 0 && msgId < Math.floor(interludeUntil))
+    );
+    if (interludeActive) return idle;
+
     const formalRoot = statData['任务列表'];
     const formalKeys = formalRoot && typeof formalRoot === 'object' && !Array.isArray(formalRoot)
       ? new Set(Object.keys(formalRoot).map(k => String(k || '').trim()).filter(Boolean))
       : new Set();
-    const openCount = validItems.filter(it => {
-      const t = String(it['标题'] ?? '').trim();
-      return t && !formalKeys.has(t);
-    }).length;
-    return openCount < 3;
+    const allTitles = validItems.map(it => String(it['标题'] ?? '').trim()).filter(Boolean);
+    const openTitles = allTitles.filter(t => !formalKeys.has(t));
+    const openCount = openTitles.length;
+    if (openCount >= 3) return { ...idle, openCount, placeKey };
+
+    const signature = `refill|${placeKey}|open:${openCount}|${openTitles.join(',')}|all:${allTitles.join(',')}`;
+    const throttled = Boolean(prevSig && prevSig === signature);
+    return { active: !throttled, rawActive: true, throttled, mode: 'refill', signature, openCount, placeKey };
   } catch {
-    return false;
+    return idle;
   }
+}
+
+function detectQuestAssistantCommissionTurn(opts = {}) {
+  return computeQuestAssistantCommissionState(opts).active;
 }
 
 function creaturePublicSummary(entry, feature, materials = []) {
@@ -1106,7 +1225,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       .filter(Boolean).map(entry => entry.codexId);
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
-    const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
+    const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null, poolSummary, cooldownActive, playerTier: tier };
     return { view, enabled: state.enabled, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, worldAppearEntry: !near && !reveal ? selected : null, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
   }
 
@@ -1129,5 +1248,7 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule, hasCreatureLockedSections,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext, detectQuestAssistantCommissionTurn, evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildNearCreaturePrompt, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext,
+  isQuestAssistantProtocolEntry, resolveQuestAssistantLastConsumedSig, computeQuestAssistantCommissionState, detectQuestAssistantCommissionTurn,
+  evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildNearCreaturePrompt, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
 };

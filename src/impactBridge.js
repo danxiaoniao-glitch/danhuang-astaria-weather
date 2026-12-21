@@ -168,10 +168,4 @@ function collectImpactContributions(sources, index, site = {}) {
   return { contributions: poolUniqueImpacts(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
 }
 
-function impactContributionsFor(contributions, entryId, { domain, subkind, siteKey, appliesAtSlot } = {}) {
-  return (contributions ?? []).filter(row => row.entryId === entryId && (!domain || row.domain === domain)
-    && (!subkind || row.subkind === subkind) && (row.siteKey == null || row.siteKey === siteKey)
-    && (row.appliesAtSlot == null || row.appliesAtSlot === appliesAtSlot));
-}
-
-module.exports = { createImpactRegistry, parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactContributionsFor, impactLinkerParse, impactLinkerResolve, impactLinkerWake };
+module.exports = { createImpactRegistry, parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactLinkerParse, impactLinkerResolve, impactLinkerWake };

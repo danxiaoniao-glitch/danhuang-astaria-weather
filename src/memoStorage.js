@@ -1137,7 +1137,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
 }
 
 module.exports = {
-  memoStorageLoreNameIndex, memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody,
+  memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody,
   memoStorageFormatSnapshotTimestamp, recordCodexFromSnapshot, memoStorageLoadCodex, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme,
   listMemoVaultSnapshots, saveMemoVaultSnapshot, exportMemoDiaryText, importMemoDiaryText,
   loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker,

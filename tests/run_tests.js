@@ -1415,12 +1415,15 @@ async function checkTextFloatAndMap(rawPlayer) {
   lb.querySelector('[data-aw-lb-close="1"]').onclick({ stopPropagation() {} });
   assert.strictEqual(lb.style.display, 'none', 'Lightbox closes cleanly');
 
-  // Image onerror hides wrapper with zero broken placeholder
+  // Image onerror keeps wrapper in-place with zero-leak fallback placeholder & retry
   const brokenImg = pop.querySelector('.aw-pop-img');
   const imgWrap = pop.querySelector('.aw-pop-img-wrap');
   assert.ok(brokenImg && typeof brokenImg.onerror === 'function');
   brokenImg.onerror();
-  assert.strictEqual(imgWrap.isConnected, false, 'Broken image removes wrapper cleanly without leaving placeholder');
+  assert.strictEqual(imgWrap.isConnected, true, 'Broken image preserves wrapper in-place per WebView2 fallback contract');
+  assert.strictEqual(brokenImg.style.display, 'none', 'Broken img element hides in-place');
+  const popErrBox = imgWrap.querySelector('[data-aw-img-err="1"]') || pop.querySelector('[data-aw-img-err="1"]');
+  assert.ok(popErrBox && popErrBox.style.display === 'flex', 'Popover image error panel displays in-place');
 
   // Click 已收录 pill -> jumps to Codex AND opens progressive resizable Mini Codex right beside popover
   pop.querySelector('[data-aw-pop-jump="1"]').onclick({ stopPropagation() {} });
@@ -5277,21 +5280,17 @@ function assertCreatureIllustration(container, doc, imageClass, entry, concealed
     lightbox.remove();
   }
   img.onerror();
-  if (imageClass === 'aw-codex-img') {
-    assert.ok(container.querySelector('[data-aw-creature-image]'), 'codex illustration wrapper stays in DOM on error');
-    assert.equal(img.style.display, 'none');
-    const errBox = container.querySelector('[data-aw-img-err="1"]');
-    assert.ok(errBox && errBox.style.display === 'flex');
-    const errMsg = container.querySelector('.aw-codex-img-err-msg') || errBox;
-    const errText = `${errBox.innerHTML || ''} ${errBox.getAttribute?.('data-aw-img-err-msg') || ''} ${errMsg?.innerHTML || ''} ${errMsg?.textContent || ''}`;
-    if (concealed) {
-      assert.ok(!errText.includes(entry.imageUrl) && !errText.includes(entry.name));
-      assert.ok(errText.includes('未收录剪影加载失败'));
-    } else {
-      assert.ok(errText.includes('配图加载失败'));
-    }
+  assert.ok(container.querySelector('[data-aw-creature-image]'), 'illustration wrapper stays in DOM on error');
+  assert.equal(img.style.display, 'none');
+  const errBox = container.querySelector('[data-aw-img-err="1"]');
+  assert.ok(errBox && errBox.style.display === 'flex');
+  const errMsg = container.querySelector('.aw-codex-img-err-msg') || errBox;
+  const errText = `${errBox.innerHTML || ''} ${errBox.getAttribute?.('data-aw-img-err-msg') || ''} ${errMsg?.innerHTML || ''} ${errMsg?.textContent || ''}`;
+  if (concealed) {
+    assert.ok(!errText.includes(entry.imageUrl) && !errText.includes(entry.name));
+    assert.ok(errText.includes('未收录剪影加载失败'));
   } else {
-    assert.equal(container.querySelector('[data-aw-creature-image]'), null);
+    assert.ok(errText.includes('配图加载失败'));
   }
 }
 

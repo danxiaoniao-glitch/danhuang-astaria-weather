@@ -1,6 +1,6 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
@@ -279,7 +279,7 @@ function parsePhenomenaEntries(source) {
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const dlc = title.startsWith('[DLC]');
     const dlcName = /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
-    if (dlc && !dlcName && !(/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw))) return [];
+    if (dlc && !dlcName && !(isAstariaExtensionSubpackTitle(title) || (/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw)))) return [];
     const classification = classifyWorldbookEntry(raw);
     const w3Entity = classification?.domain === 'phenology' ? w3ReadEntity(raw, classification) : null;
     const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);
@@ -461,4 +461,4 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
   return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:poolAdmissionAllows(entry)&&!entry.xsmRuleError&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoRuleWeight(r) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
-module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,parsePhenologyAppearTime,evaluatePhenologyAppearTime,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES,PHENO_V2_STAGE_RANGES};
+module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,parsePhenologyAppearTime,evaluatePhenologyAppearTime,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES};

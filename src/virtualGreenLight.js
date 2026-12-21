@@ -750,5 +750,5 @@ function vglDescriptorMetadata(descriptors) {
 
 module.exports = { vglDescriptorMetadata, runVirtualGreenLightTurn, buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
   createVglRegistry, registerVglDomain, unregisterVglDomain, listVglDomains,
-  projectW3Narrative, w3NarrativeOnly, w3EntryRef, w3RefKey, w3NarrativeWindow, W3_CUE_VAR,
+  projectW3Narrative, w3NarrativeOnly, w3EntryRef, w3RefKey, W3_CUE_VAR,
   readNextTurnCues, queueNextTurnCue, prepareNextTurnCues, prepareNextTurnCuesPatch, ackNextTurnCues };

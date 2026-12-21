@@ -220,4 +220,4 @@ function evaluateCustomDomainRule(rawRule, ctx = {}, { onMissingSignal = 'ignore
 }
 
 module.exports = { DOMAIN_SIGNAL_REGISTRY, DOMAIN_SIGNAL_PRESETS, listDomainSignals, getDomainSignal, registerSignal,
-  readSignalValue, normalizeCustomRule, evaluateCustomDomainRule, refreshGeoSignalOptions, resolveSignalOptions };
+  readSignalValue, normalizeCustomRule, evaluateCustomDomainRule, resolveSignalOptions };

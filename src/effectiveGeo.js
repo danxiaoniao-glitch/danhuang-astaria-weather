@@ -570,5 +570,5 @@ function effGeoActiveLandmarks(raw,maxMsgId){return effGeoLandmarkRecord(raw).it
 function getActiveCustomLandmarks(vault,maxMsgId){return effGeoActiveLandmarks(vault.host.getVariables({type:'chat'})?.[CUSTOM_LANDMARK_KEY],maxMsgId);}
 
 module.exports={normalizeGeoPatchPayload,applyEffectiveGeoPatches,getEffectiveGeo,getGeoRevision,locateNormalizedPoint,getSubRegionShape,
-  effGeoHasOverlay,effGeoRegionForSite,effGeoDisasterScope,effGeoResolveScope,effGeoMatchesScope,effGeoScopeParents,effGeoLegacyIds,effGeoLegacySubIds,effGeoLandmarkRecord,effGeoLandmarkBinding,effGeoActiveLandmarks,setGeoLandmarkProvider,
+  effGeoHasOverlay,effGeoRegionForSite,effGeoDisasterScope,effGeoResolveScope,effGeoMatchesScope,effGeoScopeParents,effGeoLegacyIds,effGeoLegacySubIds,effGeoLandmarkRecord,effGeoLandmarkBinding,setGeoLandmarkProvider,
   getActiveCustomLandmarks,effGeoCleanLandmark,effGeoCanonical,effGeoError,effGeoName,EFF_GEO_KINDS,CUSTOM_LANDMARK_KEY};

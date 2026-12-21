@@ -358,15 +358,38 @@ async function fetchRemoteVersionTags(opts) {
     return { ok: false, source: 'no_fetch', tags: [], manifest: null, checkedAt: 0, fromCache: false, error: '当前环境不支持网络请求' };
   }
 
-  const timeoutSignal = () => {
-    try {
-      return (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
-        ? AbortSignal.timeout(6000)
-        : undefined;
-    } catch (e) {
-      return undefined;
+  const manifestTimeoutMs = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? Math.max(25, Math.round(o.timeoutMs)) : 5000;
+  async function fetchJsonWithTimeout(url, extraOpts = {}) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const reqOpts = { cache: 'no-store', ...extraOpts };
+    if (ctrl?.signal) reqOpts.signal = ctrl.signal;
+    else if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      reqOpts.signal = AbortSignal.timeout(manifestTimeoutMs);
     }
-  };
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`版本清单请求超时 (${manifestTimeoutMs}ms)`);
+        err.name = 'TimeoutError';
+        try { ctrl?.abort(err); } catch (e) { /* ignore */ }
+        reject(err);
+      }, manifestTimeoutMs);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const r = await fetcher(url, reqOpts);
+          if (!r || !r.ok) return { ok: false, status: r?.status || 0, data: null };
+          const data = typeof r.json === 'function' ? await r.json() : JSON.parse(await r.text());
+          return { ok: true, status: r.status || 200, data };
+        })(),
+        timeoutPromise
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   async function fetchRemoteManifest(tags) {
     const resolved = resolveRemoteVersionsFromTags(tags);
@@ -377,12 +400,9 @@ async function fetchRemoteVersionTags(opts) {
     ];
     for (const url of urls) {
       try {
-        const optsM = { cache: 'no-store' };
-        const sig = timeoutSignal();
-        if (sig) optsM.signal = sig;
-        const r = await fetcher(url, optsM);
-        if (!r || !r.ok) continue;
-        const m = typeof r.json === 'function' ? await r.json() : JSON.parse(await r.text());
+        const r = await fetchJsonWithTimeout(url);
+        if (!r.ok) continue;
+        const m = r.data;
         if (m && typeof m === 'object' && (m.worldbookVersion || m.scriptVersion)) {
           return {
             scriptVersion: m.scriptVersion ? String(m.scriptVersion) : '',
@@ -399,12 +419,9 @@ async function fetchRemoteVersionTags(opts) {
   // 1. Primary: GitHub Tags API
   try {
     const ghUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
-    const ghOpts = { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } };
-    const sig = timeoutSignal();
-    if (sig) ghOpts.signal = sig;
-    const res = await fetcher(ghUrl, ghOpts);
-    if (res && res.ok) {
-      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+    const res = await fetchJsonWithTimeout(ghUrl, { headers: { Accept: 'application/vnd.github+json' } });
+    if (res.ok) {
+      const data = res.data;
       if (Array.isArray(data)) {
         const tags = data.map(t => t && t.name).filter(Boolean);
         const manifest = await fetchRemoteManifest(tags);
@@ -414,7 +431,7 @@ async function fetchRemoteVersionTags(opts) {
       }
       lastErr = 'GitHub 标签格式异常';
     } else {
-      lastErr = `GitHub HTTP ${(res && res.status) || 'ERR'}`;
+      lastErr = `GitHub HTTP ${res.status || 'ERR'}`;
     }
   } catch (e) {
     lastErr = (e && e.message) ? e.message : 'GitHub 请求失败';
@@ -423,12 +440,9 @@ async function fetchRemoteVersionTags(opts) {
   // 2. Fallback: jsDelivr package version API
   try {
     const jsdUrl = `https://data.jsdelivr.com/v1/package/gh/${repo}`;
-    const jsdOpts = { cache: 'no-store' };
-    const sig = timeoutSignal();
-    if (sig) jsdOpts.signal = sig;
-    const res = await fetcher(jsdUrl, jsdOpts);
-    if (res && res.ok) {
-      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+    const res = await fetchJsonWithTimeout(jsdUrl);
+    if (res.ok) {
+      const data = res.data;
       const tags = extractTagsFromJsdelivrPayload(data);
       if (tags.length) {
         const manifest = await fetchRemoteManifest(tags);
@@ -438,7 +452,7 @@ async function fetchRemoteVersionTags(opts) {
       }
       lastErr = 'jsDelivr 无可用版本标签';
     } else {
-      lastErr = `jsDelivr HTTP ${(res && res.status) || 'ERR'}`;
+      lastErr = `jsDelivr HTTP ${res.status || 'ERR'}`;
     }
   } catch (e) {
     lastErr = (e && e.message) ? e.message : 'jsDelivr 请求失败';

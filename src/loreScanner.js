@@ -221,16 +221,53 @@ function loreCreatureTitle(title) {
     : /^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?\[(魔物)\]/u.exec(title);
 }
 const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
-const loreW3DossierCache = new WeakMap();
+const LORE_W3_DOSSIER_CACHE_LIMIT = 2048;
+const loreW3DossierCache = new Map();
+const loreW3DossierStats = { hits: 0, misses: 0 };
+function loreW3DossierCacheKey(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const content = String(raw.content ?? '');
+  const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
+  const managed = worldbookHasManagedKey(raw) ? 1 : 0;
+  const uid = raw.uid ?? '';
+  const world = String(raw._world ?? raw.world ?? raw.book ?? '');
+  return `${title}\u0000${managed}\u0000${uid}\u0000${world}\u0000${content.length}\u0000${hashStr(content)}`;
+}
+function loreHasCachedW3Dossier(raw) {
+  const key = loreW3DossierCacheKey(raw);
+  if (!key) return false;
+  const hit = loreW3DossierCache.get(key);
+  return Boolean(hit && hit.original === String(raw.content ?? ''));
+}
+function getW3DossierCacheStats() {
+  return { hits: loreW3DossierStats.hits, misses: loreW3DossierStats.misses, size: loreW3DossierCache.size };
+}
+function resetW3DossierCacheStats({ clearEntries = false } = {}) {
+  loreW3DossierStats.hits = 0;
+  loreW3DossierStats.misses = 0;
+  if (clearEntries) loreW3DossierCache.clear();
+}
 const loreW3DossierHintRe = /(?:书籍分类|出现大区|出现子区|出现城市[-/]区域|出现地貌|栖息地貌|栖息地|性质与神秘学定性|三维约束|三维偏好|天色前提)[ \t]*[:：]/u;
 const loreWorkshopWrapperRe = /^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u;
+const loreAstariaSubpackRe = /^\[DLC\]\[(?:扩展|拓展)\]\[([^\[\]\r\n]+)\]\[([^\[\]\r\n]+)\](?:\s+v?\d+\.\d+\.\d+)?$/u;
+const loreAstariaExclusiveFieldKeys = ['三维约束', '三维偏好', '栖息地貌', '出现地貌', '天色前提', '性质与神秘学定性', '天象层级', '气象层级', '现象归卷', '现象烈度', '植物分类', '材料分类', '书籍分类'];
+function isAstariaExtensionSubpackTitle(title) {
+  return loreAstariaSubpackRe.test(worldbookDlcTitle(title));
+}
 
 function w3ReadDossier(raw) {
-  if (raw && typeof raw === 'object') {
-    const cached = loreW3DossierCache.get(raw);
-    if (cached) return cached;
-  }
   const original=String(raw?.content??raw??'');
+  const cacheKey = loreW3DossierCacheKey(raw);
+  if (cacheKey) {
+    const cached = loreW3DossierCache.get(cacheKey);
+    if (cached && cached.original === original) {
+      loreW3DossierStats.hits++;
+      loreW3DossierCache.delete(cacheKey);
+      loreW3DossierCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
+  loreW3DossierStats.misses++;
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
   const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
   const lines=body.split(/\r\n|\n|\r/u), rows=lines.flatMap((text,i)=>{
@@ -314,7 +351,13 @@ function w3ReadDossier(raw) {
     : noteRow ? {label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text} : null;
   const w3=(isBook && Object.hasOwn(fields, '书籍分类')) || ['出现大区','出现子区','出现城市-区域','出现城市/区域','出现地貌','栖息地貌','栖息地','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
   const result={w3,fields,records,recordList,note,parent:parent?.key??null,body:body.trim(),original,warnings,...(isBook ? { bookHeader } : {})};
-  if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
+  if (cacheKey) {
+    if (loreW3DossierCache.size >= LORE_W3_DOSSIER_CACHE_LIMIT) {
+      const oldestKey = loreW3DossierCache.keys().next().value;
+      if (oldestKey !== undefined) loreW3DossierCache.delete(oldestKey);
+    }
+    loreW3DossierCache.set(cacheKey, result);
+  }
   return result;
 }
 
@@ -328,19 +371,21 @@ function classifyWorldbookEntry(raw, options) {
   const legacyPhenomenon=!explicit ? /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title) : null;
   const legacyCreature=!explicit&&!legacyPhenomenon ? loreCreatureTitle(title) : null;
   const managedKey=!explicit ? worldbookHasManagedKey(raw) : false;
-  if(!explicit && !legacyPhenomenon && !legacyCreature && title.startsWith('[DLC]') && !managedKey) return null;
-  const workshopForeign=loreWorkshopWrapperRe.test(title) && !managedKey;
+  const subpackMatch=!explicit&&!legacyPhenomenon&&!legacyCreature ? loreAstariaSubpackRe.exec(title) : null;
+  if(!explicit && !legacyPhenomenon && !legacyCreature && title.startsWith('[DLC]') && !managedKey && !subpackMatch) return null;
+  const workshopForeign=loreWorkshopWrapperRe.test(title) && !managedKey && !subpackMatch;
   const needDossier=(explicit && !(explicit[2]||explicit[3].trim())) || Boolean(legacyPhenomenon || legacyCreature)
-    || (!explicit && !workshopForeign && (options?.allowDossierFallback !== false || managedKey) && loreW3DossierHintRe.test(content));
+    || (!explicit && !workshopForeign && (options?.allowDossierFallback !== false || managedKey || Boolean(subpackMatch)) && loreW3DossierHintRe.test(content));
   const dossier=needDossier?w3ReadDossier(raw):null;
   let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||originalTitle), role='entry';
   if(explicit?.[1]==='神秘学')role='occultMeta';
-  if(!route && !workshopForeign && dossier?.w3 && (options?.allowDossierFallback !== false || managedKey)){
+  if(!route && !workshopForeign && dossier?.w3 && (options?.allowDossierFallback !== false || managedKey || Boolean(subpackMatch))){
     const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料'],['书籍分类','书籍']];
     const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
-    if(found.length===1){
+    const subpackVerified=!subpackMatch || managedKey || loreAstariaExclusiveFieldKeys.some(k=>Object.hasOwn(dossier.fields,k));
+    if(found.length===1 && subpackVerified){
       route=loreW3Domains[found[0]];
-      const cleanRawName=title.replace(loreWorkshopWrapperRe,'').replace(/^\[([^\[\]]+)\]$/u,'$1').trim();
+      const cleanRawName=subpackMatch ? subpackMatch[2].trim() : title.replace(loreWorkshopWrapperRe,'').replace(/^\[([^\[\]]+)\]$/u,'$1').trim();
       name=(dossier.parent||cleanRawName||originalTitle).replace(/^.+天象[-－]/,'');
     }
   }
@@ -798,7 +843,7 @@ function parseLoreEntries(rawEntries, opts) {
     const disabled = raw.disable === true || raw.enabled === false;
     const normalizedDlcTitle = worldbookDlcTitle(title);
     const m = /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(normalizedDlcTitle);
-    const fallbackWeather = !m && worldbookHasManagedKey(raw) ? classifyWorldbookEntry(raw) : null;
+    const fallbackWeather = !m && (worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedDlcTitle)) ? classifyWorldbookEntry(raw) : null;
     if (!m && fallbackWeather?.domain !== 'weather') continue;
 
     const categoryTag = m ? m[1] : (fallbackWeather.subkind === 'disaster' ? '灾厄' : '天气');
@@ -1048,12 +1093,13 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const stableEntryKey = entry => {
     if (!entry || typeof entry !== 'object') return String(entry);
     const text = String(entry.content ?? '');
+    const roundtripText = entry._wbPackRoundtrip ? JSON.stringify(entry._wbPackRoundtrip) : '';
     return JSON.stringify([
       entry.uid, entry.comment, entry.name, hashStr(text), text.length, text.slice(0, 24), text.slice(-24),
       entry.enabled, entry.disabled, entry.disable,
       entry.constant, entry.key, entry.keys, entry.keysecondary, entry.strategy?.type, entry.strategy?.keys, entry.strategy?.keys_secondary,
       entry.position, entry.order, entry.world, entry._world, entry._packBlockIndex,
-      entry._wbPackRoundtrip ? entry._wbPackRoundtrip.items?.length : null
+      roundtripText ? [roundtripText.length, hashStr(roundtripText), roundtripText.slice(0, 32), roundtripText.slice(-32)] : null
     ]);
   };
   for (const wbName of bookNames) {
@@ -1091,9 +1137,30 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   }
   // The domain callback may return a prebuilt multi-domain catalog, so collect
   // warnings from cached or classified Astaria dossiers without reparsing foreign lore.
-  const warnings = allEntries.flatMap(raw => (raw && typeof raw === 'object' && (loreW3DossierCache.has(raw) || classifyWorldbookEntry(raw)))
-    ? (w3ReadDossier(raw).warnings || [])
-    : []);
+  const warnings = allEntries.flatMap(raw => {
+    if (!raw || typeof raw !== 'object') return [];
+    if (loreHasCachedW3Dossier(raw) || classifyWorldbookEntry(raw)) {
+      return w3ReadDossier(raw).warnings || [];
+    }
+    const normTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
+    const rawBody = String(raw.content || '');
+    if (loreWorkshopWrapperRe.test(normTitle) && !worldbookHasManagedKey(raw) && loreW3DossierHintRe.test(rawBody)) {
+      const d = w3ReadDossier(raw);
+      if (d.w3 && loreAstariaExclusiveFieldKeys.some(k => Object.hasOwn(d.fields, k))) {
+        const rowTitle = readWorldbookRowTitle(raw);
+        const uid = raw.uid ?? null;
+        return [{
+          code: 'W3_EXTENSION_MISSING_MANAGED_KEY',
+          severity: 'warning',
+          name: rowTitle,
+          uid,
+          source: String(raw._world ?? raw.world ?? raw.book ?? ''),
+          message: `扩展条目「${rowTitle}」${uid == null ? '' : `（UID ${uid}）`}包含阿斯塔利亚专有档案字段但缺少四段式 [DLC][扩展][子包名][条目名] 标题或托管 Key，已跳过入池。`
+        }];
+      }
+    }
+    return [];
+  });
   if (cache) cache.warnings = warnings;
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
@@ -1160,7 +1227,7 @@ module.exports = {
   DEFAULT_WEATHER_BRACKET,
   extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
   rememberLoreAuthorSource,getLoreAuthorSource,
-  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, loreCreatureMacroCategory,
+  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadDossier, getW3DossierCacheStats, resetW3DossierCacheStats, w3ReadEntity, normalizeMacroCategory, loreCreatureMacroCategory,
   parseLoreEntries, expandWorldbookPackRows, loreScannerAliases,
   scanActiveWorldbooks,
   findBracketedLoreTerms,

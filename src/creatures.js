@@ -1,6 +1,6 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity,
+const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity,
   expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory, loreCreatureTitle } = require('./loreScanner');
 const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
@@ -446,7 +446,7 @@ function parseCreatureEntries(entries) {
     const normalizedTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const title = loreCreatureTitle(normalizedTitle);
     const event = EVENT_TITLE.exec(normalizedTitle);
-    const hasManagedKey = !event && !title ? worldbookHasManagedKey(raw) : false;
+    const hasManagedKey = !event && !title ? (worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedTitle)) : false;
     if (!event && !title && !hasManagedKey) continue;
     const classificationInfo = classifyWorldbookEntry(raw);
     const managedMonster = !event && !title && hasManagedKey && classificationInfo?.domain === 'creature' && classificationInfo.subkind === 'monster';

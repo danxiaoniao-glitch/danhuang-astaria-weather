@@ -177,6 +177,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       '__aw_tf_lightbox__',
       '__astaria_text_float_css__',
       '__astaria_weather_css__',
+      '__aw_reload_notice__',
       '__aw_initial_reload_toast__',
       '__aw_hud_unlock_toast__',
       '__aw_mb_drag_proxy__',

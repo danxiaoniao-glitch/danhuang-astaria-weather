@@ -19,8 +19,7 @@ const { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopInt
   saveBookShopIntent, clearBookShopIntent, loadPureChassisMode, loadBlacklist, loadMutedPool } = require('./storageAdapter');
 const { CREATURE_BASE_FRAGMENT_KEYS, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT } = require('./creatures');
 const { buildCreaturePrompt, buildNearCreaturePrompt, appendCreatureDisclosureRule, hasCreatureLockedSections,
-  detectQuestAssistantCommissionTurn, computeRegionalRumorPool, buildRegionalRumorPrompt } = require('./creaturePool');
-const { computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool } = require('./floraMaterialPool');
+  resolveQuestAssistantLastConsumedSig, computeQuestAssistantCommissionState } = require('./creaturePool');
 const { bookCatalogContentMode, bookCatalogIsPurchasable, getBookIssueStatus, selectBookBinding } = require('./bookCatalog');
 const { bookPoolSiteFromSnapshot, bookPoolNormalizeTitleKey, bookPoolEvaluateShopTurn } = require('./bookPool');
 const { hashStr } = require('./poolKernel');
@@ -275,18 +274,28 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const pendingNears = !standby && !pureChassisMode ? getPendingNearInspections() : [];
     const questAssistantMounted = Boolean(environment.hasQuestAssistantWorldbook?.());
     const liveStatData = questAssistantMounted && !standby && !pureChassisMode ? readStatData(msgId) : null;
-    const questAssistantActive = Boolean(questAssistantMounted && !standby && !pureChassisMode && creatureEnabled
-      && detectQuestAssistantCommissionTurn({
-        statData: liveStatData,
-        snapshot: effectiveSnap,
-        questAssistantWorldbook: true
-      }));
+    const consumedQaSig = questAssistantMounted && !standby && !pureChassisMode
+      ? resolveQuestAssistantLastConsumedSig(history, msgId, { isCompletedAssistant: onCompletedAssistant })
+      : '';
+    const qaPreviewState = questAssistantMounted && !standby && !pureChassisMode && creatureEnabled
+      ? computeQuestAssistantCommissionState({
+          statData: liveStatData,
+          snapshot: effectiveSnap,
+          questAssistantWorldbook: true,
+          msgId,
+          lastInjectedSignature: consumedQaSig
+        })
+      : { active: false, signature: '' };
+    const questAssistantActive = Boolean(qaPreviewState.active);
 
     let creatureText = '';
-    let questAssistantChars = 0;
-    let questAssistantTokens = 0;
+    let questAssistantText = '';
     if (!standby && !pureChassisMode && creatureEnabled) {
-      let rawCreature = String(STATE.creature.promptText || '');
+      let rawCreature = String(
+        STATE.creature.creatureEcologyRaw !== undefined
+          ? STATE.creature.creatureEcologyRaw
+          : (STATE.creature.promptText || '')
+      );
       const creatureEvents = loadCreatureJournal(vars, msgId);
       const hasConsumedCreatureNear = floorGenerated && creatureEvents.some(ev =>
         ev.op === 'near' && ev.floor < msgId && !history.some(row => row.generated === true && row.msgId > ev.floor && row.msgId < msgId)
@@ -295,9 +304,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         rawCreature = stripConsumedCreatureNearBlocks(rawCreature);
       }
       const pendingCreatureNears = pendingNears.filter(row => row.domain === 'creature');
+      let pendingEntries = [];
       if (pendingCreatureNears.length) {
         const creatureEntries = domains.getCatalog('creature')?.all || STATE.creature.entries || [];
-        const pendingEntries = pendingCreatureNears
+        pendingEntries = pendingCreatureNears
           .map(row => creatureEntries.find(e => e && !e.disabled && nearEntryId(e, 'creature') === row.entryId))
           .filter(Boolean);
         if (pendingEntries.length) {
@@ -317,61 +327,44 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         }
       }
       let qaBlockText = '';
-      if (questAssistantMounted) {
-        const qaBlockRe = /\n?【区域生态名录·客观背景】[^\n]*\n边界：[^\n]*\n委托对齐：[\s\S]*?(?=\n<\/creature_ecology>|$)/;
-        const existingMatch = qaBlockRe.exec(rawCreature);
-        if (existingMatch) {
-          if (questAssistantActive) qaBlockText = existingMatch[0].replace(/^\n/, '');
-          rawCreature = rawCreature.replace(qaBlockRe, '');
-          if (!/\[生灵：|\[日常伴生风物|\[生态远景候选\]|\[检索小抄|\[命定名录|【区域生态名录/.test(rawCreature)) {
-            rawCreature = '';
-          }
-        }
-        if (questAssistantActive && !qaBlockText) {
-          const creatureEntries = domains.getCatalog('creature')?.all || STATE.creature.entries || [];
-          const creaturePol = policyFor('creature');
-          const mRows = computeRegionalRumorPool({
-            entries: creatureEntries,
+      if (questAssistantActive) {
+        const canReuseStagedQa = Boolean(
+          STATE.creature.questAssistantActive
+          && STATE.creature.questAssistantRaw
+          && STATE.creature.questAssistantSignature === qaPreviewState.signature
+          && STATE.creature.questAssistantMeta?.plantEnabled === plantEnabled
+          && STATE.creature.questAssistantMeta?.materialEnabled === materialEnabled
+          && !pendingEntries.length
+        );
+        if (canReuseStagedQa) {
+          qaBlockText = String(STATE.creature.questAssistantRaw);
+        } else if (typeof coordinator?.composeQuestAssistantRumor === 'function') {
+          const recentUsers = readRecentUserMessages?.(msgId, 1) || [];
+          const recentAis = readRecentAssistantMessages?.(msgId, 1) || [];
+          const contextText = `${w3NarrativeOnly(recentUsers[0] || '', false)} ${w3NarrativeOnly(recentAis[0] || '').slice(-800)}`;
+          qaBlockText = coordinator.composeQuestAssistantRumor({
             snapshot: effectiveSnap,
-            mutedIds: creaturePol.mutedIds,
-            poolModes: creaturePol.modes,
-            questAssistant: true
+            creatureState: STATE.creature,
+            vars,
+            msgId,
+            contextText,
+            plantEnabled,
+            materialEnabled,
+            extraExcluded: pendingEntries.flatMap(e => [e.codexId, e.name]).filter(Boolean),
+            occultEnabled: occultSysEnabled
           });
-          const resCat = domains.getCatalog('material');
-          const pRows = plantEnabled
-            ? computeRegionalPlantRumorPool(resCat?.plants, effectiveSnap?.environment || effectiveSnap, {
-                commission: true,
-                catalogs: { creatures: creatureEntries },
-                policy: matPolicy,
-                seed: effectiveSnap?.seed,
-                occultEnabled: occultSysEnabled
-              })
-            : [];
-          const matRows = materialEnabled
-            ? computeRegionalMaterialCommissionPool(resCat?.materials, effectiveSnap?.environment || effectiveSnap, {
-                catalogs: { creatures: creatureEntries },
-                policy: matPolicy,
-                seed: effectiveSnap?.seed,
-                occultEnabled: occultSysEnabled
-              })
-            : [];
-          const subOrReg = effectiveSnap?.currentSubRegion || effectiveSnap?.currentRegion;
-          qaBlockText = buildRegionalRumorPrompt([...mRows, ...pRows, ...matRows], {
-            regionId: effectiveSnap?.location?.regionId || '',
-            subRegionId: effectiveSnap?.location?.subRegionId || '',
-            location: effectiveSnap?.location?.raw || '',
-            weather: subOrReg?.base?.label || '',
-            period: effectiveSnap?.periodLabel || effectiveSnap?.time?.periodLabel || '',
-            questAssistant: true
-          });
-        }
-        if (qaBlockText) {
-          questAssistantChars = qaBlockText.length;
-          questAssistantTokens = estimateTextTokens(qaBlockText);
         }
       }
       const yieldRule = resolveCreatureYieldRule(effectiveSnap, pureChassisMode);
       creatureText = rawCreature ? (yieldRule ? `${rawCreature}\n${yieldRule}` : rawCreature) : '';
+      if (qaBlockText) {
+        if (!rawCreature) {
+          const wrappedQa = `<creature_ecology>\n${qaBlockText}\n</creature_ecology>`;
+          questAssistantText = yieldRule ? `${wrappedQa}\n${yieldRule}` : wrappedQa;
+        } else {
+          questAssistantText = `\n${qaBlockText}`;
+        }
+      }
     }
 
     let overrideMaterialText;
@@ -467,16 +460,13 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       memoShare: !pureChassisMode && !standby ? loadMemoShare(h) : null,
       phenology: !standby && phenologyEnabled ? operations.getPhenology() : null,
       creatureText,
+      questAssistantText,
       slotTexts
     });
     return {
       ...stats,
-      totalChars: stats.totalChars + questAssistantChars,
-      totalTokens: stats.totalTokens + questAssistantTokens,
       questAssistantMounted,
-      questAssistantActive,
-      questAssistantChars,
-      questAssistantTokens,
+      questAssistantActive: Boolean(questAssistantActive && stats.questAssistantChars > 0),
       bookShopHasIntent: Boolean(activeBookIntent),
       pendingNearCount: pendingNears.length
     };
@@ -1122,6 +1112,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         if (floor) {
           floor.generated = commitDelivery || alreadyGenerated;
           if (priorGeneratedFloor?.wake) floor.wake = priorGeneratedFloor.wake;
+          if (evaluated.delivery?.questAssistantLedger) {
+            floor.domains ||= {};
+            floor.domains.creature = { ...(floor.domains.creature || {}), questAssistant: evaluated.delivery.questAssistantLedger };
+          }
         }
         if (floor && !floor.projectionOnly && commitDelivery) {
           const companion=evaluated.outputs.creature?.view?.companion;
@@ -1137,9 +1131,16 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         }
         if (commitDelivery) cueDeliveryIds = computed.receipts.filter(row => row.kind === 'cue').map(row => row.deliveryId).filter(Boolean);
         const matPolicyNow = policyFor('material');
+        const wireCreatureText = computed.patch.astaria_creature_inject?.text ?? '';
+        const qaMountedNow = turnCtx.questAssistantWorldbook === true;
+        const qaActiveNow = Boolean(qaMountedNow && !turnCtx.pureChassisMode && wireCreatureText
+          && evaluated.delivery?.questAssistantActive && evaluated.delivery?.questAssistantBody);
+        const creatureOnlyWire = qaActiveNow ? String(evaluated.delivery.creatureEcologyBody ?? '') : wireCreatureText;
+        const questAssistantWire = qaActiveNow ? String(evaluated.delivery.questAssistantBody ?? '') : '';
         const fields = getRealismTokenStats(snap, {
           weatherText: computed.patch.astaria_weather_inject?.text ?? '',
-          creatureText: computed.patch.astaria_creature_inject?.text ?? '',
+          creatureText: creatureOnlyWire,
+          questAssistantText: questAssistantWire,
           phenology: evaluated.outputs.phenology,
           slotTexts: buildStructuredSlotTexts(computed.patch, computed.breakdown?.slots, {
             pureChassisMode: turnCtx.pureChassisMode,
@@ -1148,7 +1149,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
             bookEnabled: policyFor('book').enabled !== false
           })
         });
-        breakdown = { ...computed.breakdown, ...fields };
+        breakdown = {
+          ...computed.breakdown,
+          ...fields,
+          questAssistantMounted: qaMountedNow,
+          questAssistantActive: qaActiveNow
+        };
         return computed.patch;
       }
     });
@@ -1190,7 +1196,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         clearBookShopOnSync = false;
         STATE.lastSnapshot = turn.standbySnap;
         STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
-        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '' };
+        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
         const bridgeResult = await syncInjectionBridge();

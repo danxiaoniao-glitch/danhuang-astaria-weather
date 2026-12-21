@@ -1,6 +1,6 @@
 // Host document discovery, OpenSeadragon coordinate math, message ID detection & theme CSS var sync.
 
-const { norm, stripParen, num } = require('./domUtils');
+const { norm, stripParen, num, Z_LAYER } = require('./domUtils');
 
 const AW_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -366,23 +366,6 @@ function resolveTopLevelMountHost(doc) {
   if (fullscreen && fullscreen !== doc.documentElement && typeof fullscreen.appendChild === 'function') return fullscreen;
   return doc.documentElement || doc.body || null;
 }
-
-const Z_LAYER = Object.freeze({
-  MAP_CANVAS: 99980,
-  MAP_HUD: 99990,
-  FLOATING_BOOK: 99991,
-  FLOATING_BOOK_DRAG: 2147482900,
-  MINI_CODEX: 2147482910,
-  CODEX_MODAL: 2147482920,
-  MEMO_BOOK: 2147482930,
-  MEMO_DRAG_PROXY: 2147482935,
-  CHANGELOG_MODAL: 2147482940,
-  TEXT_POPOVER: 2147482950,
-  LIGHTBOX: 2147482960,
-  TOAST: 2147482970,
-  MEMO_TOAST: 2147482975,
-  BOOK_SHOP_TOAST: 2147482976
-});
 
 function mountOverlayPortal(doc, host, spec = {}) {
   const targetDoc = doc || resolveTavernHostDoc(host, null);

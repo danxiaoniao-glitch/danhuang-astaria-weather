@@ -1229,6 +1229,5 @@ function createBookCodexPage(_ctx) {
 
 module.exports = {
   bookIsRestrictedInfoTier,
-  bookIsEntryRevealed,
   createBookCodexPage
 };

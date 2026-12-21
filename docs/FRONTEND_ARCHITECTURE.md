@@ -24,10 +24,10 @@
 |---|---|---:|---|
 | **薄门面与图标** | `src/ui.js` | 173 | `<180` 行薄兼容门面：`createMapUiController`、`formatCreatureSections`；维护 `UI` 状态（含深链关闭复位 `_codexHeroDeferred` 与包含实时偏好/修订号的 `tokenCacheSig`）、850ms `tick()` 摘要防抖、订阅 `opts.api.store`（含 `memo / bookShop / tokenBudget / pendingNear`）、挂载 `window.AstariaWeather.ui` SDK |
 | | `src/icons.js` | 147 | 全项目纯单色内联 SVG 线性/纹章图标库（`renderUiIcon` / `renderWeatherIcon`，含典籍 `book_tome`、`periodical_issue`、`book_bag` 等单色图标，零死图标，100% 零彩色 Emoji） |
-| **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 349 | `createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
-| | `src/ui/host/docBridge.js` | 1418 | 同源多窗穿透与 Top-Portal：`Z_LAYER`（14 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`、`BOOK_SHOP_TOAST > MEMO_TOAST > TOAST`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
+| **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 430 | 统一转出 `Z_LAYER`、`createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
+| | `src/ui/host/docBridge.js` | 1494 | 同源多窗穿透与 Top-Portal：转出 `Z_LAYER`（16 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`、`CODEX_NOTICE > RELOAD_NOTICE > BOOK_SHOP_TOAST > MEMO_TOAST > TOAST`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
 | | `src/ui/host/gestureKit.js` | 368 | 统一 Pointer 拖拽、四角缩放、惯性边界钳制与偶数像素坐标对齐（消除亚像素文字发虚） |
-| | `src/ui/host/overlayManager.js` | 1283 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」与临时全览内存态清理（`resetAllCodexEphemeralPeeks`）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、挂接 `.aw-book-case` 的轻量确认层 `openCodexConfirmDialog`、全彩/剪影灯箱 `openAwImageLightbox` |
+| | `src/ui/host/overlayManager.js` | 1295 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」与临时全览内存态清理（`resetAllCodexEphemeralPeeks`）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、图鉴开启时优先锚定 `.aw-codex-modal` 内部 `position: absolute` 的轻提示 `showCodexDomNotice`（`Z_LAYER.CODEX_NOTICE`）、挂接 `.aw-book-case` 的轻量确认层 `openCodexConfirmDialog`、全彩/剪影灯箱 `openAwImageLightbox` |
 | **样式层**（`src/ui/styles/`） | `src/ui/styles/uiStyles.js` | 34 | 样式汇总入口 `getAwUiCss()` / `ensureUiStyles()`（按序拼合基础、地图 HUD、图鉴书壳与制作台样式，注入 `#__aw_ui_css__`） |
 | | `src/ui/styles/baseAndCommonStyles.js` | 117 | 通用原子类（`.aw-chip-row`、`.aw-chip`、`.aw-tag-pill`、四套主题 CSS 变量） |
 | | `src/ui/styles/mapHudStyles.js` | 717 | 地图视口、大区气泡徽标、左下星历与 5 槽现象条、地点详情抽屉样式 |
@@ -94,11 +94,11 @@
 
 ## 2. Top-Portal 宿主挂载、层级秩序与酒馆暗色样式隔离
 
-### 2.1 顶层独立宿主与 `Z_LAYER` 13 级单调秩序（`src/ui/host/docBridge.js`）
-在 SillyTavern 中，角色卡状态栏/地图运行在楼层嵌套 `<iframe>` 内。图鉴、手账、公告、正文浮窗与灯箱统一经 `mountOverlayPortal`（`docBridge.js:384-422`）挂接至同源顶层宿主文档（检测到 `#chat / #send_form / #extensionsMenu` 时驻留 `window.top.document.body`，带 `data-aw-top-portal="1"`），与地图生命周期彻底解耦。
+### 2.1 顶层独立宿主与 `Z_LAYER` 16 级单调秩序（`src/hostResolver.js` → `src/ui/host/domUtils.js` → `src/ui/host/docBridge.js`）
+在 SillyTavern 中，角色卡状态栏/地图运行在楼层嵌套 `<iframe>` 内。图鉴、手账、公告、正文浮窗与灯箱统一经 `mountOverlayPortal` 挂接至同源顶层宿主文档（检测到 `#chat / #send_form / #extensionsMenu` 时驻留 `window.top.document.body`，带 `data-aw-top-portal="1"`），与地图生命周期彻底解耦；当图鉴弹窗已开启时，`showCodexDomNotice` 优先锚定在 `.aw-codex-modal` 内部（`position: absolute; bottom: 18px`），规避移动端宿主 `<html>` CSS `transform` 导致 `position: fixed` 底部包含块漂移。
 
-所有浮层必须使用 `Z_LAYER`（`docBridge.js:370-386`）单调递增层级，严禁随意手写魔法 `z-index`：
-`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)` < `MEMO_TOAST (2147482975)` < `BOOK_SHOP_TOAST (2147482978)`。
+所有浮层（含 `cdnUpdater.js` 的 `#__aw_reload_notice__` 与 `overlayManager.js` 的 `showCodexDomNotice`）必须使用 `Z_LAYER` 单调递增层级，严禁随意手写魔法 `z-index`：
+`MAP_CANVAS (99980)` < `MAP_HUD (99990)` < `FLOATING_BOOK (99991)` < `FLOATING_BOOK_DRAG (2147482900)` < `MINI_CODEX (2147482910)` < `CODEX_MODAL (2147482920)` < `MEMO_BOOK (2147482930)` < `MEMO_DRAG_PROXY (2147482935)` < `CHANGELOG_MODAL (2147482940)` < `TEXT_POPOVER (2147482950)` < `LIGHTBOX (2147482960)` < `TOAST (2147482970)` < `MEMO_TOAST (2147482975)` < `BOOK_SHOP_TOAST (2147482976)` < `RELOAD_NOTICE (2147482978)` < `CODEX_NOTICE (2147482980)`。
 
 ### 2.2 酒馆暗色样式隔离、纸面字色原子成对与 `text-shadow` 屏蔽
 1. **纸面底色与字色原子成对约束**（`src/ui/host/docBridge.js` `syncThemeVariablesTo` + `docBridgeValidateHostThemePair`）：
@@ -350,7 +350,7 @@ node tests/creature-fragment-prompts.js
    - **防坑铁律**：图鉴与总控最小字号基线保持 `>= 10px~11px` 并统一乘算 `var(--aw-font-scale, 1)`；弹窗打开、书壳同步、Top-Portal 挂载与 `applyCardSizing` 必须同步向 `#__aw_codex_modal__` 注入 `--aw-font-scale`；弹窗容器统一使用 `text-rendering: auto` 并保持偶数像素尺寸与整数坐标（桌面端禁止残留 `translate(-50%, -50%)` 合成层缩放）。
 2. **tt 酒馆图鉴“不显图 / 看似未抓到图链”假象（网络隔离 + `onerror` 静默删节点）**：
    - **成因真相**：`TauriTavern` v2.5.1（`tauri.conf.json` 中 `security.csp: null`）并无 CSP 外链封锁，但独立 WebView2 客户端不继承浏览器代理扩展，访问 `i.ibb.co` 等受限图床或遇 CDN 抖动时会触发图片加载失败；旧版 `bindCodexIllustrationEvents` 在 `img.onerror` 中直接执行 `wrap.remove()` + `box.remove()`，把整个图片容器与「点击黑影偷偷看一眼」按钮连根销毁，造成“图鉴压根没抓到图链”的误判假象。
-   - **防坑铁律**：严禁在图鉴 `img.onerror` 中静默 `.remove()` 删除 `.aw-codex-img-box` / `.aw-codex-img-wrap`！必须原地切换为单色可观测降级提示块并提供「重试/重试加载」按钮：未收录剪影态（`concealed && !isPeekedImage`）显示「未收录剪影加载失败（宿主网络或图床受限）」、清空失败 `img[src]` 且**严禁泄露图片 URL、图床域名、文件号或条目真名**，同时保留下方「点击黑影偷偷看一眼」入口；已收录或偷看原图态显示「配图加载失败（宿主网络或图床受限）」（可附注图床主机域名）与「重试加载」按钮。后端 `extractImageUrls` 仅在配图专属字段（`图鉴配图 / 配图 / 插图 / 图片`）及缩进续行内同时兼容纯 URL、Markdown `![...](url)` 与 `<img src="url">`。
+   - **防坑铁律**：严禁在大图鉴（`bindCodexIllustrationEvents`）及正文悬浮窗/小图鉴（`textFloat.js` 的 `bindLegacyCreatureSilhouetteError` / `bindImageFallback`）的 `img.onerror` 中静默 `.remove()` 删除 `.aw-codex-img-box` / `.aw-codex-img-wrap` / `.aw-pop-img-wrap`！必须原地切换为单色可观测降级提示块并提供「重试/重试加载」按钮：未收录剪影态（`concealed && !isPeekedImage`）显示「未收录剪影加载失败（宿主网络或图床受限）」、清空失败 `img[src]` 且**严禁泄露图片 URL、图床域名、文件号或条目真名**，同时保留下方「点击黑影偷偷看一眼」入口；已收录或偷看原图态显示「配图加载失败（宿主网络或图床受限）」（大图鉴可附注图床主机域名）与「重试加载」按钮。后端 `extractImageUrls` 仅在配图专属字段（`图鉴配图 / 配图 / 插图 / 图片`）及缩进续行内同时兼容纯 URL、Markdown `![...](url)` 与 `<img src="url">`。
 
 
 ---

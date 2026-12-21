@@ -266,7 +266,6 @@ module.exports = {
   SUBREGION_BY_ID,
   getSubRegionsForRegion,
   SANCTUARIES, applySanctuaryText,
-  ADMIN_TO_REGIONS,
   mapDisasterToRegions,
   resolveLocation
 };

@@ -14,7 +14,6 @@ const PRESSURE_CAP = 155;
 const SLOT_VALUE_MAX = 155;
 const SEVERE_THRESHOLD = 82;
 const LEGACY_HIGH_THRESHOLD = 88;
-const EXTREME_THRESHOLD = 98;
 const SUPERCRITICAL_VALVE = 112;
 const SUPERCRITICAL_STREAK_LIMIT = 3;
 const RELEASE_DAMPING = Object.freeze({ severe: 0.55, extreme: 0.38 });
@@ -740,7 +739,5 @@ module.exports = { createPhenologyDomain,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
   computePressureSlots, replayPressure, advancePressure, evaluatePhenology, projectPhenology, readSite, projectPhysicalTempC, environmentOf,
   readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, clampAxis100, clampSlotValue,
-  PRESSURE_CAP, SLOT_VALUE_MAX, LEGACY_HIGH_THRESHOLD, EXTREME_THRESHOLD, SUPERCRITICAL_VALVE,
-  SUPERCRITICAL_STREAK_LIMIT, RELEASE_DAMPING, SLOT_DYNAMICS, PHENO_COOLDOWN_SLOTS,
-  EXTREME_REGION_GUARD_SLOTS, PHENOLOGY_EMPTY_WEIGHT
+  PRESSURE_CAP, SLOT_VALUE_MAX, RELEASE_DAMPING, SLOT_DYNAMICS, PHENOLOGY_EMPTY_WEIGHT
 };

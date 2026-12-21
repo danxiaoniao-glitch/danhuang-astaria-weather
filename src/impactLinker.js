@@ -47,4 +47,4 @@ function impactLinkerWake(sources, catalogs, occupied = []) {
   }
   return Object.freeze(out);
 }
-module.exports = { impactLinkerParse, impactLinkerIndex, impactLinkerResolve, impactLinkerWake };
+module.exports = { impactLinkerParse, impactLinkerResolve, impactLinkerWake };
