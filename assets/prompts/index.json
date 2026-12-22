@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "repository": "danxiaoniao-glitch/danhuang-astaria-weather",
+  "cdnBaseTemplate": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@{ref}/assets/prompts",
+  "defaultBranchBase": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/prompts",
+  "preset": {
+    "model": "NovelAI Diffusion V5",
+    "width": 1216,
+    "height": 832,
+    "steps": 23,
+    "scale": 7,
+    "sampler": "k_euler_ancestral",
+    "noiseSchedule": "karras",
+    "qualityToggle": true,
+    "sm": false,
+    "smDyn": false,
+    "dynamicThresholding": false,
+    "cfgRescale": 0,
+    "ucPreset": 0,
+    "artistChain": "0.9::artist:mocha (cotton)::, 0.85::artist:rella::, 0.75::artist:liduke::, 0.7::artist:monokubo::",
+    "negativePrefix": {
+      "weather": "lowres, worst quality, low quality, very displeasing, displeasing, artistic error, bad anatomy, text, watermark, signature, username, logo, jpeg artifacts, scan artifacts, sketch, unfinished, multiple views, comic, blurry, 3d, human closeup, 1girl, 1boy, anime portrait, transparent background, simple background, white background, frame, border, modern city, skyscrapers, cars,",
+      "phenomena": "lowres, worst quality, low quality, very displeasing, displeasing, artistic error, bad anatomy, text, watermark, signature, username, logo, jpeg artifacts, scan artifacts, sketch, unfinished, multiple views, comic, blurry, 3d, human closeup, 1girl, 1boy, anime portrait, transparent background, simple background, white background, frame, border, modern city, skyscrapers, cars, gloomy ruined city, fire war destruction, close-up street crowd, modern glass skyscraper,"
+    }
+  },
+  "files": [
+    {
+      "id": "nai5-weather-phenomena-md",
+      "format": "markdown",
+      "path": "nai5/weather-phenomena.md",
+      "title": "天象与现象 NAI5 重写提示词（全量 166 条 · Markdown）",
+      "counts": {
+        "total": 166,
+        "weather": 83,
+        "phenomena": 83
+      }
+    },
+    {
+      "id": "nai5-weather-phenomena-json",
+      "format": "json",
+      "path": "nai5/weather-phenomena.json",
+      "title": "天象与现象 NAI5 重写提示词（全量 166 条 · 结构化 JSON）",
+      "counts": {
+        "total": 166,
+        "weather": 83,
+        "phenomena": 83
+      }
+    },
+    {
+      "id": "nai5-guaranteed-weather-phenomena-md",
+      "format": "markdown",
+      "path": "nai5/guaranteed-weather-phenomena.md",
+      "title": "条件必现 天象与现象 NAI5 配图提示词（6 条 · Markdown）",
+      "counts": {
+        "total": 6,
+        "weather": 3,
+        "phenomena": 3
+      }
+    },
+    {
+      "id": "nai5-guaranteed-weather-phenomena-json",
+      "format": "json",
+      "path": "nai5/guaranteed-weather-phenomena.json",
+      "title": "条件必现 天象与现象 NAI5 配图提示词（6 条 · 结构化 JSON）",
+      "counts": {
+        "total": 6,
+        "weather": 3,
+        "phenomena": 3
+      }
+    }
+  ]
+}

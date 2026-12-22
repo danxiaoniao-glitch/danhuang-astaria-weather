@@ -3,7 +3,7 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xs
   xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet, stripXsmRuleSectionsForProse, splitEntrySections } = require('./xsmYamlCompiler');
 const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule, readSignalValue } = require('./domainSignals');
 const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry, readLoreDossier, parseMonths } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { parseW3ResourceEntries } = require('./floraMaterialPool');
@@ -210,6 +210,9 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
   const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText,capabilities:['studioEditor','codexPage']},creature:{entryPrefix:'[DLC][魔物]',capabilities:['studioEditor','codexPage']},phenology:{entryPrefix:'[DLC][现象]',capabilities:['studioEditor','codexPage']},plant:{entryPrefix:'[DLC][植物]',capabilities:['studioEditor','codexPage']},material:{entryPrefix:'[DLC][材料]',capabilities:['studioEditor','codexPage']}};
   function authoringMatchesBookRow(id, raw, entryPrefix) {
+    if (isBridgeEntry(raw)) return false;
+    const rawContent = String(raw?.content || '');
+    if (/^\s*<%[_=-]?/.test(rawContent) && !/^\s*<%#\s*astaria-/.test(rawContent) && /^\s*(?:<event>|$)/.test(rawContent.replace(/<%[\s\S]*?%>/g, ''))) return false;
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     if (!Object.hasOwn(specs, id)) return Boolean(entryPrefix && title.startsWith(entryPrefix));
     // A tagged instruction can contain a complete example dossier; its body cannot opt it into an import.

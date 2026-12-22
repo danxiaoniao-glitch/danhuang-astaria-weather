@@ -195,8 +195,27 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     const savedLoc=saved?.location;
     const worldLocation=savedLoc?.raw || savedLoc?.subRegionId || savedLoc?.regionId || world.地点 || '';
     const seed=saved?.seed || getOrCreateSeed({persist:persistSeed});
-    const confirmedTime=msgId==null?null:readWeatherHistory(varsNow()).filter(row=>Number(row.msgId)<Number(msgId)&&row.snapshot?.time&&
-      row.snapshot.timeSource!=='seed-fallback'&&row.snapshot.timeProvisional!==true).sort((a,b)=>Number(b.msgId)-Number(a.msgId))[0]?.snapshot;
+    const historyRows = msgId == null ? [] : readWeatherHistory(varsNow());
+    const priorRowsDesc = msgId == null ? [] : historyRows
+      .filter(row => Number.isFinite(Number(row?.msgId)) && Number(row.msgId) < Number(msgId))
+      .sort((a, b) => Number(b.msgId) - Number(a.msgId));
+    const confirmedTime = priorRowsDesc.find(row => row.snapshot?.time
+      && row.snapshot.timeSource !== 'seed-fallback'
+      && row.snapshot.timeProvisional !== true)?.snapshot || null;
+    const priorGeneratedFloors = priorRowsDesc.filter(row => row.generated !== false && row.projectionOnly !== true);
+    const prevFloorForLoc = priorGeneratedFloors.find(row => row.snapshot?.awaitingWorldTime !== true && row.snapshot?.timeProvisional !== true && row.snapshot?.location)
+      || (Number(msgId) > 0 ? priorRowsDesc.find(row => Number(row.msgId) === 0 && row.snapshot?.awaitingWorldTime !== true && row.snapshot?.timeProvisional !== true && row.snapshot?.location) : null);
+    const prevLocSnap = prevFloorForLoc?.snapshot?.location;
+    const previousLocation = prevLocSnap && (prevLocSnap.regionId || prevLocSnap.subRegionId || prevLocSnap.raw) ? {
+      regionId: prevLocSnap.regionId || '',
+      subRegionId: prevLocSnap.subRegionId || '',
+      explicitSubRegionId: prevLocSnap.explicitSubRegionId || null,
+      geoScopeSubRegionId: prevLocSnap.geoScopeSubRegionId !== undefined ? prevLocSnap.geoScopeSubRegionId : (prevLocSnap.explicitSubRegionId || null),
+      ...(prevLocSnap.ambiguousLocation ? { ambiguousLocation: true } : {}),
+      ...(prevLocSnap.landmark ? { landmark: prevLocSnap.landmark } : {}),
+      raw: prevLocSnap.raw || ''
+    } : null;
+    const recentWeatherFloors = priorGeneratedFloors.slice(0, 120);
     const statTime=saved?.time?null:parseWorldTime(worldTime);
     const timing=saved?.time ? {time:saved.time,timeSource:saved.timeSource,timeProvisional:saved.timeProvisional} :
       resolveOpeningTime({seed,statTime,confirmed:confirmedTime,hint:statTime||confirmedTime?undefined:readOpeningHint?.(msgId)});
@@ -212,6 +231,8 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
       seed,
       ...timing,
       worldLocation,
+      previousLocation,
+      recentWeatherFloors,
       customLandmarks: saved ? (saved.location?.landmark&&SUBREGION_BY_ID[saved.location.subRegionId]?[{...saved.location.landmark,regionId:saved.location.regionId,subRegionId:saved.location.subRegionId,aliases:[worldLocation]}]:[]) :
         listLandmarks({maxMsgId:Number.isSafeInteger(msgId)?msgId:journalFloor()}),
       extension: environmentExtensions,
@@ -315,6 +336,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
   }
   return { computeForMessage, resolveTurnTiming, refreshCatalog, environmentMethods, attachLandmarks,
     collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => scanWarnings,
+    getScannedRows: () => lastGeoRows,
     hasQuestAssistantWorldbook: () => questAssistantWorldbook };
 }
 

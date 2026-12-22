@@ -1143,32 +1143,40 @@ test('lost tomes (信息分级=失传): direct name/alias wake only, strict anti
   assert.deepEqual(bookShelfCardResolveItems(parsedTag, shelf1), []);
 });
 
-test('real 30-book worldbook classification (12 improvisable periodicals vs 18 fixed_canon) & 9 readingGain detection', () => {
+test('real 70-book worldbook classification (16 improvisable periodicals, 48 fixed_canon, 6 lost_tome) & 40 readingGain detection', () => {
   const fs = require('fs');
   const path = require('path');
   const { bookCatalogContentMode, bookCatalogHasReadingGain } = require('../src/bookCatalog');
   const wbPath = path.join(__dirname, '..', 'worldbooks', '世界的世界书.json');
   const raw = JSON.parse(fs.readFileSync(wbPath, 'utf8'));
   const entries = parseBookEntries(Object.values(raw.entries || {}));
-  assert.equal(entries.length, 30);
-  assert.ok(entries.every(e => Array.isArray(e.chapters) && e.chapters.length > 0), 'all 30 books have chapters/columns in real pack');
+  assert.equal(entries.length, 70);
+  assert.ok(entries.every(e => Array.isArray(e.chapters) && e.chapters.length > 0), 'all 70 books have chapters/columns in real pack');
 
   const periodicals = entries.filter(e => e.isPeriodical);
-  const monographs = entries.filter(e => !e.isPeriodical);
-  assert.equal(periodicals.length, 12);
-  assert.equal(monographs.length, 18);
+  const monographs = entries.filter(e => !e.isPeriodical && e.infoTier !== '失传');
+  const lostTomes = entries.filter(e => !e.isPeriodical && e.infoTier === '失传');
+  assert.equal(periodicals.length, 16);
+  assert.equal(monographs.length, 48);
+  assert.equal(lostTomes.length, 6);
   for (const p of periodicals) {
     assert.equal(bookCatalogContentMode(p), 'improvisable', `periodical ${p.name} must be improvisable even with column chapters`);
   }
   for (const m of monographs) {
     assert.equal(bookCatalogContentMode(m), 'fixed_canon', `non-periodical ${m.name} with chapters must be fixed_canon`);
   }
+  for (const l of lostTomes) {
+    assert.equal(bookCatalogContentMode(l), 'lost_tome', `lost tome ${l.name} must be lost_tome`);
+  }
   assert.equal(bookCatalogContentMode({ ...monographs[0], disabled: true }), 'codex_only');
   assert.equal(bookCatalogContentMode({ ...monographs[0], refreshMode: '仅图鉴' }), 'codex_only');
   assert.equal(bookCatalogContentMode({ ...monographs[0], infoTier: '失传' }), 'lost_tome');
 
   const withGain = entries.filter(bookCatalogHasReadingGain).map(e => e.id).sort();
-  assert.deepEqual(withGain, ['002', '005', '023', '025', '026', '027', '028', '029', '030']);
+  assert.equal(withGain.length, 40);
+  for (const origId of ['002', '005', '023', '025', '026', '027', '028', '029', '030']) {
+    assert.ok(withGain.includes(origId), `retains original readingGain book ${origId}`);
+  }
   for (const placeholder of ['', '   ', '无', '暂无', 'none', 'N/A', '-']) {
     assert.equal(bookCatalogHasReadingGain({ readingGain: placeholder }), false);
   }

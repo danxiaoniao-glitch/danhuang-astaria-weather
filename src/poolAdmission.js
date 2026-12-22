@@ -210,7 +210,14 @@ function poolAdmResourceWeight(value) {
   return Number.isFinite(weight) ? weight : undefined;
 }
 function poolAdmField(entry,key){return entry?.fields?.[key]??entry?.rule?.[key]??entry?.[key];}
-function poolAdmBadge(channel,reason,scheduleKind){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':scheduleKind==='guaranteed_scene'?'条件显现':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
+function poolAdmGuaranteedMode(value){
+  const text=poolAdmText(value);
+  if(!text)return null;
+  if(/^(?:条件必现|固定显现|达成必现)$/u.test(text))return Object.freeze({guaranteed:true,uniqueWindowFloors:0});
+  if(/^(?:条件必现|固定显现|达成必现)\s*[·•_\-－—]\s*百楼唯一$/u.test(text))return Object.freeze({guaranteed:true,uniqueWindowFloors:120});
+  return null;
+}
+function poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors=0){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':scheduleKind==='guaranteed_scene'?(uniqueWindowFloors>0?'条件显现 · 百楼唯一':'条件显现'):channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
 function poolAdmResolve(entry,domainSpec={}){
   const name=poolAdmText(entry?.name), domain=domainSpec.id||entry?.domain;
   const plant=domain==='plant'||entry?.subkind==='plant';
@@ -219,17 +226,19 @@ function poolAdmResolve(entry,domainSpec={}){
   if(entry?.disabled)return Object.freeze({wikiEligible:true,poolEligible:false,channel:'codex_only',badgeText:'原书已停用',reason:'disabled',scheduleKind:'none'});
   const explicit=[poolAdmField(entry,'刷新模式'),poolAdmField(entry,'入池策略'),poolAdmField(entry,'调度模式'),poolAdmField(entry,'生态定位')].find(v=>poolAdmText(v));
   const ex=poolAdmText(explicit);
-  let channel=null,reason='admitted',scheduleKind='random';
+  const guaranteedMode=poolAdmGuaranteedMode(ex);
+  let channel=null,reason='admitted',scheduleKind='random',uniqueWindowFloors=0;
   if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
   else if(/^(按需唤醒|伴生唤醒)$/.test(ex)){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
   else if(ex&&domain==='creature'&&!plant&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
-  else if(/^(条件必现|固定显现|达成必现)$/.test(ex)&&(domain==='weather'||domain==='phenology')){
+  else if(guaranteedMode&&(domain==='weather'||domain==='phenology')){
     if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.length){
       channel='codex_only';reason='empty_geo_scope';scheduleKind='none';
     }else {
       channel=domain==='weather'?'weather_pool':'phenology_pool';
       reason='guaranteed_scene';
       scheduleKind='guaranteed_scene';
+      uniqueWindowFloors=guaranteedMode.uniqueWindowFloors;
     }
   }
   else if(/^(周期固定|星历固定)$/.test(ex)&&domain==='weather'&&entry.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
@@ -242,6 +251,14 @@ function poolAdmResolve(entry,domainSpec={}){
   else if(domain==='creature'&&/魔宠|使魔|伴生/.test(String(poolAdmField(entry,'生物分类')||entry.classification||''))){channel='companion';}
   else channel=domainSpec.classifyChannel?domainSpec.classifyChannel(entry):domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?'wild_encounter':domainSpec.defaultChannel||'wild_encounter';
   const poolEligible=!['codex_only','impact_only'].includes(channel);
-  return Object.freeze({wikiEligible:true,poolEligible,channel,badgeText:poolAdmBadge(channel,reason,scheduleKind),reason,scheduleKind});
+  return Object.freeze({
+    wikiEligible:true,
+    poolEligible,
+    channel,
+    badgeText:poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors),
+    reason,
+    scheduleKind,
+    ...(uniqueWindowFloors>0?{uniqueWindowFloors}:{})
+  });
 }
-module.exports={poolAdmResourceWeight,poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky};
+module.exports={poolAdmResourceWeight,poolAdmGuaranteedMode,poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky};

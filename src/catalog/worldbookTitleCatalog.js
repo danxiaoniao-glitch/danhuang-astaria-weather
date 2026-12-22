@@ -5,6 +5,34 @@ const WORLDBOOK_MANAGED_KEYS = Object.freeze([
   '蛋黄鸟派脚本托管中'
 ]);
 
+const BRIDGE_BOOK_NAME = '阿斯塔利亚同步';
+const LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
+const BRIDGE_ENTRY_NAME = '[DLC][天气][前端同步注入]';
+const LEGACY_BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
+const BRIDGE_SLOT_INNER_TITLES = new Set([
+  '前端同步注入',
+  '前端天象同步注入',
+  '前端生物生态注入',
+  '前端自定义域汇总注入',
+  '前端风物材料注入',
+  '书籍按需注入',
+  '书店目录与购书引导'
+]);
+const BRIDGE_EJS_VAR_RE = /<%[\s\S]*?\bgetLocalVar\s*\(\s*['"](astaria_(?:weather|creature|book|book_shop)_inject|astaria_inject_[a-z0-9_]+)['"]/u;
+
+function isStandaloneBridgeBookName(name) {
+  const clean = String(name ?? '').trim();
+  return clean === BRIDGE_BOOK_NAME || clean === LEGACY_BRIDGE_BOOK_NAME;
+}
+
+function extractBridgeSlotVarKey(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object') return null;
+  const content = String(rawEntry.content ?? '');
+  if (!content.includes('getLocalVar')) return null;
+  const m = BRIDGE_EJS_VAR_RE.exec(content);
+  return m ? m[1] : null;
+}
+
 const WORLDBOOK_WORKSHOP_CATEGORY_RE = /^\[DLC\]\[(玩法机制|扩展|拓展)\]/u;
 const WORLDBOOK_PACK_DOMAINS_RE = /^(?:\[(天象|现象|生物|植物|材料|书籍)\]|(天象|现象|生物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?$/u;
 const WORLDBOOK_FIRST_LINE_PACK_RE = /^[ \t]*(?:(?:\/\/|#)[ \t]*)?\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)))?(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?[ \t]*$/u;
@@ -72,8 +100,27 @@ function isStructuredWorldbookTitle(title) {
     || /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[(?:现象|物候|魔物)\]/u.test(text);
 }
 
+function isBridgeEntry(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object') return false;
+  const wb = String(rawEntry._world || rawEntry.world || '').trim();
+  if (isStandaloneBridgeBookName(wb)) return true;
+  if (extractBridgeSlotVarKey(rawEntry)) return true;
+  const nm = readWorldbookRowTitle(rawEntry);
+  if (BRIDGE_SLOT_INNER_TITLES.has(nm)) return true;
+  const dlc = worldbookDlcTitle(nm);
+  const inner = /^\[DLC\]\[[^\]]+\]\[([^\]]+)\]/u.exec(dlc)?.[1]?.trim();
+  return Boolean(inner && BRIDGE_SLOT_INNER_TITLES.has(inner));
+}
+
 module.exports = {
   WORLDBOOK_MANAGED_KEYS,
+  BRIDGE_BOOK_NAME,
+  LEGACY_BRIDGE_BOOK_NAME,
+  BRIDGE_ENTRY_NAME,
+  LEGACY_BRIDGE_ENTRY_NAME,
+  isStandaloneBridgeBookName,
+  extractBridgeSlotVarKey,
+  isBridgeEntry,
   worldbookHasManagedKey,
   readWorldbookPackFirstLineHeader,
   worldbookDlcTitle,

@@ -574,6 +574,14 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     Object.fromEntries(SLOT_IDS.map(id=>[id,slots[id].value])));
   const msgId = options.turnCtx?.msgId ?? options.msgId;
   const priorFloors = Array.isArray(history) ? history.filter(row => row?.generated !== false && row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
+  const recent120Floors = priorFloors.slice(0, 120);
+  const isBlockedByUniqueWindow = entry => {
+    const win = Number(entry?.uniqueWindowFloors ?? entry?.rule?.uniqueWindowFloors ?? entry?.admission?.uniqueWindowFloors ?? 0);
+    if (!(win > 0)) return false;
+    const windowSlice = win === 120 ? recent120Floors : priorFloors.slice(0, win);
+    return windowSlice.some(row => Array.isArray(row.phenomenaPicked)
+      && (row.phenomenaPicked.includes(entry.id) || row.phenomenaPicked.includes(entry.name)));
+  };
   const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id, row })));
   const slotDistance = row => {
     const pastTime = row.snapshot?.time || row.snapshot?.environment?.time || row.time || environmentOf(row.snapshot || row).time;
@@ -589,6 +597,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     && item.row.snapshot?.location?.regionId === site.location.regionId);
   const regionGuardRemainingSlots = lastExtreme ? poolCooldownRemaining(EXTREME_REGION_GUARD_SLOTS, slotDistance(lastExtreme.row)) : 0;
   const eligible = active.filter(entry => !options.poolPolicy?.mutedIds?.includes(entry.id)
+    && !isBlockedByUniqueWindow(entry)
     && !(entry.rule?.slotGates || []).some(g => slots[g.slot]?.receding>0 && (g.stage==='mid'||g.stage==='high'||(Number.isFinite(g.min)&&g.min>=65)))
     && cooldownRemainingSlots[entry.id] <= 0
     && !(regionGuardRemainingSlots > 0 && entry.rule?.severity === 'extreme')

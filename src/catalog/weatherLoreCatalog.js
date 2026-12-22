@@ -159,7 +159,7 @@ for (const [name, effects] of Object.entries(weatherEffectOverlay)) {
   if (effects.baseOverride) prior.effects.baseOverride = { ...(prior.effects.baseOverride || {}), ...effects.baseOverride };
 }
 
-const META_SKIP_NAMES = new Set(['世界天象总览','交融天象论','前端天象同步注入','随机灾厄调度器']);
+const META_SKIP_NAMES = new Set(['世界天象总览','交融天象论','前端同步注入','前端天象同步注入','随机灾厄调度器']);
 const MICRO_NAMES = new Set(['雾凇与雪卷','花瓣雨与落叶暴','凝露','瞬霜','游光','纱虹','圣艾尔摩之火','铁火云幕群','绿闪','云海光环','太阳雨','钻石尘']);
 const SOVEREIGN_NAMES = new Set(['不落黄昏','声浪','沙寂夜','垂天','蚀日','眠霜','焦梦','地雨','地动']);
 const GRACE_NAMES = new Set(['紫梦晚风','祝圣恩典日','旅者的金风','彩绘色天穹','怜生之慈雨','裂云之光瀑']);

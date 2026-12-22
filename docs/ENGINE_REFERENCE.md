@@ -55,7 +55,7 @@
 | `src/catalog/xsmLexiconCatalog.js` | 152 | 自然 YAML 词法与规则谓词操作符：`xsmYamlLexicon`、`RULE_PREDICATE_OPERATORS`、`DOMAIN_SIGNAL_PRESETS` |
 | `src/catalog/authoringCatalog.js` | 49 | 制作台作者字段槽位注册表：`registerCatalogFieldSlot`、`listCatalogFieldSlots` |
 | `src/catalog/environmentTextCatalog.js` | 86 | 庇护所默认文案（含显式 `regionId` / `subRegionId` 双向绑定）、气候投影矩阵与复合投影规则 `formatEnvironmentText` |
-| `src/catalog/worldbookTitleCatalog.js` | 76 | 无状态工坊标题词法、首行总集头与托管关键词检测：`worldbookDlcTitle`、`readWorldbookRowTitle`、`isStructuredWorldbookTitle`、`worldbookHasManagedKey`、`readWorldbookPackFirstLineHeader`；不依赖扫描器或宿主 |
+| `src/catalog/worldbookTitleCatalog.js` | 124 | 无状态工坊标题词法、首行总集头、托管关键词与同步槽位识别：`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`、`LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`、`BRIDGE_ENTRY_NAME = '[DLC][天气][前端同步注入]'`、`LEGACY_BRIDGE_ENTRY_NAME`、`isStandaloneBridgeBookName`、`extractBridgeSlotVarKey`、`isBridgeEntry`、`worldbookDlcTitle`、`readWorldbookRowTitle`、`isStructuredWorldbookTitle`、`worldbookHasManagedKey`、`readWorldbookPackFirstLineHeader`；不依赖扫描器或宿主 |
 
 ### 2.2 基础池核、规则、冲击与存储层（14 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
@@ -69,7 +69,7 @@
 | `src/calendar.js` | 310+ | 历法与开场时间推演：`parseWorldTime`（兼容带连字符 `488年-03月-15日-星期一-13:15` 与无连字符紧凑串 `488年03月15日星期一13:15`、区分原始日号与 `canonicalDay` 30 日折算，并透传 `hasExplicitClock`）、`resolveOpeningTime`、`deriveSeededOpeningTime`、`periodFromHour` |
 | `src/regions.js` | 272 | 大区与子区基线表：`REGIONS`、`REGION_BY_ID`、`SANCTUARIES`（含 `subRegionId`）、`resolveLocation`（含庇护所双向一致性核验）、旧地名重定向与地貌运行时钩子 |
 | `src/effectiveGeo.js` | 574 | 有效地理叠层与 MVU 多段路径消歧引擎（合并基线大区 + 世界书地理补丁 + 自建地标）：`effGeoSplitWords`（成对括号安全分词）、`effGeoIsMacroEcho`、`effGeoLocMatch`（分段跨度映射 + 六级词项角色 + 四步层级锚定过滤 + 最右有效匹配段泛化同名消歧）、`applyEffectiveGeoPatches`（支持 `scopedMacroKeywords` / `scopedTextKeywords`）、`locateNormalizedPoint`、`effGeoRegionForSite` |
-| `src/poolAdmission.js` | 191 | 统一入池准入解析器：`poolAdmParseGeo`、`poolAdmHasExactSpan`、`poolAdmMatchGeo`（支持多段 MVU 路径分隔边界精确城市跨度匹配，同时拒绝郊区/商号子串与歧义位置）、`poolAdmMonths`、`poolAdmPeriods`、`poolAdmParseSky`、`poolAdmMatchSky` |
+| `src/poolAdmission.js` | 265 | 统一入池准入解析器：`poolAdmGuaranteedMode`（支持普通 `条件必现` 与通用声明式 `条件必现·百楼唯一` → `scheduleKind: 'guaranteed_scene'`、`uniqueWindowFloors: 120`）、`poolAdmParseGeo`、`poolAdmHasExactSpan`、`poolAdmMatchGeo`（支持多段 MVU 路径分隔边界精确城市跨度匹配，同时拒绝郊区/商号子串与歧义位置）、`poolAdmMonths`、`poolAdmPeriods`、`poolAdmParseSky`、`poolAdmMatchSky` |
 | `src/xsmYamlCompiler.js` | 859 | 自然 YAML 三层规则编译器：`parseSafeNaturalYaml`、`normalizeToXsmIR`、`validateXsmIR`、`mergeThreeLayerRules`、`compileXsmNaturalYaml`、`stripXsmRuleSectionsForProse` |
 | `src/chatMessageState.js` | 16 | 宿主消息态判定：`hostIsUserMessage`（`:2`）、`hostIsCompletedChatMessage`（`:6`）、`hostIsCompletedAssistant`（`:12`） |
 | `src/dossierParser.js` | 398 | 世界书正文、档案与获得物品卡解析：`stripWorkshopMeta`、`parseIndentedFields`、`readVisibleDossierText`、`extractNarrativeBodyForCodex`、`normalizeAcquiredItemKey`、`extractAcquiredItemsFromMessage`、`matchAcquiredLoreEntries` |
@@ -79,18 +79,18 @@
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/lorePack.js` | 119 | 5 合 1 总集世界书与散装世界书统一展开（兼容裸 `[DLC][总集]` 首行头标）：`expandWorldbookPackRows`、`readWorldbookRowTitle`、`worldbookDlcTitle`、`loreScannerAliases` |
-| `src/versioning.js` | 600 | 三段语义版本、解耦世界书基线与 `AbortController` 5s 超时熔断探测：`SCRIPT_VERSION`（`:8`，唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.0'`（`:9`）、`MIN_WORLDBOOK_VERSION = '2.0.0'`（`:10`）、`compareSemVer`、`resolveRemoteVersionsFromTags`、`fetchRemoteVersionTags`、`evaluateUpdateState`（含非阻断 `worldbookUpdateHint`） |
+| `src/versioning.js` | 630 | 三段语义版本、解耦世界书基线、总书内置同步槽位完整性与防双注入检测（`duplicateBridgeBooks` / `duplicateBridgeWarning`）及 `AbortController` 5s 超时熔断探测：`SCRIPT_VERSION`（唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.0'`、`MIN_WORLDBOOK_VERSION = '2.0.0'`、`isBridgeEntry`、`inspectWorldbookCompatibility`、`compareSemVer`、`resolveRemoteVersionsFromTags`、`fetchRemoteVersionTags`、`evaluateUpdateState`（含非阻断 `worldbookUpdateHint`） |
 | `src/envKernel.js` | 979 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:317`）、`buildStandardEnvironment`（`:226`，透传 `ambiguousLocation` 与 `geoScopeSubRegionId`）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 223 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
 | `src/weatherRuleEngine.js` | 189 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
-| `src/loreScanner.js` | 1235 | 全量世界书扫描、有界内容签名 `loreW3DossierCache`（LRU 2,048 条）、完整 `_wbPackRoundtrip` 侧车指纹校验、四段式 `[DLC][扩展/拓展][子包名][条目名]` W3 兜底与未托管告警、地理补丁提取及菲欧娜实时星历只读评估：`parseLoreEntries`、`classifyWorldbookEntry`、`isAstariaExtensionSubpackTitle`、`getW3DossierCacheStats`、`extractGeoPatchesFromLorebooks`、`loreScannerEvaluateEphemeris`、`findBracketedLoreTerms` |
+| `src/loreScanner.js` | 1272 | 全量世界书扫描、通用声明式私有规则字段 `转区必现: 进入、离开` 编译（`rule.pool.transitionGuarantee = { enter, leave }`，剥离不进公开正文）、有界内容签名 `loreW3DossierCache`（LRU 2,048 条）、完整 `_wbPackRoundtrip` 侧车指纹校验、四段式 `[DLC][扩展/拓展][子包名][条目名]` W3 兜底与未托管告警、地理补丁提取及菲欧娜实时星历只读评估：`parseLoreEntries`、`classifyWorldbookEntry`、`isAstariaExtensionSubpackTitle`、`getW3DossierCacheStats`、`extractGeoPatchesFromLorebooks`、`loreScannerEvaluateEphemeris`、`findBracketedLoreTerms` |
 | `src/domainRegistry.js` | 275 | 领域插件注册中心与深度冻结工具（`ingest` 已冻结数组直传 `parse` 消除二次深拷贝）：`createDomainRegistry`（`:64`）、`domainFrozenDto`（`:5`）、`createDescriptorPersistence` |
 | `src/creatures.js` | 812 | 魔物四门控、生态契合与双线披露协议：`evaluateGates`（`:580`）、`evaluateEcologicalFit`（`:663`）、`evaluateCreature`（`:714`）、`WORLD_APPEAR_RULE_TEXT`（`:747`）、`BOOKS_INFO_RULE_TEXT`（`:751`）、`parseWorldAppearAndBooksInfoTags`（`:773`） |
 | `src/creatureJournal.js` | 109 | 魔物披露事件账本：`CREATURE_JOURNAL_KEY`（`:3`）、`replayCreatureJournal`（`:24`）、`creatureDisclosureState`（`:75-96`，按 `floor <= cutoff` 折放 `sectionFloors` / `imageUnmaskedFloor` / `worldAppearFloors`）、`applyDisclosureTagEvents`（`:101`） |
 | `src/phenologyRuleEngine.js` | 459 | 现象规则解析、三独立时间字段（`出现日期` / `星期` / `时刻`，兼容旧 `出现时间`）门控求值与跨槽余波解析：`parsePhenomenaEntries`、`parsePhenologyDateField`、`parsePhenologyWeekdayField`、`parsePhenologyClockField`、`parsePhenologyAppearTime`、`evaluatePhenologyAppearTime`、`evaluatePhenomenaRule`、`phenoParseCrossTickEffects` |
-| `src/phenology.js` | 740+ | 现象五槽蓄压动力学与现象组封顶归一化：`PRESSURE_CAP = 155`（`:13`）、`SUPERCRITICAL_VALVE = 112`（`:18`）、`WEATHER_PRESSURE_TABLE`（`:51`）、`EVENT_PULSE_TABLE`（`:73`）、`replayPressure`（`:440`）、`evaluatePhenology`（`:541`，同 `现象组` 按 `w_i * groupMax / groupSum` 封顶归一化后再与 `PHENOLOGY_EMPTY_WEIGHT = 2.2` 汇总抽签）、`createPhenologyDomain` |
-| `src/engine.js` | 1129 | 气候与天象主引擎：`computeWorldWeather`（`:496`）、`buildRegionSpecialPlan`（`:941`，实抽与候选公示单轨同源）、`executeWeatherPlan`（`:1036`）、`evaluateRegionSpecial`（`:1056`）、灾厄 `L1/L2/L3` fallback delta、`createWeatherDomain` |
-| `src/injectionRegistry.js` | 232 | 提示词注入槽位注册中心：`createInjectionRegistry`（`:12`）、`BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`（`:4`）、`registerSummarySlot`（返回 `{ text, meta: { truncated, rawTokens } }` 供 ≤450 Token 汇总槽精确熔断判定）、`renderAll`（`readings` 携带 `slotId / ownerDomainId / varKey / truncated / rawTokens`）、`ensureBridgeWorldbookSlots` |
+| `src/phenology.js` | 753 | 现象五槽蓄压动力学、通用 `uniqueWindowFloors`（`priorFloors.slice(0, 120)` 百楼唯一窗口去重与滑出自动恢复）与现象组封顶归一化：`PRESSURE_CAP = 155`、`SUPERCRITICAL_VALVE = 112`、`WEATHER_PRESSURE_TABLE`、`EVENT_PULSE_TABLE`、`replayPressure`、`evaluatePhenology`、`createPhenologyDomain` |
+| `src/engine.js` | 1255 | 气候与天象主引擎：`computeWorldWeather`（含 `previousLocation` 与 `recentWeatherFloors` 驱动的零硬编码通用 `geoScope` `transitionGuarantee` 转区必现与 `uniqueWindowFloors` 窗口去重）、`buildRegionSpecialPlan`（实抽与候选公示单轨同源）、`executeWeatherPlan`、`evaluateRegionSpecial`、灾厄 `L1/L2/L3` fallback delta、`createWeatherDomain` |
+| `src/injectionRegistry.js` | 365 | 提示词注入槽位注册中心：`createInjectionRegistry`、`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`（兼容 `LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`）、`ensureBridgeWorldbookSlots`（优先检测主世界书内置 6 条 EJS 占位槽位返回 `mode: 'merged'` 零改写主书并自动解绑残留独立同步全局书；旧版世界书无缝回退独立同步书）、`unbindLegacyBridgeBooks`、`registerSummarySlot`、`renderAll` |
 
 ### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（21 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
@@ -110,10 +110,10 @@
 | `src/cdnUpdater.js` | 572 | 安全 CDN 热更新引擎（`AbortController` 15s 包拉取 / 5s 清单超时熔断自动切镜像，`RELOAD_NOTICE_ID` 挂接 `Z_LAYER.RELOAD_NOTICE`）：`fetchAndRunCdnBundle`、`staged-v1` 先验新包接管握手、`SCRIPT_REF_KEY`、`cleanStaleOverrideOnBoot`、`persistVersionToHostScriptTree` |
 | `src/turnAuditFormatter.js` | 247 | 注入审计格式化：`turnAuditFormatterReport` 生成冻结报告，`turnAuditFormatterLog` 折叠控制台候选视图；仅向运行时导出这两个入口，正文分块与候选折叠为模块私有。 |
 | `src/turnExtensionService.js` | 174 | `createTurnExtensionService`：扩展注册与撤销、挂载失败回滚、清单同步和生命周期清理 |
-| `src/turnEnvironmentService.js` | 321 | `createTurnEnvironmentService`：目录刷新、严格协议锚点识别 `isQuestAssistantProtocolEntry`、有效地理与地标增删改、`computeForMessage` 和时序解析 |
+| `src/turnEnvironmentService.js` | 344 | `createTurnEnvironmentService`：目录刷新与 `getScannedRows` 扫描行复用、严格协议锚点识别 `isQuestAssistantProtocolEntry`、有效地理与地标增删改、`computeForMessage`（提取上一有效生成楼层 `previousLocation` 与最近 120 楼 `recentWeatherFloors` 透传天象引擎）及时序解析 |
 | `src/turnRuntimeActions.js` | 392 | `createTurnRuntimeActions`：楼层快照查询、偏好和神秘学开关写入、运行时操作与 CDN 控制 |
 | `src/codexPresentationService.js` | 538 | `createCodexPresentationService`：池策略、手账、披露投影、`getDomainCodex`（`:391`）与条目详情查询 |
-| `src/turnRuntimeOperations.js` | 1288 | `createTurnRuntimeOperations`：装配运行时服务、串行同步、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`（零正则反扒，直接消费结构化 `creatureEcologyBody` / `questAssistantBody` 与 `composeQuestAssistantRumor`）、`changeChat` 重置 `publishBreakdown`、提交后通知与审计发布 |
+| `src/turnRuntimeOperations.js` | 1299 | `createTurnRuntimeOperations`：装配运行时服务、串行同步、`astariaApi.injection.unbindLegacyBridgeBooks` 显式解绑旧同步书、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `publishBreakdown`、提交后通知与审计发布 |
 | `src/turnCoordinator.js` | 650 | `createTurnCoordinator` 负责域 DAG 求值、结构化拆分 `creatureEcologyBody` 与 `questAssistantBody` 投递、`composeQuestAssistantRumor` 同源合成、账本归约与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
 | `src/main.js` | 587 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:107-108`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
 

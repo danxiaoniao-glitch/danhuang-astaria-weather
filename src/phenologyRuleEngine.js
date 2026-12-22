@@ -271,7 +271,7 @@ function phenoParseSafety(text, explicit) {
   return bounds;
 }
 
-const { poolAdmMatchGeo, poolAdmMatchSky, poolAdmResolve } = require('./poolAdmission');
+const { poolAdmGuaranteedMode, poolAdmMatchGeo, poolAdmMatchSky, poolAdmResolve } = require('./poolAdmission');
 
 function parsePhenomenaEntries(source) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
@@ -333,7 +333,8 @@ function parsePhenomenaEntries(source) {
     const rawPhenoGroup=String(field('现象组')||(typeof explicitRule.phenologyGroup==='string'?explicitRule.phenologyGroup:'')||(typeof v2?.phenologyGroup==='string'?v2.phenologyGroup:'')).trim();
     const phenologyGroup=rawPhenoGroup&&!/^(?:无|不限|none|-|—)$/i.test(rawPhenoGroup)?rawPhenoGroup:'';
     const explicitRefreshMode = String(field('刷新模式','入池策略','调度模式') || '').trim();
-    const isGuaranteedMode = /^(?:条件必现|固定显现|达成必现)$/u.test(explicitRefreshMode);
+    const guaranteedMode = poolAdmGuaranteedMode(explicitRefreshMode);
+    const isGuaranteedMode = Boolean(guaranteedMode);
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
     const timeOnly=Boolean(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint)&&!trend&&!timing&&!explicitRule.slotGates?.length&&!v2?.slotGates?.length;
@@ -374,7 +375,10 @@ function parsePhenomenaEntries(source) {
     const stormOrSand=(Array.isArray(rule.conditions?.weatherGroups)?rule.conditions.weatherGroups:[]).some(group=>Array.isArray(group)&&
       group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
     if(timeOnly || isGuaranteedMode)rule.timeOnly=true;
-    if(isGuaranteedMode)rule.guaranteedScene=true;
+    if(isGuaranteedMode){
+      rule.guaranteedScene=true;
+      if(guaranteedMode.uniqueWindowFloors>0)rule.uniqueWindowFloors=guaranteedMode.uniqueWindowFloors;
+    }
     rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand||timeOnly||isGuaranteedMode);
     rule.safetyOnly=Boolean(safetyOnly && bounded);
     // The compiler also reads flat dossier weight in mixed cards. Keep it below structured rules and raw weight.
@@ -397,7 +401,7 @@ function parsePhenomenaEntries(source) {
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
     const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
     return [rememberLoreAuthorSource({
-      ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
+      ...(admission?{admission,scheduleKind:admission.scheduleKind,...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{}),v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:(guaranteedMode?.uniqueWindowFloors>0?{uniqueWindowFloors:guaranteedMode.uniqueWindowFloors}:{})), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
       hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];

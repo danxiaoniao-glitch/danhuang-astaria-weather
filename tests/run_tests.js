@@ -779,7 +779,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
   return new Promise((resolve, reject) => {
     setTimeout(async () => {
       try {
-        assert.ok(globalBooks.includes('阿斯塔利亚天象同步'), 'Auto bridge worldbook registered');
+        assert.ok(globalBooks.includes('阿斯塔利亚同步'), 'Auto bridge worldbook registered');
         assert.ok(chatVars.astaria_weather_state, 'Weather state saved to chat vars');
         assert.ok(chatVars.astaria_weather_inject && chatVars.astaria_weather_inject.text.includes('<weather_current>'), 'Prompt injection ready');
         assert.strictEqual(msgVars.stat_data.世界.天气, undefined, 'Never pollutes stat_data.世界');

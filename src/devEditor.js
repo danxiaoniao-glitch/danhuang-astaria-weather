@@ -5,7 +5,7 @@
 
 const { REGIONS } = require('./regions');
 const { expandWorldbookPackRows } = require('./lorePack');
-const { worldbookDlcTitle, readWorldbookRowTitle, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, readWorldbookPackFirstLineHeader, BRIDGE_BOOK_NAME, LEGACY_BRIDGE_BOOK_NAME } = require('./catalog/worldbookTitleCatalog');
 const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./catalog/authoringCatalog');
 
 const DEV_TIER_META = {
@@ -209,7 +209,8 @@ function listAvailableWorldbooks(host) {
       if (Array.isArray(gb)) gb.forEach(n => n && set.add(String(n)));
     }
   } catch (e) { /* ignore */ }
-  set.delete('阿斯塔利亚天象同步');
+  set.delete(BRIDGE_BOOK_NAME);
+  set.delete(LEGACY_BRIDGE_BOOK_NAME);
   return Array.from(set);
 }
 

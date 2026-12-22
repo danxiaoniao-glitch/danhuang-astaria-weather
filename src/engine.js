@@ -449,11 +449,13 @@ function computeRegionSubRegions(regionId, ctx) {
   const regBias = o.regBias || null;
   const globalSet = new Set(Array.isArray(o.globalNames) ? o.globalNames : []);
   const specialWeatherEnabled = o.specialWeatherEnabled !== false;
+  const playerPlanOpts = o.playerPlanOpts || null;
 
   const scheduleSubId = reg.subRegions.find(sr => sr.id === locInfo?.subRegionId)?.id || reg.subRegions[0].id;
   return reg.subRegions.map((sr, index) => {
     const { axes, srLoc, srCel, rawBase, combinedBias } = o.rawRegion?.subRegions[index] || computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, o.extension);
-    const macroPlan = (!specialWeatherEnabled || srLoc.isolatedSky) ? null : buildRegionSpecialPlan(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
+    const isPlayerHere = Boolean(locInfo && locInfo.regionId === reg.id && locInfo.subRegionId === sr.id);
+    const macroPlan = (!specialWeatherEnabled || srLoc.isolatedSky) ? null : buildRegionSpecialPlan(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet, isPlayerHere ? playerPlanOpts : null);
     let special = executeWeatherPlan(macroPlan, rand01(`${seed}|${reg.id}|${sr.id}|${parsed.totalSlots}|spec`),
       o.auditDraws, { channel: 'macro', regionId, subRegionId: sr.id });
     const base = resolvePhenomenonBaseOverride(special, rawBase, parsed, srCel);
@@ -500,7 +502,7 @@ function computeWorldWeather(params) {
     worldTime,
     time, timeSource, timeProvisional, openingHint, confirmedTime,
     worldLocation,
-    location, customLandmarks,
+    location, previousLocation = null, recentWeatherFloors = null, customLandmarks,
     statData,
     loreCatalog,
     eternalOverride = 'auto',
@@ -523,6 +525,10 @@ function computeWorldWeather(params) {
   const locInfo = location ? (location.sanctuary && sanctuaryConfig ? { ...location, sanctuary: applySanctuaryText(location.sanctuary, sanctuaryConfig) } : location)
     : resolveLocation(worldLocation, { customLandmarks, sanctuaryConfig });
   const currentRuleLocation = locInfo.explicitSubRegionId ? locInfo : {...locInfo,geoScopeSubRegionId:null};
+  const normPrevLocation = weatherNormalizeTransitionSite(previousLocation, customLandmarks, sanctuaryConfig);
+  const playerPlanOpts = (normPrevLocation || (Array.isArray(recentWeatherFloors) && recentWeatherFloors.length > 0))
+    ? { previousLocation: normPrevLocation, currentLocation: locInfo, recentWeatherFloors }
+    : null;
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
   const cel = getCelestialState(parsed, envSiteCelestialOpts(locInfo,eternalNight));
   const chasedSet = new Set(Array.isArray(chasedNames) ? chasedNames.map(String) : []);
@@ -553,7 +559,10 @@ function computeWorldWeather(params) {
     pinned: manualPinnedSet,
     isExempt: name => {
       const entry = loreCatalog?.byName?.[name];
-      return entry?.tier === 'disaster' || entry?.admission?.scheduleKind === 'guaranteed_scene' || entry?.scheduleKind === 'guaranteed_scene';
+      return entry?.tier === 'disaster'
+        || entry?.admission?.scheduleKind === 'guaranteed_scene'
+        || entry?.scheduleKind === 'guaranteed_scene'
+        || Boolean(weatherSpecOf(entry).pool?.transitionGuarantee);
     }
   });
 
@@ -596,6 +605,7 @@ function computeWorldWeather(params) {
       blacklistSet,
       mutedSet,
       locInfo: isCurrentMacro ? locInfo : null,
+      playerPlanOpts: isCurrentMacro ? playerPlanOpts : null,
       auditDraws,
       regBias,
       extension,
@@ -623,7 +633,7 @@ function computeWorldWeather(params) {
     const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight, ...envSiteCelestialOpts(repLoc||{isArcticSpot:region.id==='exile_frozen'},eternalNight) });
 
     const macroBase = repSub ? null : pickBaseWeather(seedScope, region, parsed, axes, { eternalNight, whiteNight: Boolean(repLoc?.whiteNightPossible) });
-    const macroPlan = (repSub || !specialEnabled) ? null : buildRegionSpecialPlan(seed, region, parsed, macroBase, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
+    const macroPlan = (repSub || !specialEnabled) ? null : buildRegionSpecialPlan(seed, region, parsed, macroBase, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc, null, isCurrentMacro ? playerPlanOpts : null);
     const special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`),
       auditDraws, { channel: 'macro', regionId: region.id, subRegionId: null });
     const base = repSub ? repSub.base : resolvePhenomenonBaseOverride(special, macroBase, parsed, regCel);
@@ -631,7 +641,7 @@ function computeWorldWeather(params) {
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
     const localPlan = (!specialEnabled || weatherIsActiveDisaster(special) || (isCurrentMacro && locInfo.isolatedSky)) ? null : buildLocalSurprisePlan(seed,
       isCurrentMacro ? currentRuleLocation : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
-      loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet, Boolean(auditDraws && isCurrentMacro));
+      loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet, Boolean(auditDraws && isCurrentMacro), isCurrentMacro ? playerPlanOpts : null);
     if (isCurrentMacro) {
       currentLocalPlan = localPlan;
       localChased = regChased;
@@ -841,7 +851,8 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const scopeAllows = entry.v2GeoScope
     ? poolAdmMatchGeo(entry.v2GeoScope, { ...(snap.location || {}), regionId: reg?.id, subRegionId: sid, geoScopeSubRegionId: sid ?? null })
     : effGeoMatchesScope(entry.geoScope, reg?.id, sid);
-  const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
+  const activeHereNow = reg?.special?.name === entry.name || snap.localSurprise?.name === entry.name;
+  const cand = (scopeAllows || activeHereNow) ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
   const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
   const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? POOL_BOOST_WEIGHT : 1);
@@ -936,6 +947,56 @@ function resolveEntryConditionEnvelope(entry, ctx) {
   };
 }
 
+function weatherNormalizeTransitionSite(loc, customLandmarks, sanctuaryConfig) {
+  if (!loc) return null;
+  if (typeof loc === 'string') {
+    const clean = loc.trim();
+    if (!clean) return null;
+    return resolveLocation(clean, { customLandmarks, sanctuaryConfig });
+  }
+  if (typeof loc !== 'object') return null;
+  if (!loc.regionId && !loc.subRegionId && !loc.raw) return null;
+  if (!loc.regionId && loc.raw) {
+    return resolveLocation(loc.raw, { customLandmarks, sanctuaryConfig });
+  }
+  return {
+    ...loc,
+    regionId: loc.regionId || '',
+    subRegionId: loc.subRegionId || loc.explicitSubRegionId || '',
+    raw: loc.raw || ''
+  };
+}
+
+function weatherMatchesEntryGeoScope(entry, site) {
+  if (!entry || !site) return false;
+  const sid = site.subRegionId || site.explicitSubRegionId || null;
+  if (entry.v2GeoScope) {
+    return poolAdmMatchGeo(entry.v2GeoScope, { ...site, subRegionId: sid || '', geoScopeSubRegionId: sid });
+  }
+  if (entry.geoScope) return effGeoMatchesScope(entry.geoScope, site.regionId, sid);
+  const ruleGeo = weatherSpecOf(entry).geo;
+  const allowedRegs = ruleGeo?.allowedRegions || entry.regionIds;
+  if (Array.isArray(allowedRegs) && allowedRegs.length && !allowedRegs.includes(site.regionId)) return false;
+  const allowedSubs = entry.subRegionIds;
+  if (Array.isArray(allowedSubs) && allowedSubs.length && (!sid || !allowedSubs.includes(sid))) return false;
+  return Boolean((Array.isArray(allowedRegs) && allowedRegs.length) || (Array.isArray(allowedSubs) && allowedSubs.length));
+}
+
+function weatherMatchesTransitionGuarantee(entry, prevSite, currSite) {
+  const tg = weatherSpecOf(entry).pool?.transitionGuarantee;
+  if (!tg || (!tg.enter && !tg.leave) || !prevSite || !currSite) return false;
+  const prevIn = weatherMatchesEntryGeoScope(entry, prevSite);
+  const currIn = weatherMatchesEntryGeoScope(entry, currSite);
+  return Boolean((tg.enter && !prevIn && currIn) || (tg.leave && prevIn && !currIn));
+}
+
+function weatherIsBlockedByUniqueWindow(entry, recentWeatherFloors) {
+  const win = Number(entry?.uniqueWindowFloors ?? weatherSpecOf(entry).pool?.uniqueWindowFloors ?? entry?.admission?.uniqueWindowFloors ?? 0);
+  if (!(win > 0) || !Array.isArray(recentWeatherFloors) || !recentWeatherFloors.length) return false;
+  const slice = recentWeatherFloors.slice(0, win);
+  return slice.some(f => f && (f.sp === entry.name || f.ls === entry.name || (Array.isArray(f.loreFull) && f.loreFull.includes(entry.name))));
+}
+
 function buildPlanCandidate(entry, probability, channel, blocked, chased, weight) {
   return { entry, probability: Math.max(0, probability), channel, isBlacklisted: blocked, isChased: chased, weight };
 }
@@ -952,7 +1013,7 @@ function appendPlanCandidate(out, entry, probability, channel, chasedSet, blackl
   out.push(buildPlanCandidate(entry, probability, channel, blocked, chased, weight));
 }
 
-function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames) {
+function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames, planOpts) {
   const empty = { channel: 'macro', candidates: [], disaster: null };
   const applies=d=>{
     const entry=loreCatalog?.byName?.[d.name];
@@ -975,6 +1036,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   const candidates = [];
   const isBlocked = n => Boolean(blacklistSet && blacklistSet.has(n));
   const isChased = n => Boolean(chasedSet && chasedSet.has(n) && !isBlocked(n) && !(mutedSet && mutedSet.has(n)));
+  const recentFloors = planOpts?.recentWeatherFloors || null;
   let remaining = 1;
   const addStep = (entry, odds) => {
     if (!entry || !weatherCanSample(entry) || mutedSet?.has(entry.name) || isManaResonanceConflict(entry, cel, globalNames) || odds <= 0) return;
@@ -983,8 +1045,23 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
     remaining *= (1 - odds);
   };
   const byName = loreCatalog.byName || {};
-  const steps = Object.values(byName).filter(weatherCanSample).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
+  if (planOpts?.previousLocation && planOpts?.currentLocation) {
+    for (const e of Object.values(byName)) {
+      if (remaining <= 0) break;
+      if (!e || e.disabled || !weatherCanSample(e) || mutedSet?.has(e.name) || weatherIsBlockedByUniqueWindow(e, recentFloors)) continue;
+      const channel = weatherSpecOf(e).pool?.channel;
+      const isMacroChannel = channel === 'macro' || ((!channel || channel === 'auto') && ['region', 'celestial', 'mana'].includes(e.tier));
+      if (!isMacroChannel || isManaResonanceConflict(e, cel, globalNames)) continue;
+      if (weatherMatchesTransitionGuarantee(e, planOpts.previousLocation, planOpts.currentLocation)) {
+        appendPlanCandidate(candidates, e, remaining, 'macro', chasedSet, blacklistSet, mutedSet);
+        remaining = 0;
+      }
+    }
+  }
+  const steps = Object.values(byName).filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors)).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
   for(const [e,step] of steps){
+    if(remaining<=0)break;
+    if(candidates.some(c=>c.entry.name===e.name))continue;
     if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)
       || step.requiresEnabled&&(!byName[step.requiresEnabled]||byName[step.requiresEnabled].disabled) || step.requireJustCleared&&!base.justCleared) continue;
@@ -1006,7 +1083,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
       const channel = weatherSpecOf(e).pool?.channel;
       return channel === 'macro' || ((!channel || channel === 'auto') && ['region', 'celestial', 'mana'].includes(e.tier));
     })
-    .filter(e => weatherCanSample(e) && !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
+    .filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
   if (pool.length) {
     const hasChased = pool.some(e => chasedSet && chasedSet.has(e.name) && !isBlocked(e.name));
     const allBlocked = pool.every(e => isBlocked(e.name));
@@ -1026,18 +1103,32 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   return { channel: 'macro', candidates, disaster: null, totalProbability: cursor };
 }
 
-function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet, audit = false) {
+function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet, audit = false, planOpts = null) {
   const result = { channel: 'local', candidates: [] };
   if (!locInfo || !locInfo.isOutdoor || locInfo.sanctuary || !loreCatalog || !loreCatalog.enabled) return result;
   const excl = excludeNames instanceof Set ? excludeNames : new Set(Array.isArray(excludeNames) ? excludeNames : (excludeNames ? [excludeNames] : []));
+  const recentFloors = planOpts?.recentWeatherFloors || null;
   const tiers = loreCatalog.enabledByTier;
   const entries = (tiers.grace || []).concat(tiers.sovereign || [], tiers.micro || [], tiers.region || [], tiers.celestial || [], tiers.mana || []);
-  const eligible = entries.filter(e => weatherCanSample(e) && !excl.has(e.name) && !mutedSet?.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
   const channelOf = entry => {
     const channel = weatherSpecOf(entry).pool?.channel;
     if (channel && channel !== 'auto') return channel;
     return entry.tier === 'micro' ? 'local_micro' : ['grace', 'sovereign'].includes(entry.tier) ? 'local_rare' : 'macro';
   };
+  if (planOpts?.previousLocation && planOpts?.currentLocation) {
+    const transitionLocal = entries.find(e => !e.disabled && weatherCanSample(e) && !excl.has(e.name) && !mutedSet?.has(e.name)
+      && !weatherIsBlockedByUniqueWindow(e, recentFloors)
+      && ['local_rare', 'local_micro'].includes(channelOf(e))
+      && weatherMatchesTransitionGuarantee(e, planOpts.previousLocation, planOpts.currentLocation));
+    if (transitionLocal) {
+      appendPlanCandidate(result.candidates, transitionLocal, 1, 'local', chasedSet, blacklistSet, mutedSet, 1);
+      result.candidates[0].start = 0;
+      result.candidates[0].end = 1;
+      result.totalProbability = 1;
+      return result;
+    }
+  }
+  const eligible = entries.filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !excl.has(e.name) && !mutedSet?.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
   if (audit) result.excluded = entries.filter(entry => excl.has(entry.name) && weatherCanSample(entry) && !mutedSet?.has(entry.name)
     && ['local_rare', 'local_micro'].includes(channelOf(entry)) && matchEntryCondition(entry, locInfo.region, dt, base, axes, cel, locInfo, false))
     .map(entry => ({ id: entry.entryId ?? entry.name, name: entry.name, reason: '已由大区天象抽中（局部池防重抽）' }));

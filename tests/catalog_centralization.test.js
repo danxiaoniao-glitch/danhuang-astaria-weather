@@ -38,7 +38,14 @@ test('all catalog modules load and expose central static values', () => {
   assert.equal(signals.PHENO_SLOT_LABELS.heat, '炽暖');
   assert.equal(environment.SANCTUARY_TEXT_DEFAULTS.securityCue, '结界内平静');
   assert.deepEqual(Object.keys(titles).sort(), [
+    'BRIDGE_BOOK_NAME',
+    'BRIDGE_ENTRY_NAME',
+    'LEGACY_BRIDGE_BOOK_NAME',
+    'LEGACY_BRIDGE_ENTRY_NAME',
     'WORLDBOOK_MANAGED_KEYS',
+    'extractBridgeSlotVarKey',
+    'isBridgeEntry',
+    'isStandaloneBridgeBookName',
     'isStructuredWorldbookTitle',
     'readWorldbookPackFirstLineHeader',
     'readWorldbookRowTitle',
@@ -46,7 +53,12 @@ test('all catalog modules load and expose central static values', () => {
     'worldbookHasManagedKey'
   ]);
   assert.ok(Array.isArray(titles.WORLDBOOK_MANAGED_KEYS) && Object.isFrozen(titles.WORLDBOOK_MANAGED_KEYS));
-  for (const name of Object.keys(titles).filter(key => key !== 'WORLDBOOK_MANAGED_KEYS')) {
+  const stringKeys = new Set(['BRIDGE_BOOK_NAME', 'BRIDGE_ENTRY_NAME', 'LEGACY_BRIDGE_BOOK_NAME', 'LEGACY_BRIDGE_ENTRY_NAME']);
+  for (const name of stringKeys) {
+    assert.equal(typeof titles[name], 'string', name);
+    assert.ok(titles[name].length > 0, name);
+  }
+  for (const name of Object.keys(titles).filter(key => key !== 'WORLDBOOK_MANAGED_KEYS' && !stringKeys.has(key))) {
     assert.equal(typeof titles[name], 'function', name);
   }
 });

@@ -135,7 +135,7 @@ test('direct harvest HTML card (翠扇铁线蕨 × 1) unlocks and unmasks 铁线
     const matState = api.domains.getEvaluatedState('material');
     const fernRow = matState.plants.find(r => r.entryId === fern.id);
     assert.ok(fernRow, '铁线蕨 is in the local plant pool at 塌岸外围巡林哨卡');
-    assert.equal((fernRow.probability * 100).toFixed(2), '22.03');
+    assert.equal((fernRow.probability * 100).toFixed(2), '3.33');
     assert.equal(api.codex.getDomainCodex('plant').unlocked[fern.id], undefined);
     assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[fern.id], false);
 

@@ -106,7 +106,7 @@ const { poolAdmResolve, poolAdmParseGeo, poolAdmMonths, poolAdmPeriods } = requi
 const { inspectWorldbookCompatibility } = require('./versioning');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
 const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields } = require('./lorePack');
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
+const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
 
 
 
@@ -202,13 +202,32 @@ function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(S
 const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现日期 星期 时刻 出现时间 现象组 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
 for (const key of '出现大区 出现子区 出现城市-区域 出现城市/区域 出现地貌 栖息地貌 栖息地 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
-const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态']);
+const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态', '转区必现']);
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material'],书籍:['book','book']};
 const loreW3BookHeaderKeys = new Set(['编号', '外号', '状态', '背后的故事']);
 const loreW3BookIndentKeys = new Set(['稀有权重', '关联词']);
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
-const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频率', '生态频度', '生态族']);
+const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '转区必现', '生态定位', '生态频率', '生态频度', '生态族']);
+
+function loreScannerParseTransitionGuarantee(rawValue) {
+  const clean = String(rawValue ?? '').normalize('NFKC').trim();
+  if (!clean || /^(?:无|没有|不启用|关闭|none|false|-|—)$/iu.test(clean)) return null;
+  const tokens = clean.split(/[、,，/／|｜+\s]+/u).map(s => s.trim()).filter(Boolean);
+  let enter = false;
+  let leave = false;
+  let unknown = false;
+  for (const tok of tokens) {
+    if (tok === '进入') enter = true;
+    else if (tok === '离开') leave = true;
+    else if (tok === '进出' || tok === '进入与离开') { enter = true; leave = true; }
+    else unknown = true;
+  }
+  if (unknown || (!enter && !leave)) {
+    return { valid: false, error: `无法识别转区必现配置「${clean}」（仅支持 进入、离开）`, value: null };
+  }
+  return { valid: true, value: Object.freeze({ enter, leave }) };
+}
 const loreW3AcquisitionSections = new Set(['获取与生长环境', '获取与保存方式']);
 const loreW3UsageSections = new Set(['特性与用途', '特性', '用途']);
 const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
@@ -362,7 +381,7 @@ function w3ReadDossier(raw) {
 }
 
 function classifyWorldbookEntry(raw, options) {
-  if(!raw||typeof raw!=='object'||loreGeoMetadataOnly(raw))return null;
+  if(!raw||typeof raw!=='object'||loreGeoMetadataOnly(raw)||isBridgeEntry(raw))return null;
   const content=String(raw.content||'');
   if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
   const originalTitle=readWorldbookRowTitle(raw);
@@ -487,8 +506,8 @@ function readLoreDossier(body, domain, name, naturalSplit) {
     const m = entry.key ? { 1: ' '.repeat(entry.indent || 0), 2: entry.key, 3: entry.value || '' } : null;
     if (m && (key == null || afterCategory || m[1].length <= indent)) {
       key = m[2]; indent = m[1].length;
-      // Actual weather books start with 自然天象-流星雨: etc.; generated phenomenon drafts with 名称:.
-      if (first && !m[3].trim() && isNamedShell(key)) {
+      // Actual weather books start with 自然天象-流星雨: etc. (optionally preceded by top-level 编号/手记); generated phenomenon drafts with 名称:.
+      if ((first || m[1].length === 0) && !m[3].trim() && isNamedShell(key)) {
         key = undefined; afterCategory = domain === 'weather'; publicLines.push(line); continue;
       }
       const fieldIndent=split.sections[0]?.indent??0;
@@ -835,10 +854,10 @@ function parseLoreEntries(rawEntries, opts) {
   const scanWarnings = [];
 
   for (const raw of list) {
-    if (!raw || loreGeoMetadataOnly(raw)) continue;
+    if (!raw || loreGeoMetadataOnly(raw) || isBridgeEntry(raw)) continue;
     // Executable host event emitters are automation, not drawable dossiers.
     const source = String(raw.content || '');
-    if (/^\s*<%[_=]?/.test(source) && !/^\s*<%#\s*astaria-rules\b/.test(source) && /^\s*(?:<event>|$)/.test(source.replace(/<%[\s\S]*?%>/g,''))) continue;
+    if (/^\s*<%[_=-]?/.test(source) && !/^\s*<%#\s*astaria-rules\b/.test(source) && /^\s*(?:<event>|$)/.test(source.replace(/<%[\s\S]*?%>/g,''))) continue;
     const title = readWorldbookRowTitle(raw);
     const disabled = raw.disable === true || raw.enabled === false;
     const normalizedDlcTitle = worldbookDlcTitle(title);
@@ -951,7 +970,13 @@ function parseLoreEntries(rawEntries, opts) {
     const dossierScope=compiledDossier?.geo?.dossierScope || w3Entity?.geoScope;
     const v2GeoScope=!authoredGeo&&!explicitRegions&&!explicitSubRegions&&dossierScope?.declared?dossierScope:null;
     const cadence = Object.fromEntries(loreScannerAdmissionFields.map(key => [key, w3Entity?.fields?.[key] || fields[key] || extractField(body, [key])]));
+    const rawTransitionText = w3Entity?.fields?.['转区必现'] || w3Dossier.fields['转区必现'] || fields['转区必现'] || extractField(body, ['转区必现']);
+    const parsedTransition = loreScannerParseTransitionGuarantee(rawTransitionText);
     const scheduleErrors = [];
+    if (parsedTransition && !parsedTransition.valid) {
+      const line = w3Dossier.records?.['转区必现']?.line || 1;
+      scheduleErrors.push({ code: 'INVALID_TRANSITION_GUARANTEE', severity: 'error', line, fieldPath: '转区必现', message: `第 ${line} 行：${parsedTransition.error}` });
+    }
     if (rule.time?.appearTime && !rule.time.appearTime.valid) {
       for (const err of (rule.time.appearTime.errors || [{ fieldPath: rule.time.appearTime.fieldPath || '出现日期', error: rule.time.appearTime.error }])) {
         const line = w3Dossier.records?.[err.fieldPath]?.line || 1;
@@ -963,15 +988,26 @@ function parseLoreEntries(rawEntries, opts) {
     if (admission.poolEligible === false) {
       rule.pool = { ...rule.pool, randomEligible: false };
       delete rule.pool.priorityStep;
-    } else if (admission.scheduleKind === 'guaranteed_scene') {
-      rule.pool = { ...rule.pool, guaranteedScene: true, priorityStep: { order: 0, baseOdds: 1, chasedOdds: 1, blockedOdds: 1 } };
+      delete rule.pool.transitionGuarantee;
+    } else {
+      if (admission.scheduleKind === 'guaranteed_scene') {
+        rule.pool = {
+          ...rule.pool,
+          guaranteedScene: true,
+          ...(admission.uniqueWindowFloors > 0 ? { uniqueWindowFloors: admission.uniqueWindowFloors } : {}),
+          priorityStep: { order: 0, baseOdds: 1, chasedOdds: 1, blockedOdds: 1 }
+        };
+      }
+      if (parsedTransition?.valid && parsedTransition.value) {
+        rule.pool = { ...rule.pool, transitionGuarantee: parsedTransition.value };
+      }
     }
     const mergedDiagnostics = [...(hasNatural ? authored.diagnostics : []), ...scheduleErrors];
     const aliases = loreScannerAliases(raw, name, sceneFields);
     const rec = {
       ...(geoScope?{geoScope}:{}),
-      ...(w3Entity?{admission,scheduleKind:admission.scheduleKind,allowedMonths:rule.time.months||[],excludedMonths:rule.time.excludedMonths||[],allowedPeriods:rule.time.periods||[],biomeIds:w3Entity.rule?.biomeIds||[],occultProperty:fields['性质与神秘学定性']||null}:{}),
-      ...(!w3Entity&&admission.scheduleKind==='guaranteed_scene'?{scheduleKind:'guaranteed_scene'}:{}),
+      ...(w3Entity?{admission,scheduleKind:admission.scheduleKind,...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{}),allowedMonths:rule.time.months||[],excludedMonths:rule.time.excludedMonths||[],allowedPeriods:rule.time.periods||[],biomeIds:w3Entity.rule?.biomeIds||[],occultProperty:fields['性质与神秘学定性']||null}:{}),
+      ...(!w3Entity&&admission.scheduleKind==='guaranteed_scene'?{scheduleKind:'guaranteed_scene',...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{})}:{}),
       ...(v2GeoScope?{v2GeoScope}:{}),
       ...(hasNatural||mergedDiagnostics.length?{diagnostics:mergedDiagnostics}:{}),
       entryId: w3Entity?.w3Id || name,
@@ -1017,7 +1053,7 @@ function parseLoreEntries(rawEntries, opts) {
   };
   // Keep the archival source inventory available without changing legacy JSON fingerprints.
   Object.defineProperty(result, 'environmentText', { value:opts?.environmentText ?? readWorldbookEnvironmentText(list) });
-  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw)))), enumerable: false });
+  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && !isBridgeEntry(raw) && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw)))), enumerable: false });
   Object.defineProperty(result, 'scanWarnings', { value: scanWarnings, enumerable: false });
   return result;
 }

@@ -112,7 +112,16 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     return domainFrozenDto(result);
   }
   const policyFor = pools.getPoolPolicy;
-  const syncInjectionBridge = () => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled);
+  const syncInjectionBridge = (opts = null) => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled, opts);
+  async function unbindLegacyBridgeBooksRuntime() {
+    const res = await injection.unbindLegacyBridgeBooks(h);
+    if (res?.ok) {
+      await refreshCatalog(true);
+      STATE.bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
+      publishApi?.(['version', 'catalog']);
+    }
+    return domainFrozenDto(res);
+  }
   const pendingNearDomainCleanup = new Set();
 
   const { authoring, clearCreatureProjection, registerExtension, unregisterExtension, flushExtensions,
@@ -166,6 +175,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       environment: { ...environment.environmentMethods(operations), ...presentation.views },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
+        unbindLegacyBridgeBooks: unbindLegacyBridgeBooksRuntime,
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
@@ -1199,7 +1209,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
-        const bridgeResult = await syncInjectionBridge();
+        const bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
         STATE.bridgeResult = bridgeResult;
         publishApi(['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear']);
@@ -1224,13 +1234,15 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         if (turn.preSendStamp) lastPreSendAudit = turn.preSendStamp;
         try { turnAuditFormatterLog(turn.auditReport); } catch { /* Console diagnostics do not affect a committed turn. */ }
       }
-      const bridgeResult = await syncInjectionBridge();
+      const bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       const previousBridge = STATE.bridgeResult;
       STATE.bridgeResult = bridgeResult;
       const prevBridgeBroken = Boolean(previousBridge && previousBridge.ok === false && previousBridge.reason && previousBridge.reason !== 'no_api');
       const curBridgeBroken = Boolean(bridgeResult && bridgeResult.ok === false && bridgeResult.reason && bridgeResult.reason !== 'no_api');
-      if (prevBridgeBroken !== curBridgeBroken || (previousBridge && prevBridgeBroken && previousBridge.reason !== bridgeResult.reason)) {
+      const prevLingering = (previousBridge?.lingeringBridgeBooks || []).join('|');
+      const curLingering = (bridgeResult?.lingeringBridgeBooks || []).join('|');
+      if (prevBridgeBroken !== curBridgeBroken || (previousBridge && prevBridgeBroken && previousBridge.reason !== bridgeResult.reason) || prevLingering !== curLingering || Boolean(bridgeResult?.unboundLegacyBooks?.length)) {
         await refreshCatalog(true);
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       }

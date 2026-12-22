@@ -261,7 +261,7 @@ function createMasterControlCodexPage(ctx) {
       input: UI.modCodexInputButton !== false
     };
     const wbRep = verState.wbReport || {};
-    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.hasWorldbookUpdate ? 1 : 0}|${verState.worldbookUpdateHint || ''}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${verState.worldbookUpdateHint || ''}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
     const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
@@ -530,6 +530,9 @@ function createMasterControlCodexPage(ctx) {
         ${wbRep.detailMessage
           ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>`
           : (verState.worldbookUpdateHint ? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(verState.worldbookUpdateHint)}</div>` : '')}
+        ${wbRep.duplicateBridgeWarning
+          ? `<div class="aw-ver-hint" data-aw-bridge-dup-warn="1" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><span>${esc(wbRep.duplicateBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
+          : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:calc(11px * var(--aw-font-scale, 1));opacity:0.8">目标版本</label>
@@ -894,6 +897,32 @@ function createMasterControlCodexPage(ctx) {
         ev.stopPropagation();
         if (disableUpdateFn) disableUpdateFn();
         UI.cdnStatusMsg = '已切回本地内置脚本（刷新后不再联网检测）';
+        renderMaster(true);
+      };
+    }
+    const unbindBridgeBtn = mp.querySelector('[data-aw-unbind-legacy-bridge]');
+    if (unbindBridgeBtn) {
+      unbindBridgeBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const unbindFn = opts.api?.injection?.unbindLegacyBridgeBooks || opts.unbindLegacyBridgeBooks;
+        if (typeof unbindFn !== 'function') {
+          UI.cdnStatusMsg = '当前环境不支持自动解绑，请在酒馆世界书设置中取消全局绑定旧同步书';
+          renderMaster(true);
+          return;
+        }
+        try {
+          const res = await unbindFn();
+          if (!isActiveContinuation()) return;
+          if (res && res.ok) {
+            const names = Array.isArray(res.unboundBooks) && res.unboundBooks.length ? res.unboundBooks.join(' / ') : '旧同步世界书';
+            UI.cdnStatusMsg = `已从全局世界书解绑：${names}`;
+          } else {
+            UI.cdnStatusMsg = '未能自动解绑旧同步书，请在酒馆世界书设置中手动取消勾选';
+          }
+        } catch (e) {
+          if (!isActiveContinuation()) return;
+          UI.cdnStatusMsg = '解绑失败：' + (e && e.message ? e.message : '请在酒馆世界书设置中手动取消勾选');
+        }
         renderMaster(true);
       };
     }

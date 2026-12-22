@@ -3,7 +3,14 @@
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
 const { expandWorldbookPackRows } = require('./lorePack');
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
+const {
+  worldbookDlcTitle,
+  readWorldbookRowTitle,
+  worldbookHasManagedKey,
+  isBridgeEntry,
+  isStandaloneBridgeBookName,
+  extractBridgeSlotVarKey
+} = require('./catalog/worldbookTitleCatalog');
 
 const SCRIPT_VERSION = '2.2.3';
 const WORLDBOOK_VERSION = '2.2.0';
@@ -119,13 +126,6 @@ function isOverviewTitle(title, rawEntry) {
 
 const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
 
-function isBridgeEntry(rawEntry) {
-  if (!rawEntry || typeof rawEntry !== 'object') return false;
-  const nm = readWorldbookRowTitle(rawEntry);
-  const wb = String(rawEntry._world || rawEntry.world || '').trim();
-  return nm === '前端天象同步注入' || wb === '阿斯塔利亚天象同步';
-}
-
 function inspectWorldbookCompatibility(rawEntries, opts) {
   const o = opts || {};
   const scriptSem = parseSemVer(o.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
@@ -160,7 +160,7 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     if (!dlc && !worldbookHasManagedKey(raw)) continue;
     if (!disabled && ver) enabledVersions.set(ver.raw, ver);
     const innerName = (dlc ? dlc[1] : title.replace(/^(?:\[[^\]]+\]\s*)+/u, '')).trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');
-    if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端天象同步注入' || innerName === '七曜星辰与群星司职总则') continue;
+    if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端同步注入' || innerName === '前端天象同步注入' || innerName === '七曜星辰与群星司职总则') continue;
     if (!dlc && !/\S\s*[:：]/.test(String(raw.content || ''))) continue;
     loreEntries.push({ raw, disabled, ver, title });
   }
@@ -183,8 +183,32 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
   let statusLabel = '与脚本匹配';
   let detailMessage = '';
 
-  const bridgeDisabled = bridgeEntries.length > 0 && enabledBridge.length === 0;
-  const bridgeMissingHint = o.bridgeResult && o.bridgeResult.ok === false && o.bridgeResult.reason && o.bridgeResult.reason !== 'no_api';
+  const mergedBridgeEntries = bridgeEntries.filter(x => !isStandaloneBridgeBookName(x.raw._world || x.raw.world || ''));
+  const standaloneBridgeEntries = bridgeEntries.filter(x => isStandaloneBridgeBookName(x.raw._world || x.raw.world || ''));
+  const enabledMergedBridge = mergedBridgeEntries.filter(x => !x.disabled);
+  const enabledStandaloneBridge = standaloneBridgeEntries.filter(x => !x.disabled);
+  const weatherBridgeEntry = bridgeEntries.find(x => {
+    const vk = extractBridgeSlotVarKey(x.raw);
+    if (vk === 'astaria_weather_inject') return true;
+    const nm = readWorldbookRowTitle(x.raw);
+    return nm === '前端天象同步注入' || nm === '前端同步注入' || /\[(?:前端同步注入|前端天象同步注入)\]/u.test(nm);
+  });
+  const staticMergedPartialDisabled = !o.bridgeResult && mergedBridgeEntries.length > 0 && mergedBridgeEntries.some(x => x.disabled);
+  const bridgeDisabled = bridgeEntries.length > 0 && (
+    enabledBridge.length === 0
+    || Boolean(weatherBridgeEntry && weatherBridgeEntry.disabled && !enabledBridge.some(x => extractBridgeSlotVarKey(x.raw) === 'astaria_weather_inject'))
+    || staticMergedPartialDisabled
+  );
+  const bridgeMissingHint = Boolean(o.bridgeResult && o.bridgeResult.ok === false && o.bridgeResult.reason && o.bridgeResult.reason !== 'no_api');
+  const duplicateBridgeBooks = Array.from(new Set([
+    ...(o.bridgeResult?.lingeringBridgeBooks || []),
+    ...(enabledMergedBridge.length > 0
+      ? enabledStandaloneBridge.map(x => String(x.raw._world || x.raw.world || '').trim()).filter(Boolean)
+      : [])
+  ]));
+  const duplicateBridgeWarning = duplicateBridgeBooks.length > 0
+    ? `检测到主世界书已内置同步槽位，请解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」以避免重复注入。`
+    : '';
 
   if (overviewEntries.length === 0 && loreEntries.length === 0) {
     status = 'wb_missing';
@@ -238,7 +262,7 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     } else if (bridgeDisabled || bridgeMissingHint) {
       status = 'wb_partial_disabled';
       statusLabel = '注入桥接未开启';
-      detailMessage = '「阿斯塔利亚天象同步 / 前端天象同步注入」未开启，请启用以保证天象注入生效。';
+      detailMessage = '「阿斯塔利亚同步 / 前端同步注入」未完整开启，请启用同步注入条目以保证世界推演注入生效。';
       anomalies.push(detailMessage);
     } else if (isUnversionedLegacy) {
       if (minWbSem && compareSemVer(minWbSem, '1.6.0') >= 0) {
@@ -278,7 +302,8 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     enabledOverviewCount: enabledOverview.length,
     loreCount: loreEntries.length,
     enabledLoreCount: enabledLore.length,
-    bridgeDisabled
+    bridgeDisabled,
+    ...(duplicateBridgeBooks.length ? { duplicateBridgeBooks, duplicateBridgeWarning } : {})
   };
 }
 
@@ -593,6 +618,7 @@ module.exports = {
   deriveWorldbookVersion,
   resolveRemoteVersionsFromTags,
   extractEntryVersion,
+  isBridgeEntry,
   inspectWorldbookCompatibility,
   readRemoteTagsCache,
   fetchRemoteVersionTags,
