@@ -1,5 +1,5 @@
 {
-  "count": 56,
+  "count": 70,
   "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants",
   "items": [
     {
@@ -449,6 +449,118 @@
       "file": "056.webp",
       "bytes": 121284,
       "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/056.webp"
+    },
+    {
+      "id": "057",
+      "name": "止血车前",
+      "sourceFilename": "057_止血车前.webp",
+      "file": "057.webp",
+      "bytes": 153256,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/057.webp"
+    },
+    {
+      "id": "058",
+      "name": "真话草",
+      "sourceFilename": "058_真话草.webp",
+      "file": "058.webp",
+      "bytes": 109562,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/058.webp"
+    },
+    {
+      "id": "059",
+      "name": "三叶草",
+      "sourceFilename": "059_三叶草.webp",
+      "file": "059.webp",
+      "bytes": 74858,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/059.webp"
+    },
+    {
+      "id": "060",
+      "name": "四叶草",
+      "sourceFilename": "060_四叶草.webp",
+      "file": "060.webp",
+      "bytes": 81350,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/060.webp"
+    },
+    {
+      "id": "061",
+      "name": "金甘菊",
+      "sourceFilename": "061_金甘菊.webp",
+      "file": "061.webp",
+      "bytes": 161216,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/061.webp"
+    },
+    {
+      "id": "062",
+      "name": "冰薄荷",
+      "sourceFilename": "062_冰薄荷.webp",
+      "file": "062.webp",
+      "bytes": 181472,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/062.webp"
+    },
+    {
+      "id": "063",
+      "name": "明芯水草",
+      "sourceFilename": "063_明芯水草.webp",
+      "file": "063.webp",
+      "bytes": 138206,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/063.webp"
+    },
+    {
+      "id": "064",
+      "name": "水银叶",
+      "sourceFilename": "064_水银叶.webp",
+      "file": "064.webp",
+      "bytes": 52578,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/064.webp"
+    },
+    {
+      "id": "065",
+      "name": "眠叶木",
+      "sourceFilename": "065_眠叶木.webp",
+      "file": "065.webp",
+      "bytes": 231306,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/065.webp"
+    },
+    {
+      "id": "066",
+      "name": "风信铃",
+      "sourceFilename": "066_风信铃.webp",
+      "file": "066.webp",
+      "bytes": 91074,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/066.webp"
+    },
+    {
+      "id": "067",
+      "name": "提灯莓果",
+      "sourceFilename": "067_提灯莓果.webp",
+      "file": "067.webp",
+      "bytes": 196798,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/067.webp"
+    },
+    {
+      "id": "068",
+      "name": "熄灯莓果",
+      "sourceFilename": "068_熄灯莓果.webp",
+      "file": "068.webp",
+      "bytes": 106862,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/068.webp"
+    },
+    {
+      "id": "069",
+      "name": "奶香菇",
+      "sourceFilename": "069_奶香菇.webp",
+      "file": "069.webp",
+      "bytes": 94428,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/069.webp"
+    },
+    {
+      "id": "070",
+      "name": "冬青藤",
+      "sourceFilename": "070_冬青藤.webp",
+      "file": "070.webp",
+      "bytes": 115522,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/070.webp"
     }
   ]
 }

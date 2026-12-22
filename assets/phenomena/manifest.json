@@ -1,0 +1,30 @@
+{
+  "count": 3,
+  "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/phenomena",
+  "items": [
+    {
+      "id": "081",
+      "name": "不落辉光",
+      "sourceFilename": "081_不落辉光.webp",
+      "file": "081.webp",
+      "bytes": 147670,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/phenomena/081.webp"
+    },
+    {
+      "id": "082",
+      "name": "火线分天",
+      "sourceFilename": "082_火线分天.webp",
+      "file": "082.webp",
+      "bytes": 186190,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/phenomena/082.webp"
+    },
+    {
+      "id": "083",
+      "name": "山行",
+      "sourceFilename": "083_山行.webp",
+      "file": "083.webp",
+      "bytes": 164402,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/phenomena/083.webp"
+    }
+  ]
+}

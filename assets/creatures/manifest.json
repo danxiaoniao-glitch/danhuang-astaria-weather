@@ -1,5 +1,5 @@
 {
-  "count": 77,
+  "count": 78,
   "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures",
   "items": [
     {
@@ -617,6 +617,14 @@
       "file": "077.webp",
       "bytes": 83394,
       "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/077.webp"
+    },
+    {
+      "id": "078",
+      "name": "哆咩",
+      "sourceFilename": "078_哆咩.webp",
+      "file": "078.webp",
+      "bytes": 80890,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/078.webp"
     }
   ]
 }

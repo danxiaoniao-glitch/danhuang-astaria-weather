@@ -1,5 +1,5 @@
 {
-  "count": 30,
+  "count": 70,
   "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books",
   "items": [
     {
@@ -241,6 +241,326 @@
       "file": "030.webp",
       "bytes": 80298,
       "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/030.webp"
+    },
+    {
+      "id": "031",
+      "name": "划着壳向远方",
+      "sourceFilename": "031_划着壳向远方.webp",
+      "file": "031.webp",
+      "bytes": 117802,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/031.webp"
+    },
+    {
+      "id": "032",
+      "name": "甜麦与小锡兵",
+      "sourceFilename": "032_甜麦与小锡兵.webp",
+      "file": "032.webp",
+      "bytes": 153456,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/032.webp"
+    },
+    {
+      "id": "033",
+      "name": "静悄悄的雪夜",
+      "sourceFilename": "033_静悄悄的雪夜.webp",
+      "file": "033.webp",
+      "bytes": 86776,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/033.webp"
+    },
+    {
+      "id": "034",
+      "name": "毛绒球山谷",
+      "sourceFilename": "034_毛绒球山谷.webp",
+      "file": "034.webp",
+      "bytes": 127710,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/034.webp"
+    },
+    {
+      "id": "035",
+      "name": "太阳，慢一点！",
+      "sourceFilename": "035_太阳，慢一点！.webp",
+      "file": "035.webp",
+      "bytes": 135982,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/035.webp"
+    },
+    {
+      "id": "036",
+      "name": "星空落进了水池",
+      "sourceFilename": "036_星空落进了水池.webp",
+      "file": "036.webp",
+      "bytes": 114448,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/036.webp"
+    },
+    {
+      "id": "037",
+      "name": "鹅妈妈的冬夜摇篮",
+      "sourceFilename": "037_鹅妈妈的冬夜摇篮.webp",
+      "file": "037.webp",
+      "bytes": 104998,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/037.webp"
+    },
+    {
+      "id": "038",
+      "name": "洄游",
+      "sourceFilename": "038_洄游.webp",
+      "file": "038.webp",
+      "bytes": 98312,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/038.webp"
+    },
+    {
+      "id": "039",
+      "name": "云上少女",
+      "sourceFilename": "039_云上少女.webp",
+      "file": "039.webp",
+      "bytes": 82172,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/039.webp"
+    },
+    {
+      "id": "040",
+      "name": "阿斯塔利亚搭车客指南",
+      "sourceFilename": "040_阿斯塔利亚搭车客指南.webp",
+      "file": "040.webp",
+      "bytes": 96328,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/040.webp"
+    },
+    {
+      "id": "041",
+      "name": "死前必去的1000个地方",
+      "sourceFilename": "041_死前必去的1000个地方.webp",
+      "file": "041.webp",
+      "bytes": 107710,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/041.webp"
+    },
+    {
+      "id": "042",
+      "name": "全种族禁忌与礼仪",
+      "sourceFilename": "042_全种族禁忌与礼仪.webp",
+      "file": "042.webp",
+      "bytes": 84134,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/042.webp"
+    },
+    {
+      "id": "043",
+      "name": "全种族脏话大百科",
+      "sourceFilename": "043_全种族脏话大百科.webp",
+      "file": "043.webp",
+      "bytes": 72430,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/043.webp"
+    },
+    {
+      "id": "044",
+      "name": "高天第十二音",
+      "sourceFilename": "044_高天第十二音.webp",
+      "file": "044.webp",
+      "bytes": 71234,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/044.webp"
+    },
+    {
+      "id": "045",
+      "name": "人类扮演指南",
+      "sourceFilename": "045_人类扮演指南.webp",
+      "file": "045.webp",
+      "bytes": 59916,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/045.webp"
+    },
+    {
+      "id": "046",
+      "name": "高人与矮人",
+      "sourceFilename": "046_高人与矮人.webp",
+      "file": "046.webp",
+      "bytes": 125878,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/046.webp"
+    },
+    {
+      "id": "047",
+      "name": "龙族求偶指南",
+      "sourceFilename": "047_龙族求偶指南.webp",
+      "file": "047.webp",
+      "bytes": 110964,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/047.webp"
+    },
+    {
+      "id": "048",
+      "name": "不死族的养生之道",
+      "sourceFilename": "048_不死族的养生之道.webp",
+      "file": "048.webp",
+      "bytes": 119684,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/048.webp"
+    },
+    {
+      "id": "049",
+      "name": "神真的存在吗",
+      "sourceFilename": "049_神真的存在吗.webp",
+      "file": "049.webp",
+      "bytes": 66012,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/049.webp"
+    },
+    {
+      "id": "050",
+      "name": "魔王每年被打败一次，真的是因为菜吗？",
+      "sourceFilename": "050_魔王每年被打败一次，真的是因为菜吗？.webp",
+      "file": "050.webp",
+      "bytes": 125684,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/050.webp"
+    },
+    {
+      "id": "051",
+      "name": "黄衣之王",
+      "sourceFilename": "051_黄衣之王.webp",
+      "file": "051.webp",
+      "bytes": 77284,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/051.webp"
+    },
+    {
+      "id": "052",
+      "name": "梦日记",
+      "sourceFilename": "052_梦日记.webp",
+      "file": "052.webp",
+      "bytes": 81222,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/052.webp"
+    },
+    {
+      "id": "053",
+      "name": "岁月史书",
+      "sourceFilename": "053_岁月史书.webp",
+      "file": "053.webp",
+      "bytes": 225474,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/053.webp"
+    },
+    {
+      "id": "054",
+      "name": "死灵之书",
+      "sourceFilename": "054_死灵之书.webp",
+      "file": "054.webp",
+      "bytes": 93916,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/054.webp"
+    },
+    {
+      "id": "055",
+      "name": "信风讯",
+      "sourceFilename": "055_信风讯.webp",
+      "file": "055.webp",
+      "bytes": 159512,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/055.webp"
+    },
+    {
+      "id": "056",
+      "name": "金枝",
+      "sourceFilename": "056_金枝.webp",
+      "file": "056.webp",
+      "bytes": 54830,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/056.webp"
+    },
+    {
+      "id": "057",
+      "name": "银或灰之月",
+      "sourceFilename": "057_银或灰之月.webp",
+      "file": "057.webp",
+      "bytes": 55394,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/057.webp"
+    },
+    {
+      "id": "058",
+      "name": "黑童话",
+      "sourceFilename": "058_黑童话.webp",
+      "file": "058.webp",
+      "bytes": 110578,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/058.webp"
+    },
+    {
+      "id": "059",
+      "name": "读了就会死的书",
+      "sourceFilename": "059_读了就会死的书.webp",
+      "file": "059.webp",
+      "bytes": 41092,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/059.webp"
+    },
+    {
+      "id": "060",
+      "name": "读了就会死的书？",
+      "sourceFilename": "060_读了就会死的书？.webp",
+      "file": "060.webp",
+      "bytes": 114828,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/060.webp"
+    },
+    {
+      "id": "061",
+      "name": "地蛆说",
+      "sourceFilename": "061_地蛆说.webp",
+      "file": "061.webp",
+      "bytes": 103846,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/061.webp"
+    },
+    {
+      "id": "062",
+      "name": "女皇的贴身男仆",
+      "sourceFilename": "062_女皇的贴身男仆.webp",
+      "file": "062.webp",
+      "bytes": 119436,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/062.webp"
+    },
+    {
+      "id": "063",
+      "name": "女皇的贴身女仆",
+      "sourceFilename": "063_女皇的贴身女仆.webp",
+      "file": "063.webp",
+      "bytes": 124020,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/063.webp"
+    },
+    {
+      "id": "064",
+      "name": "高等魔法基础",
+      "sourceFilename": "064_高等魔法基础.webp",
+      "file": "064.webp",
+      "bytes": 124034,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/064.webp"
+    },
+    {
+      "id": "065",
+      "name": "如何假装自己很有文化",
+      "sourceFilename": "065_如何假装自己很有文化.webp",
+      "file": "065.webp",
+      "bytes": 102240,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/065.webp"
+    },
+    {
+      "id": "066",
+      "name": "孤独大陆·世界美食指南",
+      "sourceFilename": "066_孤独大陆：世界美食指南.webp",
+      "file": "066.webp",
+      "bytes": 108174,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/066.webp"
+    },
+    {
+      "id": "067",
+      "name": "没被发现就不算偷",
+      "sourceFilename": "067_没被发现就不算偷.webp",
+      "file": "067.webp",
+      "bytes": 35050,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/067.webp"
+    },
+    {
+      "id": "068",
+      "name": "卡拉什利亚斯长歌",
+      "sourceFilename": "068_卡拉什利亚斯长歌.webp",
+      "file": "068.webp",
+      "bytes": 134448,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/068.webp"
+    },
+    {
+      "id": "069",
+      "name": "系羽与沉月",
+      "sourceFilename": "069_系羽与沉月.webp",
+      "file": "069.webp",
+      "bytes": 108342,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/069.webp"
+    },
+    {
+      "id": "070",
+      "name": "雾底",
+      "sourceFilename": "070_雾底.webp",
+      "file": "070.webp",
+      "bytes": 85362,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/070.webp"
     }
   ]
 }

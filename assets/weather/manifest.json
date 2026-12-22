@@ -1,0 +1,30 @@
+{
+  "count": 3,
+  "baseUrl": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/weather",
+  "items": [
+    {
+      "id": "057",
+      "name": "焚天巨影",
+      "sourceFilename": "057_焚天巨影.webp",
+      "file": "057.webp",
+      "bytes": 188414,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/weather/057.webp"
+    },
+    {
+      "id": "064",
+      "name": "映天",
+      "sourceFilename": "064_映天.webp",
+      "file": "064.webp",
+      "bytes": 299588,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/weather/064.webp"
+    },
+    {
+      "id": "103",
+      "name": "无雾净海之月",
+      "sourceFilename": "103_无雾净海之月.webp",
+      "file": "103.webp",
+      "bytes": 189484,
+      "url": "https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/weather/103.webp"
+    }
+  ]
+}
