@@ -17,7 +17,7 @@ const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, evaluateUpdate
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent,
   saveBookShopIntent, clearBookShopIntent, loadPureChassisMode, loadBlacklist, loadMutedPool } = require('./storageAdapter');
-const { CREATURE_BASE_FRAGMENT_KEYS, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT } = require('./creatures');
+const { CREATURE_BASE_FRAGMENT_KEYS, BOOKS_INFO_RULE_TEXT, hasDisclosureLockedSections } = require('./creatures');
 const { buildCreaturePrompt, buildNearCreaturePrompt, appendCreatureDisclosureRule, hasCreatureLockedSections,
   resolveQuestAssistantLastConsumedSig, computeQuestAssistantCommissionState } = require('./creaturePool');
 const { bookCatalogContentMode, bookCatalogIsPurchasable, getBookIssueStatus, selectBookBinding } = require('./bookCatalog');
@@ -235,7 +235,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   function stripConsumedCreatureNearBlocks(rawPrompt) {
     if (!rawPrompt) return '';
     let stripped = rawPrompt.replace(
-      /\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[仅用已列情报|\[规则:|- 被动提及|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
+      /\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[仅用已列情报|\[已列外均未知|\[未知项保持|\[未验证项保持|\[规则:|- 被动提及|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
       ''
     );
     if (!hasCreatureLockedSections(stripped)) {
@@ -251,7 +251,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       /\n?\[植物近距观察 · 已观察外观与生长形态\]\n[\s\S]*?(?=\n(?:- 【|\[生态远景候选\]|\[天象\/现象伴生风物|\[玩家指定(?:本轮)?引入线索\]|引用边界[:：]|\[图鉴渐进披露规则\]|<\/world_materials>))/g,
       ''
     );
-    if (!stripped.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)) {
+    if (!hasDisclosureLockedSections(stripped)) {
       stripped = stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`, '');
     }
     const hasContent = /- 【|\[生态远景候选\]|\[植物近距观察/.test(stripped);

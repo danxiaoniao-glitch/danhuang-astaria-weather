@@ -99,8 +99,9 @@ test('plant magic flavor survives disclosure while an occult fragment needs both
   const wake = (occultEnabled, litKeys) => prompt([plant], { occultEnabled, userText: '找流纹苔',
     resolveNarrativeAccess: () => ({ unlocked: true, litKeys }) });
   const rumor = wake(true, []);
-  assert.match(rumor.text, /公开传闻: 叶背有魔力微光；仅限耳闻/);
-  assert.doesNotMatch(rumor.text, /汁液富含魔力|正式定性丙|性质与神秘学定性/);
+  assert.match(rumor.text, /公开传闻: 叶背有魔力微光（未在场仅作耳闻，勿编造未知项）/);
+  assert.match(rumor.text, /- 未解锁小标题（.*）：外观特征 \/ 特性与用途/);
+  assert.doesNotMatch(rumor.text, /禁报<books_info>|汁液富含魔力|正式定性丙|性质与神秘学定性/);
   const keys = ['appearance', 'usage', 'occultProperty'];
   const off = wake(false, keys);
   const on = wake(true, keys);

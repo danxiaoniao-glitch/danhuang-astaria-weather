@@ -31,7 +31,7 @@ test('daily and news turns inject a bounded, named background without a random o
     assert.equal(text.split(marker).length, 2);
     assert.equal(vars.astaria_inject_material.text, '');
     assert.deepEqual(woke(vars), []);
-    assert.match(text, /仅供告示板\/酒桌\/委托\/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>\/<books_info>/);
+    assert.match(text, /仅供告示\/酒桌\/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>\/<books_info>/);
     assert.doesNotMatch(text, /当地植株|切面参考|xerophytic_volcanic|、无、|近郊·大陆外海岸线地区与近海/);
     const rows = api.domains.getEvaluatedState('material').plantRumorRows;
     assert.equal(rows.length, count);
@@ -77,8 +77,11 @@ test('four named monsters plus a plant deliver 2+1 inside the default 800-token 
   assert.ok(estimateTextTokens(passive) + estimateTextTokens(material) <= 800);
   assert.match(passive, /北境淳朴民生保持着奇妙的共生默契/);
   assert.match(passive, /云帆信鸥.*解锁:名未\/貌未\n- 公开传闻：Tier 2；.*关联材料：信鸥脱落云羽、鸥鸣骨/);
+  assert.match(passive, /- 未解锁小标题（.*）：.*外观特征/);
   assert.match(material, /迷迭香.*解锁:名未\/貌未/);
-  for (const forbidden of [BOOKS_INFO_LOCKED_SECTION_TEXT, BOOKS_INFO_RULE_TEXT, '、无、', '海岸、海洋、空域、城镇、圣地']) assert.ok(!(text + material).includes(forbidden));
+  assert.match(material, /- 未解锁小标题（.*）：.*外观特征/);
+  assert.equal((text + material).split(BOOKS_INFO_RULE_TEXT).length - 1, 1);
+  for (const forbidden of [BOOKS_INFO_LOCKED_SECTION_TEXT, '不出<books_info>', '禁报<books_info>', '、无、', '海岸、海洋、空域、城镇、圣地']) assert.ok(!(text + material).includes(forbidden));
   for (const row of delivery.receipts) {
     const entry = api.domains.getCatalog(row.ref.subkind === 'plant' ? 'material' : 'creature').all
       .find(item => (item.codexId || item.id) === row.ref.entryId);
@@ -97,7 +100,8 @@ test('simultaneous far sightings beat named wakes; accepted wakes beat a fresh b
   assert.match(text, /^元素\|余烬跳火\|尚未解锁\|解锁:名未\/貌未$/m);
   assert.equal(state.virtualGreenLight.creatureText, text);
   assert.match(material, /植物\|远植-[a-z0-9]+\|[^|]+；切面参考:[^|]+\|尚未解锁\|解锁:名未\/貌未/);
-  assert.doesNotMatch(material, /血根草|药用|特性与用途|剥开|烘烤|xerophytic_volcanic/);
+  assert.doesNotMatch(material, /血根草|药用|剥开|烘烤|xerophytic_volcanic/);
+  assert.doesNotMatch(material.split('- 【植物｜夜莺草】')[0], /特性与用途/);
   const key = plantRemoteKey(state.plantFar);
   const monster = api.domains.getCatalog('creature').all.find(row => row.name === '余烬跳火');
   const parsed = parseWorldAppearAndBooksInfoTags(`<world_appear>${monster.name}</world_appear><world_appear>${key}</world_appear><books_info>${key}|外观特征</books_info>`, [monster, state.plantFar]);

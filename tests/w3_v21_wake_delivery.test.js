@@ -276,8 +276,13 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   const card = () => vars.astaria_creature_codex[id];
   const say = (role, message) => messages.push({ role, message });
   const sync = () => runtime.syncLatest(false);
-  const lockedTitles = prompt => prompt.split('\n').filter(line => line.endsWith(`：${BOOKS_INFO_LOCKED_SECTION_TEXT}`)).map(line => line.split('：')[0]);
-  const titles = entry => lockedTitles(formatDisclosureFragmentLines(entry.fragments, [], item => item.text).join('\n'));
+  const parsePromptLockedTitles = prompt => {
+    const colonRows = prompt.split('\n').filter(line => line.endsWith(`：${BOOKS_INFO_LOCKED_SECTION_TEXT}`)).map(line => line.split('：')[0]);
+    const inlineRow = prompt.split('\n').map(line => line.trim()).find(line => line.startsWith('- 未解锁小标题（'));
+    const inlineTitles = inlineRow ? inlineRow.slice(inlineRow.indexOf('）：') + 2).split(' / ').map(part => part.trim()).filter(Boolean) : [];
+    return [...colonRows, ...inlineTitles];
+  };
+  const titles = entry => parsePromptLockedTitles(formatDisclosureFragmentLines(entry.fragments, [], item => item.text).join('\n'));
 
   say('assistant', '<analysis><gametxt>苍白寻狩虎</gametxt></analysis><gametxt>他提起亮闪闪幻菌。</gametxt>');
   assert.ok(!creature.aliases.includes('河鳄'), 'v2.1.2 no longer declares this nickname');
@@ -285,22 +290,24 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   await runtime.syncLatest(false, { skipCodex: true });
   assert.match(creatureText(), /深水河鳄（传闻局部认知/);
   assert.match(creatureText(), /解锁:名未\/貌未/);
-  assert.doesNotMatch(creatureText(), /苍白寻狩虎/);
+  assert.doesNotMatch(creatureText(), /苍白寻狩虎|不出<books_info>/);
+  assert.doesNotMatch(plantText(), /禁报<books_info>/);
   assert.equal(card(), undefined, 'pre-send does not commit discovery');
-  assert.deepEqual(lockedTitles(creatureText()), []);
-  assert.deepEqual(lockedTitles(plantText()), []);
-  // Build the subsequent physical observation from the actual catalog's locked titles, never from a rumor.
-  const creatureTitles = titles(creature);
-  const plantTitles = titles(plant);
-  assert.equal(creatureTitles.length, creature.fragments.length);
+  const creatureOpenFragments = creature.fragments.filter(fragment => fragment.key !== 'occultProperty');
+  const creatureTitles = parsePromptLockedTitles(creatureText());
+  const plantTitles = parsePromptLockedTitles(plantText());
+  assert.deepEqual(creatureTitles, titles({ fragments: creatureOpenFragments }));
+  assert.deepEqual(plantTitles, titles(plant));
+  assert.equal(creatureTitles.length, creatureOpenFragments.length);
   assert.equal(plantTitles.length, plant.fragments.length);
   assert.ok(creatureTitles.includes('外观特征'));
+  assert.ok(plantTitles.includes('外观特征'));
   assert.match(plantText(), /解锁:名未\/貌未/);
   assert.match(plantText(), /公开传闻/);
   const disclosure = (entry, titles) => `<books_info>${entry.name}|${titles.join('|')}</books_info>`;
   assert.deepEqual(parseWorldAppearAndBooksInfoTags(disclosure(creature, creatureTitles), [creature]).booksInfo.map(row => row.key),
-    creature.fragments.map(fragment => fragment.key));
-  assert.ok(!`${creatureText()}\n${plantText()}`.includes(BOOKS_INFO_RULE_TEXT));
+    creatureOpenFragments.map(fragment => fragment.key));
+  assert.equal(`${creatureText()}\n${plantText()}`.split(BOOKS_INFO_RULE_TEXT).length - 1, 1);
 
   say('assistant', '先看看四周。');
   await sync();
@@ -324,7 +331,7 @@ test('real monster and plant blue lights commit base knowledge, then replay prec
   say('assistant', disclosure(creature, creatureTitles.filter(title => !some.includes(title))));
   await sync();
   const all = api.codex.getDomainCodex('creature').fragmentLights[id].encounter;
-  assert.equal(Object.keys(all).length, creature.fragments.length);
+  assert.equal(Object.keys(all).length, creatureOpenFragments.length);
   assert.equal(all.appearance, 4);
   say('user', '复述深水河鳄和亮闪闪幻菌。');
   say('assistant', '继续。');
@@ -565,3 +572,99 @@ test('a real 清泉涌现 pick stages one bounded causal card and journal entry 
   await runtime.syncLatest(false);
   assert.equal(vars.astaria_domain_material_journal.length, 1);
 });
+
+test('passive zero-lit wake plus manual_cue (告诉正文) and silent_ask (问正文) break the books_info deadlock without leaking secrets and roll back cleanly', async () => {
+  const { runtime, vars, messages } = await wakeRuntimeFixture();
+  const api = runtime.astariaApi;
+  await api.store.setWakeQuotaConfig({ companionMaxPerTurn: 0, greenLightCooldownTurns: 0, greenLightTokenBudget: 2400 });
+  const smallMonster = api.domains.getCatalog('creature').all.find(entry => entry.admission?.channel === 'companion' && entry.fragments?.length >= 4)
+    || api.domains.getCatalog('creature').all.find(entry => entry.name === '深水河鳄');
+  const targetPlant = api.domains.getCatalog('material').plants.find(entry => entry.name === '暗影颠茄');
+  assert.ok(smallMonster && targetPlant);
+  const monsterId = smallMonster.codexId;
+  const hiddenDrop = smallMonster.fragments.find(f => f.group === 'drop');
+  const hiddenAbility = smallMonster.fragments.find(f => f.group === 'ability');
+  const hiddenPlantUsage = targetPlant.fragments.find(f => f.key === 'usage');
+
+  // 1. Pure full-name mention -> zero-lit passive blue light has locked titles + BOOKS_INFO_RULE_TEXT, zero "不出<books_info>" and zero secret leakage
+  messages.push({ role: 'assistant', message: '旅店外风声微凉。' });
+  await runtime.syncLatest(false);
+  messages.push({ role: 'user', message: `我听说附近有${smallMonster.name}，还打听了${targetPlant.name}。` });
+  await runtime.syncLatest(false, { skipCodex: true });
+  const passiveCreatureWire = vars.astaria_creature_inject.text;
+  const passiveMaterialWire = vars.astaria_inject_material.text;
+  assert.match(passiveCreatureWire, new RegExp(`\\[生灵：${smallMonster.name}（传闻局部认知）\\] 解锁:名未/貌未`));
+  assert.match(passiveCreatureWire, /- 未解锁小标题（.*）：.*外观特征/);
+  assert.match(passiveCreatureWire, /【图鉴解锁态】勿在正文\/<gametxt>\/面板预泄未验证项/);
+  assert.doesNotMatch(passiveCreatureWire, /不出<books_info>/);
+  assert.match(passiveMaterialWire, new RegExp(`【植物｜${targetPlant.name}】`));
+  assert.match(passiveMaterialWire, /- 未解锁小标题（.*）：.*外观特征/);
+  assert.doesNotMatch(passiveMaterialWire, /禁报<books_info>/);
+  assert.equal((passiveCreatureWire + '\n' + passiveMaterialWire).split(BOOKS_INFO_RULE_TEXT).length - 1, 1, 'shared BOOKS_INFO_RULE_TEXT injected once across slots');
+  if (hiddenDrop?.text) assert.ok(!passiveCreatureWire.includes(hiddenDrop.text), 'never leaks hidden drop prose');
+  if (hiddenAbility?.text) assert.ok(!passiveCreatureWire.includes(hiddenAbility.text), 'never leaks hidden ability prose');
+  if (hiddenPlantUsage?.text) {
+    const firstUsageClause = hiddenPlantUsage.text.split(/[\n；。]/).map(s => s.trim()).find(s => s.length >= 6 && !s.includes(':'));
+    if (firstUsageClause) assert.ok(!passiveMaterialWire.includes(firstUsageClause), 'never leaks hidden plant usage');
+  }
+
+  // Assistant replies with pure hearsay (no <books_info>) -> wake recorded (unlocked: true, imageUnmasked: false, 0 lit fragments)
+  messages.push({ role: 'assistant', message: '酒保只是笑着摆手说自己也只听过名字。' });
+  await runtime.syncLatest(false);
+  assert.deepEqual(vars.astaria_creature_codex[monsterId], { msgId: 3, imageUnmasked: false });
+  assert.equal(api.codex.getDomainCodex('creature').imageUnmasked[monsterId], false);
+  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[targetPlant.id], false);
+
+  // 2. Player clicks 「告诉正文」 (manual_cue, no question) on BOTH woken zero-lit monster and plant -> delivered (NOT dropped as 无有效正文描述!) with BOOKS_INFO_RULE_TEXT
+  assert.equal(api.injection.queueNextTurnCue({ domain: 'creature', subkind: 'monster', entryId: monsterId }).ok, true);
+  assert.equal(api.injection.queueNextTurnCue({ domain: 'creature', subkind: 'plant', entryId: targetPlant.id }).ok, true);
+  messages.push({ role: 'user', message: '我蹲下来把草丛里探头的小家伙抱起来仔细看。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  const manualCueWire = vars.astaria_inject_material.text;
+  assert.match(manualCueWire, new RegExp(`【魔物｜${smallMonster.name}】`));
+  assert.match(manualCueWire, new RegExp(`【植物｜${targetPlant.name}】`));
+  assert.match(manualCueWire, /- 未解锁小标题（.*）：.*外观特征/);
+  assert.ok(manualCueWire.includes(BOOKS_INFO_RULE_TEXT), 'manual_cue injects BOOKS_INFO_RULE_TEXT when locked headings exist');
+  assert.match(manualCueWire, /\[玩家指定引入线索\] 顺剧情自然引入，勿生硬罗列。/);
+  assert.doesNotMatch(manualCueWire, /品级:未明｜分类:未明/);
+
+  // Assistant witnesses appearance in-scene and emits <books_info> -> lights appearance and unmasks silhouette!
+  const appTitle = smallMonster.fragments.find(f => f.key === 'appearance')?.label || '外观特征';
+  messages.push({ role: 'assistant', message: `<gametxt>你抱起它看清了模样。<books_info>${smallMonster.name}|${appTitle}\n${targetPlant.name}|外观特征</books_info></gametxt>` });
+  await runtime.syncLatest(false);
+  assert.equal(api.codex.getDomainCodex('creature').imageUnmasked[monsterId], true);
+  assert.equal(api.codex.getDomainCodex('creature').fragmentLights[monsterId].encounter.appearance, 5);
+  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[targetPlant.id], true);
+  assert.equal(api.codex.getDomainCodex('plant').sectionFloors[targetPlant.id].appearance, 5);
+
+  // 3. Player clicks 「问正文」 (silent_ask) on partially-lit monster -> preserves public grade/category, emits lit appearance + remaining locked titles + unlock clause
+  assert.equal(api.injection.queueNextTurnCue({
+    domain: 'creature', subkind: 'monster', entryId: monsterId,
+    question: `我轻轻挠了挠${smallMonster.name}，观察它的习性反应。`,
+    directive: '仅当当前场景条件允许时自然披露。'
+  }).ok, true);
+  messages.push({ role: 'user', message: '继续观察怀里的小家伙。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  const silentAskWire = vars.astaria_inject_material.text;
+  assert.match(silentAskWire, new RegExp(`【魔物｜${smallMonster.name}】.*解锁:名已/貌已`));
+  assert.doesNotMatch(silentAskWire, /品级:未明｜分类:未明/);
+  assert.match(silentAskWire, /【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。若本轮在场亲眼验证了某未解锁小标题表现，应随文声明<books_info>解锁。/);
+  assert.ok(silentAskWire.includes(BOOKS_INFO_RULE_TEXT));
+
+  messages.push({ role: 'assistant', message: `<gametxt>它抖了抖身子展现出独特习性。<books_info>${smallMonster.name}|生态与习性</books_info></gametxt>` });
+  await runtime.syncLatest(false);
+  assert.equal(api.codex.getDomainCodex('creature').fragmentLights[monsterId].encounter.ecology, 7);
+
+  // 4. Floor rollback (floor <= cutoff) cleanly reverts ecology, then appearance/unmask, then wake!
+  messages.splice(6);
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.equal(api.codex.getDomainCodex('creature').fragmentLights[monsterId].encounter.ecology, undefined);
+  assert.equal(api.codex.getDomainCodex('creature').imageUnmasked[monsterId], true);
+
+  messages.splice(4);
+  await runtime.syncLatest(false, { skipCodex: true });
+  assert.equal(api.codex.getDomainCodex('creature').imageUnmasked[monsterId], false);
+  assert.deepEqual(api.codex.getDomainCodex('creature').fragmentLights[monsterId].encounter, {});
+  assert.equal(api.codex.getDomainCodex('plant').imageUnmasked[targetPlant.id], false);
+});
+

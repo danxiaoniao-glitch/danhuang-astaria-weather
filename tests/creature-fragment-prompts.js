@@ -1,5 +1,5 @@
-const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS, extractPublicAppearance, plantRemoteKey, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines } = require('../src/creatures');
-const { computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent, buildCreatureEcologySlice, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureSelectRemoteHook, buildWorldAppearPrompt, hasCreatureLockedSections, appendCreatureDisclosureRule } = require('../src/creaturePool');
+const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS, extractPublicAppearance, plantRemoteKey, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, formatDisclosureFragmentLines, disclosureFragmentTitle } = require('../src/creatures');
+const { createCreatureDomain, computeCreaturePool, buildCreaturePrompt, buildCreatureBluePrompt, appendCreatureBlueLines, buildCreatureDirectory, hasCreatureApproachIntent, buildCreatureEcologySlice, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureSelectRemoteHook, buildWorldAppearPrompt, hasCreatureLockedSections, appendCreatureDisclosureRule } = require('../src/creaturePool');
 const { estimateTextTokens } = require('../src/bridge');
 const { CREATURE_ECOLOGY_DYNAMIC_MATRIX, CREATURE_FRAGMENT_FIELDS, SEASON_NAMES } = require('../src/catalog/creatureEcologyCatalog');
 const { resolveLocation } = require('../src/regions');
@@ -85,9 +85,9 @@ function register(test, assert) {
     assert.match(front, /自然魔物-犬科 · 第二层级 \| 体型：肩高1.5m \| 栖息地：凛风雪原密林暗记/);
     assert.match(front, /- 外形：.*冰晶骨刺/);
     assert.match(front, /- 已明维度：无/);
-    assert.match(front, /严禁在正文\/<gametxt>\/面板剧透未解锁\(\?\?\?\)或照抄后台底稿。/);
-    assert.match(front, /【前台可见事实】（正文仅限已点亮项）/);
-    assert.match(front, /- 未解锁小标题（保持 \?\?\?；仅当场验证后按小标题声明<books_info>）：核心定义 \/ 生命本质 \/ 生态与习性 \/ 驯养与用途 \/ 能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(front, /勿在正文\/<gametxt>\/面板预泄未验证项\(\?\?\?\)或照抄后台底稿；现场验证项按披露规则解锁。/);
+    assert.match(front, /【前台可见事实】（已点亮可直接引用；未验证项勿预泄）/);
+    assert.match(front, /- 未解锁小标题（保持 \?\?\? 勿编造；当场验证表现后按小标题报<books_info>）：核心定义 \/ 生命本质 \/ 生态与习性 \/ 驯养与用途 \/ 能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
     assert.doesNotMatch(front, /定位暗记|本质暗记|习性暗记|冰脊突刺|霜脊髓|幼崽可|逐项索引/);
     assert.match(back, /- 未亮底稿：生命本质：隐性本质暗记｜核心定义：某种定位暗记｜生态与习性：此处存放隐性习性暗记｜未亮能力：\[寒息吐纳\] 呼出冻气迟缓目标 \| \[冰脊突刺\] 背刺格挡暗记/);
     assert.doesNotMatch(back, /霜脊髓|冰晶骨刺|肩高1\.5m|密林暗记/);
@@ -135,7 +135,7 @@ function register(test, assert) {
   });
 
   test('Disclosure rules require actual locked headings, preserve the multiline protocol and never duplicate', () => {
-    assert.match(BOOKS_INFO_RULE_TEXT, /仅当场验证本轮生物\/植物卡未解锁项的具体表现后随文声明（口头提及或耳闻不算），勿编造、勿转述未知或重复已解锁。\n<books_info>\n条目名\|准确小标题\n<\/books_info>$/);
+    assert.match(BOOKS_INFO_RULE_TEXT, /本轮角色亲眼见到\/当场验证某未解锁小标题表现时，应随文声明解锁（口头提及\/耳闻不算；勿编造未知或重复已亮）：\n<books_info>\n条目名\|准确小标题\n<\/books_info>$/);
     assert.ok(estimateTextTokens(BOOKS_INFO_RULE_TEXT) <= 100);
     const fragments = [{ key: 'appearance', label: '外观特征', text: '圆叶' }, { key: 'definition', label: '核心定义', text: '隐藏设定' }];
     assert.deepEqual(formatDisclosureFragmentLines(fragments, ['appearance'], part => part.text),
@@ -153,22 +153,32 @@ function register(test, assert) {
     const [entry] = parseCreatureEntries([fixture]);
     assert.equal(buildCreaturePrompt(null, pair), '');
     const mention = litKeys => buildCreaturePrompt(null, pair, { mentions: [{ entry, litKeys }] });
+    const zero = mention([]);
+    const zeroBlueOnly = appendCreatureDisclosureRule(appendCreatureBlueLines('', [buildCreatureBluePrompt(entry, [], { unlocked: false })]));
+    for (const sample of [zero, zeroBlueOnly]) {
+      assert.match(sample, /\[生灵：霜脊白狼（传闻局部认知）\] 解锁:名/);
+      assert.match(sample, /- 公开传闻：Tier 2；某种定位暗记/);
+      assert.match(sample, /- 未解锁小标题（未知=\?\?\?）：核心定义 \/ 生命本质 \/ 外观特征 \/ 体型 \/ 出现地貌 \/ 生态与习性 \/ 驯养与用途 \/ 能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
+      assert.ok(sample.includes(BOOKS_INFO_RULE_TEXT));
+      assert.match(sample, /【图鉴解锁态】勿在正文\/<gametxt>\/面板预泄未验证项\(\?\?\?\)/);
+      assert.doesNotMatch(sample, /不出<books_info>|禁报<books_info>|本质暗记|冰晶骨刺|肩高1\.5m|密林暗记|习性暗记|幼崽可|寒息吐纳|冰脊突刺|霜脊髓/);
+    }
     const seven = [...CREATURE_BASE_FRAGMENT_KEYS, 'definition', 'ecology', 'taming', 'ability_0'];
     const partial = mention([...seven, 'definition', 'bogus']);
     assert.match(partial, /传闻局部认知/);
     assert.match(partial, /■ 霜脊白狼 \| 自然魔物-犬科 \| Tier 2/);
     assert.match(partial, /能力: \[寒息吐纳\] 呼出冻气迟缓目标 \| \?\?\?\(余1项\)/);
     assert.match(partial, /材料: \?\?\?\(余1种\)/);
-    assert.match(partial, /\[仅用已列情报；\?\?\? 原样保持，勿脑补\]/);
-    assert.match(partial, /- 被动提及：仅谈资\/见闻，勿凭空在场。/);
-    assert.match(partial, /- 未解锁小标题（未知=\?\?\?，问及仍未知）：生命本质 \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(partial, /\[已列外均未知\(\?\?\?\)勿编造；在场验证项按披露规则解锁\]/);
+    assert.match(partial, /- 被动提及：未在场仅作谈资\/见闻，勿凭空刷出。/);
+    assert.match(partial, /- 未解锁小标题（未知=\?\?\?）：生命本质 \/ 能力（第2项） \/ 材料价值（第1项）/);
     assert.doesNotMatch(partial, /叙事许可/);
     assert.doesNotMatch(partial, /已摸透|本质暗记|冰脊突刺|霜脊髓|【后台建模参考】|尚未解锁（当前图鉴未知/);
     const groupsOnlyUnknown = mention([...seven.filter(key => key !== 'ability_0'), 'nature']);
-    assert.match(groupsOnlyUnknown, /- 未解锁小标题（未知=\?\?\?，问及仍未知）：能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(groupsOnlyUnknown, /- 未解锁小标题（未知=\?\?\?）：能力（第1项） \/ 能力（第2项） \/ 材料价值（第1项）/);
     const eighty = mention([...seven, 'nature']);
     assert.doesNotMatch(eighty, /已摸透|冰脊突刺|霜脊髓|尚未解锁（当前图鉴未知/);
-    assert.match(eighty, /- 未解锁小标题（未知=\?\?\?，问及仍未知）：能力（第2项） \/ 材料价值（第1项）/);
+    assert.match(eighty, /- 未解锁小标题（未知=\?\?\?）：能力（第2项） \/ 材料价值（第1项）/);
     const full = mention(entry.fragments.map(fragment => fragment.key));
     assert.match(full, /全量解析100%/);
     assert.match(full, /Tier 2 \[已摸透\]/);
@@ -294,7 +304,7 @@ function register(test, assert) {
     assert.equal(compactPrompt.match(/可选生态池（14类）/g)?.length ?? 0, 0);
     assert.match(compactPrompt, /天气=暴风雪，时段=夜/);
     const prompt = buildRegionalRumorPrompt(rows, { regionId: '北境', subRegionId: '雪原', location: '白港' });
-    assert.match(prompt, /仅供告示板\/酒桌\/委托\/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>\/<books_info>/);
+    assert.match(prompt, /仅供告示\/酒桌\/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>\/<books_info>/);
     assert.doesNotMatch(prompt, /寒息吐纳|冰脊突刺|霜脊髓|炼金主材暗记/);
     const hook = creatureSelectRemoteHook({ codexId: 'wolf', name: '霜脊白狼', distantHook: '在[暴风雪·带伤]: 雪线下有断续拖痕；在[风闻]: 酒桌传来低声警告；普通远影' }, { weatherLabel: '暴风雪', ecologyState: '带伤', localEventNames: [] });
     assert.equal(hook.text, '雪线下有断续拖痕');
@@ -311,7 +321,7 @@ function register(test, assert) {
       regionId: 'solentis', subRegionId: 'solentis_throne', contextText: '新闻与采集背景' });
     const realPrompt = buildRegionalRumorPrompt(realTownRows, { regionId: 'solentis', subRegionId: 'solentis_throne', location: '索伦蒂斯王城', weather: '暴雪', period: '夜' });
     assert.ok(realTownRows.length >= 3 && realTownRows.length <= 4);
-    assert.match(realPrompt, /仅供告示板\/酒桌\/委托\/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>\/<books_info>/);
+    assert.match(realPrompt, /仅供告示\/酒桌\/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>\/<books_info>/);
     assert.doesNotMatch(realPrompt, /公会.{1,3}级|狩猎.{1,3}阶|雇主|近郊·大陆外海岸线地区与近海/);
     assert.equal(realPrompt.match(/可选生态池（14类）/g)?.length ?? 0, 0);
     assert.match(realPrompt, /索伦蒂斯王城/);
@@ -364,8 +374,58 @@ function register(test, assert) {
     assert.match(directory('命定核心自然第六层级名录', 5), /T6: 生物10/);
     const queryOnly = buildCreaturePrompt(null, pair, { query: all });
     assert.ok(queryOnly.includes(all));
-    assert.match(queryOnly, /严禁在正文\/<gametxt>\/面板剧透未解锁\(\?\?\?\)或照抄后台底稿。/);
+    assert.match(queryOnly, /勿在正文\/<gametxt>\/面板预泄未验证项\(\?\?\?\)或照抄后台底稿/);
     assert.doesNotMatch(queryOnly, /远景掠影|近距遭遇|【后台建模参考】|\[图鉴渐进披露规则\]/);
+  });
+
+  test('Companion small monster stays compact on ambient turns but exposes locked books_info headings when directly mentioned by user', () => {
+    const [pet] = parseCreatureEntries([{
+      comment: '[魔物] 酒桶绒绒',
+      content: `酒桶绒绒:
+  生物分类: 魔造魔宠
+  生命层级: 第一层级
+  刷新模式: 伴生
+  出现大区: 全大陆
+  核心定义: 圆滚滚的伴生毛团暗记
+  外观特征: 顶着小木塞的琥珀色绒毛团子
+  体型: 体长0.3m
+  生态与习性: 喜欢钻进空麦酒桶打盹暗记
+  能力:
+    麦香安抚: 散发微甜酒花香让人放松暗记
+  材料价值: 绒绒脱落软毛: 缝制暖手袋暗记`
+    }]);
+    assert.equal(pet.admission.channel, 'companion');
+    const domain = createCreatureDomain();
+    const loc = resolveLocation('索伦蒂斯王城');
+    let hitSeed = null;
+    for (let i = 0; i < 64; i++) {
+      const candidateSeed = `pet-hit-${i}`;
+      const snap = { seed: candidateSeed, location: loc, time: { seasonIndex: 0, month: 4, periodId: 'day', totalDays: 2 }, environment: { seed: candidateSeed, location: loc, time: { seasonIndex: 0, month: 4, periodId: 'day', totalDays: 2 }, ecology: { gateMode: 'city' } } };
+      const out = domain.evaluate({
+        snapshot: snap,
+        turnCtx: { msgId: 2, allowCollect: false, wakeConfig: {}, chat: [{ role: 'user', message: '在街上散步。' }] },
+        history: [], catalog: { all: [pet] }, poolPolicy: { enabled: true, modes: {}, mutedIds: [], global: {} }, journalEvents: [], signalCtx: { occultSystemEnabled: false }
+      });
+      if (out.view.companion.pickedRefs.includes(pet.codexId)) {
+        hitSeed = candidateSeed;
+        const ambient = appendCreatureDisclosureRule(out.promptText);
+        assert.match(ambient, /\[日常伴生风物 · 无害生灵\]/);
+        assert.doesNotMatch(ambient, /未解锁小标题|\[图鉴渐进披露规则\]|麦香安抚|暖手袋暗记/);
+        break;
+      }
+    }
+    assert.ok(hitSeed, 'must find a deterministic seed that rolls the companion creature');
+    const snap = { seed: hitSeed, location: loc, time: { seasonIndex: 0, month: 4, periodId: 'day', totalDays: 2 }, environment: { seed: hitSeed, location: loc, time: { seasonIndex: 0, month: 4, periodId: 'day', totalDays: 2 }, ecology: { gateMode: 'city' } } };
+    const interacted = domain.evaluate({
+      snapshot: snap,
+      turnCtx: { msgId: 2, allowCollect: false, wakeConfig: {}, chat: [{ role: 'user', message: '我把酒桶绒绒抓起来揉揉它的肚皮，仔细观察它！' }] },
+      history: [], catalog: { all: [pet] }, poolPolicy: { enabled: true, modes: {}, mutedIds: [], global: {} }, journalEvents: [], signalCtx: { occultSystemEnabled: false }
+    });
+    const directPrompt = appendCreatureDisclosureRule(interacted.promptText);
+    assert.match(directPrompt, /\[日常伴生风物 · 无害生灵\]/);
+    assert.match(directPrompt, /- 未解锁小标题（未知=\?\?\?；当场互动验证某项表现后报<books_info>）：核心定义 \/ 外观特征 \/ 体型 \/ 生态与习性 \/ 能力（第1项） \/ 材料价值（第1项）/);
+    assert.ok(directPrompt.includes(BOOKS_INFO_RULE_TEXT));
+    assert.doesNotMatch(directPrompt, /伴生毛团暗记|麦酒桶打盹暗记|麦香安抚|暖手袋暗记/);
   });
 }
 

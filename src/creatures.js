@@ -759,18 +759,46 @@ const WORLD_APPEAR_RULE_TEXT = [
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT = [
   '[图鉴渐进披露规则]',
-  '仅当场验证本轮生物/植物卡未解锁项的具体表现后随文声明（口头提及或耳闻不算），勿编造、勿转述未知或重复已解锁。',
+  '本轮角色亲眼见到/当场验证某未解锁小标题表现时，应随文声明解锁（口头提及/耳闻不算；勿编造未知或重复已亮）：',
   '<books_info>',
   '条目名|准确小标题',
   '</books_info>'
 ].join('\n');
 
 const BOOKS_INFO_LOCKED_SECTION_TEXT = '尚未解锁（???）';
+const BOOKS_INFO_LOCKED_TITLES_MARKER = '未解锁小标题';
+const DISCLOSURE_FALLBACK_LABELS = Object.freeze({
+  definition: '核心定义',
+  nature: '生命本质',
+  appearance: '外观特征',
+  size: '体型',
+  habitat: '栖息地',
+  growth: '获取与生长环境',
+  ecology: '生态与习性',
+  taming: '驯养与用途',
+  usage: '特性与用途',
+  occultProperty: '性质与神秘学定性',
+  ability: '能力',
+  drop: '材料价值'
+});
 
 function disclosureFragmentTitle(fragment) {
+  if (!fragment) return '';
   const index = /^(?:ability|drop)_(\d+)$/.exec(fragment.key);
+  const groupKey = index ? (fragment.key.startsWith('ability_') ? 'ability' : 'drop') : fragment.key;
+  const label = fragment.label || DISCLOSURE_FALLBACK_LABELS[groupKey] || fragment.key;
   // Stable, distinct headings that do not give away a hidden ability or drop's name.
-  return index ? `${fragment.label}（第${Number(index[1]) + 1}项）` : fragment.label;
+  return index ? `${label}（第${Number(index[1]) + 1}项）` : label;
+}
+
+function hasDisclosureLockedSections(prompt = '') {
+  const text = String(prompt || '');
+  return text.includes(BOOKS_INFO_LOCKED_SECTION_TEXT) || text.split('\n').some(line => {
+    const trimmed = line.trimStart();
+    return trimmed.startsWith(`- ${BOOKS_INFO_LOCKED_TITLES_MARKER}（`)
+      || trimmed.startsWith(`- 尚${BOOKS_INFO_LOCKED_TITLES_MARKER}（`)
+      || trimmed.startsWith(`${BOOKS_INFO_LOCKED_TITLES_MARKER}（`);
+  });
 }
 
 function formatDisclosureFragmentLines(fragments, litKeys, readText) {
@@ -817,5 +845,6 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   return { worldAppear, booksInfo };
 }
 module.exports = { readEnvironment, evaluateGates, extractPublicAppearance, ecologyPublicFeature, creaturePublicHabitat, plantRemoteKey, resolveCreaturePhysiologyBody, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
-  WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, disclosureFragmentTitle, formatDisclosureFragmentLines,
+  WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, BOOKS_INFO_LOCKED_TITLES_MARKER,
+  disclosureFragmentTitle, hasDisclosureLockedSections, formatDisclosureFragmentLines,
   parseWorldAppearAndBooksInfoTags };

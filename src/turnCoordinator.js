@@ -322,10 +322,12 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
             ...(Array.isArray(bookOut?.shopPickedIds) ? bookOut.shopPickedIds : []),
             ...(bookOut?.shopIntentText && bookOut?.activeIntent?.entryId ? [bookOut.activeIntent.entryId] : [])
           ].filter(Boolean);
+      const explicitCueIds = new Set((nextTurnCues || []).map(cue => cue?.entryId).filter(Boolean));
+      const companionOccupiedRefs = (companion?.pickedRefs || []).filter(id => !explicitCueIds.has(id));
       const occupied = [
         ...localWeather.map(hit => w3EntryRef(catalogs[weatherId]?.byName?.[hit.name], 'weather')),
         w3EntryRef(phenomenon, 'phenology'),
-        ...[...(creature?.revealedIds || []), creature?.distantEntry?.codexId, ...(companion?.pickedRefs || [])]
+        ...[...(creature?.revealedIds || []), creature?.distantEntry?.codexId, ...companionOccupiedRefs]
           .filter(Boolean).map(id => w3EntryRef(creatures.find(row => row.codexId === id), 'creature')),
         ...[...(resources.plantNear || []), resources.plantFar].filter(Boolean)
           .map(entry => w3EntryRef(entry, 'creature', 'plant')),

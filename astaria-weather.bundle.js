@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-520bc752';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-2f6f2f7c';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -9673,15 +9673,42 @@ const WORLD_APPEAR_RULE_TEXT= [
 ].join('\n');
 const BOOKS_INFO_RULE_TEXT= [
 '[图鉴渐进披露规则]',
-'仅当场验证本轮生物/植物卡未解锁项的具体表现后随文声明（口头提及或耳闻不算），勿编造、勿转述未知或重复已解锁。',
+'本轮角色亲眼见到/当场验证某未解锁小标题表现时，应随文声明解锁（口头提及/耳闻不算；勿编造未知或重复已亮）：',
 '<books_info>',
 '条目名|准确小标题',
 '</books_info>'
 ].join('\n');
 const BOOKS_INFO_LOCKED_SECTION_TEXT= '尚未解锁（???）';
+const BOOKS_INFO_LOCKED_TITLES_MARKER= '未解锁小标题';
+const DISCLOSURE_FALLBACK_LABELS= Object.freeze({
+definition:'核心定义',
+nature:'生命本质',
+appearance:'外观特征',
+size:'体型',
+habitat:'栖息地',
+growth:'获取与生长环境',
+ecology:'生态与习性',
+taming:'驯养与用途',
+usage:'特性与用途',
+occultProperty:'性质与神秘学定性',
+ability:'能力',
+drop:'材料价值'
+});
 function disclosureFragmentTitle(fragment){
+if (!fragment) return '';
 const index= /^(?:ability|drop)_(\d+)$/.exec(fragment.key);
-return index? `${fragment.label}（第${Number(index[1]) + 1}项）`:fragment.label;
+const groupKey= index?(fragment.key.startsWith('ability_')? 'ability':'drop'):fragment.key;
+const label= fragment.label|| DISCLOSURE_FALLBACK_LABELS[groupKey]|| fragment.key;
+return index? `${label}（第${Number(index[1]) + 1}项）`:label;
+}
+function hasDisclosureLockedSections(prompt= ''){
+const text= String(prompt|| '');
+return text.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)|| text.split('\n').some(line=>{
+const trimmed= line.trimStart();
+return trimmed.startsWith(`- ${BOOKS_INFO_LOCKED_TITLES_MARKER}（`)
+|| trimmed.startsWith(`- 尚${BOOKS_INFO_LOCKED_TITLES_MARKER}（`)
+|| trimmed.startsWith(`${BOOKS_INFO_LOCKED_TITLES_MARKER}（`);
+});
 }
 function formatDisclosureFragmentLines(fragments,litKeys,readText){
 const lit= new Set(litKeys);
@@ -15379,7 +15406,7 @@ return `- ${row.locationTag|| '本地'}｜${entry.name}｜${tier}｜${feature}${
 });
 return [
 `【区域生态名录·客观背景】（${[place,context].filter(Boolean).join('｜')}）`,
-'边界：仅供告示板/酒桌/委托/点缀，非强制遭遇；勿补写未解锁设定。勿凭名录输出<world_appear>/<books_info>。',
+'边界：仅供告示/酒桌/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>/<books_info>。',
 ...(questAssistant? ['委托对齐：本轮若刷新任务情报板或野外机遇，生态物种与物产优先取材本名录，勿凭空自造同名生态位词条。']:[]),
 ...lines
 ].join('\n');
@@ -15449,12 +15476,26 @@ const pick= list=> list.length? list[Math.floor(rand01(`remote-hook:${entry?.cod
 eventMatch= pick(candidates.event);weatherMatch= pick(candidates.weather);unconditional= pick(candidates.unconditional);
 return{text:eventMatch||weatherMatch||unconditional||fallback,matched:Boolean(eventMatch||weatherMatch||unconditional)};
 }
-function buildCompanionPrompt(rows= [],observe){
-if(!rows.length)return '';
-const lines=rows.map(entry=>`- 【${entry.classification||'伴生生灵'}｜${entry.name||'???'}】（${entry.sizeClass||'常规'}｜常见于当前场景）：${compactCreatureText(entry.fields?.['外形']||entry.fields?.['外观特征']||entry.summary||'一闪而过的自然身影')}`);
+function buildCompanionPrompt(rows= [],observe,{userText= '',lit=()=> [],occultEnabled= true}={}){
+if (!rows.length) return '';
+const input= String(userText|| '').normalize('NFKC');
+const lines= rows.map(entry=>{
+const base= `- 【${entry.classification|| '伴生生灵'}｜${entry.name|| '???'}】（${entry.sizeClass|| '常规'}｜常见于当前场景）：${compactCreatureText(entry.fields?.['外形']|| entry.fields?.['外观特征']|| entry.summary|| '一闪而过的自然身影')}`;
+const directlyMentioned= input&& [entry.name,...(entry.aliases|| [])]
+.some(alias=> alias&& input.includes(String(alias).normalize('NFKC')));
+if (!directlyMentioned) return base;
+const litSet= new Set(lit(entry));
+const lockedTitles= creatureFilterFragments(entry,occultEnabled)
+.filter(item=> !litSet.has(item.key))
+.map(disclosureFragmentTitle)
+.filter(Boolean);
+return lockedTitles.length
+? `${base}\n- ${BOOKS_INFO_LOCKED_TITLES_MARKER}（未知=???；当场互动验证某项表现后报<books_info>）：${lockedTitles.join(' / ')}`
+:base;
+});
 if (observe) rows.forEach((entry,index)=> observe(entry,lines[index]));
 return ['[日常伴生风物 · 无害生灵]',...lines,
-'边界：非敌对遭遇；未主动互动仅点缀1~2句，勿打断主线；未深交勿透隐藏能力或材料价值。'].join('\n');
+'边界：非敌对遭遇；未主动互动仅点缀1~2句，勿打断主线；未深交勿预泄隐藏能力或材料价值。'].join('\n');
 }
 function hasCreatureApproachIntent(text,entry){
 const input= String(text|| '').trim();
@@ -15471,10 +15512,9 @@ return /靠近|接近|走近|凑近|追踪|追查|跟踪|观察|查看|互动|�
 && /身影|剪影|魔物|野兽|生物|怪物|它/.test(clause);
 });
 }
-const CREATURE_PROMPT_RULE= '【图鉴解锁态】严禁在正文/<gametxt>/面板剧透未解锁(???)或照抄后台底稿。';
-const CREATURE_BLUE_RULE= '[仅用已列情报；??? 原样保持，勿脑补]';
-const CREATURE_PASSIVE_BOUNDARY= '- 被动提及：仅谈资/见闻，勿凭空在场。';
-const CREATURE_LOCKED_TITLES_MARKER= '未解锁小标题';
+const CREATURE_PROMPT_RULE= '【图鉴解锁态】勿在正文/<gametxt>/面板预泄未验证项(???)或照抄后台底稿；现场验证项按披露规则解锁。';
+const CREATURE_BLUE_RULE= '[已列外均未知(???)勿编造；在场验证项按披露规则解锁]';
+const CREATURE_PASSIVE_BOUNDARY= '- 被动提及：未在场仅作谈资/见闻，勿凭空刷出。';
 const CREATURE_COMPACT_LABELS={definition:'定位',habitat:'栖息',ecology:'习性',taming:'驯养',occultProperty:'神秘学定性'};
 const CREATURE_COMPACT_GROUPS= [['ability','能力','项'],['drop','材料','种']];
 function compactCreatureText(text){
@@ -15528,12 +15568,12 @@ const backendLines= unlitModeling.length
 return [
 `[生灵：${pair.open}${entry.name}${pair.close}（近距遭遇）]`,
 `解锁:名已/貌${lit.has('appearance')? '已':'未'}`,
-'【前台可见事实】（正文仅限已点亮项）：',
+'【前台可见事实】（已点亮可直接引用；未验证项勿预泄）：',
 `- 基础：${entry.classification|| entry.category} · ${entry.lifeLevel?.text|| '???'} | 体型：${visible('size')} | 栖息地：${visible('habitat')}`,
 `- 外形：${visible('appearance')}`,
 `- 已明维度：${known.join(' | ')|| '无'}`,
 lockedTitles.length
-? `- ${CREATURE_LOCKED_TITLES_MARKER}（保持 ???；仅当场验证后按小标题声明<books_info>）：${lockedTitles.join(' / ')}`
+? `- ${BOOKS_INFO_LOCKED_TITLES_MARKER}（保持 ??? 勿编造；当场验证表现后按小标题报<books_info>）：${lockedTitles.join(' / ')}`
 :'- 未明遮罩：无',
 ...backendLines
 ].join('\n');
@@ -15542,9 +15582,14 @@ function buildCreatureBluePrompt(entry,litKeys,{unlocked= true,publicMaterials= 
 const fragments= creatureFilterFragments(entry,occultEnabled);
 const lit= new Set(litKeys);
 if (!fragments.some(item=> lit.has(item.key))){
-return [`[生灵：${entry.name}（传闻局部认知）] 解锁:名${unlocked? '已':'未'}/貌未`,
+const lockedTitles= fragments.map(disclosureFragmentTitle).filter(Boolean);
+return [
+`[生灵：${entry.name}（传闻局部认知）] 解锁:名${unlocked? '已':'未'}/貌未`,
 `- 公开传闻：${creaturePublicSummary(entry,null,publicMaterials)}`,
-'- 耳闻：能力/弱点/隐藏材料为 ???；不出<books_info>。'].join('\n');
+...(lockedTitles.length
+? [`- ${BOOKS_INFO_LOCKED_TITLES_MARKER}（未知=???）：${lockedTitles.join(' / ')}`]
+:['- 认知边界：深层能力/弱点/隐藏材料保持 ??? 勿编造。'])
+].join('\n');
 }
 const full= fragments.length > 0&& fragments.every(item=> lit.has(item.key));
 const include= item=> lit.has(item.key);
@@ -15560,16 +15605,15 @@ for (const [group,label,unit] of CREATURE_COMPACT_GROUPS){
 const value= formatFragmentGroup(fragments,group,include,unit);
 if (value) lines.push(`${label}: ${value}`);
 }
-const lockedTitles= fragments.filter(item=> !include(item)).map(disclosureFragmentTitle);
+const lockedTitles= fragments.filter(item=> !include(item)).map(disclosureFragmentTitle).filter(Boolean);
 if (lockedTitles.length){
-lines.push(`- ${CREATURE_LOCKED_TITLES_MARKER}（未知=???，问及仍未知）：${lockedTitles.join(' / ')}`);
+lines.push(`- ${BOOKS_INFO_LOCKED_TITLES_MARKER}（未知=???）：${lockedTitles.join(' / ')}`);
 }
 return [
 `[生灵：${entry.name}（${full? '全量解析100%':'传闻局部认知'}）]`,
 `解锁:名${unlocked=== false? '未':'已'}/貌${lit.has('appearance')? '已':'未'}`,
 '- 前台可用设定：',
-...lines,
-...(unlocked=== false? ['- 仅提及，非已近观或在场。']:[])
+...lines
 ].join('\n');
 }
 const CREATURE_QUERY_INTENT= /有哪些|名录|图鉴|查询|检索|打听|查一下|盘点|列表|列出/;
@@ -15672,15 +15716,16 @@ return lines.length? `${WORLD_APPEAR_RULE_TEXT}${remoteRule}\n${lines.join('\n')
 }
 function appendCreatureBlueLines(prompt,lines){
 if (!lines.length) return prompt;
-const rumorsOnly= lines.every(line=> line.includes('\n- 公开传闻：'));
-const text= [rumorsOnly? '':CREATURE_BLUE_RULE,CREATURE_PASSIVE_BOUNDARY,...lines].filter(Boolean).join('\n');
+const text= [CREATURE_BLUE_RULE,CREATURE_PASSIVE_BOUNDARY,...lines].filter(Boolean).join('\n');
 const body= prompt.replace(`\n${BOOKS_INFO_RULE_TEXT}\n</creature_ecology>`,'\n</creature_ecology>');
-return body? body.replace('</creature_ecology>',()=> `${text}\n</creature_ecology>`)
-:`<creature_ecology>\n${rumorsOnly? '':`${CREATURE_PROMPT_RULE}\n`}${text}\n</creature_ecology>`;
+if (!body) return `<creature_ecology>\n${CREATURE_PROMPT_RULE}\n${text}\n</creature_ecology>`;
+const headed= body.includes(CREATURE_PROMPT_RULE)
+? body
+:body.replace('<creature_ecology>\n',()=> `<creature_ecology>\n${CREATURE_PROMPT_RULE}\n`);
+return headed.replace('</creature_ecology>',()=> `${text}\n</creature_ecology>`);
 }
 function hasCreatureLockedSections(prompt= ''){
-return prompt.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)|| prompt.split('\n').some(line=>
-line.startsWith(`- ${CREATURE_LOCKED_TITLES_MARKER}（`)|| line.startsWith(`- 尚${CREATURE_LOCKED_TITLES_MARKER}（`));
+return hasDisclosureLockedSections(prompt);
 }
 function appendCreatureDisclosureRule(prompt){
 return hasCreatureLockedSections(prompt)&& !prompt.includes(BOOKS_INFO_RULE_TEXT)
@@ -15816,7 +15861,7 @@ revealed:Boolean(near|| reveal),litKeys:lit(foreground),mentions:mentions.map(ro
 wildSighting:Boolean(selected&& foreground=== selected&& getCreaturePoolGateMode(snapshot)=== 'wild'&& !creatureCompanionSite(snapshot).human),
 nearDisclosure:additionalNear.map(entry=> buildNearCreaturePrompt(entry,pair,lit(entry),{occultEnabled})).join('\n')
 });
-const pets=buildCompanionPrompt(companion.template,observe&&((entry,text)=> observe(entry,text,'companion_rail')));
+const pets=buildCompanionPrompt(companion.template,observe&&((entry,text)=> observe(entry,text,'companion_rail')),{userText,lit,occultEnabled});
 const{regionId,subRegionId,raw:location}= creatureRumorLocation(snapshot);
 const rumorView= snapshot.environment|| snapshot;
 const rumorTime= rumorView.time|| snapshot.time||{};
@@ -15825,7 +15870,7 @@ weather:rumorView.weather?.label|| rumorView.weather?.name|| rumorView.weatherLa
 period:PERIOD_LABELS[rumorTime.periodId]|| rumorTime.periodId|| rumorTime.period|| ''};
 const rumorExcluded= [foreground,selected,resident,...revealedEntries,...mentions.map(row=> row.entry)]
 .filter(Boolean).map(entry=> entry.codexId);
-const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
+const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${hasCreatureLockedSections(pets)? `${CREATURE_PROMPT_RULE}\n`:''}${pets}\n</creature_ecology>`):wildText;
 const nextScene= revealing?{...scene,revealed:true,revealedAt:Number(msgId)}:scene;
 const view={...journal,rows,guaranteedRefs,companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex},promptText,rumorExcluded,rumorContext:state.enabled? rumorContext:null,poolSummary,cooldownActive,playerTier:tier};
 return{view,enabled:state.enabled,promptText,rumorExcluded,rumorContext:state.enabled? rumorContext:null,...(auditItems&&{auditItems,auditDraws:[auditDraw,...companion.auditDraws,...directoryDraws].filter(Boolean),auditCandidates:companion.auditCandidates}),distantEntry:near|| reveal? null:distant,worldAppearEntry:!near&& !reveal? selected:null,unlocked:journal.unlocked,events,scene:nextScene,pickedId:selected?.codexId,revealedId:reveal? resident.codexId:near?.codexId?? null,revealedIds:revealedEntries.map(entry=> entry.codexId),encounterBand,ecologyMultiplier,environmentModifier};
@@ -18735,7 +18780,7 @@ projectCatalog:bookPoolProjectCatalog
 const W3_CUE_VAR= 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER= '[风物与设定参考 · 按需唤醒]';
 const W3_OCCULT_ANCHOR= '[超凡材料体系准则] 神秘学材料须遵循灵性活性保存、相性共鸣与调配禁忌；未经处理的生材不可直接吞服，高阶超凡特性受环境魔力潮汐与容器材质制约。';
-const W3_PASSIVE_BOUNDARY= '引用边界：仅作谈资、见闻或既有库存，勿违背时令地貌凭空刷新。';
+const W3_PASSIVE_BOUNDARY= '引用边界：未在场仅作谈资、见闻或库存，勿违背时令地貌凭空刷新。';
 const W3_STORY_DIRECTIVE= '[玩家指定引入线索] 顺剧情自然引入，勿生硬罗列。';
 const W3_DOMAIN_LABELS= Object.freeze({weather:'天象',phenology:'现象',monster:'魔物',plant:'植物',material:'材料'});
 const VGL_DEFAULT_DOMAINS= Object.freeze({
@@ -19060,8 +19105,11 @@ const geo= monster&& unlocked? w3FragmentText(entry,lit,'habitat',occultEnabled,
 :monster? w3PublicProse(creaturePublicHabitat(entry.fields||{}),48,occultEnabled)
 :w3Geometry(entry,occultEnabled);
 const domainLabel=(ref.domain=== 'weather'&& entry.subkind=== 'disaster'? '灾厄':w3DomainMetadata(registry,ref.domain,ref.subkind).label|| W3_DOMAIN_LABELS[kind]|| ref.domain);
-const base={ref,key:w3RefKey(ref,registry),domainLabel,name,nameUnlocked:Boolean(unlocked),grade:monster&& unlocked&& !lit.has('lifeLevel')? '未明':grade,
-category:monster&& unlocked&& !lit.has('classification')? '未明':category,geoBrief:geo|| '未明',season:!monster||unlocked?w3SeasonBrief(entry):''};
+const hasMonsterMetaFrag= fragKey=> w3Array(entry.fragments).some(row=> row?.key=== fragKey);
+const base={ref,key:w3RefKey(ref,registry),domainLabel,name,nameUnlocked:Boolean(unlocked),
+grade:monster&& unlocked&& hasMonsterMetaFrag('lifeLevel')&& !lit.has('lifeLevel')? '未明':grade,
+category:monster&& unlocked&& hasMonsterMetaFrag('classification')&& !lit.has('classification')? '未明':category,
+geoBrief:geo|| '未明',season:!monster||unlocked?w3SeasonBrief(entry):''};
 if (monster){
 const appearance= unlocked? w3FragmentText(entry,lit,'appearance',occultEnabled,undefined):'';
 const usage= unlocked? [w3FragmentText(entry,lit,'definition',occultEnabled,undefined),w3FragmentText(entry,lit,'ecology',occultEnabled,undefined)].filter(Boolean).join('；'):'';
@@ -19098,7 +19146,16 @@ function w3CardLines(card){
 const known= card.appearanceUnlocked?? Boolean(card.appearance&& card.appearance !== '???');
 const state= `解锁:名${card.nameUnlocked? '已':'未'}/貌${known? '已':'未'}`;
 const season= card.season? `｜时令:${card.season}`:'';
-if (card.publicRumor) return `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）\n公开传闻: ${card.publicRumor}；仅限耳闻，禁报<books_info>。`;
+if (card.publicRumor){
+const lines= [
+`- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}${season}｜${state}）`,
+`公开传闻: ${card.publicRumor}（未在场仅作耳闻，勿编造未知项）`
+];
+if (card.lockedTitles?.length){
+lines.push(`- ${BOOKS_INFO_LOCKED_TITLES_MARKER}（未知=???）：${card.lockedTitles.join(' / ')}`);
+}
+return lines.join('\n');
+}
 const first= `- 【${card.domainLabel}｜${card.name}】（品级:${card.grade}｜分类:${card.category}｜常规产地:${card.geoBrief}${season}｜${state}）`;
 if (card.disclosureLines) return [first,...card.disclosureLines].join('\n');
 const source= card.source? `\n  关联来源: ${card.source}`:'';
@@ -19113,7 +19170,7 @@ function w3PromptText({active,passive,resources,anchor,ecology= [],sharedRule= t
 if (!active.length&& !passive.length&& !resources.length&& !anchor&& !ecology.length) return '';
 return ['<world_materials>',...(anchor? [W3_OCCULT_ANCHOR]:[]),W3_MATERIALS_HEADER,
 ...ecology,...active,...passive,...resources,...(passive.length|| resources.length||(anchor&& !active.length)? [W3_PASSIVE_BOUNDARY]:[]),
-...(sharedRule&& [...ecology,...passive].some(line=> line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))? [BOOKS_INFO_RULE_TEXT]:[]),
+...(sharedRule&& [...ecology,...active,...passive].some(hasDisclosureLockedSections)? [BOOKS_INFO_RULE_TEXT]:[]),
 ...(active.length? [W3_STORY_DIRECTIVE]:[]),'</world_materials>'].join('\n');
 }
 function w3CueCatalog(catalogs,domain){
@@ -19242,7 +19299,8 @@ const openableFragments=(entry.fragments|| []).filter(fragment=> !isOccultFragme
 const publicRumor=()=> w3PublicProse(ecologyPublicFeature(entry),66,false);
 if (passive&& !litOccultProperty&& !litOccultFragments.length&& !openableFragments.some(fragment=> lit.has(fragment.key))){
 const rumor= publicRumor()|| '公开外观未详';
-return{...card,appearanceUnlocked,publicRumor:rumor,occultRelevant:occultEnabled&& W3_OCCULT_CLAUSE.test(rumor)};
+const lockedTitles= openableFragments.map(disclosureFragmentTitle).filter(Boolean);
+return{...card,appearanceUnlocked,publicRumor:rumor,lockedTitles,occultRelevant:occultEnabled&& W3_OCCULT_CLAUSE.test(rumor)};
 }
 if (!entry.fragments?.length&& !litOccultProperty) return card;
 const occultNotes= new Set(litOccultProperty? [litOccultProperty]:[]);
@@ -19260,12 +19318,66 @@ if (appearance) lines.unshift(`公开传闻: ${appearance}`);
 return{...card,appearanceUnlocked,disclosureLines:lines,
 occultRelevant:occultEnabled&& W3_OCCULT_CLAUSE.test([card.category,...lines].join(' '))};
 };
+const monsterDisclosure=(entry,ref,card)=>{
+const access= resolveNarrativeAccess?.(entry,ref)||{};
+const lit= new Set(access.litKeys);
+const isOccultFragment= fragment=> ['occult','occultProperty'].includes(fragment.key)|| W3_OCCULT_LABEL.test(fragment.label|| '');
+const fragments= w3Array(entry.fragments).filter(item=>
+item&& item.key !== 'period'&& item.key !== 'weight'
+&& item.key !== 'classification'&& item.key !== 'lifeLevel'
+&&(occultEnabled|| !isOccultFragment(item))
+);
+const appearanceUnlocked= lit.has('appearance');
+const anyLit= fragments.some(fragment=> lit.has(fragment.key));
+const lockedTitles= fragments.filter(fragment=> !lit.has(fragment.key)).map(disclosureFragmentTitle).filter(Boolean);
+const rumor=()=> w3PublicProse(ecologyPublicFeature(entry),80,false)|| w3PublicProse(String(entry.summary|| ''),80,false);
+if (!anyLit){
+const publicText= rumor();
+if (!publicText&& !lockedTitles.length) return{...card,appearanceUnlocked};
+return{
+...card,
+appearanceUnlocked,
+publicRumor:publicText|| '仅知其名，具体体貌与习性未详',
+lockedTitles,
+occultRelevant:Boolean(publicText&& occultEnabled&& W3_OCCULT_CLAUSE.test(publicText))
+};
+}
+const occultNotes= new Set();
+const lines= [];
+for (const fragment of fragments){
+if (!lit.has(fragment.key)) continue;
+if (isOccultFragment(fragment)){
+const note= w3PublicProse(fragment.text?? fragment.value?? '',undefined,false,{usages:true});
+if (note) occultNotes.add(note);
+continue;
+}
+const prose= w3PublicProse(fragment.text?? fragment.value?? '',undefined,occultEnabled,{usages:true,occultNotes});
+const title= disclosureFragmentTitle(fragment);
+const itemPrefix= fragment.name? `[${w3Scalar(fragment.name)}] `:'';
+if (prose) lines.push(`  ${title}：${itemPrefix}${prose}`);
+}
+if (occultEnabled&& occultNotes.size) lines.push(`  性质与神秘学定性：${[...occultNotes].join('；')}`);
+if (!appearanceUnlocked){
+const publicText= rumor();
+if (publicText) lines.unshift(`  公开传闻: ${publicText}`);
+}
+if (lockedTitles.length){
+lines.push(`  - ${BOOKS_INFO_LOCKED_TITLES_MARKER}（未知=???）：${lockedTitles.join(' / ')}`);
+}
+return{
+...card,
+appearanceUnlocked,
+lockedTitles,
+disclosureLines:lines,
+occultRelevant:occultEnabled&& W3_OCCULT_CLAUSE.test([card.category,...lines].join(' '))
+};
+};
 const ecology= [plantFar,...plantNear.flatMap(entry=>{
 const ref= w3EntryRef(entry,'creature','plant');
 const card= project({entry,ref});
 return card? [`[植物近距观察 · 已观察外观与生长形态]\n${w3CardLines(plantDisclosure(entry,ref,card,false))}`]:[];
 })].filter(Boolean);
-const creatureSlot= renderCreatureSlot||(lines=> [...lines,...(lines.some(line=> line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))? [BOOKS_INFO_RULE_TEXT]:[])].join('\n'));
+const creatureSlot= renderCreatureSlot||(lines=> [...lines,...(lines.some(hasDisclosureLockedSections)? [BOOKS_INFO_RULE_TEXT]:[])].join('\n'));
 const routed=(text,slotId)=> slotId=== 'material'? text:{text,slotId};
 const render=(list,nextAnchor,lines,ecologyRows= ecology,creatureResult= creatureSlot(lines))=>{
 const creatureText= typeof creatureResult=== 'string'? creatureResult:(creatureResult?.text|| '');
@@ -19294,15 +19406,21 @@ const sceneKeys= new Set(resourceRows.filter(row=> row.guaranteed).map(row=> row
 for (const cue of w3Array(cues)){
 const member= index?.getEntry(cue);
 if (member&& domainPolicy(member.ref).manualCue=== false) continue;
-const card= project(member);
-if (!card|| used.has(card.key)|| sceneKeys.has(card.key)){
+const rawCard= project(member);
+if (!rawCard|| used.has(rawCard.key)|| sceneKeys.has(rawCard.key)){
 skip?.(member?.entry,member?.ref|| cue,!occultEnabled&& w3OccultExclusive(member?.entry)? '神秘学开关关闭':'条目不可投递或已由其他通道占用');
 continue;
 }
+const card= rawCard.ref.subkind=== 'monster'
+? monsterDisclosure(member.entry,member.ref,rawCard)
+:(rawCard.ref.subkind=== 'plant'&& typeof resolveNarrativeAccess=== 'function'
+? plantDisclosure(member.entry,member.ref,rawCard,true)
+:rawCard);
 const nextAnchor= anchor|| intent|| card.occultRelevant;
 const hasQuestion= Boolean(w3SafeCueText(cue.question)|| w3SafeCueText(cue.directive));
 const silentMonsterQuestion= card.ref.subkind=== 'monster'&& hasQuestion;
-if (!card.appearance&& !card.usage&& !card.source&& !card.occultProperty&& !silentMonsterQuestion){
+const hasCueContent= Boolean(card.publicRumor|| card.disclosureLines?.length|| card.appearance|| card.usage|| card.source|| card.occultProperty);
+if (!hasCueContent&& !silentMonsterQuestion){
 skip?.(member?.entry,member?.ref|| cue,'无有效正文描述');
 continue;
 }
@@ -19310,8 +19428,11 @@ const line= w3CardLines(card);
 const policy= domainPolicy(card.ref);
 const cueSlot= policy.cueSlot||(policy.renderer=== 'monster'? 'material':policy.receiptSlot);
 const question= w3SafeCueText(cue.question),directive= w3SafeCueText(cue.directive);
+const unlockClause= hasDisclosureLockedSections(line)
+? '若本轮在场亲眼验证了某未解锁小标题表现，应随文声明<books_info>解锁。'
+:'';
 const questionLine= question|| directive
-? `【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。${question? `问题：${question}`:''}${directive? ` 引导要求：${directive}`:''}`
+? `【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。${unlockClause}${question? `问题：${question}`:''}${directive? ` 引导要求：${directive}`:''}`
 :'';
 const combined= questionLine? `${line}\n${questionLine}`:line;
 if (cost({active:[...active,routed(combined,cueSlot)],passive:[],resources:[]},nextAnchor) > activeBudget){
@@ -19407,7 +19528,10 @@ const auditResult= observed?{audit:observed}:{};
 if (!text) return w3Freeze({...empty(),receipts,deliveredCueKeys,deliveredCueRefs,resourceKeys,guaranteedKeys,greenLightKeys,creatureLines,creatureText,creatureTextRaw,slotTexts,...auditResult});
 const materialActive= material.active,materialPassive= material.passive,materialResources= material.resources;
 const parts={greenLight:materialPassive.join('\n'),resources:[...ecology,...materialResources].join('\n'),occultAnchor:text.includes(W3_OCCULT_ANCHOR)? W3_OCCULT_ANCHOR:'',requestedCue:materialActive.join('\n')};
-if (sharedRule&& [...ecology,...materialPassive].some(line=> line.includes(BOOKS_INFO_LOCKED_SECTION_TEXT))) parts.greenLight += `\n${BOOKS_INFO_RULE_TEXT}`;
+if (sharedRule&& [...ecology,...materialActive,...materialPassive].some(hasDisclosureLockedSections)){
+const ruleOwner= [...ecology,...materialPassive].some(hasDisclosureLockedSections)? 'greenLight':'requestedCue';
+parts[ruleOwner] += `\n${BOOKS_INFO_RULE_TEXT}`;
+}
 if (materialActive.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
 if (text.includes(W3_PASSIVE_BOUNDARY)) parts[materialPassive.length? 'greenLight':materialResources.length? 'resources':'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
 const overheadOwner= materialPassive.length? 'greenLight':(materialResources.length|| ecology.length)? 'resources':materialActive.length? 'requestedCue':'occultAnchor';
@@ -22235,7 +22359,7 @@ extensionsTruncated:Boolean(!pureChassisMode&& extInstalled&& extReading?.trunca
 function stripConsumedCreatureNearBlocks(rawPrompt){
 if (!rawPrompt) return '';
 let stripped= rawPrompt.replace(
-/\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[仅用已列情报|\[规则:|- 被动提及|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
+/\n?\[生灵：[^\n]+（近距遭遇）\][\s\S]*?(?=\n(?:\[日常伴生风物|\[生灵：|\[生态远景候选\]|\[图鉴渐进披露规则\]|\[仅用已列情报|\[已列外均未知|\[未知项保持|\[未验证项保持|\[规则:|- 被动提及|\[检索小抄|\[命定名录|【区域生态名录|<\/creature_ecology>))/g,
 ''
 );
 if (!hasCreatureLockedSections(stripped)){
@@ -22250,7 +22374,7 @@ let stripped= rawMaterial.replace(
 /\n?\[植物近距观察 · 已观察外观与生长形态\]\n[\s\S]*?(?=\n(?:- 【|\[生态远景候选\]|\[天象\/现象伴生风物|\[玩家指定(?:本轮)?引入线索\]|引用边界[:：]|\[图鉴渐进披露规则\]|<\/world_materials>))/g,
 ''
 );
-if (!stripped.includes(BOOKS_INFO_LOCKED_SECTION_TEXT)){
+if (!hasDisclosureLockedSections(stripped)){
 stripped= stripped.replace(`\n${BOOKS_INFO_RULE_TEXT}`,'');
 }
 const hasContent= /- 【|\[生态远景候选\]|\[植物近距观察/.test(stripped);
@@ -23558,10 +23682,12 @@ const deliveredBookIds= Array.isArray(bookOut?.shopOccupiedIds)
 ...(Array.isArray(bookOut?.shopPickedIds)? bookOut.shopPickedIds:[]),
 ...(bookOut?.shopIntentText&& bookOut?.activeIntent?.entryId? [bookOut.activeIntent.entryId]:[])
 ].filter(Boolean);
+const explicitCueIds= new Set((nextTurnCues|| []).map(cue=> cue?.entryId).filter(Boolean));
+const companionOccupiedRefs=(companion?.pickedRefs|| []).filter(id=> !explicitCueIds.has(id));
 const occupied= [
 ...localWeather.map(hit=> w3EntryRef(catalogs[weatherId]?.byName?.[hit.name],'weather')),
 w3EntryRef(phenomenon,'phenology'),
-...[...(creature?.revealedIds|| []),creature?.distantEntry?.codexId,...(companion?.pickedRefs|| [])]
+...[...(creature?.revealedIds|| []),creature?.distantEntry?.codexId,...companionOccupiedRefs]
 .filter(Boolean).map(id=> w3EntryRef(creatures.find(row=> row.codexId=== id),'creature')),
 ...[...(resources.plantNear|| []),resources.plantFar].filter(Boolean)
 .map(entry=> w3EntryRef(entry,'creature','plant')),

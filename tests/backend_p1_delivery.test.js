@@ -53,11 +53,16 @@ test('blue admission uses final two-slot delta and a single disclosure rule; occ
   assert.equal(build(monster.name, cost - 1).receipts.length, 0);
   const mixed = build(`${monster.name}和${plant.name}`, 4000);
   assert.equal(mixed.receipts.length, 2);
-  assert.ok(!`${mixed.creatureText}${mixed.text}`.includes(BOOKS_INFO_RULE_TEXT));
+  assert.equal(`${mixed.creatureText}${mixed.text}`.split(BOOKS_INFO_RULE_TEXT).length, 2);
+  assert.doesNotMatch(`${mixed.creatureText}${mixed.text}`, /不出<books_info>|禁报<books_info>/);
   const partial = buildWorldMaterialsPrompt({ ...base, wakeMessages: [{ role: 'user', text: `${monster.name}和${plant.name}` }],
     passiveBudget: 4000, resolveNarrativeAccess: () => ({ unlocked: true, litKeys: ['appearance'] }) });
   assert.equal(partial.receipts.length, 2);
   assert.equal(`${partial.creatureText}${partial.text}`.split(BOOKS_INFO_RULE_TEXT).length, 2);
+  const fullyLit = buildWorldMaterialsPrompt({ ...base, renderMonster: entry => buildCreatureBluePrompt(entry, ['appearance', 'definition'], { unlocked: true }),
+    wakeMessages: [{ role: 'user', text: `${monster.name}和${plant.name}` }],
+    passiveBudget: 4000, resolveNarrativeAccess: () => ({ unlocked: true, litKeys: ['appearance', 'definition'] }) });
+  assert.ok(!`${fullyLit.creatureText}${fullyLit.text}`.includes(BOOKS_INFO_RULE_TEXT));
   assert.equal(mixed.tokens, estimateTextTokens(mixed.text));
   assert.equal(build(`${monster.name}和${plant.name}`, 4000, [w3EntryRef(monster, 'creature'), w3EntryRef(plant, 'creature', 'plant')]).receipts.length, 0);
 });
