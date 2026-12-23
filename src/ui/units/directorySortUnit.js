@@ -102,8 +102,17 @@ function codexSearchResolveGeoIndex(api, explicitGeo) {
   const subRegionById = Object.assign({}, SUBREGION_BY_ID, (effGeo && effGeo.subRegionById) || {});
   const termToParentRegions = new Map();
   const knownTermPairs = [];
+  const termToParentRegionIds = new Map();
+  const knownTermIdPairs = [];
+  const regionIdByNorm = new Map();
 
-  const registerTerm = (term, parentNames) => {
+  const registerMacroAlias = (term, regionId) => {
+    const key = codexSearchNormalize(term);
+    if (!key || !regionId) return;
+    if (!regionIdByNorm.has(key)) regionIdByNorm.set(key, regionId);
+  };
+
+  const registerTerm = (term, parentNames, parentRegionId) => {
     const key = codexSearchNormalize(term);
     if (!key || key.length < 2) return;
     let bucket = termToParentRegions.get(key);
@@ -115,23 +124,40 @@ function codexSearchResolveGeoIndex(api, explicitGeo) {
     for (const pName of parentNames) {
       if (pName) bucket.add(pName);
     }
+    if (parentRegionId) {
+      let idBucket = termToParentRegionIds.get(key);
+      if (!idBucket) {
+        idBucket = new Set();
+        termToParentRegionIds.set(key, idBucket);
+        knownTermIdPairs.push([key, idBucket]);
+      }
+      idBucket.add(parentRegionId);
+    }
   };
 
   for (const reg of regions) {
     if (!reg || !reg.id) continue;
     if (!regionById[reg.id]) regionById[reg.id] = reg;
     const parentNames = [reg.name, reg.shortName].map(v => String(v || '').trim()).filter(Boolean);
-    registerTerm(reg.name, parentNames);
-    registerTerm(reg.shortName, parentNames);
+    registerMacroAlias(reg.id, reg.id);
+    registerMacroAlias(reg.name, reg.id);
+    registerMacroAlias(reg.shortName, reg.id);
+    for (const mt of (Array.isArray(effGeo && effGeo.macroTerms && effGeo.macroTerms[reg.id]) ? effGeo.macroTerms[reg.id] : [])) {
+      registerMacroAlias(mt, reg.id);
+      registerTerm(mt, parentNames, reg.id);
+    }
+    registerTerm(reg.name, parentNames, reg.id);
+    registerTerm(reg.shortName, parentNames, reg.id);
     for (const kw of (Array.isArray(reg.keywords) ? reg.keywords : [])) {
-      registerTerm(kw, parentNames);
+      registerTerm(kw, parentNames, reg.id);
     }
     for (const sub of (Array.isArray(reg.subRegions) ? reg.subRegions : [])) {
       if (!sub || !sub.id) continue;
       if (!subRegionById[sub.id]) subRegionById[sub.id] = sub;
-      registerTerm(sub.name, parentNames);
+      registerTerm(sub.name, parentNames, reg.id);
+      if (sub.shortName) registerTerm(sub.shortName, parentNames, reg.id);
       for (const kw of (Array.isArray(sub.keywords) ? sub.keywords : [])) {
-        registerTerm(kw, parentNames);
+        registerTerm(kw, parentNames, reg.id);
       }
     }
   }
@@ -141,13 +167,26 @@ function codexSearchResolveGeoIndex(api, explicitGeo) {
     const parent = regionById[sub.regionId];
     if (!parent) continue;
     const parentNames = [parent.name, parent.shortName].map(v => String(v || '').trim()).filter(Boolean);
-    registerTerm(sub.name, parentNames);
+    registerTerm(sub.name, parentNames, sub.regionId);
+    if (sub.shortName) registerTerm(sub.shortName, parentNames, sub.regionId);
+    for (const st of (Array.isArray(effGeo && effGeo.subTerms && effGeo.subTerms[sub.id]) ? effGeo.subTerms[sub.id] : [])) {
+      registerTerm(st, parentNames, sub.regionId);
+    }
     for (const kw of (Array.isArray(sub.keywords) ? sub.keywords : [])) {
-      registerTerm(kw, parentNames);
+      registerTerm(kw, parentNames, sub.regionId);
     }
   }
 
-  const built = { regions, regionById, subRegionById, termToParentRegions, knownTermPairs };
+  const built = {
+    regions,
+    regionById,
+    subRegionById,
+    termToParentRegions,
+    knownTermPairs,
+    termToParentRegionIds,
+    knownTermIdPairs,
+    regionIdByNorm
+  };
   CODEX_SEARCH_GEO_CACHE.set(cacheKey, built);
   return built;
 }
@@ -568,6 +607,248 @@ function buildCodexSortControlSpec(cfg) {
   };
 }
 
+function codexResolveCurrentRegionInfo(UI, api, opts, explicitGeo) {
+  const candidates = [
+    UI && UI.snapshot,
+    UI && UI.currentSnap,
+    api && api.store && typeof api.store.getSnapshot === 'function' ? api.store.getSnapshot() : null,
+    api && api.environment && typeof api.environment.getCurrentSnapshot === 'function' ? api.environment.getCurrentSnapshot() : null,
+    api && typeof api.getWeatherSnapshot === 'function' ? api.getWeatherSnapshot() : null,
+    opts && typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null
+  ];
+  let snap = null;
+  let rawId = '';
+  for (const cand of candidates) {
+    if (!cand || typeof cand !== 'object') continue;
+    if (!snap) snap = cand;
+    if (cand.awaitingWorldTime === true) continue;
+    const rid = String(
+      (cand.location && cand.location.regionId)
+      || (cand.currentRegion && cand.currentRegion.id)
+      || (cand.environment && cand.environment.location && cand.environment.location.regionId)
+      || ''
+    ).trim();
+    if (rid) {
+      snap = cand;
+      rawId = rid;
+      break;
+    }
+  }
+  if (!rawId) {
+    return { hasRegion: false, regionId: '', regionName: '', awaitingLocation: true };
+  }
+  const geoIdx = codexSearchResolveGeoIndex(api, explicitGeo);
+  let canonicalId = rawId;
+  if (!geoIdx.regionById[canonicalId]) {
+    const sub = geoIdx.subRegionById[canonicalId];
+    if (sub && sub.regionId) {
+      canonicalId = sub.regionId;
+    } else {
+      const mapped = geoIdx.regionIdByNorm.get(codexSearchNormalize(canonicalId));
+      if (mapped) canonicalId = mapped;
+    }
+  }
+  const reg = geoIdx.regionById[canonicalId];
+  const regionName = String(
+    (reg && (reg.shortName || reg.name))
+    || (snap && snap.currentRegion && (snap.currentRegion.shortName || snap.currentRegion.name))
+    || canonicalId
+  ).trim();
+  return { hasRegion: true, regionId: canonicalId, regionName, awaitingLocation: false };
+}
+
+function matchesCurrentRegion(entry, regionId, options) {
+  if (!entry || typeof entry !== 'object') return false;
+  const rawTarget = String(regionId == null ? '' : regionId).trim();
+  if (!rawTarget) return false;
+  const opts = options || {};
+  const geoIdx = codexSearchResolveGeoIndex(opts.api, opts.effectiveGeo);
+
+  let targetRegionId = rawTarget;
+  if (!geoIdx.regionById[targetRegionId]) {
+    const sub = geoIdx.subRegionById[targetRegionId];
+    if (sub && sub.regionId) {
+      targetRegionId = sub.regionId;
+    } else {
+      const mapped = geoIdx.regionIdByNorm.get(codexSearchNormalize(targetRegionId));
+      if (mapped) targetRegionId = mapped;
+    }
+  }
+
+  const rule = (entry.rule && typeof entry.rule === 'object') ? entry.rule : {};
+  const ruleGeo = (rule.geo && typeof rule.geo === 'object') ? rule.geo : {};
+  const scope = entry.v2GeoScope
+    || entry.geoScope
+    || rule.v2GeoScope
+    || rule.geoScope
+    || (entry.geography && typeof entry.geography === 'object' ? entry.geography : null)
+    || null;
+  const authoredGeo = (opts.presentation && opts.presentation.authoredGeo)
+    || (scope && scope.authoredGeo)
+    || null;
+  const fields = (entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
+
+  const resolveMacroId = token => {
+    const t = String(token == null ? '' : token).trim();
+    if (!t) return '';
+    if (geoIdx.regionById[t]) return t;
+    const mapped = geoIdx.regionIdByNorm.get(codexSearchNormalize(t));
+    return mapped || t;
+  };
+
+  // 1. Explicit macro-region exclusion always filters out
+  const excludedRaw = [
+    ...(Array.isArray(entry.excludedRegionIds) ? entry.excludedRegionIds : []),
+    ...(Array.isArray(entry.excludedRegions) ? entry.excludedRegions : []),
+    ...(Array.isArray(rule.excludedRegions) ? rule.excludedRegions : []),
+    ...(Array.isArray(rule.excludedRegionIds) ? rule.excludedRegionIds : []),
+    ...(Array.isArray(ruleGeo.excludedRegions) ? ruleGeo.excludedRegions : []),
+    ...(Array.isArray(scope && scope.excludedRegionIds) ? scope.excludedRegionIds : [])
+  ];
+  if (!scope && fields['排除大区'] != null) {
+    String(fields['排除大区']).split(/[、,，;；/／|｜\r\n]+/).forEach(part => {
+      const clean = part.trim();
+      if (clean && !/^(?:无|没有|不限|none|null|undefined)$/i.test(clean)) excludedRaw.push(clean);
+    });
+  }
+  for (const ex of excludedRaw) {
+    if (resolveMacroId(ex) === targetRegionId) return false;
+  }
+
+  // 2. Continent-wide / global / unrestricted scope
+  if (
+    entry.globalScope === true
+    || entry.allRegions === true
+    || rule.globalScope === true
+    || rule.allRegions === true
+    || Boolean(scope && scope.unrestricted)
+  ) {
+    return true;
+  }
+  if (authoredGeo && Array.isArray(authoredGeo.macroScopes)) {
+    if (authoredGeo.macroScopes.some(s => /^全大陆/.test(String(s == null ? '' : s).trim()))) return true;
+  }
+
+  // 3. Positive region / sub-region / place rollup to macro-region
+  const matchedRegionIds = new Set();
+  let hasPositiveDeclaration = Boolean(scope && scope.declared);
+
+  const addIdOrRollup = rawVal => {
+    const val = String(rawVal == null ? '' : rawVal).trim();
+    if (!val || /^(?:无|没有|none|null|undefined|-|—)$/i.test(val)) return false;
+    if (/^(?:全大陆|全大陆广域|不限|大陆任意|all|any|every|\*)$/i.test(val) || /^全大陆/.test(val)) {
+      matchedRegionIds.add('__ALL__');
+      return true;
+    }
+    hasPositiveDeclaration = true;
+    if (geoIdx.regionById[val]) {
+      matchedRegionIds.add(val);
+      return true;
+    }
+    const sub = geoIdx.subRegionById[val];
+    if (sub && sub.regionId) {
+      matchedRegionIds.add(sub.regionId);
+      return true;
+    }
+    const norm = codexSearchNormalize(val);
+    if (!norm) return true;
+    const byRegNorm = geoIdx.regionIdByNorm.get(norm);
+    if (byRegNorm) {
+      matchedRegionIds.add(byRegNorm);
+      return true;
+    }
+    const directParents = geoIdx.termToParentRegionIds.get(norm);
+    if (directParents && directParents.size) {
+      directParents.forEach(pid => matchedRegionIds.add(pid));
+      return true;
+    }
+    if (norm.length >= 3) {
+      let hit = false;
+      for (const [knownKey, parentIds] of geoIdx.knownTermIdPairs) {
+        if (knownKey.length >= 2 && norm.includes(knownKey)) {
+          parentIds.forEach(pid => matchedRegionIds.add(pid));
+          hit = true;
+        }
+      }
+      if (hit) return true;
+    }
+    if (/^[A-Za-z0-9_:-]+$/.test(val)) {
+      matchedRegionIds.add(val);
+    }
+    return true;
+  };
+
+  const idLists = [
+    entry.wholeRegionIds,
+    entry.regionIds,
+    entry.subRegionIds,
+    rule.wholeRegionIds,
+    rule.regions,
+    rule.regionIds,
+    rule.subRegions,
+    rule.subRegionIds,
+    ruleGeo.wholeRegions,
+    ruleGeo.regions,
+    ruleGeo.subRegions,
+    scope && scope.wholeRegionIds,
+    scope && scope.regionIds,
+    scope && scope.subRegionIds,
+    scope && scope.subRegions
+  ];
+  for (const arr of idLists) {
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) addIdOrRollup(item);
+  }
+
+  if (scope && Array.isArray(scope.places)) {
+    for (const p of scope.places) {
+      if (!p) continue;
+      hasPositiveDeclaration = true;
+      if (Array.isArray(p.parents) && p.parents.length) {
+        p.parents.forEach(par => { if (par && par.regionId) matchedRegionIds.add(par.regionId); });
+      } else {
+        addIdOrRollup(p.term || p.raw || p.name || p);
+      }
+    }
+  }
+
+  const collectTextField = rawVal => {
+    if (rawVal == null) return;
+    const list = Array.isArray(rawVal) ? rawVal : [rawVal];
+    for (const item of list) {
+      const parts = String(item == null ? '' : item).split(/[、,，;；/／|｜\r\n]+/);
+      for (const part of parts) addIdOrRollup(part);
+    }
+  };
+
+  collectTextField(entry.regions);
+  collectTextField(entry.subRegions);
+  collectTextField(entry.places);
+  if (authoredGeo && typeof authoredGeo === 'object') {
+    collectTextField(authoredGeo.regions);
+    collectTextField(authoredGeo.subRegions);
+    collectTextField(authoredGeo.places);
+    collectTextField(authoredGeo.macroScopes);
+  }
+  for (const fk of ['出现大区', '出现子区', '出现城市/区域', '常见地带', '显现地带', '适用大区', '适用子区']) {
+    collectTextField(fields[fk]);
+  }
+  if (!scope && !hasPositiveDeclaration) {
+    const rawBody = String(entry.body || entry.content || '');
+    if (rawBody) {
+      for (const m of rawBody.matchAll(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|适用子区|常见地带|显现地带)\s*[:：]\s*([^\r\n]+)/gm)) {
+        collectTextField(m[1]);
+      }
+    }
+  }
+
+  if (matchedRegionIds.has('__ALL__')) return true;
+  if (!hasPositiveDeclaration) {
+    return Boolean(!rule.pool || rule.pool.channel === 'global_fixed' || !scope);
+  }
+  return matchedRegionIds.has(targetRegionId);
+}
+
 module.exports = {
   CODEX_SORT_DEFAULT,
   CODEX_SORT_OPTIONS,
@@ -580,5 +861,7 @@ module.exports = {
   codexSearchNormalize,
   codexSearchEntryAliases,
   codexSearchBuildGeoTokens,
-  codexSearchEvaluate
+  codexSearchEvaluate,
+  codexResolveCurrentRegionInfo,
+  matchesCurrentRegion
 };

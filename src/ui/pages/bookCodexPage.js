@@ -11,7 +11,9 @@ const {
   resolveCodexDomainSortMode,
   setCodexDomainSortMode,
   codexSearchBuildGeoTokens,
-  codexSearchEvaluate
+  codexSearchEvaluate,
+  codexResolveCurrentRegionInfo,
+  matchesCurrentRegion
 } = require('../units/directorySortUnit');
 const {
   ensureCanonicalPageState,
@@ -736,6 +738,11 @@ function createBookCodexPage(_ctx) {
       if (!target || !pageState) return;
       ensureCanonicalPageState(pageState);
       clearPagePeek(pageState);
+      const targetUI = (openCtx && openCtx.UI) || baseCtx.UI;
+      if (targetUI) {
+        targetUI.codexHereOnly = false;
+        targetUI.phenologyOnlyHere = false;
+      }
       const api = (openCtx && openCtx.opts && openCtx.opts.api) || null;
       const codex = awLoreCachedDomainCodex(api, 'book', null) || api?.codex?.getDomainCodex?.('book') || {};
       const catalog = api?.domains?.getCatalog?.('book') || null;
@@ -791,9 +798,12 @@ function createBookCodexPage(_ctx) {
       const searchQ = String(pageState.search || '').trim();
       const selectedCategory = String(pageState.filterValues.category || 'all');
       const selectedInfoTier = String(pageState.filterValues.infoTier || 'all');
+      const hereOnly = Boolean(UI && UI.codexHereOnly);
+      const regionInfo = codexResolveCurrentRegionInfo(UI, api, opts);
 
       const searchMatchByKey = new Map();
       const filtered = entries.filter((entry, idx) => {
+        if (hereOnly && (!regionInfo.hasRegion || !matchesCurrentRegion(entry, regionInfo.regionId, { api }))) return false;
         const { macroCategory, subCategory } = bookSplitCategoryParts(entry);
         const entryTier = String(entry.infoTier || '公开').trim() || '公开';
         if (selectedCategory === 'periodical') {
@@ -941,6 +951,8 @@ function createBookCodexPage(_ctx) {
         domainEnabled,
         sortMode,
         browseAll,
+        hereOnly,
+        regionInfo,
         macroOptions,
         tierOptions,
         searchQ,
@@ -972,7 +984,7 @@ function createBookCodexPage(_ctx) {
     },
     units: {
       header: (d, pageState, liveCtx) => ({
-        headKey: `book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}`,
+        headKey: `book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}|${d.hereOnly}|${d.regionInfo && d.regionInfo.regionId}`,
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">已收录 ${d.revealedCount}/${d.entries.length}</span>${d.periodicalTodayCount > 0 ? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>` : ''}${d.domainEnabled ? '' : ' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
         closeAriaLabel: '关闭书籍图鉴',
         browseToggle: {
@@ -984,6 +996,24 @@ function createBookCodexPage(_ctx) {
             clearPagePeek(pageState);
             pageState.browseAll = !pageState.browseAll;
             const c = liveCtx || (d.UI && d.UI.codexModal && d.UI.codexModal._awShell && d.UI.codexModal._awShell._ctx) || null;
+            if (c && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
+            else if (c && typeof c.requestRender === 'function') c.requestRender(true);
+            else if (typeof d.opts?.onRender === 'function') d.opts.onRender(true);
+          }
+        },
+        hereToggle: {
+          pressed: Boolean(d.hereOnly),
+          onToggle: () => {
+            if (pageState) clearPagePeek(pageState);
+            const c = liveCtx || (d.UI && d.UI.codexModal && d.UI.codexModal._awShell && d.UI.codexModal._awShell._ctx) || null;
+            const targetUI = (c && c.UI) || d.UI;
+            if (targetUI) {
+              const nextHere = !Boolean(targetUI.codexHereOnly);
+              targetUI.codexHereOnly = nextHere;
+              targetUI.phenologyOnlyHere = nextHere;
+              if (c && c.pageRegistry?.clearSubviews) c.pageRegistry.clearSubviews();
+              else { targetUI.codexDevOpen = false; targetUI.codexCovenantOpen = false; }
+            }
             if (c && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
             else if (c && typeof c.requestRender === 'function') c.requestRender(true);
             else if (typeof d.opts?.onRender === 'function') d.opts.onRender(true);
@@ -1040,14 +1070,27 @@ function createBookCodexPage(_ctx) {
         ]
       }),
       directory: (d, pageState) => {
+        const summaryBannerHtml = d.hereOnly
+          ? (d.regionInfo && d.regionInfo.hasRegion
+            ? `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1" data-aw-book-pool-summary="1">当前地区（${esc(d.regionInfo.regionName)}）流通与可发现书目：共 ${d.filtered.length}/${d.entries.length} 册</div>`
+            : `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1" data-aw-book-pool-summary="1">当前地区筛选：暂未获取到当前所在地（0/${d.entries.length} 册）</div>`)
+          : `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1" data-aw-book-pool-summary="1">典籍与刊物目录 · 当前显示：${d.filtered.length}/${d.entries.length} 册${d.periodicalTodayCount > 0 ? ` · 今日新刊：${d.periodicalTodayCount}` : ''}</div>`;
         if (!d.filtered.length) {
+          const emptyText = d.entries.length === 0
+            ? '当前世界书尚未载入《书籍与刊物》条目。'
+            : (d.hereOnly && d.regionInfo && !d.regionInfo.hasRegion
+              ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+              : (d.hereOnly ? '当前所在大区与筛选条件下没有匹配的书籍。' : '当前筛选或搜索条件下没有匹配的书籍。'));
+          const resetActionHtml = d.hereOnly && d.entries.length > 0
+            ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+            : '';
           return {
             mode: 'grouped-tree',
             listClass: 'aw-book-list',
             pickAttrName: 'data-aw-book-pick',
-            emptyText: d.entries.length === 0
-              ? '当前世界书尚未载入《书籍与刊物》条目。'
-              : '当前筛选或搜索条件下没有匹配的书籍。',
+            headerSlotHtml: summaryBannerHtml,
+            emptyText,
+            resetActionHtml,
             groups: []
           };
         }
@@ -1131,13 +1174,20 @@ function createBookCodexPage(_ctx) {
           mode: 'grouped-tree',
           listClass: 'aw-book-list',
           pickAttrName: 'data-aw-book-pick',
+          headerSlotHtml: summaryBannerHtml,
           groups
         };
       },
       article: (d, pageState) => {
         if (!d.selectedEntry) {
+          const emptyMsg = d.hereOnly && d.regionInfo && !d.regionInfo.hasRegion
+            ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部典籍与期刊。'
+            : (d.hereOnly && d.regionInfo
+              ? `当前所在大区（${esc(d.regionInfo.regionName)}）与筛选条件下暂无匹配的典籍或期刊。`
+              : '请在左侧目录选择一册典籍或期刊查看详情。');
+          const resetBtn = d.hereOnly ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
           return {
-            emptyHtml: '<div class="aw-note-muted">请在左侧目录选择一册典籍或期刊查看详情。</div>'
+            emptyHtml: `<div class="aw-note-muted">${emptyMsg}${resetBtn}</div>`
           };
         }
         const st = ensureCanonicalPageState(pageState);

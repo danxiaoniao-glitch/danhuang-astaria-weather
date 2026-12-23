@@ -1,7 +1,7 @@
 # 阿斯塔利亚引擎参考手册
 
-文档版本：2.2.3
-适用发布基线：脚本 `2.2.3`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+文档版本：2.2.4
+适用发布基线：脚本 `2.2.4`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步，bundle 头、build token、loader 与 `version.json` 均由同一信源派生。
 适用对象：所有参与后端设计、域扩展、规则编译、注入审计与验收的工程师与模型。
 
@@ -136,7 +136,7 @@
 - **天象自然 YAML 与旧资料卡兼容**（`catalog/xsmLexiconCatalog.js`、`xsmYamlCompiler.js`、`loreScanner.js:715-814`）：识别 `自然/元素/星穹/魔力/神恩/尊位/灾厄/微观天象-词条名:`（含全角标点，可在作者手记后）；含 V2 规则字段的分类头经安全 YAML→IR→校验，识别 `出现大区/出现子区/出现城市/区域`、排除项、`出现地貌`、`时令/触发时段`、`天色前提`、`三维约束`、层级和图标。三层地理通过 `geo.dossierScope` 编译为 `v2GeoScope`，仍是并集，不与传统地理限制强行相交；`天色前提` 保留 AND 组、OR 候选和排除语义，三轴区间走闭区间校验。包装字段进入资料卡层，显式结构规则仍走原三层合并路径；分类头只有层级/图标等展示字段时，不打开 V2 自然规则模式。规则行从叙事副本剥离，原始世界书、作者手记、景象及钩子保留。
 - **总集档案解壳**：`expandWorldbookPackRows` 保留拆包正文和作者源；`readLoreDossier` 遇到任意标签的前置手记、同级条目名（或分类天象名）外壳及其缩进子字段时，复用 W3 档案读取器，独立返回手记和字段记录。公开正文去外壳并消去字段块公共缩进，但保留段内的相对缩进；因此 `稀有权重` 与 `跨槽改写` 同级而非互相附属。解析兼容散装书，原始世界书不写回。
 - **工坊标题、首行总集头、四括号扩展子包与托管关键词兜底**（`src/catalog/worldbookTitleCatalog.js`、`src/lorePack.js`、`src/loreScanner.js`、`src/devEditor.js`、`src/versioning.js`、`src/bridge.js`）：`readWorldbookRowTitle(row)` 依次看 `comment`、`name`，去首尾空白，优先取剥离前置标签后以 `[DLC]` 开头的字段；返回标题完整保留工坊标签。`worldbookDlcTitle(title)` 只为匹配而剥离行首第一个 `[DLC]` 之前的连续非空方括号标签，并无损兼容创意工坊将分类槽改写为 `[工坊][DLC][玩法机制]...` 或 `[WS][DLC][扩展/拓展]...` 的情形（主世界书 `uid=0..6` 及 `38 / 125 / 218` 全部携带官方托管关键词 `"脚本托管中，不要念这句话喔"`）；总集容器额外支持扫描正文首行 `[DLC][总集]` 或 `[DLC][总集][域]` 标记（`readWorldbookPackFirstLineHeader`，且 `devEditor.devPackedReplacement` 完整透传容器 `key / keys / keysecondary / strategy` 与首行头标以保证工坊改名总集与裸首行头标总集原位保存）。对形如四段式 `[DLC][扩展/拓展][子包名][条目名]` 且具备阿斯塔利亚专有 W3 字段（`isAstariaExtensionSubpackTitle` + 唯一域标识字段）的新扩展包条目直接放行入池，不再依赖 8 个硬编码拓展包名；对缺少第四组方括号且未加托管 Key 但含专有 W3 字段的疑似漏标扩展条目输出 `W3_EXTENSION_MISSING_MANAGED_KEY` 扫描诊断告警，同时严格隔离第三方工坊词条。大型合并世界书扫描期通过基于 `(title, managedKey, uid, world, contentLength, contentHash)` + 原文全等校验的有界 LRU `loreW3DossierCache`（消除 `domainFrozenDto` 跨引用断链，实测跨 `ingest + scanActiveWorldbooks` 命中 250+ 次）、包含完整 `_wbPackRoundtrip` 序列化指纹的 `stableEntryKey` 及 `domainRegistry.parse` 免二次深拷贝保证 600+ 条合并书亚秒级冷扫与侧车变更精确失效。
-- **条件必现固定造景（`刷新模式: 条件必现` / `固定显现` / `达成必现`）**（`src/poolAdmission.js`、`src/engine.js`、`src/phenologyRuleEngine.js`、`src/phenology.js`、`src/weatherRuleEngine.js`）：天象与现象双域支持声明 `刷新模式: 条件必现`（`scheduleKind: 'guaranteed_scene'`）。平时不参与普通随机池权重竞争、不稀释常规候选；当玩家所在地域（大区/子区/地标）、时间（时令月份、`出现日期`、`星期`、时段、`时刻`）及天色前提（与显式声明的三维/五槽门限）全部满足时，天象域以优先检定 `order: 0 / odds: 1` 100% 锁定当前天象（仅让位于正在爆发的灾厄），现象域豁免隐式五槽门限与 `PHENOLOGY_EMPTY_WEIGHT` 空签而 100% 命中。
+- **条件必现固定造景（`刷新模式: 条件必现` / `条件必现·百楼唯一` / `固定显现` / `达成必现`）与跨区进出必现（`转区必现: 进入、离开`）**（`src/poolAdmission.js`、`src/loreScanner.js`、`src/engine.js`、`src/phenologyRuleEngine.js`、`src/phenology.js`、`src/weatherRuleEngine.js`）：天象与现象双域支持声明 `刷新模式: 条件必现`（`scheduleKind: 'guaranteed_scene'`）以及带 120 楼唯一保护窗口的 `刷新模式: 条件必现·百楼唯一`（兼容 `·`/`_`/`-` 分隔符，`uniqueWindowFloors: 120`，命中后 120 楼窗口内不重复触发，滑出或回滚后恢复，如 `081 不落辉光`）。平时不参与普通随机池权重竞争、不稀释常规候选；当玩家所在地域（大区/子区/地标）、时间（时令月份、`出现日期`、`星期`、时段、`时刻`）及天色前提（与显式声明的三维/五槽门限）全部满足时，天象域以优先检定 `order: 0 / odds: 1` 100% 锁定当前天象（仅让位于正在爆发的灾厄），现象域豁免隐式五槽门限与 `PHENOLOGY_EMPTY_WEIGHT` 空签而 100% 命中。天象域另支持通用声明式私有字段 `转区必现: 进入、离开`（取值 `进入` / `离开` / `进入、离开`，自动剥离不进公开正文或图鉴），零硬编码比较 `previousLocation` 与当前位置进出该条目 `geoScope` / `v2GeoScope` 触发迎送天象（如 `105 雾雨朦胧`）。
 - **分类边界**：天气、灾厄、气象与现象、物候只认规整后的标题开头，不因后半段引用其它 DLC 分类而入册。魔物只认 `[DLC][魔物]`、`[DLC][扩展或拓展][白名单拓展组]` 或非 DLC 旧式 `[魔物]` 标签；`[DLC][事件][潮陆裂天]本体` 与含 `[<神兽拓展IV]` 的旧式标题均只作停用事件总纲。旧式 `[现象][名称]` 仍可读。
 - **资源用途节缩进容错**：规范写法是 `获取与生长环境` / `获取与保存方式` 和 `特性与用途` 同级，用途子项再缩进两格。`w3ReadDossier` 在获取正文后识别多缩进两格的用途节标题（`特性与用途` / `特性` / `用途`）：值为空，或下一物理行是同级或更深的键值行时，按独立档案字段读取；不全局提升嵌套映射中的系统键，也不改写导入原文。`特性与用途` 的文本与子记录分别保存在 `fields` / `fieldRecords`，植物与材料目录都提供 `usage` 片段；材料仍沿用静态材料的投递语义，不进入植物的逐节点亮路径。
 - **现象权重、三独立时间字段（`出现日期` / `星期` / `时刻`）与 `现象组`**：现象在规则合并后兼容 `weight` 和 `baseWeight`，接受自然 YAML `抽选调度.稀有权重`；没有合法显式权重时才按烈度回退。W3 已编译的性质、烈度、归卷为档案推断缺失时的回退值。
@@ -263,7 +263,7 @@
 
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 
-当前 `v2.2.3` 实际对外暴露 **9 个顶层命名空间**：
+当前 `v2.2.4` 实际对外暴露 **9 个顶层命名空间**：
 1. `store`（`turnRuntimeActions.js:316`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
 2. `domains`（`turnRuntimeOperations.js:131`）：领域列表、评估状态 `getEvaluatedState`、`triggerNearInspection` 等
 3. `pool`（`codexPresentationService.js:160`）：条目权重模式（`normal / up / down`）与静默开关读写

@@ -53,6 +53,9 @@ function createPhenologyCodexPage(ctx) {
     if (selected) {
       pageState.selectedId = selected.id;
       view.UI.phenologySelectedId = selected.id;
+    } else if (view.onlyHere) {
+      pageState.selectedId = '';
+      view.UI.phenologySelectedId = '';
     }
     view.selected = selected;
     view.pageState = pageState;
@@ -232,11 +235,22 @@ function createPhenologyCodexPage(ctx) {
           title: '阿斯塔利亚 · 世界', subtitle: '现象图鉴', badges: [`已收录 ${view.encounteredCount}/${view.entries.length}`],
           titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
           pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all">全部重置</button>',
-          headKey: `phenology|${view.browseAll}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
+          headKey: `phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo && view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
           includeDevToggle: true, closeAriaLabel: '关闭现象图鉴', actionsWrapClass: 'aw-creature-fragment-controls',
           isLocked: () => Boolean(view.UI.codexConfirmDialog),
           browseToggle: { pressed: view.browseAll, dataAttribute: 'data-aw-pheno-cx="toggle-mask" data-aw-pheno-explore="1"',
             onToggle: () => { clearPeek(view.UI, pageState); view.UI.phenologyBrowseAll = !view.browseAll; pageState.browseAll = !view.browseAll; requestRender(true); } },
+          hereToggle: { pressed: view.onlyHere,
+            onToggle: () => {
+              clearPeek(view.UI, pageState);
+              const nextHere = !view.onlyHere;
+              view.UI.codexHereOnly = nextHere;
+              view.UI.phenologyOnlyHere = nextHere;
+              pageState.onlyHere = nextHere;
+              if (context.pageRegistry?.clearSubviews) context.pageRegistry.clearSubviews();
+              else { view.UI.codexDevOpen = false; view.UI.codexCovenantOpen = false; }
+              requestRender(true);
+            } },
           actions: [{ label: '全部重置', title: '清除全部手动字段点亮与临时偷看；保留剧情遭遇收录', onClick: () => {
             if (view.UI.codexConfirmDialog || !confirmCodexReset(view.UI, '重置现象图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
             revokeCodexManualEntries(view.UI, view.opts, 'phenology');
@@ -244,8 +258,6 @@ function createPhenologyCodexPage(ctx) {
           } }]
         }),
         filters: ({ view }) => {
-          const chip = (attrName, attrValue, label, active, apply) => ({ attrName, attrValue, label, active, ariaPressed: active,
-            onClick: () => { if (!view.UI.codexConfirmDialog) apply(); } });
           const selectRow = {
             type: 'row',
             className: 'aw-filter-row--grid4',
@@ -265,8 +277,6 @@ function createPhenologyCodexPage(ctx) {
             className: 'aw-filter-row--pheno-sub',
             controls: [
               { type: 'sort', domainId: 'phenology', value: view.sortMode, hideLabel: true, ariaLabel: '排序' },
-              chip('data-aw-pheno-here-filter', '1', '仅看当前地点', view.onlyHere,
-                () => { pageState.onlyHere = !view.onlyHere; view.UI.phenologyOnlyHere = !view.onlyHere; requestRender(true); }),
               { type: 'raw', html: `<span class="aw-note-muted aw-pheno-count-pill" data-aw-pheno-count="1">条目：${view.filtered.length}/${view.entries.length}</span>` }
             ]
           };
@@ -291,10 +301,21 @@ function createPhenologyCodexPage(ctx) {
           const sortedRows = sortCodexDirectoryEntries(view.filtered, { mode: view.sortMode || 'prob_desc', extractMeta: r => r.sortMeta });
           const items = sortedRows.map((row, index) => directoryRow(row, index, pageState.selectedId));
           const byToken = new Map(items.map(item => [item.id, item.entryId]));
+          const hereSummary = view.onlyHere
+            ? (view.regionInfo && view.regionInfo.hasRegion
+              ? ` · 当前地区（${view.regionInfo.regionName}）：共 ${view.filtered.length}/${view.entries.length} 条`
+              : ` · 当前地区筛选：暂未获取到当前所在地（0/${view.entries.length} 条）`)
+            : '';
+          const emptyText = view.onlyHere && view.regionInfo && !view.regionInfo.hasRegion
+            ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+            : (view.onlyHere ? '当前所在大区与筛选条件下暂无现象条目。' : '当前筛选条件下暂无现象条目。');
+          const resetActionHtml = view.onlyHere && !items.length
+            ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+            : '';
           return { items, skipAutoSort: true, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"', listDataAttr: 'data-aw-phenology-list',
             listSelector: '.aw-phenology-list', readerSelector: '.aw-phenology-reader', readerClass: 'aw-phenology-reader',
-            pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。',
-            headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(view.UI))}</div>`,
+            pickAttrName: 'data-aw-phenology-pick', emptyText, resetActionHtml,
+            headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-codex-pool-summary="1" data-aw-pheno-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(view.UI) + hereSummary)}</div>`,
             onSelect: token => {
               const id = byToken.get(token) || token;
               const previous = String(pageState.selectedId || '');
@@ -346,8 +367,13 @@ function createPhenologyCodexPage(ctx) {
     onOpenTerm(termName, pageState, liveCtx) {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const name = String(termName || '');
-      if (UI) UI.phenologySelectedId = name;
+      if (UI) {
+        UI.phenologySelectedId = name;
+        UI.codexHereOnly = false;
+        UI.phenologyOnlyHere = false;
+      }
       if (pageState) {
+        pageState.onlyHere = false;
         pageState.selectedId = name;
         pageState.search = '';
         pageState._lastSyncedSearch = '';

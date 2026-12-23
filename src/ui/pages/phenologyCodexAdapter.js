@@ -16,7 +16,9 @@ const {
   resolveCodexDomainSortMode,
   codexSearchEntryAliases,
   codexSearchBuildGeoTokens,
-  codexSearchEvaluate
+  codexSearchEvaluate,
+  codexResolveCurrentRegionInfo,
+  matchesCurrentRegion
 } = require('../units/directorySortUnit');
 const { PHENO_SLOT_IDS, PHENO_SLOT_SHORT_LABELS, PHENO_SEVERITY_CODES, PHENO_SEVERITY_DISPLAY, PHENO_VALENCE_DISPLAY } = require('../../catalog/domainSignalCatalog');
 const { CALENDAR_OPENING_SEASONS } = require('../../catalog/calendarCatalog');
@@ -280,6 +282,7 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const hasProbabilityMap = Object.keys(probabilities).length > 0;
   const fallbackWeightTotal = entries.reduce((sum, entry) => sum + Math.max(0, Number(entry && entry.baseWeight) || 0), 0);
   const geo = phenologyCodexAdapterGeo(opts.api);
+  const regionInfo = codexResolveCurrentRegionInfo(UI, opts.api, opts, geo);
   const unlocked = phenologyCodexAdapterUnlocked(UI, opts.api, result);
   const picked = result.picked || null;
   const browseAll = pageState && pageState.browseAll !== undefined ? Boolean(pageState.browseAll) : Boolean(UI.phenologyBrowseAll);
@@ -287,7 +290,7 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const valence = pageState && pageState.valence || UI.phenologyValenceFilter || 'all';
   const severity = pageState && pageState.severity || UI.phenologySeverityFilter || 'all';
   const trend = pageState && pageState.trend || UI.phenologyTrendFilter || 'all';
-  const onlyHere = pageState && pageState.onlyHere !== undefined ? Boolean(pageState.onlyHere) : Boolean(UI.phenologyOnlyHere);
+  const onlyHere = Boolean(UI.codexHereOnly || UI.phenologyOnlyHere || (pageState && pageState.onlyHere));
   const rawSearch = String(pageState && pageState.search || '');
   const hasSearch = Boolean(rawSearch.trim());
   const sortMode = resolveCodexDomainSortMode(UI, 'phenology', pageState);
@@ -313,9 +316,11 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
     const season = phenologyCodexAdapterSeason(entry, presentation);
     const geoList = phenologyCodexAdapterGeoList(entry, geo, presentation, opts.api);
     const geoTokens = geoList.join(' ');
+    const matchesRegionHere = regionInfo.hasRegion
+      && matchesCurrentRegion(entry, regionInfo.regionId, { api: opts.api, effectiveGeo: geo, presentation });
     const filterPass = (volume === 'all' || volumeLabel === volume)
       && (valence === 'all' || valenceLabel === valence)
-      && (!onlyHere || activeHere)
+      && (!onlyHere || matchesRegionHere)
       && (severity === 'all' || phenologyCodexAdapterSeverityCode(entry) === severity)
       && phenologyCodexAdapterMatchesTrend(entry, trend);
     let searchMatch = { matched: true, tier: 0, rank: 0 };
@@ -372,7 +377,7 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const emptyProbability = Number(result.auditDraw && result.auditDraw.emptyProbability);
   const poolFraction = Number.isFinite(emptyProbability) ? Math.max(0, 1 - emptyProbability) : Math.min(1, probabilityTotal);
   const volumes = Array.from(new Set([...phenologyCodexAdapterVolumes, ...rows.map(row => row.volumeLabel).filter(Boolean)]));
-  return { UI, pageState, opts, result, entries, rows, filtered, browseAll, volume, valence, severity, trend, onlyHere,
+  return { UI, pageState, opts, result, entries, rows, filtered, browseAll, volume, valence, severity, trend, onlyHere, regionInfo,
     volumes, geo, picked, poolFraction, passCount, encounteredCount: rows.filter(row => row.encountered).length,
     gaugesExpanded: pageState && pageState.gaugesExpanded !== undefined ? Boolean(pageState.gaugesExpanded) : Boolean(UI.phenologyGaugesExpanded) };
 }
@@ -466,7 +471,15 @@ function phenologyCodexAdapterCuePayload(row, view) {
 
 function phenologyCodexAdapterArticle(row, view) {
   if (!row) {
-    const emptyHtml = `${phenologyCodexAdapterGaugeHtml(view, null)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
+    const emptyMsg = view && view.onlyHere && view.regionInfo && !view.regionInfo.hasRegion
+      ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部现象词条。'
+      : (view && view.onlyHere && view.regionInfo
+        ? `当前所在大区（${esc(view.regionInfo.regionName)}）与筛选条件下暂无匹配的现象词条。`
+        : '当前筛选条件下暂无匹配的现象词条。');
+    const resetBtn = view && view.onlyHere
+      ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+      : '';
+    const emptyHtml = `${phenologyCodexAdapterGaugeHtml(view, null)}<div class="aw-note-muted" style="margin-top:8px">${emptyMsg}${resetBtn}</div>`;
     return { emptyHtml, entry: null };
   }
   const entry = row.entry;

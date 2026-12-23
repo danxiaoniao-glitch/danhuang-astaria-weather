@@ -168,7 +168,7 @@ function createInitialUiState(defaultBracket) {
       category: 'all', level: 'all', status: 'all', search: '', selected: '', browseAll: false, radarOpen: false,
       chatRevision: 0, peekEntry: '', peekFields: new Set(), lightbox: null, pending: false
     },
-    codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
+    codexBrowseAll: false, codexHereOnly: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
     codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
     codexSortByDomain: { weather: 'prob_desc', creature: 'prob_desc', phenology: 'prob_desc', material: 'prob_desc' },
     plantPeekFields: new Set(), plantManualUnlocked: {}, plantManualLights: {}, plantRevokedManual: {},

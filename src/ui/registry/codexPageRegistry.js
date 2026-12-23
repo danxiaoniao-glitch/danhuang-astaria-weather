@@ -713,6 +713,7 @@ function createCodexPageRegistry(ctx) {
         titleHtml: typeof hdr.titleHtml === 'string' ? hdr.titleHtml : defaultTitleHtml,
         pageActionsHtml: typeof hdr.pageActionsHtml === 'string' ? hdr.pageActionsHtml : actionsHtml,
         browseToggle: hdr.browseToggle || undefined,
+        hereToggle: hdr.hereToggle !== undefined ? hdr.hereToggle : undefined,
         closeAriaLabel: hdr.closeAriaLabel,
         actionsWrapClass: hdr.actionsWrapClass,
         isLocked: typeof hdr.isLocked === 'function' ? hdr.isLocked : () => Boolean(liveCtx.UI && liveCtx.UI.codexConfirmDialog),
@@ -902,6 +903,20 @@ function createCodexPageRegistry(ctx) {
           dirSpec.onToggleGroup(key, pageState, liveCtx, btn, ev);
         }
         requestRender(true);
+      },
+      onReset: ev => {
+        if (typeof dirSpec.onReset === 'function') {
+          dirSpec.onReset(pageState, liveCtx, ev);
+        } else {
+          if (liveCtx.UI) {
+            liveCtx.UI.codexHereOnly = false;
+            liveCtx.UI.phenologyOnlyHere = false;
+          }
+          if (pageState && typeof pageState === 'object' && 'onlyHere' in pageState) {
+            pageState.onlyHere = false;
+          }
+        }
+        requestRender(true);
       }
     });
 
@@ -1072,6 +1087,22 @@ function createCodexPageRegistry(ctx) {
         dirCfg: dirConfig
       });
     const { readerEl: readerDiv } = mounted;
+    if (shell && shell.bodyDiv && typeof shell.bodyDiv.querySelectorAll === 'function') {
+      shell.bodyDiv.querySelectorAll('[data-aw-cx="reset-here-only"]').forEach(btn => {
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (liveCtx.UI && liveCtx.UI.codexConfirmDialog) return;
+          if (liveCtx.UI) {
+            liveCtx.UI.codexHereOnly = false;
+            liveCtx.UI.phenologyOnlyHere = false;
+          }
+          if (pageState && typeof pageState === 'object' && 'onlyHere' in pageState) {
+            pageState.onlyHere = false;
+          }
+          requestRender(true);
+        };
+      });
+    }
     if (editEntryId && !(articleSpec && typeof articleSpec === 'object' && articleSpec.hideEditBtn)) {
       bindDetailEditEntryAction(readerDiv, liveCtx, {
         domain: editDomainId,

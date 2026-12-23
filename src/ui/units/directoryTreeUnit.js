@@ -161,6 +161,14 @@ function bindDirectoryTreeEvents(listEl, config) {
         dirTreeDispatchSelection(listEl, activeCfg, btn, ev, pickAttr);
       };
     });
+    listEl.querySelectorAll('[data-aw-dir-reset]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const activeCfg = liveCfg();
+        if (typeof activeCfg.isLocked === 'function' && activeCfg.isLocked()) return;
+        if (typeof activeCfg.onReset === 'function') activeCfg.onReset(ev);
+      };
+    });
   }
 
   return listEl;

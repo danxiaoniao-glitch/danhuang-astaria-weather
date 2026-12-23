@@ -5689,11 +5689,14 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
   assert.strictEqual(shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').getAttribute('aria-pressed'), 'true');
   assert.ok(shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML.includes('城墙结满幽蓝冰棱'), 'switching back to 全览 reveals full lore text');
 
-  // 5. 5-way filters: volume + valence + onlyHere + severity select + trend select
-  shell.filtersDiv.querySelector('[data-aw-pheno-here-filter="1"]').onclick({ stopPropagation() {} });
+  // 5. 5-way filters: volume + valence + unified header here-only + severity select + trend select
+  assert.strictEqual(shell.filtersDiv.querySelector('[data-aw-pheno-here-filter="1"]'), null, 'legacy left-bar onlyHere button is removed in favor of unified header toggle');
+  shell.headDiv.querySelector('[data-aw-cx="toggle-here-only"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(shell.headDiv.querySelector('[data-aw-cx="toggle-here-only"]').getAttribute('aria-pressed'), 'true');
   let curListHtml = shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
-  assert.ok(curListHtml.includes('炉火丰穰') && !curListHtml.includes('北境霜鸣'), 'onlyHere filter matches current location augustium');
-  shell.filtersDiv.querySelector('[data-aw-pheno-here-filter="1"]').onclick({ stopPropagation() {} }); // reset onlyHere
+  assert.ok(curListHtml.includes('炉火丰穰') && !curListHtml.includes('北境霜鸣'), 'onlyHere filter matches current macro-region augustium');
+  shell.headDiv.querySelector('[data-aw-cx="toggle-here-only"]').onclick({ stopPropagation() {} }); // reset onlyHere
+  assert.strictEqual(shell.headDiv.querySelector('[data-aw-cx="toggle-here-only"]').getAttribute('aria-pressed'), 'false');
 
   const valenceSelect = shell.filtersDiv.querySelector('[data-aw-pheno-select="valence"]');
   valenceSelect.value = '恶性';

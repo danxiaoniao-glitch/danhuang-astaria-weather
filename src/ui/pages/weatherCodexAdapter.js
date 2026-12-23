@@ -29,7 +29,9 @@ const {
   sortCodexDirectoryEntries,
   codexSearchEntryAliases,
   codexSearchBuildGeoTokens,
-  codexSearchEvaluate
+  codexSearchEvaluate,
+  codexResolveCurrentRegionInfo,
+  matchesCurrentRegion
 } = require('../units/directorySortUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderSegmentedPolicyHtml } = require('../units/filterToolbarUnit');
@@ -236,14 +238,17 @@ function weatherCodexAdapterPageDefinition(ctx) {
     pageState._lastSyncedSearch = activeSearch;
     UI.codexSearch = activeSearch;
     const hasActiveSearch = Boolean(activeSearch.trim());
+    const hereOnly = Boolean(UI.codexHereOnly);
+    const regionInfo = codexResolveCurrentRegionInfo(UI, api, opts);
     const searchScores = new Map();
     const d = {
       c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis, domainEnabled,
       blacklistArr, mutedArr, chasedArr, blacklistSet, mutedSet, chasedSet, curReg, candMap,
-      poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, ...ed,
+      poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, hereOnly, regionInfo, ...ed,
       sortMode: resolveCodexDomainSortMode(UI, 'weather', pageState)
     };
     const filteredRaw = entries.filter(entry => {
+      if (hereOnly && (!regionInfo.hasRegion || !matchesCurrentRegion(entry, regionInfo.regionId, { api }))) return false;
       if (UI.codexFilterTier !== 'all' && entry.tier !== UI.codexFilterTier) return false;
       const isUnl = Boolean(unlocked[entry.name]);
       const status = rowStatus(entry, d);
@@ -307,14 +312,20 @@ function weatherCodexAdapterPageDefinition(ctx) {
     d.filtered = filtered;
     const wantedName = UI.codexSelectedName || pageState.selectedId || '';
     d.selected = filtered.find(e => e.name === wantedName)
-      || (!hasActiveSearch ? entries.find(e => e.name === wantedName) : null)
+      || (!hasActiveSearch && !hereOnly ? entries.find(e => e.name === wantedName) : null)
       || filtered[0] || null;
-    if (d.selected && (!wantedName || !hasActiveSearch)) UI.codexSelectedName = d.selected.name;
+    if (d.selected && (!wantedName || !hasActiveSearch || hereOnly)) UI.codexSelectedName = d.selected.name;
+    else if (!d.selected && hereOnly) UI.codexSelectedName = '';
     if (UI._weatherLastSelectedName && UI._weatherLastSelectedName !== d.selected?.name) clearPagePeek(pageState);
     UI._weatherLastSelectedName = d.selected?.name || '';
     if (pageState.peek.entryId && pageState.peek.entryId !== d.selected?.name) clearPagePeek(pageState);
-    pageState.selectedId = d.selected ? d.selected.name : (hasActiveSearch ? '' : (UI.codexSelectedName || ''));
-    d.poolBannerHtml = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(UI.codexTheme || 'journal')}" data-aw-weather-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolExplanation(d))}</div>`;
+    pageState.selectedId = d.selected ? d.selected.name : ((hasActiveSearch || hereOnly) ? '' : (UI.codexSelectedName || ''));
+    const hereSummarySuffix = hereOnly
+      ? (regionInfo.hasRegion
+        ? ` ｜ 当前地区（${regionInfo.regionName}）：共 ${filtered.length}/${entries.length} 条`
+        : ` ｜ 当前地区筛选：暂未获取到当前所在地（0/${entries.length} 条）`)
+      : '';
+    d.poolBannerHtml = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(UI.codexTheme || 'journal')}" data-aw-codex-pool-summary="1" data-aw-weather-pool-summary="1">${esc(poolExplanation(d) + hereSummarySuffix)}</div>`;
     return d;
   }
 
@@ -440,9 +451,18 @@ function weatherCodexAdapterPageDefinition(ctx) {
         };
       });
     const sortedItems = sortCodexDirectoryEntries(items, { mode: d.sortMode, extractMeta: item => item.sortMeta });
+    const emptyText = d.hereOnly && !d.regionInfo.hasRegion
+      ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+      : (d.hereOnly
+        ? '当前所在大区与筛选条件下暂无匹配的天象条目。'
+        : '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。');
+    const resetActionHtml = d.hereOnly && !sortedItems.length
+      ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+      : '';
     return {
       headerSlotHtml: d.poolBannerHtml, pickAttrName: 'data-aw-cx-pick',
-      emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
+      emptyText,
+      resetActionHtml,
       items: sortedItems,
       skipAutoSort: true,
       onSelect: name => {
@@ -559,7 +579,13 @@ function weatherCodexAdapterPageDefinition(ctx) {
 
   function articleSpec(d) {
     const { UI, selected, pageState } = d;
-    if (!selected) return { emptyHtml: '<div class="aw-note-muted">当前筛选条件下暂无匹配的天象词条。</div>', entry: null };
+    if (!selected) {
+      const emptyMsg = d.hereOnly && !d.regionInfo.hasRegion
+        ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部天象词条。'
+        : (d.hereOnly ? `当前所在大区（${esc(d.regionInfo.regionName)}）与筛选条件下暂无匹配的天象词条。` : '当前筛选条件下暂无匹配的天象词条。');
+      const resetBtn = d.hereOnly ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
+      return { emptyHtml: `<div class="aw-note-muted">${emptyMsg}${resetBtn}</div>`, entry: null };
+    }
     const unlEntry = d.unlocked[selected.name];
     const isUnl = Boolean(unlEntry);
     const isManualEntry = Boolean(UI.weatherManualUnlocked?.[selected.name]
@@ -740,6 +766,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
         UI.codexFilterTier = 'all';
         UI.codexFilterStatus = 'all';
         UI.codexSearch = '';
+        UI.codexHereOnly = false;
+        UI.phenologyOnlyHere = false;
       }
       if (pageState) {
         pageState.selectedId = name;
@@ -753,7 +781,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       const st = ensureCanonicalPageState(pageState || d.pageState, UI, 'weather');
       const nextName = String(name || '');
       const next = d.filtered.find(entry => entry.name === nextName)
-        || d.entries.find(entry => entry.name === nextName) || d.filtered[0] || null;
+        || (!d.hereOnly ? d.entries.find(entry => entry.name === nextName) : null) || d.filtered[0] || null;
       if (UI._weatherLastSelectedName && UI._weatherLastSelectedName !== (next && next.name)) clearPagePeek(st);
       d.selected = next;
       UI.codexSelectedName = next ? next.name : nextName;
@@ -763,7 +791,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     },
     units: {
       header: d => ({
-        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
+        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
         actionsWrapClass: 'aw-creature-fragment-controls', includeDevToggle: true,
         pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>',
@@ -774,6 +802,18 @@ function weatherCodexAdapterPageDefinition(ctx) {
           onToggle: () => {
             clearPagePeek(d.pageState);
             d.UI.codexBrowseAll = !d.UI.codexBrowseAll;
+            if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
+            else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
+            request(d.c);
+          }
+        },
+        hereToggle: {
+          pressed: Boolean(d.hereOnly),
+          onToggle: () => {
+            clearPagePeek(d.pageState);
+            const nextHere = !Boolean(d.UI.codexHereOnly);
+            d.UI.codexHereOnly = nextHere;
+            d.UI.phenologyOnlyHere = nextHere;
             if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
             else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             request(d.c);

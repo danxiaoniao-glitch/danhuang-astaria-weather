@@ -1,7 +1,7 @@
-// @version v2.2.3
+// @version v2.2.4
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.2.3)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.2.4)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.3-dev-42131338';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-242aca35';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -6174,7 +6174,7 @@ function readWorldbookEnvironmentText(rows = []) {
 // Three-part Semantic Versioning (Major.Minor.Patch), Decoupled Worldbook Baseline & Remote Update Checker
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
-const SCRIPT_VERSION = '2.2.3';
+const SCRIPT_VERSION = '2.2.4';
 const WORLDBOOK_VERSION = '2.2.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -25578,7 +25578,7 @@ function createInitialUiState(defaultBracket) {
       category: 'all', level: 'all', status: 'all', search: '', selected: '', browseAll: false, radarOpen: false,
       chatRevision: 0, peekEntry: '', peekFields: new Set(), lightbox: null, pending: false
     },
-    codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
+    codexBrowseAll: false, codexHereOnly: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
     codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
     codexSortByDomain: { weather: 'prob_desc', creature: 'prob_desc', phenology: 'prob_desc', material: 'prob_desc' },
     plantPeekFields: new Set(), plantManualUnlocked: {}, plantManualLights: {}, plantRevokedManual: {},
@@ -33715,6 +33715,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     headerCfg.sharedActions ||
     headerCfg.pageActionsHtml !== undefined ||
     headerCfg.browseToggle ||
+    headerCfg.hereToggle ||
     headerCfg.includeDevToggle ||
     headerCfg.includeStyleMenu
   );
@@ -33725,9 +33726,13 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     UI.codexCovenantOpen = false;
   }
   const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  const hereToggleCfg = headerCfg.hereToggle === false
+    ? null
+    : (headerCfg.hereToggle || (headerCfg.browseToggle ? { pressed: Boolean(UI.codexHereOnly) } : null));
+  const herePressedState = Boolean(hereToggleCfg && (hereToggleCfg.pressed !== undefined ? hereToggleCfg.pressed : UI.codexHereOnly));
   const effectiveKey = headerCfg.headKey != null
     ? (useShared
-      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
       : String(headerCfg.headKey))
     : null;
 
@@ -33778,13 +33783,20 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     const browseToggleHtml = browseToggle
       ? `<button type="button" class="aw-chip ${browseToggle.pressed ? 'aw-chip--on' : ''}" data-aw-cx="toggle-browse-all" ${browseToggle.dataAttribute || ''} aria-pressed="${browseToggle.pressed ? 'true' : 'false'}" title="${esc(browseToggle.title || '开启全览后完整查阅全部资料，不写入聊天变量或故事正文')}">全览</button>`
       : '';
+    const hereToggleHtml = hereToggleCfg
+      ? `<button type="button" class="aw-chip ${herePressedState ? 'aw-chip--on' : ''}" data-aw-cx="toggle-here-only"${hereToggleCfg.dataAttribute ? ` ${hereToggleCfg.dataAttribute}` : ''} aria-pressed="${herePressedState ? 'true' : 'false'}" title="${esc(hereToggleCfg.title || '仅显示当前所在大区（含其子区与全大陆通用）可出现的条目')}">当前地区</button>`
+      : '';
     const pageActionsHtml = headerCfg.pageActionsHtml || '';
     const maxBtnTitle = UI.codexMaximized ? '还原窗口尺寸（亦可双击顶栏空白处）' : '展开大窗铺满视野（亦可双击顶栏空白处）';
     const maxBtnHtml = `<button type="button" class="aw-close-btn aw-codex-max-btn" data-aw-cx="toggle-maximize" aria-pressed="${UI.codexMaximized ? 'true' : 'false'}" aria-label="${UI.codexMaximized ? '还原图鉴窗口' : '展开图鉴大窗'}" title="${maxBtnTitle}">${renderUiIcon(UI.codexMaximized ? 'codex_restore' : 'codex_expand', 13)}</button>`;
     const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
     const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
-    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : ' class="aw-codex-head-actions"';
-    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuBtnHtml}${browseToggleHtml}${pageActionsHtml}${maxBtnHtml}${closeBtnHtml}</div>${styleMenuPopHtml}`;
+    const rawWrapCls = String(headerCfg.actionsWrapClass || '').trim();
+    const mergedWrapCls = !rawWrapCls
+      ? 'aw-codex-head-actions'
+      : (rawWrapCls.split(/\s+/).includes('aw-codex-head-actions') ? rawWrapCls : `aw-codex-head-actions ${rawWrapCls}`);
+    const wrapCls = ` class="${esc(mergedWrapCls)}"`;
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuBtnHtml}${browseToggleHtml}${hereToggleHtml}${pageActionsHtml}${maxBtnHtml}${closeBtnHtml}</div>${styleMenuPopHtml}`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
@@ -33820,6 +33832,27 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
         if (typeof headerCfg.browseToggle.onToggle === 'function') headerCfg.browseToggle.onToggle(ev, togBrowse);
         else {
           UI.codexBrowseAll = !UI.codexBrowseAll;
+          triggerRender(true);
+        }
+      };
+    }
+    const togHere = headDiv.querySelector('[data-aw-cx="toggle-here-only"]');
+    if (togHere && hereToggleCfg) {
+      togHere.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        if (typeof hereToggleCfg.onToggle === 'function') {
+          hereToggleCfg.onToggle(ev, togHere);
+        } else {
+          const nextHere = !Boolean(UI.codexHereOnly);
+          UI.codexHereOnly = nextHere;
+          UI.phenologyOnlyHere = nextHere;
+          if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+            c.pageRegistry.clearSubviews();
+          } else {
+            UI.codexDevOpen = false;
+            UI.codexCovenantOpen = false;
+          }
           triggerRender(true);
         }
       };
@@ -34167,6 +34200,14 @@ function bindDirectoryTreeEvents(listEl, config) {
         const activeCfg = liveCfg();
         if (typeof activeCfg.isLocked === 'function' && activeCfg.isLocked()) return;
         dirTreeDispatchSelection(listEl, activeCfg, btn, ev, pickAttr);
+      };
+    });
+    listEl.querySelectorAll('[data-aw-dir-reset]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const activeCfg = liveCfg();
+        if (typeof activeCfg.isLocked === 'function' && activeCfg.isLocked()) return;
+        if (typeof activeCfg.onReset === 'function') activeCfg.onReset(ev);
       };
     });
   }
@@ -34555,8 +34596,17 @@ function codexSearchResolveGeoIndex(api, explicitGeo) {
   const subRegionById = Object.assign({}, SUBREGION_BY_ID, (effGeo && effGeo.subRegionById) || {});
   const termToParentRegions = new Map();
   const knownTermPairs = [];
+  const termToParentRegionIds = new Map();
+  const knownTermIdPairs = [];
+  const regionIdByNorm = new Map();
 
-  const registerTerm = (term, parentNames) => {
+  const registerMacroAlias = (term, regionId) => {
+    const key = codexSearchNormalize(term);
+    if (!key || !regionId) return;
+    if (!regionIdByNorm.has(key)) regionIdByNorm.set(key, regionId);
+  };
+
+  const registerTerm = (term, parentNames, parentRegionId) => {
     const key = codexSearchNormalize(term);
     if (!key || key.length < 2) return;
     let bucket = termToParentRegions.get(key);
@@ -34568,23 +34618,40 @@ function codexSearchResolveGeoIndex(api, explicitGeo) {
     for (const pName of parentNames) {
       if (pName) bucket.add(pName);
     }
+    if (parentRegionId) {
+      let idBucket = termToParentRegionIds.get(key);
+      if (!idBucket) {
+        idBucket = new Set();
+        termToParentRegionIds.set(key, idBucket);
+        knownTermIdPairs.push([key, idBucket]);
+      }
+      idBucket.add(parentRegionId);
+    }
   };
 
   for (const reg of regions) {
     if (!reg || !reg.id) continue;
     if (!regionById[reg.id]) regionById[reg.id] = reg;
     const parentNames = [reg.name, reg.shortName].map(v => String(v || '').trim()).filter(Boolean);
-    registerTerm(reg.name, parentNames);
-    registerTerm(reg.shortName, parentNames);
+    registerMacroAlias(reg.id, reg.id);
+    registerMacroAlias(reg.name, reg.id);
+    registerMacroAlias(reg.shortName, reg.id);
+    for (const mt of (Array.isArray(effGeo && effGeo.macroTerms && effGeo.macroTerms[reg.id]) ? effGeo.macroTerms[reg.id] : [])) {
+      registerMacroAlias(mt, reg.id);
+      registerTerm(mt, parentNames, reg.id);
+    }
+    registerTerm(reg.name, parentNames, reg.id);
+    registerTerm(reg.shortName, parentNames, reg.id);
     for (const kw of (Array.isArray(reg.keywords) ? reg.keywords : [])) {
-      registerTerm(kw, parentNames);
+      registerTerm(kw, parentNames, reg.id);
     }
     for (const sub of (Array.isArray(reg.subRegions) ? reg.subRegions : [])) {
       if (!sub || !sub.id) continue;
       if (!subRegionById[sub.id]) subRegionById[sub.id] = sub;
-      registerTerm(sub.name, parentNames);
+      registerTerm(sub.name, parentNames, reg.id);
+      if (sub.shortName) registerTerm(sub.shortName, parentNames, reg.id);
       for (const kw of (Array.isArray(sub.keywords) ? sub.keywords : [])) {
-        registerTerm(kw, parentNames);
+        registerTerm(kw, parentNames, reg.id);
       }
     }
   }
@@ -34594,13 +34661,26 @@ function codexSearchResolveGeoIndex(api, explicitGeo) {
     const parent = regionById[sub.regionId];
     if (!parent) continue;
     const parentNames = [parent.name, parent.shortName].map(v => String(v || '').trim()).filter(Boolean);
-    registerTerm(sub.name, parentNames);
+    registerTerm(sub.name, parentNames, sub.regionId);
+    if (sub.shortName) registerTerm(sub.shortName, parentNames, sub.regionId);
+    for (const st of (Array.isArray(effGeo && effGeo.subTerms && effGeo.subTerms[sub.id]) ? effGeo.subTerms[sub.id] : [])) {
+      registerTerm(st, parentNames, sub.regionId);
+    }
     for (const kw of (Array.isArray(sub.keywords) ? sub.keywords : [])) {
-      registerTerm(kw, parentNames);
+      registerTerm(kw, parentNames, sub.regionId);
     }
   }
 
-  const built = { regions, regionById, subRegionById, termToParentRegions, knownTermPairs };
+  const built = {
+    regions,
+    regionById,
+    subRegionById,
+    termToParentRegions,
+    knownTermPairs,
+    termToParentRegionIds,
+    knownTermIdPairs,
+    regionIdByNorm
+  };
   CODEX_SEARCH_GEO_CACHE.set(cacheKey, built);
   return built;
 }
@@ -35019,6 +35099,248 @@ function buildCodexSortControlSpec(cfg) {
     options,
     onChange: c.onChange
   };
+}
+
+function codexResolveCurrentRegionInfo(UI, api, opts, explicitGeo) {
+  const candidates = [
+    UI && UI.snapshot,
+    UI && UI.currentSnap,
+    api && api.store && typeof api.store.getSnapshot === 'function' ? api.store.getSnapshot() : null,
+    api && api.environment && typeof api.environment.getCurrentSnapshot === 'function' ? api.environment.getCurrentSnapshot() : null,
+    api && typeof api.getWeatherSnapshot === 'function' ? api.getWeatherSnapshot() : null,
+    opts && typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null
+  ];
+  let snap = null;
+  let rawId = '';
+  for (const cand of candidates) {
+    if (!cand || typeof cand !== 'object') continue;
+    if (!snap) snap = cand;
+    if (cand.awaitingWorldTime === true) continue;
+    const rid = String(
+      (cand.location && cand.location.regionId)
+      || (cand.currentRegion && cand.currentRegion.id)
+      || (cand.environment && cand.environment.location && cand.environment.location.regionId)
+      || ''
+    ).trim();
+    if (rid) {
+      snap = cand;
+      rawId = rid;
+      break;
+    }
+  }
+  if (!rawId) {
+    return { hasRegion: false, regionId: '', regionName: '', awaitingLocation: true };
+  }
+  const geoIdx = codexSearchResolveGeoIndex(api, explicitGeo);
+  let canonicalId = rawId;
+  if (!geoIdx.regionById[canonicalId]) {
+    const sub = geoIdx.subRegionById[canonicalId];
+    if (sub && sub.regionId) {
+      canonicalId = sub.regionId;
+    } else {
+      const mapped = geoIdx.regionIdByNorm.get(codexSearchNormalize(canonicalId));
+      if (mapped) canonicalId = mapped;
+    }
+  }
+  const reg = geoIdx.regionById[canonicalId];
+  const regionName = String(
+    (reg && (reg.shortName || reg.name))
+    || (snap && snap.currentRegion && (snap.currentRegion.shortName || snap.currentRegion.name))
+    || canonicalId
+  ).trim();
+  return { hasRegion: true, regionId: canonicalId, regionName, awaitingLocation: false };
+}
+
+function matchesCurrentRegion(entry, regionId, options) {
+  if (!entry || typeof entry !== 'object') return false;
+  const rawTarget = String(regionId == null ? '' : regionId).trim();
+  if (!rawTarget) return false;
+  const opts = options || {};
+  const geoIdx = codexSearchResolveGeoIndex(opts.api, opts.effectiveGeo);
+
+  let targetRegionId = rawTarget;
+  if (!geoIdx.regionById[targetRegionId]) {
+    const sub = geoIdx.subRegionById[targetRegionId];
+    if (sub && sub.regionId) {
+      targetRegionId = sub.regionId;
+    } else {
+      const mapped = geoIdx.regionIdByNorm.get(codexSearchNormalize(targetRegionId));
+      if (mapped) targetRegionId = mapped;
+    }
+  }
+
+  const rule = (entry.rule && typeof entry.rule === 'object') ? entry.rule : {};
+  const ruleGeo = (rule.geo && typeof rule.geo === 'object') ? rule.geo : {};
+  const scope = entry.v2GeoScope
+    || entry.geoScope
+    || rule.v2GeoScope
+    || rule.geoScope
+    || (entry.geography && typeof entry.geography === 'object' ? entry.geography : null)
+    || null;
+  const authoredGeo = (opts.presentation && opts.presentation.authoredGeo)
+    || (scope && scope.authoredGeo)
+    || null;
+  const fields = (entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
+
+  const resolveMacroId = token => {
+    const t = String(token == null ? '' : token).trim();
+    if (!t) return '';
+    if (geoIdx.regionById[t]) return t;
+    const mapped = geoIdx.regionIdByNorm.get(codexSearchNormalize(t));
+    return mapped || t;
+  };
+
+  // 1. Explicit macro-region exclusion always filters out
+  const excludedRaw = [
+    ...(Array.isArray(entry.excludedRegionIds) ? entry.excludedRegionIds : []),
+    ...(Array.isArray(entry.excludedRegions) ? entry.excludedRegions : []),
+    ...(Array.isArray(rule.excludedRegions) ? rule.excludedRegions : []),
+    ...(Array.isArray(rule.excludedRegionIds) ? rule.excludedRegionIds : []),
+    ...(Array.isArray(ruleGeo.excludedRegions) ? ruleGeo.excludedRegions : []),
+    ...(Array.isArray(scope && scope.excludedRegionIds) ? scope.excludedRegionIds : [])
+  ];
+  if (!scope && fields['排除大区'] != null) {
+    String(fields['排除大区']).split(/[、,，;；/／|｜\r\n]+/).forEach(part => {
+      const clean = part.trim();
+      if (clean && !/^(?:无|没有|不限|none|null|undefined)$/i.test(clean)) excludedRaw.push(clean);
+    });
+  }
+  for (const ex of excludedRaw) {
+    if (resolveMacroId(ex) === targetRegionId) return false;
+  }
+
+  // 2. Continent-wide / global / unrestricted scope
+  if (
+    entry.globalScope === true
+    || entry.allRegions === true
+    || rule.globalScope === true
+    || rule.allRegions === true
+    || Boolean(scope && scope.unrestricted)
+  ) {
+    return true;
+  }
+  if (authoredGeo && Array.isArray(authoredGeo.macroScopes)) {
+    if (authoredGeo.macroScopes.some(s => /^全大陆/.test(String(s == null ? '' : s).trim()))) return true;
+  }
+
+  // 3. Positive region / sub-region / place rollup to macro-region
+  const matchedRegionIds = new Set();
+  let hasPositiveDeclaration = Boolean(scope && scope.declared);
+
+  const addIdOrRollup = rawVal => {
+    const val = String(rawVal == null ? '' : rawVal).trim();
+    if (!val || /^(?:无|没有|none|null|undefined|-|—)$/i.test(val)) return false;
+    if (/^(?:全大陆|全大陆广域|不限|大陆任意|all|any|every|\*)$/i.test(val) || /^全大陆/.test(val)) {
+      matchedRegionIds.add('__ALL__');
+      return true;
+    }
+    hasPositiveDeclaration = true;
+    if (geoIdx.regionById[val]) {
+      matchedRegionIds.add(val);
+      return true;
+    }
+    const sub = geoIdx.subRegionById[val];
+    if (sub && sub.regionId) {
+      matchedRegionIds.add(sub.regionId);
+      return true;
+    }
+    const norm = codexSearchNormalize(val);
+    if (!norm) return true;
+    const byRegNorm = geoIdx.regionIdByNorm.get(norm);
+    if (byRegNorm) {
+      matchedRegionIds.add(byRegNorm);
+      return true;
+    }
+    const directParents = geoIdx.termToParentRegionIds.get(norm);
+    if (directParents && directParents.size) {
+      directParents.forEach(pid => matchedRegionIds.add(pid));
+      return true;
+    }
+    if (norm.length >= 3) {
+      let hit = false;
+      for (const [knownKey, parentIds] of geoIdx.knownTermIdPairs) {
+        if (knownKey.length >= 2 && norm.includes(knownKey)) {
+          parentIds.forEach(pid => matchedRegionIds.add(pid));
+          hit = true;
+        }
+      }
+      if (hit) return true;
+    }
+    if (/^[A-Za-z0-9_:-]+$/.test(val)) {
+      matchedRegionIds.add(val);
+    }
+    return true;
+  };
+
+  const idLists = [
+    entry.wholeRegionIds,
+    entry.regionIds,
+    entry.subRegionIds,
+    rule.wholeRegionIds,
+    rule.regions,
+    rule.regionIds,
+    rule.subRegions,
+    rule.subRegionIds,
+    ruleGeo.wholeRegions,
+    ruleGeo.regions,
+    ruleGeo.subRegions,
+    scope && scope.wholeRegionIds,
+    scope && scope.regionIds,
+    scope && scope.subRegionIds,
+    scope && scope.subRegions
+  ];
+  for (const arr of idLists) {
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) addIdOrRollup(item);
+  }
+
+  if (scope && Array.isArray(scope.places)) {
+    for (const p of scope.places) {
+      if (!p) continue;
+      hasPositiveDeclaration = true;
+      if (Array.isArray(p.parents) && p.parents.length) {
+        p.parents.forEach(par => { if (par && par.regionId) matchedRegionIds.add(par.regionId); });
+      } else {
+        addIdOrRollup(p.term || p.raw || p.name || p);
+      }
+    }
+  }
+
+  const collectTextField = rawVal => {
+    if (rawVal == null) return;
+    const list = Array.isArray(rawVal) ? rawVal : [rawVal];
+    for (const item of list) {
+      const parts = String(item == null ? '' : item).split(/[、,，;；/／|｜\r\n]+/);
+      for (const part of parts) addIdOrRollup(part);
+    }
+  };
+
+  collectTextField(entry.regions);
+  collectTextField(entry.subRegions);
+  collectTextField(entry.places);
+  if (authoredGeo && typeof authoredGeo === 'object') {
+    collectTextField(authoredGeo.regions);
+    collectTextField(authoredGeo.subRegions);
+    collectTextField(authoredGeo.places);
+    collectTextField(authoredGeo.macroScopes);
+  }
+  for (const fk of ['出现大区', '出现子区', '出现城市/区域', '常见地带', '显现地带', '适用大区', '适用子区']) {
+    collectTextField(fields[fk]);
+  }
+  if (!scope && !hasPositiveDeclaration) {
+    const rawBody = String(entry.body || entry.content || '');
+    if (rawBody) {
+      for (const m of rawBody.matchAll(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|适用子区|常见地带|显现地带)\s*[:：]\s*([^\r\n]+)/gm)) {
+        collectTextField(m[1]);
+      }
+    }
+  }
+
+  if (matchedRegionIds.has('__ALL__')) return true;
+  if (!hasPositiveDeclaration) {
+    return Boolean(!rule.pool || rule.pool.channel === 'global_fixed' || !scope);
+  }
+  return matchedRegionIds.has(targetRegionId);
 }
 
 // ---- ui/units/ndimViewUnit.js ----
@@ -40457,6 +40779,7 @@ function createCodexPageRegistry(ctx) {
         titleHtml: typeof hdr.titleHtml === 'string' ? hdr.titleHtml : defaultTitleHtml,
         pageActionsHtml: typeof hdr.pageActionsHtml === 'string' ? hdr.pageActionsHtml : actionsHtml,
         browseToggle: hdr.browseToggle || undefined,
+        hereToggle: hdr.hereToggle !== undefined ? hdr.hereToggle : undefined,
         closeAriaLabel: hdr.closeAriaLabel,
         actionsWrapClass: hdr.actionsWrapClass,
         isLocked: typeof hdr.isLocked === 'function' ? hdr.isLocked : () => Boolean(liveCtx.UI && liveCtx.UI.codexConfirmDialog),
@@ -40646,6 +40969,20 @@ function createCodexPageRegistry(ctx) {
           dirSpec.onToggleGroup(key, pageState, liveCtx, btn, ev);
         }
         requestRender(true);
+      },
+      onReset: ev => {
+        if (typeof dirSpec.onReset === 'function') {
+          dirSpec.onReset(pageState, liveCtx, ev);
+        } else {
+          if (liveCtx.UI) {
+            liveCtx.UI.codexHereOnly = false;
+            liveCtx.UI.phenologyOnlyHere = false;
+          }
+          if (pageState && typeof pageState === 'object' && 'onlyHere' in pageState) {
+            pageState.onlyHere = false;
+          }
+        }
+        requestRender(true);
       }
     });
 
@@ -40816,6 +41153,22 @@ function createCodexPageRegistry(ctx) {
         dirCfg: dirConfig
       });
     const { readerEl: readerDiv } = mounted;
+    if (shell && shell.bodyDiv && typeof shell.bodyDiv.querySelectorAll === 'function') {
+      shell.bodyDiv.querySelectorAll('[data-aw-cx="reset-here-only"]').forEach(btn => {
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (liveCtx.UI && liveCtx.UI.codexConfirmDialog) return;
+          if (liveCtx.UI) {
+            liveCtx.UI.codexHereOnly = false;
+            liveCtx.UI.phenologyOnlyHere = false;
+          }
+          if (pageState && typeof pageState === 'object' && 'onlyHere' in pageState) {
+            pageState.onlyHere = false;
+          }
+          requestRender(true);
+        };
+      });
+    }
     if (editEntryId && !(articleSpec && typeof articleSpec === 'object' && articleSpec.hideEditBtn)) {
       bindDetailEditEntryAction(readerDiv, liveCtx, {
         domain: editDomainId,
@@ -49483,14 +49836,17 @@ function weatherCodexAdapterPageDefinition(ctx) {
     pageState._lastSyncedSearch = activeSearch;
     UI.codexSearch = activeSearch;
     const hasActiveSearch = Boolean(activeSearch.trim());
+    const hereOnly = Boolean(UI.codexHereOnly);
+    const regionInfo = codexResolveCurrentRegionInfo(UI, api, opts);
     const searchScores = new Map();
     const d = {
       c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis, domainEnabled,
       blacklistArr, mutedArr, chasedArr, blacklistSet, mutedSet, chasedSet, curReg, candMap,
-      poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, ...ed,
+      poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, hereOnly, regionInfo, ...ed,
       sortMode: resolveCodexDomainSortMode(UI, 'weather', pageState)
     };
     const filteredRaw = entries.filter(entry => {
+      if (hereOnly && (!regionInfo.hasRegion || !matchesCurrentRegion(entry, regionInfo.regionId, { api }))) return false;
       if (UI.codexFilterTier !== 'all' && entry.tier !== UI.codexFilterTier) return false;
       const isUnl = Boolean(unlocked[entry.name]);
       const status = rowStatus(entry, d);
@@ -49554,14 +49910,20 @@ function weatherCodexAdapterPageDefinition(ctx) {
     d.filtered = filtered;
     const wantedName = UI.codexSelectedName || pageState.selectedId || '';
     d.selected = filtered.find(e => e.name === wantedName)
-      || (!hasActiveSearch ? entries.find(e => e.name === wantedName) : null)
+      || (!hasActiveSearch && !hereOnly ? entries.find(e => e.name === wantedName) : null)
       || filtered[0] || null;
-    if (d.selected && (!wantedName || !hasActiveSearch)) UI.codexSelectedName = d.selected.name;
+    if (d.selected && (!wantedName || !hasActiveSearch || hereOnly)) UI.codexSelectedName = d.selected.name;
+    else if (!d.selected && hereOnly) UI.codexSelectedName = '';
     if (UI._weatherLastSelectedName && UI._weatherLastSelectedName !== d.selected?.name) clearPagePeek(pageState);
     UI._weatherLastSelectedName = d.selected?.name || '';
     if (pageState.peek.entryId && pageState.peek.entryId !== d.selected?.name) clearPagePeek(pageState);
-    pageState.selectedId = d.selected ? d.selected.name : (hasActiveSearch ? '' : (UI.codexSelectedName || ''));
-    d.poolBannerHtml = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(UI.codexTheme || 'journal')}" data-aw-weather-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolExplanation(d))}</div>`;
+    pageState.selectedId = d.selected ? d.selected.name : ((hasActiveSearch || hereOnly) ? '' : (UI.codexSelectedName || ''));
+    const hereSummarySuffix = hereOnly
+      ? (regionInfo.hasRegion
+        ? ` ｜ 当前地区（${regionInfo.regionName}）：共 ${filtered.length}/${entries.length} 条`
+        : ` ｜ 当前地区筛选：暂未获取到当前所在地（0/${entries.length} 条）`)
+      : '';
+    d.poolBannerHtml = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(UI.codexTheme || 'journal')}" data-aw-codex-pool-summary="1" data-aw-weather-pool-summary="1">${esc(poolExplanation(d) + hereSummarySuffix)}</div>`;
     return d;
   }
 
@@ -49687,9 +50049,18 @@ function weatherCodexAdapterPageDefinition(ctx) {
         };
       });
     const sortedItems = sortCodexDirectoryEntries(items, { mode: d.sortMode, extractMeta: item => item.sortMeta });
+    const emptyText = d.hereOnly && !d.regionInfo.hasRegion
+      ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+      : (d.hereOnly
+        ? '当前所在大区与筛选条件下暂无匹配的天象条目。'
+        : '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。');
+    const resetActionHtml = d.hereOnly && !sortedItems.length
+      ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+      : '';
     return {
       headerSlotHtml: d.poolBannerHtml, pickAttrName: 'data-aw-cx-pick',
-      emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
+      emptyText,
+      resetActionHtml,
       items: sortedItems,
       skipAutoSort: true,
       onSelect: name => {
@@ -49806,7 +50177,13 @@ function weatherCodexAdapterPageDefinition(ctx) {
 
   function articleSpec(d) {
     const { UI, selected, pageState } = d;
-    if (!selected) return { emptyHtml: '<div class="aw-note-muted">当前筛选条件下暂无匹配的天象词条。</div>', entry: null };
+    if (!selected) {
+      const emptyMsg = d.hereOnly && !d.regionInfo.hasRegion
+        ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部天象词条。'
+        : (d.hereOnly ? `当前所在大区（${esc(d.regionInfo.regionName)}）与筛选条件下暂无匹配的天象词条。` : '当前筛选条件下暂无匹配的天象词条。');
+      const resetBtn = d.hereOnly ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
+      return { emptyHtml: `<div class="aw-note-muted">${emptyMsg}${resetBtn}</div>`, entry: null };
+    }
     const unlEntry = d.unlocked[selected.name];
     const isUnl = Boolean(unlEntry);
     const isManualEntry = Boolean(UI.weatherManualUnlocked?.[selected.name]
@@ -49987,6 +50364,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
         UI.codexFilterTier = 'all';
         UI.codexFilterStatus = 'all';
         UI.codexSearch = '';
+        UI.codexHereOnly = false;
+        UI.phenologyOnlyHere = false;
       }
       if (pageState) {
         pageState.selectedId = name;
@@ -50000,7 +50379,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       const st = ensureCanonicalPageState(pageState || d.pageState, UI, 'weather');
       const nextName = String(name || '');
       const next = d.filtered.find(entry => entry.name === nextName)
-        || d.entries.find(entry => entry.name === nextName) || d.filtered[0] || null;
+        || (!d.hereOnly ? d.entries.find(entry => entry.name === nextName) : null) || d.filtered[0] || null;
       if (UI._weatherLastSelectedName && UI._weatherLastSelectedName !== (next && next.name)) clearPagePeek(st);
       d.selected = next;
       UI.codexSelectedName = next ? next.name : nextName;
@@ -50010,7 +50389,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     },
     units: {
       header: d => ({
-        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
+        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
         actionsWrapClass: 'aw-creature-fragment-controls', includeDevToggle: true,
         pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>',
@@ -50021,6 +50400,18 @@ function weatherCodexAdapterPageDefinition(ctx) {
           onToggle: () => {
             clearPagePeek(d.pageState);
             d.UI.codexBrowseAll = !d.UI.codexBrowseAll;
+            if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
+            else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
+            request(d.c);
+          }
+        },
+        hereToggle: {
+          pressed: Boolean(d.hereOnly),
+          onToggle: () => {
+            clearPagePeek(d.pageState);
+            const nextHere = !Boolean(d.UI.codexHereOnly);
+            d.UI.codexHereOnly = nextHere;
+            d.UI.phenologyOnlyHere = nextHere;
             if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
             else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             request(d.c);
@@ -50307,6 +50698,7 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const hasProbabilityMap = Object.keys(probabilities).length > 0;
   const fallbackWeightTotal = entries.reduce((sum, entry) => sum + Math.max(0, Number(entry && entry.baseWeight) || 0), 0);
   const geo = phenologyCodexAdapterGeo(opts.api);
+  const regionInfo = codexResolveCurrentRegionInfo(UI, opts.api, opts, geo);
   const unlocked = phenologyCodexAdapterUnlocked(UI, opts.api, result);
   const picked = result.picked || null;
   const browseAll = pageState && pageState.browseAll !== undefined ? Boolean(pageState.browseAll) : Boolean(UI.phenologyBrowseAll);
@@ -50314,7 +50706,7 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const valence = pageState && pageState.valence || UI.phenologyValenceFilter || 'all';
   const severity = pageState && pageState.severity || UI.phenologySeverityFilter || 'all';
   const trend = pageState && pageState.trend || UI.phenologyTrendFilter || 'all';
-  const onlyHere = pageState && pageState.onlyHere !== undefined ? Boolean(pageState.onlyHere) : Boolean(UI.phenologyOnlyHere);
+  const onlyHere = Boolean(UI.codexHereOnly || UI.phenologyOnlyHere || (pageState && pageState.onlyHere));
   const rawSearch = String(pageState && pageState.search || '');
   const hasSearch = Boolean(rawSearch.trim());
   const sortMode = resolveCodexDomainSortMode(UI, 'phenology', pageState);
@@ -50340,9 +50732,11 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
     const season = phenologyCodexAdapterSeason(entry, presentation);
     const geoList = phenologyCodexAdapterGeoList(entry, geo, presentation, opts.api);
     const geoTokens = geoList.join(' ');
+    const matchesRegionHere = regionInfo.hasRegion
+      && matchesCurrentRegion(entry, regionInfo.regionId, { api: opts.api, effectiveGeo: geo, presentation });
     const filterPass = (volume === 'all' || volumeLabel === volume)
       && (valence === 'all' || valenceLabel === valence)
-      && (!onlyHere || activeHere)
+      && (!onlyHere || matchesRegionHere)
       && (severity === 'all' || phenologyCodexAdapterSeverityCode(entry) === severity)
       && phenologyCodexAdapterMatchesTrend(entry, trend);
     let searchMatch = { matched: true, tier: 0, rank: 0 };
@@ -50399,7 +50793,7 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const emptyProbability = Number(result.auditDraw && result.auditDraw.emptyProbability);
   const poolFraction = Number.isFinite(emptyProbability) ? Math.max(0, 1 - emptyProbability) : Math.min(1, probabilityTotal);
   const volumes = Array.from(new Set([...phenologyCodexAdapterVolumes, ...rows.map(row => row.volumeLabel).filter(Boolean)]));
-  return { UI, pageState, opts, result, entries, rows, filtered, browseAll, volume, valence, severity, trend, onlyHere,
+  return { UI, pageState, opts, result, entries, rows, filtered, browseAll, volume, valence, severity, trend, onlyHere, regionInfo,
     volumes, geo, picked, poolFraction, passCount, encounteredCount: rows.filter(row => row.encountered).length,
     gaugesExpanded: pageState && pageState.gaugesExpanded !== undefined ? Boolean(pageState.gaugesExpanded) : Boolean(UI.phenologyGaugesExpanded) };
 }
@@ -50493,7 +50887,15 @@ function phenologyCodexAdapterCuePayload(row, view) {
 
 function phenologyCodexAdapterArticle(row, view) {
   if (!row) {
-    const emptyHtml = `${phenologyCodexAdapterGaugeHtml(view, null)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
+    const emptyMsg = view && view.onlyHere && view.regionInfo && !view.regionInfo.hasRegion
+      ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部现象词条。'
+      : (view && view.onlyHere && view.regionInfo
+        ? `当前所在大区（${esc(view.regionInfo.regionName)}）与筛选条件下暂无匹配的现象词条。`
+        : '当前筛选条件下暂无匹配的现象词条。');
+    const resetBtn = view && view.onlyHere
+      ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+      : '';
+    const emptyHtml = `${phenologyCodexAdapterGaugeHtml(view, null)}<div class="aw-note-muted" style="margin-top:8px">${emptyMsg}${resetBtn}</div>`;
     return { emptyHtml, entry: null };
   }
   const entry = row.entry;
@@ -51570,9 +51972,12 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     const categories = [...new Set(entries.map(entry => formatCodexEntryIdentity(entry, 'material', false).macroCategory).filter(Boolean))];
     const grades = [...new Set(entries.map(entry => formatCodexEntryIdentity(entry, 'material', false).shortGrade || entry.grade || entry.fields && entry.fields['品质与层级']).filter(Boolean))];
     const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
+    const hereOnly = Boolean(UI.codexHereOnly);
+    const regionInfo = codexResolveCurrentRegionInfo(UI, api, opts);
     const searchScores = new Map();
 
     const listSource = entries.filter(entry => {
+      if (hereOnly && (!regionInfo.hasRegion || !matchesCurrentRegion(entry, regionInfo.regionId, { api }))) return false;
       const record = recordOf(entry);
       const known = record.known;
       const entryId = creatureResourceEntryId(entry);
@@ -51628,6 +52033,9 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
         clearPagePeek(stateBag);
       }
       stateBag.selectedId = selectedId;
+    } else if (hereOnly) {
+      clearPagePeek(stateBag);
+      stateBag.selectedId = '';
     }
     const pureChassis = readPureChassisGuard(opts);
     const collectedCount = entries.filter(entry => isMaterialKnown(entry)).length;
@@ -51640,13 +52048,22 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
 
     return {
       c, UI, opts, api, stateBag, sortMode, entries, list, resources, resourceMap,
+      hereOnly, regionInfo,
       recordOf, isMaterialKnown, q, status, categoryFilter, gradeFilter, categories, grades,
       selected, selectedId, pureChassis, occultEnabled, collectedCount, eligibleMatCount, guaranteedMatCount
     };
   }
 
   function buildDetail(d, entry) {
-    if (!entry) return { entry: null, entryId: '', detail: null, html: '<div class="aw-note-muted">点击左侧材料查看详情。</div>' };
+    if (!entry) {
+      const emptyMsg = d.hereOnly && !d.regionInfo.hasRegion
+        ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部材料。'
+        : (d.hereOnly
+          ? `当前所在大区（${esc(d.regionInfo.regionName)}）与筛选条件下暂无匹配材料。`
+          : '点击左侧材料查看详情。');
+      const resetBtn = d.hereOnly ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
+      return { entry: null, entryId: '', detail: null, html: `<div class="aw-note-muted">${emptyMsg}${resetBtn}</div>` };
+    }
     const { c, UI, opts, api, stateBag, resourceMap, recordOf, pureChassis, occultEnabled } = d;
     const entryId = creatureResourceEntryId(entry);
     const record = recordOf(entry);
@@ -51678,7 +52095,12 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     },
     resolveStudioDomain: () => 'material',
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }),
-    onOpenTerm(name, state) {
+    onOpenTerm(name, state, liveCtx) {
+      const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
+      if (targetUI) {
+        targetUI.codexHereOnly = false;
+        targetUI.phenologyOnlyHere = false;
+      }
       if (state) {
         state.selectedId = name;
         state.search = '';
@@ -51686,7 +52108,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     },
     resolveContext,
     applySelection(d, pageState, liveCtx, selectedId) {
-      const rows = (d && (d.list || d.entries || d.resources)) || [];
+      const rows = (d && (d.list || (!d.hereOnly && (d.entries || d.resources)))) || [];
       const id = String(selectedId || '');
       const next = rows.find(entry => entry && [creatureResourceEntryId(entry), entry.id, entry.name].some(key => key != null && String(key) === id)) || null;
       if (!next || !pageState) return;
@@ -51700,7 +52122,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     },
     units: {
       header: (d, stateBag, liveCtx, extraOpts) => ({
-        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.pureChassis}|${Boolean(d.UI.codexDevOpen)}|${Boolean(d.UI.codexCovenantOpen)}|${d.UI.codexTheme || 'journal'}`,
+        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${Boolean(d.UI.codexDevOpen)}|${Boolean(d.UI.codexCovenantOpen)}|${d.UI.codexTheme || 'journal'}`,
         force: Boolean(extraOpts && extraOpts.domainChanged),
         closeAriaLabel: '关闭材料图鉴',
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
@@ -51712,6 +52134,19 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
             d.stateBag.browseAll = !d.stateBag.browseAll;
             clearPagePeek(d.stateBag);
             if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+            if (typeof d.c.renderCodexModal === 'function') d.c.renderCodexModal(true);
+            else if (typeof d.c.requestRender === 'function') d.c.requestRender(true);
+          }
+        },
+        hereToggle: {
+          pressed: Boolean(d.hereOnly),
+          onToggle: () => {
+            clearPagePeek(d.stateBag);
+            const nextHere = !Boolean(d.UI.codexHereOnly);
+            d.UI.codexHereOnly = nextHere;
+            d.UI.phenologyOnlyHere = nextHere;
+            if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
+            else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             if (typeof d.c.renderCodexModal === 'function') d.c.renderCodexModal(true);
             else if (typeof d.c.requestRender === 'function') d.c.requestRender(true);
           }
@@ -51772,12 +52207,26 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
             active: d.selectedId === entryId
           });
         });
+        const hereSummary = d.hereOnly
+          ? (d.regionInfo.hasRegion
+            ? ` ｜ 当前地区（${esc(d.regionInfo.regionName)}）：共 ${d.list.length}/${d.entries.length} 条`
+            : ` ｜ 当前地区筛选：暂未获取到当前所在地（0/${d.entries.length} 条）`)
+          : '';
+        const emptyText = d.entries.length === 0
+          ? '未检测到已启用的《世界材料拓展》词条。'
+          : (d.hereOnly && !d.regionInfo.hasRegion
+            ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+            : (d.hereOnly ? '当前所在大区与筛选条件下暂无匹配材料。' : '当前筛选条件下暂无匹配材料。'));
+        const resetActionHtml = d.hereOnly && !items.length && d.entries.length > 0
+          ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+          : '';
         return {
           items,
           skipAutoSort: true,
-          headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${d.eligibleMatCount}（当前伴生必现：${d.guaranteedMatCount}）</div>`,
+          headerSlotHtml: `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1">按需唤醒 · 天象伴生 · 本区适配数量：${d.eligibleMatCount}（当前伴生必现：${d.guaranteedMatCount}）${hereSummary}</div>`,
           pickAttrName: 'data-aw-material-pick',
-          emptyText: d.entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
+          emptyText,
+          resetActionHtml,
           onSelect: id => {
             const next = d.list.find(entry => creatureResourceEntryId(entry) === id || entry.id === id || entry.name === id) || null;
             if (!next) return id;
@@ -52222,11 +52671,18 @@ function createCreatureCodexPage(ctx) {
     const curRarityFilter = view.rarity || 'all';
     const rawSearch = String(view.search || '');
     const hasSearch = Boolean(rawSearch.trim());
+    const hereOnly = Boolean(UI.codexHereOnly);
+    const regionInfo = codexResolveCurrentRegionInfo(UI, api, opts);
+    const matchEntryHere = entry => regionInfo.hasRegion && matchesCurrentRegion(entry, regionInfo.regionId, { api });
+    const hereMonsterCount = hereOnly ? monsters.filter(matchEntryHere).length : monsterCount;
+    const herePlantCount = hereOnly ? plants.filter(matchEntryHere).length : plantCount;
+    const hereTotalCount = hereMonsterCount + herePlantCount;
     const creatureCodexState = awLoreCachedDomainCodex(api, 'creature', null) || {};
     const monsterExplicitMaskMap = creatureCodexState.imageUnmasked || state.imageUnmasked || null;
     let unifiedCandidates = [];
     if (activeSubkind === 'all' || activeSubkind === 'monster') {
       for (const entry of monsters) {
+        if (hereOnly && !matchEntryHere(entry)) continue;
         const unlockedCard = unlocked[entry.codexId];
         const explicitUnmasked = monsterExplicitMaskMap && Object.prototype.hasOwnProperty.call(monsterExplicitMaskMap, entry.codexId)
           ? monsterExplicitMaskMap[entry.codexId]
@@ -52310,6 +52766,7 @@ function createCreatureCodexPage(ctx) {
     }
     if (activeSubkind === 'all' || activeSubkind === 'plant') {
       for (const entry of plants) {
+        if (hereOnly && !matchEntryHere(entry)) continue;
         const pid = String(entry.id || entry.codexId || entry.name || '');
         const record = plantRecord(entry);
         const known = Boolean(record.known);
@@ -52430,13 +52887,14 @@ function createCreatureCodexPage(ctx) {
 
     const setupKey = JSON.stringify([
       activeSubkind, monsterEnabled, plantEnabled, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, Boolean(view.batchOpen),
-      state.enabled, headerCollected, headerTotal, monsterCount, plantCount, view.browseAll,
+      state.enabled, headerCollected, headerTotal, monsterCount, plantCount, hereMonsterCount, herePlantCount, view.browseAll, hereOnly, regionInfo.regionId,
       pureChassis, chatRevision, Boolean(filteredMonsters.length), sortMode
     ]);
 
     return {
       c, UI, pageState, opts, api, readCreatureState, state, domainChanged, triggerRender, view, sortMode,
       activeSubkind, monsterEnabled, plantEnabled, poolData, monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount,
+      hereOnly, regionInfo, hereMonsterCount, herePlantCount, hereTotalCount,
       unlocked, modes, mutedIds, lights, pureChassis, occultEnabled, chatRevision, plantRecord, isPlantKnown,
       dispatchJournal, canReset, canBatchFeed, updateFragments, rows, categories, hiddenMonster,
       headerCollected, headerTotal, curRarityFilter, unifiedCandidates, filteredMonsters,
@@ -52512,7 +52970,13 @@ function createCreatureCodexPage(ctx) {
       return min == null ? '层级未标注' : min === max ? `第${min}层级` : `第${min}–${max}层级`;
     };
     const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
-    let detailHtml = `<div class="aw-note-muted">${activeSubkind === 'plant' ? '当前筛选条件下暂无植物条目。' : '当前筛选条件下暂无生物条目。'}</div>`;
+    const emptyDetailMsg = d.hereOnly && !d.regionInfo.hasRegion
+      ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部生物与植物词条。'
+      : (d.hereOnly
+        ? `当前所在大区（${esc(d.regionInfo.regionName)}）与筛选条件下暂无${activeSubkind === 'plant' ? '植物' : '生物'}条目。`
+        : (activeSubkind === 'plant' ? '当前筛选条件下暂无植物条目。' : '当前筛选条件下暂无生物条目。'));
+    const emptyResetBtn = d.hereOnly ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
+    let detailHtml = `<div class="aw-note-muted">${emptyDetailMsg}${emptyResetBtn}</div>`;
     let creatureCueActive = false;
     let plantDetail = null;
 
@@ -52933,6 +53397,10 @@ function createCreatureCodexPage(ctx) {
     onOpenTerm(termName, pageState, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const name = String(termName || '');
+      if (targetUI) {
+        targetUI.codexHereOnly = false;
+        targetUI.phenologyOnlyHere = false;
+      }
       if (targetUI && targetUI.creatureCodex) {
         Object.assign(targetUI.creatureCodex, {
           category: 'all',
@@ -53008,6 +53476,18 @@ function createCreatureCodexPage(ctx) {
               d.UI.codexModal?.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
             }
           },
+          hereToggle: {
+            pressed: Boolean(d.hereOnly),
+            onToggle: () => {
+              clearCreaturePeek(d.UI, d.pageState);
+              const nextHere = !Boolean(d.UI.codexHereOnly);
+              d.UI.codexHereOnly = nextHere;
+              d.UI.phenologyOnlyHere = nextHere;
+              if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
+              else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
+              d.triggerRender(true);
+            }
+          },
           actions: d.canReset ? [{
             label: '全部重置',
             onClick: () => {
@@ -53034,20 +53514,23 @@ function createCreatureCodexPage(ctx) {
           ? CREATURE_RARITIES
           : ['常见', '偶见', '罕见', '奇珍', '传说'];
         const topRowControls = [];
+        const dispTotal = d.hereOnly ? d.hereTotalCount : d.totalCount;
+        const dispMonster = d.hereOnly ? d.hereMonsterCount : d.monsterCount;
+        const dispPlant = d.hereOnly ? d.herePlantCount : d.plantCount;
         if (d.monsterEnabled && d.plantEnabled) {
-          topRowControls.push({ id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' });
+          topRowControls.push({ id: 'all', label: `全部 (${dispTotal})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' });
         }
         if (d.monsterEnabled) {
-          topRowControls.push({ id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' });
+          topRowControls.push({ id: 'monster', label: `魔物 (${dispMonster})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' });
         }
         if (d.plantEnabled) {
-          topRowControls.push({ id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' });
+          topRowControls.push({ id: 'plant', label: `植物 (${dispPlant})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' });
         }
         if (!topRowControls.length) {
           topRowControls.push(
-            { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
-            { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
-            { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' }
+            { id: 'all', label: `全部 (${dispTotal})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
+            { id: 'monster', label: `魔物 (${dispMonster})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+            { id: 'plant', label: `植物 (${dispPlant})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' }
           );
         }
         const trailControls = [];
@@ -53203,27 +53686,24 @@ function createCreatureCodexPage(ctx) {
         const theme = esc(d.UI.codexTheme || 'journal');
         const canToggleDomainEnabled = Boolean(d.api?.pool?.setDomainEnabled || typeof d.opts.setCreatureEnabled === 'function');
         const matEvalState = awLoreCachedEvaluatedState(d.api, 'material', null);
-        const eligiblePlantCount = Number.isFinite(Number(matEvalState?.eligibleCounts?.plant))
-          ? Number(matEvalState.eligibleCounts.plant)
-          : d.plantResourceRows.length;
+        const eligiblePlantCount = Number.isFinite(Number(matEvalState?.eligibleCounts?.plant)) ? Number(matEvalState.eligibleCounts.plant) : d.plantResourceRows.length;
         const guaranteedPlantCount = Array.isArray(matEvalState?.guaranteedRefs)
           ? matEvalState.guaranteedRefs.filter(r => String(r).startsWith('material:plant:') || String(r).startsWith('plant:')).length
           : d.plantResourceRows.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
         const explanation = creaturePoolExplanation(d.state.enabled, d.state.poolSummary, d.monsterCount > 0, d.activeSubkind, eligiblePlantCount, d.plantCount, guaranteedPlantCount, matEvalState?.plantPoolSummary);
+        const hereSuffix = d.hereOnly ? (d.regionInfo.hasRegion ? ` ｜ 当前地区（${d.regionInfo.regionName}）：共 ${d.unifiedCandidates.length}/${d.headerTotal} 条` : ` ｜ 当前地区筛选：暂未获取到当前所在地（0/${d.headerTotal} 条）`) : '';
         const enableDemoBtnHtml = (!d.state.enabled && d.monsterCount > 0 && canToggleDomainEnabled && d.activeSubkind !== 'plant')
-          ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态</button>'
-          : '';
-        const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}${enableDemoBtnHtml}</div>`;
-        const emptyText = d.activeSubkind === 'plant'
-          ? (d.plantCount === 0 ? '未检测到《世界植物拓展》词条。' : '当前筛选条件下暂无植物条目。')
-          : (d.totalCount === 0 ? '未检测到《魔物世界书》词条。' : '当前筛选条件下暂无生物条目。');
+          ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态</button>' : '';
+        const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-codex-pool-summary="1" data-aw-creature-pool-summary="1">${esc(explanation + hereSuffix)}${enableDemoBtnHtml}</div>`;
+        const emptyText = d.hereOnly && !d.regionInfo.hasRegion
+          ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+          : (d.activeSubkind === 'plant'
+            ? (d.plantCount === 0 ? '未检测到《世界植物拓展》词条。' : (d.hereOnly ? '当前所在大区与筛选条件下暂无植物条目。' : '当前筛选条件下暂无植物条目。'))
+            : (d.totalCount === 0 ? '未检测到《魔物世界书》词条。' : (d.hereOnly ? '当前所在大区与筛选条件下暂无生物条目。' : '当前筛选条件下暂无生物条目。')));
         const items = buildCreatureDirectoryItems(d);
+        const resetActionHtml = d.hereOnly && !items.length ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
         return {
-          items,
-          skipAutoSort: true,
-          headerSlotHtml: poolBanner,
-          pickAttrName: 'data-aw-creature-pick',
-          emptyText,
+          items, skipAutoSort: true, headerSlotHtml: poolBanner, pickAttrName: 'data-aw-creature-pick', emptyText, resetActionHtml,
           isLocked: () => Boolean(d.UI.codexConfirmDialog),
           onSelect: key => {
             const hit = d.unifiedCandidates.find(cItem => cItem.pickKey === key || cItem.itemId === key);
@@ -53237,21 +53717,12 @@ function createCreatureCodexPage(ctx) {
         };
       },
       article: d => {
-        const built = buildCreatureDetail(d, d.c && d.c.pageRegistry ? null : null);
+        const built = buildCreatureDetail(d, null);
         if (!d.selected) {
-          return {
-            emptyHtml: built.detailHtml,
-            skipDefaultDetailBindings: true,
-            hideEditBtn: true,
-            afterMount: (readerDiv, shell, postDerived) => bindCreatureDetail(postDerived || d, shell, readerDiv, built)
-          };
+          return { emptyHtml: built.detailHtml, skipDefaultDetailBindings: true, hideEditBtn: true, afterMount: (readerDiv, shell, postDerived) => bindCreatureDetail(postDerived || d, shell, readerDiv, built) };
         }
         return {
-          cardHtml: built.detailHtml,
-          entry: d.selected,
-          entryId: d.selectedId,
-          skipDefaultDetailBindings: true,
-          hideEditBtn: true,
+          cardHtml: built.detailHtml, entry: d.selected, entryId: d.selectedId, skipDefaultDetailBindings: true, hideEditBtn: true,
           afterMount: (readerDiv, shell, postDerived) => {
             if (shell && d.selectedKind === 'monster') {
               const row = d.rows.get(d.selected.codexId);
@@ -53298,6 +53769,9 @@ function createPhenologyCodexPage(ctx) {
     if (selected) {
       pageState.selectedId = selected.id;
       view.UI.phenologySelectedId = selected.id;
+    } else if (view.onlyHere) {
+      pageState.selectedId = '';
+      view.UI.phenologySelectedId = '';
     }
     view.selected = selected;
     view.pageState = pageState;
@@ -53477,11 +53951,22 @@ function createPhenologyCodexPage(ctx) {
           title: '阿斯塔利亚 · 世界', subtitle: '现象图鉴', badges: [`已收录 ${view.encounteredCount}/${view.entries.length}`],
           titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
           pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all">全部重置</button>',
-          headKey: `phenology|${view.browseAll}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
+          headKey: `phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo && view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
           includeDevToggle: true, closeAriaLabel: '关闭现象图鉴', actionsWrapClass: 'aw-creature-fragment-controls',
           isLocked: () => Boolean(view.UI.codexConfirmDialog),
           browseToggle: { pressed: view.browseAll, dataAttribute: 'data-aw-pheno-cx="toggle-mask" data-aw-pheno-explore="1"',
             onToggle: () => { clearPeek(view.UI, pageState); view.UI.phenologyBrowseAll = !view.browseAll; pageState.browseAll = !view.browseAll; requestRender(true); } },
+          hereToggle: { pressed: view.onlyHere,
+            onToggle: () => {
+              clearPeek(view.UI, pageState);
+              const nextHere = !view.onlyHere;
+              view.UI.codexHereOnly = nextHere;
+              view.UI.phenologyOnlyHere = nextHere;
+              pageState.onlyHere = nextHere;
+              if (context.pageRegistry?.clearSubviews) context.pageRegistry.clearSubviews();
+              else { view.UI.codexDevOpen = false; view.UI.codexCovenantOpen = false; }
+              requestRender(true);
+            } },
           actions: [{ label: '全部重置', title: '清除全部手动字段点亮与临时偷看；保留剧情遭遇收录', onClick: () => {
             if (view.UI.codexConfirmDialog || !confirmCodexReset(view.UI, '重置现象图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
             revokeCodexManualEntries(view.UI, view.opts, 'phenology');
@@ -53489,8 +53974,6 @@ function createPhenologyCodexPage(ctx) {
           } }]
         }),
         filters: ({ view }) => {
-          const chip = (attrName, attrValue, label, active, apply) => ({ attrName, attrValue, label, active, ariaPressed: active,
-            onClick: () => { if (!view.UI.codexConfirmDialog) apply(); } });
           const selectRow = {
             type: 'row',
             className: 'aw-filter-row--grid4',
@@ -53510,8 +53993,6 @@ function createPhenologyCodexPage(ctx) {
             className: 'aw-filter-row--pheno-sub',
             controls: [
               { type: 'sort', domainId: 'phenology', value: view.sortMode, hideLabel: true, ariaLabel: '排序' },
-              chip('data-aw-pheno-here-filter', '1', '仅看当前地点', view.onlyHere,
-                () => { pageState.onlyHere = !view.onlyHere; view.UI.phenologyOnlyHere = !view.onlyHere; requestRender(true); }),
               { type: 'raw', html: `<span class="aw-note-muted aw-pheno-count-pill" data-aw-pheno-count="1">条目：${view.filtered.length}/${view.entries.length}</span>` }
             ]
           };
@@ -53536,10 +54017,21 @@ function createPhenologyCodexPage(ctx) {
           const sortedRows = sortCodexDirectoryEntries(view.filtered, { mode: view.sortMode || 'prob_desc', extractMeta: r => r.sortMeta });
           const items = sortedRows.map((row, index) => directoryRow(row, index, pageState.selectedId));
           const byToken = new Map(items.map(item => [item.id, item.entryId]));
+          const hereSummary = view.onlyHere
+            ? (view.regionInfo && view.regionInfo.hasRegion
+              ? ` · 当前地区（${view.regionInfo.regionName}）：共 ${view.filtered.length}/${view.entries.length} 条`
+              : ` · 当前地区筛选：暂未获取到当前所在地（0/${view.entries.length} 条）`)
+            : '';
+          const emptyText = view.onlyHere && view.regionInfo && !view.regionInfo.hasRegion
+            ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+            : (view.onlyHere ? '当前所在大区与筛选条件下暂无现象条目。' : '当前筛选条件下暂无现象条目。');
+          const resetActionHtml = view.onlyHere && !items.length
+            ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+            : '';
           return { items, skipAutoSort: true, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"', listDataAttr: 'data-aw-phenology-list',
             listSelector: '.aw-phenology-list', readerSelector: '.aw-phenology-reader', readerClass: 'aw-phenology-reader',
-            pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。',
-            headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(view.UI))}</div>`,
+            pickAttrName: 'data-aw-phenology-pick', emptyText, resetActionHtml,
+            headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-codex-pool-summary="1" data-aw-pheno-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(view.UI) + hereSummary)}</div>`,
             onSelect: token => {
               const id = byToken.get(token) || token;
               const previous = String(pageState.selectedId || '');
@@ -53591,8 +54083,13 @@ function createPhenologyCodexPage(ctx) {
     onOpenTerm(termName, pageState, liveCtx) {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const name = String(termName || '');
-      if (UI) UI.phenologySelectedId = name;
+      if (UI) {
+        UI.phenologySelectedId = name;
+        UI.codexHereOnly = false;
+        UI.phenologyOnlyHere = false;
+      }
       if (pageState) {
+        pageState.onlyHere = false;
         pageState.selectedId = name;
         pageState.search = '';
         pageState._lastSyncedSearch = '';
@@ -55785,6 +56282,11 @@ function createBookCodexPage(_ctx) {
       if (!target || !pageState) return;
       ensureCanonicalPageState(pageState);
       clearPagePeek(pageState);
+      const targetUI = (openCtx && openCtx.UI) || baseCtx.UI;
+      if (targetUI) {
+        targetUI.codexHereOnly = false;
+        targetUI.phenologyOnlyHere = false;
+      }
       const api = (openCtx && openCtx.opts && openCtx.opts.api) || null;
       const codex = awLoreCachedDomainCodex(api, 'book', null) || api?.codex?.getDomainCodex?.('book') || {};
       const catalog = api?.domains?.getCatalog?.('book') || null;
@@ -55840,9 +56342,12 @@ function createBookCodexPage(_ctx) {
       const searchQ = String(pageState.search || '').trim();
       const selectedCategory = String(pageState.filterValues.category || 'all');
       const selectedInfoTier = String(pageState.filterValues.infoTier || 'all');
+      const hereOnly = Boolean(UI && UI.codexHereOnly);
+      const regionInfo = codexResolveCurrentRegionInfo(UI, api, opts);
 
       const searchMatchByKey = new Map();
       const filtered = entries.filter((entry, idx) => {
+        if (hereOnly && (!regionInfo.hasRegion || !matchesCurrentRegion(entry, regionInfo.regionId, { api }))) return false;
         const { macroCategory, subCategory } = bookSplitCategoryParts(entry);
         const entryTier = String(entry.infoTier || '公开').trim() || '公开';
         if (selectedCategory === 'periodical') {
@@ -55990,6 +56495,8 @@ function createBookCodexPage(_ctx) {
         domainEnabled,
         sortMode,
         browseAll,
+        hereOnly,
+        regionInfo,
         macroOptions,
         tierOptions,
         searchQ,
@@ -56021,7 +56528,7 @@ function createBookCodexPage(_ctx) {
     },
     units: {
       header: (d, pageState, liveCtx) => ({
-        headKey: `book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}`,
+        headKey: `book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}|${d.hereOnly}|${d.regionInfo && d.regionInfo.regionId}`,
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">已收录 ${d.revealedCount}/${d.entries.length}</span>${d.periodicalTodayCount > 0 ? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>` : ''}${d.domainEnabled ? '' : ' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
         closeAriaLabel: '关闭书籍图鉴',
         browseToggle: {
@@ -56033,6 +56540,24 @@ function createBookCodexPage(_ctx) {
             clearPagePeek(pageState);
             pageState.browseAll = !pageState.browseAll;
             const c = liveCtx || (d.UI && d.UI.codexModal && d.UI.codexModal._awShell && d.UI.codexModal._awShell._ctx) || null;
+            if (c && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
+            else if (c && typeof c.requestRender === 'function') c.requestRender(true);
+            else if (typeof d.opts?.onRender === 'function') d.opts.onRender(true);
+          }
+        },
+        hereToggle: {
+          pressed: Boolean(d.hereOnly),
+          onToggle: () => {
+            if (pageState) clearPagePeek(pageState);
+            const c = liveCtx || (d.UI && d.UI.codexModal && d.UI.codexModal._awShell && d.UI.codexModal._awShell._ctx) || null;
+            const targetUI = (c && c.UI) || d.UI;
+            if (targetUI) {
+              const nextHere = !Boolean(targetUI.codexHereOnly);
+              targetUI.codexHereOnly = nextHere;
+              targetUI.phenologyOnlyHere = nextHere;
+              if (c && c.pageRegistry?.clearSubviews) c.pageRegistry.clearSubviews();
+              else { targetUI.codexDevOpen = false; targetUI.codexCovenantOpen = false; }
+            }
             if (c && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
             else if (c && typeof c.requestRender === 'function') c.requestRender(true);
             else if (typeof d.opts?.onRender === 'function') d.opts.onRender(true);
@@ -56089,14 +56614,27 @@ function createBookCodexPage(_ctx) {
         ]
       }),
       directory: (d, pageState) => {
+        const summaryBannerHtml = d.hereOnly
+          ? (d.regionInfo && d.regionInfo.hasRegion
+            ? `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1" data-aw-book-pool-summary="1">当前地区（${esc(d.regionInfo.regionName)}）流通与可发现书目：共 ${d.filtered.length}/${d.entries.length} 册</div>`
+            : `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1" data-aw-book-pool-summary="1">当前地区筛选：暂未获取到当前所在地（0/${d.entries.length} 册）</div>`)
+          : `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1" data-aw-book-pool-summary="1">典籍与刊物目录 · 当前显示：${d.filtered.length}/${d.entries.length} 册${d.periodicalTodayCount > 0 ? ` · 今日新刊：${d.periodicalTodayCount}` : ''}</div>`;
         if (!d.filtered.length) {
+          const emptyText = d.entries.length === 0
+            ? '当前世界书尚未载入《书籍与刊物》条目。'
+            : (d.hereOnly && d.regionInfo && !d.regionInfo.hasRegion
+              ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+              : (d.hereOnly ? '当前所在大区与筛选条件下没有匹配的书籍。' : '当前筛选或搜索条件下没有匹配的书籍。'));
+          const resetActionHtml = d.hereOnly && d.entries.length > 0
+            ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+            : '';
           return {
             mode: 'grouped-tree',
             listClass: 'aw-book-list',
             pickAttrName: 'data-aw-book-pick',
-            emptyText: d.entries.length === 0
-              ? '当前世界书尚未载入《书籍与刊物》条目。'
-              : '当前筛选或搜索条件下没有匹配的书籍。',
+            headerSlotHtml: summaryBannerHtml,
+            emptyText,
+            resetActionHtml,
             groups: []
           };
         }
@@ -56180,13 +56718,20 @@ function createBookCodexPage(_ctx) {
           mode: 'grouped-tree',
           listClass: 'aw-book-list',
           pickAttrName: 'data-aw-book-pick',
+          headerSlotHtml: summaryBannerHtml,
           groups
         };
       },
       article: (d, pageState) => {
         if (!d.selectedEntry) {
+          const emptyMsg = d.hereOnly && d.regionInfo && !d.regionInfo.hasRegion
+            ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部典籍与期刊。'
+            : (d.hereOnly && d.regionInfo
+              ? `当前所在大区（${esc(d.regionInfo.regionName)}）与筛选条件下暂无匹配的典籍或期刊。`
+              : '请在左侧目录选择一册典籍或期刊查看详情。');
+          const resetBtn = d.hereOnly ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
           return {
-            emptyHtml: '<div class="aw-note-muted">请在左侧目录选择一册典籍或期刊查看详情。</div>'
+            emptyHtml: `<div class="aw-note-muted">${emptyMsg}${resetBtn}</div>`
           };
         }
         const st = ensureCanonicalPageState(pageState);
@@ -65043,12 +65588,21 @@ const BUILT_IN_CHANGELOG_V155 = [
   '升级提示：脚本热更或导入仅更新脚本本身；若需使用 2.2.0 新增书籍图鉴与新条目，请同步重新导入配套新版《世界的世界书.json》（保留 2.1.4 世界书仍可兼容运行，但不包含书籍与 2.2.0 新增条目）。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.2.3》',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.2.4》',
   '无额外 API 调用，日常 Token 稳居 1000 以内。单脚本日常静态底色实测约 300 至 400 Tokens，连同常驻世界天象总览日常合计约 580 至 680 Tokens；按需唤醒默认 800 Tokens 封顶护栏，最高支持开放至 4000 Tokens。',
   '',
-  '从单一气象蜕变为六大类活世界底座（天象、现象、魔物、植物、材料、书籍；图鉴合编为五大内容分页外加总控）：全面重构升级为 134 个正式内核与界面模块；主世界书总集已更新至 393 条展开条目（391 启用，含 30 本书籍），配合可选独立拓展条目，支持单条散装世界书与总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
+  '从单一气象蜕变为六大类活世界底座（天象、现象、魔物、植物、材料、书籍；图鉴合编为五大内容分页外加总控）：全面重构升级为 134 个正式内核与界面模块；主世界书总集已内置 6 条独立前端同步槽位并涵盖丰富生态与典籍条目，配合可选独立拓展条目，支持单条散装世界书与总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
   '',
   '四大独立前端模块：掌中星轨典籍（图鉴、制作台与总控）、地图世界视图、正文随文浮窗、旅途手账本。',
+  '',
+  '---',
+  '## v2.2.4 主世界书同步槽位合并、百楼唯一与转区必现声明式规则、全图鉴「当前地区」大区筛选',
+  '',
+  '一、主世界书内置「阿斯塔利亚同步」6 条 EJS 槽位与防双注入保护：《世界的世界书》现已直接内置 6 条前端同步注入占位槽（order 504 至 509），新安装只需绑定一本主世界书即可开箱即用且全程零改写主书；同时完整兼容旧名「阿斯塔利亚天象同步」，自动解绑残留独立同步书并在总控提供防双注入提醒与一键解绑按钮。',
+  '',
+  '二、新增通用声明式「条件必现·百楼唯一」与「转区必现」机制：天象与现象支持声明「刷新模式: 条件必现·百楼唯一」，达成时空与环境条件必现一次后在 120 楼唯一窗口内不再重复刷屏；新增私有调度字段「转区必现: 进入、离开」（自动剥离不进正文与图鉴），按前后楼层进出条目地理范围触发迎送天象。',
+  '',
+  '三、全部图鉴页统一新增「当前地区」大区筛选开关：在天象、生物（含魔物与植物全子页）、现象、材料、书籍五大图鉴顶栏「全览」按钮旁统一新增「当前地区」开关，按玩家当前所在大区（自动囊括该大区下属全部子区、地点及全大陆通用条目）跨页同步筛选，直观展示本大区可遇条目数量与目录，同时严守未解锁黑影防剧透遮罩与待机无位置温和提示。',
   '',
   '---',
   '## v2.2.3 工坊 [WS][DLC][扩展] 前缀修复、大型合并世界书 3 倍提速与《冒险手记》生态名录桥接',

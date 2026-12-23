@@ -1,3 +1,4 @@
+const { esc } = require('../host/domUtils');
 const {
   readPureChassisGuard,
   confirmCodexReset,
@@ -9,7 +10,9 @@ const {
   sortCodexDirectoryEntries,
   resolveCodexDomainSortMode,
   setCodexDomainSortMode,
-  codexSearchEvaluate
+  codexSearchEvaluate,
+  codexResolveCurrentRegionInfo,
+  matchesCurrentRegion
 } = require('../units/directorySortUnit');
 const {
   formatCodexEntryIdentity,
@@ -81,9 +84,12 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     const categories = [...new Set(entries.map(entry => formatCodexEntryIdentity(entry, 'material', false).macroCategory).filter(Boolean))];
     const grades = [...new Set(entries.map(entry => formatCodexEntryIdentity(entry, 'material', false).shortGrade || entry.grade || entry.fields && entry.fields['品质与层级']).filter(Boolean))];
     const occultEnabled = creatureResourceReadOccultEnabledFlag(api, opts);
+    const hereOnly = Boolean(UI.codexHereOnly);
+    const regionInfo = codexResolveCurrentRegionInfo(UI, api, opts);
     const searchScores = new Map();
 
     const listSource = entries.filter(entry => {
+      if (hereOnly && (!regionInfo.hasRegion || !matchesCurrentRegion(entry, regionInfo.regionId, { api }))) return false;
       const record = recordOf(entry);
       const known = record.known;
       const entryId = creatureResourceEntryId(entry);
@@ -139,6 +145,9 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
         clearPagePeek(stateBag);
       }
       stateBag.selectedId = selectedId;
+    } else if (hereOnly) {
+      clearPagePeek(stateBag);
+      stateBag.selectedId = '';
     }
     const pureChassis = readPureChassisGuard(opts);
     const collectedCount = entries.filter(entry => isMaterialKnown(entry)).length;
@@ -151,13 +160,22 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
 
     return {
       c, UI, opts, api, stateBag, sortMode, entries, list, resources, resourceMap,
+      hereOnly, regionInfo,
       recordOf, isMaterialKnown, q, status, categoryFilter, gradeFilter, categories, grades,
       selected, selectedId, pureChassis, occultEnabled, collectedCount, eligibleMatCount, guaranteedMatCount
     };
   }
 
   function buildDetail(d, entry) {
-    if (!entry) return { entry: null, entryId: '', detail: null, html: '<div class="aw-note-muted">点击左侧材料查看详情。</div>' };
+    if (!entry) {
+      const emptyMsg = d.hereOnly && !d.regionInfo.hasRegion
+        ? '暂未获取到当前所在地，关闭「当前地区」筛选即可浏览全部材料。'
+        : (d.hereOnly
+          ? `当前所在大区（${esc(d.regionInfo.regionName)}）与筛选条件下暂无匹配材料。`
+          : '点击左侧材料查看详情。');
+      const resetBtn = d.hereOnly ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-cx="reset-here-only">查看全部地区</button></div>' : '';
+      return { entry: null, entryId: '', detail: null, html: `<div class="aw-note-muted">${emptyMsg}${resetBtn}</div>` };
+    }
     const { c, UI, opts, api, stateBag, resourceMap, recordOf, pureChassis, occultEnabled } = d;
     const entryId = creatureResourceEntryId(entry);
     const record = recordOf(entry);
@@ -189,7 +207,12 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     },
     resolveStudioDomain: () => 'material',
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }),
-    onOpenTerm(name, state) {
+    onOpenTerm(name, state, liveCtx) {
+      const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
+      if (targetUI) {
+        targetUI.codexHereOnly = false;
+        targetUI.phenologyOnlyHere = false;
+      }
       if (state) {
         state.selectedId = name;
         state.search = '';
@@ -197,7 +220,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     },
     resolveContext,
     applySelection(d, pageState, liveCtx, selectedId) {
-      const rows = (d && (d.list || d.entries || d.resources)) || [];
+      const rows = (d && (d.list || (!d.hereOnly && (d.entries || d.resources)))) || [];
       const id = String(selectedId || '');
       const next = rows.find(entry => entry && [creatureResourceEntryId(entry), entry.id, entry.name].some(key => key != null && String(key) === id)) || null;
       if (!next || !pageState) return;
@@ -211,7 +234,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     },
     units: {
       header: (d, stateBag, liveCtx, extraOpts) => ({
-        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.pureChassis}|${Boolean(d.UI.codexDevOpen)}|${Boolean(d.UI.codexCovenantOpen)}|${d.UI.codexTheme || 'journal'}`,
+        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${Boolean(d.UI.codexDevOpen)}|${Boolean(d.UI.codexCovenantOpen)}|${d.UI.codexTheme || 'journal'}`,
         force: Boolean(extraOpts && extraOpts.domainChanged),
         closeAriaLabel: '关闭材料图鉴',
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
@@ -223,6 +246,19 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
             d.stateBag.browseAll = !d.stateBag.browseAll;
             clearPagePeek(d.stateBag);
             if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+            if (typeof d.c.renderCodexModal === 'function') d.c.renderCodexModal(true);
+            else if (typeof d.c.requestRender === 'function') d.c.requestRender(true);
+          }
+        },
+        hereToggle: {
+          pressed: Boolean(d.hereOnly),
+          onToggle: () => {
+            clearPagePeek(d.stateBag);
+            const nextHere = !Boolean(d.UI.codexHereOnly);
+            d.UI.codexHereOnly = nextHere;
+            d.UI.phenologyOnlyHere = nextHere;
+            if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
+            else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             if (typeof d.c.renderCodexModal === 'function') d.c.renderCodexModal(true);
             else if (typeof d.c.requestRender === 'function') d.c.requestRender(true);
           }
@@ -283,12 +319,26 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
             active: d.selectedId === entryId
           });
         });
+        const hereSummary = d.hereOnly
+          ? (d.regionInfo.hasRegion
+            ? ` ｜ 当前地区（${esc(d.regionInfo.regionName)}）：共 ${d.list.length}/${d.entries.length} 条`
+            : ` ｜ 当前地区筛选：暂未获取到当前所在地（0/${d.entries.length} 条）`)
+          : '';
+        const emptyText = d.entries.length === 0
+          ? '未检测到已启用的《世界材料拓展》词条。'
+          : (d.hereOnly && !d.regionInfo.hasRegion
+            ? '暂未获取到当前所在地，待首楼同步地点后即可按当前大区筛选。'
+            : (d.hereOnly ? '当前所在大区与筛选条件下暂无匹配材料。' : '当前筛选条件下暂无匹配材料。'));
+        const resetActionHtml = d.hereOnly && !items.length && d.entries.length > 0
+          ? '<div style="margin-top:8px"><button type="button" class="aw-chip" data-aw-dir-reset="here-only" data-aw-cx="reset-here-only">查看全部地区</button></div>'
+          : '';
         return {
           items,
           skipAutoSort: true,
-          headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${d.eligibleMatCount}（当前伴生必现：${d.guaranteedMatCount}）</div>`,
+          headerSlotHtml: `<div class="aw-creature-pool-summary" data-aw-codex-pool-summary="1">按需唤醒 · 天象伴生 · 本区适配数量：${d.eligibleMatCount}（当前伴生必现：${d.guaranteedMatCount}）${hereSummary}</div>`,
           pickAttrName: 'data-aw-material-pick',
-          emptyText: d.entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
+          emptyText,
+          resetActionHtml,
           onSelect: id => {
             const next = d.list.find(entry => creatureResourceEntryId(entry) === id || entry.id === id || entry.name === id) || null;
             if (!next) return id;

@@ -1,7 +1,7 @@
 # 阿斯塔利亚前端设计架构工程书
 
-文档版本：2.2.3
-适用发布基线：脚本 `2.2.3`（配套世界书基线 `2.2.0`、最低兼容 `2.0.0`），以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+文档版本：2.2.4
+适用发布基线：脚本 `2.2.4`（配套世界书基线 `2.2.0`、最低兼容 `2.0.0`），以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）与 `build.js` 生成的 `version.json`，不从公告标题推导；`package.json.version` 由正式构建自动同步。
 适用对象：所有参与前端设计、开发、重构与验收的工程师与模型。
 
@@ -34,9 +34,9 @@
 | | `src/ui/styles/codexStyles.js` | 1506 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、两行紧凑筛选栏与暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
 | | `src/ui/styles/studioStyles.js` | 311 | 通用制作台样式表：`.aw-dev-shell`、对称双页 `.aw-dev-wrap`、表单控件与实时预览卡 |
 | | `src/ui/styles/textFloatStyles.js` / `memoStyles.js` | 360 / 287 | 从正文浮窗与手账本抽离的统一样式表（含羊皮纸高对比 `.aw-book-shelf-card` 与紧凑书签横幅 `.aw-book-read-banner`，全部 `<12px` 字号均接入 `calc(Npx * var(--aw-font-scale, 1))`，由 `uiStyles.js` 聚合注入） |
-| **复用单元层**（`src/ui/units/`） | `src/ui/units/codexViewportUnit.js` / `splitShellUnit.js` | 475 / 1193 | 典籍视口尺寸/缩放/预设坐标单元（`codexViewportUnit`）与翻开典籍外壳组装器（`splitShellUnit`）：双幕扉页（支持 `openCodexForTerm` 携词条深链直达时当次延后 `_codexHeroDeferred` 不遮挡详情，且不提前消耗首次标记）、书脊中缝、手机抽屉与上下条翻页 |
-| | `src/ui/units/directoryTreeUnit.js` | 454 | 左页分卷折叠目录树：`renderDirectoryTreeHtml`、`mountOrUpdateDirectoryTree`（支持 `keepReaderScroll` 与同 HTML 跳过覆写，根治 850ms 轮询回顶） |
-| | `src/ui/units/directorySortUnit.js` | 380 | 五域与 `custom_*` 统一两级搜索引擎与目录排序：`codexSearchNormalize` / `codexSearchBuildGeoTokens` / `codexSearchEvaluate`（1 级名称/外号优先、2 级大区/子区/地点/地貌父区归并匹配）与 `sortCodexDirectoryEntries` / `sortCodexDirectoryGroups`（未揭晓名称分桶脱敏） |
+| **复用单元层**（`src/ui/units/`） | `src/ui/units/codexViewportUnit.js` / `splitShellUnit.js` | 475 / 1230 | 典籍视口尺寸/缩放/预设坐标单元（`codexViewportUnit`）与翻开典籍外壳组装器（`splitShellUnit`）：共享顶栏在「全览」紧邻右侧统一挂载「当前地区」大区筛选按钮（`[data-aw-cx="toggle-here-only"]`，跨五页共享 `UI.codexHereOnly`），支持双幕扉页（`openCodexForTerm` 深链直达当次延后 `_codexHeroDeferred`）、书脊中缝、手机抽屉与上下条翻页 |
+| | `src/ui/units/directoryTreeUnit.js` | 462 | 左页分卷折叠目录树：`renderDirectoryTreeHtml`、`mountOrUpdateDirectoryTree`（支持 `keepReaderScroll`、同 HTML 跳过覆写及空态 `resetActionHtml` / `[data-aw-dir-reset]` 一键重置） |
+| | `src/ui/units/directorySortUnit.js` | 865 | 五域与 `custom_*` 统一两级搜索引擎、共享大区筛选判定与目录排序：`codexResolveCurrentRegionInfo` / `matchesCurrentRegion`（统一按玩家当前 `location.regionId` 大区粒度匹配，自动向上归并子区与城市/地点并保留全大陆通用条目、剔除显式 `excludedRegionIds` 排除项）、`codexSearchNormalize` / `codexSearchBuildGeoTokens` / `codexSearchEvaluate` 与 `sortCodexDirectoryEntries` / `sortCodexDirectoryGroups` |
 | | `src/ui/units/ndimViewUnit.js` | 330 | 多维可视化单元：`computePolygonRadarGeometry`、`renderNDimViewHtml`（三轴环境雷达、五槽蓄压仪表、月度热力矩阵） |
 | | `src/ui/units/filterToolbarUnit.js` | 277 | 左页检索头声明式工具栏：`updateWorkbenchFilterBar`、`renderSegmentedPolicyHtml`、排序选择器与弹性搜索框 |
 | | `src/ui/units/codexGeoSummaryUnit.js` / `codexActionConfirmUnit.js` | 107 / 115 | 跨页复用的地理范围折叠摘要单元与「排入下轮正文 / 手动补录图鉴」统一确认流单元 |
@@ -77,7 +77,7 @@
 | | `src/ui/map/mapDevLassoGeometry.js` / `mapDevLassoDock.js` / `mapDevLassoTool.js` | 405 / 997 / 1376 | 开发版专属：多边形套索几何审计、Dock/SVG 渲染与交互控制器（仅编入 `ORDER_DEV`） |
 | | `src/ui/map/mapVeilAndFx.js` | 1066 | 地图迷雾/天色动态特效（30fps 上限）、左下角**菲欧娜实时星历只读展示 + 经典星象历兜底**与 5 槽现象条 |
 | | `src/ui/map/mapHudLayoutEditor.js` | 541 | HUD 拖拽排版、窗口缩放钳制与布局重置 |
-| | `src/ui/map/mapChangelogModal.js` | 426 | 更新日志与反馈弹窗（内置 `v2.2.3` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
+| | `src/ui/map/mapChangelogModal.js` | 440 | 更新日志与反馈弹窗（内置 `v2.2.4` 公告、版本切换自动备份旧覆盖稿、安全转义受限 Markdown 渲染） |
 | | `src/ui/map/mapModulesAndSettings.js` | 499 | 地图模块开关与设置弹出层 |
 | | `src/ui/map/mapHudPanels.js` | 763 | 地图顶栏工具条、大区徽标气泡、子区详情抽屉与图鉴/总控跳转 |
 | **正文浮窗与手账本** | `src/textFloat.js` | 1369 | 酒馆正文**方案二直读原生消息**控制器（协作 `textFloatTermIndexUnit`、`textFloatStreamUnit`、`textFloatDisclosureUnit`、`bookTagDomUnit`、`bookShelfCardUnit` 与 `bookReadBannerUnit`）：局部 DOM 原位更新与 `.TH-render` 零覆写隔离、订阅 `bookShop/codex` 联动原位刷新远景/披露卡、书单卡与展卷横幅及 `--aw-font-scale`、书名号词条高亮、即时浮窗与迷你图鉴 |
@@ -175,6 +175,10 @@
   - **严格防剧透搜索门控**：未解锁/未解盲（`sectionFloors` / `fragmentLights` / `imageUnmasked` 未开放且非 `browseAll` 全览、非单条 `peek`）的魔物、植物、材料等条目，严禁把隐藏真名、外号、含真名的 `entry.id`、未解锁地区或未点亮档案节放入检索桶；仅在已解锁（对应信息可见）或显式 `[全览]` 模式下才开放对应已暴露字段匹配。
   - **搜索输入顺滑保焦**：`filterToolbarUnit.js` 与 `ui.js` 在周期 `tick()` / `store` 刷新及实时过滤重绘期间保持 `input.aw-codex-search` 同一 DOM 节点、焦点与光标选区（`selectionStart / selectionEnd`）不丢失，生物页切换 `[全览]` 保留当前搜索词。
   - **无搜索常态排序**：`searchTier === 0` 时归一化元数据携带 `codexOnly`；所有排序模式（概率、名称正反、已录、图鉴原序）均先把仅图鉴条目压到目录末尾，组内排序同样生效，组壳顺序与成员归属保持不变。`prob_desc` 在非仅图鉴桶内优先 `pinTop → inHerePool → probFrac → isCollected`；`name_asc / name_desc` 先按 `isRevealed` 分桶，遮罩桶严禁把隐藏 `entry.name` 传入比较器。
+  - **五域共享顶栏「当前地区（按大区匹配）」筛选契约**（`splitShellUnit.js` + `directorySortUnit.js` + `codexPageRegistry.js` + 五大图鉴页）：
+    - 所有带 `browseToggle`（「全览」）的五大图鉴页（天象、生物［含全部/魔物/植物子页］、现象、材料、书籍）在 `splitShellUnit.js` 顶栏紧邻「全览」右侧统一渲染「当前地区」开关（`data-aw-cx="toggle-here-only"`，`aria-pressed`，共享 `UI.codexHereOnly` 默认 `false`；现象页移除旧左栏「仅看当前地点」重复按钮，将其 `onlyHere` 统一对齐至顶栏大区筛选口径，`openCodexForTerm` 深链跳转自动复位 `codexHereOnly = false` 防目标词条被过滤）。
+    - 统一调用 `directorySortUnit.js` 的纯函数 `codexResolveCurrentRegionInfo(UI, api, opts)` 与 `matchesCurrentRegion(entry, regionId, options)`：以 `snapshot.location.regionId`（**大区粒度**）为准——凡 `v2GeoScope / geoScope / rule / authoredGeo / fields` 覆盖该大区、该大区下任一子区或城市/区域（如身处瓦伦蒂亚 `trees_valencia_city` 时，无尽树海中部/北部/南部子区的条目均可见）以及全大陆/无地域限制（`unrestricted / globalScope / allRegions`）条目均纳入可见；显式排除整个当前大区（`excludedRegionIds` 含 `currentRegionId`）或仅属其他大区的条目一律过滤。
+    - 严守防剧透与边界安全：筛选仅做只读集合收敛，绝不揭开未解锁条目的黑影剪影、隐藏真名或遮罩正文，保持 `codex_only` 沉底与既有排序；待机无位置（`awaitingWorldTime` 或 `regionId` 为空）或筛选为空时不报错崩溃，统一在目录顶槽（`data-aw-codex-pool-summary="1"`）展示本大区计数或「暂未获取到当前所在地」温和提示，并在空状态提供 `[data-aw-cx="reset-here-only"]`「查看全部地区」一键重置。
   - **条件必现未收录目录字色微染（`.aw-codex-item--guaranteed-masked`）**：天象与现象域中 `scheduleKind === 'guaranteed_scene'`（`刷新模式: 条件必现`）的条目在未揭晓态不额外堆叠胶囊徽章、不添加紫框或底色渲染，仅将左栏目录项的 `??? · 未知...` 标题字色微染为克制的古书典藏暮紫（`#5b338a`），提示玩家该未知条目属于满足特定时空条件即必现的史诗造景；一旦自然收录、全览或临时翻开，即刻恢复常规墨色排版。
 
 ### 4.4 植物随机池概率与生态频率来源契约
@@ -298,7 +302,7 @@
   - `formatCreatureSections` 补齐魔物第一视角手记引用块（优先使用 `entry.travelerNoteLabel || '旅人手记'`，如 `水手手记`、`猎魔人手记`、`捕雾者手记`，`.aw-lore-quote.aw-creature-note`）：严格受防剧透门控保护，未收录且未处于 `[全览]`（`browseAll`）或 `[偷偷看]`（`peek`）时渲染斜线遮罩按钮（`data-aw-codex-fragment="travelerNote"`），绝不泄露手记原文；已收录、全览或偷看时完整展示第一视角叙述。
   - 左栏目录采用舒展双行卡片结构：分组头 `.aw-dir-group-hdr` 升至 `calc(12.5px * var(--aw-font-scale, 1))`（`padding: 5px 10px; margin-top: 4px`），条目 `.aw-codex-item` 放宽至 `padding: 8px 10px; gap: 8px; contain-intrinsic-size: auto 56px`，主标题 `.aw-codex-item > .aw-codex-item-main` / `> b` 为 `calc(14px * var(--aw-font-scale, 1))`（`line-height: 1.48`），副标题 `.aw-codex-item > .aw-codex-item-main > .aw-note-muted` 独立换行（`display: block; font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.45; margin-top: 3px`），胶囊 `calc(11.5px * var(--aw-font-scale, 1))`（窄屏等比缩放不缩水）；`splitShellUnit.js`、`masterControlCodexPage.js` 与 `mapModulesAndSettings.js` 三处统一复用四档字号预设（`0.9 小 / 1 标准 / 1.12 大 / 1.25 特大`）及 `applyCodexFontScale` / `isCodexFontScalePresetMatch`。
   - `creatureResourceBuildPublicSummaryHtml` 默认可见区收束为单组紧凑摘要（池状态行 + `.aw-resource-compact-summary`「出没范围 · 地貌 · 时令 · 频度」），将完整「出现大区 / 出现子区 / 出现城市/区域 / 出现地貌 / 时令 / 地貌软加权 / 生态频率」收进默认折叠的 `<details class="aw-lore-details aw-resource-geo-details" data-aw-resource-geo-details="1"><summary class="aw-resource-geo-summary">...展开产地与演算详情...</summary><div class="aw-lore-meta">...</div></details>`。
-- **更新日志弹窗**（`mapChangelogModal.js`）：内置 `v2.2.3` 公告，经 `mountOverlayPortal(..., { zLayer: 'CHANGELOG_MODAL' })` 挂载，版本切换时仅备份旧自定义覆盖稿而不强覆盖未变版本，受限 Markdown 先 `esc` 再解析。
+- **更新日志弹窗**（`mapChangelogModal.js`）：内置 `v2.2.4` 公告，经 `mountOverlayPortal(..., { zLayer: 'CHANGELOG_MODAL' })` 挂载，版本切换时仅备份旧自定义覆盖稿而不强覆盖未变版本，受限 Markdown 先 `esc` 再解析。
 
 ---
 

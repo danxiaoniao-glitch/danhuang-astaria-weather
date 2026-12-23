@@ -880,6 +880,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     headerCfg.sharedActions ||
     headerCfg.pageActionsHtml !== undefined ||
     headerCfg.browseToggle ||
+    headerCfg.hereToggle ||
     headerCfg.includeDevToggle ||
     headerCfg.includeStyleMenu
   );
@@ -890,9 +891,13 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     UI.codexCovenantOpen = false;
   }
   const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  const hereToggleCfg = headerCfg.hereToggle === false
+    ? null
+    : (headerCfg.hereToggle || (headerCfg.browseToggle ? { pressed: Boolean(UI.codexHereOnly) } : null));
+  const herePressedState = Boolean(hereToggleCfg && (hereToggleCfg.pressed !== undefined ? hereToggleCfg.pressed : UI.codexHereOnly));
   const effectiveKey = headerCfg.headKey != null
     ? (useShared
-      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
       : String(headerCfg.headKey))
     : null;
 
@@ -943,13 +948,20 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     const browseToggleHtml = browseToggle
       ? `<button type="button" class="aw-chip ${browseToggle.pressed ? 'aw-chip--on' : ''}" data-aw-cx="toggle-browse-all" ${browseToggle.dataAttribute || ''} aria-pressed="${browseToggle.pressed ? 'true' : 'false'}" title="${esc(browseToggle.title || '开启全览后完整查阅全部资料，不写入聊天变量或故事正文')}">全览</button>`
       : '';
+    const hereToggleHtml = hereToggleCfg
+      ? `<button type="button" class="aw-chip ${herePressedState ? 'aw-chip--on' : ''}" data-aw-cx="toggle-here-only"${hereToggleCfg.dataAttribute ? ` ${hereToggleCfg.dataAttribute}` : ''} aria-pressed="${herePressedState ? 'true' : 'false'}" title="${esc(hereToggleCfg.title || '仅显示当前所在大区（含其子区与全大陆通用）可出现的条目')}">当前地区</button>`
+      : '';
     const pageActionsHtml = headerCfg.pageActionsHtml || '';
     const maxBtnTitle = UI.codexMaximized ? '还原窗口尺寸（亦可双击顶栏空白处）' : '展开大窗铺满视野（亦可双击顶栏空白处）';
     const maxBtnHtml = `<button type="button" class="aw-close-btn aw-codex-max-btn" data-aw-cx="toggle-maximize" aria-pressed="${UI.codexMaximized ? 'true' : 'false'}" aria-label="${UI.codexMaximized ? '还原图鉴窗口' : '展开图鉴大窗'}" title="${maxBtnTitle}">${renderUiIcon(UI.codexMaximized ? 'codex_restore' : 'codex_expand', 13)}</button>`;
     const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
     const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
-    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : ' class="aw-codex-head-actions"';
-    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuBtnHtml}${browseToggleHtml}${pageActionsHtml}${maxBtnHtml}${closeBtnHtml}</div>${styleMenuPopHtml}`;
+    const rawWrapCls = String(headerCfg.actionsWrapClass || '').trim();
+    const mergedWrapCls = !rawWrapCls
+      ? 'aw-codex-head-actions'
+      : (rawWrapCls.split(/\s+/).includes('aw-codex-head-actions') ? rawWrapCls : `aw-codex-head-actions ${rawWrapCls}`);
+    const wrapCls = ` class="${esc(mergedWrapCls)}"`;
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuBtnHtml}${browseToggleHtml}${hereToggleHtml}${pageActionsHtml}${maxBtnHtml}${closeBtnHtml}</div>${styleMenuPopHtml}`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
@@ -985,6 +997,27 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
         if (typeof headerCfg.browseToggle.onToggle === 'function') headerCfg.browseToggle.onToggle(ev, togBrowse);
         else {
           UI.codexBrowseAll = !UI.codexBrowseAll;
+          triggerRender(true);
+        }
+      };
+    }
+    const togHere = headDiv.querySelector('[data-aw-cx="toggle-here-only"]');
+    if (togHere && hereToggleCfg) {
+      togHere.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        if (typeof hereToggleCfg.onToggle === 'function') {
+          hereToggleCfg.onToggle(ev, togHere);
+        } else {
+          const nextHere = !Boolean(UI.codexHereOnly);
+          UI.codexHereOnly = nextHere;
+          UI.phenologyOnlyHere = nextHere;
+          if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+            c.pageRegistry.clearSubviews();
+          } else {
+            UI.codexDevOpen = false;
+            UI.codexCovenantOpen = false;
+          }
           triggerRender(true);
         }
       };
