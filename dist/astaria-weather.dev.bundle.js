@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-4b017e45';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-206006da';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -6176,7 +6176,7 @@ function readWorldbookEnvironmentText(rows = []) {
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 const SCRIPT_VERSION = '2.2.4';
-const WORLDBOOK_VERSION = '2.2.0';
+const WORLDBOOK_VERSION = '2.2.4';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
 const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;

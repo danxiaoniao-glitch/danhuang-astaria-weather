@@ -434,7 +434,7 @@ test('All 5 codex pages render 当前地区 right next to 全览, share UI.codex
 
   const expectedTotals = {
     weather: { all: 104, here: 33 },
-    creature: { all: 148, here: 85 },
+    creature: { all: 148, here: 86 },
     phenology: { all: 83, here: 33 },
     material: { all: 42, here: 3 },
     book: { all: 70, here: 36 }
@@ -502,16 +502,16 @@ test('All 5 codex pages render 当前地区 right next to 全览, share UI.codex
   if (shell.headDiv.querySelector('[data-aw-cx="toggle-browse-all"]').getAttribute('aria-pressed') !== 'true') {
     shell.headDiv.querySelector('[data-aw-cx="toggle-browse-all"]').click();
   }
-  assert.ok(shell.filtersDiv.querySelector('[data-aw-creature-subtab="all"]').textContent.includes('85'));
+  assert.ok(shell.filtersDiv.querySelector('[data-aw-creature-subtab="all"]').textContent.includes('86'));
   assert.ok(shell.filtersDiv.querySelector('[data-aw-creature-subtab="monster"]').textContent.includes('46'));
-  assert.ok(shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').textContent.includes('39'));
+  assert.ok(shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').textContent.includes('40'));
 
   shell.filtersDiv.querySelector('[data-aw-creature-subtab="monster"]').click();
   assert.equal(countItemsOnActivePage('creature'), 46, 'creature monster subtab shows all 46 endless_trees + global monsters');
   assert.ok(shell.bodyDiv.textContent.includes('深水河鳄'), 'Valencia player sees non-Valencia endless_trees monster 深水河鳄 in browseAll');
 
   shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').click();
-  assert.equal(countItemsOnActivePage('creature'), 39, 'creature plant subtab shows all 39 endless_trees + global plants');
+  assert.equal(countItemsOnActivePage('creature'), 40, 'creature plant subtab shows all 40 endless_trees + global plants');
   assert.ok(shell.bodyDiv.textContent.includes('亮闪闪幻菌') && !shell.bodyDiv.textContent.includes('海尔菲雅的玫瑰'));
   shell.filtersDiv.querySelector('[data-aw-creature-subtab="all"]').click();
 

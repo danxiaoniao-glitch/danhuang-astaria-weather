@@ -110,7 +110,7 @@ const entry = (comment, content = '', extra) => ({ comment, content, ...extra })
 
 test('unified overview accepts plain and bracketed titles, and content markers take priority over title suffixes', () => {
   assert.strictEqual(require('../package.json').version, SCRIPT_VERSION, 'package.json version mirrors the runtime version SSOT');
-  assert.deepEqual([WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.2.0', '2.0.0']);
+  assert.deepEqual([WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.2.4', '2.0.0']);
   for (const overview of [
     entry('世界总览 v2.0.0'),
     entry('[DLC][世界][世界总览] v2.0.0'),
@@ -155,7 +155,7 @@ test('the unified 2.1.4 book matches the 2.0.0 baseline while older and newer ov
   const report = inspectWorldbookCompatibility(worldbook);
   assert.equal(report.status, 'matched');
   assert.strictEqual(report.scriptVersion, SCRIPT_VERSION);
-  assert.equal(report.expectedWorldbook, '2.2.0');
+  assert.equal(report.expectedWorldbook, '2.2.4');
   assert.equal(report.minWorldbook, '2.0.0');
   assert.equal(report.overviewCount, 1);
   assert.equal(report.enabledOverviewCount, 1);
@@ -176,12 +176,12 @@ test('the unified 2.1.4 book matches the 2.0.0 baseline while older and newer ov
   }
 });
 
-test('2.0.0 and 2.1.x worldbooks stay compatible under the 2.2.0 baseline while surfacing a non-blocking update hint; 2.2.0 aligns cleanly', () => {
+test('2.0.0 and 2.1.x worldbooks stay compatible under the 2.2.4 baseline while surfacing a non-blocking update hint; 2.2.4 aligns cleanly', () => {
   const remoteCurrent = {
     ok: true,
     source: 'github',
     tags: ['v2.2.0', `v${SCRIPT_VERSION}`],
-    manifest: { scriptVersion: SCRIPT_VERSION, worldbookVersion: '2.2.0', minWorldbookVersion: '2.0.0' },
+    manifest: { scriptVersion: SCRIPT_VERSION, worldbookVersion: '2.2.4', minWorldbookVersion: '2.0.0' },
     checkedAt: 123456
   };
   for (const oldVer of ['2.0.0', '2.1.4']) {
@@ -193,22 +193,22 @@ test('2.0.0 and 2.1.x worldbooks stay compatible under the 2.2.0 baseline while 
     const wbReport = inspectWorldbookCompatibility(rows);
     assert.equal(wbReport.status, 'matched', oldVer);
     assert.equal(wbReport.detailMessage, '', oldVer);
-    assert.equal(wbReport.expectedWorldbook, '2.2.0', oldVer);
+    assert.equal(wbReport.expectedWorldbook, '2.2.4', oldVer);
     assert.equal(wbReport.minWorldbook, '2.0.0', oldVer);
     for (const remoteReport of [null, remoteCurrent]) {
       const state = evaluateUpdateState({ wbReport, remoteReport });
       assert.equal(state.wbAnomaly, false, oldVer);
       assert.equal(state.showRedDot, false, oldVer);
       assert.equal(state.hasWorldbookUpdate, true, oldVer);
-      assert.ok(state.reasons.includes('最新世界书 v2.2.0'), oldVer);
-      assert.match(state.worldbookUpdateHint, /兼容运行.*v2\.2\.0/, oldVer);
-      assert.match(state.wbLine, /v2\.2\.0/, oldVer);
+      assert.ok(state.reasons.includes('最新世界书 v2.2.4'), oldVer);
+      assert.match(state.worldbookUpdateHint, /兼容运行.*v2\.2\.4/, oldVer);
+      assert.match(state.wbLine, /v2\.2\.4/, oldVer);
     }
   }
   const latestReport = inspectWorldbookCompatibility(worldbook);
   assert.equal(latestReport.status, 'matched');
-  assert.equal(latestReport.installedWorldbook, '2.2.0');
-  assert.equal(latestReport.expectedWorldbook, '2.2.0');
+  assert.equal(latestReport.installedWorldbook, '2.2.4');
+  assert.equal(latestReport.expectedWorldbook, '2.2.4');
   assert.equal(latestReport.minWorldbook, '2.0.0');
   for (const remoteReport of [null, remoteCurrent]) {
     const aligned = evaluateUpdateState({ wbReport: latestReport, remoteReport });

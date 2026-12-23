@@ -4530,7 +4530,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
   assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
   assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
-    scriptVersion: SCRIPT_VERSION, worldbookVersion: '2.2.0', minWorldbookVersion: '2.0.0'
+    scriptVersion: SCRIPT_VERSION, worldbookVersion: '2.2.4', minWorldbookVersion: '2.0.0'
   });
   const devJsonBytes = fs.readFileSync(devPath);
   if (fs.existsSync(rootDevPath)) {
@@ -6434,7 +6434,7 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
 
 test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
   assert.strictEqual(require('../package.json').version, SCRIPT_VERSION, 'package.json version mirrors the runtime version SSOT');
-  assert.strictEqual(WORLDBOOK_VERSION, '2.2.0');
+  assert.strictEqual(WORLDBOOK_VERSION, '2.2.4');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
   assert.strictEqual(compareSemVer('v1.10.0', 'v1.6.0'), 1);
@@ -6721,7 +6721,7 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.ok(rdHtml.includes('适配当前最新前端：v1.6.2（可更新）'));
   assert.ok(rdHtml.includes('当前脚本：v1.6.1 ｜ 最新前端：v1.6.2'));
 
-  // Compatible v2.0.0 worldbook against v2.2.0 baseline surfaces a non-blocking update hint without red dot
+  // Compatible 2.0.0 worldbook against 2.2.4 baseline surfaces a non-blocking update hint without red dot
   const wb200Compat = inspectWorldbookCompatibility([
     mkOv('[DLC][天气][世界天象总览] v2.0.0', '// @version v2.0.0\n总览'),
     mkLore('流星雨 v2.0.0'), mkBridge()
@@ -6734,7 +6734,7 @@ test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.strictEqual(curVerState.hasWorldbookUpdate, true);
   rdCtrl.renderAll(true);
   const compatHtml = masterCodexHtml(rdCtrl);
-  assert.ok(compatHtml.includes('data-aw-wb-update-hint="1"') && compatHtml.includes('v2.2.0') && compatHtml.includes('✓ 与脚本匹配'), 'Compatible v2.0.0 worldbook renders non-blocking v2.2.0 update hint');
+  assert.ok(compatHtml.includes('data-aw-wb-update-hint="1"') && compatHtml.includes('v2.2.4') && compatHtml.includes('✓ 与脚本匹配'), 'Compatible 2.0.0 worldbook renders non-blocking v2.2.4 update hint');
   assert.strictEqual(rdCtrl.UI.toolbar.querySelectorAll('[data-aw-red-dot]').length, 0, 'Compatible older worldbook does not light up toolbar red dot');
 
   curVerState = updateState;

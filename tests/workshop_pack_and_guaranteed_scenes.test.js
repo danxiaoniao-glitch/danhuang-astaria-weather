@@ -342,7 +342,7 @@ test('uncollected guaranteed-scene entries render subtle violet masked class in 
   assert.equal(phenoLockedRow.extraClass, 'aw-codex-item--guaranteed-masked');
 });
 
-test('workshop [WS][DLC][扩展/拓展] rewrite matches v2.2.0 overview, toggles occult, ignores third-party [DLC][扩展], and scans fast', async () => {
+test('workshop [WS][DLC][扩展/拓展] rewrite matches v2.2.4 overview, toggles occult, ignores third-party [DLC][扩展], and scans fast', async () => {
   const rawBook = JSON.parse(fs.readFileSync(WB_PATH, 'utf8'));
   const originalRows = Object.values(rawBook.entries);
   const rewrittenRows = originalRows.map((row, idx) => {
@@ -395,7 +395,7 @@ test('workshop [WS][DLC][扩展/拓展] rewrite matches v2.2.0 overview, toggles
 
   const compat = inspectWorldbookCompatibility(combined);
   assert.equal(compat.status, 'matched');
-  assert.equal(compat.installedWorldbook, '2.2.0');
+  assert.equal(compat.installedWorldbook, '2.2.4');
   assert.equal(compat.anomalies.length, 0);
 
   let mutableRows = combined.map(r => ({ ...r }));

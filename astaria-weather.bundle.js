@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-1699eaef';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-7e4e91f0';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -5773,7 +5773,7 @@ return{sanctuary,phenology};
 }
 // ---- versioning.js ----
 const SCRIPT_VERSION= '2.2.4';
-const WORLDBOOK_VERSION= '2.2.0';
+const WORLDBOOK_VERSION= '2.2.4';
 const MIN_WORLDBOOK_VERSION= '2.0.0';
 const REMOTE_TAGS_CACHE_KEY= '__astaria_weather_remote_tags_cache__';
 const REMOTE_TAGS_CACHE_TTL_MS= 5 * 60 * 1000;

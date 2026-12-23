@@ -1,7 +1,7 @@
 # 阿斯塔利亚前端设计架构工程书
 
 文档版本：2.2.4
-适用发布基线：脚本 `2.2.4`（配套世界书基线 `2.2.0`、最低兼容 `2.0.0`），以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+适用发布基线：脚本 `2.2.4`（配套世界书基线 `2.2.4`、最低兼容 `2.0.0`），以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
 版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）与 `build.js` 生成的 `version.json`，不从公告标题推导；`package.json.version` 由正式构建自动同步。
 适用对象：所有参与前端设计、开发、重构与验收的工程师与模型。
 
