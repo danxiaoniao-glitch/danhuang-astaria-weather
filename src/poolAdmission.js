@@ -123,7 +123,8 @@ function poolAdmMatchGeo(scope,site={}){
   const base=suffix.test(leaf) ? leaf.replace(suffix,'') : '';
   const settlementBase=leaf.replace(/(?<=[镇城])(?:内|外)$/,'');
   const adjacentPlace=!base && suffix.test(leaf) ? parts.at(-2) : '';
-  const hasTerm=term=>terms.includes(term)||poolAdmHasExactSpan(rawText,term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
+  const hasUrbanDistrict=term=>Boolean(term)&&parts.some(seg=>seg.length>term.length&&seg.startsWith(term)&&/^(?:城区|市区)$/.test(seg.slice(term.length)));
+  const hasTerm=term=>terms.includes(term)||poolAdmHasExactSpan(rawText,term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term||hasUrbanDistrict(term);
   if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
   if(scope.excludedPlaces?.some(hasTerm))return false;
   if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;

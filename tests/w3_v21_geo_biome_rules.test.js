@@ -3,13 +3,16 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { getEffectiveGeo } = require('../src/effectiveGeo');
 const { poolAdmParseGeo, poolAdmMatchGeo } = require('../src/poolAdmission');
-const { biomeLexTable, biomeLexResolve } = require('../src/catalog/geoCatalog');
-const { REGIONS, SUBREGION_BY_ID, resolveLocation } = require('../src/regions');
+const { execFileSync } = require('node:child_process');
+const { biomeLexTable, biomeLexResolve, GEO_ECOLOGY_TERRAIN_PATTERNS } = require('../src/catalog/geoCatalog');
+const { REGION_BY_ID, REGIONS, SUBREGION_BY_ID, resolveLocation, mapDisasterToRegions } = require('../src/regions');
 const { phenoParseCrossTickEffects } = require('../src/phenologyRuleEngine');
 const { resolveSafetySite } = require('../src/envKernel');
 const { buildRegionalResources } = require('../src/floraMaterialPool');
 const { w3ReadEntity } = require('../src/loreScanner');
-const { parseCreatureEntries } = require('../src/creatures');
+const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
+const { computeWorldWeather } = require('../src/engine');
+const { evaluateCompanionRail } = require('../src/creaturePool');
 
 test('monster records normalize all standard macro categories without replacing the authored classification', () => {
   for (const [classification, category] of [
@@ -139,4 +142,145 @@ test('poolAdmMatchGeo matches exact ancestor city segments in MVU multi-segment 
   );
   const redleaf = poolAdmParseGeo({ '出现城市/区域': '红叶镇' }, geo);
   assert.equal(poolAdmMatchGeo(redleaf, resolveLocation('红叶镇郊区-旅馆')), false);
+});
+
+test('雾晶港 / 雾晶港城区 / 已知城名+城区 resolve to explicit subregions and hit bernes_port companion rail without altering worldbook', () => {
+  const geo = getEffectiveGeo();
+  assert.deepEqual(REGION_BY_ID.bernes_fog.adminRegions, []);
+  assert.deepEqual(mapDisasterToRegions('三色海雾登陆', '雾晶港', '雾晶港'), ['bernes_fog']);
+  assert.deepEqual(mapDisasterToRegions('地震', '雾晶港', ''), ['bernes_fog']);
+
+  // Pure macro labels remain macro-scoped (geoScopeSubRegionId === null)
+  for (const macroText of ['伯伦斯法环与雾晶港', '伯伦斯·雾晶']) {
+    const loc = resolveLocation(macroText);
+    assert.equal(loc.regionId, 'bernes_fog', macroText);
+    assert.equal(loc.explicitSubRegionId, undefined, macroText);
+    assert.equal(loc.geoScopeSubRegionId, null, macroText);
+  }
+
+  // City & KnownCity+城区 resolve to explicit subRegionId + city gateMode
+  for (const [input, expectedRegion, expectedSub] of [
+    ['雾晶港', 'bernes_fog', 'bernes_port'],
+    ['雾晶港城区', 'bernes_fog', 'bernes_port'],
+    ['照雾台地', 'bernes_fog', 'bernes_port'],
+    ['伯伦斯·雾晶-雾晶港', 'bernes_fog', 'bernes_port'],
+    ['伯伦斯·雾晶-雾晶港城区', 'bernes_fog', 'bernes_port'],
+    ['伯伦斯法环与雾晶港-雾晶港城区', 'bernes_fog', 'bernes_port'],
+    ['伯伦斯法环-雾晶港城区', 'bernes_fog', 'bernes_port'],
+    ['白曜城城区', 'nosgard', 'nosgard_windcut'],
+    ['艾瑟嘉德城区', 'augustium', 'augustium_capital'],
+    ['诺斯加德-永冻冰港城区', 'exile_frozen', 'exile_hidden_wind']
+  ]) {
+    const loc = resolveLocation(input);
+    const safety = resolveSafetySite(loc);
+    assert.equal(loc.regionId, expectedRegion, input);
+    assert.equal(loc.subRegionId, expectedSub, input);
+    assert.equal(loc.explicitSubRegionId, expectedSub, input);
+    assert.notEqual(loc.geoScopeSubRegionId, null, input);
+    assert.equal(safety.gateMode, 'city', input);
+  }
+
+  // Standalone src/regions.js (without effectiveGeo hook installed) also resolves explicit subregions
+  const standaloneOut = JSON.parse(execFileSync(process.execPath, [
+    '-e',
+    "const { resolveLocation } = require('./src/regions'); console.log(JSON.stringify(['雾晶港','雾晶港城区','照雾台地','白曜城城区','伯伦斯法环与雾晶港'].map(s => resolveLocation(s))));"
+  ], { cwd: `${__dirname}/..`, encoding: 'utf8' }));
+  assert.equal(standaloneOut[0].explicitSubRegionId, 'bernes_port');
+  assert.equal(standaloneOut[1].explicitSubRegionId, 'bernes_port');
+  assert.equal(standaloneOut[2].explicitSubRegionId, 'bernes_port');
+  assert.equal(standaloneOut[3].explicitSubRegionId, 'nosgard_windcut');
+  assert.equal(standaloneOut[4].explicitSubRegionId, undefined);
+  assert.equal(standaloneOut[4].geoScopeSubRegionId, null);
+
+  // poolAdmMatchGeo recognizes <已知城名>+城区/市区 for city-scoped entries while keeping outskirts interiors closed
+  const portPlaceScope = poolAdmParseGeo({ '出现城市/区域': '雾晶港' }, geo);
+  assert.equal(poolAdmMatchGeo(portPlaceScope, resolveLocation('雾晶港')), true);
+  assert.equal(poolAdmMatchGeo(portPlaceScope, resolveLocation('雾晶港城区')), true);
+  assert.equal(poolAdmMatchGeo(portPlaceScope, resolveLocation('雾晶港城区-咖啡厅')), true);
+  assert.equal(poolAdmMatchGeo(portPlaceScope, resolveLocation('照雾台地')), false);
+
+  // Real worldbook companions 雾羽角鸮 & 炼金坩锅·雾晶的模样 hit companion rail on 雾晶港 / 雾晶港城区 / 照雾台地
+  const wb = JSON.parse(readFileSync(`${__dirname}/../worldbooks/世界的世界书.json`, 'utf8'));
+  const creatures = parseCreatureEntries(Object.values(wb.entries));
+  const owl = creatures.find(c => c.name === '雾羽角鸮');
+  const pot = creatures.find(c => c.name === '炼金坩锅·雾晶的模样');
+  assert.ok(owl && pot);
+  assert.deepEqual(owl.v2GeoScope.subRegionIds, ['bernes_port']);
+  assert.deepEqual(pot.v2GeoScope.subRegionIds, ['bernes_port']);
+  assert.equal(owl.fields['出现城市/区域'], '无');
+  assert.equal(pot.fields['出现城市/区域'], '无');
+
+  for (const siteText of ['雾晶港', '雾晶港城区', '照雾台地']) {
+    const snap = computeWorldWeather({
+      seed: 'bernes-companion-check',
+      worldTime: '复兴纪元488年-5月-10日-星期三-14:00',
+      worldLocation: siteText
+    });
+    const rail = evaluateCompanionRail({ entries: creatures, snapshot: snap, msgId: 10, turnIndex: 10 });
+    const owlRow = rail.rows.find(r => r.entry.name === '雾羽角鸮');
+    const potRow = rail.rows.find(r => r.entry.name === '炼金坩锅·雾晶的模样');
+    assert.equal(owlRow?.eligible, true, `雾羽角鸮 at ${siteText}`);
+    assert.equal(owlRow?.reason, null, `雾羽角鸮 reason at ${siteText}`);
+    assert.ok(owlRow.weight > 0 && owlRow.probability > 0, `雾羽角鸮 positive probability at ${siteText}`);
+    assert.equal(potRow?.eligible, true, `炼金坩锅·雾晶的模样 at ${siteText}`);
+    assert.equal(potRow?.reason, null, `炼金坩锅·雾晶的模样 reason at ${siteText}`);
+    assert.ok(potRow.weight > 0 && potRow.probability > 0, `炼金坩锅·雾晶的模样 positive probability at ${siteText}`);
+  }
+});
+
+test('海洋 hits GEO_ECOLOGY_TERRAIN_PATTERNS.ocean (绿雾海龙) without polluting coast creatures, and 绝东关/隐风关 preserve pass semantics', () => {
+  assert.equal(GEO_ECOLOGY_TERRAIN_PATTERNS.ocean.test('海洋'), true);
+  assert.equal(GEO_ECOLOGY_TERRAIN_PATTERNS.ocean.test('海岸'), false);
+  assert.equal(GEO_ECOLOGY_TERRAIN_PATTERNS.coast.test('海洋'), false);
+
+  const wb = JSON.parse(readFileSync(`${__dirname}/../worldbooks/世界的世界书.json`, 'utf8'));
+  const creatures = parseCreatureEntries(Object.values(wb.entries));
+  const dragon = creatures.find(c => c.name === '绿雾海龙');
+  const dolphin = creatures.find(c => c.name === '海雾豚');
+  const rabbit = creatures.find(c => c.name === '彩绒海兔');
+  assert.deepEqual(dragon.ecologicalProfile.habitatTerrain, ['ocean']);
+  assert.deepEqual(dolphin.ecologicalProfile.habitatTerrain, ['coast', 'ocean']);
+  assert.deepEqual(rabbit.ecologicalProfile.habitatTerrain, ['coast']);
+
+  const oceanSnap = computeWorldWeather({
+    seed: 'ocean-fit',
+    worldTime: '复兴纪元488年-5月-10日-星期三-14:00',
+    worldLocation: '伯伦斯·雾晶-外海深层'
+  });
+  const coastSnap = computeWorldWeather({
+    seed: 'coast-fit',
+    worldTime: '复兴纪元488年-5月-10日-星期三-14:00',
+    worldLocation: '雾晶港-海岸'
+  });
+  const dragonOcean = evaluateCreature(dragon, oceanSnap);
+  const dragonCoast = evaluateCreature(dragon, coastSnap);
+  assert.deepEqual(dragonOcean.ecology.terrainMatches, ['ocean']);
+  assert.equal(dragonOcean.ecology.habitatMultiplier, 1.28);
+  assert.ok(dragonOcean.weight > 0);
+  assert.deepEqual(dragonCoast.ecology.terrainMatches, []);
+  assert.equal(dragonCoast.ecology.habitatMultiplier, 0.78);
+
+  const rabbitOcean = evaluateCreature(rabbit, oceanSnap);
+  const rabbitCoast = evaluateCreature(rabbit, coastSnap);
+  assert.deepEqual(rabbitOcean.ecology.terrainMatches, ['coast']);
+  assert.equal(rabbitOcean.ecology.habitatMultiplier, 1.28);
+  assert.deepEqual(rabbitCoast.ecology.terrainMatches, ['coast']);
+  assert.equal(rabbitCoast.ecology.habitatMultiplier, 1.28);
+
+  // 绝东关 / 隐风关 frontier pass semantics: explicitSubRegionId = exile_blood_tundra; bare & 关外 = wild, 关内 = city
+  for (const [passLoc, expectedGate] of [
+    ['绝东关', 'wild'],
+    ['绝东关关外', 'wild'],
+    ['绝东关关内', 'city'],
+    ['隐风关', 'wild'],
+    ['隐风关关外', 'wild'],
+    ['隐风关关内', 'city']
+  ]) {
+    const loc = resolveLocation(passLoc);
+    const safety = resolveSafetySite(loc);
+    assert.equal(loc.regionId, 'exile_frozen', passLoc);
+    assert.equal(loc.subRegionId, 'exile_blood_tundra', passLoc);
+    assert.equal(loc.explicitSubRegionId, 'exile_blood_tundra', passLoc);
+    assert.equal(safety.gateMode, expectedGate, passLoc);
+  }
 });

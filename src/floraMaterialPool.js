@@ -374,7 +374,8 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
     if (grade && !/普通|优良|稀有/u.test(grade)) continue;
     if (/传说|神话|唯一/u.test(grade)) continue;
     const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
-    if (!guaranteedIds.has(id) && /仅在.+期间|唯有在.+异变后/u.test(acquisition)) continue;
+    const definition = String(floraMaterialField(entry, '核心定义') || '');
+    if (!guaranteedIds.has(id) && (/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition))) continue;
     const source = floraMaterialResolveSource(entry, catalogs);
     if (source.name && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name })) continue;
     const gate = floraMaterialEntryGate(entry, site, { plant: false, localNames: options.localNames || [] });

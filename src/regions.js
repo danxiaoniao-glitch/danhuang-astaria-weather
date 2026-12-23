@@ -125,9 +125,9 @@ function regionsDefaultTextLocation(text,segments,parent){
     }
   }
   for(const r of REGIONS){
-    const broad=[r.id,r.name,r.shortName,...r.adminRegions,...r.keywords];
-    add(broad,r,null);
-    for(const sr of r.subRegions)add([sr.id,sr.name,...sr.keywords.filter(k=>!broad.includes(k)||(sr.extraTextKeywords||[]).includes(k)||(sr.scopedTextKeywords||[]).includes(k))],r,sr);
+    const macroOnly=[r.id,r.name,r.shortName,...r.adminRegions];
+    add([...macroOnly,...r.keywords],r,null);
+    for(const sr of r.subRegions)add([sr.id,sr.name,...sr.keywords.filter(k=>!macroOnly.includes(k)||(sr.extraTextKeywords||[]).includes(k)||(sr.scopedTextKeywords||[]).includes(k)),...(sr.extraTextKeywords||[]),...(sr.scopedTextKeywords||[])],r,sr);
   }
   for(const [id,terms] of Object.entries(LEGACY_REGION_TERMS)){
     const sr=SUBREGION_BY_ID[LEGACY_GEO_REDIRECTS[id][0]];

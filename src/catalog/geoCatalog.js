@@ -41,7 +41,7 @@ const geoBiomeHabitats = [
   ['snowfield','snowfield','雪原|冰原|雪地|冻土|冰川|冰脊|积雪'],
   ['freshwater','river','河谷|河道|河床|河滩|河流|暗河'],
   ['freshwater','lake','湖|深潭'],
-  ['ocean','ocean','深海|远洋|远海|大洋|外海深层'],
+  ['ocean','ocean','海洋|深海|远洋|远海|大洋|外海深层'],
   ['desert','oasis','绿洲|匿泉'],
   ['volcano','volcano','火山|熔岩|岩浆'],
   ['ruin','ruin','遗迹|废墟|旧庭|残垣|遗址'],
@@ -96,7 +96,7 @@ const GEO_SITE_TERRAIN_PATTERNS = Object.freeze({
   deepSwamp:geoTerrainPattern(geoHabitatTermsByTag.swamp.slice(0,3))
 });
 const GEO_VESSEL_TERMS = Object.freeze(['破冰船', '商船', '魔导客船', '魔导战船', '北境内海船']);
-const GEO_COMPOUND_PLACE_SUFFIX = /^(?:内|外|外环|内环|内城|外城|郊区|郊外|镇内|镇外|城内|城外|关内|关外|院内|周边|外围|野外|荒野|码头|港湾|海岸|沿海|近岸|防线|流域|地区|区域|地带|腹地|核心区|山道|结界|结界内|背|之背|背上|破冰航线|航线)$/;
+const GEO_COMPOUND_PLACE_SUFFIX = /^(?:内|外|外环|内环|内城|外城|城区|市区|郊区|郊外|镇内|镇外|城内|城外|关内|关外|院内|周边|外围|野外|荒野|码头|港湾|海岸|沿海|近岸|防线|流域|地区|区域|地带|腹地|核心区|山道|结界|结界内|背|之背|背上|破冰航线|航线)$/;
 const GEO_MACRO_POLITY_SUFFIX = /^(?:帝国|联盟|王国|联邦|沙海)$/;
 function biomeLexAffinity(required,siteIds) {
   const wanted = [...new Set((Array.isArray(required)?required:[required]).map(biomeLexResolve).filter(Boolean))];
@@ -179,7 +179,7 @@ const REGIONS = [
     id: "bernes_fog",
     name: "伯伦斯法环与雾晶港",
     shortName: "伯伦斯·雾晶",
-    adminRegions: ["雾晶港"],
+    adminRegions: [],
     nx: 0.688,
     ny: 0.547,
     climateType: "mist_coast",

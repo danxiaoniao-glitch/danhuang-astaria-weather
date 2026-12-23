@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-8e1e3e1a';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-4b017e45';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -114,7 +114,7 @@ const geoBiomeHabitats = [
   ['snowfield','snowfield','雪原|冰原|雪地|冻土|冰川|冰脊|积雪'],
   ['freshwater','river','河谷|河道|河床|河滩|河流|暗河'],
   ['freshwater','lake','湖|深潭'],
-  ['ocean','ocean','深海|远洋|远海|大洋|外海深层'],
+  ['ocean','ocean','海洋|深海|远洋|远海|大洋|外海深层'],
   ['desert','oasis','绿洲|匿泉'],
   ['volcano','volcano','火山|熔岩|岩浆'],
   ['ruin','ruin','遗迹|废墟|旧庭|残垣|遗址'],
@@ -169,7 +169,7 @@ const GEO_SITE_TERRAIN_PATTERNS = Object.freeze({
   deepSwamp:geoTerrainPattern(geoHabitatTermsByTag.swamp.slice(0,3))
 });
 const GEO_VESSEL_TERMS = Object.freeze(['破冰船', '商船', '魔导客船', '魔导战船', '北境内海船']);
-const GEO_COMPOUND_PLACE_SUFFIX = /^(?:内|外|外环|内环|内城|外城|郊区|郊外|镇内|镇外|城内|城外|关内|关外|院内|周边|外围|野外|荒野|码头|港湾|海岸|沿海|近岸|防线|流域|地区|区域|地带|腹地|核心区|山道|结界|结界内|背|之背|背上|破冰航线|航线)$/;
+const GEO_COMPOUND_PLACE_SUFFIX = /^(?:内|外|外环|内环|内城|外城|城区|市区|郊区|郊外|镇内|镇外|城内|城外|关内|关外|院内|周边|外围|野外|荒野|码头|港湾|海岸|沿海|近岸|防线|流域|地区|区域|地带|腹地|核心区|山道|结界|结界内|背|之背|背上|破冰航线|航线)$/;
 const GEO_MACRO_POLITY_SUFFIX = /^(?:帝国|联盟|王国|联邦|沙海)$/;
 function biomeLexAffinity(required,siteIds) {
   const wanted = [...new Set((Array.isArray(required)?required:[required]).map(biomeLexResolve).filter(Boolean))];
@@ -252,7 +252,7 @@ const REGIONS = [
     id: "bernes_fog",
     name: "伯伦斯法环与雾晶港",
     shortName: "伯伦斯·雾晶",
-    adminRegions: ["雾晶港"],
+    adminRegions: [],
     nx: 0.688,
     ny: 0.547,
     climateType: "mist_coast",
@@ -3614,9 +3614,9 @@ function regionsDefaultTextLocation(text,segments,parent){
     }
   }
   for(const r of REGIONS){
-    const broad=[r.id,r.name,r.shortName,...r.adminRegions,...r.keywords];
-    add(broad,r,null);
-    for(const sr of r.subRegions)add([sr.id,sr.name,...sr.keywords.filter(k=>!broad.includes(k)||(sr.extraTextKeywords||[]).includes(k)||(sr.scopedTextKeywords||[]).includes(k))],r,sr);
+    const macroOnly=[r.id,r.name,r.shortName,...r.adminRegions];
+    add([...macroOnly,...r.keywords],r,null);
+    for(const sr of r.subRegions)add([sr.id,sr.name,...sr.keywords.filter(k=>!macroOnly.includes(k)||(sr.extraTextKeywords||[]).includes(k)||(sr.scopedTextKeywords||[]).includes(k)),...(sr.extraTextKeywords||[]),...(sr.scopedTextKeywords||[])],r,sr);
   }
   for(const [id,terms] of Object.entries(LEGACY_REGION_TERMS)){
     const sr=SUBREGION_BY_ID[LEGACY_GEO_REDIRECTS[id][0]];
@@ -4436,7 +4436,8 @@ function poolAdmMatchGeo(scope,site={}){
   const base=suffix.test(leaf) ? leaf.replace(suffix,'') : '';
   const settlementBase=leaf.replace(/(?<=[镇城])(?:内|外)$/,'');
   const adjacentPlace=!base && suffix.test(leaf) ? parts.at(-2) : '';
-  const hasTerm=term=>terms.includes(term)||poolAdmHasExactSpan(rawText,term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term;
+  const hasUrbanDistrict=term=>Boolean(term)&&parts.some(seg=>seg.length>term.length&&seg.startsWith(term)&&/^(?:城区|市区)$/.test(seg.slice(term.length)));
+  const hasTerm=term=>terms.includes(term)||poolAdmHasExactSpan(rawText,term)||leaf===term||base===term||settlementBase===term||adjacentPlace===term||hasUrbanDistrict(term);
   if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
   if(scope.excludedPlaces?.some(hasTerm))return false;
   if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;
@@ -17832,7 +17833,8 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
     if (grade && !/普通|优良|稀有/u.test(grade)) continue;
     if (/传说|神话|唯一/u.test(grade)) continue;
     const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
-    if (!guaranteedIds.has(id) && /仅在.+期间|唯有在.+异变后/u.test(acquisition)) continue;
+    const definition = String(floraMaterialField(entry, '核心定义') || '');
+    if (!guaranteedIds.has(id) && (/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition))) continue;
     const source = floraMaterialResolveSource(entry, catalogs);
     if (source.name && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name })) continue;
     const gate = floraMaterialEntryGate(entry, site, { plant: false, localNames: options.localNames || [] });
