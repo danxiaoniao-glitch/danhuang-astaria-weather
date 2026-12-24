@@ -108,7 +108,14 @@ test('real five-book bridge slots handle missing/failing hosts without mutating 
   });
 
   const bridgeHost = statefulHost();
-  const first = await emptyRegistry.ensureBridgeWorldbookSlots(bridgeHost);
+  const autoProbe = await emptyRegistry.ensureBridgeWorldbookSlots(bridgeHost);
+  assert.deepEqual(autoProbe, {
+    ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending',
+  });
+  assert.equal(bridgeHost.__calls.create, 0, 'automatic ensureBridgeWorldbookSlots must not create worldbooks on unbound host');
+  assert.equal(bridgeHost.__calls.rebind, 0, 'automatic ensureBridgeWorldbookSlots must not rebind global worldbooks on unbound host');
+
+  const first = await emptyRegistry.bindStandaloneBridgeBook(bridgeHost);
   assert.equal(first.ok, true);
   assert.equal(bridgeHost.__calls.create, 1);
   assert.equal(bridgeHost.__calls.rebind, 1);
@@ -116,17 +123,18 @@ test('real five-book bridge slots handle missing/failing hosts without mutating 
   assert.deepEqual(rawBooks.map(book => JSON.stringify(book.rows)), beforeBooks,
     'bridge synchronization must not write the five source worldbooks');
 
-  // A real host returns the bridge book itself and repeated synchronization is idempotent.
-  await emptyRegistry.ensureBridgeWorldbookSlots(bridgeHost);
+  // Explicit manual bind is idempotent when bridge slots are already up to date.
+  await emptyRegistry.bindStandaloneBridgeBook(bridgeHost);
   const bridgeBytes = JSON.stringify(bridgeHost.getWorldbook());
-  const second = await emptyRegistry.ensureBridgeWorldbookSlots(bridgeHost);
-  assert.deepEqual(second, { ok: true, bookName: BRIDGE_BOOK_NAME });
+  const second = await emptyRegistry.bindStandaloneBridgeBook(bridgeHost);
+  assert.equal(second.ok, true);
+  assert.equal(second.bookName, BRIDGE_BOOK_NAME);
   assert.equal(bridgeHost.__calls.create, 1, 'idempotent bridge sync must not rewrite unchanged slots');
   assert.equal(JSON.stringify(bridgeHost.getWorldbook()), bridgeBytes);
 
   const failing = statefulHost();
   failing.createOrReplaceWorldbook = () => { throw new Error('write denied'); };
-  const failure = await createInjectionRegistry().ensureBridgeWorldbookSlots(failing);
+  const failure = await createInjectionRegistry().bindStandaloneBridgeBook(failing);
   assert.equal(failure.ok, false);
   assert.match(failure.reason, /write denied/);
 });

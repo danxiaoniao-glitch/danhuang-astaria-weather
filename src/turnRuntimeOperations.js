@@ -1,5 +1,6 @@
 const { normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
 const { resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
+const { BRIDGE_BOOK_NAME } = require('./catalog/worldbookTitleCatalog');
 const { createCdnVersionChecker } = require('./cdnUpdater');
 const { hostHasLiveChatSource, hostIsCompletedChatMessage, hostIsUserMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { memoStorageLoadCodex, loadMemoShare, clearMemoShare, recordCodexFromSnapshot, buildTurnKey,
@@ -113,11 +114,22 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   }
   const policyFor = pools.getPoolPolicy;
   const syncInjectionBridge = (opts = null) => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled, opts);
+  async function bindStandaloneBridgeBookRuntime() {
+    const res = await injection.bindStandaloneBridgeBook(h, id => policyFor(id).enabled);
+    if (res?.ok) {
+      await refreshCatalog(true);
+      STATE.bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
+      environment.refreshWorldbookMeta?.();
+      publishApi?.(['version', 'catalog']);
+    }
+    return domainFrozenDto(res);
+  }
   async function unbindLegacyBridgeBooksRuntime() {
     const res = await injection.unbindLegacyBridgeBooks(h);
     if (res?.ok) {
       await refreshCatalog(true);
       STATE.bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
+      environment.refreshWorldbookMeta?.();
       publishApi?.(['version', 'catalog']);
     }
     return domainFrozenDto(res);
@@ -175,6 +187,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       environment: { ...environment.environmentMethods(operations), ...presentation.views },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
+        bindStandaloneBridgeBook: bindStandaloneBridgeBookRuntime,
         unbindLegacyBridgeBooks: unbindLegacyBridgeBooksRuntime,
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
@@ -937,10 +950,13 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       queued.forceCatalog ||= Boolean(forceCatalog);
       queued.skipCodex &&= Boolean(syncOpts?.skipCodex);
       queued.auditPreSend ||= Boolean(syncOpts?.auditPreSend);
+      queued.coldStart &&= Boolean(syncOpts?.coldStart);
+      queued.syncOccult ||= Boolean(syncOpts?.syncOccult);
       return queued.done;
     }
     const request = { forceCatalog: Boolean(forceCatalog), skipCodex: Boolean(syncOpts?.skipCodex),
-      auditPreSend: Boolean(syncOpts?.auditPreSend) };
+      auditPreSend: Boolean(syncOpts?.auditPreSend), coldStart: Boolean(syncOpts?.coldStart),
+      syncOccult: Boolean(syncOpts?.syncOccult) };
     request.done = enqueueTurn(() => {
       if (STATE.queuedSync === request) STATE.queuedSync = null;
       return runSyncLatest(request.forceCatalog, request);
@@ -1180,12 +1196,36 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     clearChatCache?.();
     const revision = chatRevision;
     try {
-      if (!occultHostSynced || syncOpts?.syncOccult) {
-        await syncOccultWorldbooks(h, occultEnabled());
-        occultHostSynced = true;
-      }
       if(!syncOpts?.skipGeoScan)await refreshCatalog(Boolean(forceCatalog));
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+      if (!syncOpts?.coldStart && (!occultHostSynced || syncOpts?.syncOccult)) {
+        const hasActiveAstariaWb = syncOpts?.syncOccult || Boolean(STATE.catalog?.worldbookMeta && STATE.catalog.worldbookMeta.status !== 'wb_missing');
+        if (hasActiveAstariaWb) {
+          await syncOccultWorldbooks(h, occultEnabled());
+          occultHostSynced = true;
+        }
+      }
+      const syncBridgeState = async () => {
+        const bridgeResult = await syncInjectionBridge({
+          scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined,
+          readOnly: Boolean(syncOpts?.coldStart)
+        });
+        if (!isActive() || revision !== chatRevision) return null;
+        const previousBridge = STATE.bridgeResult;
+        STATE.bridgeResult = bridgeResult;
+        if (bridgeResult?.unboundLegacyBooks?.length) {
+          await refreshCatalog(true);
+          if (!isActive() || revision !== chatRevision) return null;
+        }
+        const changed = previousBridge?.ok !== bridgeResult?.ok
+          || previousBridge?.mode !== bridgeResult?.mode
+          || previousBridge?.reason !== bridgeResult?.reason
+          || (previousBridge?.unbindError || '') !== (bridgeResult?.unbindError || '')
+          || (previousBridge?.lingeringBridgeBooks || []).join('|') !== (bridgeResult?.lingeringBridgeBooks || []).join('|')
+          || Boolean(bridgeResult?.unboundLegacyBooks?.length);
+        if (changed) environment.refreshWorldbookMeta?.();
+        return { changed };
+      };
       const oldCreature = { ...STATE.creature };
       const oldPhenology = STATE.phenology;
       let turn;
@@ -1209,10 +1249,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
-        const bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
-        if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
-        STATE.bridgeResult = bridgeResult;
-        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear']);
+        const bridgeSync = await syncBridgeState();
+        if (!bridgeSync) return STATE.lastSnapshot;
+        const standbyTopics = ['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear'];
+        if (bridgeSync.changed) standbyTopics.push('version');
+        publishApi(standbyTopics);
         return turn.standbySnap;
       }
       firstInvalidFloor = null;
@@ -1234,19 +1275,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         if (turn.preSendStamp) lastPreSendAudit = turn.preSendStamp;
         try { turnAuditFormatterLog(turn.auditReport); } catch { /* Console diagnostics do not affect a committed turn. */ }
       }
-      const bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
-      if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
-      const previousBridge = STATE.bridgeResult;
-      STATE.bridgeResult = bridgeResult;
-      const prevBridgeBroken = Boolean(previousBridge && previousBridge.ok === false && previousBridge.reason && previousBridge.reason !== 'no_api');
-      const curBridgeBroken = Boolean(bridgeResult && bridgeResult.ok === false && bridgeResult.reason && bridgeResult.reason !== 'no_api');
-      const prevLingering = (previousBridge?.lingeringBridgeBooks || []).join('|');
-      const curLingering = (bridgeResult?.lingeringBridgeBooks || []).join('|');
-      if (prevBridgeBroken !== curBridgeBroken || (previousBridge && prevBridgeBroken && previousBridge.reason !== bridgeResult.reason) || prevLingering !== curLingering || Boolean(bridgeResult?.unboundLegacyBooks?.length)) {
-        await refreshCatalog(true);
-        if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
-      }
+      const bridgeSync = await syncBridgeState();
+      if (!bridgeSync) return STATE.lastSnapshot;
       const topics=['snapshot','catalog','pool','codex','memo','bookShop','tokenBudget','pendingNear'];
+      if (bridgeSync.changed) topics.push('version');
       if (turn.auditReport) topics.push('debug');
       environment.collectGeoTopics(topics);
       publishApi(topics);
@@ -1280,10 +1312,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       lastTurnDebugReport = null;
       lastPreSendAudit = null;
       STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+      STATE.bridgeResult = { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
       clearCreatureProjection();
       injection.publishBreakdown({ slots: [], totalTokens: 0 });
       const pendingGeo = environment.resetEnvironment();
-      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget']:['landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget'];
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','version','debug','pendingNear','bookShop','tokenBudget']:['landmarks','snapshot','catalog','version','debug','pendingNear','bookShop','tokenBudget'];
       publishApi(topics);
     },
     releaseGeo() {

@@ -79,7 +79,7 @@
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/lorePack.js` | 119 | 5 合 1 总集世界书与散装世界书统一展开（兼容裸 `[DLC][总集]` 首行头标）：`expandWorldbookPackRows`、`readWorldbookRowTitle`、`worldbookDlcTitle`、`loreScannerAliases` |
-| `src/versioning.js` | 630 | 三段语义版本、解耦世界书基线、总书内置同步槽位完整性与防双注入检测（`duplicateBridgeBooks` / `duplicateBridgeWarning`）及 `AbortController` 5s 超时熔断探测：`SCRIPT_VERSION`（唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.4'`、`MIN_WORLDBOOK_VERSION = '2.0.0'`、`isBridgeEntry`、`inspectWorldbookCompatibility`、`compareSemVer`、`resolveRemoteVersionsFromTags`、`fetchRemoteVersionTags`、`evaluateUpdateState`（含非阻断 `worldbookUpdateHint`） |
+| `src/versioning.js` | 715 | 三段语义版本、解耦世界书基线、同步槽位多态区分（`bridgeState`：`pending` 未进卡待机 / `merged_ready` 合并槽位就绪 / `merged_slots_disabled` 合并槽位未开启 / `legacy_standalone` 与 `missing_merged_slots` 旧版升级提示 / `unbind_failed` 解绑失败 / `duplicate_bridge` 防双注入告警）及 `AbortController` 5s 超时熔断探测：`SCRIPT_VERSION`（唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.4'`、`MIN_WORLDBOOK_VERSION = '2.0.0'`、`isBridgeEntry`、`inspectWorldbookCompatibility`、`compareSemVer`、`resolveRemoteVersionsFromTags`、`fetchRemoteVersionTags`、`evaluateUpdateState`（含非阻断 `worldbookUpdateHint`） |
 | `src/envKernel.js` | 979 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:317`）、`buildStandardEnvironment`（`:226`，透传 `ambiguousLocation` 与 `geoScopeSubRegionId`）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 223 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
 | `src/weatherRuleEngine.js` | 189 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
@@ -90,7 +90,7 @@
 | `src/phenologyRuleEngine.js` | 459 | 现象规则解析、三独立时间字段（`出现日期` / `星期` / `时刻`，兼容旧 `出现时间`）门控求值与跨槽余波解析：`parsePhenomenaEntries`、`parsePhenologyDateField`、`parsePhenologyWeekdayField`、`parsePhenologyClockField`、`parsePhenologyAppearTime`、`evaluatePhenologyAppearTime`、`evaluatePhenomenaRule`、`phenoParseCrossTickEffects` |
 | `src/phenology.js` | 753 | 现象五槽蓄压动力学、通用 `uniqueWindowFloors`（`priorFloors.slice(0, 120)` 百楼唯一窗口去重与滑出自动恢复）与现象组封顶归一化：`PRESSURE_CAP = 155`、`SUPERCRITICAL_VALVE = 112`、`WEATHER_PRESSURE_TABLE`、`EVENT_PULSE_TABLE`、`replayPressure`、`evaluatePhenology`、`createPhenologyDomain` |
 | `src/engine.js` | 1255 | 气候与天象主引擎：`computeWorldWeather`（含 `previousLocation` 与 `recentWeatherFloors` 驱动的零硬编码通用 `geoScope` `transitionGuarantee` 转区必现与 `uniqueWindowFloors` 窗口去重）、`buildRegionSpecialPlan`（实抽与候选公示单轨同源）、`executeWeatherPlan`、`evaluateRegionSpecial`、灾厄 `L1/L2/L3` fallback delta、`createWeatherDomain` |
-| `src/injectionRegistry.js` | 365 | 提示词注入槽位注册中心：`createInjectionRegistry`、`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`（兼容 `LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`）、`ensureBridgeWorldbookSlots`（优先检测主世界书内置 6 条 EJS 占位槽位返回 `mode: 'merged'` 零改写主书并自动解绑残留独立同步全局书；旧版世界书无缝回退独立同步书）、`unbindLegacyBridgeBooks`、`registerSummarySlot`、`renderAll` |
+| `src/injectionRegistry.js` | 489 | 提示词注入槽位注册中心：`createInjectionRegistry`、`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`（兼容 `LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`）、`ensureBridgeWorldbookSlots`（未进卡/无激活阿斯塔利亚主书/空 `scannedRows` 时直接返回 `mode: 'pending'` 零建书零挂全局；优先检测主世界书内置 6 条 EJS 占位槽位返回 `mode: 'merged'` 零改写主书，并以局部 `try/catch` 隔离解绑残留独立同步书，失败仅记 `lingeringBridgeBooks + unbindError`；旧版世界书无合并槽位时绝不自动强挂全局，返回 `missing_merged_slots` 或 `legacy_standalone`）、显式手动挂载 `bindStandaloneBridgeBook` 与显式解绑 `unbindLegacyBridgeBooks`、`registerSummarySlot`、`renderAll` |
 
 ### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（21 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
@@ -110,12 +110,12 @@
 | `src/cdnUpdater.js` | 572 | 安全 CDN 热更新引擎（`AbortController` 15s 包拉取 / 5s 清单超时熔断自动切镜像，`RELOAD_NOTICE_ID` 挂接 `Z_LAYER.RELOAD_NOTICE`）：`fetchAndRunCdnBundle`、`staged-v1` 先验新包接管握手、`SCRIPT_REF_KEY`、`cleanStaleOverrideOnBoot`、`persistVersionToHostScriptTree` |
 | `src/turnAuditFormatter.js` | 247 | 注入审计格式化：`turnAuditFormatterReport` 生成冻结报告，`turnAuditFormatterLog` 折叠控制台候选视图；仅向运行时导出这两个入口，正文分块与候选折叠为模块私有。 |
 | `src/turnExtensionService.js` | 174 | `createTurnExtensionService`：扩展注册与撤销、挂载失败回滚、清单同步和生命周期清理 |
-| `src/turnEnvironmentService.js` | 344 | `createTurnEnvironmentService`：目录刷新与 `getScannedRows` 扫描行复用、严格协议锚点识别 `isQuestAssistantProtocolEntry`、有效地理与地标增删改、`computeForMessage`（提取上一有效生成楼层 `previousLocation` 与最近 120 楼 `recentWeatherFloors` 透传天象引擎）及时序解析 |
+| `src/turnEnvironmentService.js` | 356 | `createTurnEnvironmentService`：目录刷新与 `getScannedRows` 扫描行复用、`refreshWorldbookMeta` 内存态免重扫更新世界书兼容与同步状态、严格协议锚点识别 `isQuestAssistantProtocolEntry`、有效地理与地标增删改、`computeForMessage`（提取上一有效生成楼层 `previousLocation` 与最近 120 楼 `recentWeatherFloors` 透传天象引擎）及时序解析 |
 | `src/turnRuntimeActions.js` | 392 | `createTurnRuntimeActions`：楼层快照查询、偏好和神秘学开关写入、运行时操作与 CDN 控制 |
 | `src/codexPresentationService.js` | 538 | `createCodexPresentationService`：池策略、手账、披露投影、`getDomainCodex`（`:391`）与条目详情查询 |
-| `src/turnRuntimeOperations.js` | 1300 | `createTurnRuntimeOperations`：装配运行时服务、串行同步、`astariaApi.injection.unbindLegacyBridgeBooks` 显式解绑旧同步书、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `publishBreakdown`、提交后通知与审计发布 |
+| `src/turnRuntimeOperations.js` | 1334 | `createTurnRuntimeOperations`：装配运行时服务、串行同步（`coldStart: true` 严格只读跳过 `syncOccultWorldbooks` 与世界书绑定改写）、`astariaApi.injection.bindStandaloneBridgeBook` / `unbindLegacyBridgeBooks` 显式手动挂载与解绑兼容同步书、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `bridgeResult` 与 `publishBreakdown`、提交后通知与审计发布 |
 | `src/turnCoordinator.js` | 652 | `createTurnCoordinator` 负责域 DAG 求值、结构化拆分 `creatureEcologyBody` 与 `questAssistantBody` 投递、`composeQuestAssistantRumor` 同源合成、账本归约与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
-| `src/main.js` | 587 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:107-108`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
+| `src/main.js` | 588 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:108-109`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`init()` 冷启动只读 `syncLatest(true, { coldStart: true })`（不抢跑建书/不改写全局绑定）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
 
 ---
 
@@ -214,7 +214,7 @@
 - **多 provider 协调与状态清理**：压力由启用的 provider 按原顺序合并，同名 slot 仍以后写为准；`evaluateDomains().diagnostics.pressureSlotConflicts` 按 slot 列出不同写入域（`providers`）与最终值（`value`），同域重放不重复计数。域通过 `signalExports` / `consumes` 声明上游信号，材料可消费魔物已选/已揭示 ID。魔物域停用或卸载时清空运行期投影（不删除 journal 历史），避免旧候选、唤醒和披露泄漏到后续回合；制作台信号上下文按当前域声明的依赖构造。
 - **账本隔离**：每个池服务建立时继承显式全局存储声明，随后独立管理域的键所有权、卸载和回滚键列表。不同实例可复用同名物理键；同实例仍拒绝大小写变体冲突及保留键。
 - **平铺构建门禁**：两版构建都核对解构导入的目标导出，并检查每个导出的本地绑定是否来自顶层声明或解构导入；重命名导出按右侧绑定校验。
-- **注入槽位注册**（`src/injectionRegistry.js:4-34`）：系统同步书 `阿斯塔利亚天象同步`，内建六槽：
+- **注入槽位注册**（`src/injectionRegistry.js:34-150`）：主世界书内置合并槽位（兼容手动挂载的独立同步书 `阿斯塔利亚同步` 与旧名 `阿斯塔利亚天象同步`，自动链路严禁无槽位时强行新建或全局挂载独立同步书），内建六槽：
   - `weather`：`depth: 0`、`order: 504`（纯底盘模式与天象软开关关闭时均保留桥接槽启用，用于输出基础天气预报底盘）
   - `creature`：`order: 505`
   - `extensions`：`order: 506`
@@ -274,7 +274,7 @@
    - 植物资源评估：`domains.getEvaluatedState('material')`（`'plant'` 为同一视图的别名）提供 `rows`、`plants` 与 `plantPoolSummary:{randomPoolCount,totalWeight,wildAppearChance,eligibleCount,guaranteedCount}`。其中 `plantPoolSummary.totalWeight` 是**植物随机分母**；外层 `totalWeight` 仍是资源权重合计，不能用于算单株概率。行上 `probability = poolShare × wildAppearChance`，必现随机概率为零；有随机候选且闸门开启时各行概率和等于 `0.34`。通过同一分母和相同候选实抽；DTO 经深度冻结。
 5. `environment`（`turnEnvironmentService.js:239`）：标准环境读数、扩展注册查询与星历只读状态
 6. `debug`（`turnRuntimeOperations.js:148`）：`getLastTurnReport`（本轮注入审计冻结报告）与运行时诊断 `diag`
-7. `injection`（`turnRuntimeOperations.js:149`）：注入槽位状态与 Token 预算预览
+7. `injection`（`turnRuntimeOperations.js:187`）：注入槽位注册、Token 预算预览及显式手动挂载/解绑独立兼容同步书（`bindStandaloneBridgeBook` / `unbindLegacyBridgeBooks`）
 8. `authoring`（`turnRuntimeOperations.js:153`）：通用制作台域清单与作者条目读写事务；`getDomainMeta` / `listDomains` 提供 `studioEditor` 等能力声明，`inspectEntry` / `previewEntry` / `getRuleLexicon` / `resolveRawEntry` 走统一 XSM 编译链。`createDefaultDevForm()` 与 `buildAuthoringGuideText()` 为前端工厂 / 指南接口；前者返回可变本地草稿，其余查询继续返回冻结 DTO。`listDomains()` 同时包含内置与自定义可编辑域，前端 `StudioPluginRegistry` 负责按精确注册 ID 去重，后端不为渲染层重复枚举自定义页签。
 9. `cdn`（`turnRuntimeOperations.js:157`）：版本检查、配置读写与显式热更新触发
 

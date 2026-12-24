@@ -25,6 +25,7 @@ const { parseLoreEntries, readLoreDossier } = require('../src/loreScanner');
 const { formatWeatherLoreForPrompt } = require('../src/bridge');
 const { computeWorldWeather, createWeatherDomain } = require('../src/engine');
 const { resolveLocation } = require('../src/regions');
+const { bootAstariaWeather } = require('../src/main');
 const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -107,8 +108,39 @@ test('Block 1A: merged worldbook mode detects 6 EJS slots in 世界的世界书.
 
   const wbReport = inspectWorldbookCompatibility(mainRows, { bridgeResult: res });
   assert.equal(wbReport.status, 'matched');
+  assert.equal(wbReport.bridgeState, 'merged_ready');
   assert.equal(wbReport.bridgeDisabled, false);
   assert.equal(wbReport.duplicateBridgeWarning, undefined);
+
+  // Local try/catch isolation: throwing rebindGlobalWorldbooks in merged mode never crashes ensureBridgeWorldbookSlots
+  let throwingGlobals = ['世界的世界书', BRIDGE_BOOK_NAME];
+  const throwingUnbindHost = {
+    ...host,
+    getGlobalWorldbookNames: async () => [...throwingGlobals],
+    rebindGlobalWorldbooks: async () => { throw new Error('global_settings_locked'); }
+  };
+  const unbindFailRes = await reg.ensureBridgeWorldbookSlots(throwingUnbindHost);
+  assert.equal(unbindFailRes.ok, true, 'merged slots remain usable even if legacy unbind throws');
+  assert.equal(unbindFailRes.mode, 'merged');
+  assert.deepEqual(unbindFailRes.lingeringBridgeBooks, [BRIDGE_BOOK_NAME]);
+  assert.equal(unbindFailRes.unbindError, 'global_settings_locked');
+  const unbindFailReport = inspectWorldbookCompatibility(mainRows, { bridgeResult: unbindFailRes });
+  assert.equal(unbindFailReport.status, 'matched');
+  assert.equal(unbindFailReport.bridgeState, 'unbind_failed');
+  assert.equal(unbindFailReport.bridgeUnbindError, 'global_settings_locked');
+  assert.match(unbindFailReport.duplicateBridgeWarning, /自动解绑旧独立世界书「阿斯塔利亚同步」失败（global_settings_locked）/);
+
+  // Cold-start readOnly mode never calls rebindGlobalWorldbooks even when legacy bridge book lingers
+  let coldRebindCalls = 0;
+  const coldMergedRes = await reg.ensureBridgeWorldbookSlots({
+    ...host,
+    getGlobalWorldbookNames: async () => ['世界的世界书', LEGACY_BRIDGE_BOOK_NAME],
+    rebindGlobalWorldbooks: async () => { coldRebindCalls++; return true; }
+  }, undefined, { readOnly: true });
+  assert.equal(coldRebindCalls, 0, 'readOnly cold-start check must not mutate global worldbook bindings');
+  assert.equal(coldMergedRes.ok, true);
+  assert.equal(coldMergedRes.mode, 'merged');
+  assert.deepEqual(coldMergedRes.lingeringBridgeBooks, [LEGACY_BRIDGE_BOOK_NAME]);
 
   // Disabling a required merged slot reports merged_slots_disabled and wb_partial_disabled
   const brokenRows = structuredClone(mainRows);
@@ -124,6 +156,7 @@ test('Block 1A: merged worldbook mode detects 6 EJS slots in 世界的世界书.
   assert.deepEqual(brokenRes.missingSlots, ['astaria_creature_inject']);
   const brokenReport = inspectWorldbookCompatibility(brokenRows, { bridgeResult: brokenRes });
   assert.equal(brokenReport.status, 'wb_partial_disabled');
+  assert.equal(brokenReport.bridgeState, 'merged_slots_disabled');
   assert.match(brokenReport.detailMessage, /阿斯塔利亚同步/);
 
   // If creature domain itself is disabled by user policy, disabled uid=220 is NOT flagged as broken
@@ -145,21 +178,52 @@ test('Block 1A: merged worldbook mode detects 6 EJS slots in 世界的世界书.
   assert.equal(importedWeather.entries.some(item => String(item.name || item.comment || '').includes('前端同步注入') || String(item.name || item.comment || '').includes('随机灾厄调度器')), false);
 });
 
-test('Block 1B: legacy worldbook fallback creates 阿斯塔利亚同步, migrates global binding, and UI duplicate warning offers explicit unbind button', async () => {
+test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利亚同步; cold start is strictly read-only; explicit manual bind/unbind & UI prompts distinguish all 5 states', async () => {
+  const reg = buildTestInjectionRegistry();
+
+  // 1. Standby when not in card / no active books / empty scannedRows / unrelated non-Astaria card
+  let lobbyWrites = 0;
+  let lobbyRebinds = 0;
+  const lobbyHost = {
+    getCharWorldbookNames: async () => ({ primary: null, additional: [] }),
+    getChatWorldbookName: async () => null,
+    getGlobalWorldbookNames: async () => [],
+    getWorldbook: async () => [],
+    createOrReplaceWorldbook: async () => { lobbyWrites++; },
+    rebindGlobalWorldbooks: async () => { lobbyRebinds++; }
+  };
+  const pendingNoCard = await reg.ensureBridgeWorldbookSlots(lobbyHost);
+  assert.deepEqual(pendingNoCard, { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' });
+  const pendingEmptyScan = await reg.ensureBridgeWorldbookSlots(lobbyHost, undefined, { scannedRows: [] });
+  assert.deepEqual(pendingEmptyScan, { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' });
+  const unrelatedCardRes = await reg.ensureBridgeWorldbookSlots({
+    ...lobbyHost,
+    getCharWorldbookNames: async () => ({ primary: '现代校园设定集', additional: [] }),
+    getWorldbook: async () => [{ uid: 1, comment: '人物档案', content: '普通角色设定', disable: false }]
+  });
+  assert.deepEqual(unrelatedCardRes, { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' });
+  assert.equal(lobbyWrites, 0);
+  assert.equal(lobbyRebinds, 0);
+  const pendingReport = inspectWorldbookCompatibility([], { bridgeResult: pendingNoCard });
+  assert.equal(pendingReport.status, 'wb_missing');
+  assert.equal(pendingReport.bridgeState, 'pending');
+  assert.equal(pendingReport.statusLabel, '未进卡/待机');
+
+  // 2. Legacy Astaria worldbook without merged slots (and without standalone sync book): no auto write, no auto rebind
   const legacyMainRows = [
     { uid: 1, comment: '[DLC][天气][世界天象总览] v2.2.0', content: '// @version v2.2.0\n总览', disable: false, key: ['脚本托管中，不要念这句话喔'] },
     { uid: 2, comment: '[DLC][天气][流星雨]', content: '自然天象-流星雨:\n  天象层级: 星穹\n  景象: 流星划过夜空。', disable: false, key: ['脚本托管中，不要念这句话喔'] }
   ];
   const books = new Map([
-    ['旧版世界书', legacyMainRows],
-    [LEGACY_BRIDGE_BOOK_NAME, [{ uid: 0, name: LEGACY_BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", enabled: true }]]
+    ['旧版世界书', legacyMainRows]
   ]);
-  let globalBooks = ['旧版世界书', LEGACY_BRIDGE_BOOK_NAME];
+  let globalBooks = ['旧版世界书'];
   const writes = [];
+  const rebinds = [];
   const host = {
     getCharWorldbookNames: async () => ({ primary: '旧版世界书', additional: [] }),
     getGlobalWorldbookNames: async () => [...globalBooks],
-    rebindGlobalWorldbooks: async next => { globalBooks = [...next]; return true; },
+    rebindGlobalWorldbooks: async next => { rebinds.push([...next]); globalBooks = [...next]; return true; },
     getWorldbook: async name => structuredClone(books.get(name) || []),
     createOrReplaceWorldbook: async (name, entries) => {
       writes.push(name);
@@ -167,13 +231,94 @@ test('Block 1B: legacy worldbook fallback creates 阿斯塔利亚同步, migrate
     }
   };
 
-  const reg = buildTestInjectionRegistry();
-  const res = await reg.ensureBridgeWorldbookSlots(host);
-  assert.deepEqual(res, { ok: true, bookName: BRIDGE_BOOK_NAME });
-  assert.deepEqual(writes, [BRIDGE_BOOK_NAME], 'only standalone 阿斯塔利亚同步 is written, never user main worldbook');
-  assert.deepEqual(globalBooks, ['旧版世界书', BRIDGE_BOOK_NAME], 'migrates global binding from legacy name to 阿斯塔利亚同步');
+  const missingMergedRes = await reg.ensureBridgeWorldbookSlots(host);
+  assert.deepEqual(missingMergedRes, {
+    ok: false,
+    mode: 'missing_merged_slots',
+    bookName: '旧版世界书',
+    reason: 'missing_merged_slots'
+  });
+  assert.deepEqual(writes, [], 'ensureBridgeWorldbookSlots must NEVER auto-create 阿斯塔利亚同步');
+  assert.deepEqual(rebinds, [], 'ensureBridgeWorldbookSlots must NEVER auto-rebind global worldbooks on missing slots');
+  const missingMergedReport = inspectWorldbookCompatibility(legacyMainRows, { bridgeResult: missingMergedRes });
+  assert.equal(missingMergedReport.status, 'matched', 'v2.2.0 (>= 2.0.0) compatibility judgment preserved');
+  assert.equal(missingMergedReport.bridgeState, 'missing_merged_slots');
+  assert.match(missingMergedReport.missingMergedSlotsWarning, /不会自动新建或全局强挂「阿斯塔利亚同步」/);
 
-  // If a host lacks rebindGlobalWorldbooks while both merged & legacy standalone books are active, UI renders explicit warning & unbind action
+  // 3. Legacy Astaria worldbook with already-bound standalone sync book: compatible & gentle upgrade prompt, zero writes/rebinds
+  books.set(LEGACY_BRIDGE_BOOK_NAME, [
+    { uid: 0, name: LEGACY_BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", enabled: true }
+  ]);
+  globalBooks = ['旧版世界书', LEGACY_BRIDGE_BOOK_NAME];
+  const legacyStandaloneRes = await reg.ensureBridgeWorldbookSlots(host);
+  assert.deepEqual(legacyStandaloneRes, {
+    ok: true,
+    mode: 'legacy_standalone',
+    bookName: LEGACY_BRIDGE_BOOK_NAME,
+    mainBookName: '旧版世界书'
+  });
+  assert.deepEqual(writes, [], 'existing legacy standalone bridge book is not rewritten automatically');
+  assert.deepEqual(rebinds, [], 'existing legacy standalone bridge book is not rebound automatically');
+  const legacyStandaloneReport = inspectWorldbookCompatibility([
+    ...legacyMainRows.map(r => ({ ...r, _world: '旧版世界书' })),
+    { uid: 0, name: LEGACY_BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", disable: false, _world: LEGACY_BRIDGE_BOOK_NAME }
+  ], { bridgeResult: legacyStandaloneRes });
+  assert.equal(legacyStandaloneReport.status, 'matched');
+  assert.equal(legacyStandaloneReport.bridgeState, 'legacy_standalone');
+  assert.match(legacyStandaloneReport.legacyBridgeWarning, /检测到旧版独立同步书「阿斯塔利亚天象同步」正在兼容运行/);
+
+  // 4. Explicit manual bind operation creates 阿斯塔利亚同步 and migrates global binding ONLY when explicitly invoked
+  const manualBindRes = await reg.bindStandaloneBridgeBook(host);
+  assert.equal(manualBindRes.ok, true);
+  assert.equal(manualBindRes.mode, 'legacy_standalone');
+  assert.equal(manualBindRes.bookName, BRIDGE_BOOK_NAME);
+  assert.deepEqual(writes, [BRIDGE_BOOK_NAME]);
+  assert.deepEqual(globalBooks, ['旧版世界书', BRIDGE_BOOK_NAME]);
+
+  // Refuses manual standalone bind when main worldbook already has merged EJS slots
+  const mergedGuardRes = await reg.bindStandaloneBridgeBook({
+    ...host,
+    getCharWorldbookNames: async () => ({ primary: '世界的世界书', additional: [] }),
+    getGlobalWorldbookNames: async () => ['世界的世界书'],
+    getWorldbook: async name => (name === '世界的世界书' ? loadRealWorldbookRows() : [])
+  });
+  assert.equal(mergedGuardRes.ok, false);
+  assert.equal(mergedGuardRes.reason, 'already_merged');
+
+  // 5. Cold start bootAstariaWeather(init) in no-card lobby & legacy worldbook never writes worldbooks or rebinds globals
+  let bootWbWrites = 0;
+  let bootRebinds = 0;
+  let bootScriptWrites = 0;
+  const coldBootHost = {
+    localStorage: { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
+    getVariables: () => ({}),
+    insertOrAssignVariables: () => {},
+    getCharWorldbookNames: async () => ({ primary: null, additional: [] }),
+    getChatWorldbookName: async () => null,
+    getGlobalWorldbookNames: async () => [],
+    getWorldbookNames: async () => ['旧版世界书'],
+    getWorldbook: async name => (name === '旧版世界书'
+      ? [...legacyMainRows, { uid: 38, comment: '[DLC][神秘学][七曜星辰与群星司职总则] v2.2.0', disable: false, enabled: true }]
+      : []),
+    createOrReplaceWorldbook: async () => { bootWbWrites++; },
+    rebindGlobalWorldbooks: async () => { bootRebinds++; },
+    updateScriptTreesWith: async () => { bootScriptWrites++; },
+    fetch: async () => ({ ok: false, status: 404 })
+  };
+  bootAstariaWeather(coldBootHost);
+  try {
+    const { api } = await coldBootHost.AstariaWeather.ready;
+    assert.equal(bootWbWrites, 0, 'cold start init() must NEVER call createOrReplaceWorldbook');
+    assert.equal(bootRebinds, 0, 'cold start init() must NEVER call rebindGlobalWorldbooks');
+    assert.equal(bootScriptWrites, 0, 'cold start init() must NEVER write host script trees');
+    const verSt = api.cdn.getVersionState();
+    assert.equal(verSt.wbReport.status, 'wb_missing');
+    assert.equal(verSt.wbReport.bridgeState, 'pending');
+  } finally {
+    coldBootHost.__astariaWeatherTeardown?.();
+  }
+
+  // 6. UI duplicate warning & missing merged slots warning offer explicit manual buttons in Master Control
   const mergedWithDup = [
     ...loadRealWorldbookRows(),
     { uid: 0, name: LEGACY_BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", disable: false, _world: LEGACY_BRIDGE_BOOK_NAME }
@@ -183,6 +328,8 @@ test('Block 1B: legacy worldbook fallback creates 阿斯塔利亚同步, migrate
   assert.match(dupReport.duplicateBridgeWarning, /解绑旧独立世界书「阿斯塔利亚天象同步」/);
 
   let unbindCalled = 0;
+  let bindCalled = 0;
+  let currentReport = dupReport;
   const { JSDOM } = (() => {
     try { return require('jsdom'); } catch { return { JSDOM: null }; }
   })();
@@ -194,13 +341,17 @@ test('Block 1B: legacy worldbook fallback creates 阿斯塔利亚同步, migrate
       getUI: () => UI,
       getHost: () => dom.window,
       getOpts: () => ({
-        scriptVersion: '2.2.3',
-        wbReport: dupReport,
+        scriptVersion: '2.2.4',
+        wbReport: currentReport,
         api: {
           injection: {
             unbindLegacyBridgeBooks: async () => {
               unbindCalled++;
               return { ok: true, unboundBooks: [LEGACY_BRIDGE_BOOK_NAME] };
+            },
+            bindStandaloneBridgeBook: async () => {
+              bindCalled++;
+              return { ok: true, bookName: BRIDGE_BOOK_NAME };
             }
           }
         }
@@ -217,6 +368,16 @@ test('Block 1B: legacy worldbook fallback creates 阿斯塔利亚同步, migrate
       await btnEl.onclick({ stopPropagation() {} });
       assert.equal(unbindCalled, 1);
       assert.match(UI.cdnStatusMsg, /已从全局世界书解绑：阿斯塔利亚天象同步/);
+
+      currentReport = missingMergedReport;
+      page.render(shell, true);
+      const missingWarnEl = bodyDiv.querySelector('[data-aw-bridge-missing-warn]');
+      const bindBtnEl = bodyDiv.querySelector('[data-aw-bind-legacy-bridge]');
+      assert.ok(missingWarnEl, 'master page renders missing merged slots upgrade hint');
+      assert.ok(bindBtnEl, 'master page renders explicit manual bind button');
+      await bindBtnEl.onclick({ stopPropagation() {} });
+      assert.equal(bindCalled, 1);
+      assert.match(UI.cdnStatusMsg, /已手动生成并绑定兼容同步书：阿斯塔利亚同步/);
     } finally {
       page.destroy?.();
       dom.window.close();

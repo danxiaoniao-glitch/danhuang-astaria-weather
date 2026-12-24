@@ -125,6 +125,15 @@ function isOverviewTitle(title, rawEntry) {
 }
 
 const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
+const versionNonBrokenBridgeReasons = new Set(['no_api', 'pending', 'missing_merged_slots']);
+
+function versionIsWeatherBridgeEntry(x) {
+  if (!x?.raw || typeof x.raw !== 'object') return false;
+  const vk = extractBridgeSlotVarKey(x.raw);
+  if (vk === 'astaria_weather_inject') return true;
+  const nm = readWorldbookRowTitle(x.raw);
+  return nm === '前端天象同步注入' || nm === '前端同步注入' || /\[(?:前端同步注入|前端天象同步注入)\]/u.test(nm);
+}
 
 function inspectWorldbookCompatibility(rawEntries, opts) {
   const o = opts || {};
@@ -187,19 +196,28 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
   const standaloneBridgeEntries = bridgeEntries.filter(x => isStandaloneBridgeBookName(x.raw._world || x.raw.world || ''));
   const enabledMergedBridge = mergedBridgeEntries.filter(x => !x.disabled);
   const enabledStandaloneBridge = standaloneBridgeEntries.filter(x => !x.disabled);
-  const weatherBridgeEntry = bridgeEntries.find(x => {
-    const vk = extractBridgeSlotVarKey(x.raw);
-    if (vk === 'astaria_weather_inject') return true;
-    const nm = readWorldbookRowTitle(x.raw);
-    return nm === '前端天象同步注入' || nm === '前端同步注入' || /\[(?:前端同步注入|前端天象同步注入)\]/u.test(nm);
-  });
+  const mergedWeatherEntry = mergedBridgeEntries.find(versionIsWeatherBridgeEntry);
+  const standaloneWeatherEntry = standaloneBridgeEntries.find(versionIsWeatherBridgeEntry);
   const staticMergedPartialDisabled = !o.bridgeResult && mergedBridgeEntries.length > 0 && mergedBridgeEntries.some(x => x.disabled);
-  const bridgeDisabled = bridgeEntries.length > 0 && (
-    enabledBridge.length === 0
-    || Boolean(weatherBridgeEntry && weatherBridgeEntry.disabled && !enabledBridge.some(x => extractBridgeSlotVarKey(x.raw) === 'astaria_weather_inject'))
-    || staticMergedPartialDisabled
+  const mergedSlotsDisabled = Boolean(o.bridgeResult?.reason === 'merged_slots_disabled')
+    || (mergedBridgeEntries.length > 0 && (
+      enabledMergedBridge.length === 0
+      || Boolean(mergedWeatherEntry && mergedWeatherEntry.disabled && !enabledMergedBridge.some(versionIsWeatherBridgeEntry))
+      || staticMergedPartialDisabled
+    ));
+  const legacyBridgeDisabled = Boolean(o.bridgeResult?.reason === 'legacy_bridge_disabled')
+    || (mergedBridgeEntries.length === 0 && standaloneBridgeEntries.length > 0 && (
+      enabledStandaloneBridge.length === 0
+      || Boolean(standaloneWeatherEntry && standaloneWeatherEntry.disabled && !enabledStandaloneBridge.some(versionIsWeatherBridgeEntry))
+    ));
+  const bridgeDisabled = mergedSlotsDisabled || legacyBridgeDisabled;
+  const bridgeMissingHint = Boolean(
+    o.bridgeResult
+    && o.bridgeResult.ok === false
+    && o.bridgeResult.reason
+    && !versionNonBrokenBridgeReasons.has(o.bridgeResult.reason)
   );
-  const bridgeMissingHint = Boolean(o.bridgeResult && o.bridgeResult.ok === false && o.bridgeResult.reason && o.bridgeResult.reason !== 'no_api');
+  const bridgeUnbindError = o.bridgeResult?.unbindError ? String(o.bridgeResult.unbindError) : '';
   const duplicateBridgeBooks = Array.from(new Set([
     ...(o.bridgeResult?.lingeringBridgeBooks || []),
     ...(enabledMergedBridge.length > 0
@@ -207,13 +225,22 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       : [])
   ]));
   const duplicateBridgeWarning = duplicateBridgeBooks.length > 0
-    ? `检测到主世界书已内置同步槽位，请解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」以避免重复注入。`
+    ? (bridgeUnbindError
+      ? `检测到主世界书已内置同步槽位，自动解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」失败（${bridgeUnbindError}），请点击手动重试或在酒馆世界书设置中取消全局绑定。`
+      : `检测到主世界书已内置同步槽位，请解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」以避免重复注入。`)
     : '';
+  const hasAstariaContent = overviewEntries.length > 0 || loreEntries.length > 0;
+  const isPendingStandby = !hasAstariaContent && (o.bridgeResult?.mode === 'pending' || o.bridgeResult?.reason === 'pending');
 
-  if (overviewEntries.length === 0 && loreEntries.length === 0) {
+  if (!hasAstariaContent) {
     status = 'wb_missing';
-    statusLabel = '未开启/未导入';
-    detailMessage = '未检测到《世界天象拓展》世界书，请确认已导入并开启（全局或角色世界书）。';
+    if (isPendingStandby) {
+      statusLabel = '未进卡/待机';
+      detailMessage = '当前未检测到激活的《阿斯塔利亚 · 世界》主世界书，脚本处于只读待机状态（不会自动新建或挂载同步书）。';
+    } else {
+      statusLabel = '未开启/未导入';
+      detailMessage = '未检测到《世界天象拓展》世界书，请确认已导入并开启（全局或角色世界书）。';
+    }
     anomalies.push(detailMessage);
   } else if (enabledOverview.length === 0 && enabledLore.length === 0) {
     status = 'wb_disabled';
@@ -261,8 +288,13 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       anomalies.push(detailMessage);
     } else if (bridgeDisabled || bridgeMissingHint) {
       status = 'wb_partial_disabled';
-      statusLabel = '注入桥接未开启';
-      detailMessage = '「阿斯塔利亚同步 / 前端同步注入」未完整开启，请启用同步注入条目以保证世界推演注入生效。';
+      if (mergedSlotsDisabled) {
+        statusLabel = '合并槽位未开启';
+        detailMessage = '主世界书内置「阿斯塔利亚同步 / 前端同步注入」合并槽位未完整开启，请启用对应同步注入条目以保证世界推演注入生效。';
+      } else {
+        statusLabel = '注入桥接未开启';
+        detailMessage = '「阿斯塔利亚同步 / 前端同步注入」未完整开启，请启用同步注入条目以保证世界推演注入生效。';
+      }
       anomalies.push(detailMessage);
     } else if (isUnversionedLegacy) {
       if (minWbSem && compareSemVer(minWbSem, '1.6.0') >= 0) {
@@ -285,6 +317,58 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     }
   }
 
+  const expectedTag = expectedWbSem ? expectedWbSem.tag : `v${WORLDBOOK_VERSION}`;
+  const legacyStandaloneBooks = (hasAstariaContent && enabledMergedBridge.length === 0 && !mergedSlotsDisabled)
+    ? Array.from(new Set([
+        ...(o.bridgeResult?.mode === 'legacy_standalone' && o.bridgeResult?.ok === true && o.bridgeResult?.bookName
+          ? [String(o.bridgeResult.bookName).trim()]
+          : []),
+        ...enabledStandaloneBridge.map(x => String(x.raw._world || x.raw.world || '').trim()).filter(Boolean)
+      ]))
+    : [];
+  const missingMergedSlots = hasAstariaContent
+    && enabledMergedBridge.length === 0
+    && legacyStandaloneBooks.length === 0
+    && !bridgeDisabled
+    && o.bridgeResult?.reason === 'missing_merged_slots';
+  const missingMergedSlotsWarning = missingMergedSlots
+    ? `检测到当前旧版世界书未内置同步槽位（脚本不会自动新建或全局强挂「阿斯塔利亚同步」）；建议升级至 ${expectedTag} 主世界书，或手动挂载兼容同步书。`
+    : '';
+  const shouldWarnLegacyBridge = legacyStandaloneBooks.length > 0
+    && !legacyBridgeDisabled
+    && (o.bridgeResult?.mode === 'legacy_standalone' || !installedWbSem || Boolean(expectedWbSem && compareSemVer(installedWbSem, expectedWbSem) < 0));
+  const legacyBridgeWarning = shouldWarnLegacyBridge
+    ? `检测到旧版独立同步书「${legacyStandaloneBooks.join(' / ')}」正在兼容运行；建议升级至内置同步槽位的 ${expectedTag} 主世界书（升级后可解绑旧同步书）。`
+    : '';
+
+  let bridgeState = '';
+  let bridgeStateLabel = '';
+  if (isPendingStandby) {
+    bridgeState = 'pending';
+    bridgeStateLabel = '未进卡待机';
+  } else if (duplicateBridgeBooks.length > 0 && bridgeUnbindError) {
+    bridgeState = 'unbind_failed';
+    bridgeStateLabel = '同步书解绑失败';
+  } else if (duplicateBridgeBooks.length > 0) {
+    bridgeState = 'duplicate_bridge';
+    bridgeStateLabel = '新旧同步书并存';
+  } else if (mergedSlotsDisabled) {
+    bridgeState = 'merged_slots_disabled';
+    bridgeStateLabel = '合并槽位被禁用';
+  } else if (hasAstariaContent && (enabledMergedBridge.length > 0 || (o.bridgeResult?.mode === 'merged' && o.bridgeResult?.ok === true))) {
+    bridgeState = 'merged_ready';
+    bridgeStateLabel = '合并槽位就绪';
+  } else if (legacyBridgeDisabled) {
+    bridgeState = 'legacy_bridge_disabled';
+    bridgeStateLabel = '注入桥接未开启';
+  } else if (legacyStandaloneBooks.length > 0) {
+    bridgeState = 'legacy_standalone';
+    bridgeStateLabel = '检测到旧版独立同步书需升级';
+  } else if (missingMergedSlots) {
+    bridgeState = 'missing_merged_slots';
+    bridgeStateLabel = '缺少合并槽位需升级';
+  }
+
   return {
     status,
     statusLabel,
@@ -292,7 +376,7 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     anomalies,
     scriptVersion: scriptSem ? scriptSem.raw : SCRIPT_VERSION,
     expectedWorldbook: expectedWbSem ? expectedWbSem.raw : WORLDBOOK_VERSION,
-    expectedWorldbookTag: expectedWbSem ? expectedWbSem.tag : `v${WORLDBOOK_VERSION}`,
+    expectedWorldbookTag: expectedTag,
     minWorldbook: minWbSem ? minWbSem.raw : MIN_WORLDBOOK_VERSION,
     minWorldbookTag: minWbSem ? minWbSem.tag : `v${MIN_WORLDBOOK_VERSION}`,
     installedWorldbook: installedWbSem ? installedWbSem.raw : null,
@@ -303,7 +387,11 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     loreCount: loreEntries.length,
     enabledLoreCount: enabledLore.length,
     bridgeDisabled,
-    ...(duplicateBridgeBooks.length ? { duplicateBridgeBooks, duplicateBridgeWarning } : {})
+    ...(bridgeState ? { bridgeState, bridgeStateLabel } : {}),
+    ...(bridgeUnbindError ? { bridgeUnbindError } : {}),
+    ...(duplicateBridgeBooks.length ? { duplicateBridgeBooks, duplicateBridgeWarning } : {}),
+    ...(legacyBridgeWarning ? { legacyBridgeBooks: legacyStandaloneBooks, legacyBridgeWarning } : {}),
+    ...(missingMergedSlotsWarning ? { missingMergedSlotsWarning } : {})
   };
 }
 

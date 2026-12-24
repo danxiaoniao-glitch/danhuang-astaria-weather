@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-206006da';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-a6ab2e12';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -6288,6 +6288,15 @@ function isOverviewTitle(title, rawEntry) {
 }
 
 const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
+const versionNonBrokenBridgeReasons = new Set(['no_api', 'pending', 'missing_merged_slots']);
+
+function versionIsWeatherBridgeEntry(x) {
+  if (!x?.raw || typeof x.raw !== 'object') return false;
+  const vk = extractBridgeSlotVarKey(x.raw);
+  if (vk === 'astaria_weather_inject') return true;
+  const nm = readWorldbookRowTitle(x.raw);
+  return nm === '前端天象同步注入' || nm === '前端同步注入' || /\[(?:前端同步注入|前端天象同步注入)\]/u.test(nm);
+}
 
 function inspectWorldbookCompatibility(rawEntries, opts) {
   const o = opts || {};
@@ -6350,19 +6359,28 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
   const standaloneBridgeEntries = bridgeEntries.filter(x => isStandaloneBridgeBookName(x.raw._world || x.raw.world || ''));
   const enabledMergedBridge = mergedBridgeEntries.filter(x => !x.disabled);
   const enabledStandaloneBridge = standaloneBridgeEntries.filter(x => !x.disabled);
-  const weatherBridgeEntry = bridgeEntries.find(x => {
-    const vk = extractBridgeSlotVarKey(x.raw);
-    if (vk === 'astaria_weather_inject') return true;
-    const nm = readWorldbookRowTitle(x.raw);
-    return nm === '前端天象同步注入' || nm === '前端同步注入' || /\[(?:前端同步注入|前端天象同步注入)\]/u.test(nm);
-  });
+  const mergedWeatherEntry = mergedBridgeEntries.find(versionIsWeatherBridgeEntry);
+  const standaloneWeatherEntry = standaloneBridgeEntries.find(versionIsWeatherBridgeEntry);
   const staticMergedPartialDisabled = !o.bridgeResult && mergedBridgeEntries.length > 0 && mergedBridgeEntries.some(x => x.disabled);
-  const bridgeDisabled = bridgeEntries.length > 0 && (
-    enabledBridge.length === 0
-    || Boolean(weatherBridgeEntry && weatherBridgeEntry.disabled && !enabledBridge.some(x => extractBridgeSlotVarKey(x.raw) === 'astaria_weather_inject'))
-    || staticMergedPartialDisabled
+  const mergedSlotsDisabled = Boolean(o.bridgeResult?.reason === 'merged_slots_disabled')
+    || (mergedBridgeEntries.length > 0 && (
+      enabledMergedBridge.length === 0
+      || Boolean(mergedWeatherEntry && mergedWeatherEntry.disabled && !enabledMergedBridge.some(versionIsWeatherBridgeEntry))
+      || staticMergedPartialDisabled
+    ));
+  const legacyBridgeDisabled = Boolean(o.bridgeResult?.reason === 'legacy_bridge_disabled')
+    || (mergedBridgeEntries.length === 0 && standaloneBridgeEntries.length > 0 && (
+      enabledStandaloneBridge.length === 0
+      || Boolean(standaloneWeatherEntry && standaloneWeatherEntry.disabled && !enabledStandaloneBridge.some(versionIsWeatherBridgeEntry))
+    ));
+  const bridgeDisabled = mergedSlotsDisabled || legacyBridgeDisabled;
+  const bridgeMissingHint = Boolean(
+    o.bridgeResult
+    && o.bridgeResult.ok === false
+    && o.bridgeResult.reason
+    && !versionNonBrokenBridgeReasons.has(o.bridgeResult.reason)
   );
-  const bridgeMissingHint = Boolean(o.bridgeResult && o.bridgeResult.ok === false && o.bridgeResult.reason && o.bridgeResult.reason !== 'no_api');
+  const bridgeUnbindError = o.bridgeResult?.unbindError ? String(o.bridgeResult.unbindError) : '';
   const duplicateBridgeBooks = Array.from(new Set([
     ...(o.bridgeResult?.lingeringBridgeBooks || []),
     ...(enabledMergedBridge.length > 0
@@ -6370,13 +6388,22 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       : [])
   ]));
   const duplicateBridgeWarning = duplicateBridgeBooks.length > 0
-    ? `检测到主世界书已内置同步槽位，请解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」以避免重复注入。`
+    ? (bridgeUnbindError
+      ? `检测到主世界书已内置同步槽位，自动解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」失败（${bridgeUnbindError}），请点击手动重试或在酒馆世界书设置中取消全局绑定。`
+      : `检测到主世界书已内置同步槽位，请解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」以避免重复注入。`)
     : '';
+  const hasAstariaContent = overviewEntries.length > 0 || loreEntries.length > 0;
+  const isPendingStandby = !hasAstariaContent && (o.bridgeResult?.mode === 'pending' || o.bridgeResult?.reason === 'pending');
 
-  if (overviewEntries.length === 0 && loreEntries.length === 0) {
+  if (!hasAstariaContent) {
     status = 'wb_missing';
-    statusLabel = '未开启/未导入';
-    detailMessage = '未检测到《世界天象拓展》世界书，请确认已导入并开启（全局或角色世界书）。';
+    if (isPendingStandby) {
+      statusLabel = '未进卡/待机';
+      detailMessage = '当前未检测到激活的《阿斯塔利亚 · 世界》主世界书，脚本处于只读待机状态（不会自动新建或挂载同步书）。';
+    } else {
+      statusLabel = '未开启/未导入';
+      detailMessage = '未检测到《世界天象拓展》世界书，请确认已导入并开启（全局或角色世界书）。';
+    }
     anomalies.push(detailMessage);
   } else if (enabledOverview.length === 0 && enabledLore.length === 0) {
     status = 'wb_disabled';
@@ -6424,8 +6451,13 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       anomalies.push(detailMessage);
     } else if (bridgeDisabled || bridgeMissingHint) {
       status = 'wb_partial_disabled';
-      statusLabel = '注入桥接未开启';
-      detailMessage = '「阿斯塔利亚同步 / 前端同步注入」未完整开启，请启用同步注入条目以保证世界推演注入生效。';
+      if (mergedSlotsDisabled) {
+        statusLabel = '合并槽位未开启';
+        detailMessage = '主世界书内置「阿斯塔利亚同步 / 前端同步注入」合并槽位未完整开启，请启用对应同步注入条目以保证世界推演注入生效。';
+      } else {
+        statusLabel = '注入桥接未开启';
+        detailMessage = '「阿斯塔利亚同步 / 前端同步注入」未完整开启，请启用同步注入条目以保证世界推演注入生效。';
+      }
       anomalies.push(detailMessage);
     } else if (isUnversionedLegacy) {
       if (minWbSem && compareSemVer(minWbSem, '1.6.0') >= 0) {
@@ -6448,6 +6480,58 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     }
   }
 
+  const expectedTag = expectedWbSem ? expectedWbSem.tag : `v${WORLDBOOK_VERSION}`;
+  const legacyStandaloneBooks = (hasAstariaContent && enabledMergedBridge.length === 0 && !mergedSlotsDisabled)
+    ? Array.from(new Set([
+        ...(o.bridgeResult?.mode === 'legacy_standalone' && o.bridgeResult?.ok === true && o.bridgeResult?.bookName
+          ? [String(o.bridgeResult.bookName).trim()]
+          : []),
+        ...enabledStandaloneBridge.map(x => String(x.raw._world || x.raw.world || '').trim()).filter(Boolean)
+      ]))
+    : [];
+  const missingMergedSlots = hasAstariaContent
+    && enabledMergedBridge.length === 0
+    && legacyStandaloneBooks.length === 0
+    && !bridgeDisabled
+    && o.bridgeResult?.reason === 'missing_merged_slots';
+  const missingMergedSlotsWarning = missingMergedSlots
+    ? `检测到当前旧版世界书未内置同步槽位（脚本不会自动新建或全局强挂「阿斯塔利亚同步」）；建议升级至 ${expectedTag} 主世界书，或手动挂载兼容同步书。`
+    : '';
+  const shouldWarnLegacyBridge = legacyStandaloneBooks.length > 0
+    && !legacyBridgeDisabled
+    && (o.bridgeResult?.mode === 'legacy_standalone' || !installedWbSem || Boolean(expectedWbSem && compareSemVer(installedWbSem, expectedWbSem) < 0));
+  const legacyBridgeWarning = shouldWarnLegacyBridge
+    ? `检测到旧版独立同步书「${legacyStandaloneBooks.join(' / ')}」正在兼容运行；建议升级至内置同步槽位的 ${expectedTag} 主世界书（升级后可解绑旧同步书）。`
+    : '';
+
+  let bridgeState = '';
+  let bridgeStateLabel = '';
+  if (isPendingStandby) {
+    bridgeState = 'pending';
+    bridgeStateLabel = '未进卡待机';
+  } else if (duplicateBridgeBooks.length > 0 && bridgeUnbindError) {
+    bridgeState = 'unbind_failed';
+    bridgeStateLabel = '同步书解绑失败';
+  } else if (duplicateBridgeBooks.length > 0) {
+    bridgeState = 'duplicate_bridge';
+    bridgeStateLabel = '新旧同步书并存';
+  } else if (mergedSlotsDisabled) {
+    bridgeState = 'merged_slots_disabled';
+    bridgeStateLabel = '合并槽位被禁用';
+  } else if (hasAstariaContent && (enabledMergedBridge.length > 0 || (o.bridgeResult?.mode === 'merged' && o.bridgeResult?.ok === true))) {
+    bridgeState = 'merged_ready';
+    bridgeStateLabel = '合并槽位就绪';
+  } else if (legacyBridgeDisabled) {
+    bridgeState = 'legacy_bridge_disabled';
+    bridgeStateLabel = '注入桥接未开启';
+  } else if (legacyStandaloneBooks.length > 0) {
+    bridgeState = 'legacy_standalone';
+    bridgeStateLabel = '检测到旧版独立同步书需升级';
+  } else if (missingMergedSlots) {
+    bridgeState = 'missing_merged_slots';
+    bridgeStateLabel = '缺少合并槽位需升级';
+  }
+
   return {
     status,
     statusLabel,
@@ -6455,7 +6539,7 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     anomalies,
     scriptVersion: scriptSem ? scriptSem.raw : SCRIPT_VERSION,
     expectedWorldbook: expectedWbSem ? expectedWbSem.raw : WORLDBOOK_VERSION,
-    expectedWorldbookTag: expectedWbSem ? expectedWbSem.tag : `v${WORLDBOOK_VERSION}`,
+    expectedWorldbookTag: expectedTag,
     minWorldbook: minWbSem ? minWbSem.raw : MIN_WORLDBOOK_VERSION,
     minWorldbookTag: minWbSem ? minWbSem.tag : `v${MIN_WORLDBOOK_VERSION}`,
     installedWorldbook: installedWbSem ? installedWbSem.raw : null,
@@ -6466,7 +6550,11 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
     loreCount: loreEntries.length,
     enabledLoreCount: enabledLore.length,
     bridgeDisabled,
-    ...(duplicateBridgeBooks.length ? { duplicateBridgeBooks, duplicateBridgeWarning } : {})
+    ...(bridgeState ? { bridgeState, bridgeStateLabel } : {}),
+    ...(bridgeUnbindError ? { bridgeUnbindError } : {}),
+    ...(duplicateBridgeBooks.length ? { duplicateBridgeBooks, duplicateBridgeWarning } : {}),
+    ...(legacyBridgeWarning ? { legacyBridgeBooks: legacyStandaloneBooks, legacyBridgeWarning } : {}),
+    ...(missingMergedSlotsWarning ? { missingMergedSlotsWarning } : {})
   };
 }
 
@@ -13008,6 +13096,25 @@ function createWeatherDomain() {
 }
 
 // ---- injectionRegistry.js ----
+function injectionIsRowEnabled(row) {
+  return Boolean(row && typeof row === 'object' && row.disable !== true && row.disabled !== true && row.enabled !== false);
+}
+
+function injectionIsWeatherBridgeRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (extractBridgeSlotVarKey(row) === 'astaria_weather_inject') return true;
+  const nm = readWorldbookRowTitle(row);
+  return nm === '前端天象同步注入' || nm === '前端同步注入' || /\[(?:前端同步注入|前端天象同步注入)\]/u.test(nm);
+}
+
+function injectionIsAstariaLoreRow(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object' || isBridgeEntry(rawEntry)) return false;
+  if (worldbookHasManagedKey(rawEntry)) return true;
+  if (readWorldbookPackFirstLineHeader(rawEntry.content)) return true;
+  const title = readWorldbookRowTitle(rawEntry);
+  if (isStructuredWorldbookTitle(title)) return true;
+  return /^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/iu.test(worldbookDlcTitle(title));
+}
 const BOOK_INJECTION_SLOT = Object.freeze({
   domainId: 'book', varKey: 'astaria_book_inject', entryName: '[DLC][扩展][书籍按需注入]', depth: 0, order: 508,
   receiptSource: 'rendered', receiptKinds: Object.freeze(['passive']),
@@ -13189,129 +13296,229 @@ function createInjectionRegistry(domains, readDomainEnabled) {
   async function ensureBridgeWorldbookSlots(host, isDomainEnabled = readDomainEnabled, opts = null) {
     if (!host?.getWorldbook) return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
     try {
-      const entries = worldbookEntries(isDomainEnabled);
-      const activeNonBridgeNames = new Set();
       let globals = null;
-      const preScanned = Array.isArray(opts?.scannedRows)
-        ? opts.scannedRows.filter(r => r && typeof r === 'object' && !isStandaloneBridgeBookName(r._world || r.world || ''))
-        : null;
-      const hasNameResolvers = Boolean(host.getCharWorldbookNames || host.getChatWorldbookName || host.getGlobalWorldbookNames);
-      if (!preScanned && typeof host.getCharWorldbookNames === 'function') {
-        try {
-          const cb = await host.getCharWorldbookNames('current');
-          if (cb?.primary && !isStandaloneBridgeBookName(cb.primary)) activeNonBridgeNames.add(String(cb.primary));
-          if (Array.isArray(cb?.additional)) {
-            cb.additional.forEach(n => { if (n && !isStandaloneBridgeBookName(n)) activeNonBridgeNames.add(String(n)); });
-          }
-        } catch { /* ignore */ }
-      }
-      if (!preScanned && typeof host.getChatWorldbookName === 'function') {
-        try {
-          const chatBook = await host.getChatWorldbookName('current');
-          if (chatBook && !isStandaloneBridgeBookName(chatBook)) activeNonBridgeNames.add(String(chatBook));
-        } catch { /* ignore */ }
-      }
       if (typeof host.getGlobalWorldbookNames === 'function') {
         try {
           const gb = await host.getGlobalWorldbookNames();
-          if (Array.isArray(gb)) {
-            globals = gb.map(String);
-            if (!preScanned) globals.forEach(n => { if (n && !isStandaloneBridgeBookName(n)) activeNonBridgeNames.add(n); });
-          }
+          if (Array.isArray(gb)) globals = gb.map(String);
         } catch { /* ignore */ }
       }
 
-      if (preScanned || (hasNameResolvers && activeNonBridgeNames.size > 0)) {
-        const foundVarKeys = new Map();
-        let mergedPrimaryBook = '';
-        if (preScanned) {
-          for (const row of preScanned) {
-            const varKey = extractBridgeSlotVarKey(row);
-            if (!varKey) continue;
-            const wbName = String(row._world || row.world || '').trim();
-            if (!mergedPrimaryBook && wbName) mergedPrimaryBook = wbName;
-            const rowEnabled = row.disable !== true && row.disabled !== true && row.enabled !== false;
-            const prev = foundVarKeys.get(varKey);
-            if (!prev || (!prev.enabled && rowEnabled)) {
-              foundVarKeys.set(varKey, { enabled: rowEnabled, bookName: wbName });
-            }
-          }
-        } else {
-          for (const wbName of activeNonBridgeNames) {
-            const rows = await Promise.resolve().then(() => host.getWorldbook(wbName)).catch(() => null);
-            if (!Array.isArray(rows)) continue;
-            for (const row of rows) {
-              const varKey = extractBridgeSlotVarKey(row);
-              if (!varKey) continue;
-              if (!mergedPrimaryBook) mergedPrimaryBook = wbName;
-              const rowEnabled = row.disable !== true && row.disabled !== true && row.enabled !== false;
-              const prev = foundVarKeys.get(varKey);
-              if (!prev || (!prev.enabled && rowEnabled)) {
-                foundVarKeys.set(varKey, { enabled: rowEnabled, bookName: wbName });
-              }
-            }
+      const hasPreScanned = Array.isArray(opts?.scannedRows);
+      if (hasPreScanned && opts.scannedRows.length === 0) {
+        return { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
+      }
+
+      const nonBridgeRows = [];
+      const standaloneBridgeRows = [];
+      if (hasPreScanned) {
+        for (const row of opts.scannedRows) {
+          if (!row || typeof row !== 'object') continue;
+          const wb = String(row._world || row.world || '').trim();
+          if (isStandaloneBridgeBookName(wb)) standaloneBridgeRows.push(row);
+          else nonBridgeRows.push(row);
+        }
+      } else {
+        const activeNonBridgeNames = new Set();
+        const activeStandaloneBridgeNames = new Set();
+        const collectBookName = rawName => {
+          const clean = String(rawName ?? '').trim();
+          if (!clean) return;
+          if (isStandaloneBridgeBookName(clean)) activeStandaloneBridgeNames.add(clean);
+          else activeNonBridgeNames.add(clean);
+        };
+        if (typeof host.getCharWorldbookNames === 'function') {
+          try {
+            const cb = await host.getCharWorldbookNames('current');
+            if (cb?.primary) collectBookName(cb.primary);
+            if (Array.isArray(cb?.additional)) cb.additional.forEach(collectBookName);
+          } catch { /* ignore */ }
+        }
+        if (typeof host.getChatWorldbookName === 'function') {
+          try {
+            const chatBook = await host.getChatWorldbookName('current');
+            if (chatBook) collectBookName(chatBook);
+          } catch { /* ignore */ }
+        }
+        if (Array.isArray(globals)) globals.forEach(collectBookName);
+
+        if (activeNonBridgeNames.size === 0 && activeStandaloneBridgeNames.size === 0) {
+          return { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
+        }
+        for (const wbName of activeNonBridgeNames) {
+          const rows = await Promise.resolve().then(() => host.getWorldbook(wbName)).catch(() => null);
+          if (!Array.isArray(rows)) continue;
+          for (const row of rows) {
+            if (!row || typeof row !== 'object') continue;
+            nonBridgeRows.push((row._world || row.world) ? row : { ...row, _world: wbName });
           }
         }
-        if (foundVarKeys.size > 0) {
-          const unboundLegacyBooks = [];
-          let lingeringBridgeBooks = [];
-          if (Array.isArray(globals)) {
-            const bridgeGlobals = globals.filter(isStandaloneBridgeBookName);
-            if (bridgeGlobals.length > 0) {
-              if (typeof host.rebindGlobalWorldbooks === 'function') {
-                await host.rebindGlobalWorldbooks(globals.filter(n => !isStandaloneBridgeBookName(n)));
-                unboundLegacyBooks.push(...bridgeGlobals);
-              } else {
-                lingeringBridgeBooks = bridgeGlobals;
-              }
-            }
+        for (const wbName of activeStandaloneBridgeNames) {
+          const rows = await Promise.resolve().then(() => host.getWorldbook(wbName)).catch(() => null);
+          if (!Array.isArray(rows)) continue;
+          for (const row of rows) {
+            if (!row || typeof row !== 'object') continue;
+            standaloneBridgeRows.push((row._world || row.world) ? row : { ...row, _world: wbName });
           }
-          const missingSlots = [];
-          for (const slot of ordered()) {
-            const hit = foundVarKeys.get(slot.varKey);
-            const requiredNow = isEnabled(slot, isDomainEnabled);
-            if ((!hit || !hit.enabled) && requiredNow) {
-              missingSlots.push(slot.varKey);
-            }
-          }
-          if (missingSlots.length > 0) {
-            return {
-              ok: false,
-              mode: 'merged',
-              bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
-              reason: 'merged_slots_disabled',
-              missingSlots,
-              ...(unboundLegacyBooks.length ? { unboundLegacyBooks } : {}),
-              ...(lingeringBridgeBooks.length ? { lingeringBridgeBooks } : {})
-            };
-          }
-          return {
-            ok: true,
-            mode: 'merged',
-            bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
-            ...(unboundLegacyBooks.length ? { unboundLegacyBooks } : {}),
-            ...(lingeringBridgeBooks.length ? { lingeringBridgeBooks } : {})
-          };
         }
       }
 
-      if (!host.createOrReplaceWorldbook) return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
+      const foundVarKeys = new Map();
+      let mergedPrimaryBook = '';
+      let hasAstariaLoreRows = false;
+      let astariaMainBook = '';
+      for (const row of nonBridgeRows) {
+        const wbName = String(row._world || row.world || '').trim();
+        const varKey = extractBridgeSlotVarKey(row);
+        if (varKey) {
+          if (!mergedPrimaryBook && wbName) mergedPrimaryBook = wbName;
+          const rowEnabled = injectionIsRowEnabled(row);
+          const prev = foundVarKeys.get(varKey);
+          if (!prev || (!prev.enabled && rowEnabled)) {
+            foundVarKeys.set(varKey, { enabled: rowEnabled, bookName: wbName });
+          }
+          continue;
+        }
+        if (injectionIsAstariaLoreRow(row)) {
+          hasAstariaLoreRows = true;
+          if (!astariaMainBook && wbName) astariaMainBook = wbName;
+        }
+      }
+
+      if (foundVarKeys.size > 0) {
+        const unboundLegacyBooks = [];
+        let lingeringBridgeBooks = [];
+        let unbindError = '';
+        if (Array.isArray(globals)) {
+          const bridgeGlobals = globals.filter(isStandaloneBridgeBookName);
+          if (bridgeGlobals.length > 0) {
+            if (!opts?.readOnly && typeof host.rebindGlobalWorldbooks === 'function') {
+              try {
+                await host.rebindGlobalWorldbooks(globals.filter(n => !isStandaloneBridgeBookName(n)));
+                unboundLegacyBooks.push(...bridgeGlobals);
+              } catch (err) {
+                lingeringBridgeBooks = bridgeGlobals;
+                unbindError = err?.message ? String(err.message) : String(err || 'unbind_failed');
+              }
+            } else {
+              lingeringBridgeBooks = bridgeGlobals;
+            }
+          }
+        }
+        const missingSlots = [];
+        for (const slot of ordered()) {
+          const hit = foundVarKeys.get(slot.varKey);
+          const requiredNow = isEnabled(slot, isDomainEnabled);
+          if ((!hit || !hit.enabled) && requiredNow) {
+            missingSlots.push(slot.varKey);
+          }
+        }
+        const unbindExtras = {
+          ...(unboundLegacyBooks.length ? { unboundLegacyBooks } : {}),
+          ...(lingeringBridgeBooks.length ? { lingeringBridgeBooks } : {}),
+          ...(unbindError ? { unbindError } : {})
+        };
+        if (missingSlots.length > 0) {
+          return {
+            ok: false,
+            mode: 'merged',
+            bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
+            reason: 'merged_slots_disabled',
+            missingSlots,
+            ...unbindExtras
+          };
+        }
+        return {
+          ok: true,
+          mode: 'merged',
+          bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
+          ...unbindExtras
+        };
+      }
+
+      if (!hasAstariaLoreRows) {
+        return { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
+      }
+
+      const standaloneBridgeEntries = standaloneBridgeRows.filter(isBridgeEntry);
+      if (standaloneBridgeEntries.length > 0) {
+        const standaloneBookName = String(standaloneBridgeEntries[0]._world || standaloneBridgeEntries[0].world || BRIDGE_BOOK_NAME).trim() || BRIDGE_BOOK_NAME;
+        if (!opts?.readOnly && standaloneBookName === BRIDGE_BOOK_NAME && typeof host.createOrReplaceWorldbook === 'function') {
+          const entries = worldbookEntries(isDomainEnabled);
+          const existing = await Promise.resolve().then(() => host.getWorldbook(BRIDGE_BOOK_NAME)).catch(() => null);
+          if (Array.isArray(existing) && existing.length > 0 && (existing.length !== entries.length || entries.some(entry => !existing.some(old =>
+            old?.uid === entry.uid && old.name === entry.name && old.content === entry.content && old.enabled === entry.enabled
+            && old.position?.depth === entry.position.depth && old.position?.order === entry.position.order)))) {
+            await host.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, entries);
+            return {
+              ok: true,
+              mode: 'legacy_standalone',
+              bookName: BRIDGE_BOOK_NAME,
+              ...(astariaMainBook ? { mainBookName: astariaMainBook } : {}),
+              syncedSlots: true
+            };
+          }
+        }
+        const enabledStandalone = standaloneBridgeEntries.filter(injectionIsRowEnabled);
+        const weatherEntries = standaloneBridgeEntries.filter(injectionIsWeatherBridgeRow);
+        const weatherDisabled = weatherEntries.length > 0 && weatherEntries.every(r => !injectionIsRowEnabled(r));
+        if (enabledStandalone.length === 0 || weatherDisabled) {
+          return {
+            ok: false,
+            mode: 'legacy_standalone',
+            bookName: standaloneBookName,
+            ...(astariaMainBook ? { mainBookName: astariaMainBook } : {}),
+            reason: 'legacy_bridge_disabled'
+          };
+        }
+        return {
+          ok: true,
+          mode: 'legacy_standalone',
+          bookName: standaloneBookName,
+          ...(astariaMainBook ? { mainBookName: astariaMainBook } : {})
+        };
+      }
+
+      return {
+        ok: false,
+        mode: 'missing_merged_slots',
+        bookName: astariaMainBook || BRIDGE_BOOK_NAME,
+        reason: 'missing_merged_slots'
+      };
+    } catch (error) { return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message }; }
+  }
+  async function bindStandaloneBridgeBook(host, isDomainEnabled = readDomainEnabled) {
+    if (!host?.getWorldbook || !host?.createOrReplaceWorldbook) {
+      return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
+    }
+    try {
+      const probe = await ensureBridgeWorldbookSlots(host, isDomainEnabled, { readOnly: true });
+      if (probe?.mode === 'merged') {
+        return { ok: false, mode: 'merged', bookName: probe.bookName || BRIDGE_BOOK_NAME, reason: 'already_merged' };
+      }
+      const entries = worldbookEntries(isDomainEnabled);
       const existing = await Promise.resolve().then(() => host.getWorldbook(BRIDGE_BOOK_NAME)).catch(() => []);
+      let createdOrUpdated = false;
       if (!Array.isArray(existing) || existing.length !== entries.length || entries.some(entry => !existing.some(old =>
         old?.uid === entry.uid && old.name === entry.name && old.content === entry.content && old.enabled === entry.enabled
         && old.position?.depth === entry.position.depth && old.position?.order === entry.position.order))) {
         await host.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, entries);
+        createdOrUpdated = true;
       }
-      if (host.getGlobalWorldbookNames && host.rebindGlobalWorldbooks) {
-        const curGlobals = Array.isArray(globals) ? globals : (await host.getGlobalWorldbookNames() || []).map(String);
+      let boundGlobal = false;
+      if (typeof host.getGlobalWorldbookNames === 'function' && typeof host.rebindGlobalWorldbooks === 'function') {
+        const curGlobals = ((await host.getGlobalWorldbookNames()) || []).map(String);
         const hasNew = curGlobals.includes(BRIDGE_BOOK_NAME);
         const hasLegacy = curGlobals.includes(LEGACY_BRIDGE_BOOK_NAME);
         if (!hasNew || hasLegacy) {
           await host.rebindGlobalWorldbooks([...curGlobals.filter(n => !isStandaloneBridgeBookName(n)), BRIDGE_BOOK_NAME]);
         }
+        boundGlobal = true;
       }
-      return { ok: true, bookName: BRIDGE_BOOK_NAME };
-    } catch (error) { return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message }; }
+      return { ok: true, mode: 'legacy_standalone', bookName: BRIDGE_BOOK_NAME, createdOrUpdated, boundGlobal };
+    } catch (error) {
+      return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message };
+    }
   }
   function renderAll(turnCtx, envView, domainOutputs = {}, estimateTokens, delivery, isDomainEnabled = readDomainEnabled) {
     // Shared slots must not resurrect silent output from a disabled provider.
@@ -13354,7 +13561,7 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
-  return Object.freeze({ registerSummarySlot, registerSlot, registerDeliverySlot, ensureBridgeWorldbookSlots, unbindLegacyBridgeBooks, renderAll,
+  return Object.freeze({ registerSummarySlot, registerSlot, registerDeliverySlot, ensureBridgeWorldbookSlots, bindStandaloneBridgeBook, unbindLegacyBridgeBooks, renderAll,
     listSlots: ordered, listVarKeys, getTokenBreakdown: () => breakdown,
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
@@ -22706,7 +22913,18 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     setGeoLandmarkProvider(null);
     applyEffectiveGeoPatches([]);
   }
-  return { computeForMessage, resolveTurnTiming, refreshCatalog, environmentMethods, attachLandmarks,
+  function refreshWorldbookMeta() {
+    if (!STATE.catalog) return null;
+    const nextMeta = inspectWorldbookCompatibility(lastGeoRows, { bridgeResult: STATE.bridgeResult });
+    const clone = { ...STATE.catalog, worldbookMeta: nextMeta };
+    for (const key of ['environmentText', 'sourceList', 'scanWarnings']) {
+      const desc = Object.getOwnPropertyDescriptor(STATE.catalog, key);
+      if (desc) Object.defineProperty(clone, key, desc);
+    }
+    STATE.catalog = Object.isFrozen(STATE.catalog) ? Object.freeze(clone) : clone;
+    return nextMeta;
+  }
+  return { computeForMessage, resolveTurnTiming, refreshCatalog, refreshWorldbookMeta, environmentMethods, attachLandmarks,
     collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => scanWarnings,
     getScannedRows: () => lastGeoRows,
     hasQuestAssistantWorldbook: () => questAssistantWorldbook };
@@ -23723,11 +23941,22 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   }
   const policyFor = pools.getPoolPolicy;
   const syncInjectionBridge = (opts = null) => injection.ensureBridgeWorldbookSlots(h, id => policyFor(id).enabled, opts);
+  async function bindStandaloneBridgeBookRuntime() {
+    const res = await injection.bindStandaloneBridgeBook(h, id => policyFor(id).enabled);
+    if (res?.ok) {
+      await refreshCatalog(true);
+      STATE.bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
+      environment.refreshWorldbookMeta?.();
+      publishApi?.(['version', 'catalog']);
+    }
+    return domainFrozenDto(res);
+  }
   async function unbindLegacyBridgeBooksRuntime() {
     const res = await injection.unbindLegacyBridgeBooks(h);
     if (res?.ok) {
       await refreshCatalog(true);
       STATE.bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
+      environment.refreshWorldbookMeta?.();
       publishApi?.(['version', 'catalog']);
     }
     return domainFrozenDto(res);
@@ -23785,6 +24014,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       environment: { ...environment.environmentMethods(operations), ...presentation.views },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
+        bindStandaloneBridgeBook: bindStandaloneBridgeBookRuntime,
         unbindLegacyBridgeBooks: unbindLegacyBridgeBooksRuntime,
         getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
@@ -24547,10 +24777,13 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       queued.forceCatalog ||= Boolean(forceCatalog);
       queued.skipCodex &&= Boolean(syncOpts?.skipCodex);
       queued.auditPreSend ||= Boolean(syncOpts?.auditPreSend);
+      queued.coldStart &&= Boolean(syncOpts?.coldStart);
+      queued.syncOccult ||= Boolean(syncOpts?.syncOccult);
       return queued.done;
     }
     const request = { forceCatalog: Boolean(forceCatalog), skipCodex: Boolean(syncOpts?.skipCodex),
-      auditPreSend: Boolean(syncOpts?.auditPreSend) };
+      auditPreSend: Boolean(syncOpts?.auditPreSend), coldStart: Boolean(syncOpts?.coldStart),
+      syncOccult: Boolean(syncOpts?.syncOccult) };
     request.done = enqueueTurn(() => {
       if (STATE.queuedSync === request) STATE.queuedSync = null;
       return runSyncLatest(request.forceCatalog, request);
@@ -24790,12 +25023,36 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     clearChatCache?.();
     const revision = chatRevision;
     try {
-      if (!occultHostSynced || syncOpts?.syncOccult) {
-        await syncOccultWorldbooks(h, occultEnabled());
-        occultHostSynced = true;
-      }
       if(!syncOpts?.skipGeoScan)await refreshCatalog(Boolean(forceCatalog));
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+      if (!syncOpts?.coldStart && (!occultHostSynced || syncOpts?.syncOccult)) {
+        const hasActiveAstariaWb = syncOpts?.syncOccult || Boolean(STATE.catalog?.worldbookMeta && STATE.catalog.worldbookMeta.status !== 'wb_missing');
+        if (hasActiveAstariaWb) {
+          await syncOccultWorldbooks(h, occultEnabled());
+          occultHostSynced = true;
+        }
+      }
+      const syncBridgeState = async () => {
+        const bridgeResult = await syncInjectionBridge({
+          scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined,
+          readOnly: Boolean(syncOpts?.coldStart)
+        });
+        if (!isActive() || revision !== chatRevision) return null;
+        const previousBridge = STATE.bridgeResult;
+        STATE.bridgeResult = bridgeResult;
+        if (bridgeResult?.unboundLegacyBooks?.length) {
+          await refreshCatalog(true);
+          if (!isActive() || revision !== chatRevision) return null;
+        }
+        const changed = previousBridge?.ok !== bridgeResult?.ok
+          || previousBridge?.mode !== bridgeResult?.mode
+          || previousBridge?.reason !== bridgeResult?.reason
+          || (previousBridge?.unbindError || '') !== (bridgeResult?.unbindError || '')
+          || (previousBridge?.lingeringBridgeBooks || []).join('|') !== (bridgeResult?.lingeringBridgeBooks || []).join('|')
+          || Boolean(bridgeResult?.unboundLegacyBooks?.length);
+        if (changed) environment.refreshWorldbookMeta?.();
+        return { changed };
+      };
       const oldCreature = { ...STATE.creature };
       const oldPhenology = STATE.phenology;
       let turn;
@@ -24819,10 +25076,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
-        const bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
-        if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
-        STATE.bridgeResult = bridgeResult;
-        publishApi(['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear']);
+        const bridgeSync = await syncBridgeState();
+        if (!bridgeSync) return STATE.lastSnapshot;
+        const standbyTopics = ['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear'];
+        if (bridgeSync.changed) standbyTopics.push('version');
+        publishApi(standbyTopics);
         return turn.standbySnap;
       }
       firstInvalidFloor = null;
@@ -24844,19 +25102,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         if (turn.preSendStamp) lastPreSendAudit = turn.preSendStamp;
         try { turnAuditFormatterLog(turn.auditReport); } catch { /* Console diagnostics do not affect a committed turn. */ }
       }
-      const bridgeResult = await syncInjectionBridge({ scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined });
-      if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
-      const previousBridge = STATE.bridgeResult;
-      STATE.bridgeResult = bridgeResult;
-      const prevBridgeBroken = Boolean(previousBridge && previousBridge.ok === false && previousBridge.reason && previousBridge.reason !== 'no_api');
-      const curBridgeBroken = Boolean(bridgeResult && bridgeResult.ok === false && bridgeResult.reason && bridgeResult.reason !== 'no_api');
-      const prevLingering = (previousBridge?.lingeringBridgeBooks || []).join('|');
-      const curLingering = (bridgeResult?.lingeringBridgeBooks || []).join('|');
-      if (prevBridgeBroken !== curBridgeBroken || (previousBridge && prevBridgeBroken && previousBridge.reason !== bridgeResult.reason) || prevLingering !== curLingering || Boolean(bridgeResult?.unboundLegacyBooks?.length)) {
-        await refreshCatalog(true);
-        if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
-      }
+      const bridgeSync = await syncBridgeState();
+      if (!bridgeSync) return STATE.lastSnapshot;
       const topics=['snapshot','catalog','pool','codex','memo','bookShop','tokenBudget','pendingNear'];
+      if (bridgeSync.changed) topics.push('version');
       if (turn.auditReport) topics.push('debug');
       environment.collectGeoTopics(topics);
       publishApi(topics);
@@ -24890,10 +25139,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       lastTurnDebugReport = null;
       lastPreSendAudit = null;
       STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
+      STATE.bridgeResult = { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
       clearCreatureProjection();
       injection.publishBreakdown({ slots: [], totalTokens: 0 });
       const pendingGeo = environment.resetEnvironment();
-      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget']:['landmarks','snapshot','catalog','debug','pendingNear','bookShop','tokenBudget'];
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog','version','debug','pendingNear','bookShop','tokenBudget']:['landmarks','snapshot','catalog','version','debug','pendingNear','bookShop','tokenBudget'];
       publishApi(topics);
     },
     releaseGeo() {
@@ -29324,6 +29574,9 @@ function getAwMapHudCss() {
         font-size: calc(10px * var(--aw-font-scale, 1)); line-height: 1.48; padding: 4px 6px; border-radius: 6px;
         background: rgba(217, 119, 6, 0.10); color: #92400e;
         border-left: 2.5px solid #d97706;
+      }
+      .aw-ver-hint--action {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
       }
       .aw-corner-pill {
         display: inline-flex; align-items: center; gap: 5px;
@@ -57357,7 +57610,7 @@ function createMasterControlCodexPage(ctx) {
       input: UI.modCodexInputButton !== false
     };
     const wbRep = verState.wbReport || {};
-    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${verState.worldbookUpdateHint || ''}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState || ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${wbRep.missingMergedSlotsWarning || ''}|${wbRep.legacyBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${verState.worldbookUpdateHint || ''}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
     const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
@@ -57586,8 +57839,12 @@ function createMasterControlCodexPage(ctx) {
 
     const wbBadgeCls = wbRep.status === 'matched'
       ? 'aw-ver-badge--ok'
-      : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' ? 'aw-ver-badge--warn' : 'aw-ver-badge--err');
-    const wbBadgeTxt = wbRep.status === 'matched' ? `✓ ${wbRep.statusLabel}` : (wbRep.statusLabel || '未知');
+      : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' || wbRep.bridgeState === 'pending'
+        ? 'aw-ver-badge--warn'
+        : 'aw-ver-badge--err');
+    const wbBadgeTxt = wbRep.status === 'matched'
+      ? (wbRep.bridgeState === 'merged_ready' ? `✓ ${wbRep.statusLabel} · 合并槽位就绪` : `✓ ${wbRep.statusLabel}`)
+      : (wbRep.statusLabel || '未知');
     const compatSwitchTarget = (wbRep.status === 'wb_outdated' && verState.compatibleFrontend && verState.compatibleFrontend.raw !== curVer)
       ? { ver: verState.compatibleFrontend.raw, label: `切回兼容版 ${verState.compatibleFrontend.tag}` }
       : (verState.hasCompatibleUpdate && verState.compatibleFrontend
@@ -57627,7 +57884,13 @@ function createMasterControlCodexPage(ctx) {
           ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>`
           : (verState.worldbookUpdateHint ? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(verState.worldbookUpdateHint)}</div>` : '')}
         ${wbRep.duplicateBridgeWarning
-          ? `<div class="aw-ver-hint" data-aw-bridge-dup-warn="1" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><span>${esc(wbRep.duplicateBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
+          ? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-bridge-dup-warn="1"><span>${esc(wbRep.duplicateBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
+          : ''}
+        ${wbRep.missingMergedSlotsWarning
+          ? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-bridge-missing-warn="1"><span>${esc(wbRep.missingMergedSlotsWarning)}</span><button type="button" class="aw-chip" data-aw-bind-legacy-bridge="1">手动挂载兼容同步书</button></div>`
+          : ''}
+        ${wbRep.legacyBridgeWarning
+          ? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-legacy-bridge-warn="1"><span>${esc(wbRep.legacyBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
           : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
@@ -58013,11 +58276,40 @@ function createMasterControlCodexPage(ctx) {
             const names = Array.isArray(res.unboundBooks) && res.unboundBooks.length ? res.unboundBooks.join(' / ') : '旧同步世界书';
             UI.cdnStatusMsg = `已从全局世界书解绑：${names}`;
           } else {
-            UI.cdnStatusMsg = '未能自动解绑旧同步书，请在酒馆世界书设置中手动取消勾选';
+            const reasonTxt = res && res.reason && res.reason !== 'no_api' ? `（${res.reason}）` : '';
+            UI.cdnStatusMsg = `未能解绑旧同步书${reasonTxt}，请在酒馆世界书设置中手动取消勾选`;
           }
         } catch (e) {
           if (!isActiveContinuation()) return;
           UI.cdnStatusMsg = '解绑失败：' + (e && e.message ? e.message : '请在酒馆世界书设置中手动取消勾选');
+        }
+        renderMaster(true);
+      };
+    }
+    const bindBridgeBtn = mp.querySelector('[data-aw-bind-legacy-bridge]');
+    if (bindBridgeBtn) {
+      bindBridgeBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const bindFn = opts.api?.injection?.bindStandaloneBridgeBook || opts.bindStandaloneBridgeBook;
+        if (typeof bindFn !== 'function') {
+          UI.cdnStatusMsg = '当前环境不支持自动创建兼容同步书，建议直接导入新版《世界的世界书》';
+          renderMaster(true);
+          return;
+        }
+        try {
+          const res = await bindFn();
+          if (!isActiveContinuation()) return;
+          if (res && res.ok) {
+            UI.cdnStatusMsg = `已手动生成并绑定兼容同步书：${res.bookName || '阿斯塔利亚同步'}`;
+          } else if (res && res.reason === 'already_merged') {
+            UI.cdnStatusMsg = '当前主世界书已内置同步槽位，无需重复挂载独立同步书';
+          } else {
+            const reasonTxt = res && res.reason && res.reason !== 'no_api' ? `（${res.reason}）` : '';
+            UI.cdnStatusMsg = `未能挂载兼容同步书${reasonTxt}，建议直接导入新版《世界的世界书》`;
+          }
+        } catch (e) {
+          if (!isActiveContinuation()) return;
+          UI.cdnStatusMsg = '挂载失败：' + (e && e.message ? e.message : '建议直接导入新版《世界的世界书》');
         }
         renderMaster(true);
       };
@@ -72368,6 +72660,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     },
     lastScanAt: 0,
     lastSnapshot: null,
+    bridgeResult: { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' },
     phenology: null,
     uiCtrl: null,
     textFloatCtrl: null,
@@ -72684,9 +72977,8 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   }
 
   async function init() {
-    try { STATE.bridgeResult = await injection.ensureBridgeWorldbookSlots(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
-    try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
+    try { await syncLatest(true, { coldStart: true }); } catch (e) { log('初始化 syncLatest 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
     try { wireEvents(); } catch (e) { log('初始化 wireEvents 失败：', e); }
 

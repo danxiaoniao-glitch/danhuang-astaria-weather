@@ -15,6 +15,7 @@ const { extractChasedPhenomena, computeWorldWeather } = require('./engine');
 const { loadBlacklist, loadMutedPool, loadPoolPolicy } = require('./storageAdapter');
 const { memoStorageLoadCodex } = require('./memoStorage');
 const { domainFrozenDto } = require('./domainRegistry');
+const { inspectWorldbookCompatibility } = require('./versioning');
 
 function turnApiBiomeLexResolve(value) {
   if (typeof value !== 'string') throw new TypeError('Invalid biome');
@@ -334,7 +335,18 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     setGeoLandmarkProvider(null);
     applyEffectiveGeoPatches([]);
   }
-  return { computeForMessage, resolveTurnTiming, refreshCatalog, environmentMethods, attachLandmarks,
+  function refreshWorldbookMeta() {
+    if (!STATE.catalog) return null;
+    const nextMeta = inspectWorldbookCompatibility(lastGeoRows, { bridgeResult: STATE.bridgeResult });
+    const clone = { ...STATE.catalog, worldbookMeta: nextMeta };
+    for (const key of ['environmentText', 'sourceList', 'scanWarnings']) {
+      const desc = Object.getOwnPropertyDescriptor(STATE.catalog, key);
+      if (desc) Object.defineProperty(clone, key, desc);
+    }
+    STATE.catalog = Object.isFrozen(STATE.catalog) ? Object.freeze(clone) : clone;
+    return nextMeta;
+  }
+  return { computeForMessage, resolveTurnTiming, refreshCatalog, refreshWorldbookMeta, environmentMethods, attachLandmarks,
     collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => scanWarnings,
     getScannedRows: () => lastGeoRows,
     hasQuestAssistantWorldbook: () => questAssistantWorldbook };

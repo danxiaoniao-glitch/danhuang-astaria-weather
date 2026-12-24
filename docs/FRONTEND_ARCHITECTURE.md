@@ -30,7 +30,7 @@
 | | `src/ui/host/overlayManager.js` | 1295 | 图鉴遮罩交互总控：可逆单节/整卡「偷偷看」与临时全览内存态清理（`resetAllCodexEphemeralPeeks`）、`[告诉正文]` / `[问正文]` 队列、可逆 `[手动补录图鉴 ↔ 撤回手动补录]`、图鉴开启时优先锚定 `.aw-codex-modal` 内部 `position: absolute` 的轻提示 `showCodexDomNotice`（`Z_LAYER.CODEX_NOTICE`）、挂接 `.aw-book-case` 的轻量确认层 `openCodexConfirmDialog`、全彩/剪影灯箱 `openAwImageLightbox` |
 | **样式层**（`src/ui/styles/`） | `src/ui/styles/uiStyles.js` | 34 | 样式汇总入口 `getAwUiCss()` / `ensureUiStyles()`（按序拼合基础、地图 HUD、图鉴书壳与制作台样式，注入 `#__aw_ui_css__`） |
 | | `src/ui/styles/baseAndCommonStyles.js` | 117 | 通用原子类（`.aw-chip-row`、`.aw-chip`、`.aw-tag-pill`、四套主题 CSS 变量） |
-| | `src/ui/styles/mapHudStyles.js` | 717 | 地图视口、大区气泡徽标、左下星历与 5 槽现象条、地点详情抽屉样式 |
+| | `src/ui/styles/mapHudStyles.js` | 748 | 地图视口、大区气泡徽标、左下星历与 5 槽现象条、地点详情抽屉及版本提示栏（含 `.aw-ver-hint--action`）样式 |
 | | `src/ui/styles/codexStyles.js` | 1506 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、两行紧凑筛选栏与暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
 | | `src/ui/styles/studioStyles.js` | 311 | 通用制作台样式表：`.aw-dev-shell`、对称双页 `.aw-dev-wrap`、表单控件与实时预览卡 |
 | | `src/ui/styles/textFloatStyles.js` / `memoStyles.js` | 360 / 287 | 从正文浮窗与手账本抽离的统一样式表（含羊皮纸高对比 `.aw-book-shelf-card` 与紧凑书签横幅 `.aw-book-read-banner`，全部 `<12px` 字号均接入 `calc(Npx * var(--aw-font-scale, 1))`，由 `uiStyles.js` 聚合注入） |
@@ -60,7 +60,7 @@
 | | `src/ui/pages/phenologyCodexPage.js` | 350 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
 | | `src/ui/pages/phenologyCodexAdapter.js` | 547 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
 | | `src/ui/pages/bookCodexPage.js` | 1234 | 书籍图鉴页：`createBookCodexPage`（极简两行筛选栏：首行「分类（含仅看期刊杂志/仅看今日新刊，按地域 `isPublishedTodayHere` 判定）+ 分级 + 排序」三下拉同排 + 次行搜索框；右半区严格零重复与已解锁分层展示（明文显示表层定义、`readingGain` 阅读收获与 `chapters` 正文章节，同时 `hiddenSummary` 暗层真意保持 `.aw-book-mask-block--masked` 独立默认遮罩）；可见态可购书提供 `[买这本]` / `[问最新一期]`，触发 `api.codex.queueBookShopIntent` 并拉起独立 `#__aw_book_shop_toast__`，严禁把未揭晓真书名写入 `data-*` 属性） |
-| | `src/ui/pages/masterControlCodexPage.js` | 1455 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项被动蓝灯配额面板、CDN 热更控制、世界书兼容升级提示 `data-aw-wb-update-hint`、新旧同步书重复挂载防双注入提示 `data-aw-bridge-dup-warn` 与显式 `[解绑旧同步书]` 按钮 `data-aw-unbind-legacy-bridge`、开发者 `debugInjectionLog` 注入审计与问题反馈；顶栏 Token 公示统一收敛由 `ui.js` 维护） |
+| | `src/ui/pages/masterControlCodexPage.js` | 1494 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项被动蓝灯配额面板、CDN 热更控制、区分「未进卡待机 / 合并槽位就绪 / 合并槽位未开启 / 旧版独立同步书与缺合并槽位温和升级提示 / 解绑失败」的状态展示、世界书兼容升级提示 `data-aw-wb-update-hint`、防双注入与解绑失败提示 `data-aw-bridge-dup-warn` + 显式 `[解绑旧同步书]` `data-aw-unbind-legacy-bridge`、缺少合并槽位提示 `data-aw-bridge-missing-warn` + 显式 `[手动挂载兼容同步书]` `data-aw-bind-legacy-bridge`、旧独立同步书升级提示 `data-aw-legacy-bridge-warn`、开发者 `debugInjectionLog` 注入审计与问题反馈；顶栏 Token 公示统一收敛由 `ui.js` 维护） |
 | | `src/ui/studio/devStudioSubview.js` / `studioFormMountUnit.js` | 712 / 40 | 通用制作台子视图控制器与统一表单/格式条/世界书挂载封装单元（消费 `StudioPluginRegistry`，零直连后端 `devEditor` / `regions`） |
 | **制作台插件层**（`src/ui/studio/`） | `src/ui/registry/studioPluginRegistry.js` / `src/ui/studio/studioBuiltinPlugins.js` | 新 | 制作台插件注册表与五个内置插件声明：页签、激活态、目录、hydrate 与卸载生命周期 |
 | | `src/ui/studio/xsmRuleDtoUnit.js` | 新 | XSM 规则编辑 DTO 单元；制作台只消费 `authoring` 薄 API，不直连后端解析器 |

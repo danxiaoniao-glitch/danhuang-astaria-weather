@@ -133,6 +133,9 @@ function getAwMapHudCss() {
         background: rgba(217, 119, 6, 0.10); color: #92400e;
         border-left: 2.5px solid #d97706;
       }
+      .aw-ver-hint--action {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      }
       .aw-corner-pill {
         display: inline-flex; align-items: center; gap: 5px;
         padding: 4px 10px; border-radius: 999px; font-size: calc(11px * var(--aw-font-scale, 1));

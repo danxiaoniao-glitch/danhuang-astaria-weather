@@ -6,8 +6,34 @@ const {
   BRIDGE_ENTRY_NAME,
   LEGACY_BRIDGE_ENTRY_NAME,
   isStandaloneBridgeBookName,
-  extractBridgeSlotVarKey
+  extractBridgeSlotVarKey,
+  isBridgeEntry,
+  worldbookHasManagedKey,
+  readWorldbookPackFirstLineHeader,
+  worldbookDlcTitle,
+  readWorldbookRowTitle,
+  isStructuredWorldbookTitle
 } = require('./catalog/worldbookTitleCatalog');
+
+function injectionIsRowEnabled(row) {
+  return Boolean(row && typeof row === 'object' && row.disable !== true && row.disabled !== true && row.enabled !== false);
+}
+
+function injectionIsWeatherBridgeRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (extractBridgeSlotVarKey(row) === 'astaria_weather_inject') return true;
+  const nm = readWorldbookRowTitle(row);
+  return nm === '前端天象同步注入' || nm === '前端同步注入' || /\[(?:前端同步注入|前端天象同步注入)\]/u.test(nm);
+}
+
+function injectionIsAstariaLoreRow(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object' || isBridgeEntry(rawEntry)) return false;
+  if (worldbookHasManagedKey(rawEntry)) return true;
+  if (readWorldbookPackFirstLineHeader(rawEntry.content)) return true;
+  const title = readWorldbookRowTitle(rawEntry);
+  if (isStructuredWorldbookTitle(title)) return true;
+  return /^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/iu.test(worldbookDlcTitle(title));
+}
 const BOOK_INJECTION_SLOT = Object.freeze({
   domainId: 'book', varKey: 'astaria_book_inject', entryName: '[DLC][扩展][书籍按需注入]', depth: 0, order: 508,
   receiptSource: 'rendered', receiptKinds: Object.freeze(['passive']),
@@ -189,129 +215,229 @@ function createInjectionRegistry(domains, readDomainEnabled) {
   async function ensureBridgeWorldbookSlots(host, isDomainEnabled = readDomainEnabled, opts = null) {
     if (!host?.getWorldbook) return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
     try {
-      const entries = worldbookEntries(isDomainEnabled);
-      const activeNonBridgeNames = new Set();
       let globals = null;
-      const preScanned = Array.isArray(opts?.scannedRows)
-        ? opts.scannedRows.filter(r => r && typeof r === 'object' && !isStandaloneBridgeBookName(r._world || r.world || ''))
-        : null;
-      const hasNameResolvers = Boolean(host.getCharWorldbookNames || host.getChatWorldbookName || host.getGlobalWorldbookNames);
-      if (!preScanned && typeof host.getCharWorldbookNames === 'function') {
-        try {
-          const cb = await host.getCharWorldbookNames('current');
-          if (cb?.primary && !isStandaloneBridgeBookName(cb.primary)) activeNonBridgeNames.add(String(cb.primary));
-          if (Array.isArray(cb?.additional)) {
-            cb.additional.forEach(n => { if (n && !isStandaloneBridgeBookName(n)) activeNonBridgeNames.add(String(n)); });
-          }
-        } catch { /* ignore */ }
-      }
-      if (!preScanned && typeof host.getChatWorldbookName === 'function') {
-        try {
-          const chatBook = await host.getChatWorldbookName('current');
-          if (chatBook && !isStandaloneBridgeBookName(chatBook)) activeNonBridgeNames.add(String(chatBook));
-        } catch { /* ignore */ }
-      }
       if (typeof host.getGlobalWorldbookNames === 'function') {
         try {
           const gb = await host.getGlobalWorldbookNames();
-          if (Array.isArray(gb)) {
-            globals = gb.map(String);
-            if (!preScanned) globals.forEach(n => { if (n && !isStandaloneBridgeBookName(n)) activeNonBridgeNames.add(n); });
-          }
+          if (Array.isArray(gb)) globals = gb.map(String);
         } catch { /* ignore */ }
       }
 
-      if (preScanned || (hasNameResolvers && activeNonBridgeNames.size > 0)) {
-        const foundVarKeys = new Map();
-        let mergedPrimaryBook = '';
-        if (preScanned) {
-          for (const row of preScanned) {
-            const varKey = extractBridgeSlotVarKey(row);
-            if (!varKey) continue;
-            const wbName = String(row._world || row.world || '').trim();
-            if (!mergedPrimaryBook && wbName) mergedPrimaryBook = wbName;
-            const rowEnabled = row.disable !== true && row.disabled !== true && row.enabled !== false;
-            const prev = foundVarKeys.get(varKey);
-            if (!prev || (!prev.enabled && rowEnabled)) {
-              foundVarKeys.set(varKey, { enabled: rowEnabled, bookName: wbName });
-            }
-          }
-        } else {
-          for (const wbName of activeNonBridgeNames) {
-            const rows = await Promise.resolve().then(() => host.getWorldbook(wbName)).catch(() => null);
-            if (!Array.isArray(rows)) continue;
-            for (const row of rows) {
-              const varKey = extractBridgeSlotVarKey(row);
-              if (!varKey) continue;
-              if (!mergedPrimaryBook) mergedPrimaryBook = wbName;
-              const rowEnabled = row.disable !== true && row.disabled !== true && row.enabled !== false;
-              const prev = foundVarKeys.get(varKey);
-              if (!prev || (!prev.enabled && rowEnabled)) {
-                foundVarKeys.set(varKey, { enabled: rowEnabled, bookName: wbName });
-              }
-            }
+      const hasPreScanned = Array.isArray(opts?.scannedRows);
+      if (hasPreScanned && opts.scannedRows.length === 0) {
+        return { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
+      }
+
+      const nonBridgeRows = [];
+      const standaloneBridgeRows = [];
+      if (hasPreScanned) {
+        for (const row of opts.scannedRows) {
+          if (!row || typeof row !== 'object') continue;
+          const wb = String(row._world || row.world || '').trim();
+          if (isStandaloneBridgeBookName(wb)) standaloneBridgeRows.push(row);
+          else nonBridgeRows.push(row);
+        }
+      } else {
+        const activeNonBridgeNames = new Set();
+        const activeStandaloneBridgeNames = new Set();
+        const collectBookName = rawName => {
+          const clean = String(rawName ?? '').trim();
+          if (!clean) return;
+          if (isStandaloneBridgeBookName(clean)) activeStandaloneBridgeNames.add(clean);
+          else activeNonBridgeNames.add(clean);
+        };
+        if (typeof host.getCharWorldbookNames === 'function') {
+          try {
+            const cb = await host.getCharWorldbookNames('current');
+            if (cb?.primary) collectBookName(cb.primary);
+            if (Array.isArray(cb?.additional)) cb.additional.forEach(collectBookName);
+          } catch { /* ignore */ }
+        }
+        if (typeof host.getChatWorldbookName === 'function') {
+          try {
+            const chatBook = await host.getChatWorldbookName('current');
+            if (chatBook) collectBookName(chatBook);
+          } catch { /* ignore */ }
+        }
+        if (Array.isArray(globals)) globals.forEach(collectBookName);
+
+        if (activeNonBridgeNames.size === 0 && activeStandaloneBridgeNames.size === 0) {
+          return { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
+        }
+        for (const wbName of activeNonBridgeNames) {
+          const rows = await Promise.resolve().then(() => host.getWorldbook(wbName)).catch(() => null);
+          if (!Array.isArray(rows)) continue;
+          for (const row of rows) {
+            if (!row || typeof row !== 'object') continue;
+            nonBridgeRows.push((row._world || row.world) ? row : { ...row, _world: wbName });
           }
         }
-        if (foundVarKeys.size > 0) {
-          const unboundLegacyBooks = [];
-          let lingeringBridgeBooks = [];
-          if (Array.isArray(globals)) {
-            const bridgeGlobals = globals.filter(isStandaloneBridgeBookName);
-            if (bridgeGlobals.length > 0) {
-              if (typeof host.rebindGlobalWorldbooks === 'function') {
-                await host.rebindGlobalWorldbooks(globals.filter(n => !isStandaloneBridgeBookName(n)));
-                unboundLegacyBooks.push(...bridgeGlobals);
-              } else {
-                lingeringBridgeBooks = bridgeGlobals;
-              }
-            }
+        for (const wbName of activeStandaloneBridgeNames) {
+          const rows = await Promise.resolve().then(() => host.getWorldbook(wbName)).catch(() => null);
+          if (!Array.isArray(rows)) continue;
+          for (const row of rows) {
+            if (!row || typeof row !== 'object') continue;
+            standaloneBridgeRows.push((row._world || row.world) ? row : { ...row, _world: wbName });
           }
-          const missingSlots = [];
-          for (const slot of ordered()) {
-            const hit = foundVarKeys.get(slot.varKey);
-            const requiredNow = isEnabled(slot, isDomainEnabled);
-            if ((!hit || !hit.enabled) && requiredNow) {
-              missingSlots.push(slot.varKey);
-            }
-          }
-          if (missingSlots.length > 0) {
-            return {
-              ok: false,
-              mode: 'merged',
-              bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
-              reason: 'merged_slots_disabled',
-              missingSlots,
-              ...(unboundLegacyBooks.length ? { unboundLegacyBooks } : {}),
-              ...(lingeringBridgeBooks.length ? { lingeringBridgeBooks } : {})
-            };
-          }
-          return {
-            ok: true,
-            mode: 'merged',
-            bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
-            ...(unboundLegacyBooks.length ? { unboundLegacyBooks } : {}),
-            ...(lingeringBridgeBooks.length ? { lingeringBridgeBooks } : {})
-          };
         }
       }
 
-      if (!host.createOrReplaceWorldbook) return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
+      const foundVarKeys = new Map();
+      let mergedPrimaryBook = '';
+      let hasAstariaLoreRows = false;
+      let astariaMainBook = '';
+      for (const row of nonBridgeRows) {
+        const wbName = String(row._world || row.world || '').trim();
+        const varKey = extractBridgeSlotVarKey(row);
+        if (varKey) {
+          if (!mergedPrimaryBook && wbName) mergedPrimaryBook = wbName;
+          const rowEnabled = injectionIsRowEnabled(row);
+          const prev = foundVarKeys.get(varKey);
+          if (!prev || (!prev.enabled && rowEnabled)) {
+            foundVarKeys.set(varKey, { enabled: rowEnabled, bookName: wbName });
+          }
+          continue;
+        }
+        if (injectionIsAstariaLoreRow(row)) {
+          hasAstariaLoreRows = true;
+          if (!astariaMainBook && wbName) astariaMainBook = wbName;
+        }
+      }
+
+      if (foundVarKeys.size > 0) {
+        const unboundLegacyBooks = [];
+        let lingeringBridgeBooks = [];
+        let unbindError = '';
+        if (Array.isArray(globals)) {
+          const bridgeGlobals = globals.filter(isStandaloneBridgeBookName);
+          if (bridgeGlobals.length > 0) {
+            if (!opts?.readOnly && typeof host.rebindGlobalWorldbooks === 'function') {
+              try {
+                await host.rebindGlobalWorldbooks(globals.filter(n => !isStandaloneBridgeBookName(n)));
+                unboundLegacyBooks.push(...bridgeGlobals);
+              } catch (err) {
+                lingeringBridgeBooks = bridgeGlobals;
+                unbindError = err?.message ? String(err.message) : String(err || 'unbind_failed');
+              }
+            } else {
+              lingeringBridgeBooks = bridgeGlobals;
+            }
+          }
+        }
+        const missingSlots = [];
+        for (const slot of ordered()) {
+          const hit = foundVarKeys.get(slot.varKey);
+          const requiredNow = isEnabled(slot, isDomainEnabled);
+          if ((!hit || !hit.enabled) && requiredNow) {
+            missingSlots.push(slot.varKey);
+          }
+        }
+        const unbindExtras = {
+          ...(unboundLegacyBooks.length ? { unboundLegacyBooks } : {}),
+          ...(lingeringBridgeBooks.length ? { lingeringBridgeBooks } : {}),
+          ...(unbindError ? { unbindError } : {})
+        };
+        if (missingSlots.length > 0) {
+          return {
+            ok: false,
+            mode: 'merged',
+            bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
+            reason: 'merged_slots_disabled',
+            missingSlots,
+            ...unbindExtras
+          };
+        }
+        return {
+          ok: true,
+          mode: 'merged',
+          bookName: mergedPrimaryBook || BRIDGE_BOOK_NAME,
+          ...unbindExtras
+        };
+      }
+
+      if (!hasAstariaLoreRows) {
+        return { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
+      }
+
+      const standaloneBridgeEntries = standaloneBridgeRows.filter(isBridgeEntry);
+      if (standaloneBridgeEntries.length > 0) {
+        const standaloneBookName = String(standaloneBridgeEntries[0]._world || standaloneBridgeEntries[0].world || BRIDGE_BOOK_NAME).trim() || BRIDGE_BOOK_NAME;
+        if (!opts?.readOnly && standaloneBookName === BRIDGE_BOOK_NAME && typeof host.createOrReplaceWorldbook === 'function') {
+          const entries = worldbookEntries(isDomainEnabled);
+          const existing = await Promise.resolve().then(() => host.getWorldbook(BRIDGE_BOOK_NAME)).catch(() => null);
+          if (Array.isArray(existing) && existing.length > 0 && (existing.length !== entries.length || entries.some(entry => !existing.some(old =>
+            old?.uid === entry.uid && old.name === entry.name && old.content === entry.content && old.enabled === entry.enabled
+            && old.position?.depth === entry.position.depth && old.position?.order === entry.position.order)))) {
+            await host.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, entries);
+            return {
+              ok: true,
+              mode: 'legacy_standalone',
+              bookName: BRIDGE_BOOK_NAME,
+              ...(astariaMainBook ? { mainBookName: astariaMainBook } : {}),
+              syncedSlots: true
+            };
+          }
+        }
+        const enabledStandalone = standaloneBridgeEntries.filter(injectionIsRowEnabled);
+        const weatherEntries = standaloneBridgeEntries.filter(injectionIsWeatherBridgeRow);
+        const weatherDisabled = weatherEntries.length > 0 && weatherEntries.every(r => !injectionIsRowEnabled(r));
+        if (enabledStandalone.length === 0 || weatherDisabled) {
+          return {
+            ok: false,
+            mode: 'legacy_standalone',
+            bookName: standaloneBookName,
+            ...(astariaMainBook ? { mainBookName: astariaMainBook } : {}),
+            reason: 'legacy_bridge_disabled'
+          };
+        }
+        return {
+          ok: true,
+          mode: 'legacy_standalone',
+          bookName: standaloneBookName,
+          ...(astariaMainBook ? { mainBookName: astariaMainBook } : {})
+        };
+      }
+
+      return {
+        ok: false,
+        mode: 'missing_merged_slots',
+        bookName: astariaMainBook || BRIDGE_BOOK_NAME,
+        reason: 'missing_merged_slots'
+      };
+    } catch (error) { return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message }; }
+  }
+  async function bindStandaloneBridgeBook(host, isDomainEnabled = readDomainEnabled) {
+    if (!host?.getWorldbook || !host?.createOrReplaceWorldbook) {
+      return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
+    }
+    try {
+      const probe = await ensureBridgeWorldbookSlots(host, isDomainEnabled, { readOnly: true });
+      if (probe?.mode === 'merged') {
+        return { ok: false, mode: 'merged', bookName: probe.bookName || BRIDGE_BOOK_NAME, reason: 'already_merged' };
+      }
+      const entries = worldbookEntries(isDomainEnabled);
       const existing = await Promise.resolve().then(() => host.getWorldbook(BRIDGE_BOOK_NAME)).catch(() => []);
+      let createdOrUpdated = false;
       if (!Array.isArray(existing) || existing.length !== entries.length || entries.some(entry => !existing.some(old =>
         old?.uid === entry.uid && old.name === entry.name && old.content === entry.content && old.enabled === entry.enabled
         && old.position?.depth === entry.position.depth && old.position?.order === entry.position.order))) {
         await host.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, entries);
+        createdOrUpdated = true;
       }
-      if (host.getGlobalWorldbookNames && host.rebindGlobalWorldbooks) {
-        const curGlobals = Array.isArray(globals) ? globals : (await host.getGlobalWorldbookNames() || []).map(String);
+      let boundGlobal = false;
+      if (typeof host.getGlobalWorldbookNames === 'function' && typeof host.rebindGlobalWorldbooks === 'function') {
+        const curGlobals = ((await host.getGlobalWorldbookNames()) || []).map(String);
         const hasNew = curGlobals.includes(BRIDGE_BOOK_NAME);
         const hasLegacy = curGlobals.includes(LEGACY_BRIDGE_BOOK_NAME);
         if (!hasNew || hasLegacy) {
           await host.rebindGlobalWorldbooks([...curGlobals.filter(n => !isStandaloneBridgeBookName(n)), BRIDGE_BOOK_NAME]);
         }
+        boundGlobal = true;
       }
-      return { ok: true, bookName: BRIDGE_BOOK_NAME };
-    } catch (error) { return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message }; }
+      return { ok: true, mode: 'legacy_standalone', bookName: BRIDGE_BOOK_NAME, createdOrUpdated, boundGlobal };
+    } catch (error) {
+      return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message };
+    }
   }
   function renderAll(turnCtx, envView, domainOutputs = {}, estimateTokens, delivery, isDomainEnabled = readDomainEnabled) {
     // Shared slots must not resurrect silent output from a disabled provider.
@@ -354,7 +480,7 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
-  return Object.freeze({ registerSummarySlot, registerSlot, registerDeliverySlot, ensureBridgeWorldbookSlots, unbindLegacyBridgeBooks, renderAll,
+  return Object.freeze({ registerSummarySlot, registerSlot, registerDeliverySlot, ensureBridgeWorldbookSlots, bindStandaloneBridgeBook, unbindLegacyBridgeBooks, renderAll,
     listSlots: ordered, listVarKeys, getTokenBreakdown: () => breakdown,
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }

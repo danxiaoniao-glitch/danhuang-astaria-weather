@@ -356,7 +356,11 @@ test('BOOK_SHOP_SLOT draws 3~6 eligible books independently of passive green-lig
     prefsStore, readers: createHostReaders(h), isActive: () => true, deferRuntimeAttachment: true
   });
 
-  await injection.ensureBridgeWorldbookSlots(h, id => pools.isDomainEnabled(id));
+  const autoRes = await injection.ensureBridgeWorldbookSlots(h, id => pools.getPoolPolicy(id).enabled);
+  assert.equal(autoRes.reason, 'missing_merged_slots');
+  assert.equal(bridgeEntries.length, 0, 'automatic ensureBridgeWorldbookSlots never writes standalone bridge book');
+  const bindRes = await injection.bindStandaloneBridgeBook(h, id => pools.getPoolPolicy(id).enabled);
+  assert.equal(bindRes.ok, true);
   await runtime.syncLatest(true);
   // Independent shop slot populated, passive green light slot stays untouched
   assert.match(vars[BOOK_SHOP_SLOT.varKey]?.text || '', /<world_book_shop>/);
@@ -403,11 +407,11 @@ test('BOOK_SHOP_SLOT draws 3~6 eligible books independently of passive green-lig
 
   // Disabling book domain clears both astaria_book_inject and astaria_book_shop_inject
   await runtime.astariaApi.pool.setDomainEnabled('book', false);
-  await injection.ensureBridgeWorldbookSlots(h, id => pools.isDomainEnabled(id));
+  await injection.bindStandaloneBridgeBook(h, id => pools.getPoolPolicy(id).enabled);
   assert.equal(vars[BOOK_SHOP_SLOT.varKey]?.text || '', '');
   assert.equal(bridgeEntries.find(e => e.name === BOOK_SHOP_SLOT.entryName)?.enabled, false);
   await runtime.astariaApi.pool.setDomainEnabled('book', true);
-  await injection.ensureBridgeWorldbookSlots(h, id => pools.isDomainEnabled(id));
+  await injection.bindStandaloneBridgeBook(h, id => pools.getPoolPolicy(id).enabled);
   assert.equal(bridgeEntries.find(e => e.name === BOOK_SHOP_SLOT.entryName)?.enabled, true);
 
   // Rollback test: intent queued at floor 3 is cleared when rolling back to cutoff 2

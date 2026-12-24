@@ -46,7 +46,7 @@ function createFiveDomainFixture({ worldbookRows = [], messages = null, storageI
       ? { stat_data: { 世界: { 时间: '复兴纪元489年-1月-15日-星期一-21:00', 地点: '风信子城-市集' } } }
       : vars),
     insertOrAssignVariables: patch => Object.assign(vars, patch),
-    getGlobalWorldbookNames: () => ['测试世界书'],
+    getGlobalWorldbookNames: () => (bridgeBook.length > 0 ? ['测试世界书', BRIDGE_BOOK_NAME] : ['测试世界书']),
     getWorldbook: name => (name === BRIDGE_BOOK_NAME ? bridgeBook : worldbookRows),
     createOrReplaceWorldbook: (name, entries) => { if (name === BRIDGE_BOOK_NAME) bridgeBook = entries; }
   };
@@ -206,6 +206,7 @@ test('天象软开关（方案A）：关闭 weather 保留基础天气预报底�
   assert.equal(f.api.pool.isDomainEnabled('material'), true);
   assert.equal(f.api.pool.isDomainEnabled('book'), true);
 
+  await f.api.injection.bindStandaloneBridgeBook();
   // 关闭天象开关不应抛 Weather chassis is always enabled
   await assert.doesNotReject(() => f.api.pool.setDomainEnabled('weather', false));
   assert.equal(f.api.pool.isDomainEnabled('weather'), false);
@@ -289,6 +290,8 @@ test('五域自由开关（weather / creature / phenology / material / book）�
     ]
   });
   await f.runtime.syncLatest(true);
+  assert.equal(f.getBridgeEntry('astaria_weather_inject'), undefined, 'legacy worldbook without merged slots never auto-creates standalone bridge book');
+  await f.api.injection.bindStandaloneBridgeBook();
 
   // 确认书籍冻结 DTO 透传 imageUrl
   const bookCat = f.api.domains.getCatalog('book');

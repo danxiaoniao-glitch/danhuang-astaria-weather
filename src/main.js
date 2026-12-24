@@ -3,7 +3,7 @@ const { SCRIPT_VERSION, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoRel
 const { createEnvironmentExtensionRegistry } = require('./envKernel');
 const { createDomainRegistry } = require('./domainRegistry');
 const { createPoolCodexService, createLegacyPoolAdapters } = require('./poolCodexService');
-const { createInjectionRegistry } = require('./injectionRegistry');
+const { createInjectionRegistry, BRIDGE_BOOK_NAME } = require('./injectionRegistry');
 const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator');
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 
@@ -92,6 +92,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     },
     lastScanAt: 0,
     lastSnapshot: null,
+    bridgeResult: { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' },
     phenology: null,
     uiCtrl: null,
     textFloatCtrl: null,
@@ -408,9 +409,8 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   }
 
   async function init() {
-    try { STATE.bridgeResult = await injection.ensureBridgeWorldbookSlots(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
-    try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
+    try { await syncLatest(true, { coldStart: true }); } catch (e) { log('初始化 syncLatest 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
     try { wireEvents(); } catch (e) { log('初始化 wireEvents 失败：', e); }
 

@@ -16,14 +16,15 @@ const descriptor = (id, extra = {}) => ({ id, evaluate: () => ({}), ...extra });
 function fixture() {
   const vars = { astaria_weather_seed: 'injection-ownership' };
   const messages = [{ role: 'user', message: '出发。' }];
+  const mainBook = [{ uid: 1, comment: '[DLC][天气][世界天象总览] v2.2.0', content: '// @version v2.2.0\n总览', enabled: true }];
   let book = [], writes = 0;
   const rawHost = {
     getLastMessageId: () => 0, getChatMessages: () => messages,
     getVariables: opt => opt.type === 'message'
       ? { stat_data: { 世界: { 时间: '489年5月5日 12:00', 地点: '风信子城' } } } : vars,
     insertOrAssignVariables: patch => Object.assign(vars, patch),
-    getGlobalWorldbookNames: () => [],
-    getWorldbook: name => { assert.equal(name, BRIDGE_BOOK_NAME); return book; },
+    getGlobalWorldbookNames: () => (book.length > 0 ? ['主书', BRIDGE_BOOK_NAME] : ['主书']),
+    getWorldbook: name => (name === '主书' ? mainBook : (assert.equal(name, BRIDGE_BOOK_NAME), book)),
     createOrReplaceWorldbook: (name, entries) => { assert.equal(name, BRIDGE_BOOK_NAME); book = entries; writes++; },
   };
   const domains = createDomainRegistry(), injection = createInjectionRegistry(domains);
@@ -54,6 +55,8 @@ test('turn sync clears disabled built-in, ordinary and delivery wires and disabl
   vars[ordinary] = { text: 'stale' };
   vars[wake] = { text: 'stale' };
   await runtime.syncLatest();
+  assert.equal(bridgeWrites(), 0, 'turn sync never auto-creates standalone bridge book before explicit manual bind');
+  await api.injection.bindStandaloneBridgeBook();
   assert.equal(renders, 0);
   for (const key of [ordinary, wake]) {
     assert.equal(vars[key].text, '');
@@ -122,7 +125,7 @@ test('runtime registration requires an exact owner and cannot reactivate slots a
 });
 
 test('the shared material wire still delivers with material disabled and ignores its silent output', async () => {
-  const { domains, injection, pools, coordinator, runtime, bridgeEntry } = fixture();
+  const { api, domains, injection, pools, coordinator, runtime, bridgeEntry } = fixture();
   const materialKey = 'astaria_inject_material';
   domains.registerDomain(descriptor('material', { defaultEnabled: false }));
   injection.registerSummarySlot();
@@ -135,6 +138,7 @@ test('the shared material wire still delivers with material disabled and ignores
   const result = project({ text: 'weather cue', receipts: [receipt] });
   assert.equal(result.patch[materialKey].text, 'weather cue');
   assert.deepEqual(result.receipts, [receipt]);
+  await api.injection.bindStandaloneBridgeBook();
   await runtime.syncLatest();
   assert.equal(bridgeEntry(materialKey).enabled, true);
   assert.equal(bridgeEntry(materialKey).position.order, 507);
