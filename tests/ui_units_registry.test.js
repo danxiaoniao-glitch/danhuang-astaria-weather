@@ -10775,6 +10775,89 @@ runTest('V2.2 bookReadBannerUnit :: mid-prose inline <world_book_read>, <br>/sam
   }
 });
 
+runTest('Master Control version card :: clean merged UI, failure-only unbind retry button, and single concise legacy hint', 'Merged ready shows zero unbind buttons; unbind failure shows retry; legacy shows single upgrade hint with zero buttons', async () => {
+  const { createInitialUiState } = require('../src/ui/host/domUtils');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const { inspectWorldbookCompatibility, evaluateUpdateState } = require('../src/versioning');
+
+  const mergedRows = [
+    { uid: 1, comment: '[DLC][天气][世界天象总览] v2.2.4', content: '// @version v2.2.4\n总览', disable: false, _world: '世界的世界书' },
+    { uid: 2, comment: '[DLC][天气][流星雨]', content: '自然天象-流星雨:\n  景象: 流星。', disable: false, _world: '世界的世界书' },
+    { uid: 219, comment: '[DLC][天气][前端同步注入]', content: "<%- getLocalVar('astaria_weather_inject') %>", disable: false, _world: '世界的世界书' }
+  ];
+  const legacyRows = [
+    { uid: 1, comment: '[DLC][天气][世界天象总览] v2.2.0', content: '// @version v2.2.0\n总览', disable: false, _world: '旧版世界书' },
+    { uid: 2, comment: '[DLC][天气][流星雨]', content: '自然天象-流星雨:\n  景象: 流星。', disable: false, _world: '旧版世界书' },
+    { uid: 0, comment: '[DLC][天气][前端同步注入]', content: "<%- getLocalVar('astaria_weather_inject') %>", disable: false, _world: '阿斯塔利亚同步' }
+  ];
+
+  let curVerState = evaluateUpdateState({
+    wbReport: inspectWorldbookCompatibility(mergedRows, {
+      bridgeResult: { ok: true, mode: 'merged', bookName: '世界的世界书', unboundLegacyBooks: ['阿斯塔利亚同步'] }
+    })
+  });
+  let unbindCalls = 0;
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const ctx = {
+    UI: Object.assign(createInitialUiState('『』'), { doc, codexModal: modal, codexOpen: true, codexDomain: 'master' }),
+    opts: {
+      api: {
+        store: { getPrefs: () => ({}), subscribe: () => () => {} },
+        cdn: {
+          getConfig: () => ({ enabled: false, repo: 'danhuang/astaria-weather', targetVersion: '2.2.4' }),
+          getVersionState: () => curVerState
+        },
+        injection: {
+          unbindLegacyBridgeBooks: async () => {
+            unbindCalls += 1;
+            return { ok: true, unboundBooks: ['阿斯塔利亚同步'] };
+          }
+        }
+      }
+    }
+  };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createMasterControlCodexPage(ctx);
+
+  // 1. Merged ready + auto-unbind succeeded: clean badge, zero warnings, zero unbind buttons
+  page.render(ctx, shell, {}, { forceRebuild: true });
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-bridge-dup-warn]'), null);
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-unbind-legacy-bridge]'), null);
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-wb-update-hint]'), null);
+  assert.ok(shell.bodyDiv.innerHTML.includes('✓ 与脚本匹配') && !shell.bodyDiv.innerHTML.includes('合并槽位就绪'));
+
+  // 2. Merged + auto-unbind failed: displays failure reason & manual retry button
+  curVerState = evaluateUpdateState({
+    wbReport: inspectWorldbookCompatibility(mergedRows, {
+      bridgeResult: { ok: true, mode: 'merged', bookName: '世界的世界书', lingeringBridgeBooks: ['阿斯塔利亚同步'], unbindError: 'global_settings_locked' }
+    })
+  });
+  page.render(ctx, shell, {}, { forceRebuild: true });
+  const dupWarn = shell.bodyDiv.querySelector('[data-aw-bridge-dup-warn]');
+  const retryBtn = shell.bodyDiv.querySelector('[data-aw-unbind-legacy-bridge]');
+  assert.ok(dupWarn && dupWarn.innerHTML.includes('global_settings_locked'), 'renders explicit unbind failure reason');
+  assert.ok(retryBtn, 'renders manual unbind retry button on failure');
+  await retryBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(unbindCalls, 1);
+
+  // 3. Legacy worldbook + old global sync book: single concise upgrade hint, zero distracting buttons
+  curVerState = evaluateUpdateState({
+    wbReport: inspectWorldbookCompatibility(legacyRows, {
+      bridgeResult: { ok: true, mode: 'legacy_standalone', bookName: '阿斯塔利亚同步', mainBookName: '旧版世界书' }
+    })
+  });
+  page.render(ctx, shell, {}, { forceRebuild: true });
+  const legacyHint = shell.bodyDiv.querySelector('[data-aw-wb-update-hint]');
+  assert.ok(legacyHint && legacyHint.innerHTML.includes('更新至最新世界书 v2.2.4 即可消除旧版全局同步书'), 'renders single concise legacy upgrade hint');
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-bridge-dup-warn]'), null);
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-unbind-legacy-bridge]'), null);
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-bind-legacy-bridge]'), null);
+  page.destroy?.();
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

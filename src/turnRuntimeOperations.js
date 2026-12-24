@@ -197,7 +197,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
          registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots,
          overrideSanctuaryConfig: environmentExtensions.overrideSanctuaryConfig, registerPhenologyProjection: environmentExtensions.registerPhenologyProjection },
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
-        getVersionState, checkUpdates: checkVersionUpdates,
+        getVersionState, checkUpdates: async force => {
+          if (force) {
+            try { await syncLatest(true); } catch { /* local refresh best-effort */ }
+          }
+          return checkVersionUpdates(force);
+        },
         getVersionInfo: () => domainFrozenDto({ scriptVersion: SCRIPT_VERSION, worldbookVersion: WORLDBOOK_VERSION, minWorldbookVersion: MIN_WORLDBOOK_VERSION }),
         evaluateVersionState: input => domainFrozenDto(evaluateUpdateState(input)),
         compareVersions: (left, right) => compareSemVer(left, right) }
@@ -1208,7 +1213,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       const syncBridgeState = async () => {
         const bridgeResult = await syncInjectionBridge({
           scannedRows: STATE.lastScanAt ? environment.getScannedRows() : undefined,
-          readOnly: Boolean(syncOpts?.coldStart)
+          coldStart: Boolean(syncOpts?.coldStart)
         });
         if (!isActive() || revision !== chatRevision) return null;
         const previousBridge = STATE.bridgeResult;

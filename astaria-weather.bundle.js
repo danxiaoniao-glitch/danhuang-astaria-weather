@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-2cf17b33';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-dec89a51';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -5873,6 +5873,11 @@ return false;
 }
 const versionWorldbookDlcTitle= /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
 const versionNonBrokenBridgeReasons= new Set(['no_api','pending','missing_merged_slots']);
+function versionFormatUnbindReason(errCode){
+if (errCode=== 'no_api') return '当前环境不支持自动修改全局世界书';
+if (errCode=== 'non_global_binding') return '该同步书挂载在角色或聊天槽位，无法从全局自动解绑';
+return String(errCode|| '自动解绑失败');
+}
 function versionIsWeatherBridgeEntry(x){
 if (!x?.raw|| typeof x.raw !== 'object') return false;
 const vk= extractBridgeSlotVarKey(x.raw);
@@ -5953,16 +5958,21 @@ o.bridgeResult
 && !versionNonBrokenBridgeReasons.has(o.bridgeResult.reason)
 );
 const bridgeUnbindError= o.bridgeResult?.unbindError? String(o.bridgeResult.unbindError):'';
-const duplicateBridgeBooks= Array.from(new Set([
+const unboundSet= new Set(o.bridgeResult?.unboundLegacyBooks|| []);
+const duplicateBridgeBooks= bridgeUnbindError
+? Array.from(new Set([
 ...(o.bridgeResult?.lingeringBridgeBooks|| []),
 ...(enabledMergedBridge.length > 0
-? enabledStandaloneBridge.map(x=> String(x.raw._world|| x.raw.world|| '').trim()).filter(Boolean)
+? enabledStandaloneBridge
+.map(x=> String(x.raw._world|| x.raw.world|| '').trim())
+.filter(n=> n&& !unboundSet.has(n))
 :[])
-]));
-const duplicateBridgeWarning= duplicateBridgeBooks.length > 0
-?(bridgeUnbindError
-? `检测到主世界书已内置同步槽位，自动解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」失败（${bridgeUnbindError}），请点击手动重试或在酒馆世界书设置中取消全局绑定。`
-:`检测到主世界书已内置同步槽位，请解绑旧独立世界书「${duplicateBridgeBooks.join(' / ')}」以避免重复注入。`)
+]))
+:(o.bridgeResult?.lingeringBridgeBooks?.length
+? Array.from(new Set(o.bridgeResult.lingeringBridgeBooks))
+:[]);
+const duplicateBridgeWarning=(duplicateBridgeBooks.length > 0&& bridgeUnbindError)
+? `自动解绑旧同步书「${duplicateBridgeBooks.join(' / ')}」失败（${versionFormatUnbindReason(bridgeUnbindError)}），请点击重试或在酒馆世界书设置中手动取消勾选。`
 :'';
 const hasAstariaContent= overviewEntries.length > 0|| loreEntries.length > 0;
 const isPendingStandby= !hasAstariaContent&&(o.bridgeResult?.mode=== 'pending'|| o.bridgeResult?.reason=== 'pending');
@@ -6033,7 +6043,10 @@ anomalies.push(detailMessage);
 if (minWbSem&& compareSemVer(minWbSem,'1.6.0') >= 0){
 status= 'wb_outdated';
 statusLabel= '世界书过旧';
-detailMessage= `当前世界书为未标版本的旧版（< ${expectedWbSem.tag}），建议更新世界书至 ${expectedWbSem.tag}。`;
+const clearGlobalSuffix=(expectedWbSem&& compareSemVer(expectedWbSem,'2.2.4') >= 0&& enabledMergedBridge.length=== 0)
+? '（更新后可消除旧版全局同步书）'
+:'';
+detailMessage= `当前世界书为未标版本的旧版（< ${expectedWbSem.tag}），建议更新世界书至 ${expectedWbSem.tag}${clearGlobalSuffix}。`;
 } else{
 status= 'matched';
 statusLabel= '与脚本匹配';
@@ -6042,7 +6055,10 @@ statusLabel= '与脚本匹配';
 if (compareSemVer(installedWbSem,minWbSem) < 0){
 status= 'wb_outdated';
 statusLabel= '世界书过旧';
-detailMessage= `世界书过旧（${installedWbSem.tag} < ${minWbSem.tag}），建议更新世界书至 ${expectedWbSem.tag}。`;
+const clearGlobalSuffix=(compareSemVer(expectedWbSem,'2.2.4') >= 0&& enabledMergedBridge.length=== 0)
+? '（更新后可消除旧版全局同步书）'
+:'';
+detailMessage= `世界书过旧（${installedWbSem.tag} < ${minWbSem.tag}），建议更新世界书至 ${expectedWbSem.tag}${clearGlobalSuffix}。`;
 } else{
 status= 'matched';
 statusLabel= '与脚本匹配';
@@ -6050,11 +6066,13 @@ statusLabel= '与脚本匹配';
 }
 }
 const expectedTag= expectedWbSem? expectedWbSem.tag:`v${WORLDBOOK_VERSION}`;
+const mergedBaseline= Boolean(expectedWbSem&& compareSemVer(expectedWbSem,'2.2.4') >= 0);
 const legacyStandaloneBooks=(hasAstariaContent&& enabledMergedBridge.length=== 0&& !mergedSlotsDisabled)
 ? Array.from(new Set([
 ...(o.bridgeResult?.mode=== 'legacy_standalone'&& o.bridgeResult?.ok=== true&& o.bridgeResult?.bookName
 ? [String(o.bridgeResult.bookName).trim()]
 :[]),
+...(Array.isArray(o.bridgeResult?.legacyBridgeBooks)? o.bridgeResult.legacyBridgeBooks.map(x=> String(x|| '').trim()).filter(Boolean):[]),
 ...enabledStandaloneBridge.map(x=> String(x.raw._world|| x.raw.world|| '').trim()).filter(Boolean)
 ]))
 :[];
@@ -6063,15 +6081,14 @@ const missingMergedSlots= hasAstariaContent
 && legacyStandaloneBooks.length=== 0
 && !bridgeDisabled
 && o.bridgeResult?.reason=== 'missing_merged_slots';
-const missingMergedSlotsWarning= missingMergedSlots
-? `检测到当前旧版世界书未内置同步槽位（脚本不会自动新建或全局强挂「阿斯塔利亚同步」）；建议升级至 ${expectedTag} 主世界书，或手动挂载兼容同步书。`
-:'';
-const shouldWarnLegacyBridge= legacyStandaloneBooks.length > 0
-&& !legacyBridgeDisabled
-&&(o.bridgeResult?.mode=== 'legacy_standalone'|| !installedWbSem|| Boolean(expectedWbSem&& compareSemVer(installedWbSem,expectedWbSem) < 0));
-const legacyBridgeWarning= shouldWarnLegacyBridge
-? `检测到旧版独立同步书「${legacyStandaloneBooks.join(' / ')}」正在兼容运行；建议升级至内置同步槽位的 ${expectedTag} 主世界书（升级后可解绑旧同步书）。`
-:'';
+let legacyUpgradeHint= '';
+if (status=== 'matched'&& mergedBaseline&& !legacyBridgeDisabled){
+if (legacyStandaloneBooks.length > 0&&(o.bridgeResult?.mode=== 'legacy_standalone'|| !installedWbSem|| compareSemVer(installedWbSem,expectedWbSem) < 0)){
+legacyUpgradeHint= `当前世界书（${installedWorldbookLabel}）兼容运行；更新至最新世界书 ${expectedTag} 即可消除旧版全局同步书。`;
+} else if (missingMergedSlots){
+legacyUpgradeHint= `当前世界书（${installedWorldbookLabel}）未内置同步槽位；更新至最新世界书 ${expectedTag} 即可消除旧版全局同步书。`;
+}
+}
 let bridgeState= '';
 let bridgeStateLabel= '';
 if (isPendingStandby){
@@ -6080,9 +6097,6 @@ bridgeStateLabel= '未进卡待机';
 } else if (duplicateBridgeBooks.length > 0&& bridgeUnbindError){
 bridgeState= 'unbind_failed';
 bridgeStateLabel= '同步书解绑失败';
-} else if (duplicateBridgeBooks.length > 0){
-bridgeState= 'duplicate_bridge';
-bridgeStateLabel= '新旧同步书并存';
 } else if (mergedSlotsDisabled){
 bridgeState= 'merged_slots_disabled';
 bridgeStateLabel= '合并槽位被禁用';
@@ -6094,10 +6108,10 @@ bridgeState= 'legacy_bridge_disabled';
 bridgeStateLabel= '注入桥接未开启';
 } else if (legacyStandaloneBooks.length > 0){
 bridgeState= 'legacy_standalone';
-bridgeStateLabel= '检测到旧版独立同步书需升级';
+bridgeStateLabel= '旧版独立同步书兼容运行';
 } else if (missingMergedSlots){
 bridgeState= 'missing_merged_slots';
-bridgeStateLabel= '缺少合并槽位需升级';
+bridgeStateLabel= '缺少合并槽位';
 }
 return{
 status,
@@ -6119,9 +6133,10 @@ enabledLoreCount:enabledLore.length,
 bridgeDisabled,
 ...(bridgeState?{bridgeState,bridgeStateLabel}:{}),
 ...(bridgeUnbindError?{bridgeUnbindError}:{}),
-...(duplicateBridgeBooks.length?{duplicateBridgeBooks,duplicateBridgeWarning}:{}),
-...(legacyBridgeWarning?{legacyBridgeBooks:legacyStandaloneBooks,legacyBridgeWarning}:{}),
-...(missingMergedSlotsWarning?{missingMergedSlotsWarning}:{})
+...(duplicateBridgeBooks.length?{duplicateBridgeBooks}:{}),
+...(duplicateBridgeWarning?{duplicateBridgeWarning}:{}),
+...(legacyStandaloneBooks.length?{legacyBridgeBooks:legacyStandaloneBooks}:{}),
+...(legacyUpgradeHint?{legacyUpgradeHint}:{})
 };
 }
 function extractTagsFromJsdelivrPayload(data){
@@ -6337,9 +6352,20 @@ const latestWbDisplay= latestWorldbook
 :(installedWbSem&& expectedWbSem&& compareSemVer(installedWbSem,expectedWbSem) > 0? `${expectedWbSem.tag}（本地更高，兼容）`:expectedWbSem.tag);
 const latestFeDisplay= latestFrontend? latestFrontend.tag:scriptSem.tag;
 const wbLine= `当前世界书：${wbReport.installedWorldbookLabel}（远端版本：${latestWbDisplay}）`;
-const worldbookUpdateHint=(wbReport.status=== 'matched'&& hasWorldbookUpdate&& recommendedWorldbook)
-? `当前世界书（${wbReport.installedWorldbookLabel}）兼容运行；已有新版世界书 ${recommendedWorldbook.tag} 可更新。`
-:'';
+let worldbookUpdateHint= '';
+if (wbReport.status=== 'matched'){
+const targetTag=(recommendedWorldbook&& recommendedWorldbook.tag)|| wbReport.expectedWorldbookTag|| expectedWbSem.tag;
+const mergedBaseline= Boolean(expectedWbSem&& compareSemVer(expectedWbSem,'2.2.4') >= 0);
+if (mergedBaseline&& wbReport.bridgeState=== 'legacy_standalone'&&(hasWorldbookUpdate|| Boolean(wbReport.legacyUpgradeHint))){
+worldbookUpdateHint= `当前世界书（${wbReport.installedWorldbookLabel}）兼容运行；更新至最新世界书 ${targetTag} 即可消除旧版全局同步书。`;
+} else if (mergedBaseline&& wbReport.bridgeState=== 'missing_merged_slots'){
+worldbookUpdateHint= `当前世界书（${wbReport.installedWorldbookLabel}）未内置同步槽位；更新至最新世界书 ${targetTag} 即可消除旧版全局同步书。`;
+} else if (hasWorldbookUpdate&& recommendedWorldbook){
+worldbookUpdateHint= `当前世界书（${wbReport.installedWorldbookLabel}）兼容运行；已有新版世界书 ${recommendedWorldbook.tag} 可更新。`;
+} else if (wbReport.legacyUpgradeHint){
+worldbookUpdateHint= wbReport.legacyUpgradeHint;
+}
+}
 let compatLine= '';
 if (wbReport.status=== 'wb_outdated'&& compatibleFrontend){
 const sameAsRunning= compareSemVer(compatibleFrontend,scriptSem)=== 0;
@@ -12341,11 +12367,14 @@ async function ensureBridgeWorldbookSlots(host,isDomainEnabled= readDomainEnable
 if (!host?.getWorldbook) return{ok:false,bookName:BRIDGE_BOOK_NAME,reason:'no_api'};
 try{
 let globals= null;
+let globalsReadError= '';
 if (typeof host.getGlobalWorldbookNames=== 'function'){
 try{
 const gb= await host.getGlobalWorldbookNames();
 if (Array.isArray(gb)) globals= gb.map(String);
-} catch{}
+} catch (err){
+globalsReadError= err?.message? String(err.message):String(err|| 'read_globals_failed');
+}
 }
 const hasPreScanned= Array.isArray(opts?.scannedRows);
 if (hasPreScanned&& opts.scannedRows.length=== 0){
@@ -12428,19 +12457,39 @@ if (foundVarKeys.size > 0){
 const unboundLegacyBooks= [];
 let lingeringBridgeBooks= [];
 let unbindError= '';
+const activeStandaloneNames= Array.from(new Set(
+standaloneBridgeRows
+.filter(injectionIsRowEnabled)
+.map(r=> String(r._world|| r.world|| '').trim())
+.filter(Boolean)
+));
 if (Array.isArray(globals)){
 const bridgeGlobals= globals.filter(isStandaloneBridgeBookName);
 if (bridgeGlobals.length > 0){
-if (!opts?.readOnly&& typeof host.rebindGlobalWorldbooks=== 'function'){
+if (opts?.readOnly){
+lingeringBridgeBooks= [...bridgeGlobals];
+} else if (typeof host.rebindGlobalWorldbooks=== 'function'){
 try{
 await host.rebindGlobalWorldbooks(globals.filter(n=> !isStandaloneBridgeBookName(n)));
 unboundLegacyBooks.push(...bridgeGlobals);
 } catch (err){
-lingeringBridgeBooks= bridgeGlobals;
+lingeringBridgeBooks= [...bridgeGlobals];
 unbindError= err?.message? String(err.message):String(err|| 'unbind_failed');
 }
 } else{
-lingeringBridgeBooks= bridgeGlobals;
+lingeringBridgeBooks= [...bridgeGlobals];
+unbindError= 'no_api';
+}
+}
+} else if (activeStandaloneNames.length > 0){
+lingeringBridgeBooks= [...activeStandaloneNames];
+if (!opts?.readOnly) unbindError= globalsReadError|| 'no_api';
+}
+if (!opts?.readOnly&& activeStandaloneNames.length > 0){
+for (const name of activeStandaloneNames){
+if (!unboundLegacyBooks.includes(name)&& !lingeringBridgeBooks.includes(name)){
+lingeringBridgeBooks.push(name);
+if (!unbindError) unbindError= 'non_global_binding';
 }
 }
 }
@@ -12453,6 +12502,7 @@ missingSlots.push(slot.varKey);
 }
 }
 const unbindExtras={
+...(opts?.readOnly?{readOnly:true}:{}),
 ...(unboundLegacyBooks.length?{unboundLegacyBooks}:{}),
 ...(lingeringBridgeBooks.length?{lingeringBridgeBooks}:{}),
 ...(unbindError?{unbindError}:{})
@@ -12480,7 +12530,7 @@ return{ok:false,mode:'pending',bookName:BRIDGE_BOOK_NAME,reason:'pending'};
 const standaloneBridgeEntries= standaloneBridgeRows.filter(isBridgeEntry);
 if (standaloneBridgeEntries.length > 0){
 const standaloneBookName= String(standaloneBridgeEntries[0]._world|| standaloneBridgeEntries[0].world|| BRIDGE_BOOK_NAME).trim()|| BRIDGE_BOOK_NAME;
-if (!opts?.readOnly&& standaloneBookName=== BRIDGE_BOOK_NAME&& typeof host.createOrReplaceWorldbook=== 'function'){
+if (!opts?.readOnly&& !opts?.coldStart&& standaloneBookName=== BRIDGE_BOOK_NAME&& typeof host.createOrReplaceWorldbook=== 'function'){
 const entries= worldbookEntries(isDomainEnabled);
 const existing= await Promise.resolve().then(()=> host.getWorldbook(BRIDGE_BOOK_NAME)).catch(()=> null);
 if (Array.isArray(existing)&& existing.length > 0&&(existing.length !== entries.length|| entries.some(entry=> !existing.some(old=>
@@ -12515,11 +12565,13 @@ bookName:standaloneBookName,
 ...(astariaMainBook?{mainBookName:astariaMainBook}:{})
 };
 }
+const bridgeGlobals= Array.isArray(globals)? globals.filter(isStandaloneBridgeBookName):[];
 return{
 ok:false,
 mode:'missing_merged_slots',
 bookName:astariaMainBook|| BRIDGE_BOOK_NAME,
-reason:'missing_merged_slots'
+reason:'missing_merged_slots',
+...(bridgeGlobals.length?{legacyBridgeBooks:bridgeGlobals}:{})
 };
 } catch (error){return{ok:false,bookName:BRIDGE_BOOK_NAME,reason:error.message};}
 }
@@ -22530,7 +22582,12 @@ normalizeCreatureRarity:turnApiNormalizeCreatureRarity,
 registerCatalogFieldSlot,listCatalogFieldSlots,clearCatalogFieldSlots,
 overrideSanctuaryConfig:environmentExtensions.overrideSanctuaryConfig,registerPhenologyProjection:environmentExtensions.registerPhenologyProjection},
 cdn:{getConfig:operations.getCdnConfig,applyUpdate:operations.applyCdnUpdate,disable:operations.disableCdnUpdate,
-getVersionState,checkUpdates:checkVersionUpdates,
+getVersionState,checkUpdates:async force=>{
+if (force){
+try{await syncLatest(true);} catch{}
+}
+return checkVersionUpdates(force);
+},
 getVersionInfo:()=> domainFrozenDto({scriptVersion:SCRIPT_VERSION,worldbookVersion:WORLDBOOK_VERSION,minWorldbookVersion:MIN_WORLDBOOK_VERSION}),
 evaluateVersionState:input=> domainFrozenDto(evaluateUpdateState(input)),
 compareVersions:(left,right)=> compareSemVer(left,right)}
@@ -23508,7 +23565,7 @@ occultHostSynced= true;
 const syncBridgeState= async ()=>{
 const bridgeResult= await syncInjectionBridge({
 scannedRows:STATE.lastScanAt? environment.getScannedRows():undefined,
-readOnly:Boolean(syncOpts?.coldStart)
+coldStart:Boolean(syncOpts?.coldStart)
 });
 if (!isActive()|| revision !== chatRevision) return null;
 const previousBridge= STATE.bridgeResult;
@@ -54101,7 +54158,7 @@ scriptVersion:opts.scriptVersion|| info.scriptVersion|| '',
 worldbookVersion:opts.worldbookVersion|| info.worldbookVersion|| '',
 ...(opts.wbReport?{wbReport:opts.wbReport}:{}),
 ...(opts.remoteReport?{remoteReport:opts.remoteReport}:{})
-})||{remoteOk:false,remoteError:'version-api-unavailable'});
+})||{...(opts.wbReport?{wbReport:opts.wbReport}:{}),remoteOk:false,remoteError:'version-api-unavailable'});
 return{...fallback,remoteOk:false,remoteError:fallback.remoteError|| 'version-api-unavailable'};
 }
 let activeShell= null;
@@ -54213,8 +54270,9 @@ const shortcutState={
 floating:UI.modCodexFloatingBall=== true,tavern:UI.modCodexTavernPortal=== true,
 input:UI.modCodexInputButton !== false
 };
-const wbRep= verState.wbReport||{};
-const verSig= `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState|| ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning|| ''}|${wbRep.missingMergedSlotsWarning|| ''}|${wbRep.legacyBridgeWarning|| ''}|${verState.hasWorldbookUpdate? 1:0}|${verState.worldbookUpdateHint|| ''}|${verState.latestWorldbook? verState.latestWorldbook.raw:''}|${verState.latestFrontend? verState.latestFrontend.raw:''}|${verState.compatibleFrontend? verState.compatibleFrontend.raw:''}|${verState.checkedAt}|${verState.remoteError}`;
+const wbRep= verState.wbReport|| opts.wbReport||{};
+const wbUpdateHint= verState.worldbookUpdateHint|| wbRep.legacyUpgradeHint|| '';
+const verSig= `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState|| ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning|| ''}|${verState.hasWorldbookUpdate? 1:0}|${wbUpdateHint}|${verState.latestWorldbook? verState.latestWorldbook.raw:''}|${verState.latestFrontend? verState.latestFrontend.raw:''}|${verState.compatibleFrontend? verState.compatibleFrontend.raw:''}|${verState.checkedAt}|${verState.remoteError}`;
 const key= `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale|| 1}|${UI.codexW|| 0}x${UI.codexH|| 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency? frequency.preset:''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 const hasMasterDom= Boolean(mp.querySelector&& mp.querySelector('.aw-master-workbench'));
 const activeEl= ownerDoc&& ownerDoc.activeElement;
@@ -54436,9 +54494,7 @@ const wbBadgeCls= wbRep.status=== 'matched'
 :(wbRep.status=== 'wb_outdated'|| wbRep.status=== 'script_outdated'|| wbRep.bridgeState=== 'pending'
 ? 'aw-ver-badge--warn'
 :'aw-ver-badge--err');
-const wbBadgeTxt= wbRep.status=== 'matched'
-?(wbRep.bridgeState=== 'merged_ready'? `✓ ${wbRep.statusLabel} · 合并槽位就绪`:`✓ ${wbRep.statusLabel}`)
-:(wbRep.statusLabel|| '未知');
+const wbBadgeTxt= wbRep.status=== 'matched'? `✓ ${wbRep.statusLabel}`:(wbRep.statusLabel|| '未知');
 const compatSwitchTarget=(wbRep.status=== 'wb_outdated'&& verState.compatibleFrontend&& verState.compatibleFrontend.raw !== curVer)
 ?{ver:verState.compatibleFrontend.raw,label:`切回兼容版 ${verState.compatibleFrontend.tag}`}
 :(verState.hasCompatibleUpdate&& verState.compatibleFrontend
@@ -54475,15 +54531,9 @@ let versionHtml= `<section class="aw-master-card" data-aw-master-card="version">
         </div>
         ${wbRep.detailMessage
 ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>`
-:(verState.worldbookUpdateHint? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(verState.worldbookUpdateHint)}</div>`:'')}
+:(wbUpdateHint? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(wbUpdateHint)}</div>`:'')}
         ${wbRep.duplicateBridgeWarning
 ? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-bridge-dup-warn="1"><span>${esc(wbRep.duplicateBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
-:''}
-        ${wbRep.missingMergedSlotsWarning
-? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-bridge-missing-warn="1"><span>${esc(wbRep.missingMergedSlotsWarning)}</span><button type="button" class="aw-chip" data-aw-bind-legacy-bridge="1">手动挂载兼容同步书</button></div>`
-:''}
-        ${wbRep.legacyBridgeWarning
-? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-legacy-bridge-warn="1"><span>${esc(wbRep.legacyBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
 :''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
@@ -54861,34 +54911,6 @@ UI.cdnStatusMsg= `未能解绑旧同步书${reasonTxt}，请在酒馆世界书�
 } catch (e){
 if (!isActiveContinuation()) return;
 UI.cdnStatusMsg= '解绑失败：' +(e&& e.message? e.message:'请在酒馆世界书设置中手动取消勾选');
-}
-renderMaster(true);
-};
-}
-const bindBridgeBtn= mp.querySelector('[data-aw-bind-legacy-bridge]');
-if (bindBridgeBtn){
-bindBridgeBtn.onclick= async ev=>{
-ev.stopPropagation();
-const bindFn= opts.api?.injection?.bindStandaloneBridgeBook|| opts.bindStandaloneBridgeBook;
-if (typeof bindFn !== 'function'){
-UI.cdnStatusMsg= '当前环境不支持自动创建兼容同步书，建议直接导入新版《世界的世界书》';
-renderMaster(true);
-return;
-}
-try{
-const res= await bindFn();
-if (!isActiveContinuation()) return;
-if (res&& res.ok){
-UI.cdnStatusMsg= `已手动生成并绑定兼容同步书：${res.bookName|| '阿斯塔利亚同步'}`;
-} else if (res&& res.reason=== 'already_merged'){
-UI.cdnStatusMsg= '当前主世界书已内置同步槽位，无需重复挂载独立同步书';
-} else{
-const reasonTxt= res&& res.reason&& res.reason !== 'no_api'? `（${res.reason}）`:'';
-UI.cdnStatusMsg= `未能挂载兼容同步书${reasonTxt}，建议直接导入新版《世界的世界书》`;
-}
-} catch (e){
-if (!isActiveContinuation()) return;
-UI.cdnStatusMsg= '挂载失败：' +(e&& e.message? e.message:'建议直接导入新版《世界的世界书》');
 }
 renderMaster(true);
 };

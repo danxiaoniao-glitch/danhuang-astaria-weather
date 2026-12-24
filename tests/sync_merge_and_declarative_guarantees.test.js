@@ -15,7 +15,7 @@ const {
 } = require('../src/catalog/worldbookTitleCatalog');
 const { createInjectionRegistry, BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT } = require('../src/injectionRegistry');
 const { createDomainRegistry } = require('../src/domainRegistry');
-const { inspectWorldbookCompatibility } = require('../src/versioning');
+const { inspectWorldbookCompatibility, evaluateUpdateState } = require('../src/versioning');
 const { listAvailableWorldbooks } = require('../src/devEditor');
 const { createAuthoringRegistry } = require('../src/authoringRegistry');
 const { poolAdmResolve, poolAdmGuaranteedMode } = require('../src/poolAdmission');
@@ -26,7 +26,6 @@ const { formatWeatherLoreForPrompt } = require('../src/bridge');
 const { computeWorldWeather, createWeatherDomain } = require('../src/engine');
 const { resolveLocation } = require('../src/regions');
 const { bootAstariaWeather } = require('../src/main');
-const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
 
 const ROOT = path.resolve(__dirname, '..');
 const WB_PATH = path.join(ROOT, 'worldbooks', '世界的世界书.json');
@@ -128,19 +127,35 @@ test('Block 1A: merged worldbook mode detects 6 EJS slots in 世界的世界书.
   assert.equal(unbindFailReport.status, 'matched');
   assert.equal(unbindFailReport.bridgeState, 'unbind_failed');
   assert.equal(unbindFailReport.bridgeUnbindError, 'global_settings_locked');
-  assert.match(unbindFailReport.duplicateBridgeWarning, /自动解绑旧独立世界书「阿斯塔利亚同步」失败（global_settings_locked）/);
+  assert.match(unbindFailReport.duplicateBridgeWarning, /自动解绑旧同步书「阿斯塔利亚同步」失败（global_settings_locked）/);
 
-  // Cold-start readOnly mode never calls rebindGlobalWorldbooks even when legacy bridge book lingers
+  // Missing rebindGlobalWorldbooks API also marks unbind_failed (no_api) so UI only prompts on real failure
+  const noApiUnbindRes = await reg.ensureBridgeWorldbookSlots({
+    ...host,
+    getGlobalWorldbookNames: async () => ['世界的世界书', LEGACY_BRIDGE_BOOK_NAME],
+    rebindGlobalWorldbooks: undefined
+  });
+  assert.equal(noApiUnbindRes.ok, true);
+  assert.equal(noApiUnbindRes.mode, 'merged');
+  assert.deepEqual(noApiUnbindRes.lingeringBridgeBooks, [LEGACY_BRIDGE_BOOK_NAME]);
+  assert.equal(noApiUnbindRes.unbindError, 'no_api');
+  const noApiReport = inspectWorldbookCompatibility(mainRows, { bridgeResult: noApiUnbindRes });
+  assert.equal(noApiReport.bridgeState, 'unbind_failed');
+  assert.match(noApiReport.duplicateBridgeWarning, /自动解绑旧同步书「阿斯塔利亚天象同步」失败（当前环境不支持自动修改全局世界书）/);
+
+  // Explicit dry-run probe ({ readOnly: true }) never mutates globals and never emits a premature failure warning
   let coldRebindCalls = 0;
   const coldMergedRes = await reg.ensureBridgeWorldbookSlots({
     ...host,
     getGlobalWorldbookNames: async () => ['世界的世界书', LEGACY_BRIDGE_BOOK_NAME],
     rebindGlobalWorldbooks: async () => { coldRebindCalls++; return true; }
   }, undefined, { readOnly: true });
-  assert.equal(coldRebindCalls, 0, 'readOnly cold-start check must not mutate global worldbook bindings');
+  assert.equal(coldRebindCalls, 0, 'explicit readOnly probe must not mutate global worldbook bindings');
   assert.equal(coldMergedRes.ok, true);
   assert.equal(coldMergedRes.mode, 'merged');
   assert.deepEqual(coldMergedRes.lingeringBridgeBooks, [LEGACY_BRIDGE_BOOK_NAME]);
+  const probeReport = inspectWorldbookCompatibility(mainRows, { bridgeResult: coldMergedRes });
+  assert.equal(probeReport.duplicateBridgeWarning, undefined, 'dry-run probe without unbindError must not flash warning');
 
   // Disabling a required merged slot reports merged_slots_disabled and wb_partial_disabled
   const brokenRows = structuredClone(mainRows);
@@ -243,9 +258,10 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
   const missingMergedReport = inspectWorldbookCompatibility(legacyMainRows, { bridgeResult: missingMergedRes });
   assert.equal(missingMergedReport.status, 'matched', 'v2.2.0 (>= 2.0.0) compatibility judgment preserved');
   assert.equal(missingMergedReport.bridgeState, 'missing_merged_slots');
-  assert.match(missingMergedReport.missingMergedSlotsWarning, /不会自动新建或全局强挂「阿斯塔利亚同步」/);
+  assert.match(missingMergedReport.legacyUpgradeHint, /更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
+  assert.equal(missingMergedReport.duplicateBridgeWarning, undefined);
 
-  // 3. Legacy Astaria worldbook with already-bound standalone sync book: compatible & gentle upgrade prompt, zero writes/rebinds
+  // 3. Legacy Astaria worldbook with already-bound standalone sync book: default untouched, concise single upgrade hint
   books.set(LEGACY_BRIDGE_BOOK_NAME, [
     { uid: 0, name: LEGACY_BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", enabled: true }
   ]);
@@ -265,9 +281,11 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
   ], { bridgeResult: legacyStandaloneRes });
   assert.equal(legacyStandaloneReport.status, 'matched');
   assert.equal(legacyStandaloneReport.bridgeState, 'legacy_standalone');
-  assert.match(legacyStandaloneReport.legacyBridgeWarning, /检测到旧版独立同步书「阿斯塔利亚天象同步」正在兼容运行/);
+  assert.match(legacyStandaloneReport.legacyUpgradeHint, /兼容运行.*更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
+  const legacyEval = evaluateUpdateState({ wbReport: legacyStandaloneReport });
+  assert.match(legacyEval.worldbookUpdateHint, /兼容运行.*更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
 
-  // 4. Explicit manual bind operation creates 阿斯塔利亚同步 and migrates global binding ONLY when explicitly invoked
+  // 4. Explicit programmatic bindStandaloneBridgeBook creates 阿斯塔利亚同步 ONLY when explicitly called
   const manualBindRes = await reg.bindStandaloneBridgeBook(host);
   assert.equal(manualBindRes.ok, true);
   assert.equal(manualBindRes.mode, 'legacy_standalone');
@@ -275,7 +293,7 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
   assert.deepEqual(writes, [BRIDGE_BOOK_NAME]);
   assert.deepEqual(globalBooks, ['旧版世界书', BRIDGE_BOOK_NAME]);
 
-  // Refuses manual standalone bind when main worldbook already has merged EJS slots
+  // Refuses programmatic standalone bind when main worldbook already has merged EJS slots
   const mergedGuardRes = await reg.bindStandaloneBridgeBook({
     ...host,
     getCharWorldbookNames: async () => ({ primary: '世界的世界书', additional: [] }),
@@ -309,7 +327,7 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
   try {
     const { api } = await coldBootHost.AstariaWeather.ready;
     assert.equal(bootWbWrites, 0, 'cold start init() must NEVER call createOrReplaceWorldbook');
-    assert.equal(bootRebinds, 0, 'cold start init() must NEVER call rebindGlobalWorldbooks');
+    assert.equal(bootRebinds, 0, 'cold start init() in lobby must NEVER call rebindGlobalWorldbooks');
     assert.equal(bootScriptWrites, 0, 'cold start init() must NEVER write host script trees');
     const verSt = api.cdn.getVersionState();
     assert.equal(verSt.wbReport.status, 'wb_missing');
@@ -318,70 +336,81 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
     coldBootHost.__astariaWeatherTeardown?.();
   }
 
-  // 6. UI duplicate warning & missing merged slots warning offer explicit manual buttons in Master Control
-  const mergedWithDup = [
-    ...loadRealWorldbookRows(),
-    { uid: 0, name: LEGACY_BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", disable: false, _world: LEGACY_BRIDGE_BOOK_NAME }
-  ];
-  const dupReport = inspectWorldbookCompatibility(mergedWithDup);
-  assert.deepEqual(dupReport.duplicateBridgeBooks, [LEGACY_BRIDGE_BOOK_NAME]);
-  assert.match(dupReport.duplicateBridgeWarning, /解绑旧独立世界书「阿斯塔利亚天象同步」/);
+  // 6. Cold start bootAstariaWeather(init) on NEW merged worldbook silently auto-unbinds leftover global sync book!
+  let mergedBootWrites = 0;
+  let mergedBootGlobals = ['世界的世界书', BRIDGE_BOOK_NAME, LEGACY_BRIDGE_BOOK_NAME];
+  const mergedRealRows = loadRealWorldbookRows();
+  const mergedBootHost = {
+    localStorage: { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
+    getVariables: () => ({}),
+    insertOrAssignVariables: () => {},
+    getCharWorldbookNames: async () => ({ primary: '世界的世界书', additional: [] }),
+    getChatWorldbookName: async () => null,
+    getGlobalWorldbookNames: async () => [...mergedBootGlobals],
+    getWorldbookNames: async () => ['世界的世界书', BRIDGE_BOOK_NAME, LEGACY_BRIDGE_BOOK_NAME],
+    getWorldbook: async name => {
+      if (name === '世界的世界书') return structuredClone(mergedRealRows);
+      if (isStandaloneBridgeBookName(name)) {
+        return [{ uid: 0, name: BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", enabled: true }];
+      }
+      return [];
+    },
+    createOrReplaceWorldbook: async () => { mergedBootWrites++; },
+    rebindGlobalWorldbooks: async next => { mergedBootGlobals = [...next]; return true; },
+    updateScriptTreesWith: async () => {},
+    fetch: async () => ({ ok: false, status: 404 })
+  };
+  bootAstariaWeather(mergedBootHost);
+  try {
+    const { api } = await mergedBootHost.AstariaWeather.ready;
+    assert.equal(mergedBootWrites, 0, 'merged worldbook cold boot never writes any worldbook');
+    assert.deepEqual(mergedBootGlobals, ['世界的世界书'], 'merged worldbook cold boot silently unbinds all legacy global sync books immediately');
+    const verSt = api.cdn.getVersionState();
+    assert.equal(verSt.wbReport.status, 'matched');
+    assert.equal(verSt.wbReport.bridgeState, 'merged_ready');
+    assert.equal(verSt.wbReport.duplicateBridgeWarning, undefined, 'zero duplicate bridge warning after silent auto-unbind');
+    assert.equal(verSt.worldbookUpdateHint, '', 'zero update hint clutter on latest merged worldbook');
+  } finally {
+    mergedBootHost.__astariaWeatherTeardown?.();
+  }
 
-  let unbindCalled = 0;
-  let bindCalled = 0;
-  let currentReport = dupReport;
-  const { JSDOM } = (() => {
-    try { return require('jsdom'); } catch { return { JSDOM: null }; }
-  })();
-  if (JSDOM) {
-    const dom = new JSDOM('<!doctype html><html><body><div id="mp"></div></body></html>');
-    const bodyDiv = dom.window.document.getElementById('mp');
-    const UI = { codexOpen: true, codexDomain: 'master', textFloatFontSize: 15 };
-    const page = createMasterControlCodexPage({
-      getUI: () => UI,
-      getHost: () => dom.window,
-      getOpts: () => ({
-        scriptVersion: '2.2.4',
-        wbReport: currentReport,
-        api: {
-          injection: {
-            unbindLegacyBridgeBooks: async () => {
-              unbindCalled++;
-              return { ok: true, unboundBooks: [LEGACY_BRIDGE_BOOK_NAME] };
-            },
-            bindStandaloneBridgeBook: async () => {
-              bindCalled++;
-              return { ok: true, bookName: BRIDGE_BOOK_NAME };
-            }
-          }
-        }
-      })
-    });
-    const shell = { bodyDiv, headMainDiv: dom.window.document.createElement('div'), filtersDiv: dom.window.document.createElement('div') };
-    try {
-      page.mount(shell);
-      page.render(shell, true);
-      const warnEl = bodyDiv.querySelector('[data-aw-bridge-dup-warn]');
-      const btnEl = bodyDiv.querySelector('[data-aw-unbind-legacy-bridge]');
-      assert.ok(warnEl, 'master page renders duplicate bridge warning');
-      assert.ok(btnEl, 'master page renders explicit unbind button');
-      await btnEl.onclick({ stopPropagation() {} });
-      assert.equal(unbindCalled, 1);
-      assert.match(UI.cdnStatusMsg, /已从全局世界书解绑：阿斯塔利亚天象同步/);
-
-      currentReport = missingMergedReport;
-      page.render(shell, true);
-      const missingWarnEl = bodyDiv.querySelector('[data-aw-bridge-missing-warn]');
-      const bindBtnEl = bodyDiv.querySelector('[data-aw-bind-legacy-bridge]');
-      assert.ok(missingWarnEl, 'master page renders missing merged slots upgrade hint');
-      assert.ok(bindBtnEl, 'master page renders explicit manual bind button');
-      await bindBtnEl.onclick({ stopPropagation() {} });
-      assert.equal(bindCalled, 1);
-      assert.match(UI.cdnStatusMsg, /已手动生成并绑定兼容同步书：阿斯塔利亚同步/);
-    } finally {
-      page.destroy?.();
-      dom.window.close();
-    }
+  // 7. Cold start bootAstariaWeather(init) on LEGACY worldbook + global sync book leaves globals untouched
+  let legacyBootWrites = 0;
+  let legacyBootRebinds = 0;
+  let legacyBootGlobals = ['旧版世界书', BRIDGE_BOOK_NAME];
+  const legacyBootHost = {
+    localStorage: { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
+    getVariables: () => ({}),
+    insertOrAssignVariables: () => {},
+    getCharWorldbookNames: async () => ({ primary: '旧版世界书', additional: [] }),
+    getChatWorldbookName: async () => null,
+    getGlobalWorldbookNames: async () => [...legacyBootGlobals],
+    getWorldbookNames: async () => ['旧版世界书', BRIDGE_BOOK_NAME],
+    getWorldbook: async name => {
+      if (name === '旧版世界书') return structuredClone(legacyMainRows);
+      if (name === BRIDGE_BOOK_NAME) {
+        return [{ uid: 0, name: BRIDGE_ENTRY_NAME, content: "<%- getLocalVar('astaria_weather_inject') %>", enabled: true }];
+      }
+      return [];
+    },
+    createOrReplaceWorldbook: async () => { legacyBootWrites++; },
+    rebindGlobalWorldbooks: async next => { legacyBootRebinds++; legacyBootGlobals = [...next]; return true; },
+    updateScriptTreesWith: async () => {},
+    fetch: async () => ({ ok: false, status: 404 })
+  };
+  bootAstariaWeather(legacyBootHost);
+  try {
+    const { api } = await legacyBootHost.AstariaWeather.ready;
+    assert.equal(legacyBootWrites, 0, 'legacy worldbook cold boot never writes any worldbook');
+    assert.equal(legacyBootRebinds, 0, 'legacy worldbook cold boot leaves existing global sync book untouched');
+    assert.deepEqual(legacyBootGlobals, ['旧版世界书', BRIDGE_BOOK_NAME]);
+    const verSt = api.cdn.getVersionState();
+    assert.equal(verSt.wbReport.status, 'matched');
+    assert.equal(verSt.wbReport.bridgeState, 'legacy_standalone');
+    assert.equal(verSt.wbReport.duplicateBridgeWarning, undefined);
+    assert.match(verSt.worldbookUpdateHint, /兼容运行.*更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
+  } finally {
+    legacyBootHost.__astariaWeatherTeardown?.();
   }
 });
 

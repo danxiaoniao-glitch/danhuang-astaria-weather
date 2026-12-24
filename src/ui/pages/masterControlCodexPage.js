@@ -145,7 +145,7 @@ function createMasterControlCodexPage(ctx) {
       worldbookVersion: opts.worldbookVersion || info.worldbookVersion || '',
       ...(opts.wbReport ? { wbReport: opts.wbReport } : {}),
       ...(opts.remoteReport ? { remoteReport: opts.remoteReport } : {})
-    }) || { remoteOk: false, remoteError: 'version-api-unavailable' });
+    }) || { ...(opts.wbReport ? { wbReport: opts.wbReport } : {}), remoteOk: false, remoteError: 'version-api-unavailable' });
     return { ...fallback, remoteOk: false, remoteError: fallback.remoteError || 'version-api-unavailable' };
   }
 
@@ -260,8 +260,9 @@ function createMasterControlCodexPage(ctx) {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
       input: UI.modCodexInputButton !== false
     };
-    const wbRep = verState.wbReport || {};
-    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState || ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${wbRep.missingMergedSlotsWarning || ''}|${wbRep.legacyBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${verState.worldbookUpdateHint || ''}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const wbRep = verState.wbReport || opts.wbReport || {};
+    const wbUpdateHint = verState.worldbookUpdateHint || wbRep.legacyUpgradeHint || '';
+    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState || ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${wbUpdateHint}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
     const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
@@ -493,9 +494,7 @@ function createMasterControlCodexPage(ctx) {
       : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' || wbRep.bridgeState === 'pending'
         ? 'aw-ver-badge--warn'
         : 'aw-ver-badge--err');
-    const wbBadgeTxt = wbRep.status === 'matched'
-      ? (wbRep.bridgeState === 'merged_ready' ? `✓ ${wbRep.statusLabel} · 合并槽位就绪` : `✓ ${wbRep.statusLabel}`)
-      : (wbRep.statusLabel || '未知');
+    const wbBadgeTxt = wbRep.status === 'matched' ? `✓ ${wbRep.statusLabel}` : (wbRep.statusLabel || '未知');
     const compatSwitchTarget = (wbRep.status === 'wb_outdated' && verState.compatibleFrontend && verState.compatibleFrontend.raw !== curVer)
       ? { ver: verState.compatibleFrontend.raw, label: `切回兼容版 ${verState.compatibleFrontend.tag}` }
       : (verState.hasCompatibleUpdate && verState.compatibleFrontend
@@ -533,15 +532,9 @@ function createMasterControlCodexPage(ctx) {
         </div>
         ${wbRep.detailMessage
           ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>`
-          : (verState.worldbookUpdateHint ? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(verState.worldbookUpdateHint)}</div>` : '')}
+          : (wbUpdateHint ? `<div class="aw-ver-hint" data-aw-wb-update-hint="1">${esc(wbUpdateHint)}</div>` : '')}
         ${wbRep.duplicateBridgeWarning
           ? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-bridge-dup-warn="1"><span>${esc(wbRep.duplicateBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
-          : ''}
-        ${wbRep.missingMergedSlotsWarning
-          ? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-bridge-missing-warn="1"><span>${esc(wbRep.missingMergedSlotsWarning)}</span><button type="button" class="aw-chip" data-aw-bind-legacy-bridge="1">手动挂载兼容同步书</button></div>`
-          : ''}
-        ${wbRep.legacyBridgeWarning
-          ? `<div class="aw-ver-hint aw-ver-hint--action" data-aw-legacy-bridge-warn="1"><span>${esc(wbRep.legacyBridgeWarning)}</span><button type="button" class="aw-chip" data-aw-unbind-legacy-bridge="1">解绑旧同步书</button></div>`
           : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
@@ -933,34 +926,6 @@ function createMasterControlCodexPage(ctx) {
         } catch (e) {
           if (!isActiveContinuation()) return;
           UI.cdnStatusMsg = '解绑失败：' + (e && e.message ? e.message : '请在酒馆世界书设置中手动取消勾选');
-        }
-        renderMaster(true);
-      };
-    }
-    const bindBridgeBtn = mp.querySelector('[data-aw-bind-legacy-bridge]');
-    if (bindBridgeBtn) {
-      bindBridgeBtn.onclick = async ev => {
-        ev.stopPropagation();
-        const bindFn = opts.api?.injection?.bindStandaloneBridgeBook || opts.bindStandaloneBridgeBook;
-        if (typeof bindFn !== 'function') {
-          UI.cdnStatusMsg = '当前环境不支持自动创建兼容同步书，建议直接导入新版《世界的世界书》';
-          renderMaster(true);
-          return;
-        }
-        try {
-          const res = await bindFn();
-          if (!isActiveContinuation()) return;
-          if (res && res.ok) {
-            UI.cdnStatusMsg = `已手动生成并绑定兼容同步书：${res.bookName || '阿斯塔利亚同步'}`;
-          } else if (res && res.reason === 'already_merged') {
-            UI.cdnStatusMsg = '当前主世界书已内置同步槽位，无需重复挂载独立同步书';
-          } else {
-            const reasonTxt = res && res.reason && res.reason !== 'no_api' ? `（${res.reason}）` : '';
-            UI.cdnStatusMsg = `未能挂载兼容同步书${reasonTxt}，建议直接导入新版《世界的世界书》`;
-          }
-        } catch (e) {
-          if (!isActiveContinuation()) return;
-          UI.cdnStatusMsg = '挂载失败：' + (e && e.message ? e.message : '建议直接导入新版《世界的世界书》');
         }
         renderMaster(true);
       };
