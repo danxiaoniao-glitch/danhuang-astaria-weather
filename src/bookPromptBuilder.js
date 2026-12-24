@@ -1,5 +1,5 @@
 const { getBookIssueStatus, bookCatalogContentMode, bookCatalogHasReadingGain, selectBookBinding } = require('./bookCatalog');
-const { readVisibleDossierText } = require('./dossierParser');
+const { readVisibleDossierText, matchAcquiredLoreEntries } = require('./dossierParser');
 
 const BOOK_POOL_READ_TAG_RE = /<world_book_read\b[^>]*>([\s\S]*?)<\/world_book_read\s*>|&lt;world_book_read\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_read\s*&gt;/gi;
 const BOOK_POOL_ESCAPED_HIDDEN_RE = /&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
@@ -78,31 +78,6 @@ function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v =>
   return `首次阅读收获：${gain}（未实际翻阅勿用；严禁越权直写宿主 stat_data 变量）`;
 }
 
-function bookPoolInventoryMatchedEntries(books, inventoryItems) {
-  const rows = Array.isArray(books) ? books : [];
-  const inventory = Array.isArray(inventoryItems) ? inventoryItems : [];
-  if (!rows.length || !inventory.length) return [];
-  const invRawSet = new Set();
-  const invNormSet = new Set();
-  for (const item of inventory) {
-    const raw = String(item || '').trim();
-    if (!raw) continue;
-    invRawSet.add(raw);
-    const norm = bookPoolNormalizeTitleKey(raw);
-    if (norm) invNormSet.add(norm);
-  }
-  if (!invRawSet.size && !invNormSet.size) return [];
-  const out = [];
-  for (const entry of rows) {
-    if (!entry || entry.disabled || entry.enabled === false) continue;
-    const names = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
-    if (names.some(n => invRawSet.has(n) || invNormSet.has(bookPoolNormalizeTitleKey(n)))) {
-      out.push(entry);
-    }
-  }
-  return out;
-}
-
 function bookPoolIsEntryOwned(entry, { journalState, inventoryItems } = {}) {
   if (!entry || !entry.id) return false;
   const id = String(entry.id);
@@ -113,7 +88,7 @@ function bookPoolIsEntryOwned(entry, { journalState, inventoryItems } = {}) {
   )) {
     return true;
   }
-  return bookPoolInventoryMatchedEntries([entry], inventoryItems).length > 0;
+  return matchAcquiredLoreEntries(inventoryItems, [entry], { domain: 'book' }).length > 0;
 }
 
 function bookPoolHasDirectTermMention(rawText, entry) {
@@ -490,7 +465,6 @@ module.exports = {
   bookPoolIsPeriodical,
   bookPoolNormalizeTitleKey,
   bookPoolIsEntryReadEligibleType,
-  bookPoolInventoryMatchedEntries,
   bookPoolHasDirectTermMention,
   bookPoolParseReadTags,
   bookPoolFindEntry,

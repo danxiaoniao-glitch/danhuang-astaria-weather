@@ -582,7 +582,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         result = domainFrozenDto({ ...result, ...(result.view.companion ? { companion: result.view.companion } : {}) });
       }
       let journalState = state;
-      if (spec.persistence?.storageMode === 'namespaced' && turnCtx.allowCollect
+      const canCollectSpec = turnCtx.allowCollect
+        || (turnCtx.allowInventoryCollect && (has(spec, 'resourceDisclosure') || has(spec, 'bookShop')));
+      if (spec.persistence?.storageMode === 'namespaced' && canCollectSpec
           && policy.enabled && !silent && Number.isSafeInteger(turnCtx.msgId)) {
         const additions = spec.collectTurnEvents?.({ turnCtx, evalResult: result, journalState, catalog, commitDelivery, poolPolicy: policy });
         if (additions?.length) {

@@ -1162,11 +1162,21 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     if (state.enabled && collect && assistant && latest === assistant) {
       for (const entry of memoStorageBracketedLoreEntries(prose, state.entries, bracketSpec)) meet(entry);
     }
-    if (state.enabled && collect && Number.isSafeInteger(msgId) && msgId >= 0) {
-      const cardItems = assistant && latest === assistant
+    if (state.enabled && (collect || turnCtx.allowInventoryCollect) && Number.isSafeInteger(msgId) && msgId >= 0) {
+      const invItems = turnCtx.statData?.inventoryItems || [];
+      const cardItems = collect && assistant && latest === assistant
         ? extractAcquiredItemsFromMessage(assistant.message ?? assistant.mes ?? '')
         : [];
-      const rawAcquired = [...(turnCtx.statData?.inventoryItems || []), ...cardItems];
+      if (invItems.length) {
+        for (const hit of matchAcquiredLoreEntries(invItems, state.entries, { domain: 'creature', exactCatalogNames: turnCtx.exactCatalogNames })) {
+          const hasAppFrag = !Array.isArray(hit.fragments) || !hit.fragments.length || hit.fragments.some(f => f.key === 'appearance');
+          const needsApp = hasAppFrag && !creatureLitKeys(journal.fragmentLights[hit.codexId]).includes('appearance');
+          if ((!journal.unlocked[hit.codexId]?.imageUnmasked || needsApp) && !events.some(row => row.op === 'acquire' && row.id === hit.codexId)) {
+            events.push({ op: 'acquire', id: hit.codexId, floor: msgId });
+          }
+        }
+      }
+      const rawAcquired = [...invItems, ...cardItems];
       if (rawAcquired.length) {
         const dropEntries = [];
         for (const entry of state.entries) {
@@ -1177,7 +1187,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
             dropEntries.push({ name: fragment.name, entry, fragment });
           }
         }
-        for (const hit of matchAcquiredLoreEntries(rawAcquired, dropEntries)) {
+        for (const hit of matchAcquiredLoreEntries(rawAcquired, dropEntries, { domain: 'material', exactCatalogNames: turnCtx.exactCatalogNames })) {
           events.push({ op: 'on', id: hit.entry.codexId, key: hit.fragment.key, floor: msgId });
         }
       }

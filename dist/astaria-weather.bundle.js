@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-dec89a51';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-c30d1323';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -5270,18 +5270,53 @@ const DOSSIER_ITEM_MENU_HEADER_RE= /^(?:菜单|商品菜单|价目表|酒水单|
 const DOSSIER_ITEM_NON_RESOURCE_CARD_RE= /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地|法术|契约)|\b类型\s*[:：]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地)/u;
 const DOSSIER_ITEM_RESOURCE_BADGE_RE= /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:材料|消耗品|道具|植物|草药|药材|矿石|素材|炼金素材|生物材料|元素材料|炼金|战利品|杂物|藏品|书籍|典籍)/u;
 const DOSSIER_ITEM_STAT_NOISE_RE= /(?:伤害|检定|修正|先攻|属性|层级|回合|范围|面积|卧室|房间|集群|目标|基础DC|最终DC|威力|防御|闪避|经验|报酬|叙事技巧|电影剪辑)/u;
+const DOSSIER_ITEM_DISQUALIFIED_PAREN_RE= /(?:仿本|仿品|仿制|伪本|伪作|假货|赝品|残页|残片|碎页|碎片|断页|书页|拓片|节选|玩偶|雕像|木雕|石雕|泥塑|模型|标本|画像|绘卷|挂画|图纸|配方|皮毛|毛皮|兽皮|鳞片|牙齿|獠牙|兽角|骨头|骨骼|肉块|尸体|残骸|结晶|凝胶|粘液|毒囊|魔核)/u;
+const DOSSIER_ITEM_TRAILING_QTY_RE= /\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|棵|片|枚|颗|块|团|瓶|罐|支|根|丛|束|滴|克|两|斤|个|件|本|册|卷|部|捆|包|袋|盒|箱|只|头|匹|条|尾))?\s*$/u;
+const DOSSIER_ITEM_TRAILING_PAREN_RE= /\s*(?:（([^）]{1,18})）|\(([^)]{1,18})\))\s*$/u;
+const DOSSIER_ITEM_QUOTE_PAIRS= [
+['《','》'],['〈','〉'],['「','」'],['『','』'],['【','】'],
+['[',']'],['“','”'],['‘','’'],['"','"'],["'","'"],['༺','༻']
+];
+const DOSSIER_ITEM_BOOK_GUILLEMET_RE= /[《〈][^》〉]+[》〉]/u;
+const DOSSIER_ITEM_LEADING_COUNT_RE= /^[一二三四五六七八九十两\d]+[只头匹条尾本册卷部株朵棵颗枚团份瓶罐袋盒箱个件]/u;
+const DOSSIER_ITEM_NEGATIVE_PREFIX_RE= /^(?:伪|假|仿|赝|人造|克制|反|论|评)|(?:赝品|盗版|山寨|仿制|仿本|仿品|伪本|伪作|假货|假冒|玩具|玩偶|毛绒|木雕|石雕|泥塑|纸折|标本|画像|画中|绘有|印有|并非|不是|关于|记载|讨伐|猎杀|饲养|驯养|导读|译注|残页|残片|碎页|碎片)/u;
+const DOSSIER_ITEM_CREATURE_DEAD_PREFIX_RE= /^(?:烤|炖|煮|炸|煎|熏|腌|卤|酱)|(?:风干|晒干|死掉|死去|死亡|烤制|熏制|腌制)/u;
+function dossierStripBalancedOuterQuotes(text){
+let s= String(text?? '').trim();
+let changed= true;
+while (changed&& s.length >= 2){
+changed= false;
+for (const [open,close] of DOSSIER_ITEM_QUOTE_PAIRS){
+if (s.startsWith(open)&& s.endsWith(close)){
+const inner= s.slice(open.length,s.length - close.length);
+if (open=== close|| !inner.includes(close)){
+s= inner.trim();
+changed= true;
+break;
+}
+}
+}
+}
+return s;
+}
 function normalizeAcquiredItemKey(raw){
 let s= String(raw?? '').normalize('NFKC').trim();
 if (!s) return '';
-s= s
-.replace(/^(?:【?(?:获得(?:物品|材料|道具|战利品)?|战利品|采集所得|物品名称|物品|名称)】?\s*[:：]\s*)/u,'')
-.replace(/^[《〈「『【\[("'“‘༺]+|[》〉」』】\]"'”’༻]+$/gu,'')
-.replace(/\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册|捆|包|袋|盒|箱|只|条))?\s*$/u,'')
-.replace(/\s*(?:（[^）]{1,18}）|\([^)]{1,18}\))\s*$/u,'')
-.replace(/\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册|捆|包|袋|盒|箱|只|条))?\s*$/u,'')
-.replace(/^[《〈「『【\[("'“‘༺]+|[》〉」』】\]"'”’༻]+$/gu,'')
-.replace(/[\u3000\s]+/g,' ')
-.trim();
+s= s.replace(/^(?:【?(?:获得(?:物品|材料|道具|战利品)?|战利品|采集所得|物品名称|物品|名称)】?\s*[:：]\s*)/u,'').trim();
+for (let pass= 0;pass < 3;pass++){
+const before= s;
+s= dossierStripBalancedOuterQuotes(s);
+s= s.replace(DOSSIER_ITEM_TRAILING_QTY_RE,'').trim();
+const parenMatch= DOSSIER_ITEM_TRAILING_PAREN_RE.exec(s);
+if (parenMatch){
+const inner=(parenMatch[1]?? parenMatch[2]?? '').trim();
+if (!DOSSIER_ITEM_DISQUALIFIED_PAREN_RE.test(inner)){
+s= s.slice(0,parenMatch.index).trim();
+}
+}
+if (s=== before) break;
+}
+s= dossierStripBalancedOuterQuotes(s).replace(/[\u3000\s]+/g,' ').trim();
 if (!s|| /^(?:无|空|暂无|空无|未知|none|null|undefined|\$__META_EXTENSIBLE__\$)$/iu.test(s)) return '';
 return s;
 }
@@ -5364,7 +5399,7 @@ if (!Array.isArray(ops)) continue;
 for (const opObj of ops){
 const op= String(opObj?.op|| '').toLowerCase();
 if (!['insert','add','replace','delta'].includes(op)) continue;
-const pathMatch= /^\/(?:主角\/)?(?:背包|物品)\/([^/]+)(?:\/(数量|count|quantity))?$/u.exec(String(opObj?.path|| ''));
+const pathMatch= /^\/(?:主角\/)?(?:背包|物品|物品栏)\/([^/]+)(?:\/(数量|count|quantity))?$/u.exec(String(opObj?.path|| ''));
 if (!pathMatch) continue;
 const itemKey= pathMatch[1].replace(/~1/g,'/').replace(/~0/g,'~').trim();
 const countField= pathMatch[2]|| '';
@@ -5460,22 +5495,58 @@ collected.push(...dossierParserExtractPatchItems(block));
 }
 return [...new Set(collected.filter(Boolean))];
 }
-function matchAcquiredLoreEntries(rawItemNames,entries){
+function dossierIsValidAcquiredPrefix(prefix,targetLen,{domain= '',hasQuoteBoundary= false}={}){
+const clean= String(prefix?? '').trim();
+if (!clean) return false;
+if (DOSSIER_ITEM_NEGATIVE_PREFIX_RE.test(clean)) return false;
+if (domain=== 'creature'&& DOSSIER_ITEM_CREATURE_DEAD_PREFIX_RE.test(clean)) return false;
+const rest= clean.replace(DOSSIER_ITEM_LEADING_COUNT_RE,'').trim();
+if (!rest) return true;
+if (DOSSIER_ITEM_NEGATIVE_PREFIX_RE.test(rest)) return false;
+if (domain=== 'creature'&& DOSSIER_ITEM_CREATURE_DEAD_PREFIX_RE.test(rest)) return false;
+if (targetLen <= 1) return false;
+if (targetLen=== 2&& !hasQuoteBoundary){
+return /^[\u4e00-\u9fff]{1,5}的$/u.test(rest);
+}
+return /^[\u4e00-\u9fff]{1,6}[的之]?$/u.test(rest);
+}
+function buildExactCatalogNames(entryGroups){
+const set= new Set();
+for (const group of (Array.isArray(entryGroups)? entryGroups:[])){
+for (const entry of (Array.isArray(group)? group:[])){
+if (!entry?.name|| entry.disabled|| entry.enabled=== false) continue;
+const normName= normalizeAcquiredItemKey(entry.name);
+if (normName) set.add(normName);
+for (const alias of (Array.isArray(entry.aliases)? entry.aliases:[])){
+const normAlias= normalizeAcquiredItemKey(alias);
+if (normAlias) set.add(normAlias);
+}
+}
+}
+return [...set];
+}
+function matchAcquiredLoreEntries(rawItemNames,entries,opts={}){
 const names= Array.isArray(rawItemNames)? rawItemNames:[];
 const list= Array.isArray(entries)? entries:[];
 if (!names.length|| !list.length) return [];
+const domain= typeof opts?.domain=== 'string'? opts.domain:'';
+const exactSet= opts?.exactCatalogNames instanceof Set
+? opts.exactCatalogNames
+:Array.isArray(opts?.exactCatalogNames)&& opts.exactCatalogNames.length
+? new Set(opts.exactCatalogNames.map(normalizeAcquiredItemKey).filter(Boolean))
+:null;
 const aliasMap= new Map();
 const canonicalMap= new Map();
 const suffixList= [];
 for (const entry of list){
-if (!entry?.name|| entry.disabled) continue;
+if (!entry?.name|| entry.disabled|| entry.enabled=== false) continue;
 for (const alias of (Array.isArray(entry.aliases)? entry.aliases:[])){
 const normAlias= normalizeAcquiredItemKey(alias);
 if (!normAlias) continue;
 if (!aliasMap.has(normAlias)) aliasMap.set(normAlias,[]);
 aliasMap.get(normAlias).push(entry);
 const glyphLen= Array.from(normAlias).length;
-if (glyphLen >= 3&& /^[\u4e00-\u9fff·•]+$/u.test(normAlias)){
+if (glyphLen >= 2&& /^[\u4e00-\u9fff·•]+$/u.test(normAlias)){
 suffixList.push({key:normAlias,len:glyphLen,entry});
 }
 }
@@ -5484,7 +5555,7 @@ if (!normName) continue;
 if (!canonicalMap.has(normName)) canonicalMap.set(normName,[]);
 canonicalMap.get(normName).push(entry);
 const glyphLen= Array.from(normName).length;
-if (glyphLen >= 3&& /^[\u4e00-\u9fff·•]+$/u.test(normName)){
+if (glyphLen >= 2&& /^[\u4e00-\u9fff·•]+$/u.test(normName)){
 suffixList.push({key:normName,len:glyphLen,entry});
 }
 }
@@ -5498,11 +5569,41 @@ matched.push(entry);
 }
 };
 for (const raw of names){
-const norm= normalizeAcquiredItemKey(raw);
+const rawStr= String(raw?? '').normalize('NFKC').trim();
+if (!rawStr) continue;
+const hadBookGuillemet= DOSSIER_ITEM_BOOK_GUILLEMET_RE.test(rawStr);
+const norm= normalizeAcquiredItemKey(rawStr);
 if (!norm) continue;
 const exactHits= canonicalMap.get(norm)|| aliasMap.get(norm);
 if (exactHits?.length){
+if (!hadBookGuillemet|| !domain|| domain=== 'book'){
 exactHits.forEach(addEntry);
+} else{
+for (const entry of exactHits){
+if (!entry?.domain|| entry.domain=== 'book'|| !rawStr.startsWith('《')&& !rawStr.startsWith('〈')){
+addEntry(entry);
+}
+}
+}
+continue;
+}
+if (exactSet?.has(norm)) continue;
+if (hadBookGuillemet&& domain&& domain !== 'book') continue;
+const quotedMatch= /^([^《〈「『【\]]+?)[《〈「『【]([^》〉」』】]+)[》〉」』】]$/u.exec(norm);
+if (quotedMatch){
+const qPrefix= quotedMatch[1].trim();
+const qCore= normalizeAcquiredItemKey(quotedMatch[2]);
+const qHits= qCore?(canonicalMap.get(qCore)|| aliasMap.get(qCore)):null;
+if (qHits?.length){
+const qLen= Array.from(qCore).length;
+for (const entry of qHits){
+const effDomain= domain|| entry?.domain|| '';
+if (hadBookGuillemet&& effDomain&& effDomain !== 'book') continue;
+if (dossierIsValidAcquiredPrefix(qPrefix,qLen,{domain:effDomain,hasQuoteBoundary:true})){
+addEntry(entry);
+}
+}
+}
 continue;
 }
 let bestLen= 0;
@@ -5510,9 +5611,10 @@ const bestEntries= new Set();
 for (const cand of suffixList){
 if (bestLen > 0&& cand.len < bestLen) break;
 if (norm.length <= cand.key.length|| !norm.endsWith(cand.key)) continue;
+const effDomain= domain|| cand.entry?.domain|| '';
+if (hadBookGuillemet&& effDomain&& effDomain !== 'book') continue;
 const prefix= norm.slice(0,norm.length - cand.key.length);
-if (!/^[\u4e00-\u9fff]{1,5}的?$/u.test(prefix)) continue;
-if (/^(?:伪|假|仿|仿制|人造|并非|不是|克制|反)/u.test(prefix)) continue;
+if (!dossierIsValidAcquiredPrefix(prefix,cand.len,{domain:effDomain,hasQuoteBoundary:false})) continue;
 bestLen= cand.len;
 bestEntries.add(cand.entry);
 }
@@ -9899,7 +10001,7 @@ if (!discovered(card)){delete unlocked[card];delete fragmentLights[card];}
 continue;
 }
 const entry= index.get(id);
-if (!entry|| !['wake','near','meet','books_info','on','off'].includes(op)) continue;
+if (!entry|| !['wake','near','meet','acquire','books_info','on','off'].includes(op)) continue;
 if (op=== 'books_info'&& !entry.fragments.some(fragment=> fragment.key=== key)) continue;
 const lights= fragmentLights[id]||={manual:{},encounter:{}};
 if (op=== 'near'|| op=== 'meet'){
@@ -9907,6 +10009,11 @@ if (op=== 'meet'&& encountered.has(id)) continue;
 encountered.add(id);
 for (const{key:field} of entry.fragments){
 if (CREATURE_BASE_FRAGMENT_KEYS.includes(field)) lights.encounter[field]??= floor;
+}
+} else if (op=== 'acquire'){
+woken.add(id);
+if (!Array.isArray(entry.fragments)|| !entry.fragments.length|| entry.fragments.some(fragment=> fragment.key=== 'appearance')){
+lights.encounter.appearance??= floor;
 }
 } else if (op=== 'wake'){
 woken.add(id);
@@ -9922,7 +10029,7 @@ continue;
 lights.manual[key]??= floor;
 }
 const card= unlocked[id]||={msgId:floor,imageUnmasked:false};
-if (op=== 'near'|| op=== 'meet'||((op=== 'books_info'|| op=== 'on')&& key=== 'appearance')) card.imageUnmasked= true;
+if (op=== 'near'|| op=== 'meet'|| op=== 'acquire'||((op=== 'books_info'|| op=== 'on')&& key=== 'appearance')) card.imageUnmasked= true;
 }
 return{fragmentLights,unlocked,encountered,woken:[...woken],fragmentMode,playerTierOverride};
 }
@@ -9938,7 +10045,13 @@ const card= state[event.id]||={unlockedFloor:null,imageUnmaskedFloor:null,sectio
 const floor= Number(event.floor);
 const op= normalizeCreatureJournalOp(event.op);
 if (op=== 'appear') card.worldAppearFloors.push(floor);
-if (['wake','near','meet'].includes(op)) card.unlockedFloor??= floor;
+if (['wake','near','meet','acquire'].includes(op)) card.unlockedFloor??= floor;
+if (op=== 'acquire'){
+card.imageUnmaskedFloor??= floor;
+if (!Array.isArray(entry.fragments)|| !entry.fragments.length|| entry.fragments.some(fragment=> fragment.key=== 'appearance')){
+card.sectionFloors.appearance??= floor;
+}
+}
 if (op=== 'near'|| op=== 'meet'){
 card.imageUnmaskedFloor??= floor;
 for (const fragment of entry.fragments|| []){
@@ -16043,11 +16156,21 @@ if (tagged.length) journal= replayCreatureJournal(events,state.entries);
 if (state.enabled&& collect&& assistant&& latest=== assistant){
 for (const entry of memoStorageBracketedLoreEntries(prose,state.entries,bracketSpec)) meet(entry);
 }
-if (state.enabled&& collect&& Number.isSafeInteger(msgId)&& msgId >= 0){
-const cardItems= assistant&& latest=== assistant
+if (state.enabled&&(collect|| turnCtx.allowInventoryCollect)&& Number.isSafeInteger(msgId)&& msgId >= 0){
+const invItems= turnCtx.statData?.inventoryItems|| [];
+const cardItems= collect&& assistant&& latest=== assistant
 ? extractAcquiredItemsFromMessage(assistant.message?? assistant.mes?? '')
 :[];
-const rawAcquired= [...(turnCtx.statData?.inventoryItems|| []),...cardItems];
+if (invItems.length){
+for (const hit of matchAcquiredLoreEntries(invItems,state.entries,{domain:'creature',exactCatalogNames:turnCtx.exactCatalogNames})){
+const hasAppFrag= !Array.isArray(hit.fragments)|| !hit.fragments.length|| hit.fragments.some(f=> f.key=== 'appearance');
+const needsApp= hasAppFrag&& !creatureLitKeys(journal.fragmentLights[hit.codexId]).includes('appearance');
+if ((!journal.unlocked[hit.codexId]?.imageUnmasked|| needsApp)&& !events.some(row=> row.op=== 'acquire'&& row.id=== hit.codexId)){
+events.push({op:'acquire',id:hit.codexId,floor:msgId});
+}
+}
+}
+const rawAcquired= [...invItems,...cardItems];
 if (rawAcquired.length){
 const dropEntries= [];
 for (const entry of state.entries){
@@ -16058,7 +16181,7 @@ if (fragment.group !== 'drop'|| !fragment.name|| lit.includes(fragment.key)) con
 dropEntries.push({name:fragment.name,entry,fragment});
 }
 }
-for (const hit of matchAcquiredLoreEntries(rawAcquired,dropEntries)){
+for (const hit of matchAcquiredLoreEntries(rawAcquired,dropEntries,{domain:'material',exactCatalogNames:turnCtx.exactCatalogNames})){
 events.push({op:'on',id:hit.entry.codexId,key:hit.fragment.key,floor:msgId});
 }
 }
@@ -17023,22 +17146,23 @@ return rows;
 },
 collectTurnEvents({turnCtx,evalResult,catalog,journalState,commitDelivery,poolPolicy={}}){
 if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
-const plantOn= poolPolicy.plantEnabled !== false;
-const materialOn= poolPolicy.materialEnabled !== false;
+const invOnly= turnCtx?.allowCollect=== false&& Boolean(turnCtx?.allowInventoryCollect);
+if (turnCtx?.allowCollect=== false&& !invOnly) return [];
+const plantOn= poolPolicy.plantEnabled !== false,materialOn= poolPolicy.materialEnabled !== false;
 if (!plantOn&& !materialOn) return [];
-const rows= Array.isArray(evalResult?.pickedIds)? evalResult.pickedIds:
-(Array.isArray(evalResult?.all)? evalResult.all.filter(row=> row?.picked|| row?.selected).map(row=> row.id):[]);
+const rows= !invOnly&& Array.isArray(evalResult?.pickedIds)? evalResult.pickedIds:
+(!invOnly&& Array.isArray(evalResult?.all)? evalResult.all.filter(row=> row?.picked|| row?.selected).map(row=> row.id):[]);
 const entries=(catalog?.all|| []).filter(entry=>(entry?.subkind=== 'plant'? plantOn:materialOn));
 const plantIdSet= new Set((catalog?.plants|| []).map(entry=> floraMaterialEntryId(entry,'plant')));
-const latest= turnCtx.chat?.at(-1);
+const latest= invOnly? null:turnCtx.chat?.at(-1);
 const rawLatest= hostIsCompletedAssistant(latest)? String(latest.message?? latest.mes?? ''):'';
 const cardItems= rawLatest? extractAcquiredItemsFromMessage(rawLatest):[];
-const held= matchAcquiredLoreEntries([...(turnCtx.statData?.inventoryItems|| []),...cardItems],entries);
+const held= matchAcquiredLoreEntries([...(turnCtx.statData?.inventoryItems|| []),...cardItems],entries,{exactCatalogNames:turnCtx.exactCatalogNames});
 const prose= rawLatest? memoStorageExtractNarrativeBody(rawLatest):'';
-const mentioned= memoStorageBracketedLoreEntries(prose,entries,turnCtx.prefs?.weatherBracket);
+const mentioned= invOnly? []:memoStorageBracketedLoreEntries(prose,entries,turnCtx.prefs?.weatherBracket);
 const known= new Set(journalState?.seen|| []);
 const hasPlantAppearance= id=> Object.hasOwn(journalState?.sectionFloors?.[id]||{},'appearance');
-const delivered= commitDelivery=== false? []:rows;
+const delivered=(invOnly|| commitDelivery=== false)? []:rows;
 const primaryOps= new Map();
 for (const id of delivered){
 if (typeof id=== 'string'&& id) primaryOps.set(id,null);
@@ -17056,7 +17180,7 @@ if (!known.has(id)|| !hasPlantAppearance(id)) primaryOps.set(id,'acquire');
 if (!primaryOps.has(id)) primaryOps.set(id,null);
 }
 }
-if (plantOn){
+if (!invOnly&& plantOn){
 for (const id of (evalResult?.autoNearPlantIds|| [])){
 if (typeof id=== 'string'&& id&& !hasPlantAppearance(id)) primaryOps.set(id,'near');
 }
@@ -17070,8 +17194,8 @@ originFloor:turnCtx.msgId,
 ...(op?{op,...(op=== 'near'?{imageUnmasked:true}:{})}:{})
 });
 return [...Array.from(primaryOps,([id,op])=> record(id,op)),
-...(plantOn?(evalResult?.plantAppearances|| []).map(entryId=>({...record(entryId),op:'worldAppear'})):[]),
-...(plantOn?(evalResult?.plantDisclosures|| []).flatMap(({entryId,key})=>
+...(!invOnly&& plantOn?(evalResult?.plantAppearances|| []).map(entryId=>({...record(entryId),op:'worldAppear'})):[]),
+...(!invOnly&& plantOn?(evalResult?.plantDisclosures|| []).flatMap(({entryId,key})=>
 Object.hasOwn(journalState?.sectionFloors?.[entryId]||{},key)? []:[{...record(entryId),op:'booksInfo',key}]):[])];
 },
 evaluate({envView,catalog,poolPolicy={},turnCtx,signalCtx,journalState,journalEvents= [],history= [],upstream={}}){
@@ -18024,30 +18148,6 @@ return `已读领悟留存：${gain}（未实际翻阅勿用；只作既有认�
 }
 return `首次阅读收获：${gain}（未实际翻阅勿用；严禁越权直写宿主 stat_data 变量）`;
 }
-function bookPoolInventoryMatchedEntries(books,inventoryItems){
-const rows= Array.isArray(books)? books:[];
-const inventory= Array.isArray(inventoryItems)? inventoryItems:[];
-if (!rows.length|| !inventory.length) return [];
-const invRawSet= new Set();
-const invNormSet= new Set();
-for (const item of inventory){
-const raw= String(item|| '').trim();
-if (!raw) continue;
-invRawSet.add(raw);
-const norm= bookPoolNormalizeTitleKey(raw);
-if (norm) invNormSet.add(norm);
-}
-if (!invRawSet.size&& !invNormSet.size) return [];
-const out= [];
-for (const entry of rows){
-if (!entry|| entry.disabled|| entry.enabled=== false) continue;
-const names= [entry.name,...(Array.isArray(entry.aliases)? entry.aliases:[])].filter(Boolean);
-if (names.some(n=> invRawSet.has(n)|| invNormSet.has(bookPoolNormalizeTitleKey(n)))){
-out.push(entry);
-}
-}
-return out;
-}
 function bookPoolIsEntryOwned(entry,{journalState,inventoryItems}={}){
 if (!entry|| !entry.id) return false;
 const id= String(entry.id);
@@ -18058,7 +18158,7 @@ journalState.acquired?.[id]
 )){
 return true;
 }
-return bookPoolInventoryMatchedEntries([entry],inventoryItems).length > 0;
+return matchAcquiredLoreEntries(inventoryItems,[entry],{domain:'book'}).length > 0;
 }
 function bookPoolHasDirectTermMention(rawText,entry){
 if (typeof rawText !== 'string'|| !rawText|| !entry) return false;
@@ -18744,7 +18844,10 @@ const shop= bookPoolEvaluateShopTurn({
 catalog,site,calendarState,journalState,seed,msgId:nextTargetFloor,mutedIds,bookShopIntent,intentConsuming
 });
 const books= Array.isArray(catalog?.books)? catalog.books:[];
-const inventoryMatched= bookPoolInventoryMatchedEntries(books,turnCtx?.statData?.inventoryItems);
+const inventoryMatched= matchAcquiredLoreEntries(turnCtx?.statData?.inventoryItems,books,{
+domain:'book',
+exactCatalogNames:turnCtx?.exactCatalogNames
+});
 const ownedIds= [...new Set([
 ...Object.keys(journalState?.acquired||{}).filter(k=> journalState.acquired[k]),
 ...Object.keys(journalState?.unlocked||{}).filter(k=> journalState.unlocked[k]),
@@ -18910,6 +19013,8 @@ floorRecord
 }
 function bookPoolCollectDomainEvents({turnCtx,evalResult,catalog,journalState,commitDelivery}){
 if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
+const invOnly= turnCtx?.allowCollect=== false&& Boolean(turnCtx?.allowInventoryCollect);
+if (turnCtx?.allowCollect=== false&& !invOnly) return [];
 const books= Array.isArray(catalog?.books)? catalog.books:[];
 if (!books.length) return [];
 const known= new Set([
@@ -18919,7 +19024,8 @@ const known= new Set([
 const readGainKnown= new Set(Object.keys(journalState?.readApplied||{}).filter(k=> journalState.readApplied[k]));
 const events= [];
 const emitAcquire=(entry,source,mode= '')=>{
-if (!entry|| !entry.id|| !bookPoolIsEntryReadEligibleType(entry)|| known.has(entry.id)) return;
+if (!entry|| !entry.id|| entry.disabled|| entry.enabled=== false|| known.has(entry.id)) return;
+if (source !== 'inventory'&& !bookPoolIsEntryReadEligibleType(entry)) return;
 known.add(entry.id);
 events.push({domain:'book',entryId:entry.id,op:'acquire',source,...(mode?{mode}:{}),originFloor:turnCtx.msgId});
 };
@@ -18928,9 +19034,13 @@ if (!entry|| !entry.id|| !bookPoolIsEntryReadEligibleType(entry)|| !bookCatalogH
 readGainKnown.add(entry.id);
 events.push({domain:'book',entryId:entry.id,op:'read_gain',source,originFloor:turnCtx.msgId});
 };
-for (const entry of bookPoolInventoryMatchedEntries(books,turnCtx.statData?.inventoryItems)){
+for (const entry of matchAcquiredLoreEntries(turnCtx.statData?.inventoryItems,books,{
+domain:'book',
+exactCatalogNames:turnCtx?.exactCatalogNames
+})){
 emitAcquire(entry,'inventory');
 }
+if (invOnly) return events;
 const intent= evalResult?.activeIntent;
 const intentSettling= Boolean(
 commitDelivery&& intent&& intent.fulfillable !== false
@@ -19887,7 +19997,8 @@ getApiSources:()=> Object.fromEntries(
 };
 }
 function hostStatInventorySource(statData){
-return statData?.主角?.背包?? statData?.主角?.物品?? statData?.背包?? statData?.物品;
+return statData?.主角?.背包?? statData?.主角?.物品?? statData?.主角?.物品栏
+?? statData?.背包?? statData?.物品?? statData?.物品栏;
 }
 function extractStatInventoryItems(statData){
 const inventory= hostStatInventorySource(statData);
@@ -23400,10 +23511,76 @@ else if (isTurnAcked) glow= false;
 }
 return glow;
 }
+function buildTurnExactCatalogNames(){
+const creatures= domains.getCatalog?.('creature')?.all|| STATE.creature?.entries|| [];
+const materials= domains.getCatalog?.('material')?.all|| [];
+const bookCat= domains.getCatalog?.('book');
+const books= bookCat?.books|| bookCat?.all|| [];
+const drops= creatures.flatMap(entry=>(entry?.fragments|| [])
+.filter(f=> f?.group=== 'drop'&& f.name).map(f=>({name:f.name})));
+return buildExactCatalogNames([creatures,materials,books,drops]);
+}
+function collectStandbyInventoryPatch({msgId,statData,vars,exactCatalogNames}){
+const patch={};
+const invItems= Array.isArray(statData?.inventoryItems)? statData.inventoryItems:[];
+if (!invItems.length|| !Number.isSafeInteger(msgId)|| msgId < 0) return patch;
+const creatureEntries= domains.getCatalog?.('creature')?.all|| STATE.creature?.entries|| [];
+if (creatureEntries.length&& policyFor('creature').enabled !== false){
+const priorEvents= loadCreatureJournal(vars,msgId);
+const events= [...priorEvents];
+const journal= replayCreatureJournal(events,creatureEntries);
+for (const hit of matchAcquiredLoreEntries(invItems,creatureEntries,{domain:'creature',exactCatalogNames})){
+const hasAppFrag= !Array.isArray(hit.fragments)|| !hit.fragments.length|| hit.fragments.some(f=> f.key=== 'appearance');
+const needsApp= hasAppFrag&& !creatureLitKeys(journal.fragmentLights[hit.codexId]).includes('appearance');
+if ((!journal.unlocked[hit.codexId]?.imageUnmasked|| needsApp)&& !events.some(row=> row.op=== 'acquire'&& row.id=== hit.codexId)){
+events.push({op:'acquire',id:hit.codexId,floor:msgId});
+}
+}
+const dropEntries= [];
+for (const entry of creatureEntries){
+if (entry.disabled) continue;
+const lit= creatureLitKeys(journal.fragmentLights[entry.codexId]);
+for (const fragment of entry.fragments|| []){
+if (fragment.group !== 'drop'|| !fragment.name|| lit.includes(fragment.key)) continue;
+dropEntries.push({name:fragment.name,entry,fragment});
+}
+}
+for (const hit of matchAcquiredLoreEntries(invItems,dropEntries,{domain:'material',exactCatalogNames})){
+events.push({op:'on',id:hit.entry.codexId,key:hit.fragment.key,floor:msgId});
+}
+if (events.length > priorEvents.length){
+const nextJournal= replayCreatureJournal(events,creatureEntries);
+Object.assign(patch,{[CREATURE_JOURNAL_KEY]:events,astaria_creature_codex:nextJournal.unlocked});
+}
+}
+const standbyCtx= domainFrozenDto({
+msgId,allowCollect:false,allowInventoryCollect:true,statData,exactCatalogNames,chat:[]
+});
+for (const domainId of ['material','book']){
+const spec= domains.getDescriptor?.(domainId);
+const policy= policyFor(domainId);
+if (!spec?.collectTurnEvents|| spec.persistence?.storageMode !== 'namespaced'|| policy.enabled=== false) continue;
+const catalog= domains.getCatalog?.(domainId);
+const journalState= pools.replay(domainId,pools.readJournal(domainId,vars,msgId));
+const additions= spec.collectTurnEvents({
+turnCtx:standbyCtx,evalResult:{},journalState,catalog,commitDelivery:false,poolPolicy:policy
+});
+if (additions?.length){
+const staged= pools.stageEvents(domainId,vars,additions,msgId);
+Object.assign(patch,staged.patch);
+}
+}
+return patch;
+}
 function stageTurn(syncOpts){
 let nextPhenology;
 const skipCodex= Boolean(syncOpts?.skipCodex);
 const{msgId,message,stamp,statData,timing}= prepareTurnFloor();
+const completedAssistant= hostIsCompletedAssistant(message);
+const isUserTurn= Boolean(hostIsUserMessage(message)&& hostIsCompletedChatMessage(message));
+const invItems= Array.isArray(statData?.inventoryItems)? statData.inventoryItems:[];
+const allowInventoryCollect= Boolean(!skipCodex&&(completedAssistant|| isUserTurn)&& invItems.length > 0&& Number.isSafeInteger(msgId)&& msgId >= 0);
+const exactCatalogNames= invItems.length? buildTurnExactCatalogNames():[];
 if (timing.timeProvisional=== true){
 const standbySnap= domainFrozenDto({version:SCRIPT_VERSION,awaitingWorldTime:true,timeProvisional:true,
 timeSource:timing.timeSource|| 'seed-fallback',time:null,location:null,environment:null,currentRegion:null,
@@ -23411,11 +23588,23 @@ currentSubRegion:null,regions:{},forecastNext:[],upcomingCelestial:[],celestial:
 const slotKeys= injection.listVarKeys?.()?? injection.listSlots?.().map(slot=> slot.varKey)
 ?? ['astaria_weather_inject','astaria_creature_inject','astaria_phenology_inject','astaria_material_inject','astaria_book_inject','astaria_book_shop_inject'];
 const vars= varsNow();
-if (slotKeys.some(key=> vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key=> [key,{text:'',awaitingWorldTime:true}])),{type:'chat'});
-return{standbySnap,stamp,floor:msgId};
+const standbyPatch= allowInventoryCollect
+? collectStandbyInventoryPatch({msgId,statData,vars,exactCatalogNames})
+:{};
+if (slotKeys.some(key=> vars[key]?.text)){
+Object.assign(standbyPatch,Object.fromEntries(slotKeys.map(key=> [key,{text:'',awaitingWorldTime:true}])));
+}
+const patched= Object.keys(standbyPatch).length > 0;
+if (patched){
+h.insertOrAssignVariables(standbyPatch,{type:'chat'});
+runtimeReadCache= null;
+}
+const standbyHasJournal= patched
+|| Array.isArray(vars?.[CREATURE_JOURNAL_KEY])
+|| Boolean(pools.journalKeys?.().some(k=> Array.isArray(vars?.[k])&& vars[k].length));
+return{standbySnap,stamp,floor:msgId,standbyHasJournal};
 }
 const aiTexts= readRecentAssistantMessages(msgId,1);
-const completedAssistant= hostIsCompletedAssistant(message);
 const collect= !skipCodex&& completedAssistant&& hasPlayerStartedStory(msgId);
 const priorGeneratedFloor= completedAssistant&& readWeatherHistory(varsNow())
 .find(row=> Number(row.msgId)=== msgId&& row.generated=== true);
@@ -23437,9 +23626,9 @@ const maxChars= wakeConfig?.greenLightScanCharsPerFloor?? Infinity;
 if (text) wakeMessages= [{floor:msgId,role:'user',text:Array.from(text).slice(0,maxChars).join('')},...wakeMessages]
 .slice(0,wakeConfig?.greenLightScanFloors?? 4);
 }
-const isUserTurn= Boolean(hostIsUserMessage(message)&& hostIsCompletedChatMessage(message));
 const cues= prepareNextTurnCuesPatchRuntime({generation:`${msgId}:${stamp?.hash?? ''}`});
-const turnCtx= domainFrozenDto({msgId,messageHash:stamp?.hash,allowCollect:collect,seed:snap.seed,auditInjection,
+const turnCtx= domainFrozenDto({msgId,messageHash:stamp?.hash,allowCollect:collect,
+allowInventoryCollect,exactCatalogNames,seed:snap.seed,auditInjection,
 isUserTurn,isCompletedAssistant:completedAssistant,
 pureChassisMode:loadPureChassisMode(h),occultSystemEnabled:occultEnabled(),
 questAssistantWorldbook:environment.hasQuestAssistantWorldbook?.()=== true,
@@ -23601,9 +23790,20 @@ if (turn.standbySnap){
 firstInvalidFloor= null;
 clearShareOnSync= false;
 clearBookShopOnSync= false;
+if (turn.standbyHasJournal&& turn.stamp) STATE.creatureFloorStamp= turn.stamp;
 STATE.lastSnapshot= turn.standbySnap;
 STATE.lastSnapshotFloor= Number.isSafeInteger(turn.floor)? turn.floor:null;
-STATE.creature={...STATE.creature,entries:STATE.creature.entries|| [],rows:[],companion:null,candidates:[],pickedId:null,encountered:new Set(),unlocked:{},woken:[],fragmentLights:{},promptText:'',creatureEcologyRaw:'',questAssistantRaw:'',questAssistantActive:false,questAssistantSignature:'',questAssistantMeta:null};
+const creatureEntries= STATE.creature.entries|| [];
+const standbyFloor= Number.isSafeInteger(turn.floor)? turn.floor:0;
+const standbyCreature= creatureEntries.length&& policyFor('creature').enabled !== false
+? replayCreatureJournal(loadCreatureJournal(varsNow(),standbyFloor),creatureEntries)
+:null;
+STATE.creature={...STATE.creature,entries:creatureEntries,rows:[],companion:null,candidates:[],pickedId:null,
+encountered:standbyCreature? new Set(standbyCreature.encountered):new Set(),
+unlocked:standbyCreature?.unlocked||{},woken:standbyCreature?.woken|| [],
+fragmentLights:standbyCreature?.fragmentLights||{},
+...(standbyCreature?.fragmentMode?{fragmentMode:standbyCreature.fragmentMode}:{}),
+promptText:'',creatureEcologyRaw:'',questAssistantRaw:'',questAssistantActive:false,questAssistantSignature:'',questAssistantMeta:null};
 STATE.phenology= null;
 injection.publishBreakdown({slots:[],totalTokens:0});
 const bridgeSync= await syncBridgeState();
@@ -24238,7 +24438,9 @@ result={...result,events,unlocked:journal.unlocked,view:{...result.view,...journ
 result= domainFrozenDto({...result,...(result.view.companion?{companion:result.view.companion}:{})});
 }
 let journalState= state;
-if (spec.persistence?.storageMode=== 'namespaced'&& turnCtx.allowCollect
+const canCollectSpec= turnCtx.allowCollect
+||(turnCtx.allowInventoryCollect&&(has(spec,'resourceDisclosure')|| has(spec,'bookShop')));
+if (spec.persistence?.storageMode=== 'namespaced'&& canCollectSpec
 && policy.enabled&& !silent&& Number.isSafeInteger(turnCtx.msgId)){
 const additions= spec.collectTurnEvents?.({turnCtx,evalResult:result,journalState,catalog,commitDelivery,poolPolicy:policy});
 if (additions?.length){

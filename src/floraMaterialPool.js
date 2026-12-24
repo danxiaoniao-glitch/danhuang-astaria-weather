@@ -541,22 +541,23 @@ function createMaterialDomain() {
     },
     collectTurnEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery, poolPolicy = {} }) {
       if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
-      const plantOn = poolPolicy.plantEnabled !== false;
-      const materialOn = poolPolicy.materialEnabled !== false;
+      const invOnly = turnCtx?.allowCollect === false && Boolean(turnCtx?.allowInventoryCollect);
+      if (turnCtx?.allowCollect === false && !invOnly) return [];
+      const plantOn = poolPolicy.plantEnabled !== false, materialOn = poolPolicy.materialEnabled !== false;
       if (!plantOn && !materialOn) return [];
-      const rows = Array.isArray(evalResult?.pickedIds) ? evalResult.pickedIds :
-        (Array.isArray(evalResult?.all) ? evalResult.all.filter(row => row?.picked || row?.selected).map(row => row.id) : []);
+      const rows = !invOnly && Array.isArray(evalResult?.pickedIds) ? evalResult.pickedIds :
+        (!invOnly && Array.isArray(evalResult?.all) ? evalResult.all.filter(row => row?.picked || row?.selected).map(row => row.id) : []);
       const entries = (catalog?.all || []).filter(entry => (entry?.subkind === 'plant' ? plantOn : materialOn));
       const plantIdSet = new Set((catalog?.plants || []).map(entry => floraMaterialEntryId(entry, 'plant')));
-      const latest = turnCtx.chat?.at(-1);
+      const latest = invOnly ? null : turnCtx.chat?.at(-1);
       const rawLatest = hostIsCompletedAssistant(latest) ? String(latest.message ?? latest.mes ?? '') : '';
       const cardItems = rawLatest ? extractAcquiredItemsFromMessage(rawLatest) : [];
-      const held = matchAcquiredLoreEntries([...(turnCtx.statData?.inventoryItems || []), ...cardItems], entries);
+      const held = matchAcquiredLoreEntries([...(turnCtx.statData?.inventoryItems || []), ...cardItems], entries, { exactCatalogNames: turnCtx.exactCatalogNames });
       const prose = rawLatest ? memoStorageExtractNarrativeBody(rawLatest) : '';
-      const mentioned = memoStorageBracketedLoreEntries(prose, entries, turnCtx.prefs?.weatherBracket);
+      const mentioned = invOnly ? [] : memoStorageBracketedLoreEntries(prose, entries, turnCtx.prefs?.weatherBracket);
       const known = new Set(journalState?.seen || []);
       const hasPlantAppearance = id => Object.hasOwn(journalState?.sectionFloors?.[id] || {}, 'appearance');
-      const delivered = commitDelivery === false ? [] : rows;
+      const delivered = (invOnly || commitDelivery === false) ? [] : rows;
       const primaryOps = new Map();
       for (const id of delivered) {
         if (typeof id === 'string' && id) primaryOps.set(id, null);
@@ -574,7 +575,7 @@ function createMaterialDomain() {
           if (!primaryOps.has(id)) primaryOps.set(id, null);
         }
       }
-      if (plantOn) {
+      if (!invOnly && plantOn) {
         for (const id of (evalResult?.autoNearPlantIds || [])) {
           if (typeof id === 'string' && id && !hasPlantAppearance(id)) primaryOps.set(id, 'near');
         }
@@ -588,8 +589,8 @@ function createMaterialDomain() {
         ...(op ? { op, ...(op === 'near' ? { imageUnmasked: true } : {}) } : {})
       });
       return [...Array.from(primaryOps, ([id, op]) => record(id, op)),
-        ...(plantOn ? (evalResult?.plantAppearances || []).map(entryId => ({ ...record(entryId), op: 'worldAppear' })) : []),
-        ...(plantOn ? (evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
+        ...(!invOnly && plantOn ? (evalResult?.plantAppearances || []).map(entryId => ({ ...record(entryId), op: 'worldAppear' })) : []),
+        ...(!invOnly && plantOn ? (evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }]) : [])];
     },
     evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [], upstream = {} }) {

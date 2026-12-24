@@ -81,7 +81,8 @@ function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
 }
 
 function hostStatInventorySource(statData) {
-  return statData?.主角?.背包 ?? statData?.主角?.物品 ?? statData?.背包 ?? statData?.物品;
+  return statData?.主角?.背包 ?? statData?.主角?.物品 ?? statData?.主角?.物品栏
+    ?? statData?.背包 ?? statData?.物品 ?? statData?.物品栏;
 }
 
 function extractStatInventoryItems(statData) {

@@ -111,19 +111,55 @@ const DOSSIER_ITEM_MENU_HEADER_RE = /^(?:菜单|商品菜单|价目表|酒水单
 const DOSSIER_ITEM_NON_RESOURCE_CARD_RE = /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地|法术|契约)|\b类型\s*[:：]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地)/u;
 const DOSSIER_ITEM_RESOURCE_BADGE_RE = /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:材料|消耗品|道具|植物|草药|药材|矿石|素材|炼金素材|生物材料|元素材料|炼金|战利品|杂物|藏品|书籍|典籍)/u;
 const DOSSIER_ITEM_STAT_NOISE_RE = /(?:伤害|检定|修正|先攻|属性|层级|回合|范围|面积|卧室|房间|集群|目标|基础DC|最终DC|威力|防御|闪避|经验|报酬|叙事技巧|电影剪辑)/u;
+const DOSSIER_ITEM_DISQUALIFIED_PAREN_RE = /(?:仿本|仿品|仿制|伪本|伪作|假货|赝品|残页|残片|碎页|碎片|断页|书页|拓片|节选|玩偶|雕像|木雕|石雕|泥塑|模型|标本|画像|绘卷|挂画|图纸|配方|皮毛|毛皮|兽皮|鳞片|牙齿|獠牙|兽角|骨头|骨骼|肉块|尸体|残骸|结晶|凝胶|粘液|毒囊|魔核)/u;
+const DOSSIER_ITEM_TRAILING_QTY_RE = /\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|棵|片|枚|颗|块|团|瓶|罐|支|根|丛|束|滴|克|两|斤|个|件|本|册|卷|部|捆|包|袋|盒|箱|只|头|匹|条|尾))?\s*$/u;
+const DOSSIER_ITEM_TRAILING_PAREN_RE = /\s*(?:（([^）]{1,18})）|\(([^)]{1,18})\))\s*$/u;
+const DOSSIER_ITEM_QUOTE_PAIRS = [
+  ['《', '》'], ['〈', '〉'], ['「', '」'], ['『', '』'], ['【', '】'],
+  ['[', ']'], ['“', '”'], ['‘', '’'], ['"', '"'], ["'", "'"], ['༺', '༻']
+];
+const DOSSIER_ITEM_BOOK_GUILLEMET_RE = /[《〈][^》〉]+[》〉]/u;
+const DOSSIER_ITEM_LEADING_COUNT_RE = /^[一二三四五六七八九十两\d]+[只头匹条尾本册卷部株朵棵颗枚团份瓶罐袋盒箱个件]/u;
+const DOSSIER_ITEM_NEGATIVE_PREFIX_RE = /^(?:伪|假|仿|赝|人造|克制|反|论|评)|(?:赝品|盗版|山寨|仿制|仿本|仿品|伪本|伪作|假货|假冒|玩具|玩偶|毛绒|木雕|石雕|泥塑|纸折|标本|画像|画中|绘有|印有|并非|不是|关于|记载|讨伐|猎杀|饲养|驯养|导读|译注|残页|残片|碎页|碎片)/u;
+const DOSSIER_ITEM_CREATURE_DEAD_PREFIX_RE = /^(?:烤|炖|煮|炸|煎|熏|腌|卤|酱)|(?:风干|晒干|死掉|死去|死亡|烤制|熏制|腌制)/u;
+
+function dossierStripBalancedOuterQuotes(text) {
+  let s = String(text ?? '').trim();
+  let changed = true;
+  while (changed && s.length >= 2) {
+    changed = false;
+    for (const [open, close] of DOSSIER_ITEM_QUOTE_PAIRS) {
+      if (s.startsWith(open) && s.endsWith(close)) {
+        const inner = s.slice(open.length, s.length - close.length);
+        if (open === close || !inner.includes(close)) {
+          s = inner.trim();
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  return s;
+}
 
 function normalizeAcquiredItemKey(raw) {
   let s = String(raw ?? '').normalize('NFKC').trim();
   if (!s) return '';
-  s = s
-    .replace(/^(?:【?(?:获得(?:物品|材料|道具|战利品)?|战利品|采集所得|物品名称|物品|名称)】?\s*[:：]\s*)/u, '')
-    .replace(/^[《〈「『【\[("'“‘༺]+|[》〉」』】\]"'”’༻]+$/gu, '')
-    .replace(/\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册|捆|包|袋|盒|箱|只|条))?\s*$/u, '')
-    .replace(/\s*(?:（[^）]{1,18}）|\([^)]{1,18}\))\s*$/u, '')
-    .replace(/\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|片|枚|颗|块|瓶|支|根|丛|束|滴|克|两|斤|个|件|本|册|捆|包|袋|盒|箱|只|条))?\s*$/u, '')
-    .replace(/^[《〈「『【\[("'“‘༺]+|[》〉」』】\]"'”’༻]+$/gu, '')
-    .replace(/[\u3000\s]+/g, ' ')
-    .trim();
+  s = s.replace(/^(?:【?(?:获得(?:物品|材料|道具|战利品)?|战利品|采集所得|物品名称|物品|名称)】?\s*[:：]\s*)/u, '').trim();
+  for (let pass = 0; pass < 3; pass++) {
+    const before = s;
+    s = dossierStripBalancedOuterQuotes(s);
+    s = s.replace(DOSSIER_ITEM_TRAILING_QTY_RE, '').trim();
+    const parenMatch = DOSSIER_ITEM_TRAILING_PAREN_RE.exec(s);
+    if (parenMatch) {
+      const inner = (parenMatch[1] ?? parenMatch[2] ?? '').trim();
+      if (!DOSSIER_ITEM_DISQUALIFIED_PAREN_RE.test(inner)) {
+        s = s.slice(0, parenMatch.index).trim();
+      }
+    }
+    if (s === before) break;
+  }
+  s = dossierStripBalancedOuterQuotes(s).replace(/[\u3000\s]+/g, ' ').trim();
   if (!s || /^(?:无|空|暂无|空无|未知|none|null|undefined|\$__META_EXTENSIBLE__\$)$/iu.test(s)) return '';
   return s;
 }
@@ -210,7 +246,7 @@ function dossierParserExtractPatchItems(updateVarXml) {
     for (const opObj of ops) {
       const op = String(opObj?.op || '').toLowerCase();
       if (!['insert', 'add', 'replace', 'delta'].includes(op)) continue;
-      const pathMatch = /^\/(?:主角\/)?(?:背包|物品)\/([^/]+)(?:\/(数量|count|quantity))?$/u.exec(String(opObj?.path || ''));
+      const pathMatch = /^\/(?:主角\/)?(?:背包|物品|物品栏)\/([^/]+)(?:\/(数量|count|quantity))?$/u.exec(String(opObj?.path || ''));
       if (!pathMatch) continue;
       const itemKey = pathMatch[1].replace(/~1/g, '/').replace(/~0/g, '~').trim();
       const countField = pathMatch[2] || '';
@@ -310,22 +346,60 @@ function extractAcquiredItemsFromMessage(rawText) {
   return [...new Set(collected.filter(Boolean))];
 }
 
-function matchAcquiredLoreEntries(rawItemNames, entries) {
+function dossierIsValidAcquiredPrefix(prefix, targetLen, { domain = '', hasQuoteBoundary = false } = {}) {
+  const clean = String(prefix ?? '').trim();
+  if (!clean) return false;
+  if (DOSSIER_ITEM_NEGATIVE_PREFIX_RE.test(clean)) return false;
+  if (domain === 'creature' && DOSSIER_ITEM_CREATURE_DEAD_PREFIX_RE.test(clean)) return false;
+  const rest = clean.replace(DOSSIER_ITEM_LEADING_COUNT_RE, '').trim();
+  if (!rest) return true;
+  if (DOSSIER_ITEM_NEGATIVE_PREFIX_RE.test(rest)) return false;
+  if (domain === 'creature' && DOSSIER_ITEM_CREATURE_DEAD_PREFIX_RE.test(rest)) return false;
+  if (targetLen <= 1) return false;
+  if (targetLen === 2 && !hasQuoteBoundary) {
+    return /^[\u4e00-\u9fff]{1,5}的$/u.test(rest);
+  }
+  return /^[\u4e00-\u9fff]{1,6}[的之]?$/u.test(rest);
+}
+
+function buildExactCatalogNames(entryGroups) {
+  const set = new Set();
+  for (const group of (Array.isArray(entryGroups) ? entryGroups : [])) {
+    for (const entry of (Array.isArray(group) ? group : [])) {
+      if (!entry?.name || entry.disabled || entry.enabled === false) continue;
+      const normName = normalizeAcquiredItemKey(entry.name);
+      if (normName) set.add(normName);
+      for (const alias of (Array.isArray(entry.aliases) ? entry.aliases : [])) {
+        const normAlias = normalizeAcquiredItemKey(alias);
+        if (normAlias) set.add(normAlias);
+      }
+    }
+  }
+  return [...set];
+}
+
+function matchAcquiredLoreEntries(rawItemNames, entries, opts = {}) {
   const names = Array.isArray(rawItemNames) ? rawItemNames : [];
   const list = Array.isArray(entries) ? entries : [];
   if (!names.length || !list.length) return [];
+  const domain = typeof opts?.domain === 'string' ? opts.domain : '';
+  const exactSet = opts?.exactCatalogNames instanceof Set
+    ? opts.exactCatalogNames
+    : Array.isArray(opts?.exactCatalogNames) && opts.exactCatalogNames.length
+      ? new Set(opts.exactCatalogNames.map(normalizeAcquiredItemKey).filter(Boolean))
+      : null;
   const aliasMap = new Map();
   const canonicalMap = new Map();
   const suffixList = [];
   for (const entry of list) {
-    if (!entry?.name || entry.disabled) continue;
+    if (!entry?.name || entry.disabled || entry.enabled === false) continue;
     for (const alias of (Array.isArray(entry.aliases) ? entry.aliases : [])) {
       const normAlias = normalizeAcquiredItemKey(alias);
       if (!normAlias) continue;
       if (!aliasMap.has(normAlias)) aliasMap.set(normAlias, []);
       aliasMap.get(normAlias).push(entry);
       const glyphLen = Array.from(normAlias).length;
-      if (glyphLen >= 3 && /^[\u4e00-\u9fff·•]+$/u.test(normAlias)) {
+      if (glyphLen >= 2 && /^[\u4e00-\u9fff·•]+$/u.test(normAlias)) {
         suffixList.push({ key: normAlias, len: glyphLen, entry });
       }
     }
@@ -334,7 +408,7 @@ function matchAcquiredLoreEntries(rawItemNames, entries) {
     if (!canonicalMap.has(normName)) canonicalMap.set(normName, []);
     canonicalMap.get(normName).push(entry);
     const glyphLen = Array.from(normName).length;
-    if (glyphLen >= 3 && /^[\u4e00-\u9fff·•]+$/u.test(normName)) {
+    if (glyphLen >= 2 && /^[\u4e00-\u9fff·•]+$/u.test(normName)) {
       suffixList.push({ key: normName, len: glyphLen, entry });
     }
   }
@@ -349,11 +423,41 @@ function matchAcquiredLoreEntries(rawItemNames, entries) {
     }
   };
   for (const raw of names) {
-    const norm = normalizeAcquiredItemKey(raw);
+    const rawStr = String(raw ?? '').normalize('NFKC').trim();
+    if (!rawStr) continue;
+    const hadBookGuillemet = DOSSIER_ITEM_BOOK_GUILLEMET_RE.test(rawStr);
+    const norm = normalizeAcquiredItemKey(rawStr);
     if (!norm) continue;
     const exactHits = canonicalMap.get(norm) || aliasMap.get(norm);
     if (exactHits?.length) {
-      exactHits.forEach(addEntry);
+      if (!hadBookGuillemet || !domain || domain === 'book') {
+        exactHits.forEach(addEntry);
+      } else {
+        for (const entry of exactHits) {
+          if (!entry?.domain || entry.domain === 'book' || !rawStr.startsWith('《') && !rawStr.startsWith('〈')) {
+            addEntry(entry);
+          }
+        }
+      }
+      continue;
+    }
+    if (exactSet?.has(norm)) continue;
+    if (hadBookGuillemet && domain && domain !== 'book') continue;
+    const quotedMatch = /^([^《〈「『【\]]+?)[《〈「『【]([^》〉」』】]+)[》〉」』】]$/u.exec(norm);
+    if (quotedMatch) {
+      const qPrefix = quotedMatch[1].trim();
+      const qCore = normalizeAcquiredItemKey(quotedMatch[2]);
+      const qHits = qCore ? (canonicalMap.get(qCore) || aliasMap.get(qCore)) : null;
+      if (qHits?.length) {
+        const qLen = Array.from(qCore).length;
+        for (const entry of qHits) {
+          const effDomain = domain || entry?.domain || '';
+          if (hadBookGuillemet && effDomain && effDomain !== 'book') continue;
+          if (dossierIsValidAcquiredPrefix(qPrefix, qLen, { domain: effDomain, hasQuoteBoundary: true })) {
+            addEntry(entry);
+          }
+        }
+      }
       continue;
     }
     let bestLen = 0;
@@ -361,9 +465,10 @@ function matchAcquiredLoreEntries(rawItemNames, entries) {
     for (const cand of suffixList) {
       if (bestLen > 0 && cand.len < bestLen) break;
       if (norm.length <= cand.key.length || !norm.endsWith(cand.key)) continue;
+      const effDomain = domain || cand.entry?.domain || '';
+      if (hadBookGuillemet && effDomain && effDomain !== 'book') continue;
       const prefix = norm.slice(0, norm.length - cand.key.length);
-      if (!/^[\u4e00-\u9fff]{1,5}的?$/u.test(prefix)) continue;
-      if (/^(?:伪|假|仿|仿制|人造|并非|不是|克制|反)/u.test(prefix)) continue;
+      if (!dossierIsValidAcquiredPrefix(prefix, cand.len, { domain: effDomain, hasQuoteBoundary: false })) continue;
       bestLen = cand.len;
       bestEntries.add(cand.entry);
     }
@@ -393,6 +498,7 @@ module.exports = {
   extractNarrativeBodyForCodex,
   normalizeAcquiredItemKey,
   extractAcquiredItemsFromMessage,
+  buildExactCatalogNames,
   matchAcquiredLoreEntries,
   readRecentSignalChat
 };

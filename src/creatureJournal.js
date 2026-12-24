@@ -40,7 +40,7 @@ function replayCreatureJournal(events, entries) {
       continue;
     }
     const entry = index.get(id);
-    if (!entry || !['wake', 'near', 'meet', 'books_info', 'on', 'off'].includes(op)) continue;
+    if (!entry || !['wake', 'near', 'meet', 'acquire', 'books_info', 'on', 'off'].includes(op)) continue;
     if (op === 'books_info' && !entry.fragments.some(fragment => fragment.key === key)) continue;
     const lights = fragmentLights[id] ||= { manual: {}, encounter: {} };
     if (op === 'near' || op === 'meet') {
@@ -48,6 +48,11 @@ function replayCreatureJournal(events, entries) {
       encountered.add(id);
       for (const { key: field } of entry.fragments) {
         if (CREATURE_BASE_FRAGMENT_KEYS.includes(field)) lights.encounter[field] ??= floor;
+      }
+    } else if (op === 'acquire') {
+      woken.add(id);
+      if (!Array.isArray(entry.fragments) || !entry.fragments.length || entry.fragments.some(fragment => fragment.key === 'appearance')) {
+        lights.encounter.appearance ??= floor;
       }
     } else if (op === 'wake') {
       woken.add(id);
@@ -63,7 +68,7 @@ function replayCreatureJournal(events, entries) {
       lights.manual[key] ??= floor;
     }
     const card = unlocked[id] ||= { msgId: floor, imageUnmasked: false };
-    if (op === 'near' || op === 'meet' || ((op === 'books_info' || op === 'on') && key === 'appearance')) card.imageUnmasked = true;
+    if (op === 'near' || op === 'meet' || op === 'acquire' || ((op === 'books_info' || op === 'on') && key === 'appearance')) card.imageUnmasked = true;
   }
   return { fragmentLights, unlocked, encountered, woken: [...woken], fragmentMode, playerTierOverride };
 }
@@ -81,7 +86,13 @@ function creatureDisclosureState(events, entries, cutoff = Infinity) {
     const floor = Number(event.floor);
     const op = normalizeCreatureJournalOp(event.op);
     if (op === 'appear') card.worldAppearFloors.push(floor);
-    if (['wake', 'near', 'meet'].includes(op)) card.unlockedFloor ??= floor;
+    if (['wake', 'near', 'meet', 'acquire'].includes(op)) card.unlockedFloor ??= floor;
+    if (op === 'acquire') {
+      card.imageUnmaskedFloor ??= floor;
+      if (!Array.isArray(entry.fragments) || !entry.fragments.length || entry.fragments.some(fragment => fragment.key === 'appearance')) {
+        card.sectionFloors.appearance ??= floor;
+      }
+    }
     if (op === 'near' || op === 'meet') {
       card.imageUnmaskedFloor ??= floor;
       for (const fragment of entry.fragments || []) {

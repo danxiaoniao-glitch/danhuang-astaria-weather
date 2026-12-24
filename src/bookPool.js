@@ -4,7 +4,6 @@ const {
   bookPoolIsPeriodical,
   bookPoolNormalizeTitleKey,
   bookPoolIsEntryReadEligibleType,
-  bookPoolInventoryMatchedEntries,
   bookPoolHasDirectTermMention,
   bookPoolParseReadTags,
   bookPoolFindEntry,
@@ -15,6 +14,7 @@ const {
   createBookJournalPersistence,
   bookPoolResolveFloorState
 } = require('./bookPromptBuilder');
+const { matchAcquiredLoreEntries } = require('./dossierParser');
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexScan, biomeLexResolve, biomeLexAffinity, REGION_BY_ID, SUBREGION_BY_ID } = require('./catalog/geoCatalog');
 const { drawWithoutReplacement, rand01 } = require('./poolKernel');
@@ -378,7 +378,10 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
   });
 
   const books = Array.isArray(catalog?.books) ? catalog.books : [];
-  const inventoryMatched = bookPoolInventoryMatchedEntries(books, turnCtx?.statData?.inventoryItems);
+  const inventoryMatched = matchAcquiredLoreEntries(turnCtx?.statData?.inventoryItems, books, {
+    domain: 'book',
+    exactCatalogNames: turnCtx?.exactCatalogNames
+  });
   const ownedIds = [...new Set([
     ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k]),
     ...Object.keys(journalState?.unlocked || {}).filter(k => journalState.unlocked[k]),
@@ -559,6 +562,8 @@ function bookPoolReduceDomainDelivery({ result, receipts, turnCtx, catalog, jour
 
 function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalState, commitDelivery }) {
   if (!Number.isSafeInteger(turnCtx?.msgId)) return [];
+  const invOnly = turnCtx?.allowCollect === false && Boolean(turnCtx?.allowInventoryCollect);
+  if (turnCtx?.allowCollect === false && !invOnly) return [];
   const books = Array.isArray(catalog?.books) ? catalog.books : [];
   if (!books.length) return [];
   const known = new Set([
@@ -568,7 +573,8 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
   const readGainKnown = new Set(Object.keys(journalState?.readApplied || {}).filter(k => journalState.readApplied[k]));
   const events = [];
   const emitAcquire = (entry, source, mode = '') => {
-    if (!entry || !entry.id || !bookPoolIsEntryReadEligibleType(entry) || known.has(entry.id)) return;
+    if (!entry || !entry.id || entry.disabled || entry.enabled === false || known.has(entry.id)) return;
+    if (source !== 'inventory' && !bookPoolIsEntryReadEligibleType(entry)) return;
     known.add(entry.id);
     events.push({ domain: 'book', entryId: entry.id, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
   };
@@ -578,9 +584,13 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
     events.push({ domain: 'book', entryId: entry.id, op: 'read_gain', source, originFloor: turnCtx.msgId });
   };
 
-  for (const entry of bookPoolInventoryMatchedEntries(books, turnCtx.statData?.inventoryItems)) {
+  for (const entry of matchAcquiredLoreEntries(turnCtx.statData?.inventoryItems, books, {
+    domain: 'book',
+    exactCatalogNames: turnCtx?.exactCatalogNames
+  })) {
     emitAcquire(entry, 'inventory');
   }
+  if (invOnly) return events;
 
   const intent = evalResult?.activeIntent;
   const intentSettling = Boolean(

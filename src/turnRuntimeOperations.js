@@ -25,6 +25,7 @@ const { bookCatalogContentMode, bookCatalogIsPurchasable, getBookIssueStatus, se
 const { bookPoolSiteFromSnapshot, bookPoolNormalizeTitleKey, bookPoolEvaluateShopTurn } = require('./bookPool');
 const { hashStr } = require('./poolKernel');
 const { loadCreatureJournal, replayCreatureJournal, creatureLitKeys, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
+const { matchAcquiredLoreEntries, buildExactCatalogNames } = require('./dossierParser');
 const { turnAuditFormatterReport, turnAuditFormatterLog } = require('./turnAuditFormatter');
 
 const TURN_BUILTIN_SLOT_VAR_KEYS = new Set([
@@ -1046,10 +1047,78 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     return glow;
   }
 
+  function buildTurnExactCatalogNames() {
+    const creatures = domains.getCatalog?.('creature')?.all || STATE.creature?.entries || [];
+    const materials = domains.getCatalog?.('material')?.all || [];
+    const bookCat = domains.getCatalog?.('book');
+    const books = bookCat?.books || bookCat?.all || [];
+    const drops = creatures.flatMap(entry => (entry?.fragments || [])
+      .filter(f => f?.group === 'drop' && f.name).map(f => ({ name: f.name })));
+    return buildExactCatalogNames([creatures, materials, books, drops]);
+  }
+
+  function collectStandbyInventoryPatch({ msgId, statData, vars, exactCatalogNames }) {
+    const patch = {};
+    const invItems = Array.isArray(statData?.inventoryItems) ? statData.inventoryItems : [];
+    if (!invItems.length || !Number.isSafeInteger(msgId) || msgId < 0) return patch;
+    const creatureEntries = domains.getCatalog?.('creature')?.all || STATE.creature?.entries || [];
+    if (creatureEntries.length && policyFor('creature').enabled !== false) {
+      const priorEvents = loadCreatureJournal(vars, msgId);
+      const events = [...priorEvents];
+      const journal = replayCreatureJournal(events, creatureEntries);
+      for (const hit of matchAcquiredLoreEntries(invItems, creatureEntries, { domain: 'creature', exactCatalogNames })) {
+        const hasAppFrag = !Array.isArray(hit.fragments) || !hit.fragments.length || hit.fragments.some(f => f.key === 'appearance');
+        const needsApp = hasAppFrag && !creatureLitKeys(journal.fragmentLights[hit.codexId]).includes('appearance');
+        if ((!journal.unlocked[hit.codexId]?.imageUnmasked || needsApp) && !events.some(row => row.op === 'acquire' && row.id === hit.codexId)) {
+          events.push({ op: 'acquire', id: hit.codexId, floor: msgId });
+        }
+      }
+      const dropEntries = [];
+      for (const entry of creatureEntries) {
+        if (entry.disabled) continue;
+        const lit = creatureLitKeys(journal.fragmentLights[entry.codexId]);
+        for (const fragment of entry.fragments || []) {
+          if (fragment.group !== 'drop' || !fragment.name || lit.includes(fragment.key)) continue;
+          dropEntries.push({ name: fragment.name, entry, fragment });
+        }
+      }
+      for (const hit of matchAcquiredLoreEntries(invItems, dropEntries, { domain: 'material', exactCatalogNames })) {
+        events.push({ op: 'on', id: hit.entry.codexId, key: hit.fragment.key, floor: msgId });
+      }
+      if (events.length > priorEvents.length) {
+        const nextJournal = replayCreatureJournal(events, creatureEntries);
+        Object.assign(patch, { [CREATURE_JOURNAL_KEY]: events, astaria_creature_codex: nextJournal.unlocked });
+      }
+    }
+    const standbyCtx = domainFrozenDto({
+      msgId, allowCollect: false, allowInventoryCollect: true, statData, exactCatalogNames, chat: []
+    });
+    for (const domainId of ['material', 'book']) {
+      const spec = domains.getDescriptor?.(domainId);
+      const policy = policyFor(domainId);
+      if (!spec?.collectTurnEvents || spec.persistence?.storageMode !== 'namespaced' || policy.enabled === false) continue;
+      const catalog = domains.getCatalog?.(domainId);
+      const journalState = pools.replay(domainId, pools.readJournal(domainId, vars, msgId));
+      const additions = spec.collectTurnEvents({
+        turnCtx: standbyCtx, evalResult: {}, journalState, catalog, commitDelivery: false, poolPolicy: policy
+      });
+      if (additions?.length) {
+        const staged = pools.stageEvents(domainId, vars, additions, msgId);
+        Object.assign(patch, staged.patch);
+      }
+    }
+    return patch;
+  }
+
   function stageTurn(syncOpts) {
     let nextPhenology;
     const skipCodex = Boolean(syncOpts?.skipCodex);
     const { msgId, message, stamp, statData, timing } = prepareTurnFloor();
+    const completedAssistant = hostIsCompletedAssistant(message);
+    const isUserTurn = Boolean(hostIsUserMessage(message) && hostIsCompletedChatMessage(message));
+    const invItems = Array.isArray(statData?.inventoryItems) ? statData.inventoryItems : [];
+    const allowInventoryCollect = Boolean(!skipCodex && (completedAssistant || isUserTurn) && invItems.length > 0 && Number.isSafeInteger(msgId) && msgId >= 0);
+    const exactCatalogNames = invItems.length ? buildTurnExactCatalogNames() : [];
     if (timing.timeProvisional === true) {
       const standbySnap = domainFrozenDto({ version: SCRIPT_VERSION, awaitingWorldTime: true, timeProvisional: true,
         timeSource: timing.timeSource || 'seed-fallback', time: null, location: null, environment: null, currentRegion: null,
@@ -1057,11 +1126,23 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       const slotKeys = injection.listVarKeys?.() ?? injection.listSlots?.().map(slot => slot.varKey)
         ?? ['astaria_weather_inject', 'astaria_creature_inject', 'astaria_phenology_inject', 'astaria_material_inject', 'astaria_book_inject', 'astaria_book_shop_inject'];
       const vars = varsNow();
-      if (slotKeys.some(key => vars[key]?.text)) h.insertOrAssignVariables(Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])), { type: 'chat' });
-      return { standbySnap, stamp, floor: msgId };
+      const standbyPatch = allowInventoryCollect
+        ? collectStandbyInventoryPatch({ msgId, statData, vars, exactCatalogNames })
+        : {};
+      if (slotKeys.some(key => vars[key]?.text)) {
+        Object.assign(standbyPatch, Object.fromEntries(slotKeys.map(key => [key, { text: '', awaitingWorldTime: true }])));
+      }
+      const patched = Object.keys(standbyPatch).length > 0;
+      if (patched) {
+        h.insertOrAssignVariables(standbyPatch, { type: 'chat' });
+        runtimeReadCache = null;
+      }
+      const standbyHasJournal = patched
+        || Array.isArray(vars?.[CREATURE_JOURNAL_KEY])
+        || Boolean(pools.journalKeys?.().some(k => Array.isArray(vars?.[k]) && vars[k].length));
+      return { standbySnap, stamp, floor: msgId, standbyHasJournal };
     }
     const aiTexts = readRecentAssistantMessages(msgId, 1);
-    const completedAssistant = hostIsCompletedAssistant(message);
     const collect = !skipCodex && completedAssistant && hasPlayerStartedStory(msgId);
     const priorGeneratedFloor = completedAssistant && readWeatherHistory(varsNow())
       .find(row => Number(row.msgId) === msgId && row.generated === true);
@@ -1083,9 +1164,9 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       if (text) wakeMessages = [{ floor: msgId, role: 'user', text: Array.from(text).slice(0, maxChars).join('') }, ...wakeMessages]
         .slice(0, wakeConfig?.greenLightScanFloors ?? 4);
     }
-    const isUserTurn = Boolean(hostIsUserMessage(message) && hostIsCompletedChatMessage(message));
     const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
-    const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed, auditInjection,
+    const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect,
+      allowInventoryCollect, exactCatalogNames, seed: snap.seed, auditInjection,
       isUserTurn, isCompletedAssistant: completedAssistant,
       pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: occultEnabled(),
       questAssistantWorldbook: environment.hasQuestAssistantWorldbook?.() === true,
@@ -1249,9 +1330,20 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         firstInvalidFloor = null;
         clearShareOnSync = false;
         clearBookShopOnSync = false;
+        if (turn.standbyHasJournal && turn.stamp) STATE.creatureFloorStamp = turn.stamp;
         STATE.lastSnapshot = turn.standbySnap;
         STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
-        STATE.creature = { ...STATE.creature, entries: STATE.creature.entries || [], rows: [], companion: null, candidates: [], pickedId: null, encountered: new Set(), unlocked: {}, woken: [], fragmentLights: {}, promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
+        const creatureEntries = STATE.creature.entries || [];
+        const standbyFloor = Number.isSafeInteger(turn.floor) ? turn.floor : 0;
+        const standbyCreature = creatureEntries.length && policyFor('creature').enabled !== false
+          ? replayCreatureJournal(loadCreatureJournal(varsNow(), standbyFloor), creatureEntries)
+          : null;
+        STATE.creature = { ...STATE.creature, entries: creatureEntries, rows: [], companion: null, candidates: [], pickedId: null,
+          encountered: standbyCreature ? new Set(standbyCreature.encountered) : new Set(),
+          unlocked: standbyCreature?.unlocked || {}, woken: standbyCreature?.woken || [],
+          fragmentLights: standbyCreature?.fragmentLights || {},
+          ...(standbyCreature?.fragmentMode ? { fragmentMode: standbyCreature.fragmentMode } : {}),
+          promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
         const bridgeSync = await syncBridgeState();
