@@ -1,5 +1,7 @@
 const { biomeLexAffinity, biomeLexScan } = require('./catalog/geoCatalog');
 const { CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE, PHENOLOGY_SANCTUARY_PROJECTION_CUE, formatEnvironmentText } = require('./catalog/environmentTextCatalog');
+const { migrationEntryKey } = require('./saveMigration');
+const { entryReferenceToken, entryReferenceTokens } = require('./entryIdentity');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { weatherLegacyPresets } = require('./catalog/weatherLoreCatalog');
 const { normalizeWeatherEffects } = require('./weatherRuleEngine');
@@ -138,13 +140,16 @@ function readSite(snapshot) {
     ? mod(time.month - 1, 3) * 30 + clampPhenology(time.day || 1, 1, 30) - 1 : PHENOLOGY_FALLBACK_DAY;
   const totalSlots = Number.isSafeInteger(time.totalSlots) ? time.totalSlots
     : (season * DAYS_PER_SEASON + dayInSeason) * SLOTS_PER_DAY;
+  const weatherHits = [(snapshot.currentSubRegion || snapshot.currentRegion)?.special,
+    snapshot.localSurprise, ...(snapshot.globalPhenomena || [])].filter(Boolean);
+  const references = weatherHits.flatMap(hit => hit.referenceTokens ?? [hit.name, ...entryReferenceTokens(hit.entry || hit)]);
   return { view, location, region, subRegion, tags, season, totalSlots, safetySite:resolveSafetySite(location),
     coldSite: isColdSite(region, tags), climateFamily: CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open',
     seed: view.seed ?? snapshot.seed ?? 'astaria-default',
     signals: Object.freeze({
       base: (snapshot.currentSubRegion || snapshot.currentRegion)?.base,
-      weatherNames: Object.freeze([(snapshot.currentSubRegion || snapshot.currentRegion)?.special?.name,
-        snapshot.localSurprise?.name, ...(snapshot.globalPhenomena || []).map(item => item?.name)].filter(Boolean)),
+      weatherNames: Object.freeze(weatherHits.map(hit => hit.name).filter(Boolean)),
+      weatherReferences: Object.freeze([...new Set(references.map(entryReferenceToken).filter(Boolean))]),
       calmRegions: Number(snapshot.calmRegions ?? Object.values(snapshot.regions || {}).filter(region =>
         !region?.hasDisaster && region?.special?.kind !== 'disaster' && Number(region?.axes?.intensity ?? 0) < 65).length)
     }) };
@@ -495,7 +500,7 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
       slots[id]=next;
     }
     for(const pickedId of sample?.picks||[]){
-      const entry=pickedEntries.get(pickedId);
+      const entry=pickedEntries.get(migrationEntryKey(pickedId, options.pickedEntries));
       for(const id of getReleaseDriverSlots(entry)){
         if(slot<steps[id])continue;
         const state=slots[id];
@@ -575,14 +580,15 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const msgId = options.turnCtx?.msgId ?? options.msgId;
   const priorFloors = Array.isArray(history) ? history.filter(row => row?.generated !== false && row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
   const recent120Floors = priorFloors.slice(0, 120);
+  const ledgerKey = id => migrationEntryKey(id, pickedEntries);
   const isBlockedByUniqueWindow = entry => {
     const win = Number(entry?.uniqueWindowFloors ?? entry?.rule?.uniqueWindowFloors ?? entry?.admission?.uniqueWindowFloors ?? 0);
     if (!(win > 0)) return false;
     const windowSlice = win === 120 ? recent120Floors : priorFloors.slice(0, win);
     return windowSlice.some(row => Array.isArray(row.phenomenaPicked)
-      && (row.phenomenaPicked.includes(entry.id) || row.phenomenaPicked.includes(entry.name)));
+      && row.phenomenaPicked.some(id => ledgerKey(id) === entry.id || id === entry.name));
   };
-  const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id, row })));
+  const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id: ledgerKey(id), row })));
   const slotDistance = row => {
     const pastTime = row.snapshot?.time || row.snapshot?.environment?.time || row.time || environmentOf(row.snapshot || row).time;
     return Number.isSafeInteger(site.totalSlots) && Number.isSafeInteger(pastTime?.totalSlots)
@@ -596,7 +602,8 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const lastExtreme = pickedHistory.find(item => catalog?.all?.find(entry => entry.id === item.id)?.rule?.severity === 'extreme'
     && item.row.snapshot?.location?.regionId === site.location.regionId);
   const regionGuardRemainingSlots = lastExtreme ? poolCooldownRemaining(EXTREME_REGION_GUARD_SLOTS, slotDistance(lastExtreme.row)) : 0;
-  const eligible = active.filter(entry => !options.poolPolicy?.mutedIds?.includes(entry.id)
+  const muted = new Set((options.poolPolicy?.mutedIds || []).map(ledgerKey));
+  const eligible = active.filter(entry => !muted.has(entry.id)
     && !isBlockedByUniqueWindow(entry)
     && !(entry.rule?.slotGates || []).some(g => slots[g.slot]?.receding>0 && (g.stage==='mid'||g.stage==='high'||(Number.isFinite(g.min)&&g.min>=65)))
     && cooldownRemainingSlots[entry.id] <= 0
@@ -611,9 +618,10 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
       return { entry, weight: Math.max(0.001, Number(entry.baseWeight ?? entry.rule?.weight ?? 1)) };
     }
     const mode = options.poolPolicy?.modes?.[entry.id];
+    const seen = unlocked[entry.id];
     let multiplier = poolModeMultiplier(mode);
-    if (unlocked[entry.id] && globalMode === 'mute') multiplier = 0;
-    else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
+    if (seen && globalMode === 'mute') multiplier = 0;
+    else if (seen && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
     return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier * biomeLexAffinity(entry.biomeIds,site.location.biomes||biomeLexScan(site.location.raw,[...site.tags]))) };
   }).filter(row => row.weight > 0);
   const groupTotals = new Map();
@@ -725,7 +733,7 @@ function createPhenologyExtensions() {
 }
 
 function createPhenologyDomain(extensions, environmentExtensions) {
-  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
+  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:rows => parsePhenomenaEntries(rows, { catalogIdentity:true }),includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
     codexViews: [{ id: 'phenology', domain: 'phenology', label: '现象', kind: 'phenology', capabilities: ['codex','search','prewarm'] }],
     preparePressureReplay({ snapshot, history, catalog, blackboard, turnCtx, extensions: fallback }) {
       return preparePhenologyReplay(snapshot, history, extensions ?? fallback, { msgId: turnCtx.msgId, pickedEntries: catalog?.all || [], blackboard });

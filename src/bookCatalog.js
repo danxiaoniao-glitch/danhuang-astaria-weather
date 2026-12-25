@@ -1,3 +1,4 @@
+const { entryIdentity } = require('./entryIdentity');
 const { expandWorldbookPackRows } = require('./lorePack');
 const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { classifyWorldbookEntry, w3ReadDossier, rememberLoreAuthorSource, extractImageUrls } = require('./loreScanner');
@@ -66,8 +67,8 @@ function parseBookEntries(rows) {
     const { name, sourceKey } = classification;
     const meta = key => bookHeader?.[key] ?? raw._packMetadata?.find(item => item.key === key)?.value ?? fields[key] ?? '';
     const sourceWorld = String(raw._world ?? raw.world ?? raw.book ?? '');
-    const rawId = String(meta('编号') || '').trim();
-    const id = rawId || bookCatalogFallbackId(name, sourceWorld);
+    const identity = entryIdentity('book', { _packCode: raw._packCode ?? meta('编号'), content: raw.content }, name, `book:book:${sourceKey}`);
+    const id = identity.code || bookCatalogFallbackId(name, sourceWorld);
     const disabled = raw.disable === true || raw.disabled === true || raw.enabled === false
       || /^(?:停用|禁用|关闭|false|disabled)$/iu.test(meta('状态'));
     const category = fields['书籍分类'] ?? '';
@@ -98,7 +99,7 @@ function parseBookEntries(rows) {
       .filter(Boolean);
     const imageUrls = extractImageUrls([...headerImageLines, raw.content || ''].join('\n'));
     entries.push(rememberLoreAuthorSource({
-      id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
+      ...identity, id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
       domain: 'book', subkind: 'book', name, title: readWorldbookRowTitle(raw),
       aliases: bookCatalogTerms(meta('外号')).filter(alias => alias !== name),
       relatedTerms: bookCatalogTerms(fields['关联词']), enabled: !disabled, disabled,
@@ -308,4 +309,4 @@ function selectBookBinding(entry, location) {
   return { name, quality, appearance: Object.hasOwn(appearances, name) ? appearances[name] : ranked.length === 1 ? entry.appearance ?? '' : '' };
 }
 
-module.exports = { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogContentMode, bookCatalogHasReadingGain, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding };
+module.exports = { parseBookEntries, bookCatalogFallbackId, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogContentMode, bookCatalogHasReadingGain, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding };

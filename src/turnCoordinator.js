@@ -1,4 +1,5 @@
 const { isEnvironmentCrossTickAxis, projectSiteSafety, buildBlackboardBase, resolveSafetySite } = require('./envKernel');
+const { entryReferenceTokens, resolveEntryReference } = require('./entryIdentity');
 const { domainFrozenDto } = require('./domainRegistry');
 const { creatureSelectRemoteHook, createCreatureDomain, buildWorldAppearPrompt, appendCreatureDisclosureRule,
   appendCreatureBlueLines, buildCreatureBluePrompt, computeRegionalRumorPool,
@@ -83,7 +84,7 @@ function turnPlantRemoteHook(entry, context, snapshot, seed) {
   return { text: label ? `${text}；切面参考:${label}` : text };
 }
 
-function turnPublicMaterialNames(entry, litKeys, materials, impacts) {
+function turnPublicMaterialNames(entry, litKeys, materials, impacts, creatures) {
   const names = new Set();
   for (const part of entry.fragments || []) {
     if (part.group === 'drop' && litKeys.includes(part.key) && part.name) names.add(part.name);
@@ -92,8 +93,8 @@ function turnPublicMaterialNames(entry, litKeys, materials, impacts) {
     if (!item.name || item.disabled || item.admission?.wikiEligible === false || item.admission?.reason === 'xsm_rule_error'
       || item.occultExclusive || item.w3?.occultExclusive || item.hidden || item.secret || item.public === false) continue;
     const sources = String(item.sourceCreature || item.fields?.['来源生物'] || '').split(/[、，,；;]/).map(name => name.trim());
-    if (sources.includes(entry.name) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
-      && hit.sourceName === entry.name && hit.targetName === item.name)) names.add(item.name);
+    if (sources.some(ref => resolveEntryReference(creatures, ref) === entry) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
+      && (hit.sourceId && hit.sourceId === entry.stableId && hit.entryId === item.stableId || hit.sourceName === entry.name && hit.targetName === item.name))) names.add(item.name);
   }
   return [...names].filter(name => typeof name === 'string' && !/[<>|\n：:]/.test(name) && name.length <= 16).slice(0, 2);
 }
@@ -269,11 +270,13 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const phenomenon = outputs[phenomenonId]?.picked;
     let delivery;
     const local = snapshot.currentSubRegion || snapshot.currentRegion;
-    const hookCtx = local && { weatherLabel: local.base?.label || local.base?.name,
+    const localEventTokens = [...new Set([local?.special?.name, snapshot.localSurprise?.name,
+      ...[phenomenon, ...(outputs[phenomenonId]?.active || [])].flatMap(entryReferenceTokens),
+      ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean))];
+    const hookCtx = { weatherLabel: local?.base?.label || local?.base?.name,
       periodId: snapshot.periodId || snapshot.time?.periodId || snapshot.period,
       ecologySeed: `${snapshot.seed || ''}|${snapshot.currentRegion?.id || snapshot.currentRegion?.regionId || ''}|${snapshot.currentSubRegion?.id || snapshot.currentSubRegion?.subRegionId || ''}|${turnCtx.msgId || 0}`,
-      localEventNames: [local.special?.name, snapshot.localSurprise?.name, phenomenon?.name,
-        ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean) } || {};
+      localEventNames: localEventTokens, localEventTokens };
     if (outputs[monsterId]?.view) {
       const creature = outputs[monsterId];
       let promptText = creature.promptText || '';
@@ -338,7 +341,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         ? { unlocked: Boolean(journals[resourceId]?.state?.seen?.includes(ref.entryId) || nearPlantRefSet.has(ref.entryId)),
           litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
         : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
-      const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || []);
+      const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || [], creatures);
       const plantFar = resources.plantFar;
       const plantFarHook = plantFar ? turnPlantRemoteHook(plantFar, hookCtx, snapshot,
         `${snapshot.seed || turnCtx.seed || 'astaria'}|${turnCtx.msgId || 0}`) : null;
@@ -353,7 +356,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode ?? safetySite.gateMode,
           siteTags, biomes: siteBiomes,
           landmarkTerms: [location.landmark?.name, ...(location.landmark?.aliases || []), location.city, location.siteName].filter(Boolean) },
-        plantNear: resources.plantNear, plantFar: plantFarText,
+        plantNear: resources.plantNear, plantFar: plantFarText, ambientText: resources.ambientText,
         renderCreatureSlot: lines => {
           const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
           return prompt ? { text: creatureYieldRule ? `${prompt}\n${creatureYieldRule}` : prompt, raw: prompt } : { text: '', raw: '' };

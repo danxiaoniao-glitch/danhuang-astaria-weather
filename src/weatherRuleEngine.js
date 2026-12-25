@@ -22,14 +22,17 @@ function ruleDataSplit(text, delimiter) {
   if(depth||quote) throw Error('Unbalanced data');
   return [...out,text.slice(start)];
 }
-function ruleDataAtom(text) {
+function ruleDataAtom(text, key) {
   const s=text.trim();
-  if(s.startsWith('[')&&s.endsWith(']')) return s==='[]'?[]:ruleDataSplit(s.slice(1,-1),',').map(ruleDataAtom);
+  if(s.startsWith('[')&&s.endsWith(']')) return s==='[]'?[]:ruleDataSplit(s.slice(1,-1),',').map(item=>ruleDataAtom(item,key));
   if(s.startsWith('{')&&s.endsWith('}')) return s==='{}'?{}:Object.fromEntries(ruleDataSplit(s.slice(1,-1),',').map(line=>{
     const [k,...v]=ruleDataSplit(line,':'); if(!v.length) throw Error('Missing value');
-    return [ruleDataKey(k.trim().replace(/^["']|["']$/g,'')),ruleDataAtom(v.join(':'))]; }));
+    const field=ruleDataKey(k.trim().replace(/^["']|["']$/g,''));
+    return [field,ruleDataAtom(v.join(':'),field)]; }));
   if(s.startsWith('"')) return JSON.parse(s);
   if(s.startsWith("'")&&s.endsWith("'")) return s.slice(1,-1);
+  // Keep bare reference codes lexical; 002 is neither a number nor a valid JSON atom.
+  if((key==='requiresEnabled'||key==='excludeWeatherNames'||key==='weatherGroups')&&/^\d+$/.test(s))return s;
   if(/^(true|false|null|-?\d+(\.\d+)?)$/.test(s)) return JSON.parse(s);
   return s;
 }
@@ -41,13 +44,13 @@ function readAstariaRuleBlock(content, protocol, {strict=false}={}) {
     if(body.startsWith('{')) return JSON.parse(body,(key,value)=>{if(key)ruleDataKey(key);if(strict&&typeof value==='number'&&!Number.isFinite(value))throw Error('Non-finite legacy value');return value;});
     const lines=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trimStart().startsWith('#')).map(l=>[l.length-l.trimStart().length,l.trim()]);
     let i=0;
-    function parse(indent) {
+    function parse(indent, parentKey) {
       if(indent>48) throw Error('Too deeply nested');
       const list=lines[i][1].startsWith('- '), result=list?[]:{};
       while(i<lines.length&&lines[i][0]===indent) {
         const line=lines[i++][1];
-        if(list) { if(!line.startsWith('- '))throw Error('Invalid list');result.push(ruleDataAtom(line.slice(2))); }
-        else { const n=line.indexOf(':');if(n<=0)throw Error('Invalid map'); const k=ruleDataKey(line.slice(0,n).trim()),v=line.slice(n+1).trim();result[k]=v?ruleDataAtom(v):i<lines.length&&lines[i][0]>indent?parse(lines[i][0]):{}; }
+        if(list) { if(!line.startsWith('- '))throw Error('Invalid list');result.push(ruleDataAtom(line.slice(2),parentKey)); }
+        else { const n=line.indexOf(':');if(n<=0)throw Error('Invalid map'); const k=ruleDataKey(line.slice(0,n).trim()),v=line.slice(n+1).trim();result[k]=v?ruleDataAtom(v,k):i<lines.length&&lines[i][0]>indent?parse(lines[i][0],k):{}; }
       }
       return result;
     }

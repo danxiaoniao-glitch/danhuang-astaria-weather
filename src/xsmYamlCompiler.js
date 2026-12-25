@@ -1,3 +1,4 @@
+const { entryReferenceToken } = require('./entryIdentity');
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 const { PHENO_SLOT_DOSSIER_CODES, PHENO_SEVERITY_CODES, PHENO_VALENCE_CODES, SKY_DOSSIER_WEATHER_CODES, SKY_JUST_CLEARED_LABEL, WEATHER_TIER_CODES } = require('./catalog/domainSignalCatalog');
 const { FESTIVALS, parseCalendarAppearDateExpr, parseCalendarWeekdayExpr, parseCalendarClockWindow, parseCalendarAppearTimeLegacy } = require('./calendar');
@@ -7,7 +8,7 @@ const { poolAdmParseGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdm
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
-const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现日期':'出现日期','星期':'星期','时刻':'时刻','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组'};
+const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现日期':'出现日期','星期':'星期','时刻':'时刻','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组','前置天象':'前置天象','互斥天象':'互斥天象'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
 const xsmYamlBadKey=k=>['__proto__','constructor','prototype','<<'].includes(k);
 const xsmYamlHeader=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
@@ -22,12 +23,18 @@ function splitEntrySections(rawContent,domain){
   const lineAt=i=>1+(raw.slice(0,i).match(/\n/g)||[]).length;
   const legacyBlocks=comments.filter(m=>new RegExp(`^<%#\\s*astaria-${xsmYamlProtocols[domain]}:v1\\b`).test(m[0])).map(m=>({key:xsmYamlProtocols[domain],start:m.index,end:m.index+m[0].length,line:lineAt(m.index),endLine:lineAt(m.index+m[0].length-1),indent:0,text:m[0]}));
   const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':row.text);
-  const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)),firstHeader=xsmYamlHeader.exec(safe[first]||'');
+  // Loose cards retain the metadata that pack expansion strips before compilation.
+  const skyDomain=domain==='weather'||domain==='phenology';
+  const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)&&!(skyDomain&&/^\s*(?:编号|外号|俗称|别名|触发词|状态)\s*[:：]/.test(s)));
+  const firstHeader=xsmYamlHeader.exec(safe[first]||'');
   const weatherDossier=domain==='weather'?xsmYamlLexicon.weatherDossier:null;
   const next=first+1+safe.slice(first+1).findIndex(s=>s.trim()&&!/^\s*#/.test(s));
   const wrapper=[first,next].find(i=>{
     const m=xsmYamlHeader.exec(safe[i]||'');
-    return weatherDossier&&m&&!m[3].trim()&&weatherDossier.header.test(m[2])&&m[1].length===(firstHeader?.[1].length??0);
+    if(!m||m[3].trim()||m[1].length!==(firstHeader?.[1].length??0))return false;
+    if(weatherDossier)return weatherDossier.header.test(m[2]);
+    return domain==='phenology'&&i===next&&/手记$/.test(firstHeader?.[2])&&!xsmYamlOwn(xsmYamlLexicon.sections,m[2])&&
+      safe.slice(i+1).some(line=>/^\s+(?:环境条件|触发条件|出现门限|前置天象|互斥天象)\s*[:：]/.test(line));
   });
   let indent=firstHeader?.[1].length??0, wrapperEnd=wrapper;
   if(wrapper!==undefined){
@@ -42,7 +49,7 @@ function splitEntrySections(rawContent,domain){
   }
   // A category heading and display-only tier/icon are also emitted by the legacy editor.
   // Activate dossier YAML only when the wrapper actually contains a V2 rule field.
-  const hasWeatherDossier=wrapper!==undefined&&safe.slice(wrapper+1,wrapperEnd).some(line=>{
+  const hasWeatherDossier=weatherDossier&&wrapper!==undefined&&safe.slice(wrapper+1,wrapperEnd).some(line=>{
     const m=xsmYamlHeader.exec(line);
     return m&&m[1].length===indent&&(weatherDossier.geo.includes(m[2])||['出现地貌','天色前提','三维约束'].includes(m[2]));
   });
@@ -53,7 +60,7 @@ function splitEntrySections(rawContent,domain){
     const dossier=hasWeatherDossier&&i>wrapper&&i<wrapperEnd&&(weatherDossier.geo.includes(key)||xsmYamlOwn(weatherDossier.fields,key));
     const field=xsmYamlOwn(xsmYamlLexicon.fields[domain]?.[''],key)||xsmYamlOwn(xsmYamlFlat,key);
     if(!section&&!xsmYamlNewEntity.has(key)&&!field&&!dossier)continue;
-    const ownNew=Boolean(section||xsmYamlNewEntity.has(key)||dossier);
+    const ownNew=Boolean(section||xsmYamlNewEntity.has(key)||dossier||xsmYamlLexicon.fields[domain]?.环境条件?.[key]?.kind==='entryRefs');
     let end=i+1,last=i;
     while(end<lines.length){const s=safe[end];if(!s.trim()||/^\s*#/.test(s)){end++;continue;}if((/^\s*/.exec(s)[0].length)<=indent)break;last=end++;}
     const a=lines[i].start,b=lines[last].end;
@@ -127,7 +134,9 @@ function parseSafeNaturalYaml(split){
           const items=[];
           while(rows[at]?.indent===indent&&/^-(?:\s|$)/.test(rows[at].text)){
             const row=rows[at++],v=row.text.replace(/^-\s*/,''),p=`${path}[${items.length}]`;
-            if(xsmYamlHeader.test(v)&&!v.startsWith('{')&&!/^https?:/.test(v)){
+            // A weather ID is one scalar, not a one-key YAML mapping.
+            const skyRef=/^(?:weather[:：]|["']|[^:：]+[#＃])/.test(v)&&/(?:^|\.)(?:前置天象|互斥天象)$/.test(path);
+            if(!skyRef&&xsmYamlHeader.test(v)&&!v.startsWith('{')&&!/^https?:/.test(v)){
               const [key,text]=keyVal(v,row.line,p),col=row.indent+row.text.length-v.length;
               const entries=[{key,line:row.line,value:valueOf(text,{...row,indent:col},`${p}.${key}`,depth+1)}];
               if(rows[at]?.indent>indent){const more=block(rows[at].indent,p,depth+1);if(more.kind!=='map')syntax(more.line,p);entries.push(...more.entries);}
@@ -298,6 +307,12 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     switch(s.kind){
       case 'interval':return readInterval(n,p,s);
       case 'number':case 'delta':return number(n,p,s,s.kind==='delta');
+      case 'entryRef':case 'entryRefs':{
+        const single=s.kind==='entryRef';
+        const refs=(single?[xsmYamlScalar(n)]:words(n)).map(entryReferenceToken);
+        if(n.kind==='map'||refs.some(x=>!x)){badEnum(n,p);return;}
+        return single?refs[0]:refs;
+      }
       case 'text':return xsmYamlScalar(n)??(badEnum(n,p),undefined);
       case 'scheduleDate':case 'scheduleWeekday':case 'scheduleClock':case 'scheduleLegacy':{
         const raw=xsmYamlScheduleText(n,s.kind);
@@ -540,7 +555,10 @@ function validateXsmIR(ir){
   if(d==='weather'&&at('前置天气')&&at('天气前提'))patch.sky.weatherCondition=at('天气前提').value;
   for(const [a,b] of [['适用大区','排除大区'],['全域大区','排除大区'],['适用子区','排除子区'],['前置天气','排除天气'],['前置天象','互斥天象']]){
     const p=at(a),q=at(b);if(!p||!q)continue;
-    const values=v=>Array.isArray(v)?v:v?.ids||v?.kinds||[],overlap=values(p.value).filter(x=>values(q.value).includes(x));
+    const values=v=>Array.isArray(v)?v:v?.ids||v?.kinds||[];
+    const comparable=x=>a==='前置天象'?x.replace(/^weather:(?=[\w-]+$)/,''):x;
+    const excluded=new Set(values(q.value).map(comparable));
+    const overlap=values(p.value).filter(x=>excluded.has(comparable(x)));
     if(overlap.length){const last=p.line>q.line?p:q;diagnostics.push(xsmYamlDiagnostic('CONTRADICTORY_GATES',last.line,last.fieldPath,`「${a}」与「${b}」含相同值。`,'移除重复的允许或排除值；运行时保留两道限制。'));}
   }
   if(at('仅限夜间')&&at('触发时段')&&at('仅限夜间').value!==at('触发时段').value){const i=at('触发时段');diagnostics.push(xsmYamlDiagnostic('CONTRADICTORY_GATES',i.line,i.fieldPath,'触发时段与仅限夜间不一致。','删除一项或统一为夜间。'));}

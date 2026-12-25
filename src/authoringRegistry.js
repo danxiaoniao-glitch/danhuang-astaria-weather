@@ -6,6 +6,7 @@ const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, 
 const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
+const { entryCatalogDiagnostics } = require('./entryDiagnostics');
 const { parseW3ResourceEntries } = require('./floraMaterialPool');
 const { computeRawSubRegion, projectSiteSafety, normalizeEnvironmentView } = require('./envKernel');
 const { readSite } = require('./phenology');
@@ -227,8 +228,12 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function meta(id){id=canonical(id);requireAvailable(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
   const hasError=ds=>ds.some(d=>d.severity==='error');
-  const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
-  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?parseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
+  const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}:${d.token || ''}`,d])).values()].sort((a,b)=>a.line-b.line);
+  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?parseResource(raw):parsePhenomenaEntries([raw])[0];}
+  function parseResource(raw) {
+    const catalog = parseW3ResourceEntries([raw]);
+    return catalog.all[0] || catalog.ambientPlants?.[0];
+  }
   function rawSource(id,raw){
     if(raw?.sourceEntry)return raw.sourceEntry;if(raw?.rawEntry)return raw.rawEntry;
     const direct=getLoreAuthorSource(raw);if(direct)return direct;
@@ -257,7 +262,8 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const merged=mergeThreeLayerRules({},canonicalLegacy,natural),sources={};
     const leaves=(o,path=[])=>Object.entries(o||{}).forEach(([k,v])=>{const p=[...path,k];if(v&&typeof v==='object'&&!Array.isArray(v))leaves(v,p);else sources[p.join('.')]={layer:2,line:split.legacyBlocks[0]?.line??null};});
     leaves(canonicalLegacy);for(const [p,s] of Object.entries(xsmYamlLeafRecords(natural)))sources[p]={layer:3,line:s.line};
-    const diagnostics=uniqueDiagnostics([...merged.diagnostics,...entry?.diagnostics||[],...(malformed?[{code:'INVALID_LEGACY_BLOCK',severity:'error',line:split.legacyBlocks[0]?.line??sourceContent.slice(0,sourceContent.search(expectedHeader)).split('\n').length,fieldPath:'旧式规则',message:'旧规则块不能安全解码或重复声明。',suggestion:'核对协议头及 JSON，或显式删除有问题的旧块。'}]:[])]);
+    const refs = entry ? entryCatalogDiagnostics(getCatalog, { domain: id, entry }) : [];
+    const diagnostics=uniqueDiagnostics([...merged.diagnostics,...entry?.diagnostics||[],...refs,...(malformed?[{code:'INVALID_LEGACY_BLOCK',severity:'error',line:split.legacyBlocks[0]?.line??sourceContent.slice(0,sourceContent.search(expectedHeader)).split('\n').length,fieldPath:'旧式规则',message:'旧规则块不能安全解码或重复声明。',suggestion:'核对协议头及 JSON，或显式删除有问题的旧块。'}]:[])]);
     return {entry,...(raw._isPackedBlock?{sourceEntry:raw}:{}),sourceContent,narrativeContent:stripWorkshopMeta(split.narrativeBody),explicitRule:merged.rule,sources,sourceFormat:split.hasNatural?(hasLegacy?'mixed':'yaml'):hasLegacy?'ejs':'plain',diagnostics};
   }
   function preview(id,form){

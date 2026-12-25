@@ -1,5 +1,5 @@
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
-const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
+const { GEO_SITE_TERRAIN_PATTERNS, biomeLexResolve, biomeLexScan, SUBREGION_BY_ID, REGION_BY_ID } = require('./catalog/geoCatalog');
 const { CALENDAR_OPENING_SEASONS } = require('./catalog/calendarCatalog');
 const { FLORA_MATERIAL_PERIOD_ALIASES } = require('./catalog/creatureEcologyCatalog');
 
@@ -218,6 +218,31 @@ function poolAdmGuaranteedMode(value){
   if(/^(?:条件必现|固定显现|达成必现)\s*[·•_\-－—]\s*百楼唯一$/u.test(text))return Object.freeze({guaranteed:true,uniqueWindowFloors:120});
   return null;
 }
+// Roads often yield only a civilization tag. A real on-site biome always wins over regional hints.
+const poolAdmCivilization = new Set(['town', 'sanctum', 'city']);
+function poolAdmSiteBiomeIds(site = {}) {
+  const ids = new Set();
+  if (!site) return ids;
+  for (const list of [site.biomes, site.siteTags, site.tags, site.ecology?.biomes]) {
+    if (Array.isArray(list)) for (const item of list) {
+      const id = biomeLexResolve(item);
+      if (id) ids.add(id);
+    }
+  }
+  for (const text of [site.raw, site.safetyRaw, site.landmark?.name]) {
+    if (text) for (const id of biomeLexScan(String(text))) ids.add(id);
+  }
+  if (![...ids].some(id => !poolAdmCivilization.has(id))) {
+    const subTags = SUBREGION_BY_ID[site.subRegionId]?.tags || [];
+    const regionTags = REGION_BY_ID[site.regionId]?.tags || [];
+    for (const tag of [...subTags, ...regionTags]) {
+      const id = biomeLexResolve(tag);
+      if (id && !poolAdmCivilization.has(id)) ids.add(id);
+    }
+  }
+  return ids;
+}
+
 function poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors=0){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':scheduleKind==='guaranteed_scene'?(uniqueWindowFloors>0?'条件显现 · 百楼唯一':'条件显现'):channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
 function poolAdmResolve(entry,domainSpec={}){
   const name=poolAdmText(entry?.name), domain=domainSpec.id||entry?.domain;
@@ -231,6 +256,7 @@ function poolAdmResolve(entry,domainSpec={}){
   let channel=null,reason='admitted',scheduleKind='random',uniqueWindowFloors=0;
   if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
   else if(/^(按需唤醒|伴生唤醒)$/.test(ex)){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
+  else if(plant && /^(环境底色|基础底色)$/.test(ex)){channel='ambient_base';scheduleKind='ambient';}
   else if(ex&&domain==='creature'&&!plant&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
   else if(guaranteedMode&&(domain==='weather'||domain==='phenology')){
     if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.length){
@@ -253,13 +279,13 @@ function poolAdmResolve(entry,domainSpec={}){
   else channel=domainSpec.classifyChannel?domainSpec.classifyChannel(entry):domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?'wild_encounter':domainSpec.defaultChannel||'wild_encounter';
   const poolEligible=!['codex_only','impact_only'].includes(channel);
   return Object.freeze({
-    wikiEligible:true,
+    wikiEligible:channel!=='ambient_base',
     poolEligible,
     channel,
-    badgeText:poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors),
+    badgeText:channel==='ambient_base'?'环境底色':poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors),
     reason,
     scheduleKind,
     ...(uniqueWindowFloors>0?{uniqueWindowFloors}:{})
   });
 }
-module.exports={poolAdmResourceWeight,poolAdmGuaranteedMode,poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky};
+module.exports={poolAdmSiteBiomeIds,poolAdmResourceWeight,poolAdmGuaranteedMode,poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky};

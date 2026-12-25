@@ -1,3 +1,4 @@
+const { entryIdentity } = require('./entryIdentity');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity,
@@ -48,7 +49,8 @@ function unquote(value) {
 function parseFields(body) {
   const lines = body.replace(/^```(?:ya?ml)?[ \t]*\r?\n|\r?\n```$/gi, '').split(/\r?\n/)
     .filter(line => !/^(?:---|\.\.\.)\s*$/.test(line));
-  const first = lines.findIndex(line => line.trim() && !line.trimStart().startsWith('#'));
+  // Loose dossiers can carry the same metadata preamble that a packed row has already shed.
+  const first = lines.findIndex(line => line.trim() && !/^\s*(?:#|(?:编号|状态|外号|俗称|别名|触发词)\s*[:：])/.test(line));
   const heading = /^([^\s:：][^:：]*)[:：]\s*$/.exec(lines[first] || '');
   const headingName = heading ? unquote(heading[1]) : '';
   const childIndent = headingName && !DOSSIER_FIELDS.has(headingName)
@@ -511,10 +513,11 @@ function parseCreatureEntries(entries) {
       hasPoolPrerequisites:()=>!w3Entity||lifeLevel.min!==null||Object.keys(rule.ecologicalProfile?.preferences||{}).length>0});
     if(natural?.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     const aliases = loreScannerAliases(raw, name, fields);
+    const identity = entryIdentity('creature', raw, name, w3Entity?.legacyW3Id || w3Entity?.w3Id);
     const record={
-      name, aliases,
+      name, aliases, ...identity,
       ...(w3Entity ? { id: w3Entity.w3Id } : {}),
-      codexId: `creature:${name}`,
+      codexId: identity.code ? identity.stableId : `creature:${name}`,
       category,
       sourceGroup,
       fields,
@@ -807,13 +810,21 @@ function formatDisclosureFragmentLines(fragments, litKeys, readText) {
     ? readText(fragment) : BOOKS_INFO_LOCKED_SECTION_TEXT}`);
 }
 
+// Story tags are names, not business IDs. A shared alias is not proof of either identity.
+function creatureDisclosureEntry(entries, name) {
+  const normalize = value => String(value || '').normalize('NFKC').trim();
+  const key = normalize(name);
+  if (!key) return null;
+  const direct = entries.find(entry => normalize(entry?.name) === key);
+  if (direct) return direct;
+  const matches = entries.filter(entry => entry?.aliases?.some(alias => normalize(alias) === key));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   const source = String(text || '');
   const entries = Array.isArray(catalog) ? catalog : Object.values(catalog || {});
-  const resolve = name => {
-    const key = String(name || '').normalize('NFKC').trim();
-    return key ? entries.find(entry => [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key)) || null : null;
-  };
+  const resolve = name => creatureDisclosureEntry(entries, name);
   const disclosureLines = block => block.replace(/<br\b[^>]*>/gi, '\n')
     .replace(/<\/?[a-z][\w-]*\b[^>]*>/gi, '').replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
     .replace(/[ \t]*\r?\n[ \t]*(?=[|｜])|(?<=[|｜])[ \t]*\r?\n[ \t]*/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -847,4 +858,4 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
 module.exports = { readEnvironment, evaluateGates, extractPublicAppearance, ecologyPublicFeature, creaturePublicHabitat, plantRemoteKey, resolveCreaturePhysiologyBody, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity,
   WORLD_APPEAR_RULE_TEXT, BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_SECTION_TEXT, BOOKS_INFO_LOCKED_TITLES_MARKER,
   disclosureFragmentTitle, hasDisclosureLockedSections, formatDisclosureFragmentLines,
-  parseWorldAppearAndBooksInfoTags };
+  creatureDisclosureEntry, parseWorldAppearAndBooksInfoTags };

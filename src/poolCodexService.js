@@ -1,6 +1,7 @@
 const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createDomainStorageRegistry, registerDomainStorage, domainStorageJournalKeys,
   resolveDomainJournalKey, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy, loadWeatherEnabled, saveWeatherEnabled } = require('./storageAdapter');
 const { loadChasePins } = require('./bridge');
+const { migrateEntryEvents, migrationEntryKey } = require('./saveMigration');
 const { loadCreatureJournal, replayCreatureJournal } = require('./creatureJournal');
 const { domainFrozenDto } = require('./domainRegistry');
 
@@ -61,18 +62,26 @@ function createPoolCodexService(domains, storage, legacy = {}) {
       enabled: Boolean(plantEnabled || materialEnabled)
     };
   }
+  function policyKeys(id, saved) {
+    if (!saved?.mutedIds?.length && !Object.keys(saved?.modes || {}).length) return saved;
+    const entries = domains.getCatalog?.(id)?.all;
+    const key = value => migrationEntryKey(value, entries);
+    const modes = Object.entries(saved.modes || {});
+    return { ...saved, mutedIds: [...new Set((saved.mutedIds || []).map(key))],
+      modes: Object.fromEntries(modes.map(([name, mode]) => [key(name), saved.modes[key(name)] ?? mode])) };
+  }
   function getPoolPolicy(id) {
-    if (legacy[id]) return domainFrozenDto(legacy[id].read());
+    if (legacy[id]) return domainFrozenDto(id === 'creature' ? policyKeys(id, legacy[id].read()) : legacy[id].read());
     if (id === 'material' || id === 'plant') {
       let saved;
       try { saved = JSON.parse(storage.getItem(poolKey('material'))); } catch { saved = null; }
       const defaultOn = domains.getDescriptor?.('material')?.defaultEnabled !== false;
-      const resolved = resolveMaterialPoolPolicy(saved, defaultOn);
+      const resolved = resolveMaterialPoolPolicy(policyKeys('material', saved), defaultOn);
       return domainFrozenDto(id === 'plant' ? { ...resolved, enabled: resolved.plantEnabled } : resolved);
     }
     let saved;
     try { saved = JSON.parse(storage.getItem(poolKey(id))); } catch { saved = null; }
-    return domainFrozenDto({ enabled: domains.getDescriptor?.(id)?.defaultEnabled !== false, modes: {}, mutedIds: [], global: {}, ...saved });
+    return domainFrozenDto({ enabled: domains.getDescriptor?.(id)?.defaultEnabled !== false, modes: {}, mutedIds: [], global: {}, ...policyKeys(id, saved) });
   }
   function patchPolicy(id, update) {
     const prior = getPoolPolicy(id);
@@ -110,10 +119,11 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     storage.setItem(poolKey(id), JSON.stringify({ ...prior, ...update }));
   }
   function readJournalAtKey(id, key, vars, cutoff) {
-    if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff);
-    if (id === 'creature') return loadCreatureJournal(vars, cutoff);
-    return (key !== undefined && Array.isArray(vars[key]) ? vars[key] : [])
+    if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff, domains.getCatalog(id)?.all);
+    if (id === 'creature') return loadCreatureJournal(vars, cutoff, domains.getCatalog(id)?.all);
+    const events = (key !== undefined && Array.isArray(vars[key]) ? vars[key] : [])
       .filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
+    return migrateEntryEvents(events, domains.getCatalog(id)?.all);
   }
   function readJournal(id, vars, cutoff = Infinity) {
     return readJournalAtKey(id, journalKeyFor(id), vars, cutoff);
@@ -133,11 +143,13 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     const key = journalKeyFor(id);
     if (key === undefined) throw new TypeError(`Domain ${id} has no journal key`);
     const events = readJournalAtKey(id, key, vars, floor);
-    for (const event of additions || []) {
+    for (const event of migrateEntryEvents(additions || [], domains.getCatalog(id)?.all)) {
       const next = { ...event, floor };
       if (!events.some(existing => JSON.stringify(existing) === JSON.stringify(next))) events.push(next);
     }
-    return { state: replay(id, events), patch: { [key]: events } };
+    const serialize = domains.getDescriptor(id)?.persistence?.serializeEvents;
+    const persisted = serialize ? serialize(events, domains.getCatalog(id)) : events;
+    return { state: replay(id, events), patch: { [key]: persisted } };
   }
   function journalKeys() {
     return [...new Set([resolveDomainJournalKey('creature'), ...domainStorageJournalKeys(storageRegistry),

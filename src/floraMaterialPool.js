@@ -14,6 +14,8 @@ const { rand01, pickPoolRow, poolModeMultiplier, drawWithoutReplacement } = requ
 const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { readAstariaRuleBlock } = require('./weatherRuleEngine');
 const { getEffectiveGeo } = require('./effectiveGeo');
+const { entryLooksLikeId, entryReferenceToken, entryLegacyKeys, resolveEntryReference } = require('./entryIdentity');
+const { ambientFloraRole, ambientFloraTerrainGate, ambientFloraProjection, ambientFloraAffinity } = require('./ambientFloraPool');
 const FLORA_MATERIAL_WILD_APPEAR_CHANCE = .34;
 
 
@@ -32,7 +34,7 @@ function floraMaterialSplit(value) {
 }
 function floraMaterialIsNone(value) { return !value || /^(?:无|不限|全地貌|全大陆|大陆任意|全年|全年皆可|无限制)$/.test(floraMaterialText(value)); }
 function floraMaterialEntryId(entry, domain) {
-  return String(entry?.entryId ?? entry?.w3Id ?? entry?.id ?? entry?.codexId ?? entry?.sourceKey
+  return String(entry?.stableId ?? entry?.entryId ?? entry?.w3Id ?? entry?.id ?? entry?.codexId ?? entry?.sourceKey
     ?? `${domain}:${entry?.name ?? ''}`);
 }
 function floraMaterialEntryName(entry) {
@@ -66,7 +68,7 @@ function floraMaterialCatalogRows(catalogs, domain) {
     : [source.materials, source.material, source.materialCatalog,
       source.material?.all, source.materialCatalog?.all];
   const direct = values.flatMap(floraMaterialRows);
-  if (direct.length) return direct;
+  if (direct.length || (Array.isArray(source.ambientPlants) && !Array.isArray(source.all))) return direct;
   if (Array.isArray(source)) return source.filter(entry => floraMaterialDomain(entry) === domain);
   return floraMaterialRows(source).filter(entry => floraMaterialDomain(entry) === domain);
 }
@@ -99,7 +101,7 @@ function floraMaterialNormalizeSite(site = {}) {
     month: Number(time.month ?? site.month),
     periodId: time.periodId ?? site.periodId ?? null,
     totalSlots: Number(time.totalSlots ?? site.totalSlots),
-    outdoor: site.isOutdoor ?? location.isOutdoor,
+    outdoor: site.isOutdoor ?? location.isOutdoor ?? location.outdoor,
     gateMode: environment.ecology?.gateMode ?? site.gateMode ?? null,
     raw: location.raw ?? site.raw ?? location.siteName ?? site.siteName ?? '',
   };
@@ -164,7 +166,7 @@ function floraMaterialTerrainGate(entry, site) {
   const ok = !unresolved.length && [...required].some(tag => site.tags.has(tag));
   return { ok, requested, required: [...required], unresolved };
 }
-function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant' || entry.domain === 'plant', localNames = [] } = {}) {
+function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant' || entry.domain === 'plant', localNames = [], ambientBiomes } = {}) {
   const normalizedSite = floraMaterialNormalizeSite(site);
   const v2 = entry.geoScope?.declared;
   const geo = floraMaterialGeoGate(entry, normalizedSite, v2);
@@ -178,8 +180,9 @@ function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant'
   const periodSpec = !Object.hasOwn(authored, 'periods') && authored.periodSpec?.declared ? authored.periodSpec
     : poolAdmPeriods(periodValue, { legacy: !plant && !v2 && !Object.hasOwn(authored,'periods') });
   const periodGate = { restricted: !!periodSpec.allowedPeriods.length, values: new Set(periodSpec.allowedPeriods), valid: periodSpec.valid };
-  const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
-  const softTerrain = plant || v2;
+  const ambient = Boolean(ambientBiomes) || entry.admission?.channel === 'ambient_base';
+  const rawTerrain = ambient ? ambientFloraTerrainGate(entry, site, ambientBiomes) : floraMaterialTerrainGate(entry, normalizedSite);
+  const softTerrain = !ambient && (plant || v2);
   const terrain = { ...rawTerrain, ok: softTerrain || rawTerrain.ok, affinityMatched: rawTerrain.ok, hardGate: !softTerrain };
   const sky = authored.skyGroups;
   const skyOk = sky == null || (Array.isArray(sky) && sky.every(group => Array.isArray(group) && group.every(atom => atom && typeof atom.value === 'string'))
@@ -211,18 +214,44 @@ function floraMaterialPolicyAllowsSource(entry, policy, source) {
   if (policy?.allowSourceDrops === true || policy?.sourceCreatureSatisfied === true) return true;
   const sourceId = floraMaterialEntryId(source, 'creature'), sourceName = floraMaterialEntryName(source);
   const allowed = floraMaterialPolicySet(policy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures');
-  if (allowed.has(sourceId) || allowed.has(sourceName)) return true;
+  if (allowed.has(sourceId) || allowed.has(sourceName) || (source.code && allowed.has(source.code)) || entryLegacyKeys(source).some(key => allowed.has(key))) return true;
   for (const key of ['sourceCreatureSatisfied', 'isSourceCreatureSatisfied', 'sourceUnlocked']) {
     if (typeof policy?.[key] === 'function' && policy[key](source, entry) === true) return true;
   }
   return false;
 }
-function floraMaterialResolveSource(entry, catalogs) {
-  const sourceName = floraMaterialDisplayText(entry?.sourceCreature ?? floraMaterialField(entry, '来源生物'));
-  if (!sourceName) return { name: null, entry: null };
-  const sourceRows = [...floraMaterialRows(catalogs?.creatures), ...floraMaterialRows(catalogs?.creature), ...floraMaterialRows(catalogs?.monsters)];
-  const source = sourceRows.find(candidate => floraMaterialEntryName(candidate) === sourceName);
-  return { name: sourceName, entry: source || null };
+function floraMaterialResolveSource(entry, catalogs, policy) {
+  const refs = floraMaterialSplit(entry?.sourceCreature || floraMaterialField(entry, '来源生物'))
+    .map(entryReferenceToken).filter(token => !floraMaterialIsNone(token));
+  if (!refs.length) return { name: null, entry: null, blocked: false };
+  const creatures = [...new Set([catalogs?.creatures, catalogs?.creature, catalogs?.monsters].flatMap(floraMaterialRows))]
+    .filter(candidate => candidate && candidate.subkind !== 'plant');
+  let first;
+  for (const ref of refs) {
+    const source = resolveEntryReference(creatures, ref);
+    const name = source ? floraMaterialEntryName(source) : ref;
+    // A legacy name can still be satisfied by policy without an installed
+    // creature catalog. A missing/ambiguous numbered target cannot.
+    const blocked = (!source && entryLooksLikeId(ref)) || !floraMaterialPolicyAllowsSource(entry, policy, source || { name });
+    if (!blocked) return { name, entry: source, blocked };
+    first ??= { name, entry: source, blocked };
+  }
+  return first;
+}
+
+function floraMaterialLocalAdmission(entry, domain, { catalogs, site, policy, localNames, mutedSet }, ambientBiomes) {
+  const id = floraMaterialEntryId(entry, domain);
+  const source = floraMaterialResolveSource(entry, catalogs, policy);
+  const keys = [id, ...entryLegacyKeys(entry)];
+  const mode = keys.map(key => policy.modes?.[key]).find(value => value != null);
+  const muted = mode === 'mute' || keys.some(key => mutedSet.has(key));
+  const directExclusive = entry.exclusive === true || /^(?:是|true|专属)/i.test(floraMaterialDisplayText(floraMaterialField(entry, '专属')));
+  const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
+  const gate = floraMaterialEntryGate(entry, site, { plant: domain === 'plant', localNames, ambientBiomes });
+  const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * poolModeMultiplier(mode);
+  const localGatePassed = entry.admission?.channel !== 'codex_only' && entry.admission?.reason !== 'xsm_rule_error'
+    && gate.ok && !source.blocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
+  return { id, source, sourceBlocked: source.blocked, muted, exclusiveBlocked, gate, policyMultiplier, localGatePassed };
 }
 function floraMaterialImpactRows(impacts, entry, domain) {
   const id = floraMaterialEntryId(entry, domain), name = floraMaterialEntryName(entry);
@@ -230,7 +259,8 @@ function floraMaterialImpactRows(impacts, entry, domain) {
     if (!row || !['material', 'plant', 'creature'].includes(row.domain)) return false;
     const rowDomain = row.subkind === 'plant' || row.domain === 'plant' ? 'plant' : row.domain;
     if (rowDomain !== domain) return false;
-    return row.entryId === id || row.targetName === name || row.name === name;
+    if (row.entryId != null) return row.entryId === id || row.entryId === entry.legacyW3Id;
+    return row.targetName === name || row.name === name;
   });
 }
 const { poolAdmParseGeo, poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods, poolAdmParseSky, poolAdmMatchSky, poolAdmResourceWeight } = require('./poolAdmission');
@@ -314,7 +344,7 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
   const excluded = options.excluded || new Set();
   const rows = [];
   for (const entry of floraMaterialRows(entries)) {
-    if (!entry || entry.disabled || entry.geoDenied || (entry.role && entry.role !== 'entry') || (entry.subkind && entry.subkind !== 'plant')
+    if (!entry || entry.ambientRole === 'pure' || entry.admission?.channel === 'ambient_base' || entry.disabled || entry.geoDenied || (entry.role && entry.role !== 'entry') || (entry.subkind && entry.subkind !== 'plant')
       || entry.admission?.wikiEligible === false || entry.admission?.reason === 'xsm_rule_error'
       || (!options.occultEnabled && (entry.occultExclusive || entry.w3?.occultExclusive))) continue;
     const id = floraMaterialEntryId(entry, 'plant');
@@ -328,10 +358,8 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
     const outskirtsTag = !regionalGate && commissionRange
       ? floraMaterialMatchCommissionOutskirts(entry, site, commissionRange, { plant: true, localNames: options.localNames || [] })
       : null;
-    const source = floraMaterialResolveSource(entry, catalogs);
-    const sourceBlocked = typeof options.sourceBlocked === 'function'
-      ? options.sourceBlocked(entry, source)
-      : Boolean(source.name) && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name });
+    const source = floraMaterialResolveSource(entry, catalogs, policy);
+    const sourceBlocked = typeof options.sourceBlocked === 'function' ? options.sourceBlocked(entry, source) : source.blocked;
     if ((!regionalGate && !outskirtsTag) || sourceBlocked) continue;
     const rarity = floraMaterialPlantRarity(entry);
     const multiplier = Number(options.weightMultiplier?.[id] ?? options.weightMultiplier ?? 1);
@@ -376,8 +404,7 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
     const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
     const definition = String(floraMaterialField(entry, '核心定义') || '');
     if (!guaranteedIds.has(id) && (/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition))) continue;
-    const source = floraMaterialResolveSource(entry, catalogs);
-    if (source.name && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name })) continue;
+    if (floraMaterialResolveSource(entry, catalogs, policy).blocked) continue;
     const gate = floraMaterialEntryGate(entry, site, { plant: false, localNames: options.localNames || [] });
     const regionalGate = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk
       && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false);
@@ -400,7 +427,7 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
 function parseW3ResourceEntries(rows) {
   const source = rows?.entries && typeof rows.entries !== 'function' ? rows.entries : rows;
   const list = expandWorldbookPackRows(Object.values(source || {}));
-  const plants = [], materials = [];
+  const plants = [], materials = [], ambientPlants = [];
   for (const raw of list) {
     const classification = classifyWorldbookEntry(raw);
     const domain = classification?.subkind === 'plant' ? 'plant' : classification?.domain;
@@ -411,8 +438,9 @@ function parseW3ResourceEntries(rows) {
     // Explicit resource protocols need not duplicate their gates as W3 dossier lines.
     const dossier = w3ReadDossier(raw);
     const explicit = natural.split.hasNatural || Object.keys(legacy).length > 0;
-    if (!dossier.w3 && !explicit) continue;
+    if (!dossier.w3 && !explicit && !(domain === 'plant' && ambientFloraRole(dossier))) continue;
     const entry = w3ReadEntity(raw, classification, dossier.w3 ? dossier : { ...dossier, w3: true });
+    entry.id = entry.entryId = entry.stableId;
     const legacyWeight = poolAdmResourceWeight(legacy.baseWeight) ?? poolAdmResourceWeight(legacy['稀有权重']);
     const authored = mergeThreeLayerRules(entry.rule, { ...legacy, ...(legacyWeight !== undefined ? { baseWeight: legacyWeight } : {}) }, natural);
     const rule = authored.rule;
@@ -437,15 +465,20 @@ function parseW3ResourceEntries(rows) {
       const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境']]
         .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
       Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments: [...fragments, ...usage] });
-      plants.push(entry);
+      const role = ambientFloraRole(entry);
+      if (role) {
+        entry.ambientRole = role;
+        ambientPlants.push(entry);
+      }
+      if (role !== 'pure') plants.push(entry);
     } else if (entry.domain === 'material') {
       if (usage.length) entry.fragments = usage;
       materials.push(entry);
     }
   }
-  return { all: [...plants, ...materials], plants, materials,
-    enabled: [...plants, ...materials].filter(entry => !entry.disabled),
-    byId: Object.fromEntries([...plants, ...materials].map(entry => [entry.id, entry])) };
+  const all = [...plants, ...materials];
+  return { all, plants, materials, ambientPlants, enabled: all.filter(entry => !entry.disabled),
+    byId: Object.fromEntries(all.map(entry => [entry.id, entry])) };
 }
 
 const FLORA_PLANT_APPROACH_VERB_RE = /靠近|接近|走近|凑近|上前|近前|细看|仔细(?:查看|观察|辨认|打量)|查看|观察|辨认|拨开|采摘|采集|采下|采收|摘下|摘取|摘走|去摘|伸手摘|拔起|拔下|挖出|挖取|折下|剪取|剪下|收入囊中|收进(?:背包|行囊)/u;
@@ -593,7 +626,7 @@ function createMaterialDomain() {
         ...(!invOnly && plantOn ? (evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }]) : [])];
     },
-    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [], upstream = {} }) {
+    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, snapshot, journalState, journalEvents = [], history = [], upstream = {} }) {
       const plantOn = poolPolicy.plantEnabled !== false;
       const materialOn = poolPolicy.materialEnabled !== false;
       const site = { environment: envView, regionId: envView.location?.regionId, subRegionId: envView.location?.subRegionId,
@@ -627,15 +660,20 @@ function createMaterialDomain() {
       const creatureCatalog = floraMaterialRows(upstream.creature?.catalog || signalCtx?.creatureCatalog || catalog?.creatures);
       const pickedCreatureIds = [creatureOutput.pickedId, creatureOutput.revealedId, ...(creatureOutput.revealedIds || []), ...(signalCtx?.creaturePickedIds || [])].filter(Boolean);
       const upstreamKnown = pickedCreatureIds.flatMap(id => {
-        const row = creatureCatalog.find(entry => entry.codexId === id || entry.id === id || entry.name === id);
-        return row ? [floraMaterialEntryId(row, 'creature'), floraMaterialEntryName(row)] : [String(id)];
+        const row = resolveEntryReference(creatureCatalog, id);
+        return row ? [floraMaterialEntryId(row, 'creature')] : [String(id)];
       });
+      const current = snapshot || signalCtx?.snapshot;
+      const special = (current?.currentSubRegion || current?.currentRegion)?.special ?? envView.special;
       const resources = buildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
+        special, history, msgId: turnCtx?.msgId, seed: envView.seed || turnCtx?.seed,
         resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [],
         policy: { ...poolPolicy, plantEnabled: plantOn, materialEnabled: materialOn,
           satisfiedSourceCreatures: [...floraMaterialPolicySet(poolPolicy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures'), ...upstreamKnown] },
-        localNames: [envView.weather?.specialName, signalCtx?.signals?.phenomenon?.name,
+        localNames: [envView.weather?.specialName, special?.stage !== '平息' && special?.name,
+          ...(!special && envView.disasterStage !== '平息' ? (envView.weatherEffects || []).filter(hit => hit.kind === 'disaster').map(hit => hit.name) : []),
+          signalCtx?.signals?.phenomenon?.name,
           ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
       const regionalMaterialCapsule = materialOn
         ? floraMaterialBuildRegionalMaterialCapsule(catalog, site)
@@ -680,35 +718,39 @@ function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
   return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
 }
 function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [],
-  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false } = {}) {
+  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false, seed, history, msgId, special } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
   const siteKey = impactSiteKey(rawSite.environment?.location || rawSite);
   const empty = (reason = null) => ({ regionId:site.regionId, subRegionId:site.subRegionId, slot,
     plants:[], materials:[], all:[], candidates:[], rows:[], eligibleCounts:{plant:0,material:0}, guaranteedRefs:[], deliveredRefs:[],
     totalWeight:0, plantPoolSummary:{ randomPoolCount:0, totalWeight:0, wildAppearChance:0, eligibleCount:0, guaranteedCount:0 },
-    empty:true, reason, tokenCount:0, promptText:'' });
+    empty:true, reason, tokenCount:0, promptText:'', ambientText:'' });
   const plantOn = policy.plantEnabled !== false;
   const materialOn = policy.materialEnabled !== false;
   if (policy.enabled === false || policy.resourcesEnabled === false || (!plantOn && !materialOn)) return empty('disabled');
   if (!site.regionId) return empty('location-missing');
   const rows = [], withheld = new Set([...nearIds, ...seenIds]);
+  const admission = { catalogs, site: rawSite, policy, localNames,
+    mutedSet: floraMaterialPolicySet(policy, 'muted', 'mutedIds', 'excluded', 'excludedIds') };
+  const ambient = ambientFloraProjection(plantOn && catalogs.ambientPlants, rawSite, {
+    seed, history, msgId, special,
+    weightFor(entry, biomes) {
+      if (!occultEnabled && (entry.occultExclusive || entry.w3?.occultExclusive)) return 0;
+      const { localGatePassed, policyMultiplier } = floraMaterialLocalAdmission(entry, 'plant', admission, biomes);
+      return localGatePassed ? (entry.baseWeight ?? floraMaterialPlantRarity(entry).baseWeight) * policyMultiplier : 0;
+    }
+  });
   const wildAppearChance = plantOn && site.outdoor === true && site.gateMode === 'wild' && !resourceIntent ? FLORA_MATERIAL_WILD_APPEAR_CHANCE : 0;
   for (const domain of ['plant', 'material']) {
     if (domain === 'plant' && !plantOn) continue;
     if (domain === 'material' && !materialOn) continue;
     for (const entry of floraMaterialCatalogRows(catalogs, domain)) {
       if (!entry || entry.role && entry.role !== 'entry' || entry.disabled || entry.meta || entry.role === 'meta' || entry.role === 'occultMeta') continue;
+      if (entry.ambientRole === 'pure' || entry.admission?.channel === 'ambient_base') continue;
       const name = floraMaterialEntryName(entry); if (!name) continue;
-      const id = floraMaterialEntryId(entry, domain);
-      const source = floraMaterialResolveSource(entry, catalogs);
-      const sourceBlocked = Boolean(source.name) && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name });
-      const mutedSet = floraMaterialPolicySet(policy, 'muted', 'mutedIds', 'excluded', 'excludedIds');
-      const mode = policy?.modes?.[id] ?? policy?.modes?.[name];
-      const muted = mutedSet.has(id) || mutedSet.has(name) || mode === 'mute';
-      const gate = floraMaterialEntryGate(entry, rawSite, { plant: domain === 'plant', localNames });
-      const directExclusive = entry.exclusive === true || /^(?:是|true|专属)/i.test(floraMaterialDisplayText(floraMaterialField(entry, '专属')));
-      const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
+      const { id, source, sourceBlocked, muted, exclusiveBlocked, gate, policyMultiplier, localGatePassed } =
+        floraMaterialLocalAdmission(entry, domain, admission);
       const impactRows = floraMaterialImpactRows(impacts, entry, domain).filter(row =>
         row.siteKey === siteKey && row.appliesAtSlot === slot && row.localGatePassed !== false);
       const plant = domain === 'plant';
@@ -718,25 +760,23 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
         .map(poolAdmResourceWeight).find(weight => weight !== undefined)
         ?? ECOLOGY_FREQUENCY_BASE[normalizeCreatureRarity(entry.frequency ?? floraMaterialField(entry, '生态频率'))]
         ?? averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
-      const modeMultiplier = poolModeMultiplier(mode);
-      const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
-      const localGatePassed = entry.admission?.channel !== 'codex_only' && entry.admission?.reason !== 'xsm_rule_error'
-        && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
       const impact = combineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
       const { requested = [], required = [], unresolved = [], affinityMatched: matched, hardGate } = gate.terrain;
       // Same weights as biomeLexAffinity, using the resource terrain matcher (which also knows resource-only tags).
       const requiredLabels = [...new Set(required.map(tag => GEO_BIOME_LABELS[biomeLexResolve(tag)]).filter(Boolean))];
       const terrainAffinity = { matched, requested, required, requiredLabels, unresolved,
         multiplier: hardGate || !requested.length ? 1 : matched ? 1.5 : .75 };
-      const weight = localGatePassed ? impact.weight * policyMultiplier * terrainAffinity.multiplier : 0;
+      const localWeight = localGatePassed ? impact.weight * policyMultiplier * terrainAffinity.multiplier : 0;
       const sources = impactRows.filter(row => row.guaranteed && row.sourceName && row.sourceId)
         .map(({sourceName,sourceId})=>({sourceName,sourceId}));
       const channel = entry.admission?.channel ?? (plant ? 'plant_pool' : 'impact_only');
       const guaranteed = (channel === 'impact_only' || plant && channel === 'plant_pool') && sources.length > 0;
       const occultAllowed = occultEnabled || !(entry.occultExclusive || entry.w3?.occultExclusive);
-      const guaranteedEffective = guaranteed && weight > 0 && (!plant || occultAllowed);
+      const guaranteedEffective = guaranteed && localWeight > 0 && (!plant || occultAllowed);
       const randomPoolEligible = plant && channel === 'plant_pool' && entry.admission?.poolEligible !== false
-        && weight > 0 && !guaranteedEffective && !withheld.has(id) && occultAllowed;
+        && localWeight > 0 && !guaranteedEffective && !withheld.has(id) && occultAllowed;
+      const kinAffinity = randomPoolEligible ? ambientFloraAffinity(entry, ambient.projected) : 1;
+      const weight = localWeight * kinAffinity;
       const ref = {domain:domain==='plant'?'creature':'material',...(domain==='plant'?{subkind:'plant'}:{}),entryId:id};
       const classification = entry.classification ?? (floraMaterialField(entry, domain === 'plant' ? '植物分类' : '材料分类') || entry.category || '');
       rows.push({ domain: domain === 'plant' ? 'creature' : 'material', subkind: domain === 'plant' ? 'plant' : undefined,
@@ -748,7 +788,7 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
         distantHook: [entry.distantHook, floraMaterialField(entry, '远景钩子')].map(floraMaterialDisplayText).find(Boolean) || '',
         weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         ...rarity,
-        ...(plant ? { randomPoolEligible, wildAppearChance, poolShare: 0, probability: 0,
+        ...(plant ? { randomPoolEligible, kinAffinity, wildAppearChance, poolShare: 0, probability: 0,
           probabilityReason: guaranteedEffective ? 'impact_guaranteed' : !randomPoolEligible ? 'not_in_random_pool'
             : wildAppearChance > 0 ? 'wild_random' : 'wild_gate_closed' } : {}),
         guaranteed, guaranteedEffective, localGatePassed, active: weight > 0,
@@ -772,7 +812,7 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
   const totalWeight = selected.reduce((sum,row)=>sum+row.weight,0);
   return { regionId:site.regionId, subRegionId:site.subRegionId, slot, plants, materials,
     all:selected, candidates:selected, rows, eligibleCounts, guaranteedRefs, deliveredRefs:[], totalWeight, plantPoolSummary,
-    empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'' };
+    empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'', ambientText: ambient.text };
 }
 
 module.exports = { createMaterialDomain, parseW3ResourceEntries, buildRegionalResources,

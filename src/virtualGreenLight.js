@@ -81,7 +81,7 @@ function w3RefKey(ref, registry) {
 }
 function w3CueIdentifiers(value) {
   if (!value || typeof value !== 'object') return [];
-  return [...new Set([value.entryId, value.id, value.codexId, value.w3Id, value.name]
+  return [...new Set([value.stableId, value.entryId, value.id, value.codexId, value.w3Id, value.name]
     .filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()))];
 }
 function w3CueRowMatches(row, cue, domain, subkind, registry) {
@@ -508,7 +508,7 @@ function w3ResourceLines(resources, options, occupied, skip) {
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
   registry, occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
-  renderCreatureSlot, plantNear = [], plantFar = '',
+  renderCreatureSlot, plantNear = [], plantFar = '', ambientText = '',
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
     breakdown: Object.fromEntries(['greenLight', 'resources', 'occultAnchor', 'requestedCue'].map(k => [k, { chars: 0, tokens: 0 }])) });
@@ -777,21 +777,26 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
   }
   anchor ||= passiveAnchor;
-  const { text, creatureText, creatureTextRaw, sharedRule, slotTexts, material } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
+  const wire = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
+  const { creatureText, creatureTextRaw, sharedRule, slotTexts, material } = wire;
+  // Scene projection is not a discovery receipt. Attach it only after pricing every passive/cue candidate.
+  const text = !ambientText ? wire.text : wire.text
+    ? wire.text.replace('<world_materials>', () => `<world_materials>\n${ambientText}`)
+    : `<world_materials>\n${ambientText}\n</world_materials>`;
   const auditResult = observed ? { audit: observed } : {};
   if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, creatureTextRaw, slotTexts, ...auditResult });
   // The legacy breakdown describes the material wire only.
   const materialActive = material.active, materialPassive = material.passive, materialResources = material.resources;
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
-  const parts = { greenLight: materialPassive.join('\n'), resources: [...ecology, ...materialResources].join('\n'), occultAnchor: text.includes(W3_OCCULT_ANCHOR) ? W3_OCCULT_ANCHOR : '', requestedCue: materialActive.join('\n') };
+  const parts = { greenLight: materialPassive.join('\n'), resources: [ambientText, ...ecology, ...materialResources].filter(Boolean).join('\n'), occultAnchor: text.includes(W3_OCCULT_ANCHOR) ? W3_OCCULT_ANCHOR : '', requestedCue: materialActive.join('\n') };
   if (sharedRule && [...ecology, ...materialActive, ...materialPassive].some(hasDisclosureLockedSections)) {
     const ruleOwner = [...ecology, ...materialPassive].some(hasDisclosureLockedSections) ? 'greenLight' : 'requestedCue';
     parts[ruleOwner] += `\n${BOOKS_INFO_RULE_TEXT}`;
   }
   if (materialActive.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
   if (text.includes(W3_PASSIVE_BOUNDARY)) parts[materialPassive.length ? 'greenLight' : materialResources.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
-  const overheadOwner = materialPassive.length ? 'greenLight' : (materialResources.length || ecology.length) ? 'resources' : materialActive.length ? 'requestedCue' : 'occultAnchor';
-  parts[overheadOwner] += `\n<world_materials>\n${W3_MATERIALS_HEADER}\n</world_materials>`;
+  const overheadOwner = materialPassive.length ? 'greenLight' : (ambientText || materialResources.length || ecology.length) ? 'resources' : materialActive.length ? 'requestedCue' : 'occultAnchor';
+  parts[overheadOwner] += `\n<world_materials>\n${wire.text ? W3_MATERIALS_HEADER + '\n' : ''}</world_materials>`;
   const tokens = estimateTokens(text);
   let accountedText = '', accountedChars = 0, accountedTokens = 0;
   const nonempty = Object.entries(parts).filter(([, value]) => value);

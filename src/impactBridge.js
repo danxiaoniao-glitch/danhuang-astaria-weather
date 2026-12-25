@@ -1,8 +1,9 @@
+const { entryReferenceToken, entryLooksLikeId } = require('./entryIdentity');
 const { impactLinkerParse, impactLinkerResolve, impactLinkerWake } = require('./impactLinker');
 const { poolImpactClamp, poolImpactTier, poolUniqueImpacts, combineImpactWeights } = require('./poolKernel');
 const IMPACT_DEFAULT_MULTIPLIERS = Object.freeze({ '↓↓': .15, '↓': .5, '': 1, '↑': 2, '↑↑': 3.8, '↑↑↑': 7.5 });
 const IMPACT_NUMBER_PATTERN = '(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
-const IMPACT_EXPRESSION = new RegExp(`^([^↑↓()[\\]；;、:]+?)(?:(↑{1,3}|↓{1,2})\\s*)?(?:\\(\\s*(${IMPACT_NUMBER_PATTERN})\\s*\\)|(${IMPACT_NUMBER_PATTERN}))?$`);
+const IMPACT_EXPRESSION = new RegExp(`^([^↑↓()；;、]+?)(?:(↑{1,3}|↓{1,2})\\s*)?(?:\\(\\s*(${IMPACT_NUMBER_PATTERN})\\s*\\)|(${IMPACT_NUMBER_PATTERN}))?$`);
 
 function impactName(value) { return String(value ?? '').normalize('NFKC').trim(); }
 function impactTargetKey(domain, subkind, name) { return JSON.stringify([domain, subkind ?? '', impactName(name)]); }
@@ -53,7 +54,11 @@ function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDe
       let token = raw.trim();
       if (!token || token === '无') continue;
       const label = token.match(/^([^:]+):\s*(.*)$/);
-      if (label) {
+      // A qualified ID can also stand alone or follow another directive in the same group.
+      const qualified = label && registry.listTargets().find(t => (t.subkind === 'plant' ? 'plant' : t.domain) === label[1]);
+      if (qualified) {
+        ({ domain, subkind } = qualified);
+      } else if (label) {
         ({ domain, subkind } = registry.resolveLabel(label[1].trim()) ?? {});
         token = label[2].trim();
       }
@@ -68,7 +73,7 @@ function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDe
       const targetName = name.trim();
       const literal = bracketNumber ?? (arrows ? bareNumber : undefined);
       // Without an arrow, a bare suffix may be part of the exact name; numeric-only modifiers need parentheses.
-      const fullName = !arrows && bareNumber ? body : targetName;
+      const fullName = entryReferenceToken(!arrows && bareNumber ? body : targetName);
       if (!fullName) { diagnostic('INVALID_IMPACT_DIRECTIVE', token); continue; }
       const declared = literal == null ? (guaranteed ? 10 : IMPACT_DEFAULT_MULTIPLIERS[arrows]) : Number(literal);
       if (!Number.isFinite(declared) || (arrows[0] === '↑' && declared < 1) || (arrows[0] === '↓' && declared > 1)) {
@@ -88,21 +93,21 @@ function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDe
 function impactCatalogRows(catalog) { return Array.isArray(catalog) ? catalog : catalog?.all ?? []; }
 
 function buildImpactIndex(catalogs = {}, registry = impactBridgeDefaults) {
-  const exact = new Map(), groups = new Map();
+  const exact = new Map(), groups = new Map(), ranks = new Map();
   for (const { domain, subkind, getEntries } of registry.listTargets()) {
     for (const entry of impactCatalogRows(getEntries(catalogs))) {
-      if (!entry?.name || (entry.role && entry.role !== 'entry')) continue;
-      const entryId = entry.id ?? entry.codexId ?? entry.sourceKey ?? entry.name;
-      const key = impactTargetKey(domain, subkind, entry.name);
-      const matches = exact.get(key) ?? new Map();
-      matches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
-      exact.set(key, matches);
-      for (const alias of [entry.codexId, entry.id, entry.w3Id, entry.sourceKey]) {
-        if (!alias || alias === entry.name) continue;
-        const aliasKey = impactTargetKey(domain, subkind, alias);
-        const aliasMatches = exact.get(aliasKey) ?? new Map();
-        aliasMatches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
-        exact.set(aliasKey, aliasMatches);
+      if (!entry?.name || (entry.role && entry.role !== 'entry') || entry.admission?.channel === 'ambient_base') continue;
+      if (domain === 'material' && entry.subkind === 'plant') continue;
+      const entryId = (entry.code && entry.stableId || entry.id) ?? entry.codexId ?? entry.sourceKey ?? entry.name;
+      const target = { domain, ...(subkind ? { subkind } : {}), entryId, entry };
+      const levels = [[entry.stableId], [entry.code], [entry.name], entry.aliases || [], [entry.codexId, entry.id, entry.w3Id, entry.sourceKey]];
+      for (const [rank, tokens] of levels.entries()) for (const token of tokens) {
+        if (!token) continue;
+        const key = impactTargetKey(domain, subkind, token);
+        const previous = ranks.get(key) ?? Infinity;
+        if (rank > previous) continue;
+        if (rank < previous) { exact.set(key, new Map()); ranks.set(key, rank); }
+        exact.get(key).set(entry, target);
       }
     }
   }
@@ -130,11 +135,11 @@ function resolveImpacts(directives, index, site = {}) {
     const key = impactTargetKey(domain, subkind, targetName);
     const exact = [...(index?.exact?.get(key)?.values() ?? [])];
     const enabled = exact.filter(row => !row.entry.disabled);
-    const chosen = exact.length === 1 ? exact : enabled;
+    const chosen = exact.length === 1 ? exact : exact.some(row => row.entry.code && [row.entry.code, row.entry.stableId].includes(targetName)) ? [] : enabled;
     const group = index?.groups?.get(key);
     const targets = exact.length ? (chosen.length === 1 ? chosen : []) : group ?? [];
     if (!targets.length) {
-      diagnostics.push({ code: exact.length || group === null ? 'AMBIGUOUS_IMPACT_TARGET' : 'UNKNOWN_IMPACT_TARGET', targetName, sourceId, line });
+      diagnostics.push({ code: exact.length || group === null ? 'AMBIGUOUS_IMPACT_TARGET' : entryLooksLikeId(targetName) ? 'UNKNOWN_REFERENCE_ID' : 'UNKNOWN_IMPACT_TARGET', targetName, sourceId, line });
       continue;
     }
     for (const { entry, entryId } of targets) {
@@ -154,7 +159,7 @@ function collectImpactContributions(sources, index, site = {}) {
   if (!siteKey || !Number.isSafeInteger(site.appliesAtSlot)) return { contributions, diagnostics };
   for (const source of sources ?? []) {
     const entry = source?.entry;
-    const sourceId = entry?.id ?? entry?.codexId ?? entry?.sourceKey ?? entry?.name;
+    const sourceId = (entry?.code && entry.stableId || entry?.id) ?? entry?.codexId ?? entry?.sourceKey ?? entry?.name;
     if (!sourceId || entry.disabled || !entry.impactText || source.stage === '平息' || entry.stage === '平息'
       || (source.siteKey != null && source.siteKey !== siteKey)
       || (source.appliesAtSlot != null && source.appliesAtSlot !== site.appliesAtSlot)

@@ -347,7 +347,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     return nextMeta;
   }
   return { computeForMessage, resolveTurnTiming, refreshCatalog, refreshWorldbookMeta, environmentMethods, attachLandmarks,
-    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => scanWarnings,
+    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => [...scanWarnings, ...(domains.getEntryDiagnostics?.() || [])],
     getScannedRows: () => lastGeoRows,
     hasQuestAssistantWorldbook: () => questAssistantWorldbook };
 }

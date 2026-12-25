@@ -1,3 +1,4 @@
+const { entryCatalogDiagnostics } = require('./entryDiagnostics');
 const { getLoreAuthorSource, rememberLoreAuthorSource } = require('./loreScanner');
 const { resolveDomainJournalKey, assertDomainJournalKeyOwner } = require('./storageAdapter');
 
@@ -256,7 +257,15 @@ function createDomainRegistry() {
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
     disclosureRevision++;
   }
-  return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, ordered: () => ordered(),
+  let checkedRevision = -1, referenceIssues;
+  function getEntryDiagnostics() {
+    if (checkedRevision !== disclosureRevision) {
+      referenceIssues = domainFrozenDto(entryCatalogDiagnostics(id => catalogs.get(id)));
+      checkedRevision = disclosureRevision;
+    }
+    return referenceIssues;
+  }
+  return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, getEntryDiagnostics, ordered: () => ordered(),
     getDisclosureRevision: () => disclosureRevision,
     providersOf: capability => ordered().filter(spec => spec.capabilities.includes(capability)),
     list: () => domainFrozenDto(ordered().map(({ id, label, version, defaultEnabled, capabilities, codexViews, catalogKind, subkind }) => ({

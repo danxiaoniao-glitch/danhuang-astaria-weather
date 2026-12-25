@@ -2,6 +2,7 @@ const { weatherLegacyPresets, WEATHER_HOST_DISASTER_EVENTS, WEATHER_CELESTIAL_HI
 const { poolAdmMatchGeo } = require('./poolAdmission');
 const { biomeLexScan, biomeLexAffinity } = require('./catalog/geoCatalog');
 const { matchWeatherRule, normalizeWeatherEffects } = require('./weatherRuleEngine');
+const { entryReferenceTokens, resolveEntryReference } = require('./entryIdentity');
 const { parseLoreEntries } = require('./loreScanner');
 const { SCRIPT_VERSION } = require('./versioning');
 // Lightweight 0-100 Three-Axis Weather Engine + Causal Companions + Anti-Spoiler 3-Day Forecast
@@ -34,8 +35,27 @@ function weatherSpecOf(e) { return e?.rule || weatherLegacyPresets[e?.name] || {
 function weatherCanActivate(entry) {
   return poolAdmissionAllows(entry) && weatherSpecOf(entry).pool?.randomEligible !== false;
 }
-function weatherCanSample(entry) {
-  return Boolean(entry) && weatherCanActivate(entry) && weatherSpecOf(entry).pool?.channel !== 'global_fixed';
+function weatherCanSample(entry, catalog) {
+  if (!entry || !weatherCanActivate(entry)) return false;
+  const pool = weatherSpecOf(entry).pool;
+  if (pool?.channel === 'global_fixed') return false;
+  // Check dependencies when building plans, before a rejected step can re-enter the weighted pool.
+  const ref = pool?.priorityStep?.requiresEnabled;
+  if (!catalog || ref == null || ref === '') return true;
+  const target = resolveEntryReference(catalog.all || Object.values(catalog.byName || {}), ref);
+  return Boolean(target && !target.disabled && target.enabled !== false);
+}
+
+// Resolve against the entire catalog: an active alias must not shadow an inactive card's ID.
+function weatherBindHitReferences(hits, catalog) {
+  const entries = catalog?.all || Object.values(catalog?.byName || {});
+  for (const hit of hits) {
+    if (!hit?.entry) continue;
+    hit.referenceTokens = entryReferenceTokens(hit.entry).filter(token => {
+      const target = resolveEntryReference(entries, token);
+      return target && target.name === hit.name && target.stableId === hit.entry.stableId;
+    });
+  }
 }
 function weatherBiomeWeight(entry, region, site) {
   return biomeLexAffinity(entry.biomeIds, biomeLexScan(site?.raw, site?.subRegion?.tags || region.tags));
@@ -768,6 +788,7 @@ function computeWorldWeather(params) {
     droughtWarn: rawRegion.droughtWarn, forecastNext: curRegState.forecastNext, anomalies: rawRegion.axes.anomalies,
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
   const special=(currentSubRegion||curRegState).special;
+  weatherBindHitReferences([special, localSurprise, ...globalPhenomena], loreCatalog);
   const impact=weatherBuildImpact(special,localSurprise,globalPhenomena,cel);
   const patch = { weatherOverride: currentSubRegion?.base || curRegState.base,
     hasDisaster:weatherIsActiveDisaster(special), specialKind:special?.kind||null,
@@ -1048,7 +1069,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   if (planOpts?.previousLocation && planOpts?.currentLocation) {
     for (const e of Object.values(byName)) {
       if (remaining <= 0) break;
-      if (!e || e.disabled || !weatherCanSample(e) || mutedSet?.has(e.name) || weatherIsBlockedByUniqueWindow(e, recentFloors)) continue;
+      if (!e || e.disabled || !weatherCanSample(e, loreCatalog) || mutedSet?.has(e.name) || weatherIsBlockedByUniqueWindow(e, recentFloors)) continue;
       const channel = weatherSpecOf(e).pool?.channel;
       const isMacroChannel = channel === 'macro' || ((!channel || channel === 'auto') && ['region', 'celestial', 'mana'].includes(e.tier));
       if (!isMacroChannel || isManaResonanceConflict(e, cel, globalNames)) continue;
@@ -1058,13 +1079,13 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
       }
     }
   }
-  const steps = Object.values(byName).filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors)).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
+  const steps = Object.values(byName).filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors)).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
   for(const [e,step] of steps){
     if(remaining<=0)break;
     if(candidates.some(c=>c.entry.name===e.name))continue;
     if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)
-      || step.requiresEnabled&&(!byName[step.requiresEnabled]||byName[step.requiresEnabled].disabled) || step.requireJustCleared&&!base.justCleared) continue;
+      || step.requireJustCleared&&!base.justCleared) continue;
     if(matchEntryCondition(e,region,dt,base,axes,cel,locInfoOpt,false)){
       const guaranteed=Boolean(weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind==='guaranteed_scene' || e.admission?.scheduleKind==='guaranteed_scene');
       if(guaranteed && remaining>0 && !mutedSet?.has(e.name)){
@@ -1083,7 +1104,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
       const channel = weatherSpecOf(e).pool?.channel;
       return channel === 'macro' || ((!channel || channel === 'auto') && ['region', 'celestial', 'mana'].includes(e.tier));
     })
-    .filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
+    .filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
   if (pool.length) {
     const hasChased = pool.some(e => chasedSet && chasedSet.has(e.name) && !isBlocked(e.name));
     const allBlocked = pool.every(e => isBlocked(e.name));
@@ -1116,7 +1137,7 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
     return entry.tier === 'micro' ? 'local_micro' : ['grace', 'sovereign'].includes(entry.tier) ? 'local_rare' : 'macro';
   };
   if (planOpts?.previousLocation && planOpts?.currentLocation) {
-    const transitionLocal = entries.find(e => !e.disabled && weatherCanSample(e) && !excl.has(e.name) && !mutedSet?.has(e.name)
+    const transitionLocal = entries.find(e => !e.disabled && weatherCanSample(e, loreCatalog) && !excl.has(e.name) && !mutedSet?.has(e.name)
       && !weatherIsBlockedByUniqueWindow(e, recentFloors)
       && ['local_rare', 'local_micro'].includes(channelOf(e))
       && weatherMatchesTransitionGuarantee(e, planOpts.previousLocation, planOpts.currentLocation));
@@ -1128,8 +1149,8 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
       return result;
     }
   }
-  const eligible = entries.filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !excl.has(e.name) && !mutedSet?.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
-  if (audit) result.excluded = entries.filter(entry => excl.has(entry.name) && weatherCanSample(entry) && !mutedSet?.has(entry.name)
+  const eligible = entries.filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !excl.has(e.name) && !mutedSet?.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+  if (audit) result.excluded = entries.filter(entry => excl.has(entry.name) && weatherCanSample(entry, loreCatalog) && !mutedSet?.has(entry.name)
     && ['local_rare', 'local_micro'].includes(channelOf(entry)) && matchEntryCondition(entry, locInfo.region, dt, base, axes, cel, locInfo, false))
     .map(entry => ({ id: entry.entryId ?? entry.name, name: entry.name, reason: '已由大区天象抽中（局部池防重抽）' }));
   const rare = eligible.filter(e => channelOf(e) === 'local_rare' && !(weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind === 'guaranteed_scene' || e.admission?.scheduleKind === 'guaranteed_scene'));

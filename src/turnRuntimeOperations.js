@@ -186,7 +186,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       ...presentation.namespaces,
       environment: { ...environment.environmentMethods(operations), ...presentation.views },
-      debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
+      debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary, getScanWarnings: environment.getScanWarnings },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         bindStandaloneBridgeBook: bindStandaloneBridgeBookRuntime,
         unbindLegacyBridgeBooks: unbindLegacyBridgeBooksRuntime,
@@ -679,7 +679,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const codexView = presentation?.namespaces?.codex?.getDomainCodex?.('book') || null;
     const unlockedMap = codexView?.unlocked || codexView?.seen || {};
     const isEntryUnlocked = entry => Boolean(
-      unlockedMap[entry.id]
+      unlockedMap[entry.stableId] || unlockedMap[entry.id]
       || unlockedMap[entry.codexId]
       || unlockedMap[entry.name]
       || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
@@ -690,7 +690,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       : null;
     const manualBookRows = vars?.astaria_codex_manual_v1?.book || {};
     const isEntryUnlockedAtFloor = entry => {
-      const keys = [entry.id, entry.codexId, entry.name].filter(Boolean).map(String);
+      const keys = [entry.stableId, entry.id, entry.codexId, entry.name, ...(entry.aliases || [])].filter(Boolean).map(String);
       if (floorBookJournal) {
         for (const key of keys) {
           if (floorBookJournal.unlocked?.[key] || floorBookJournal.acquired?.[key]) return true;
@@ -915,7 +915,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
 
   function changeCreatureJournal(makeEvents) {
     return turnChangeJournal((vars, floor) => {
-      const events = loadCreatureJournal(vars, floor);
+      const events = loadCreatureJournal(vars, floor, STATE.creature.entries);
       const additions = makeEvents(replayCreatureJournal(events, STATE.creature.entries));
       if (!additions.length) return false;
       events.push(...additions.map(event => ({ ...event, floor })));
@@ -993,7 +993,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (firstInvalidFloor != null) {
       const vars = h.getVariables({ type: 'chat' });
       if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
-        h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1) }, { type: 'chat' });
+        h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1, STATE.creature.entries) }, { type: 'chat' });
       }
       pools.rollbackAfterFloor(chatVars, firstInvalidFloor - 1, { creatureEntries: STATE.creature.entries || [], replayCreature: replayCreatureJournal });
     }
@@ -1063,7 +1063,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (!invItems.length || !Number.isSafeInteger(msgId) || msgId < 0) return patch;
     const creatureEntries = domains.getCatalog?.('creature')?.all || STATE.creature?.entries || [];
     if (creatureEntries.length && policyFor('creature').enabled !== false) {
-      const priorEvents = loadCreatureJournal(vars, msgId);
+      const priorEvents = loadCreatureJournal(vars, msgId, creatureEntries);
       const events = [...priorEvents];
       const journal = replayCreatureJournal(events, creatureEntries);
       for (const hit of matchAcquiredLoreEntries(invItems, creatureEntries, { domain: 'creature', exactCatalogNames })) {

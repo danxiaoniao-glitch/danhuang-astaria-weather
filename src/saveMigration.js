@@ -105,4 +105,57 @@ function migrateChatVarsOnce(vars) {
   return { vars: migration.vars, changedKeys: migration.changedKeys, changed: migration.changedKeys.length > 0 };
 }
 
-module.exports = { migrateChatVarsOnce };
+const { entryLegacyKeys } = require('./entryIdentity');
+const saveMigrationCatalogCache = new WeakMap();
+
+// An unqualified old alias may belong to multiple entries. Never migrate it arbitrarily.
+function saveMigrationEntryIndex(entries) {
+  if (saveMigrationCatalogCache.has(entries)) return saveMigrationCatalogCache.get(entries);
+  const keys = new Map();
+  const add = (key, id) => keys.set(key, keys.has(key) && keys.get(key) !== id ? null : id);
+  for (const entry of entries) {
+    if (!entry?.stableId) continue;
+    for (const key of entryLegacyKeys(entry)) add(key, entry.code ? entry.stableId : null);
+    // Packed legacy IDs may carry the *old* book filename. Resolve the exact title separately.
+    const legacy = entry.legacyW3Id || '';
+    const pos = legacy.indexOf('[');
+    if (pos < 0) continue;
+    const pair = saveMigrationSourcePair(legacy.slice(pos));
+    if (!pair) continue;
+    for (const name of [entry.name, ...(entry.aliases || [])]) {
+      const title = pair[1].replace(`[${entry.name}]`, `[${name}]`);
+      const id = entry.code ? entry.stableId : null;
+      add(legacy.slice(0, pos) + title, id);
+      add(title, id);
+    }
+  }
+  for (const entry of entries) if (entry?.code && entry.stableId) keys.set(entry.stableId, entry.stableId);
+  if (Object.isFrozen(entries)) saveMigrationCatalogCache.set(entries, keys);
+  return keys;
+}
+
+function saveMigrationSourcePair(text) {
+  try {
+    const pair = JSON.parse(text);
+    return Array.isArray(pair) && pair.length === 2 && typeof pair[1] === 'string' && pair[1].includes('[DLC]') ? pair : null;
+  } catch { return null; }
+}
+
+function migrationEntryKey(id, entries) {
+  if (!entries?.length || typeof id !== 'string') return id;
+  const index = saveMigrationEntryIndex(entries);
+  if (index.has(id)) return index.get(id) || id;
+  const pos = id.indexOf('[');
+  const pair = pos >= 0 && saveMigrationSourcePair(id.slice(pos));
+  return (pair && index.get(id.slice(0, pos) + pair[1])) || id;
+}
+
+function migrateEntryEvents(events, entries) {
+  if (!events?.length || !entries?.length) return events;
+  return events.map(event => {
+    const entryId = migrationEntryKey(event?.stableId || event?.entryId, entries);
+    return entryId && entryId !== event.entryId ? { ...event, entryId } : event;
+  });
+}
+
+module.exports = { migrateChatVarsOnce, migrateEntryEvents, migrationEntryKey };

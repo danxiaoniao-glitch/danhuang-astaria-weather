@@ -15,6 +15,7 @@ const { resolveTurnSafety } = require('./envKernel');
 const { weatherFixedGlobalVisible } = require('./engine');
 
 const { extractNarrativeBodyForCodex } = require('./dossierParser');
+const { memoWeatherName, memoWeatherKey } = require('./memoIdentity');
 const { loadMemoShare } = require('./memoStorage');
 
 const VAR_STATE = 'astaria_weather_state';
@@ -738,7 +739,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { ...buildThinFloorRecord(snapshot, { msgId:id, phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[], creaturePicked,
-      creatureScene:creature?.scene, safetyState, encounterBand:creature?.encounterBand ?? 0, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
+      creatureScene:creature?.scene, safetyState, encounterBand:creature?.encounterBand ?? 0, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:(value?.picked?.code && value.picked.stableId) || value?.picked?.id || value?.pickedId || null}])) : undefined }),
       ...(phenology?.crossTickEffects?.length?{crossTickEffects:phenology.crossTickEffects}:{}),
       loreFull:promptRes.fullDeliveredNames };
     if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
@@ -988,7 +989,7 @@ function loadChasePins(host) {
           items: p.items
             .filter(it => it && it.name && it.regionId)
             .map(it => ({
-              name: String(it.name),
+              name: memoWeatherName(h, String(it.name)),
               regionId: String(it.regionId),
               activeFromMsgId: isFinite(Number(it.activeFromMsgId)) ? Number(it.activeFromMsgId) : 0
             }))
@@ -1019,7 +1020,7 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
     nextItems = baseItems.slice(-7).concat(nextEntry);
     pinned = true;
   }
-  const next = { items: nextItems };
+  const next = { items: nextItems.map(item => ({ ...item, name: memoWeatherKey(h, item.name) })) };
   try {
     if (typeof h.insertOrAssignVariables === 'function') {
       h.insertOrAssignVariables({ [VAR_CHASE_PINS]: next }, { type: 'chat' });

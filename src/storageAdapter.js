@@ -1,6 +1,7 @@
 const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
 const CREATURE_MODES_KEY = '__astaria_creature_pool_modes__';
 const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
+const { memoWeatherName, memoWeatherKey } = require('./memoIdentity');
 const { migrateChatVarsOnce } = require('./saveMigration');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 
@@ -886,12 +887,14 @@ function loadSubRegionBrief(host) { try { const v = getBridgeStorage(host)?.getI
 function saveSubRegionBrief(host, enabled) { const next = enabled !== false; try { getBridgeStorage(host)?.setItem(STORAGE_SUBREGION_BRIEF_KEY, next ? '1' : '0'); } catch (e) {} return next; }
 function loadPureChassisMode(host) { try { return getBridgeStorage(host)?.getItem(STORAGE_PURE_CHASSIS_KEY) === '1'; } catch (e) { return false; } }
 function savePureChassisMode(host, enabled) { const next = enabled === true; try { getBridgeStorage(host)?.setItem(STORAGE_PURE_CHASSIS_KEY, next ? '1' : '0'); } catch (e) {} return next; }
-function loadBlacklist(host) { return storageAdapterReadJsonArray(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', 120); }
-function saveBlacklist(host, list) { return storageAdapterWriteJson(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', list, 120); }
+function storageWeatherNames(host, items) { return [...new Set(items.map(key => memoWeatherName(host, key)))]; }
+function storageWeatherKeys(host, items) { return Array.isArray(items) ? items.map(name => memoWeatherKey(host, name)) : []; }
+function loadBlacklist(host) { return storageWeatherNames(host, storageAdapterReadJsonArray(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', 120)); }
+function saveBlacklist(host, list) { return storageWeatherNames(host, storageAdapterWriteJson(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', storageWeatherKeys(host, list), 120)); }
 function toggleBlacklist(host, name) { const clean = String(name || '').trim(), cur = loadBlacklist(host); if (!clean) return { items: cur, blacklisted: false }; const exists = cur.includes(clean); return { items: saveBlacklist(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), blacklisted: !exists }; }
 function clearBlacklist(host) { return saveBlacklist(host, []); }
-function loadMutedPool(host) { return storageAdapterReadJsonArray(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', 200); }
-function saveMutedPool(host, list) { return storageAdapterWriteJson(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', list, 200); }
+function loadMutedPool(host) { return storageWeatherNames(host, storageAdapterReadJsonArray(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', 200)); }
+function saveMutedPool(host, list) { return storageWeatherNames(host, storageAdapterWriteJson(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', storageWeatherKeys(host, list), 200)); }
 function toggleMutedPool(host, name) { const clean = String(name || '').trim(), cur = loadMutedPool(host); if (!clean) return { items: cur, muted: false }; const exists = cur.includes(clean); return { items: saveMutedPool(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), muted: !exists }; }
 function clearMutedPool(host) { return saveMutedPool(host, []); }
 function loadWeatherEnabled(host) {

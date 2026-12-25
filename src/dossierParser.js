@@ -366,7 +366,7 @@ function buildExactCatalogNames(entryGroups) {
   const set = new Set();
   for (const group of (Array.isArray(entryGroups) ? entryGroups : [])) {
     for (const entry of (Array.isArray(group) ? group : [])) {
-      if (!entry?.name || entry.disabled || entry.enabled === false) continue;
+      if (!entry?.name || entry.disabled || entry.enabled === false || entry.admission?.channel === 'ambient_base') continue;
       const normName = normalizeAcquiredItemKey(entry.name);
       if (normName) set.add(normName);
       for (const alias of (Array.isArray(entry.aliases) ? entry.aliases : [])) {
@@ -392,7 +392,7 @@ function matchAcquiredLoreEntries(rawItemNames, entries, opts = {}) {
   const canonicalMap = new Map();
   const suffixList = [];
   for (const entry of list) {
-    if (!entry?.name || entry.disabled || entry.enabled === false) continue;
+    if (!entry?.name || entry.disabled || entry.enabled === false || entry.admission?.channel === 'ambient_base') continue;
     for (const alias of (Array.isArray(entry.aliases) ? entry.aliases : [])) {
       const normAlias = normalizeAcquiredItemKey(alias);
       if (!normAlias) continue;

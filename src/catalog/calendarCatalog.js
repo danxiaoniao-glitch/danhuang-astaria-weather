@@ -1,5 +1,5 @@
 // Central calendar and celestial static catalog.
-const CALENDAR_OPENING_HOURS = {清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
+const CALENDAR_OPENING_HOURS = {清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
 const CALENDAR_OPENING_SEASONS = [ ['春','春季','初春'],['夏','夏季','盛夏'],['秋','秋季','金秋','深秋'],['冬','冬季','寒冬','隆冬'] ];
 const CALENDAR_SEASON_LABELS = Object.freeze(CALENDAR_OPENING_SEASONS.map(([, , label]) => label));
 const SEASONS = CALENDAR_SEASON_LABELS.flatMap(label => [label, label, label]);

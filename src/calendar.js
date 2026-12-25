@@ -55,8 +55,8 @@ function parseWorldTime(raw) {
   const month=Number(chinese?chinese[2]:digits[3]||digits[5]);
   const rawDay=Number(chinese?chinese[3]:digits[4]||digits[6]);
   const tail=body.slice((chinese||digits)[0].length);
-  const clock=/^\s*(?:[-–—－/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-–—－/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
-  if(!clock||/[-–—－/.·]\s*$/.test(tail))return null;
+  const clock=/^\s*(?:[-–—－/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-–—－/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|([\u4e00-\u9fff]+))?$/.exec(tail);
+  if(!clock || (clock[4] && !Object.hasOwn(CALENDAR_OPENING_HOURS, clock[4])) || /[-–—－/.·]\s*$/.test(tail))return null;
   const hasExplicitClock = clock[2] != null;
   const hour=hasExplicitClock?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
   const minute=Number(clock[3]||0);

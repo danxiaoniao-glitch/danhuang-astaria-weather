@@ -97,7 +97,7 @@ function expandWorldbookPackRows(rows) {
         _isPackedBlock: true, _packContainerUid: containerUid, _packContainerComment: title, _packBlockIndex: idx,
         _packBlockStart: block.index, _packBlockEnd: next, _packHeaderEnd: headerEnd, _packBodyEnd: bodyEnd,
         _packMetadata: head.metadata.map(x => ({ ...x, start: headerEnd + x.start, end: headerEnd + x.end })),
-        _packOriginalUid: number && /^\d+$/u.test(number) ? Number(number) : number, _packSourceUid: item?.uid ?? settings.uid ?? (Number.isInteger(settings.displayIndex) && settings.displayIndex === item.i ? item.i : undefined) };
+        _packCode: number, _packOriginalUid: number && /^\d+$/u.test(number) ? Number(number) : number, _packSourceUid: item?.uid ?? settings.uid ?? (Number.isInteger(settings.displayIndex) && settings.displayIndex === item.i ? item.i : undefined) };
       expanded.push(virtual);
       order.push({ index: item?.i, virtual, group: row._world ?? row.world ?? row.book ?? '' });
     }

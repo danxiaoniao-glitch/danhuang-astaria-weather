@@ -7,6 +7,7 @@ const {
   bookPoolHasDirectTermMention,
   bookPoolParseReadTags,
   bookPoolFindEntry,
+  bookPoolReadApplied,
   bookPoolRenderWake,
   bookPoolWrapPassive,
   bookPoolRenderShopCatalog,
@@ -15,8 +16,9 @@ const {
   bookPoolResolveFloorState
 } = require('./bookPromptBuilder');
 const { matchAcquiredLoreEntries } = require('./dossierParser');
-const { poolAdmMatchGeo } = require('./poolAdmission');
-const { biomeLexScan, biomeLexResolve, biomeLexAffinity, REGION_BY_ID, SUBREGION_BY_ID } = require('./catalog/geoCatalog');
+const { poolAdmMatchGeo, poolAdmSiteBiomeIds } = require('./poolAdmission');
+const { entryLegacyKeys } = require('./entryIdentity');
+const { biomeLexResolve, biomeLexAffinity } = require('./catalog/geoCatalog');
 const { drawWithoutReplacement, rand01 } = require('./poolKernel');
 const { BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT } = require('./injectionRegistry');
 const { normalizeBookShopIntent } = require('./storageAdapter');
@@ -79,37 +81,10 @@ function bookPoolEntryBiomeIds(entry) {
   return ids;
 }
 
-function bookPoolSiteBiomeIds(site) {
-  const ids = new Set();
-  if (!site) return ids;
-  const rawLists = [site.biomes, site.siteTags, site.tags, site.ecology?.biomes];
-  for (const list of rawLists) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      const id = biomeLexResolve(item);
-      if (id) ids.add(id);
-    }
-  }
-  for (const text of [site.raw, site.safetyRaw, site.landmark?.name]) {
-    if (!text) continue;
-    for (const id of biomeLexScan(String(text))) ids.add(id);
-  }
-  const hasWild = [...ids].some(id => !bookPoolCivilizationBiomes.has(id));
-  if (!hasWild) {
-    const subTags = SUBREGION_BY_ID[site.subRegionId]?.tags || [];
-    const regionTags = REGION_BY_ID[site.regionId]?.tags || [];
-    for (const tag of [...subTags, ...regionTags]) {
-      const id = biomeLexResolve(tag);
-      if (id && !bookPoolCivilizationBiomes.has(id)) ids.add(id);
-    }
-  }
-  return ids;
-}
-
 function bookPoolWildBiomeCompatible(entry, site) {
   const wildBiomes = bookPoolEntryBiomeIds(entry).filter(id => !bookPoolCivilizationBiomes.has(id));
   if (!wildBiomes.length) return false;
-  const siteBiomes = bookPoolSiteBiomeIds(site);
+  const siteBiomes = poolAdmSiteBiomeIds(site);
   const siteWildBiomes = [...siteBiomes].filter(id => !bookPoolCivilizationBiomes.has(id));
   if (siteWildBiomes.length) {
     return wildBiomes.some(id => siteBiomes.has(id));
@@ -162,7 +137,7 @@ function bookPoolRankWake(entry, direct, { site = {}, calendarState } = {}) {
   }
   const issueStatus = !lostTome && entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
   const today = Boolean(issueStatus?.isPublishedToday);
-  const biomes = [...bookPoolSiteBiomeIds(site)];
+  const biomes = [...poolAdmSiteBiomeIds(site)];
   if (civilized) biomes.push('city');
   const affinity = biomeLexAffinity(entry.biomes, biomes);
   const specificity = !local ? 0 : scope?.places?.length ? 3 : scope?.subRegionIds?.length ? 2 : scope?.unrestricted ? 0 : 1;
@@ -194,8 +169,7 @@ function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds =
     if (!entry || entry.disabled || entry.enabled === false) return false;
     if (entry.infoTier === '失传') return false;
     if (String(entry.refreshMode ?? '').includes('仅图鉴')) return false;
-    if (muted.has(String(entry.id)) || muted.has(String(entry.codexId || ''))) return false;
-    if (excluded.has(String(entry.id)) || excluded.has(String(entry.codexId || ''))) return false;
+    if (entryLegacyKeys(entry).some(key => muted.has(key) || excluded.has(key))) return false;
     if (!String(entry.name || '').trim() || !String(entry.publicSummary || '').trim()) return false;
     if (!bookPoolLocal(entry.geoScope, site)) return false;
     if (civilized) {
@@ -354,7 +328,12 @@ const BOOK_POOL_VGL = Object.freeze({
 
 function bookPoolCatalog(entries) {
   return { all: entries, books: entries, enabled: entries.filter(entry => entry.enabled),
-    byId: Object.fromEntries(entries.map(entry => [entry.id, entry])) };
+    byId: Object.fromEntries(entries.flatMap(entry => [[entry.id, entry], [entry.stableId, entry]])) };
+}
+
+// Shelf, intent and wake DTOs retain the short book ID even when the journal or a receipt uses stableId.
+function bookPoolShortIds(catalog, ids) {
+  return new Set(ids.map(entryId => bookPoolFindEntry(catalog, { entryId })?.id).filter(Boolean));
 }
 
 function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx, history, journalState }) {
@@ -382,7 +361,7 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
     domain: 'book',
     exactCatalogNames: turnCtx?.exactCatalogNames
   });
-  const ownedIds = [...new Set([
+  const ownedIds = [...bookPoolShortIds(catalog, [
     ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k]),
     ...Object.keys(journalState?.unlocked || {}).filter(k => journalState.unlocked[k]),
     ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
@@ -482,9 +461,9 @@ function bookPoolReduceDomainDelivery({ result, receipts, turnCtx, catalog, jour
   if (!result || typeof result !== 'object') return result;
   const ownedSet = new Set(Array.isArray(result.ownedIds) ? result.ownedIds : []);
   const localWakeSet = new Set(Array.isArray(result.localWakeEligibleIds) ? result.localWakeEligibleIds : []);
-  const deliveredBookIds = (Array.isArray(receipts) ? receipts : [])
+  const deliveredBookIds = [...bookPoolShortIds(catalog, (Array.isArray(receipts) ? receipts : [])
     .filter(row => row && row.slotId === 'book' && row.ref?.domain === 'book' && row.ref?.entryId)
-    .map(row => String(row.ref.entryId));
+    .map(row => String(row.ref.entryId)))];
   const deliveredReadableWokenIds = deliveredBookIds.filter(id => {
     const entry = catalog?.byId?.[id];
     return bookPoolIsEntryReadEligibleType(entry) && (localWakeSet.has(id) || ownedSet.has(id));
@@ -494,7 +473,7 @@ function bookPoolReduceDomainDelivery({ result, receipts, turnCtx, catalog, jour
     return bookPoolIsEntryReadEligibleType(entry)
       && ownedSet.has(id)
       && bookCatalogHasReadingGain(entry)
-      && !journalState?.readApplied?.[id];
+      && !bookPoolReadApplied(entry, journalState);
   });
 
   // Only eagerly commit passive wake readingGain when the current user turn directly mentioned the book;
@@ -566,22 +545,23 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
   if (turnCtx?.allowCollect === false && !invOnly) return [];
   const books = Array.isArray(catalog?.books) ? catalog.books : [];
   if (!books.length) return [];
-  const known = new Set([
+  const known = bookPoolShortIds(catalog, [
     ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
-    ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k])
+    ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k]),
+    ...Object.keys(journalState?.unlocked || {}).filter(k => journalState.unlocked[k])
   ]);
-  const readGainKnown = new Set(Object.keys(journalState?.readApplied || {}).filter(k => journalState.readApplied[k]));
+  const readGainKnown = bookPoolShortIds(catalog, Object.keys(journalState?.readApplied || {}).filter(k => journalState.readApplied[k]));
   const events = [];
   const emitAcquire = (entry, source, mode = '') => {
     if (!entry || !entry.id || entry.disabled || entry.enabled === false || known.has(entry.id)) return;
     if (source !== 'inventory' && !bookPoolIsEntryReadEligibleType(entry)) return;
     known.add(entry.id);
-    events.push({ domain: 'book', entryId: entry.id, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
+    events.push({ domain: 'book', entryId: entry.id, stableId: entry.stableId, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
   };
   const emitReadGain = (entry, source = 'wake') => {
     if (!entry || !entry.id || !bookPoolIsEntryReadEligibleType(entry) || !bookCatalogHasReadingGain(entry) || readGainKnown.has(entry.id)) return;
     readGainKnown.add(entry.id);
-    events.push({ domain: 'book', entryId: entry.id, op: 'read_gain', source, originFloor: turnCtx.msgId });
+    events.push({ domain: 'book', entryId: entry.id, stableId: entry.stableId, op: 'read_gain', source, originFloor: turnCtx.msgId });
   };
 
   for (const entry of matchAcquiredLoreEntries(turnCtx.statData?.inventoryItems, books, {
@@ -622,7 +602,7 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
         : (Array.isArray(evalResult?.floorRecord?.readEligibleIds)
           ? evalResult.floorRecord.readEligibleIds
           : (Array.isArray(evalResult?.floorRecord?.shelfIds) ? evalResult.floorRecord.shelfIds : []));
-      const eligibleSet = new Set([...explicitEligible, ...known]);
+      const eligibleSet = bookPoolShortIds(catalog, [...explicitEligible, ...known]);
       for (const entry of parsedReadEntries) {
         if (eligibleSet.has(entry.id)) {
           verifiedReadIdSet.add(entry.id);
@@ -637,17 +617,16 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
       ? evalResult.firstGainDeliveredIds
       : (intentSettling && intent?.entryId ? [intent.entryId] : []);
     for (const id of eagerGainIds) {
-      const entry = catalog?.byId?.[id] || books.find(b => b && b.id === id);
+      const entry = bookPoolFindEntry(catalog, { entryId: id });
       if (entry) {
-        const gainSource = intentSettling && intent?.entryId === entry.id ? 'shop_intent' : 'wake';
+        const gainSource = intentSettling && bookPoolFindEntry(catalog, intent) === entry ? 'shop_intent' : 'wake';
         emitReadGain(entry, gainSource);
       }
     }
     const condGainIds = Array.isArray(evalResult?.conditionalFirstGainIds) ? evalResult.conditionalFirstGainIds : [];
     for (const id of condGainIds) {
-      if (!verifiedReadIdSet.has(id)) continue;
-      const entry = catalog?.byId?.[id] || books.find(b => b && b.id === id);
-      if (entry) emitReadGain(entry, 'story_read');
+      const entry = bookPoolFindEntry(catalog, { entryId: id });
+      if (entry && verifiedReadIdSet.has(entry.id)) emitReadGain(entry, 'story_read');
     }
   }
 
@@ -687,7 +666,7 @@ function createBookDomain() {
     reduceDelivery: bookPoolReduceDomainDelivery,
     collectTurnEvents: bookPoolCollectDomainEvents,
     wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
-      .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id) && !output?.mutedIds?.includes(entry.codexId))
+      .filter(entry => bookPoolCanWake(entry) && !entryLegacyKeys(entry).some(key => output?.mutedIds?.includes(key)))
       .map(entry => ({ domain: 'book', entry })),
     projectCodex: ({ catalog, occultEnabled }) => ({ books: catalog?.books || [], occultEnabled }),
     projectCatalog: bookPoolProjectCatalog

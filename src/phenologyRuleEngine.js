@@ -1,3 +1,4 @@
+const { entryIdentity, entryLooksLikeId, entryReferenceToken } = require('./entryIdentity');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
@@ -154,7 +155,7 @@ function phenoCopyExplicitRule(value) {
 function phenoWeatherMatches(predicate, weather, names) {
   const kind=typeof weather==='string'?weather:weather?.kind;
   const icon=weather?.icon;
-  if(predicate.startsWith('name:'))return names.includes(predicate.slice(5));
+  if(predicate.startsWith('name:'))return names.includes(entryReferenceToken(predicate.slice(5)));
   if(predicate==='wind')return kind==='wind'||kind==='storm'&&icon==='wind';
   if(predicate==='sand')return ['wind','storm'].includes(kind)&&icon==='sand_heat';
   if(predicate==='rain')return ['rain','rain_light'].includes(kind)||kind==='storm'&&['rain','thunder'].includes(icon);
@@ -273,7 +274,30 @@ function phenoParseSafety(text, explicit) {
 
 const { poolAdmGuaranteedMode, poolAdmMatchGeo, poolAdmMatchSky, poolAdmResolve } = require('./poolAdmission');
 
-function parsePhenomenaEntries(source) {
+// Explicit blocks may store flat gates or raw IDs. Keep weather predicates
+// (e.g. storm:rain) distinct from the existing name: reference envelope.
+function phenoLegacySkyRule(content) {
+  const legacy = readAstariaRuleBlock(content, 'phenology-rules') || {};
+  for (const key of ['weatherGroups', 'excludeWeatherNames']) {
+    if (Array.isArray(legacy[key])) (legacy.conditions ??= {})[key] ??= legacy[key];
+  }
+  const groups = legacy.conditions?.weatherGroups;
+  if (Array.isArray(groups)) legacy.conditions.weatherGroups = groups.map(group => Array.isArray(group)
+    ? group.map(p => entryLooksLikeId(p) ? `name:${entryReferenceToken(p)}` : p) : group);
+  return legacy;
+}
+
+function phenoAttachIdentity(entry, raw, catalogIdentity) {
+  const identity = entryIdentity('phenology', raw, entry.name, entry.w3Id);
+  // Historical loose-card JSON is a byte-stable public format. The domain catalog
+  // needs enumerable keys for its frozen DTO, even when the card has no code.
+  if (identity.code) entry.id = identity.stableId;
+  if (catalogIdentity || identity.code || entry.w3) Object.assign(entry, identity);
+  else for (const [key, value] of Object.entries(identity)) Object.defineProperty(entry, key, { value });
+  return rememberLoreAuthorSource(entry, raw);
+}
+
+function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return expandWorldbookPackRows(Object.values(rows || {})).flatMap(raw=>{
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
@@ -305,7 +329,7 @@ function parsePhenomenaEntries(source) {
     const aliases = loreScannerAliases(raw, name, dossier.fields);
     // No invented properties on historical rows that never declared banner data or aliases.
     const bannerFields = w3Entity || durationText || scopeText || salienceText ? { durationText, scopeText, salienceText } : {};
-    const legacy=readAstariaRuleBlock(raw.content,'phenology-rules')||{};
+    const legacy=phenoLegacySkyRule(raw.content);
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null, explicitRule=authored?.rule||legacy;
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
@@ -400,11 +424,12 @@ function parsePhenomenaEntries(source) {
       : isGuaranteedMode ? poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},{id:'phenology',hasPoolPrerequisites:()=>true}) : null;
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
     const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
-    return [rememberLoreAuthorSource({
+    return [phenoAttachIdentity({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{}),v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:(guaranteedMode?.uniqueWindowFloors>0?{uniqueWindowFloors:guaranteedMode.uniqueWindowFloors}:{})), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
+      ...(!w3Entity && field('影响') ? { impactText: field('影响') } : {}),
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
   });
 }
 
@@ -437,6 +462,8 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const weatherKind = typeof site.view.weather === 'string' ? site.view.weather : site.view.weather?.kind;
   const signals = site.signals || {};
   const weatherNames = Array.isArray(signals.weatherNames) ? signals.weatherNames : [];
+  const hasWeatherSignal = Array.isArray(signals.weatherReferences) || Array.isArray(signals.weatherNames);
+  const weatherRefs = Array.isArray(signals.weatherReferences) ? signals.weatherReferences : weatherNames.map(entryReferenceToken);
   const calmRegions = Number(signals.calmRegions ?? 0);
   const conditions=r.conditions||r;
   const groups=Array.isArray(conditions.weatherGroups)?conditions.weatherGroups:[];
@@ -445,10 +472,10 @@ function evaluatePhenomenaRule(entry,site,slots) {
     && (!r.v2SkyGroups||poolAdmMatchSky(r.v2SkyGroups,{base:signals.base||site.view.weather,periodId:site.view.time.periodId,localNames:weatherNames}))
     && compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
-    && (groups.length ? groups.every(group=>Array.isArray(group)&&group.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))) :
-      (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || phenoWeatherMatches('rain',site.view.weather,weatherNames)||weatherNames.includes('太阳雨')))
-    && !negativeWeather.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))
-    && (!conditions.excludeWeatherNames?.length || Array.isArray(signals.weatherNames) && !conditions.excludeWeatherNames.some(name=>weatherNames.includes(name)))
+    && (groups.length ? groups.every(group=>Array.isArray(group)&&group.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherRefs))) :
+      (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || phenoWeatherMatches('rain',site.view.weather,weatherRefs)||weatherRefs.includes('太阳雨')))
+    && !negativeWeather.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherRefs))
+    && (!conditions.excludeWeatherNames?.length || hasWeatherSignal && !conditions.excludeWeatherNames.some(name=>weatherRefs.includes(entryReferenceToken(name))))
     && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
   const safetyGate={value:safety,min:r.safetyMin??null,max:r.safetyMax??null,
     met:!r.ruleError&&(r.safetyMin==null||safety>=r.safetyMin)&&(r.safetyMax==null||safety<=r.safetyMax)};

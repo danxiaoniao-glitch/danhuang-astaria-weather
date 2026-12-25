@@ -182,6 +182,8 @@
   - **条件必现未收录目录字色微染（`.aw-codex-item--guaranteed-masked`）**：天象与现象域中 `scheduleKind === 'guaranteed_scene'`（`刷新模式: 条件必现`）的条目在未揭晓态不额外堆叠胶囊徽章、不添加紫框或底色渲染，仅将左栏目录项的 `??? · 未知...` 标题字色微染为克制的古书典藏暮紫（`#5b338a`），提示玩家该未知条目属于满足特定时空条件即必现的史诗造景；一旦自然收录、全览或临时翻开，即刻恢复常规墨色排版。
 
 ### 4.4 植物随机池概率与生态频率来源契约
+- 跨改名身份用后端返回的 `stableId`（域前缀 + 原样编号），不可将 `code` 转数值或拿宿主 UID 拼接。正文、标签、背包及随文高亮仍用可读名/外号，不向模型要求编号；`sectionFloors`、`fragmentLights`、`imageUnmasked` 的权限含义不变。扫描告警由 `api.debug.getScanWarnings()` 提供，包含 `DUPLICATE_ENTRY_CODE` 与 `UNKNOWN_REFERENCE_ID`。
+- 纯底色卡仅属于资源域 `ambientPlants`，不得将此集合并回图鉴、概率分母或高亮索引；`ambientRole: 'dual'` 仍按正常卡显示一次。底色投影不代表收录或解盲。普通植物行的 `kinAffinity` 已计入权重和池内占比，界面不可再乘。制作台后续可暴露字符串编号、纯/兼任底色、树木槽位及科属；本次未新增前端控件。
 - 植物目录、详情与排序只消费后端 `getEntryPresentation({domain:'creature',subkind:'plant',entryId})` 的 `probFrac`；资源行 `probability` 仅作兼容回退。前端严禁用 `weight/totalWeight` 重算，因为真实概率是 `wildAppearChance × poolShare`，且随机分母只能是 `material` evaluated state 的 `plantPoolSummary.totalWeight`。
 - 植物概率文案统一为 `本区概率 xx%`，`probFrac === 0` 显示 `本区概率 0%`，`null` 使用统一占位 `本区概率待演算`；不再使用「野外随机显现」「伴生显现」等通道术语。仅图鉴仍显示「仅图鉴 · 不随机刷新」并参与统一压底；材料保持「按需唤醒 · 天象伴生」且绝不展示随机概率。
 - 魔物目录、排序、详情摘要与生物雷达统一消费 `codex.getEntryPresentation(ref)` 的 `poolSource / probFrac / activeHere / guaranteedHere`。`poolSource === 'companion'` 时，`companionProbability` 与 `probFrac` 同值，`companionEligible` 与 `activeHere` 同值；权重与门控只读 `companionWeight / companionReason`，禁止回退野生行。`companionReason === 'not_evaluated'` 必须显示「待演算 · 暂无本区伴生评估」，不能显示成野生池 0%，也不能泄露野生雷达的 gates/tips。野生条目的概率与资格同样以 DTO 为先；仅当老夹具完全没有 `radarView` 时才兼容读取 evaluated state 的 axes/gates/tips。

@@ -4,9 +4,10 @@ const { poolAdmMatchGeo, poolAdmParseGeo, poolAdmResolve } = require('./poolAdmi
 const { biomeLexAffinity, GEO_COMMISSION_RANGES } = require('./catalog/geoCatalog');
 const { resolveEcologyRarityWeight, PERIOD_LABELS, CREATURE_WILD_SIGHTING_SLICES, SEASON_NAMES } = require('./catalog/creatureEcologyCatalog');
 const { GEO_SITE_TERRAIN_PATTERNS } = require('./catalog/geoCatalog');
-const { parseCreatureEntries, readEnvironment, evaluateGates, ecologyPublicFeature, plantRemoteKey, resolveCreaturePhysiologyBody, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
+const { creatureDisclosureEntry, parseCreatureEntries, readEnvironment, evaluateGates, ecologyPublicFeature, plantRemoteKey, resolveCreaturePhysiologyBody, parseWorldAppearAndBooksInfoTags, WORLD_APPEAR_RULE_TEXT,
   BOOKS_INFO_RULE_TEXT, BOOKS_INFO_LOCKED_TITLES_MARKER, disclosureFragmentTitle, hasDisclosureLockedSections } = require('./creatures');
-const { replayCreatureJournal, creatureLitKeys, applyDisclosureTagEvents } = require('./creatureJournal');
+const { creatureJournalIndex, normalizeCreatureJournalEvents, replayCreatureJournal, creatureLitKeys, applyDisclosureTagEvents } = require('./creatureJournal');
+const { entryLegacyKeys, entryReferenceToken, entryHookBranch } = require('./entryIdentity');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket, WEATHER_DIRECTORY_BRACKETS } = require('./catalog/weatherLoreCatalog');
 const { memoStorageBracketedLoreEntries } = require('./memoStorage');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
@@ -82,17 +83,22 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const impactView = snapshot?.environment || snapshot;
   const currentImpactSiteKey = impactSiteKey(impactView?.location || snapshot?.location || snapshot);
   const currentSlot = impactView?.time?.totalSlots ?? snapshot?.time?.totalSlots;
-  const modes = Object.entries(poolModes || {});
+  const index = creatureJournalIndex(entries);
+  const canonical = id => index.get(id)?.codexId || id;
+  const modes = Object.entries(poolModes || {}).flatMap(([key, mode]) => {
+    const id = canonical(key);
+    return key !== id && Object.hasOwn(poolModes, id) ? [] : [[id, mode]];
+  });
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
   const { mutedSet, blacklistSet } = resolvePoolPolicy({
     mode: unlockedMode,
-    muted: mutedIds,
+    muted: Array.from(mutedIds || [], canonical),
     downweighted: modes.filter(([, mode]) => mode === 'down').map(([id]) => id),
-    unlocked: Object.keys(unlocked || {}),
+    unlocked: Object.keys(unlocked || {}).map(canonical),
     pinned: explicit
   });
-  const recent = new Set(scanPriorWindow(history, msgId, 3).flatMap(item => Array.isArray(item.creaturePicked) ? item.creaturePicked.filter(Boolean).map(String) : []));
+  const recent = new Set(scanPriorWindow(history, msgId, 3).flatMap(item => Array.isArray(item.creaturePicked) ? item.creaturePicked.filter(Boolean).map(canonical) : []));
   const poolGateMode = getCreaturePoolGateMode(snapshot || {});
   const { limit, label } = CREATURE_POOL_GATES[poolGateMode];
   const radarContext = creatureRadarContext(snapshot);
@@ -117,9 +123,8 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
     const poolMultiplier = poolBlock || !admission.poolEligible ? 0 : policyMultiplier * historyMultiplier;
-    const ids = new Set([entry.codexId, entry.id, entry.w3Id, entry.name].filter(Boolean));
     const matchedImpacts = impacts.filter(row => row?.domain === 'creature' && (row.subkind || 'monster') === 'monster'
-      && ids.has(row.entryId ?? row.targetName)
+      && canonical(row.entryId ?? row.targetName) === codexId
       && (row.siteKey == null || !currentImpactSiteKey || row.siteKey === currentImpactSiteKey)
       && (row.appliesAtSlot == null || currentSlot == null || row.appliesAtSlot === currentSlot));
     const impact = combineImpactWeights(matchedImpacts, { baseWeight: assessment.weight * poolMultiplier, localGatePassed: !poolBlock && assessment.weight > 0 });
@@ -157,7 +162,8 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   }
   const key = creatureSceneKey(snapshot);
   const turn = Number.isFinite(turnIndex) ? turnIndex : Number(msgId) || 0;
-  const residence = creatureResidence(history, msgId, turn, key);
+  const prior = creatureResidence(history, msgId, turn, key);
+  const residence = prior?.id ? { ...prior, id: canonical(prior.id) } : prior;
   const cycle = Math.floor(turn / COOLDOWN_TURNS);
   const locked = residence?.turn != null && turn >= residence.turn && (residence.id
     ? turn - residence.turn <= COOLDOWN_TURNS
@@ -206,7 +212,7 @@ function creatureCompanionSceneKey(snapshot={}) {
   const landmark=location.landmarkId||location.landmarkName||location.siteName||location.raw||'';
   return [location.regionId||'unknown',location.subRegionId||'',String(landmark).normalize('NFKC').trim().toLowerCase()].join('/');
 }
-function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
+function creatureCompanionCooldown(history,sceneKey,turnIndex,entryKeys){
   const rows=Array.isArray(history)?history:[], turn=Number(turnIndex);
   let remaining = 0;
   for (const floor of rows) {
@@ -215,7 +221,7 @@ function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
     const age = turn - Number(companion.turnIndex);
     if (!Number.isFinite(age) || age < 0) continue;
     if (companion.sceneKey === sceneKey) remaining = Math.max(remaining, poolCooldownRemaining(5, age));
-    if ((companion.refs || companion.pickedRefs || []).includes(entryId)) remaining = Math.max(remaining, poolCooldownRemaining(9, age));
+    if (entryKeys.some(key => (companion.refs || companion.pickedRefs || []).includes(key))) remaining = Math.max(remaining, poolCooldownRemaining(9, age));
   }
   return remaining;
 }
@@ -358,6 +364,8 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
   const env = radarContext?.env ?? readEnvironment(snapshot || {});
   const rows=entries.filter(e=>e&&e.admission?.channel==='companion').map(entry=>{
     const ref=entry.codexId||entry.w3Id||entry.id||entry.name;
+    const keys = [ref, ...entryLegacyKeys(entry)];
+    const mode = keys.map(key => policy.modes?.[key]).find(Boolean);
     const assessment = creatureCompanionGates(entry, site, env);
     const { named, geoMatched, siteFits, gates } = assessment;
     const locationFactor=geoMatched?(named?2.5:1):0;
@@ -365,11 +373,11 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
       : entry.xsmRuleError || entry.admission.reason === 'xsm_rule_error' ? 'xsm_rule_error'
       : entry.admission.poolEligible === false ? (entry.admission.reason || 'admission') : occupied?.has(entry) ? 'occupied'
       : !siteFits ? 'site' : !geoMatched ? 'geography'
-      : gates.slice(1).some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
-    const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);
+      : gates.slice(1).some(gate => !gate.ok) ? 'physical' : keys.some(key => policy.mutedIds?.includes(key)) || mode === 'mute' ? 'muted' : null;
+    const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, keys);
     const rarity=resolveEcologyRarityWeight(entry);
     const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : rarity <= 0 ? 'zero_weight' : null);
-    const policyFactor = poolModeMultiplier(policy.modes?.[ref]);
+    const policyFactor = poolModeMultiplier(mode);
     return {ref,entry,named,eligible:!reason,reason,probability:0,
       radarReadings: creatureRadarReadings(entry, radarContext, gates, assessment), radarProbabilityKnown: Boolean(radarContext?.hasSite),
       ...(audit && cooldownRemaining > 0 && { cooldownRemaining }),
@@ -510,7 +518,7 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
   const rotation = Math.floor((Number(time.totalDays ?? snapshot.totalDays) || 0) / 2);
   const seed = String(worldSeed ?? snapshot.seed ?? view.seed ?? '') + '|regional-ecology|' + location.regionId + '|' + location.subRegionId + '|' + rotation;
   const settled = ['city', 'sanctuary'].includes(getCreaturePoolGateMode({ ...snapshot, environment: { ...view, location } })) || creatureCompanionSite(snapshot).human;
-  const aliases = entry => [entry?.codexId, entry?.w3Id, entry?.id, entry?.name].filter(Boolean).map(String);
+  const aliases = entry => entry ? [entry.codexId, ...entryLegacyKeys(entry)].filter(Boolean) : [];
   const blocked = new Set([...selected, ...monsterEntries].flatMap(item => typeof item === 'object' ? aliases(item?.entry || item) : [String(item)]));
   const muted = new Set(mutedIds.map(String));
   const geo = getEffectiveGeo();
@@ -804,19 +812,20 @@ function buildCreatureEcologySlice(entry, snapshot, seed = '', allowedIndices = 
   return `生态动态切面（${context}）：可选生态池（14类）取${actions}；${camera}。供自由编排，勿强推事件/遭遇/解锁或泄密。`;
 }
 
-function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[],stateLabel='',ecologyState=''}={}) {
+function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[],localEventTokens=[],stateLabel='',ecologyState=''}={}) {
   const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].find(value=>typeof value==='string' && value.trim()) || '';
   const fallback=(typeof entry?.silhouette==='string' && entry.silhouette.trim()) || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
-  const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
-  const weather=String(weatherLabel||'');
+  const events = new Set([localEventNames, localEventTokens].flatMap(list => Array.isArray(list) || list instanceof Set ? [...list] : [])
+    .map(entryReferenceToken).filter(Boolean));
+  const weather=String(weatherLabel||'').normalize('NFKC');
   const state=String(stateLabel || ecologyState || '');
   const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
   let unconditional=null, weatherMatch=null, eventMatch=null;
   const candidates = { unconditional: [], weather: [], event: [] };
   for(const part of parts){
-    const match=/^在\s*(?:\[([^\]]+)\]|“([^”]+)”|「([^」]+)」|([^:：]+))\s*[:：]\s*(.+)$/.exec(part);
+    const match = entryHookBranch(part);
     if(!match){ if(!unconditional&&!/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
-    const condition=(match[1]||match[2]||match[3]||match[4]||'').trim(), text=match[5].trim();
+    const { condition, text } = match;
     if(!text||/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(text)||text.includes(entry?.name||'\u0000'))continue;
     const [conditionWeather, conditionState] = condition.split(/[·•]/).map(value => value.trim());
     const stateMatch = conditionState ? state.includes(conditionState) : false;
@@ -860,7 +869,7 @@ function hasCreatureApproachIntent(text, entry) {
   return input.split(/[。！？；\n，]/).some(clause => {
     if (/^(?:\/|[（(]\s*ooc)/i.test(clause.trim()) || negative.test(clause)) return false;
     if (!positive.test(clause)) return false;
-    if (entry?.name && clause.includes(entry.name)) return true;
+    if ([entry?.name, ...(entry?.aliases || [])].some(name => name && clause.includes(name))) return true;
     if (/遇敌|遭遇(?:魔物|敌人)|交战|攻击它|近处看看|揭晓/.test(clause)) return true;
     return /靠近|接近|走近|凑近|追踪|追查|跟踪|观察|查看|互动|交涉/.test(clause)
       && /身影|剪影|魔物|野兽|生物|怪物|它/.test(clause);
@@ -1059,8 +1068,7 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
 }
 
 function buildCreatureNearEvent(name, floor, entries = []) {
-  const key = String(name || '').normalize('NFKC').trim();
-  const entry = (entries || []).find(row => [row.name, ...(row.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key));
+  const entry = creatureDisclosureEntry(entries || [], name);
   return entry ? { op: 'near', id: entry.codexId, floor: Number(floor), imageUnmasked: true } : null;
 }
 function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
@@ -1137,7 +1145,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
 function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
     const { msgId, allowCollect: collect, chat = [], prefs = {} } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
-    const events = [...journalEvents];
+    const events = normalizeCreatureJournalEvents(journalEvents, state.entries);
     let journal = replayCreatureJournal(events, state.entries);
     const meet = entry => {
       if (!Number.isSafeInteger(msgId) || msgId < 0 || journal.encountered.has(entry.codexId)) return;

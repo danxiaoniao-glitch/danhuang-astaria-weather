@@ -1,4 +1,5 @@
-const { getBookIssueStatus, bookCatalogContentMode, bookCatalogHasReadingGain, selectBookBinding } = require('./bookCatalog');
+const { getBookIssueStatus, bookCatalogFallbackId, bookCatalogContentMode, bookCatalogHasReadingGain, selectBookBinding } = require('./bookCatalog');
+const { entryLegacyKeys } = require('./entryIdentity');
 const { readVisibleDossierText, matchAcquiredLoreEntries } = require('./dossierParser');
 
 const BOOK_POOL_READ_TAG_RE = /<world_book_read\b[^>]*>([\s\S]*?)<\/world_book_read\s*>|&lt;world_book_read\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_read\s*&gt;/gi;
@@ -78,12 +79,16 @@ function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v =>
   return `首次阅读收获：${gain}（未实际翻阅勿用；严禁越权直写宿主 stat_data 变量）`;
 }
 
+function bookPoolReadApplied(entry, journalState) {
+  const applied = journalState?.readApplied;
+  return Boolean(applied && entryLegacyKeys(entry).some(id => Object.hasOwn(applied, id) && applied[id]));
+}
+
 function bookPoolIsEntryOwned(entry, { journalState, inventoryItems } = {}) {
   if (!entry || !entry.id) return false;
-  const id = String(entry.id);
-  if (journalState && (
-    journalState.acquired?.[id]
-    || journalState.unlocked?.[id]
+  if (journalState && entryLegacyKeys(entry).some(id =>
+    (Object.hasOwn(journalState.acquired || {}, id) && journalState.acquired[id])
+    || (Object.hasOwn(journalState.unlocked || {}, id) && journalState.unlocked[id])
     || (Array.isArray(journalState.seen) && journalState.seen.includes(id))
   )) {
     return true;
@@ -111,12 +116,13 @@ function bookPoolParseReadTags(rawText, catalog) {
     : (Array.isArray(catalog?.books) ? catalog.books : (Array.isArray(catalog?.all) ? catalog.all : []));
   const eligible = rows.filter(bookPoolIsEntryReadEligibleType);
   if (!eligible.length) return [];
-  const byNorm = new Map();
+  const byNorm = new Map(eligible.map(entry => [bookPoolNormalizeTitleKey(entry.name), entry]));
+  const names = new Set(byNorm.keys());
   for (const entry of eligible) {
-    const keys = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
-    for (const key of keys) {
-      const norm = bookPoolNormalizeTitleKey(key);
-      if (norm && !byNorm.has(norm)) byNorm.set(norm, entry);
+    for (const alias of entry.aliases || []) {
+      const norm = bookPoolNormalizeTitleKey(alias);
+      if (!norm || names.has(norm)) continue;
+      byNorm.set(norm, byNorm.has(norm) && byNorm.get(norm) !== entry ? null : entry);
     }
   }
   if (!byNorm.size) return [];
@@ -161,12 +167,18 @@ function bookPoolParseReadTags(rawText, catalog) {
 
 function bookPoolFindEntry(catalog, intent) {
   if (!catalog || !intent) return null;
-  const all = Array.isArray(catalog.books) ? catalog.books : [];
-  const keys = [intent.entryId, intent.id, intent.codexId, intent.name].filter(Boolean).map(String);
+  const all = Array.isArray(catalog) ? catalog : catalog.books || catalog.all || [];
+  const keys = [intent.stableId, intent.entryId, intent.id, intent.codexId, intent.name].filter(Boolean).map(String);
   for (const key of keys) {
-    if (catalog.byId?.[key]) return catalog.byId[key];
-    const hit = all.find(entry => entry && (entry.id === key || entry.codexId === key || entry.name === key));
+    if (Object.hasOwn(catalog.byId || {}, key)) return catalog.byId[key];
+    const hit = all.find(entry => entry && (entry.stableId === key || entry.id === key || entry.codexId === key))
+      || all.find(entry => entry?.name === key);
     if (hit) return hit;
+    // A previously unnumbered book may have received its first code at the same time as a rename.
+    const autoId = /^book_auto_[0-9a-f]{8}$/.test(key);
+    const legacy = all.filter(entry => entry && (entryLegacyKeys(entry).includes(key)
+      || (autoId && [entry.name, ...(entry.aliases || [])].some(name => bookCatalogFallbackId(name, entry.sourceWorld) === key))));
+    if (legacy.length === 1) return legacy[0];
   }
   return null;
 }
@@ -201,7 +213,7 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
   const contentMode = bookCatalogContentMode(entry);
   const chapterLine = contentMode === 'fixed_canon' ? bookPoolChapterTitlesLine(entry, scalar) : '';
   const isOwned = bookPoolIsEntryOwned(entry, { journalState, inventoryItems });
-  const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
+  const alreadyRead = bookPoolReadApplied(entry, journalState);
   const gainLine = isOwned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
   // Keep the marker on the rendered card: budget trials and final wrapping see the same authorized subset.
   const readable = !rank.referenceOnly || isOwned;
@@ -293,7 +305,7 @@ function bookPoolComposeShopIntentResult({
       if (chapterLine) lines.push(`章节目录（仅作翻阅锚点）：${chapterLine}`);
     }
     if (bookCatalogHasReadingGain(entry)) {
-      const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
+      const alreadyRead = bookPoolReadApplied(entry, journalState);
       const gainLine = bookPoolFormatReadingGainLine(entry, alreadyRead);
       if (gainLine) {
         lines.push(gainLine);
@@ -323,27 +335,33 @@ function createBookJournalPersistence() {
     storageMode: 'namespaced',
     journalKey: BOOK_JOURNAL_KEY,
     initialState: () => ({ seen: [], unlocked: {}, acquired: {}, readApplied: {} }),
-    journalReducer: (state, event) => {
+    // Only the wire format needs the short compatibility ID. Do not duplicate events or lose missing DLCs.
+    serializeEvents: (events, catalog) => events.map(event => {
+      if (!event || (event.domain && event.domain !== 'book')) return event;
+      const entry = bookPoolFindEntry(catalog, event);
+      if (!entry?.stableId || !entry.id || (event.stableId === entry.stableId && event.entryId === entry.id)) return event;
+      return { ...event, stableId: entry.stableId, entryId: entry.id };
+    }),
+    journalReducer: (state, event, catalog) => {
       const base = state && typeof state === 'object' ? state : { seen: [], unlocked: {}, acquired: {}, readApplied: {} };
-      if (!event || event.domain !== 'book' || !event.entryId || !Number.isSafeInteger(event.floor)) return base;
-      const entryId = String(event.entryId);
+      if (!event || event.domain !== 'book' || !(event.stableId || event.entryId) || !Number.isSafeInteger(event.floor)) return base;
+      // A single event and a single seen item. Both lookup keys point at the same floor fact.
+      const entry = bookPoolFindEntry(catalog, event);
+      const stableId = String(entry?.stableId || event.stableId || event.entryId);
+      const entryId = String(entry?.id || event.entryId || stableId);
       const op = String(event.op || 'acquire');
       const prevSeen = Array.isArray(base.seen) ? base.seen : [];
-      const prevUnlocked = { ...(base.unlocked || {}) };
-      const prevAcquired = { ...(base.acquired || {}) };
-      const prevReadApplied = { ...(base.readApplied || {}) };
+      const remember = (map, fact) => {
+        const record = Object.hasOwn(map, stableId) ? map[stableId] : Object.hasOwn(map, entryId) ? map[entryId] : fact;
+        return { ...map, [stableId]: record, [entryId]: record };
+      };
       if (op === 'read_gain') {
-        if (!Object.hasOwn(prevReadApplied, entryId)) {
-          prevReadApplied[entryId] = { floor: event.floor, ...(event.source ? { source: event.source } : {}) };
-        }
-        return { seen: prevSeen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
+        const readApplied = remember(base.readApplied || {}, { floor: event.floor, ...(event.source ? { source: event.source } : {}) });
+        return { ...base, readApplied };
       }
       const seen = prevSeen.includes(entryId) ? prevSeen : [...prevSeen, entryId];
-      if (!Object.hasOwn(prevUnlocked, entryId)) {
-        prevUnlocked[entryId] = { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' };
-      }
-      prevAcquired[entryId] = true;
-      return { seen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
+      const unlocked = remember(base.unlocked || {}, { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' });
+      return { ...base, seen, unlocked, acquired: remember(base.acquired || {}, true) };
     }
   };
 }
@@ -468,6 +486,7 @@ module.exports = {
   bookPoolHasDirectTermMention,
   bookPoolParseReadTags,
   bookPoolFindEntry,
+  bookPoolReadApplied,
   bookPoolRenderWake,
   bookPoolWrapPassive,
   bookPoolRenderShopCatalog,

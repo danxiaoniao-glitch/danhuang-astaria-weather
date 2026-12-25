@@ -4,6 +4,7 @@ const { resolveAstariaStorage, loadBlacklist, loadMutedPool, loadPureChassisMode
 const { findBracketedLoreTerms } = require('./loreScanner');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 const { readNarrativeStoryBody } = require('./dossierParser');
+const { memoIdentityFor, memoIdentityReadUnlocks, memoIdentityWriteUnlocks, memoIdentityBook } = require('./memoIdentity');
 
 const MEMO_STORAGE_FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
 const MEMO_STORAGE_MEMO_VAULT_KEY = '__astaria_weather_memo_vault__';
@@ -19,8 +20,8 @@ function memoStorageFormatSnapshotTimestamp(t) {
 }
 function memoStorageLoreNameIndex(entries) {
   const index = new Map();
-  for (const entry of entries) {
-    if (!entry?.name || entry.disabled) continue;
+  const eligible = entries.filter(entry => entry?.name && !entry.disabled && entry.admission?.channel !== 'ambient_base');
+  for (const entry of eligible) {
     for (const key of Array.isArray(entry.aliases) ? entry.aliases : []) {
       if (typeof key !== 'string' || !key) continue;
       if (!index.has(key)) index.set(key, []);
@@ -28,7 +29,7 @@ function memoStorageLoreNameIndex(entries) {
     }
   }
   // A literal canonical name takes precedence over another entry's alias.
-  for (const entry of entries) if (entry?.name && !entry.disabled) index.set(entry.name, [entry]);
+  for (const entry of eligible) index.set(entry.name, [entry]);
   return index;
 }
 
@@ -46,28 +47,12 @@ function memoStorageExtractNarrativeBody(rawText) {
 }
 function memoStorageLoadCodex(host, opts) {
   const maxFloor = Number.isSafeInteger(opts?.maxFloor) ? opts.maxFloor : null;
+  const index = memoIdentityFor(host, opts);
   try {
     const vars = host?.getVariables?.({ type: 'chat' }) || {};
     const value = vars[MEMO_STORAGE_VAR_CODEX];
-    if (value && typeof value === 'object' && value.unlocked && typeof value.unlocked === 'object') {
-      const unlocked = {};
-      for (const [name, item] of Object.entries(value.unlocked)) {
-        if (!item || typeof item !== 'object' || item.revoked === true) continue;
-        const hasFloors = Array.isArray(item.storyFloors);
-        const floors = hasFloors ? item.storyFloors.filter(f => Number.isSafeInteger(f) && (maxFloor == null || f <= maxFloor)) : [];
-        const story = hasFloors ? floors.length > 0 : (item.sources ? Boolean(item.sources.story) : !item.syncedFromMemo);
-        const memo = Boolean(item.sources?.memo || item.syncedFromMemo);
-        const manual = Boolean(item.sources?.manual);
-        if (!story && !memo && !manual) continue;
-        const history = Array.isArray(item.storyHistory) ? item.storyHistory
-          .filter(row => row && Number.isSafeInteger(row.floor) && (maxFloor == null || row.floor <= maxFloor))
-          .sort((a, b) => a.floor - b.floor) : [];
-        const first = history[0];
-        unlocked[name] = { ...item, ...(hasFloors ? { storyFloors: floors, count: floors.length } : {}),
-          ...(first ? { firstAt: first.firstAt || item.firstAt || '', region: first.region || item.region || '' } : {}),
-          sources: { story, memo, manual } };
-      }
-      return { ...value, unlocked };
+    if (value?.unlocked && typeof value.unlocked === 'object') {
+      return { ...value, unlocked: memoIdentityReadUnlocks(value.unlocked, index, maxFloor) };
     }
   } catch {}
   return { unlocked: {} };
@@ -148,7 +133,8 @@ function listMemoVaultSnapshots(host) {
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
-    return arr.filter(x => x && x.key && x.data).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return arr.filter(x => x && x.key && x.data).map(x => ({ ...x, data: memoIdentityBook(host, x.data) }))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   } catch (e) {
     return [];
   }
@@ -184,7 +170,7 @@ function saveMemoVaultSnapshot(host, saveLabel, memoBook) {
     data: { v: 2, title: `《${lbl}的旅程》`, entries, order, groups, stickers: liteStickers }
   };
   const existing = listMemoVaultSnapshots(host).filter(x => x.key !== key);
-  const next = [item].concat(existing).slice(0, 12);
+  const next = [item].concat(existing).slice(0, 12).map(x => ({ ...x, data: memoIdentityBook(host, x.data, true) }));
   try {
     st.setItem(MEMO_STORAGE_MEMO_VAULT_KEY, JSON.stringify(next));
     return true;
@@ -382,6 +368,7 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
     return { imported: 0, importedStickers: 0, memoBook: loadMemoBook(h, currentCodex) };
   }
 
+  parsed = memoIdentityBook(h, parsed);
   const codex = currentCodex || memoStorageLoadCodex(h);
   const curUnlocked = (codex && codex.unlocked) || {};
   const cur = loadMemoBook(h, codex);
@@ -413,6 +400,8 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
     if (!existing) {
       cur.entries[name] = {
         name,
+        ...(src.stableId ? { stableId: src.stableId } : {}),
+        ...(src.baseName ? { baseName: src.baseName } : {}),
         tier: src.tier || '',
         iconKey: src.iconKey || '',
         firstAt: src.firstAt || '',
@@ -503,6 +492,7 @@ function normalizeInboxItem(it) {
     id: String(it.id || (`inb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
     name,
     baseName: String(it.baseName || name).trim(),
+    ...(it.stableId ? { stableId: it.stableId } : {}),
     tier: String(it.tier || ''),
     iconKey: String(it.iconKey || 'celestial'),
     firstAt: String(it.firstAt || ''),
@@ -515,6 +505,7 @@ function normalizeInboxItem(it) {
 
 function loadMemoBook(host, codexOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const identity = memoIdentityFor(h, codexOpt);
   let entries = {};
   let order = [];
   let groups = {};
@@ -528,9 +519,9 @@ function loadMemoBook(host, codexOpt) {
   try {
     if (typeof h.getVariables === 'function') {
       const cv = h.getVariables({ type: 'chat' }) || {};
-      const m = cv[MEMO_STORAGE_VAR_MEMO];
-      if (m && typeof m === 'object') {
-        if (m.entries && typeof m.entries === 'object') entries = Object.fromEntries(Object.entries(m.entries).filter(([, entry]) => entry && typeof entry === 'object' && entry.revoked !== true));
+      if (cv[MEMO_STORAGE_VAR_MEMO] && typeof cv[MEMO_STORAGE_VAR_MEMO] === 'object') {
+        const m = memoIdentityBook(h, cv[MEMO_STORAGE_VAR_MEMO]);
+        entries = m.entries;
         if (Array.isArray(m.order)) order = m.order.map(String).filter(n => n && entries[n]);
         if (m.groups && typeof m.groups === 'object') groups = Object.assign({}, m.groups);
         if (Array.isArray(m.stickers)) stickers = m.stickers.map(normalizeSticker).filter(Boolean);
@@ -562,10 +553,12 @@ function loadMemoBook(host, codexOpt) {
 
   // Ensure previously unlocked Codex entries appear as writable pages ONLY when auto-collect is active (not manualMode)
   if (!manualMode) {
-    const codex = codexOpt || memoStorageLoadCodex(h);
-    const unlocked = (codex && codex.unlocked) || {};
-    Object.keys(unlocked).forEach(name => {
-      const info = unlocked[name];
+    const codex = codexOpt?.unlocked ? codexOpt : memoStorageLoadCodex(h, codexOpt);
+    const unlocked = codex.unlocked;
+    Object.entries(unlocked).forEach(([key, info]) => {
+      const name = identity.name(key);
+      if (!info || (key !== name && Object.hasOwn(unlocked, name)) ||
+        (info.name && key !== info.name && Object.hasOwn(unlocked, info.name))) return;
       if (!entries[name] && !torn[name]) {
         entries[name] = {
           name,
@@ -591,8 +584,9 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (!memoBook || typeof h.insertOrAssignVariables !== 'function') return memoBook;
   try {
+    const previous = h.getVariables?.({ type: 'chat' })?.[MEMO_STORAGE_VAR_MEMO];
     h.insertOrAssignVariables({
-      [MEMO_STORAGE_VAR_MEMO]: {
+      [MEMO_STORAGE_VAR_MEMO]: memoIdentityBook(h, {
         entries: memoBook.entries || {},
         order: Array.isArray(memoBook.order) ? memoBook.order : [],
         groups: (memoBook.groups && typeof memoBook.groups === 'object') ? memoBook.groups : {},
@@ -603,7 +597,7 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
         syncCodex: Boolean(memoBook.syncCodex),
         manualMode: Boolean(memoBook.manualMode),
         ackedTurnKey: memoBook.ackedTurnKey ? String(memoBook.ackedTurnKey) : ''
-      }
+      }, true, previous)
     }, { type: 'chat' });
     let lbl = saveLabelOpt || '';
     if (!lbl) {
@@ -621,7 +615,7 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
 
 function saveMemoNote(host, name, noteText, meta) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const cleanName = String(name || '').trim();
+  const cleanName = memoIdentityFor(h).name(String(name || '').trim());
   if (!cleanName) return loadMemoBook(h);
   const cur = loadMemoBook(h);
   const prev = cur.entries[cleanName] || {
@@ -649,7 +643,7 @@ function saveMemoNote(host, name, noteText, meta) {
 
 function toggleMemoPin(host, name) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const cleanName = String(name || '').trim();
+  const cleanName = memoIdentityFor(h).name(String(name || '').trim());
   if (!cleanName) return loadMemoBook(h);
   const cur = loadMemoBook(h);
   if (!cur.entries[cleanName]) {
@@ -714,7 +708,7 @@ function ackMemoTurn(host, turnKey) {
 
 function tearMemoPage(host, pageName, turnKeyOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const cleanName = String(pageName || '').trim();
+  const cleanName = memoIdentityFor(h).name(String(pageName || '').trim());
   const cur = loadMemoBook(h);
   if (!cleanName || !cur.entries[cleanName]) return cur;
   const baseName = String(cur.entries[cleanName].baseName || cleanName).trim();
@@ -723,13 +717,9 @@ function tearMemoPage(host, pageName, turnKeyOpt) {
     const entry = codex.unlocked?.[baseName];
     if (entry) {
       const sources = { story: Boolean(entry.sources?.story), memo: false, manual: Boolean(entry.sources?.manual) };
-      if (sources.story || sources.manual || entry.syncedFromMemo === false) {
-        const unlocked = { ...codex.unlocked, [baseName]: { ...entry, sources, syncedFromMemo: false } };
-        try { h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' }); } catch {}
-      } else {
-        const unlocked = { ...codex.unlocked, [baseName]: null };
-        try { h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' }); } catch {}
-      }
+      const keep = sources.story || sources.manual || entry.syncedFromMemo === false;
+      const next = keep ? { ...entry, sources, syncedFromMemo: false } : null;
+      try { memoIdentityWriteUnlocks(h, { ...codex.unlocked, [baseName]: next }); } catch {}
     }
   }
   delete cur.entries[cleanName];
@@ -769,6 +759,7 @@ function claimInboxPaper(host, inboxId) {
   cur.entries[targetName] = {
     name: targetName,
     baseName,
+    ...(item.stableId ? { stableId: item.stableId } : {}),
     tier: item.tier || '',
     iconKey: item.iconKey || 'celestial',
     firstAt: item.firstAt || '',
@@ -810,11 +801,13 @@ function applyMemoCodexSync(host, enableSync) {
   let codexChanged = false;
 
   if (wantSync) {
-    curMemo.order.forEach(name => {
-      const ent = curMemo.entries[name];
+    curMemo.order.forEach(page => {
+      const ent = curMemo.entries[page];
       if (!ent) return;
+      const name = ent.baseName || page;
       if (!unlocked[name]) {
         unlocked[name] = {
+          ...(ent.stableId ? { stableId: ent.stableId } : {}),
           firstAt: ent.firstAt || '',
           region: ent.region || '',
           count: 1,
@@ -845,9 +838,7 @@ function applyMemoCodexSync(host, enableSync) {
   }
 
   if (codexChanged && typeof h.insertOrAssignVariables === 'function') {
-    try {
-      h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' });
-    } catch (e) { /* ignore */ }
+    try { memoIdentityWriteUnlocks(h, unlocked); } catch (e) { /* ignore */ }
   }
   persistMemoBook(h, curMemo);
   return { codex: { unlocked }, memoBook: curMemo, codexChanged };
@@ -913,12 +904,63 @@ function clearMemoShare(host) {
   }
 }
 
+function memoStorageAwardPages(h, prior, { identity, autoMint, newNames, repeats, unlocked, floor, when, turnKey, makeDedupKey }) {
+  const newlyGrantedPages = [], inboxAdded = [];
+  if (autoMint && !newNames.length && !repeats.length) return { newlyGrantedPages, inboxAdded };
+  // Load the pre-turn codex so automatic pages always carry their true origin floor.
+  const memo = loadMemoBook(h, prior);
+  const manualMode = !autoMint;
+  let dirty = memo.manualMode !== manualMode;
+  memo.manualMode = manualMode;
+  const seen = new Set(memo.seenInboxKeys);
+  const pending = new Set(memo.inbox.map(row => row.dedupKey));
+  const visit = (name, repeat) => {
+    const dedupKey = makeDedupKey(name);
+    const entry = identity.entry(name);
+    const previous = memo.entries[name];
+    const meta = {
+      tier: entry?.tier || previous?.tier || '', iconKey: entry?.iconKey || previous?.iconKey || '',
+      firstAt: repeat ? when : unlocked[name].firstAt, region: (repeat || unlocked[name]).region,
+      ...(floor != null ? { originFloor: floor } : {})
+    };
+    if (repeat || !autoMint) {
+      if (seen.has(dedupKey) || pending.has(dedupKey)) return;
+      if (memo.torn[name] && (!repeat || memo.ackedTurnKey === turnKey)) return;
+      const sheet = normalizeInboxItem({ ...meta, name, baseName: name, dedupKey });
+      if (!sheet) return;
+      memo.inbox = [sheet, ...memo.inbox].slice(0, 40);
+      if (repeat) inboxAdded.push(sheet);
+      dirty = true;
+    } else {
+      if (memo.torn[name]) { delete memo.torn[name]; dirty = true; }
+      // Preserve a cross-save archive and give this journey its own writable page.
+      const page = previous?.crossSave ? `${name}（新途）` : name;
+      if (!memo.entries[page]) {
+        memo.entries[page] = { ...meta, name: page, note: '', updatedAt: 0,
+          ...(page === name ? {} : { baseName: name, crossSave: false }) };
+        if (!memo.order.includes(page)) memo.order.push(page);
+        newlyGrantedPages.push(page);
+        dirty = true;
+      }
+    }
+    if (!seen.has(dedupKey)) { seen.add(dedupKey); dirty = true; }
+  };
+  for (const name of newNames) visit(name, null);
+  for (const hit of repeats) visit(hit.name, hit);
+  if (dirty) {
+    memo.seenInboxKeys = [...seen].slice(-120);
+    persistMemoBook(h, memo);
+  }
+  return { newlyGrantedPages, inboxAdded };
+}
+
 function recordCodexFromSnapshot(host, snapshot, extra) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (!snapshot || typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return null;
   if (extra?.pureChassisMode ?? loadPureChassisMode(h)) return null;
 
-  const cur = memoStorageLoadCodex(h);
+  const cur = memoStorageLoadCodex(h, extra);
+  const identity = memoIdentityFor(h);
   const unlocked = Object.assign({}, cur.unlocked);
   const t = snapshot.time;
   const when = memoStorageFormatSnapshotTimestamp(t);
@@ -927,13 +969,12 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const floor = hasMsgId && Number.isSafeInteger(Number(extra.msgId)) ? Number(extra.msgId) : null;
   const turnKey = buildTurnKey(snapshot, extra && extra.msgId);
   const makeDedupKey = n => (hasMsgId ? `${turnKey}|${n}` : `${turnKey}|${when}|${n}`);
-  let changed = false;
   const newlyUnlocked = [];
-  const newlyGrantedPages = [];
   const hitList = [];
   const seenTurnNames = new Set();
 
-  const recordHit = (name, regLabel) => {
+  const recordHit = (value, regLabel) => {
+    const name = identity.name(value);
     if (!name || seenTurnNames.has(name)) return;
     seenTurnNames.add(name);
     hitList.push({ name, region: regLabel || where });
@@ -948,7 +989,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const loreCat = extra && extra.loreCatalog;
   const blkSet = new Set(Array.isArray(extra && extra.blacklistNames) ? extra.blacklistNames.map(String) : loadBlacklist(h));
   const muteSet = new Set(Array.isArray(extra && extra.mutedNames) ? extra.mutedNames.map(String) : loadMutedPool(h));
-  const isSuppressed = n => blkSet.has(n) || muteSet.has(n);
+  const suppressed = new Set([...blkSet, ...muteSet].map(key => identity.name(key, 'weather')));
+  const isSuppressed = n => suppressed.has(identity.name(n, 'weather'));
   const hasEnabled = n => !loreCat?.byName?.[n]?.disabled;
   if (Array.isArray(snapshot.globalPhenomena)) {
     snapshot.globalPhenomena.forEach(gp => {
@@ -964,7 +1006,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   let narrativeMatchedCount = 0;
   if (aiTexts.length) {
     const cleanBody = memoStorageExtractNarrativeBody(aiTexts[0]);
-    const entries = [...(loreCat?.enabled || []), ...(extra?.phenologyEntries || [])];
+    const entries = [...(loreCat?.enabled || loreCat?.all || []), ...(extra?.phenologyEntries || [])];
     const hits = memoStorageBracketedLoreEntries(cleanBody, entries, weatherBracket);
     narrativeMatchedCount = hits.length;
     for (const entry of hits) recordHit(entry.name, where);
@@ -995,143 +1037,14 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
       storyHistory.sort((a, b) => a.floor - b.floor);
       unlocked[name] = { ...row, storyFloors, storyHistory, count: storyFloors.length, revoked: false };
     }
-    changed = true;
   });
 
-  const autoMintMemo = extra && typeof extra.autoMintMemo === 'boolean' ? extra.autoMintMemo : true;
-  if (changed) {
-    try {
-      h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' });
-    } catch (e) { /* ignore */ }
-    // Grant first-time writable pages cleanly ONLY when autoMintMemo is enabled; otherwise keep diary manual & route optional sheets to Inbox
-    // Do not prefill this floor's newly unlocked pages without their origin floor.
-    const memo = loadMemoBook(h, cur);
-    let memoDirty = false;
-    if (!autoMintMemo) {
-      if (!memo.manualMode) {
-        memo.manualMode = true;
-        memoDirty = true;
-      }
-      newlyUnlocked.forEach(n => {
-        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-        if (memo.torn && memo.torn[n]) return;
-        const dedupKey = makeDedupKey(n);
-        const existingKeys = new Set((memo.seenInboxKeys || []).concat((memo.inbox || []).map(x => x.dedupKey)));
-        if (existingKeys.has(dedupKey)) return;
-        const sheet = normalizeInboxItem({
-          name: n,
-          baseName: n,
-          tier: (metaEntry && metaEntry.tier) || '',
-          iconKey: (metaEntry && metaEntry.iconKey) || 'celestial',
-          firstAt: unlocked[n] ? unlocked[n].firstAt : when,
-          region: unlocked[n] ? unlocked[n].region : where,
-          dedupKey,
-          createdAt: Date.now(),
-          ...(floor != null ? { originFloor: floor } : {})
-        });
-        if (sheet) {
-          memo.inbox = [sheet].concat(memo.inbox || []).slice(0, 40);
-          memo.seenInboxKeys = (memo.seenInboxKeys || []).concat(dedupKey).slice(-120);
-          memoDirty = true;
-        }
-      });
-    } else {
-      if (memo.manualMode) {
-        memo.manualMode = false;
-        memoDirty = true;
-      }
-      const seenKeysSet = new Set(memo.seenInboxKeys || []);
-      newlyUnlocked.forEach(n => {
-        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-        const dk = makeDedupKey(n);
-        if (!seenKeysSet.has(dk)) {
-          seenKeysSet.add(dk);
-          memo.seenInboxKeys = Array.from(seenKeysSet).slice(-120);
-          memoDirty = true;
-        }
-        if (memo.torn && memo.torn[n]) {
-          delete memo.torn[n];
-          memoDirty = true;
-        }
-        if (!memo.entries[n]) {
-          memo.entries[n] = {
-            name: n,
-            tier: (metaEntry && metaEntry.tier) || '',
-            iconKey: (metaEntry && metaEntry.iconKey) || '',
-            firstAt: unlocked[n] ? unlocked[n].firstAt : when,
-            region: unlocked[n] ? unlocked[n].region : where,
-            note: '',
-            updatedAt: 0,
-            ...(floor != null ? { originFloor: floor } : {})
-          };
-          if (!memo.order.includes(n)) memo.order.push(n);
-          newlyGrantedPages.push(n);
-          memoDirty = true;
-        } else if (memo.entries[n].crossSave) {
-          // Cross-save stayed in ??? mystery mode: keep old save archive page untouched & grant a fresh paper for THIS journey!
-          const freshKey = `${n}（新途）`;
-          if (!memo.entries[freshKey]) {
-            memo.entries[freshKey] = {
-              name: freshKey,
-              baseName: n,
-              tier: (metaEntry && metaEntry.tier) || memo.entries[n].tier || '',
-              iconKey: (metaEntry && metaEntry.iconKey) || memo.entries[n].iconKey || '',
-              firstAt: unlocked[n] ? unlocked[n].firstAt : when,
-              region: unlocked[n] ? unlocked[n].region : where,
-              note: '',
-              crossSave: false,
-              updatedAt: 0,
-              ...(floor != null ? { originFloor: floor } : {})
-            };
-            if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
-            newlyGrantedPages.push(freshKey);
-            memoDirty = true;
-          }
-        }
-      });
-    }
-    if (memoDirty) persistMemoBook(h, memo);
-  } else if (!autoMintMemo) {
-    const curMemoCheck = loadMemoBook(h, { unlocked });
-    if (!curMemoCheck.manualMode) {
-      curMemoCheck.manualMode = true;
-      persistMemoBook(h, curMemoCheck);
-    }
+  if (hitList.length) {
+    try { memoIdentityWriteUnlocks(h, unlocked); } catch (e) { /* ignore */ }
   }
-
-  // Repeat triggers of already-unlocked phenomena go quietly into Paper Inbox instead of minting new pages directly
-  const inboxAdded = [];
-  if (repeatHits.length) {
-    const curMemo = loadMemoBook(h, { unlocked });
-    const existingKeys = new Set((curMemo.seenInboxKeys || []).concat((curMemo.inbox || []).map(x => x.dedupKey)));
-    let inboxDirty = false;
-    repeatHits.forEach(hit => {
-      const n = hit.name;
-      const dedupKey = makeDedupKey(n);
-      if (existingKeys.has(dedupKey)) return;
-      if (curMemo.torn && curMemo.torn[n] && curMemo.ackedTurnKey === turnKey) return;
-      existingKeys.add(dedupKey);
-      const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-      const sheet = normalizeInboxItem({
-        name: n,
-        baseName: n,
-        tier: (metaEntry && metaEntry.tier) || (curMemo.entries[n] && curMemo.entries[n].tier) || '',
-        iconKey: (metaEntry && metaEntry.iconKey) || (curMemo.entries[n] && curMemo.entries[n].iconKey) || 'celestial',
-        firstAt: when,
-        region: hit.region || where,
-        dedupKey,
-        createdAt: Date.now(),
-        ...(floor != null ? { originFloor: floor } : {})
-      });
-      if (sheet) {
-        curMemo.inbox = [sheet].concat(curMemo.inbox || []).slice(0, 40);
-        curMemo.seenInboxKeys = (curMemo.seenInboxKeys || []).concat(dedupKey).slice(-120);
-        inboxAdded.push(sheet);
-        inboxDirty = true;
-      }
-    });
-    if (inboxDirty) persistMemoBook(h, curMemo);
-  }
+  const { newlyGrantedPages, inboxAdded } = memoStorageAwardPages(h, cur, {
+    identity, autoMint: extra?.autoMintMemo !== false, newNames: newlyUnlocked, repeats: repeatHits, unlocked, floor, when, turnKey, makeDedupKey
+  });
 
   return { unlocked, newlyUnlocked, newlyGrantedPages, inboxAdded, narrativeMatchedCount, hitNames: hitList.map(x => x.name) };
 }

@@ -9,6 +9,8 @@ const { loadChasePins, toggleChasePin, estimateTextTokens } = require('./bridge'
 const { loadMutedPool, saveMutedPool, saveBlacklist, loadBlacklist, clearBlacklist, clearMutedPool,
   loadWeatherBracket } = require('./storageAdapter');
 const { memoStorageLoadCodex } = require('./memoStorage');
+const { memoBindCatalogs, memoIdentityFor, memoIdentityWriteUnlocks, memoWeatherKey, memoWeatherName } = require('./memoIdentity');
+const { entryReferenceTokens, resolveEntryReference } = require('./entryIdentity');
 const { poolAdmParseGeo } = require('./poolAdmission');
 const { evaluateEntryRadar, resolveDisplayMoistLabel } = require('./engine');
 const { creatureLitKeys } = require('./creatureJournal');
@@ -23,6 +25,33 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   const { domains, chatVars, h, STATE, pools } = options;
   const { getLatestMessageId } = options.readers;
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
+  memoBindCatalogs(h, () => ({ loreCatalog: domains.getCatalog('weather') || STATE.catalog,
+    phenologyEntries: domains.getCatalog('phenology')?.all }));
+  const visibleEntry = entry => entry?.admission?.channel !== 'ambient_base';
+  function policyItemId(domain, value) {
+    if (domain === 'weather') return memoWeatherName(h, value);
+    if (domain !== 'phenology' || !value) return value;
+    const identity = memoIdentityFor(h);
+    const entry = identity.entry(value, domain) || identity.entry(`phenology:${value}`, domain);
+    return entry?.code && entry.stableId || value;
+  }
+  let phenologySeenCache;
+  function phenologySeen(runtime) {
+    const cutoff = journalFloor();
+    const identity = memoIdentityFor(h);
+    if (phenologySeenCache?.runtime === runtime && phenologySeenCache.cutoff === cutoff && phenologySeenCache.identity === identity) {
+      return phenologySeenCache;
+    }
+    const journal = pools.replay('phenology', pools.readJournal('phenology', runtime.vars, cutoff));
+    const keys = new Set(journal?.seen || []);
+    for (const [id, value] of Object.entries(journal?.unlocked || {})) if (value) keys.add(id);
+    for (const floor of runtime.history || []) {
+      if ((floor.msgId ?? floor.floor) > cutoff) continue;
+      for (const key of floor.phenomenaPicked || []) keys.add(identity.key(key, 'phenology'));
+    }
+    phenologySeenCache = { runtime, cutoff, identity, journal, keys };
+    return phenologySeenCache;
+  }
   function normalizeCodexRef(refOrDomain, maybeEntryId, maybeSubkind) {
     const ref = refOrDomain && typeof refOrDomain === 'object' ? refOrDomain
       : { domain: refOrDomain, entryId: maybeEntryId, subkind: maybeSubkind };
@@ -32,32 +61,71 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     if (domain === 'plant') { subkind = 'plant'; catalogDomain = 'material'; }
     else if ((domain === 'material' || domain === 'creature') && subkind === 'plant') { domain = 'plant'; catalogDomain = 'material'; }
     const entryId = String(ref.entryId ?? ref.id ?? ref.codexId ?? ref.name ?? '').trim();
-    const canonicalId = domain === 'phenology' ? entryId.replace(/^phenology:/, '') : entryId;
+    const stableKey = domain === 'weather' ? memoWeatherKey(h, entryId) : policyItemId(domain, entryId);
+    const canonicalId = domain === 'phenology' && !memoIdentityFor(h).entry(stableKey, domain)?.code
+      ? entryId.replace(/^phenology:/, '') : stableKey;
     return { domain: domain === 'plant' ? 'plant' : domain, subkind, catalogDomain, entryId: canonicalId, canonicalId };
   }
-  function manualCodexTable() { return varsNow()[CODEX_MANUAL_KEY] || {}; }
+  function manualCodexTable() {
+    const raw = varsNow()[CODEX_MANUAL_KEY] || {};
+    const table = { ...raw };
+    for (const domain of ['weather', 'phenology']) {
+      if (!raw[domain]) continue;
+      table[domain] = { ...raw[domain] };
+      for (const [old, row] of Object.entries(raw[domain])) {
+        if (!row) continue;
+        const key = domain === 'weather' ? memoWeatherKey(h, old) : policyItemId(domain, old);
+        if (key === old) continue;
+        if (!Object.hasOwn(raw[domain], key) && (!table[domain][key] || row.floor > table[domain][key].floor)) table[domain][key] = row;
+        table[domain][old] = null;
+      }
+    }
+    return table;
+  }
   function patchManualCodex(ref, manual) {
     const table = JSON.parse(JSON.stringify(manualCodexTable()));
     const normalized = normalizeCodexRef(ref);
     const key = normalized.domain === 'plant' ? 'plant' : normalized.domain;
     table[key] ||= {};
     const catalog = domains.getCatalog(normalized.catalogDomain) || (normalized.domain === 'plant' ? domains.getCatalog('creature') : null);
-    const entry = (catalog?.all || []).find(row => (normalized.domain !== 'plant' || row.subkind === 'plant') && [row.entryId, row.id, row.codexId, row.w3Id, row.name,
+    const entry = (catalog?.all || []).find(row => (normalized.domain !== 'plant' || row.subkind === 'plant') && [row.entryId, row.id, row.codexId, row.w3Id, row.name, row.stableId,
       String(row.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String).includes(String(normalized.canonicalId)));
-    const ids = entry
+    if (entry && !visibleEntry(entry)) return normalized;
+    const ids = entry?.code && entry.stableId && (key === 'weather' || key === 'phenology') ? [entry.stableId] : entry
       ? [normalized.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
         String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String)
-      : normalized.canonicalId ? [normalized.canonicalId] : Object.keys(table[key]);
+      : normalized.canonicalId ? [normalized.canonicalId] : Object.keys(table[key]).filter(id => table[key][id]);
     for (const id of new Set(ids)) table[key][id] = { ...(table[key][id] || {}), manual: Boolean(manual), firstAt: table[key][id]?.firstAt || new Date().toISOString(), floor: journalFloor() };
-    chatVars.run(() => h.insertOrAssignVariables({ [CODEX_MANUAL_KEY]: table }, { type: 'chat' }));
+    chatVars.run(() => {
+      h.insertOrAssignVariables({ [CODEX_MANUAL_KEY]: table }, { type: 'chat' });
+      if (key === 'weather') patchWeatherUnlock(normalized.canonicalId, manual);
+    });
     chatVars.invalidate?.(); invalidateReads();
     return normalized;
+  }
+  function patchWeatherUnlock(id, manual) {
+    if (manual && !id) return;
+    const { unlocked } = memoStorageLoadCodex(h);
+    for (const name of id ? [memoWeatherName(h, id)] : Object.keys(unlocked)) {
+      const key = Object.keys(unlocked).find(candidate => candidate === name || unlocked[candidate]?.id === name) || name;
+      const entry = unlocked[key];
+      if (!manual && !entry) continue;
+      const sources = { story: Boolean(entry?.sources?.story), memo: Boolean(entry?.sources?.memo), manual };
+      unlocked[key] = manual || sources.story || sources.memo
+        ? { ...entry, sources, manualUnlocked: manual, syncedFromMemo: false } : null;
+    }
+    memoIdentityWriteUnlocks(h, unlocked);
   }
   // Keep date-sensitive catalog projections out of the immutable scan cache.
   const publicCatalog = id => {
     const catalog = domains.getCatalog(id);
     const project = domains.getDescriptor?.(id)?.projectCatalog;
-    return catalog && project ? domainFrozenDto(project({ catalog, snapshot: STATE.lastSnapshot })) : catalog;
+    const result = catalog && project ? domainFrozenDto(project({ catalog, snapshot: STATE.lastSnapshot })) : catalog;
+    if (id !== 'material' || !result?.all?.some(entry => !visibleEntry(entry))) return result;
+    const visible = { ...result };
+    for (const field of ['all', 'plants', 'enabled']) if (Array.isArray(result[field])) visible[field] = result[field].filter(visibleEntry);
+    if (result.byId) visible.byId = Object.fromEntries(Object.entries(result.byId).filter(([, row]) => visibleEntry(row)));
+    return domainFrozenDto(visible);
   };
   function disclosureViewList() {
     return domains.list().flatMap(domain => Array.isArray(domain.codexViews) ? domain.codexViews : []);
@@ -127,7 +195,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       const catalog = domains.getCatalog(view.domain);
       const codexDomain = view.subkind === 'plant' ? 'plant' : view.domain;
       for (const entry of catalog?.all || []) {
-        if (view.subkind && entry.subkind !== view.subkind) continue;
+        if (!visibleEntry(entry) || (view.subkind && entry.subkind !== view.subkind)) continue;
         if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, getApi().codex.getDomainCodex(codexDomain) || {});
         rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain)));
       }
@@ -139,10 +207,12 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   function findDisclosureRow(refOrName, maybeDomain) {
     const index = disclosureIndex();
     const ref = typeof refOrName === 'object' && refOrName ? normalizeCodexRef(refOrName) : null;
-    const name = String(ref?.entryId ?? refOrName ?? '').replace(/^phenology:/, '');
+    const name = String(ref?.entryId ?? refOrName ?? '');
     const domain = maybeDomain || ref?.domain || '';
     return index.rows.find(row => (!domain || row.domain === domain || row.catalogDomain === domain)
-      && [row.entryId, row.name, row.entry?.id, row.entry?.codexId, row.entry?.w3Id].some(key => key != null && String(key) === name)) || null;
+      && [row.entryId, row.name, row.entry?.id, row.entry?.codexId, row.entry?.w3Id, row.entry?.stableId,
+        row.catalogDomain === 'phenology' ? row.entry?.id?.replace?.(/^phenology:/, '') : null]
+        .some(key => key != null && String(key) === name)) || null;
   }
   function disclosureRemoteAppearance(refOrName, context = {}) {
     const row = findDisclosureRow(refOrName, context.domain);
@@ -151,7 +221,14 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     const dossier = readLoreDossier(entry.content || entry.body || '', row.catalogDomain, entry.name);
     const authoredRaw = [entry.distantHook, entry.remoteHook, entry.fields?.远景钩子, dossier.fields.远景钩子]
       .find(value => typeof value === 'string' && value.trim()) || '';
-    const hookContext = { weatherLabel: context.weatherLabel || '', localEventNames: Array.isArray(context.localEventNames) ? context.localEventNames : [] };
+    const names = Array.isArray(context.localEventNames) ? context.localEventNames : [];
+    const events = new Set(names);
+    const phenomena = domains.getCatalog('phenology')?.all || [];
+    for (const name of names) {
+      const matched = resolveEntryReference(phenomena, name);
+      if (matched) for (const token of entryReferenceTokens(matched)) events.add(token);
+    }
+    const hookContext = { weatherLabel: context.weatherLabel || '', localEventNames: [...events] };
     if (!authoredRaw && !['creature', 'plant'].includes(row.kind)) return domainFrozenDto({ text: '', source: 'none', matched: false });
     const { text, matched } = creatureSelectRemoteHook({ name: entry.name, silhouette: entry.silhouette,
       subkind: row.subkind, distantHook: authoredRaw }, hookContext);
@@ -160,7 +237,16 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   const namespaces = {
     pool: {
       MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:poolModeMultiplier('down'),normal:1,up:poolModeMultiplier('up')}),
-      scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*poolModeMultiplier(mode)};});},
+      scoreDomainCandidates(id, items, opts = {}) {
+        const policy = policyFor(id === 'plant' ? 'material' : id);
+        return items.map(entry => {
+          const key = policyItemId(id, entry.id || entry.name);
+          const mode = opts.modes?.[key] || policy.modes[key];
+          const blocked = entry.disabled || !visibleEntry(entry) || entry.admission &&
+            (!entry.admission.poolEligible || ['codex_only', 'impact_only'].includes(entry.admission.channel));
+          return { ...entry, weight: blocked || policy.mutedIds.includes(key) ? 0 : (entry.baseWeight ?? 1) * poolModeMultiplier(mode) };
+        });
+      },
       isDomainEnabled: id => (id === 'material'
         ? policyFor('material').materialEnabled !== false
         : id === 'plant'
@@ -185,6 +271,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       getItemPolicy(id, itemId, { regionId } = {}) {
         const domain = id === 'plant' ? 'material' : id;
         const policy = policyFor(domain);
+        itemId = policyItemId(id, itemId);
         const result = { mode: policy.modes[itemId] || 'normal', muted: policy.mutedIds.includes(itemId) };
         if (id === 'weather') {
           const pins = loadChasePins(h).items.filter(row => row.name === itemId && (!regionId || row.regionId === regionId));
@@ -196,6 +283,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       },
       async setItemMode(id, itemId, mode, { regionId } = {}) {
         if (!CREATURE_POOL_MODES.has(mode)) throw new TypeError('Invalid pool mode');
+        itemId = policyItemId(id, itemId);
         if (id === 'creature') {
           await operations.setCreaturePoolMode(itemId, mode);
           if (STATE.creature.mutedIds.includes(itemId)) await operations.toggleCreatureMuted(itemId);
@@ -217,6 +305,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         await resync();
       },
       async toggleItemMuted(id, itemId) {
+        itemId = policyItemId(id, itemId);
         if (id === 'plant') id = 'material';
         if (id === 'weather') return (await operations.toggleMutedPool(itemId))?.muted;
         if (id === 'creature') {
@@ -287,14 +376,6 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           return result?.then ? result.then(() => ({ ref: normalized, manual: true })) : { ref: normalized, manual: true };
         }
         patchManualCodex(normalized, true);
-        if (normalized.domain === 'weather' && normalized.canonicalId) {
-          const codex = memoStorageLoadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const current = codex.unlocked || {};
-          const key = Object.keys(current).find(name => name === normalized.canonicalId || current[name]?.id === normalized.canonicalId) || normalized.canonicalId;
-          const entry = current[key] || {};
-          h.insertOrAssignVariables({ astaria_weather_codex: { unlocked: { ...current, [key]: {
-            ...entry, sources: { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: true },
-            manualUnlocked: true, syncedFromMemo: false } } } }, { type: 'chat' });
-        }
         publishApi?.(['codex']);
         resync();
         return { ref: normalized, manual: true, ...meta };
@@ -307,18 +388,6 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             .map(id => ({ op: 'manualReset', id }));
         });
         patchManualCodex(normalized, false);
-        if (normalized.domain === 'weather') {
-          const codex = memoStorageLoadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const unlocked = { ...(codex.unlocked || {}) };
-          const names = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(unlocked);
-          for (const name of names) {
-            const key = Object.keys(unlocked).find(candidate => candidate === name || unlocked[candidate]?.id === name) || name;
-            const entry = unlocked[key]; if (!entry) continue;
-            const sources = { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: false };
-            if (!sources.story && !sources.memo) unlocked[key] = null;
-            else unlocked[key] = { ...entry, sources, manualUnlocked: false, syncedFromMemo: false };
-          }
-          h.insertOrAssignVariables({ astaria_weather_codex: { unlocked } }, { type: 'chat' });
-        }
         publishApi?.(['codex']);
         resync(); return { ref: normalized, manual: false };
       },
@@ -342,8 +411,9 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const catalog=domains.getCatalog(catalogDomain) || (plant ? domains.getCatalog('creature') : null);
         const entries=catalog?.all||[];
         const entry=entries.find(row=>(!plant||row.subkind==='plant')&&
-          [row.entryId,row.id,row.codexId,row.w3Id,row.name].some(id=>id!=null&&String(id)===String(ref?.entryId).replace(/^phenology:/,'')));
-        if(!entry)return null;
+          [row.entryId,row.id,row.codexId,row.w3Id,row.name,row.stableId,domain==='phenology'?String(row.id||'').replace(/^phenology:/,''):null]
+            .some(id=>id!=null&&String(id)===String(ref?.entryId)));
+        if(!entry || !visibleEntry(entry))return null;
         const monster=domain==='creature'&&!plant;
         const state=monster?STATE.creature:domains.getEvaluatedState(catalogDomain);
         const id=entry.entryId??entry.id??entry.codexId;
@@ -363,15 +433,19 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
         const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
         const runtime = runtimeReads();
-        let revealed;
+        const raw = domain === 'weather' || domain === 'phenology' ? runtime.codex.unlocked?.[entry.name] : null;
+        let revealed, picked = false;
         if (monster) revealed = Boolean(state?.unlocked?.[entry.codexId]);
         else if (catalogDomain === 'material') {
           const journal = pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()));
           const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
           revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
         } else if (domain === 'weather' || domain === 'phenology') {
-          revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
-          if (domain === 'phenology') revealed ||= runtime.history.some(floor => floor.phenomenaPicked?.includes(entry.id));
+          if (domain === 'phenology') {
+            const { keys } = phenologySeen(runtime);
+            picked = [entry.stableId, entry.id, entry.name, String(entry.id || '').replace(/^phenology:/, '')].some(key => keys.has(key));
+          }
+          revealed = Boolean(raw || picked);
         } else {
           const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
           const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
@@ -379,12 +453,12 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         }
         const manualTable = manualCodexTable();
         const manualKey = plant ? 'plant' : domain;
-        const manualAliases = [ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+        const manualAliases = [ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name, entry.stableId,
           String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String);
-        const manualUnlocked = manualAliases.some(key => manualTable[manualKey]?.[key]?.manual === true);
+        const manualUnlocked = Boolean(raw?.sources?.manual) || manualAliases.some(key => manualTable[manualKey]?.[key]?.manual === true);
         revealed ||= manualUnlocked;
-        const sources = { story: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.story),
-          manual: manualUnlocked, memo: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.memo || runtime.codex.unlocked?.[entry.name]?.syncedFromMemo) };
+        const sources = { story: Boolean(raw?.sources?.story || picked),
+          manual: manualUnlocked, memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo) };
         const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
         const occultAccess = occultEnabled() && revealed
           && (!monster || creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
@@ -439,8 +513,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           : domain === 'book'
             ? pools.replay('book', pools.readJournal('book', runtime.vars, journalFloor()))
             : null;
-        const phenologyJournal = domain === 'phenology'
-          ? pools.replay('phenology', pools.readJournal('phenology', runtime.vars, journalFloor())) : null;
+        const phenology = domain === 'phenology' ? phenologySeen(runtime) : null;
         const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
         const unlocked = rawWeatherCodex?.unlocked ? { ...rawWeatherCodex.unlocked } : {};
         const manualUnlocked = {}, naturalUnlocked = {}, sources = {}, plantImageUnmasked = {};
@@ -452,22 +525,16 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           if (domain === 'plant' && entry.subkind !== 'plant') continue;
           const entryId = String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.name);
           const idForJournal = String(entry.id ?? entry.entryId ?? entry.codexId ?? entry.name);
-          const aliasKeys = [...new Set([entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+          const aliasKeys = [...new Set([entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name, entry.code && entry.stableId,
             idForJournal.replace(/^phenology:/, '')].filter(Boolean).map(String))];
-          const manualKey = domain === 'plant' ? 'plant' : domain;
-          const isManual = aliasKeys.some(key => manualTable[manualKey]?.[key]?.manual === true);
+          const raw = domain === 'weather' || domain === 'phenology' ? runtime.codex.unlocked?.[entry.name] : null;
+          const isManual = Boolean(raw?.sources?.manual) || aliasKeys.some(key => manualTable[domain]?.[key]?.manual === true);
           const stateRow = state?.rows?.find(row => row.entryId === entryId || row.entryId === idForJournal);
           const stateUnlocked = Boolean(stateRow?.unlocked || state?.unlocked?.[entryId] || state?.unlocked?.[idForJournal]);
-          let revealed;
-          if (domain === 'weather') revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
-          else if (domain === 'phenology') revealed = Boolean(phenologyJournal?.seen?.includes(idForJournal.replace(/^phenology:/, ''))
-            || phenologyJournal?.unlocked?.[idForJournal.replace(/^phenology:/, '')]
-            || runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))
-            || runtime.codex.unlocked?.[entry.name]);
-          else revealed = aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
-          revealed ||= isManual;
+          const picked = phenology && aliasKeys.some(key => phenology.keys.has(key));
+          const revealed = isManual || raw || picked || aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
           const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material' || domain === 'book'
-            ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
+            ? Boolean(stateUnlocked || revealed && !isManual || raw?.sources?.story || picked)
             : false;
           if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
           if (isManual) for (const key of aliasKeys) put(manualUnlocked, key, entry);
@@ -476,8 +543,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             const unmasked = aliasKeys.some(key => Object.hasOwn(journal?.sectionFloors?.[key] || {}, 'appearance'));
             for (const key of aliasKeys) plantImageUnmasked[key] = unmasked;
           }
-          const raw = runtime.codex.unlocked?.[entry.name];
-          const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))) || (domain === 'book' && aliasKeys.some(key => Boolean(journal?.unlocked?.[key])))),
+          const sourceRow = { story: Boolean(raw?.sources?.story || picked || (domain === 'book' && aliasKeys.some(key => Boolean(journal?.unlocked?.[key])))),
             memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo), manual: isManual };
           for (const key of aliasKeys) sources[key] = sourceRow;
         }
@@ -486,7 +552,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         // Domain additions cannot override the shared disclosure ledgers.
         return domainFrozenDto({ ...extra, ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
           ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {}, imageUnmasked: plantImageUnmasked } : {}),
-          ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
+          ...(phenology ? { journal: phenology.journal } : {}) });
       },
       async dispatchJournalAction(id, action) {
         if (id === 'creature') {
@@ -545,7 +611,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       const currentRegion = snapshot.regions?.[opts.regionId] || snapshot.currentRegion;
       if (!currentRegion) return null;
       const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
-      if (id === 'weather') return evaluateEntryRadar(STATE.catalog?.byName?.[itemId], { ...snapshot, currentRegion }, opts);
+      if (id === 'weather') return evaluateEntryRadar(STATE.catalog?.byName?.[memoWeatherName(h, itemId)], { ...snapshot, currentRegion }, opts);
       if (id === 'creature') {
         const entry = STATE.creature.entries.find(row => row.codexId === itemId);
         const useOverride = opts.regionId || opts.subRegionId;
