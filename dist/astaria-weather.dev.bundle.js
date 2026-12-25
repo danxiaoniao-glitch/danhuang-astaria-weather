@@ -10,11 +10,11 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-7d422b3a';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-6a6a09e0';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
-const CALENDAR_OPENING_HOURS = {清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
+const CALENDAR_OPENING_HOURS = {清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
 const CALENDAR_OPENING_SEASONS = [ ['春','春季','初春'],['夏','夏季','盛夏'],['秋','秋季','金秋','深秋'],['冬','冬季','寒冬','隆冬'] ];
 const CALENDAR_SEASON_LABELS = Object.freeze(CALENDAR_OPENING_SEASONS.map(([, , label]) => label));
 const SEASONS = CALENDAR_SEASON_LABELS.flatMap(label => [label, label, label]);
@@ -1003,7 +1003,7 @@ const xsmYamlLexicon = (() => {
       E(q,'抽选通道','pool.channel','channel');A(q,'权重倍率','number','pool.weightMultiplier',num(.05,10));A(q,'追猎别名','texts','chaseAliases');A(q,'与全局魔潮互斥','bool','pool.conflictWithGlobalMana');
       A(q,'优先检定','object','pool.priorityStep');const pr=`${q}.优先检定`;
       A(pr,'顺序','number','order',num(1,Number.MAX_SAFE_INTEGER,true));for(const [n,k] of [['基础概率','baseOdds'],['追猎概率','chasedOdds'],['降权概率','blockedOdds']])A(pr,n,'number',k,num(0,1));
-      L(pr,'星穹前提','whenCelestialGates','celestial');A(pr,'适用大区','region','whenRegionIds');L(pr,'场地标签','whenSiteTags','tag');L(pr,'触发时段','whenPeriods','period');A(pr,SKY_JUST_CLEARED_LABEL,'bool','requireJustCleared');A(pr,'要求启用条目','text','requiresEnabled');
+      L(pr,'星穹前提','whenCelestialGates','celestial');A(pr,'适用大区','region','whenRegionIds');L(pr,'场地标签','whenSiteTags','tag');L(pr,'触发时段','whenPeriods','period');A(pr,SKY_JUST_CLEARED_LABEL,'bool','requireJustCleared');A(pr,'要求启用条目','entryRef','requiresEnabled');
       A(q,'星穹提率','object','pool.boostMacroGateOn');E(`${q}.星穹提率`,'星穹前提','celestialGate','celestial');A(`${q}.星穹提率`,'门控概率','number','gateProb',num(0,1));
       for(const [n,k] of [['寒暑','temp'],['水汽','moist'],['魔力','magic']])A(m,`${n}偏移`,'delta',`effects.axisDeltas.${k}`,num(-50,50));
       A(m,'安全度偏移','delta','effects.safetyDelta',num(-100,100));A(m,'槽位推力','pulses','effects.slotPulses');A(m,'覆写天色','object','effects.baseOverride');const b=`${m}.覆写天色`;
@@ -1045,7 +1045,7 @@ const xsmYamlLexicon = (() => {
       A(g,'出现日期','scheduleDate','appearDateText');A(g,'星期','scheduleWeekday','appearWeekdayText');A(g,'时刻','scheduleClock','appearClockText');A(g,'出现时间','scheduleLegacy','appearTimeText');
       A(q,'现象组','text','phenologyGroup');
       A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
-      L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','texts','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','texts','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
+      L(g,'前置天气','conditions.weatherGroups','weather');A(g,'前置天象','entryRefs','conditions.weatherGroups');L(g,'排除天气','conditions.excludeWeatherKinds','weather');A(g,'互斥天象','entryRefs','conditions.excludeWeatherNames');A(g,'全陆安宁大区下限','number','conditions.minCalmRegions',num(1,13,true));
       A(q,'基础权重|稀有权重','number','weight',num(.05,20));A('跨槽余波','目标','text','axis');A('跨槽余波','偏移','delta','offset',{...num(-100,100),levels:'aftermath'});A('跨槽余波','持续','duration','duration');
     }
     for(const k of Object.keys(axis))if(d!=='weather'||!['temp','moist','magic','celsius'].includes(k)){
@@ -1528,11 +1528,64 @@ function matchClosedRange(value, range, fallback = true) {
   return current >= Math.min(min, max) && current <= Math.max(min, max);
 }
 
+// ---- entryIdentity.js ----
+// A code belongs to a business domain, never to a host UID or a display name.
+function entryIdentity(domain, raw, name, legacyW3Id) {
+  const token = raw?._packCode ?? /^[ \t]*编号[ \t]*[:：][ \t]*([^\r\n]+)/mu.exec(String(raw?.content ?? ''))?.[1];
+  const code = String(token ?? '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  return { code, stableId: code ? `${domain}:${code}` : legacyW3Id || `${domain}:name:${name}`, legacyW3Id: legacyW3Id || '' };
+}
+
+function entryReferenceToken(value) {
+  return String(value ?? '').normalize('NFKC').split('#', 1)[0].trim();
+}
+
+// Runtime selection and offline diagnostics must recognize exactly the same hook branches.
+function entryHookBranch(branch) {
+  const match = /^在\s*(?:\[([^\]]+)\]|“([^”]+)”|「([^」]+)」|"([^"]+)"|((?:phenology[:：])?[^:：]+))\s*[:：]\s*(.+)$/.exec(branch.trim());
+  return match && { condition: entryReferenceToken(match[1] || match[2] || match[3] || match[4] || match[5]), text: match[6].trim() };
+}
+
+function entryLooksLikeId(value) {
+  return /^(?:(?:weather|phenology|creature|plant|material|book):.+|[a-zA-Z0-9_-]*\d[a-zA-Z0-9_-]*)$/.test(entryReferenceToken(value));
+}
+
+function entryReferenceTokens(entry) {
+  return [...new Set([entry?.name, entry?.code, entry?.stableId, ...(Array.isArray(entry?.aliases) ? entry.aliases : [])].filter(Boolean))];
+}
+
+// Do not let an alias shadow an ID or an exact name. An ambiguous level cannot fall through.
+function resolveEntryReference(entries, value) {
+  const key = entryReferenceToken(value);
+  if (!key) return null;
+  const match = token => token && String(token).normalize('NFKC').trim() === key;
+  for (const predicate of [e => match(e.stableId), e => match(e.code), e => match(e.name),
+    e => Array.isArray(e.aliases) && e.aliases.some(match), e => [e.w3Id, e.id, e.codexId, e.sourceKey].some(match)]) {
+    const found = (entries || []).filter(e => e && predicate(e));
+    if (found.length) return found.length === 1 ? found[0] : null;
+  }
+  return null;
+}
+
+function entryLegacyKeys(entry) {
+  const names = [entry.name, ...(entry.aliases || [])].filter(Boolean);
+  const keys = [entry.stableId, ...names, entry.legacyW3Id, entry.codexId, entry.w3Id, entry.id, entry.entryId];
+  const domain = entry.stableId?.split(':')[0];
+  for (const name of names) {
+    if (domain) keys.push(`${domain}:name:${name}`);
+    if (domain === 'creature' || domain === 'phenology') keys.push(`${domain}:${name}`);
+    if (entry.legacyW3Id && entry.name) keys.push(entry.legacyW3Id.replace(`[${entry.name}]`, `[${name}]`));
+  }
+  return [...new Set(keys.filter(Boolean).map(String))];
+}
+
 // ---- impactLinker.js ----
 // Cross-domain 影响： linker. Catalogs are data-driven; no business-rule list is embedded here.
 function impactLinkerText(entry) {
   if (!entry || typeof entry !== 'object') return '';
-  return [entry.impactText, entry.影响, entry['关联影响'], entry.body, entry.content]
+  const explicit = entry.impactText || entry.影响 || entry['关联影响'];
+  if (explicit) return /^\s*(?:影响|关联影响)\s*[:：]/.test(explicit) ? explicit : `影响：${explicit}`;
+  return [entry.body, entry.content]
     .filter(value => typeof value === 'string').join('\n');
 }
 function impactLinkerParse(text) {
@@ -1545,35 +1598,32 @@ function impactLinkerParse(text) {
       if (!value || value === '无') continue;
       const guaranteed = /\[\s*必现\s*\]|\(\s*必现\s*\)/.test(value);
       const clean = value.replace(/\s*(?:\[\s*必现\s*\]|\(\s*必现\s*\))/g, '').trim();
-      const modifier = clean.match(/^(.*?)(?:\s*(↑{1,3}|↓{1,2})\s*(?:\((\d+(?:\.\d+)?)\))?)?$/);
-      if (modifier?.[1]) links.push(Object.freeze({ targetName: modifier[1].trim(), guaranteed, arrows: modifier[2] || '', multiplier: modifier[3] == null ? null : Number(modifier[3]) }));
+      const modifier = clean.match(/^(.*?)(?:\s*(↑{1,3}|↓{1,2})\s*(?:\(?(\d+(?:\.\d+)?)\)?)?)?$/);
+      const targetName = entryReferenceToken(modifier?.[1]);
+      if (targetName) links.push(Object.freeze({ targetName, guaranteed, arrows: modifier[2] || '', multiplier: modifier[3] == null ? null : Number(modifier[3]) }));
     }
   }
   return links;
 }
-function impactLinkerAliases(entry) {
-  return [entry?.name, entry?.id, entry?.codexId, entry?.w3Id, entry?.sourceKey, ...(Array.isArray(entry?.aliases) ? entry.aliases : [])]
-    .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim());
-}
-function impactLinkerIndex(catalogs) {
-  const index = new Map();
-  const rows = Object.values(catalogs || {}).flatMap(c => Array.isArray(c) ? c : c?.all || []);
-  for (const entry of rows) for (const alias of impactLinkerAliases(entry)) index.set(alias.normalize('NFKC').toLowerCase(), entry);
-  return index;
-}
 function impactLinkerResolve(entry, catalogs) {
-  const index = impactLinkerIndex(catalogs);
+  const rows = Object.entries(catalogs || {}).flatMap(([id, c]) => (Array.isArray(c) ? c : c?.all || [])
+    .filter(item => item?.admission?.channel !== 'ambient_base')
+    .map(item => ({ item, domain: item.subkind === 'plant' ? 'plant' : id })));
   return impactLinkerParse(impactLinkerText(entry)).flatMap(link => {
-    const target = index.get(link.targetName.normalize('NFKC').toLowerCase());
-    return target ? [{ ...link, source: entry, target }] : [];
+    const label = /^(生物|植物|材料):(.+)$/.exec(link.targetName);
+    const domain = label && ({ 生物: 'creature', 植物: 'plant', 材料: 'material' })[label[1]];
+    const entries = [...new Set(rows.filter(row => !domain || row.domain === domain).map(row => row.item))];
+    const target = resolveEntryReference(entries, label ? label[2] : link.targetName);
+    return target ? [{ ...link, targetName: target.name, source: entry, target }] : [];
   });
 }
 function impactLinkerWake(sources, catalogs, occupied = []) {
-  const seen = new Set(occupied.map(entry => entry?.id || entry?.name).filter(Boolean));
+  const seen = new Set(occupied.map(entry => entry?.stableId || entry?.id).filter(Boolean));
+  const occupiedNames = new Set(occupied.filter(entry => !entry?.stableId && !entry?.id).map(entry => entry?.name));
   const out = [];
   for (const source of Array.isArray(sources) ? sources : []) for (const link of impactLinkerResolve(source, catalogs)) {
-    const key = link.target.id || link.target.name;
-    if (seen.has(key)) continue;
+    const key = link.target.stableId || link.target.id || link.target.name;
+    if (seen.has(key) || occupiedNames.has(link.target.name)) continue;
     seen.add(key); out.push(Object.freeze(link));
   }
   return Object.freeze(out);
@@ -1582,7 +1632,7 @@ function impactLinkerWake(sources, catalogs, occupied = []) {
 // ---- impactBridge.js ----
 const IMPACT_DEFAULT_MULTIPLIERS = Object.freeze({ '↓↓': .15, '↓': .5, '': 1, '↑': 2, '↑↑': 3.8, '↑↑↑': 7.5 });
 const IMPACT_NUMBER_PATTERN = '(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
-const IMPACT_EXPRESSION = new RegExp(`^([^↑↓()[\\]；;、:]+?)(?:(↑{1,3}|↓{1,2})\\s*)?(?:\\(\\s*(${IMPACT_NUMBER_PATTERN})\\s*\\)|(${IMPACT_NUMBER_PATTERN}))?$`);
+const IMPACT_EXPRESSION = new RegExp(`^([^↑↓()；;、]+?)(?:(↑{1,3}|↓{1,2})\\s*)?(?:\\(\\s*(${IMPACT_NUMBER_PATTERN})\\s*\\)|(${IMPACT_NUMBER_PATTERN}))?$`);
 
 function impactName(value) { return String(value ?? '').normalize('NFKC').trim(); }
 function impactTargetKey(domain, subkind, name) { return JSON.stringify([domain, subkind ?? '', impactName(name)]); }
@@ -1633,7 +1683,11 @@ function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDe
       let token = raw.trim();
       if (!token || token === '无') continue;
       const label = token.match(/^([^:]+):\s*(.*)$/);
-      if (label) {
+      // A qualified ID can also stand alone or follow another directive in the same group.
+      const qualified = label && registry.listTargets().find(t => (t.subkind === 'plant' ? 'plant' : t.domain) === label[1]);
+      if (qualified) {
+        ({ domain, subkind } = qualified);
+      } else if (label) {
         ({ domain, subkind } = registry.resolveLabel(label[1].trim()) ?? {});
         token = label[2].trim();
       }
@@ -1648,7 +1702,7 @@ function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDe
       const targetName = name.trim();
       const literal = bracketNumber ?? (arrows ? bareNumber : undefined);
       // Without an arrow, a bare suffix may be part of the exact name; numeric-only modifiers need parentheses.
-      const fullName = !arrows && bareNumber ? body : targetName;
+      const fullName = entryReferenceToken(!arrows && bareNumber ? body : targetName);
       if (!fullName) { diagnostic('INVALID_IMPACT_DIRECTIVE', token); continue; }
       const declared = literal == null ? (guaranteed ? 10 : IMPACT_DEFAULT_MULTIPLIERS[arrows]) : Number(literal);
       if (!Number.isFinite(declared) || (arrows[0] === '↑' && declared < 1) || (arrows[0] === '↓' && declared > 1)) {
@@ -1668,21 +1722,21 @@ function parseImpactDirectives(text, { sourceId, line, registry = impactBridgeDe
 function impactCatalogRows(catalog) { return Array.isArray(catalog) ? catalog : catalog?.all ?? []; }
 
 function buildImpactIndex(catalogs = {}, registry = impactBridgeDefaults) {
-  const exact = new Map(), groups = new Map();
+  const exact = new Map(), groups = new Map(), ranks = new Map();
   for (const { domain, subkind, getEntries } of registry.listTargets()) {
     for (const entry of impactCatalogRows(getEntries(catalogs))) {
-      if (!entry?.name || (entry.role && entry.role !== 'entry')) continue;
-      const entryId = entry.id ?? entry.codexId ?? entry.sourceKey ?? entry.name;
-      const key = impactTargetKey(domain, subkind, entry.name);
-      const matches = exact.get(key) ?? new Map();
-      matches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
-      exact.set(key, matches);
-      for (const alias of [entry.codexId, entry.id, entry.w3Id, entry.sourceKey]) {
-        if (!alias || alias === entry.name) continue;
-        const aliasKey = impactTargetKey(domain, subkind, alias);
-        const aliasMatches = exact.get(aliasKey) ?? new Map();
-        aliasMatches.set(entryId, { domain, ...(subkind ? { subkind } : {}), entryId, entry });
-        exact.set(aliasKey, aliasMatches);
+      if (!entry?.name || (entry.role && entry.role !== 'entry') || entry.admission?.channel === 'ambient_base') continue;
+      if (domain === 'material' && entry.subkind === 'plant') continue;
+      const entryId = (entry.code && entry.stableId || entry.id) ?? entry.codexId ?? entry.sourceKey ?? entry.name;
+      const target = { domain, ...(subkind ? { subkind } : {}), entryId, entry };
+      const levels = [[entry.stableId], [entry.code], [entry.name], entry.aliases || [], [entry.codexId, entry.id, entry.w3Id, entry.sourceKey]];
+      for (const [rank, tokens] of levels.entries()) for (const token of tokens) {
+        if (!token) continue;
+        const key = impactTargetKey(domain, subkind, token);
+        const previous = ranks.get(key) ?? Infinity;
+        if (rank > previous) continue;
+        if (rank < previous) { exact.set(key, new Map()); ranks.set(key, rank); }
+        exact.get(key).set(entry, target);
       }
     }
   }
@@ -1710,11 +1764,11 @@ function resolveImpacts(directives, index, site = {}) {
     const key = impactTargetKey(domain, subkind, targetName);
     const exact = [...(index?.exact?.get(key)?.values() ?? [])];
     const enabled = exact.filter(row => !row.entry.disabled);
-    const chosen = exact.length === 1 ? exact : enabled;
+    const chosen = exact.length === 1 ? exact : exact.some(row => row.entry.code && [row.entry.code, row.entry.stableId].includes(targetName)) ? [] : enabled;
     const group = index?.groups?.get(key);
     const targets = exact.length ? (chosen.length === 1 ? chosen : []) : group ?? [];
     if (!targets.length) {
-      diagnostics.push({ code: exact.length || group === null ? 'AMBIGUOUS_IMPACT_TARGET' : 'UNKNOWN_IMPACT_TARGET', targetName, sourceId, line });
+      diagnostics.push({ code: exact.length || group === null ? 'AMBIGUOUS_IMPACT_TARGET' : entryLooksLikeId(targetName) ? 'UNKNOWN_REFERENCE_ID' : 'UNKNOWN_IMPACT_TARGET', targetName, sourceId, line });
       continue;
     }
     for (const { entry, entryId } of targets) {
@@ -1734,7 +1788,7 @@ function collectImpactContributions(sources, index, site = {}) {
   if (!siteKey || !Number.isSafeInteger(site.appliesAtSlot)) return { contributions, diagnostics };
   for (const source of sources ?? []) {
     const entry = source?.entry;
-    const sourceId = entry?.id ?? entry?.codexId ?? entry?.sourceKey ?? entry?.name;
+    const sourceId = (entry?.code && entry.stableId || entry?.id) ?? entry?.codexId ?? entry?.sourceKey ?? entry?.name;
     if (!sourceId || entry.disabled || !entry.impactText || source.stage === '平息' || entry.stage === '平息'
       || (source.siteKey != null && source.siteKey !== siteKey)
       || (source.appliesAtSlot != null && source.appliesAtSlot !== site.appliesAtSlot)
@@ -1854,6 +1908,235 @@ function migrateChatVarsOnce(vars) {
   const source = vars && typeof vars === 'object' ? vars : {};
   const migration = saveMigrationFloorLedger(source);
   return { vars: migration.vars, changedKeys: migration.changedKeys, changed: migration.changedKeys.length > 0 };
+}
+const saveMigrationCatalogCache = new WeakMap();
+
+// An unqualified old alias may belong to multiple entries. Never migrate it arbitrarily.
+function saveMigrationEntryIndex(entries) {
+  if (saveMigrationCatalogCache.has(entries)) return saveMigrationCatalogCache.get(entries);
+  const keys = new Map();
+  const add = (key, id) => keys.set(key, keys.has(key) && keys.get(key) !== id ? null : id);
+  for (const entry of entries) {
+    if (!entry?.stableId) continue;
+    for (const key of entryLegacyKeys(entry)) add(key, entry.code ? entry.stableId : null);
+    // Packed legacy IDs may carry the *old* book filename. Resolve the exact title separately.
+    const legacy = entry.legacyW3Id || '';
+    const pos = legacy.indexOf('[');
+    if (pos < 0) continue;
+    const pair = saveMigrationSourcePair(legacy.slice(pos));
+    if (!pair) continue;
+    for (const name of [entry.name, ...(entry.aliases || [])]) {
+      const title = pair[1].replace(`[${entry.name}]`, `[${name}]`);
+      const id = entry.code ? entry.stableId : null;
+      add(legacy.slice(0, pos) + title, id);
+      add(title, id);
+    }
+  }
+  for (const entry of entries) if (entry?.code && entry.stableId) keys.set(entry.stableId, entry.stableId);
+  if (Object.isFrozen(entries)) saveMigrationCatalogCache.set(entries, keys);
+  return keys;
+}
+
+function saveMigrationSourcePair(text) {
+  try {
+    const pair = JSON.parse(text);
+    return Array.isArray(pair) && pair.length === 2 && typeof pair[1] === 'string' && pair[1].includes('[DLC]') ? pair : null;
+  } catch { return null; }
+}
+
+function migrationEntryKey(id, entries) {
+  if (!entries?.length || typeof id !== 'string') return id;
+  const index = saveMigrationEntryIndex(entries);
+  if (index.has(id)) return index.get(id) || id;
+  const pos = id.indexOf('[');
+  const pair = pos >= 0 && saveMigrationSourcePair(id.slice(pos));
+  return (pair && index.get(id.slice(0, pos) + pair[1])) || id;
+}
+
+function migrateEntryEvents(events, entries) {
+  if (!events?.length || !entries?.length) return events;
+  return events.map(event => {
+    const entryId = migrationEntryKey(event?.stableId || event?.entryId, entries);
+    return entryId && entryId !== event.entryId ? { ...event, entryId } : event;
+  });
+}
+
+// ---- memoIdentity.js ----
+// Identity at the diary boundary. Bind a live catalog reader, not a global catalog:
+// runtimes can coexist and a rescan can rename entries without changing chat vars.
+const memoIdentityHosts = new WeakMap();
+const memoIdentityEmpty = Object.freeze([]);
+
+function memoBindCatalogs(host, read) {
+  memoIdentityHosts.set(host, { read });
+}
+
+function memoIdentityIndex(entries) {
+  const keys = new Map();
+  const add = (key, entry) => keys.set(key, keys.has(key) && keys.get(key) !== entry ? null : entry);
+  for (const entry of entries) {
+    if (!entry?.name) continue;
+    for (const key of entryLegacyKeys(entry)) add(key, entry);
+  }
+  // A current name beats an alias; neither can shadow a stable ID.
+  for (const entry of entries) if (entry?.name) keys.set(entry.name, entry);
+  for (const entry of entries) if (entry?.code && entry.stableId) keys.set(entry.stableId, entry);
+  return value => {
+    if (keys.has(value)) return keys.get(value);
+    if (typeof value !== 'string' || !value.includes('[')) return null;
+    const [event] = migrateEntryEvents([{ entryId: value }], entries);
+    return keys.get(event.entryId);
+  };
+}
+
+function memoIdentityFor(host, opts) {
+  const state = memoIdentityHosts.get(host) || {};
+  const source = state.read?.() || opts || {};
+  const weather = source.loreCatalog ?? (state.read ? null : state.weather);
+  const phenology = source.phenologyEntries ?? source.phenologyCatalog?.all ?? (state.read ? memoIdentityEmpty : state.phenology || memoIdentityEmpty);
+  if (state.index && weather === state.weather && phenology === state.phenology) return state.index;
+  const weatherRows = weather?.all || weather?.enabled || Object.values(weather?.byName || {});
+  const rows = Object.freeze([...weatherRows, ...phenology]);
+  const lookup = memoIdentityIndex(rows);
+  const scopes = { weather: memoIdentityIndex(weatherRows), phenology: memoIdentityIndex(phenology) };
+  const entry = (value, domain) => (scopes[domain] || lookup)(value);
+  const key = (value, domain) => {
+    const item = entry(value, domain);
+    return item?.code && item.stableId || value;
+  };
+  const name = (value, domain) => {
+    const item = entry(value, domain);
+    return item?.code && item.stableId ? item.name : value;
+  };
+  const index = { entry, key, name };
+  if (host && (state.read || weather || phenology.length)) memoIdentityHosts.set(host, { read: state.read, weather, phenology, index });
+  return index;
+}
+
+function memoWeatherName(host, value) { return memoIdentityFor(host).name(value, 'weather'); }
+function memoWeatherKey(host, value) { return memoIdentityFor(host).key(value, 'weather'); }
+
+function memoIdentityMergeUnlock(a, b) {
+  const merged = { ...a, ...b };
+  const story = row => row.sources ? row.sources.story : !row.syncedFromMemo;
+  merged.sources = { story: Boolean(story(a) || story(b)),
+    memo: Boolean(a.sources?.memo || a.syncedFromMemo || b.sources?.memo || b.syncedFromMemo),
+    manual: Boolean(a.sources?.manual || b.sources?.manual) };
+  if (Array.isArray(a.storyFloors) || Array.isArray(b.storyFloors)) {
+    merged.storyFloors = [...new Set([...(a.storyFloors || []), ...(b.storyFloors || [])])];
+    const history = [...(a.storyHistory || []), ...(b.storyHistory || [])].filter(row => Number.isSafeInteger(row?.floor));
+    merged.storyHistory = [...new Map(history.map(row => [row.floor, row])).values()];
+  }
+  return merged;
+}
+
+// Fold duplicate name / W3 / ID rows before applying the floor cutoff. A revoked
+// canonical record must win over any stale live alias left by a merge-only host.
+function memoIdentityReadUnlocks(source, index, maxFloor) {
+  const rows = new Map();
+  for (const [old, item] of Object.entries(source)) {
+    if (!item || typeof item !== 'object' || item.revoked) continue;
+    const key = index.key(old);
+    if (key !== old && Object.hasOwn(source, key) && (!source[key] || source[key].revoked)) continue;
+    const prior = rows.get(key);
+    rows.set(key, prior ? memoIdentityMergeUnlock(prior, item) : item);
+  }
+  const unlocked = {};
+  for (const [key, item] of rows) {
+    const valid = floor => Number.isSafeInteger(floor) && (maxFloor == null || floor <= maxFloor);
+    const floors = Array.isArray(item.storyFloors) ? item.storyFloors.filter(valid).sort((a, b) => a - b) : null;
+    const story = floors ? floors.length > 0 : item.sources ? Boolean(item.sources.story) : !item.syncedFromMemo;
+    const memo = Boolean(item.sources?.memo || item.syncedFromMemo);
+    const manual = Boolean(item.sources?.manual);
+    if (!story && !memo && !manual) continue;
+    const history = Array.isArray(item.storyHistory) ? item.storyHistory.filter(row => valid(row?.floor)).sort((a, b) => a.floor - b.floor) : null;
+    const first = history?.[0];
+    const name = index.entry(key)?.code ? index.name(key) : (item.stableId === key && item.name) || key;
+    unlocked[name] = { ...item, ...(key !== name ? { name, stableId: key } : {}),
+      ...(floors ? { storyFloors: floors, count: floors.length } : {}), ...(history ? { storyHistory: history } : {}),
+      ...(first ? { firstAt: first.firstAt || item.firstAt || '', region: first.region || item.region || '' } : {}),
+      sources: { story, memo, manual } };
+  }
+  return unlocked;
+}
+
+// A second staged write replaces the first patch, so carry its tombstones too.
+function memoIdentityTombstones(previous, next) {
+  for (const old of Object.keys(previous || {})) if (!Object.hasOwn(next, old)) next[old] = null;
+  return next;
+}
+
+function memoIdentityWriteUnlocks(host, unlocked) {
+  const index = memoIdentityFor(host);
+  const previous = host.getVariables?.({ type: 'chat' })?.astaria_weather_codex;
+  const next = {};
+  for (const [name, item] of Object.entries(unlocked)) {
+    const key = item?.stableId || index.key(name);
+    next[key] = item && key !== name ? { ...item, stableId: key, name, revoked: false } : item;
+  }
+  for (const [key, row] of Object.entries(previous?.unlocked || {})) {
+    if (row?.revoked && !Object.hasOwn(next, key)) next[key] = row;
+  }
+  memoIdentityTombstones(previous?.unlocked, next);
+  host.insertOrAssignVariables({ astaria_weather_codex: { ...previous, unlocked: next } }, { type: 'chat' });
+}
+
+function memoIdentityMergePages(a, b) {
+  const [other, recent] = (a.updatedAt || 0) > (b.updatedAt || 0) ? [b, a] : [a, b];
+  const note = [...new Set([recent.note, other.note].filter(Boolean))].join('\n─── 跨存档记忆 ───\n');
+  const origins = [a.originFloor, b.originFloor].filter(Number.isSafeInteger);
+  return { ...other, ...recent, note, pinned: Boolean(a.pinned || b.pinned),
+    ...(origins.length ? { originFloor: Math.min(...origins) } : {}) };
+}
+
+// Page suffixes are diary-local instances, not part of the business ID. Keep
+// human names in metadata for exports and saves opened without their worldbook.
+function memoIdentityBook(host, book, writing = false, previous) {
+  const index = memoIdentityFor(host);
+  const entries = {}, torn = {};
+  const pageKeys = new Map();
+  const page = (value, row) => {
+    if (!value) return value;
+    const suffix = /(?: · 拾页\d+|（新途）)$/.exec(value)?.[0] || '';
+    const base = suffix ? value.slice(0, -suffix.length) : value;
+    const id = row?.stableId || index.key(base);
+    const name = index.entry(id)?.code ? index.name(id) : (row?.stableId && (row.baseName || row.name)) || base;
+    return (writing ? id : name) + suffix;
+  };
+  for (const [old, row] of Object.entries(book.entries || {})) {
+    if (!row || row.revoked || row._torn) continue;
+    const key = page(old, row);
+    const canonical = index.key(old);
+    if (!writing && old !== canonical && Object.hasOwn(book.entries, canonical)) {
+      const current = book.entries[canonical];
+      if (!current || current.revoked || current._torn) continue;
+    }
+    pageKeys.set(old, key);
+    const name = writing ? old : key;
+    const baseName = row.baseName ? index.name(row.baseName) : '';
+    const stableId = row.stableId || index.key(baseName || name);
+    const mappedBase = baseName && index.entry(stableId)?.code ? index.name(stableId) : baseName;
+    const item = { ...row, name, baseName: mappedBase, ...(stableId !== (baseName || name) ? { stableId } : {}) };
+    entries[key] = Object.hasOwn(entries, key) ? memoIdentityMergePages(entries[key], item) : item;
+  }
+  const translate = token => pageKeys.get(token) || page(token);
+  const dedup = value => String(value || '').replace(/[^|]+$/, token => translate(token));
+  for (const [key, value] of Object.entries(book.torn || {})) {
+    if (value && (writing || !Object.hasOwn(book.torn, index.key(key)) || book.torn[index.key(key)])) torn[translate(key)] = true;
+  }
+  const order = [...new Set((Array.isArray(book.order) ? book.order : Object.keys(book.entries || {})).map(translate).filter(key => entries[key]))];
+  const inbox = (Array.isArray(book.inbox) ? book.inbox : []).filter(Boolean).map(row => {
+    const id = row.stableId || index.key(row.baseName || row.name);
+    const name = index.entry(id)?.code ? index.name(id) : row.name;
+    return { ...row, name, baseName: name, ...(id !== name ? { stableId: id } : {}), dedupKey: dedup(row.dedupKey) };
+  });
+  const stickers = (Array.isArray(book.stickers) ? book.stickers : []).map(row => !row || ['desk', 'jacket'].includes(row.target) ? row : { ...row, target: translate(row.target) });
+  const seenInboxKeys = [...new Set((Array.isArray(book.seenInboxKeys) ? book.seenInboxKeys : []).map(dedup))];
+  if (writing && previous) {
+    memoIdentityTombstones(previous.entries, entries);
+    memoIdentityTombstones(previous.torn, torn);
+  }
+  return { ...book, entries, order, inbox, stickers, torn, seenInboxKeys };
 }
 
 // ---- storageAdapter.js ----
@@ -2742,12 +3025,14 @@ function loadSubRegionBrief(host) { try { const v = getBridgeStorage(host)?.getI
 function saveSubRegionBrief(host, enabled) { const next = enabled !== false; try { getBridgeStorage(host)?.setItem(STORAGE_SUBREGION_BRIEF_KEY, next ? '1' : '0'); } catch (e) {} return next; }
 function loadPureChassisMode(host) { try { return getBridgeStorage(host)?.getItem(STORAGE_PURE_CHASSIS_KEY) === '1'; } catch (e) { return false; } }
 function savePureChassisMode(host, enabled) { const next = enabled === true; try { getBridgeStorage(host)?.setItem(STORAGE_PURE_CHASSIS_KEY, next ? '1' : '0'); } catch (e) {} return next; }
-function loadBlacklist(host) { return storageAdapterReadJsonArray(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', 120); }
-function saveBlacklist(host, list) { return storageAdapterWriteJson(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', list, 120); }
+function storageWeatherNames(host, items) { return [...new Set(items.map(key => memoWeatherName(host, key)))]; }
+function storageWeatherKeys(host, items) { return Array.isArray(items) ? items.map(name => memoWeatherKey(host, name)) : []; }
+function loadBlacklist(host) { return storageWeatherNames(host, storageAdapterReadJsonArray(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', 120)); }
+function saveBlacklist(host, list) { return storageWeatherNames(host, storageAdapterWriteJson(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', storageWeatherKeys(host, list), 120)); }
 function toggleBlacklist(host, name) { const clean = String(name || '').trim(), cur = loadBlacklist(host); if (!clean) return { items: cur, blacklisted: false }; const exists = cur.includes(clean); return { items: saveBlacklist(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), blacklisted: !exists }; }
 function clearBlacklist(host) { return saveBlacklist(host, []); }
-function loadMutedPool(host) { return storageAdapterReadJsonArray(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', 200); }
-function saveMutedPool(host, list) { return storageAdapterWriteJson(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', list, 200); }
+function loadMutedPool(host) { return storageWeatherNames(host, storageAdapterReadJsonArray(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', 200)); }
+function saveMutedPool(host, list) { return storageWeatherNames(host, storageAdapterWriteJson(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', storageWeatherKeys(host, list), 200)); }
 function toggleMutedPool(host, name) { const clean = String(name || '').trim(), cur = loadMutedPool(host); if (!clean) return { items: cur, muted: false }; const exists = cur.includes(clean); return { items: saveMutedPool(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), muted: !exists }; }
 function clearMutedPool(host) { return saveMutedPool(host, []); }
 function loadWeatherEnabled(host) {
@@ -2822,8 +3107,8 @@ function parseWorldTime(raw) {
   const month=Number(chinese?chinese[2]:digits[3]||digits[5]);
   const rawDay=Number(chinese?chinese[3]:digits[4]||digits[6]);
   const tail=body.slice((chinese||digits)[0].length);
-  const clock=/^\s*(?:[-–—－/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-–—－/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
-  if(!clock||/[-–—－/.·]\s*$/.test(tail))return null;
+  const clock=/^\s*(?:[-–—－/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-–—－/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|([\u4e00-\u9fff]+))?$/.exec(tail);
+  if(!clock || (clock[4] && !Object.hasOwn(CALENDAR_OPENING_HOURS, clock[4])) || /[-–—－/.·]\s*$/.test(tail))return null;
   const hasExplicitClock = clock[2] != null;
   const hour=hasExplicitClock?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
   const minute=Number(clock[3]||0);
@@ -4531,6 +4816,31 @@ function poolAdmGuaranteedMode(value){
   if(/^(?:条件必现|固定显现|达成必现)\s*[·•_\-－—]\s*百楼唯一$/u.test(text))return Object.freeze({guaranteed:true,uniqueWindowFloors:120});
   return null;
 }
+// Roads often yield only a civilization tag. A real on-site biome always wins over regional hints.
+const poolAdmCivilization = new Set(['town', 'sanctum', 'city']);
+function poolAdmSiteBiomeIds(site = {}) {
+  const ids = new Set();
+  if (!site) return ids;
+  for (const list of [site.biomes, site.siteTags, site.tags, site.ecology?.biomes]) {
+    if (Array.isArray(list)) for (const item of list) {
+      const id = biomeLexResolve(item);
+      if (id) ids.add(id);
+    }
+  }
+  for (const text of [site.raw, site.safetyRaw, site.landmark?.name]) {
+    if (text) for (const id of biomeLexScan(String(text))) ids.add(id);
+  }
+  if (![...ids].some(id => !poolAdmCivilization.has(id))) {
+    const subTags = SUBREGION_BY_ID[site.subRegionId]?.tags || [];
+    const regionTags = REGION_BY_ID[site.regionId]?.tags || [];
+    for (const tag of [...subTags, ...regionTags]) {
+      const id = biomeLexResolve(tag);
+      if (id && !poolAdmCivilization.has(id)) ids.add(id);
+    }
+  }
+  return ids;
+}
+
 function poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors=0){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='plant_pool'?'野外随机显现':scheduleKind==='guaranteed_scene'?(uniqueWindowFloors>0?'条件显现 · 百楼唯一':'条件显现'):channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
 function poolAdmResolve(entry,domainSpec={}){
   const name=poolAdmText(entry?.name), domain=domainSpec.id||entry?.domain;
@@ -4544,6 +4854,7 @@ function poolAdmResolve(entry,domainSpec={}){
   let channel=null,reason='admitted',scheduleKind='random',uniqueWindowFloors=0;
   if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
   else if(/^(按需唤醒|伴生唤醒)$/.test(ex)){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
+  else if(plant && /^(环境底色|基础底色)$/.test(ex)){channel='ambient_base';scheduleKind='ambient';}
   else if(ex&&domain==='creature'&&!plant&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
   else if(guaranteedMode&&(domain==='weather'||domain==='phenology')){
     if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.length){
@@ -4566,10 +4877,10 @@ function poolAdmResolve(entry,domainSpec={}){
   else channel=domainSpec.classifyChannel?domainSpec.classifyChannel(entry):domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?'wild_encounter':domainSpec.defaultChannel||'wild_encounter';
   const poolEligible=!['codex_only','impact_only'].includes(channel);
   return Object.freeze({
-    wikiEligible:true,
+    wikiEligible:channel!=='ambient_base',
     poolEligible,
     channel,
-    badgeText:poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors),
+    badgeText:channel==='ambient_base'?'环境底色':poolAdmBadge(channel,reason,scheduleKind,uniqueWindowFloors),
     reason,
     scheduleKind,
     ...(uniqueWindowFloors>0?{uniqueWindowFloors}:{})
@@ -4580,7 +4891,7 @@ function poolAdmResolve(entry,domainSpec={}){
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
-const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现日期':'出现日期','星期':'星期','时刻':'时刻','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组'};
+const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','出现时段':'出现时段','触发时段':'出现时段','活动时段':'出现时段','出现日期':'出现日期','星期':'星期','时刻':'时刻','出现时间':'出现时间','安全度':'安全度','安全':'安全度','稀有权重':'基础权重','现象组':'现象组','前置天象':'前置天象','互斥天象':'互斥天象'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
 const xsmYamlBadKey=k=>['__proto__','constructor','prototype','<<'].includes(k);
 const xsmYamlHeader=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
@@ -4595,12 +4906,18 @@ function splitEntrySections(rawContent,domain){
   const lineAt=i=>1+(raw.slice(0,i).match(/\n/g)||[]).length;
   const legacyBlocks=comments.filter(m=>new RegExp(`^<%#\\s*astaria-${xsmYamlProtocols[domain]}:v1\\b`).test(m[0])).map(m=>({key:xsmYamlProtocols[domain],start:m.index,end:m.index+m[0].length,line:lineAt(m.index),endLine:lineAt(m.index+m[0].length-1),indent:0,text:m[0]}));
   const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':row.text);
-  const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)),firstHeader=xsmYamlHeader.exec(safe[first]||'');
+  // Loose cards retain the metadata that pack expansion strips before compilation.
+  const skyDomain=domain==='weather'||domain==='phenology';
+  const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)&&!(skyDomain&&/^\s*(?:编号|外号|俗称|别名|触发词|状态)\s*[:：]/.test(s)));
+  const firstHeader=xsmYamlHeader.exec(safe[first]||'');
   const weatherDossier=domain==='weather'?xsmYamlLexicon.weatherDossier:null;
   const next=first+1+safe.slice(first+1).findIndex(s=>s.trim()&&!/^\s*#/.test(s));
   const wrapper=[first,next].find(i=>{
     const m=xsmYamlHeader.exec(safe[i]||'');
-    return weatherDossier&&m&&!m[3].trim()&&weatherDossier.header.test(m[2])&&m[1].length===(firstHeader?.[1].length??0);
+    if(!m||m[3].trim()||m[1].length!==(firstHeader?.[1].length??0))return false;
+    if(weatherDossier)return weatherDossier.header.test(m[2]);
+    return domain==='phenology'&&i===next&&/手记$/.test(firstHeader?.[2])&&!xsmYamlOwn(xsmYamlLexicon.sections,m[2])&&
+      safe.slice(i+1).some(line=>/^\s+(?:环境条件|触发条件|出现门限|前置天象|互斥天象)\s*[:：]/.test(line));
   });
   let indent=firstHeader?.[1].length??0, wrapperEnd=wrapper;
   if(wrapper!==undefined){
@@ -4615,7 +4932,7 @@ function splitEntrySections(rawContent,domain){
   }
   // A category heading and display-only tier/icon are also emitted by the legacy editor.
   // Activate dossier YAML only when the wrapper actually contains a V2 rule field.
-  const hasWeatherDossier=wrapper!==undefined&&safe.slice(wrapper+1,wrapperEnd).some(line=>{
+  const hasWeatherDossier=weatherDossier&&wrapper!==undefined&&safe.slice(wrapper+1,wrapperEnd).some(line=>{
     const m=xsmYamlHeader.exec(line);
     return m&&m[1].length===indent&&(weatherDossier.geo.includes(m[2])||['出现地貌','天色前提','三维约束'].includes(m[2]));
   });
@@ -4626,7 +4943,7 @@ function splitEntrySections(rawContent,domain){
     const dossier=hasWeatherDossier&&i>wrapper&&i<wrapperEnd&&(weatherDossier.geo.includes(key)||xsmYamlOwn(weatherDossier.fields,key));
     const field=xsmYamlOwn(xsmYamlLexicon.fields[domain]?.[''],key)||xsmYamlOwn(xsmYamlFlat,key);
     if(!section&&!xsmYamlNewEntity.has(key)&&!field&&!dossier)continue;
-    const ownNew=Boolean(section||xsmYamlNewEntity.has(key)||dossier);
+    const ownNew=Boolean(section||xsmYamlNewEntity.has(key)||dossier||xsmYamlLexicon.fields[domain]?.环境条件?.[key]?.kind==='entryRefs');
     let end=i+1,last=i;
     while(end<lines.length){const s=safe[end];if(!s.trim()||/^\s*#/.test(s)){end++;continue;}if((/^\s*/.exec(s)[0].length)<=indent)break;last=end++;}
     const a=lines[i].start,b=lines[last].end;
@@ -4700,7 +5017,9 @@ function parseSafeNaturalYaml(split){
           const items=[];
           while(rows[at]?.indent===indent&&/^-(?:\s|$)/.test(rows[at].text)){
             const row=rows[at++],v=row.text.replace(/^-\s*/,''),p=`${path}[${items.length}]`;
-            if(xsmYamlHeader.test(v)&&!v.startsWith('{')&&!/^https?:/.test(v)){
+            // A weather ID is one scalar, not a one-key YAML mapping.
+            const skyRef=/^(?:weather[:：]|["']|[^:：]+[#＃])/.test(v)&&/(?:^|\.)(?:前置天象|互斥天象)$/.test(path);
+            if(!skyRef&&xsmYamlHeader.test(v)&&!v.startsWith('{')&&!/^https?:/.test(v)){
               const [key,text]=keyVal(v,row.line,p),col=row.indent+row.text.length-v.length;
               const entries=[{key,line:row.line,value:valueOf(text,{...row,indent:col},`${p}.${key}`,depth+1)}];
               if(rows[at]?.indent>indent){const more=block(rows[at].indent,p,depth+1);if(more.kind!=='map')syntax(more.line,p);entries.push(...more.entries);}
@@ -4871,6 +5190,12 @@ function normalizeToXsmIR(parsed,domain,effectiveGeo){
     switch(s.kind){
       case 'interval':return readInterval(n,p,s);
       case 'number':case 'delta':return number(n,p,s,s.kind==='delta');
+      case 'entryRef':case 'entryRefs':{
+        const single=s.kind==='entryRef';
+        const refs=(single?[xsmYamlScalar(n)]:words(n)).map(entryReferenceToken);
+        if(n.kind==='map'||refs.some(x=>!x)){badEnum(n,p);return;}
+        return single?refs[0]:refs;
+      }
       case 'text':return xsmYamlScalar(n)??(badEnum(n,p),undefined);
       case 'scheduleDate':case 'scheduleWeekday':case 'scheduleClock':case 'scheduleLegacy':{
         const raw=xsmYamlScheduleText(n,s.kind);
@@ -5113,7 +5438,10 @@ function validateXsmIR(ir){
   if(d==='weather'&&at('前置天气')&&at('天气前提'))patch.sky.weatherCondition=at('天气前提').value;
   for(const [a,b] of [['适用大区','排除大区'],['全域大区','排除大区'],['适用子区','排除子区'],['前置天气','排除天气'],['前置天象','互斥天象']]){
     const p=at(a),q=at(b);if(!p||!q)continue;
-    const values=v=>Array.isArray(v)?v:v?.ids||v?.kinds||[],overlap=values(p.value).filter(x=>values(q.value).includes(x));
+    const values=v=>Array.isArray(v)?v:v?.ids||v?.kinds||[];
+    const comparable=x=>a==='前置天象'?x.replace(/^weather:(?=[\w-]+$)/,''):x;
+    const excluded=new Set(values(q.value).map(comparable));
+    const overlap=values(p.value).filter(x=>excluded.has(comparable(x)));
     if(overlap.length){const last=p.line>q.line?p:q;diagnostics.push(xsmYamlDiagnostic('CONTRADICTORY_GATES',last.line,last.fieldPath,`「${a}」与「${b}」含相同值。`,'移除重复的允许或排除值；运行时保留两道限制。'));}
   }
   if(at('仅限夜间')&&at('触发时段')&&at('仅限夜间').value!==at('触发时段').value){const i=at('触发时段');diagnostics.push(xsmYamlDiagnostic('CONTRADICTORY_GATES',i.line,i.fieldPath,'触发时段与仅限夜间不一致。','删除一项或统一为夜间。'));}
@@ -5893,7 +6221,7 @@ function buildExactCatalogNames(entryGroups) {
   const set = new Set();
   for (const group of (Array.isArray(entryGroups) ? entryGroups : [])) {
     for (const entry of (Array.isArray(group) ? group : [])) {
-      if (!entry?.name || entry.disabled || entry.enabled === false) continue;
+      if (!entry?.name || entry.disabled || entry.enabled === false || entry.admission?.channel === 'ambient_base') continue;
       const normName = normalizeAcquiredItemKey(entry.name);
       if (normName) set.add(normName);
       for (const alias of (Array.isArray(entry.aliases) ? entry.aliases : [])) {
@@ -5919,7 +6247,7 @@ function matchAcquiredLoreEntries(rawItemNames, entries, opts = {}) {
   const canonicalMap = new Map();
   const suffixList = [];
   for (const entry of list) {
-    if (!entry?.name || entry.disabled || entry.enabled === false) continue;
+    if (!entry?.name || entry.disabled || entry.enabled === false || entry.admission?.channel === 'ambient_base') continue;
     for (const alias of (Array.isArray(entry.aliases) ? entry.aliases : [])) {
       const normAlias = normalizeAcquiredItemKey(alias);
       if (!normAlias) continue;
@@ -6113,7 +6441,7 @@ function expandWorldbookPackRows(rows) {
         _isPackedBlock: true, _packContainerUid: containerUid, _packContainerComment: title, _packBlockIndex: idx,
         _packBlockStart: block.index, _packBlockEnd: next, _packHeaderEnd: headerEnd, _packBodyEnd: bodyEnd,
         _packMetadata: head.metadata.map(x => ({ ...x, start: headerEnd + x.start, end: headerEnd + x.end })),
-        _packOriginalUid: number && /^\d+$/u.test(number) ? Number(number) : number, _packSourceUid: item?.uid ?? settings.uid ?? (Number.isInteger(settings.displayIndex) && settings.displayIndex === item.i ? item.i : undefined) };
+        _packCode: number, _packOriginalUid: number && /^\d+$/u.test(number) ? Number(number) : number, _packSourceUid: item?.uid ?? settings.uid ?? (Number.isInteger(settings.displayIndex) && settings.displayIndex === item.i ? item.i : undefined) };
       expanded.push(virtual);
       order.push({ index: item?.i, virtual, group: row._world ?? row.world ?? row.book ?? '' });
     }
@@ -8206,14 +8534,17 @@ function ruleDataSplit(text, delimiter) {
   if(depth||quote) throw Error('Unbalanced data');
   return [...out,text.slice(start)];
 }
-function ruleDataAtom(text) {
+function ruleDataAtom(text, key) {
   const s=text.trim();
-  if(s.startsWith('[')&&s.endsWith(']')) return s==='[]'?[]:ruleDataSplit(s.slice(1,-1),',').map(ruleDataAtom);
+  if(s.startsWith('[')&&s.endsWith(']')) return s==='[]'?[]:ruleDataSplit(s.slice(1,-1),',').map(item=>ruleDataAtom(item,key));
   if(s.startsWith('{')&&s.endsWith('}')) return s==='{}'?{}:Object.fromEntries(ruleDataSplit(s.slice(1,-1),',').map(line=>{
     const [k,...v]=ruleDataSplit(line,':'); if(!v.length) throw Error('Missing value');
-    return [ruleDataKey(k.trim().replace(/^["']|["']$/g,'')),ruleDataAtom(v.join(':'))]; }));
+    const field=ruleDataKey(k.trim().replace(/^["']|["']$/g,''));
+    return [field,ruleDataAtom(v.join(':'),field)]; }));
   if(s.startsWith('"')) return JSON.parse(s);
   if(s.startsWith("'")&&s.endsWith("'")) return s.slice(1,-1);
+  // Keep bare reference codes lexical; 002 is neither a number nor a valid JSON atom.
+  if((key==='requiresEnabled'||key==='excludeWeatherNames'||key==='weatherGroups')&&/^\d+$/.test(s))return s;
   if(/^(true|false|null|-?\d+(\.\d+)?)$/.test(s)) return JSON.parse(s);
   return s;
 }
@@ -8225,13 +8556,13 @@ function readAstariaRuleBlock(content, protocol, {strict=false}={}) {
     if(body.startsWith('{')) return JSON.parse(body,(key,value)=>{if(key)ruleDataKey(key);if(strict&&typeof value==='number'&&!Number.isFinite(value))throw Error('Non-finite legacy value');return value;});
     const lines=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trimStart().startsWith('#')).map(l=>[l.length-l.trimStart().length,l.trim()]);
     let i=0;
-    function parse(indent) {
+    function parse(indent, parentKey) {
       if(indent>48) throw Error('Too deeply nested');
       const list=lines[i][1].startsWith('- '), result=list?[]:{};
       while(i<lines.length&&lines[i][0]===indent) {
         const line=lines[i++][1];
-        if(list) { if(!line.startsWith('- '))throw Error('Invalid list');result.push(ruleDataAtom(line.slice(2))); }
-        else { const n=line.indexOf(':');if(n<=0)throw Error('Invalid map'); const k=ruleDataKey(line.slice(0,n).trim()),v=line.slice(n+1).trim();result[k]=v?ruleDataAtom(v):i<lines.length&&lines[i][0]>indent?parse(lines[i][0]):{}; }
+        if(list) { if(!line.startsWith('- '))throw Error('Invalid list');result.push(ruleDataAtom(line.slice(2),parentKey)); }
+        else { const n=line.indexOf(':');if(n<=0)throw Error('Invalid map'); const k=ruleDataKey(line.slice(0,n).trim()),v=line.slice(n+1).trim();result[k]=v?ruleDataAtom(v,k):i<lines.length&&lines[i][0]>indent?parse(lines[i][0],k):{}; }
       }
       return result;
     }
@@ -8568,7 +8899,7 @@ function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(S
 const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现日期 星期 时刻 出现时间 现象组 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
 for (const key of '出现大区 出现子区 出现城市-区域 出现城市/区域 出现地貌 栖息地貌 栖息地 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
-const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态', '转区必现']);
+const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态', '转区必现', '兼任底色', '环境底色', '底色槽位', '科属']);
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material'],书籍:['book','book']};
 const loreW3BookHeaderKeys = new Set(['编号', '外号', '状态', '背后的故事']);
@@ -8661,7 +8992,8 @@ function w3ReadDossier(raw) {
   const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
   const isBook = title.startsWith('[DLC][书籍]') || ((!title.startsWith('[DLC]') || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw))) && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
   let headerEnd = 0;
-  if (isBook) while (rows[headerEnd]?.indent === 0 && loreW3BookHeaderKeys.has(rows[headerEnd].key)) headerEnd++;
+  while (rows[headerEnd]?.indent === 0 && (isBook ? loreW3BookHeaderKeys.has(rows[headerEnd].key)
+    : ['编号', '状态', ...loreScannerAliasFields].includes(rows[headerEnd].key))) headerEnd++;
   const [first, second, third] = rows.slice(headerEnd, headerEnd + 3);
   const noteRow=!isBook&&first?.value&&!DOSSIER_SYSTEM_FIELDS.has(first.key)&&second&&(!second.value&&third?.indent>second.indent||DOSSIER_SYSTEM_FIELDS.has(second.key))?first:null;
   const headIndex = headerEnd + (noteRow ? 1 : 0);
@@ -8819,7 +9151,8 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   }}):null;
   if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
   const geoScope = role==='entry' ? compiled.geoScope ?? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
-  return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:readWorldbookRowTitle(raw)||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
+  return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,
+    ...entryIdentity(subkind === 'plant' ? 'plant' : domain, raw, name, w3Id),title:readWorldbookRowTitle(raw)||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
     ...(compiled?{xsm:compiled,geoDenied:compiled.geoDenied,diagnostics:compiled.diagnostics}:{}),
@@ -9376,6 +9709,7 @@ function parseLoreEntries(rawEntries, opts) {
       ...(!w3Entity&&admission.scheduleKind==='guaranteed_scene'?{scheduleKind:'guaranteed_scene',...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{})}:{}),
       ...(v2GeoScope?{v2GeoScope}:{}),
       ...(hasNatural||mergedDiagnostics.length?{diagnostics:mergedDiagnostics}:{}),
+      ...entryIdentity('weather', raw, name, w3Entity?.w3Id),
       entryId: w3Entity?.w3Id || name,
       name,
       title,
@@ -9390,6 +9724,7 @@ function parseLoreEntries(rawEntries, opts) {
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content: loreScannerStripPrivateDossierFields(body), fields: sceneFields, aliases, travelerNote, travelerNoteLabel,
       sourceWorld: raw.world || raw._world || '',
+      ...(!w3Entity && fields['影响'] ? { impactText: fields['影响'] } : {}),
       ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceUid:w3Entity.sourceUid,sourceWorld:w3Entity.sourceWorld||raw.world||raw._world||'',travelerNote:w3Entity.travelerNote||travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel||travelerNoteLabel,impactText:w3Entity.impactText||''}: {})
     };
 
@@ -9616,6 +9951,67 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
     });
   }
   return winners;
+}
+
+// ---- entryDiagnostics.js ----
+// Validate against the entire installed directory, not just this turn's enabled candidates.
+function entryCatalogDiagnostics(getCatalog, draft) {
+  if (typeof getCatalog !== 'function') return [];
+  const groups = new Map(), issues = [];
+  for (const domain of ['weather', 'phenology', 'creature', 'material', 'book']) {
+    const catalog = getCatalog(domain);
+    const all = Array.isArray(catalog) ? catalog : catalog?.all || [];
+    if (domain === 'material') {
+      groups.set('plant', [...new Set([...all.filter(e => e.subkind === 'plant'), ...(catalog?.ambientPlants || [])])]);
+      groups.set(domain, all.filter(e => e.subkind !== 'plant'));
+    } else groups.set(domain, all);
+  }
+  if (draft?.entry) {
+    const { domain, entry } = draft;
+    const same = e => e === entry || (entry.legacyW3Id && entry.legacyW3Id === e.legacyW3Id)
+      || (e.name === entry.name && e.sourceWorld === entry.sourceWorld && e.sourceUid === entry.sourceUid);
+    groups.set(domain, [...(groups.get(domain) || []).filter(e => !same(e)), entry]);
+  }
+  for (const [domain, entries] of groups) {
+    const codes = new Map();
+    for (const row of entries) if (row.code) codes.set(row.code, (codes.get(row.code) || 0) + 1);
+    for (const entry of entries) {
+      if (draft && entry !== draft.entry) continue;
+      const issue = (code, fieldPath, token) => {
+        const raw = getLoreAuthorSource(entry);
+        const sourceLines = String(raw?.content || '').split(/\r?\n/);
+        const line = entry.fieldRecords?.[fieldPath]?.line || sourceLines.findIndex(s => s.trimStart().startsWith(fieldPath)) + 1 || 1;
+        const message = code === 'DUPLICATE_ENTRY_CODE' ? `同域编号重复：${token}` : `引用的条目不存在：${token}`;
+        issues.push({ code, fieldPath, token, domain, severity: 'error', name: entry.name, sourceId: entry.stableId,
+          uid: entry.sourceUid ?? raw?.uid, source: entry.sourceWorld || raw?._world || '', line, message });
+      };
+      if (codes.get(entry.code) > 1) issue('DUPLICATE_ENTRY_CODE', '编号', entry.stableId);
+      const check = (target, value, field) => {
+        const key = entryReferenceToken(value);
+        if (!entryLooksLikeId(key)) return;
+        const candidates = groups.get(target) || [];
+        if (candidates.some(e => e.code === key || e.stableId === key)) return; // duplicate already diagnosed
+        if (!resolveEntryReference(candidates, key)) issue('UNKNOWN_REFERENCE_ID', field, key);
+      };
+      if (entry.impactText) for (const directive of parseImpactDirectives(entry.impactText).directives) {
+        check(directive.subkind === 'plant' ? 'plant' : directive.domain, directive.targetName, '影响');
+      }
+      if (entry.sourceCreature) for (const token of String(entry.sourceCreature).split(/[、,，;；]/)) check('creature', token, '来源生物');
+      const conditions = entry.rule?.conditions;
+      for (const rule of (conditions?.weatherGroups || []).flat()) {
+        if (typeof rule === 'string' && rule.startsWith('name:')) check('weather', rule.slice(5), '前置天象');
+      }
+      for (const token of conditions?.excludeWeatherNames || []) check('weather', token, '互斥天象');
+      check('weather', entry.rule?.pool?.priorityStep?.requiresEnabled, '要求启用条目');
+      const hook = entry.distantHook || entry.remoteHook || entry.fields?.['远景钩子'] || '';
+      for (const branch of String(hook).split(/[；;\n]/)) {
+        const key = entryHookBranch(branch)?.condition;
+        if (!key) continue;
+        check(key.startsWith('weather:') ? 'weather' : 'phenology', key, '远景钩子');
+      }
+    }
+  }
+  return issues;
 }
 
 // ---- domainRegistry.js ----
@@ -9874,7 +10270,15 @@ function createDomainRegistry() {
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
     disclosureRevision++;
   }
-  return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, ordered: () => ordered(),
+  let checkedRevision = -1, referenceIssues;
+  function getEntryDiagnostics() {
+    if (checkedRevision !== disclosureRevision) {
+      referenceIssues = domainFrozenDto(entryCatalogDiagnostics(id => catalogs.get(id)));
+      checkedRevision = disclosureRevision;
+    }
+    return referenceIssues;
+  }
+  return Object.freeze({ registerDomain, unregister, ingest, bindLifecycle, activeDomains, getEntryDiagnostics, ordered: () => ordered(),
     getDisclosureRevision: () => disclosureRevision,
     providersOf: capability => ordered().filter(spec => spec.capabilities.includes(capability)),
     list: () => domainFrozenDto(ordered().map(({ id, label, version, defaultEnabled, capabilities, codexViews, catalogKind, subkind }) => ({
@@ -9928,7 +10332,8 @@ function unquote(value) {
 function parseFields(body) {
   const lines = body.replace(/^```(?:ya?ml)?[ \t]*\r?\n|\r?\n```$/gi, '').split(/\r?\n/)
     .filter(line => !/^(?:---|\.\.\.)\s*$/.test(line));
-  const first = lines.findIndex(line => line.trim() && !line.trimStart().startsWith('#'));
+  // Loose dossiers can carry the same metadata preamble that a packed row has already shed.
+  const first = lines.findIndex(line => line.trim() && !/^\s*(?:#|(?:编号|状态|外号|俗称|别名|触发词)\s*[:：])/.test(line));
   const heading = /^([^\s:：][^:：]*)[:：]\s*$/.exec(lines[first] || '');
   const headingName = heading ? unquote(heading[1]) : '';
   const childIndent = headingName && !DOSSIER_FIELDS.has(headingName)
@@ -10391,10 +10796,11 @@ function parseCreatureEntries(entries) {
       hasPoolPrerequisites:()=>!w3Entity||lifeLevel.min!==null||Object.keys(rule.ecologicalProfile?.preferences||{}).length>0});
     if(natural?.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied)admission=xsmFailClosedAdmission(admission);
     const aliases = loreScannerAliases(raw, name, fields);
+    const identity = entryIdentity('creature', raw, name, w3Entity?.legacyW3Id || w3Entity?.w3Id);
     const record={
-      name, aliases,
+      name, aliases, ...identity,
       ...(w3Entity ? { id: w3Entity.w3Id } : {}),
-      codexId: `creature:${name}`,
+      codexId: identity.code ? identity.stableId : `creature:${name}`,
       category,
       sourceGroup,
       fields,
@@ -10687,13 +11093,21 @@ function formatDisclosureFragmentLines(fragments, litKeys, readText) {
     ? readText(fragment) : BOOKS_INFO_LOCKED_SECTION_TEXT}`);
 }
 
+// Story tags are names, not business IDs. A shared alias is not proof of either identity.
+function creatureDisclosureEntry(entries, name) {
+  const normalize = value => String(value || '').normalize('NFKC').trim();
+  const key = normalize(name);
+  if (!key) return null;
+  const direct = entries.find(entry => normalize(entry?.name) === key);
+  if (direct) return direct;
+  const matches = entries.filter(entry => entry?.aliases?.some(alias => normalize(alias) === key));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
   const source = String(text || '');
   const entries = Array.isArray(catalog) ? catalog : Object.values(catalog || {});
-  const resolve = name => {
-    const key = String(name || '').normalize('NFKC').trim();
-    return key ? entries.find(entry => [entry.name, ...(entry.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key)) || null : null;
-  };
+  const resolve = name => creatureDisclosureEntry(entries, name);
   const disclosureLines = block => block.replace(/<br\b[^>]*>/gi, '\n')
     .replace(/<\/?[a-z][\w-]*\b[^>]*>/gi, '').replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
     .replace(/[ \t]*\r?\n[ \t]*(?=[|｜])|(?<=[|｜])[ \t]*\r?\n[ \t]*/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -10729,6 +11143,32 @@ function parseWorldAppearAndBooksInfoTags(text, catalog = []) {
 // Chat-scoped event history, separate from the bounded weather forecast cache. In particular,
 // removing a later reset/toggle must restore earlier lights, not just drop future timestamps.
 const CREATURE_JOURNAL_KEY = 'astaria_creature_journal';
+// The catalog is immutable in production. Reuse one index across replay, policy and scene history.
+const creatureJournalIndexes = new WeakMap();
+function creatureJournalIndex(entries = []) {
+  if (creatureJournalIndexes.has(entries)) return creatureJournalIndexes.get(entries);
+  const index = new Map();
+  for (const entry of entries) {
+    for (const key of entryLegacyKeys(entry)) {
+      index.set(key, index.has(key) && index.get(key) !== entry ? null : entry);
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.name) continue;
+    index.set(entry.name, entry);
+    index.set(`creature:${entry.name}`, entry);
+  }
+  for (const entry of entries) if (entry.codexId) index.set(entry.codexId, entry);
+  // Old packed W3 keys include the former worldbook filename. Only misses need title recovery.
+  const lookup = Object.freeze({ get(id) {
+    if (index.has(id) || typeof id !== 'string' || !id.includes('[')) return index.get(id);
+    const [resolved] = migrateEntryEvents([{ entryId: id }], entries);
+    return index.get(resolved.entryId);
+  } });
+  if (Object.isFrozen(entries)) creatureJournalIndexes.set(entries, lookup);
+  return lookup;
+}
+
 // Normalize pre-v2.1 spellings at both the read and direct replay boundaries.
 function normalizeCreatureJournalOp(op) {
   if (op === 'worldAppear') return 'appear';
@@ -10736,23 +11176,31 @@ function normalizeCreatureJournalOp(op) {
   return op;
 }
 
-function loadCreatureJournal(vars, lastFloor) {
+function normalizeCreatureJournalEvents(events, entries) {
+  const index = entries?.length && events.length ? creatureJournalIndex(entries) : null;
+  return events.map(event => {
+    const op = normalizeCreatureJournalOp(event.op);
+    const id = index?.get(event.id)?.codexId || event.id;
+    return op === event.op && id === event.id ? event : { ...event, op, ...(id && { id }) };
+  });
+}
+
+function loadCreatureJournal(vars, lastFloor = Infinity, entries) {
   const saved = vars?.[CREATURE_JOURNAL_KEY];
   // Import pre-fragment cards just once. Legacy cards grant the same initial facts as an encounter.
   const events = Array.isArray(saved) ? saved : Object.entries(vars?.astaria_creature_codex || {})
     .filter(([, card]) => card).map(([id, card]) => ({ op: 'meet', id, floor: Number(card.msgId) || 0 }));
-  return events.filter(e => Number.isSafeInteger(e?.floor) && e.floor >= 0 && e.floor <= lastFloor).map(event => {
-    const op = normalizeCreatureJournalOp(event.op);
-    return op === event.op ? event : { ...event, op };
-  });
+  return normalizeCreatureJournalEvents(events.filter(e => Number.isSafeInteger(e?.floor) && e.floor >= 0 && e.floor <= lastFloor), entries);
 }
 
 function replayCreatureJournal(events, entries) {
   const fragmentLights = {}, unlocked = {}, encountered = new Set(), woken = new Set();
   const discovered = id => encountered.has(id) || woken.has(id);
-  const index = new Map(entries.map(entry => [entry.codexId, entry]));
+  const index = creatureJournalIndex(entries);
   let fragmentMode = 'peek', playerTierOverride = null;
-  for (const { op: savedOp, id, key, floor, value } of events) {
+  for (const { op: savedOp, id: savedId, key, floor, value } of events) {
+    const entry = index.get(savedId);
+    const id = entry?.codexId || savedId;
     const op = normalizeCreatureJournalOp(savedOp);
     if (op === 'tier') { playerTierOverride = value; continue; }
     if (op === 'mode') { fragmentMode = value; continue; }
@@ -10765,7 +11213,6 @@ function replayCreatureJournal(events, entries) {
       }
       continue;
     }
-    const entry = index.get(id);
     if (!entry || !['wake', 'near', 'meet', 'acquire', 'books_info', 'on', 'off'].includes(op)) continue;
     if (op === 'books_info' && !entry.fragments.some(fragment => fragment.key === key)) continue;
     const lights = fragmentLights[id] ||= { manual: {}, encounter: {} };
@@ -10804,11 +11251,11 @@ function creatureLitKeys(lights) {
 }
 
 function creatureDisclosureState(events, entries, cutoff = Infinity) {
-  const index = new Map((entries || []).map(entry => [entry.codexId, entry]));
+  const index = creatureJournalIndex(entries || []);
   const state = {};
   for (const event of (events || []).filter(item => Number(item?.floor) <= cutoff).sort((a, b) => Number(a.floor) - Number(b.floor))) {
     const entry = index.get(event.id); if (!entry) continue;
-    const card = state[event.id] ||= { unlockedFloor: null, imageUnmaskedFloor: null, sectionFloors: {}, worldAppearFloors: [] };
+    const card = state[entry.codexId] ||= { unlockedFloor: null, imageUnmaskedFloor: null, sectionFloors: {}, worldAppearFloors: [] };
     const floor = Number(event.floor);
     const op = normalizeCreatureJournalOp(event.op);
     if (op === 'appear') card.worldAppearFloors.push(floor);
@@ -10831,16 +11278,21 @@ function creatureDisclosureState(events, entries, cutoff = Infinity) {
       if (event.key === 'appearance') card.imageUnmaskedFloor ??= floor;
     }
     if (op === 'imageUnmask') card.imageUnmaskedFloor ??= floor;
-    if (op === 'reset') delete state[event.id];
+    if (op === 'reset') delete state[entry.codexId];
   }
   return state;
 }
 function applyDisclosureTagEvents(events, parsed, floor, entries) {
-  const index = new Map((entries || []).map(entry => [entry.codexId, entry]));
-  const next = [...(events || [])];
-  for (const entry of parsed?.worldAppear || []) if (index.has(entry.codexId)) next.push({ op: 'appear', id: entry.codexId, floor });
-  for (const item of parsed?.booksInfo || []) if (index.has(item.entry.codexId)) next.push({ op: 'books_info', id: item.entry.codexId, key: item.key, floor,
-    imageUnmasked: item.key === 'appearance' });
+  const index = creatureJournalIndex(entries || []);
+  const next = normalizeCreatureJournalEvents(events || [], entries);
+  for (const entry of parsed?.worldAppear || []) {
+    const id = index.get(entry.codexId)?.codexId;
+    if (id) next.push({ op: 'appear', id, floor });
+  }
+  for (const item of parsed?.booksInfo || []) {
+    const id = index.get(item.entry.codexId)?.codexId;
+    if (id) next.push({ op: 'books_info', id, key: item.key, floor, imageUnmasked: item.key === 'appearance' });
+  }
   return next;
 }
 
@@ -10984,7 +11436,7 @@ function phenoCopyExplicitRule(value) {
 function phenoWeatherMatches(predicate, weather, names) {
   const kind=typeof weather==='string'?weather:weather?.kind;
   const icon=weather?.icon;
-  if(predicate.startsWith('name:'))return names.includes(predicate.slice(5));
+  if(predicate.startsWith('name:'))return names.includes(entryReferenceToken(predicate.slice(5)));
   if(predicate==='wind')return kind==='wind'||kind==='storm'&&icon==='wind';
   if(predicate==='sand')return ['wind','storm'].includes(kind)&&icon==='sand_heat';
   if(predicate==='rain')return ['rain','rain_light'].includes(kind)||kind==='storm'&&['rain','thunder'].includes(icon);
@@ -11100,7 +11552,30 @@ function phenoParseSafety(text, explicit) {
   }
   return bounds;
 }
-function parsePhenomenaEntries(source) {
+// Explicit blocks may store flat gates or raw IDs. Keep weather predicates
+// (e.g. storm:rain) distinct from the existing name: reference envelope.
+function phenoLegacySkyRule(content) {
+  const legacy = readAstariaRuleBlock(content, 'phenology-rules') || {};
+  for (const key of ['weatherGroups', 'excludeWeatherNames']) {
+    if (Array.isArray(legacy[key])) (legacy.conditions ??= {})[key] ??= legacy[key];
+  }
+  const groups = legacy.conditions?.weatherGroups;
+  if (Array.isArray(groups)) legacy.conditions.weatherGroups = groups.map(group => Array.isArray(group)
+    ? group.map(p => entryLooksLikeId(p) ? `name:${entryReferenceToken(p)}` : p) : group);
+  return legacy;
+}
+
+function phenoAttachIdentity(entry, raw, catalogIdentity) {
+  const identity = entryIdentity('phenology', raw, entry.name, entry.w3Id);
+  // Historical loose-card JSON is a byte-stable public format. The domain catalog
+  // needs enumerable keys for its frozen DTO, even when the card has no code.
+  if (identity.code) entry.id = identity.stableId;
+  if (catalogIdentity || identity.code || entry.w3) Object.assign(entry, identity);
+  else for (const [key, value] of Object.entries(identity)) Object.defineProperty(entry, key, { value });
+  return rememberLoreAuthorSource(entry, raw);
+}
+
+function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return expandWorldbookPackRows(Object.values(rows || {})).flatMap(raw=>{
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
@@ -11132,7 +11607,7 @@ function parsePhenomenaEntries(source) {
     const aliases = loreScannerAliases(raw, name, dossier.fields);
     // No invented properties on historical rows that never declared banner data or aliases.
     const bannerFields = w3Entity || durationText || scopeText || salienceText ? { durationText, scopeText, salienceText } : {};
-    const legacy=readAstariaRuleBlock(raw.content,'phenology-rules')||{};
+    const legacy=phenoLegacySkyRule(raw.content);
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null, explicitRule=authored?.rule||legacy;
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
@@ -11227,11 +11702,12 @@ function parsePhenomenaEntries(source) {
       : isGuaranteedMode ? poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},{id:'phenology',hasPoolPrerequisites:()=>true}) : null;
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
     const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
-    return [rememberLoreAuthorSource({
+    return [phenoAttachIdentity({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{}),v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:(guaranteedMode?.uniqueWindowFloors>0?{uniqueWindowFloors:guaranteedMode.uniqueWindowFloors}:{})), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
+      ...(!w3Entity && field('影响') ? { impactText: field('影响') } : {}),
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
   });
 }
 
@@ -11264,6 +11740,8 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const weatherKind = typeof site.view.weather === 'string' ? site.view.weather : site.view.weather?.kind;
   const signals = site.signals || {};
   const weatherNames = Array.isArray(signals.weatherNames) ? signals.weatherNames : [];
+  const hasWeatherSignal = Array.isArray(signals.weatherReferences) || Array.isArray(signals.weatherNames);
+  const weatherRefs = Array.isArray(signals.weatherReferences) ? signals.weatherReferences : weatherNames.map(entryReferenceToken);
   const calmRegions = Number(signals.calmRegions ?? 0);
   const conditions=r.conditions||r;
   const groups=Array.isArray(conditions.weatherGroups)?conditions.weatherGroups:[];
@@ -11272,10 +11750,10 @@ function evaluatePhenomenaRule(entry,site,slots) {
     && (!r.v2SkyGroups||poolAdmMatchSky(r.v2SkyGroups,{base:signals.base||site.view.weather,periodId:site.view.time.periodId,localNames:weatherNames}))
     && compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
-    && (groups.length ? groups.every(group=>Array.isArray(group)&&group.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))) :
-      (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || phenoWeatherMatches('rain',site.view.weather,weatherNames)||weatherNames.includes('太阳雨')))
-    && !negativeWeather.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))
-    && (!conditions.excludeWeatherNames?.length || Array.isArray(signals.weatherNames) && !conditions.excludeWeatherNames.some(name=>weatherNames.includes(name)))
+    && (groups.length ? groups.every(group=>Array.isArray(group)&&group.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherRefs))) :
+      (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || phenoWeatherMatches('rain',site.view.weather,weatherRefs)||weatherRefs.includes('太阳雨')))
+    && !negativeWeather.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherRefs))
+    && (!conditions.excludeWeatherNames?.length || hasWeatherSignal && !conditions.excludeWeatherNames.some(name=>weatherRefs.includes(entryReferenceToken(name))))
     && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
   const safetyGate={value:safety,min:r.safetyMin??null,max:r.safetyMax??null,
     met:!r.ruleError&&(r.safetyMin==null||safety>=r.safetyMin)&&(r.safetyMax==null||safety<=r.safetyMax)};
@@ -11424,13 +11902,16 @@ function readSite(snapshot) {
     ? mod(time.month - 1, 3) * 30 + clampPhenology(time.day || 1, 1, 30) - 1 : PHENOLOGY_FALLBACK_DAY;
   const totalSlots = Number.isSafeInteger(time.totalSlots) ? time.totalSlots
     : (season * DAYS_PER_SEASON + dayInSeason) * SLOTS_PER_DAY;
+  const weatherHits = [(snapshot.currentSubRegion || snapshot.currentRegion)?.special,
+    snapshot.localSurprise, ...(snapshot.globalPhenomena || [])].filter(Boolean);
+  const references = weatherHits.flatMap(hit => hit.referenceTokens ?? [hit.name, ...entryReferenceTokens(hit.entry || hit)]);
   return { view, location, region, subRegion, tags, season, totalSlots, safetySite:resolveSafetySite(location),
     coldSite: isColdSite(region, tags), climateFamily: CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open',
     seed: view.seed ?? snapshot.seed ?? 'astaria-default',
     signals: Object.freeze({
       base: (snapshot.currentSubRegion || snapshot.currentRegion)?.base,
-      weatherNames: Object.freeze([(snapshot.currentSubRegion || snapshot.currentRegion)?.special?.name,
-        snapshot.localSurprise?.name, ...(snapshot.globalPhenomena || []).map(item => item?.name)].filter(Boolean)),
+      weatherNames: Object.freeze(weatherHits.map(hit => hit.name).filter(Boolean)),
+      weatherReferences: Object.freeze([...new Set(references.map(entryReferenceToken).filter(Boolean))]),
       calmRegions: Number(snapshot.calmRegions ?? Object.values(snapshot.regions || {}).filter(region =>
         !region?.hasDisaster && region?.special?.kind !== 'disaster' && Number(region?.axes?.intensity ?? 0) < 65).length)
     }) };
@@ -11781,7 +12262,7 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
       slots[id]=next;
     }
     for(const pickedId of sample?.picks||[]){
-      const entry=pickedEntries.get(pickedId);
+      const entry=pickedEntries.get(migrationEntryKey(pickedId, options.pickedEntries));
       for(const id of getReleaseDriverSlots(entry)){
         if(slot<steps[id])continue;
         const state=slots[id];
@@ -11861,14 +12342,15 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const msgId = options.turnCtx?.msgId ?? options.msgId;
   const priorFloors = Array.isArray(history) ? history.filter(row => row?.generated !== false && row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
   const recent120Floors = priorFloors.slice(0, 120);
+  const ledgerKey = id => migrationEntryKey(id, pickedEntries);
   const isBlockedByUniqueWindow = entry => {
     const win = Number(entry?.uniqueWindowFloors ?? entry?.rule?.uniqueWindowFloors ?? entry?.admission?.uniqueWindowFloors ?? 0);
     if (!(win > 0)) return false;
     const windowSlice = win === 120 ? recent120Floors : priorFloors.slice(0, win);
     return windowSlice.some(row => Array.isArray(row.phenomenaPicked)
-      && (row.phenomenaPicked.includes(entry.id) || row.phenomenaPicked.includes(entry.name)));
+      && row.phenomenaPicked.some(id => ledgerKey(id) === entry.id || id === entry.name));
   };
-  const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id, row })));
+  const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id: ledgerKey(id), row })));
   const slotDistance = row => {
     const pastTime = row.snapshot?.time || row.snapshot?.environment?.time || row.time || environmentOf(row.snapshot || row).time;
     return Number.isSafeInteger(site.totalSlots) && Number.isSafeInteger(pastTime?.totalSlots)
@@ -11882,7 +12364,8 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const lastExtreme = pickedHistory.find(item => catalog?.all?.find(entry => entry.id === item.id)?.rule?.severity === 'extreme'
     && item.row.snapshot?.location?.regionId === site.location.regionId);
   const regionGuardRemainingSlots = lastExtreme ? poolCooldownRemaining(EXTREME_REGION_GUARD_SLOTS, slotDistance(lastExtreme.row)) : 0;
-  const eligible = active.filter(entry => !options.poolPolicy?.mutedIds?.includes(entry.id)
+  const muted = new Set((options.poolPolicy?.mutedIds || []).map(ledgerKey));
+  const eligible = active.filter(entry => !muted.has(entry.id)
     && !isBlockedByUniqueWindow(entry)
     && !(entry.rule?.slotGates || []).some(g => slots[g.slot]?.receding>0 && (g.stage==='mid'||g.stage==='high'||(Number.isFinite(g.min)&&g.min>=65)))
     && cooldownRemainingSlots[entry.id] <= 0
@@ -11897,9 +12380,10 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
       return { entry, weight: Math.max(0.001, Number(entry.baseWeight ?? entry.rule?.weight ?? 1)) };
     }
     const mode = options.poolPolicy?.modes?.[entry.id];
+    const seen = unlocked[entry.id];
     let multiplier = poolModeMultiplier(mode);
-    if (unlocked[entry.id] && globalMode === 'mute') multiplier = 0;
-    else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
+    if (seen && globalMode === 'mute') multiplier = 0;
+    else if (seen && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
     return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier * biomeLexAffinity(entry.biomeIds,site.location.biomes||biomeLexScan(site.location.raw,[...site.tags]))) };
   }).filter(row => row.weight > 0);
   const groupTotals = new Map();
@@ -12011,7 +12495,7 @@ function createPhenologyExtensions() {
 }
 
 function createPhenologyDomain(extensions, environmentExtensions) {
-  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
+  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:rows => parsePhenomenaEntries(rows, { catalogIdentity:true }),includeDisabled:true}, optionalConsumes: ['weather', 'creature'], capabilities: ['wakeCatalog','pressureProvider','phenologyImpactSource'],
     codexViews: [{ id: 'phenology', domain: 'phenology', label: '现象', kind: 'phenology', capabilities: ['codex','search','prewarm'] }],
     preparePressureReplay({ snapshot, history, catalog, blackboard, turnCtx, extensions: fallback }) {
       return preparePhenologyReplay(snapshot, history, extensions ?? fallback, { msgId: turnCtx.msgId, pickedEntries: catalog?.all || [], blackboard });
@@ -12051,8 +12535,27 @@ function weatherSpecOf(e) { return e?.rule || weatherLegacyPresets[e?.name] || {
 function weatherCanActivate(entry) {
   return poolAdmissionAllows(entry) && weatherSpecOf(entry).pool?.randomEligible !== false;
 }
-function weatherCanSample(entry) {
-  return Boolean(entry) && weatherCanActivate(entry) && weatherSpecOf(entry).pool?.channel !== 'global_fixed';
+function weatherCanSample(entry, catalog) {
+  if (!entry || !weatherCanActivate(entry)) return false;
+  const pool = weatherSpecOf(entry).pool;
+  if (pool?.channel === 'global_fixed') return false;
+  // Check dependencies when building plans, before a rejected step can re-enter the weighted pool.
+  const ref = pool?.priorityStep?.requiresEnabled;
+  if (!catalog || ref == null || ref === '') return true;
+  const target = resolveEntryReference(catalog.all || Object.values(catalog.byName || {}), ref);
+  return Boolean(target && !target.disabled && target.enabled !== false);
+}
+
+// Resolve against the entire catalog: an active alias must not shadow an inactive card's ID.
+function weatherBindHitReferences(hits, catalog) {
+  const entries = catalog?.all || Object.values(catalog?.byName || {});
+  for (const hit of hits) {
+    if (!hit?.entry) continue;
+    hit.referenceTokens = entryReferenceTokens(hit.entry).filter(token => {
+      const target = resolveEntryReference(entries, token);
+      return target && target.name === hit.name && target.stableId === hit.entry.stableId;
+    });
+  }
 }
 function weatherBiomeWeight(entry, region, site) {
   return biomeLexAffinity(entry.biomeIds, biomeLexScan(site?.raw, site?.subRegion?.tags || region.tags));
@@ -12782,6 +13285,7 @@ function computeWorldWeather(params) {
     droughtWarn: rawRegion.droughtWarn, forecastNext: curRegState.forecastNext, anomalies: rawRegion.axes.anomalies,
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
   const special=(currentSubRegion||curRegState).special;
+  weatherBindHitReferences([special, localSurprise, ...globalPhenomena], loreCatalog);
   const impact=weatherBuildImpact(special,localSurprise,globalPhenomena,cel);
   const patch = { weatherOverride: currentSubRegion?.base || curRegState.base,
     hasDisaster:weatherIsActiveDisaster(special), specialKind:special?.kind||null,
@@ -13062,7 +13566,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   if (planOpts?.previousLocation && planOpts?.currentLocation) {
     for (const e of Object.values(byName)) {
       if (remaining <= 0) break;
-      if (!e || e.disabled || !weatherCanSample(e) || mutedSet?.has(e.name) || weatherIsBlockedByUniqueWindow(e, recentFloors)) continue;
+      if (!e || e.disabled || !weatherCanSample(e, loreCatalog) || mutedSet?.has(e.name) || weatherIsBlockedByUniqueWindow(e, recentFloors)) continue;
       const channel = weatherSpecOf(e).pool?.channel;
       const isMacroChannel = channel === 'macro' || ((!channel || channel === 'auto') && ['region', 'celestial', 'mana'].includes(e.tier));
       if (!isMacroChannel || isManaResonanceConflict(e, cel, globalNames)) continue;
@@ -13072,13 +13576,13 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
       }
     }
   }
-  const steps = Object.values(byName).filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors)).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
+  const steps = Object.values(byName).filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors)).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
   for(const [e,step] of steps){
     if(remaining<=0)break;
     if(candidates.some(c=>c.entry.name===e.name))continue;
     if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)
-      || step.requiresEnabled&&(!byName[step.requiresEnabled]||byName[step.requiresEnabled].disabled) || step.requireJustCleared&&!base.justCleared) continue;
+      || step.requireJustCleared&&!base.justCleared) continue;
     if(matchEntryCondition(e,region,dt,base,axes,cel,locInfoOpt,false)){
       const guaranteed=Boolean(weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind==='guaranteed_scene' || e.admission?.scheduleKind==='guaranteed_scene');
       if(guaranteed && remaining>0 && !mutedSet?.has(e.name)){
@@ -13097,7 +13601,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
       const channel = weatherSpecOf(e).pool?.channel;
       return channel === 'macro' || ((!channel || channel === 'auto') && ['region', 'celestial', 'mana'].includes(e.tier));
     })
-    .filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
+    .filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
   if (pool.length) {
     const hasChased = pool.some(e => chasedSet && chasedSet.has(e.name) && !isBlocked(e.name));
     const allBlocked = pool.every(e => isBlocked(e.name));
@@ -13130,7 +13634,7 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
     return entry.tier === 'micro' ? 'local_micro' : ['grace', 'sovereign'].includes(entry.tier) ? 'local_rare' : 'macro';
   };
   if (planOpts?.previousLocation && planOpts?.currentLocation) {
-    const transitionLocal = entries.find(e => !e.disabled && weatherCanSample(e) && !excl.has(e.name) && !mutedSet?.has(e.name)
+    const transitionLocal = entries.find(e => !e.disabled && weatherCanSample(e, loreCatalog) && !excl.has(e.name) && !mutedSet?.has(e.name)
       && !weatherIsBlockedByUniqueWindow(e, recentFloors)
       && ['local_rare', 'local_micro'].includes(channelOf(e))
       && weatherMatchesTransitionGuarantee(e, planOpts.previousLocation, planOpts.currentLocation));
@@ -13142,8 +13646,8 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
       return result;
     }
   }
-  const eligible = entries.filter(e => weatherCanSample(e) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !excl.has(e.name) && !mutedSet?.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
-  if (audit) result.excluded = entries.filter(entry => excl.has(entry.name) && weatherCanSample(entry) && !mutedSet?.has(entry.name)
+  const eligible = entries.filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !excl.has(e.name) && !mutedSet?.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+  if (audit) result.excluded = entries.filter(entry => excl.has(entry.name) && weatherCanSample(entry, loreCatalog) && !mutedSet?.has(entry.name)
     && ['local_rare', 'local_micro'].includes(channelOf(entry)) && matchEntryCondition(entry, locInfo.region, dt, base, axes, cel, locInfo, false))
     .map(entry => ({ id: entry.entryId ?? entry.name, name: entry.name, reason: '已由大区天象抽中（局部池防重抽）' }));
   const rare = eligible.filter(e => channelOf(e) === 'local_rare' && !(weatherSpecOf(e).pool?.guaranteedScene || e.scheduleKind === 'guaranteed_scene' || e.admission?.scheduleKind === 'guaranteed_scene'));
@@ -13890,8 +14394,8 @@ function memoStorageFormatSnapshotTimestamp(t) {
 }
 function memoStorageLoreNameIndex(entries) {
   const index = new Map();
-  for (const entry of entries) {
-    if (!entry?.name || entry.disabled) continue;
+  const eligible = entries.filter(entry => entry?.name && !entry.disabled && entry.admission?.channel !== 'ambient_base');
+  for (const entry of eligible) {
     for (const key of Array.isArray(entry.aliases) ? entry.aliases : []) {
       if (typeof key !== 'string' || !key) continue;
       if (!index.has(key)) index.set(key, []);
@@ -13899,7 +14403,7 @@ function memoStorageLoreNameIndex(entries) {
     }
   }
   // A literal canonical name takes precedence over another entry's alias.
-  for (const entry of entries) if (entry?.name && !entry.disabled) index.set(entry.name, [entry]);
+  for (const entry of eligible) index.set(entry.name, [entry]);
   return index;
 }
 
@@ -13917,28 +14421,12 @@ function memoStorageExtractNarrativeBody(rawText) {
 }
 function memoStorageLoadCodex(host, opts) {
   const maxFloor = Number.isSafeInteger(opts?.maxFloor) ? opts.maxFloor : null;
+  const index = memoIdentityFor(host, opts);
   try {
     const vars = host?.getVariables?.({ type: 'chat' }) || {};
     const value = vars[MEMO_STORAGE_VAR_CODEX];
-    if (value && typeof value === 'object' && value.unlocked && typeof value.unlocked === 'object') {
-      const unlocked = {};
-      for (const [name, item] of Object.entries(value.unlocked)) {
-        if (!item || typeof item !== 'object' || item.revoked === true) continue;
-        const hasFloors = Array.isArray(item.storyFloors);
-        const floors = hasFloors ? item.storyFloors.filter(f => Number.isSafeInteger(f) && (maxFloor == null || f <= maxFloor)) : [];
-        const story = hasFloors ? floors.length > 0 : (item.sources ? Boolean(item.sources.story) : !item.syncedFromMemo);
-        const memo = Boolean(item.sources?.memo || item.syncedFromMemo);
-        const manual = Boolean(item.sources?.manual);
-        if (!story && !memo && !manual) continue;
-        const history = Array.isArray(item.storyHistory) ? item.storyHistory
-          .filter(row => row && Number.isSafeInteger(row.floor) && (maxFloor == null || row.floor <= maxFloor))
-          .sort((a, b) => a.floor - b.floor) : [];
-        const first = history[0];
-        unlocked[name] = { ...item, ...(hasFloors ? { storyFloors: floors, count: floors.length } : {}),
-          ...(first ? { firstAt: first.firstAt || item.firstAt || '', region: first.region || item.region || '' } : {}),
-          sources: { story, memo, manual } };
-      }
-      return { ...value, unlocked };
+    if (value?.unlocked && typeof value.unlocked === 'object') {
+      return { ...value, unlocked: memoIdentityReadUnlocks(value.unlocked, index, maxFloor) };
     }
   } catch {}
   return { unlocked: {} };
@@ -14019,7 +14507,8 @@ function listMemoVaultSnapshots(host) {
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
-    return arr.filter(x => x && x.key && x.data).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return arr.filter(x => x && x.key && x.data).map(x => ({ ...x, data: memoIdentityBook(host, x.data) }))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   } catch (e) {
     return [];
   }
@@ -14055,7 +14544,7 @@ function saveMemoVaultSnapshot(host, saveLabel, memoBook) {
     data: { v: 2, title: `《${lbl}的旅程》`, entries, order, groups, stickers: liteStickers }
   };
   const existing = listMemoVaultSnapshots(host).filter(x => x.key !== key);
-  const next = [item].concat(existing).slice(0, 12);
+  const next = [item].concat(existing).slice(0, 12).map(x => ({ ...x, data: memoIdentityBook(host, x.data, true) }));
   try {
     st.setItem(MEMO_STORAGE_MEMO_VAULT_KEY, JSON.stringify(next));
     return true;
@@ -14253,6 +14742,7 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
     return { imported: 0, importedStickers: 0, memoBook: loadMemoBook(h, currentCodex) };
   }
 
+  parsed = memoIdentityBook(h, parsed);
   const codex = currentCodex || memoStorageLoadCodex(h);
   const curUnlocked = (codex && codex.unlocked) || {};
   const cur = loadMemoBook(h, codex);
@@ -14284,6 +14774,8 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
     if (!existing) {
       cur.entries[name] = {
         name,
+        ...(src.stableId ? { stableId: src.stableId } : {}),
+        ...(src.baseName ? { baseName: src.baseName } : {}),
         tier: src.tier || '',
         iconKey: src.iconKey || '',
         firstAt: src.firstAt || '',
@@ -14374,6 +14866,7 @@ function normalizeInboxItem(it) {
     id: String(it.id || (`inb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
     name,
     baseName: String(it.baseName || name).trim(),
+    ...(it.stableId ? { stableId: it.stableId } : {}),
     tier: String(it.tier || ''),
     iconKey: String(it.iconKey || 'celestial'),
     firstAt: String(it.firstAt || ''),
@@ -14386,6 +14879,7 @@ function normalizeInboxItem(it) {
 
 function loadMemoBook(host, codexOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const identity = memoIdentityFor(h, codexOpt);
   let entries = {};
   let order = [];
   let groups = {};
@@ -14399,9 +14893,9 @@ function loadMemoBook(host, codexOpt) {
   try {
     if (typeof h.getVariables === 'function') {
       const cv = h.getVariables({ type: 'chat' }) || {};
-      const m = cv[MEMO_STORAGE_VAR_MEMO];
-      if (m && typeof m === 'object') {
-        if (m.entries && typeof m.entries === 'object') entries = Object.fromEntries(Object.entries(m.entries).filter(([, entry]) => entry && typeof entry === 'object' && entry.revoked !== true));
+      if (cv[MEMO_STORAGE_VAR_MEMO] && typeof cv[MEMO_STORAGE_VAR_MEMO] === 'object') {
+        const m = memoIdentityBook(h, cv[MEMO_STORAGE_VAR_MEMO]);
+        entries = m.entries;
         if (Array.isArray(m.order)) order = m.order.map(String).filter(n => n && entries[n]);
         if (m.groups && typeof m.groups === 'object') groups = Object.assign({}, m.groups);
         if (Array.isArray(m.stickers)) stickers = m.stickers.map(normalizeSticker).filter(Boolean);
@@ -14433,10 +14927,12 @@ function loadMemoBook(host, codexOpt) {
 
   // Ensure previously unlocked Codex entries appear as writable pages ONLY when auto-collect is active (not manualMode)
   if (!manualMode) {
-    const codex = codexOpt || memoStorageLoadCodex(h);
-    const unlocked = (codex && codex.unlocked) || {};
-    Object.keys(unlocked).forEach(name => {
-      const info = unlocked[name];
+    const codex = codexOpt?.unlocked ? codexOpt : memoStorageLoadCodex(h, codexOpt);
+    const unlocked = codex.unlocked;
+    Object.entries(unlocked).forEach(([key, info]) => {
+      const name = identity.name(key);
+      if (!info || (key !== name && Object.hasOwn(unlocked, name)) ||
+        (info.name && key !== info.name && Object.hasOwn(unlocked, info.name))) return;
       if (!entries[name] && !torn[name]) {
         entries[name] = {
           name,
@@ -14462,8 +14958,9 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (!memoBook || typeof h.insertOrAssignVariables !== 'function') return memoBook;
   try {
+    const previous = h.getVariables?.({ type: 'chat' })?.[MEMO_STORAGE_VAR_MEMO];
     h.insertOrAssignVariables({
-      [MEMO_STORAGE_VAR_MEMO]: {
+      [MEMO_STORAGE_VAR_MEMO]: memoIdentityBook(h, {
         entries: memoBook.entries || {},
         order: Array.isArray(memoBook.order) ? memoBook.order : [],
         groups: (memoBook.groups && typeof memoBook.groups === 'object') ? memoBook.groups : {},
@@ -14474,7 +14971,7 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
         syncCodex: Boolean(memoBook.syncCodex),
         manualMode: Boolean(memoBook.manualMode),
         ackedTurnKey: memoBook.ackedTurnKey ? String(memoBook.ackedTurnKey) : ''
-      }
+      }, true, previous)
     }, { type: 'chat' });
     let lbl = saveLabelOpt || '';
     if (!lbl) {
@@ -14492,7 +14989,7 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
 
 function saveMemoNote(host, name, noteText, meta) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const cleanName = String(name || '').trim();
+  const cleanName = memoIdentityFor(h).name(String(name || '').trim());
   if (!cleanName) return loadMemoBook(h);
   const cur = loadMemoBook(h);
   const prev = cur.entries[cleanName] || {
@@ -14520,7 +15017,7 @@ function saveMemoNote(host, name, noteText, meta) {
 
 function toggleMemoPin(host, name) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const cleanName = String(name || '').trim();
+  const cleanName = memoIdentityFor(h).name(String(name || '').trim());
   if (!cleanName) return loadMemoBook(h);
   const cur = loadMemoBook(h);
   if (!cur.entries[cleanName]) {
@@ -14585,7 +15082,7 @@ function ackMemoTurn(host, turnKey) {
 
 function tearMemoPage(host, pageName, turnKeyOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const cleanName = String(pageName || '').trim();
+  const cleanName = memoIdentityFor(h).name(String(pageName || '').trim());
   const cur = loadMemoBook(h);
   if (!cleanName || !cur.entries[cleanName]) return cur;
   const baseName = String(cur.entries[cleanName].baseName || cleanName).trim();
@@ -14594,13 +15091,9 @@ function tearMemoPage(host, pageName, turnKeyOpt) {
     const entry = codex.unlocked?.[baseName];
     if (entry) {
       const sources = { story: Boolean(entry.sources?.story), memo: false, manual: Boolean(entry.sources?.manual) };
-      if (sources.story || sources.manual || entry.syncedFromMemo === false) {
-        const unlocked = { ...codex.unlocked, [baseName]: { ...entry, sources, syncedFromMemo: false } };
-        try { h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' }); } catch {}
-      } else {
-        const unlocked = { ...codex.unlocked, [baseName]: null };
-        try { h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' }); } catch {}
-      }
+      const keep = sources.story || sources.manual || entry.syncedFromMemo === false;
+      const next = keep ? { ...entry, sources, syncedFromMemo: false } : null;
+      try { memoIdentityWriteUnlocks(h, { ...codex.unlocked, [baseName]: next }); } catch {}
     }
   }
   delete cur.entries[cleanName];
@@ -14640,6 +15133,7 @@ function claimInboxPaper(host, inboxId) {
   cur.entries[targetName] = {
     name: targetName,
     baseName,
+    ...(item.stableId ? { stableId: item.stableId } : {}),
     tier: item.tier || '',
     iconKey: item.iconKey || 'celestial',
     firstAt: item.firstAt || '',
@@ -14681,11 +15175,13 @@ function applyMemoCodexSync(host, enableSync) {
   let codexChanged = false;
 
   if (wantSync) {
-    curMemo.order.forEach(name => {
-      const ent = curMemo.entries[name];
+    curMemo.order.forEach(page => {
+      const ent = curMemo.entries[page];
       if (!ent) return;
+      const name = ent.baseName || page;
       if (!unlocked[name]) {
         unlocked[name] = {
+          ...(ent.stableId ? { stableId: ent.stableId } : {}),
           firstAt: ent.firstAt || '',
           region: ent.region || '',
           count: 1,
@@ -14716,9 +15212,7 @@ function applyMemoCodexSync(host, enableSync) {
   }
 
   if (codexChanged && typeof h.insertOrAssignVariables === 'function') {
-    try {
-      h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' });
-    } catch (e) { /* ignore */ }
+    try { memoIdentityWriteUnlocks(h, unlocked); } catch (e) { /* ignore */ }
   }
   persistMemoBook(h, curMemo);
   return { codex: { unlocked }, memoBook: curMemo, codexChanged };
@@ -14784,12 +15278,63 @@ function clearMemoShare(host) {
   }
 }
 
+function memoStorageAwardPages(h, prior, { identity, autoMint, newNames, repeats, unlocked, floor, when, turnKey, makeDedupKey }) {
+  const newlyGrantedPages = [], inboxAdded = [];
+  if (autoMint && !newNames.length && !repeats.length) return { newlyGrantedPages, inboxAdded };
+  // Load the pre-turn codex so automatic pages always carry their true origin floor.
+  const memo = loadMemoBook(h, prior);
+  const manualMode = !autoMint;
+  let dirty = memo.manualMode !== manualMode;
+  memo.manualMode = manualMode;
+  const seen = new Set(memo.seenInboxKeys);
+  const pending = new Set(memo.inbox.map(row => row.dedupKey));
+  const visit = (name, repeat) => {
+    const dedupKey = makeDedupKey(name);
+    const entry = identity.entry(name);
+    const previous = memo.entries[name];
+    const meta = {
+      tier: entry?.tier || previous?.tier || '', iconKey: entry?.iconKey || previous?.iconKey || '',
+      firstAt: repeat ? when : unlocked[name].firstAt, region: (repeat || unlocked[name]).region,
+      ...(floor != null ? { originFloor: floor } : {})
+    };
+    if (repeat || !autoMint) {
+      if (seen.has(dedupKey) || pending.has(dedupKey)) return;
+      if (memo.torn[name] && (!repeat || memo.ackedTurnKey === turnKey)) return;
+      const sheet = normalizeInboxItem({ ...meta, name, baseName: name, dedupKey });
+      if (!sheet) return;
+      memo.inbox = [sheet, ...memo.inbox].slice(0, 40);
+      if (repeat) inboxAdded.push(sheet);
+      dirty = true;
+    } else {
+      if (memo.torn[name]) { delete memo.torn[name]; dirty = true; }
+      // Preserve a cross-save archive and give this journey its own writable page.
+      const page = previous?.crossSave ? `${name}（新途）` : name;
+      if (!memo.entries[page]) {
+        memo.entries[page] = { ...meta, name: page, note: '', updatedAt: 0,
+          ...(page === name ? {} : { baseName: name, crossSave: false }) };
+        if (!memo.order.includes(page)) memo.order.push(page);
+        newlyGrantedPages.push(page);
+        dirty = true;
+      }
+    }
+    if (!seen.has(dedupKey)) { seen.add(dedupKey); dirty = true; }
+  };
+  for (const name of newNames) visit(name, null);
+  for (const hit of repeats) visit(hit.name, hit);
+  if (dirty) {
+    memo.seenInboxKeys = [...seen].slice(-120);
+    persistMemoBook(h, memo);
+  }
+  return { newlyGrantedPages, inboxAdded };
+}
+
 function recordCodexFromSnapshot(host, snapshot, extra) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (!snapshot || typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return null;
   if (extra?.pureChassisMode ?? loadPureChassisMode(h)) return null;
 
-  const cur = memoStorageLoadCodex(h);
+  const cur = memoStorageLoadCodex(h, extra);
+  const identity = memoIdentityFor(h);
   const unlocked = Object.assign({}, cur.unlocked);
   const t = snapshot.time;
   const when = memoStorageFormatSnapshotTimestamp(t);
@@ -14798,13 +15343,12 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const floor = hasMsgId && Number.isSafeInteger(Number(extra.msgId)) ? Number(extra.msgId) : null;
   const turnKey = buildTurnKey(snapshot, extra && extra.msgId);
   const makeDedupKey = n => (hasMsgId ? `${turnKey}|${n}` : `${turnKey}|${when}|${n}`);
-  let changed = false;
   const newlyUnlocked = [];
-  const newlyGrantedPages = [];
   const hitList = [];
   const seenTurnNames = new Set();
 
-  const recordHit = (name, regLabel) => {
+  const recordHit = (value, regLabel) => {
+    const name = identity.name(value);
     if (!name || seenTurnNames.has(name)) return;
     seenTurnNames.add(name);
     hitList.push({ name, region: regLabel || where });
@@ -14819,7 +15363,8 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const loreCat = extra && extra.loreCatalog;
   const blkSet = new Set(Array.isArray(extra && extra.blacklistNames) ? extra.blacklistNames.map(String) : loadBlacklist(h));
   const muteSet = new Set(Array.isArray(extra && extra.mutedNames) ? extra.mutedNames.map(String) : loadMutedPool(h));
-  const isSuppressed = n => blkSet.has(n) || muteSet.has(n);
+  const suppressed = new Set([...blkSet, ...muteSet].map(key => identity.name(key, 'weather')));
+  const isSuppressed = n => suppressed.has(identity.name(n, 'weather'));
   const hasEnabled = n => !loreCat?.byName?.[n]?.disabled;
   if (Array.isArray(snapshot.globalPhenomena)) {
     snapshot.globalPhenomena.forEach(gp => {
@@ -14835,7 +15380,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   let narrativeMatchedCount = 0;
   if (aiTexts.length) {
     const cleanBody = memoStorageExtractNarrativeBody(aiTexts[0]);
-    const entries = [...(loreCat?.enabled || []), ...(extra?.phenologyEntries || [])];
+    const entries = [...(loreCat?.enabled || loreCat?.all || []), ...(extra?.phenologyEntries || [])];
     const hits = memoStorageBracketedLoreEntries(cleanBody, entries, weatherBracket);
     narrativeMatchedCount = hits.length;
     for (const entry of hits) recordHit(entry.name, where);
@@ -14866,143 +15411,14 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
       storyHistory.sort((a, b) => a.floor - b.floor);
       unlocked[name] = { ...row, storyFloors, storyHistory, count: storyFloors.length, revoked: false };
     }
-    changed = true;
   });
 
-  const autoMintMemo = extra && typeof extra.autoMintMemo === 'boolean' ? extra.autoMintMemo : true;
-  if (changed) {
-    try {
-      h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' });
-    } catch (e) { /* ignore */ }
-    // Grant first-time writable pages cleanly ONLY when autoMintMemo is enabled; otherwise keep diary manual & route optional sheets to Inbox
-    // Do not prefill this floor's newly unlocked pages without their origin floor.
-    const memo = loadMemoBook(h, cur);
-    let memoDirty = false;
-    if (!autoMintMemo) {
-      if (!memo.manualMode) {
-        memo.manualMode = true;
-        memoDirty = true;
-      }
-      newlyUnlocked.forEach(n => {
-        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-        if (memo.torn && memo.torn[n]) return;
-        const dedupKey = makeDedupKey(n);
-        const existingKeys = new Set((memo.seenInboxKeys || []).concat((memo.inbox || []).map(x => x.dedupKey)));
-        if (existingKeys.has(dedupKey)) return;
-        const sheet = normalizeInboxItem({
-          name: n,
-          baseName: n,
-          tier: (metaEntry && metaEntry.tier) || '',
-          iconKey: (metaEntry && metaEntry.iconKey) || 'celestial',
-          firstAt: unlocked[n] ? unlocked[n].firstAt : when,
-          region: unlocked[n] ? unlocked[n].region : where,
-          dedupKey,
-          createdAt: Date.now(),
-          ...(floor != null ? { originFloor: floor } : {})
-        });
-        if (sheet) {
-          memo.inbox = [sheet].concat(memo.inbox || []).slice(0, 40);
-          memo.seenInboxKeys = (memo.seenInboxKeys || []).concat(dedupKey).slice(-120);
-          memoDirty = true;
-        }
-      });
-    } else {
-      if (memo.manualMode) {
-        memo.manualMode = false;
-        memoDirty = true;
-      }
-      const seenKeysSet = new Set(memo.seenInboxKeys || []);
-      newlyUnlocked.forEach(n => {
-        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-        const dk = makeDedupKey(n);
-        if (!seenKeysSet.has(dk)) {
-          seenKeysSet.add(dk);
-          memo.seenInboxKeys = Array.from(seenKeysSet).slice(-120);
-          memoDirty = true;
-        }
-        if (memo.torn && memo.torn[n]) {
-          delete memo.torn[n];
-          memoDirty = true;
-        }
-        if (!memo.entries[n]) {
-          memo.entries[n] = {
-            name: n,
-            tier: (metaEntry && metaEntry.tier) || '',
-            iconKey: (metaEntry && metaEntry.iconKey) || '',
-            firstAt: unlocked[n] ? unlocked[n].firstAt : when,
-            region: unlocked[n] ? unlocked[n].region : where,
-            note: '',
-            updatedAt: 0,
-            ...(floor != null ? { originFloor: floor } : {})
-          };
-          if (!memo.order.includes(n)) memo.order.push(n);
-          newlyGrantedPages.push(n);
-          memoDirty = true;
-        } else if (memo.entries[n].crossSave) {
-          // Cross-save stayed in ??? mystery mode: keep old save archive page untouched & grant a fresh paper for THIS journey!
-          const freshKey = `${n}（新途）`;
-          if (!memo.entries[freshKey]) {
-            memo.entries[freshKey] = {
-              name: freshKey,
-              baseName: n,
-              tier: (metaEntry && metaEntry.tier) || memo.entries[n].tier || '',
-              iconKey: (metaEntry && metaEntry.iconKey) || memo.entries[n].iconKey || '',
-              firstAt: unlocked[n] ? unlocked[n].firstAt : when,
-              region: unlocked[n] ? unlocked[n].region : where,
-              note: '',
-              crossSave: false,
-              updatedAt: 0,
-              ...(floor != null ? { originFloor: floor } : {})
-            };
-            if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
-            newlyGrantedPages.push(freshKey);
-            memoDirty = true;
-          }
-        }
-      });
-    }
-    if (memoDirty) persistMemoBook(h, memo);
-  } else if (!autoMintMemo) {
-    const curMemoCheck = loadMemoBook(h, { unlocked });
-    if (!curMemoCheck.manualMode) {
-      curMemoCheck.manualMode = true;
-      persistMemoBook(h, curMemoCheck);
-    }
+  if (hitList.length) {
+    try { memoIdentityWriteUnlocks(h, unlocked); } catch (e) { /* ignore */ }
   }
-
-  // Repeat triggers of already-unlocked phenomena go quietly into Paper Inbox instead of minting new pages directly
-  const inboxAdded = [];
-  if (repeatHits.length) {
-    const curMemo = loadMemoBook(h, { unlocked });
-    const existingKeys = new Set((curMemo.seenInboxKeys || []).concat((curMemo.inbox || []).map(x => x.dedupKey)));
-    let inboxDirty = false;
-    repeatHits.forEach(hit => {
-      const n = hit.name;
-      const dedupKey = makeDedupKey(n);
-      if (existingKeys.has(dedupKey)) return;
-      if (curMemo.torn && curMemo.torn[n] && curMemo.ackedTurnKey === turnKey) return;
-      existingKeys.add(dedupKey);
-      const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-      const sheet = normalizeInboxItem({
-        name: n,
-        baseName: n,
-        tier: (metaEntry && metaEntry.tier) || (curMemo.entries[n] && curMemo.entries[n].tier) || '',
-        iconKey: (metaEntry && metaEntry.iconKey) || (curMemo.entries[n] && curMemo.entries[n].iconKey) || 'celestial',
-        firstAt: when,
-        region: hit.region || where,
-        dedupKey,
-        createdAt: Date.now(),
-        ...(floor != null ? { originFloor: floor } : {})
-      });
-      if (sheet) {
-        curMemo.inbox = [sheet].concat(curMemo.inbox || []).slice(0, 40);
-        curMemo.seenInboxKeys = (curMemo.seenInboxKeys || []).concat(dedupKey).slice(-120);
-        inboxAdded.push(sheet);
-        inboxDirty = true;
-      }
-    });
-    if (inboxDirty) persistMemoBook(h, curMemo);
-  }
+  const { newlyGrantedPages, inboxAdded } = memoStorageAwardPages(h, cur, {
+    identity, autoMint: extra?.autoMintMemo !== false, newNames: newlyUnlocked, repeats: repeatHits, unlocked, floor, when, turnKey, makeDedupKey
+  });
 
   return { unlocked, newlyUnlocked, newlyGrantedPages, inboxAdded, narrativeMatchedCount, hitNames: hitList.map(x => x.name) };
 }
@@ -15728,7 +16144,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { ...buildThinFloorRecord(snapshot, { msgId:id, phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[], creaturePicked,
-      creatureScene:creature?.scene, safetyState, encounterBand:creature?.encounterBand ?? 0, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
+      creatureScene:creature?.scene, safetyState, encounterBand:creature?.encounterBand ?? 0, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:(value?.picked?.code && value.picked.stableId) || value?.picked?.id || value?.pickedId || null}])) : undefined }),
       ...(phenology?.crossTickEffects?.length?{crossTickEffects:phenology.crossTickEffects}:{}),
       loreFull:promptRes.fullDeliveredNames };
     if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
@@ -15978,7 +16394,7 @@ function loadChasePins(host) {
           items: p.items
             .filter(it => it && it.name && it.regionId)
             .map(it => ({
-              name: String(it.name),
+              name: memoWeatherName(h, String(it.name)),
               regionId: String(it.regionId),
               activeFromMsgId: isFinite(Number(it.activeFromMsgId)) ? Number(it.activeFromMsgId) : 0
             }))
@@ -16009,7 +16425,7 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
     nextItems = baseItems.slice(-7).concat(nextEntry);
     pinned = true;
   }
-  const next = { items: nextItems };
+  const next = { items: nextItems.map(item => ({ ...item, name: memoWeatherKey(h, item.name) })) };
   try {
     if (typeof h.insertOrAssignVariables === 'function') {
       h.insertOrAssignVariables({ [VAR_CHASE_PINS]: next }, { type: 'chat' });
@@ -16076,18 +16492,26 @@ function createPoolCodexService(domains, storage, legacy = {}) {
       enabled: Boolean(plantEnabled || materialEnabled)
     };
   }
+  function policyKeys(id, saved) {
+    if (!saved?.mutedIds?.length && !Object.keys(saved?.modes || {}).length) return saved;
+    const entries = domains.getCatalog?.(id)?.all;
+    const key = value => migrationEntryKey(value, entries);
+    const modes = Object.entries(saved.modes || {});
+    return { ...saved, mutedIds: [...new Set((saved.mutedIds || []).map(key))],
+      modes: Object.fromEntries(modes.map(([name, mode]) => [key(name), saved.modes[key(name)] ?? mode])) };
+  }
   function getPoolPolicy(id) {
-    if (legacy[id]) return domainFrozenDto(legacy[id].read());
+    if (legacy[id]) return domainFrozenDto(id === 'creature' ? policyKeys(id, legacy[id].read()) : legacy[id].read());
     if (id === 'material' || id === 'plant') {
       let saved;
       try { saved = JSON.parse(storage.getItem(poolKey('material'))); } catch { saved = null; }
       const defaultOn = domains.getDescriptor?.('material')?.defaultEnabled !== false;
-      const resolved = resolveMaterialPoolPolicy(saved, defaultOn);
+      const resolved = resolveMaterialPoolPolicy(policyKeys('material', saved), defaultOn);
       return domainFrozenDto(id === 'plant' ? { ...resolved, enabled: resolved.plantEnabled } : resolved);
     }
     let saved;
     try { saved = JSON.parse(storage.getItem(poolKey(id))); } catch { saved = null; }
-    return domainFrozenDto({ enabled: domains.getDescriptor?.(id)?.defaultEnabled !== false, modes: {}, mutedIds: [], global: {}, ...saved });
+    return domainFrozenDto({ enabled: domains.getDescriptor?.(id)?.defaultEnabled !== false, modes: {}, mutedIds: [], global: {}, ...policyKeys(id, saved) });
   }
   function patchPolicy(id, update) {
     const prior = getPoolPolicy(id);
@@ -16125,10 +16549,11 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     storage.setItem(poolKey(id), JSON.stringify({ ...prior, ...update }));
   }
   function readJournalAtKey(id, key, vars, cutoff) {
-    if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff);
-    if (id === 'creature') return loadCreatureJournal(vars, cutoff);
-    return (key !== undefined && Array.isArray(vars[key]) ? vars[key] : [])
+    if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff, domains.getCatalog(id)?.all);
+    if (id === 'creature') return loadCreatureJournal(vars, cutoff, domains.getCatalog(id)?.all);
+    const events = (key !== undefined && Array.isArray(vars[key]) ? vars[key] : [])
       .filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
+    return migrateEntryEvents(events, domains.getCatalog(id)?.all);
   }
   function readJournal(id, vars, cutoff = Infinity) {
     return readJournalAtKey(id, journalKeyFor(id), vars, cutoff);
@@ -16148,11 +16573,13 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     const key = journalKeyFor(id);
     if (key === undefined) throw new TypeError(`Domain ${id} has no journal key`);
     const events = readJournalAtKey(id, key, vars, floor);
-    for (const event of additions || []) {
+    for (const event of migrateEntryEvents(additions || [], domains.getCatalog(id)?.all)) {
       const next = { ...event, floor };
       if (!events.some(existing => JSON.stringify(existing) === JSON.stringify(next))) events.push(next);
     }
-    return { state: replay(id, events), patch: { [key]: events } };
+    const serialize = domains.getDescriptor(id)?.persistence?.serializeEvents;
+    const persisted = serialize ? serialize(events, domains.getCatalog(id)) : events;
+    return { state: replay(id, events), patch: { [key]: persisted } };
   }
   function journalKeys() {
     return [...new Set([resolveDomainJournalKey('creature'), ...domainStorageJournalKeys(storageRegistry),
@@ -16258,17 +16685,22 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const impactView = snapshot?.environment || snapshot;
   const currentImpactSiteKey = impactSiteKey(impactView?.location || snapshot?.location || snapshot);
   const currentSlot = impactView?.time?.totalSlots ?? snapshot?.time?.totalSlots;
-  const modes = Object.entries(poolModes || {});
+  const index = creatureJournalIndex(entries);
+  const canonical = id => index.get(id)?.codexId || id;
+  const modes = Object.entries(poolModes || {}).flatMap(([key, mode]) => {
+    const id = canonical(key);
+    return key !== id && Object.hasOwn(poolModes, id) ? [] : [[id, mode]];
+  });
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
   const { mutedSet, blacklistSet } = resolvePoolPolicy({
     mode: unlockedMode,
-    muted: mutedIds,
+    muted: Array.from(mutedIds || [], canonical),
     downweighted: modes.filter(([, mode]) => mode === 'down').map(([id]) => id),
-    unlocked: Object.keys(unlocked || {}),
+    unlocked: Object.keys(unlocked || {}).map(canonical),
     pinned: explicit
   });
-  const recent = new Set(scanPriorWindow(history, msgId, 3).flatMap(item => Array.isArray(item.creaturePicked) ? item.creaturePicked.filter(Boolean).map(String) : []));
+  const recent = new Set(scanPriorWindow(history, msgId, 3).flatMap(item => Array.isArray(item.creaturePicked) ? item.creaturePicked.filter(Boolean).map(canonical) : []));
   const poolGateMode = getCreaturePoolGateMode(snapshot || {});
   const { limit, label } = CREATURE_POOL_GATES[poolGateMode];
   const radarContext = creatureRadarContext(snapshot);
@@ -16293,9 +16725,8 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
     const poolMultiplier = poolBlock || !admission.poolEligible ? 0 : policyMultiplier * historyMultiplier;
-    const ids = new Set([entry.codexId, entry.id, entry.w3Id, entry.name].filter(Boolean));
     const matchedImpacts = impacts.filter(row => row?.domain === 'creature' && (row.subkind || 'monster') === 'monster'
-      && ids.has(row.entryId ?? row.targetName)
+      && canonical(row.entryId ?? row.targetName) === codexId
       && (row.siteKey == null || !currentImpactSiteKey || row.siteKey === currentImpactSiteKey)
       && (row.appliesAtSlot == null || currentSlot == null || row.appliesAtSlot === currentSlot));
     const impact = combineImpactWeights(matchedImpacts, { baseWeight: assessment.weight * poolMultiplier, localGatePassed: !poolBlock && assessment.weight > 0 });
@@ -16333,7 +16764,8 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   }
   const key = creatureSceneKey(snapshot);
   const turn = Number.isFinite(turnIndex) ? turnIndex : Number(msgId) || 0;
-  const residence = creatureResidence(history, msgId, turn, key);
+  const prior = creatureResidence(history, msgId, turn, key);
+  const residence = prior?.id ? { ...prior, id: canonical(prior.id) } : prior;
   const cycle = Math.floor(turn / COOLDOWN_TURNS);
   const locked = residence?.turn != null && turn >= residence.turn && (residence.id
     ? turn - residence.turn <= COOLDOWN_TURNS
@@ -16382,7 +16814,7 @@ function creatureCompanionSceneKey(snapshot={}) {
   const landmark=location.landmarkId||location.landmarkName||location.siteName||location.raw||'';
   return [location.regionId||'unknown',location.subRegionId||'',String(landmark).normalize('NFKC').trim().toLowerCase()].join('/');
 }
-function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
+function creatureCompanionCooldown(history,sceneKey,turnIndex,entryKeys){
   const rows=Array.isArray(history)?history:[], turn=Number(turnIndex);
   let remaining = 0;
   for (const floor of rows) {
@@ -16391,7 +16823,7 @@ function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
     const age = turn - Number(companion.turnIndex);
     if (!Number.isFinite(age) || age < 0) continue;
     if (companion.sceneKey === sceneKey) remaining = Math.max(remaining, poolCooldownRemaining(5, age));
-    if ((companion.refs || companion.pickedRefs || []).includes(entryId)) remaining = Math.max(remaining, poolCooldownRemaining(9, age));
+    if (entryKeys.some(key => (companion.refs || companion.pickedRefs || []).includes(key))) remaining = Math.max(remaining, poolCooldownRemaining(9, age));
   }
   return remaining;
 }
@@ -16534,6 +16966,8 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
   const env = radarContext?.env ?? readEnvironment(snapshot || {});
   const rows=entries.filter(e=>e&&e.admission?.channel==='companion').map(entry=>{
     const ref=entry.codexId||entry.w3Id||entry.id||entry.name;
+    const keys = [ref, ...entryLegacyKeys(entry)];
+    const mode = keys.map(key => policy.modes?.[key]).find(Boolean);
     const assessment = creatureCompanionGates(entry, site, env);
     const { named, geoMatched, siteFits, gates } = assessment;
     const locationFactor=geoMatched?(named?2.5:1):0;
@@ -16541,11 +16975,11 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
       : entry.xsmRuleError || entry.admission.reason === 'xsm_rule_error' ? 'xsm_rule_error'
       : entry.admission.poolEligible === false ? (entry.admission.reason || 'admission') : occupied?.has(entry) ? 'occupied'
       : !siteFits ? 'site' : !geoMatched ? 'geography'
-      : gates.slice(1).some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
-    const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);
+      : gates.slice(1).some(gate => !gate.ok) ? 'physical' : keys.some(key => policy.mutedIds?.includes(key)) || mode === 'mute' ? 'muted' : null;
+    const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, keys);
     const rarity=resolveEcologyRarityWeight(entry);
     const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : rarity <= 0 ? 'zero_weight' : null);
-    const policyFactor = poolModeMultiplier(policy.modes?.[ref]);
+    const policyFactor = poolModeMultiplier(mode);
     return {ref,entry,named,eligible:!reason,reason,probability:0,
       radarReadings: creatureRadarReadings(entry, radarContext, gates, assessment), radarProbabilityKnown: Boolean(radarContext?.hasSite),
       ...(audit && cooldownRemaining > 0 && { cooldownRemaining }),
@@ -16686,7 +17120,7 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
   const rotation = Math.floor((Number(time.totalDays ?? snapshot.totalDays) || 0) / 2);
   const seed = String(worldSeed ?? snapshot.seed ?? view.seed ?? '') + '|regional-ecology|' + location.regionId + '|' + location.subRegionId + '|' + rotation;
   const settled = ['city', 'sanctuary'].includes(getCreaturePoolGateMode({ ...snapshot, environment: { ...view, location } })) || creatureCompanionSite(snapshot).human;
-  const aliases = entry => [entry?.codexId, entry?.w3Id, entry?.id, entry?.name].filter(Boolean).map(String);
+  const aliases = entry => entry ? [entry.codexId, ...entryLegacyKeys(entry)].filter(Boolean) : [];
   const blocked = new Set([...selected, ...monsterEntries].flatMap(item => typeof item === 'object' ? aliases(item?.entry || item) : [String(item)]));
   const muted = new Set(mutedIds.map(String));
   const geo = getEffectiveGeo();
@@ -16980,19 +17414,20 @@ function buildCreatureEcologySlice(entry, snapshot, seed = '', allowedIndices = 
   return `生态动态切面（${context}）：可选生态池（14类）取${actions}；${camera}。供自由编排，勿强推事件/遭遇/解锁或泄密。`;
 }
 
-function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[],stateLabel='',ecologyState=''}={}) {
+function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[],localEventTokens=[],stateLabel='',ecologyState=''}={}) {
   const raw=[entry?.distantHook,entry?.remoteHook,entry?.fields?.['远景钩子']].find(value=>typeof value==='string' && value.trim()) || '';
   const fallback=(typeof entry?.silhouette==='string' && entry.silhouette.trim()) || (entry?.subkind === 'plant' ? '远处的植被间有一抹难辨的轮廓' : '远处有一道轮廓模糊的身影在视野边缘缓缓移动');
-  const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
-  const weather=String(weatherLabel||'');
+  const events = new Set([localEventNames, localEventTokens].flatMap(list => Array.isArray(list) || list instanceof Set ? [...list] : [])
+    .map(entryReferenceToken).filter(Boolean));
+  const weather=String(weatherLabel||'').normalize('NFKC');
   const state=String(stateLabel || ecologyState || '');
   const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
   let unconditional=null, weatherMatch=null, eventMatch=null;
   const candidates = { unconditional: [], weather: [], event: [] };
   for(const part of parts){
-    const match=/^在\s*(?:\[([^\]]+)\]|“([^”]+)”|「([^」]+)」|([^:：]+))\s*[:：]\s*(.+)$/.exec(part);
+    const match = entryHookBranch(part);
     if(!match){ if(!unconditional&&!/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
-    const condition=(match[1]||match[2]||match[3]||match[4]||'').trim(), text=match[5].trim();
+    const { condition, text } = match;
     if(!text||/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(text)||text.includes(entry?.name||'\u0000'))continue;
     const [conditionWeather, conditionState] = condition.split(/[·•]/).map(value => value.trim());
     const stateMatch = conditionState ? state.includes(conditionState) : false;
@@ -17036,7 +17471,7 @@ function hasCreatureApproachIntent(text, entry) {
   return input.split(/[。！？；\n，]/).some(clause => {
     if (/^(?:\/|[（(]\s*ooc)/i.test(clause.trim()) || negative.test(clause)) return false;
     if (!positive.test(clause)) return false;
-    if (entry?.name && clause.includes(entry.name)) return true;
+    if ([entry?.name, ...(entry?.aliases || [])].some(name => name && clause.includes(name))) return true;
     if (/遇敌|遭遇(?:魔物|敌人)|交战|攻击它|近处看看|揭晓/.test(clause)) return true;
     return /靠近|接近|走近|凑近|追踪|追查|跟踪|观察|查看|互动|交涉/.test(clause)
       && /身影|剪影|魔物|野兽|生物|怪物|它/.test(clause);
@@ -17235,8 +17670,7 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDr
 }
 
 function buildCreatureNearEvent(name, floor, entries = []) {
-  const key = String(name || '').normalize('NFKC').trim();
-  const entry = (entries || []).find(row => [row.name, ...(row.aliases || [])].some(alias => String(alias || '').normalize('NFKC') === key));
+  const entry = creatureDisclosureEntry(entries || [], name);
   return entry ? { op: 'near', id: entry.codexId, floor: Number(floor), imageUnmasked: true } : null;
 }
 function buildWorldAppearPrompt(candidates = [], hookCtx = {}) {
@@ -17313,7 +17747,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
 function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
     const { msgId, allowCollect: collect, chat = [], prefs = {} } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
-    const events = [...journalEvents];
+    const events = normalizeCreatureJournalEvents(journalEvents, state.entries);
     let journal = replayCreatureJournal(events, state.entries);
     const meet = entry => {
       if (!Number.isSafeInteger(msgId) || msgId < 0 || journal.encountered.has(entry.codexId)) return;
@@ -17859,6 +18293,150 @@ function buildAuthoringGuideText() {
   ].join('\n');
 }
 
+// ---- ambientFloraPool.js ----
+'use strict';
+function ambientFloraRole(entry) {
+  const fields = entry.fields || {};
+  // Disabled dossiers can have their admission downgraded to codex_only. They
+  // are still scenery, not a new codex entry or an inventory suffix.
+  const mode = fields['刷新模式'] || fields['入池策略'] || fields['调度模式'] || fields['生态定位'];
+  if (entry.admission?.channel === 'ambient_base' || /^(?:环境底色|基础底色)$/.test(String(mode || '').trim())) return 'pure';
+  if (/^(?:是|兼任|true|1)$/i.test(String(fields['兼任底色'] || '').trim()) || fields['环境底色'] === '兼任') return 'dual';
+  return null;
+}
+
+function ambientFloraSiteBiomes(site) {
+  const env = site.environment || site, loc = env.location || env;
+  // siteTags may include a whole region's river/forest. Prefer the player's
+  // explicit natural leaf; a road alone must still use the shared fallback.
+  const leaf = String(loc.safetyRaw || loc.raw || loc.siteName || '').split(/[-－·—>＞/／,，、;；]+/).at(-1);
+  const direct = poolAdmSiteBiomeIds({ raw: leaf });
+  if ([...direct].some(id => !['town', 'workshop', 'sanctum'].includes(id))) return direct;
+  const tags = Array.isArray(loc.tags) || loc.tags instanceof Set ? [...loc.tags] : Object.keys(loc.tags || {}).filter(tag => loc.tags[tag]);
+  return poolAdmSiteBiomeIds({ ...loc, raw: leaf, safetyRaw: '', ecology: env.ecology,
+    tags: [...tags, ...Object.keys(loc.microTags || {}).filter(tag => loc.microTags[tag])] });
+}
+
+function ambientFloraTerrainGate(entry, site, biomes = ambientFloraSiteBiomes(site)) {
+  const fields = entry.fields || {};
+  const terrain = entry.terrainTags ?? entry.rule?.terrainTags ?? entry.rule?.terrainText ?? fields['出现地貌'] ?? fields['栖息地貌'];
+  const requested = String(terrain ?? '').normalize('NFKC').split(/[、,;\n/+和及]/).map(s => s.trim())
+    .filter(s => s && !/^(无|不限|全地貌|无限制)$/.test(s));
+  const ids = entry.rule?.biomeIds || entry.biomeIds;
+  const tokens = entry.terrainTags == null && ids?.length ? ids : requested;
+  const required = [...new Set(tokens.map(biomeLexResolve).filter(Boolean))];
+  const unresolved = tokens.filter(token => !biomeLexResolve(token));
+  const ok = biomes.has('cave') ? required.includes('cave') : !tokens.length || required.some(id => biomes.has(id));
+  return { ok, requested, required, unresolved };
+}
+
+function ambientFloraHabitatKey(site, biomes) {
+  const env = site.environment || site, loc = env.location || env;
+  const outdoor = site.isOutdoor ?? site.outdoor ?? loc.isOutdoor ?? loc.outdoor;
+  if ((env.ecology?.gateMode ?? site.gateMode) !== 'wild' || outdoor !== true || loc.sanctuary || loc.landmark?.sanctuary) return '';
+  return [loc.regionId, loc.explicitSubRegionId || loc.subRegionId, [...biomes].sort().join(',')].join('/');
+}
+
+function ambientFloraIsResident(history, msgId, key) {
+  let last;
+  for (const row of history) {
+    if (!row?.snapshot || row.generated === false || row.msgId == null || (msgId != null && Number(row.msgId) >= msgId)) continue;
+    if (!last || Number(row.msgId) > Number(last.msgId)) last = row;
+  }
+  const prev = last?.snapshot?.environment || last?.snapshot;
+  return Boolean(prev && ambientFloraHabitatKey(prev, ambientFloraSiteBiomes(prev)) === key);
+}
+
+// Inspect the actual current disaster, not a forecast, a global candidate, or
+// the severity of unrelated weather. A positive named sky gate can opt in.
+function ambientFloraDisaster(env, special) {
+  const effect = env.weatherEffects?.find(item => item.kind === 'disaster');
+  const weather = env.weather || {};
+  const hit = special || env.special || effect || weather;
+  if ((hit.stage ?? env.disasterStage) === '平息') return null;
+  if (!env.hasDisaster && ![env.specialKind, hit.kind, hit.tier, weather.kind, weather.tier].includes('disaster')) return null;
+  const names = [hit.name, effect?.name, weather.specialName, weather.overrideBy, hit === weather && weather.label].filter(Boolean);
+  const traits = [...names, hit.summary, hit.entry?.summary, hit.entry?.fields?.['景象'], weather.summary, weather.label, weather.icon].join(' ');
+  return /焚|烈焰|火[灾墙海风]|野火|林火|燎原|焦土|焦黑|枯[死萎竭黑]|凋亡|毁灭|萎缩|冰封|冻[死裂灾]|霜|沙墙|沙暴|[毒死]霾|fire|burn|wither|blight|frost/i.test(traits)
+    ? names : null;
+}
+
+function ambientFloraKinTokens(entry) {
+  const fields = entry.fields || {};
+  const classification = entry.classification || fields['植物分类'] || '';
+  const [group, ...subtypes] = String(classification).normalize('NFKC').split(/[-—·/|~]+/);
+  const tokens = new Set();
+  for (const [i, field] of [group, ...subtypes, fields['科属'], entry.ecologyFamily].entries()) {
+    for (const word of String(field || '').normalize('NFKC').split(/[、,;\s/|()·-]+/)) {
+      if (!word || /^(?:无|不限|未知|暂无|植物|草本|乔木|木本|林木|树木|草本植物|魔法植物|基础植物)$/.test(word)) continue;
+      // A shared macro category is not kinship. E.g. different subclasses may
+      // still share a family prefix, while unrelated generic herbs do not.
+      if (i > 0) tokens.add(word);
+      const family = word.match(/^.+?[科属]/u)?.[0];
+      if (family) tokens.add(family);
+    }
+  }
+  return tokens;
+}
+
+function ambientFloraAffinity(entry, projected) {
+  if (!projected.length) return 1;
+  const tokens = ambientFloraKinTokens(entry);
+  return projected.some(row => row.entry.name !== entry.name && row.tokens.some(token => tokens.has(token))) ? 1.35 : 1;
+}
+
+function ambientFloraRender(draws, compact) {
+  if (!draws.length) return '';
+  const label = compact ? (draws.length === 1 ? '环境底色（随景勿标注）：' : draws.length === 2 ? '底色勿标注：' : '勿标：')
+    : '【环境底色】仅供自然带过环境风物时取用替代泛化套话，非剧情焦点无需每轮点名，严禁加『』或任何标签。\n';
+  const budget = compact ? 45 : 120;
+  const rows = draws.map(({ entry }) => ({
+    name: Array.from(entry.name.replace(/[<>『』\r\n]/g, '')),
+    feature: Array.from(ecologyPublicFeature(entry, { compact: true }).replace(/[『』]/g, ''))
+  }));
+  // Price the actual output. Prefer complete short phrases; shrink all rows
+  // together instead of dropping the tree when the last line would overflow.
+  const render = (limit, nameLimit) => label + rows.map(({ name, feature }) => {
+    const text = feature.slice(0, limit).join('').replace(/[；，,。;]$/, '');
+    const phrase = text.split(/[；，,。;]/)[0];
+    const brief = compact && phrase.length >= 6 ? phrase : text;
+    return name.slice(0, nameLimit).join('') + (brief ? `${compact ? '·' : '：'}${brief}` : '');
+  }).join(compact ? (rows.length > 2 ? ' ' : ' / ') : '；');
+  let limit = compact ? 10 : 36;
+  let text = render(limit);
+  while (limit > 0 && estimateTextTokens(text) > budget) text = render(--limit);
+  return estimateTextTokens(text) <= budget ? text : render(0, Math.floor((compact ? 22 : 44) / rows.length));
+}
+
+// A pure projection. The caller provides the same local gates and policy as for
+// regular plants, but no journal, cooldown, encounter roll, impacts or quota.
+function ambientFloraProjection(entries, site, { weightFor, seed, history = [], msgId, special }) {
+  const empty = { text: '', projected: [] };
+  if (!entries?.length) return empty;
+  const env = site.environment || site, time = env.time || site;
+  const biomes = ambientFloraSiteBiomes(site);
+  const key = ambientFloraHabitatKey(site, biomes);
+  if (!key) return empty;
+  const disaster = ambientFloraDisaster(env, special);
+  const herbs = [], trees = [], names = new Set();
+  for (const entry of entries) {
+    if (!entry?.name || names.has(entry.name) || !poolAdmissionAllows(entry) || entry.geoDenied || entry.admission?.reason === 'xsm_rule_error') continue;
+    const sky = entry.rule?.skyGroups;
+    if (disaster && !(Array.isArray(sky) && sky.some(group => Array.isArray(group) && group.some(atom => atom && !atom.not && disaster.includes(atom.value))))) continue;
+    const weight = weightFor(entry, biomes);
+    if (!Number.isFinite(weight) || weight <= 0) continue;
+    names.add(entry.name);
+    const tree = entry.fields?.['底色槽位'] === '树木' || /乔木|树|木本|林木/.test(entry.classification || entry.fields?.['植物分类']);
+    (tree ? trees : herbs).push({ entry, weight });
+  }
+  const salt = `${seed || env.seed || 'astaria'}|ambient-flora|${key}|${time.totalDays ?? time.day ?? time.totalSlots}|${time.periodId}`;
+  const draw = (rows, count, slot) => drawWithoutReplacement(rows, count, i => rand01(`${salt}|${slot}|${i}`)).draws;
+  const draws = [...draw(herbs, rand01(`${salt}|count`) < .5 ? 1 : 2, 'herb'), ...draw(trees, 1, 'tree')];
+  if (!draws.length) return empty;
+  return { text: ambientFloraRender(draws, ambientFloraIsResident(history, msgId, key)),
+    projected: draws.map(({ entry }) => ({ entry, tokens: [...ambientFloraKinTokens(entry)] })) };
+}
+
 // ---- floraMaterialPool.js ----
 'use strict';
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
@@ -17880,7 +18458,7 @@ function floraMaterialSplit(value) {
 }
 function floraMaterialIsNone(value) { return !value || /^(?:无|不限|全地貌|全大陆|大陆任意|全年|全年皆可|无限制)$/.test(floraMaterialText(value)); }
 function floraMaterialEntryId(entry, domain) {
-  return String(entry?.entryId ?? entry?.w3Id ?? entry?.id ?? entry?.codexId ?? entry?.sourceKey
+  return String(entry?.stableId ?? entry?.entryId ?? entry?.w3Id ?? entry?.id ?? entry?.codexId ?? entry?.sourceKey
     ?? `${domain}:${entry?.name ?? ''}`);
 }
 function floraMaterialEntryName(entry) {
@@ -17914,7 +18492,7 @@ function floraMaterialCatalogRows(catalogs, domain) {
     : [source.materials, source.material, source.materialCatalog,
       source.material?.all, source.materialCatalog?.all];
   const direct = values.flatMap(floraMaterialRows);
-  if (direct.length) return direct;
+  if (direct.length || (Array.isArray(source.ambientPlants) && !Array.isArray(source.all))) return direct;
   if (Array.isArray(source)) return source.filter(entry => floraMaterialDomain(entry) === domain);
   return floraMaterialRows(source).filter(entry => floraMaterialDomain(entry) === domain);
 }
@@ -17947,7 +18525,7 @@ function floraMaterialNormalizeSite(site = {}) {
     month: Number(time.month ?? site.month),
     periodId: time.periodId ?? site.periodId ?? null,
     totalSlots: Number(time.totalSlots ?? site.totalSlots),
-    outdoor: site.isOutdoor ?? location.isOutdoor,
+    outdoor: site.isOutdoor ?? location.isOutdoor ?? location.outdoor,
     gateMode: environment.ecology?.gateMode ?? site.gateMode ?? null,
     raw: location.raw ?? site.raw ?? location.siteName ?? site.siteName ?? '',
   };
@@ -18012,7 +18590,7 @@ function floraMaterialTerrainGate(entry, site) {
   const ok = !unresolved.length && [...required].some(tag => site.tags.has(tag));
   return { ok, requested, required: [...required], unresolved };
 }
-function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant' || entry.domain === 'plant', localNames = [] } = {}) {
+function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant' || entry.domain === 'plant', localNames = [], ambientBiomes } = {}) {
   const normalizedSite = floraMaterialNormalizeSite(site);
   const v2 = entry.geoScope?.declared;
   const geo = floraMaterialGeoGate(entry, normalizedSite, v2);
@@ -18026,8 +18604,9 @@ function floraMaterialEntryGate(entry, site, { plant = entry.subkind === 'plant'
   const periodSpec = !Object.hasOwn(authored, 'periods') && authored.periodSpec?.declared ? authored.periodSpec
     : poolAdmPeriods(periodValue, { legacy: !plant && !v2 && !Object.hasOwn(authored,'periods') });
   const periodGate = { restricted: !!periodSpec.allowedPeriods.length, values: new Set(periodSpec.allowedPeriods), valid: periodSpec.valid };
-  const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
-  const softTerrain = plant || v2;
+  const ambient = Boolean(ambientBiomes) || entry.admission?.channel === 'ambient_base';
+  const rawTerrain = ambient ? ambientFloraTerrainGate(entry, site, ambientBiomes) : floraMaterialTerrainGate(entry, normalizedSite);
+  const softTerrain = !ambient && (plant || v2);
   const terrain = { ...rawTerrain, ok: softTerrain || rawTerrain.ok, affinityMatched: rawTerrain.ok, hardGate: !softTerrain };
   const sky = authored.skyGroups;
   const skyOk = sky == null || (Array.isArray(sky) && sky.every(group => Array.isArray(group) && group.every(atom => atom && typeof atom.value === 'string'))
@@ -18059,18 +18638,44 @@ function floraMaterialPolicyAllowsSource(entry, policy, source) {
   if (policy?.allowSourceDrops === true || policy?.sourceCreatureSatisfied === true) return true;
   const sourceId = floraMaterialEntryId(source, 'creature'), sourceName = floraMaterialEntryName(source);
   const allowed = floraMaterialPolicySet(policy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures');
-  if (allowed.has(sourceId) || allowed.has(sourceName)) return true;
+  if (allowed.has(sourceId) || allowed.has(sourceName) || (source.code && allowed.has(source.code)) || entryLegacyKeys(source).some(key => allowed.has(key))) return true;
   for (const key of ['sourceCreatureSatisfied', 'isSourceCreatureSatisfied', 'sourceUnlocked']) {
     if (typeof policy?.[key] === 'function' && policy[key](source, entry) === true) return true;
   }
   return false;
 }
-function floraMaterialResolveSource(entry, catalogs) {
-  const sourceName = floraMaterialDisplayText(entry?.sourceCreature ?? floraMaterialField(entry, '来源生物'));
-  if (!sourceName) return { name: null, entry: null };
-  const sourceRows = [...floraMaterialRows(catalogs?.creatures), ...floraMaterialRows(catalogs?.creature), ...floraMaterialRows(catalogs?.monsters)];
-  const source = sourceRows.find(candidate => floraMaterialEntryName(candidate) === sourceName);
-  return { name: sourceName, entry: source || null };
+function floraMaterialResolveSource(entry, catalogs, policy) {
+  const refs = floraMaterialSplit(entry?.sourceCreature || floraMaterialField(entry, '来源生物'))
+    .map(entryReferenceToken).filter(token => !floraMaterialIsNone(token));
+  if (!refs.length) return { name: null, entry: null, blocked: false };
+  const creatures = [...new Set([catalogs?.creatures, catalogs?.creature, catalogs?.monsters].flatMap(floraMaterialRows))]
+    .filter(candidate => candidate && candidate.subkind !== 'plant');
+  let first;
+  for (const ref of refs) {
+    const source = resolveEntryReference(creatures, ref);
+    const name = source ? floraMaterialEntryName(source) : ref;
+    // A legacy name can still be satisfied by policy without an installed
+    // creature catalog. A missing/ambiguous numbered target cannot.
+    const blocked = (!source && entryLooksLikeId(ref)) || !floraMaterialPolicyAllowsSource(entry, policy, source || { name });
+    if (!blocked) return { name, entry: source, blocked };
+    first ??= { name, entry: source, blocked };
+  }
+  return first;
+}
+
+function floraMaterialLocalAdmission(entry, domain, { catalogs, site, policy, localNames, mutedSet }, ambientBiomes) {
+  const id = floraMaterialEntryId(entry, domain);
+  const source = floraMaterialResolveSource(entry, catalogs, policy);
+  const keys = [id, ...entryLegacyKeys(entry)];
+  const mode = keys.map(key => policy.modes?.[key]).find(value => value != null);
+  const muted = mode === 'mute' || keys.some(key => mutedSet.has(key));
+  const directExclusive = entry.exclusive === true || /^(?:是|true|专属)/i.test(floraMaterialDisplayText(floraMaterialField(entry, '专属')));
+  const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
+  const gate = floraMaterialEntryGate(entry, site, { plant: domain === 'plant', localNames, ambientBiomes });
+  const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * poolModeMultiplier(mode);
+  const localGatePassed = entry.admission?.channel !== 'codex_only' && entry.admission?.reason !== 'xsm_rule_error'
+    && gate.ok && !source.blocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
+  return { id, source, sourceBlocked: source.blocked, muted, exclusiveBlocked, gate, policyMultiplier, localGatePassed };
 }
 function floraMaterialImpactRows(impacts, entry, domain) {
   const id = floraMaterialEntryId(entry, domain), name = floraMaterialEntryName(entry);
@@ -18078,7 +18683,8 @@ function floraMaterialImpactRows(impacts, entry, domain) {
     if (!row || !['material', 'plant', 'creature'].includes(row.domain)) return false;
     const rowDomain = row.subkind === 'plant' || row.domain === 'plant' ? 'plant' : row.domain;
     if (rowDomain !== domain) return false;
-    return row.entryId === id || row.targetName === name || row.name === name;
+    if (row.entryId != null) return row.entryId === id || row.entryId === entry.legacyW3Id;
+    return row.targetName === name || row.name === name;
   });
 }
 function floraMaterialPlantRarity(entry, authoredRule = entry.rule) {
@@ -18159,7 +18765,7 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
   const excluded = options.excluded || new Set();
   const rows = [];
   for (const entry of floraMaterialRows(entries)) {
-    if (!entry || entry.disabled || entry.geoDenied || (entry.role && entry.role !== 'entry') || (entry.subkind && entry.subkind !== 'plant')
+    if (!entry || entry.ambientRole === 'pure' || entry.admission?.channel === 'ambient_base' || entry.disabled || entry.geoDenied || (entry.role && entry.role !== 'entry') || (entry.subkind && entry.subkind !== 'plant')
       || entry.admission?.wikiEligible === false || entry.admission?.reason === 'xsm_rule_error'
       || (!options.occultEnabled && (entry.occultExclusive || entry.w3?.occultExclusive))) continue;
     const id = floraMaterialEntryId(entry, 'plant');
@@ -18173,10 +18779,8 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
     const outskirtsTag = !regionalGate && commissionRange
       ? floraMaterialMatchCommissionOutskirts(entry, site, commissionRange, { plant: true, localNames: options.localNames || [] })
       : null;
-    const source = floraMaterialResolveSource(entry, catalogs);
-    const sourceBlocked = typeof options.sourceBlocked === 'function'
-      ? options.sourceBlocked(entry, source)
-      : Boolean(source.name) && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name });
+    const source = floraMaterialResolveSource(entry, catalogs, policy);
+    const sourceBlocked = typeof options.sourceBlocked === 'function' ? options.sourceBlocked(entry, source) : source.blocked;
     if ((!regionalGate && !outskirtsTag) || sourceBlocked) continue;
     const rarity = floraMaterialPlantRarity(entry);
     const multiplier = Number(options.weightMultiplier?.[id] ?? options.weightMultiplier ?? 1);
@@ -18221,8 +18825,7 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
     const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
     const definition = String(floraMaterialField(entry, '核心定义') || '');
     if (!guaranteedIds.has(id) && (/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition))) continue;
-    const source = floraMaterialResolveSource(entry, catalogs);
-    if (source.name && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name })) continue;
+    if (floraMaterialResolveSource(entry, catalogs, policy).blocked) continue;
     const gate = floraMaterialEntryGate(entry, site, { plant: false, localNames: options.localNames || [] });
     const regionalGate = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk
       && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false);
@@ -18245,7 +18848,7 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
 function parseW3ResourceEntries(rows) {
   const source = rows?.entries && typeof rows.entries !== 'function' ? rows.entries : rows;
   const list = expandWorldbookPackRows(Object.values(source || {}));
-  const plants = [], materials = [];
+  const plants = [], materials = [], ambientPlants = [];
   for (const raw of list) {
     const classification = classifyWorldbookEntry(raw);
     const domain = classification?.subkind === 'plant' ? 'plant' : classification?.domain;
@@ -18256,8 +18859,9 @@ function parseW3ResourceEntries(rows) {
     // Explicit resource protocols need not duplicate their gates as W3 dossier lines.
     const dossier = w3ReadDossier(raw);
     const explicit = natural.split.hasNatural || Object.keys(legacy).length > 0;
-    if (!dossier.w3 && !explicit) continue;
+    if (!dossier.w3 && !explicit && !(domain === 'plant' && ambientFloraRole(dossier))) continue;
     const entry = w3ReadEntity(raw, classification, dossier.w3 ? dossier : { ...dossier, w3: true });
+    entry.id = entry.entryId = entry.stableId;
     const legacyWeight = poolAdmResourceWeight(legacy.baseWeight) ?? poolAdmResourceWeight(legacy['稀有权重']);
     const authored = mergeThreeLayerRules(entry.rule, { ...legacy, ...(legacyWeight !== undefined ? { baseWeight: legacyWeight } : {}) }, natural);
     const rule = authored.rule;
@@ -18282,15 +18886,20 @@ function parseW3ResourceEntries(rows) {
       const fragments = [['definition', '核心定义'], ['appearance', '外观特征'], ['growth', '获取与生长环境']]
         .flatMap(([key, label]) => entry.fields[label] ? [{ key, label, text: entry.fields[label] }] : []);
       Object.assign(entry, floraMaterialPlantRarity(entry, rule), { fragments: [...fragments, ...usage] });
-      plants.push(entry);
+      const role = ambientFloraRole(entry);
+      if (role) {
+        entry.ambientRole = role;
+        ambientPlants.push(entry);
+      }
+      if (role !== 'pure') plants.push(entry);
     } else if (entry.domain === 'material') {
       if (usage.length) entry.fragments = usage;
       materials.push(entry);
     }
   }
-  return { all: [...plants, ...materials], plants, materials,
-    enabled: [...plants, ...materials].filter(entry => !entry.disabled),
-    byId: Object.fromEntries([...plants, ...materials].map(entry => [entry.id, entry])) };
+  const all = [...plants, ...materials];
+  return { all, plants, materials, ambientPlants, enabled: all.filter(entry => !entry.disabled),
+    byId: Object.fromEntries(all.map(entry => [entry.id, entry])) };
 }
 
 const FLORA_PLANT_APPROACH_VERB_RE = /靠近|接近|走近|凑近|上前|近前|细看|仔细(?:查看|观察|辨认|打量)|查看|观察|辨认|拨开|采摘|采集|采下|采收|摘下|摘取|摘走|去摘|伸手摘|拔起|拔下|挖出|挖取|折下|剪取|剪下|收入囊中|收进(?:背包|行囊)/u;
@@ -18438,7 +19047,7 @@ function createMaterialDomain() {
         ...(!invOnly && plantOn ? (evalResult?.plantDisclosures || []).flatMap(({ entryId, key }) =>
           Object.hasOwn(journalState?.sectionFloors?.[entryId] || {}, key) ? [] : [{ ...record(entryId), op: 'booksInfo', key }]) : [])];
     },
-    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, journalState, journalEvents = [], history = [], upstream = {} }) {
+    evaluate({ envView, catalog, poolPolicy = {}, turnCtx, signalCtx, snapshot, journalState, journalEvents = [], history = [], upstream = {} }) {
       const plantOn = poolPolicy.plantEnabled !== false;
       const materialOn = poolPolicy.materialEnabled !== false;
       const site = { environment: envView, regionId: envView.location?.regionId, subRegionId: envView.location?.subRegionId,
@@ -18472,15 +19081,20 @@ function createMaterialDomain() {
       const creatureCatalog = floraMaterialRows(upstream.creature?.catalog || signalCtx?.creatureCatalog || catalog?.creatures);
       const pickedCreatureIds = [creatureOutput.pickedId, creatureOutput.revealedId, ...(creatureOutput.revealedIds || []), ...(signalCtx?.creaturePickedIds || [])].filter(Boolean);
       const upstreamKnown = pickedCreatureIds.flatMap(id => {
-        const row = creatureCatalog.find(entry => entry.codexId === id || entry.id === id || entry.name === id);
-        return row ? [floraMaterialEntryId(row, 'creature'), floraMaterialEntryName(row)] : [String(id)];
+        const row = resolveEntryReference(creatureCatalog, id);
+        return row ? [floraMaterialEntryId(row, 'creature')] : [String(id)];
       });
+      const current = snapshot || signalCtx?.snapshot;
+      const special = (current?.currentSubRegion || current?.currentRegion)?.special ?? envView.special;
       const resources = buildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
+        special, history, msgId: turnCtx?.msgId, seed: envView.seed || turnCtx?.seed,
         resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [],
         policy: { ...poolPolicy, plantEnabled: plantOn, materialEnabled: materialOn,
           satisfiedSourceCreatures: [...floraMaterialPolicySet(poolPolicy, 'satisfiedSourceCreatures', 'sourceCreatureIds', 'unlockedCreatureIds', 'unlockedSources', 'knownCreatures'), ...upstreamKnown] },
-        localNames: [envView.weather?.specialName, signalCtx?.signals?.phenomenon?.name,
+        localNames: [envView.weather?.specialName, special?.stage !== '平息' && special?.name,
+          ...(!special && envView.disasterStage !== '平息' ? (envView.weatherEffects || []).filter(hit => hit.kind === 'disaster').map(hit => hit.name) : []),
+          signalCtx?.signals?.phenomenon?.name,
           ...(signalCtx?.activeImpacts || []).map(item=>item.sourceName)].filter(Boolean) });
       const regionalMaterialCapsule = materialOn
         ? floraMaterialBuildRegionalMaterialCapsule(catalog, site)
@@ -18525,35 +19139,39 @@ function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
   return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
 }
 function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [],
-  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false } = {}) {
+  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false, seed, history, msgId, special } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
   const siteKey = impactSiteKey(rawSite.environment?.location || rawSite);
   const empty = (reason = null) => ({ regionId:site.regionId, subRegionId:site.subRegionId, slot,
     plants:[], materials:[], all:[], candidates:[], rows:[], eligibleCounts:{plant:0,material:0}, guaranteedRefs:[], deliveredRefs:[],
     totalWeight:0, plantPoolSummary:{ randomPoolCount:0, totalWeight:0, wildAppearChance:0, eligibleCount:0, guaranteedCount:0 },
-    empty:true, reason, tokenCount:0, promptText:'' });
+    empty:true, reason, tokenCount:0, promptText:'', ambientText:'' });
   const plantOn = policy.plantEnabled !== false;
   const materialOn = policy.materialEnabled !== false;
   if (policy.enabled === false || policy.resourcesEnabled === false || (!plantOn && !materialOn)) return empty('disabled');
   if (!site.regionId) return empty('location-missing');
   const rows = [], withheld = new Set([...nearIds, ...seenIds]);
+  const admission = { catalogs, site: rawSite, policy, localNames,
+    mutedSet: floraMaterialPolicySet(policy, 'muted', 'mutedIds', 'excluded', 'excludedIds') };
+  const ambient = ambientFloraProjection(plantOn && catalogs.ambientPlants, rawSite, {
+    seed, history, msgId, special,
+    weightFor(entry, biomes) {
+      if (!occultEnabled && (entry.occultExclusive || entry.w3?.occultExclusive)) return 0;
+      const { localGatePassed, policyMultiplier } = floraMaterialLocalAdmission(entry, 'plant', admission, biomes);
+      return localGatePassed ? (entry.baseWeight ?? floraMaterialPlantRarity(entry).baseWeight) * policyMultiplier : 0;
+    }
+  });
   const wildAppearChance = plantOn && site.outdoor === true && site.gateMode === 'wild' && !resourceIntent ? FLORA_MATERIAL_WILD_APPEAR_CHANCE : 0;
   for (const domain of ['plant', 'material']) {
     if (domain === 'plant' && !plantOn) continue;
     if (domain === 'material' && !materialOn) continue;
     for (const entry of floraMaterialCatalogRows(catalogs, domain)) {
       if (!entry || entry.role && entry.role !== 'entry' || entry.disabled || entry.meta || entry.role === 'meta' || entry.role === 'occultMeta') continue;
+      if (entry.ambientRole === 'pure' || entry.admission?.channel === 'ambient_base') continue;
       const name = floraMaterialEntryName(entry); if (!name) continue;
-      const id = floraMaterialEntryId(entry, domain);
-      const source = floraMaterialResolveSource(entry, catalogs);
-      const sourceBlocked = Boolean(source.name) && !floraMaterialPolicyAllowsSource(entry, policy, source.entry || { name: source.name });
-      const mutedSet = floraMaterialPolicySet(policy, 'muted', 'mutedIds', 'excluded', 'excludedIds');
-      const mode = policy?.modes?.[id] ?? policy?.modes?.[name];
-      const muted = mutedSet.has(id) || mutedSet.has(name) || mode === 'mute';
-      const gate = floraMaterialEntryGate(entry, rawSite, { plant: domain === 'plant', localNames });
-      const directExclusive = entry.exclusive === true || /^(?:是|true|专属)/i.test(floraMaterialDisplayText(floraMaterialField(entry, '专属')));
-      const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
+      const { id, source, sourceBlocked, muted, exclusiveBlocked, gate, policyMultiplier, localGatePassed } =
+        floraMaterialLocalAdmission(entry, domain, admission);
       const impactRows = floraMaterialImpactRows(impacts, entry, domain).filter(row =>
         row.siteKey === siteKey && row.appliesAtSlot === slot && row.localGatePassed !== false);
       const plant = domain === 'plant';
@@ -18563,25 +19181,23 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
         .map(poolAdmResourceWeight).find(weight => weight !== undefined)
         ?? ECOLOGY_FREQUENCY_BASE[normalizeCreatureRarity(entry.frequency ?? floraMaterialField(entry, '生态频率'))]
         ?? averageGradeWeight(entry.grade ?? floraMaterialField(entry, '品质与层级')) ?? 1;
-      const modeMultiplier = poolModeMultiplier(mode);
-      const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
-      const localGatePassed = entry.admission?.channel !== 'codex_only' && entry.admission?.reason !== 'xsm_rule_error'
-        && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
       const impact = combineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
       const { requested = [], required = [], unresolved = [], affinityMatched: matched, hardGate } = gate.terrain;
       // Same weights as biomeLexAffinity, using the resource terrain matcher (which also knows resource-only tags).
       const requiredLabels = [...new Set(required.map(tag => GEO_BIOME_LABELS[biomeLexResolve(tag)]).filter(Boolean))];
       const terrainAffinity = { matched, requested, required, requiredLabels, unresolved,
         multiplier: hardGate || !requested.length ? 1 : matched ? 1.5 : .75 };
-      const weight = localGatePassed ? impact.weight * policyMultiplier * terrainAffinity.multiplier : 0;
+      const localWeight = localGatePassed ? impact.weight * policyMultiplier * terrainAffinity.multiplier : 0;
       const sources = impactRows.filter(row => row.guaranteed && row.sourceName && row.sourceId)
         .map(({sourceName,sourceId})=>({sourceName,sourceId}));
       const channel = entry.admission?.channel ?? (plant ? 'plant_pool' : 'impact_only');
       const guaranteed = (channel === 'impact_only' || plant && channel === 'plant_pool') && sources.length > 0;
       const occultAllowed = occultEnabled || !(entry.occultExclusive || entry.w3?.occultExclusive);
-      const guaranteedEffective = guaranteed && weight > 0 && (!plant || occultAllowed);
+      const guaranteedEffective = guaranteed && localWeight > 0 && (!plant || occultAllowed);
       const randomPoolEligible = plant && channel === 'plant_pool' && entry.admission?.poolEligible !== false
-        && weight > 0 && !guaranteedEffective && !withheld.has(id) && occultAllowed;
+        && localWeight > 0 && !guaranteedEffective && !withheld.has(id) && occultAllowed;
+      const kinAffinity = randomPoolEligible ? ambientFloraAffinity(entry, ambient.projected) : 1;
+      const weight = localWeight * kinAffinity;
       const ref = {domain:domain==='plant'?'creature':'material',...(domain==='plant'?{subkind:'plant'}:{}),entryId:id};
       const classification = entry.classification ?? (floraMaterialField(entry, domain === 'plant' ? '植物分类' : '材料分类') || entry.category || '');
       rows.push({ domain: domain === 'plant' ? 'creature' : 'material', subkind: domain === 'plant' ? 'plant' : undefined,
@@ -18593,7 +19209,7 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
         distantHook: [entry.distantHook, floraMaterialField(entry, '远景钩子')].map(floraMaterialDisplayText).find(Boolean) || '',
         weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         ...rarity,
-        ...(plant ? { randomPoolEligible, wildAppearChance, poolShare: 0, probability: 0,
+        ...(plant ? { randomPoolEligible, kinAffinity, wildAppearChance, poolShare: 0, probability: 0,
           probabilityReason: guaranteedEffective ? 'impact_guaranteed' : !randomPoolEligible ? 'not_in_random_pool'
             : wildAppearChance > 0 ? 'wild_random' : 'wild_gate_closed' } : {}),
         guaranteed, guaranteedEffective, localGatePassed, active: weight > 0,
@@ -18617,7 +19233,7 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
   const totalWeight = selected.reduce((sum,row)=>sum+row.weight,0);
   return { regionId:site.regionId, subRegionId:site.subRegionId, slot, plants, materials,
     all:selected, candidates:selected, rows, eligibleCounts, guaranteedRefs, deliveredRefs:[], totalWeight, plantPoolSummary,
-    empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'' };
+    empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'', ambientText: ambient.text };
 }
 
 // ---- authoringRegistry.js ----
@@ -18826,8 +19442,12 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function meta(id){id=canonical(id);requireAvailable(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
   const hasError=ds=>ds.some(d=>d.severity==='error');
-  const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
-  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?parseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
+  const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}:${d.token || ''}`,d])).values()].sort((a,b)=>a.line-b.line);
+  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?parseResource(raw):parsePhenomenaEntries([raw])[0];}
+  function parseResource(raw) {
+    const catalog = parseW3ResourceEntries([raw]);
+    return catalog.all[0] || catalog.ambientPlants?.[0];
+  }
   function rawSource(id,raw){
     if(raw?.sourceEntry)return raw.sourceEntry;if(raw?.rawEntry)return raw.rawEntry;
     const direct=getLoreAuthorSource(raw);if(direct)return direct;
@@ -18856,7 +19476,8 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const merged=mergeThreeLayerRules({},canonicalLegacy,natural),sources={};
     const leaves=(o,path=[])=>Object.entries(o||{}).forEach(([k,v])=>{const p=[...path,k];if(v&&typeof v==='object'&&!Array.isArray(v))leaves(v,p);else sources[p.join('.')]={layer:2,line:split.legacyBlocks[0]?.line??null};});
     leaves(canonicalLegacy);for(const [p,s] of Object.entries(xsmYamlLeafRecords(natural)))sources[p]={layer:3,line:s.line};
-    const diagnostics=uniqueDiagnostics([...merged.diagnostics,...entry?.diagnostics||[],...(malformed?[{code:'INVALID_LEGACY_BLOCK',severity:'error',line:split.legacyBlocks[0]?.line??sourceContent.slice(0,sourceContent.search(expectedHeader)).split('\n').length,fieldPath:'旧式规则',message:'旧规则块不能安全解码或重复声明。',suggestion:'核对协议头及 JSON，或显式删除有问题的旧块。'}]:[])]);
+    const refs = entry ? entryCatalogDiagnostics(getCatalog, { domain: id, entry }) : [];
+    const diagnostics=uniqueDiagnostics([...merged.diagnostics,...entry?.diagnostics||[],...refs,...(malformed?[{code:'INVALID_LEGACY_BLOCK',severity:'error',line:split.legacyBlocks[0]?.line??sourceContent.slice(0,sourceContent.search(expectedHeader)).split('\n').length,fieldPath:'旧式规则',message:'旧规则块不能安全解码或重复声明。',suggestion:'核对协议头及 JSON，或显式删除有问题的旧块。'}]:[])]);
     return {entry,...(raw._isPackedBlock?{sourceEntry:raw}:{}),sourceContent,narrativeContent:stripWorkshopMeta(split.narrativeBody),explicitRule:merged.rule,sources,sourceFormat:split.hasNatural?(hasLegacy?'mixed':'yaml'):hasLegacy?'ejs':'plain',diagnostics};
   }
   function preview(id,form){
@@ -19115,8 +19736,8 @@ function parseBookEntries(rows) {
     const { name, sourceKey } = classification;
     const meta = key => bookHeader?.[key] ?? raw._packMetadata?.find(item => item.key === key)?.value ?? fields[key] ?? '';
     const sourceWorld = String(raw._world ?? raw.world ?? raw.book ?? '');
-    const rawId = String(meta('编号') || '').trim();
-    const id = rawId || bookCatalogFallbackId(name, sourceWorld);
+    const identity = entryIdentity('book', { _packCode: raw._packCode ?? meta('编号'), content: raw.content }, name, `book:book:${sourceKey}`);
+    const id = identity.code || bookCatalogFallbackId(name, sourceWorld);
     const disabled = raw.disable === true || raw.disabled === true || raw.enabled === false
       || /^(?:停用|禁用|关闭|false|disabled)$/iu.test(meta('状态'));
     const category = fields['书籍分类'] ?? '';
@@ -19147,7 +19768,7 @@ function parseBookEntries(rows) {
       .filter(Boolean);
     const imageUrls = extractImageUrls([...headerImageLines, raw.content || ''].join('\n'));
     entries.push(rememberLoreAuthorSource({
-      id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
+      ...identity, id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
       domain: 'book', subkind: 'book', name, title: readWorldbookRowTitle(raw),
       aliases: bookCatalogTerms(meta('外号')).filter(alias => alias !== name),
       relatedTerms: bookCatalogTerms(fields['关联词']), enabled: !disabled, disabled,
@@ -19435,12 +20056,16 @@ function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v =>
   return `首次阅读收获：${gain}（未实际翻阅勿用；严禁越权直写宿主 stat_data 变量）`;
 }
 
+function bookPoolReadApplied(entry, journalState) {
+  const applied = journalState?.readApplied;
+  return Boolean(applied && entryLegacyKeys(entry).some(id => Object.hasOwn(applied, id) && applied[id]));
+}
+
 function bookPoolIsEntryOwned(entry, { journalState, inventoryItems } = {}) {
   if (!entry || !entry.id) return false;
-  const id = String(entry.id);
-  if (journalState && (
-    journalState.acquired?.[id]
-    || journalState.unlocked?.[id]
+  if (journalState && entryLegacyKeys(entry).some(id =>
+    (Object.hasOwn(journalState.acquired || {}, id) && journalState.acquired[id])
+    || (Object.hasOwn(journalState.unlocked || {}, id) && journalState.unlocked[id])
     || (Array.isArray(journalState.seen) && journalState.seen.includes(id))
   )) {
     return true;
@@ -19468,12 +20093,13 @@ function bookPoolParseReadTags(rawText, catalog) {
     : (Array.isArray(catalog?.books) ? catalog.books : (Array.isArray(catalog?.all) ? catalog.all : []));
   const eligible = rows.filter(bookPoolIsEntryReadEligibleType);
   if (!eligible.length) return [];
-  const byNorm = new Map();
+  const byNorm = new Map(eligible.map(entry => [bookPoolNormalizeTitleKey(entry.name), entry]));
+  const names = new Set(byNorm.keys());
   for (const entry of eligible) {
-    const keys = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
-    for (const key of keys) {
-      const norm = bookPoolNormalizeTitleKey(key);
-      if (norm && !byNorm.has(norm)) byNorm.set(norm, entry);
+    for (const alias of entry.aliases || []) {
+      const norm = bookPoolNormalizeTitleKey(alias);
+      if (!norm || names.has(norm)) continue;
+      byNorm.set(norm, byNorm.has(norm) && byNorm.get(norm) !== entry ? null : entry);
     }
   }
   if (!byNorm.size) return [];
@@ -19518,12 +20144,18 @@ function bookPoolParseReadTags(rawText, catalog) {
 
 function bookPoolFindEntry(catalog, intent) {
   if (!catalog || !intent) return null;
-  const all = Array.isArray(catalog.books) ? catalog.books : [];
-  const keys = [intent.entryId, intent.id, intent.codexId, intent.name].filter(Boolean).map(String);
+  const all = Array.isArray(catalog) ? catalog : catalog.books || catalog.all || [];
+  const keys = [intent.stableId, intent.entryId, intent.id, intent.codexId, intent.name].filter(Boolean).map(String);
   for (const key of keys) {
-    if (catalog.byId?.[key]) return catalog.byId[key];
-    const hit = all.find(entry => entry && (entry.id === key || entry.codexId === key || entry.name === key));
+    if (Object.hasOwn(catalog.byId || {}, key)) return catalog.byId[key];
+    const hit = all.find(entry => entry && (entry.stableId === key || entry.id === key || entry.codexId === key))
+      || all.find(entry => entry?.name === key);
     if (hit) return hit;
+    // A previously unnumbered book may have received its first code at the same time as a rename.
+    const autoId = /^book_auto_[0-9a-f]{8}$/.test(key);
+    const legacy = all.filter(entry => entry && (entryLegacyKeys(entry).includes(key)
+      || (autoId && [entry.name, ...(entry.aliases || [])].some(name => bookCatalogFallbackId(name, entry.sourceWorld) === key))));
+    if (legacy.length === 1) return legacy[0];
   }
   return null;
 }
@@ -19558,7 +20190,7 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
   const contentMode = bookCatalogContentMode(entry);
   const chapterLine = contentMode === 'fixed_canon' ? bookPoolChapterTitlesLine(entry, scalar) : '';
   const isOwned = bookPoolIsEntryOwned(entry, { journalState, inventoryItems });
-  const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
+  const alreadyRead = bookPoolReadApplied(entry, journalState);
   const gainLine = isOwned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
   // Keep the marker on the rendered card: budget trials and final wrapping see the same authorized subset.
   const readable = !rank.referenceOnly || isOwned;
@@ -19650,7 +20282,7 @@ function bookPoolComposeShopIntentResult({
       if (chapterLine) lines.push(`章节目录（仅作翻阅锚点）：${chapterLine}`);
     }
     if (bookCatalogHasReadingGain(entry)) {
-      const alreadyRead = Boolean(journalState?.readApplied?.[entry.id]);
+      const alreadyRead = bookPoolReadApplied(entry, journalState);
       const gainLine = bookPoolFormatReadingGainLine(entry, alreadyRead);
       if (gainLine) {
         lines.push(gainLine);
@@ -19680,27 +20312,33 @@ function createBookJournalPersistence() {
     storageMode: 'namespaced',
     journalKey: BOOK_JOURNAL_KEY,
     initialState: () => ({ seen: [], unlocked: {}, acquired: {}, readApplied: {} }),
-    journalReducer: (state, event) => {
+    // Only the wire format needs the short compatibility ID. Do not duplicate events or lose missing DLCs.
+    serializeEvents: (events, catalog) => events.map(event => {
+      if (!event || (event.domain && event.domain !== 'book')) return event;
+      const entry = bookPoolFindEntry(catalog, event);
+      if (!entry?.stableId || !entry.id || (event.stableId === entry.stableId && event.entryId === entry.id)) return event;
+      return { ...event, stableId: entry.stableId, entryId: entry.id };
+    }),
+    journalReducer: (state, event, catalog) => {
       const base = state && typeof state === 'object' ? state : { seen: [], unlocked: {}, acquired: {}, readApplied: {} };
-      if (!event || event.domain !== 'book' || !event.entryId || !Number.isSafeInteger(event.floor)) return base;
-      const entryId = String(event.entryId);
+      if (!event || event.domain !== 'book' || !(event.stableId || event.entryId) || !Number.isSafeInteger(event.floor)) return base;
+      // A single event and a single seen item. Both lookup keys point at the same floor fact.
+      const entry = bookPoolFindEntry(catalog, event);
+      const stableId = String(entry?.stableId || event.stableId || event.entryId);
+      const entryId = String(entry?.id || event.entryId || stableId);
       const op = String(event.op || 'acquire');
       const prevSeen = Array.isArray(base.seen) ? base.seen : [];
-      const prevUnlocked = { ...(base.unlocked || {}) };
-      const prevAcquired = { ...(base.acquired || {}) };
-      const prevReadApplied = { ...(base.readApplied || {}) };
+      const remember = (map, fact) => {
+        const record = Object.hasOwn(map, stableId) ? map[stableId] : Object.hasOwn(map, entryId) ? map[entryId] : fact;
+        return { ...map, [stableId]: record, [entryId]: record };
+      };
       if (op === 'read_gain') {
-        if (!Object.hasOwn(prevReadApplied, entryId)) {
-          prevReadApplied[entryId] = { floor: event.floor, ...(event.source ? { source: event.source } : {}) };
-        }
-        return { seen: prevSeen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
+        const readApplied = remember(base.readApplied || {}, { floor: event.floor, ...(event.source ? { source: event.source } : {}) });
+        return { ...base, readApplied };
       }
       const seen = prevSeen.includes(entryId) ? prevSeen : [...prevSeen, entryId];
-      if (!Object.hasOwn(prevUnlocked, entryId)) {
-        prevUnlocked[entryId] = { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' };
-      }
-      prevAcquired[entryId] = true;
-      return { seen, unlocked: prevUnlocked, acquired: prevAcquired, readApplied: prevReadApplied };
+      const unlocked = remember(base.unlocked || {}, { floor: event.floor, source: event.source || event.op || 'story', mode: event.mode || '' });
+      return { ...base, seen, unlocked, acquired: remember(base.acquired || {}, true) };
     }
   };
 }
@@ -19875,37 +20513,10 @@ function bookPoolEntryBiomeIds(entry) {
   return ids;
 }
 
-function bookPoolSiteBiomeIds(site) {
-  const ids = new Set();
-  if (!site) return ids;
-  const rawLists = [site.biomes, site.siteTags, site.tags, site.ecology?.biomes];
-  for (const list of rawLists) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      const id = biomeLexResolve(item);
-      if (id) ids.add(id);
-    }
-  }
-  for (const text of [site.raw, site.safetyRaw, site.landmark?.name]) {
-    if (!text) continue;
-    for (const id of biomeLexScan(String(text))) ids.add(id);
-  }
-  const hasWild = [...ids].some(id => !bookPoolCivilizationBiomes.has(id));
-  if (!hasWild) {
-    const subTags = SUBREGION_BY_ID[site.subRegionId]?.tags || [];
-    const regionTags = REGION_BY_ID[site.regionId]?.tags || [];
-    for (const tag of [...subTags, ...regionTags]) {
-      const id = biomeLexResolve(tag);
-      if (id && !bookPoolCivilizationBiomes.has(id)) ids.add(id);
-    }
-  }
-  return ids;
-}
-
 function bookPoolWildBiomeCompatible(entry, site) {
   const wildBiomes = bookPoolEntryBiomeIds(entry).filter(id => !bookPoolCivilizationBiomes.has(id));
   if (!wildBiomes.length) return false;
-  const siteBiomes = bookPoolSiteBiomeIds(site);
+  const siteBiomes = poolAdmSiteBiomeIds(site);
   const siteWildBiomes = [...siteBiomes].filter(id => !bookPoolCivilizationBiomes.has(id));
   if (siteWildBiomes.length) {
     return wildBiomes.some(id => siteBiomes.has(id));
@@ -19958,7 +20569,7 @@ function bookPoolRankWake(entry, direct, { site = {}, calendarState } = {}) {
   }
   const issueStatus = !lostTome && entry.publishSchedule ? getBookIssueStatus(entry.publishSchedule, calendarState) : null;
   const today = Boolean(issueStatus?.isPublishedToday);
-  const biomes = [...bookPoolSiteBiomeIds(site)];
+  const biomes = [...poolAdmSiteBiomeIds(site)];
   if (civilized) biomes.push('city');
   const affinity = biomeLexAffinity(entry.biomes, biomes);
   const specificity = !local ? 0 : scope?.places?.length ? 3 : scope?.subRegionIds?.length ? 2 : scope?.unrestricted ? 0 : 1;
@@ -19990,8 +20601,7 @@ function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds =
     if (!entry || entry.disabled || entry.enabled === false) return false;
     if (entry.infoTier === '失传') return false;
     if (String(entry.refreshMode ?? '').includes('仅图鉴')) return false;
-    if (muted.has(String(entry.id)) || muted.has(String(entry.codexId || ''))) return false;
-    if (excluded.has(String(entry.id)) || excluded.has(String(entry.codexId || ''))) return false;
+    if (entryLegacyKeys(entry).some(key => muted.has(key) || excluded.has(key))) return false;
     if (!String(entry.name || '').trim() || !String(entry.publicSummary || '').trim()) return false;
     if (!bookPoolLocal(entry.geoScope, site)) return false;
     if (civilized) {
@@ -20150,7 +20760,12 @@ const BOOK_POOL_VGL = Object.freeze({
 
 function bookPoolCatalog(entries) {
   return { all: entries, books: entries, enabled: entries.filter(entry => entry.enabled),
-    byId: Object.fromEntries(entries.map(entry => [entry.id, entry])) };
+    byId: Object.fromEntries(entries.flatMap(entry => [[entry.id, entry], [entry.stableId, entry]])) };
+}
+
+// Shelf, intent and wake DTOs retain the short book ID even when the journal or a receipt uses stableId.
+function bookPoolShortIds(catalog, ids) {
+  return new Set(ids.map(entryId => bookPoolFindEntry(catalog, { entryId })?.id).filter(Boolean));
 }
 
 function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx, history, journalState }) {
@@ -20178,7 +20793,7 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
     domain: 'book',
     exactCatalogNames: turnCtx?.exactCatalogNames
   });
-  const ownedIds = [...new Set([
+  const ownedIds = [...bookPoolShortIds(catalog, [
     ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k]),
     ...Object.keys(journalState?.unlocked || {}).filter(k => journalState.unlocked[k]),
     ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
@@ -20278,9 +20893,9 @@ function bookPoolReduceDomainDelivery({ result, receipts, turnCtx, catalog, jour
   if (!result || typeof result !== 'object') return result;
   const ownedSet = new Set(Array.isArray(result.ownedIds) ? result.ownedIds : []);
   const localWakeSet = new Set(Array.isArray(result.localWakeEligibleIds) ? result.localWakeEligibleIds : []);
-  const deliveredBookIds = (Array.isArray(receipts) ? receipts : [])
+  const deliveredBookIds = [...bookPoolShortIds(catalog, (Array.isArray(receipts) ? receipts : [])
     .filter(row => row && row.slotId === 'book' && row.ref?.domain === 'book' && row.ref?.entryId)
-    .map(row => String(row.ref.entryId));
+    .map(row => String(row.ref.entryId)))];
   const deliveredReadableWokenIds = deliveredBookIds.filter(id => {
     const entry = catalog?.byId?.[id];
     return bookPoolIsEntryReadEligibleType(entry) && (localWakeSet.has(id) || ownedSet.has(id));
@@ -20290,7 +20905,7 @@ function bookPoolReduceDomainDelivery({ result, receipts, turnCtx, catalog, jour
     return bookPoolIsEntryReadEligibleType(entry)
       && ownedSet.has(id)
       && bookCatalogHasReadingGain(entry)
-      && !journalState?.readApplied?.[id];
+      && !bookPoolReadApplied(entry, journalState);
   });
 
   // Only eagerly commit passive wake readingGain when the current user turn directly mentioned the book;
@@ -20362,22 +20977,23 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
   if (turnCtx?.allowCollect === false && !invOnly) return [];
   const books = Array.isArray(catalog?.books) ? catalog.books : [];
   if (!books.length) return [];
-  const known = new Set([
+  const known = bookPoolShortIds(catalog, [
     ...(Array.isArray(journalState?.seen) ? journalState.seen : []),
-    ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k])
+    ...Object.keys(journalState?.acquired || {}).filter(k => journalState.acquired[k]),
+    ...Object.keys(journalState?.unlocked || {}).filter(k => journalState.unlocked[k])
   ]);
-  const readGainKnown = new Set(Object.keys(journalState?.readApplied || {}).filter(k => journalState.readApplied[k]));
+  const readGainKnown = bookPoolShortIds(catalog, Object.keys(journalState?.readApplied || {}).filter(k => journalState.readApplied[k]));
   const events = [];
   const emitAcquire = (entry, source, mode = '') => {
     if (!entry || !entry.id || entry.disabled || entry.enabled === false || known.has(entry.id)) return;
     if (source !== 'inventory' && !bookPoolIsEntryReadEligibleType(entry)) return;
     known.add(entry.id);
-    events.push({ domain: 'book', entryId: entry.id, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
+    events.push({ domain: 'book', entryId: entry.id, stableId: entry.stableId, op: 'acquire', source, ...(mode ? { mode } : {}), originFloor: turnCtx.msgId });
   };
   const emitReadGain = (entry, source = 'wake') => {
     if (!entry || !entry.id || !bookPoolIsEntryReadEligibleType(entry) || !bookCatalogHasReadingGain(entry) || readGainKnown.has(entry.id)) return;
     readGainKnown.add(entry.id);
-    events.push({ domain: 'book', entryId: entry.id, op: 'read_gain', source, originFloor: turnCtx.msgId });
+    events.push({ domain: 'book', entryId: entry.id, stableId: entry.stableId, op: 'read_gain', source, originFloor: turnCtx.msgId });
   };
 
   for (const entry of matchAcquiredLoreEntries(turnCtx.statData?.inventoryItems, books, {
@@ -20418,7 +21034,7 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
         : (Array.isArray(evalResult?.floorRecord?.readEligibleIds)
           ? evalResult.floorRecord.readEligibleIds
           : (Array.isArray(evalResult?.floorRecord?.shelfIds) ? evalResult.floorRecord.shelfIds : []));
-      const eligibleSet = new Set([...explicitEligible, ...known]);
+      const eligibleSet = bookPoolShortIds(catalog, [...explicitEligible, ...known]);
       for (const entry of parsedReadEntries) {
         if (eligibleSet.has(entry.id)) {
           verifiedReadIdSet.add(entry.id);
@@ -20433,17 +21049,16 @@ function bookPoolCollectDomainEvents({ turnCtx, evalResult, catalog, journalStat
       ? evalResult.firstGainDeliveredIds
       : (intentSettling && intent?.entryId ? [intent.entryId] : []);
     for (const id of eagerGainIds) {
-      const entry = catalog?.byId?.[id] || books.find(b => b && b.id === id);
+      const entry = bookPoolFindEntry(catalog, { entryId: id });
       if (entry) {
-        const gainSource = intentSettling && intent?.entryId === entry.id ? 'shop_intent' : 'wake';
+        const gainSource = intentSettling && bookPoolFindEntry(catalog, intent) === entry ? 'shop_intent' : 'wake';
         emitReadGain(entry, gainSource);
       }
     }
     const condGainIds = Array.isArray(evalResult?.conditionalFirstGainIds) ? evalResult.conditionalFirstGainIds : [];
     for (const id of condGainIds) {
-      if (!verifiedReadIdSet.has(id)) continue;
-      const entry = catalog?.byId?.[id] || books.find(b => b && b.id === id);
-      if (entry) emitReadGain(entry, 'story_read');
+      const entry = bookPoolFindEntry(catalog, { entryId: id });
+      if (entry && verifiedReadIdSet.has(entry.id)) emitReadGain(entry, 'story_read');
     }
   }
 
@@ -20483,7 +21098,7 @@ function createBookDomain() {
     reduceDelivery: bookPoolReduceDomainDelivery,
     collectTurnEvents: bookPoolCollectDomainEvents,
     wakeCatalogRows: ({ catalog, output }) => (catalog?.books || [])
-      .filter(entry => bookPoolCanWake(entry) && !output?.mutedIds?.includes(entry.id) && !output?.mutedIds?.includes(entry.codexId))
+      .filter(entry => bookPoolCanWake(entry) && !entryLegacyKeys(entry).some(key => output?.mutedIds?.includes(key)))
       .map(entry => ({ domain: 'book', entry })),
     projectCodex: ({ catalog, occultEnabled }) => ({ books: catalog?.books || [], occultEnabled }),
     projectCatalog: bookPoolProjectCatalog
@@ -20568,7 +21183,7 @@ function w3RefKey(ref, registry) {
 }
 function w3CueIdentifiers(value) {
   if (!value || typeof value !== 'object') return [];
-  return [...new Set([value.entryId, value.id, value.codexId, value.w3Id, value.name]
+  return [...new Set([value.stableId, value.entryId, value.id, value.codexId, value.w3Id, value.name]
     .filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()))];
 }
 function w3CueRowMatches(row, cue, domain, subkind, registry) {
@@ -20992,7 +21607,7 @@ function w3ResourceLines(resources, options, occupied, skip) {
 function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources = [], resourceIntent = false,
   registry, occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
-  renderCreatureSlot, plantNear = [], plantFar = '',
+  renderCreatureSlot, plantNear = [], plantFar = '', ambientText = '',
   audit = false, cooldownRemaining = {}, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
     breakdown: Object.fromEntries(['greenLight', 'resources', 'occultAnchor', 'requestedCue'].map(k => [k, { chars: 0, tokens: 0 }])) });
@@ -21261,21 +21876,26 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
   }
   anchor ||= passiveAnchor;
-  const { text, creatureText, creatureTextRaw, sharedRule, slotTexts, material } = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
+  const wire = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
+  const { creatureText, creatureTextRaw, sharedRule, slotTexts, material } = wire;
+  // Scene projection is not a discovery receipt. Attach it only after pricing every passive/cue candidate.
+  const text = !ambientText ? wire.text : wire.text
+    ? wire.text.replace('<world_materials>', () => `<world_materials>\n${ambientText}`)
+    : `<world_materials>\n${ambientText}\n</world_materials>`;
   const auditResult = observed ? { audit: observed } : {};
   if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, creatureTextRaw, slotTexts, ...auditResult });
   // The legacy breakdown describes the material wire only.
   const materialActive = material.active, materialPassive = material.passive, materialResources = material.resources;
   // Charge scaffolding once. Cumulative estimates telescope exactly to the actual assembled slot.
-  const parts = { greenLight: materialPassive.join('\n'), resources: [...ecology, ...materialResources].join('\n'), occultAnchor: text.includes(W3_OCCULT_ANCHOR) ? W3_OCCULT_ANCHOR : '', requestedCue: materialActive.join('\n') };
+  const parts = { greenLight: materialPassive.join('\n'), resources: [ambientText, ...ecology, ...materialResources].filter(Boolean).join('\n'), occultAnchor: text.includes(W3_OCCULT_ANCHOR) ? W3_OCCULT_ANCHOR : '', requestedCue: materialActive.join('\n') };
   if (sharedRule && [...ecology, ...materialActive, ...materialPassive].some(hasDisclosureLockedSections)) {
     const ruleOwner = [...ecology, ...materialPassive].some(hasDisclosureLockedSections) ? 'greenLight' : 'requestedCue';
     parts[ruleOwner] += `\n${BOOKS_INFO_RULE_TEXT}`;
   }
   if (materialActive.length) parts.requestedCue += `\n${W3_STORY_DIRECTIVE}`;
   if (text.includes(W3_PASSIVE_BOUNDARY)) parts[materialPassive.length ? 'greenLight' : materialResources.length ? 'resources' : 'occultAnchor'] += `\n${W3_PASSIVE_BOUNDARY}`;
-  const overheadOwner = materialPassive.length ? 'greenLight' : (materialResources.length || ecology.length) ? 'resources' : materialActive.length ? 'requestedCue' : 'occultAnchor';
-  parts[overheadOwner] += `\n<world_materials>\n${W3_MATERIALS_HEADER}\n</world_materials>`;
+  const overheadOwner = materialPassive.length ? 'greenLight' : (ambientText || materialResources.length || ecology.length) ? 'resources' : materialActive.length ? 'requestedCue' : 'occultAnchor';
+  parts[overheadOwner] += `\n<world_materials>\n${wire.text ? W3_MATERIALS_HEADER + '\n' : ''}</world_materials>`;
   const tokens = estimateTokens(text);
   let accountedText = '', accountedChars = 0, accountedTokens = 0;
   const nonempty = Object.entries(parts).filter(([, value]) => value);
@@ -23091,7 +23711,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     return nextMeta;
   }
   return { computeForMessage, resolveTurnTiming, refreshCatalog, refreshWorldbookMeta, environmentMethods, attachLandmarks,
-    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => scanWarnings,
+    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => [...scanWarnings, ...(domains.getEntryDiagnostics?.() || [])],
     getScannedRows: () => lastGeoRows,
     hasQuestAssistantWorldbook: () => questAssistantWorldbook };
 }
@@ -23481,6 +24101,33 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   const { domains, chatVars, h, STATE, pools } = options;
   const { getLatestMessageId } = options.readers;
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
+  memoBindCatalogs(h, () => ({ loreCatalog: domains.getCatalog('weather') || STATE.catalog,
+    phenologyEntries: domains.getCatalog('phenology')?.all }));
+  const visibleEntry = entry => entry?.admission?.channel !== 'ambient_base';
+  function policyItemId(domain, value) {
+    if (domain === 'weather') return memoWeatherName(h, value);
+    if (domain !== 'phenology' || !value) return value;
+    const identity = memoIdentityFor(h);
+    const entry = identity.entry(value, domain) || identity.entry(`phenology:${value}`, domain);
+    return entry?.code && entry.stableId || value;
+  }
+  let phenologySeenCache;
+  function phenologySeen(runtime) {
+    const cutoff = journalFloor();
+    const identity = memoIdentityFor(h);
+    if (phenologySeenCache?.runtime === runtime && phenologySeenCache.cutoff === cutoff && phenologySeenCache.identity === identity) {
+      return phenologySeenCache;
+    }
+    const journal = pools.replay('phenology', pools.readJournal('phenology', runtime.vars, cutoff));
+    const keys = new Set(journal?.seen || []);
+    for (const [id, value] of Object.entries(journal?.unlocked || {})) if (value) keys.add(id);
+    for (const floor of runtime.history || []) {
+      if ((floor.msgId ?? floor.floor) > cutoff) continue;
+      for (const key of floor.phenomenaPicked || []) keys.add(identity.key(key, 'phenology'));
+    }
+    phenologySeenCache = { runtime, cutoff, identity, journal, keys };
+    return phenologySeenCache;
+  }
   function normalizeCodexRef(refOrDomain, maybeEntryId, maybeSubkind) {
     const ref = refOrDomain && typeof refOrDomain === 'object' ? refOrDomain
       : { domain: refOrDomain, entryId: maybeEntryId, subkind: maybeSubkind };
@@ -23490,32 +24137,71 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     if (domain === 'plant') { subkind = 'plant'; catalogDomain = 'material'; }
     else if ((domain === 'material' || domain === 'creature') && subkind === 'plant') { domain = 'plant'; catalogDomain = 'material'; }
     const entryId = String(ref.entryId ?? ref.id ?? ref.codexId ?? ref.name ?? '').trim();
-    const canonicalId = domain === 'phenology' ? entryId.replace(/^phenology:/, '') : entryId;
+    const stableKey = domain === 'weather' ? memoWeatherKey(h, entryId) : policyItemId(domain, entryId);
+    const canonicalId = domain === 'phenology' && !memoIdentityFor(h).entry(stableKey, domain)?.code
+      ? entryId.replace(/^phenology:/, '') : stableKey;
     return { domain: domain === 'plant' ? 'plant' : domain, subkind, catalogDomain, entryId: canonicalId, canonicalId };
   }
-  function manualCodexTable() { return varsNow()[CODEX_MANUAL_KEY] || {}; }
+  function manualCodexTable() {
+    const raw = varsNow()[CODEX_MANUAL_KEY] || {};
+    const table = { ...raw };
+    for (const domain of ['weather', 'phenology']) {
+      if (!raw[domain]) continue;
+      table[domain] = { ...raw[domain] };
+      for (const [old, row] of Object.entries(raw[domain])) {
+        if (!row) continue;
+        const key = domain === 'weather' ? memoWeatherKey(h, old) : policyItemId(domain, old);
+        if (key === old) continue;
+        if (!Object.hasOwn(raw[domain], key) && (!table[domain][key] || row.floor > table[domain][key].floor)) table[domain][key] = row;
+        table[domain][old] = null;
+      }
+    }
+    return table;
+  }
   function patchManualCodex(ref, manual) {
     const table = JSON.parse(JSON.stringify(manualCodexTable()));
     const normalized = normalizeCodexRef(ref);
     const key = normalized.domain === 'plant' ? 'plant' : normalized.domain;
     table[key] ||= {};
     const catalog = domains.getCatalog(normalized.catalogDomain) || (normalized.domain === 'plant' ? domains.getCatalog('creature') : null);
-    const entry = (catalog?.all || []).find(row => (normalized.domain !== 'plant' || row.subkind === 'plant') && [row.entryId, row.id, row.codexId, row.w3Id, row.name,
+    const entry = (catalog?.all || []).find(row => (normalized.domain !== 'plant' || row.subkind === 'plant') && [row.entryId, row.id, row.codexId, row.w3Id, row.name, row.stableId,
       String(row.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String).includes(String(normalized.canonicalId)));
-    const ids = entry
+    if (entry && !visibleEntry(entry)) return normalized;
+    const ids = entry?.code && entry.stableId && (key === 'weather' || key === 'phenology') ? [entry.stableId] : entry
       ? [normalized.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
         String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String)
-      : normalized.canonicalId ? [normalized.canonicalId] : Object.keys(table[key]);
+      : normalized.canonicalId ? [normalized.canonicalId] : Object.keys(table[key]).filter(id => table[key][id]);
     for (const id of new Set(ids)) table[key][id] = { ...(table[key][id] || {}), manual: Boolean(manual), firstAt: table[key][id]?.firstAt || new Date().toISOString(), floor: journalFloor() };
-    chatVars.run(() => h.insertOrAssignVariables({ [CODEX_MANUAL_KEY]: table }, { type: 'chat' }));
+    chatVars.run(() => {
+      h.insertOrAssignVariables({ [CODEX_MANUAL_KEY]: table }, { type: 'chat' });
+      if (key === 'weather') patchWeatherUnlock(normalized.canonicalId, manual);
+    });
     chatVars.invalidate?.(); invalidateReads();
     return normalized;
+  }
+  function patchWeatherUnlock(id, manual) {
+    if (manual && !id) return;
+    const { unlocked } = memoStorageLoadCodex(h);
+    for (const name of id ? [memoWeatherName(h, id)] : Object.keys(unlocked)) {
+      const key = Object.keys(unlocked).find(candidate => candidate === name || unlocked[candidate]?.id === name) || name;
+      const entry = unlocked[key];
+      if (!manual && !entry) continue;
+      const sources = { story: Boolean(entry?.sources?.story), memo: Boolean(entry?.sources?.memo), manual };
+      unlocked[key] = manual || sources.story || sources.memo
+        ? { ...entry, sources, manualUnlocked: manual, syncedFromMemo: false } : null;
+    }
+    memoIdentityWriteUnlocks(h, unlocked);
   }
   // Keep date-sensitive catalog projections out of the immutable scan cache.
   const publicCatalog = id => {
     const catalog = domains.getCatalog(id);
     const project = domains.getDescriptor?.(id)?.projectCatalog;
-    return catalog && project ? domainFrozenDto(project({ catalog, snapshot: STATE.lastSnapshot })) : catalog;
+    const result = catalog && project ? domainFrozenDto(project({ catalog, snapshot: STATE.lastSnapshot })) : catalog;
+    if (id !== 'material' || !result?.all?.some(entry => !visibleEntry(entry))) return result;
+    const visible = { ...result };
+    for (const field of ['all', 'plants', 'enabled']) if (Array.isArray(result[field])) visible[field] = result[field].filter(visibleEntry);
+    if (result.byId) visible.byId = Object.fromEntries(Object.entries(result.byId).filter(([, row]) => visibleEntry(row)));
+    return domainFrozenDto(visible);
   };
   function disclosureViewList() {
     return domains.list().flatMap(domain => Array.isArray(domain.codexViews) ? domain.codexViews : []);
@@ -23585,7 +24271,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       const catalog = domains.getCatalog(view.domain);
       const codexDomain = view.subkind === 'plant' ? 'plant' : view.domain;
       for (const entry of catalog?.all || []) {
-        if (view.subkind && entry.subkind !== view.subkind) continue;
+        if (!visibleEntry(entry) || (view.subkind && entry.subkind !== view.subkind)) continue;
         if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, getApi().codex.getDomainCodex(codexDomain) || {});
         rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain)));
       }
@@ -23597,10 +24283,12 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   function findDisclosureRow(refOrName, maybeDomain) {
     const index = disclosureIndex();
     const ref = typeof refOrName === 'object' && refOrName ? normalizeCodexRef(refOrName) : null;
-    const name = String(ref?.entryId ?? refOrName ?? '').replace(/^phenology:/, '');
+    const name = String(ref?.entryId ?? refOrName ?? '');
     const domain = maybeDomain || ref?.domain || '';
     return index.rows.find(row => (!domain || row.domain === domain || row.catalogDomain === domain)
-      && [row.entryId, row.name, row.entry?.id, row.entry?.codexId, row.entry?.w3Id].some(key => key != null && String(key) === name)) || null;
+      && [row.entryId, row.name, row.entry?.id, row.entry?.codexId, row.entry?.w3Id, row.entry?.stableId,
+        row.catalogDomain === 'phenology' ? row.entry?.id?.replace?.(/^phenology:/, '') : null]
+        .some(key => key != null && String(key) === name)) || null;
   }
   function disclosureRemoteAppearance(refOrName, context = {}) {
     const row = findDisclosureRow(refOrName, context.domain);
@@ -23609,7 +24297,14 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     const dossier = readLoreDossier(entry.content || entry.body || '', row.catalogDomain, entry.name);
     const authoredRaw = [entry.distantHook, entry.remoteHook, entry.fields?.远景钩子, dossier.fields.远景钩子]
       .find(value => typeof value === 'string' && value.trim()) || '';
-    const hookContext = { weatherLabel: context.weatherLabel || '', localEventNames: Array.isArray(context.localEventNames) ? context.localEventNames : [] };
+    const names = Array.isArray(context.localEventNames) ? context.localEventNames : [];
+    const events = new Set(names);
+    const phenomena = domains.getCatalog('phenology')?.all || [];
+    for (const name of names) {
+      const matched = resolveEntryReference(phenomena, name);
+      if (matched) for (const token of entryReferenceTokens(matched)) events.add(token);
+    }
+    const hookContext = { weatherLabel: context.weatherLabel || '', localEventNames: [...events] };
     if (!authoredRaw && !['creature', 'plant'].includes(row.kind)) return domainFrozenDto({ text: '', source: 'none', matched: false });
     const { text, matched } = creatureSelectRemoteHook({ name: entry.name, silhouette: entry.silhouette,
       subkind: row.subkind, distantHook: authoredRaw }, hookContext);
@@ -23618,7 +24313,16 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   const namespaces = {
     pool: {
       MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:poolModeMultiplier('down'),normal:1,up:poolModeMultiplier('up')}),
-      scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*poolModeMultiplier(mode)};});},
+      scoreDomainCandidates(id, items, opts = {}) {
+        const policy = policyFor(id === 'plant' ? 'material' : id);
+        return items.map(entry => {
+          const key = policyItemId(id, entry.id || entry.name);
+          const mode = opts.modes?.[key] || policy.modes[key];
+          const blocked = entry.disabled || !visibleEntry(entry) || entry.admission &&
+            (!entry.admission.poolEligible || ['codex_only', 'impact_only'].includes(entry.admission.channel));
+          return { ...entry, weight: blocked || policy.mutedIds.includes(key) ? 0 : (entry.baseWeight ?? 1) * poolModeMultiplier(mode) };
+        });
+      },
       isDomainEnabled: id => (id === 'material'
         ? policyFor('material').materialEnabled !== false
         : id === 'plant'
@@ -23643,6 +24347,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       getItemPolicy(id, itemId, { regionId } = {}) {
         const domain = id === 'plant' ? 'material' : id;
         const policy = policyFor(domain);
+        itemId = policyItemId(id, itemId);
         const result = { mode: policy.modes[itemId] || 'normal', muted: policy.mutedIds.includes(itemId) };
         if (id === 'weather') {
           const pins = loadChasePins(h).items.filter(row => row.name === itemId && (!regionId || row.regionId === regionId));
@@ -23654,6 +24359,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       },
       async setItemMode(id, itemId, mode, { regionId } = {}) {
         if (!CREATURE_POOL_MODES.has(mode)) throw new TypeError('Invalid pool mode');
+        itemId = policyItemId(id, itemId);
         if (id === 'creature') {
           await operations.setCreaturePoolMode(itemId, mode);
           if (STATE.creature.mutedIds.includes(itemId)) await operations.toggleCreatureMuted(itemId);
@@ -23675,6 +24381,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         await resync();
       },
       async toggleItemMuted(id, itemId) {
+        itemId = policyItemId(id, itemId);
         if (id === 'plant') id = 'material';
         if (id === 'weather') return (await operations.toggleMutedPool(itemId))?.muted;
         if (id === 'creature') {
@@ -23745,14 +24452,6 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           return result?.then ? result.then(() => ({ ref: normalized, manual: true })) : { ref: normalized, manual: true };
         }
         patchManualCodex(normalized, true);
-        if (normalized.domain === 'weather' && normalized.canonicalId) {
-          const codex = memoStorageLoadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const current = codex.unlocked || {};
-          const key = Object.keys(current).find(name => name === normalized.canonicalId || current[name]?.id === normalized.canonicalId) || normalized.canonicalId;
-          const entry = current[key] || {};
-          h.insertOrAssignVariables({ astaria_weather_codex: { unlocked: { ...current, [key]: {
-            ...entry, sources: { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: true },
-            manualUnlocked: true, syncedFromMemo: false } } } }, { type: 'chat' });
-        }
         publishApi?.(['codex']);
         resync();
         return { ref: normalized, manual: true, ...meta };
@@ -23765,18 +24464,6 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             .map(id => ({ op: 'manualReset', id }));
         });
         patchManualCodex(normalized, false);
-        if (normalized.domain === 'weather') {
-          const codex = memoStorageLoadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() }); const unlocked = { ...(codex.unlocked || {}) };
-          const names = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(unlocked);
-          for (const name of names) {
-            const key = Object.keys(unlocked).find(candidate => candidate === name || unlocked[candidate]?.id === name) || name;
-            const entry = unlocked[key]; if (!entry) continue;
-            const sources = { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: false };
-            if (!sources.story && !sources.memo) unlocked[key] = null;
-            else unlocked[key] = { ...entry, sources, manualUnlocked: false, syncedFromMemo: false };
-          }
-          h.insertOrAssignVariables({ astaria_weather_codex: { unlocked } }, { type: 'chat' });
-        }
         publishApi?.(['codex']);
         resync(); return { ref: normalized, manual: false };
       },
@@ -23800,8 +24487,9 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const catalog=domains.getCatalog(catalogDomain) || (plant ? domains.getCatalog('creature') : null);
         const entries=catalog?.all||[];
         const entry=entries.find(row=>(!plant||row.subkind==='plant')&&
-          [row.entryId,row.id,row.codexId,row.w3Id,row.name].some(id=>id!=null&&String(id)===String(ref?.entryId).replace(/^phenology:/,'')));
-        if(!entry)return null;
+          [row.entryId,row.id,row.codexId,row.w3Id,row.name,row.stableId,domain==='phenology'?String(row.id||'').replace(/^phenology:/,''):null]
+            .some(id=>id!=null&&String(id)===String(ref?.entryId)));
+        if(!entry || !visibleEntry(entry))return null;
         const monster=domain==='creature'&&!plant;
         const state=monster?STATE.creature:domains.getEvaluatedState(catalogDomain);
         const id=entry.entryId??entry.id??entry.codexId;
@@ -23821,15 +24509,19 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
         const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
         const runtime = runtimeReads();
-        let revealed;
+        const raw = domain === 'weather' || domain === 'phenology' ? runtime.codex.unlocked?.[entry.name] : null;
+        let revealed, picked = false;
         if (monster) revealed = Boolean(state?.unlocked?.[entry.codexId]);
         else if (catalogDomain === 'material') {
           const journal = pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()));
           const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
           revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
         } else if (domain === 'weather' || domain === 'phenology') {
-          revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
-          if (domain === 'phenology') revealed ||= runtime.history.some(floor => floor.phenomenaPicked?.includes(entry.id));
+          if (domain === 'phenology') {
+            const { keys } = phenologySeen(runtime);
+            picked = [entry.stableId, entry.id, entry.name, String(entry.id || '').replace(/^phenology:/, '')].some(key => keys.has(key));
+          }
+          revealed = Boolean(raw || picked);
         } else {
           const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
           const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
@@ -23837,12 +24529,12 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         }
         const manualTable = manualCodexTable();
         const manualKey = plant ? 'plant' : domain;
-        const manualAliases = [ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+        const manualAliases = [ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name, entry.stableId,
           String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String);
-        const manualUnlocked = manualAliases.some(key => manualTable[manualKey]?.[key]?.manual === true);
+        const manualUnlocked = Boolean(raw?.sources?.manual) || manualAliases.some(key => manualTable[manualKey]?.[key]?.manual === true);
         revealed ||= manualUnlocked;
-        const sources = { story: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.story),
-          manual: manualUnlocked, memo: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.memo || runtime.codex.unlocked?.[entry.name]?.syncedFromMemo) };
+        const sources = { story: Boolean(raw?.sources?.story || picked),
+          manual: manualUnlocked, memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo) };
         const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
         const occultAccess = occultEnabled() && revealed
           && (!monster || creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
@@ -23897,8 +24589,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           : domain === 'book'
             ? pools.replay('book', pools.readJournal('book', runtime.vars, journalFloor()))
             : null;
-        const phenologyJournal = domain === 'phenology'
-          ? pools.replay('phenology', pools.readJournal('phenology', runtime.vars, journalFloor())) : null;
+        const phenology = domain === 'phenology' ? phenologySeen(runtime) : null;
         const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
         const unlocked = rawWeatherCodex?.unlocked ? { ...rawWeatherCodex.unlocked } : {};
         const manualUnlocked = {}, naturalUnlocked = {}, sources = {}, plantImageUnmasked = {};
@@ -23910,22 +24601,16 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           if (domain === 'plant' && entry.subkind !== 'plant') continue;
           const entryId = String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.name);
           const idForJournal = String(entry.id ?? entry.entryId ?? entry.codexId ?? entry.name);
-          const aliasKeys = [...new Set([entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+          const aliasKeys = [...new Set([entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name, entry.code && entry.stableId,
             idForJournal.replace(/^phenology:/, '')].filter(Boolean).map(String))];
-          const manualKey = domain === 'plant' ? 'plant' : domain;
-          const isManual = aliasKeys.some(key => manualTable[manualKey]?.[key]?.manual === true);
+          const raw = domain === 'weather' || domain === 'phenology' ? runtime.codex.unlocked?.[entry.name] : null;
+          const isManual = Boolean(raw?.sources?.manual) || aliasKeys.some(key => manualTable[domain]?.[key]?.manual === true);
           const stateRow = state?.rows?.find(row => row.entryId === entryId || row.entryId === idForJournal);
           const stateUnlocked = Boolean(stateRow?.unlocked || state?.unlocked?.[entryId] || state?.unlocked?.[idForJournal]);
-          let revealed;
-          if (domain === 'weather') revealed = Boolean(runtime.codex.unlocked?.[entry.name]);
-          else if (domain === 'phenology') revealed = Boolean(phenologyJournal?.seen?.includes(idForJournal.replace(/^phenology:/, ''))
-            || phenologyJournal?.unlocked?.[idForJournal.replace(/^phenology:/, '')]
-            || runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))
-            || runtime.codex.unlocked?.[entry.name]);
-          else revealed = aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
-          revealed ||= isManual;
+          const picked = phenology && aliasKeys.some(key => phenology.keys.has(key));
+          const revealed = isManual || raw || picked || aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
           const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material' || domain === 'book'
-            ? Boolean(stateUnlocked || revealed && !isManual || (domain === 'weather' && runtime.codex.unlocked?.[entry.name]))
+            ? Boolean(stateUnlocked || revealed && !isManual || raw?.sources?.story || picked)
             : false;
           if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);
           if (isManual) for (const key of aliasKeys) put(manualUnlocked, key, entry);
@@ -23934,8 +24619,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
             const unmasked = aliasKeys.some(key => Object.hasOwn(journal?.sectionFloors?.[key] || {}, 'appearance'));
             for (const key of aliasKeys) plantImageUnmasked[key] = unmasked;
           }
-          const raw = runtime.codex.unlocked?.[entry.name];
-          const sourceRow = { story: Boolean(raw?.sources?.story || (domain === 'phenology' && runtime.history.some(floor => floor.phenomenaPicked?.includes(idForJournal.replace(/^phenology:/, '')))) || (domain === 'book' && aliasKeys.some(key => Boolean(journal?.unlocked?.[key])))),
+          const sourceRow = { story: Boolean(raw?.sources?.story || picked || (domain === 'book' && aliasKeys.some(key => Boolean(journal?.unlocked?.[key])))),
             memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo), manual: isManual };
           for (const key of aliasKeys) sources[key] = sourceRow;
         }
@@ -23944,7 +24628,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         // Domain additions cannot override the shared disclosure ledgers.
         return domainFrozenDto({ ...extra, ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
           ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {}, imageUnmasked: plantImageUnmasked } : {}),
-          ...(domain === 'phenology' ? { journal: phenologyJournal } : {}) });
+          ...(phenology ? { journal: phenology.journal } : {}) });
       },
       async dispatchJournalAction(id, action) {
         if (id === 'creature') {
@@ -24003,7 +24687,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       const currentRegion = snapshot.regions?.[opts.regionId] || snapshot.currentRegion;
       if (!currentRegion) return null;
       const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
-      if (id === 'weather') return evaluateEntryRadar(STATE.catalog?.byName?.[itemId], { ...snapshot, currentRegion }, opts);
+      if (id === 'weather') return evaluateEntryRadar(STATE.catalog?.byName?.[memoWeatherName(h, itemId)], { ...snapshot, currentRegion }, opts);
       if (id === 'creature') {
         const entry = STATE.creature.entries.find(row => row.codexId === itemId);
         const useOverride = opts.regionId || opts.subRegionId;
@@ -24178,7 +24862,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       ...presentation.namespaces,
       environment: { ...environment.environmentMethods(operations), ...presentation.views },
-      debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary },
+      debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary, getScanWarnings: environment.getScanWarnings },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         bindStandaloneBridgeBook: bindStandaloneBridgeBookRuntime,
         unbindLegacyBridgeBooks: unbindLegacyBridgeBooksRuntime,
@@ -24671,7 +25355,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const codexView = presentation?.namespaces?.codex?.getDomainCodex?.('book') || null;
     const unlockedMap = codexView?.unlocked || codexView?.seen || {};
     const isEntryUnlocked = entry => Boolean(
-      unlockedMap[entry.id]
+      unlockedMap[entry.stableId] || unlockedMap[entry.id]
       || unlockedMap[entry.codexId]
       || unlockedMap[entry.name]
       || (Array.isArray(codexView?.entries) && codexView.entries.some(row => row && (row.id === entry.id || row.codexId === entry.codexId || row.name === entry.name) && (row.unlocked || row.seen)))
@@ -24682,7 +25366,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       : null;
     const manualBookRows = vars?.astaria_codex_manual_v1?.book || {};
     const isEntryUnlockedAtFloor = entry => {
-      const keys = [entry.id, entry.codexId, entry.name].filter(Boolean).map(String);
+      const keys = [entry.stableId, entry.id, entry.codexId, entry.name, ...(entry.aliases || [])].filter(Boolean).map(String);
       if (floorBookJournal) {
         for (const key of keys) {
           if (floorBookJournal.unlocked?.[key] || floorBookJournal.acquired?.[key]) return true;
@@ -24907,7 +25591,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
 
   function changeCreatureJournal(makeEvents) {
     return turnChangeJournal((vars, floor) => {
-      const events = loadCreatureJournal(vars, floor);
+      const events = loadCreatureJournal(vars, floor, STATE.creature.entries);
       const additions = makeEvents(replayCreatureJournal(events, STATE.creature.entries));
       if (!additions.length) return false;
       events.push(...additions.map(event => ({ ...event, floor })));
@@ -24985,7 +25669,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (firstInvalidFloor != null) {
       const vars = h.getVariables({ type: 'chat' });
       if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
-        h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1) }, { type: 'chat' });
+        h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1, STATE.creature.entries) }, { type: 'chat' });
       }
       pools.rollbackAfterFloor(chatVars, firstInvalidFloor - 1, { creatureEntries: STATE.creature.entries || [], replayCreature: replayCreatureJournal });
     }
@@ -25055,7 +25739,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (!invItems.length || !Number.isSafeInteger(msgId) || msgId < 0) return patch;
     const creatureEntries = domains.getCatalog?.('creature')?.all || STATE.creature?.entries || [];
     if (creatureEntries.length && policyFor('creature').enabled !== false) {
-      const priorEvents = loadCreatureJournal(vars, msgId);
+      const priorEvents = loadCreatureJournal(vars, msgId, creatureEntries);
       const events = [...priorEvents];
       const journal = replayCreatureJournal(events, creatureEntries);
       for (const hit of matchAcquiredLoreEntries(invItems, creatureEntries, { domain: 'creature', exactCatalogNames })) {
@@ -25486,7 +26170,7 @@ function turnPlantRemoteHook(entry, context, snapshot, seed) {
   return { text: label ? `${text}；切面参考:${label}` : text };
 }
 
-function turnPublicMaterialNames(entry, litKeys, materials, impacts) {
+function turnPublicMaterialNames(entry, litKeys, materials, impacts, creatures) {
   const names = new Set();
   for (const part of entry.fragments || []) {
     if (part.group === 'drop' && litKeys.includes(part.key) && part.name) names.add(part.name);
@@ -25495,8 +26179,8 @@ function turnPublicMaterialNames(entry, litKeys, materials, impacts) {
     if (!item.name || item.disabled || item.admission?.wikiEligible === false || item.admission?.reason === 'xsm_rule_error'
       || item.occultExclusive || item.w3?.occultExclusive || item.hidden || item.secret || item.public === false) continue;
     const sources = String(item.sourceCreature || item.fields?.['来源生物'] || '').split(/[、，,；;]/).map(name => name.trim());
-    if (sources.includes(entry.name) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
-      && hit.sourceName === entry.name && hit.targetName === item.name)) names.add(item.name);
+    if (sources.some(ref => resolveEntryReference(creatures, ref) === entry) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
+      && (hit.sourceId && hit.sourceId === entry.stableId && hit.entryId === item.stableId || hit.sourceName === entry.name && hit.targetName === item.name))) names.add(item.name);
   }
   return [...names].filter(name => typeof name === 'string' && !/[<>|\n：:]/.test(name) && name.length <= 16).slice(0, 2);
 }
@@ -25672,11 +26356,13 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const phenomenon = outputs[phenomenonId]?.picked;
     let delivery;
     const local = snapshot.currentSubRegion || snapshot.currentRegion;
-    const hookCtx = local && { weatherLabel: local.base?.label || local.base?.name,
+    const localEventTokens = [...new Set([local?.special?.name, snapshot.localSurprise?.name,
+      ...[phenomenon, ...(outputs[phenomenonId]?.active || [])].flatMap(entryReferenceTokens),
+      ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean))];
+    const hookCtx = { weatherLabel: local?.base?.label || local?.base?.name,
       periodId: snapshot.periodId || snapshot.time?.periodId || snapshot.period,
       ecologySeed: `${snapshot.seed || ''}|${snapshot.currentRegion?.id || snapshot.currentRegion?.regionId || ''}|${snapshot.currentSubRegion?.id || snapshot.currentSubRegion?.subRegionId || ''}|${turnCtx.msgId || 0}`,
-      localEventNames: [local.special?.name, snapshot.localSurprise?.name, phenomenon?.name,
-        ...(activeImpacts || []).map(item => item.sourceName)].filter(Boolean) } || {};
+      localEventNames: localEventTokens, localEventTokens };
     if (outputs[monsterId]?.view) {
       const creature = outputs[monsterId];
       let promptText = creature.promptText || '';
@@ -25741,7 +26427,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         ? { unlocked: Boolean(journals[resourceId]?.state?.seen?.includes(ref.entryId) || nearPlantRefSet.has(ref.entryId)),
           litKeys: Object.keys(resources.sectionFloors?.[ref.entryId] || {}) }
         : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
-      const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || []);
+      const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || [], creatures);
       const plantFar = resources.plantFar;
       const plantFarHook = plantFar ? turnPlantRemoteHook(plantFar, hookCtx, snapshot,
         `${snapshot.seed || turnCtx.seed || 'astaria'}|${turnCtx.msgId || 0}`) : null;
@@ -25756,7 +26442,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode ?? safetySite.gateMode,
           siteTags, biomes: siteBiomes,
           landmarkTerms: [location.landmark?.name, ...(location.landmark?.aliases || []), location.city, location.siteName].filter(Boolean) },
-        plantNear: resources.plantNear, plantFar: plantFarText,
+        plantNear: resources.plantNear, plantFar: plantFarText, ambientText: resources.ambientText,
         renderCreatureSlot: lines => {
           const prompt = appendCreatureDisclosureRule(appendCreatureBlueLines(creature?.promptText || '', lines));
           return prompt ? { text: creatureYieldRule ? `${prompt}\n${creatureYieldRule}` : prompt, raw: prompt } : { text: '', raw: '' };
