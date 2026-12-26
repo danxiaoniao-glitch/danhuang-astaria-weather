@@ -63,15 +63,15 @@ function masterFrequencyTracks({ summary, frequency, quota, snapshot, pureChassi
     + '<div class="aw-mf-note aw-mf-material">材料暂无随机池，仅按需唤醒、随事件或委托传闻出现。</div>'
     + row('book', '书籍', '每轮回复', `书单${batch('bookFreqMult', frequency.bookMax || frequency.bookWildMax)}，不影响主动购书`,
       mult('bookFreqMult', '书籍书单') + cap('bookMax', '书店上限', '书籍书店上限') + cap('bookWildMax', '野外上限', '书籍野外上限'))
-    + row('greenLight', '虚拟蓝灯', '每回合', cooldown == null ? '已关闭被动唤醒' : `有效冷却 ${cooldown} 轮 · 每轮至多 ${quota.greenLightMaxTotal} 条，共用 ${quota.greenLightTokenBudget} Token`,
-      mult('greenLightFreqMult', '虚拟蓝灯'));
+    + row('greenLight', '关键词联动', '每回合', cooldown == null ? '已关闭关键词联动' : `有效冷却 ${cooldown} 轮 · 每轮至多 ${quota.greenLightMaxTotal} 条，共用 ${quota.greenLightTokenBudget} Token`,
+      mult('greenLightFreqMult', '关键词联动'));
 }
 
 function masterFrequencyQuota(UI, quota) {
   const read = key => UI.wakeQuotaDraft?.[key] ?? quota[key] ?? (key === 'capWeatherPheno' ? 1 : key === 'greenLightMaxTotal' ? 4 : 2);
   const slider = (key, label, min, max) => masterFrequencyRange('data-aw-wake-quota', key, label,
-    key === 'companionMaxPerTurn' ? '魔物伴生同框上限' : `虚拟蓝灯${label}上限`, read(key), min, max);
-  return `<div class="aw-mf-note">分域上限共用每轮总量和 Token 预算。天象与现象不参加被动蓝灯，保留配额不改变抽签。</div>
+    key === 'companionMaxPerTurn' ? '魔物伴生同框上限' : `关键词联动${label}上限`, read(key), min, max);
+  return `<div class="aw-mf-note">各类共用每轮总量和 Token 预算。天象和现象不参与关键词联动，调整这里的上限不会改变抽签结果。</div>
     ${slider('greenLightMaxTotal', '每轮总量', 1, 10)}
     ${slider('capMonsterBlue', '魔物', 0, 3)}
     ${slider('capPlant', '植物', 0, 5)}
@@ -91,7 +91,7 @@ function renderMasterFrequency(model) {
     return `<button type="button" class="aw-chip${on ? ' aw-chip--on' : ''}" data-aw-frequency="${id}" aria-pressed="${on}">${label}</button>`;
   }).join('');
   const commissionState = pureChassis ? '纯底盘模式下暂停'
-    : frequency.greenLightFreqMult === 0 ? '被动蓝灯关闭，提示暂停' : '随当轮绿灯自动判断';
+    : frequency.greenLightFreqMult === 0 ? '已关闭关键词联动，提示暂停' : '根据本轮世界书自动判断';
   return {
     disclosureHtml: `<div class="aw-mod-row aw-mf-display" data-aw-disclosure-settings="1">
       <div class="aw-mf-line"><span class="aw-mod-name">正文卡片</span>
@@ -110,7 +110,7 @@ function renderMasterFrequency(model) {
     quotaHtml: masterFrequencyQuota(UI, quota),
     commissionHtml: `<details class="aw-mf-fold aw-mf-commission" data-aw-master-card="commission" data-aw-master-fold="commission">
       <summary>委托辅助</summary><div class="aw-mf-paper"><strong>${commissionState}</strong>
-      <div>当轮绿灯激活特殊角色且预算有余时，自动向正文提示这位角色可作为委托发布人。是否发布、委托内容都由剧情决定。</div></div></details>`
+      <div>如果本轮世界书中出现了合适的角色，系统会顺带提醒 AI，可以让这位角色来发布委托。发不发、委托什么，都由剧情决定。</div></div></details>`
   };
 }
 
@@ -136,15 +136,15 @@ function bindMasterFrequency(root, { UI, store, write, refresh, isActive }) {
   async function commit(save, display = false) {
     const field = display ? 'masterDisclosureError' : 'masterFrequencyError';
     const before = root.querySelector('.aw-master-workbench');
+    const revision = UI._tickRevision;
     UI[field] = '';
     try { await save(); }
     catch (err) {
       if (!isActive()) return;
       UI[field] = `${display ? '正文卡片' : '频率'}设置保存失败，请重试：${err?.message || err}`;
     }
-    // The normal store publishes synchronously. Only refresh again on failure
-    // or when a legacy callback did not publish a replacement view.
-    if (isActive() && (UI[field] || root.querySelector('.aw-master-workbench') === before)) refresh();
+    // A frequency publication can be waiting for its evaluated snapshot without replacing the DOM yet.
+    if (isActive() && (UI[field] || (revision === UI._tickRevision && root.querySelector('.aw-master-workbench') === before))) refresh();
   }
   root.querySelectorAll('[data-aw-frequency]').forEach(btn => {
     btn.onclick = ev => {

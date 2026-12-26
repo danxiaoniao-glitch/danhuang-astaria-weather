@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { buildPublicTermIndex } = require('../src/ui/units/textFloatTermIndexUnit');
 const { createDomainRegistry } = require('../src/domainRegistry');
 const { createCreatureDomain } = require('../src/creaturePool');
 const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
@@ -16,7 +17,7 @@ function fixture(t, specs, { liveTurn = false } = {}) {
   let chat = {};
   let occult = false;
   let listCalls = 0;
-  let replayCalls = 0;
+  let replayCalls = 0, occultReads = 0;
   const chatVars = createChatVarVault({
     getLastMessageId: () => floor,
     getVariables: () => chat,
@@ -28,7 +29,7 @@ function fixture(t, specs, { liveTurn = false } = {}) {
   const data = new Map();
   const layout = { getItem: key => data.get(key), setItem: (key, value) => { data.set(key, value); return true; } };
   const prefsStore = createSharedPrefsStore(layout, {
-    occultSystemEnabled: { read: () => occult, write: enabled => { occult = enabled; } }
+    occultSystemEnabled: { read: () => { occultReads++; return occult; }, write: enabled => { occult = enabled; } }
   });
   const service = createPoolCodexService(domains, layout);
   const pools = { ...service, replay(...args) { replayCalls++; return service.replay(...args); } };
@@ -44,6 +45,7 @@ function fixture(t, specs, { liveTurn = false } = {}) {
     isActive: () => true, deferRuntimeAttachment: true });
   t.after(() => runtime.releaseGeo());
   return { api: runtime.astariaApi, runtime, registry, chatVars,
+    get occultReads() { return occultReads; },
     get listCalls() { return listCalls; }, get replayCalls() { return replayCalls; },
     setFloor: value => { floor = value; }, replaceHostVar: (key, value) => { chat[key] = value; },
     changeChat() { chat = {}; runtime.changeChat(); } };
@@ -53,6 +55,20 @@ function descriptor(id, entries, view = {}) {
   return { id, evaluate: () => ({}), worldbook: { parseEntries: () => entries },
     codexViews: [{ id, domain: id, label: id, kind: id, ...view }] };
 }
+
+test('public term rebuild reads each backend domain once and never keeps state across rebuilds', () => {
+  const calls = [], rows = ['plant', 'material', 'plant', 'material'].map((kind, i) => ({
+    kind, catalogDomain: 'material', subkind: kind, entry: { name: `Name ${i}` }
+  }));
+  const api = { codex: { getDisclosureIndex: () => ({ rows }), getDomainCodex(domain) { calls.push(domain); return {}; } },
+    domains: { getEvaluatedState(domain) { calls.push(`state:${domain}`); return {}; } } };
+  const first = buildPublicTermIndex({ api });
+  const second = buildPublicTermIndex({ api });
+  const batch = ['plant', 'state:plant', 'material', 'state:material'];
+  assert.deepEqual(calls, [...batch, ...batch]);
+  assert.notStrictEqual(first.rows[0].codex, second.rows[0].codex);
+  assert.notStrictEqual(first.rows[0].state, second.rows[0].state);
+});
 
 function assertRebuilt(codex, previous) {
   const next = codex.getDisclosureIndex();
@@ -66,7 +82,10 @@ test('500-entry public index and row queries reuse deeply frozen references with
   const entries = Array.from({ length: 500 }, (_, i) => ({ id: `entry_${i}`, name: `Entry ${i}`, fragments: [{ key: 'appearance' }] }));
   const f = fixture(t, [descriptor('archive', entries)]);
   const { codex } = f.api;
+  const before = f.occultReads;
   const index = codex.getDisclosureIndex();
+  assert.equal(f.occultReads - before, 1);
+  assert.equal(f.replayCalls, 1);
   assert.equal(index.rows.length, 500);
   const ref = { domain: 'archive', entryId: 'entry_499' };
   const row = index.rows[499];

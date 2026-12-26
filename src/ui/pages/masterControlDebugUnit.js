@@ -102,7 +102,7 @@ function renderTurnDebugReportHtml(report, UI) {
   const weatherStr = `${macroW}${microW && microW !== '-' && microW !== macroW ? ` / ${microW}` : ''}`;
 
   const deliveredRowsHtml = delivered.length
-    ? delivered.map(d => `<div style="padding:2px 0;border-bottom:1px dotted color-mix(in srgb,var(--aw-book-line) 45%,transparent)"><b>[${esc(d.domain || '-')}·${esc(d.channel || '-')}] ${esc(d.name || '-')}</b> → 槽位 ${esc(d.slotId || '-')} ｜ ${esc(d.reason || '-')}（${esc(String(d.estimatedChars ?? 0))}字 / ~${esc(String(d.estimatedTokens ?? 0))} Tokens）</div>`).join('')
+    ? delivered.map(d => `<div style="padding:2px 0;border-bottom:1px dotted color-mix(in srgb,var(--aw-book-line) 45%,transparent)"><b>[${esc(d.domain || '-')}·${esc(d.channel || '-')}] ${esc(d.name || '-')}</b> → 槽位 ${esc(d.slotId || '-')} ｜ ${esc(String(d.reason || '-').replace(/^虚拟蓝灯扫描/, '关键词联动扫描'))}（${esc(String(d.estimatedChars ?? 0))}字 / ~${esc(String(d.estimatedTokens ?? 0))} Tokens）</div>`).join('')
     : '<div class="aw-note-muted">本轮无实际条目注入</div>';
 
   const drawRowsHtml = poolDraws.map((dr, idx) => {
@@ -126,7 +126,7 @@ function renderTurnDebugReportHtml(report, UI) {
     ? `${drawRowsHtml}${candSummaryHtml}`
     : '<div class="aw-note-muted">本轮无随机池/伴生池候选记录</div>';
 
-  const hitLines = greenLightHits.map(h => `[蓝灯·第${h.floor ?? '-'}楼] 「${h.term || '-'}」→ ${h.status || '-'}${h.reason ? ` (${h.reason})` : ''}`);
+  const hitLines = greenLightHits.map(h => `[关键词联动·第${h.floor ?? '-'}楼] 「${h.term || '-'}」→ ${h.status || '-'}${h.reason ? ` (${h.reason})` : ''}`);
   const skipLines = skipped.map(s => `[跳过${s.domain ? `·${s.domain}` : ''}] ${s.name || '-'}：${s.reason || '-'}`);
   const warnLines = scanWarnings.map(w => `[告警·${w.code || '-'}] ${w.name || (w.uid != null ? `uid:${w.uid}` : '-')}：${w.message || '-'}`);
   const allWarnLines = [...hitLines, ...skipLines, ...warnLines];
@@ -152,7 +152,7 @@ function renderTurnDebugReportHtml(report, UI) {
       ${poolsHtml}
     </div>
     <div data-aw-debug-sec="warnings" style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
-      <div style="font-weight:700;margin-bottom:2px">蓝灯线索、拦截跳过与解析告警 (hits ${greenLightHits.length} / skipped ${skipped.length} / warnings ${scanWarnings.length})</div>
+      <div style="font-weight:700;margin-bottom:2px">关键词联动记录、拦截跳过与解析告警 (hits ${greenLightHits.length} / skipped ${skipped.length} / warnings ${scanWarnings.length})</div>
       ${warningsHtml}
     </div>
     <details data-aw-debug-sec="payloads" ${UI.debugPayloadsOpen ? 'open' : ''} style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">

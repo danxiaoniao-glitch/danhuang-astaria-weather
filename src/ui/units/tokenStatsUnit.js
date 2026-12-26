@@ -98,7 +98,8 @@ function createTokenStatsHelper(ctx) {
           subRegionBrief: srBrief,
           pureChassisMode: pureChassis
         }));
-    const breakdown = api?.injection?.getTokenBreakdown ? api.injection.getTokenBreakdown() : null;
+    // Current preview already contains the totals. Ask only for committed slot metadata.
+    const breakdown = api?.injection?.getTokenBreakdown?.(api.injection.previewTokenStats && !overrideOpts ? { slotsOnly: true } : undefined);
     const findSlot = id => Array.isArray(breakdown?.slots)
       ? breakdown.slots.find(s => s && (s.slotId === id || s.id === id || s.domainId === id))
       : null;
@@ -380,6 +381,27 @@ function createTokenStatsHelper(ctx) {
     </details>`;
   }
 
+  function updateCodexTokenBar(shell, cacheSignature) {
+    const bar = shell.tokenBarDiv;
+    if (!bar) return undefined;
+    const UI = getUi();
+    const prefs = getOpts().api?.store?.getPrefs?.();
+    const key = `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}|${prefs?.realismMode ?? UI.realismMode}|${prefs?.pureChassisMode ?? ''}|${prefs?.continentBrief ?? ''}|${prefs?.subRegionBrief ?? ''}|${prefs?.weatherBracket ?? UI.weatherBracket}|${UI._tickRevision || 0}`;
+    if (bar._awTokenCacheSig === key) return bar._awTokenInfo;
+    const ti = computeCurrentTokenStats();
+    const sig = JSON.stringify([ti.tStats, ti.rMode, ti.pureChassis, ti.cBrief, ti.srBrief, ti.weatherEnabled, ti.phenologyEnabled, ti.plantEnabled, ti.materialEnabled, ti.bookEnabled, ti.hasCreature, ti.creatureEnabled, ti.memoShareChars, ti.materialChars, ti.bookWakeChars, ti.bookShopChars, ti.customDomainsChars, ti.customBudgetWarn, ti.extraItems]);
+    if (bar._awTokenSig !== sig) {
+      UI.codexTokenDetailsOpen = Boolean(bar.querySelector('[data-aw-codex-token-stats]')?.open ?? UI.codexTokenDetailsOpen);
+      bar.innerHTML = buildCollapsibleTokenStatsHtml(ti, UI.codexTokenDetailsOpen, 'data-aw-codex-token-stats="1"');
+      const next = bar.querySelector('[data-aw-codex-token-stats]');
+      if (next) next.ontoggle = () => { UI.codexTokenDetailsOpen = Boolean(next.open); };
+      bar._awTokenSig = sig;
+    }
+    bar._awTokenInfo = ti;
+    bar._awTokenCacheSig = key;
+    return ti;
+  }
+
   function renderTokenStatsBarHtml(isOpen, extraAttr = '') {
     const info = computeCurrentTokenStats();
     return {
@@ -400,6 +422,7 @@ function createTokenStatsHelper(ctx) {
 
   return {
     computeCurrentTokenStats,
+    updateCodexTokenBar,
     buildCollapsibleTokenStatsHtml,
     renderTokenStatsBarHtml,
     bindTokenStatsToggle

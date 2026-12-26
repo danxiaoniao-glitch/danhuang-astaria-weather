@@ -1,9 +1,6 @@
 const { esc } = require('../host/domUtils');
 const {
   readPureChassisGuard,
-  confirmCodexReset,
-  toggleCodexCue,
-  revokeCodexManualEntries,
   resetCodexManualEntry
 } = require('../host/overlayManager');
 const {
@@ -238,7 +235,6 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
         force: Boolean(extraOpts && extraOpts.domainChanged),
         closeAriaLabel: '关闭材料图鉴',
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
-        pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-material-reset="1">全部重置</button>',
         browseToggle: {
           pressed: Boolean(d.stateBag.browseAll),
           dataAttribute: 'data-aw-material-browse="1"',
@@ -262,21 +258,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
             if (typeof d.c.renderCodexModal === 'function') d.c.renderCodexModal(true);
             else if (typeof d.c.requestRender === 'function') d.c.requestRender(true);
           }
-        },
-        actions: [{
-          label: '全部重置',
-          onClick: () => {
-            if (!confirmCodexReset(d.UI, '重置材料图鉴的手动补录、临时偷看与单次投递？自然收录记录会保留。')) return;
-            revokeCodexManualEntries(d.UI, d.opts, 'material');
-            clearPagePeek(d.stateBag);
-            d.stateBag.browseAll = false;
-            setCodexDomainSortMode(d.UI, 'material', 'prob_desc', d.stateBag);
-            for (const cue of d.api && d.api.injection && d.api.injection.getNextTurnCues ? d.api.injection.getNextTurnCues() : []) {
-              if (cue && cue.domain === 'material') toggleCodexCue(d.UI, d.opts, 'material', cue.entryId);
-            }
-            if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
-          }
-        }]
+        }
       }),
       filters: (d, stateBag, liveCtx, extraOpts) => ({
         filterKey: `material|${d.status}|${d.categoryFilter}|${d.gradeFilter}|${d.categories.join(',')}|${d.grades.join(',')}|sort:${d.sortMode}`,

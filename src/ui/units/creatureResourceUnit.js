@@ -3,12 +3,10 @@ const { codexRunStoryCueWithConfirm, codexRunManualRecordWithConfirm } = require
 const {
   renderCodexIllustrationHtml,
   readPureChassisGuard,
-  confirmCodexReset,
   isCodexCueActive,
   toggleCodexCue,
   askCodexInStory,
   recordCodexManualEntry,
-  revokeCodexManualEntries,
   resetCodexManualEntry,
   openCodexConfirmDialog,
   renderEntryMaskDualActionsHtml

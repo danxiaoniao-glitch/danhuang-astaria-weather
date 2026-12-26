@@ -34,7 +34,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
   const ctx = { UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host), toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy], toAnchorPx: (nx, ny) => normToAnchorPx(UI, nx, ny, IMG_W, IMG_H), renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), syncBookShopToast: toastOpts => bookShopSyncToast(ctx, toastOpts), renderAstroBar: () => veilAndFx.renderAstroBar(), renderAll: force => renderAll(force), closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) Object.assign(UI, { lassoOpen: false, lassoMode: false, geoAuditMode: false }); hudRegistry.closeOtherPanels(keep, ctx); }, applyCardSizing: () => hudRegistry.applyCardSizing(ctx), onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); }, onSearchInput: val => pageRegistry.handleSearchInput(val) };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
-  Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
+  Object.assign(ctx, { storeDrivesMaster: true, hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
   registerBuiltinCodexPages(ctx, pageRegistry);
   const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair: parseUiBracket, pageRegistry });
   const subRegionHighlight = createMapSubRegionHighlight(ctx), devExtFactory = getAwGeoDevExtensionFactory();
@@ -63,20 +63,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const creatureState = needsCreatureState ? awLoreWithCodexCache(codexCache, () => awLoreCachedDomainState(api, 'creature', opts.getCreatureState?.())) : {};
     if (needsCreatureState) pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', creatureState);
     if (!pageRegistry.activePageHasCapability('creatureLightbox')) pageRegistry.runLifecycleHook('clearCreaturePeek');
-    if (shell.tokenBarDiv) {
-      const prefsNow = api?.store?.getPrefs ? (api.store.getPrefs() || {}) : null;
-      const tokenCacheSig = `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}|${prefsNow?.realismMode ?? UI.realismMode}|${prefsNow?.pureChassisMode ?? ''}|${prefsNow?.continentBrief ?? ''}|${prefsNow?.subRegionBrief ?? ''}|${prefsNow?.weatherBracket ?? UI.weatherBracket}|${UI._tickRevision || 0}`;
-      if (shell._awTokenCacheSig !== tokenCacheSig) {
-        shell._awTokenCacheSig = tokenCacheSig;
-        const ti = tokenHelper.computeCurrentTokenStats();
-        const sig = JSON.stringify([ti.tStats, ti.rMode, ti.pureChassis, ti.cBrief, ti.srBrief, ti.weatherEnabled, ti.phenologyEnabled, ti.plantEnabled, ti.materialEnabled, ti.bookEnabled, ti.hasCreature, ti.creatureEnabled, ti.memoShareChars, ti.materialChars, ti.bookWakeChars, ti.bookShopChars, ti.customDomainsChars, ti.customBudgetWarn, ti.extraItems]);
-        if (shell.tokenBarDiv._awTokenSig !== sig) {
-          shell.tokenBarDiv._awTokenSig = sig; UI.codexTokenDetailsOpen = Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open ?? UI.codexTokenDetailsOpen);
-          shell.tokenBarDiv.innerHTML = tokenHelper.buildCollapsibleTokenStatsHtml(ti, UI.codexTokenDetailsOpen, 'data-aw-codex-token-stats="1"');
-          const nxt = shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]'); if (nxt) nxt.ontoggle = () => { UI.codexTokenDetailsOpen = Boolean(nxt.open); };
-        }
-      }
-    }
+    const tokenInfo = tokenHelper.updateCodexTokenBar(shell, cacheSignature);
     const domainChanged = shell.domain !== UI.codexDomain;
     if (domainChanged) {
       pageRegistry.resetEphemeralPeeks();
@@ -84,7 +71,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       Object.assign(shell, { domain: UI.codexDomain }); cm._awKey = shell.headDiv._awKey = shell.filterBtnsSpan._awKey = UI._lastCxFilterSig = null; shell.syncTabs(ctx);
     }
     const phenologyState = UI.codexDomain === 'phenology' ? awLoreWithCodexCache(codexCache, () => awLoreCachedEvaluatedState(api, 'phenology', opts.getPhenology?.())) : null;
-    pageRegistry.renderActivePage(shell, { forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState, codexCache });
+    pageRegistry.renderActivePage(shell, { tokenInfo, forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState, codexCache });
     if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer = setTimeout(() => { UI._codexPrewarmTimer = null; if (!UI.destroyed && UI.codexOpen) pageRegistry.prewarmDomainPages(shell, ctx, undefined, awLoreCodexCacheSignature(UI)); }, 0);
     awLoreScheduleCodexCacheWarm(UI, api, cacheSignature, { creature: opts.getCreatureState });
   }
@@ -107,9 +94,17 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   }
   const themeSig = () => ['iconMode', 'codexTheme', 'fontScale'].map(k => String(UI[k])).join('|');
-  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear', 'version'], changed => {
+  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'geo', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
+    const masterOpen = UI.codexOpen && UI.codexDomain === 'master';
+    if (!masterOpen && list.length && list.every(k => ['debug', 'wakeQuota', 'geo', 'frequency'].includes(k))) return;
     UI._tickRevision = (UI._tickRevision || 0) + 1;
+    // updateFrequency publishes before resync. Render the new odds with the snapshot, not the old ones.
+    // Leave the revision dirty for the normal tick if the refresh fails or never publishes.
+    if (masterOpen && list.includes('frequency') && list.every(k => k === 'prefs' || k === 'frequency') && opts.api.store.getSnapshot?.()) {
+      UI._skipNextTickRender = false;
+      return;
+    }
     if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
     const before = themeSig(); if (list.includes('prefs')) syncSharedPrefsFromApi();
     const force = list.includes('catalog') || themeSig() !== before; // Perf: only catalog/theme/icon swaps may bypass the _awKey/_awLastHtml caches

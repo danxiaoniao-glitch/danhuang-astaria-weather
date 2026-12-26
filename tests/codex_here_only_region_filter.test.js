@@ -449,6 +449,11 @@ test('All 5 codex pages render 当前地区 right next to 全览, share UI.codex
     assert.ok(browseBtn, `${domain}: renders 全览 button`);
     assert.ok(hereBtn, `${domain}: renders 当前地区 button`);
     assert.equal(browseBtn.nextElementSibling, hereBtn, `${domain}: 当前地区 sits immediately next to 全览`);
+    assert.doesNotMatch(shell.headDiv.innerHTML, /全部重置|data-aw-\w+-fragment-reset="all"|data-aw-material-reset/, `${domain}: no bulk reset markup or label`);
+    for (const action of ['replay-hero', 'toggle-style-menu', 'toggle-maximize', 'close']) {
+      const button = shell.headDiv.querySelector(`[data-aw-cx="${action}"]`);
+      assert.equal(typeof button?.onclick, 'function', `${domain}: ${action} stays bound`);
+    }
     assert.equal(hereBtn.textContent, '当前地区');
     assert.equal(hereBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(hereBtn.getAttribute('title'), '仅显示当前所在大区（含其子区与全大陆通用）可出现的条目');

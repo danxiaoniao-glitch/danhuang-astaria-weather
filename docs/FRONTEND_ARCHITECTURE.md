@@ -22,7 +22,7 @@
 
 | 层级 | 文件路径 | 行数 | 核心职责与对外导出 |
 |---|---|---:|---|
-| **薄门面与图标** | `src/ui.js` | 174 | `<180` 行薄兼容门面：`createMapUiController`、`formatCreatureSections`；维护 `UI` 状态（含深链关闭复位 `_codexHeroDeferred` 与包含实时偏好/修订号的 `tokenCacheSig`）、850ms `tick()` 摘要防抖、订阅 `opts.api.store`（含 `memo / bookShop / tokenBudget / pendingNear`）、挂载 `window.AstariaWeather.ui` SDK |
+| **薄门面与图标** | `src/ui.js` | 169 | `<180` 行薄兼容门面：`createMapUiController`、`formatCreatureSections`；维护 `UI` 状态（含深链关闭复位 `_codexHeroDeferred` ）、850ms `tick()` 摘要防抖、订阅 `opts.api.store`（含 `memo / bookShop / tokenBudget / pendingNear`）、挂载 `window.AstariaWeather.ui` SDK |
 | | `src/icons.js` | 147 | 全项目纯单色内联 SVG 线性/纹章图标库（`renderUiIcon` / `renderWeatherIcon`，含典籍 `book_tome`、`periodical_issue`、`book_bag` 等单色图标，零死图标，100% 零彩色 Emoji） |
 | **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 437 | 统一转出 `Z_LAYER`、`createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
 | | `src/ui/host/docBridge.js` | 1494 | 同源多窗穿透与 Top-Portal：转出 `Z_LAYER`（16 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`、`CODEX_NOTICE > RELOAD_NOTICE > BOOK_SHOP_TOAST > MEMO_TOAST > TOAST`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
@@ -45,25 +45,25 @@
 | | `src/ui/units/bookShopToastUnit.js` | 371 | 书籍购书/追刊/拾取独立可拖拽轻提醒条（`#__aw_book_shop_toast__`，已纳入 `src/main.js` `cleanupTopMountedUiNodes` 清理列表）：Top-Portal 挂接 `Z_LAYER.BOOK_SHOP_TOAST`、与手账 `#__aw_memo_toast__` 节点/位置键/取消态完全解耦、支持 `buy / latest / pickup` 三态、支持 Pointer 拖拽与实测宽高边界钳制、提供「回书籍图鉴 / 取消本次意图」且取消时联动撤回 `#send_textarea` 中已插入的行动短句，绝不干扰 `memoShare` |
 | | `src/ui/units/bookShelfCardUnit.js` | 396 | 正文 `<world_book_shelf>` 羊皮纸左黄铜线紧凑交互书单卡渲染器（复用 `bookTagDomUnit`）：流式结束后直读原生楼层消息，严格按 `api.codex.getFloorBookShelf(floor)` 白名单过滤（静默剔除主模型虚构或不在本轮白名单内的书名，全伪造/空池整卡不渲染并剥离裸残留文本）、自动同步 `--aw-font-scale`、仅展示公开表层信息（零 `hiddenSummary`/章节/`readingGain` 剧透）、局部 DOM 原位挂载隔离 `.TH-render`、联动城内「购入/询问新刊」与野外「拾取翻阅」+ `#send_textarea` 追加/撤销及 `opts.onOpenCodex(termName, 'book')` 跳转 |
 | | `src/ui/units/bookReadBannerUnit.js` | 289 | 正文随文 `<world_book_read>` 羊皮纸左黄铜线紧凑典籍展卷/书刊收录横幅渲染器（`.aw-book-read-banner`，`build.js` 紧随 `bookShelfCardUnit.js` 注册，仅对外导出 `createBookReadBannerRenderer`）：复用 `bookTagDomUnit` 支持正文中间任意阅读段落后随文原位挂载与多标签 `tagIdx` 精确替换，对照 `api.codex.resolveFloorBookReadItems(floor, titles)` 当楼白名单过滤伪造/失传/仅图鉴/场外未持有书，支持 `data-aw-book-read-sig` 幂等差分刷新、点击或键盘 `Enter / Space` 直调 `opts.onOpenCodex(item.id, 'book')` 无扉页遮挡直达书籍图鉴详情（`hiddenSummary` 保持独立默认遮罩） |
-| | `src/ui/units/creatureResourceUnit.js` | 1012 | 纯复用植物/材料详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（已迁入 `src/ui/units/`，零反向依赖 `pages/` 与 `studio/`） |
+| | `src/ui/units/creatureResourceUnit.js` | 1010 | 纯复用植物/材料详情渲染与 `sectionFloors` / `imageUnmasked` 逐节门控单元（已迁入 `src/ui/units/`，零反向依赖 `pages/` 与 `studio/`） |
 | | `src/ui/units/loreDomainCacheUnit.js` / `loreArticleUnit.js` | 315 / 1357 | 域读缓存与自定义域排版（`loreDomainCacheUnit`）+ 统一详情卡七槽内核（`loreArticleUnit`，`LORE_JOURNAL_SKIP_KEYS` 统一过滤 `刷新模式 / 入池策略 / 调度模式 / 转区必现` 等私有调度字段，已移除 `stripOccultClause` 死代码） |
 | | `src/ui/units/textFloatTermIndexUnit.js` / `textFloatStreamUnit.js` / `textFloatDisclosureUnit.js` | 232 / 192 / 713 | 正文词条公开投影索引、流式态检测与原生楼层消息直读器（`createTextFloatStreamReader`，未闭合标签守护覆盖 `world_appear / books_info / world_book_shelf / world_book_read`）、`<world_appear>` / `<books_info>` 双卡片局部 DOM 渲染器（并将 `.aw-book-shelf-card` 与 `.aw-book-read-banner` 纳入保护跳过列表） |
 | | `src/ui/units/memoBookPresetsUnit.js` / `memoBookRenderUnit.js` | 311 / 630 | 手账本纸纹/字体/贴纸预设、快照导出与页签/贴纸交互渲染单元 |
-| | `src/ui/units/tokenStatsUnit.js` | 411 | 注入槽位实时下一轮 Token 预算分解条（`createTokenStatsHelper`：独立拆出「植物与风物材料」「书籍按需唤醒」「书店/遗迹引导」、按协议检出条件显隐的「冒险手记委托桥接」与纯自建「自定义扩展汇总槽」，450 Token 熔断黄牌严格仅认真实 `extensions` 截断或 `extensionsTokens >= 440`） |
+| | `src/ui/units/tokenStatsUnit.js` | 434 | 注入槽位实时下一轮 Token 预算分解条（`createTokenStatsHelper`：独立拆出「植物与风物材料」「书籍按需唤醒」「书店/遗迹引导」、按协议检出条件显隐的「冒险手记委托桥接」与纯自建「自定义扩展汇总槽」，450 Token 熔断黄牌严格仅认真实 `extensions` 截断或 `extensionsTokens >= 440`） |
 | | `src/ui/units/masterFrequencyUnit.js` | 187 | `renderMasterFrequency / captureMasterFrequencyState / bindMasterFrequency`：六域频率、配额滑块、正文卡片偏好、只读委托说明与重绘交互恢复 |
 | | `src/ui/units/schemaFormUnit.js` | 1433 | 声明式表单引擎：`SchemaFormUnit`、`renderSchemaFormHtml`、`bindSchemaFormEvents`（驱动制作台三层规则双向编辑） |
 | **注册中心层**（`src/ui/registry/`） | `src/ui/registry/codexManifestPageFactory.js` / `codexPageRegistry.js` | 446 / 1434 | Manifest 自定义域页面工厂与图鉴页面注册中心：管理声明式页面、能力发现、`openCodexForTerm` 深链扉页延后（`_codexHeroDeferred`）、`pageState`、`subviewStack`、Error Boundary 与后台预热 |
 | | `src/ui/pages/builtinCodexPages.js` | 29 | 六个内置图鉴页（天象、生物、现象、材料、书籍、总控）的声明式注册入口；`ui.js` 不再写死内置页装配 |
 | | `src/ui/registry/hudAppletRegistry.js` | 888 | 跨窗悬浮挂件中心：`createHudAppletRegistry`；管理常驻顶层的「掌中星轨典籍」（`#__aw_codex_floating_book__`）、魔棒/发送栏快捷入口及 `registerHudApplet` / `registerChatPortal` |
 | **业务页面层**（`src/ui/pages/`） | `src/ui/pages/weatherCodexPage.js` | 12 | 天象图鉴页声明式薄壳：将 `weatherCodexAdapter` 绑定到 `bindDeclarativePageRender` |
-| | `src/ui/pages/weatherCodexAdapter.js` | 843 | 天象图鉴页适配器：`createWeatherCodexPageDefinition`（`isWeatherGlobalFixedActive` 置顶、本区可遇池统计、天象雷达、追猎/权重与手动补录） |
-| | `src/ui/pages/creatureCodexPage.js` | 1492 | 生物图鉴页控制器：`createCreatureCodexPage`（合并魔物+植物，恒定 `全部/魔物/植物` 单管线，已移除常驻禁用的「普通生态」死按钮，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
-| | `src/ui/pages/materialCodexPage.js` | 399 | 独立顶层材料图鉴页：`createMaterialCodexPage`（两行紧凑筛选栏：状态/分类/品质下拉 + 搜索框，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
-| | `src/ui/pages/phenologyCodexPage.js` | 405 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
+| | `src/ui/pages/weatherCodexAdapter.js` | 831 | 天象图鉴页适配器：`createWeatherCodexPageDefinition`（`isWeatherGlobalFixedActive` 置顶、本区可遇池统计、天象雷达、追猎/权重与手动补录） |
+| | `src/ui/pages/creatureCodexPage.js` | 1476 | 生物图鉴页控制器：`createCreatureCodexPage`（合并魔物+植物，恒定 `全部/魔物/植物` 单管线，已移除常驻禁用的「普通生态」死按钮，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
+| | `src/ui/pages/materialCodexPage.js` | 381 | 独立顶层材料图鉴页：`createMaterialCodexPage`（两行紧凑筛选栏：状态/分类/品质下拉 + 搜索框，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
+| | `src/ui/pages/phenologyCodexPage.js` | 398 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
 | | `src/ui/pages/phenologyCodexAdapter.js` | 593 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
 | | `src/ui/pages/bookCodexPage.js` | 1283 | 书籍图鉴页：`createBookCodexPage`（极简两行筛选栏：首行「分类（含仅看期刊杂志/仅看今日新刊，按地域 `isPublishedTodayHere` 判定）+ 分级 + 排序」三下拉同排 + 次行搜索框；右半区严格零重复与已解锁分层展示（明文显示表层定义、`readingGain` 阅读收获与 `chapters` 正文章节，同时 `hiddenSummary` 暗层真意保持 `.aw-book-mask-block--masked` 独立默认遮罩）；可见态可购书提供 `[买这本]` / `[问最新一期]`，触发 `api.codex.queueBookShopIntent` 并拉起独立 `#__aw_book_shop_toast__`，严禁把未揭晓真书名写入 `data-*` 属性） |
 | | `src/ui/pages/masterControlDebugUnit.js` | 178 | 总控默认值与兼容读取、调试审计报告渲染；不另建频率或配额写入路径 |
-| | `src/ui/pages/masterControlCodexPage.js` | 1449 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项被动蓝灯配额面板、CDN 热更控制、简洁版本管理栏：新版合并主世界书静默解绑成功后保持干净 `✓ 与脚本匹配` 零冗余警告与按钮，仅在自动解绑失败时展示失败原因 `data-aw-bridge-dup-warn` 与手动重试 `[解绑旧同步书]` `data-aw-unbind-legacy-bridge`，旧版世界书默认不动并在 `data-aw-wb-update-hint` 单行友好提示更新至最新世界书即可消除旧版全局同步书；开发者 `debugInjectionLog` 注入审计与问题反馈；顶栏 Token 公示统一收敛由 `ui.js` 维护） |
+| | `src/ui/pages/masterControlCodexPage.js` | 1453 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项关键词联动与伴生参数、CDN 热更控制、简洁版本管理栏：新版合并主世界书静默解绑成功后保持干净 `✓ 与脚本匹配` 零冗余警告与按钮，仅在自动解绑失败时展示失败原因 `data-aw-bridge-dup-warn` 与手动重试 `[解绑旧同步书]` `data-aw-unbind-legacy-bridge`，旧版世界书默认不动并在 `data-aw-wb-update-hint` 单行友好提示更新至最新世界书即可消除旧版全局同步书；开发者 `debugInjectionLog` 注入审计与问题反馈；顶栏 Token 公示统一收敛由 `ui.js` 维护） |
 | | `src/ui/studio/devStudioSubview.js` / `studioFormMountUnit.js` | 772 / 39 | 通用制作台子视图控制器与统一表单/格式条/世界书挂载封装单元（消费 `StudioPluginRegistry`，零直连后端 `devEditor` / `regions`） |
 | **制作台插件层**（`src/ui/studio/`） | `src/ui/registry/studioPluginRegistry.js` / `src/ui/studio/studioBuiltinPlugins.js` | 75 / 208 | 制作台插件注册表与五个内置插件声明：页签、激活态、目录、hydrate 与卸载生命周期 |
 | | `src/ui/studio/xsmRuleDtoUnit.js` | 50 | XSM 规则编辑 DTO 单元；制作台只消费 `authoring` 薄 API，不直连后端解析器 |
@@ -206,6 +206,9 @@
 ## 5. 正文方案二直读双卡片、局部 DOM 原位更新与 `.TH-render` 隔离红线（`src/textFloat.js`）
 
 ### 5.1 方案二：直读原生消息文本（零外挂酒馆正则）
+
+`textFloatTermIndexUnit.buildPublicTermIndex` 每次重建按后端域各取一次图鉴与评估状态；植物和材料分键，不跨重建复用。
+
 由于 SillyTavern 内置 DOMPurify 会在渲染 Markdown 时剥离或转义自定义 XML 标签 `<world_appear>` 与 `<books_info>`，前端采用**方案二：直读原生楼层消息文本**，彻底摆脱对外部酒馆正则脚本的依赖：
 
 1. **原生文本读取**（`readRawFloorMessage`，`src/textFloat.js:1049-1083`）：
@@ -223,7 +226,7 @@
 2. **图鉴点亮横幅 `.aw-books-info-banner`**（`src/textFloat.js:243-250,1406-1420,1769-1780`）：
    - 紧凑居中横幅，展示本次新点亮的条目真名与字段胶囊；渲染时把已解析的 `data-aw-books-domain` 写到横幅上，点击 `activateBooksInfoJump` 优先直接读取该域并按魔物/植物归入 `creature` 打开顶层完整图鉴。横幅不绑定 DOM0 `onclick`，只由文档级 `click` 委托处理，并用 `_awDisclosureHandled` 保证一次点击只跳转一次；域缺失时才使用 `TF.publicIndex` / 同修订 matcher 缓存查表，禁止每次点击全量重建目录索引。
    - `openCodexForTerm` 优先走 `renderCodexModal` / `requestRender` 的图鉴轻路径，只有旧上下文缺少该入口时才回退 `renderAll`；打开图鉴保持 `cm.style.display = 'flex'`。`buildCatalogMatcher` 按 `getDisclosureIndex().revision + bracket` 缓存同修订结果，`creatureResourceCollectPlants` 按 state/catalog/materialState 身份复用同轮收集结果。
-**委托发布人边界**：`WORLD_INFO_ACTIVATED` 候选只存在于生成事件闭包，既不是图鉴发现也不是已发布任务。不得从旧楼、名录或图鉴反推本轮发布人；无事件或无合格条目不显示假名字。总控只显示「委托辅助」只读说明，不新增 Tab，不引入生产倾向标签及材料抽样。纯底盘或被动蓝灯倍率为 0 时提示暂停，其余仅说明按当轮激活和剩余预算判断，不宣称已识别到角色。
+**委托发布人边界**：`WORLD_INFO_ACTIVATED` 候选只存在于生成事件闭包，既不是图鉴发现也不是已发布任务。不得从旧楼、名录或图鉴反推本轮发布人；无事件或无合格条目不显示假名字。总控只显示「委托辅助」只读说明，不新增 Tab，不引入生产倾向标签及材料抽样。纯底盘或关键词联动倍率为 0 时提示暂停，其余仅说明按当轮激活和剩余预算判断，不宣称已识别到角色。
 
 正文书籍封面数据：两类当楼白名单 DTO 均有 `imageUrl`。未授权或未配图时为空；不得凭当前 `unlocked` 按书名回查原图，避免把后来收录的图片带回更早楼层。`bookShelfCardCoverHtml / bookShelfCardBindCovers` 共用静默 SVG 书封；仅授权的 HTTP(S) 链接生成无标题、空 alt 的缩略图，失败移除 src、保留原框印记。原文和封面差分键存 WeakMap，撤权重绘。`textFloat.syncBookTheme` 在新建与签名命中时同步 `data-aw-book-theme`，`getAwBookThemeCss` 为图鉴和正文书架、展卷共用 journal / parchment / archive / minimal 四组令牌；仅换肤不重建书卡。
 
@@ -280,11 +283,14 @@
 
 ### 6.2 `[总控]` 筒子页（`masterControlCodexPage.js`）
 
+- 门面统一订阅总控事件；有快照时，频率保存先标记修订，待回合快照发布再刷新，未发布则由常规 tick 补刷。`tokenStatsUnit.updateCodexTokenBar` 按书壳顶栏、偏好与修订缓存结果，随页面渲染参数传给总控；当前预演已有总数，补取槽位明细使用 `slotsOnly: true`，不再重算；独立页仍可自行订阅、预演与退订。
+- 玩家界面称「关键词联动」；「减少已收录出现」调天象与魔物的再抽策略，和地图隐藏名称、短期去重相互独立。天象、生物、现象、材料页不提供顶栏批量重置，保留详情单条重置和手动补录。
+
 - 现有四档按钮已作用于后端抽样。`store.getTriggerFrequencySummary()` 返回冻结的 `config`、`caps`（默认值、上界）、`quota`、`passiveCooldownTurns`（null 表示被动关闭）与最近一次 `lastEvaluation`（待机为 null；`monsterGatePct` 为百分数，冷却另读 `monsterCooldown`，`plantChance / phenologyChance` 为 0–1）。配置变化监听 `frequency`，实抽更新监听 `snapshot`。书店按目标回复楼、区域传闻每两日、天象与现象按时段；后两域不参加被动蓝灯。材料无随机池，不应显示刷新拉条。
 - `store.getPrefs / patchPrefs` 提供 `disclosureCardsEnabled`（默认 true）与 `disclosureCardsMax`（1–6，默认 2）。仅改这两项不重演回合、不截断标签解析或账本。`[data-aw-disclosure-enabled]` 与 `[data-aw-disclosure-max]` 立即更新；布局保存保留这两项。`textFloat.renderFloorCards` 每楼独立分配 `textFloatCardBudget`，先按原文顺序计远景与点亮，再按书单卡、去重展卷横幅计数。签名命中仍占额度；关闭时撤回四类卡片，重开从原文重建，不改宿主消息或图鉴。
 - `[data-aw-frequency-details]` 含 7 个倍率与 8 个独立上限，拖动更新读数、松手保存单字段；切档保留上限，丰富档保留 1.35×。天象分开汇总快照大区、局地候选概率，不二次乘倍率；未演算时不编造概率。`[data-aw-wake-quota-details]` 中总量、分域与伴生共 7 个滑块沿用配额草稿和显式保存，12 项参数共用修订号校验。
 - 采用双列独立书页栈 `.aw-master-col`（左：模块与推演 + 入口与界面；右：高级偏好 + `details[data-aw-master-card="commission"]` + 版本与热更 + 问题反馈），`.aw-master-workbench` 为唯一滚动层。「委托辅助」默认收起，原生 `summary` 切换；同页重绘恢复展开状态与键盘焦点。
-- **模块开关与六域「图鉴启用」按钮组**：在「模块与推演」卡片顶部提供统一「图鉴启用」六域按钮组（`天象 / 魔物 / 植物 / 现象 / 材料 / 书籍`，复用 `.aw-chip / .aw-chip--on` 与 `api.pool.setDomainEnabled(domain, next)` 持久化，地图/浮窗/手账 UI 级开关保持独立行不变）。关闭任一域后立即隐藏对应右侧书签与各处 UI 快捷入口（魔物与植物共享「生物」书签，两者均关闭时隐藏、任一开启即重现；总控始终可见，一键恢复后书签立即重现）；关闭天象为软关闭，提示口径固定为「保留基础天气预报，仅关闭特殊天象与偶遇注入」，基础天气底盘与静态天象图鉴浏览（「唤醒已关闭」）均保持正常；关闭植物真正在后端停止植物采样、采集池评估与虚拟蓝灯注入而不影响材料域。唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
+- **模块开关与六域「图鉴启用」按钮组**：在「模块与推演」卡片顶部提供统一「图鉴启用」六域按钮组（`天象 / 魔物 / 植物 / 现象 / 材料 / 书籍`，复用 `.aw-chip / .aw-chip--on` 与 `api.pool.setDomainEnabled(domain, next)` 持久化，地图/浮窗/手账 UI 级开关保持独立行不变）。关闭任一域后立即隐藏对应右侧书签与各处 UI 快捷入口（魔物与植物共享「生物」书签，两者均关闭时隐藏、任一开启即重现；总控始终可见，一键恢复后书签立即重现）；关闭天象为软关闭，提示口径固定为「保留基础天气预报，仅关闭特殊天象与偶遇注入」，基础天气底盘与静态天象图鉴浏览（「唤醒已关闭」）均保持正常；关闭植物真正在后端停止植物采样、采集池评估与关键词联动注入而不影响材料域。唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
 - **神秘学开关与正文完整保留**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。书籍、材料与植物图鉴在神秘学开关关闭时仅隐藏独立的「性质与神秘学定性」栏（或 `occultNote === '无'` 时不渲染），绝不剥离或删减其他正文字段中的魔法、星曜、炼金等超凡叙述（旧版 `stripOccultClause` 已彻底移除）。
 - **CDN 热更控制与安全衔接**：展示当前运行版本 `SCRIPT_VERSION`，支持检查更新、切换目标版本与手动触发热更；热更新期间由后端 `cdnUpdater.js` 先验证新包挂载接管成功再卸载旧实例（旧 UI 控制器 `destroy()` 自动清理顶层弹窗、监听与定时器，`src/ui.js:171-174`）。
 - **静默版本检查与红点**：打开图鉴、展开工具栏或切入总控均触发非强制 `checkUpdates(false)`；HUD 与总控各自维护 inflight 去重，时间戳只在 Promise `finally` 落笔，同步抛错与失败均不会永久上锁。缺少 `api.cdn` 时优先保留旧式 `checkVersionUpdates` 返回的已缓存版本状态；彻底无版本桥接时明确标记 `remoteOk:false`，不得伪装成“已确认最新”。总控订阅 `version` topic，后端广播后即时刷新版本卡、页签与工具栏红点。

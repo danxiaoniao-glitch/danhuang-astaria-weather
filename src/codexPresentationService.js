@@ -66,8 +66,8 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       ? entryId.replace(/^phenology:/, '') : stableKey;
     return { domain: domain === 'plant' ? 'plant' : domain, subkind, catalogDomain, entryId: canonicalId, canonicalId };
   }
-  function manualCodexTable() {
-    const raw = varsNow()[CODEX_MANUAL_KEY] || {};
+  function manualCodexTable(vars = varsNow()) {
+    const raw = vars[CODEX_MANUAL_KEY] || {};
     const table = { ...raw };
     for (const domain of ['weather', 'phenology']) {
       if (!raw[domain]) continue;
@@ -132,10 +132,10 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   }
   let disclosureIndexCache = null;
   let disclosureIndexRevision = 0;
-  function disclosureEntryForView(view, entry, codex) {
+  function disclosureEntryForView(view, entry, codex, readers) {
     const id = entry.entryId ?? entry.id ?? entry.codexId ?? entry.name;
     const ref = { domain: view.domain, entryId: id, ...(view.subkind ? { subkind: view.subkind } : {}) };
-    const presentation = getApi().codex.getEntryPresentation(ref) || {};
+    const presentation = readers.getEntryPresentation(ref) || {};
     const aliases = [...new Set([entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name].filter(Boolean).map(String))];
     const unlocked = aliases.some(key => Boolean(codex.unlocked?.[key]));
     const imageUnmasked = aliases.some(key => codex.imageUnmasked?.[key] === true);
@@ -180,8 +180,10 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     const latestId = getLatestMessageId();
     const maxFloor = effectiveMaxFloor(latestId);
     const creature = STATE.creature;
+    const runtime = runtimeReads(maxFloor, storageRevision);
+    const allowOccult = occultEnabled(runtime.vars);
     const signals = [getChatRevision(), latestId, maxFloor, registryRevision, storageRevision,
-      occultEnabled(runtimeReads(maxFloor, storageRevision).vars), getGeoRevision(), STATE.lastSnapshot,
+      allowOccult, getGeoRevision(), STATE.lastSnapshot,
       creature.entries, creature.rows, creature.companion, creature.unlocked, creature.fragmentLights,
       creature.woken, creature.fragmentMode];
     const canCache = registryRevision !== undefined && storageRevision !== undefined;
@@ -190,14 +192,15 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     }
     const views = disclosureViewList();
     const rows = [];
+    const readers = presentationBatch(runtime, allowOccult);
     const codexByDomain = new Map();
     for (const view of views) {
       const catalog = domains.getCatalog(view.domain);
       const codexDomain = view.subkind === 'plant' ? 'plant' : view.domain;
       for (const entry of catalog?.all || []) {
         if (!visibleEntry(entry) || (view.subkind && entry.subkind !== view.subkind)) continue;
-        if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, getApi().codex.getDomainCodex(codexDomain) || {});
-        rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain)));
+        if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, readers.getDomainCodex(codexDomain) || {});
+        rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain), readers));
       }
     }
     const index = domainFrozenDto({ revision: String(++disclosureIndexRevision), views, rows });
@@ -403,6 +406,47 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       parseBracketPair: raw => domainFrozenDto(parseBracketPair(raw)),
       matchBracketedTerms: (text, bracket, names) => domainFrozenDto(findBracketedLoreTerms(String(text || ''), Array.isArray(names) ? names : [], bracket?.raw || DEFAULT_WEATHER_BRACKET)),
       getRemoteAppearance: disclosureRemoteAppearance,
+      getEntryPresentation: ref => presentationBatch().getEntryPresentation(ref),
+      getDomainCodex: id => presentationBatch().getDomainCodex(id),
+      async dispatchJournalAction(id, action) {
+        if (id === 'creature') {
+          const handlers = {
+            toggleFragment: () => operations.toggleCreatureFragment(action.id, action.key),
+            setFragmentMode: () => operations.setCreatureFragmentMode(action.value),
+            batchFeed: () => operations.batchFeedCreatures(action.ids),
+            resetEntry: () => operations.resetCreatureFragments(action.id),
+            resetAll: () => operations.resetCreatureFragments(),
+            setPlayerTier: () => operations.setCreaturePlayerTier(action.value)
+          };
+          if (Object.hasOwn(handlers, action.op)) return handlers[action.op]();
+        } else if (domains.getDescriptor(id)?.persistence?.storageMode === 'namespaced' && journalFloor() >= 0) {
+          chatVars.run(() => h.insertOrAssignVariables(pools.stageEvents(id, varsNow(), [action], journalFloor()).patch, { type: 'chat' }));
+          return resync();
+        }
+        throw new TypeError('Unsupported journal action');
+      },
+      estimateCreatureFeedTokens(ids) {
+        const requested = new Set(Array.isArray(ids) ? ids : []);
+        return STATE.creature.entries.reduce((total, entry) => {
+          if (entry.disabled || !requested.has(entry.codexId)) return total;
+          return total + estimateTextTokens(buildCreatureBluePrompt(entry, (entry.fragments || []).map(fragment => fragment.key)));
+        }, 0);
+      },
+      memo: memoApi
+    },
+  };
+  // A synchronous projection owns its reads. Never retain a journal or a permission across calls.
+  function presentationBatch(runtime, allowOccult) {
+    let manualTable;
+    const journals = new Map();
+    function journalFor(domain) {
+      if (!journals.has(domain)) {
+        const rows = pools.readJournal(domain, runtime.vars, journalFloor());
+        journals.set(domain, pools.replay(domain, rows));
+      }
+      return journals.get(domain);
+    }
+    return {
       getEntryPresentation(ref) {
         ref = normalizeCodexRef(ref);
         const domain=ref?.domain;
@@ -432,12 +476,12 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           ?? poolAdmParseGeo(entry.fields, getEffectiveGeo()).authoredGeo : null;
         const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
         const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
-        const runtime = runtimeReads();
+        runtime ??= runtimeReads();
         const raw = domain === 'weather' || domain === 'phenology' ? runtime.codex.unlocked?.[entry.name] : null;
         let revealed, picked = false;
         if (monster) revealed = Boolean(state?.unlocked?.[entry.codexId]);
         else if (catalogDomain === 'material') {
-          const journal = pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()));
+          const journal = journalFor('material');
           const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
           revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
         } else if (domain === 'weather' || domain === 'phenology') {
@@ -447,11 +491,11 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           }
           revealed = Boolean(raw || picked);
         } else {
-          const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
+          const journal = journalFor(domain);
           const aliases = [ref.entryId, ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id].filter(Boolean).map(String);
           revealed = aliases.some(key => journal.seen?.includes(key) || Boolean(journal.unlocked?.[key]));
         }
-        const manualTable = manualCodexTable();
+        manualTable ??= manualCodexTable(runtime.vars);
         const manualKey = plant ? 'plant' : domain;
         const manualAliases = [ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name, entry.stableId,
           String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String);
@@ -460,7 +504,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const sources = { story: Boolean(raw?.sources?.story || picked),
           manual: manualUnlocked, memo: Boolean(raw?.sources?.memo || raw?.syncedFromMemo) };
         const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
-        const occultAccess = occultEnabled() && revealed
+        const occultAccess = revealed && (allowOccult ??= occultEnabled(runtime.vars))
           && (!monster || creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
         const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
           poolSource==='companion'?companionStatus.companionProbability:
@@ -505,14 +549,10 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const domain = id;
         const catalogDomain = domain === 'plant' ? 'material' : domain;
         const catalog = publicCatalog(catalogDomain);
-        const runtime = runtimeReads();
-        const manualTable = manualCodexTable();
+        runtime ??= runtimeReads();
+        manualTable ??= manualCodexTable(runtime.vars);
         const state = domains.getEvaluatedState(catalogDomain);
-        const journal = (domain === 'material' || domain === 'plant')
-          ? pools.replay('material', pools.readJournal('material', runtime.vars, journalFloor()))
-          : domain === 'book'
-            ? pools.replay('book', pools.readJournal('book', runtime.vars, journalFloor()))
-            : null;
+        const journal = catalogDomain === 'material' || domain === 'book' ? journalFor(catalogDomain) : null;
         const phenology = domain === 'phenology' ? phenologySeen(runtime) : null;
         const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
         const unlocked = rawWeatherCodex?.unlocked ? { ...rawWeatherCodex.unlocked } : {};
@@ -548,39 +588,14 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           for (const key of aliasKeys) sources[key] = sourceRow;
         }
         const project = domains.getDescriptor?.(catalogDomain)?.projectCodex;
-        const extra = project?.({ domain, catalog, occultEnabled: occultEnabled(runtime.vars) });
+        const extra = project?.({ domain, catalog, occultEnabled: allowOccult ??= occultEnabled(runtime.vars) });
         // Domain additions cannot override the shared disclosure ledgers.
         return domainFrozenDto({ ...extra, ...(rawWeatherCodex || {}), unlocked, manualUnlocked, naturalUnlocked, sources,
           ...(domain === 'plant' ? { sectionFloors: journal?.sectionFloors || {}, imageUnmasked: plantImageUnmasked } : {}),
           ...(phenology ? { journal: phenology.journal } : {}) });
       },
-      async dispatchJournalAction(id, action) {
-        if (id === 'creature') {
-          const handlers = {
-            toggleFragment: () => operations.toggleCreatureFragment(action.id, action.key),
-            setFragmentMode: () => operations.setCreatureFragmentMode(action.value),
-            batchFeed: () => operations.batchFeedCreatures(action.ids),
-            resetEntry: () => operations.resetCreatureFragments(action.id),
-            resetAll: () => operations.resetCreatureFragments(),
-            setPlayerTier: () => operations.setCreaturePlayerTier(action.value)
-          };
-          if (Object.hasOwn(handlers, action.op)) return handlers[action.op]();
-        } else if (domains.getDescriptor(id)?.persistence?.storageMode === 'namespaced' && journalFloor() >= 0) {
-          chatVars.run(() => h.insertOrAssignVariables(pools.stageEvents(id, varsNow(), [action], journalFloor()).patch, { type: 'chat' }));
-          return resync();
-        }
-        throw new TypeError('Unsupported journal action');
-      },
-      estimateCreatureFeedTokens(ids) {
-        const requested = new Set(Array.isArray(ids) ? ids : []);
-        return STATE.creature.entries.reduce((total, entry) => {
-          if (entry.disabled || !requested.has(entry.codexId)) return total;
-          return total + estimateTextTokens(buildCreatureBluePrompt(entry, (entry.fragments || []).map(fragment => fragment.key)));
-        }, 0);
-      },
-      memo: memoApi
-    },
-  };
+    };
+  }
   const views = {
     getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
       const row = snapOverride?.regions?.[regionId];

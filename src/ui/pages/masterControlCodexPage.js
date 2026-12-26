@@ -70,7 +70,7 @@ function createMasterControlCodexPage(ctx) {
   const isActive = shell => !destroyed && activeShell === shell;
 
   function ensureMasterStoreSubscription(store) {
-    if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
+    if (c.storeDrivesMaster || destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
       _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
         const UI = getUI();
@@ -186,7 +186,7 @@ function createMasterControlCodexPage(ctx) {
     };
   }
 
-  function renderMasterPage(shell, forceRebuild) {
+  function renderMasterPage(shell, forceRebuild, headerTokens) {
     if (!isActive(shell)) return;
     const isActiveContinuation = () => isActive(shell);
     const UI = getUI();
@@ -220,8 +220,7 @@ function createMasterControlCodexPage(ctx) {
     if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
     const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
     const verState = readVersionState();
-    const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
-    const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
+    const { rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = headerTokens || tokenStatsHelper.computeCurrentTokenStats();
     const poolPolicy = readUiPoolPolicy();
     const store = opts.api?.store || {};
     ensureMasterStoreSubscription(store);
@@ -402,17 +401,18 @@ function createMasterControlCodexPage(ctx) {
         <summary>随机池避让 / 演算强度 / 手账与地标参数</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
+            <span class="aw-mod-name">地图上隐藏已收录天象名称</span>
             <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <span class="aw-mod-name">已收录自动避让</span>
+            <span class="aw-mod-name">减少已收录出现</span>
             <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
               <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'normal' ? 'aw-chip--on' : ''}" data-aw-unlmode="normal">正常</button>
-              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">自动降权4%</button>
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">权重降至 4%</button>
               <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'mute' ? 'aw-chip--on' : ''}" data-aw-unlmode="mute">暂退随机池</button>
             </span>
           </div>
+          <div class="aw-mf-note">降低已收录天象与魔物的再抽概率，不影响未收录的短期重遇。</div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             <span class="aw-mod-name">天象交互演算强度</span>
             <span style="display:inline-flex;gap:4px">
@@ -445,7 +445,7 @@ function createMasterControlCodexPage(ctx) {
         </div>
       </details>
       <details class="aw-mf-fold" data-aw-master-fold="quota" data-aw-wake-quota-details="1" ${UI.wakeQuotaDetailsOpen ? 'open' : ''}>
-        <summary>蓝灯配额与伴生上限</summary>
+        <summary>关键词联动与伴生上限</summary>
         <div class="aw-mf-paper" data-aw-wake-quota-panel="1">
           ${controls.quotaHtml}
           <div class="aw-mf-quota-fields">
@@ -1439,7 +1439,11 @@ function createMasterControlCodexPage(ctx) {
     resolveStudioDomain: (_pageState, liveCtx) => (liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain) || 'weather'),
     hasRedDot: () => !destroyed && Boolean(readVersionState().showRedDot),
     initialState: () => ({}),
-    render(liveCtx, shell) { if (destroyed) return; activeShell = shell; renderMasterPage(shell, true); },
+    render(liveCtx, shell, pageState, extra) {
+      if (destroyed) return;
+      activeShell = shell;
+      renderMasterPage(shell, extra?.forceRebuild || extra?.domainChanged, extra?.tokenInfo);
+    },
     triggerSilentVersionCheck,
     destroy: destroyMaster,
     dispose: destroyMaster

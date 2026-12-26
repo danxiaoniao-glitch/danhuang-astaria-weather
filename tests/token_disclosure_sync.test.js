@@ -100,6 +100,11 @@ test('previewTurnTokenStats syncs live switches, memoShare, 24F->25F consumed ne
 
   // 1. Built-in bookShop / material slots are split out cleanly; customDomainsTokens is strictly 0 when no custom domain is mounted
   const basePreview = api.injection.previewTokenStats();
+  const full = api.injection.getTokenBreakdown();
+  const slotsOnly = api.injection.getTokenBreakdown({ slotsOnly: true });
+  assert.deepEqual(slotsOnly, { slots: full.slots });
+  assert.ok(Object.isFrozen(slotsOnly.slots));
+  assert.equal(full.bookShopTokens, basePreview.bookShopTokens);
   assert.ok(basePreview.bookShopTokens > 0, 'Valencia city normal turn previews slim <world_book_shop> tokens');
   assert.equal(basePreview.extensionsMounted, false);
   assert.equal(basePreview.extensionsTruncated, false);
@@ -181,4 +186,5 @@ test('previewTurnTokenStats syncs live switches, memoShare, 24F->25F consumed ne
   // 8. changeChat resets published breakdown so stale cross-chat slot counts never linger
   runtime.changeChat();
   assert.deepEqual(api.injection.getTokenBreakdown()?.slots || [], []);
+  assert.deepEqual(api.injection.getTokenBreakdown({ slotsOnly: true }), { slots: [] });
 });

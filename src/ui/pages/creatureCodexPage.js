@@ -1,7 +1,7 @@
 const { esc, formatEncounterPercent } = require('../host/domUtils');
 const {
-  closeAwImageLightbox, renderCodexIllustrationHtml, readPureChassisGuard, confirmCodexReset,
-  isCodexCueActive, toggleCodexCue, askCodexInStory, revokeCodexManualEntries, resetCodexManualEntry,
+  closeAwImageLightbox, renderCodexIllustrationHtml, readPureChassisGuard,
+  isCodexCueActive, toggleCodexCue, askCodexInStory, resetCodexManualEntry,
   openCodexConfirmDialog, dismissCodexConfirmDialog, renderEntryMaskDualActionsHtml
 } = require('../host/overlayManager');
 const {
@@ -11,7 +11,7 @@ const {
 } = require('../units/directorySortUnit');
 const {
   creatureResourceEnsureBags, creatureResourceEntryId, creatureResourceRecordState, creatureResourcePeekState,
-  creatureResourceReadOccultEnabledFlag, creatureResourcePublicSearchText, creatureResourceBuildSearchTiers,
+  creatureResourceReadOccultEnabledFlag, creatureResourceBuildSearchTiers,
   creatureResourceExtractPlantLifeLevels, creatureResourceCollectPlants, creatureResourceBuildSortMeta,
   creatureResourceBuildDirectoryItem, creatureResourceRenderDetail, creatureResourceBindDetailActions
 } = require('../units/creatureResourceUnit');
@@ -1213,7 +1213,6 @@ function createCreatureCodexPage(ctx) {
           actionsWrapClass: 'aw-creature-fragment-controls',
           isLocked: () => Boolean(d.UI.creatureCodex && d.UI.codexConfirmDialog),
           titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">生物图鉴${subtitleSuffix}</span> <span class="aw-tag-pill">已收录 ${d.headerCollected}/${d.headerTotal}</span>${d.state.enabled || d.activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
-          pageActionsHtml: d.canReset ? '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : '',
           browseToggle: {
             pressed: Boolean(d.view.browseAll),
             dataAttribute: 'data-aw-creature-explore="1"',
@@ -1235,22 +1234,7 @@ function createCreatureCodexPage(ctx) {
               else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
               d.triggerRender(true);
             }
-          },
-          actions: d.canReset ? [{
-            label: '全部重置',
-            onClick: () => {
-              if (d.UI.codexConfirmDialog) return;
-              if (!confirmCodexReset(d.UI, '重置生物图鉴（含魔物与植物）的手动点亮与临时偷看？自然收录记录会保留。')) return;
-              setCodexDomainSortMode(d.UI, 'creature', 'prob_desc', d.pageState);
-              d.updateFragments(() => {
-                clearCreaturePeek(d.UI, d.pageState);
-                revokeCodexManualEntries(d.UI, d.opts, 'plant');
-                if (d.dispatchJournal) return d.dispatchJournal('creature', { op: 'resetAll' });
-                if (typeof d.opts.resetCreatureFragments === 'function') return d.opts.resetCreatureFragments();
-                return undefined;
-              }, '[data-aw-creature-fragment-reset="all"]');
-            }
-          }] : []
+          }
         };
       },
       filters: d => {

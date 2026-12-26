@@ -6152,7 +6152,7 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
   }
 });
 
-runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Alignment, Weather cand&&!unl Mask Guard, Per-Section Peek, Reset All Loop, Rarity Select & 魔造生物)', () => {
+runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Alignment, Weather cand&&!unl Mask Guard, Per-Section Peek, Single-Entry Reset Only, Rarity Select & 魔造生物)', () => {
   const { CREATURE_STUDIO_CATEGORIES } = require('../src/ui/studio/creatureStudioPlugin');
   assert.ok(CREATURE_STUDIO_CATEGORIES.includes('魔造生物'), 'creatureStudioPlugin includes 魔造生物 preset category');
 
@@ -6338,7 +6338,7 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     ctrl.UI.codexModal.id = '__aw_codex_modal__';
     doc.body.appendChild(ctrl.UI.codexModal);
 
-    // 1. Weather Codex: cand && !unl NEVER breaks mask, shows 本区触发概率 & 本区概率, topbar has NO fragment-mode buttons, supports per-section peek & entry 记入图鉴 / 全部重置
+    // 1. Weather Codex: cand && !unl NEVER breaks mask, shows 本区触发概率 & 本区概率, supports per-section peek and single-entry reset only
     ctrl.openCodexForTerm('幻月流萤', 'weather');
     const modal = ctrl.UI.codexModal;
     assert.ok(!emojiRe.test(modal.innerHTML), 'Weather Codex DOM contains zero colorful Emoji characters');
@@ -6362,10 +6362,14 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     modal.querySelector('[data-aw-creature-fragment-confirm="accept"]')?.onclick({ stopPropagation() {} });
     assert.strictEqual(codexSet.has('幻月流萤'), false, 'entry-level 告诉正文 never records entry into codex');
     assert.ok(!modal.querySelector('[data-aw-codex-peek-entry="1"]') || !modal.querySelector('.aw-codex-reader').innerHTML.includes('银蓝色的微光'), 'story action alone never permanently reveals weather entry');
-    modal.querySelector('[data-aw-weather-fragment-reset="all"]').onclick({ stopPropagation() {} });
-    assert.strictEqual(codexSet.has('幻月流萤'), false, '全部重置 leaves naturally unrecorded entry masked');
+    assert.strictEqual(modal.querySelector('[data-aw-weather-fragment-reset="all"]'), null, 'no bulk reset in weather codex');
+    modal.querySelector('[data-aw-codex-fragment="scene"]').onclick({ stopPropagation() {} });
+    assert.ok(modal.querySelector('.aw-codex-reader').innerHTML.includes('银蓝色的微光'), 'scene can still be peeked before resetting this entry');
+    modal.querySelector('[data-aw-weather-fragment-reset="entry"]').onclick({ stopPropagation() {} });
+    assert.ok(!modal.querySelector('.aw-codex-reader').innerHTML.includes('银蓝色的微光'), 'single-entry reset restores the scene mask');
+    assert.deepStrictEqual([...codexSet], ['已知晴岚'], 'reset keeps the unrecorded entry locked and preserves other records');
 
-    // 2. Phenology Codex: 已收录 x/总数, NO topbar fragment-mode buttons, 本区触发概率 & 本区概率 (zero 蓄压 in directory), per-section peek & 全部重置
+    // 2. Phenology Codex: 已收录 x/总数, NO topbar fragment-mode buttons, 本区触发概率 & 本区概率 (zero 蓄压 in directory), per-section peek
     ctrl.UI.phenologyBrowseAll = false;
     ctrl.openCodexForTerm('pheno_frost_bell', 'phenology');
     assert.ok(!emojiRe.test(modal.innerHTML), 'Phenology Codex DOM contains zero colorful Emoji characters');
@@ -9858,6 +9862,54 @@ runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK han
   }
   assert.strictEqual(totalSubscriptions, 3);
   assert.strictEqual(totalUnsubscriptions, 3);
+});
+
+runTest('Codex compatibility', 'legacy reset confirmation uses the modal host; public resource search excludes private fields', () => {
+  const { confirmCodexReset } = require('../src/ui/host/overlayManager');
+  const { creatureResourcePublicSearchText } = require('../src/ui/units/creatureResourceUnit');
+  const modalWindow = { confirm: message => message === '接受' };
+  const UI = { codexModal: { ownerDocument: { defaultView: modalWindow } }, doc: { defaultView: { confirm: () => true } } };
+  assert.strictEqual(confirmCodexReset(UI, '取消'), false);
+  assert.strictEqual(confirmCodexReset(UI, '接受'), true);
+  const text = creatureResourcePublicSearchText({ name: '隐名', fields: { 出现地貌: '草原', 核心定义: '隐秘定义' } }, 'plant');
+  assert.match(text, /草原/);
+  assert.doesNotMatch(text, /隐名|隐秘定义/);
+});
+
+runTest('Master refresh', 'one controller subscription and one token bar computation per evaluated frequency change', () => {
+  const { createMapUiController } = require('../src/ui');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem() {} } };
+  const listeners = new Set();
+  let previews = 0;
+  const snapshot = { msgId: 1 };
+  const api = {
+    store: { getPrefs: () => ({}), getSnapshot: () => snapshot,
+      subscribe(topics, fn) {
+        const notify = keys => fn(keys.filter(k => topics.includes(k)));
+        listeners.add(notify);
+        return () => listeners.delete(notify);
+      } },
+    injection: { previewTokenStats() { previews++; return {}; } }
+  };
+  const ctrl = createMapUiController({ document: doc }, { api });
+  try {
+    const modal = doc.createElement('div');
+    doc.body.appendChild(modal);
+    Object.assign(ctrl.UI, { doc, codexModal: modal, codexOpen: true });
+    ctrl.setActiveTab('master');
+    assert.strictEqual(listeners.size, 1);
+    const before = modal.querySelector('.aw-master-workbench');
+    assert.ok(before);
+    assert.strictEqual(previews, 1);
+    for (const notify of listeners) notify(['prefs', 'frequency']);
+    assert.strictEqual(modal.querySelector('.aw-master-workbench'), before);
+    assert.strictEqual(previews, 1);
+    for (const notify of listeners) notify(['snapshot', 'catalog', 'tokenBudget']);
+    assert.notStrictEqual(modal.querySelector('.aw-master-workbench'), before);
+    assert.strictEqual(previews, 2);
+  } finally { ctrl.destroy(); }
+  assert.strictEqual(listeners.size, 0);
 });
 
 runTest('Frontend teardown closure', 'master page unsubscribes and ignores late store callbacks', () => {

@@ -190,7 +190,9 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         bindStandaloneBridgeBook: bindStandaloneBridgeBookRuntime,
         unbindLegacyBridgeBooks: unbindLegacyBridgeBooksRuntime,
-        getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }),
+        getTokenBreakdown: opts => opts?.slotsOnly === true
+          ? { slots: injection.getTokenBreakdown()?.slots || [] }
+          : { ...operations.getTokenStats(), ...injection.getTokenBreakdown() },
         getNextTurnCues: getNextTurnCues, queueNextTurnCue: queueNextTurnCueRuntime,
         prepareNextTurnCues: prepareNextTurnCuesRuntime, ackNextTurnCues: ackNextTurnCuesRuntime },
       authoring: { ...Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),

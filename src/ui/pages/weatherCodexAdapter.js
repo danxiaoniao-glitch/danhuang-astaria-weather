@@ -1,7 +1,6 @@
 const { esc, escStamp, formatEncounterPercent } = require('../host/domUtils');
 const {
   readPureChassisGuard,
-  confirmCodexReset,
   isCodexCueActive,
   unlockAndShareCodexEntry,
   recordCodexManualEntry,
@@ -374,9 +373,9 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const um = d.poolPolicy.unlockedMode;
     if (canSetPolicy) {
       prefControls.push({
-        id: 'unlmode', label: um === 'mute' ? '已录池:暂退' : um === 'downweight' ? '已录池:降权4%' : '已录池:常态',
+        id: 'unlmode', label: um === 'mute' ? '已收录：暂退' : um === 'downweight' ? '已收录：权重 4%' : '已收录：正常',
         attrName: 'data-aw-cx-unlmode', attrValue: um === 'normal' ? 'downweight' : um === 'downweight' ? 'mute' : 'normal',
-        active: um !== 'normal', title: '点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）',
+        active: um !== 'normal', title: '减少已收录出现：切换天象与魔物的再抽策略（正常 → 权重降至 4% → 暂退随机池）',
         onClick: (_ev, btn) => Promise.resolve(writePolicy({ unlockedMode: btn.getAttribute('data-aw-cx-unlmode') || 'normal' })).then(() => request(c))
       });
       prefControls.push({
@@ -794,7 +793,6 @@ function weatherCodexAdapterPageDefinition(ctx) {
         headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
         actionsWrapClass: 'aw-creature-fragment-controls', includeDevToggle: true,
-        pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>',
         isDev: d.isDev, isPlayer: d.isPlayer, closeAriaLabel: '关闭天象图鉴',
         isLocked: () => Boolean(d.UI.codexConfirmDialog),
         browseToggle: {
@@ -818,17 +816,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
             else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             request(d.c);
           }
-        },
-        actions: [{
-          label: '全部重置', title: '清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目',
-          onClick: () => {
-            if (d.UI.codexConfirmDialog) return;
-            if (!confirmCodexReset(d.UI, '重置天象图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
-            clearPagePeek(d.pageState);
-            revokeCodexManualEntries(d.UI, d.opts, 'weather');
-            setCodexDomainSortMode(d.UI, 'weather', 'prob_desc');
-          }
-        }]
+        }
       }),
       filters: (d, pageState, liveCtx) => filterSpec(d, pageState, liveCtx),
       directory: d => directorySpec(d),

@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-0db01313';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-019472a5';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -22830,8 +22830,8 @@ const canonicalId= domain=== 'phenology'&& !memoIdentityFor(h).entry(stableKey,d
 ? entryId.replace(/^phenology:/,''):stableKey;
 return{domain:domain=== 'plant'? 'plant':domain,subkind,catalogDomain,entryId:canonicalId,canonicalId};
 }
-function manualCodexTable(){
-const raw= varsNow()[CODEX_MANUAL_KEY]||{};
+function manualCodexTable(vars= varsNow()){
+const raw= vars[CODEX_MANUAL_KEY]||{};
 const table={...raw};
 for (const domain of ['weather','phenology']){
 if (!raw[domain]) continue;
@@ -22895,10 +22895,10 @@ return domains.list().flatMap(domain=> Array.isArray(domain.codexViews)? domain.
 }
 let disclosureIndexCache= null;
 let disclosureIndexRevision= 0;
-function disclosureEntryForView(view,entry,codex){
+function disclosureEntryForView(view,entry,codex,readers){
 const id= entry.entryId?? entry.id?? entry.codexId?? entry.name;
 const ref={domain:view.domain,entryId:id,...(view.subkind?{subkind:view.subkind}:{})};
-const presentation= getApi().codex.getEntryPresentation(ref)||{};
+const presentation= readers.getEntryPresentation(ref)||{};
 const aliases= [...new Set([entry.entryId,entry.id,entry.codexId,entry.w3Id,entry.name].filter(Boolean).map(String))];
 const unlocked= aliases.some(key=> Boolean(codex.unlocked?.[key]));
 const imageUnmasked= aliases.some(key=> codex.imageUnmasked?.[key]=== true);
@@ -22942,8 +22942,10 @@ const storageRevision= chatVars.getRevision?.({refreshSource:true});
 const latestId= getLatestMessageId();
 const maxFloor= effectiveMaxFloor(latestId);
 const creature= STATE.creature;
+const runtime= runtimeReads(maxFloor,storageRevision);
+const allowOccult= occultEnabled(runtime.vars);
 const signals= [getChatRevision(),latestId,maxFloor,registryRevision,storageRevision,
-occultEnabled(runtimeReads(maxFloor,storageRevision).vars),getGeoRevision(),STATE.lastSnapshot,
+allowOccult,getGeoRevision(),STATE.lastSnapshot,
 creature.entries,creature.rows,creature.companion,creature.unlocked,creature.fragmentLights,
 creature.woken,creature.fragmentMode];
 const canCache= registryRevision !== undefined&& storageRevision !== undefined;
@@ -22952,14 +22954,15 @@ return disclosureIndexCache.index;
 }
 const views= disclosureViewList();
 const rows= [];
+const readers= presentationBatch(runtime,allowOccult);
 const codexByDomain= new Map();
 for (const view of views){
 const catalog= domains.getCatalog(view.domain);
 const codexDomain= view.subkind=== 'plant'? 'plant':view.domain;
 for (const entry of catalog?.all|| []){
 if (!visibleEntry(entry)||(view.subkind&& entry.subkind !== view.subkind)) continue;
-if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain,getApi().codex.getDomainCodex(codexDomain)||{});
-rows.push(disclosureEntryForView(view,entry,codexByDomain.get(codexDomain)));
+if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain,readers.getDomainCodex(codexDomain)||{});
+rows.push(disclosureEntryForView(view,entry,codexByDomain.get(codexDomain),readers));
 }
 }
 const index= domainFrozenDto({revision:String(++disclosureIndexRevision),views,rows});
@@ -23165,6 +23168,46 @@ getDisclosureBracket:()=> domainFrozenDto(parseBracketPair(loadWeatherBracket(h)
 parseBracketPair:raw=> domainFrozenDto(parseBracketPair(raw)),
 matchBracketedTerms:(text,bracket,names)=> domainFrozenDto(findBracketedLoreTerms(String(text|| ''),Array.isArray(names)? names:[],bracket?.raw|| DEFAULT_WEATHER_BRACKET)),
 getRemoteAppearance:disclosureRemoteAppearance,
+getEntryPresentation:ref=> presentationBatch().getEntryPresentation(ref),
+getDomainCodex:id=> presentationBatch().getDomainCodex(id),
+async dispatchJournalAction(id,action){
+if (id=== 'creature'){
+const handlers={
+toggleFragment:()=> operations.toggleCreatureFragment(action.id,action.key),
+setFragmentMode:()=> operations.setCreatureFragmentMode(action.value),
+batchFeed:()=> operations.batchFeedCreatures(action.ids),
+resetEntry:()=> operations.resetCreatureFragments(action.id),
+resetAll:()=> operations.resetCreatureFragments(),
+setPlayerTier:()=> operations.setCreaturePlayerTier(action.value)
+};
+if (Object.hasOwn(handlers,action.op)) return handlers[action.op]();
+} else if (domains.getDescriptor(id)?.persistence?.storageMode=== 'namespaced'&& journalFloor() >= 0){
+chatVars.run(()=> h.insertOrAssignVariables(pools.stageEvents(id,varsNow(),[action],journalFloor()).patch,{type:'chat'}));
+return resync();
+}
+throw new TypeError('Unsupported journal action');
+},
+estimateCreatureFeedTokens(ids){
+const requested= new Set(Array.isArray(ids)? ids:[]);
+return STATE.creature.entries.reduce((total,entry)=>{
+if (entry.disabled|| !requested.has(entry.codexId)) return total;
+return total + estimateTextTokens(buildCreatureBluePrompt(entry,(entry.fragments|| []).map(fragment=> fragment.key)));
+},0);
+},
+memo:memoApi
+},
+};
+function presentationBatch(runtime,allowOccult){
+let manualTable;
+const journals= new Map();
+function journalFor(domain){
+if (!journals.has(domain)){
+const rows= pools.readJournal(domain,runtime.vars,journalFloor());
+journals.set(domain,pools.replay(domain,rows));
+}
+return journals.get(domain);
+}
+return{
 getEntryPresentation(ref){
 ref= normalizeCodexRef(ref);
 const domain=ref?.domain;
@@ -23193,12 +23236,12 @@ const authoredGeo=(monster|| plant)? entry.v2GeoScope?.authoredGeo?? entry.geoSc
 ?? poolAdmParseGeo(entry.fields,getEffectiveGeo()).authoredGeo:null;
 const pheno=domain==='phenology'?state?.entries?.find(item=>item.id===entry.id):null;
 const radar=domain==='weather'&&STATE.lastSnapshot?evaluateEntryRadar(entry,STATE.lastSnapshot):null;
-const runtime= runtimeReads();
+runtime??= runtimeReads();
 const raw= domain=== 'weather'|| domain=== 'phenology'? runtime.codex.unlocked?.[entry.name]:null;
 let revealed,picked= false;
 if (monster) revealed= Boolean(state?.unlocked?.[entry.codexId]);
 else if (catalogDomain=== 'material'){
-const journal= pools.replay('material',pools.readJournal('material',runtime.vars,journalFloor()));
+const journal= journalFor('material');
 const aliases= [ref.entryId,ref.canonicalId,entry.entryId,entry.id,entry.codexId,entry.w3Id].filter(Boolean).map(String);
 revealed= aliases.some(key=> journal.seen?.includes(key)|| Boolean(journal.unlocked?.[key]));
 } else if (domain=== 'weather'|| domain=== 'phenology'){
@@ -23208,11 +23251,11 @@ picked= [entry.stableId,entry.id,entry.name,String(entry.id|| '').replace(/^phen
 }
 revealed= Boolean(raw|| picked);
 } else{
-const journal= pools.replay(domain,pools.readJournal(domain,runtime.vars,journalFloor()));
+const journal= journalFor(domain);
 const aliases= [ref.entryId,ref.canonicalId,entry.entryId,entry.id,entry.codexId,entry.w3Id].filter(Boolean).map(String);
 revealed= aliases.some(key=> journal.seen?.includes(key)|| Boolean(journal.unlocked?.[key]));
 }
-const manualTable= manualCodexTable();
+manualTable??= manualCodexTable(runtime.vars);
 const manualKey= plant? 'plant':domain;
 const manualAliases= [ref.canonicalId,entry.entryId,entry.id,entry.codexId,entry.w3Id,entry.name,entry.stableId,
 String(entry.id|| '').replace(/^phenology:/,'')].filter(Boolean).map(String);
@@ -23221,7 +23264,7 @@ revealed||= manualUnlocked;
 const sources={story:Boolean(raw?.sources?.story|| picked),
 manual:manualUnlocked,memo:Boolean(raw?.sources?.memo|| raw?.syncedFromMemo)};
 const naturalUnlocked= sources.story|| Boolean(row?.unlocked|| state?.unlocked?.[id]|| revealed&& !manualUnlocked);
-const occultAccess= occultEnabled()&& revealed
+const occultAccess= revealed&&(allowOccult??= occultEnabled(runtime.vars))
 &&(!monster|| creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
 const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
 poolSource==='companion'?companionStatus.companionProbability:
@@ -23266,14 +23309,10 @@ fragmentLights:STATE.creature.fragmentLights,fragmentMode:STATE.creature.fragmen
 const domain= id;
 const catalogDomain= domain=== 'plant'? 'material':domain;
 const catalog= publicCatalog(catalogDomain);
-const runtime= runtimeReads();
-const manualTable= manualCodexTable();
+runtime??= runtimeReads();
+manualTable??= manualCodexTable(runtime.vars);
 const state= domains.getEvaluatedState(catalogDomain);
-const journal=(domain=== 'material'|| domain=== 'plant')
-? pools.replay('material',pools.readJournal('material',runtime.vars,journalFloor()))
-:domain=== 'book'
-? pools.replay('book',pools.readJournal('book',runtime.vars,journalFloor()))
-:null;
+const journal= catalogDomain=== 'material'|| domain=== 'book'? journalFor(catalogDomain):null;
 const phenology= domain=== 'phenology'? phenologySeen(runtime):null;
 const rawWeatherCodex= domain=== 'weather'? runtime.codex:null;
 const unlocked= rawWeatherCodex?.unlocked?{...rawWeatherCodex.unlocked}:{};
@@ -23309,38 +23348,13 @@ memo:Boolean(raw?.sources?.memo|| raw?.syncedFromMemo),manual:isManual};
 for (const key of aliasKeys) sources[key]= sourceRow;
 }
 const project= domains.getDescriptor?.(catalogDomain)?.projectCodex;
-const extra= project?.({domain,catalog,occultEnabled:occultEnabled(runtime.vars)});
+const extra= project?.({domain,catalog,occultEnabled:allowOccult??= occultEnabled(runtime.vars)});
 return domainFrozenDto({...extra,...(rawWeatherCodex||{}),unlocked,manualUnlocked,naturalUnlocked,sources,
 ...(domain=== 'plant'?{sectionFloors:journal?.sectionFloors||{},imageUnmasked:plantImageUnmasked}:{}),
 ...(phenology?{journal:phenology.journal}:{})});
 },
-async dispatchJournalAction(id,action){
-if (id=== 'creature'){
-const handlers={
-toggleFragment:()=> operations.toggleCreatureFragment(action.id,action.key),
-setFragmentMode:()=> operations.setCreatureFragmentMode(action.value),
-batchFeed:()=> operations.batchFeedCreatures(action.ids),
-resetEntry:()=> operations.resetCreatureFragments(action.id),
-resetAll:()=> operations.resetCreatureFragments(),
-setPlayerTier:()=> operations.setCreaturePlayerTier(action.value)
 };
-if (Object.hasOwn(handlers,action.op)) return handlers[action.op]();
-} else if (domains.getDescriptor(id)?.persistence?.storageMode=== 'namespaced'&& journalFloor() >= 0){
-chatVars.run(()=> h.insertOrAssignVariables(pools.stageEvents(id,varsNow(),[action],journalFloor()).patch,{type:'chat'}));
-return resync();
 }
-throw new TypeError('Unsupported journal action');
-},
-estimateCreatureFeedTokens(ids){
-const requested= new Set(Array.isArray(ids)? ids:[]);
-return STATE.creature.entries.reduce((total,entry)=>{
-if (entry.disabled|| !requested.has(entry.codexId)) return total;
-return total + estimateTextTokens(buildCreatureBluePrompt(entry,(entry.fragments|| []).map(fragment=> fragment.key)));
-},0);
-},
-memo:memoApi
-},
-};
 const views={
 getRegionDetailView(regionId,subRegionId,snapOverride= STATE.lastSnapshot){
 const row= snapOverride?.regions?.[regionId];
@@ -23542,7 +23556,9 @@ debug:{getLastTurnReport:getLastTurnDebugReport,diag:getTurnDebugSummary,getScan
 injection:{registerSlot:injection.registerSlot,registerDeliverySlot:injection.registerDeliverySlot,previewTokenStats:previewTurnTokenStats,
 bindStandaloneBridgeBook:bindStandaloneBridgeBookRuntime,
 unbindLegacyBridgeBooks:unbindLegacyBridgeBooksRuntime,
-getTokenBreakdown:()=>({...operations.getTokenStats(),...injection.getTokenBreakdown()}),
+getTokenBreakdown:opts=> opts?.slotsOnly=== true
+?{slots:injection.getTokenBreakdown()?.slots|| []}
+:{...operations.getTokenStats(),...injection.getTokenBreakdown()},
 getNextTurnCues:getNextTurnCues,queueNextTurnCue:queueNextTurnCueRuntime,
 prepareNextTurnCues:prepareNextTurnCuesRuntime,ackNextTurnCues:ackNextTurnCuesRuntime},
 authoring:{...Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
@@ -37126,7 +37142,7 @@ continentBrief:cBrief,
 subRegionBrief:srBrief,
 pureChassisMode:pureChassis
 }));
-const breakdown= api?.injection?.getTokenBreakdown? api.injection.getTokenBreakdown():null;
+const breakdown= api?.injection?.getTokenBreakdown?.(api.injection.previewTokenStats&& !overrideOpts?{slotsOnly:true}:undefined);
 const findSlot= id=> Array.isArray(breakdown?.slots)
 ? breakdown.slots.find(s=> s&&(s.slotId=== id|| s.id=== id|| s.domainId=== id))
 :null;
@@ -37392,6 +37408,26 @@ return `<details class="aw-mod-details aw-mod-token-details aw-token-details" da
       </div>
     </details>`;
 }
+function updateCodexTokenBar(shell,cacheSignature){
+const bar= shell.tokenBarDiv;
+if (!bar) return undefined;
+const UI= getUi();
+const prefs= getOpts().api?.store?.getPrefs?.();
+const key= `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}|${prefs?.realismMode?? UI.realismMode}|${prefs?.pureChassisMode?? ''}|${prefs?.continentBrief?? ''}|${prefs?.subRegionBrief?? ''}|${prefs?.weatherBracket?? UI.weatherBracket}|${UI._tickRevision|| 0}`;
+if (bar._awTokenCacheSig=== key) return bar._awTokenInfo;
+const ti= computeCurrentTokenStats();
+const sig= JSON.stringify([ti.tStats,ti.rMode,ti.pureChassis,ti.cBrief,ti.srBrief,ti.weatherEnabled,ti.phenologyEnabled,ti.plantEnabled,ti.materialEnabled,ti.bookEnabled,ti.hasCreature,ti.creatureEnabled,ti.memoShareChars,ti.materialChars,ti.bookWakeChars,ti.bookShopChars,ti.customDomainsChars,ti.customBudgetWarn,ti.extraItems]);
+if (bar._awTokenSig !== sig){
+UI.codexTokenDetailsOpen= Boolean(bar.querySelector('[data-aw-codex-token-stats]')?.open?? UI.codexTokenDetailsOpen);
+bar.innerHTML= buildCollapsibleTokenStatsHtml(ti,UI.codexTokenDetailsOpen,'data-aw-codex-token-stats="1"');
+const next= bar.querySelector('[data-aw-codex-token-stats]');
+if (next) next.ontoggle=()=>{UI.codexTokenDetailsOpen= Boolean(next.open);};
+bar._awTokenSig= sig;
+}
+bar._awTokenInfo= ti;
+bar._awTokenCacheSig= key;
+return ti;
+}
 function renderTokenStatsBarHtml(isOpen,extraAttr= ''){
 const info= computeCurrentTokenStats();
 return{
@@ -37410,6 +37446,7 @@ return statsEl;
 }
 return{
 computeCurrentTokenStats,
+updateCodexTokenBar,
 buildCollapsibleTokenStatsHtml,
 renderTokenStatsBarHtml,
 bindTokenStatsToggle
@@ -37470,14 +37507,14 @@ mult('floraEchoFreqMult','植物野外与传闻') + cap('plantMax','野外上限
 + '<div class="aw-mf-note aw-mf-material">材料暂无随机池，仅按需唤醒、随事件或委托传闻出现。</div>'
 + row('book','书籍','每轮回复',`书单${batch('bookFreqMult',frequency.bookMax|| frequency.bookWildMax)}，不影响主动购书`,
 mult('bookFreqMult','书籍书单') + cap('bookMax','书店上限','书籍书店上限') + cap('bookWildMax','野外上限','书籍野外上限'))
-+ row('greenLight','虚拟蓝灯','每回合',cooldown== null? '已关闭被动唤醒':`有效冷却 ${cooldown} 轮 · 每轮至多 ${quota.greenLightMaxTotal} 条，共用 ${quota.greenLightTokenBudget} Token`,
-mult('greenLightFreqMult','虚拟蓝灯'));
++ row('greenLight','关键词联动','每回合',cooldown== null? '已关闭关键词联动':`有效冷却 ${cooldown} 轮 · 每轮至多 ${quota.greenLightMaxTotal} 条，共用 ${quota.greenLightTokenBudget} Token`,
+mult('greenLightFreqMult','关键词联动'));
 }
 function masterFrequencyQuota(UI,quota){
 const read= key=> UI.wakeQuotaDraft?.[key]?? quota[key]??(key=== 'capWeatherPheno'? 1:key=== 'greenLightMaxTotal'? 4:2);
 const slider=(key,label,min,max)=> masterFrequencyRange('data-aw-wake-quota',key,label,
-key=== 'companionMaxPerTurn'? '魔物伴生同框上限':`虚拟蓝灯${label}上限`,read(key),min,max);
-return `<div class="aw-mf-note">分域上限共用每轮总量和 Token 预算。天象与现象不参加被动蓝灯，保留配额不改变抽签。</div>
+key=== 'companionMaxPerTurn'? '魔物伴生同框上限':`关键词联动${label}上限`,read(key),min,max);
+return `<div class="aw-mf-note">各类共用每轮总量和 Token 预算。天象和现象不参与关键词联动，调整这里的上限不会改变抽签结果。</div>
     ${slider('greenLightMaxTotal','每轮总量',1,10)}
     ${slider('capMonsterBlue','魔物',0,3)}
     ${slider('capPlant','植物',0,5)}
@@ -37496,7 +37533,7 @@ const on= frequency.preset=== id;
 return `<button type="button" class="aw-chip${on? ' aw-chip--on':''}" data-aw-frequency="${id}" aria-pressed="${on}">${label}</button>`;
 }).join('');
 const commissionState= pureChassis? '纯底盘模式下暂停'
-:frequency.greenLightFreqMult=== 0? '被动蓝灯关闭，提示暂停':'随当轮绿灯自动判断';
+:frequency.greenLightFreqMult=== 0? '已关闭关键词联动，提示暂停':'根据本轮世界书自动判断';
 return{
 disclosureHtml:`<div class="aw-mod-row aw-mf-display" data-aw-disclosure-settings="1">
       <div class="aw-mf-line"><span class="aw-mod-name">正文卡片</span>
@@ -37515,7 +37552,7 @@ frequencyHtml:`<div class="aw-mf-presets"><div class="aw-mf-line"><span class="a
 quotaHtml:masterFrequencyQuota(UI,quota),
 commissionHtml:`<details class="aw-mf-fold aw-mf-commission" data-aw-master-card="commission" data-aw-master-fold="commission">
       <summary>委托辅助</summary><div class="aw-mf-paper"><strong>${commissionState}</strong>
-      <div>当轮绿灯激活特殊角色且预算有余时，自动向正文提示这位角色可作为委托发布人。是否发布、委托内容都由剧情决定。</div></div></details>`
+      <div>如果本轮世界书中出现了合适的角色，系统会顺带提醒 AI，可以让这位角色来发布委托。发不发、委托什么，都由剧情决定。</div></div></details>`
 };
 }
 function captureMasterFrequencyState(root){
@@ -37538,13 +37575,14 @@ function bindMasterFrequency(root,{UI,store,write,refresh,isActive}){
 async function commit(save,display= false){
 const field= display? 'masterDisclosureError':'masterFrequencyError';
 const before= root.querySelector('.aw-master-workbench');
+const revision= UI._tickRevision;
 UI[field]= '';
 try{await save();}
 catch (err){
 if (!isActive()) return;
 UI[field]= `${display? '正文卡片':'频率'}设置保存失败，请重试：${err?.message|| err}`;
 }
-if (isActive()&&(UI[field]|| root.querySelector('.aw-master-workbench')=== before)) refresh();
+if (isActive()&&(UI[field]||(revision=== UI._tickRevision&& root.querySelector('.aw-master-workbench')=== before))) refresh();
 }
 root.querySelectorAll('[data-aw-frequency]').forEach(btn=>{
 btn.onclick= ev=>{
@@ -48654,9 +48692,9 @@ const prefControls= [];
 const um= d.poolPolicy.unlockedMode;
 if (canSetPolicy){
 prefControls.push({
-id:'unlmode',label:um=== 'mute'? '已录池:暂退':um=== 'downweight'? '已录池:降权4%':'已录池:常态',
+id:'unlmode',label:um=== 'mute'? '已收录：暂退':um=== 'downweight'? '已收录：权重 4%':'已收录：正常',
 attrName:'data-aw-cx-unlmode',attrValue:um=== 'normal'? 'downweight':um=== 'downweight'? 'mute':'normal',
-active:um !== 'normal',title:'点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）',
+active:um !== 'normal',title:'减少已收录出现：切换天象与魔物的再抽策略（正常 → 权重降至 4% → 暂退随机池）',
 onClick:(_ev,btn)=> Promise.resolve(writePolicy({unlockedMode:btn.getAttribute('data-aw-cx-unlmode')|| 'normal'})).then(()=> request(c))
 });
 prefControls.push({
@@ -49067,7 +49105,6 @@ header:d=>({
 headKey:`${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
 titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled=== false? ' <span class="aw-tag-pill">唤醒已关闭</span>':''}</div>`,
 actionsWrapClass:'aw-creature-fragment-controls',includeDevToggle:true,
-pageActionsHtml:'<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>',
 isDev:d.isDev,isPlayer:d.isPlayer,closeAriaLabel:'关闭天象图鉴',
 isLocked:()=> Boolean(d.UI.codexConfirmDialog),
 browseToggle:{
@@ -49091,17 +49128,7 @@ if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
 else{d.UI.codexDevOpen= false;d.UI.codexCovenantOpen= false;}
 request(d.c);
 }
-},
-actions:[{
-label:'全部重置',title:'清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目',
-onClick:()=>{
-if (d.UI.codexConfirmDialog) return;
-if (!confirmCodexReset(d.UI,'重置天象图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
-clearPagePeek(d.pageState);
-revokeCodexManualEntries(d.UI,d.opts,'weather');
-setCodexDomainSortMode(d.UI,'weather','prob_desc');
 }
-}]
 }),
 filters:(d,pageState,liveCtx)=> filterSpec(d,pageState,liveCtx),
 directory:d=> directorySpec(d),
@@ -50705,7 +50732,6 @@ headKey:`material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.b
 force:Boolean(extraOpts&& extraOpts.domainChanged),
 closeAriaLabel:'关闭材料图鉴',
 titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
-pageActionsHtml:'<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-material-reset="1">全部重置</button>',
 browseToggle:{
 pressed:Boolean(d.stateBag.browseAll),
 dataAttribute:'data-aw-material-browse="1"',
@@ -50729,21 +50755,7 @@ else{d.UI.codexDevOpen= false;d.UI.codexCovenantOpen= false;}
 if (typeof d.c.renderCodexModal=== 'function') d.c.renderCodexModal(true);
 else if (typeof d.c.requestRender=== 'function') d.c.requestRender(true);
 }
-},
-actions:[{
-label:'全部重置',
-onClick:()=>{
-if (!confirmCodexReset(d.UI,'重置材料图鉴的手动补录、临时偷看与单次投递？自然收录记录会保留。')) return;
-revokeCodexManualEntries(d.UI,d.opts,'material');
-clearPagePeek(d.stateBag);
-d.stateBag.browseAll= false;
-setCodexDomainSortMode(d.UI,'material','prob_desc',d.stateBag);
-for (const cue of d.api&& d.api.injection&& d.api.injection.getNextTurnCues? d.api.injection.getNextTurnCues():[]){
-if (cue&& cue.domain=== 'material') toggleCodexCue(d.UI,d.opts,'material',cue.entryId);
 }
-if (typeof d.c.savePrefs=== 'function') d.c.savePrefs();
-}
-}]
 }),
 filters:(d,stateBag,liveCtx,extraOpts)=>({
 filterKey:`material|${d.status}|${d.categoryFilter}|${d.gradeFilter}|${d.categories.join(',')}|${d.grades.join(',')}|sort:${d.sortMode}`,
@@ -52019,7 +52031,6 @@ closeAriaLabel:'关闭生物图鉴',
 actionsWrapClass:'aw-creature-fragment-controls',
 isLocked:()=> Boolean(d.UI.creatureCodex&& d.UI.codexConfirmDialog),
 titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">生物图鉴${subtitleSuffix}</span> <span class="aw-tag-pill">已收录 ${d.headerCollected}/${d.headerTotal}</span>${d.state.enabled|| d.activeSubkind=== 'plant'? '':' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
-pageActionsHtml:d.canReset? '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>':'',
 browseToggle:{
 pressed:Boolean(d.view.browseAll),
 dataAttribute:'data-aw-creature-explore="1"',
@@ -52041,22 +52052,7 @@ if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
 else{d.UI.codexDevOpen= false;d.UI.codexCovenantOpen= false;}
 d.triggerRender(true);
 }
-},
-actions:d.canReset? [{
-label:'全部重置',
-onClick:()=>{
-if (d.UI.codexConfirmDialog) return;
-if (!confirmCodexReset(d.UI,'重置生物图鉴（含魔物与植物）的手动点亮与临时偷看？自然收录记录会保留。')) return;
-setCodexDomainSortMode(d.UI,'creature','prob_desc',d.pageState);
-d.updateFragments(()=>{
-clearCreaturePeek(d.UI,d.pageState);
-revokeCodexManualEntries(d.UI,d.opts,'plant');
-if (d.dispatchJournal) return d.dispatchJournal('creature',{op:'resetAll'});
-if (typeof d.opts.resetCreatureFragments=== 'function') return d.opts.resetCreatureFragments();
-return undefined;
-},'[data-aw-creature-fragment-reset="all"]');
 }
-}]:[]
 };
 },
 filters:d=>{
@@ -52493,7 +52489,6 @@ units:{
 header:({view})=>({
 title:'阿斯塔利亚 · 世界',subtitle:'现象图鉴',badges:[`已收录 ${view.encounteredCount}/${view.entries.length}`],
 titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
-pageActionsHtml:'<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all">全部重置</button>',
 headKey:`phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo&& view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
 includeDevToggle:true,closeAriaLabel:'关闭现象图鉴',actionsWrapClass:'aw-creature-fragment-controls',
 isLocked:()=> Boolean(view.UI.codexConfirmDialog),
@@ -52509,12 +52504,7 @@ pageState.onlyHere= nextHere;
 if (context.pageRegistry?.clearSubviews) context.pageRegistry.clearSubviews();
 else{view.UI.codexDevOpen= false;view.UI.codexCovenantOpen= false;}
 requestRender(true);
-}},
-actions:[{label:'全部重置',title:'清除全部手动字段点亮与临时偷看；保留剧情遭遇收录',onClick:()=>{
-if (view.UI.codexConfirmDialog|| !confirmCodexReset(view.UI,'重置现象图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
-revokeCodexManualEntries(view.UI,view.opts,'phenology');
-clearPeek(view.UI,pageState);
-}}]
+}}
 }),
 filters:({view})=>{
 const selectRow={
@@ -55290,7 +55280,7 @@ const macroW= fmtWeatherObj(coord.macroWeather)|| '-';
 const microW= fmtWeatherObj(coord.microWeather);
 const weatherStr= `${macroW}${microW&& microW !== '-'&& microW !== macroW? ` / ${microW}`:''}`;
 const deliveredRowsHtml= delivered.length
-? delivered.map(d=> `<div style="padding:2px 0;border-bottom:1px dotted color-mix(in srgb,var(--aw-book-line) 45%,transparent)"><b>[${esc(d.domain|| '-')}·${esc(d.channel|| '-')}] ${esc(d.name|| '-')}</b> → 槽位 ${esc(d.slotId|| '-')} ｜ ${esc(d.reason|| '-')}（${esc(String(d.estimatedChars?? 0))}字 / ~${esc(String(d.estimatedTokens?? 0))} Tokens）</div>`).join('')
+? delivered.map(d=> `<div style="padding:2px 0;border-bottom:1px dotted color-mix(in srgb,var(--aw-book-line) 45%,transparent)"><b>[${esc(d.domain|| '-')}·${esc(d.channel|| '-')}] ${esc(d.name|| '-')}</b> → 槽位 ${esc(d.slotId|| '-')} ｜ ${esc(String(d.reason|| '-').replace(/^虚拟蓝灯扫描/,'关键词联动扫描'))}（${esc(String(d.estimatedChars?? 0))}字 / ~${esc(String(d.estimatedTokens?? 0))} Tokens）</div>`).join('')
 :'<div class="aw-note-muted">本轮无实际条目注入</div>';
 const drawRowsHtml= poolDraws.map((dr,idx)=>{
 const cands= Array.isArray(dr.candidates)? dr.candidates:[];
@@ -55310,7 +55300,7 @@ const candSummaryHtml= poolCandidates.length
 const poolsHtml=(drawRowsHtml|| candSummaryHtml)
 ? `${drawRowsHtml}${candSummaryHtml}`
 :'<div class="aw-note-muted">本轮无随机池/伴生池候选记录</div>';
-const hitLines= greenLightHits.map(h=> `[蓝灯·第${h.floor?? '-'}楼] 「${h.term|| '-'}」→ ${h.status|| '-'}${h.reason? ` (${h.reason})`:''}`);
+const hitLines= greenLightHits.map(h=> `[关键词联动·第${h.floor?? '-'}楼] 「${h.term|| '-'}」→ ${h.status|| '-'}${h.reason? ` (${h.reason})`:''}`);
 const skipLines= skipped.map(s=> `[跳过${s.domain? `·${s.domain}`:''}] ${s.name|| '-'}：${s.reason|| '-'}`);
 const warnLines= scanWarnings.map(w=> `[告警·${w.code|| '-'}] ${w.name||(w.uid != null? `uid:${w.uid}`:'-')}：${w.message|| '-'}`);
 const allWarnLines= [...hitLines,...skipLines,...warnLines];
@@ -55334,7 +55324,7 @@ return `<div style="display:flex;flex-direction:column;gap:5px;font-size:calc(11
       ${poolsHtml}
     </div>
     <div data-aw-debug-sec="warnings" style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
-      <div style="font-weight:700;margin-bottom:2px">蓝灯线索、拦截跳过与解析告警 (hits ${greenLightHits.length} / skipped ${skipped.length} / warnings ${scanWarnings.length})</div>
+      <div style="font-weight:700;margin-bottom:2px">关键词联动记录、拦截跳过与解析告警 (hits ${greenLightHits.length} / skipped ${skipped.length} / warnings ${scanWarnings.length})</div>
       ${warningsHtml}
     </div>
     <details data-aw-debug-sec="payloads" ${UI.debugPayloadsOpen? 'open':''} style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
@@ -55390,7 +55380,7 @@ let _storeUnsubscribe= null;
 let destroyed= false;
 const isActive= shell=> !destroyed&& activeShell=== shell;
 function ensureMasterStoreSubscription(store){
-if (destroyed|| _storeUnsubscribe|| !store|| typeof store.subscribe !== 'function') return;
+if (c.storeDrivesMaster|| destroyed|| _storeUnsubscribe|| !store|| typeof store.subscribe !== 'function') return;
 try{
 _storeUnsubscribe= store.subscribe(['prefs','frequency','debug','wakeQuota','catalog','snapshot','pool','codex','bookShop','memo','tokenBudget','pendingNear','geo','version'],()=>{
 const UI= getUI();
@@ -55499,7 +55489,7 @@ unlockedMode:mode=== 'normal'|| mode=== 'mute'? mode:'downweight',
 hideSeenOnMap:Boolean(policy&& policy.hideSeenOnMap)
 };
 }
-function renderMasterPage(shell,forceRebuild){
+function renderMasterPage(shell,forceRebuild,headerTokens){
 if (!isActive(shell)) return;
 const isActiveContinuation=()=> isActive(shell);
 const UI= getUI();
@@ -55533,8 +55523,7 @@ triggerSilentVersionCheck(false);
 if (shell.filtersDiv) shell.filtersDiv.style.display= 'none';
 const ownerDoc= mp.ownerDocument|| UI.hostDoc|| UI.doc|| host?.document|| null;
 const verState= readVersionState();
-const tokenInfo= tokenStatsHelper.computeCurrentTokenStats();
-const{tStats,rMode,pureChassis,bPair,cBrief,srBrief,hasCreature,creatureEnabled}= tokenInfo;
+const{rMode,pureChassis,bPair,cBrief,srBrief,hasCreature,creatureEnabled}= headerTokens|| tokenStatsHelper.computeCurrentTokenStats();
 const poolPolicy= readUiPoolPolicy();
 const store= opts.api?.store||{};
 ensureMasterStoreSubscription(store);
@@ -55706,17 +55695,18 @@ let advancedHtml= `<section class="aw-master-card" data-aw-master-card="advanced
         <summary>随机池避让 / 演算强度 / 手账与地标参数</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
+            <span class="aw-mod-name">地图上隐藏已收录天象名称</span>
             <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap? 'aw-mod-toggle--on':''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap? '已开启':'已关闭'}</button>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <span class="aw-mod-name">已收录自动避让</span>
+            <span class="aw-mod-name">减少已收录出现</span>
             <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
               <button type="button" class="aw-chip ${poolPolicy.unlockedMode=== 'normal'? 'aw-chip--on':''}" data-aw-unlmode="normal">正常</button>
-              <button type="button" class="aw-chip ${poolPolicy.unlockedMode=== 'downweight'? 'aw-chip--on':''}" data-aw-unlmode="downweight">自动降权4%</button>
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode=== 'downweight'? 'aw-chip--on':''}" data-aw-unlmode="downweight">权重降至 4%</button>
               <button type="button" class="aw-chip ${poolPolicy.unlockedMode=== 'mute'? 'aw-chip--on':''}" data-aw-unlmode="mute">暂退随机池</button>
             </span>
           </div>
+          <div class="aw-mf-note">降低已收录天象与魔物的再抽概率，不影响未收录的短期重遇。</div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             <span class="aw-mod-name">天象交互演算强度</span>
             <span style="display:inline-flex;gap:4px">
@@ -55749,7 +55739,7 @@ let advancedHtml= `<section class="aw-master-card" data-aw-master-card="advanced
         </div>
       </details>
       <details class="aw-mf-fold" data-aw-master-fold="quota" data-aw-wake-quota-details="1" ${UI.wakeQuotaDetailsOpen? 'open':''}>
-        <summary>蓝灯配额与伴生上限</summary>
+        <summary>关键词联动与伴生上限</summary>
         <div class="aw-mf-paper" data-aw-wake-quota-panel="1">
           ${controls.quotaHtml}
           <div class="aw-mf-quota-fields">
@@ -56714,7 +56704,11 @@ id:'master',label:'总控',order:90,alignEnd:true,
 resolveStudioDomain:(_pageState,liveCtx)=>(liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain)|| 'weather'),
 hasRedDot:()=> !destroyed&& Boolean(readVersionState().showRedDot),
 initialState:()=>({}),
-render(liveCtx,shell){if (destroyed) return;activeShell= shell;renderMasterPage(shell,true);},
+render(liveCtx,shell,pageState,extra){
+if (destroyed) return;
+activeShell= shell;
+renderMasterPage(shell,extra?.forceRebuild|| extra?.domainChanged,extra?.tokenInfo);
+},
 triggerSilentVersionCheck,
 destroy:destroyMaster,
 dispose:destroyMaster
@@ -60798,7 +60792,7 @@ const BUILT_IN_CHANGELOG_V155= [
 '# 【版本安装须知】',
 '本拓展的所有前端视觉与交互模块均采用完全独立解绑设计：你可以随时在总控关闭任意或全部前端界面（地图世界视图、正文世界浮窗、掌中星轨典籍、手账本）。',
 '',
-'关闭视觉界面不会影响世界书同步、六大类生态推演、虚拟蓝灯唤醒与剧情运行。即便把前端界面全部关掉，后台也会照常运转一切核心内容。请根据设备性能与个人阅读习惯按需开启。',
+'关闭视觉界面不会影响世界书同步、六大类生态推演、关键词联动与剧情运行。即便把前端界面全部关掉，后台也会照常运转一切核心内容。请根据设备性能与个人阅读习惯按需开启。',
 '',
 '升级提示：脚本热更或导入仅更新脚本本身；若需使用 2.2.0 新增书籍图鉴与新条目，请同步重新导入配套新版《世界的世界书.json》（保留 2.1.4 世界书仍可兼容运行，但不包含书籍与 2.2.0 新增条目）。',
 '',
@@ -60880,7 +60874,7 @@ const BUILT_IN_CHANGELOG_V155= [
 '',
 '二、远景发现卡交互全面补全：修复翻面读取远景钩子时意外显示 [object Object] 的问题，翻面时会按当前天气与现场事件动态刷新远景描述；循迹近观与上前细看不再提前掀开立绘剪影，改为可随时二次点击撤销的下轮近观预约；预约后自动将防剧透行动引导短句写入酒馆输入框，未解锁绝不泄露真名，撤销时精准撤回引导句并完整保留玩家自写文字。',
 '',
-'三、生态披露、地理与资源制作台统一升级：统一生态、魔物雷达与近郊定位呈现，完善 V2.2 地理规范中的 13 大区、53 子区与 208 细分节点，并加固启动期版本检查与更新红点检测；补全植物与材料制作台的结构化 XSM 规则编辑与校验，统一五大域声明式注册和快插拔架构，收紧虚拟蓝灯唤醒、伴生轨门控与披露账本回滚一致性。',
+'三、生态披露、地理与资源制作台统一升级：统一生态、魔物雷达与近郊定位呈现，完善 V2.2 地理规范中的 13 大区、53 子区与 208 细分节点，并加固启动期版本检查与更新红点检测；补全植物与材料制作台的结构化 XSM 规则编辑与校验，统一五大域声明式注册和快插拔架构，收紧关键词联动、伴生轨门控与披露账本回滚一致性。',
 '',
 '四、双页图鉴细节与内存泄漏彻底收口：修复图鉴页脚被书页边阴影压住与外扩阴影视觉瑕疵；全面清理图鉴、浮层、HUD 挂件与制作台在卸载或切换时的 DOM、定时器与事件监听残留，杜绝重复挂载和长时间游玩后的持续卡顿。',
 '',
@@ -60888,7 +60882,7 @@ const BUILT_IN_CHANGELOG_V155= [
 '## v2.1.3 体验与引擎修复',
 '',
 '一、修复流式输出期间 <world_appear> 与 <books_info> 卡片随分片反复闪刷问题：流式期间冻结渲染，结束后等待 500ms 稳态期一次性出卡。',
-'二、放开「仅图鉴」条目在聊天正文点名时的被动虚拟蓝灯唤醒，同时保持其严格不进入随机遭遇/刷新池。',
+'二、允许在聊天正文点名「仅图鉴」条目时触发关键词联动，同时保持其严格不进入随机遭遇/刷新池。',
 '三、统一植物本区概率与伴生概率显示，支持伴生概率优先排序，仅图鉴条目统一压底，并补全渐进式披露 {解锁状态} 标记。',
 '四、解除脚本与世界书版本上限强绑校验，保留最低兼容下限；本地更高版本世界书不再误报过旧或弹出红点，并完善五档权重区间稀有度推导。',
 '',
@@ -60940,13 +60934,13 @@ const BUILT_IN_CHANGELOG_V155= [
 '重构聊天变量读取为脚本级增量缓存，图鉴展开与多域切换响应大幅提速；图鉴在手机浏览器与桌面窄窗下改用真全屏自适应布局与全屏遮罩；天象、生物、植物、现象、材料偷偷看行为统一，仅临时揭示当前所选单条。',
 '',
 '---',
-'## v2.0.0 五域生态合闸 · 物理权威与时光回溯 · 虚拟蓝灯 · 开卷典籍与通用制作台',
+'## v2.0.0 五域生态合闸 · 物理权威与时光回溯 · 关键词联动 · 开卷典籍与通用制作台',
 '',
-'四时余弦平滑过渡与连续摄氏度体感由底层确定性演算；炽暖、严寒、旱燥、魔力、生态失衡五道 0 至 155 趋势槽随每轮天色蓄压流转；去关键词虚拟蓝灯按需静默递交精炼卡片；圣域结界 0% 刷怪、城邦街巷 4% 低频且独立分流市井伴生小生灵；侧边掌中星轨典籍支持跨窗拖拽与内置通用制作台。',
+'四时余弦平滑过渡与连续摄氏度体感由底层确定性演算；炽暖、严寒、旱燥、魔力、生态失衡五道 0 至 155 趋势槽随每轮天色蓄压流转；关键词联动按需递交精炼卡片；圣域结界 0% 刷怪、城邦街巷 4% 低频且独立分流市井伴生小生灵；侧边掌中星轨典籍支持跨窗拖拽与内置通用制作台。',
 '',
 '---',
 '### 常见疑问速查',
-'问：手机或低配设备觉得界面多，关掉前端后生态和蓝灯还会生效吗？',
+'问：手机或低配设备觉得界面多，关掉前端后生态和关键词联动还会生效吗？',
 '答：100% 照常生效。所有前端窗口仅作视觉呈现与便捷操作，全部关闭后后台推演与世界书注入依然完整运行。',
 '',
 '问：散装世界书和 5 合 1 总集世界书需要改脚本设置吗？',
@@ -62468,11 +62462,17 @@ return true;
 function buildPublicTermIndex({api,catalogs={},legacy={}}={}){
 if (typeof api?.codex?.getDisclosureIndex=== 'function'){
 const disclosure= api.codex.getDisclosureIndex();
+const byDomain= new Map();
+for (const item of disclosure.rows|| []){
+const id= item.subkind=== 'plant'? 'plant':item.catalogDomain;
+if (!byDomain.has(id)) byDomain.set(id,{
+codex:publicTermCodexState(api,id),state:publicTermEvaluatedState(api,id)
+});
+}
 const rows=(disclosure.rows|| []).map(item=>{
 const domain= item.kind=== 'creature'? 'monster':item.kind;
 const backendDomain= item.subkind=== 'plant'? 'plant':item.catalogDomain;
-const codex= publicTermCodexState(api,backendDomain)||{};
-const state= publicTermEvaluatedState(api,backendDomain)||{};
+const{codex,state}= byDomain.get(backendDomain);
 const entry={...item.entry,_awDisclosure:item};
 const lights= domain=== 'monster'? publicTermCreatureLights(codex,state,entry)
 :domain=== 'plant'? publicTermPlantLights(codex,state,entry)
@@ -67103,7 +67103,7 @@ const normalizeTab= id=>(id=== 'phenomena'? 'phenology':(id=== 'books'? 'book':i
 const setActiveTab= tabId=>{UI.codexDomain= normalizeTab(tabId);pageRegistry.clearSubviews();if (UI.codexOpen) renderCodexModal(true);return UI.codexDomain;};
 const ctx={UI,host,opts,imgW:IMG_W,imgH:IMG_H,savePrefs,ensureStyles:doc=> ensureUiStyles(doc,host),toCanvasPx:(nx,ny)=> [UI.k *(nx * IMG_W) + UI.ox,UI.k *(ny * IMG_H) + UI.oy],toAnchorPx:(nx,ny)=> normToAnchorPx(UI,nx,ny,IMG_W,IMG_H),renderCodexModal:force=> renderCodexModal(force),requestRender:force=> renderCodexModal(force),syncBookShopToast:toastOpts=> bookShopSyncToast(ctx,toastOpts),renderAstroBar:()=> veilAndFx.renderAstroBar(),renderAll:force=> renderAll(force),closeOtherPanels:keep=>{if (keep !== 'lasso'&& UI.lassoOpen) Object.assign(UI,{lassoOpen:false,lassoMode:false,geoAuditMode:false});hudRegistry.closeOtherPanels(keep,ctx);},applyCardSizing:()=> hudRegistry.applyCardSizing(ctx),onDomainSwitch:domain=>{UI.codexDomain= normalizeTab(domain);pageRegistry.clearSubviews();renderCodexModal(true);},onSearchInput:val=> pageRegistry.handleSearchInput(val)};
 const hudRegistry= createHudAppletRegistry(),pageRegistry= createCodexPageRegistry(ctx);
-Object.assign(ctx,{hudAppletRegistry:hudRegistry,pageRegistry,devStudio:createDevStudioController(ctx)});
+Object.assign(ctx,{storeDrivesMaster:true,hudAppletRegistry:hudRegistry,pageRegistry,devStudio:createDevStudioController(ctx)});
 registerBuiltinCodexPages(ctx,pageRegistry);
 const tokenHelper= createTokenStatsHelper({UI,opts,parseBracketPair:parseUiBracket,pageRegistry});
 const subRegionHighlight= createMapSubRegionHighlight(ctx),devExtFactory= getAwGeoDevExtensionFactory();
@@ -67132,20 +67132,7 @@ const needsCreatureState= UI.codexDomain=== 'creature'|| Boolean(UI.creatureCode
 const creatureState= needsCreatureState? awLoreWithCodexCache(codexCache,()=> awLoreCachedDomainState(api,'creature',opts.getCreatureState?.())):{};
 if (needsCreatureState) pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox',creatureState);
 if (!pageRegistry.activePageHasCapability('creatureLightbox')) pageRegistry.runLifecycleHook('clearCreaturePeek');
-if (shell.tokenBarDiv){
-const prefsNow= api?.store?.getPrefs?(api.store.getPrefs()||{}):null;
-const tokenCacheSig= `${cacheSignature}|${Boolean(UI.codexTokenDetailsOpen)}|${prefsNow?.realismMode?? UI.realismMode}|${prefsNow?.pureChassisMode?? ''}|${prefsNow?.continentBrief?? ''}|${prefsNow?.subRegionBrief?? ''}|${prefsNow?.weatherBracket?? UI.weatherBracket}|${UI._tickRevision|| 0}`;
-if (shell._awTokenCacheSig !== tokenCacheSig){
-shell._awTokenCacheSig= tokenCacheSig;
-const ti= tokenHelper.computeCurrentTokenStats();
-const sig= JSON.stringify([ti.tStats,ti.rMode,ti.pureChassis,ti.cBrief,ti.srBrief,ti.weatherEnabled,ti.phenologyEnabled,ti.plantEnabled,ti.materialEnabled,ti.bookEnabled,ti.hasCreature,ti.creatureEnabled,ti.memoShareChars,ti.materialChars,ti.bookWakeChars,ti.bookShopChars,ti.customDomainsChars,ti.customBudgetWarn,ti.extraItems]);
-if (shell.tokenBarDiv._awTokenSig !== sig){
-shell.tokenBarDiv._awTokenSig= sig;UI.codexTokenDetailsOpen= Boolean(shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]')?.open?? UI.codexTokenDetailsOpen);
-shell.tokenBarDiv.innerHTML= tokenHelper.buildCollapsibleTokenStatsHtml(ti,UI.codexTokenDetailsOpen,'data-aw-codex-token-stats="1"');
-const nxt= shell.tokenBarDiv.querySelector('[data-aw-codex-token-stats]');if (nxt) nxt.ontoggle=()=>{UI.codexTokenDetailsOpen= Boolean(nxt.open);};
-}
-}
-}
+const tokenInfo= tokenHelper.updateCodexTokenBar(shell,cacheSignature);
 const domainChanged= shell.domain !== UI.codexDomain;
 if (domainChanged){
 pageRegistry.resetEphemeralPeeks();
@@ -67153,7 +67140,7 @@ if (shell.domain=== 'creature'){shell.bodyDiv.innerHTML= '';shell._awCodexSelect
 Object.assign(shell,{domain:UI.codexDomain});cm._awKey= shell.headDiv._awKey= shell.filterBtnsSpan._awKey= UI._lastCxFilterSig= null;shell.syncTabs(ctx);
 }
 const phenologyState= UI.codexDomain=== 'phenology'? awLoreWithCodexCache(codexCache,()=> awLoreCachedEvaluatedState(api,'phenology',opts.getPhenology?.())):null;
-pageRegistry.renderActivePage(shell,{forceRebuild:Boolean(forceRebuild),domainChanged,creatureState:creatureState||{},phenologyState,codexCache});
+pageRegistry.renderActivePage(shell,{tokenInfo,forceRebuild:Boolean(forceRebuild),domainChanged,creatureState:creatureState||{},phenologyState,codexCache});
 if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer= setTimeout(()=>{UI._codexPrewarmTimer= null;if (!UI.destroyed&& UI.codexOpen) pageRegistry.prewarmDomainPages(shell,ctx,undefined,awLoreCodexCacheSignature(UI));},0);
 awLoreScheduleCodexCacheWarm(UI,api,cacheSignature,{creature:opts.getCreatureState});
 }
@@ -67176,9 +67163,15 @@ UI.snapshot=(UI.msgId != null? opts.computeFallback?.(UI.msgId):null)|| opts.get
 const prefs= opts.api?.store?.getPrefs?.();if (!prefs|| typeof prefs !== 'object') return;for (const k of ['modMapView','modTextFloat','modMemoBook','modMemoAutoCollect','textFloatFontSize','fontScale','iconMode','codexTheme','memoWidthPct','memoHeightPct','realismMode','weatherBracket']) if (prefs[k] !== undefined) UI[k]= prefs[k];
 }
 const themeSig=()=> ['iconMode','codexTheme','fontScale'].map(k=> String(UI[k])).join('|');
-let unsubscribeStore= opts.api?.store?.subscribe? opts.api.store.subscribe(['prefs','snapshot','catalog','pool','codex','cues','memo','bookShop','tokenBudget','pendingNear','version'],changed=>{
+let unsubscribeStore= opts.api?.store?.subscribe? opts.api.store.subscribe(['prefs','frequency','debug','wakeQuota','geo','snapshot','catalog','pool','codex','cues','memo','bookShop','tokenBudget','pendingNear','version'],changed=>{
 if (UI.destroyed) return;const list= Array.isArray(changed)? changed:[];
+const masterOpen= UI.codexOpen&& UI.codexDomain=== 'master';
+if (!masterOpen&& list.length&& list.every(k=> ['debug','wakeQuota','geo','frequency'].includes(k))) return;
 UI._tickRevision=(UI._tickRevision|| 0) + 1;
+if (masterOpen&& list.includes('frequency')&& list.every(k=> k=== 'prefs'|| k=== 'frequency')&& opts.api.store.getSnapshot?.()){
+UI._skipNextTickRender= false;
+return;
+}
 if (list.some(key=> ['catalog','snapshot','pool','codex','cues','memo','bookShop','tokenBudget','pendingNear'].includes(key))) UI._codexDataRevision=(UI._codexDataRevision|| 0) + 1;
 const before= themeSig();if (list.includes('prefs')) syncSharedPrefsFromApi();
 const force= list.includes('catalog')|| themeSig() !== before;

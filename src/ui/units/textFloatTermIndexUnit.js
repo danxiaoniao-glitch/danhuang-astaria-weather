@@ -105,11 +105,17 @@ function publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights) 
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
   if (typeof api?.codex?.getDisclosureIndex === 'function') {
     const disclosure = api.codex.getDisclosureIndex();
+    const byDomain = new Map();
+    for (const item of disclosure.rows || []) {
+      const id = item.subkind === 'plant' ? 'plant' : item.catalogDomain;
+      if (!byDomain.has(id)) byDomain.set(id, {
+        codex: publicTermCodexState(api, id), state: publicTermEvaluatedState(api, id)
+      });
+    }
     const rows = (disclosure.rows || []).map(item => {
       const domain = item.kind === 'creature' ? 'monster' : item.kind;
       const backendDomain = item.subkind === 'plant' ? 'plant' : item.catalogDomain;
-      const codex = publicTermCodexState(api, backendDomain) || {};
-      const state = publicTermEvaluatedState(api, backendDomain) || {};
+      const { codex, state } = byDomain.get(backendDomain);
       const entry = { ...item.entry, _awDisclosure: item };
       const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry)
         : domain === 'plant' ? publicTermPlantLights(codex, state, entry)

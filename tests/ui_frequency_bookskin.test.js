@@ -32,6 +32,9 @@ test('master: all six tracks map one-to-one to schema fields and caps; material 
   assert.match(disclosureHtml, /data-aw-disclosure-max="disclosureCardsMax"[^>]*value="2"/);
   assert.match(commissionHtml, /^<details [^>]*data-aw-master-card="commission"[^>]*>\s*<summary>委托辅助<\/summary>/);
   assert.doesNotMatch(commissionHtml, /\bopen\b|<input|<button|tendencies/);
+  assert.ok(commissionHtml.includes('如果本轮世界书中出现了合适的角色，系统会顺带提醒 AI，可以让这位角色来发布委托。发不发、委托什么，都由剧情决定。'));
+  assert.match(quotaHtml, /关键词联动/);
+  assert.doesNotMatch(frequencyHtml + quotaHtml + commissionHtml, /蓝灯|绿灯/);
 });
 
 test('master: display published probabilities once, distinguish cooldown, paused channels and rich preset', () => {
@@ -48,7 +51,8 @@ test('master: display published probabilities once, distinguish cooldown, paused
   assert.match(frequencyHtml, /野外遭遇 7%（冷却中）/);
   assert.match(frequencyHtml, /野外远景 12.5%/);
   assert.match(frequencyHtml, /本时段触发 2%/);
-  assert.match(frequencyHtml, /已关闭被动唤醒/);
+  assert.match(frequencyHtml, /已关闭关键词联动/);
+  assert.doesNotMatch(frequencyHtml + commissionHtml, /蓝灯|绿灯|被动唤醒/);
   assert.match(commissionHtml, /提示暂停/);
   assert.match(renderMasterFrequency({ ...model, pureChassis: true }).commissionHtml, /纯底盘模式下暂停/);
 });

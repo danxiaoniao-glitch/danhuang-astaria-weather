@@ -1,7 +1,7 @@
 const { esc } = require('../host/domUtils');
-const { codexRunStoryCueWithConfirm, codexRunManualRecordWithConfirm } = require('../units/codexActionConfirmUnit');
+const { codexRunStoryCueWithConfirm } = require('../units/codexActionConfirmUnit');
 const {
-  readPureChassisGuard, confirmCodexReset, isCodexCueActive,
+  readPureChassisGuard, isCodexCueActive,
   recordCodexManualEntry, revokeCodexManualEntries, resetCodexManualEntry,
   openCodexConfirmDialog, toggleStoryShareForUnlockedEntry, askCodexInStory
 } = require('../host/overlayManager');
@@ -11,7 +11,6 @@ const { extractLoreFragmentList, awLoreCachedPoolPolicy, awLoreCachedDomainCodex
 const { bindDetailEditEntryAction } = require('../units/splitShellUnit');
 const {
   ensureCanonicalPageState,
-  clearPagePeek,
   peekPageEntryFull,
   togglePageEntryTitlePeek,
   togglePageEntryFragmentPeek,
@@ -234,7 +233,6 @@ function createPhenologyCodexPage(ctx) {
         header: ({ view }) => ({
           title: '阿斯塔利亚 · 世界', subtitle: '现象图鉴', badges: [`已收录 ${view.encounteredCount}/${view.entries.length}`],
           titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
-          pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all">全部重置</button>',
           headKey: `phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo && view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
           includeDevToggle: true, closeAriaLabel: '关闭现象图鉴', actionsWrapClass: 'aw-creature-fragment-controls',
           isLocked: () => Boolean(view.UI.codexConfirmDialog),
@@ -250,12 +248,7 @@ function createPhenologyCodexPage(ctx) {
               if (context.pageRegistry?.clearSubviews) context.pageRegistry.clearSubviews();
               else { view.UI.codexDevOpen = false; view.UI.codexCovenantOpen = false; }
               requestRender(true);
-            } },
-          actions: [{ label: '全部重置', title: '清除全部手动字段点亮与临时偷看；保留剧情遭遇收录', onClick: () => {
-            if (view.UI.codexConfirmDialog || !confirmCodexReset(view.UI, '重置现象图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
-            revokeCodexManualEntries(view.UI, view.opts, 'phenology');
-            clearPeek(view.UI, pageState);
-          } }]
+            } }
         }),
         filters: ({ view }) => {
           const selectRow = {
