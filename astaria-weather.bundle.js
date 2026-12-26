@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-b1343271';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-55e5e114';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -2597,14 +2597,40 @@ return Object.freeze(out);
 const W3_FREQUENCY_SCHEMA= registerStorageSchema('frequency',{
 key:'aw_freq_regulator_v1',version:1,
 fields:Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']),
+extraFields:['bookFreqMult','greenLightFreqMult','rumorFreqMult'],
+caps:{weatherMax:[2,2],phenologyMax:[1,1],creatureMax:[1,3],rumorMax:[3,3],
+plantMax:[1,1],plantRumorMax:[2,2],bookMax:[5,8],bookWildMax:[2,4]},
 min:0,max:2,precision:1,
 presets:Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8})
 });
 const W3_FREQUENCY_KEY= W3_FREQUENCY_SCHEMA.key;
-const W3_FREQUENCY_FIELDS= W3_FREQUENCY_SCHEMA.fields;
+const W3_FREQUENCY_FIELDS= [...W3_FREQUENCY_SCHEMA.fields,...W3_FREQUENCY_SCHEMA.extraFields];
 const W3_FREQUENCY_PRESETS= W3_FREQUENCY_SCHEMA.presets;
 function vaultFrequencyPreset(preset= 'balanced'){
-return{version:1,preset,...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,W3_FREQUENCY_PRESETS[preset]]))};
+return{version:1,preset,...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=> [key,W3_FREQUENCY_PRESETS[preset]])),
+...Object.fromEntries(Object.entries(W3_FREQUENCY_SCHEMA.caps).map(([key,[value]])=> [key,value]))};
+}
+function vaultFrequencyChange(current,partial){
+const{presets,caps,min,max,precision}= W3_FREQUENCY_SCHEMA;
+const preset= partial.preset;
+const named= preset !== undefined&& preset !== 'custom';
+if (named&& !Object.hasOwn(presets,preset)) throw new RangeError('Unknown frequency preset');
+const next= named? vaultFrequencyPreset(preset):{...current};
+for (const [key,[,bound]] of Object.entries(caps)){
+const value= Object.hasOwn(partial,key)? partial[key]:current[key];
+if (!Number.isInteger(value)|| value < 0|| value > bound) throw new RangeError(`Invalid cap: ${key}`);
+next[key]= value;
+}
+for (const key of W3_FREQUENCY_FIELDS){
+if (!Object.hasOwn(partial,key)) continue;
+const value= partial[key];
+if (!Number.isFinite(value)|| value < min|| value > max) throw new RangeError(`Invalid frequency: ${key}`);
+if (value=== next[key]) continue;
+next[key]= value=== presets.rich? value:Math.round(value * 10 ** precision) / 10 ** precision;
+next.preset= 'custom';
+}
+if (preset=== 'custom') next.preset= 'custom';
+return next;
 }
 function createSharedPrefsStore(layout,legacy,{wakeLock,requireWakeLock=false}={}){
 const key= '__astaria_weather_prefs__';
@@ -2615,6 +2641,7 @@ const number=(fallback,min,max,zero= false)=> value=> Number.isFinite(value)
 ?(zero&& value <= 0? 0:Math.max(min,Math.min(max,Math.round(value)))):fallback;
 const normalize={
 modMapView:bool(true),modTextFloat:bool(true),modMemoBook:bool(false),modMemoAutoCollect:bool(false),
+disclosureCardsEnabled:bool(true),disclosureCardsMax:number(2,1,6),
 modCodexEntry:bool(true),textFloatFontSize:number(15,12,22),iconMode:pick(['svg','emoji']),
 codexTheme:pick(['journal','parchment','archive','minimal']),memoWidthPct:number(0,55,98,true),
 memoHeightPct:number(0,40,94,true)
@@ -2711,26 +2738,14 @@ for(const listener of wakeQuotaListeners){try{listener(wakeQuota);}catch{}}
 function resetWakeQuotaConfig(opts={}){const patch=Object.fromEntries(Object.keys(W3_WAKE_QUOTA_FIELDS).map(key=>[key,W3_WAKE_QUOTA_DEFAULT[key]]));patch.greenLightAllowAliases=true;return setWakeQuotaConfig(patch,opts);}
 try{
 const saved= JSON.parse(layout.getItem(W3_FREQUENCY_KEY)|| 'null');
-if (saved?.version=== W3_FREQUENCY_SCHEMA.version&& W3_FREQUENCY_FIELDS.every(key=>typeof saved[key]=== 'number'&& Number.isFinite(saved[key])&& saved[key]>=W3_FREQUENCY_SCHEMA.min&& saved[key]<=W3_FREQUENCY_SCHEMA.max)){
-triggerFrequency= Object.freeze(Object.hasOwn(W3_FREQUENCY_PRESETS,saved.preset)? vaultFrequencyPreset(saved.preset):
-{version:1,preset:'custom',...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,saved[key]]))});
+if (saved?.version=== W3_FREQUENCY_SCHEMA.version&& W3_FREQUENCY_SCHEMA.fields.every(key=> Object.hasOwn(saved,key))){
+triggerFrequency= Object.freeze(vaultFrequencyChange(triggerFrequency,saved));
 }
 } catch{}
 function setTriggerFrequencyConfig(partial){
 if (!vaultRecord(partial)) throw new TypeError('Expected a frequency settings object');
 if (partial.version !== undefined&& partial.version !== W3_FREQUENCY_SCHEMA.version) throw new RangeError('Unsupported frequency settings version');
-const preset= partial.preset;
-if (preset !== undefined&& preset !== 'custom'&& !Object.hasOwn(W3_FREQUENCY_PRESETS,preset)) throw new RangeError('Unknown frequency preset');
-const next= preset&& preset !== 'custom'? vaultFrequencyPreset(preset):{...triggerFrequency};
-for (const key of W3_FREQUENCY_FIELDS){
-if (!Object.hasOwn(partial,key)) continue;
-const value= partial[key];
-if (!Number.isFinite(value)|| value<W3_FREQUENCY_SCHEMA.min|| value>W3_FREQUENCY_SCHEMA.max) throw new RangeError(`Invalid frequency: ${key}`);
-if (preset&& preset !== 'custom'&& value=== next[key]) continue;
-next[key]= Math.round(value *(10 ** W3_FREQUENCY_SCHEMA.precision)) /(10 ** W3_FREQUENCY_SCHEMA.precision);
-next.preset= 'custom';
-}
-if (preset=== 'custom') next.preset= 'custom';
+const next= vaultFrequencyChange(triggerFrequency,partial);
 if (JSON.stringify(next)=== JSON.stringify(triggerFrequency)) return triggerFrequency;
 if (layout.setItem(W3_FREQUENCY_KEY,JSON.stringify(next)) !== true) throw new Error('Could not persist frequency settings');
 return triggerFrequency= Object.freeze(next);
@@ -2739,7 +2754,7 @@ return{get,patch,refresh,snapshot,
 getWakeQuotaConfig,setWakeQuotaConfig,resetWakeQuotaConfig,refreshWakeQuota,
 getTriggerFrequencyConfig:()=> triggerFrequency,
 setTriggerFrequencyConfig,
-resetTriggerFrequencyConfig:()=> setTriggerFrequencyConfig({preset:'balanced'}),
+resetTriggerFrequencyConfig:()=> setTriggerFrequencyConfig(vaultFrequencyPreset()),
 getLocalGeoPatch(){try{return JSON.parse(layout.getItem(geoKey)||'null');}catch{return null;}},
 setLocalGeoPatch(value){return (value===null?layout.removeItem(geoKey):layout.setItem(geoKey,JSON.stringify(value)))===true;},
 subscribe(listener){listeners.add(listener);return ()=> listeners.delete(listener);},
@@ -11428,6 +11443,35 @@ if (!picked?.name|| picked.disabled|| picked.rule?.severity !== 'extreme') retur
 const{name,durationText= '',scopeText= '',salienceText= '',summary= ''}= picked;
 return [{name,durationText,scopeText,salienceText,summary,icon:'magic'}];
 }
+function phenoDrawMultiplier(options){
+const{phenologyFreqMult,phenologyMax}= options.frequency?? options.turnCtx?.frequency??{};
+if (Number.isFinite(phenologyMax)&& phenologyMax < 1) return 0;
+return Number.isFinite(phenologyFreqMult)? clampPhenology(phenologyFreqMult,0,2):1;
+}
+function phenoDrawPool(rows,guaranteed,multiplier,site,msgId,options){
+const weightSum= rows.reduce((sum,row)=> sum + row.weight,0);
+let effectiveEmptyWeight= guaranteed? 0:PHENOLOGY_EMPTY_WEIGHT;
+if (!guaranteed&& multiplier > 0&& multiplier !== 1&& weightSum > 0){
+effectiveEmptyWeight= Math.max(0,(weightSum + PHENOLOGY_EMPTY_WEIGHT) / multiplier - weightSum);
+}
+const totalWeight= weightSum + effectiveEmptyWeight;
+const probabilities= Object.fromEntries(rows.map(row=>[row.entry.id,totalWeight>0?row.weight/totalWeight:0]));
+const sampled= !multiplier|| Boolean(options.turnCtx?.pureChassisMode)|| options.sampled=== true|| options.pickRoll != null|| msgId != null;
+const canDraw= multiplier > 0&& sampled&& !options.turnCtx?.pureChassisMode&& options.poolPolicy?.enabled !== false;
+const roll= canDraw?(Number.isFinite(Number(options.pickRoll))? Number(options.pickRoll)
+:rand01(`pheno_pick|${site.seed}|${site.location.regionId|| ''}|${site.location.subRegionId|| ''}|${site.totalSlots}`)):null;
+const pickedRow= canDraw? drawSingleWithBlank(rows,roll,effectiveEmptyWeight).row:null;
+const picked= pickedRow?.entry|| null;
+const auditDraw= options.turnCtx?.auditInjection?{
+domain:'phenology',channel:'phenology_pool',roll,emptyProbability:totalWeight > 0? effectiveEmptyWeight / totalWeight:1,
+outcome:!canDraw? 'blocked':picked? 'picked':rows.length? 'miss':'empty',
+reason:!canDraw? '当前回合未开放抽选':picked? '命中候选权重区间':rows.length? '随机抽签未中（空签）':'无符合条件的候选',
+picked:picked? [picked.id]:[],
+candidates:canDraw? rows.map(({entry,weight})=>({id:entry.id,name:entry.name,weight,probability:probabilities[entry.id],
+picked:entry=== picked,reason:entry=== picked? '命中候选权重区间':picked? '权重竞争落选':'随机抽签未中（空签）'})):[]
+}:null;
+return{probabilities,sampled,pickedRow,picked,auditDraw};
+}
 function evaluatePhenology(snapshot={},history,extensions,catalog,options={}){
 const site= readSite(snapshot);
 const pickedEntries= catalog?.all?.length? catalog.all:[];
@@ -11487,7 +11531,8 @@ const lastExtreme= pickedHistory.find(item=> catalog?.all?.find(entry=> entry.id
 && item.row.snapshot?.location?.regionId=== site.location.regionId);
 const regionGuardRemainingSlots= lastExtreme? poolCooldownRemaining(EXTREME_REGION_GUARD_SLOTS,slotDistance(lastExtreme.row)):0;
 const muted= new Set((options.poolPolicy?.mutedIds|| []).map(ledgerKey));
-const eligible= active.filter(entry=> !muted.has(entry.id)
+const multiplier= phenoDrawMultiplier(options);
+const eligible= active.filter(entry=> multiplier > 0&& !muted.has(entry.id)
 && !isBlockedByUniqueWindow(entry)
 && !(entry.rule?.slotGates|| []).some(g=> slots[g.slot]?.receding>0&&(g.stage==='mid'||g.stage==='high'||(Number.isFinite(g.min)&&g.min>=65)))
 && cooldownRemainingSlots[entry.id] <= 0
@@ -11524,23 +11569,7 @@ const stats= grp&& groupTotals.get(grp);
 if (stats&& stats.sum > 0) row.weight= row.weight * stats.max / stats.sum;
 }
 }
-const effectiveEmptyWeight= guaranteedEligible.length? 0:PHENOLOGY_EMPTY_WEIGHT;
-const totalWeight= rows.reduce((sum,row)=>sum+row.weight,0) + effectiveEmptyWeight;
-const probabilities= Object.fromEntries(rows.map(row=>[row.entry.id,totalWeight>0?row.weight/totalWeight:0]));
-const sampled= Boolean(options.turnCtx?.pureChassisMode)|| options.sampled=== true|| options.pickRoll != null|| msgId != null;
-const canDraw= sampled&& !options.turnCtx?.pureChassisMode&& options.poolPolicy?.enabled !== false;
-const roll= canDraw?(Number.isFinite(Number(options.pickRoll))? Number(options.pickRoll)
-:rand01(`pheno_pick|${site.seed}|${site.location.regionId|| ''}|${site.location.subRegionId|| ''}|${site.totalSlots}`)):null;
-const pickedRow= canDraw? drawSingleWithBlank(rows,roll,effectiveEmptyWeight).row:null;
-const picked= pickedRow?.entry|| null;
-const auditDraw= options.turnCtx?.auditInjection?{
-domain:'phenology',channel:'phenology_pool',roll,emptyProbability:totalWeight > 0? effectiveEmptyWeight / totalWeight:1,
-outcome:!canDraw? 'blocked':picked? 'picked':rows.length? 'miss':'empty',
-reason:!canDraw? '当前回合未开放抽选':picked? '命中候选权重区间':rows.length? '随机抽签未中（空签）':'无符合条件的候选',
-picked:picked? [picked.id]:[],
-candidates:canDraw? rows.map(({entry,weight})=>({id:entry.id,name:entry.name,weight,probability:probabilities[entry.id],
-picked:entry=== picked,reason:entry=== picked? '命中候选权重区间':picked? '权重竞争落选':'随机抽签未中（空签）'})):[]
-}:null;
+const{probabilities,sampled,pickedRow,picked,auditDraw}= phenoDrawPool(rows,guaranteedEligible.length > 0,multiplier,site,msgId,options);
 const releaseSlots=getReleaseDriverSlots(picked);
 for(const id of projectedIds)slots[id].value=projectedSlots[id];
 for(const id of releaseSlots){
@@ -11625,9 +11654,9 @@ return row? [row]:[];
 evaluate:args=> evaluateDomainPhenology(args,extensions,false,environmentExtensions?.getEnvironmentText().phenology),
 evaluateSilent:args=> evaluateDomainPhenology(args,extensions,true,environmentExtensions?.getEnvironmentText().phenology)};
 }
-function evaluateDomainPhenology({upstream,history,snapshot,catalog,poolPolicy,journalState,turnCtx,blackboard,preparedReplay},extensions,silent,projectionText){
+function evaluateDomainPhenology({upstream,history,snapshot,catalog,poolPolicy,journalState,frequency,turnCtx,blackboard,preparedReplay},extensions,silent,projectionText){
 return evaluatePhenology({...snapshot,encounterBand:upstream.creature?.encounterBand?? 0},
-history,extensions,catalog,{poolPolicy,journalState,turnCtx:silent?{...turnCtx,pureChassisMode:true}:turnCtx,sampled:true,blackboard,preparedReplay,projectionText});
+history,extensions,catalog,{poolPolicy,journalState,frequency,turnCtx:silent?{...turnCtx,pureChassisMode:true}:turnCtx,sampled:true,blackboard,preparedReplay,projectionText});
 }
 // ---- engine.js ----
 const TEMP_LABELS={'-2':'极寒','-1':'偏凉','0':'适中','1':'偏暖','2':'酷热'};
@@ -11970,7 +11999,7 @@ sortWeatherCandidates(candidates);
 }
 return{...region,...currentWeather,subRegions,candidates};
 }
-function weatherProjectForecastSchedule(schedule,{seed,region,locInfo,localLocInfo= locInfo,eternalNight,loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,globalNames= []}){
+function weatherProjectForecastSchedule(schedule,{seed,region,locInfo,localLocInfo= locInfo,eternalNight,loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,globalNames= [],planOpts}){
 if (!schedule?.forecastNext?.length|| !locInfo|| locInfo.isolatedSky) return schedule;
 const forecastNext= schedule.forecastNext.map(row=>{
 const dt= row.time;
@@ -11980,12 +12009,12 @@ const axes={effectiveTemp:row.axes.temperature,effectiveMoist:row.axes.moisture,
 tempTier:axisTier(row.axes.temperature),moistTier:axisTier(row.axes.moisture),magicTier:axisTier(row.axes.mana),
 celsius:environmentCelsius({temperature:row.axes.temperature},locInfo,dt).celsius};
 const rawBase= row.weather;
-const plan= buildRegionSpecialPlan(seed,region,dt,rawBase,axes,cel,loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,locInfo,globalNames);
+const plan= buildRegionSpecialPlan(seed,region,dt,rawBase,axes,cel,loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,locInfo,globalNames,planOpts);
 const special= executeWeatherPlan(plan,rand01(`${seed}|${region.id}|${locInfo.subRegionId}|${dt.totalSlots}|spec`));
 let base= resolvePhenomenonBaseOverride(special,rawBase,dt,cel);
 let local= null;
 if (!weatherIsActiveDisaster(special)&& locInfo.isOutdoor&& !locInfo.sanctuary){
-const localPlan= buildLocalSurprisePlan(seed,localLocInfo,dt,base,axes,cel,loreCatalog,chasedSet,special?.name,blacklistSet,mutedSet);
+const localPlan= buildLocalSurprisePlan(seed,localLocInfo,dt,base,axes,cel,loreCatalog,chasedSet,special?.name,blacklistSet,mutedSet,false,planOpts);
 local= executeWeatherPlan(localPlan,rand01(`${seed}|local|${localLocInfo.regionId}|${dt.totalSlots}|surprise`));
 if (local) base= resolvePhenomenonBaseOverride(local,base,dt,cel);
 }
@@ -12010,13 +12039,14 @@ const mutedSet= o.mutedSet|| null;
 const locInfo= o.locInfo|| null;
 const regBias= o.regBias|| null;
 const globalSet= new Set(Array.isArray(o.globalNames)? o.globalNames:[]);
-const specialWeatherEnabled= o.specialWeatherEnabled !== false;
-const playerPlanOpts= o.playerPlanOpts|| null;
+const specialWeatherEnabled= weatherSpecialsEnabled(o);
+const planOpts={frequency:o.frequency?? o.turnCtx?.frequency};
+const playerPlanOpts={...planOpts,...o.playerPlanOpts};
 const scheduleSubId= reg.subRegions.find(sr=> sr.id=== locInfo?.subRegionId)?.id|| reg.subRegions[0].id;
 return reg.subRegions.map((sr,index)=>{
 const{axes,srLoc,srCel,rawBase,combinedBias}= o.rawRegion?.subRegions[index]|| computeRawSubRegion(seed,reg,sr,parsed,eternalNight,regBias,locInfo,o.extension);
 const isPlayerHere= Boolean(locInfo&& locInfo.regionId=== reg.id&& locInfo.subRegionId=== sr.id);
-const macroPlan=(!specialWeatherEnabled|| srLoc.isolatedSky)? null:buildRegionSpecialPlan(seed,reg,parsed,rawBase,axes,srCel,loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,srLoc,globalSet,isPlayerHere? playerPlanOpts:null);
+const macroPlan=(!specialWeatherEnabled|| srLoc.isolatedSky)? null:buildRegionSpecialPlan(seed,reg,parsed,rawBase,axes,srCel,loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,srLoc,globalSet,isPlayerHere? playerPlanOpts:planOpts);
 let special= executeWeatherPlan(macroPlan,rand01(`${seed}|${reg.id}|${sr.id}|${parsed.totalSlots}|spec`),
 o.auditDraws,{channel:'macro',regionId,subRegionId:sr.id});
 const base= resolvePhenomenonBaseOverride(special,rawBase,parsed,srCel);
@@ -12029,7 +12059,7 @@ subWhiteNight:srLoc.whiteNightPossible,isolatedSky:srLoc.isolatedSky,siteCelesti
 const forecastSchedule= specialWeatherEnabled&& sr.id=== locInfo?.subRegionId&& rawSchedule?.forecastNext?.length
 ? weatherProjectForecastSchedule(rawSchedule,{seed,region:effGeoRegionForSite(reg,sr),locInfo:srLoc,
 localLocInfo:sr.id=== locInfo?.subRegionId?(locInfo.explicitSubRegionId? locInfo:{...locInfo,geoScopeSubRegionId:null}):srLoc,eternalNight,
-loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,globalNames:[]}):rawSchedule;
+loreCatalog,disasters,chasedSet,blacklistSet,mutedSet,globalNames:[],planOpts}):rawSchedule;
 if (special&& globalSet.has(special.name)){
 special= Object.assign({},special,{isGlobalBanner:true});
 }
@@ -12070,10 +12100,10 @@ poolPolicy= null,
 chasePins= [],
 msgId= null,
 mageBias= null,
-specialWeatherEnabled= true,
 extension,auditInjection= false
 }= params||{};
-const specialEnabled= specialWeatherEnabled !== false;
+const specialEnabled= weatherSpecialsEnabled(params);
+const planOpts={frequency:params?.frequency?? params?.turnCtx?.frequency};
 const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
 const parsed=timing.time;
 const sanctuaryConfig= extension?.getEnvironmentText?.()?.sanctuary?? loreCatalog?.environmentText?.sanctuary;
@@ -12081,9 +12111,7 @@ const locInfo= location?(location.sanctuary&& sanctuaryConfig?{...location,sanct
 :resolveLocation(worldLocation,{customLandmarks,sanctuaryConfig});
 const currentRuleLocation= locInfo.explicitSubRegionId? locInfo:{...locInfo,geoScopeSubRegionId:null};
 const normPrevLocation= weatherNormalizeTransitionSite(previousLocation,customLandmarks,sanctuaryConfig);
-const playerPlanOpts=(normPrevLocation||(Array.isArray(recentWeatherFloors)&& recentWeatherFloors.length > 0))
-?{previousLocation:normPrevLocation,currentLocation:locInfo,recentWeatherFloors}
-:null;
+const playerPlanOpts={...planOpts,previousLocation:normPrevLocation,currentLocation:locInfo,recentWeatherFloors};
 const{disasters,eternalNight}= readActiveDisasters(statData,locInfo.raw,eternalOverride);
 const cel= getCelestialState(parsed,envSiteCelestialOpts(locInfo,eternalNight));
 const chasedSet= new Set(Array.isArray(chasedNames)? chasedNames.map(String):[]);
@@ -12154,6 +12182,7 @@ chasedSet:effectiveRegChased,
 blacklistSet,
 mutedSet,
 locInfo:isCurrentMacro? locInfo:null,
+frequency:planOpts.frequency,
 playerPlanOpts:isCurrentMacro? playerPlanOpts:null,
 auditDraws,
 regBias,
@@ -12180,14 +12209,14 @@ axes.dMagic= axes.effectiveMagic - prevDayAxes.effectiveMagic;
 const repLoc= subMeta? buildSubRegionLocInfo(region,subMeta,isCurrentMacro? locInfo:null):(isCurrentMacro? locInfo:null);
 const regCel= getCelestialState(parsed,{isArctic:Boolean((repLoc&& repLoc.isArcticSpot)|| region.id=== 'exile_frozen'),eternalNight,...envSiteCelestialOpts(repLoc||{isArcticSpot:region.id==='exile_frozen'},eternalNight)});
 const macroBase= repSub? null:pickBaseWeather(seedScope,region,parsed,axes,{eternalNight,whiteNight:Boolean(repLoc?.whiteNightPossible)});
-const macroPlan=(repSub|| !specialEnabled)? null:buildRegionSpecialPlan(seed,region,parsed,macroBase,axes,regCel,loreCatalog,disasters,effectiveRegChased,blacklistSet,mutedSet,repLoc,null,isCurrentMacro? playerPlanOpts:null);
+const macroPlan=(repSub|| !specialEnabled)? null:buildRegionSpecialPlan(seed,region,parsed,macroBase,axes,regCel,loreCatalog,disasters,effectiveRegChased,blacklistSet,mutedSet,repLoc,null,isCurrentMacro? playerPlanOpts:planOpts);
 const special= repSub? repSub.special:executeWeatherPlan(macroPlan,rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`),
 auditDraws,{channel:'macro',regionId:region.id,subRegionId:null});
 const base= repSub? repSub.base:resolvePhenomenonBaseOverride(special,macroBase,parsed,regCel);
 const macroCandidates= repSub?.macroCandidates|| projectWeatherCandidates(macroPlan);
 const localPlan=(!specialEnabled|| weatherIsActiveDisaster(special)||(isCurrentMacro&& locInfo.isolatedSky))? null:buildLocalSurprisePlan(seed,
 isCurrentMacro? currentRuleLocation:repLoc,parsed,base,axes,isCurrentMacro? cel:regCel,
-loreCatalog,effectiveRegChased,special?.name,blacklistSet,mutedSet,Boolean(auditDraws&& isCurrentMacro),isCurrentMacro? playerPlanOpts:null);
+loreCatalog,effectiveRegChased,special?.name,blacklistSet,mutedSet,Boolean(auditDraws&& isCurrentMacro),isCurrentMacro? playerPlanOpts:planOpts);
 if (isCurrentMacro){
 currentLocalPlan= localPlan;
 localChased= regChased;
@@ -12528,8 +12557,35 @@ const blocked= Boolean(blacklistSet&& blacklistSet.has(entry.name));
 const chased= Boolean(chasedSet&& chasedSet.has(entry.name)&& !blocked);
 out.push(buildPlanCandidate(entry,probability,channel,blocked,chased,weight));
 }
+function weatherSpecialsEnabled(options){
+return options?.specialWeatherEnabled !== false&& !options?.pureChassisMode&& !options?.turnCtx?.pureChassisMode;
+}
+function weatherPlanMultiplier(options,occupied= 0){
+const{weatherFreqMult,weatherMax}= options?.frequency?? options?.turnCtx?.frequency??{};
+if (Number.isFinite(weatherMax)&& weatherMax < occupied + 1) return 0;
+return Number.isFinite(weatherFreqMult)? Math.max(0,Math.min(2,weatherFreqMult)):1;
+}
+function weatherFinalizePlan(plan,multiplier= 1){
+const rows= plan.candidates;
+const mass= multiplier=== 1? 0:rows.reduce((sum,row)=> sum + row.probability,0);
+const saturated= mass * multiplier >= 1;
+const scale= saturated? 1 / mass:multiplier;
+let cursor= 0;
+for (const row of rows){
+if (multiplier !== 1){
+const p= row=== rows[rows.length - 1]&& saturated? 1 - cursor:row.probability * scale;
+row.probability= Math.min(p,1 - cursor);
+}
+row.start= cursor;
+row.end= cursor + row.probability;
+cursor= row.end;
+}
+plan.totalProbability= cursor;
+return plan;
+}
 function buildRegionSpecialPlan(seed,region,dt,base,axes,cel,loreCatalog,activeDisasters,chasedSet,blacklistSet,mutedSet,locInfoOpt,globalNames,planOpts){
-const empty={channel:'macro',candidates:[],disaster:null};
+const plan={channel:'macro',candidates:[],disaster:null};
+if (!weatherSpecialsEnabled(planOpts)) return plan;
 const applies=d=>{
 const entry=loreCatalog?.byName?.[d.name];
 if(entry&&!weatherCanSample(entry))return false;
@@ -12547,8 +12603,10 @@ return{channel:'macro',candidates:[],disaster:{kind:'disaster',name:active.name,
 summary:entry? entry.summary:`${active.name}${active.stage==='平息'?'已平息':`正在波及${region.shortName}`}`,
 icon:'disaster',entry:entry|| null,stage:active.stage|| '持续中'}};
 }
-if (!loreCatalog?.enabled) return empty;
-const candidates= [];
+const multiplier= weatherPlanMultiplier(planOpts);
+if (!multiplier) return weatherFinalizePlan(plan);
+if (!loreCatalog?.enabled) return plan;
+const{candidates}= plan;
 const isBlocked= n=> Boolean(blacklistSet&& blacklistSet.has(n));
 const isChased= n=> Boolean(chasedSet&& chasedSet.has(n)&& !isBlocked(n)&& !(mutedSet&& mutedSet.has(n)));
 const recentFloors= planOpts?.recentWeatherFloors|| null;
@@ -12569,7 +12627,7 @@ const isMacroChannel= channel=== 'macro'||((!channel|| channel=== 'auto')&& ['re
 if (!isMacroChannel|| isManaResonanceConflict(e,cel,globalNames)) continue;
 if (weatherMatchesTransitionGuarantee(e,planOpts.previousLocation,planOpts.currentLocation)){
 appendPlanCandidate(candidates,e,remaining,'macro',chasedSet,blacklistSet,mutedSet);
-remaining= 0;
+return weatherFinalizePlan(plan);
 }
 }
 }
@@ -12583,10 +12641,8 @@ if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k))|| step.whenRegionIds&
 if(matchEntryCondition(e,region,dt,base,axes,cel,locInfoOpt,false)){
 const guaranteed=Boolean(weatherSpecOf(e).pool?.guaranteedScene|| e.scheduleKind==='guaranteed_scene'|| e.admission?.scheduleKind==='guaranteed_scene');
 if(guaranteed&& remaining>0&& !mutedSet?.has(e.name)){
-const p= remaining;
-appendPlanCandidate(candidates,e,p,'macro',chasedSet,blacklistSet,mutedSet);
-remaining= 0;
-continue;
+appendPlanCandidate(candidates,e,remaining,'macro',chasedSet,blacklistSet,mutedSet);
+return weatherFinalizePlan(plan);
 }
 addStep(e,isBlocked(e.name)?step.blockedOdds:isChased(e.name)?step.chasedOdds??step.baseOdds:step.baseOdds);
 }
@@ -12613,14 +12669,14 @@ const total= weights.reduce((a,b)=> a + b,0)|| 1;
 const poolMass= remaining * gate;
 pool.forEach((e,i)=> appendPlanCandidate(candidates,e,poolMass * weights[i] / total,'macro',chasedSet,blacklistSet,mutedSet,weights[i]));
 }
-let cursor= 0;
-candidates.forEach(c=>{c.start= cursor;c.end= cursor + c.probability;cursor= c.end;});
-return{channel:'macro',candidates,disaster:null,totalProbability:cursor};
+return weatherFinalizePlan(plan,multiplier);
 }
 function buildLocalSurprisePlan(seed,locInfo,dt,base,axes,cel,loreCatalog,chasedSet,excludeNames,blacklistSet,mutedSet,audit= false,planOpts= null){
 const result={channel:'local',candidates:[]};
-if (!locInfo|| !locInfo.isOutdoor|| locInfo.sanctuary|| !loreCatalog|| !loreCatalog.enabled) return result;
+if (!weatherSpecialsEnabled(planOpts)|| !locInfo|| !locInfo.isOutdoor|| locInfo.sanctuary|| !loreCatalog|| !loreCatalog.enabled) return result;
 const excl= excludeNames instanceof Set? excludeNames:new Set(Array.isArray(excludeNames)? excludeNames:(excludeNames? [excludeNames]:[]));
+const multiplier= weatherPlanMultiplier(planOpts,excl.size? 1:0);
+if (!multiplier) return weatherFinalizePlan(result);
 const recentFloors= planOpts?.recentWeatherFloors|| null;
 const tiers= loreCatalog.enabledByTier;
 const entries=(tiers.grace|| []).concat(tiers.sovereign|| [],tiers.micro|| [],tiers.region|| [],tiers.celestial|| [],tiers.mana|| []);
@@ -12636,10 +12692,7 @@ const transitionLocal= entries.find(e=> !e.disabled&& weatherCanSample(e,loreCat
 && weatherMatchesTransitionGuarantee(e,planOpts.previousLocation,planOpts.currentLocation));
 if (transitionLocal){
 appendPlanCandidate(result.candidates,transitionLocal,1,'local',chasedSet,blacklistSet,mutedSet,1);
-result.candidates[0].start= 0;
-result.candidates[0].end= 1;
-result.totalProbability= 1;
-return result;
+return weatherFinalizePlan(result);
 }
 }
 const eligible= entries.filter(e=> weatherCanSample(e,loreCatalog)&& !weatherIsBlockedByUniqueWindow(e,recentFloors)&& !excl.has(e.name)&& !mutedSet?.has(e.name)&& matchEntryCondition(e,locInfo.region,dt,base,axes,cel,locInfo,false));
@@ -12651,22 +12704,16 @@ const micro= eligible.filter(e=> channelOf(e)=== 'local_micro'&& !(weatherSpecOf
 const guaranteedLocal= eligible.filter(e=>(weatherSpecOf(e).pool?.guaranteedScene|| e.scheduleKind=== 'guaranteed_scene'|| e.admission?.scheduleKind=== 'guaranteed_scene')&& ['local_rare','local_micro'].includes(channelOf(e)));
 if (guaranteedLocal.length){
 appendPlanCandidate(result.candidates,guaranteedLocal[0],1,'local',chasedSet,blacklistSet,mutedSet,1);
-result.candidates[0].start= 0;
-result.candidates[0].end= 1;
-result.totalProbability= 1;
-return result;
+return weatherFinalizePlan(result);
 }
 const blocked= e=> Boolean(blacklistSet&& blacklistSet.has(e.name));
 const chased= pool=> Boolean(chasedSet&& pool.some(e=> chasedSet.has(e.name)&& !blocked(e)));
 const rareGate= rare.length&& rare.every(blocked)? 0.01:(chased(rare)? 0.22:0.07);
 const microGate=(micro.length&& micro.every(blocked)? 0.03:(chased(micro)? 0.62:0.38)) * Math.min(1,micro.length/2.5);
-let cursor= 0;
 const addPool=(pool,mass)=>{if (!pool.length) return;const weights= pool.map(e=> getCandidateWeight(e.name,chasedSet,blacklistSet) *(weatherSpecOf(e).pool?.weightMultiplier?? 1) * weatherBiomeWeight(e,locInfo.region,locInfo));const total= weights.reduce((a,b)=> a + b,0)|| 1;pool.forEach((e,i)=>{const p= mass * weights[i] / total;appendPlanCandidate(result.candidates,e,p,'local',chasedSet,blacklistSet,mutedSet,weights[i]);});};
 addPool(rare,rareGate);
 addPool(micro,(1 -(rare.length? rareGate:0)) * microGate);
-result.candidates.forEach(c=>{c.start= cursor;c.end= cursor + c.probability;cursor= c.end;});
-result.totalProbability= cursor;
-return result;
+return weatherFinalizePlan(result,multiplier);
 }
 function executeWeatherPlan(plan,roll,auditDraws,scope){
 const candidates= plan?.candidates?.filter(candidate=> weatherCanSample(candidate.entry))|| [];
@@ -12687,9 +12734,9 @@ reason:candidate=== hit? '命中候选概率区间':hit? '权重竞争落选':'�
 }
 return disaster||(hit? planResult(hit):null);
 }
-function evaluateRegionSpecial(seed,region,dt,base,axes,cel,loreCatalog,activeDisasters,chasedSet,blacklistSet,mutedSet,locInfoOpt){
+function evaluateRegionSpecial(seed,region,dt,base,axes,cel,loreCatalog,activeDisasters,chasedSet,blacklistSet,mutedSet,locInfoOpt,planOpts){
 const salt=(locInfoOpt&& locInfoOpt.subRegionId)? `${region.id}|${locInfoOpt.subRegionId}`:region.id;
-return executeWeatherPlan(buildRegionSpecialPlan(seed,region,dt,base,axes,cel,loreCatalog,activeDisasters,chasedSet,blacklistSet,mutedSet,locInfoOpt),rand01(`${seed}|${salt}|${dt.totalSlots}|spec`));
+return executeWeatherPlan(buildRegionSpecialPlan(seed,region,dt,base,axes,cel,loreCatalog,activeDisasters,chasedSet,blacklistSet,mutedSet,locInfoOpt,null,planOpts),rand01(`${seed}|${salt}|${dt.totalSlots}|spec`));
 }
 function projectWeatherCandidates(plan){
 if (!plan) return [];
@@ -12706,9 +12753,10 @@ isHighProb:probPct >= 60,isChased,isBlacklisted,isLocalOnly:channel=== 'local',s
 function sortWeatherCandidates(rows){
 return rows.sort((a,b)=> b.probability - a.probability|| a.name.localeCompare(b.name,'zh'));
 }
-function evaluateRegionCandidates(region,dt,base,axes,cel,loreCatalog,activeDisasters,locInfo,chasedSet,blacklistSet,mutedSet,excludeNames){
-const macro= buildRegionSpecialPlan('',region,dt,base,axes,cel,loreCatalog,activeDisasters,chasedSet,blacklistSet,mutedSet,locInfo);
-const local= weatherIsActiveDisaster(macro.disaster)? null:buildLocalSurprisePlan('',locInfo,dt,base,axes,cel,loreCatalog,chasedSet,excludeNames,blacklistSet,mutedSet);
+function evaluateRegionCandidates(region,dt,base,axes,cel,loreCatalog,activeDisasters,locInfo,chasedSet,blacklistSet,mutedSet,excludeNames,planOpts){
+const macro= buildRegionSpecialPlan('',region,dt,base,axes,cel,loreCatalog,activeDisasters,chasedSet,blacklistSet,mutedSet,locInfo,null,planOpts);
+const full=(macro.disaster|| macro.totalProbability >= 1)&& !weatherPlanMultiplier(planOpts,1);
+const local= full|| weatherIsActiveDisaster(macro.disaster)? null:buildLocalSurprisePlan('',locInfo,dt,base,axes,cel,loreCatalog,chasedSet,excludeNames,blacklistSet,mutedSet,false,planOpts);
 return sortWeatherCandidates(projectWeatherCandidates(macro).concat(projectWeatherCandidates(local)));
 }
 function getEntryAxisTarget(entry,reg,cel,dt){
@@ -14980,7 +15028,7 @@ const id= Number(msgId);
 const prior= history.find(item=> Number(item.msgId)=== id)|| priorSameFloor;
 priorFloor= prior;
 const sameScene= creature?.scene&& creature.scene.key=== prior?.creatureScene?.key;
-const creaturePicked= creature?.pickedId? [creature.pickedId]
+const creaturePicked= creature?.pickedIds?.length? creature.pickedIds:creature?.pickedId? [creature.pickedId]
 :sameScene|| !creature?.enabled? prior?.creaturePicked|| []:[];
 history= history.filter(item=> Number(item.msgId) !== id);
 const floor={...buildThinFloorRecord(snapshot,{msgId:id,phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[],creaturePicked,
@@ -15492,7 +15540,88 @@ const legacy= floors.filter(floor=> floor.creaturePicked?.length&& creatureScene
 if (!legacy|| creatureSceneKey(latest.snapshot) !== sceneKey) return null;
 return{key:sceneKey,turn:turn -(Number(msgId) - Number(legacy.msgId)),msgId:Number(legacy.msgId),id:legacy.creaturePicked[0]};
 }
-function computeCreaturePool(entries,snapshot,{enabled,msgId,turnIndex,history,unlocked,poolModes,mutedIds,unlockedMode,blackboard,impacts= [],audit= false}={}){
+function creatureFrequencyMultiplier(value){
+return Number.isFinite(value)? Math.max(0,Math.min(2,value)):1;
+}
+function creatureFrequencyCap(value,fallback){
+return Number.isFinite(value)? Math.max(0,Math.min(3,Math.floor(value))):fallback;
+}
+function creatureWildWeights(rows,multi){
+const ids= new Set(),names= new Set(),families= new Map();
+for (const row of rows){
+if (!(row.preFamilyWeight > 0)) continue;
+if (multi){
+const{codexId,name}= row.entry;
+if (ids.has(codexId)|| names.has(name)){
+row.weight= row.preFamilyWeight= 0;
+row.guaranteedEffective= false;
+row.poolBlock= '重复条目';
+continue;
+}
+ids.add(codexId);
+names.add(name);
+}
+if (!row.ecologyFamily) continue;
+const group= families.get(row.ecologyFamily)|| [];
+group.push(row);
+families.set(row.ecologyFamily,group);
+}
+for (const group of families.values()){
+const familyTotalWeight= group.reduce((sum,row)=> sum + row.preFamilyWeight,0);
+const familyMaxWeight= Math.max(...group.map(row=> row.preFamilyWeight));
+for (const row of group){
+row.familyTotalWeight= familyTotalWeight;row.familyMaxWeight= familyMaxWeight;
+row.weight= row.preFamilyWeight * familyMaxWeight / familyTotalWeight;
+}
+}
+}
+function creatureWildBatch(source,cap,chance,firstRoll,rollKey){
+const groups= new Map();
+const groupOf= row=> row.ecologyFamily|| row;
+let total= 0;
+for (const row of source){
+const key= groupOf(row);
+if (!groups.has(key)) groups.set(key,{weight:0,excluded:0});
+groups.get(key).weight += row.weight;
+total += row.weight;
+}
+const takeAll= groups.size <= cap;
+let factor= 1 / total;
+if (!takeAll) for (const first of groups.values()){
+const second=(first.weight / total) /(total - first.weight);
+factor += second;
+first.excluded += second;
+if (cap < 3) continue;
+for (const next of groups.values()){
+if (next=== first) continue;
+const third= second * next.weight /(total - first.weight - next.weight);
+factor += third;
+first.excluded += third;
+next.excluded += third;
+}
+}
+for (const row of source){
+const group= groups.get(groupOf(row));
+const share= takeAll? row.weight / group.weight:row.weight *(factor - group.excluded);
+row.probability= chance * Math.max(0,Math.min(1,share));
+}
+const picked= [];
+let remaining= source;
+while (firstRoll != null&& remaining.length&& picked.length < cap){
+const roll= picked.length? rand01(`${rollKey}:extra:${picked.length}`):firstRoll;
+const hit= pickPoolRow(remaining,roll,remaining.reduce((sum,row)=> sum + row.weight,0));
+if (!hit) break;
+picked.push(hit.entry);
+remaining= remaining.filter(row=> groupOf(row) !== groupOf(hit));
+}
+return picked;
+}
+function computeCreaturePool(entries,snapshot,{enabled,msgId,turnIndex,history,unlocked,poolModes,mutedIds,unlockedMode,blackboard,impacts= [],audit= false,frequency,nearActive= false}={}){
+const cap= creatureFrequencyCap(frequency?.creatureMax,1);
+const multiplier= creatureFrequencyMultiplier(frequency?.creatureFreqMult);
+const multi= cap > 1;
+const adjusted= cap !== 1|| multiplier !== 1;
+const open= cap > 0&& multiplier > 0&& !(multi&& nearActive);
 const normalizedBlackboard=blackboard||{};
 const impactView= snapshot?.environment|| snapshot;
 const currentImpactSiteKey= impactSiteKey(impactView?.location|| snapshot?.location|| snapshot);
@@ -15516,7 +15645,6 @@ const recent= new Set(scanPriorWindow(history,msgId,3).flatMap(item=> Array.isAr
 const poolGateMode= getCreaturePoolGateMode(snapshot||{});
 const{limit,label}= CREATURE_POOL_GATES[poolGateMode];
 const radarContext= creatureRadarContext(snapshot);
-let total= 0;
 const rows= entries.map(entry=>{
 const assessment= evaluateCreature(entry,snapshot||{});
 const radarReadings= creatureRadarReadings(entry,radarContext,assessment.gates);
@@ -15543,36 +15671,28 @@ const matchedImpacts= impacts.filter(row=> row?.domain=== 'creature'&&(row.subki
 &&(row.appliesAtSlot== null|| currentSlot== null|| row.appliesAtSlot=== currentSlot));
 const impact= combineImpactWeights(matchedImpacts,{baseWeight:assessment.weight * poolMultiplier,localGatePassed:!poolBlock&& assessment.weight > 0});
 const weight= impact.weight;
-total += weight;
 return{...assessment,radarReadings,entry,weight,preFamilyWeight:weight,ecologyFamily:entry.ecologyFamily|| null,
-impactMultiplier:impact.multiplier,guaranteed:impact.guaranteed,guaranteedEffective:impact.guaranteedEffective,
+impactMultiplier:impact.multiplier,guaranteed:impact.guaranteed,guaranteedEffective:open&& impact.guaranteedEffective,
 guaranteedSources:matchedImpacts.filter(row=> row.guaranteed).map(row=> row.sourceId).filter(Boolean),
 ecologyMultiplier,poolBlock,poolMode,basePoolMode,poolMultiplier,policyMultiplier,historyMultiplier};
 });
-const families= new Map();
-for (const row of rows) if (row.ecologyFamily&& row.preFamilyWeight > 0){
-const group= families.get(row.ecologyFamily)|| [];group.push(row);families.set(row.ecologyFamily,group);
-}
-for (const group of families.values()){
-const familyTotalWeight= group.reduce((sum,row)=> sum + row.preFamilyWeight,0);
-const familyMaxWeight= Math.max(...group.map(row=> row.preFamilyWeight));
-for (const row of group){
-row.familyTotalWeight= familyTotalWeight;row.familyMaxWeight= familyMaxWeight;
-row.weight= familyTotalWeight > 0? row.preFamilyWeight * familyMaxWeight / familyTotalWeight:0;
-}
-}
-total= rows.reduce((sum,row)=> sum + row.weight,0);
+creatureWildWeights(rows,multi);
+const total= rows.reduce((sum,row)=> sum + row.weight,0);
 const candidates= rows.filter(row=> row.weight > 0);
 const guaranteedRows= candidates.filter(row=> row.guaranteedEffective&& poolGateMode !== 'sanctuary');
 const guaranteedRefs= guaranteedRows.map(row=> row.entry.codexId);
 const passCount= candidates.length;
 const allDownweighted= passCount > 0&& candidates.every(row=> row.poolMode=== 'down');
-const chance= !passCount? 0:allDownweighted? Math.min(limit,BLACKLIST_WEIGHT):limit;
-const poolSummary={poolGateMode,poolGatePct:Math.round(chance * 100),poolGateLabel:poolGateMode=== 'wild'&& allDownweighted? '全池降权':label,passCount};
+const baseChance= allDownweighted? Math.min(limit,BLACKLIST_WEIGHT):limit;
+const chance= open&& passCount? Math.min(1,baseChance * multiplier):0;
+const guaranteedWeight= guaranteedRows.reduce((sum,row)=> sum + row.weight,0);
+const forced= guaranteedWeight > 0;
+const gateProbability= adjusted&& forced? 1:chance;
+const poolSummary={poolGateMode,poolGatePct:Math.round(gateProbability * 100),poolGateLabel:poolGateMode=== 'wild'&& allDownweighted? '全池降权':label,passCount};
 for (const row of rows){
 Object.assign(row,poolSummary,{totalWeight:total});
 row.poolShare= total > 0? row.weight / total:0;
-row.probability= chance * row.poolShare;
+row.probability= adjusted&& forced?(row.guaranteedEffective? row.weight / guaranteedWeight:0):chance * row.poolShare;
 }
 const key= creatureSceneKey(snapshot);
 const turn= Number.isFinite(turnIndex)? turnIndex:Number(msgId)|| 0;
@@ -15588,29 +15708,32 @@ const rollKey= `creature:${key}:${cycle}`;
 const canRoll= chance > 0&& key&& !locked;
 const gateRoll= canRoll? rand01(`${rollKey}:gate`):null;
 const gatePassed= canRoll&& gateRoll < chance;
-const guaranteedWeight= guaranteedRows.reduce((sum,row)=> sum + row.weight,0);
-const guaranteedRoll= !locked&& guaranteedRows.length? rand01(`${rollKey}:guaranteed`):null;
-for (const row of rows){
-row.radarProbability= !radarContext? null:locked? 0:guaranteedWeight > 0
-?(row.guaranteedEffective? row.weight / guaranteedWeight:0):canRoll? row.probability:0;
-row.radarProbabilityReason= row.poolBlock||(locked? '场景冷却，不重抽'
-:guaranteedWeight > 0? '本轮从必现候选中抽选':!key? '场景待确认':row.weight <= 0? '未进入本轮随机池':null);
-}
+const guaranteedRoll= !locked&& forced? rand01(`${rollKey}:guaranteed`):null;
 const roll= gatePassed? rand01(`${rollKey}:pick`):null;
-const selected= !locked&& guaranteedRows.length
-? pickPoolRow(guaranteedRows,guaranteedRoll,guaranteedWeight)?.entry|| null
-:gatePassed? pickPoolRow(rows,roll,total)?.entry|| null:null;
+const drawPool= forced? guaranteedRows:candidates;
+const firstRoll= forced? guaranteedRoll:roll;
+const canDraw= adjusted&& forced? !locked:canRoll;
+const selectedEntries= multi&& open&& drawPool.length
+? creatureWildBatch(drawPool,cap,gateProbability,firstRoll,rollKey)
+:firstRoll== null? []:[pickPoolRow(drawPool,firstRoll,forced? guaranteedWeight:total).entry];
+const selected= selectedEntries[0]|| null;
+for (const row of rows){
+row.radarProbability= !radarContext? null:locked? 0:forced&& !adjusted
+?(row.guaranteedEffective? row.weight / guaranteedWeight:0):canDraw? row.probability:0;
+row.radarProbabilityReason= row.poolBlock||(locked? '场景冷却，不重抽':multi&& nearActive? '本轮近观优先':!open? '野生遭遇频率或名额为零'
+:forced? '本轮从必现候选中抽选':!key? '场景待确认':row.weight <= 0? '未进入本轮随机池':null);
+}
 let auditDraw;
 if (audit){
-const outcome= locked? 'cooldown':!canRoll? 'empty':selected? 'picked':'miss';
-const reason= locked? '场景冷却，沿用既有抽签结果（防重抽）':!canRoll? '当前场景无可抽候选或池未开放'
+const outcome= locked? 'cooldown':!canDraw? 'empty':selected? 'picked':'miss';
+const reason= locked? '场景冷却，沿用既有抽签结果（防重抽）':!canDraw? '当前场景无可抽候选或池未开放'
 :selected&& guaranteedRows.length? '命中来源[必现]候选':selected? '命中候选权重区间':'随机抽签未中（遭遇门槛）';
 const cooldownRemaining= !locked? 0:residence.id? COOLDOWN_TURNS + 1 -(turn - residence.turn):(cycle + 1) * COOLDOWN_TURNS - turn;
 auditDraw={domain:'creature',channel:'wild_encounter',outcome,reason,cooldownRemaining,
-gateProbability:chance,gateRoll,roll,picked:selected? [selected.codexId]:[],
+gateProbability,gateRoll,roll:adjusted? firstRoll:roll,picked:selectedEntries.map(entry=> entry.codexId),
 candidates:candidates.map(row=>({id:row.entry.codexId,name:row.entry.name,weight:row.weight,
-probability:canRoll? row.probability:0,...(!canRoll&&{probabilityIfUnlocked:row.probability}),picked:row.entry=== selected,
-reason:row.entry=== selected? reason:selected? '权重竞争落选':reason}))};
+probability:canDraw? row.probability:0,...(!canDraw&&{probabilityIfUnlocked:row.probability}),picked:selectedEntries.includes(row.entry),
+reason:selectedEntries.includes(row.entry)? reason:selected? '权重竞争落选':reason}))};
 }
 const scene= key&&(locked? residence:canRoll?{key,turn,msgId:Number(msgId),id:selected?.codexId|| null}:{key});
 const selectedEntry=selected;
@@ -15618,7 +15741,7 @@ const ecologyMultiplier=selectedEntry? computeEcologyMultiplier(selectedEntry,no
 const sceneEntry=selectedEntry|| resident;
 const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign'? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard):null;
 return{rows,selected,resident,scene,cooldownActive,guaranteedRefs,encounterBand:selected?.encounterBand?? 0,ecologyMultiplier,environmentModifier,...poolSummary,
-...(auditDraw&&{auditDraw})};
+...(multi&&{selectedEntries}),...(auditDraw&&{auditDraw})};
 }
 function creatureCompanionSceneKey(snapshot={}){
 const view=snapshot?.environment||snapshot,location=view.location||{};
@@ -15759,7 +15882,8 @@ const formula= poolSource=== 'codex_only'? 'P = —（仅图鉴，不随机刷�
 :`P = ${formatPct(probability)}%（${[trackLabel,...(probability=== 0? failedGates:[]),reason].filter(Boolean).join(' · ')}）`;
 return{...readings,regionName:places[0]|| readings.regionName,tips,formula};
 }
-function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
+function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},frequency,policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
+const multiplier= creatureFrequencyMultiplier(frequency?.creatureFreqMult);
 const view=snapshot?.environment||snapshot;
 const sceneKey=creatureCompanionSceneKey(snapshot),turnValue=Number.isFinite(turnIndex)?turnIndex:Number(msgId)||0;
 const cap=Math.max(0,Math.min(3,Number.isInteger(config.companionMaxPerTurn)?config.companionMaxPerTurn:2));
@@ -15774,7 +15898,7 @@ const mode= keys.map(key=> policy.modes?.[key]).find(Boolean);
 const assessment= creatureCompanionGates(entry,site,env);
 const{named,geoMatched,siteFits,gates}= assessment;
 const locationFactor=geoMatched?(named?2.5:1):0;
-const blocked= entry.disabled|| !enabled|| !cap? 'disabled'
+const blocked= entry.disabled|| !enabled|| !cap|| !multiplier? 'disabled'
 :entry.xsmRuleError|| entry.admission.reason=== 'xsm_rule_error'? 'xsm_rule_error'
 :entry.admission.poolEligible=== false?(entry.admission.reason|| 'admission'):occupied?.has(entry)? 'occupied'
 :!siteFits? 'site':!geoMatched? 'geography'
@@ -15792,7 +15916,7 @@ const eligible=rows.filter(row=>row.eligible);
 const onSite=eligible.some(row=>row.named);
 const p1= human?(onSite? .24:.16):(road|| outskirts&& onSite)? .05:0;
 const p2=p1*(human?(onSite?.60:.45):0);
-const chances=[p1,p2,p2*.30].slice(0,cap);
+const chances= [p1,p2,p2 * .30].slice(0,cap).map(rate=> Math.min(1,rate * multiplier));
 const marginal=(remaining,depth,pathChance)=>{
 const total=remaining.reduce((sum,row)=>sum+row.weight,0);
 const gate=chances[depth];
@@ -15909,7 +16033,10 @@ return !scope|| poolAdmMatchGeo(scope,neighbor)||(scope.places|| []).some(place=
 if (nearby) return{local:false,tag:`邻近·${geo.subRegionById[nearby]?.name|| nearby}`};
 return null;
 }
-function computeRegionalRumorPool({entries= [],selected= [],monsterEntries= [],snapshot={},worldSeed,regionId,subRegionId,contextText= '',poolModes={},mutedIds= [],publicMaterials=()=> [],questAssistant= false}={}){
+function computeRegionalRumorPool({entries= [],selected= [],monsterEntries= [],snapshot={},worldSeed,regionId,subRegionId,contextText= '',poolModes={},mutedIds= [],publicMaterials=()=> [],questAssistant= false,frequency}={}){
+const cap= creatureFrequencyCap(frequency?.rumorMax,3);
+const multiplier= creatureFrequencyMultiplier(frequency?.rumorFreqMult);
+if (!cap|| !multiplier) return [];
 const view= snapshot.environment|| snapshot;
 const location= creatureRumorLocation(snapshot,regionId,subRegionId);
 const time= view.time|| snapshot.time||{};
@@ -15918,6 +16045,9 @@ range.regionId=== location.regionId&& range.subRegionId=== location.subRegionId)
 const rotation= Math.floor((Number(time.totalDays?? snapshot.totalDays)|| 0) / 2);
 const seed= String(worldSeed?? snapshot.seed?? view.seed?? '') + '|regional-ecology|' + location.regionId + '|' + location.subRegionId + '|' + rotation;
 const settled= ['city','sanctuary'].includes(getCreaturePoolGateMode({...snapshot,environment:{...view,location}}))|| creatureCompanionSite(snapshot).human;
+if (multiplier < 1&& rand01(`${seed}|frequency`) >= multiplier) return [];
+const base= questAssistant|| creatureBroadRumorContext(contextText)? 3:settled? 2:1;
+const target= Math.min(cap,multiplier > 1? Math.floor(base * multiplier + rand01(`${seed}|extra`)):base);
 const aliases= entry=> entry? [entry.codexId,...entryLegacyKeys(entry)].filter(Boolean):[];
 const blocked= new Set([...selected,...monsterEntries].flatMap(item=> typeof item=== 'object'? aliases(item?.entry|| item):[String(item)]));
 const muted= new Set(mutedIds.map(String));
@@ -15935,7 +16065,6 @@ const place= creatureRumorGeography(entry,location,geo,commission);
 if (!place||(body=== 'companion'&&(!settled|| !place.local))) return [];
 return [{entry,kind:body=== 'companion'? 'companion':'monster',key:ids[0],body,weight:resolveEcologyRarityWeight(entry) * poolModeMultiplier(ids.map(id=> poolModes[id]).find(Boolean)),local:place.local,locationTag:body=== 'companion'? '当地伴生':place.tag}];
 });
-const target= questAssistant? 3:creatureBroadRumorContext(contextText)? 3:settled? 2:1;
 const draw=(items,limit,salt)=>{
 while (rows.length < limit){
 const eligible= items.filter(row=> !rows.some(hit=> hit.key=== row.key|| hit.entry.name=== row.entry.name)
@@ -16506,7 +16635,7 @@ const prompt= sections.length? `<creature_ecology>\n${[CREATURE_PROMPT_RULE,...s
 return opts.deferDisclosureRule? prompt:appendCreatureDisclosureRule(prompt);
 }
 function evaluateCreatureTurn({snapshot,turnCtx,history,catalog,poolPolicy,journalEvents,blackboard,signalCtx}){
-const{msgId,allowCollect:collect,chat= [],prefs={}}= turnCtx;
+const{msgId,allowCollect:collect,chat= [],prefs={},frequency}= turnCtx;
 const state={entries:catalog.all,enabled:poolPolicy.enabled,poolModes:poolPolicy.modes,mutedIds:poolPolicy.mutedIds};
 const events= normalizeCreatureJournalEvents(journalEvents,state.entries);
 let journal= replayCreatureJournal(events,state.entries);
@@ -16564,23 +16693,24 @@ events.push({op:'on',id:hit.entry.codexId,key:hit.fragment.key,floor:msgId});
 }
 if (events.length !== journalEvents.length) journal= replayCreatureJournal(events,state.entries);
 }
-const{rows,selected,resident,scene,cooldownActive,guaranteedRefs,encounterBand,ecologyMultiplier,environmentModifier,auditDraw,...poolSummary}= computeCreaturePool(state.entries,snapshot,{
-enabled:state.enabled,msgId,turnIndex,history,unlocked:journal.unlocked,
-poolModes:state.poolModes,mutedIds:state.mutedIds,unlockedMode:poolPolicy.global.unlockedMode,blackboard,impacts:signalCtx?.activeImpacts|| [],audit:turnCtx.auditInjection
-});
-const revealing= resident&& !scene.revealed&& hasCreatureApproachIntent(userText,resident);
-const replayReveal= resident&& scene.revealedAt=== Number(msgId);
-const reveal= Boolean(revealing|| replayReveal);
-const distant= selected||(resident&& scene.msgId=== Number(msgId)&& !scene.revealed? resident:null);
-if (reveal) meet(resident);
 const nearEntries= state.enabled? [...new Set(events.filter(event=> event.op=== 'near'
 && !history?.some(row=> row.generated=== true&& row.msgId > event.floor&& row.msgId < msgId)).map(event=> event.id))]
 .map(id=> state.entries.find(entry=> entry.codexId=== id&& !entry.disabled)).filter(Boolean):[];
 const near= nearEntries[0];
+const{rows,selected,selectedEntries,resident,scene,cooldownActive,guaranteedRefs,encounterBand,ecologyMultiplier,environmentModifier,auditDraw,...poolSummary}= computeCreaturePool(state.entries,snapshot,{
+enabled:state.enabled,msgId,turnIndex,history,unlocked:journal.unlocked,frequency,nearActive:Boolean(near),
+poolModes:state.poolModes,mutedIds:state.mutedIds,unlockedMode:poolPolicy.global.unlockedMode,blackboard,impacts:signalCtx?.activeImpacts|| [],audit:turnCtx.auditInjection
+});
+const revealing= resident&& !(selectedEntries&& near)&& !scene.revealed&& hasCreatureApproachIntent(userText,resident);
+const replayReveal= resident&& scene.revealedAt=== Number(msgId);
+const reveal= Boolean(revealing|| replayReveal);
+const distant= selected||(resident&& scene.msgId=== Number(msgId)&& !scene.revealed? resident:null);
+if (reveal) meet(resident);
 const foreground= near||(reveal? resident:distant);
+const extraDistant= selectedEntries?.slice(1)|| [];
 const revealedEntries= [...new Set([...nearEntries,...(reveal? [resident]:[])])];
-const occupied= new Set([foreground,...revealedEntries]);
-const companion= evaluateCompanionRail({entries:state.entries,occupied,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
+const occupied= new Set([foreground,...extraDistant,...revealedEntries]);
+const companion= evaluateCompanionRail({entries:state.entries,occupied,snapshot,history,turnIndex,msgId,frequency,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
 const lit= entry=> creatureLitKeys(journal.fragmentLights[entry?.codexId]);
 const mentions= state.enabled&& !turnCtx.wakeConfig? state.entries.filter(entry=> !entry.disabled&& journal.unlocked[entry.codexId]
 && !occupied.has(entry)&& !companion.template.includes(entry)
@@ -16617,18 +16747,26 @@ const rumorTime= rumorView.time|| snapshot.time||{};
 const rumorContext={regionId,subRegionId,location,
 weather:rumorView.weather?.label|| rumorView.weather?.name|| rumorView.weatherLabel|| snapshot.currentSubRegion?.base?.label|| snapshot.currentRegion?.base?.label|| '',
 period:PERIOD_LABELS[rumorTime.periodId]|| rumorTime.periodId|| rumorTime.period|| ''};
-const rumorExcluded= [foreground,selected,resident,...revealedEntries,...mentions.map(row=> row.entry)]
+const rumorExcluded= [foreground,...(selectedEntries? extraDistant:[selected]),resident,...revealedEntries,...mentions.map(row=> row.entry)]
 .filter(Boolean).map(entry=> entry.codexId);
 const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${hasCreatureLockedSections(pets)? `${CREATURE_PROMPT_RULE}\n`:''}${pets}\n</creature_ecology>`):wildText;
 const nextScene= revealing?{...scene,revealed:true,revealedAt:Number(msgId)}:scene;
 const view={...journal,rows,guaranteedRefs,companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex},promptText,rumorExcluded,rumorContext:state.enabled? rumorContext:null,poolSummary,cooldownActive,playerTier:tier};
-return{view,enabled:state.enabled,promptText,rumorExcluded,rumorContext:state.enabled? rumorContext:null,...(auditItems&&{auditItems,auditDraws:[auditDraw,...companion.auditDraws,...directoryDraws].filter(Boolean),auditCandidates:companion.auditCandidates}),distantEntry:near|| reveal? null:distant,worldAppearEntry:!near&& !reveal? selected:null,unlocked:journal.unlocked,events,scene:nextScene,pickedId:selected?.codexId,revealedId:reveal? resident.codexId:near?.codexId?? null,revealedIds:revealedEntries.map(entry=> entry.codexId),encounterBand,ecologyMultiplier,environmentModifier};
+const distantEntry= near|| reveal? null:distant;
+return{view,enabled:state.enabled,promptText,rumorExcluded,rumorContext:state.enabled? rumorContext:null,
+...(auditItems&&{auditItems,auditDraws:[auditDraw,...companion.auditDraws,...directoryDraws].filter(Boolean),auditCandidates:companion.auditCandidates}),
+distantEntry,worldAppearEntry:!near&& !reveal? selected:null,
+...(selectedEntries&&{pickedIds:selectedEntries.map(entry=> entry.codexId),
+distantEntries:distantEntry? [distantEntry,...extraDistant]:[],worldAppearEntries:selectedEntries}),
+unlocked:journal.unlocked,events,scene:nextScene,pickedId:selected?.codexId,
+revealedId:reveal? resident.codexId:near?.codexId?? null,revealedIds:revealedEntries.map(entry=> entry.codexId),
+encounterBand,ecologyMultiplier,environmentModifier};
 }
 function createCreatureDomain(){
 return{id:'creature',label:'生物',version:1,optionalConsumes:['weather'],capabilities:['wakeCatalog','monsterDisclosure','impactConsumer'],skipSamplingInPureChassis:true,
 codexViews:[{id:'creature',domain:'creature',label:'魔物',kind:'creature',capabilities:['codex','search','prewarm']}],
 impactTargets:[{label:'生物',domain:'creature',subkind:'monster',getEntries:catalogs=> catalogs.creature}],
-signalExports:{creatureCatalog:({catalog})=> catalog,creaturePickedIds:({output})=> [output?.pickedId,output?.revealedId,...(output?.revealedIds|| [])].filter(Boolean)},
+signalExports:{creatureCatalog:({catalog})=> catalog,creaturePickedIds:({output})=> [...(output?.pickedIds|| [output?.pickedId]),output?.revealedId,...(output?.revealedIds|| [])].filter(Boolean)},
 signalAliases:{activeImpacts:'$impacts'},
 worldbook:{parseEntries:parseCreatureEntries,includeDisabled:true},
 evaluate:evaluateCreatureTurn,
@@ -17145,6 +17283,13 @@ projected:draws.map(({entry})=>({entry,tokens:[...ambientFloraKinTokens(entry)]}
 // ---- floraMaterialPool.js ----
 'use strict';
 const FLORA_MATERIAL_WILD_APPEAR_CHANCE= .34;
+function floraMaterialEchoMultiplier(frequency){
+const value= frequency?.floraEchoFreqMult;
+return Number.isFinite(value)? Math.max(0,Math.min(2,value)):1;
+}
+function floraMaterialPlantLimit(value,max){
+return Number.isFinite(value)? Math.max(0,Math.min(max,Math.floor(value))):max;
+}
 function floraMaterialText(value){return String(value?? '').normalize('NFKC').replace(/[\u3000\s]+/g,'').trim();}
 function floraMaterialDisplayText(value){return String(value?? '').normalize('NFKC').replace(/[\u3000]+/g,' ').trim();}
 function floraMaterialArray(value){return Array.isArray(value)? value:value== null? []:[value];}
@@ -17448,6 +17593,13 @@ month:view.time?.month,periodId:view.time?.periodId,totalSlots:view.time?.totalS
 const catalogs= options.catalogs||{};
 const policy= options.policy||{};
 const commission= options.commission=== true;
+const rotation= Math.floor((view.time?.totalDays?? snapshot.totalDays?? 0) / 2);
+const seed= `${options.seed|| view.seed|| snapshot.seed|| 'astaria'}|plant-rumor|${site.regionId}|${site.subRegionId}|${rotation}`;
+const mult= floraMaterialEchoMultiplier(options.frequency);
+const cap= floraMaterialPlantLimit(options.frequency?.plantRumorMax,2);
+if (!cap||(mult < 1&& rand01(`${seed}|frequency`) >= mult)) return [];
+const extra= mult > 1&& rand01(`${seed}|extra`) < mult - 1;
+const drawLimit= Math.min(cap,commission|| options.broad|| extra? 2:1);
 const commissionRange= commission&& GEO_COMMISSION_RANGES.find(range=>
 range.regionId=== site.regionId&& range.subRegionId=== site.subRegionId);
 const muted= new Set(floraMaterialArray(options.mutedIds|| policy.mutedIds).map(String));
@@ -17475,9 +17627,6 @@ const weight= Number(rarity.baseWeight) *(Number.isFinite(multiplier)? multiplie
 * poolModeMultiplier(policy.modes?.[id]|| policy.modes?.[name]);
 if (weight > 0&& !rows.some(row=> row.entry.name=== name)) rows.push({entry,weight,kind:'plant',locationTag:outskirtsTag|| '本地'});
 }
-const rotation= Math.floor((view.time?.totalDays?? snapshot.totalDays?? 0) / 2);
-const seed= `${options.seed|| view.seed|| snapshot.seed|| 'astaria'}|plant-rumor|${site.regionId}|${site.subRegionId}|${rotation}`;
-const drawLimit= commission? 2:options.broad? 2:1;
 return drawWithoutReplacement(rows,drawLimit,i=> rand01(`${seed}|${i}`)).draws
 .map(row=>({...row,appearance:ecologyPublicFeature(row.entry,{compact:commission})}));
 }
@@ -17765,7 +17914,8 @@ return row? [floraMaterialEntryId(row,'creature')]:[String(id)];
 const current= snapshot|| signalCtx?.snapshot;
 const special=(current?.currentSubRegion|| current?.currentRegion)?.special?? envView.special;
 const resources= buildRegionalResources({catalogs:{...(catalog||{}),creatures:creatureCatalog},site,
-special,history,msgId:turnCtx?.msgId,seed:envView.seed|| turnCtx?.seed,
+special,history,msgId:turnCtx?.msgId,seed:envView.seed|| turnCtx?.seed,frequency:turnCtx?.frequency,
+userText:text,cues:signalCtx?.nextTurnCues?? turnCtx?.preparedCues,
 resourceIntent:intent,nearIds,seenIds:journalState?.seen,occultEnabled:signalCtx?.occultSystemEnabled=== true,
 totalSlots:envView.time?.totalSlots?? 0,impacts:signalCtx?.activeImpacts|| [],
 policy:{...poolPolicy,plantEnabled:plantOn,materialEnabled:materialOn,
@@ -17815,7 +17965,8 @@ const items= rows.slice(0,12).map(entry=>({name:floraMaterialEntryName(entry),gr
 return{regionId:site.regionId|| null,regionName:region?.name|| region?.shortName|| site.regionId|| '未知地域',items,collapsedDefault:true};
 }
 function buildRegionalResources({catalogs={},site:rawSite={},totalSlots= 0,impacts= [],policy={},localNames= [],
-nearIds= [],seenIds= [],resourceIntent= false,occultEnabled= false,seed,history,msgId,special}={}){
+nearIds= [],seenIds= [],resourceIntent= false,occultEnabled= false,seed,history,msgId,special,
+frequency,userText= '',cues= []}={}){
 const site= floraMaterialNormalizeSite(rawSite);
 const slot= Number.isSafeInteger(Number(totalSlots))? Number(totalSlots):Number.isSafeInteger(site.totalSlots)? site.totalSlots:null;
 const siteKey= impactSiteKey(rawSite.environment?.location|| rawSite);
@@ -17838,7 +17989,12 @@ const{localGatePassed,policyMultiplier}= floraMaterialLocalAdmission(entry,'plan
 return localGatePassed?(entry.baseWeight?? floraMaterialPlantRarity(entry).baseWeight) * policyMultiplier:0;
 }
 });
-const wildAppearChance= plantOn&& site.outdoor=== true&& site.gateMode=== 'wild'&& !resourceIntent? FLORA_MATERIAL_WILD_APPEAR_CHANCE:0;
+const mult= floraMaterialEchoMultiplier(frequency);
+const wildAppearChance= plantOn&& site.outdoor=== true&& site.gateMode=== 'wild'&& !resourceIntent
+&& floraMaterialPlantLimit(frequency?.plantMax,1)? FLORA_MATERIAL_WILD_APPEAR_CHANCE * mult:0;
+const boosted= wildAppearChance > FLORA_MATERIAL_WILD_APPEAR_CHANCE;
+const requestedText= boosted&& userText? floraMaterialText(readVisibleDossierText(userText,false)):'';
+if (boosted) for (const cue of cues) if (cue?.subkind=== 'plant') withheld.add(cue.entryId);
 for (const domain of ['plant','material']){
 if (domain=== 'plant'&& !plantOn) continue;
 if (domain=== 'material'&& !materialOn) continue;
@@ -17869,6 +18025,8 @@ const channel= entry.admission?.channel??(plant? 'plant_pool':'impact_only');
 const guaranteed=(channel=== 'impact_only'|| plant&& channel=== 'plant_pool')&& sources.length > 0;
 const occultAllowed= occultEnabled|| !(entry.occultExclusive|| entry.w3?.occultExclusive);
 const guaranteedEffective= guaranteed&& localWeight > 0&&(!plant|| occultAllowed);
+if (plant&& requestedText&& [name,...floraMaterialArray(entry.aliases)].map(floraMaterialText)
+.some(term=> term&& requestedText.includes(term))) withheld.add(id);
 const randomPoolEligible= plant&& channel=== 'plant_pool'&& entry.admission?.poolEligible !== false
 && localWeight > 0&& !guaranteedEffective&& !withheld.has(id)&& occultAllowed;
 const kinAffinity= randomPoolEligible? ambientFloraAffinity(entry,ambient.projected):1;
@@ -19215,7 +19373,8 @@ msgId= 0,
 mutedIds= [],
 excludeIds= [],
 minCount,
-maxCount
+maxCount,
+frequency
 }={}){
 const candidates= bookPoolListShopCandidates(catalog,site,{mutedIds,excludeIds});
 if (!candidates.length) return [];
@@ -19227,9 +19386,17 @@ const effMax= Number.isInteger(maxCount)? maxCount:defaultMax;
 const lower= Math.max(1,Math.min(effMin,effMax));
 const upper= Math.max(lower,effMax);
 const drawSeed= `${seed}|book-shop|${isWild? 'wild':'city'}|${site?.regionId|| 'unknown'}|${site?.subRegionId|| 'macro'}|${calendarState?.totalDays?? 0}|${calendarState?.periodIndex?? 0}|${msgId?? 0}`;
-const targetCount= candidates.length <= lower
+const value= frequency?.bookFreqMult;
+const mult= Number.isFinite(value)? Math.max(0,Math.min(2,value)):1;
+const limit= isWild? frequency?.bookWildMax:frequency?.bookMax;
+const configuredCap= Number.isFinite(limit)? Math.max(0,Math.min(isWild? 4:8,Math.floor(limit))):upper;
+const cap= Number.isInteger(maxCount)? Math.min(upper,configuredCap):configuredCap;
+if (!cap||(mult < 1&& rand01(`${drawSeed}|frequency`) >= mult)) return [];
+const baseCount= candidates.length <= lower
 ? candidates.length
 :Math.min(candidates.length,lower + Math.floor(rand01(`${drawSeed}|count`) *(upper - lower + 1)));
+const scaledCount= mult > 1? Math.floor(baseCount * mult + rand01(`${drawSeed}|extra`)):baseCount;
+const targetCount= Math.min(candidates.length,cap,scaledCount);
 const civilized= bookPoolCivilizationModes.has(site?.gateMode);
 const weighted= candidates.map(entry=>{
 const issueStatus= entry.publishSchedule? getBookIssueStatus(entry.publishSchedule,calendarState):null;
@@ -19304,7 +19471,8 @@ seed= 'astaria-default',
 msgId= 0,
 mutedIds= [],
 bookShopIntent= null,
-intentConsuming= false
+intentConsuming= false,
+frequency
 }={}){
 const normalizedIntent= normalizeBookShopIntent(bookShopIntent);
 const intentEntry= normalizedIntent? bookPoolFindEntry(catalog,normalizedIntent):null;
@@ -19315,7 +19483,7 @@ const hasActiveShopPrompt= Boolean(shopIntentText);
 const excludeIds= intentEntry&& hasActiveShopPrompt? [intentEntry.id,intentEntry.codexId].filter(Boolean):[];
 const eligibleSite= !hasActiveShopPrompt&& Boolean(site&&(bookPoolCivilizationModes.has(site.gateMode)|| site.gateMode=== 'wild'));
 const picked= eligibleSite
-? bookPoolSelectShopCatalog({catalog,site,calendarState,seed,msgId,mutedIds,excludeIds})
+? bookPoolSelectShopCatalog({catalog,site,calendarState,seed,msgId,mutedIds,excludeIds,frequency})
 :[];
 const shopCatalogText= picked.length
 ? bookPoolRenderShopCatalog({items:picked,site,calendarState})
@@ -19368,9 +19536,8 @@ isCompletedAssistant&& normalizedIntent
 );
 const seed= snapshot?.seed|| envView?.seed|| turnCtx?.seed|| 'astaria-default';
 const nextTargetFloor= isUserTurn? currentMsgId + 1:(isCompletedAssistant? currentMsgId + 2:currentMsgId);
-const shop= bookPoolEvaluateShopTurn({
-catalog,site,calendarState,journalState,seed,msgId:nextTargetFloor,mutedIds,bookShopIntent,intentConsuming
-});
+const shopOptions={catalog,site,calendarState,journalState,seed,mutedIds,bookShopIntent,frequency:turnCtx?.frequency};
+const shop= bookPoolEvaluateShopTurn({...shopOptions,msgId:nextTargetFloor,intentConsuming});
 const books= Array.isArray(catalog?.books)? catalog.books:[];
 const inventoryMatched= matchAcquiredLoreEntries(turnCtx?.statData?.inventoryItems,books,{
 domain:'book',
@@ -19420,9 +19587,7 @@ nextShelfIds,
 nextShopRecord,
 mode,
 siteName,
-evalCurShop:()=> bookPoolEvaluateShopTurn({
-catalog,site,calendarState,journalState,seed,msgId:currentMsgId,mutedIds,bookShopIntent,intentConsuming:false
-})
+evalCurShop:()=> bookPoolEvaluateShopTurn({...shopOptions,msgId:currentMsgId})
 });
 const initialReadEligibleIds= resolved.floorFrozenReadEligibleIds
 ? [...new Set([...resolved.floorFrozenReadEligibleIds,...ownedIds])]
@@ -20443,8 +20608,13 @@ accountedChars += chars;accountedTokens= nextTokens;
 }
 return w3Freeze({text,tokens,deliveredCueKeys,deliveredCueRefs,greenLightKeys,resourceKeys,guaranteedKeys,receipts,creatureLines,creatureText,creatureTextRaw,slotTexts,breakdown,...auditResult});
 }
-function runVirtualGreenLightTurn({catalogRows,history= [],config={},registry,metadata,...args}){
+function vglEffectiveCooldown(config={},frequency){
+const multiplier= frequency?.greenLightFreqMult?? 1;
 const turns= config.greenLightCooldownTurns?? 2;
+return multiplier > 0? Math.round(turns / multiplier):null;
+}
+function runVirtualGreenLightTurn({catalogRows,history= [],config={},frequency,registry,metadata,...args}){
+const turns= vglEffectiveCooldown(config,frequency);
 const recent= turns > 0? history.filter(row=> row.generated !== false).slice(-turns):[];
 const cooldown= recent.flatMap((row,index)=>{
 const keys= [...(row.wake?.passiveKeys|| []),...Object.values(row.domains||{}).flatMap(domain=> domain?.wake?.passiveKeys|| [])];
@@ -20452,7 +20622,7 @@ return [...new Set(keys)].map(key=> [key,turns -(recent.length - 1 - index)]);
 });
 return buildWorldMaterialsPrompt({...args,registry,
 index:buildVirtualGreenLightIndex(catalogRows,{allowAliases:config.greenLightAllowAliases,registry,metadata}),
-quota:config,cooldownKeys:cooldown.map(([key])=> key),
+quota:turns=== null?{...config,greenLightMaxTotal:0}:config,cooldownKeys:cooldown.map(([key])=> key),
 cooldownRemaining:args.audit? Object.fromEntries(cooldown):{},
 passiveBudget:config.greenLightTokenBudget?? 800,activeBudget:Math.max(600,config.greenLightTokenBudget?? 800)});
 }
@@ -22029,6 +22199,7 @@ const poolPolicy= loadPoolPolicy(h);
 const codexData= memoStorageLoadCodex(h,effectiveMaxFloor()=== undefined? undefined:{maxFloor:effectiveMaxFloor()});
 const unlockedNames= Object.keys((codexData&& codexData.unlocked)||{});
 const weatherSnapshot= computeWorldWeather({
+frequency:prefsStore.getTriggerFrequencyConfig?.(),
 seed,
 ...timing,
 worldLocation,
@@ -22368,7 +22539,7 @@ if (STATE.phenology) return STATE.phenology;
 let history= [];
 try{history= readWeatherHistory(h.getVariables?.({type:'chat'}));} catch (e){}
 return evaluatePhenology(STATE.lastSnapshot|| history.at(-1)?.snapshot||{},history,phenologyExtensions,domains.getCatalog('phenology'),
-{projectionText:environmentExtensions.getEnvironmentText?.()?.phenology});
+{frequency:prefsStore.getTriggerFrequencyConfig?.(),projectionText:environmentExtensions.getEnvironmentText?.()?.phenology});
 },
 setPureChassisMode:async (on)=>{
 prefsStore.patch({pureChassisMode:on});
@@ -22393,6 +22564,7 @@ const chasedSet= new Set(s.chasedNames|| []);
 if (p&& p.name&&(p.regionId=== '__all__'|| p.regionId=== rid)) chasedSet.add(p.name);
 });
 return computeRegionSubRegions(rid,{
+frequency:prefsStore.getTriggerFrequencyConfig?.(),
 extension:environmentExtensions,
 seed:s.seed|| getOrCreateSeed({persist:false}),
 time:s.time,
@@ -22445,6 +22617,16 @@ refreshCatalog:()=> syncLatest(true),
 onWarn:error=> console.warn('[AstariaWeather]',error?.message)
 };
 }
+const operations= createTurnOperations();
+function updateFrequency(partial,reset= false){
+const before= prefsStore.getTriggerFrequencyConfig();
+const next= reset? prefsStore.resetTriggerFrequencyConfig():prefsStore.setTriggerFrequencyConfig(partial);
+if (next !== before){
+publishApi(['prefs','frequency']);
+if (STATE.lastSnapshot&& isActive()) void resync().catch(operations.onWarn);
+}
+return domainFrozenDto(next);
+}
 const store={
 getSnapshot:()=> STATE.lastSnapshot,
 getFloorSnapshot(id,{computeFallback= false}={}){
@@ -22455,7 +22637,8 @@ if (latestSnap&& latestSnap.awaitingWorldTime !== true&& Number.isSafeInteger(ST
 const row=readWeatherHistory(varsNow()).find(item=>Number(item.msgId)===Number(id));
 if(row?.thinVersion===2){
 const thin=row.snapshot||{};
-const replayKey= `${Number(id)}|${thin.seed|| ''}|${thin.time?.year?? ''}-${thin.time?.month?? ''}-${thin.time?.day?? ''}-${thin.time?.period?? ''}`
+const frequency= prefsStore.getTriggerFrequencyConfig?.();
+const replayKey= `${frequency?.weatherFreqMult?? 1}:${frequency?.weatherMax?? 2}|${Number(id)}|${thin.seed|| ''}|${thin.time?.year?? ''}-${thin.time?.month?? ''}-${thin.time?.day?? ''}-${thin.time?.period?? ''}`
 + `|${JSON.stringify(getMageBias()||{})}|${String(getEternalOverride())}|${JSON.stringify(loadPoolPolicy(h)||{})}`;
 const perThin= AW_THIN_REPLAY_CACHE.get(thin)||(AW_THIN_REPLAY_CACHE.set(thin,new Map()),AW_THIN_REPLAY_CACHE.get(thin));
 const memo= perThin.get(replayKey);
@@ -22497,15 +22680,33 @@ return domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historica
 },
 getPrefs:prefsStore.snapshot,
 getTriggerFrequencyConfig:()=> domainFrozenDto(prefsStore.getTriggerFrequencyConfig()),
-setTriggerFrequencyConfig:partial=> domainFrozenDto(prefsStore.setTriggerFrequencyConfig(partial)),
-resetTriggerFrequencyConfig:()=> domainFrozenDto(prefsStore.resetTriggerFrequencyConfig()),
+setTriggerFrequencyConfig:partial=> updateFrequency(partial),
+resetTriggerFrequencyConfig:()=> updateFrequency(null,true),
+getTriggerFrequencySummary(){
+const config= prefsStore.getTriggerFrequencyConfig();
+const quota= prefsStore.getWakeQuotaConfig();
+const live= STATE.lastSnapshot?.time&& !STATE.lastSnapshot?.timeProvisional;
+const plants= live&& domains.getEvaluatedState('material')?.plantPoolSummary;
+return domainFrozenDto({config,caps:getStorageSchema('frequency').caps,quota,
+passiveCooldownTurns:vglEffectiveCooldown(quota,config),
+lastEvaluation:live?{
+monsterGatePct:STATE.creature?.poolSummary?.poolGatePct?? null,
+monsterCooldown:Boolean(STATE.creature?.cooldownActive),
+plantChance:plants?.randomPoolCount? plants.wildAppearChance:0,
+phenologyChance:prefsStore.get('pureChassisMode')|| pools.getPoolPolicy('phenology')?.enabled=== false
+? 0:Object.values(STATE.phenology?.probabilities||{}).reduce((sum,p)=> sum + p,0)
+}:null});
+},
 getLastTurnDebugReport,
 getWakeQuotaConfig:()=> domainFrozenDto(prefsStore.getWakeQuotaConfig()),
 setWakeQuotaConfig:async (patch,opts={})=> domainFrozenDto(await prefsStore.setWakeQuotaConfig(patch,opts)),
 resetWakeQuotaConfig:async (opts={})=> domainFrozenDto(await prefsStore.resetWakeQuotaConfig(opts)),
 async patchPrefs(partial){
 prefsStore.patch(partial);
-if (Object.keys(partial).every(key=> key=== 'debugInjectionLog')) return prefsStore.snapshot();
+if (Object.keys(partial).every(key=> ['debugInjectionLog','disclosureCardsEnabled','disclosureCardsMax'].includes(key))){
+if (Object.keys(partial).some(key=> key !== 'debugInjectionLog')) STATE.textFloatCtrl?.refresh();
+return prefsStore.snapshot();
+}
 STATE.creature.enabled= prefsStore.get('modCreature');
 STATE.textFloatCtrl?.refresh();
 STATE.memoBookCtrl?.refresh();
@@ -22516,7 +22717,7 @@ await resync();
 return prefsStore.snapshot();
 }
 };
-return{operations:createTurnOperations(),memoApi,store};
+return{operations,memoApi,store};
 }
 // ---- codexPresentationService.js ----
 const AW_REGION_DETAIL_VIEW_CACHE= new WeakMap();
@@ -23459,6 +23660,7 @@ const recentAis= readRecentAssistantMessages?.(msgId,1)|| [];
 const contextText= `${w3NarrativeOnly(recentUsers[0]|| '',false)} ${w3NarrativeOnly(recentAis[0]|| '').slice(-800)}`;
 qaBlockText= coordinator.composeQuestAssistantRumor({
 snapshot:effectiveSnap,
+frequency:prefsStore.getTriggerFrequencyConfig?.(),
 creatureState:STATE.creature,
 vars,
 msgId,
@@ -24228,7 +24430,7 @@ allowInventoryCollect,exactCatalogNames,seed:snap.seed,auditInjection,
 isUserTurn,isCompletedAssistant:completedAssistant,
 pureChassisMode:loadPureChassisMode(h),occultSystemEnabled:occultEnabled(),
 questAssistantWorldbook:environment.hasQuestAssistantWorldbook?.()=== true,
-statData,prefs:prefsStore.snapshot(),wakeConfig,preparedCues:cues.prepared,
+statData,prefs:prefsStore.snapshot(),frequency:prefsStore.getTriggerFrequencyConfig?.(),wakeConfig,preparedCues:cues.prepared,
 wakeMessages,
 chat:readChatContext(msgId)|| [],recentUserTexts:readRecentUserMessages(msgId,2),recentAiTexts:aiTexts,latestRawAiMessage:aiTexts[0]|| '',
 syncMode:firstInvalidFloor != null? 'swipe_or_edit':skipCodex? 'pre_send':'normal'});
@@ -24744,11 +24946,12 @@ promptText= replace(promptText);
 auditItems= auditItems?.map(row=>({...row,text:replace(row.text)}));
 }
 if (creature.worldAppearEntry){
-const entry= creature.worldAppearEntry;
 const hookInScene= Boolean(silhouetteShown|| promptText.includes(`- 远景动静：${hook.text}`));
-const block= buildWorldAppearPrompt([{entry,hook,hookInScene,unlocked:Boolean(creature.unlocked?.[entry.codexId]),
-nameUnlocked:Boolean(creature.unlocked?.[entry.codexId]),
-appearanceUnlocked:creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance')}]);
+const sightings= creature.worldAppearEntries|| [creature.worldAppearEntry];
+const block= buildWorldAppearPrompt(sightings.map((entry,i)=>({entry,
+hook:i? creatureSelectRemoteHook(entry,hookCtx):hook,hookInScene:!i&& hookInScene,
+unlocked:Boolean(creature.unlocked?.[entry.codexId]),
+appearanceUnlocked:creatureLitKeys(creature.view?.fragmentLights?.[entry.codexId]).includes('appearance')})));
 promptText= promptText.replace('</creature_ecology>',()=> `${block}\n</creature_ecology>`);
 }
 }
@@ -24783,7 +24986,7 @@ const companionOccupiedRefs=(companion?.pickedRefs|| []).filter(id=> !explicitCu
 const occupied= [
 ...localWeather.map(hit=> w3EntryRef(catalogs[weatherId]?.byName?.[hit.name],'weather')),
 w3EntryRef(phenomenon,'phenology'),
-...[...(creature?.revealedIds|| []),creature?.distantEntry?.codexId,...companionOccupiedRefs]
+...[...(creature?.revealedIds|| []),...(creature?.distantEntries|| [creature?.distantEntry]).map(entry=> entry?.codexId),...companionOccupiedRefs]
 .filter(Boolean).map(id=> w3EntryRef(creatures.find(row=> row.codexId=== id),'creature')),
 ...[...(resources.plantNear|| []),resources.plantFar].filter(Boolean)
 .map(entry=> w3EntryRef(entry,'creature','plant')),
@@ -24805,7 +25008,7 @@ const safetySite= resolveSafetySite(location);
 const siteTags= Array.isArray(location.siteTags)? location.siteTags:[...(safetySite.tags|| [])];
 const siteBiomes= Array.isArray(location.biomes)? location.biomes:(safetySite.biomes|| []);
 const creatureYieldRule= resolveCreatureYieldRule({...snapshot,environment:currentEnvView},turnCtx.pureChassisMode);
-const virtual= runVirtualGreenLightTurn({catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
+const virtual= runVirtualGreenLightTurn({frequency:turnCtx.frequency,catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
 calendarState:snapshot.time,site:{...location,gateMode:currentEnvView?.ecology?.gateMode?? safetySite.gateMode,
 siteTags,biomes:siteBiomes,
 landmarkTerms:[location.landmark?.name,...(location.landmark?.aliases|| []),location.city,location.siteName].filter(Boolean)},
@@ -24864,11 +25067,11 @@ const entry=(ref.subkind=== 'plant'? catalogs[resourceId]?.plants:creatures)
 if (entry) excluded.add(entry.name);
 }
 const policy= policies.get(monsterId);
-const monsterRows= computeRegionalRumorPool({entries:creatures,snapshot:{...snapshot,environment:currentEnvView},
+const monsterRows= computeRegionalRumorPool({frequency:turnCtx.frequency,entries:creatures,snapshot:{...snapshot,environment:currentEnvView},
 selected:[...excluded],contextText,publicMaterials,mutedIds:policy.mutedIds,poolModes:policy.modes,
 questAssistant:questAssistantActive});
 if (resourceId&& resourcePolicy?.plantEnabled !== false) plantRumorRows= computeRegionalPlantRumorPool(catalogs[resourceId]?.plants,currentEnvView,{
-excluded,broad:broadRumor,commission:questAssistantActive,catalogs:{creatures},policy:resourcePolicy,
+frequency:turnCtx.frequency,excluded,broad:broadRumor,commission:questAssistantActive,catalogs:{creatures},policy:resourcePolicy,
 seed:snapshot.seed|| turnCtx.seed,occultEnabled:occultEnabled});
 if (questAssistantActive&& resourceId&& resourcePolicy?.materialEnabled !== false){
 for (const row of monsterRows) for (const matName of row.publicMaterials|| []) materialExcluded.add(matName);
@@ -24923,7 +25126,7 @@ view:{...creature.view,promptText,creatureEcologyRaw,questAssistantRaw,questAssi
 }
 return delivery;
 }
-function composeQuestAssistantRumor({snapshot,creatureState,vars={},msgId= -1,contextText= '',plantEnabled,materialEnabled,extraExcluded= [],occultEnabled= false}={}){
+function composeQuestAssistantRumor({snapshot,frequency,creatureState,vars={},msgId= -1,contextText= '',plantEnabled,materialEnabled,extraExcluded= [],occultEnabled= false}={}){
 const specs= orderedSpecs();
 const monsterId= specs.find(spec=> has(spec,'monsterDisclosure'))?.id|| 'creature';
 const resourceId= specs.find(spec=> has(spec,'resourceDisclosure'))?.id|| 'material';
@@ -24957,7 +25160,7 @@ resCat?.materials,
 []
 );
 const mRows= computeRegionalRumorPool({
-entries:creatures,
+frequency,entries:creatures,
 snapshot,
 selected:[...excluded],
 contextText,
@@ -24968,7 +25171,7 @@ questAssistant:true
 });
 const pRows= effectivePlantOn
 ? computeRegionalPlantRumorPool(resCat?.plants,envView,{
-excluded,
+frequency,excluded,
 broad:creatureBroadRumorContext(contextText),
 commission:true,
 catalogs:{creatures},

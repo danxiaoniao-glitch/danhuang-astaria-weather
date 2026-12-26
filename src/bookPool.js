@@ -189,7 +189,8 @@ function bookPoolSelectShopCatalog({
   mutedIds = [],
   excludeIds = [],
   minCount,
-  maxCount
+  maxCount,
+  frequency
 } = {}) {
   const candidates = bookPoolListShopCandidates(catalog, site, { mutedIds, excludeIds });
   if (!candidates.length) return [];
@@ -201,9 +202,20 @@ function bookPoolSelectShopCatalog({
   const lower = Math.max(1, Math.min(effMin, effMax));
   const upper = Math.max(lower, effMax);
   const drawSeed = `${seed}|book-shop|${isWild ? 'wild' : 'city'}|${site?.regionId || 'unknown'}|${site?.subRegionId || 'macro'}|${calendarState?.totalDays ?? 0}|${calendarState?.periodIndex ?? 0}|${msgId ?? 0}`;
-  const targetCount = candidates.length <= lower
+  // A stocked shelf already appears every turn. Thin whole shelves below 1x; above
+  // 1x grow the original count with seeded rounding, never the individual weights.
+  const value = frequency?.bookFreqMult;
+  const mult = Number.isFinite(value) ? Math.max(0, Math.min(2, value)) : 1;
+  const limit = isWild ? frequency?.bookWildMax : frequency?.bookMax;
+  // Preserve the legacy selector's explicit maxCount override when no new cap is supplied.
+  const configuredCap = Number.isFinite(limit) ? Math.max(0, Math.min(isWild ? 4 : 8, Math.floor(limit))) : upper;
+  const cap = Number.isInteger(maxCount) ? Math.min(upper, configuredCap) : configuredCap;
+  if (!cap || (mult < 1 && rand01(`${drawSeed}|frequency`) >= mult)) return [];
+  const baseCount = candidates.length <= lower
     ? candidates.length
     : Math.min(candidates.length, lower + Math.floor(rand01(`${drawSeed}|count`) * (upper - lower + 1)));
+  const scaledCount = mult > 1 ? Math.floor(baseCount * mult + rand01(`${drawSeed}|extra`)) : baseCount;
+  const targetCount = Math.min(candidates.length, cap, scaledCount);
 
   const civilized = bookPoolCivilizationModes.has(site?.gateMode);
   const weighted = candidates.map(entry => {
@@ -283,7 +295,8 @@ function bookPoolEvaluateShopTurn({
   msgId = 0,
   mutedIds = [],
   bookShopIntent = null,
-  intentConsuming = false
+  intentConsuming = false,
+  frequency
 } = {}) {
   const normalizedIntent = normalizeBookShopIntent(bookShopIntent);
   const intentEntry = normalizedIntent ? bookPoolFindEntry(catalog, normalizedIntent) : null;
@@ -294,7 +307,7 @@ function bookPoolEvaluateShopTurn({
   const excludeIds = intentEntry && hasActiveShopPrompt ? [intentEntry.id, intentEntry.codexId].filter(Boolean) : [];
   const eligibleSite = !hasActiveShopPrompt && Boolean(site && (bookPoolCivilizationModes.has(site.gateMode) || site.gateMode === 'wild'));
   const picked = eligibleSite
-    ? bookPoolSelectShopCatalog({ catalog, site, calendarState, seed, msgId, mutedIds, excludeIds })
+    ? bookPoolSelectShopCatalog({ catalog, site, calendarState, seed, msgId, mutedIds, excludeIds, frequency })
     : [];
   const shopCatalogText = picked.length
     ? bookPoolRenderShopCatalog({ items: picked, site, calendarState })
@@ -352,9 +365,8 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
   );
   const seed = snapshot?.seed || envView?.seed || turnCtx?.seed || 'astaria-default';
   const nextTargetFloor = isUserTurn ? currentMsgId + 1 : (isCompletedAssistant ? currentMsgId + 2 : currentMsgId);
-  const shop = bookPoolEvaluateShopTurn({
-    catalog, site, calendarState, journalState, seed, msgId: nextTargetFloor, mutedIds, bookShopIntent, intentConsuming
-  });
+  const shopOptions = { catalog, site, calendarState, journalState, seed, mutedIds, bookShopIntent, frequency: turnCtx?.frequency };
+  const shop = bookPoolEvaluateShopTurn({ ...shopOptions, msgId: nextTargetFloor, intentConsuming });
 
   const books = Array.isArray(catalog?.books) ? catalog.books : [];
   const inventoryMatched = matchAcquiredLoreEntries(turnCtx?.statData?.inventoryItems, books, {
@@ -407,9 +419,7 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
     nextShopRecord,
     mode,
     siteName,
-    evalCurShop: () => bookPoolEvaluateShopTurn({
-      catalog, site, calendarState, journalState, seed, msgId: currentMsgId, mutedIds, bookShopIntent, intentConsuming: false
-    })
+    evalCurShop: () => bookPoolEvaluateShopTurn({ ...shopOptions, msgId: currentMsgId })
   });
 
   const initialReadEligibleIds = resolved.floorFrozenReadEligibleIds

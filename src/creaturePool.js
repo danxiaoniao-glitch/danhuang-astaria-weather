@@ -78,7 +78,96 @@ function creatureResidence(history, msgId, turn, sceneKey) {
   return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
 }
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard, impacts = [], audit = false } = {}) {
+function creatureFrequencyMultiplier(value) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(2, value)) : 1;
+}
+
+function creatureFrequencyCap(value, fallback) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(3, Math.floor(value))) : fallback;
+}
+
+function creatureWildWeights(rows, multi) {
+  const ids = new Set(), names = new Set(), families = new Map();
+  for (const row of rows) {
+    if (!(row.preFamilyWeight > 0)) continue;
+    if (multi) {
+      const { codexId, name } = row.entry;
+      if (ids.has(codexId) || names.has(name)) {
+        row.weight = row.preFamilyWeight = 0;
+        row.guaranteedEffective = false;
+        row.poolBlock = '重复条目';
+        continue;
+      }
+      ids.add(codexId);
+      names.add(name);
+    }
+    if (!row.ecologyFamily) continue;
+    const group = families.get(row.ecologyFamily) || [];
+    group.push(row);
+    families.set(row.ecologyFamily, group);
+  }
+  for (const group of families.values()) {
+    const familyTotalWeight = group.reduce((sum, row) => sum + row.preFamilyWeight, 0);
+    const familyMaxWeight = Math.max(...group.map(row => row.preFamilyWeight));
+    for (const row of group) {
+      row.familyTotalWeight = familyTotalWeight; row.familyMaxWeight = familyMaxWeight;
+      row.weight = row.preFamilyWeight * familyMaxWeight / familyTotalWeight;
+    }
+  }
+}
+
+// One scene gate, then up to three weighted sightings without replacement. Only the
+// first owns the scene. Family members share a slot, including in the published odds.
+function creatureWildBatch(source, cap, chance, firstRoll, rollKey) {
+  const groups = new Map();
+  const groupOf = row => row.ecologyFamily || row;
+  let total = 0;
+  for (const row of source) {
+    const key = groupOf(row);
+    if (!groups.has(key)) groups.set(key, { weight: 0, excluded: 0 });
+    groups.get(key).weight += row.weight;
+    total += row.weight;
+  }
+  // After a prefix of picks, every remaining row gets P(prefix) * weight / remainingWeight.
+  // Sum the common factors once, subtracting prefixes containing its group: O(n²), not O(n³).
+  const takeAll = groups.size <= cap;
+  let factor = 1 / total;
+  if (!takeAll) for (const first of groups.values()) {
+    const second = (first.weight / total) / (total - first.weight);
+    factor += second;
+    first.excluded += second;
+    if (cap < 3) continue;
+    for (const next of groups.values()) {
+      if (next === first) continue;
+      const third = second * next.weight / (total - first.weight - next.weight);
+      factor += third;
+      first.excluded += third;
+      next.excluded += third;
+    }
+  }
+  for (const row of source) {
+    const group = groups.get(groupOf(row));
+    const share = takeAll ? row.weight / group.weight : row.weight * (factor - group.excluded);
+    row.probability = chance * Math.max(0, Math.min(1, share));
+  }
+  const picked = [];
+  let remaining = source;
+  while (firstRoll != null && remaining.length && picked.length < cap) {
+    const roll = picked.length ? rand01(`${rollKey}:extra:${picked.length}`) : firstRoll;
+    const hit = pickPoolRow(remaining, roll, remaining.reduce((sum, row) => sum + row.weight, 0));
+    if (!hit) break;
+    picked.push(hit.entry);
+    remaining = remaining.filter(row => groupOf(row) !== groupOf(hit));
+  }
+  return picked;
+}
+
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard, impacts = [], audit = false, frequency, nearActive = false } = {}) {
+  const cap = creatureFrequencyCap(frequency?.creatureMax, 1);
+  const multiplier = creatureFrequencyMultiplier(frequency?.creatureFreqMult);
+  const multi = cap > 1;
+  const adjusted = cap !== 1 || multiplier !== 1;
+  const open = cap > 0 && multiplier > 0 && !(multi && nearActive);
   const normalizedBlackboard=blackboard||{};
   const impactView = snapshot?.environment || snapshot;
   const currentImpactSiteKey = impactSiteKey(impactView?.location || snapshot?.location || snapshot);
@@ -102,7 +191,6 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const poolGateMode = getCreaturePoolGateMode(snapshot || {});
   const { limit, label } = CREATURE_POOL_GATES[poolGateMode];
   const radarContext = creatureRadarContext(snapshot);
-  let total = 0;
   const rows = entries.map(entry => {
     const assessment = evaluateCreature(entry, snapshot || {});
     const radarReadings = creatureRadarReadings(entry, radarContext, assessment.gates);
@@ -129,36 +217,29 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
       && (row.appliesAtSlot == null || currentSlot == null || row.appliesAtSlot === currentSlot));
     const impact = combineImpactWeights(matchedImpacts, { baseWeight: assessment.weight * poolMultiplier, localGatePassed: !poolBlock && assessment.weight > 0 });
     const weight = impact.weight;
-    total += weight;
     return { ...assessment, radarReadings, entry, weight, preFamilyWeight: weight, ecologyFamily: entry.ecologyFamily || null,
-      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: impact.guaranteedEffective,
+      impactMultiplier: impact.multiplier, guaranteed: impact.guaranteed, guaranteedEffective: open && impact.guaranteedEffective,
       guaranteedSources: matchedImpacts.filter(row => row.guaranteed).map(row => row.sourceId).filter(Boolean),
       ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
-  const families = new Map();
-  for (const row of rows) if (row.ecologyFamily && row.preFamilyWeight > 0) {
-    const group = families.get(row.ecologyFamily) || []; group.push(row); families.set(row.ecologyFamily, group);
-  }
-  for (const group of families.values()) {
-    const familyTotalWeight = group.reduce((sum, row) => sum + row.preFamilyWeight, 0);
-    const familyMaxWeight = Math.max(...group.map(row => row.preFamilyWeight));
-    for (const row of group) {
-      row.familyTotalWeight = familyTotalWeight; row.familyMaxWeight = familyMaxWeight;
-      row.weight = familyTotalWeight > 0 ? row.preFamilyWeight * familyMaxWeight / familyTotalWeight : 0;
-    }
-  }
-  total = rows.reduce((sum, row) => sum + row.weight, 0);
+  creatureWildWeights(rows, multi);
+  const total = rows.reduce((sum, row) => sum + row.weight, 0);
   const candidates = rows.filter(row => row.weight > 0);
   const guaranteedRows = candidates.filter(row => row.guaranteedEffective && poolGateMode !== 'sanctuary');
   const guaranteedRefs = guaranteedRows.map(row => row.entry.codexId);
   const passCount = candidates.length;
   const allDownweighted = passCount > 0 && candidates.every(row => row.poolMode === 'down');
-  const chance = !passCount ? 0 : allDownweighted ? Math.min(limit, BLACKLIST_WEIGHT) : limit;
-  const poolSummary = { poolGateMode, poolGatePct: Math.round(chance * 100), poolGateLabel: poolGateMode === 'wild' && allDownweighted ? '全池降权' : label, passCount };
+  const baseChance = allDownweighted ? Math.min(limit, BLACKLIST_WEIGHT) : limit;
+  const chance = open && passCount ? Math.min(1, baseChance * multiplier) : 0;
+  const guaranteedWeight = guaranteedRows.reduce((sum, row) => sum + row.weight, 0);
+  const forced = guaranteedWeight > 0;
+  const gateProbability = adjusted && forced ? 1 : chance;
+  const poolSummary = { poolGateMode, poolGatePct: Math.round(gateProbability * 100), poolGateLabel: poolGateMode === 'wild' && allDownweighted ? '全池降权' : label, passCount };
   for (const row of rows) {
     Object.assign(row, poolSummary, { totalWeight: total });
     row.poolShare = total > 0 ? row.weight / total : 0;
-    row.probability = chance * row.poolShare;
+    // Legacy single-draw DTO keeps the base chance here; its radar already accounts for guarantees.
+    row.probability = adjusted && forced ? (row.guaranteedEffective ? row.weight / guaranteedWeight : 0) : chance * row.poolShare;
   }
   const key = creatureSceneKey(snapshot);
   const turn = Number.isFinite(turnIndex) ? turnIndex : Number(msgId) || 0;
@@ -174,29 +255,32 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const canRoll = chance > 0 && key && !locked;
   const gateRoll = canRoll ? rand01(`${rollKey}:gate`) : null;
   const gatePassed = canRoll && gateRoll < chance;
-  const guaranteedWeight = guaranteedRows.reduce((sum, row) => sum + row.weight, 0);
-  const guaranteedRoll = !locked && guaranteedRows.length ? rand01(`${rollKey}:guaranteed`) : null;
-  for (const row of rows) {
-    row.radarProbability = !radarContext ? null : locked ? 0 : guaranteedWeight > 0
-      ? (row.guaranteedEffective ? row.weight / guaranteedWeight : 0) : canRoll ? row.probability : 0;
-    row.radarProbabilityReason = row.poolBlock || (locked ? '场景冷却，不重抽'
-      : guaranteedWeight > 0 ? '本轮从必现候选中抽选' : !key ? '场景待确认' : row.weight <= 0 ? '未进入本轮随机池' : null);
-  }
+  const guaranteedRoll = !locked && forced ? rand01(`${rollKey}:guaranteed`) : null;
   const roll = gatePassed ? rand01(`${rollKey}:pick`) : null;
-  const selected = !locked && guaranteedRows.length
-    ? pickPoolRow(guaranteedRows, guaranteedRoll, guaranteedWeight)?.entry || null
-    : gatePassed ? pickPoolRow(rows, roll, total)?.entry || null : null;
+  const drawPool = forced ? guaranteedRows : candidates;
+  const firstRoll = forced ? guaranteedRoll : roll;
+  const canDraw = adjusted && forced ? !locked : canRoll;
+  const selectedEntries = multi && open && drawPool.length
+    ? creatureWildBatch(drawPool, cap, gateProbability, firstRoll, rollKey)
+    : firstRoll == null ? [] : [pickPoolRow(drawPool, firstRoll, forced ? guaranteedWeight : total).entry];
+  const selected = selectedEntries[0] || null;
+  for (const row of rows) {
+    row.radarProbability = !radarContext ? null : locked ? 0 : forced && !adjusted
+      ? (row.guaranteedEffective ? row.weight / guaranteedWeight : 0) : canDraw ? row.probability : 0;
+    row.radarProbabilityReason = row.poolBlock || (locked ? '场景冷却，不重抽' : multi && nearActive ? '本轮近观优先' : !open ? '野生遭遇频率或名额为零'
+      : forced ? '本轮从必现候选中抽选' : !key ? '场景待确认' : row.weight <= 0 ? '未进入本轮随机池' : null);
+  }
   let auditDraw;
   if (audit) {
-    const outcome = locked ? 'cooldown' : !canRoll ? 'empty' : selected ? 'picked' : 'miss';
-    const reason = locked ? '场景冷却，沿用既有抽签结果（防重抽）' : !canRoll ? '当前场景无可抽候选或池未开放'
+    const outcome = locked ? 'cooldown' : !canDraw ? 'empty' : selected ? 'picked' : 'miss';
+    const reason = locked ? '场景冷却，沿用既有抽签结果（防重抽）' : !canDraw ? '当前场景无可抽候选或池未开放'
       : selected && guaranteedRows.length ? '命中来源[必现]候选' : selected ? '命中候选权重区间' : '随机抽签未中（遭遇门槛）';
     const cooldownRemaining = !locked ? 0 : residence.id ? COOLDOWN_TURNS + 1 - (turn - residence.turn) : (cycle + 1) * COOLDOWN_TURNS - turn;
     auditDraw = { domain: 'creature', channel: 'wild_encounter', outcome, reason, cooldownRemaining,
-      gateProbability: chance, gateRoll, roll, picked: selected ? [selected.codexId] : [],
+      gateProbability, gateRoll, roll: adjusted ? firstRoll : roll, picked: selectedEntries.map(entry => entry.codexId),
       candidates: candidates.map(row => ({ id: row.entry.codexId, name: row.entry.name, weight: row.weight,
-        probability: canRoll ? row.probability : 0, ...(!canRoll && { probabilityIfUnlocked: row.probability }), picked: row.entry === selected,
-        reason: row.entry === selected ? reason : selected ? '权重竞争落选' : reason })) };
+        probability: canDraw ? row.probability : 0, ...(!canDraw && { probabilityIfUnlocked: row.probability }), picked: selectedEntries.includes(row.entry),
+        reason: selectedEntries.includes(row.entry) ? reason : selected ? '权重竞争落选' : reason })) };
   }
   const scene = key && (locked ? residence : canRoll ? { key, turn, msgId: Number(msgId), id: selected?.codexId || null } : { key });
   const selectedEntry=selected;
@@ -204,7 +288,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const sceneEntry=selectedEntry || resident;
   const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign' ? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard) : null;
   return { rows, selected, resident, scene, cooldownActive, guaranteedRefs, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary,
-    ...(auditDraw && { auditDraw }) };
+    ...(multi && { selectedEntries }), ...(auditDraw && { auditDraw }) };
 }
 
 function creatureCompanionSceneKey(snapshot={}) {
@@ -354,7 +438,8 @@ function buildCreatureRadarView(entry, { snapshot, authoredGeo, poolSource, row 
   return { ...readings, regionName: places[0] || readings.regionName, tips, formula };
 }
 
-function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
+function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},frequency,policy={},enabled=true,occupied,roll=key=>rand01(key),audit=false}={}){
+  const multiplier = creatureFrequencyMultiplier(frequency?.creatureFreqMult);
   const view=snapshot?.environment||snapshot;
   const sceneKey=creatureCompanionSceneKey(snapshot), turnValue=Number.isFinite(turnIndex)?turnIndex:Number(msgId)||0;
   const cap=Math.max(0,Math.min(3,Number.isInteger(config.companionMaxPerTurn)?config.companionMaxPerTurn:2));
@@ -369,7 +454,7 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
     const assessment = creatureCompanionGates(entry, site, env);
     const { named, geoMatched, siteFits, gates } = assessment;
     const locationFactor=geoMatched?(named?2.5:1):0;
-    const blocked = entry.disabled || !enabled || !cap ? 'disabled'
+    const blocked = entry.disabled || !enabled || !cap || !multiplier ? 'disabled'
       : entry.xsmRuleError || entry.admission.reason === 'xsm_rule_error' ? 'xsm_rule_error'
       : entry.admission.poolEligible === false ? (entry.admission.reason || 'admission') : occupied?.has(entry) ? 'occupied'
       : !siteFits ? 'site' : !geoMatched ? 'geography'
@@ -387,7 +472,7 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
   const onSite=eligible.some(row=>row.named);
   const p1 = human ? (onSite ? .24 : .16) : (road || outskirts && onSite) ? .05 : 0;
   const p2=p1*(human?(onSite?.60:.45):0);
-  const chances=[p1,p2,p2*.30].slice(0,cap);
+  const chances = [p1, p2, p2 * .30].slice(0, cap).map(rate => Math.min(1, rate * multiplier));
   const marginal=(remaining,depth,pathChance)=>{
     const total=remaining.reduce((sum,row)=>sum+row.weight,0);
     const gate=chances[depth];
@@ -509,7 +594,10 @@ function creatureRumorGeography(entry, site, geo, commission) {
 }
 
 
-function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [], questAssistant = false } = {}) {
+function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [], questAssistant = false, frequency } = {}) {
+  const cap = creatureFrequencyCap(frequency?.rumorMax, 3);
+  const multiplier = creatureFrequencyMultiplier(frequency?.rumorFreqMult);
+  if (!cap || !multiplier) return [];
   const view = snapshot.environment || snapshot;
   const location = creatureRumorLocation(snapshot, regionId, subRegionId);
   const time = view.time || snapshot.time || {};
@@ -518,6 +606,10 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
   const rotation = Math.floor((Number(time.totalDays ?? snapshot.totalDays) || 0) / 2);
   const seed = String(worldSeed ?? snapshot.seed ?? view.seed ?? '') + '|regional-ecology|' + location.regionId + '|' + location.subRegionId + '|' + rotation;
   const settled = ['city', 'sanctuary'].includes(getCreaturePoolGateMode({ ...snapshot, environment: { ...view, location } })) || creatureCompanionSite(snapshot).human;
+  // Thin whole lists below 1x. Above 1x expand within the cap, on the same two-day rotation.
+  if (multiplier < 1 && rand01(`${seed}|frequency`) >= multiplier) return [];
+  const base = questAssistant || creatureBroadRumorContext(contextText) ? 3 : settled ? 2 : 1;
+  const target = Math.min(cap, multiplier > 1 ? Math.floor(base * multiplier + rand01(`${seed}|extra`)) : base);
   const aliases = entry => entry ? [entry.codexId, ...entryLegacyKeys(entry)].filter(Boolean) : [];
   const blocked = new Set([...selected, ...monsterEntries].flatMap(item => typeof item === 'object' ? aliases(item?.entry || item) : [String(item)]));
   const muted = new Set(mutedIds.map(String));
@@ -535,7 +627,6 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
     if (!place || (body === 'companion' && (!settled || !place.local))) return [];
     return [{ entry, kind: body === 'companion' ? 'companion' : 'monster', key: ids[0], body, weight: resolveEcologyRarityWeight(entry) * poolModeMultiplier(ids.map(id => poolModes[id]).find(Boolean)), local: place.local, locationTag: body === 'companion' ? '当地伴生' : place.tag }];
   });
-  const target = questAssistant ? 3 : creatureBroadRumorContext(contextText) ? 3 : settled ? 2 : 1;
   const draw = (items, limit, salt) => {
     while (rows.length < limit) {
       const eligible = items.filter(row => !rows.some(hit => hit.key === row.key || hit.entry.name === row.entry.name)
@@ -1143,7 +1234,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
 }
 
 function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard, signalCtx }) {
-    const { msgId, allowCollect: collect, chat = [], prefs = {} } = turnCtx;
+    const { msgId, allowCollect: collect, chat = [], prefs = {}, frequency } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
     const events = normalizeCreatureJournalEvents(journalEvents, state.entries);
     let journal = replayCreatureJournal(events, state.entries);
@@ -1201,26 +1292,29 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       }
       if (events.length !== journalEvents.length) journal = replayCreatureJournal(events, state.entries);
     }
-    const { rows, selected, resident, scene, cooldownActive, guaranteedRefs, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
-      enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
-      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, impacts: signalCtx?.activeImpacts || [], audit: turnCtx.auditInjection
-    });
-    const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
-    const replayReveal = resident && scene.revealedAt === Number(msgId);
-    const reveal = Boolean(revealing || replayReveal);
-    const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
-    if (reveal) meet(resident);
     // A click is anchored to the existing floor. Carry its near projection through user input
     // until the next assistant floor completes; never grant a second, future journal event.
     const nearEntries = state.enabled ? [...new Set(events.filter(event => event.op === 'near'
       && !history?.some(row => row.generated === true && row.msgId > event.floor && row.msgId < msgId)).map(event => event.id))]
       .map(id => state.entries.find(entry => entry.codexId === id && !entry.disabled)).filter(Boolean) : [];
     const near = nearEntries[0];
+    const { rows, selected, selectedEntries, resident, scene, cooldownActive, guaranteedRefs, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+      enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked, frequency, nearActive: Boolean(near),
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, impacts: signalCtx?.activeImpacts || [], audit: turnCtx.auditInjection
+    });
+    // A generic “approach it” accompanying a secondary card click must not also reveal the lead.
+    const revealing = resident && !(selectedEntries && near) && !scene.revealed && hasCreatureApproachIntent(userText, resident);
+    const replayReveal = resident && scene.revealedAt === Number(msgId);
+    const reveal = Boolean(revealing || replayReveal);
+    const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
+    if (reveal) meet(resident);
     const foreground = near || (reveal ? resident : distant);
+    // Secondary sightings are hook-only candidates for the coordinator, never near cards.
+    const extraDistant = selectedEntries?.slice(1) || [];
     const revealedEntries = [...new Set([...nearEntries, ...(reveal ? [resident] : [])])];
     // Near > wild sighting > companions > blue lights; the coordinator reserves these same IDs.
-    const occupied = new Set([foreground, ...revealedEntries]);
-    const companion = evaluateCompanionRail({entries:state.entries,occupied,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
+    const occupied = new Set([foreground, ...extraDistant, ...revealedEntries]);
+    const companion = evaluateCompanionRail({entries:state.entries,occupied,snapshot,history,turnIndex,msgId,frequency,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
     const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
       && !occupied.has(entry) && !companion.template.includes(entry)
@@ -1257,19 +1351,27 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     const rumorContext = { regionId, subRegionId, location,
       weather: rumorView.weather?.label || rumorView.weather?.name || rumorView.weatherLabel || snapshot.currentSubRegion?.base?.label || snapshot.currentRegion?.base?.label || '',
       period: PERIOD_LABELS[rumorTime.periodId] || rumorTime.periodId || rumorTime.period || '' };
-    const rumorExcluded = [foreground, selected, resident, ...revealedEntries, ...mentions.map(row => row.entry)]
+    const rumorExcluded = [foreground, ...(selectedEntries ? extraDistant : [selected]), resident, ...revealedEntries, ...mentions.map(row => row.entry)]
       .filter(Boolean).map(entry => entry.codexId);
     const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${hasCreatureLockedSections(pets) ? `${CREATURE_PROMPT_RULE}\n` : ''}${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, guaranteedRefs, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry: near || reveal ? null : distant, worldAppearEntry: !near && !reveal ? selected : null, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId), encounterBand, ecologyMultiplier, environmentModifier };
+    const distantEntry = near || reveal ? null : distant;
+    return { view, enabled: state.enabled, promptText, rumorExcluded, rumorContext: state.enabled ? rumorContext : null,
+      ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }),
+      distantEntry, worldAppearEntry: !near && !reveal ? selected : null,
+      ...(selectedEntries && { pickedIds: selectedEntries.map(entry => entry.codexId),
+        distantEntries: distantEntry ? [distantEntry, ...extraDistant] : [], worldAppearEntries: selectedEntries }),
+      unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId,
+      revealedId: reveal ? resident.codexId : near?.codexId ?? null, revealedIds: revealedEntries.map(entry => entry.codexId),
+      encounterBand, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
   return { id: 'creature', label: '生物', version: 1, optionalConsumes: ['weather'], capabilities: ['wakeCatalog','monsterDisclosure','impactConsumer'], skipSamplingInPureChassis: true,
     codexViews: [{ id: 'creature', domain: 'creature', label: '魔物', kind: 'creature', capabilities: ['codex','search','prewarm'] }],
     impactTargets: [{ label: '生物', domain: 'creature', subkind: 'monster', getEntries: catalogs => catalogs.creature }],
-    signalExports: { creatureCatalog: ({ catalog }) => catalog, creaturePickedIds: ({ output }) => [output?.pickedId, output?.revealedId, ...(output?.revealedIds || [])].filter(Boolean) },
+    signalExports: { creatureCatalog: ({ catalog }) => catalog, creaturePickedIds: ({ output }) => [...(output?.pickedIds || [output?.pickedId]), output?.revealedId, ...(output?.revealedIds || [])].filter(Boolean) },
     signalAliases: { activeImpacts: '$impacts' },
     worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
     evaluate: evaluateCreatureTurn,

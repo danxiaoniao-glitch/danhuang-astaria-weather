@@ -815,8 +815,14 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
 
 // Resolve membership and cooldown at the turn boundary; absent/disabled providers
 // cannot authorize cues, even if a prepared queue or an old floor mentions them.
-function runVirtualGreenLightTurn({ catalogRows, history = [], config = {}, registry, metadata, ...args }) {
+function vglEffectiveCooldown(config = {}, frequency) {
+  const multiplier = frequency?.greenLightFreqMult ?? 1;
   const turns = config.greenLightCooldownTurns ?? 2;
+  return multiplier > 0 ? Math.round(turns / multiplier) : null;
+}
+
+function runVirtualGreenLightTurn({ catalogRows, history = [], config = {}, frequency, registry, metadata, ...args }) {
+  const turns = vglEffectiveCooldown(config, frequency);
   const recent = turns > 0 ? history.filter(row => row.generated !== false).slice(-turns) : [];
   const cooldown = recent.flatMap((row, index) => {
     const keys = [...(row.wake?.passiveKeys || []), ...Object.values(row.domains || {}).flatMap(domain => domain?.wake?.passiveKeys || [])];
@@ -824,7 +830,8 @@ function runVirtualGreenLightTurn({ catalogRows, history = [], config = {}, regi
   });
   return buildWorldMaterialsPrompt({ ...args, registry,
     index: buildVirtualGreenLightIndex(catalogRows, { allowAliases: config.greenLightAllowAliases, registry, metadata }),
-    quota: config, cooldownKeys: cooldown.map(([key]) => key),
+    // Zero silences passive hits only. Cues, on-site resources and their budgets are unchanged.
+    quota: turns === null ? { ...config, greenLightMaxTotal: 0 } : config, cooldownKeys: cooldown.map(([key]) => key),
     cooldownRemaining: args.audit ? Object.fromEntries(cooldown) : {},
     passiveBudget: config.greenLightTokenBudget ?? 800, activeBudget: Math.max(600, config.greenLightTokenBudget ?? 800) });
 }
@@ -833,7 +840,7 @@ function vglDescriptorMetadata(descriptors) {
   return Object.fromEntries(descriptors.filter(spec => spec.vglDomain).map(spec => [spec.id, spec.vglDomain]));
 }
 
-module.exports = { vglDescriptorMetadata, runVirtualGreenLightTurn, buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
+module.exports = { vglEffectiveCooldown, vglDescriptorMetadata, runVirtualGreenLightTurn, buildVirtualGreenLightIndex, matchVirtualGreenLight, buildWorldMaterialsPrompt,
   createVglRegistry, registerVglDomain, unregisterVglDomain, listVglDomains,
   projectW3Narrative, w3NarrativeOnly, w3EntryRef, w3RefKey, W3_CUE_VAR,
   readNextTurnCues, queueNextTurnCue, prepareNextTurnCues, prepareNextTurnCuesPatch, ackNextTurnCues };

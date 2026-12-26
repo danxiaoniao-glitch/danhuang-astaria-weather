@@ -683,16 +683,47 @@ function w3WakeQuotaNormalize(raw) {
 
 const W3_FREQUENCY_SCHEMA = registerStorageSchema('frequency', {
   key: 'aw_freq_regulator_v1', version: 1,
+  // Keep the four mandatory v1 fields: optional fields are backfilled on read, never written on boot.
   fields: Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']),
+  extraFields: ['bookFreqMult', 'greenLightFreqMult', 'rumorFreqMult'],
+  // [default, upper bound]; a cap of zero disables just that random track.
+  caps: { weatherMax: [2, 2], phenologyMax: [1, 1], creatureMax: [1, 3], rumorMax: [3, 3],
+    plantMax: [1, 1], plantRumorMax: [2, 2], bookMax: [5, 8], bookWildMax: [2, 4] },
   min: 0, max: 2, precision: 1,
   presets: Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8})
 });
 const W3_FREQUENCY_KEY = W3_FREQUENCY_SCHEMA.key;
-const W3_FREQUENCY_FIELDS = W3_FREQUENCY_SCHEMA.fields;
+const W3_FREQUENCY_FIELDS = [...W3_FREQUENCY_SCHEMA.fields, ...W3_FREQUENCY_SCHEMA.extraFields];
 const W3_FREQUENCY_PRESETS = W3_FREQUENCY_SCHEMA.presets;
 
 function vaultFrequencyPreset(preset = 'balanced') {
-  return {version:1,preset,...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,W3_FREQUENCY_PRESETS[preset]]))};
+  return { version: 1, preset, ...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key => [key, W3_FREQUENCY_PRESETS[preset]])),
+    ...Object.fromEntries(Object.entries(W3_FREQUENCY_SCHEMA.caps).map(([key, [value]]) => [key, value])) };
+}
+
+function vaultFrequencyChange(current, partial) {
+  const { presets, caps, min, max, precision } = W3_FREQUENCY_SCHEMA;
+  const preset = partial.preset;
+  const named = preset !== undefined && preset !== 'custom';
+  if (named && !Object.hasOwn(presets, preset)) throw new RangeError('Unknown frequency preset');
+  const next = named ? vaultFrequencyPreset(preset) : { ...current };
+  // Changing density must not undo independently set quantity limits.
+  for (const [key, [, bound]] of Object.entries(caps)) {
+    const value = Object.hasOwn(partial, key) ? partial[key] : current[key];
+    if (!Number.isInteger(value) || value < 0 || value > bound) throw new RangeError(`Invalid cap: ${key}`);
+    next[key] = value;
+  }
+  for (const key of W3_FREQUENCY_FIELDS) {
+    if (!Object.hasOwn(partial, key)) continue;
+    const value = partial[key];
+    if (!Number.isFinite(value) || value < min || value > max) throw new RangeError(`Invalid frequency: ${key}`);
+    if (value === next[key]) continue;
+    // Rich is exactly 1.35 even when changing just one track on a rich profile.
+    next[key] = value === presets.rich ? value : Math.round(value * 10 ** precision) / 10 ** precision;
+    next.preset = 'custom';
+  }
+  if (preset === 'custom') next.preset = 'custom';
+  return next;
 }
 
 function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false} = {}) {
@@ -704,6 +735,7 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
     ? (zero && value <= 0 ? 0 : Math.max(min, Math.min(max, Math.round(value)))) : fallback;
   const normalize = {
     modMapView: bool(true), modTextFloat: bool(true), modMemoBook: bool(false), modMemoAutoCollect: bool(false),
+    disclosureCardsEnabled: bool(true), disclosureCardsMax: number(2, 1, 6),
     modCodexEntry: bool(true), textFloatFontSize: number(15, 12, 22), iconMode: pick(['svg', 'emoji']),
     codexTheme: pick(['journal', 'parchment', 'archive', 'minimal']), memoWidthPct: number(0, 55, 98, true),
     memoHeightPct: number(0, 40, 94, true)
@@ -800,26 +832,14 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
   function resetWakeQuotaConfig(opts={}) { const patch=Object.fromEntries(Object.keys(W3_WAKE_QUOTA_FIELDS).map(key=>[key,W3_WAKE_QUOTA_DEFAULT[key]])); patch.greenLightAllowAliases=true; return setWakeQuotaConfig(patch,opts); }
   try {
     const saved = JSON.parse(layout.getItem(W3_FREQUENCY_KEY) || 'null');
-    if (saved?.version === W3_FREQUENCY_SCHEMA.version && W3_FREQUENCY_FIELDS.every(key=>typeof saved[key] === 'number' && Number.isFinite(saved[key]) && saved[key]>=W3_FREQUENCY_SCHEMA.min && saved[key]<=W3_FREQUENCY_SCHEMA.max)) {
-      triggerFrequency = Object.freeze(Object.hasOwn(W3_FREQUENCY_PRESETS,saved.preset) ? vaultFrequencyPreset(saved.preset) :
-        {version:1,preset:'custom',...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,saved[key]]))});
+    if (saved?.version === W3_FREQUENCY_SCHEMA.version && W3_FREQUENCY_SCHEMA.fields.every(key => Object.hasOwn(saved, key))) {
+      triggerFrequency = Object.freeze(vaultFrequencyChange(triggerFrequency, saved));
     }
   } catch { /* damaged/missing preferences use the balanced preset */ }
   function setTriggerFrequencyConfig(partial) {
     if (!vaultRecord(partial)) throw new TypeError('Expected a frequency settings object');
     if (partial.version !== undefined && partial.version !== W3_FREQUENCY_SCHEMA.version) throw new RangeError('Unsupported frequency settings version');
-    const preset = partial.preset;
-    if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(W3_FREQUENCY_PRESETS,preset)) throw new RangeError('Unknown frequency preset');
-    const next = preset && preset !== 'custom' ? vaultFrequencyPreset(preset) : {...triggerFrequency};
-    for (const key of W3_FREQUENCY_FIELDS) {
-      if (!Object.hasOwn(partial,key)) continue;
-      const value = partial[key];
-      if (!Number.isFinite(value) || value<W3_FREQUENCY_SCHEMA.min || value>W3_FREQUENCY_SCHEMA.max) throw new RangeError(`Invalid frequency: ${key}`);
-      if (preset && preset !== 'custom' && value === next[key]) continue;
-      next[key] = Math.round(value * (10 ** W3_FREQUENCY_SCHEMA.precision)) / (10 ** W3_FREQUENCY_SCHEMA.precision);
-      next.preset = 'custom';
-    }
-    if (preset === 'custom') next.preset = 'custom';
+    const next = vaultFrequencyChange(triggerFrequency, partial);
     if (JSON.stringify(next) === JSON.stringify(triggerFrequency)) return triggerFrequency;
     if (layout.setItem(W3_FREQUENCY_KEY,JSON.stringify(next)) !== true) throw new Error('Could not persist frequency settings');
     return triggerFrequency = Object.freeze(next);
@@ -828,7 +848,7 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
     getWakeQuotaConfig, setWakeQuotaConfig, resetWakeQuotaConfig, refreshWakeQuota,
     getTriggerFrequencyConfig: () => triggerFrequency,
     setTriggerFrequencyConfig,
-    resetTriggerFrequencyConfig: () => setTriggerFrequencyConfig({preset:'balanced'}),
+    resetTriggerFrequencyConfig: () => setTriggerFrequencyConfig(vaultFrequencyPreset()),
     getLocalGeoPatch() {try{return JSON.parse(layout.getItem(geoKey)||'null');}catch{return null;}},
     setLocalGeoPatch(value) {return (value===null?layout.removeItem(geoKey):layout.setItem(geoKey,JSON.stringify(value)))===true;},
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

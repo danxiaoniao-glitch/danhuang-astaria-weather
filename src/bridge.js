@@ -735,7 +735,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
     priorFloor = prior;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
-    const creaturePicked = creature?.pickedId ? [creature.pickedId]
+    const creaturePicked = creature?.pickedIds?.length ? creature.pickedIds : creature?.pickedId ? [creature.pickedId]
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { ...buildThinFloorRecord(snapshot, { msgId:id, phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[], creaturePicked,

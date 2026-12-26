@@ -373,6 +373,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
           const contextText = `${w3NarrativeOnly(recentUsers[0] || '', false)} ${w3NarrativeOnly(recentAis[0] || '').slice(-800)}`;
           qaBlockText = coordinator.composeQuestAssistantRumor({
             snapshot: effectiveSnap,
+            frequency: prefsStore.getTriggerFrequencyConfig?.(),
             creatureState: STATE.creature,
             vars,
             msgId,
@@ -1170,7 +1171,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       isUserTurn, isCompletedAssistant: completedAssistant,
       pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: occultEnabled(),
       questAssistantWorldbook: environment.hasQuestAssistantWorldbook?.() === true,
-      statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
+      statData, prefs: prefsStore.snapshot(), frequency: prefsStore.getTriggerFrequencyConfig?.(), wakeConfig, preparedCues: cues.prepared,
       wakeMessages,
       chat: readChatContext(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
       syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });

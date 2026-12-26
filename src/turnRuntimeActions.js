@@ -6,6 +6,8 @@ const { loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSt
 const { extractStorySnippetForMemo, capturePresentCharacters, loadChasePins, toggleChasePin,
   saveOccultSystemEnabled, syncOccultWorldbooks, readWeatherHistory } = require('./bridge');
 const { domainFrozenDto } = require('./domainRegistry');
+const { vglEffectiveCooldown } = require('./virtualGreenLight');
+const { getStorageSchema } = require('./storageAdapter');
 const { CREATURE_POOL_MODES } = require('./creaturePool');
 const { saveBlacklist, loadBlacklist, saveMutedPool, loadMutedPool, toggleBlacklist, clearBlacklist,
   toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy } = require('./storageAdapter');
@@ -234,7 +236,7 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
         let history = [];
         try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
         return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history, phenologyExtensions, domains.getCatalog('phenology'),
-           { projectionText: environmentExtensions.getEnvironmentText?.()?.phenology });
+           { frequency: prefsStore.getTriggerFrequencyConfig?.(), projectionText: environmentExtensions.getEnvironmentText?.()?.phenology });
       },
       setPureChassisMode: async (on) => {
         prefsStore.patch({ pureChassisMode: on });
@@ -259,6 +261,7 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
           if (p && p.name && (p.regionId === '__all__' || p.regionId === rid)) chasedSet.add(p.name);
         });
         return computeRegionSubRegions(rid, {
+          frequency: prefsStore.getTriggerFrequencyConfig?.(),
           extension: environmentExtensions,
           seed: s.seed || getOrCreateSeed({persist:false}),
           time: s.time,
@@ -311,6 +314,17 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
       onWarn: error => console.warn('[AstariaWeather]', error?.message)
     };
   }
+  const operations = createTurnOperations();
+  function updateFrequency(partial, reset = false) {
+    const before = prefsStore.getTriggerFrequencyConfig();
+    const next = reset ? prefsStore.resetTriggerFrequencyConfig() : prefsStore.setTriggerFrequencyConfig(partial);
+    if (next !== before) {
+      publishApi(['prefs', 'frequency']);
+      // Preserve the synchronous store API; the normal snapshot event invalidates evaluated odds.
+      if (STATE.lastSnapshot && isActive()) void resync().catch(operations.onWarn);
+    }
+    return domainFrozenDto(next);
+  }
   const store = {
     getSnapshot: () => STATE.lastSnapshot,
     getFloorSnapshot(id, { computeFallback = false } = {}) {
@@ -325,7 +339,8 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
       const row=readWeatherHistory(varsNow()).find(item=>Number(item.msgId)===Number(id));
       if(row?.thinVersion===2){
         const thin=row.snapshot||{};
-        const replayKey = `${Number(id)}|${thin.seed || ''}|${thin.time?.year ?? ''}-${thin.time?.month ?? ''}-${thin.time?.day ?? ''}-${thin.time?.period ?? ''}`
+        const frequency = prefsStore.getTriggerFrequencyConfig?.();
+        const replayKey = `${frequency?.weatherFreqMult ?? 1}:${frequency?.weatherMax ?? 2}|${Number(id)}|${thin.seed || ''}|${thin.time?.year ?? ''}-${thin.time?.month ?? ''}-${thin.time?.day ?? ''}-${thin.time?.period ?? ''}`
           + `|${JSON.stringify(getMageBias() || {})}|${String(getEternalOverride())}|${JSON.stringify(loadPoolPolicy(h) || {})}`;
         const perThin = AW_THIN_REPLAY_CACHE.get(thin) || (AW_THIN_REPLAY_CACHE.set(thin, new Map()), AW_THIN_REPLAY_CACHE.get(thin));
         const memo = perThin.get(replayKey);
@@ -367,15 +382,33 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
     },
     getPrefs: prefsStore.snapshot,
     getTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.getTriggerFrequencyConfig()),
-    setTriggerFrequencyConfig: partial => domainFrozenDto(prefsStore.setTriggerFrequencyConfig(partial)),
-    resetTriggerFrequencyConfig: () => domainFrozenDto(prefsStore.resetTriggerFrequencyConfig()),
+    setTriggerFrequencyConfig: partial => updateFrequency(partial),
+    resetTriggerFrequencyConfig: () => updateFrequency(null, true),
+    getTriggerFrequencySummary() {
+      const config = prefsStore.getTriggerFrequencyConfig();
+      const quota = prefsStore.getWakeQuotaConfig();
+      const live = STATE.lastSnapshot?.time && !STATE.lastSnapshot?.timeProvisional;
+      const plants = live && domains.getEvaluatedState('material')?.plantPoolSummary;
+      return domainFrozenDto({ config, caps: getStorageSchema('frequency').caps, quota,
+        passiveCooldownTurns: vglEffectiveCooldown(quota, config),
+        lastEvaluation: live ? {
+          monsterGatePct: STATE.creature?.poolSummary?.poolGatePct ?? null,
+          monsterCooldown: Boolean(STATE.creature?.cooldownActive),
+          plantChance: plants?.randomPoolCount ? plants.wildAppearChance : 0,
+          phenologyChance: prefsStore.get('pureChassisMode') || pools.getPoolPolicy('phenology')?.enabled === false
+            ? 0 : Object.values(STATE.phenology?.probabilities || {}).reduce((sum, p) => sum + p, 0)
+        } : null });
+    },
     getLastTurnDebugReport,
     getWakeQuotaConfig: () => domainFrozenDto(prefsStore.getWakeQuotaConfig()),
     setWakeQuotaConfig: async (patch, opts = {}) => domainFrozenDto(await prefsStore.setWakeQuotaConfig(patch, opts)),
     resetWakeQuotaConfig: async (opts = {}) => domainFrozenDto(await prefsStore.resetWakeQuotaConfig(opts)),
     async patchPrefs(partial) {
       prefsStore.patch(partial);
-      if (Object.keys(partial).every(key => key === 'debugInjectionLog')) return prefsStore.snapshot();
+      if (Object.keys(partial).every(key => ['debugInjectionLog', 'disclosureCardsEnabled', 'disclosureCardsMax'].includes(key))) {
+        if (Object.keys(partial).some(key => key !== 'debugInjectionLog')) STATE.textFloatCtrl?.refresh();
+        return prefsStore.snapshot();
+      }
       STATE.creature.enabled = prefsStore.get('modCreature');
       STATE.textFloatCtrl?.refresh();
       STATE.memoBookCtrl?.refresh();
@@ -386,7 +419,7 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
       return prefsStore.snapshot();
     }
   };
-  return { operations: createTurnOperations(), memoApi, store };
+  return { operations, memoApi, store };
 }
 
 module.exports = { createTurnRuntimeActions };

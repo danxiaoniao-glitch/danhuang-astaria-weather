@@ -229,6 +229,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     const codexData = memoStorageLoadCodex(h, effectiveMaxFloor() === undefined ? undefined : { maxFloor: effectiveMaxFloor() });
     const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
     const weatherSnapshot = computeWorldWeather({
+      frequency: prefsStore.getTriggerFrequencyConfig?.(),
       seed,
       ...timing,
       worldLocation,

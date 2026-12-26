@@ -254,6 +254,12 @@
 - **神秘学正文与定性栏**：`virtualGreenLight` 不再按 23 词清空标量或分句删文；开关两态均保留普通条目的魔法、星曜、炼金、超凡等叙述。`W3_OCCULT_CLAUSE` 仅辅助判断已投递材料或植物是否相关；开关开启且有相关投递或明确神秘学意图时可追加 `W3_OCCULT_ANCHOR`，不把材料准则塞进书籍槽。独立 `性质与神秘学定性` 栏关闭时不投，开启时按披露资格去重投递；规则、隐藏弱点及 `occultExclusive` 门控不变。图鉴定性栏仍由有效开关控制，不因普通正文放开而自动展示。
 
 ### 3.4 三层存储与楼层回退重放（`floor <= cutoff`）
+
+**刷新调节**：`aw_freq_regulator_v1` 保留原四个必填倍率，旧预设在内存补齐 `bookFreqMult / greenLightFreqMult / rumorFreqMult`，旧自定义缺项为 1；启动不回写。`store.setTriggerFrequencyConfig` 部分更新，预设不覆盖独立上限，`resetTriggerFrequencyConfig` 才一起重置。倍率 0–2，默认 1，预设 rich 保留 1.35。`turnEnvironmentService.computeForMessage` 与 `stageTurn → turnCtx.frequency` 共用一份偏好来源，薄快照缓存包含天象倍率与上限。
+
+- 每天四时段：`weatherFreqMult` 调整大区与局地各自的总概率，`weatherMax` 0–2（默认 2，1 时大区优先）；不改宿主灾厄和固定星历。`phenologyFreqMult` 在分组封顶后调空签，`phenologyMax` 0–1（默认 1）。两域不参加被动蓝灯。
+- `creatureFreqMult` 调野外遭遇门与伴生分次门，`creatureMax` 0–3（默认 1）；多抽同族互斥，仅第一只持有现场，追加项只作远景，全部占位排重。伴生继续读 `companionMaxPerTurn`。两日名录 `rumorFreqMult` 与 `rumorMax`（0–3，默认 3）独立。`floraEchoFreqMult` 调植物野外远景与两日名录；`plantMax` 0–1、`plantRumorMax` 0–2，默认取各自上界。材料无随机池。
+- `bookFreqMult` 作用于目标回复楼，城镇 `bookMax` 0–8 默认 5，野外 `bookWildMax` 0–4 默认 2；低倍率整批留白，高倍率在上限内增量，主动购书不受影响。`greenLightFreqMult` 为 0 时仅禁被动点名，正值的有效冷却为 `round(greenLightCooldownTurns / 倍率)`，总量、分域与 Token 继续以 `aw_wake_quota_v1` 为准。
 - **三层存储**（`src/storageAdapter.js`）：`ChatVarVault`（聊天变量批写与 merge-only 兼容）、`SharedPrefsStore`（共享偏好）、`UiLayoutVault`（界面布局态）。
 - `registerDomainStorage` 声明域账本，`registerStorageSchema` 在存储模块内部声明偏好字段。`poolCodexService` 将 descriptor 的 `persistence.rollback(val, cutoffFloor)` 传给实例级注册表；`prepareTurnFloor` 通过 `pools.rollbackAfterFloor` 传递该表，无自定义钩子的普通账本按楼层过滤。既有物理键、旧别名与默认值不变。
 - **天气楼层重放**：薄记录保存当前 `currentBase`、已命中的 `localSurprise` 及其候选 `localCandidate`；读取历史楼层时用同一观察投影同步地点实况、当前格与命中详情，不以目前的目录、追猎或静默结果取代已保存的命中。旧薄记录以已有 `environment.weather` 与局部摘要恢复，不杜撰当时未保存的赔率。不改变 `thinVersion` 或楼层回滚边界。

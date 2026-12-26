@@ -542,6 +542,39 @@ function phenoBuildBannerItems(picked) {
   return [{ name, durationText, scopeText, salienceText, summary, icon: 'magic' }];
 }
 
+function phenoDrawMultiplier(options) {
+  const { phenologyFreqMult, phenologyMax } = options.frequency ?? options.turnCtx?.frequency ?? {};
+  if (Number.isFinite(phenologyMax) && phenologyMax < 1) return 0;
+  return Number.isFinite(phenologyFreqMult) ? clampPhenology(phenologyFreqMult, 0, 2) : 1;
+}
+
+function phenoDrawPool(rows, guaranteed, multiplier, site, msgId, options) {
+  // After group capping, adjust only the blank: P(hit) = min(1, multiplier * W / (W + blank)).
+  const weightSum = rows.reduce((sum, row) => sum + row.weight, 0);
+  let effectiveEmptyWeight = guaranteed ? 0 : PHENOLOGY_EMPTY_WEIGHT;
+  if (!guaranteed && multiplier > 0 && multiplier !== 1 && weightSum > 0) {
+    effectiveEmptyWeight = Math.max(0, (weightSum + PHENOLOGY_EMPTY_WEIGHT) / multiplier - weightSum);
+  }
+  const totalWeight = weightSum + effectiveEmptyWeight;
+  const probabilities = Object.fromEntries(rows.map(row=>[row.entry.id,totalWeight>0?row.weight/totalWeight:0]));
+  // Mark a closed pool sampled even in preview so prompt fallback cannot select active[0].
+  const sampled = !multiplier || Boolean(options.turnCtx?.pureChassisMode) || options.sampled === true || options.pickRoll != null || msgId != null;
+  const canDraw = multiplier > 0 && sampled && !options.turnCtx?.pureChassisMode && options.poolPolicy?.enabled !== false;
+  const roll = canDraw ? (Number.isFinite(Number(options.pickRoll)) ? Number(options.pickRoll)
+    : rand01(`pheno_pick|${site.seed}|${site.location.regionId || ''}|${site.location.subRegionId || ''}|${site.totalSlots}`)) : null;
+  const pickedRow = canDraw ? drawSingleWithBlank(rows, roll, effectiveEmptyWeight).row : null;
+  const picked = pickedRow?.entry || null;
+  const auditDraw = options.turnCtx?.auditInjection ? {
+    domain: 'phenology', channel: 'phenology_pool', roll, emptyProbability: totalWeight > 0 ? effectiveEmptyWeight / totalWeight : 1,
+    outcome: !canDraw ? 'blocked' : picked ? 'picked' : rows.length ? 'miss' : 'empty',
+    reason: !canDraw ? '当前回合未开放抽选' : picked ? '命中候选权重区间' : rows.length ? '随机抽签未中（空签）' : '无符合条件的候选',
+    picked: picked ? [picked.id] : [],
+    candidates: canDraw ? rows.map(({ entry, weight }) => ({ id: entry.id, name: entry.name, weight, probability: probabilities[entry.id],
+      picked: entry === picked, reason: entry === picked ? '命中候选权重区间' : picked ? '权重竞争落选' : '随机抽签未中（空签）' })) : []
+  } : null;
+  return { probabilities, sampled, pickedRow, picked, auditDraw };
+}
+
 function evaluatePhenology(snapshot = {}, history, extensions, catalog, options = {}) {
   const site = readSite(snapshot);
   const pickedEntries = catalog?.all?.length ? catalog.all : [];
@@ -603,7 +636,8 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     && item.row.snapshot?.location?.regionId === site.location.regionId);
   const regionGuardRemainingSlots = lastExtreme ? poolCooldownRemaining(EXTREME_REGION_GUARD_SLOTS, slotDistance(lastExtreme.row)) : 0;
   const muted = new Set((options.poolPolicy?.mutedIds || []).map(ledgerKey));
-  const eligible = active.filter(entry => !muted.has(entry.id)
+  const multiplier = phenoDrawMultiplier(options);
+  const eligible = active.filter(entry => multiplier > 0 && !muted.has(entry.id)
     && !isBlockedByUniqueWindow(entry)
     && !(entry.rule?.slotGates || []).some(g => slots[g.slot]?.receding>0 && (g.stage==='mid'||g.stage==='high'||(Number.isFinite(g.min)&&g.min>=65)))
     && cooldownRemainingSlots[entry.id] <= 0
@@ -640,23 +674,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
       if (stats && stats.sum > 0) row.weight = row.weight * stats.max / stats.sum;
     }
   }
-  const effectiveEmptyWeight = guaranteedEligible.length ? 0 : PHENOLOGY_EMPTY_WEIGHT;
-  const totalWeight = rows.reduce((sum,row)=>sum+row.weight,0) + effectiveEmptyWeight;
-  const probabilities = Object.fromEntries(rows.map(row=>[row.entry.id,totalWeight>0?row.weight/totalWeight:0]));
-  const sampled = Boolean(options.turnCtx?.pureChassisMode) || options.sampled === true || options.pickRoll != null || msgId != null;
-  const canDraw = sampled && !options.turnCtx?.pureChassisMode && options.poolPolicy?.enabled !== false;
-  const roll = canDraw ? (Number.isFinite(Number(options.pickRoll)) ? Number(options.pickRoll)
-    : rand01(`pheno_pick|${site.seed}|${site.location.regionId || ''}|${site.location.subRegionId || ''}|${site.totalSlots}`)) : null;
-  const pickedRow = canDraw ? drawSingleWithBlank(rows, roll, effectiveEmptyWeight).row : null;
-  const picked = pickedRow?.entry || null;
-  const auditDraw = options.turnCtx?.auditInjection ? {
-    domain: 'phenology', channel: 'phenology_pool', roll, emptyProbability: totalWeight > 0 ? effectiveEmptyWeight / totalWeight : 1,
-    outcome: !canDraw ? 'blocked' : picked ? 'picked' : rows.length ? 'miss' : 'empty',
-    reason: !canDraw ? '当前回合未开放抽选' : picked ? '命中候选权重区间' : rows.length ? '随机抽签未中（空签）' : '无符合条件的候选',
-    picked: picked ? [picked.id] : [],
-    candidates: canDraw ? rows.map(({ entry, weight }) => ({ id: entry.id, name: entry.name, weight, probability: probabilities[entry.id],
-      picked: entry === picked, reason: entry === picked ? '命中候选权重区间' : picked ? '权重竞争落选' : '随机抽签未中（空签）' })) : []
-  } : null;
+  const { probabilities, sampled, pickedRow, picked, auditDraw } = phenoDrawPool(rows, guaranteedEligible.length > 0, multiplier, site, msgId, options);
   const releaseSlots=getReleaseDriverSlots(picked);
   // Author offsets can open a gate, but are not persistent natural pressure.
   // Release the underlying state in both live evaluation and historical replay.
@@ -746,9 +764,9 @@ function createPhenologyDomain(extensions, environmentExtensions) {
     evaluate: args => evaluateDomainPhenology(args, extensions, false, environmentExtensions?.getEnvironmentText().phenology),
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true, environmentExtensions?.getEnvironmentText().phenology) };
 }
-function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard, preparedReplay }, extensions, silent, projectionText) {
+function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, frequency, turnCtx, blackboard, preparedReplay }, extensions, silent, projectionText) {
   return evaluatePhenology({...snapshot,encounterBand:upstream.creature?.encounterBand ?? 0},
-    history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard, preparedReplay, projectionText });
+    history, extensions, catalog, { poolPolicy, journalState, frequency, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard, preparedReplay, projectionText });
 }
 
 module.exports = { createPhenologyDomain,

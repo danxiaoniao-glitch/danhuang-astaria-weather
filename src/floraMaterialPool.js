@@ -18,6 +18,14 @@ const { entryLooksLikeId, entryReferenceToken, entryLegacyKeys, resolveEntryRefe
 const { ambientFloraRole, ambientFloraTerrainGate, ambientFloraProjection, ambientFloraAffinity } = require('./ambientFloraPool');
 const FLORA_MATERIAL_WILD_APPEAR_CHANCE = .34;
 
+function floraMaterialEchoMultiplier(frequency) {
+  const value = frequency?.floraEchoFreqMult;
+  return Number.isFinite(value) ? Math.max(0, Math.min(2, value)) : 1;
+}
+
+function floraMaterialPlantLimit(value, max) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(max, Math.floor(value))) : max;
+}
 
 function floraMaterialText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000\s]+/g, '').trim(); }
 function floraMaterialDisplayText(value) { return String(value ?? '').normalize('NFKC').replace(/[\u3000]+/g, ' ').trim(); }
@@ -338,6 +346,14 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
   const catalogs = options.catalogs || {};
   const policy = options.policy || {};
   const commission = options.commission === true;
+  const rotation = Math.floor((view.time?.totalDays ?? snapshot.totalDays ?? 0) / 2);
+  const seed = `${options.seed || view.seed || snapshot.seed || 'astaria'}|plant-rumor|${site.regionId}|${site.subRegionId}|${rotation}`;
+  // Below 1x skip whole lists per two-day window. Above 1x only daily lists have spare room.
+  const mult = floraMaterialEchoMultiplier(options.frequency);
+  const cap = floraMaterialPlantLimit(options.frequency?.plantRumorMax, 2);
+  if (!cap || (mult < 1 && rand01(`${seed}|frequency`) >= mult)) return [];
+  const extra = mult > 1 && rand01(`${seed}|extra`) < mult - 1;
+  const drawLimit = Math.min(cap, commission || options.broad || extra ? 2 : 1);
   const commissionRange = commission && GEO_COMMISSION_RANGES.find(range =>
     range.regionId === site.regionId && range.subRegionId === site.subRegionId);
   const muted = new Set(floraMaterialArray(options.mutedIds || policy.mutedIds).map(String));
@@ -367,9 +383,6 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
       * poolModeMultiplier(policy.modes?.[id] || policy.modes?.[name]);
     if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'plant', locationTag: outskirtsTag || '本地' });
   }
-  const rotation = Math.floor((view.time?.totalDays ?? snapshot.totalDays ?? 0) / 2);
-  const seed = `${options.seed || view.seed || snapshot.seed || 'astaria'}|plant-rumor|${site.regionId}|${site.subRegionId}|${rotation}`;
-  const drawLimit = commission ? 2 : options.broad ? 2 : 1;
   return drawWithoutReplacement(rows, drawLimit, i => rand01(`${seed}|${i}`)).draws
     .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: commission }) }));
 }
@@ -666,7 +679,8 @@ function createMaterialDomain() {
       const current = snapshot || signalCtx?.snapshot;
       const special = (current?.currentSubRegion || current?.currentRegion)?.special ?? envView.special;
       const resources = buildRegionalResources({ catalogs: { ...(catalog || {}), creatures: creatureCatalog }, site,
-        special, history, msgId: turnCtx?.msgId, seed: envView.seed || turnCtx?.seed,
+        special, history, msgId: turnCtx?.msgId, seed: envView.seed || turnCtx?.seed, frequency: turnCtx?.frequency,
+        userText: text, cues: signalCtx?.nextTurnCues ?? turnCtx?.preparedCues,
         resourceIntent: intent, nearIds, seenIds: journalState?.seen, occultEnabled: signalCtx?.occultSystemEnabled === true,
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [],
         policy: { ...poolPolicy, plantEnabled: plantOn, materialEnabled: materialOn,
@@ -718,7 +732,8 @@ function floraMaterialBuildRegionalMaterialCapsule(catalogs = {}, site = {}) {
   return { regionId: site.regionId || null, regionName: region?.name || region?.shortName || site.regionId || '未知地域', items, collapsedDefault: true };
 }
 function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots = 0, impacts = [], policy = {}, localNames = [],
-  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false, seed, history, msgId, special } = {}) {
+  nearIds = [], seenIds = [], resourceIntent = false, occultEnabled = false, seed, history, msgId, special,
+  frequency, userText = '', cues = [] } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
   const siteKey = impactSiteKey(rawSite.environment?.location || rawSite);
@@ -741,7 +756,14 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
       return localGatePassed ? (entry.baseWeight ?? floraMaterialPlantRarity(entry).baseWeight) * policyMultiplier : 0;
     }
   });
-  const wildAppearChance = plantOn && site.outdoor === true && site.gateMode === 'wild' && !resourceIntent ? FLORA_MATERIAL_WILD_APPEAR_CHANCE : 0;
+  // plantFar is one entry, not a list. Scale its gate, not the weights or the guaranteed channel.
+  const mult = floraMaterialEchoMultiplier(frequency);
+  const wildAppearChance = plantOn && site.outdoor === true && site.gateMode === 'wild' && !resourceIntent
+    && floraMaterialPlantLimit(frequency?.plantMax, 1) ? FLORA_MATERIAL_WILD_APPEAR_CHANCE * mult : 0;
+  // A boosted distant sighting must not newly occupy a directly requested plant before VGL.
+  const boosted = wildAppearChance > FLORA_MATERIAL_WILD_APPEAR_CHANCE;
+  const requestedText = boosted && userText ? floraMaterialText(readVisibleDossierText(userText, false)) : '';
+  if (boosted) for (const cue of cues) if (cue?.subkind === 'plant') withheld.add(cue.entryId);
   for (const domain of ['plant', 'material']) {
     if (domain === 'plant' && !plantOn) continue;
     if (domain === 'material' && !materialOn) continue;
@@ -773,6 +795,8 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
       const guaranteed = (channel === 'impact_only' || plant && channel === 'plant_pool') && sources.length > 0;
       const occultAllowed = occultEnabled || !(entry.occultExclusive || entry.w3?.occultExclusive);
       const guaranteedEffective = guaranteed && localWeight > 0 && (!plant || occultAllowed);
+      if (plant && requestedText && [name, ...floraMaterialArray(entry.aliases)].map(floraMaterialText)
+        .some(term => term && requestedText.includes(term))) withheld.add(id);
       const randomPoolEligible = plant && channel === 'plant_pool' && entry.admission?.poolEligible !== false
         && localWeight > 0 && !guaranteedEffective && !withheld.has(id) && occultAllowed;
       const kinAffinity = randomPoolEligible ? ambientFloraAffinity(entry, ambient.projected) : 1;

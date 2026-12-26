@@ -272,6 +272,9 @@
 - 条目加载搜索保留原始正文与作者字段作为检索文本，避免后端归一化默认值覆盖作者的 `severityLabel` / 地域原词而造成筛选漏项。
 
 ### 6.2 `[总控]` 筒子页（`masterControlCodexPage.js`）
+
+- 现有四档按钮已作用于后端抽样。`store.getTriggerFrequencySummary()` 返回冻结的 `config`、`caps`（默认值、上界）、`quota`、`passiveCooldownTurns`（null 表示被动关闭）与最近一次 `lastEvaluation`（待机为 null；`monsterGatePct` 为百分数，冷却另读 `monsterCooldown`，`plantChance / phenologyChance` 为 0–1）。配置变化监听 `frequency`，实抽更新监听 `snapshot`。书店按目标回复楼、区域传闻每两日、天象与现象按时段；后两域不参加被动蓝灯。材料无随机池，不应显示刷新拉条。
+- `store.getPrefs / patchPrefs` 提供 `disclosureCardsEnabled`（默认 true）与 `disclosureCardsMax`（1–6，默认 2）。仅改这两项不重演回合、不截断标签解析或账本。当前仅有偏好接口，正文 DOM 限流及对应细分控件尚未接入。
 - 采用双列独立书页栈 `.aw-master-col`（左：模块与推演 + 高级偏好；右：入口与界面 + 版本与热更 + 问题反馈），`.aw-master-workbench` 为唯一滚动层。
 - **模块开关与六域「图鉴启用」按钮组**：在「模块与推演」卡片顶部提供统一「图鉴启用」六域按钮组（`天象 / 魔物 / 植物 / 现象 / 材料 / 书籍`，复用 `.aw-chip / .aw-chip--on` 与 `api.pool.setDomainEnabled(domain, next)` 持久化，地图/浮窗/手账 UI 级开关保持独立行不变）。关闭任一域后立即隐藏对应右侧书签与各处 UI 快捷入口（魔物与植物共享「生物」书签，两者均关闭时隐藏、任一开启即重现；总控始终可见，一键恢复后书签立即重现）；关闭天象为软关闭，提示口径固定为「保留基础天气预报，仅关闭特殊天象与偶遇注入」，基础天气底盘与静态天象图鉴浏览（「唤醒已关闭」）均保持正常；关闭植物真正在后端停止植物采样、采集池评估与虚拟蓝灯注入而不影响材料域。唤醒与伴生配额面板对齐 `aw_wake_quota_v1` 全部 12 项参数（含 `capBook` 书籍上限 `0–2`）。
 - **神秘学开关与正文完整保留**：默认关闭（`occultSystemEnabled === true` 才开启），按 `api.store → opts → store.getPrefs()` 顺序读写。书籍、材料与植物图鉴在神秘学开关关闭时仅隐藏独立的「性质与神秘学定性」栏（或 `occultNote === '无'` 时不渲染），绝不剥离或删减其他正文字段中的魔法、星曜、炼金等超凡叙述（旧版 `stripOccultClause` 已彻底移除）。
