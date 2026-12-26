@@ -39,7 +39,7 @@ const {
   publicTermLabel
 } = require('./ui/units/textFloatTermIndexUnit');
 const { createTextFloatStreamReader } = require('./ui/units/textFloatStreamUnit');
-const { createTextFloatDisclosureRenderer } = require('./ui/units/textFloatDisclosureUnit');
+const { createTextFloatDisclosureRenderer, textFloatCardBudget } = require('./ui/units/textFloatDisclosureUnit');
 const { createBookShelfCardRenderer } = require('./ui/units/bookShelfCardUnit');
 const { createBookReadBannerRenderer } = require('./ui/units/bookReadBannerUnit');
 const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
@@ -944,23 +944,26 @@ function createTextFloatController(host, options) {
     const floatFs = resolveFontSize();
     return Number.isFinite(floatFs) && floatFs > 0 ? Math.max(0.85, Math.min(1.25, Math.round((floatFs / 15) * 100) / 100)) : 1;
   };
-  const renderBookShelfCardsInMesText = createBookShelfCardRenderer({
-    TF,
-    opts,
-    host,
-    readMesTextStreaming,
-    readRawFloorMessage,
-    isNodeSkipped,
-    resolveFontScale: resolveBookShelfFontScale
-  });
-  const renderBookReadBannersInMesText = createBookReadBannerRenderer({
-    TF,
-    opts,
-    readMesTextStreaming,
-    readRawFloorMessage,
-    isNodeSkipped,
-    resolveFontScale: resolveBookShelfFontScale
-  });
+  function syncBookTheme(node) {
+    const theme = getActiveCodexTheme();
+    if (node.getAttribute?.('data-aw-book-theme') === theme) return;
+    node.setAttribute?.('data-aw-book-theme', theme);
+    syncThemeVarsTo(node);
+  }
+  const bookCardDeps = {
+    TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, syncBookTheme,
+    resolveFontScale: resolveBookShelfFontScale,
+    refreshCards: mt => renderFloorCards(mt, buildCatalogMatcher())
+  };
+  const renderBookShelfCardsInMesText = createBookShelfCardRenderer(bookCardDeps);
+  const renderBookReadBannersInMesText = createBookReadBannerRenderer(bookCardDeps);
+  function renderFloorCards(mt, matcher, prefs = readSharedPrefs(), streamingChecked = false) {
+    if (TF.destroyed || (!streamingChecked && readMesTextStreaming(mt).active)) return;
+    const reserve = textFloatCardBudget(prefs);
+    renderDisclosureCardsInMesText(mt, matcher, true, reserve);
+    renderBookShelfCardsInMesText(mt, true, reserve);
+    renderBookReadBannersInMesText(mt, true, reserve);
+  }
   function nearInspectionKey(name, floor) {
     return `${Number(floor) || 0}|${String(name || '').trim()}`;
   }
@@ -1141,16 +1144,14 @@ function createTextFloatController(host, options) {
       opts.onOpenCodex(targetName, jumpDomain);
     }
   }
-  function highlightMesText(mesText, matcher, detail, blockedReason) {
+  function highlightMesText(mesText, matcher, detail, blockedReason, prefs) {
     if (!mesText || (!detail && !TF.doc)) return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true');
     if (isUser && !detail) return;
     const streaming = readMesTextStreaming(mesText);
     if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
-    renderDisclosureCardsInMesText(mesText, matcher, true);
-    renderBookShelfCardsInMesText(mesText, true);
-    renderBookReadBannersInMesText(mesText, true);
+    renderFloorCards(mesText, matcher, prefs, true);
     const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {
@@ -1356,8 +1357,15 @@ function createTextFloatController(host, options) {
       rootMesTextCount: nodes ? nodes.length : null,
       docMesTextCount
     }; const detail = { messages: [] }; if (docMesTextCount === 0) detail.alternatives = debugAlternativeStructures(doc); if (nodes) {
-      const firstSample = Math.max(0, nodes.length - 3); const startIndex = reason || (!matcher.names.length && !matcher.changed) ? firstSample : 0; for (let idx = startIndex; idx < nodes.length; idx++) {
-        const sample = idx >= firstSample ? { idx } : null; highlightMesText(nodes[idx], matcher, sample, reason); if (sample) detail.messages.push(sample);
+      const prefs = readSharedPrefs();
+      const cardKey = [prefs.disclosureCardsEnabled, prefs.disclosureCardsMax, prefs.codexTheme, prefs.fontScale].join('|');
+      const fullScan = targetChanged || TF.cardKey !== cardKey || matcher.names.length || matcher.changed;
+      TF.cardKey = cardKey;
+      const firstSample = Math.max(0, nodes.length - 3);
+      for (let idx = !reason && fullScan ? 0 : firstSample; idx < nodes.length; idx++) {
+        const sample = idx >= firstSample ? { idx } : null;
+        highlightMesText(nodes[idx], matcher, sample, reason, prefs);
+        if (sample) detail.messages.push(sample);
       }
     }
     reportScan(state, detail, source, targetChanged);
@@ -1381,16 +1389,12 @@ function createTextFloatController(host, options) {
         }
         if (keys.includes('bookShop') || keys.includes('codex')) {
           if (TF.doc && typeof TF.doc.querySelectorAll === 'function') {
-            const liveMatcher = keys.includes('codex') ? buildCatalogMatcher() : null;
+            const prefs = readSharedPrefs();
+            const liveMatcher = buildCatalogMatcher();
             TF.doc.querySelectorAll('.mes_text').forEach(mt => {
-              if (keys.includes('codex') && (mt.getAttribute?.('data-aw-disclosure-sig') || mt.querySelector?.('[data-aw-disclosure-injected="1"]'))) {
-                renderDisclosureCardsInMesText(mt, liveMatcher, false);
-              }
-              if (mt.getAttribute?.('data-aw-book-shelf-sig') || mt.querySelector?.('[data-aw-book-shelf="1"]')) {
-                renderBookShelfCardsInMesText(mt, false);
-              }
-              if (mt.getAttribute?.('data-aw-book-read-sig') || mt.querySelector?.('[data-aw-book-read="1"]')) {
-                renderBookReadBannersInMesText(mt, false);
+              if (mt.getAttribute?.('data-aw-disclosure-sig') || mt.getAttribute?.('data-aw-book-shelf-sig') ||
+                  mt.getAttribute?.('data-aw-book-read-sig') || mt.querySelector?.('[data-aw-disclosure-injected="1"], [data-aw-book-shelf="1"], [data-aw-book-read="1"]')) {
+                renderFloorCards(mt, liveMatcher, prefs);
               }
             });
           }
@@ -1399,9 +1403,8 @@ function createTextFloatController(host, options) {
         if (keys.includes('prefs')) {
           const p = readSharedPrefs(); if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize)) && Number(p.textFloatFontSize) !== TF.prefs.fontSize) {
             setFontSize(p.textFloatFontSize);
-          } else {
-            refresh();
           }
+          refresh();
         }
       });
     }

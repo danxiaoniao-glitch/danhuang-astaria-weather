@@ -1051,7 +1051,9 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
             UI.codexTheme = tid;
             UI.codexStyleMenuOpen = false;
             if (typeof c.savePrefs === 'function') c.savePrefs();
-            if (api && api.store && typeof api.store.patchPrefs === 'function') {
+            if (typeof opts.onModulePrefsChanged === 'function') {
+              opts.onModulePrefsChanged({ codexTheme: tid });
+            } else if (api && api.store && typeof api.store.patchPrefs === 'function') {
               api.store.patchPrefs({ codexTheme: tid });
             }
             triggerRender(true);

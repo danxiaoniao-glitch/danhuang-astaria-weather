@@ -157,4 +157,57 @@ function getAwBaseAndCommonCss() {
     `;
 }
 
-module.exports = { getAwBaseAndCommonCss };
+// 同一套纸面令牌：图鉴与独立聊天文档分别传入自己的根选择器。
+function getAwBookThemeCss(scope) {
+  return `
+      ${scope}[data-aw-book-theme="journal"] {
+        --aw-book-page-bg: var(--aw-host-card-bg, #faf5ea);
+        --aw-book-page-deep: var(--aw-host-page-deep, #f3ead7);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #2d241d), var(--aw-host-jacket-lo, #1f1914));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #2d241d);
+        --aw-book-brass: var(--aw-host-brass, #9a7438);
+        --aw-book-brass-light: var(--aw-host-brass-light, #c4a062);
+        --aw-book-ink: var(--aw-host-ink, #2b2117);
+        --aw-book-muted: var(--aw-host-muted, #6f5d47);
+        --aw-book-line: var(--aw-host-line, rgba(154, 116, 56, 0.34));
+        --aw-book-spine-opacity: 0.72;
+      }
+      ${scope}[data-aw-book-theme="parchment"] {
+        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f4ead4) 92%, #c29a58);
+        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #eadcc0) 88%, #c29a58);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #36281c), var(--aw-host-jacket-lo, #261b12));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #36281c);
+        --aw-book-brass: var(--aw-host-brass, #8f652c);
+        --aw-book-brass-light: var(--aw-host-brass-light, #c29a58);
+        --aw-book-ink: var(--aw-host-ink, #302317);
+        --aw-book-muted: var(--aw-host-muted, #725c3f);
+        --aw-book-line: var(--aw-host-line, rgba(143, 101, 44, 0.36));
+        --aw-book-spine-opacity: 0.82;
+      }
+      ${scope}[data-aw-book-theme="archive"] {
+        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f5f6f8) 94%, #64748b);
+        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #e7ebef) 90%, #64748b);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #1e2630), var(--aw-host-jacket-lo, #141a21));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #1e2630);
+        --aw-book-brass: var(--aw-host-brass, #49657a);
+        --aw-book-brass-light: var(--aw-host-brass-light, #89a2b5);
+        --aw-book-ink: var(--aw-host-ink, #202a33);
+        --aw-book-muted: var(--aw-host-muted, #586a78);
+        --aw-book-line: var(--aw-host-line, rgba(73, 101, 122, 0.32));
+        --aw-book-spine-opacity: 0.56;
+      }
+      ${scope}[data-aw-book-theme="minimal"] {
+        --aw-book-page-bg: var(--aw-host-card-bg, #fcfaf5);
+        --aw-book-page-deep: var(--aw-host-page-deep, #f3efe6);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #f7f2e8), var(--aw-host-jacket-lo, #e8dfcf));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #d8c7a8);
+        --aw-book-brass: var(--aw-host-brass, #6e5d49);
+        --aw-book-brass-light: var(--aw-host-brass-light, #a9987f);
+        --aw-book-ink: var(--aw-host-ink, #29241d);
+        --aw-book-muted: var(--aw-host-muted, #716455);
+        --aw-book-line: var(--aw-host-line, rgba(110, 93, 73, 0.24));
+        --aw-book-spine-opacity: 0.22;
+      }`;
+}
+
+module.exports = { getAwBaseAndCommonCss, getAwBookThemeCss };

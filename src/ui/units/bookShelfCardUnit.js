@@ -114,6 +114,36 @@ function bookShelfCardItemActionMode(item, shelfMode) {
   return 'buy';
 }
 
+// Only the floor projection authorizes covers. Today's unlocked flag controls actions, not artwork.
+function bookShelfCardCoverHtml(item) {
+  const raw = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+  let src = '';
+  if (/^https?:\/\/[^/]/i.test(raw) && !/[\s\x00-\x1f\x7f<>"\\]/u.test(raw)) {
+    try {
+      const url = new URL(raw);
+      if (url.hostname && !url.username && !url.password) src = url.href;
+    } catch { /* Malformed links use the same neutral imprint as absent covers. */ }
+  }
+  const icon = item.isPeriodical ? 'periodical_issue' : (item.contentMode === 'improvisable' ? 'stk_scroll' : 'book_tome');
+  const img = src ? `<img class="aw-book-cover-img" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" src="${esc(src)}">` : '';
+  return `<span class="aw-book-cover" aria-hidden="true">${renderUiIcon(icon, 18)}${img}</span>`;
+}
+
+function bookShelfCardBindCovers(node) {
+  node.querySelectorAll?.('img.aw-book-cover-img').forEach(img => {
+    const box = img.parentElement;
+    img.onload = () => box.setAttribute('data-aw-cover-state', 'ready');
+    img.onerror = () => {
+      box.setAttribute('data-aw-cover-state', 'error');
+      img.removeAttribute('src');
+    };
+    if (img.complete) {
+      if (img.naturalWidth) img.onload();
+      else img.onerror();
+    }
+  });
+}
+
 function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
   if (!Array.isArray(items) || !items.length) return '';
   const isWild = floorShelf?.mode === 'wild';
@@ -152,6 +182,7 @@ function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
     const codexLabel = item.unlocked ? '查阅图鉴 ▸' : '收录图鉴';
 
     return `<div class="aw-bs-card-row" data-aw-bs-book-id="${esc(item.id)}">
+      ${bookShelfCardCoverHtml(item)}
       <div class="aw-bs-card-row-top">
         <span class="aw-bs-card-title">《${esc(item.name)}》</span>
         <span class="aw-bs-card-binding">${esc(bindingText)}</span>
@@ -176,6 +207,7 @@ function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
 
 function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {}) {
   if (!container || typeof container.querySelectorAll !== 'function') return;
+  bookShelfCardBindCovers(container);
   const api = opts?.api;
   container.querySelectorAll('[data-aw-bs-card-action="1"]').forEach(btn => {
     btn.onclick = ev => {
@@ -227,14 +259,16 @@ function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {})
 function createBookShelfCardRenderer(deps) {
   const { TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
-  function renderBookShelfCardsInMesText(mesText, streamingChecked = false) {
+  const renderKeys = new WeakMap();
+
+  function renderBookShelfCardsInMesText(mesText, streamingChecked = false, reserve = count => count) {
     if (!mesText || !TF.doc) return;
     const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
     if (floorCtx.skip) return;
     const { floorNum, rawSource } = floorCtx;
 
     const existingCards = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]'))
+      ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]')).filter(el => !isNodeSkipped(el.parentNode, mesText))
       : [];
     const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_shelf', isNodeSkipped);
     const tags = bookShelfCardParseTags(rawSource || literalChunks);
@@ -250,7 +284,7 @@ function createBookShelfCardRenderer(deps) {
     for (let tagIdx = 0; tagIdx < tags.length; tagIdx++) {
       const tag = tags[tagIdx];
       const items = bookShelfCardResolveItems(tag, floorShelf);
-      if (items.length) resolvedCards.push({ tag, items, tagIdx });
+      if (items.length && reserve(1)) resolvedCards.push({ tag, items, tagIdx });
     }
 
     const fontScale = typeof resolveFontScale === 'function' ? resolveFontScale() : 1;
@@ -278,6 +312,7 @@ function createBookShelfCardRenderer(deps) {
           existingCards.forEach(bookTagRemoveDomNode);
           allLiteralEls.forEach(bookTagRemoveDomNode);
           if (tags.length) cleanResiduals(tags);
+          renderKeys.delete(mesText);
           mesText.removeAttribute?.('data-aw-book-shelf-sig');
         } finally {
           TF.mutating = false;
@@ -286,7 +321,10 @@ function createBookShelfCardRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingCards.length === resolvedCards.length && !allLiteralEls.length) {
+    // Cover changes (including revocation) and discarded tag bodies never enter DOM signatures.
+    const renderKey = JSON.stringify([sig, tags.map(t => t.rawBody), resolvedCards.map(c => c.items.map(i => i.imageUrl || ''))]);
+    if (prevSig && renderKeys.get(mesText) === renderKey && existingCards.length === resolvedCards.length && !allLiteralEls.length) {
+      for (const node of existingCards) deps.syncBookTheme?.(node);
       return;
     }
 
@@ -300,6 +338,7 @@ function createBookShelfCardRenderer(deps) {
         const cardNode = bookTagHtmlToNode(TF.doc, bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
         if (!cardNode) continue;
         cardNode.style?.setProperty?.('--aw-font-scale', String(fontScale));
+        deps.syncBookTheme?.(cardNode);
         const litEl = bookTagMatchLiteralElement(nonEmptyLiteralEls, consumedLiteralEls, tagIdx, tag.rawBody);
         const prevCard = existingCards[i];
         if (litEl && (litEl.parentNode || litEl.parentElement)) {
@@ -324,13 +363,16 @@ function createBookShelfCardRenderer(deps) {
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
       if (droppedTags.length) cleanResiduals(droppedTags);
 
-      mesText.setAttribute?.('data-aw-book-shelf-sig', sig);
+      renderKeys.set(mesText, renderKey);
+      mesText.setAttribute?.('data-aw-book-shelf-sig', '1');
       for (const node of mountedNodes) {
         bookShelfCardWireEvents(node, {
           opts,
           host,
           doc: TF.doc,
-          onMutated: () => renderBookShelfCardsInMesText(mesText, true)
+          onMutated: () => typeof deps.refreshCards === 'function'
+            ? deps.refreshCards(mesText)
+            : renderBookShelfCardsInMesText(mesText, true)
         });
       }
     } finally {
@@ -344,6 +386,8 @@ function createBookShelfCardRenderer(deps) {
 module.exports = {
   bookShelfCardParseTags,
   bookShelfCardResolveItems,
+  bookShelfCardCoverHtml,
+  bookShelfCardBindCovers,
   bookShelfCardBuildHtml,
   bookShelfCardWireEvents,
   bookShelfCardActionPhrase,

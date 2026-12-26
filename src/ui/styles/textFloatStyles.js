@@ -1,7 +1,9 @@
 const { Z_LAYER } = require('../host/docBridge');
+const { getAwBookThemeCss } = require('./baseAndCommonStyles');
 
 function getAwTextFloatCss() {
   return `
+    ${getAwBookThemeCss(':is(.aw-book-shelf-card, .aw-book-read-banner)')}
     .aw-lore-term {
     border-bottom: 1.5px dashed color-mix(in srgb, var(--theme-primary-bg, #b45309) 72%, transparent); text-decoration: none; cursor: pointer; border-radius: 2px; padding: 0 1px; background: color-mix(in srgb, var(--theme-primary-bg, #d97706) 8%, transparent); box-shadow: 0 1px 0 color-mix(in srgb, var(--theme-primary-bg, #d97706) 22%, transparent); transition: background 0.16s ease, border-color 0.16s ease; }
     .aw-lore-term:hover, .aw-lore-term:focus-visible {
@@ -151,210 +153,188 @@ function getAwTextFloatCss() {
     .aw-books-info-banner:hover .aw-books-jump { opacity: 1; color: #f3d79e; }
     @media (prefers-reduced-motion: reduce) { .aw-appear-flipper, .aw-appear-art-img { transition: none !important; } }
 
-    .aw-book-shelf-card {
-      margin: 10px 0 8px;
-      padding: 11px 14px 11px 15px;
-      border-radius: 6px;
-      border: 1px solid rgba(139, 115, 85, 0.34);
-      border-left: 3px solid var(--aw-book-brass, #967238);
-      background: var(--aw-book-paper, #faf5ea);
-      color: var(--aw-book-ink, #2b2117);
-      text-shadow: none;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+    /* A single paper surface for both floor projections; only the book host supplies the palette. */
+    .aw-book-shelf-card, .aw-book-read-banner {
+      --aw-bs-paper: var(--aw-book-page-bg, #faf5ea);
+      --aw-bs-fold: var(--aw-book-page-deep, #f3ead7);
+      --aw-bs-ink: var(--aw-book-ink, #2b2117);
+      --aw-bs-brass: var(--aw-book-brass, #9a7438);
+      --aw-bs-line: var(--aw-book-line, rgba(154,116,56,.34));
+      --aw-bs-note: color-mix(in srgb, var(--aw-book-muted, #6f5d47) 68%, var(--aw-bs-ink));
+      --aw-bs-accent: color-mix(in srgb, var(--aw-bs-brass) 44%, var(--aw-bs-ink));
+      width: min(100%, 720px);
+      margin: 12px auto;
+      padding: 10px 16px;
+      border: 1px solid var(--aw-bs-line);
+      border-left: 2px solid var(--aw-bs-brass);
+      background: linear-gradient(90deg, var(--aw-bs-fold), transparent 16px), var(--aw-bs-paper);
+      color: var(--aw-bs-ink);
       font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
-      line-height: 1.65;
+      font-size: calc(13px * var(--aw-font-scale, 1));
+      line-height: 1.6;
+      text-align: start;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-rendering: auto;
+    }
+    :is(.aw-book-shelf-card, .aw-book-read-banner), :is(.aw-book-shelf-card, .aw-book-read-banner) * {
       box-sizing: border-box;
+      min-width: 0;
+      text-shadow: none !important;
     }
-    .aw-book-shelf-card * {
-      text-shadow: none;
+    :is(.aw-book-shelf-card, .aw-book-read-banner) .aw-icon-svg { flex: none; }
+    .aw-book-cover {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      aspect-ratio: 5 / 7;
+      color: var(--aw-bs-accent);
+      background: var(--aw-bs-fold);
+      border: 1px solid var(--aw-bs-line);
+      border-radius: 2px 4px 4px 2px;
+      box-shadow: inset 3px 0 var(--aw-bs-line), 1px 2px 3px var(--aw-bs-line);
+      overflow: hidden;
+      pointer-events: none;
     }
+    .aw-book-cover::after {
+      content: "";
+      position: absolute;
+      inset: 4px 3px 4px 6px;
+      border-block: 1px solid var(--aw-bs-line);
+    }
+    .aw-book-cover[data-aw-cover-state="ready"] svg,
+    .aw-book-cover[data-aw-cover-state="ready"]::after { display: none; }
+    .aw-book-cover img.aw-book-cover-img {
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
+      max-height: none !important;
+      margin: 0 !important;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      object-fit: cover;
+      visibility: hidden;
+    }
+    .aw-book-cover[data-aw-cover-state="ready"] img.aw-book-cover-img { visibility: visible; }
     .aw-bs-card-head {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding-bottom: 6px;
-      margin-bottom: 6px;
-      border-bottom: 1px dotted rgba(150, 114, 56, 0.42);
+      flex-wrap: wrap;
+      gap: 2px 8px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--aw-bs-line);
     }
     .aw-bs-card-head-title {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
-      font-size: calc(13px * var(--aw-font-scale, 1));
-      font-weight: 700;
-      color: var(--aw-book-ink, #2b2117);
+      color: var(--aw-bs-accent);
     }
-    .aw-bs-card-head-meta {
-      font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--aw-book-muted, #6f5d47);
-      white-space: nowrap;
-    }
-    .aw-bs-card-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
+    .aw-bs-card-head-meta { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
     .aw-bs-card-row {
-      padding-top: 7px;
-      border-top: 1px dotted rgba(139, 115, 85, 0.3);
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      column-gap: 12px;
+      align-items: start;
+      padding-block: 10px;
     }
-    .aw-bs-card-row:first-child {
-      padding-top: 0;
-      border-top: none;
-    }
-    .aw-bs-card-row-top {
+    .aw-bs-card-row + .aw-bs-card-row { border-top: 1px dotted var(--aw-bs-line); }
+    .aw-bs-card-row:last-child { padding-bottom: 0; }
+    .aw-bs-card-row .aw-book-cover { grid-row: 1 / span 3; }
+    .aw-bs-card-row-top, .aw-br-banner-main {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
+      align-items: baseline;
+      gap: 2px 8px;
     }
-    .aw-bs-card-title {
-      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
-      font-size: calc(12.5px * var(--aw-font-scale, 1));
+    .aw-bs-card-head-title, .aw-bs-card-title, .aw-br-banner-title {
+      font-family: var(--aw-font-serif, "Songti SC", "STSong", "SimSun", serif);
+      font-size: calc(15px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: var(--aw-book-ink, #2b2117);
+      line-height: 1.5;
     }
-    .aw-bs-card-binding {
-      font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--aw-book-muted, #6f5d47);
+    .aw-bs-card-head-meta, .aw-bs-card-binding, .aw-bs-card-badge, .aw-br-banner-meta {
+      font-size: calc(12px * var(--aw-font-scale, 1));
+      color: var(--aw-bs-note);
     }
-    .aw-bs-card-badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 1px 6px;
-      border-radius: 3px;
-      font-size: calc(10px * var(--aw-font-scale, 1));
-      border: 1px solid rgba(150, 114, 56, 0.48);
-      color: #7a5822;
-      background: rgba(150, 114, 56, 0.1);
-    }
-    .aw-bs-card-badge--fresh {
+    .aw-bs-card-badge--fresh, .aw-br-banner-seal {
+      color: var(--aw-bs-accent);
+      font-size: calc(12px * var(--aw-font-scale, 1));
       font-weight: 700;
-      border-color: var(--aw-book-brass, #967238);
-      color: #6b4914;
-      background: rgba(150, 114, 56, 0.18);
     }
-    .aw-bs-card-badge--pending {
-      opacity: 0.85;
-    }
-    .aw-bs-card-summary {
-      margin-top: 3px;
-      font-size: calc(11.5px * var(--aw-font-scale, 1));
-      color: #5c4935;
-      line-height: 1.62;
-    }
+    .aw-bs-card-summary { margin-top: 3px; line-height: 1.7; }
     .aw-bs-card-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 8px;
       margin-top: 6px;
     }
-    .aw-bs-card-btn {
+    .aw-book-shelf-card .aw-bs-card-btn {
+      appearance: none;
       display: inline-flex;
       align-items: center;
-      gap: 4px;
-      padding: 3px 9px;
-      border-radius: 4px;
-      border: 1px solid rgba(150, 114, 56, 0.58);
-      background: rgba(255, 252, 245, 0.72);
-      color: var(--aw-book-ink, #2b2117);
-      font-size: calc(11px * var(--aw-font-scale, 1));
-      line-height: 1.35;
-      cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease;
-    }
-    .aw-bs-card-btn:hover {
-      background: rgba(150, 114, 56, 0.14);
-      border-color: var(--aw-book-brass, #967238);
-    }
-    .aw-bs-card-btn.is-active {
-      background: rgba(150, 114, 56, 0.22);
-      border-color: var(--aw-book-brass, #967238);
-      font-weight: 600;
-    }
-    .aw-bs-card-btn--codex {
-      border-style: dotted;
-      color: #5c4935;
-    }
-
-    .aw-book-read-banner {
-      box-sizing: border-box;
-      width: 100%;
-      margin: 8px 0 6px;
-      padding: 7px 12px 7px 13px;
-      border-radius: 5px;
-      border: 1px solid rgba(139, 115, 85, 0.36);
-      border-left: 3px solid var(--aw-book-brass, #967238);
-      background: var(--aw-book-paper, #faf5ea);
-      color: var(--aw-book-ink, #2b2117);
-      text-shadow: none;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
-      font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
-      line-height: 1.5;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      cursor: pointer;
-      user-select: none;
-      transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
-    }
-    .aw-book-read-banner * {
-      text-shadow: none;
-    }
-    .aw-book-read-banner:hover,
-    .aw-book-read-banner:focus-visible {
-      border-color: var(--aw-book-brass, #967238);
-      background: #f6eedf;
-      box-shadow: 0 3px 11px rgba(0, 0, 0, 0.18);
-      outline: none;
-    }
-    .aw-br-banner-main {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      min-width: 0;
-      flex: 1 1 auto;
-    }
-    .aw-br-banner-seal {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      flex: 0 0 auto;
-      padding: 1px 7px;
+      justify-content: center;
+      gap: 5px;
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      min-height: 30px;
+      margin: 0;
+      padding: 4px 10px;
       border-radius: 3px;
-      border: 1px solid rgba(150, 114, 56, 0.45);
-      background: rgba(150, 114, 56, 0.12);
-      color: #6b4914;
-      font-size: calc(10.5px * var(--aw-font-scale, 1));
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      white-space: nowrap;
+      border: 1px solid var(--aw-bs-line);
+      background: var(--aw-bs-fold);
+      color: var(--aw-bs-ink);
+      box-shadow: none;
+      font-family: inherit;
+      font-size: calc(12px * var(--aw-font-scale, 1));
+      line-height: 1.5;
+      white-space: normal;
+      cursor: pointer;
     }
-    .aw-br-banner-title {
-      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--aw-book-ink, #2b2117);
-      overflow-wrap: anywhere;
+    .aw-book-shelf-card .aw-bs-card-btn--codex {
+      background: transparent;
+      border-color: transparent;
+      color: var(--aw-bs-accent);
     }
-    .aw-br-banner-meta {
-      font-size: calc(11px * var(--aw-font-scale, 1));
-      color: var(--aw-book-muted, #6f5d47);
-      overflow-wrap: anywhere;
+    .aw-book-shelf-card .aw-bs-card-btn:hover, .aw-book-shelf-card .aw-bs-card-btn.is-active {
+      background: color-mix(in srgb, var(--aw-bs-brass) 14%, var(--aw-bs-paper));
+      border-color: var(--aw-bs-brass);
     }
+    .aw-book-shelf-card .aw-bs-card-btn.is-active { font-weight: 700; }
+    .aw-book-read-banner {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 4px 12px;
+      cursor: pointer;
+    }
+    .aw-book-read-banner .aw-book-cover { width: 38px; }
+    .aw-br-banner-title { flex-basis: 100%; }
     .aw-br-banner-cta {
-      flex: 0 0 auto;
-      font-size: calc(11px * var(--aw-font-scale, 1));
+      color: var(--aw-bs-accent);
+      font-size: calc(13px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: #7a5822;
-      white-space: nowrap;
     }
-    .aw-book-read-banner:hover .aw-br-banner-cta {
-      color: #5a3d10;
+    .aw-book-read-banner:hover { border-color: var(--aw-bs-brass); }
+    .aw-book-read-banner:hover .aw-br-banner-cta { text-decoration: underline; text-underline-offset: 3px; }
+    .aw-book-read-banner:focus-visible, .aw-book-shelf-card .aw-bs-card-btn:focus-visible {
+      outline: 2px solid var(--aw-bs-accent);
+      outline-offset: -2px;
+    }
+    @media (max-width: 560px) {
+      .aw-book-shelf-card, .aw-book-read-banner { padding: 9px 10px; }
+      .aw-bs-card-row { column-gap: 8px; align-items: center; }
+      .aw-bs-card-row .aw-book-cover { grid-row: 1; width: 34px; }
+      .aw-bs-card-title { flex-basis: 100%; }
+      .aw-bs-card-summary, .aw-bs-card-actions { grid-column: 1 / -1; }
+      .aw-book-shelf-card .aw-bs-card-btn { min-height: 36px; }
+      .aw-book-read-banner { grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }
+      .aw-book-read-banner .aw-book-cover { grid-row: 1 / span 2; }
+      .aw-br-banner-cta { justify-self: end; }
     }
 
   `;

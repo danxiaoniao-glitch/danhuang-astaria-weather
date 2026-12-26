@@ -2,8 +2,25 @@ const {
   findPublicTermRows
 } = require('./textFloatTermIndexUnit');
 const { esc } = require('../host/domUtils');
+const { renderUiIcon } = require('../../icons');
+
+// 每次核对一楼时重新分配，签名命中的旧节点也占额度；不消费任何后端配额。
+function textFloatCardBudget(prefs) {
+  // 旧宿主未提供展示偏好时沿用共存行为；新版 store 总会投影 true / 2。
+  if (prefs?.disclosureCardsMax === undefined && prefs?.disclosureCardsEnabled === undefined) return count => count;
+  const max = Number(prefs?.disclosureCardsMax);
+  let remaining = prefs?.disclosureCardsEnabled === false ? 0
+    : Number.isFinite(max) ? Math.max(1, Math.min(6, Math.round(max))) : 2;
+  return count => {
+    const take = Math.min(remaining, count);
+    remaining -= take;
+    return take;
+  };
+}
 
 function createTextFloatDisclosureRenderer(deps) {
+  // 原生正文可能含未授权的书名和标签，差分指纹仅保留在内存。
+  const signatures = new WeakMap();
   const {
     TF,
     opts,
@@ -17,7 +34,7 @@ function createTextFloatDisclosureRenderer(deps) {
     isNodeSkipped
   } = deps;
 
-  function renderDisclosureCardsInMesText(mesText, matcher, streamingChecked = false) {
+  function renderDisclosureCardsInMesText(mesText, matcher, streamingChecked = false, reserve = count => count) {
     if (!mesText || !TF.doc || typeof mesText.innerHTML !== 'string') return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
@@ -88,6 +105,7 @@ function createTextFloatDisclosureRenderer(deps) {
       && (LITERAL_TAG_TEST_RE.test(rawSource) || ESC_TAG_TEST_RE.test(rawSource));
     const existingInjected = typeof mesText.querySelectorAll === 'function'
       ? Array.from(mesText.querySelectorAll('[data-aw-disclosure-injected="1"], .aw-world-appear-card, .aw-books-info-banner'))
+        .filter(node => !isNodeSkipped(node.parentNode || node.parentElement, mesText))
       : [];
 
     if (!rawHasTags && !domHasLiteralTags && !existingInjected.length) return;
@@ -176,11 +194,11 @@ function createTextFloatDisclosureRenderer(deps) {
           const beforePlain = stripAllTags(text.slice(Math.max(0, idx - 36), idx)).replace(/\s+/g, ' ').trim().slice(-16);
           for (const ln of lines) {
             const norm = normalizeAppearTarget(ln);
-            if (norm) appears.push({ ...norm, standalone, beforeAnchor: beforePlain });
+            if (norm) appears.push({ ...norm, standalone, beforeAnchor: beforePlain, ordinal: appears.length + books.length });
           }
         } else {
           const body = m[3] ?? m[4] ?? '';
-          books.push(...parseBooksItems(body));
+          for (const item of parseBooksItems(body)) books.push({ ...item, ordinal: appears.length + books.length });
         }
       }
       return { appears, books };
@@ -221,7 +239,9 @@ function createTextFloatDisclosureRenderer(deps) {
       : (domHasLiteralTags
         ? parseFromDomLiterals()
         : (rawSource == null && existingInjected.length ? parseFromExistingInjected(existingInjected) : { appears: [], books: [] }));
-    const wantCards = parsed.appears.length + parsed.books.length > 0;
+    const count = parsed.appears.length + parsed.books.length;
+    const visible = reserve(count);
+    const wantCards = count > 0;
 
     const stateFingerprint = [
       ...parsed.appears.map(a => {
@@ -234,15 +254,16 @@ function createTextFloatDisclosureRenderer(deps) {
       })
     ].join('|');
     const desiredSig = wantCards
-      ? `${floorNum}|${hasCatalog ? 1 : 0}|${rawHasTags ? 'raw:' + rawSource : 'dom'}|${domHasLiteralTags ? 1 : 0}|${stateFingerprint}`
+      ? `${floorNum}|${visible}|${hasCatalog ? 1 : 0}|${rawHasTags ? 'raw:' + rawSource : 'dom'}|${stateFingerprint}`
       : '';
-    const prevSig = mesText.getAttribute?.('data-aw-disclosure-sig') || '';
+    const prevSig = signatures.get(mesText) || '';
 
     if (!wantCards) {
       if (existingInjected.length || prevSig) {
         TF.mutating = true;
         try {
           existingInjected.forEach(removeDomNode);
+          signatures.delete(mesText);
           mesText.removeAttribute?.('data-aw-disclosure-sig');
           mesText._awLoreSig = '';
         } finally {
@@ -252,7 +273,7 @@ function createTextFloatDisclosureRenderer(deps) {
       return;
     }
 
-    if (prevSig === desiredSig && existingInjected.length && !domHasLiteralTags) return;
+    if (prevSig === desiredSig && existingInjected.length === visible && !domHasLiteralTags) return;
 
     const snapForHook = opts.api?.store?.getSnapshot?.() || null;
     const localSiteForHook = snapForHook?.currentSubRegion || snapForHook?.currentRegion || null;
@@ -281,7 +302,9 @@ function createTextFloatDisclosureRenderer(deps) {
       return '远方隐约浮现未知的生态踪迹。';
     };
 
+    let literalSlots = visible;
     const buildAppearCardHtml = rawName => {
+      if (domHasLiteralTags && literalSlots-- <= 0) return '';
       const norm = normalizeAppearTarget(rawName) || { name: String(rawName ?? '').trim() };
       const cleanName = norm.name;
       if (!cleanName) return '';
@@ -312,29 +335,29 @@ function createTextFloatDisclosureRenderer(deps) {
                  </div>
                  <div class="aw-appear-flip-cue">
                    <span>${imageUnmasked ? '已辨明真容' : '远景未知剪影'}</span>
-                   <span>点击翻面阅读掠影 ↻</span>
+                   <span>点击翻面阅读掠影</span>
                  </div>
                </div>
                <div class="aw-appear-face aw-appear-face--back" data-aw-appear-back="1" aria-hidden="true" title="点击翻回立绘面">
                  <div>
-                   <div class="aw-appear-back-kicker">◈ 远景目击纪要</div>
+                   <div class="aw-appear-back-kicker">远景目击纪要</div>
                    <div class="aw-appear-hook-prose">${esc(hookText)}</div>
                  </div>
                  <div class="aw-appear-flip-cue">
                    <span>生态掠影记录</span>
-                   <span>点击翻回立绘面 ↺</span>
+                   <span>点击翻回立绘面</span>
                  </div>
                </div>
              </div>
            </div>`
         : `<div class="aw-appear-prose-plaque">
-             <div class="aw-appear-back-kicker">◈ 远景目击纪要</div>
+             <div class="aw-appear-back-kicker">远景目击纪要</div>
              <div class="aw-appear-hook-prose">${esc(hookText)}</div>
            </div>`;
       return `<div class="aw-world-appear-card" data-aw-disclosure-injected="1" data-aw-world-appear="${esc(entry.name || cleanName)}" data-aw-appear-unresolved="${row ? '0' : '1'}" data-aw-appear-domain="${esc(domain)}" data-aw-appear-floor="${floorNum}" data-aw-has-image="${hasImage ? '1' : '0'}" data-aw-image-unmasked="${imageUnmasked ? '1' : '0'}" data-aw-flipped="0">
         <div class="aw-appear-head">
           <div class="aw-appear-title-stack">
-            <span class="aw-appear-eyebrow">✦ 生态远景掠影</span>
+            <span class="aw-appear-eyebrow">${renderUiIcon('peek_eye', 12)} 生态远景掠影</span>
             <span class="aw-appear-title">${esc(displayName)}</span>
           </div>
           <span class="aw-appear-cat-pill">${esc(categoryText)}</span>
@@ -347,17 +370,18 @@ function createTextFloatDisclosureRenderer(deps) {
       </div>`;
     };
     const buildSingleBooksBannerHtml = it => {
+      if (domHasLiteralTags && literalSlots-- <= 0) return '';
       const row = resolveRow(it.name);
       const canonical = row?.entry?.name || it.name;
       const secLabel = it.sections.join('、');
       const chipsHtml = it.sections.map(sec => `<span class="aw-books-sec-chip">${esc(sec)}</span>`).join('');
       return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-domain="${esc(row?.domain || 'monster')}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
         <div class="aw-books-info-main">
-          <span class="aw-books-seal">✦ 图鉴点亮</span>
+          <span class="aw-books-seal">${renderUiIcon('book_tome', 12)} 图鉴点亮</span>
           <span class="aw-books-name">${esc(canonical)}</span>
           ${chipsHtml}
         </div>
-        <span class="aw-books-jump">查阅图鉴 ▸</span>
+        <span class="aw-books-jump">查阅图鉴</span>
       </div>`;
     };
 
@@ -397,7 +421,6 @@ function createTextFloatDisclosureRenderer(deps) {
       if (isBr(next)) removeDomNode(next);
     };
     const replaceStandaloneLineInDom = (candidates, cardNode) => {
-      if (!cardNode) return false;
       const candSet = new Set(candidates.map(s => String(s || '').trim()).filter(Boolean));
       if (!candSet.size) return false;
       for (const tn of walkPlainTextNodes(mesText)) {
@@ -421,7 +444,7 @@ function createTextFloatDisclosureRenderer(deps) {
             return true;
           };
           if (!checkSide(-1) || !checkSide(1)) continue;
-          parent.insertBefore(cardNode, tn);
+          if (cardNode) parent.insertBefore(cardNode, tn);
           removeDomNode(tn);
           removeAdjacentBr(cardNode);
           return true;
@@ -429,7 +452,7 @@ function createTextFloatDisclosureRenderer(deps) {
         const beforeTxt = lines.slice(0, hitIdx).join('\n');
         const afterTxt = lines.slice(hitIdx + 1).join('\n');
         if (beforeTxt.trim()) parent.insertBefore(TF.doc.createTextNode(beforeTxt), tn);
-        parent.insertBefore(cardNode, tn);
+        if (cardNode) parent.insertBefore(cardNode, tn);
         if (afterTxt.trim()) parent.insertBefore(TF.doc.createTextNode(afterTxt), tn);
         removeDomNode(tn);
         removeAdjacentBr(cardNode);
@@ -542,6 +565,7 @@ function createTextFloatDisclosureRenderer(deps) {
         const kids = Array.from(p.childNodes || []);
         const hasProse = kids.some(k => {
           if (isInjectedEl(k)) return false;
+          if (isProtectedNode(k)) return true;
           if (k.nodeType === 1 && String(k.nodeName || '').toUpperCase() === 'BR') return false;
           return Boolean(String(k.textContent ?? k.nodeValue ?? '').trim());
         });
@@ -572,7 +596,17 @@ function createTextFloatDisclosureRenderer(deps) {
     try {
       const handledLiteral = domHasLiteralTags ? replaceLiteralDomNodesLocally() : false;
 
-      if (!handledLiteral) {
+      if (handledLiteral) {
+        existingInjected.forEach(removeDomNode);
+      } else {
+        // 仍清理被净化器剥壳的独立行；超限项不创建节点、不请求图片。
+        const trimOverflow = (items, offset) => {
+          const keep = items.findIndex((item, i) => (item.ordinal ?? offset + i) >= visible);
+          if (keep < 0) return;
+          for (const item of items.splice(keep)) replaceStandaloneLineInDom(item.residues, null);
+        };
+        trimOverflow(parsed.books, parsed.appears.length);
+        trimOverflow(parsed.appears, 0);
         const oldAppears = existingInjected.filter(n => n.classList?.contains?.('aw-world-appear-card') || n.getAttribute?.('data-aw-world-appear'));
         const oldBooks = existingInjected.filter(n => n.classList?.contains?.('aw-books-info-banner') || n.getAttribute?.('data-aw-books-info'));
 
@@ -620,7 +654,8 @@ function createTextFloatDisclosureRenderer(deps) {
       }
       cleanupPureWrapperParagraphs();
 
-      mesText.setAttribute?.('data-aw-disclosure-sig', desiredSig);
+      signatures.set(mesText, desiredSig);
+      mesText.setAttribute?.('data-aw-disclosure-sig', '1');
       mesText._awLoreSig = '';
 
       if (typeof mesText.querySelectorAll === 'function') {
@@ -634,6 +669,7 @@ function createTextFloatDisclosureRenderer(deps) {
           }
         };
         mesText.querySelectorAll('[data-aw-appear-flip="1"]').forEach(flipEl => {
+          if (isNodeSkipped(flipEl.closest?.('.aw-world-appear-card')?.parentNode, mesText)) return;
           flipEl.onclick = ev => {
             if (ev && ev._awDisclosureHandled) return;
             if (ev) ev._awDisclosureHandled = true;
@@ -651,6 +687,7 @@ function createTextFloatDisclosureRenderer(deps) {
           }
         });
         mesText.querySelectorAll('[data-aw-near-inspect]').forEach(btn => {
+          if (isNodeSkipped(btn.closest?.('.aw-world-appear-card')?.parentNode, mesText)) return;
           btn.onclick = ev => {
             if (ev && ev._awDisclosureHandled) return;
             if (ev) ev._awDisclosureHandled = true;
@@ -659,7 +696,7 @@ function createTextFloatDisclosureRenderer(deps) {
           };
         });
         mesText.querySelectorAll('[data-aw-books-info]').forEach(banner => {
-          banner.onclick = null;
+          if (!isNodeSkipped(banner.parentNode, mesText)) banner.onclick = null;
         });
       }
     } finally {
@@ -671,5 +708,6 @@ function createTextFloatDisclosureRenderer(deps) {
 }
 
 module.exports = {
+  textFloatCardBudget,
   createTextFloatDisclosureRenderer
 };

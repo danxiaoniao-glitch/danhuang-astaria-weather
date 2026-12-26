@@ -1,5 +1,5 @@
 const { esc } = require('../host/domUtils');
-const { renderUiIcon } = require('../../icons');
+const { bookShelfCardCoverHtml, bookShelfCardBindCovers } = require('./bookShelfCardUnit');
 const {
   BOOK_TAG_STRIP_HIDDEN_RE,
   bookTagCleanText,
@@ -100,7 +100,6 @@ function bookReadBannerBuildHtml(item) {
   const chapCount = Number(item.chapterCount) || 0;
   const isFixedCanon = item.contentMode === 'fixed_canon'
     || (!item.isPeriodical && chapCount > 0 && item.contentMode !== 'improvisable');
-  const iconHtml = renderUiIcon(isFixedCanon ? 'book_tome' : (item.isPeriodical ? 'periodical_issue' : 'stk_scroll'), 13);
   const sealText = isFixedCanon ? '典籍展卷' : '书刊收录';
   const metaText = isFixedCanon
     ? (chapCount > 0 ? `${chapCount} 节正文章节已收录图鉴` : '正文章节已收录图鉴')
@@ -108,9 +107,10 @@ function bookReadBannerBuildHtml(item) {
   const ctaText = isFixedCanon ? '翻阅真本 ▸' : '查阅图鉴 ▸';
   const mode = isFixedCanon ? 'fixed_canon' : 'improvisable';
   return `<div class="aw-book-read-banner" role="button" tabindex="0" data-aw-book-read="1" data-aw-ignore="1" data-aw-book-id="${esc(item.id || item.name)}" data-aw-book-name="${esc(item.name)}" data-aw-book-mode="${mode}" aria-label="打开书籍图鉴：《${esc(item.name)}》">
+    ${bookShelfCardCoverHtml(item)}
     <div class="aw-br-banner-main">
-      <span class="aw-br-banner-seal">${iconHtml}<span>${esc(sealText)}</span></span>
       <span class="aw-br-banner-title">《${esc(item.name)}》</span>
+      <span class="aw-br-banner-seal">${esc(sealText)}</span>
       <span class="aw-br-banner-meta">${esc(metaText)}</span>
     </div>
     <span class="aw-br-banner-cta">${esc(ctaText)}</span>
@@ -134,6 +134,7 @@ function bookReadBannerActivateOpen(bannerNode, opts) {
 
 function bookReadBannerWireEvents(bannerNode, { opts } = {}) {
   if (!bannerNode) return;
+  bookShelfCardBindCovers(bannerNode);
   bannerNode.onclick = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     bookReadBannerActivateOpen(bannerNode, opts);
@@ -150,14 +151,16 @@ function bookReadBannerWireEvents(bannerNode, { opts } = {}) {
 function createBookReadBannerRenderer(deps) {
   const { TF, opts, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
-  function renderBookReadBannersInMesText(mesText, streamingChecked = false) {
+  const renderKeys = new WeakMap();
+
+  function renderBookReadBannersInMesText(mesText, streamingChecked = false, reserve = count => count) {
     if (!mesText || !TF.doc) return;
     const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
     if (floorCtx.skip) return;
     const { floorNum, rawSource } = floorCtx;
 
     const existingBanners = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('[data-aw-book-read="1"], .aw-book-read-banner'))
+      ? Array.from(mesText.querySelectorAll('[data-aw-book-read="1"], .aw-book-read-banner')).filter(el => !isNodeSkipped(el.parentNode, mesText))
       : [];
     const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_read', isNodeSkipped);
     const tags = bookReadBannerParseTags(rawSource || literalChunks);
@@ -178,7 +181,8 @@ function createBookReadBannerRenderer(deps) {
           if (seenBookIds.has(key)) return false;
           seenBookIds.add(key);
           return true;
-        });
+        })
+        .filter(() => reserve(1));
       if (items.length) {
         resolvedGroups.push({ tag, items, tagIdx });
         resolvedItemsFlat.push(...items);
@@ -186,9 +190,8 @@ function createBookReadBannerRenderer(deps) {
     }
 
     const fontScale = typeof resolveFontScale === 'function' ? resolveFontScale() : 1;
-    const rawTagSig = tags.map(t => t.rawBody).join('~');
     const sig = resolvedItemsFlat.length
-      ? `${floorNum}|${fontScale}|${rawTagSig}|${resolvedItemsFlat.map(i => `${i.id}:${i.unlocked ? 1 : 0}:${i.chapterCount || 0}`).join(',')}`
+      ? `${floorNum}|${fontScale}|${resolvedItemsFlat.map(i => `${i.id}:${i.unlocked ? 1 : 0}:${i.chapterCount || 0}`).join(',')}`
       : '';
     const prevSig = mesText.getAttribute?.('data-aw-book-read-sig') || '';
 
@@ -208,6 +211,7 @@ function createBookReadBannerRenderer(deps) {
           existingBanners.forEach(bookTagRemoveDomNode);
           allLiteralEls.forEach(bookTagRemoveDomNode);
           if (tags.length) cleanResiduals(tags);
+          renderKeys.delete(mesText);
           mesText.removeAttribute?.('data-aw-book-read-sig');
         } finally {
           TF.mutating = false;
@@ -216,7 +220,9 @@ function createBookReadBannerRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingBanners.length === resolvedItemsFlat.length && !allLiteralEls.length) {
+    const renderKey = JSON.stringify([sig, tags.map(t => t.rawBody), resolvedItemsFlat.map(i => i.imageUrl || '')]);
+    if (prevSig && renderKeys.get(mesText) === renderKey && existingBanners.length === resolvedItemsFlat.length && !allLiteralEls.length) {
+      for (const node of existingBanners) deps.syncBookTheme?.(node);
       return;
     }
 
@@ -229,7 +235,10 @@ function createBookReadBannerRenderer(deps) {
       for (const { tag, items, tagIdx } of resolvedGroups) {
         const groupNodes = items.map(item => {
           const node = bookTagHtmlToNode(TF.doc, bookReadBannerBuildHtml(item));
-          if (node) node.style?.setProperty?.('--aw-font-scale', String(fontScale));
+          if (node) {
+            node.style?.setProperty?.('--aw-font-scale', String(fontScale));
+            deps.syncBookTheme?.(node);
+          }
           return node;
         }).filter(Boolean);
         if (!groupNodes.length) continue;
@@ -262,7 +271,8 @@ function createBookReadBannerRenderer(deps) {
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
       if (droppedTags.length) cleanResiduals(droppedTags);
 
-      mesText.setAttribute?.('data-aw-book-read-sig', sig);
+      renderKeys.set(mesText, renderKey);
+      mesText.setAttribute?.('data-aw-book-read-sig', '1');
       for (const node of mountedNodes) {
         bookReadBannerWireEvents(node, { opts });
       }
