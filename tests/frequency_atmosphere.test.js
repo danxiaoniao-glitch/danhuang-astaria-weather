@@ -14,7 +14,7 @@ function weatherCatalog(...enabled) {
   for (const e of enabled) (enabledByTier[e.tier] ??= []).push(e);
   return { enabled, enabledByTier, byName: Object.fromEntries(enabled.map(e => [e.name, e])) };
 }
-const fixture = { worldTime: '488年3月1日 04:30', worldLocation: '奥古斯提姆-红丘省', seed: 'freq-11',
+const fixture = { worldTime: '488年3月1日 04:30', worldLocation: '奥古斯提姆-红丘省', seed: 'freq-5',
   auditInjection: true, loreCatalog: weatherCatalog(macro, micro) };
 const base = computeWorldWeather(fixture);
 const catalog = { all: parsePhenomenaEntries(['晨钟甲', '晨钟乙'].map((name, uid) => ({
@@ -71,11 +71,11 @@ test('weatherMax counts hits, not attempts; forecast and live slots apply the sa
   assert.equal(one.localSurprise, null);
   assert.deepEqual(one.currentRegion.candidates.map(c => c.name), [macro.name]);
   assert.deepEqual(one.auditDraws.find(d => d.channel === 'local').candidates, []);
-  const fallback = computeWorldWeather({ ...fixture, seed: 'freq-5', frequency });
+  const fallback = computeWorldWeather({ ...fixture, seed: 'freq-26', frequency });
   assert.equal(fallback.currentRegion.special, null);
   assert.equal(fallback.localSurprise.name, micro.name);
   for (const weatherMax of [0, 1, 2]) {
-    const params = { ...fixture, seed: 'freq-1', frequency: { ...frequency, weatherMax } };
+    const params = { ...fixture, seed: 'freq-8', frequency: { ...frequency, weatherMax } };
     const { forecastNext } = computeWorldWeather(params);
     assert.ok(forecastNext.length);
     for (const row of forecastNext) {

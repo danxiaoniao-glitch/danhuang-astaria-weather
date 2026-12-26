@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-0fd3d8af';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-523b49d5';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -3095,6 +3095,11 @@ function periodIndex(periodId) {
   return idx >= 0 ? idx : 1;
 }
 
+function calendarTotalSlots(totalDays, hour, pIdx) {
+  const slotDays = Number.isFinite(hour) && hour < 5 ? totalDays - 1 : totalDays;
+  return slotDays * 4 + pIdx;
+}
+
 /**
  * Parse Astaria world time string, e.g. "复兴纪元488年-3月-15日-星期一-14:00".
  * Supports 30-day canonical months and safely clamps/tolerates day=31 if AI writes Gregorian days.
@@ -3143,7 +3148,7 @@ function parseWorldTime(raw) {
   const totalDays = (year - 1) * 360 + dayOfYear;
   const periodId = periodFromHour(hour);
   const pIdx = periodIndex(periodId);
-  const totalSlots = totalDays * 4 + pIdx;
+  const totalSlots = calendarTotalSlots(totalDays, hour, pIdx);
   if(!Number.isSafeInteger(totalSlots))return null;
   const weekdayChar=clock[1]==='天'?'日':clock[1]||WEEKDAYS[totalDays % 7];
 
@@ -3224,7 +3229,7 @@ function addDays(parsed, deltaDays) {
     festival: FESTIVALS[`${month}-${day}`] || '',
     dayOfYear: rem,
     totalDays: targetTotalDays,
-    totalSlots: targetTotalDays * 4 + parsed.periodIndex
+    totalSlots: calendarTotalSlots(targetTotalDays, parsed.hour, parsed.periodIndex)
   };
 }
 
@@ -7985,11 +7990,13 @@ function envProjectOffsets(seed, region, targetDt, tempOff, moistOff, magicOff, 
 
 
 function pickBaseWeather(seed, region, dt, axes, opts) {
+  const slotDt = Number.isFinite(dt?.hour) && dt.hour < 5 && Number.isSafeInteger(dt.totalDays) && Number.isSafeInteger(dt.totalSlots)
+    ? dateFromTotalSlots(dt, dt.totalSlots) : dt;
   const eternalNight = Boolean(opts && opts.eternalNight);
-  const r = rand01(`${seed}|${region.id}|${dt.totalSlots}|base`);
-  const whiteNight = !eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night' &&
+  const r = rand01(`${seed}|${region.id}|${slotDt.totalSlots}|base`);
+  const whiteNight = !eternalNight && (slotDt.month === 5 || slotDt.month === 6) && slotDt.periodId === 'night' &&
     Boolean((opts && opts.whiteNight) || region.whiteNightRegion);
-  const isNight = !whiteNight && (dt.periodId === 'night' || eternalNight);
+  const isNight = !whiteNight && (slotDt.periodId === 'night' || eternalNight);
 
   const wrapEternal = (res) => {
     if (Math.abs(axes.anomalies?.wind || 0) >= 15 && ['cloudy', 'clear'].includes(res.kind) && r < 0.5) res = { ...res, label: '起风', kind: 'wind', icon: 'wind' };
@@ -8021,7 +8028,7 @@ function pickBaseWeather(seed, region, dt, axes, opts) {
   };
 
   // Hard law 1: Storm Desert 5-day guaranteed rain
-  if (region.fiveDayRainRule && dt.totalDays % 5 === 4 && (dt.periodId === 'noon' || dt.periodId === 'dusk')) {
+  if (region.fiveDayRainRule && slotDt.totalDays % 5 === 4 && (slotDt.periodId === 'noon' || slotDt.periodId === 'dusk')) {
     return wrapEternal({
       label: r < 0.5 ? '阵雨' : '细雨',
       kind: 'rain',
@@ -8073,7 +8080,7 @@ function pickBaseWeather(seed, region, dt, axes, opts) {
   if (m < 74) return wrapEternal({ label: r < 0.5 ? '起风' : '毛毛雨', kind: r < 0.5 ? 'wind' : 'rain_light', icon: r < 0.5 ? 'wind' : 'rain', justCleared });
   if (m < 84) return wrapEternal({ label: r < 0.5 ? '细雨' : '阵雨', kind: 'rain', icon: 'rain', justCleared });
   if (m < 92) return wrapEternal({ label: '大雨', kind: 'storm', icon: 'rain', justCleared });
-  return wrapEternal({ label: r < 0.45 && dt.seasonIndex === 1 ? '雷暴' : '暴雨', kind: 'storm', icon: dt.seasonIndex === 1 ? 'thunder' : 'rain', justCleared });
+  return wrapEternal({ label: r < 0.45 && slotDt.seasonIndex === 1 ? '雷暴' : '暴雨', kind: 'storm', icon: slotDt.seasonIndex === 1 ? 'thunder' : 'rain', justCleared });
 }
 
 
@@ -8165,9 +8172,10 @@ function envIsolatedSkyWeather(){return {kind:'special',icon:'celestial',label:'
 function buildRegionSchedule(opts) {
   const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight, siteCelestial, isolatedSky, simulationVersion } = opts;
   const forecastCelestial = {isArctic:Boolean(subWhiteNight||region.id==='exile_frozen'),eternalNight,...siteCelestial};
-  const dayStartSlot = parsed.totalDays * 4;
+  const dayStartSlot = Number.isSafeInteger(parsed.totalSlots) ? Math.floor(parsed.totalSlots / 4) * 4 : parsed.totalDays * 4;
+  const lastScheduleSlot = (parsed.totalDays + 2) * 4 + 1;
   const axesOpts = { eternalNight, axisBias, extension, worldSeed, subRegionId, simulationVersion };
-  const daily = simulationVersion===3 ? simulateRegionAxesRange(seedScope,region,parsed,dayStartSlot,dayStartSlot+9,axesOpts) : null;
+  const daily = simulationVersion===3 ? simulateRegionAxesRange(seedScope,region,parsed,dayStartSlot,lastScheduleSlot,axesOpts) : null;
   const readSlot = totalSlots => {
     const time = dateFromTotalSlots(parsed, totalSlots);
     const axes = daily?.[totalSlots-dayStartSlot] ?? simulateRegionAxes(seedScope, region, parsed, totalSlots, axesOpts);
@@ -8177,7 +8185,7 @@ function buildRegionSchedule(opts) {
   const todaySlots = PERIODS.map((_, idx) => readSlot(dayStartSlot + idx));
   const todayPeriods = todaySlots.map(({ time, axes: ax, weather: bw }) => {
     const p = PERIODS[time.periodIndex];
-    const isCur = time.periodIndex === parsed.periodIndex;
+    const isCur = parsed.periodIndex != null ? time.periodIndex === parsed.periodIndex : time.periodId === parsed.periodId;
     return {
       periodId: p.id,
       periodLabel: p.label,
@@ -8264,7 +8272,8 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
   const subSeed = `${seed}|${sr.id}`, siteRegion=effGeoRegionForSite(reg,sr);
   const axisOpts = { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id, simulationVersion };
   const axes = simulateRegionAxes(subSeed, siteRegion, parsed, parsed.totalSlots, axisOpts);
-  const prevDayAxes = simulateRegionAxes(subSeed, siteRegion, parsed, Math.max(0, parsed.totalSlots - 4), axisOpts);
+  const prevSlot = parsed.totalSlots < 0 ? parsed.totalSlots - 4 : Math.max(0, parsed.totalSlots - 4);
+  const prevDayAxes = simulateRegionAxes(subSeed, siteRegion, parsed, prevSlot, axisOpts);
   axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
   axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
   axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
@@ -13179,7 +13188,8 @@ function computeWorldWeather(params) {
     const seedScope = repSub ? `${seed}|${repSub.id}` : seed;
     const axes = repSub ? repSub.axes : simulateRegionAxes(seedScope, region, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
     if (axes.dTemp == null) {
-      const prevDayAxes = simulateRegionAxes(seedScope, region, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
+      const prevSlot = parsed.totalSlots < 0 ? parsed.totalSlots - 4 : Math.max(0, parsed.totalSlots - 4);
+      const prevDayAxes = simulateRegionAxes(seedScope, region, parsed, prevSlot, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
       axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
       axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
       axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;

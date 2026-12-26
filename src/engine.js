@@ -644,7 +644,8 @@ function computeWorldWeather(params) {
     const seedScope = repSub ? `${seed}|${repSub.id}` : seed;
     const axes = repSub ? repSub.axes : simulateRegionAxes(seedScope, region, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
     if (axes.dTemp == null) {
-      const prevDayAxes = simulateRegionAxes(seedScope, region, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
+      const prevSlot = parsed.totalSlots < 0 ? parsed.totalSlots - 4 : Math.max(0, parsed.totalSlots - 4);
+      const prevDayAxes = simulateRegionAxes(seedScope, region, parsed, prevSlot, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
       axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
       axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
       axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;

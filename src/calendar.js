@@ -23,6 +23,11 @@ function periodIndex(periodId) {
   return idx >= 0 ? idx : 1;
 }
 
+function calendarTotalSlots(totalDays, hour, pIdx) {
+  const slotDays = Number.isFinite(hour) && hour < 5 ? totalDays - 1 : totalDays;
+  return slotDays * 4 + pIdx;
+}
+
 /**
  * Parse Astaria world time string, e.g. "复兴纪元488年-3月-15日-星期一-14:00".
  * Supports 30-day canonical months and safely clamps/tolerates day=31 if AI writes Gregorian days.
@@ -71,7 +76,7 @@ function parseWorldTime(raw) {
   const totalDays = (year - 1) * 360 + dayOfYear;
   const periodId = periodFromHour(hour);
   const pIdx = periodIndex(periodId);
-  const totalSlots = totalDays * 4 + pIdx;
+  const totalSlots = calendarTotalSlots(totalDays, hour, pIdx);
   if(!Number.isSafeInteger(totalSlots))return null;
   const weekdayChar=clock[1]==='天'?'日':clock[1]||WEEKDAYS[totalDays % 7];
 
@@ -152,7 +157,7 @@ function addDays(parsed, deltaDays) {
     festival: FESTIVALS[`${month}-${day}`] || '',
     dayOfYear: rem,
     totalDays: targetTotalDays,
-    totalSlots: targetTotalDays * 4 + parsed.periodIndex
+    totalSlots: calendarTotalSlots(targetTotalDays, parsed.hour, parsed.periodIndex)
   };
 }
 
