@@ -42,7 +42,7 @@
 
 ## 2. 全量后端模块清单（共 61 个源文件，按构建分层归类）
 
-> **全仓文件盘点核对**：`src/` 共 **141** 个 `.js` 文件 = **61** 个后端文件（9 个 `src/catalog/*.js` + 52 个非 UI 后端 `src/*.js`）+ **80** 个前端文件（77 个正式包模块 + 3 个开发版专属套索模块）。行数按物理行计，末行无换行符也计一行。`build.js` 按拓扑顺序平铺拼装，玩家版 138 个模块，开发版 141 个模块。
+> **全仓文件盘点核对**：`src/` 共 **143** 个 `.js` 文件 = **61** 个后端文件（9 个 `src/catalog/*.js` + 52 个非 UI 后端 `src/*.js`）+ **82** 个前端文件（79 个正式包模块 + 3 个开发版专属套索模块）。行数按物理行计，末行无换行符也计一行。`build.js` 按拓扑顺序平铺拼装，玩家版 140 个模块，开发版 143 个模块。
 
 ### 2.1 SSOT 静态目录层（`src/catalog/`，9 文件）
 | 文件路径 | 行数 | 核心职责与导出 |
@@ -291,7 +291,9 @@
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 
 当前 `v2.2.4` 实际对外暴露 **9 个顶层命名空间**：
-1. `store`（`turnRuntimeActions.js:316`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
+1. `store`（`turnRuntimeActions.js:328`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
+   - 总控 `masterFrequencyUnit.js` 读取 `getTriggerFrequencySummary()` 的 `config / caps / quota / passiveCooldownTurns / lastEvaluation`，按 `frequency / snapshot / wakeQuota` 更新。天象分区概率来自 `getSnapshot().currentRegion.candidates`，魔物门槛为百分数，植物与现象为 0–1，待机不伪造概率。7 个倍率与 8 个随机上限使用 `setTriggerFrequencyConfig`，蓝灯总量、分域及伴生沿用 `setWakeQuotaConfig` 的显式保存。委托辅助只说明当前是否暂停，不读取或持久化请求闭包中的发布人。
+   - `patchPrefs` 仅改 `disclosureCardsEnabled / disclosureCardsMax`（默认开启、每轮 2 张，范围 1–6）时只刷新正文。四类卡共享逐楼 DOM 显示上限，不影响实际投递、图鉴披露、书架回放或回滚。正文书架和展卷仅消费当楼 `item.imageUrl`，主题与加载失败占位由 UI 处理，不向账本增加字段。
 2. `domains`（`turnRuntimeOperations.js:131`）：领域列表、评估状态 `getEvaluatedState`、`triggerNearInspection` 等
 3. `pool`（`codexPresentationService.js:160`）：条目权重模式（`normal / up / down`）与静默开关读写
 4. `codex`（`codexPresentationService.js:257`）：`getDomainCodex`（含 `sectionFloors` / `imageUnmasked`）、手动补录/撤回、次轮提示队列；`getBookShopIntent / queueBookShopIntent / clearBookShopIntent` 管理独立于手账的购书/追刊/拾取次轮意图；`getFloorBookShelf / resolveFloorBookReadItems` 提供当楼 `<world_book_shelf>` 与 `<world_book_read>` 防剧透白名单解析；`codex.memo` 暴露手账读写、贴纸、归档与跨档同步薄 API，前端 `memoBook.js` 不直连 `memoStorage`
@@ -332,14 +334,14 @@
 - 仓库根目录保留 **3 件正式镜像**（`astaria-weather.bundle.js`、`阿斯塔利亚 · 世界.json`、`version.json`），清理根目录多余的开发版/云端加载器副本，并以 `cmp -s` 校验三对文件逐字节一致。
 
 ### 5.2 四套核心测试入口
-`tests/` 共 104 个文件（98 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。固定 v2.1.4 数量和条目内容的用例从 Git 读取 `c29ff3d` 原书，委托与街道回归直接读取工作区世界书。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
+`tests/` 共 105 个文件（99 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。固定 v2.1.4 数量和条目内容的用例从 Git 读取 `c29ff3d` 原书，委托与街道回归直接读取工作区世界书。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
 ```bash
 node --test tests/*.test.js
 node tests/run_tests.js
 node tests/ui_units_registry.test.js
 node tests/creature-fragment-prompts.js
 ```
-（注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 92 个 `*.test.js` 模块级与回归契约测试，含全仓零死导出门禁。）
+（注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 99 个 `*.test.js` 模块级与回归契约测试，含全仓零死导出门禁。）
 
 ### 5.3 读路径缓存与快照复用（回归见 `tests/perf_map_weather_opt.test.js`）
 - **`STATE.lastSnapshot` 是深度冻结 DTO**：`runSyncLatest` 以 `domainFrozenDto(turn.snap)` 落库，因此 `api.store.getSnapshot()` 经 `wrapMethods` 的二次 `domainFrozenDto` 时命中 `DOMAIN_FROZEN_DTO_SET` 零拷贝返回同一对象，不再每次深拷贝整份大陆快照。

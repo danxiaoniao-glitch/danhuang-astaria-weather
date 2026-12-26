@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-4cfb5780';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-6c4f502f';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -27414,7 +27414,14 @@ function saveUiPrefs(host, UI) {
   try {
     const st = getUiStorage(host);
     if (!st) return;
+    // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文偏好。
+    let disclosure = {};
+    try {
+      const { disclosureCardsEnabled, disclosureCardsMax } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
+      disclosure = { disclosureCardsEnabled, disclosureCardsMax };
+    } catch { /* 损坏的旧布局不阻止写入 */ }
     st.setItem(PREFS_KEY, JSON.stringify({
+      ...disclosure,
       prefsVer: '1.6.3', iconMode: UI.iconMode, fbookStyle: UI.fbookStyle || 'tome', fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
       astroCollapsed: UI.astroCollapsed, candsCollapsed: UI.candsCollapsed, showCornerBadge: UI.showCornerBadge,
       markerOpacity: UI.markerOpacity, cardWidth: UI.cardWidth, cardMaxHeightPct: UI.cardMaxHeightPct,
@@ -30708,6 +30715,59 @@ function getAwBaseAndCommonCss() {
     `;
 }
 
+// 同一套纸面令牌：图鉴与独立聊天文档分别传入自己的根选择器。
+function getAwBookThemeCss(scope) {
+  return `
+      ${scope}[data-aw-book-theme="journal"] {
+        --aw-book-page-bg: var(--aw-host-card-bg, #faf5ea);
+        --aw-book-page-deep: var(--aw-host-page-deep, #f3ead7);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #2d241d), var(--aw-host-jacket-lo, #1f1914));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #2d241d);
+        --aw-book-brass: var(--aw-host-brass, #9a7438);
+        --aw-book-brass-light: var(--aw-host-brass-light, #c4a062);
+        --aw-book-ink: var(--aw-host-ink, #2b2117);
+        --aw-book-muted: var(--aw-host-muted, #6f5d47);
+        --aw-book-line: var(--aw-host-line, rgba(154, 116, 56, 0.34));
+        --aw-book-spine-opacity: 0.72;
+      }
+      ${scope}[data-aw-book-theme="parchment"] {
+        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f4ead4) 92%, #c29a58);
+        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #eadcc0) 88%, #c29a58);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #36281c), var(--aw-host-jacket-lo, #261b12));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #36281c);
+        --aw-book-brass: var(--aw-host-brass, #8f652c);
+        --aw-book-brass-light: var(--aw-host-brass-light, #c29a58);
+        --aw-book-ink: var(--aw-host-ink, #302317);
+        --aw-book-muted: var(--aw-host-muted, #725c3f);
+        --aw-book-line: var(--aw-host-line, rgba(143, 101, 44, 0.36));
+        --aw-book-spine-opacity: 0.82;
+      }
+      ${scope}[data-aw-book-theme="archive"] {
+        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f5f6f8) 94%, #64748b);
+        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #e7ebef) 90%, #64748b);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #1e2630), var(--aw-host-jacket-lo, #141a21));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #1e2630);
+        --aw-book-brass: var(--aw-host-brass, #49657a);
+        --aw-book-brass-light: var(--aw-host-brass-light, #89a2b5);
+        --aw-book-ink: var(--aw-host-ink, #202a33);
+        --aw-book-muted: var(--aw-host-muted, #586a78);
+        --aw-book-line: var(--aw-host-line, rgba(73, 101, 122, 0.32));
+        --aw-book-spine-opacity: 0.56;
+      }
+      ${scope}[data-aw-book-theme="minimal"] {
+        --aw-book-page-bg: var(--aw-host-card-bg, #fcfaf5);
+        --aw-book-page-deep: var(--aw-host-page-deep, #f3efe6);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #f7f2e8), var(--aw-host-jacket-lo, #e8dfcf));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #d8c7a8);
+        --aw-book-brass: var(--aw-host-brass, #6e5d49);
+        --aw-book-brass-light: var(--aw-host-brass-light, #a9987f);
+        --aw-book-ink: var(--aw-host-ink, #29241d);
+        --aw-book-muted: var(--aw-host-muted, #716455);
+        --aw-book-line: var(--aw-host-line, rgba(110, 93, 73, 0.24));
+        --aw-book-spine-opacity: 0.22;
+      }`;
+}
+
 // ---- ui/styles/mapHudStyles.js ----
 // Map Overlay, Toolbar, Badges, Astro Bar, Corner Popovers, Detail Card, HUD Layout Editor & Changelog Modal styles.
 
@@ -31735,54 +31795,7 @@ function getAwCodexCss() {
       }
       .aw-codex-reader > * { flex-shrink: 0; }
 
-      #__aw_codex_modal__[data-aw-book-theme="journal"] {
-        --aw-book-page-bg: var(--aw-host-card-bg, #faf5ea);
-        --aw-book-page-deep: var(--aw-host-page-deep, #f3ead7);
-        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #2d241d), var(--aw-host-jacket-lo, #1f1914));
-        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #2d241d);
-        --aw-book-brass: var(--aw-host-brass, #9a7438);
-        --aw-book-brass-light: var(--aw-host-brass-light, #c4a062);
-        --aw-book-ink: var(--aw-host-ink, #2b2117);
-        --aw-book-muted: var(--aw-host-muted, #6f5d47);
-        --aw-book-line: var(--aw-host-line, rgba(154, 116, 56, 0.34));
-        --aw-book-spine-opacity: 0.72;
-      }
-      #__aw_codex_modal__[data-aw-book-theme="parchment"] {
-        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f4ead4) 92%, #c29a58);
-        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #eadcc0) 88%, #c29a58);
-        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #36281c), var(--aw-host-jacket-lo, #261b12));
-        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #36281c);
-        --aw-book-brass: var(--aw-host-brass, #8f652c);
-        --aw-book-brass-light: var(--aw-host-brass-light, #c29a58);
-        --aw-book-ink: var(--aw-host-ink, #302317);
-        --aw-book-muted: var(--aw-host-muted, #725c3f);
-        --aw-book-line: var(--aw-host-line, rgba(143, 101, 44, 0.36));
-        --aw-book-spine-opacity: 0.82;
-      }
-      #__aw_codex_modal__[data-aw-book-theme="archive"] {
-        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f5f6f8) 94%, #64748b);
-        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #e7ebef) 90%, #64748b);
-        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #1e2630), var(--aw-host-jacket-lo, #141a21));
-        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #1e2630);
-        --aw-book-brass: var(--aw-host-brass, #49657a);
-        --aw-book-brass-light: var(--aw-host-brass-light, #89a2b5);
-        --aw-book-ink: var(--aw-host-ink, #202a33);
-        --aw-book-muted: var(--aw-host-muted, #586a78);
-        --aw-book-line: var(--aw-host-line, rgba(73, 101, 122, 0.32));
-        --aw-book-spine-opacity: 0.56;
-      }
-      #__aw_codex_modal__[data-aw-book-theme="minimal"] {
-        --aw-book-page-bg: var(--aw-host-card-bg, #fcfaf5);
-        --aw-book-page-deep: var(--aw-host-page-deep, #f3efe6);
-        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #f7f2e8), var(--aw-host-jacket-lo, #e8dfcf));
-        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #d8c7a8);
-        --aw-book-brass: var(--aw-host-brass, #6e5d49);
-        --aw-book-brass-light: var(--aw-host-brass-light, #a9987f);
-        --aw-book-ink: var(--aw-host-ink, #29241d);
-        --aw-book-muted: var(--aw-host-muted, #716455);
-        --aw-book-line: var(--aw-host-line, rgba(110, 93, 73, 0.24));
-        --aw-book-spine-opacity: 0.22;
-      }
+      ${getAwBookThemeCss('#__aw_codex_modal__')}
 
       .aw-book-case {
         grid-column: 1; grid-row: 1; position: relative; min-width: 0; min-height: 0;
@@ -33086,6 +33099,68 @@ function getAwCodexCss() {
       }`;
 }
 
+// ---- ui/styles/masterFrequencyStyles.js ----
+function getAwMasterFrequencyCss() {
+  const S = '#__aw_codex_modal__ .aw-master-grid';
+  return `
+    ${S} .aw-mf-display { flex-direction: column; align-items: stretch; gap: 2px; }
+    ${S} .aw-mf-presets { padding-bottom: 5px; }
+    ${S} .aw-mf-line, ${S} .aw-mf-buttons {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 4px 8px; min-width: 0; color: var(--aw-book-ink);
+    }
+    ${S} .aw-mf-buttons { justify-content: flex-start; gap: 4px; margin-top: 5px; }
+    ${S} .aw-mf-buttons .aw-chip { padding-inline: 7px; min-height: 24px; font-variant-numeric: tabular-nums; }
+    ${S} .aw-mf-fold, ${S} .aw-mf-note, ${S} .aw-mf-status, ${S} .aw-mf-range {
+      min-width: 0; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.7;
+      color: var(--aw-book-ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+    }
+    ${S} .aw-mf-note, ${S} .aw-mf-track .aw-mf-line > span { color: var(--aw-book-muted); }
+    ${S} .aw-mf-status:empty { display: none; }
+    ${S} .aw-mf-status { font-weight: 600; }
+    ${S} [data-aw-master-card="advanced"] details > summary, ${S} .aw-mf-commission > summary {
+      cursor: pointer; user-select: none; padding-block: 4px; color: var(--aw-book-ink);
+      font: 600 calc(12px * var(--aw-font-scale, 1))/1.55 "Noto Serif SC", "Microsoft YaHei", serif;
+      opacity: 1; overflow-wrap: anywhere;
+    }
+    ${S} [data-aw-master-card="advanced"] details > summary::marker, ${S} .aw-mf-commission > summary::marker { color: var(--aw-book-brass); }
+    ${S} .aw-mf-fold > summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+    ${S} .aw-mf-fold:not([open]) > .aw-mf-paper { display: none; }
+    ${S} .aw-mf-paper {
+      margin: 4px 0 6px 4px; padding: 0 0 0 10px; border-left: 2px solid var(--aw-book-brass);
+      background: transparent; min-width: 0;
+    }
+    ${S} .aw-mf-track, ${S} .aw-mf-material, ${S} .aw-mf-quota-fields {
+      border-top: 1px dotted var(--aw-book-line); margin-top: 5px; padding-top: 5px;
+    }
+    ${S} .aw-mf-track strong, ${S} .aw-mf-commission strong {
+      font: 700 calc(12px * var(--aw-font-scale, 1))/1.7 "Noto Serif SC", "Microsoft YaHei", serif;
+    }
+    ${S} [data-aw-frequency-reset] { margin-top: 6px; }
+    ${S} .aw-mf-range {
+      display: grid; grid-template-columns: minmax(0, 7em) minmax(52px, 1fr) 3.5em;
+      align-items: center; gap: 6px; margin: 0; padding: 0; cursor: pointer;
+    }
+    ${S} .aw-mf-range output { text-align: right; font-weight: 600; color: var(--aw-book-ink); }
+    ${S} .aw-mf-range input[type="range"] {
+      appearance: auto; width: 100%; min-width: 0; height: 26px; margin: 0; padding: 0;
+      border: none; box-shadow: none; background: transparent; accent-color: var(--aw-book-brass);
+      cursor: pointer; touch-action: pan-y;
+    }
+    ${S} .aw-mf-range input:disabled { opacity: .55; cursor: default; }
+    ${S} :is(.aw-mf-fold, .aw-mf-display, .aw-mf-presets) :is(input, button, summary):focus-visible {
+      outline: 2px solid var(--aw-book-brass); outline-offset: 1px;
+    }
+    ${S} .aw-mf-quota-fields { display: grid; gap: 4px; margin-bottom: 6px; }
+    ${S} .aw-mf-quota-fields input.aw-master-input { min-width: 0; max-width: 40%; }
+    ${S} .aw-mf-commission { margin: 0 10px; border-bottom: 1px dotted var(--aw-book-line); padding-bottom: 4px; }
+    ${S} .aw-mf-commission .aw-mf-paper { font-size: calc(12px * var(--aw-font-scale, 1)); }
+    @media (pointer: coarse) {
+      ${S} .aw-mf-range input[type="range"], ${S} .aw-mf-buttons .aw-chip { min-height: 32px; }
+    }
+  `;
+}
+
 // ---- ui/styles/studioStyles.js ----
 // Universal Authoring Studio, Co-creation Covenant & SchemaFormUnit styles.
 
@@ -33401,6 +33476,7 @@ function getAwStudioCss() {
 // ---- ui/styles/textFloatStyles.js ----
 function getAwTextFloatCss() {
   return `
+    ${getAwBookThemeCss(':is(.aw-book-shelf-card, .aw-book-read-banner)')}
     .aw-lore-term {
     border-bottom: 1.5px dashed color-mix(in srgb, var(--theme-primary-bg, #b45309) 72%, transparent); text-decoration: none; cursor: pointer; border-radius: 2px; padding: 0 1px; background: color-mix(in srgb, var(--theme-primary-bg, #d97706) 8%, transparent); box-shadow: 0 1px 0 color-mix(in srgb, var(--theme-primary-bg, #d97706) 22%, transparent); transition: background 0.16s ease, border-color 0.16s ease; }
     .aw-lore-term:hover, .aw-lore-term:focus-visible {
@@ -33550,210 +33626,188 @@ function getAwTextFloatCss() {
     .aw-books-info-banner:hover .aw-books-jump { opacity: 1; color: #f3d79e; }
     @media (prefers-reduced-motion: reduce) { .aw-appear-flipper, .aw-appear-art-img { transition: none !important; } }
 
-    .aw-book-shelf-card {
-      margin: 10px 0 8px;
-      padding: 11px 14px 11px 15px;
-      border-radius: 6px;
-      border: 1px solid rgba(139, 115, 85, 0.34);
-      border-left: 3px solid var(--aw-book-brass, #967238);
-      background: var(--aw-book-paper, #faf5ea);
-      color: var(--aw-book-ink, #2b2117);
-      text-shadow: none;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+    /* A single paper surface for both floor projections; only the book host supplies the palette. */
+    .aw-book-shelf-card, .aw-book-read-banner {
+      --aw-bs-paper: var(--aw-book-page-bg, #faf5ea);
+      --aw-bs-fold: var(--aw-book-page-deep, #f3ead7);
+      --aw-bs-ink: var(--aw-book-ink, #2b2117);
+      --aw-bs-brass: var(--aw-book-brass, #9a7438);
+      --aw-bs-line: var(--aw-book-line, rgba(154,116,56,.34));
+      --aw-bs-note: color-mix(in srgb, var(--aw-book-muted, #6f5d47) 68%, var(--aw-bs-ink));
+      --aw-bs-accent: color-mix(in srgb, var(--aw-bs-brass) 44%, var(--aw-bs-ink));
+      width: min(100%, 720px);
+      margin: 12px auto;
+      padding: 10px 16px;
+      border: 1px solid var(--aw-bs-line);
+      border-left: 2px solid var(--aw-bs-brass);
+      background: linear-gradient(90deg, var(--aw-bs-fold), transparent 16px), var(--aw-bs-paper);
+      color: var(--aw-bs-ink);
       font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
-      line-height: 1.65;
+      font-size: calc(13px * var(--aw-font-scale, 1));
+      line-height: 1.6;
+      text-align: start;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-rendering: auto;
+    }
+    :is(.aw-book-shelf-card, .aw-book-read-banner), :is(.aw-book-shelf-card, .aw-book-read-banner) * {
       box-sizing: border-box;
+      min-width: 0;
+      text-shadow: none !important;
     }
-    .aw-book-shelf-card * {
-      text-shadow: none;
+    :is(.aw-book-shelf-card, .aw-book-read-banner) .aw-icon-svg { flex: none; }
+    .aw-book-cover {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      aspect-ratio: 5 / 7;
+      color: var(--aw-bs-accent);
+      background: var(--aw-bs-fold);
+      border: 1px solid var(--aw-bs-line);
+      border-radius: 2px 4px 4px 2px;
+      box-shadow: inset 3px 0 var(--aw-bs-line), 1px 2px 3px var(--aw-bs-line);
+      overflow: hidden;
+      pointer-events: none;
     }
+    .aw-book-cover::after {
+      content: "";
+      position: absolute;
+      inset: 4px 3px 4px 6px;
+      border-block: 1px solid var(--aw-bs-line);
+    }
+    .aw-book-cover[data-aw-cover-state="ready"] svg,
+    .aw-book-cover[data-aw-cover-state="ready"]::after { display: none; }
+    .aw-book-cover img.aw-book-cover-img {
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
+      max-height: none !important;
+      margin: 0 !important;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      object-fit: cover;
+      visibility: hidden;
+    }
+    .aw-book-cover[data-aw-cover-state="ready"] img.aw-book-cover-img { visibility: visible; }
     .aw-bs-card-head {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding-bottom: 6px;
-      margin-bottom: 6px;
-      border-bottom: 1px dotted rgba(150, 114, 56, 0.42);
+      flex-wrap: wrap;
+      gap: 2px 8px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--aw-bs-line);
     }
     .aw-bs-card-head-title {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
-      font-size: calc(13px * var(--aw-font-scale, 1));
-      font-weight: 700;
-      color: var(--aw-book-ink, #2b2117);
+      color: var(--aw-bs-accent);
     }
-    .aw-bs-card-head-meta {
-      font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--aw-book-muted, #6f5d47);
-      white-space: nowrap;
-    }
-    .aw-bs-card-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
+    .aw-bs-card-head-meta { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
     .aw-bs-card-row {
-      padding-top: 7px;
-      border-top: 1px dotted rgba(139, 115, 85, 0.3);
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      column-gap: 12px;
+      align-items: start;
+      padding-block: 10px;
     }
-    .aw-bs-card-row:first-child {
-      padding-top: 0;
-      border-top: none;
-    }
-    .aw-bs-card-row-top {
+    .aw-bs-card-row + .aw-bs-card-row { border-top: 1px dotted var(--aw-bs-line); }
+    .aw-bs-card-row:last-child { padding-bottom: 0; }
+    .aw-bs-card-row .aw-book-cover { grid-row: 1 / span 3; }
+    .aw-bs-card-row-top, .aw-br-banner-main {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
+      align-items: baseline;
+      gap: 2px 8px;
     }
-    .aw-bs-card-title {
-      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
-      font-size: calc(12.5px * var(--aw-font-scale, 1));
+    .aw-bs-card-head-title, .aw-bs-card-title, .aw-br-banner-title {
+      font-family: var(--aw-font-serif, "Songti SC", "STSong", "SimSun", serif);
+      font-size: calc(15px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: var(--aw-book-ink, #2b2117);
+      line-height: 1.5;
     }
-    .aw-bs-card-binding {
-      font-size: calc(10.5px * var(--aw-font-scale, 1));
-      color: var(--aw-book-muted, #6f5d47);
+    .aw-bs-card-head-meta, .aw-bs-card-binding, .aw-bs-card-badge, .aw-br-banner-meta {
+      font-size: calc(12px * var(--aw-font-scale, 1));
+      color: var(--aw-bs-note);
     }
-    .aw-bs-card-badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 1px 6px;
-      border-radius: 3px;
-      font-size: calc(10px * var(--aw-font-scale, 1));
-      border: 1px solid rgba(150, 114, 56, 0.48);
-      color: #7a5822;
-      background: rgba(150, 114, 56, 0.1);
-    }
-    .aw-bs-card-badge--fresh {
+    .aw-bs-card-badge--fresh, .aw-br-banner-seal {
+      color: var(--aw-bs-accent);
+      font-size: calc(12px * var(--aw-font-scale, 1));
       font-weight: 700;
-      border-color: var(--aw-book-brass, #967238);
-      color: #6b4914;
-      background: rgba(150, 114, 56, 0.18);
     }
-    .aw-bs-card-badge--pending {
-      opacity: 0.85;
-    }
-    .aw-bs-card-summary {
-      margin-top: 3px;
-      font-size: calc(11.5px * var(--aw-font-scale, 1));
-      color: #5c4935;
-      line-height: 1.62;
-    }
+    .aw-bs-card-summary { margin-top: 3px; line-height: 1.7; }
     .aw-bs-card-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 8px;
       margin-top: 6px;
     }
-    .aw-bs-card-btn {
+    .aw-book-shelf-card .aw-bs-card-btn {
+      appearance: none;
       display: inline-flex;
       align-items: center;
-      gap: 4px;
-      padding: 3px 9px;
-      border-radius: 4px;
-      border: 1px solid rgba(150, 114, 56, 0.58);
-      background: rgba(255, 252, 245, 0.72);
-      color: var(--aw-book-ink, #2b2117);
-      font-size: calc(11px * var(--aw-font-scale, 1));
-      line-height: 1.35;
-      cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease;
-    }
-    .aw-bs-card-btn:hover {
-      background: rgba(150, 114, 56, 0.14);
-      border-color: var(--aw-book-brass, #967238);
-    }
-    .aw-bs-card-btn.is-active {
-      background: rgba(150, 114, 56, 0.22);
-      border-color: var(--aw-book-brass, #967238);
-      font-weight: 600;
-    }
-    .aw-bs-card-btn--codex {
-      border-style: dotted;
-      color: #5c4935;
-    }
-
-    .aw-book-read-banner {
-      box-sizing: border-box;
-      width: 100%;
-      margin: 8px 0 6px;
-      padding: 7px 12px 7px 13px;
-      border-radius: 5px;
-      border: 1px solid rgba(139, 115, 85, 0.36);
-      border-left: 3px solid var(--aw-book-brass, #967238);
-      background: var(--aw-book-paper, #faf5ea);
-      color: var(--aw-book-ink, #2b2117);
-      text-shadow: none;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
-      font-family: var(--aw-font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
-      line-height: 1.5;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      cursor: pointer;
-      user-select: none;
-      transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
-    }
-    .aw-book-read-banner * {
-      text-shadow: none;
-    }
-    .aw-book-read-banner:hover,
-    .aw-book-read-banner:focus-visible {
-      border-color: var(--aw-book-brass, #967238);
-      background: #f6eedf;
-      box-shadow: 0 3px 11px rgba(0, 0, 0, 0.18);
-      outline: none;
-    }
-    .aw-br-banner-main {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      min-width: 0;
-      flex: 1 1 auto;
-    }
-    .aw-br-banner-seal {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      flex: 0 0 auto;
-      padding: 1px 7px;
+      justify-content: center;
+      gap: 5px;
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      min-height: 30px;
+      margin: 0;
+      padding: 4px 10px;
       border-radius: 3px;
-      border: 1px solid rgba(150, 114, 56, 0.45);
-      background: rgba(150, 114, 56, 0.12);
-      color: #6b4914;
-      font-size: calc(10.5px * var(--aw-font-scale, 1));
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      white-space: nowrap;
+      border: 1px solid var(--aw-bs-line);
+      background: var(--aw-bs-fold);
+      color: var(--aw-bs-ink);
+      box-shadow: none;
+      font-family: inherit;
+      font-size: calc(12px * var(--aw-font-scale, 1));
+      line-height: 1.5;
+      white-space: normal;
+      cursor: pointer;
     }
-    .aw-br-banner-title {
-      font-family: var(--aw-font-serif, "Songti SC", "STSong", serif);
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--aw-book-ink, #2b2117);
-      overflow-wrap: anywhere;
+    .aw-book-shelf-card .aw-bs-card-btn--codex {
+      background: transparent;
+      border-color: transparent;
+      color: var(--aw-bs-accent);
     }
-    .aw-br-banner-meta {
-      font-size: calc(11px * var(--aw-font-scale, 1));
-      color: var(--aw-book-muted, #6f5d47);
-      overflow-wrap: anywhere;
+    .aw-book-shelf-card .aw-bs-card-btn:hover, .aw-book-shelf-card .aw-bs-card-btn.is-active {
+      background: color-mix(in srgb, var(--aw-bs-brass) 14%, var(--aw-bs-paper));
+      border-color: var(--aw-bs-brass);
     }
+    .aw-book-shelf-card .aw-bs-card-btn.is-active { font-weight: 700; }
+    .aw-book-read-banner {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 4px 12px;
+      cursor: pointer;
+    }
+    .aw-book-read-banner .aw-book-cover { width: 38px; }
+    .aw-br-banner-title { flex-basis: 100%; }
     .aw-br-banner-cta {
-      flex: 0 0 auto;
-      font-size: calc(11px * var(--aw-font-scale, 1));
+      color: var(--aw-bs-accent);
+      font-size: calc(13px * var(--aw-font-scale, 1));
       font-weight: 700;
-      color: #7a5822;
-      white-space: nowrap;
     }
-    .aw-book-read-banner:hover .aw-br-banner-cta {
-      color: #5a3d10;
+    .aw-book-read-banner:hover { border-color: var(--aw-bs-brass); }
+    .aw-book-read-banner:hover .aw-br-banner-cta { text-decoration: underline; text-underline-offset: 3px; }
+    .aw-book-read-banner:focus-visible, .aw-book-shelf-card .aw-bs-card-btn:focus-visible {
+      outline: 2px solid var(--aw-bs-accent);
+      outline-offset: -2px;
+    }
+    @media (max-width: 560px) {
+      .aw-book-shelf-card, .aw-book-read-banner { padding: 9px 10px; }
+      .aw-bs-card-row { column-gap: 8px; align-items: center; }
+      .aw-bs-card-row .aw-book-cover { grid-row: 1; width: 34px; }
+      .aw-bs-card-title { flex-basis: 100%; }
+      .aw-bs-card-summary, .aw-bs-card-actions { grid-column: 1 / -1; }
+      .aw-book-shelf-card .aw-bs-card-btn { min-height: 36px; }
+      .aw-book-read-banner { grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }
+      .aw-book-read-banner .aw-book-cover { grid-row: 1 / span 2; }
+      .aw-br-banner-cta { justify-self: end; }
     }
 
   `;
@@ -34046,6 +34100,7 @@ function buildCombinedUiStylesheet() {
     getAwBaseAndCommonCss(),
     getAwMapHudCss(),
     getAwCodexCss(),
+    getAwMasterFrequencyCss(),
     getAwStudioCss(),
     getAwTextFloatCss(),
     getAwMemoBookCss()
@@ -35535,7 +35590,9 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
             UI.codexTheme = tid;
             UI.codexStyleMenuOpen = false;
             if (typeof c.savePrefs === 'function') c.savePrefs();
-            if (api && api.store && typeof api.store.patchPrefs === 'function') {
+            if (typeof opts.onModulePrefsChanged === 'function') {
+              opts.onModulePrefsChanged({ codexTheme: tid });
+            } else if (api && api.store && typeof api.store.patchPrefs === 'function') {
               api.store.patchPrefs({ codexTheme: tid });
             }
             triggerRender(true);
@@ -39836,6 +39893,191 @@ function createTokenStatsHelper(ctx) {
     renderTokenStatsBarHtml,
     bindTokenStatsToggle
   };
+}
+
+// ---- ui/units/masterFrequencyUnit.js ----
+// One input per persisted key. Frequency and display changes commit on change;
+// quota controls share the existing revision-checked Save action, never a second writer.
+function masterFrequencyRange(attr, key, label, name, value, min, max, unit = '', disabled = false) {
+  // The rich preset is the only backend value between tenths. Don't let the
+  // browser round 1.35 to 1.4 when opening the panel or editing a different cap.
+  const step = unit === '×' ? (value === 1.35 ? 0.05 : 0.1) : 1;
+  return `<label class="aw-mf-range"><span>${label}</span>
+    <input type="range" min="${min}" max="${max}" step="${step}" ${attr}="${key}" data-aw-master-range="${key}" aria-label="${name}" value="${esc(String(value))}"${disabled ? ' disabled' : ''}>
+    <output data-aw-range-output="${key}">${esc(String(value))}${unit}</output></label>`;
+}
+
+function masterFrequencyPercent(value) {
+  return Number.isFinite(value) ? `${Math.round(value * 10000) / 100}%` : '待演算';
+}
+
+function masterFrequencyWeather(snapshot) {
+  const rows = snapshot?.currentRegion?.candidates;
+  if (!Array.isArray(rows) || snapshot.timeProvisional || snapshot.awaitingWorldTime) return '待演算';
+  // The local plan already accounts for the macro result. Do not add the two
+  // channels together or multiply the engine's published probabilities again.
+  const totals = { macro: 0, local: 0 };
+  for (const row of rows) {
+    if (row.channel !== 'macro' && row.channel !== 'local') continue;
+    if (Number.isFinite(row.probability)) totals[row.channel] += row.probability;
+  }
+  if (rows.some(row => row.tier === 'disaster' && !row.channel)) return '灾厄优先';
+  return `大区 ${masterFrequencyPercent(totals.macro)} · 局地 ${masterFrequencyPercent(totals.local)}`;
+}
+
+function masterFrequencyTracks({ summary, frequency, quota, snapshot, pureChassis, moduleState }) {
+  if (!summary?.caps) return '';
+  const last = summary.lastEvaluation;
+  const cap = (key, label, name) => {
+    const [initial, upper] = summary.caps[key];
+    return masterFrequencyRange('data-aw-frequency-cap', key, label, name, frequency[key] ?? initial, 0, upper);
+  };
+  const mult = (key, name) => masterFrequencyRange('data-aw-frequency-field', key, '倍率', `${name}频率倍率`, frequency[key] ?? 1, 0, 2, '×');
+  const batch = (key, allowed) => !allowed || !frequency[key] ? '关闭' : frequency[key] > 1
+    ? '在上限内增量' : `有候选时保留 ${masterFrequencyPercent(frequency[key])}`;
+  const gate = Number.isFinite(last?.monsterGatePct) ? `${last.monsterGatePct}%` : '待演算';
+  const cooldown = summary.passiveCooldownTurns;
+  const row = (domain, title, cadence, text, controls) => {
+    const status = pureChassis ? '纯底盘已暂停' : moduleState[domain] === false ? '此域已关闭' : text;
+    return `<section class="aw-mf-track" data-aw-frequency-track="${domain}">
+      <div class="aw-mf-line"><strong>${title}</strong><span>${cadence}</span></div>
+      <div class="aw-mf-note">${esc(status)}</div>${controls}</section>`;
+  };
+  return row('weather', '天象', '每天 4 时段', `${masterFrequencyWeather(snapshot)} · 限 1 时大区优先`,
+    mult('weatherFreqMult', '天象') + cap('weatherMax', '每时段上限', '天象每时段上限'))
+    + row('phenology', '现象', '按时段', `本时段触发 ${masterFrequencyPercent(last?.phenologyChance)}`,
+      mult('phenologyFreqMult', '现象') + cap('phenologyMax', '每时段上限', '现象每时段上限'))
+    + row('creature', '魔物', '每回合 · 传闻每 2 日',
+      `野外遭遇 ${gate}${last?.monsterCooldown ? '（冷却中）' : ''} · 伴生共用倍率，每轮至多 ${quota.companionMaxPerTurn} 只`,
+      mult('creatureFreqMult', '魔物野外与伴生') + cap('creatureMax', '野外上限', '魔物野外遭遇上限')
+      + `<div class="aw-mf-note">区域传闻 · ${batch('rumorFreqMult', frequency.rumorMax)}</div>`
+      + mult('rumorFreqMult', '魔物区域传闻') + cap('rumorMax', '传闻上限', '魔物传闻上限'))
+    + row('plant', '植物', '每回合 · 传闻每 2 日',
+      `野外远景 ${masterFrequencyPercent(last?.plantChance)} · 传闻${batch('floraEchoFreqMult', frequency.plantRumorMax)}`,
+      mult('floraEchoFreqMult', '植物野外与传闻') + cap('plantMax', '野外上限', '植物野外远景上限')
+      + cap('plantRumorMax', '传闻上限', '植物传闻上限'))
+    + '<div class="aw-mf-note aw-mf-material">材料暂无随机池，仅按需唤醒、随事件或委托传闻出现。</div>'
+    + row('book', '书籍', '每轮回复', `书单${batch('bookFreqMult', frequency.bookMax || frequency.bookWildMax)}，不影响主动购书`,
+      mult('bookFreqMult', '书籍书单') + cap('bookMax', '书店上限', '书籍书店上限') + cap('bookWildMax', '野外上限', '书籍野外上限'))
+    + row('greenLight', '虚拟蓝灯', '每回合', cooldown == null ? '已关闭被动唤醒' : `有效冷却 ${cooldown} 轮 · 每轮至多 ${quota.greenLightMaxTotal} 条，共用 ${quota.greenLightTokenBudget} Token`,
+      mult('greenLightFreqMult', '虚拟蓝灯'));
+}
+
+function masterFrequencyQuota(UI, quota) {
+  const read = key => UI.wakeQuotaDraft?.[key] ?? quota[key] ?? (key === 'capWeatherPheno' ? 1 : key === 'greenLightMaxTotal' ? 4 : 2);
+  const slider = (key, label, min, max) => masterFrequencyRange('data-aw-wake-quota', key, label,
+    key === 'companionMaxPerTurn' ? '魔物伴生同框上限' : `虚拟蓝灯${label}上限`, read(key), min, max);
+  return `<div class="aw-mf-note">分域上限共用每轮总量和 Token 预算。天象与现象不参加被动蓝灯，保留配额不改变抽签。</div>
+    ${slider('greenLightMaxTotal', '每轮总量', 1, 10)}
+    ${slider('capMonsterBlue', '魔物', 0, 3)}
+    ${slider('capPlant', '植物', 0, 5)}
+    ${slider('capMaterial', '材料', 0, 5)}
+    ${slider('capBook', '书籍', 0, 2)}
+    ${slider('capWeatherPheno', '天象与现象', 0, 3)}
+    <div class="aw-mf-track">${slider('companionMaxPerTurn', '伴生同框', 0, 3)}</div>`;
+}
+
+function renderMasterFrequency(model) {
+  const { UI, frequency, prefs, quota, pureChassis, canReset } = model;
+  const enabled = prefs.disclosureCardsEnabled !== false;
+  const tracks = masterFrequencyTracks(model);
+  const presetNames = { restrained: '0.5× 克制', balanced: '1× 均衡', rich: '1.35× 丰富', dense: '1.8× 密集' };
+  const presetHtml = Object.entries(presetNames).map(([id, label]) => {
+    const on = frequency.preset === id;
+    return `<button type="button" class="aw-chip${on ? ' aw-chip--on' : ''}" data-aw-frequency="${id}" aria-pressed="${on}">${label}</button>`;
+  }).join('');
+  const commissionState = pureChassis ? '纯底盘模式下暂停'
+    : frequency.greenLightFreqMult === 0 ? '被动蓝灯关闭，提示暂停' : '随当轮绿灯自动判断';
+  return {
+    disclosureHtml: `<div class="aw-mod-row aw-mf-display" data-aw-disclosure-settings="1">
+      <div class="aw-mf-line"><span class="aw-mod-name">正文卡片</span>
+        <button type="button" class="aw-mod-toggle${enabled ? ' aw-mod-toggle--on' : ''}" aria-label="显示正文卡片" aria-pressed="${enabled}" data-aw-disclosure-enabled="1">${enabled ? '已开启' : '已关闭'}</button></div>
+      ${masterFrequencyRange('data-aw-disclosure-max', 'disclosureCardsMax', '每轮上限', '正文卡片每轮上限', prefs.disclosureCardsMax ?? 2, 1, 6, ' 张', !enabled)}
+      <div class="aw-mf-note">远景、点亮、书单与展卷共用上限，不影响图鉴收录。</div>
+      <div class="aw-mf-status" data-aw-disclosure-status role="status">${esc(UI.masterDisclosureError || '')}</div></div>`,
+    frequencyHtml: `<div class="aw-mf-presets"><div class="aw-mf-line"><span class="aw-mod-name">触发频率</span><span class="aw-mf-note">${frequency.preset === 'custom' ? '自定义 · ' : ''}切档保留数量上限</span></div>
+      <div class="aw-mf-buttons">${presetHtml}</div></div>
+      ${tracks ? `<details class="aw-mf-fold" data-aw-frequency-details="1" data-aw-master-fold="frequency">
+        <summary>高级选项 · 六域倍率与上限</summary><div class="aw-mf-paper">
+        <div class="aw-mf-note">松手即保存，0 关闭对应随机通道。概率取最近一次演算，实际数量还受候选与冷却限制。</div>
+        ${tracks}<div class="aw-mf-note">总量、分域和伴生上限在下方配额中调整。</div>
+        ${canReset ? '<button type="button" class="aw-chip" data-aw-frequency-reset="1">还原倍率与随机上限</button>' : ''}</div></details>` : ''}
+      <div class="aw-mf-status" data-aw-frequency-status role="status">${esc(UI.masterFrequencyError || '')}</div>`,
+    quotaHtml: masterFrequencyQuota(UI, quota),
+    commissionHtml: `<details class="aw-mf-fold aw-mf-commission" data-aw-master-card="commission" data-aw-master-fold="commission">
+      <summary>委托辅助</summary><div class="aw-mf-paper"><strong>${commissionState}</strong>
+      <div>当轮绿灯激活特殊角色且预算有余时，自动向正文提示这位角色可作为委托发布人。是否发布、委托内容都由剧情决定。</div></div></details>`
+  };
+}
+
+// Keep native fold and keyboard state through store broadcasts and skin changes.
+function captureMasterFrequencyState(root) {
+  const folds = new Map();
+  root.querySelectorAll('[data-aw-master-fold]').forEach(el => folds.set(el.getAttribute('data-aw-master-fold'), el.open));
+  const focused = root.ownerDocument?.activeElement;
+  const active = focused && root.contains?.(focused) ? focused : null;
+  const attr = ['data-aw-master-range', 'data-aw-frequency', 'data-aw-frequency-reset', 'data-aw-disclosure-enabled', 'data-aw-wake-quota'].find(key => active?.getAttribute?.(key));
+  const fold = active?.parentNode?.getAttribute?.('data-aw-master-fold');
+  const selector = attr ? `[${attr}="${active.getAttribute(attr)}"]` : fold ? `[data-aw-master-fold="${fold}"] > summary` : '';
+  return () => {
+    root.querySelectorAll('[data-aw-master-fold]').forEach(el => {
+      const open = folds.get(el.getAttribute('data-aw-master-fold'));
+      if (typeof open === 'boolean') el.open = open;
+    });
+    if (selector) root.querySelector(selector)?.focus?.({ preventScroll: true });
+  };
+}
+
+function bindMasterFrequency(root, { UI, store, write, refresh, isActive }) {
+  async function commit(save, display = false) {
+    const field = display ? 'masterDisclosureError' : 'masterFrequencyError';
+    const before = root.querySelector('.aw-master-workbench');
+    UI[field] = '';
+    try { await save(); }
+    catch (err) {
+      if (!isActive()) return;
+      UI[field] = `${display ? '正文卡片' : '频率'}设置保存失败，请重试：${err?.message || err}`;
+    }
+    // The normal store publishes synchronously. Only refresh again on failure
+    // or when a legacy callback did not publish a replacement view.
+    if (isActive() && (UI[field] || root.querySelector('.aw-master-workbench') === before)) refresh();
+  }
+  root.querySelectorAll('[data-aw-frequency]').forEach(btn => {
+    btn.onclick = ev => {
+      ev.stopPropagation();
+      return commit(() => write({ preset: btn.getAttribute('data-aw-frequency') }));
+    };
+  });
+  const reset = root.querySelector('[data-aw-frequency-reset]');
+  if (reset) reset.onclick = ev => {
+    ev.stopPropagation();
+    return commit(() => store.resetTriggerFrequencyConfig());
+  };
+  const toggle = root.querySelector('[data-aw-disclosure-enabled]');
+  if (toggle) toggle.onclick = ev => {
+    ev.stopPropagation();
+    const enabled = toggle.getAttribute('aria-pressed') !== 'true';
+    return commit(() => store.patchPrefs({ disclosureCardsEnabled: enabled }), true);
+  };
+  root.querySelectorAll('[data-aw-master-range]').forEach(input => {
+    const key = input.getAttribute('data-aw-master-range');
+    const output = root.querySelector(`[data-aw-range-output="${key}"]`);
+    const display = key === 'disclosureCardsMax';
+    const multiplier = input.getAttribute('data-aw-frequency-field');
+    // Quota inputs retain their draft handler and explicit save transaction.
+    const draft = input.oninput;
+    input.oninput = ev => {
+      draft?.(ev);
+      if (multiplier && Number(input.value) !== 1.35) input.value = String(Math.round(Number(input.value) * 10) / 10);
+      if (output) output.textContent = input.value + (display ? ' 张' : multiplier ? '×' : '');
+    };
+    if (input.getAttribute('data-aw-wake-quota')) return;
+    input.onchange = ev => {
+      ev.stopPropagation();
+      const patch = { [key]: Number(input.value) };
+      return commit(() => display ? store.patchPrefs(patch) : write(patch), display);
+    };
+  });
 }
 
 // ---- ui/units/schemaFormUnit.js ----
@@ -56366,6 +56608,36 @@ function bookShelfCardItemActionMode(item, shelfMode) {
   return 'buy';
 }
 
+// Only the floor projection authorizes covers. Today's unlocked flag controls actions, not artwork.
+function bookShelfCardCoverHtml(item) {
+  const raw = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+  let src = '';
+  if (/^https?:\/\/[^/]/i.test(raw) && !/[\s\x00-\x1f\x7f<>"\\]/u.test(raw)) {
+    try {
+      const url = new URL(raw);
+      if (url.hostname && !url.username && !url.password) src = url.href;
+    } catch { /* Malformed links use the same neutral imprint as absent covers. */ }
+  }
+  const icon = item.isPeriodical ? 'periodical_issue' : (item.contentMode === 'improvisable' ? 'stk_scroll' : 'book_tome');
+  const img = src ? `<img class="aw-book-cover-img" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" src="${esc(src)}">` : '';
+  return `<span class="aw-book-cover" aria-hidden="true">${renderUiIcon(icon, 18)}${img}</span>`;
+}
+
+function bookShelfCardBindCovers(node) {
+  node.querySelectorAll?.('img.aw-book-cover-img').forEach(img => {
+    const box = img.parentElement;
+    img.onload = () => box.setAttribute('data-aw-cover-state', 'ready');
+    img.onerror = () => {
+      box.setAttribute('data-aw-cover-state', 'error');
+      img.removeAttribute('src');
+    };
+    if (img.complete) {
+      if (img.naturalWidth) img.onload();
+      else img.onerror();
+    }
+  });
+}
+
 function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
   if (!Array.isArray(items) || !items.length) return '';
   const isWild = floorShelf?.mode === 'wild';
@@ -56404,6 +56676,7 @@ function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
     const codexLabel = item.unlocked ? '查阅图鉴 ▸' : '收录图鉴';
 
     return `<div class="aw-bs-card-row" data-aw-bs-book-id="${esc(item.id)}">
+      ${bookShelfCardCoverHtml(item)}
       <div class="aw-bs-card-row-top">
         <span class="aw-bs-card-title">《${esc(item.name)}》</span>
         <span class="aw-bs-card-binding">${esc(bindingText)}</span>
@@ -56428,6 +56701,7 @@ function bookShelfCardBuildHtml(tagData, floorShelf, items, activeIntent) {
 
 function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {}) {
   if (!container || typeof container.querySelectorAll !== 'function') return;
+  bookShelfCardBindCovers(container);
   const api = opts?.api;
   container.querySelectorAll('[data-aw-bs-card-action="1"]').forEach(btn => {
     btn.onclick = ev => {
@@ -56479,14 +56753,16 @@ function bookShelfCardWireEvents(container, { opts, host, doc, onMutated } = {})
 function createBookShelfCardRenderer(deps) {
   const { TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
-  function renderBookShelfCardsInMesText(mesText, streamingChecked = false) {
+  const renderKeys = new WeakMap();
+
+  function renderBookShelfCardsInMesText(mesText, streamingChecked = false, reserve = count => count) {
     if (!mesText || !TF.doc) return;
     const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
     if (floorCtx.skip) return;
     const { floorNum, rawSource } = floorCtx;
 
     const existingCards = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]'))
+      ? Array.from(mesText.querySelectorAll('[data-aw-book-shelf="1"]')).filter(el => !isNodeSkipped(el.parentNode, mesText))
       : [];
     const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_shelf', isNodeSkipped);
     const tags = bookShelfCardParseTags(rawSource || literalChunks);
@@ -56502,7 +56778,7 @@ function createBookShelfCardRenderer(deps) {
     for (let tagIdx = 0; tagIdx < tags.length; tagIdx++) {
       const tag = tags[tagIdx];
       const items = bookShelfCardResolveItems(tag, floorShelf);
-      if (items.length) resolvedCards.push({ tag, items, tagIdx });
+      if (items.length && reserve(1)) resolvedCards.push({ tag, items, tagIdx });
     }
 
     const fontScale = typeof resolveFontScale === 'function' ? resolveFontScale() : 1;
@@ -56530,6 +56806,7 @@ function createBookShelfCardRenderer(deps) {
           existingCards.forEach(bookTagRemoveDomNode);
           allLiteralEls.forEach(bookTagRemoveDomNode);
           if (tags.length) cleanResiduals(tags);
+          renderKeys.delete(mesText);
           mesText.removeAttribute?.('data-aw-book-shelf-sig');
         } finally {
           TF.mutating = false;
@@ -56538,7 +56815,10 @@ function createBookShelfCardRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingCards.length === resolvedCards.length && !allLiteralEls.length) {
+    // Cover changes (including revocation) and discarded tag bodies never enter DOM signatures.
+    const renderKey = JSON.stringify([sig, tags.map(t => t.rawBody), resolvedCards.map(c => c.items.map(i => i.imageUrl || ''))]);
+    if (prevSig && renderKeys.get(mesText) === renderKey && existingCards.length === resolvedCards.length && !allLiteralEls.length) {
+      for (const node of existingCards) deps.syncBookTheme?.(node);
       return;
     }
 
@@ -56552,6 +56832,7 @@ function createBookShelfCardRenderer(deps) {
         const cardNode = bookTagHtmlToNode(TF.doc, bookShelfCardBuildHtml(tag, floorShelf, items, activeIntent));
         if (!cardNode) continue;
         cardNode.style?.setProperty?.('--aw-font-scale', String(fontScale));
+        deps.syncBookTheme?.(cardNode);
         const litEl = bookTagMatchLiteralElement(nonEmptyLiteralEls, consumedLiteralEls, tagIdx, tag.rawBody);
         const prevCard = existingCards[i];
         if (litEl && (litEl.parentNode || litEl.parentElement)) {
@@ -56576,13 +56857,16 @@ function createBookShelfCardRenderer(deps) {
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
       if (droppedTags.length) cleanResiduals(droppedTags);
 
-      mesText.setAttribute?.('data-aw-book-shelf-sig', sig);
+      renderKeys.set(mesText, renderKey);
+      mesText.setAttribute?.('data-aw-book-shelf-sig', '1');
       for (const node of mountedNodes) {
         bookShelfCardWireEvents(node, {
           opts,
           host,
           doc: TF.doc,
-          onMutated: () => renderBookShelfCardsInMesText(mesText, true)
+          onMutated: () => typeof deps.refreshCards === 'function'
+            ? deps.refreshCards(mesText)
+            : renderBookShelfCardsInMesText(mesText, true)
         });
       }
     } finally {
@@ -56680,7 +56964,6 @@ function bookReadBannerBuildHtml(item) {
   const chapCount = Number(item.chapterCount) || 0;
   const isFixedCanon = item.contentMode === 'fixed_canon'
     || (!item.isPeriodical && chapCount > 0 && item.contentMode !== 'improvisable');
-  const iconHtml = renderUiIcon(isFixedCanon ? 'book_tome' : (item.isPeriodical ? 'periodical_issue' : 'stk_scroll'), 13);
   const sealText = isFixedCanon ? '典籍展卷' : '书刊收录';
   const metaText = isFixedCanon
     ? (chapCount > 0 ? `${chapCount} 节正文章节已收录图鉴` : '正文章节已收录图鉴')
@@ -56688,9 +56971,10 @@ function bookReadBannerBuildHtml(item) {
   const ctaText = isFixedCanon ? '翻阅真本 ▸' : '查阅图鉴 ▸';
   const mode = isFixedCanon ? 'fixed_canon' : 'improvisable';
   return `<div class="aw-book-read-banner" role="button" tabindex="0" data-aw-book-read="1" data-aw-ignore="1" data-aw-book-id="${esc(item.id || item.name)}" data-aw-book-name="${esc(item.name)}" data-aw-book-mode="${mode}" aria-label="打开书籍图鉴：《${esc(item.name)}》">
+    ${bookShelfCardCoverHtml(item)}
     <div class="aw-br-banner-main">
-      <span class="aw-br-banner-seal">${iconHtml}<span>${esc(sealText)}</span></span>
       <span class="aw-br-banner-title">《${esc(item.name)}》</span>
+      <span class="aw-br-banner-seal">${esc(sealText)}</span>
       <span class="aw-br-banner-meta">${esc(metaText)}</span>
     </div>
     <span class="aw-br-banner-cta">${esc(ctaText)}</span>
@@ -56714,6 +56998,7 @@ function bookReadBannerActivateOpen(bannerNode, opts) {
 
 function bookReadBannerWireEvents(bannerNode, { opts } = {}) {
   if (!bannerNode) return;
+  bookShelfCardBindCovers(bannerNode);
   bannerNode.onclick = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     bookReadBannerActivateOpen(bannerNode, opts);
@@ -56730,14 +57015,16 @@ function bookReadBannerWireEvents(bannerNode, { opts } = {}) {
 function createBookReadBannerRenderer(deps) {
   const { TF, opts, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, resolveFontScale } = deps;
 
-  function renderBookReadBannersInMesText(mesText, streamingChecked = false) {
+  const renderKeys = new WeakMap();
+
+  function renderBookReadBannersInMesText(mesText, streamingChecked = false, reserve = count => count) {
     if (!mesText || !TF.doc) return;
     const floorCtx = bookTagReadFloorContext(mesText, { readMesTextStreaming, readRawFloorMessage }, streamingChecked);
     if (floorCtx.skip) return;
     const { floorNum, rawSource } = floorCtx;
 
     const existingBanners = typeof mesText.querySelectorAll === 'function'
-      ? Array.from(mesText.querySelectorAll('[data-aw-book-read="1"], .aw-book-read-banner'))
+      ? Array.from(mesText.querySelectorAll('[data-aw-book-read="1"], .aw-book-read-banner')).filter(el => !isNodeSkipped(el.parentNode, mesText))
       : [];
     const { allLiteralEls, nonEmptyLiteralEls, literalChunks } = bookTagCollectLiteralElements(mesText, 'world_book_read', isNodeSkipped);
     const tags = bookReadBannerParseTags(rawSource || literalChunks);
@@ -56758,7 +57045,8 @@ function createBookReadBannerRenderer(deps) {
           if (seenBookIds.has(key)) return false;
           seenBookIds.add(key);
           return true;
-        });
+        })
+        .filter(() => reserve(1));
       if (items.length) {
         resolvedGroups.push({ tag, items, tagIdx });
         resolvedItemsFlat.push(...items);
@@ -56766,9 +57054,8 @@ function createBookReadBannerRenderer(deps) {
     }
 
     const fontScale = typeof resolveFontScale === 'function' ? resolveFontScale() : 1;
-    const rawTagSig = tags.map(t => t.rawBody).join('~');
     const sig = resolvedItemsFlat.length
-      ? `${floorNum}|${fontScale}|${rawTagSig}|${resolvedItemsFlat.map(i => `${i.id}:${i.unlocked ? 1 : 0}:${i.chapterCount || 0}`).join(',')}`
+      ? `${floorNum}|${fontScale}|${resolvedItemsFlat.map(i => `${i.id}:${i.unlocked ? 1 : 0}:${i.chapterCount || 0}`).join(',')}`
       : '';
     const prevSig = mesText.getAttribute?.('data-aw-book-read-sig') || '';
 
@@ -56788,6 +57075,7 @@ function createBookReadBannerRenderer(deps) {
           existingBanners.forEach(bookTagRemoveDomNode);
           allLiteralEls.forEach(bookTagRemoveDomNode);
           if (tags.length) cleanResiduals(tags);
+          renderKeys.delete(mesText);
           mesText.removeAttribute?.('data-aw-book-read-sig');
         } finally {
           TF.mutating = false;
@@ -56796,7 +57084,9 @@ function createBookReadBannerRenderer(deps) {
       return;
     }
 
-    if (prevSig === sig && existingBanners.length === resolvedItemsFlat.length && !allLiteralEls.length) {
+    const renderKey = JSON.stringify([sig, tags.map(t => t.rawBody), resolvedItemsFlat.map(i => i.imageUrl || '')]);
+    if (prevSig && renderKeys.get(mesText) === renderKey && existingBanners.length === resolvedItemsFlat.length && !allLiteralEls.length) {
+      for (const node of existingBanners) deps.syncBookTheme?.(node);
       return;
     }
 
@@ -56809,7 +57099,10 @@ function createBookReadBannerRenderer(deps) {
       for (const { tag, items, tagIdx } of resolvedGroups) {
         const groupNodes = items.map(item => {
           const node = bookTagHtmlToNode(TF.doc, bookReadBannerBuildHtml(item));
-          if (node) node.style?.setProperty?.('--aw-font-scale', String(fontScale));
+          if (node) {
+            node.style?.setProperty?.('--aw-font-scale', String(fontScale));
+            deps.syncBookTheme?.(node);
+          }
           return node;
         }).filter(Boolean);
         if (!groupNodes.length) continue;
@@ -56842,7 +57135,8 @@ function createBookReadBannerRenderer(deps) {
       const droppedTags = tags.filter(t => !resolvedTags.has(t));
       if (droppedTags.length) cleanResiduals(droppedTags);
 
-      mesText.setAttribute?.('data-aw-book-read-sig', sig);
+      renderKeys.set(mesText, renderKey);
+      mesText.setAttribute?.('data-aw-book-read-sig', '1');
       for (const node of mountedNodes) {
         bookReadBannerWireEvents(node, { opts });
       }
@@ -58590,7 +58884,7 @@ function renderTurnDebugReportHtml(report, UI) {
   }).join('');
 
   const candSummaryHtml = poolCandidates.length
-    ? `<div class="aw-note-muted" style="font-size:calc(9.8px * var(--aw-font-scale, 1));margin-top:2px">候选汇总（共 ${poolCandidates.length} 项）：${esc(poolCandidates.slice(0, 10).map(c => `${c.picked ? '★' : ''}${c.name || c.id}(${formatDebugProbPct(c.probability)}·${c.reason || '-'})`).join('、'))}${poolCandidates.length > 10 ? ` 等` : ''}</div>`
+    ? `<div class="aw-note-muted" style="font-size:calc(9.8px * var(--aw-font-scale, 1));margin-top:2px">候选汇总（共 ${poolCandidates.length} 项）：${esc(poolCandidates.slice(0, 10).map(c => `${c.picked ? '[命中]' : ''}${c.name || c.id}(${formatDebugProbPct(c.probability)}·${c.reason || '-'})`).join('、'))}${poolCandidates.length > 10 ? ` 等` : ''}</div>`
     : '';
 
   const poolsHtml = (drawRowsHtml || candSummaryHtml)
@@ -58691,7 +58985,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -58845,9 +59139,12 @@ function createMasterControlCodexPage(ctx) {
     const store = opts.api?.store || {};
     ensureMasterStoreSubscription(store);
     const occultEnabled = readOccultSystemEnabled(store, opts) === true;
-    const frequency = readFrequencyConfig(store, opts);
-    const wakeQuota = readWakeQuotaConfig(store);
-    const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen]);
+    const summary = store.getTriggerFrequencySummary?.();
+    const frequency = summary?.config || readFrequencyConfig(store, opts);
+    const wakeQuota = summary?.quota || readWakeQuotaConfig(store);
+    const prefs = store.getPrefs?.() || {};
+    const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen,
+      frequency, summary?.lastEvaluation, prefs.disclosureCardsEnabled, prefs.disclosureCardsMax]);
     const debugLogEnabled = readDebugLogEnabled(store, opts);
     const debugReport = readLastTurnDebugReport(store, opts);
     const debugSig = `${debugLogEnabled}|${debugReport ? `${debugReport.revision}:${debugReport.floor}:${debugReport.timestamp}` : 'null'}|${Boolean(UI.debugAuditDetailsOpen)}|${Boolean(UI.debugPayloadsOpen)}|${UI.debugCopyStatusMsg || ''}`;
@@ -58884,10 +59181,14 @@ function createMasterControlCodexPage(ctx) {
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
     const isEditingWakeInput = Boolean(activeEl && activeEl.getAttribute && activeEl.getAttribute('data-aw-wake-quota') && activeEl.tagName === 'INPUT');
-    if (hasMasterDom && ((!forceRebuild && mp._awKey === key) || (!forceRebuild && isEditingWakeInput))) {
+    const rangeDragging = activeEl?.matches?.('input[data-aw-master-range]:active');
+    if (hasMasterDom && (rangeDragging || (!forceRebuild && (mp._awKey === key || isEditingWakeInput)))) {
       return;
     }
     mp._awKey = key;
+    const controls = renderMasterFrequency({ UI, summary, frequency, quota: wakeQuota, prefs, pureChassis, moduleState,
+      snapshot: store.getSnapshot?.() || UI.snapshot,
+      canReset: typeof store.resetTriggerFrequencyConfig === 'function' });
 
     const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
       || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
@@ -58935,19 +59236,13 @@ function createMasterControlCodexPage(ctx) {
         <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span>${fsCtrlHtml}</div>
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}" ${on == null ? 'disabled title="当前后端接口不可用"' : ''}>${on == null ? '不可关闭' : (on ? '已开启' : '已关闭')}</button>
       </div>`;
+      if (id === 'text') modulesHtml += controls.disclosureHtml;
     });
 
     modulesHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
         <button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <span class="aw-mod-name">触发频率</span>
-        ${frequency ? `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-          ${[['restrained', '0.5× 克制'], ['balanced', '1× 均衡'], ['rich', '1.35× 丰富'], ['dense', '1.8× 密集']].map(([id, label]) => `<button type="button" class="aw-chip ${frequency.preset === id ? 'aw-chip--on' : ''}" data-aw-frequency="${id}">${label}</button>`).join('')}
-          <button type="button" class="aw-chip" data-aw-frequency-reset="1">恢复均衡</button>
-        </span><span class="aw-mod-desc">当前：${esc(frequency.preset || 'custom')}</span>` : '<span class="aw-chip">接口不可用</span>'}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。</span></span>
@@ -59015,6 +59310,7 @@ function createMasterControlCodexPage(ctx) {
 
     entryHtml += '</section>';
     let advancedHtml = `<section class="aw-master-card" data-aw-master-card="advanced"><h3>高级偏好</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      ${controls.frequencyHtml}
       <details class="aw-mod-details">
         <summary>随机池避让 / 演算强度 / 手账与地标参数</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
@@ -59061,22 +59357,16 @@ function createMasterControlCodexPage(ctx) {
           </div>
         </div>
       </details>
-      <details class="aw-mod-details" data-aw-wake-quota-details="1" ${UI.wakeQuotaDetailsOpen !== false ? 'open' : ''}>
-        <summary>唤醒与伴生配额（被动蓝灯扫描窗 · Token 预算 · 五域上限）</summary>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px" data-aw-wake-quota-panel="1">
-          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:center">
+      <details class="aw-mf-fold" data-aw-master-fold="quota" data-aw-wake-quota-details="1" ${UI.wakeQuotaDetailsOpen ? 'open' : ''}>
+        <summary>蓝灯配额与伴生上限</summary>
+        <div class="aw-mf-paper" data-aw-wake-quota-panel="1">
+          ${controls.quotaHtml}
+          <div class="aw-mf-quota-fields">
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>扫描楼数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightScanFloors" value="${esc(String(UI.wakeQuotaDraft?.greenLightScanFloors ?? wakeQuota.greenLightScanFloors ?? 4))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>每楼字符 (0或500-12000)</span><input type="number" class="aw-master-input" style="width:68px" min="0" max="12000" step="100" data-aw-wake-quota="greenLightScanCharsPerFloor" value="${esc(String(UI.wakeQuotaDraft?.greenLightScanCharsPerFloor ?? wakeQuota.greenLightScanCharsPerFloor ?? 3000))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>被动冷却楼 (0-8)</span><input type="number" class="aw-master-input" style="width:58px" min="0" max="8" step="1" data-aw-wake-quota="greenLightCooldownTurns" value="${esc(String(UI.wakeQuotaDraft?.greenLightCooldownTurns ?? wakeQuota.greenLightCooldownTurns ?? 2))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>基础冷却轮 (0-8)</span><input type="number" class="aw-master-input" style="width:58px" min="0" max="8" step="1" data-aw-wake-quota="greenLightCooldownTurns" value="${esc(String(UI.wakeQuotaDraft?.greenLightCooldownTurns ?? wakeQuota.greenLightCooldownTurns ?? 2))}"></label>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>安全次级别名</span><button type="button" class="aw-mod-toggle ${wakeQuota.greenLightAllowAliases !== false ? 'aw-mod-toggle--on' : ''}" data-aw-wake-quota="greenLightAllowAliases" data-aw-wake-quota-bool="${wakeQuota.greenLightAllowAliases !== false ? '1' : '0'}">${wakeQuota.greenLightAllowAliases !== false ? '已开启' : '已关闭'}</button></div>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>单轮总条数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightMaxTotal" value="${esc(String(UI.wakeQuotaDraft?.greenLightMaxTotal ?? wakeQuota.greenLightMaxTotal ?? 4))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-4000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="4000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>植物上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capPlant" value="${esc(String(UI.wakeQuotaDraft?.capPlant ?? wakeQuota.capPlant ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>材料上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capMaterial" value="${esc(String(UI.wakeQuotaDraft?.capMaterial ?? wakeQuota.capMaterial ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>书籍上限 (0-2)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="2" step="1" data-aw-wake-quota="capBook" value="${esc(String(UI.wakeQuotaDraft?.capBook ?? wakeQuota.capBook ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>伴生同框 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="companionMaxPerTurn" value="${esc(String(UI.wakeQuotaDraft?.companionMaxPerTurn ?? wakeQuota.companionMaxPerTurn ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>魔物蓝灯 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capMonsterBlue" value="${esc(String(UI.wakeQuotaDraft?.capMonsterBlue ?? wakeQuota.capMonsterBlue ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>天象/现象蓝灯 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capWeatherPheno" value="${esc(String(UI.wakeQuotaDraft?.capWeatherPheno ?? wakeQuota.capWeatherPheno ?? 1))}"></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
             <span class="aw-note-muted" style="font-size:calc(11px * var(--aw-font-scale, 1))">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
@@ -59123,7 +59413,7 @@ function createMasterControlCodexPage(ctx) {
       ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
       : (verState.remoteError ? '离线/本地' : '未检查');
 
-    advancedHtml += '</section>';
+    advancedHtml += '</section>' + controls.commissionHtml;
     const verAdvOpen = Boolean(UI.verAdvancedOpen);
     let versionHtml = `<section class="aw-master-card" data-aw-master-card="version"><h3>版本与热更</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -59207,7 +59497,10 @@ function createMasterControlCodexPage(ctx) {
     const html = `<div class="aw-master-grid"><div class="aw-master-col">${modulesHtml}${entryHtml}</div><div class="aw-master-col">${advancedHtml}${versionHtml}${feedbackHtml}${noteHtml}</div></div>`;
     const prevWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     const prevScrollTop = prevWbEl ? (prevWbEl.scrollTop || 0) : 0;
+    const restoreMasterState = captureMasterFrequencyState(mp);
     mp.innerHTML = `<div class="aw-master-workbench">${html}</div>`;
+    mp.querySelector('details.aw-mod-details:not([data-aw-debug-audit-details])')?.setAttribute?.('data-aw-master-fold', 'general');
+    restoreMasterState();
     const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
 
@@ -59251,6 +59544,8 @@ function createMasterControlCodexPage(ctx) {
           UI.codexModal.setAttribute('data-aw-book-theme', UI.codexTheme);
         }
         savePrefs();
+        if (typeof opts.onModulePrefsChanged === 'function') opts.onModulePrefsChanged({ codexTheme: UI.codexTheme });
+        else patchSharedPrefs({ codexTheme: UI.codexTheme });
         renderAll(true);
         renderMaster(true);
       };
@@ -59808,22 +60103,6 @@ function createMasterControlCodexPage(ctx) {
       catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
       finally { if (isActiveContinuation()) occultBtn.disabled = false; }
     };
-    mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
-      btn.onclick = async ev => {
-        ev.stopPropagation();
-        btn.disabled = true;
-        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); if (isActiveContinuation()) renderMaster(true); }
-        catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
-        finally { if (isActiveContinuation()) btn.disabled = false; }
-      };
-    });
-    const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
-    if (frequencyReset) frequencyReset.onclick = async ev => {
-      ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); if (isActiveContinuation()) renderMaster(true); }
-      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
-      finally { if (isActiveContinuation()) frequencyReset.disabled = false; }
-    };
 
     const wakeDetails = mp.querySelector('[data-aw-wake-quota-details="1"]');
     if (wakeDetails) {
@@ -59839,23 +60118,23 @@ function createMasterControlCodexPage(ctx) {
         renderMaster(true);
         return;
       }
-      const latestQuota = readWakeQuotaConfig(store);
-      const expectedRevision = Number.isInteger(latestQuota.revision) ? latestQuota.revision : (Number.isInteger(wakeQuota.revision) ? wakeQuota.revision : undefined);
+      const aliasOnly = !isReset && Object.keys(patchObj).length === 1 && typeof patchObj.greenLightAllowAliases === 'boolean';
+      const expectedRevision = wakeQuota.revision;
       try {
         const res = isReset
           ? await store.resetWakeQuotaConfig({ expectedRevision })
           : await store.setWakeQuotaConfig(patchObj, { expectedRevision });
         if (!isActiveContinuation()) return;
-        UI.wakeQuotaDraft = null;
+        if (!aliasOnly) UI.wakeQuotaDraft = null;
         UI.wakeQuotaStatusErr = false;
-        UI.wakeQuotaStatusMsg = isReset
+        UI.wakeQuotaStatusMsg = aliasOnly && UI.wakeQuotaDraft ? '别名设置已更新，其余配额待保存。' : isReset
           ? `已恢复默认配额（修订 #${res && res.revision != null ? res.revision : 0}）`
           : `配额已保存（修订 #${res && res.revision != null ? res.revision : 0}）`;
         renderAll(true);
         renderMaster(true);
       } catch (err) {
         if (!isActiveContinuation()) return;
-        UI.wakeQuotaDraft = null;
+        if (err?.code === 'WAKE_QUOTA_CONFLICT') UI.wakeQuotaDraft = null;
         const code = err && err.code ? `[${err.code}] ` : '';
         UI.wakeQuotaStatusErr = true;
         UI.wakeQuotaStatusMsg = `保存失败：${code}${err && err.message ? err.message : String(err)}`;
@@ -59889,6 +60168,10 @@ function createMasterControlCodexPage(ctx) {
         if (!k) return;
         if (!UI.wakeQuotaDraft || typeof UI.wakeQuotaDraft !== 'object') UI.wakeQuotaDraft = {};
         UI.wakeQuotaDraft[k] = inp.value;
+        UI.wakeQuotaStatusMsg = '配额有改动，请保存后生效。';
+        UI.wakeQuotaStatusErr = false;
+        const status = mp.querySelector('[data-aw-wake-quota-status]');
+        if (status) status.textContent = UI.wakeQuotaStatusMsg;
       };
       inp.onkeydown = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -59899,12 +60182,17 @@ function createMasterControlCodexPage(ctx) {
       };
     });
 
+    bindMasterFrequency(mp, {
+      UI, store, write: patch => writeFrequencyConfig(store, opts, patch),
+      isActive: () => isActiveContinuation() && (!UI.codexDomain || UI.codexDomain === 'master'),
+      refresh: () => renderMaster(true)
+    });
     const aliasToggleBtn = mp.querySelector('button[data-aw-wake-quota="greenLightAllowAliases"]');
     if (aliasToggleBtn) {
       aliasToggleBtn.onclick = ev => {
         ev.stopPropagation();
         const curBool = aliasToggleBtn.getAttribute('data-aw-wake-quota-bool') === '1';
-        commitWakeQuotaPatch({ greenLightAllowAliases: !curBool }, false);
+        return commitWakeQuotaPatch({ greenLightAllowAliases: !curBool }, false);
       };
     }
 
@@ -59912,7 +60200,7 @@ function createMasterControlCodexPage(ctx) {
     if (wakeSaveBtn) {
       wakeSaveBtn.onclick = ev => {
         ev.stopPropagation();
-        commitWakeQuotaPatch(readWakeInputsPatch(), false);
+        return commitWakeQuotaPatch(readWakeInputsPatch(), false);
       };
     }
 
@@ -69292,7 +69580,23 @@ function createTextFloatStreamReader({ TF, host, opts, onStreamSettled }) {
 }
 
 // ---- ui/units/textFloatDisclosureUnit.js ----
+// 每次核对一楼时重新分配，签名命中的旧节点也占额度；不消费任何后端配额。
+function textFloatCardBudget(prefs) {
+  // 旧宿主未提供展示偏好时沿用共存行为；新版 store 总会投影 true / 2。
+  if (prefs?.disclosureCardsMax === undefined && prefs?.disclosureCardsEnabled === undefined) return count => count;
+  const max = Number(prefs?.disclosureCardsMax);
+  let remaining = prefs?.disclosureCardsEnabled === false ? 0
+    : Number.isFinite(max) ? Math.max(1, Math.min(6, Math.round(max))) : 2;
+  return count => {
+    const take = Math.min(remaining, count);
+    remaining -= take;
+    return take;
+  };
+}
+
 function createTextFloatDisclosureRenderer(deps) {
+  // 原生正文可能含未授权的书名和标签，差分指纹仅保留在内存。
+  const signatures = new WeakMap();
   const {
     TF,
     opts,
@@ -69306,7 +69610,7 @@ function createTextFloatDisclosureRenderer(deps) {
     isNodeSkipped
   } = deps;
 
-  function renderDisclosureCardsInMesText(mesText, matcher, streamingChecked = false) {
+  function renderDisclosureCardsInMesText(mesText, matcher, streamingChecked = false, reserve = count => count) {
     if (!mesText || !TF.doc || typeof mesText.innerHTML !== 'string') return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     if (mesWrap?.getAttribute && (mesWrap.getAttribute('is_user') === 'true' || mesWrap.getAttribute('is_system') === 'true')) return;
@@ -69377,6 +69681,7 @@ function createTextFloatDisclosureRenderer(deps) {
       && (LITERAL_TAG_TEST_RE.test(rawSource) || ESC_TAG_TEST_RE.test(rawSource));
     const existingInjected = typeof mesText.querySelectorAll === 'function'
       ? Array.from(mesText.querySelectorAll('[data-aw-disclosure-injected="1"], .aw-world-appear-card, .aw-books-info-banner'))
+        .filter(node => !isNodeSkipped(node.parentNode || node.parentElement, mesText))
       : [];
 
     if (!rawHasTags && !domHasLiteralTags && !existingInjected.length) return;
@@ -69465,11 +69770,11 @@ function createTextFloatDisclosureRenderer(deps) {
           const beforePlain = stripAllTags(text.slice(Math.max(0, idx - 36), idx)).replace(/\s+/g, ' ').trim().slice(-16);
           for (const ln of lines) {
             const norm = normalizeAppearTarget(ln);
-            if (norm) appears.push({ ...norm, standalone, beforeAnchor: beforePlain });
+            if (norm) appears.push({ ...norm, standalone, beforeAnchor: beforePlain, ordinal: appears.length + books.length });
           }
         } else {
           const body = m[3] ?? m[4] ?? '';
-          books.push(...parseBooksItems(body));
+          for (const item of parseBooksItems(body)) books.push({ ...item, ordinal: appears.length + books.length });
         }
       }
       return { appears, books };
@@ -69510,7 +69815,9 @@ function createTextFloatDisclosureRenderer(deps) {
       : (domHasLiteralTags
         ? parseFromDomLiterals()
         : (rawSource == null && existingInjected.length ? parseFromExistingInjected(existingInjected) : { appears: [], books: [] }));
-    const wantCards = parsed.appears.length + parsed.books.length > 0;
+    const count = parsed.appears.length + parsed.books.length;
+    const visible = reserve(count);
+    const wantCards = count > 0;
 
     const stateFingerprint = [
       ...parsed.appears.map(a => {
@@ -69523,15 +69830,16 @@ function createTextFloatDisclosureRenderer(deps) {
       })
     ].join('|');
     const desiredSig = wantCards
-      ? `${floorNum}|${hasCatalog ? 1 : 0}|${rawHasTags ? 'raw:' + rawSource : 'dom'}|${domHasLiteralTags ? 1 : 0}|${stateFingerprint}`
+      ? `${floorNum}|${visible}|${hasCatalog ? 1 : 0}|${rawHasTags ? 'raw:' + rawSource : 'dom'}|${stateFingerprint}`
       : '';
-    const prevSig = mesText.getAttribute?.('data-aw-disclosure-sig') || '';
+    const prevSig = signatures.get(mesText) || '';
 
     if (!wantCards) {
       if (existingInjected.length || prevSig) {
         TF.mutating = true;
         try {
           existingInjected.forEach(removeDomNode);
+          signatures.delete(mesText);
           mesText.removeAttribute?.('data-aw-disclosure-sig');
           mesText._awLoreSig = '';
         } finally {
@@ -69541,7 +69849,7 @@ function createTextFloatDisclosureRenderer(deps) {
       return;
     }
 
-    if (prevSig === desiredSig && existingInjected.length && !domHasLiteralTags) return;
+    if (prevSig === desiredSig && existingInjected.length === visible && !domHasLiteralTags) return;
 
     const snapForHook = opts.api?.store?.getSnapshot?.() || null;
     const localSiteForHook = snapForHook?.currentSubRegion || snapForHook?.currentRegion || null;
@@ -69570,7 +69878,9 @@ function createTextFloatDisclosureRenderer(deps) {
       return '远方隐约浮现未知的生态踪迹。';
     };
 
+    let literalSlots = visible;
     const buildAppearCardHtml = rawName => {
+      if (domHasLiteralTags && literalSlots-- <= 0) return '';
       const norm = normalizeAppearTarget(rawName) || { name: String(rawName ?? '').trim() };
       const cleanName = norm.name;
       if (!cleanName) return '';
@@ -69601,29 +69911,29 @@ function createTextFloatDisclosureRenderer(deps) {
                  </div>
                  <div class="aw-appear-flip-cue">
                    <span>${imageUnmasked ? '已辨明真容' : '远景未知剪影'}</span>
-                   <span>点击翻面阅读掠影 ↻</span>
+                   <span>点击翻面阅读掠影</span>
                  </div>
                </div>
                <div class="aw-appear-face aw-appear-face--back" data-aw-appear-back="1" aria-hidden="true" title="点击翻回立绘面">
                  <div>
-                   <div class="aw-appear-back-kicker">◈ 远景目击纪要</div>
+                   <div class="aw-appear-back-kicker">远景目击纪要</div>
                    <div class="aw-appear-hook-prose">${esc(hookText)}</div>
                  </div>
                  <div class="aw-appear-flip-cue">
                    <span>生态掠影记录</span>
-                   <span>点击翻回立绘面 ↺</span>
+                   <span>点击翻回立绘面</span>
                  </div>
                </div>
              </div>
            </div>`
         : `<div class="aw-appear-prose-plaque">
-             <div class="aw-appear-back-kicker">◈ 远景目击纪要</div>
+             <div class="aw-appear-back-kicker">远景目击纪要</div>
              <div class="aw-appear-hook-prose">${esc(hookText)}</div>
            </div>`;
       return `<div class="aw-world-appear-card" data-aw-disclosure-injected="1" data-aw-world-appear="${esc(entry.name || cleanName)}" data-aw-appear-unresolved="${row ? '0' : '1'}" data-aw-appear-domain="${esc(domain)}" data-aw-appear-floor="${floorNum}" data-aw-has-image="${hasImage ? '1' : '0'}" data-aw-image-unmasked="${imageUnmasked ? '1' : '0'}" data-aw-flipped="0">
         <div class="aw-appear-head">
           <div class="aw-appear-title-stack">
-            <span class="aw-appear-eyebrow">✦ 生态远景掠影</span>
+            <span class="aw-appear-eyebrow">${renderUiIcon('peek_eye', 12)} 生态远景掠影</span>
             <span class="aw-appear-title">${esc(displayName)}</span>
           </div>
           <span class="aw-appear-cat-pill">${esc(categoryText)}</span>
@@ -69636,17 +69946,18 @@ function createTextFloatDisclosureRenderer(deps) {
       </div>`;
     };
     const buildSingleBooksBannerHtml = it => {
+      if (domHasLiteralTags && literalSlots-- <= 0) return '';
       const row = resolveRow(it.name);
       const canonical = row?.entry?.name || it.name;
       const secLabel = it.sections.join('、');
       const chipsHtml = it.sections.map(sec => `<span class="aw-books-sec-chip">${esc(sec)}</span>`).join('');
       return `<div class="aw-books-info-banner" data-aw-disclosure-injected="1" data-aw-books-info="${esc(canonical)}" data-aw-books-domain="${esc(row?.domain || 'monster')}" data-aw-books-sections="${esc(secLabel)}" role="button" tabindex="0" title="点击在完整图鉴中查阅已解锁内容">
         <div class="aw-books-info-main">
-          <span class="aw-books-seal">✦ 图鉴点亮</span>
+          <span class="aw-books-seal">${renderUiIcon('book_tome', 12)} 图鉴点亮</span>
           <span class="aw-books-name">${esc(canonical)}</span>
           ${chipsHtml}
         </div>
-        <span class="aw-books-jump">查阅图鉴 ▸</span>
+        <span class="aw-books-jump">查阅图鉴</span>
       </div>`;
     };
 
@@ -69686,7 +69997,6 @@ function createTextFloatDisclosureRenderer(deps) {
       if (isBr(next)) removeDomNode(next);
     };
     const replaceStandaloneLineInDom = (candidates, cardNode) => {
-      if (!cardNode) return false;
       const candSet = new Set(candidates.map(s => String(s || '').trim()).filter(Boolean));
       if (!candSet.size) return false;
       for (const tn of walkPlainTextNodes(mesText)) {
@@ -69710,7 +70020,7 @@ function createTextFloatDisclosureRenderer(deps) {
             return true;
           };
           if (!checkSide(-1) || !checkSide(1)) continue;
-          parent.insertBefore(cardNode, tn);
+          if (cardNode) parent.insertBefore(cardNode, tn);
           removeDomNode(tn);
           removeAdjacentBr(cardNode);
           return true;
@@ -69718,7 +70028,7 @@ function createTextFloatDisclosureRenderer(deps) {
         const beforeTxt = lines.slice(0, hitIdx).join('\n');
         const afterTxt = lines.slice(hitIdx + 1).join('\n');
         if (beforeTxt.trim()) parent.insertBefore(TF.doc.createTextNode(beforeTxt), tn);
-        parent.insertBefore(cardNode, tn);
+        if (cardNode) parent.insertBefore(cardNode, tn);
         if (afterTxt.trim()) parent.insertBefore(TF.doc.createTextNode(afterTxt), tn);
         removeDomNode(tn);
         removeAdjacentBr(cardNode);
@@ -69831,6 +70141,7 @@ function createTextFloatDisclosureRenderer(deps) {
         const kids = Array.from(p.childNodes || []);
         const hasProse = kids.some(k => {
           if (isInjectedEl(k)) return false;
+          if (isProtectedNode(k)) return true;
           if (k.nodeType === 1 && String(k.nodeName || '').toUpperCase() === 'BR') return false;
           return Boolean(String(k.textContent ?? k.nodeValue ?? '').trim());
         });
@@ -69861,7 +70172,17 @@ function createTextFloatDisclosureRenderer(deps) {
     try {
       const handledLiteral = domHasLiteralTags ? replaceLiteralDomNodesLocally() : false;
 
-      if (!handledLiteral) {
+      if (handledLiteral) {
+        existingInjected.forEach(removeDomNode);
+      } else {
+        // 仍清理被净化器剥壳的独立行；超限项不创建节点、不请求图片。
+        const trimOverflow = (items, offset) => {
+          const keep = items.findIndex((item, i) => (item.ordinal ?? offset + i) >= visible);
+          if (keep < 0) return;
+          for (const item of items.splice(keep)) replaceStandaloneLineInDom(item.residues, null);
+        };
+        trimOverflow(parsed.books, parsed.appears.length);
+        trimOverflow(parsed.appears, 0);
         const oldAppears = existingInjected.filter(n => n.classList?.contains?.('aw-world-appear-card') || n.getAttribute?.('data-aw-world-appear'));
         const oldBooks = existingInjected.filter(n => n.classList?.contains?.('aw-books-info-banner') || n.getAttribute?.('data-aw-books-info'));
 
@@ -69909,7 +70230,8 @@ function createTextFloatDisclosureRenderer(deps) {
       }
       cleanupPureWrapperParagraphs();
 
-      mesText.setAttribute?.('data-aw-disclosure-sig', desiredSig);
+      signatures.set(mesText, desiredSig);
+      mesText.setAttribute?.('data-aw-disclosure-sig', '1');
       mesText._awLoreSig = '';
 
       if (typeof mesText.querySelectorAll === 'function') {
@@ -69923,6 +70245,7 @@ function createTextFloatDisclosureRenderer(deps) {
           }
         };
         mesText.querySelectorAll('[data-aw-appear-flip="1"]').forEach(flipEl => {
+          if (isNodeSkipped(flipEl.closest?.('.aw-world-appear-card')?.parentNode, mesText)) return;
           flipEl.onclick = ev => {
             if (ev && ev._awDisclosureHandled) return;
             if (ev) ev._awDisclosureHandled = true;
@@ -69940,6 +70263,7 @@ function createTextFloatDisclosureRenderer(deps) {
           }
         });
         mesText.querySelectorAll('[data-aw-near-inspect]').forEach(btn => {
+          if (isNodeSkipped(btn.closest?.('.aw-world-appear-card')?.parentNode, mesText)) return;
           btn.onclick = ev => {
             if (ev && ev._awDisclosureHandled) return;
             if (ev) ev._awDisclosureHandled = true;
@@ -69948,7 +70272,7 @@ function createTextFloatDisclosureRenderer(deps) {
           };
         });
         mesText.querySelectorAll('[data-aw-books-info]').forEach(banner => {
-          banner.onclick = null;
+          if (!isNodeSkipped(banner.parentNode, mesText)) banner.onclick = null;
         });
       }
     } finally {
@@ -73144,23 +73468,26 @@ function createTextFloatController(host, options) {
     const floatFs = resolveFontSize();
     return Number.isFinite(floatFs) && floatFs > 0 ? Math.max(0.85, Math.min(1.25, Math.round((floatFs / 15) * 100) / 100)) : 1;
   };
-  const renderBookShelfCardsInMesText = createBookShelfCardRenderer({
-    TF,
-    opts,
-    host,
-    readMesTextStreaming,
-    readRawFloorMessage,
-    isNodeSkipped,
-    resolveFontScale: resolveBookShelfFontScale
-  });
-  const renderBookReadBannersInMesText = createBookReadBannerRenderer({
-    TF,
-    opts,
-    readMesTextStreaming,
-    readRawFloorMessage,
-    isNodeSkipped,
-    resolveFontScale: resolveBookShelfFontScale
-  });
+  function syncBookTheme(node) {
+    const theme = getActiveCodexTheme();
+    if (node.getAttribute?.('data-aw-book-theme') === theme) return;
+    node.setAttribute?.('data-aw-book-theme', theme);
+    syncThemeVarsTo(node);
+  }
+  const bookCardDeps = {
+    TF, opts, host, readMesTextStreaming, readRawFloorMessage, isNodeSkipped, syncBookTheme,
+    resolveFontScale: resolveBookShelfFontScale,
+    refreshCards: mt => renderFloorCards(mt, buildCatalogMatcher())
+  };
+  const renderBookShelfCardsInMesText = createBookShelfCardRenderer(bookCardDeps);
+  const renderBookReadBannersInMesText = createBookReadBannerRenderer(bookCardDeps);
+  function renderFloorCards(mt, matcher, prefs = readSharedPrefs(), streamingChecked = false) {
+    if (TF.destroyed || (!streamingChecked && readMesTextStreaming(mt).active)) return;
+    const reserve = textFloatCardBudget(prefs);
+    renderDisclosureCardsInMesText(mt, matcher, true, reserve);
+    renderBookShelfCardsInMesText(mt, true, reserve);
+    renderBookReadBannersInMesText(mt, true, reserve);
+  }
   function nearInspectionKey(name, floor) {
     return `${Number(floor) || 0}|${String(name || '').trim()}`;
   }
@@ -73341,16 +73668,14 @@ function createTextFloatController(host, options) {
       opts.onOpenCodex(targetName, jumpDomain);
     }
   }
-  function highlightMesText(mesText, matcher, detail, blockedReason) {
+  function highlightMesText(mesText, matcher, detail, blockedReason, prefs) {
     if (!mesText || (!detail && !TF.doc)) return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true');
     if (isUser && !detail) return;
     const streaming = readMesTextStreaming(mesText);
     if (streaming.active) { if (detail) detail.skipReason = `streaming:${streaming.reason}`; return; }
-    renderDisclosureCardsInMesText(mesText, matcher, true);
-    renderBookShelfCardsInMesText(mesText, true);
-    renderBookReadBannersInMesText(mesText, true);
+    renderFloorCards(mesText, matcher, prefs, true);
     const bPair = matcher.bracket || tfParseBracket(TF_DEFAULT_BRACKET.raw); const rawTxt = mesText.textContent || ''; const hasOpenBracket = rawTxt.includes(bPair.open); const hasCloseBracket = rawTxt.includes(bPair.close); const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`; const sigMatch = mesText._awLoreSig === sig; if (detail) {
@@ -73556,8 +73881,15 @@ function createTextFloatController(host, options) {
       rootMesTextCount: nodes ? nodes.length : null,
       docMesTextCount
     }; const detail = { messages: [] }; if (docMesTextCount === 0) detail.alternatives = debugAlternativeStructures(doc); if (nodes) {
-      const firstSample = Math.max(0, nodes.length - 3); const startIndex = reason || (!matcher.names.length && !matcher.changed) ? firstSample : 0; for (let idx = startIndex; idx < nodes.length; idx++) {
-        const sample = idx >= firstSample ? { idx } : null; highlightMesText(nodes[idx], matcher, sample, reason); if (sample) detail.messages.push(sample);
+      const prefs = readSharedPrefs();
+      const cardKey = [prefs.disclosureCardsEnabled, prefs.disclosureCardsMax, prefs.codexTheme, prefs.fontScale].join('|');
+      const fullScan = targetChanged || TF.cardKey !== cardKey || matcher.names.length || matcher.changed;
+      TF.cardKey = cardKey;
+      const firstSample = Math.max(0, nodes.length - 3);
+      for (let idx = !reason && fullScan ? 0 : firstSample; idx < nodes.length; idx++) {
+        const sample = idx >= firstSample ? { idx } : null;
+        highlightMesText(nodes[idx], matcher, sample, reason, prefs);
+        if (sample) detail.messages.push(sample);
       }
     }
     reportScan(state, detail, source, targetChanged);
@@ -73581,16 +73913,12 @@ function createTextFloatController(host, options) {
         }
         if (keys.includes('bookShop') || keys.includes('codex')) {
           if (TF.doc && typeof TF.doc.querySelectorAll === 'function') {
-            const liveMatcher = keys.includes('codex') ? buildCatalogMatcher() : null;
+            const prefs = readSharedPrefs();
+            const liveMatcher = buildCatalogMatcher();
             TF.doc.querySelectorAll('.mes_text').forEach(mt => {
-              if (keys.includes('codex') && (mt.getAttribute?.('data-aw-disclosure-sig') || mt.querySelector?.('[data-aw-disclosure-injected="1"]'))) {
-                renderDisclosureCardsInMesText(mt, liveMatcher, false);
-              }
-              if (mt.getAttribute?.('data-aw-book-shelf-sig') || mt.querySelector?.('[data-aw-book-shelf="1"]')) {
-                renderBookShelfCardsInMesText(mt, false);
-              }
-              if (mt.getAttribute?.('data-aw-book-read-sig') || mt.querySelector?.('[data-aw-book-read="1"]')) {
-                renderBookReadBannersInMesText(mt, false);
+              if (mt.getAttribute?.('data-aw-disclosure-sig') || mt.getAttribute?.('data-aw-book-shelf-sig') ||
+                  mt.getAttribute?.('data-aw-book-read-sig') || mt.querySelector?.('[data-aw-disclosure-injected="1"], [data-aw-book-shelf="1"], [data-aw-book-read="1"]')) {
+                renderFloorCards(mt, liveMatcher, prefs);
               }
             });
           }
@@ -73599,9 +73927,8 @@ function createTextFloatController(host, options) {
         if (keys.includes('prefs')) {
           const p = readSharedPrefs(); if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize)) && Number(p.textFloatFontSize) !== TF.prefs.fontSize) {
             setFontSize(p.textFloatFontSize);
-          } else {
-            refresh();
           }
+          refresh();
         }
       });
     }
@@ -73676,7 +74003,8 @@ function parseUiBracket(raw) {
 }
 const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) {
   const opts = options || {};
-  const UI = createInitialUiState(opts.api?.codex?.getDisclosureBracket?.() || UI_DEFAULT_BRACKET); UI.scriptVersion = String(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '');
+  const bracket = opts.api?.codex?.getDisclosureBracket?.();
+  const UI = createInitialUiState(bracket?.raw || (typeof bracket === 'string' ? bracket : UI_DEFAULT_BRACKET.raw)); UI.scriptVersion = String(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '');
   const savePrefs = () => saveUiPrefs(host, UI);
   const normalizeTab = id => (id === 'phenomena' ? 'phenology' : (id === 'books' ? 'book' : id));
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };
