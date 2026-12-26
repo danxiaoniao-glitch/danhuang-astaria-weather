@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-cc2cc8f7';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-71707084';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -12806,6 +12806,60 @@ domainId:'bookShop',ownerDomainId:'book',slotId:'bookShop',
 varKey:'astaria_book_shop_inject',entryName:'[DLC][扩展][书店目录与购书引导]',depth:0,order:509,
 renderPrompt:({output})=> output?.shopPrompt|| ''
 });
+function injectionPublisherName(row){
+if (!injectionIsRowEnabled(row)|| row.constant|| row.strategy?.type=== 'constant') return '';
+const keys= row.key?? row.strategy?.keys;
+if (!Array.isArray(keys)|| !keys.some(k=> typeof k=== 'string'&& k.trim())) return '';
+const title= worldbookDlcTitle(readWorldbookRowTitle(row));
+if (!/^\[DLC\]\[(?:特殊)?角色\]\s*\S/u.test(title)
+|| /任务板|任务助手|情报板|系统定义|角色设定集|势力|地理|(?<!<)种族|地点|武器|装备/u.test(title)) return '';
+const body= typeof row.content=== 'string'? row.content:'';
+const profiles= [...body.matchAll(/"characterName"\s*:\s*"([^"\r\n]+)"/gu)];
+if (profiles.length > 1) return '';
+const name=(profiles[0]?.[1]?? body.match(/^[ \t]*(?:-\s*)?姓名[：:][ \t]*([^\r\n]+)/mu)?.[1]
+?? body.match(/^(?:---\s*)?([^\r\n:：]+)[：:]\s*\n\s*(?:档案|基本信息|基础信息|种族)[：:]/u)?.[1]?? '').trim();
+return /^[\p{L}][\p{L}·・' -]{0,31}$/u.test(name)&& !/任务|公告栏|系统|势力|种族|地点|未知|发布人|角色名|设定|委托板/u.test(name)? name:'';
+}
+function injectionBindPublisher(events,subscribe,readWindow,estimateTokens){
+if (!events.GENERATION_STARTED|| !events.WORLD_INFO_ACTIVATED|| !events.GENERATE_AFTER_DATA) return;
+let listening= false,nominee= '';
+const close=()=>{listening= false;nominee= '';};
+for (const key of ['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_EDITED',
+'MESSAGE_RECEIVED','GENERATION_ENDED','GENERATION_STOPPED']){
+if (events[key]) subscribe(events[key],close);
+}
+if (events.MESSAGE_DELETED) subscribe(events.MESSAGE_DELETED,()=>{nominee= '';});
+subscribe(events.GENERATION_STARTED,(type,options,dryRun)=>{
+close();
+listening= !dryRun&& !options?.quiet_prompt&& !['quiet','impersonate'].includes(type);
+});
+subscribe(events.WORLD_INFO_ACTIVATED,rows=>{
+if (!listening) return;
+nominee= '';
+if (Array.isArray(rows)) for (const row of rows){
+nominee= injectionPublisherName(row);
+if (nominee) break;
+}
+});
+subscribe(events.GENERATE_AFTER_DATA,(data,dryRun)=>{
+const name= nominee;
+close();
+if (dryRun|| !name|| !data) return;
+try{
+const window= readWindow();
+const hint= `\n【委托发布人】若剧情自然引出委托，可优先考虑${name}，不必强行安排。`;
+if (!window?.anchor|| !(estimateTokens(hint) <= window.budget)) return;
+const prompt= data.prompt;
+const system= typeof prompt=== 'string'? [prompt]:Array.isArray(prompt)
+? prompt.map(m=> m?.role=== 'system'&& typeof m.content=== 'string'? m.content:''):[];
+if (!system.some(s=> s.includes(name))|| system.some(s=> s.includes('【委托发布人】'))) return;
+const index= system.findIndex(s=> s.includes(window.anchor));
+if (index < 0) return;
+const content= system[index].replace(window.anchor,()=> window.anchor + hint);
+data.prompt= typeof prompt=== 'string'? content:prompt.map((m,i)=> i=== index?{...m,content}:m);
+} catch{}
+});
+}
 function createInjectionRegistry(domains,readDomainEnabled){
 const slots= new Map();
 const deliverySlotId= Symbol('material delivery');
@@ -13249,7 +13303,10 @@ return{id:slot.domainId,slotId:slot.slotId?? slot.domainId,domainId:slot.domainI
 varKey:slot.varKey,label:slot.entryName,enabled,chars:text.length,tokens,
 truncated:Boolean(truncated),rawTokens:Number.isFinite(rawTokens)? rawTokens:tokens};
 });
-return{patch,receipts,...(auditSlots&&{auditSlots}),breakdown:{pureChassisMode:turnCtx.pureChassisMode,slots:readings,
+const anchor= patch.astaria_creature_inject?.text|| patch.astaria_weather_inject?.text|| patch.astaria_inject_material?.text;
+const publisherWindow= !turnCtx.pureChassisMode&& anchor&& delivery?.publisherBudget > 0
+?{floor:turnCtx.msgId,anchor,budget:delivery.publisherBudget}:null;
+return{patch,receipts,...(publisherWindow&&{publisherWindow}),...(auditSlots&&{auditSlots}),breakdown:{pureChassisMode:turnCtx.pureChassisMode,slots:readings,
 totalTokens:readings.reduce((sum,item)=> sum + item.tokens,0)}};
 }
 return Object.freeze({registerSummarySlot,registerSlot,registerDeliverySlot,ensureBridgeWorldbookSlots,bindStandaloneBridgeBook,unbindLegacyBridgeBooks,renderAll,
@@ -20581,7 +20638,10 @@ const{creatureText,creatureTextRaw,sharedRule,slotTexts,material}= wire;
 const text= !ambientText? wire.text:wire.text
 ? wire.text.replace('<world_materials>',()=> `<world_materials>\n${ambientText}`)
 :`<world_materials>\n${ambientText}\n</world_materials>`;
-const auditResult= observed?{audit:observed}:{};
+const passiveTokens= Math.max(0,slotCost(wire) - baseline);
+const auditResult={...(observed&&{audit:observed}),
+publisherBudget:greenLightKeys.length <(quota.greenLightMaxTotal?? 4)
+? Math.max(0,passiveBudget - passiveTokens):0};
 if (!text) return w3Freeze({...empty(),receipts,deliveredCueKeys,deliveredCueRefs,resourceKeys,guaranteedKeys,greenLightKeys,creatureLines,creatureText,creatureTextRaw,slotTexts,...auditResult});
 const materialActive= material.active,materialPassive= material.passive,materialResources= material.resources;
 const parts={greenLight:materialPassive.join('\n'),resources:[ambientText,...ecology,...materialResources].filter(Boolean).join('\n'),occultAnchor:text.includes(W3_OCCULT_ANCHOR)? W3_OCCULT_ANCHOR:'',requestedCue:materialActive.join('\n')};
@@ -24442,7 +24502,7 @@ let reduced;
 let renderReceipts= [];
 let deliveredPhenologyBanners= [];
 let deliveredEntries= [];
-let breakdown;
+let breakdown,publisherWindow;
 let cueDeliveryIds= [];
 const saved= saveWeatherToChat(h,msgId,snap,null,phenology=>{
 if (phenology) nextPhenology={...phenology,bannerItems:deliveredPhenologyBanners};
@@ -24473,6 +24533,7 @@ return patch;
 },
 project:(evaluated,prompts)=>{
 const computed= coordinator.projectPrompts(turnCtx,snap.environment,evaluated.outputs,evaluated.delivery,prompts);
+publisherWindow= computed.publisherWindow;
 renderReceipts= computed.receipts;
 const catalogs= w3CatalogMap();
 const cuesDelivered= renderReceipts.filter(row=> row.kind=== 'cue'
@@ -24536,7 +24597,7 @@ return computed.patch;
 });
 if (!saved) throw new Error('Could not stage the weather snapshot');
 const glow= stageTurnMemo({turnCtx,collect,completedAssistant,message,snap,deliveredEntries,msgId});
-return{snap,stamp,reduced,breakdown,auditReport,preSendStamp,floor:msgId,glow,
+return{snap,stamp,reduced,breakdown,publisherWindow,auditReport,preSendStamp,floor:msgId,glow,
 get nextPhenology(){return nextPhenology;}};
 }
 async function runSyncLatest(forceCatalog,syncOpts){
@@ -24588,6 +24649,7 @@ STATE.phenology= oldPhenology;
 throw e;
 }
 const{nextPhenology,glow}= turn;
+STATE.publisherWindow= turn.publisherWindow;
 if (turn.standbySnap){
 firstInvalidFloor= null;
 clearShareOnSync= false;
@@ -67201,11 +67263,20 @@ readers.clearChatCache?.();
 const subscribeHostEvent=(event,callback)=>{
 const returned= h.eventOn(event,callback);
 if (typeof returned=== 'function') hostEventDisposers.push(returned);
+else if (typeof returned?.stop=== 'function') hostEventDisposers.push(()=> returned.stop());
 else if (typeof h.eventOff=== 'function') hostEventDisposers.push(()=> h.eventOff(event,callback));
 else if (typeof h.eventRemoveListener=== 'function') hostEventDisposers.push(()=> h.eventRemoveListener(event,callback));
 };
 if (typeof h.eventOn=== 'function'&& typeof h.tavern_events !== 'undefined'){
 const EV= h.tavern_events;
+try{
+injectionBindPublisher(EV,subscribeHostEvent,()=>{
+const current= STATE.publisherWindow;
+if (!current|| TOP.__astariaActiveToken !== instanceToken|| current.floor !== journalFloor()
+|| prefsStore.get('pureChassisMode')|| !prefsStore.getTriggerFrequencyConfig().greenLightFreqMult) return null;
+return current;
+},estimateTextTokens);
+} catch{}
 if (EV.CHAT_CHANGED){
 try{
 subscribeHostEvent(EV.CHAT_CHANGED,()=>{

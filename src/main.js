@@ -3,7 +3,7 @@ const { SCRIPT_VERSION, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoRel
 const { createEnvironmentExtensionRegistry } = require('./envKernel');
 const { createDomainRegistry } = require('./domainRegistry');
 const { createPoolCodexService, createLegacyPoolAdapters } = require('./poolCodexService');
-const { createInjectionRegistry, BRIDGE_BOOK_NAME } = require('./injectionRegistry');
+const { createInjectionRegistry, injectionBindPublisher, BRIDGE_BOOK_NAME } = require('./injectionRegistry');
 const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator');
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 
@@ -320,11 +320,20 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     const subscribeHostEvent = (event, callback) => {
       const returned = h.eventOn(event, callback);
       if (typeof returned === 'function') hostEventDisposers.push(returned);
+      else if (typeof returned?.stop === 'function') hostEventDisposers.push(() => returned.stop());
       else if (typeof h.eventOff === 'function') hostEventDisposers.push(() => h.eventOff(event, callback));
       else if (typeof h.eventRemoveListener === 'function') hostEventDisposers.push(() => h.eventRemoveListener(event, callback));
     };
     if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
       const EV = h.tavern_events;
+      try {
+        injectionBindPublisher(EV, subscribeHostEvent, () => {
+          const current = STATE.publisherWindow;
+          if (!current || TOP.__astariaActiveToken !== instanceToken || current.floor !== journalFloor()
+            || prefsStore.get('pureChassisMode') || !prefsStore.getTriggerFrequencyConfig().greenLightFreqMult) return null;
+          return current;
+        }, estimateTextTokens);
+      } catch { /* Optional host events are not available on every client. */ }
       if (EV.CHAT_CHANGED) {
         try {
           subscribeHostEvent(EV.CHAT_CHANGED, () => {

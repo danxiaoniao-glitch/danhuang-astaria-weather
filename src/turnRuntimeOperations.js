@@ -1184,7 +1184,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     let renderReceipts = [];
     let deliveredPhenologyBanners = [];
     let deliveredEntries = [];
-    let breakdown;
+    let breakdown, publisherWindow;
     let cueDeliveryIds = [];
     const saved = saveWeatherToChat(h, msgId, snap, null, phenology => {
       if (phenology) nextPhenology = { ...phenology, bannerItems: deliveredPhenologyBanners };
@@ -1215,6 +1215,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       project: (evaluated, prompts) => {
         const computed = coordinator.projectPrompts(turnCtx, snap.environment, evaluated.outputs, evaluated.delivery, prompts);
+        publisherWindow = computed.publisherWindow;
         renderReceipts = computed.receipts;
         const catalogs = w3CatalogMap();
         const cuesDelivered = renderReceipts.filter(row => row.kind === 'cue'
@@ -1279,7 +1280,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (!saved) throw new Error('Could not stage the weather snapshot');
     const glow = stageTurnMemo({ turnCtx, collect, completedAssistant, message, snap, deliveredEntries, msgId });
     // The bridge fills this projection in afterAstariaChatCommit, after stageTurn returns.
-    return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId, glow,
+    return { snap, stamp, reduced, breakdown, publisherWindow, auditReport, preSendStamp, floor: msgId, glow,
       get nextPhenology() { return nextPhenology; } };
   }
 
@@ -1332,6 +1333,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         throw e;
       }
       const { nextPhenology, glow } = turn;
+      STATE.publisherWindow = turn.publisherWindow;
       if (turn.standbySnap) {
         firstInvalidFloor = null;
         clearShareOnSync = false;

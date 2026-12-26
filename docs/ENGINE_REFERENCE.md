@@ -92,7 +92,7 @@
 | `src/phenologyRuleEngine.js` | 495 | 现象规则解析、三独立时间字段（`出现日期` / `星期` / `时刻`，兼容旧 `出现时间`）门控求值与跨槽余波解析：`parsePhenomenaEntries`、`parsePhenologyDateField`、`parsePhenologyWeekdayField`、`parsePhenologyClockField`、`parsePhenologyAppearTime`、`evaluatePhenologyAppearTime`、`evaluatePhenomenaRule`、`phenoParseCrossTickEffects` |
 | `src/phenology.js` | 760 | 现象五槽蓄压动力学、通用 `uniqueWindowFloors`（`priorFloors.slice(0, 120)` 百楼唯一窗口去重与滑出自动恢复）与现象组封顶归一化：`PRESSURE_CAP = 155`、`SUPERCRITICAL_VALVE = 112`、`WEATHER_PRESSURE_TABLE`、`EVENT_PULSE_TABLE`、`replayPressure`、`evaluatePhenology`、`createPhenologyDomain` |
 | `src/engine.js` | 1274 | 气候与天象主引擎：`computeWorldWeather`（含 `previousLocation` 与 `recentWeatherFloors` 驱动的零硬编码通用 `geoScope` `transitionGuarantee` 转区必现与 `uniqueWindowFloors` 窗口去重）、`buildRegionSpecialPlan`（实抽与候选公示单轨同源）、`executeWeatherPlan`、`evaluateRegionSpecial`、灾厄 `L1/L2/L3` fallback delta、`createWeatherDomain` |
-| `src/injectionRegistry.js` | 515 | 提示词注入槽位注册中心：`createInjectionRegistry`、`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`（兼容 `LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`）、`ensureBridgeWorldbookSlots`（未进卡/无激活阿斯塔利亚主书/空 `scannedRows` 时直接返回 `mode: 'pending'` 零建书零挂全局；检测到新版主世界书内置 6 条 EJS 合并槽位时在进卡/冷启动/刷新检测中直接静默自动解绑全局旧同步书并返回 `mode: 'merged'` 零改写主书，仅在解绑抛错、缺失 API 或非全局槽位残留时记录 `lingeringBridgeBooks + unbindError`；旧版世界书默认不动，返回 `missing_merged_slots` 或 `legacy_standalone`）、编程接口 `bindStandaloneBridgeBook` 与手动重试解绑 `unbindLegacyBridgeBooks`、`registerSummarySlot`、`renderAll` |
+| `src/injectionRegistry.js` | 578 | 提示词注入槽位注册中心：`createInjectionRegistry`、`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`（兼容 `LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`）、`ensureBridgeWorldbookSlots`（未进卡/无激活阿斯塔利亚主书/空 `scannedRows` 时直接返回 `mode: 'pending'` 零建书零挂全局；检测到新版主世界书内置 6 条 EJS 合并槽位时在进卡/冷启动/刷新检测中直接静默自动解绑全局旧同步书并返回 `mode: 'merged'` 零改写主书，仅在解绑抛错、缺失 API 或非全局槽位残留时记录 `lingeringBridgeBooks + unbindError`；旧版世界书默认不动，返回 `missing_merged_slots` 或 `legacy_standalone`）、编程接口 `bindStandaloneBridgeBook` 与手动重试解绑 `unbindLegacyBridgeBooks`、`registerSummarySlot`、`renderAll` |
 
 ### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（23 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
@@ -109,7 +109,7 @@
 | `src/bookCatalog.js` | 312 | 书籍档案、内容四分类、刊期与版本：`parseBookEntries`、`bookCatalogContentMode`（`codex_only / lost_tome / improvisable / fixed_canon`，先判 `isPeriodical` 再判章节）、`bookCatalogHasReadingGain`、`parseBookPublishSchedule`（支持可选 `HH:MM`）、`isBookPublishedToday`、`getBookIssueStatus`、`bookCatalogIsPurchasable`、`bookCatalogEliteLocation`、`selectBookBinding` |
 | `src/bookPromptBuilder.js` | 496 | 书籍提示词拼装、极简书架 `<world_book_shop>`（仅书名+装帧品质+刊期状态，0 `publicSummary`）、`<world_book_read>` 随文标签解析与双态楼层账本持久化：`bookPoolRenderWake`、`bookPoolWrapPassive`、`bookPoolRenderShopCatalog`、`bookPoolComposeShopIntentResult`、`bookPoolParseReadTags`、`bookPoolHasDirectTermMention`、`createBookJournalPersistence`（`acquired` + `readApplied` / `op: 'read_gain'`）、`bookPoolResolveFloorState` |
 | `src/bookPool.js` | 693 | `createBookDomain` 注册独立城野双档书籍发现槽（`BOOK_SHOP_SLOT`）与被动蓝灯唤醒槽（`BOOK_INJECTION_SLOT`）：`bookPoolSelectShopCatalog`、`bookPoolEvaluateShopTurn`（激活 `bookShopIntent` 时独占投递 `<book_shop_prompt>`，不拼接随机 `<world_book_shop>`）、`shopOccupiedIds` 选择性互斥去重（豁免当轮玩家直呼的极简在架书以便 `<world_books>` 按需唤醒完整摘要）、背包 `matchAcquiredLoreEntries` 表层整卡收录（含 `lost_tome` / `codex_only` 仅背包来源放行，严守暗层遮罩、`readEligibleIds` 过滤与 `readApplied` 隔离）、当楼可读白名单 `readEligibleIds` 及直呼/回溯分层 `read_gain` 结算 |
-| `src/virtualGreenLight.js` | 839 | `buildVirtualGreenLightIndex`、`matchVirtualGreenLight`、`buildWorldMaterialsPrompt`（含零点亮/部分点亮植物与魔物被动蓝灯及主动线索「告诉正文 / 问正文」防剧透门控与单行 `- 未解锁小标题` + 跨槽唯一 `BOOKS_INFO_RULE_TEXT` 去重注入）、`runVirtualGreenLightTurn`：单轮总上限 `greenLightMaxTotal = 4`，分域 `capPlant: 2 / capMaterial: 2 / capBook: 2 / capMonsterBlue: 2 / capWeatherPheno: 1`，默认冷却 2 轮，按实际投递回执记账 |
+| `src/virtualGreenLight.js` | 850 | `buildVirtualGreenLightIndex`、`matchVirtualGreenLight`、`buildWorldMaterialsPrompt`（含零点亮/部分点亮植物与魔物被动蓝灯及主动线索「告诉正文 / 问正文」防剧透门控与单行 `- 未解锁小标题` + 跨槽唯一 `BOOKS_INFO_RULE_TEXT` 去重注入）、`runVirtualGreenLightTurn`：单轮总上限 `greenLightMaxTotal = 4`，分域 `capPlant: 2 / capMaterial: 2 / capBook: 2 / capMonsterBlue: 2 / capWeatherPheno: 1`，默认冷却 2 轮，按实际投递回执记账 |
 | `src/hostResolver.js` | 473 | 同源宿主 API 解析、全局 `Z_LAYER` 16 级单调层级常量源与只读读取器：`Z_LAYER`、`createResolvedHost`、`createHostReaders`、`extractStatInventoryItems`（兼容 `主角.{背包,物品,物品栏}` 与根级同名回退键）、`hostHasLiveChatSource` |
 | `src/cdnUpdater.js` | 572 | 安全 CDN 热更新引擎（`AbortController` 15s 包拉取 / 5s 清单超时熔断自动切镜像，`RELOAD_NOTICE_ID` 挂接 `Z_LAYER.RELOAD_NOTICE`）：`fetchAndRunCdnBundle`、`staged-v1` 先验新包接管握手、`SCRIPT_REF_KEY`、`cleanStaleOverrideOnBoot`、`persistVersionToHostScriptTree` |
 | `src/turnAuditFormatter.js` | 247 | 注入审计格式化：`turnAuditFormatterReport` 生成冻结报告，`turnAuditFormatterLog` 折叠控制台候选视图；仅向运行时导出这两个入口，正文分块与候选折叠为模块私有。 |
@@ -117,9 +117,9 @@
 | `src/turnEnvironmentService.js` | 355 | `createTurnEnvironmentService`：目录刷新与 `getScannedRows` 扫描行复用、`refreshWorldbookMeta` 内存态免重扫更新世界书兼容与同步状态、严格协议锚点识别 `isQuestAssistantProtocolEntry`、有效地理与地标增删改、`computeForMessage`（提取上一有效生成楼层 `previousLocation` 与最近 120 楼 `recentWeatherFloors` 透传天象引擎）及时序解析 |
 | `src/turnRuntimeActions.js` | 392 | `createTurnRuntimeActions`：楼层快照查询、偏好和神秘学开关写入、运行时操作与 CDN 控制 |
 | `src/codexPresentationService.js` | 630 | `createCodexPresentationService`：池策略、手账、披露投影、`getDomainCodex`（`:391`）与条目详情查询 |
-| `src/turnRuntimeOperations.js` | 1430 | `createTurnRuntimeOperations`：装配运行时服务、串行同步（`coldStart: true` 跳过 `syncOccultWorldbooks` 与旧同步书槽位改写，但对新版合并主世界书照常执行旧全局同步书静默自动解绑与重扫）、0 楼开局及 `timeProvisional` 待机态纯背包图鉴按需同步（`allowInventoryCollect` + `exactCatalogNames` + 待机无命中 0 变量写入 + `STATE.creature` 账本水合）、`cdn.checkUpdates(true)` 联动刷新本地世界书检测、`astariaApi.injection.bindStandaloneBridgeBook` / `unbindLegacyBridgeBooks` 接口、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `bridgeResult` 与 `publishBreakdown`、提交后通知与审计发布 |
+| `src/turnRuntimeOperations.js` | 1438 | `createTurnRuntimeOperations`：装配运行时服务、串行同步（`coldStart: true` 跳过 `syncOccultWorldbooks` 与旧同步书槽位改写，但对新版合并主世界书照常执行旧全局同步书静默自动解绑与重扫）、0 楼开局及 `timeProvisional` 待机态纯背包图鉴按需同步（`allowInventoryCollect` + `exactCatalogNames` + 待机无命中 0 变量写入 + `STATE.creature` 账本水合）、`cdn.checkUpdates(true)` 联动刷新本地世界书检测、`astariaApi.injection.bindStandaloneBridgeBook` / `unbindLegacyBridgeBooks` 接口、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `bridgeResult` 与 `publishBreakdown`、提交后通知与审计发布 |
 | `src/turnCoordinator.js` | 657 | `createTurnCoordinator` 负责域 DAG 求值、结构化拆分 `creatureEcologyBody` 与 `questAssistantBody` 投递、`composeQuestAssistantRumor` 同源合成、账本归约（含 `allowInventoryCollect` 下 `material / book` 纯背包采集放行）与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
-| `src/main.js` | 588 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:108-109`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`init()` 冷启动 `syncLatest(true, { coldStart: true })`（零改写主世界书/零自动建书，检测到新版合并主世界书时静默移除残留旧全局同步书）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
+| `src/main.js` | 596 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:108-109`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`init()` 冷启动 `syncLatest(true, { coldStart: true })`（零改写主世界书/零自动建书，检测到新版合并主世界书时静默移除残留旧全局同步书）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
 
 ---
 
@@ -234,6 +234,7 @@
 - **多 provider 协调与状态清理**：压力由启用的 provider 按原顺序合并，同名 slot 仍以后写为准；`evaluateDomains().diagnostics.pressureSlotConflicts` 按 slot 列出不同写入域（`providers`）与最终值（`value`），同域重放不重复计数。域通过 `signalExports` / `consumes` 声明上游信号，材料可消费魔物已选/已揭示 ID。魔物域停用或卸载时清空运行期投影（不删除 journal 历史），避免旧候选、唤醒和披露泄漏到后续回合；制作台信号上下文按当前域声明的依赖构造。
 - **账本隔离**：每个池服务建立时继承显式全局存储声明，随后独立管理域的键所有权、卸载和回滚键列表。不同实例可复用同名物理键；同实例仍拒绝大小写变体冲突及保留键。
 - **平铺构建门禁**：两版构建都核对解构导入的目标导出，并检查每个导出的本地绑定是否来自顶层声明或解构导入；重命名导出按右侧绑定校验。
+- **当轮委托发布人（宿主请求态）**：酒馆 `WORLD_INFO_ACTIVATED` 迟于世界书拼装。`main.wireEvents → injectionBindPublisher` 仅在正常生成窗口内，从当次事件的启用、非常驻、有触发键的 `[DLC][角色]` / `[DLC][特殊角色]` 资料读取首个明确姓名；不执行 EJS，不按关键词猜人，不扫描整书。`GENERATE_AFTER_DATA` 一次性消费：同楼已提交且非纯底盘、实际请求保留本插件完整注入锚点与角色名时，才在锚点后补一句可选提示。消息数组只改 system 的副本；纯文本只改请求副本。`virtualGreenLight` 以被动实际增量扣费，总名额耗尽、倍率为零或余量不够均静默。提示只属于发送请求，不进入持久槽、回执、图鉴、任务助手板签名或预发送 Token 公示。切聊、删楼、改楼、重骰、停止、结束、下一轮均清除人名；重生成先删旧回复再重新激活时只采新事件。
 - **注入槽位注册**（`src/injectionRegistry.js:34-150`）：主世界书内置合并槽位（兼容手动挂载的独立同步书 `阿斯塔利亚同步` 与旧名 `阿斯塔利亚天象同步`，自动链路严禁无槽位时强行新建或全局挂载独立同步书），内建六槽：
   - `weather`：`depth: 0`、`order: 504`（纯底盘模式与天象软开关关闭时均保留桥接槽启用，用于输出基础天气预报底盘）
   - `creature`：`order: 505`
@@ -331,7 +332,7 @@
 - 仓库根目录保留 **3 件正式镜像**（`astaria-weather.bundle.js`、`阿斯塔利亚 · 世界.json`、`version.json`），清理根目录多余的开发版/云端加载器副本，并以 `cmp -s` 校验三对文件逐字节一致。
 
 ### 5.2 四套核心测试入口
-`tests/` 共 98 个文件（92 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。固定 v2.1.4 数量和条目内容的用例从 Git 读取 `c29ff3d` 原书，委托与街道回归直接读取工作区世界书。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
+`tests/` 共 104 个文件（98 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。固定 v2.1.4 数量和条目内容的用例从 Git 读取 `c29ff3d` 原书，委托与街道回归直接读取工作区世界书。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
 ```bash
 node --test tests/*.test.js
 node tests/run_tests.js

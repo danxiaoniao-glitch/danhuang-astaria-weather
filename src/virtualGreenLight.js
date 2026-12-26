@@ -783,7 +783,11 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const text = !ambientText ? wire.text : wire.text
     ? wire.text.replace('<world_materials>', () => `<world_materials>\n${ambientText}`)
     : `<world_materials>\n${ambientText}\n</world_materials>`;
-  const auditResult = observed ? { audit: observed } : {};
+  // A host activation arrives after projection. It can use only spare passive capacity.
+  const passiveTokens = Math.max(0, slotCost(wire) - baseline);
+  const auditResult = { ...(observed && { audit: observed }),
+    publisherBudget: greenLightKeys.length < (quota.greenLightMaxTotal ?? 4)
+      ? Math.max(0, passiveBudget - passiveTokens) : 0 };
   if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, creatureTextRaw, slotTexts, ...auditResult });
   // The legacy breakdown describes the material wire only.
   const materialActive = material.active, materialPassive = material.passive, materialResources = material.resources;
