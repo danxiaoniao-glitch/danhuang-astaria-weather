@@ -2,6 +2,7 @@
 const { getAwBaseAndCommonCss } = require('./baseAndCommonStyles');
 const { getAwMapHudCss } = require('./mapHudStyles');
 const { getAwCodexCss } = require('./codexStyles');
+const { getAwMasterFrequencyCss } = require('./masterFrequencyStyles');
 const { getAwStudioCss } = require('./studioStyles');
 const { getAwTextFloatCss } = require('./textFloatStyles');
 const { getAwMemoBookCss } = require('./memoStyles');
@@ -13,6 +14,7 @@ function buildCombinedUiStylesheet() {
     getAwBaseAndCommonCss(),
     getAwMapHudCss(),
     getAwCodexCss(),
+    getAwMasterFrequencyCss(),
     getAwStudioCss(),
     getAwTextFloatCss(),
     getAwMemoBookCss()

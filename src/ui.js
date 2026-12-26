@@ -27,7 +27,8 @@ const { createMapHudPanels } = require('./ui/map/mapHudPanels');
 const { getAwGeoDevExtensionFactory, awGeoHasActiveOverlay, createMapSubRegionHighlight } = require('./ui/map/mapSubRegionHighlight');
 const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) {
   const opts = options || {};
-  const UI = createInitialUiState(opts.api?.codex?.getDisclosureBracket?.() || UI_DEFAULT_BRACKET); UI.scriptVersion = String(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '');
+  const bracket = opts.api?.codex?.getDisclosureBracket?.();
+  const UI = createInitialUiState(bracket?.raw || (typeof bracket === 'string' ? bracket : UI_DEFAULT_BRACKET.raw)); UI.scriptVersion = String(opts.scriptVersion || opts.api?.cdn?.getVersionInfo?.().scriptVersion || '');
   const savePrefs = () => saveUiPrefs(host, UI);
   const normalizeTab = id => (id === 'phenomena' ? 'phenology' : (id === 'books' ? 'book' : id));
   const setActiveTab = tabId => { UI.codexDomain = normalizeTab(tabId); pageRegistry.clearSubviews(); if (UI.codexOpen) renderCodexModal(true); return UI.codexDomain; };

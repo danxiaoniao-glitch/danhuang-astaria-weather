@@ -119,7 +119,7 @@ function renderTurnDebugReportHtml(report, UI) {
   }).join('');
 
   const candSummaryHtml = poolCandidates.length
-    ? `<div class="aw-note-muted" style="font-size:calc(9.8px * var(--aw-font-scale, 1));margin-top:2px">候选汇总（共 ${poolCandidates.length} 项）：${esc(poolCandidates.slice(0, 10).map(c => `${c.picked ? '★' : ''}${c.name || c.id}(${formatDebugProbPct(c.probability)}·${c.reason || '-'})`).join('、'))}${poolCandidates.length > 10 ? ` 等` : ''}</div>`
+    ? `<div class="aw-note-muted" style="font-size:calc(9.8px * var(--aw-font-scale, 1));margin-top:2px">候选汇总（共 ${poolCandidates.length} 项）：${esc(poolCandidates.slice(0, 10).map(c => `${c.picked ? '[命中]' : ''}${c.name || c.id}(${formatDebugProbPct(c.probability)}·${c.reason || '-'})`).join('、'))}${poolCandidates.length > 10 ? ` 等` : ''}</div>`
     : '';
 
   const poolsHtml = (drawRowsHtml || candSummaryHtml)
@@ -169,14 +169,10 @@ function renderTurnDebugReportHtml(report, UI) {
 
 
 module.exports = {
-  MASTER_FREQUENCY_PRESETS,
-  MASTER_FREQUENCY_FIELDS,
-  WAKE_QUOTA_DEFAULTS,
   defaultFrequency,
   writeOccultSystemEnabled,
   readWakeQuotaConfig,
   readDebugLogEnabled,
   readLastTurnDebugReport,
-  formatDebugProbPct,
   renderTurnDebugReportHtml
 };

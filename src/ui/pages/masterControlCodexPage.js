@@ -1,13 +1,9 @@
 const {
-  MASTER_FREQUENCY_PRESETS,
-  MASTER_FREQUENCY_FIELDS,
-  WAKE_QUOTA_DEFAULTS,
   defaultFrequency,
   writeOccultSystemEnabled,
   readWakeQuotaConfig,
   readDebugLogEnabled,
   readLastTurnDebugReport,
-  formatDebugProbPct,
   renderTurnDebugReportHtml
 } = require('./masterControlDebugUnit');
 // Standalone codex master-control workbench (with v1.6.2 version health card, red-dot alerts,
@@ -16,6 +12,7 @@ const {
 
 const { esc, num, setClassFlag } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
+const { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
 const { isMapViewportVisible } = require('../host/docBridge');
 const {
   updateWorkbenchShellHeader,
@@ -75,7 +72,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -229,9 +226,12 @@ function createMasterControlCodexPage(ctx) {
     const store = opts.api?.store || {};
     ensureMasterStoreSubscription(store);
     const occultEnabled = readOccultSystemEnabled(store, opts) === true;
-    const frequency = readFrequencyConfig(store, opts);
-    const wakeQuota = readWakeQuotaConfig(store);
-    const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen]);
+    const summary = store.getTriggerFrequencySummary?.();
+    const frequency = summary?.config || readFrequencyConfig(store, opts);
+    const wakeQuota = summary?.quota || readWakeQuotaConfig(store);
+    const prefs = store.getPrefs?.() || {};
+    const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen,
+      frequency, summary?.lastEvaluation, prefs.disclosureCardsEnabled, prefs.disclosureCardsMax]);
     const debugLogEnabled = readDebugLogEnabled(store, opts);
     const debugReport = readLastTurnDebugReport(store, opts);
     const debugSig = `${debugLogEnabled}|${debugReport ? `${debugReport.revision}:${debugReport.floor}:${debugReport.timestamp}` : 'null'}|${Boolean(UI.debugAuditDetailsOpen)}|${Boolean(UI.debugPayloadsOpen)}|${UI.debugCopyStatusMsg || ''}`;
@@ -268,10 +268,14 @@ function createMasterControlCodexPage(ctx) {
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
     const isEditingWakeInput = Boolean(activeEl && activeEl.getAttribute && activeEl.getAttribute('data-aw-wake-quota') && activeEl.tagName === 'INPUT');
-    if (hasMasterDom && ((!forceRebuild && mp._awKey === key) || (!forceRebuild && isEditingWakeInput))) {
+    const rangeDragging = activeEl?.matches?.('input[data-aw-master-range]:active');
+    if (hasMasterDom && (rangeDragging || (!forceRebuild && (mp._awKey === key || isEditingWakeInput)))) {
       return;
     }
     mp._awKey = key;
+    const controls = renderMasterFrequency({ UI, summary, frequency, quota: wakeQuota, prefs, pureChassis, moduleState,
+      snapshot: store.getSnapshot?.() || UI.snapshot,
+      canReset: typeof store.resetTriggerFrequencyConfig === 'function' });
 
     const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
       || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
@@ -319,19 +323,13 @@ function createMasterControlCodexPage(ctx) {
         <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span>${fsCtrlHtml}</div>
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}" ${on == null ? 'disabled title="当前后端接口不可用"' : ''}>${on == null ? '不可关闭' : (on ? '已开启' : '已关闭')}</button>
       </div>`;
+      if (id === 'text') modulesHtml += controls.disclosureHtml;
     });
 
     modulesHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
         <button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <span class="aw-mod-name">触发频率</span>
-        ${frequency ? `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-          ${[['restrained', '0.5× 克制'], ['balanced', '1× 均衡'], ['rich', '1.35× 丰富'], ['dense', '1.8× 密集']].map(([id, label]) => `<button type="button" class="aw-chip ${frequency.preset === id ? 'aw-chip--on' : ''}" data-aw-frequency="${id}">${label}</button>`).join('')}
-          <button type="button" class="aw-chip" data-aw-frequency-reset="1">恢复均衡</button>
-        </span><span class="aw-mod-desc">当前：${esc(frequency.preset || 'custom')}</span>` : '<span class="aw-chip">接口不可用</span>'}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。</span></span>
@@ -399,6 +397,7 @@ function createMasterControlCodexPage(ctx) {
 
     entryHtml += '</section>';
     let advancedHtml = `<section class="aw-master-card" data-aw-master-card="advanced"><h3>高级偏好</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      ${controls.frequencyHtml}
       <details class="aw-mod-details">
         <summary>随机池避让 / 演算强度 / 手账与地标参数</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
@@ -445,22 +444,16 @@ function createMasterControlCodexPage(ctx) {
           </div>
         </div>
       </details>
-      <details class="aw-mod-details" data-aw-wake-quota-details="1" ${UI.wakeQuotaDetailsOpen !== false ? 'open' : ''}>
-        <summary>唤醒与伴生配额（被动蓝灯扫描窗 · Token 预算 · 五域上限）</summary>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px" data-aw-wake-quota-panel="1">
-          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:center">
+      <details class="aw-mf-fold" data-aw-master-fold="quota" data-aw-wake-quota-details="1" ${UI.wakeQuotaDetailsOpen ? 'open' : ''}>
+        <summary>蓝灯配额与伴生上限</summary>
+        <div class="aw-mf-paper" data-aw-wake-quota-panel="1">
+          ${controls.quotaHtml}
+          <div class="aw-mf-quota-fields">
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>扫描楼数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightScanFloors" value="${esc(String(UI.wakeQuotaDraft?.greenLightScanFloors ?? wakeQuota.greenLightScanFloors ?? 4))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>每楼字符 (0或500-12000)</span><input type="number" class="aw-master-input" style="width:68px" min="0" max="12000" step="100" data-aw-wake-quota="greenLightScanCharsPerFloor" value="${esc(String(UI.wakeQuotaDraft?.greenLightScanCharsPerFloor ?? wakeQuota.greenLightScanCharsPerFloor ?? 3000))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>被动冷却楼 (0-8)</span><input type="number" class="aw-master-input" style="width:58px" min="0" max="8" step="1" data-aw-wake-quota="greenLightCooldownTurns" value="${esc(String(UI.wakeQuotaDraft?.greenLightCooldownTurns ?? wakeQuota.greenLightCooldownTurns ?? 2))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>基础冷却轮 (0-8)</span><input type="number" class="aw-master-input" style="width:58px" min="0" max="8" step="1" data-aw-wake-quota="greenLightCooldownTurns" value="${esc(String(UI.wakeQuotaDraft?.greenLightCooldownTurns ?? wakeQuota.greenLightCooldownTurns ?? 2))}"></label>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>安全次级别名</span><button type="button" class="aw-mod-toggle ${wakeQuota.greenLightAllowAliases !== false ? 'aw-mod-toggle--on' : ''}" data-aw-wake-quota="greenLightAllowAliases" data-aw-wake-quota-bool="${wakeQuota.greenLightAllowAliases !== false ? '1' : '0'}">${wakeQuota.greenLightAllowAliases !== false ? '已开启' : '已关闭'}</button></div>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>单轮总条数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightMaxTotal" value="${esc(String(UI.wakeQuotaDraft?.greenLightMaxTotal ?? wakeQuota.greenLightMaxTotal ?? 4))}"></label>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-4000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="4000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>植物上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capPlant" value="${esc(String(UI.wakeQuotaDraft?.capPlant ?? wakeQuota.capPlant ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>材料上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capMaterial" value="${esc(String(UI.wakeQuotaDraft?.capMaterial ?? wakeQuota.capMaterial ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>书籍上限 (0-2)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="2" step="1" data-aw-wake-quota="capBook" value="${esc(String(UI.wakeQuotaDraft?.capBook ?? wakeQuota.capBook ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>伴生同框 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="companionMaxPerTurn" value="${esc(String(UI.wakeQuotaDraft?.companionMaxPerTurn ?? wakeQuota.companionMaxPerTurn ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>魔物蓝灯 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capMonsterBlue" value="${esc(String(UI.wakeQuotaDraft?.capMonsterBlue ?? wakeQuota.capMonsterBlue ?? 2))}"></label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>天象/现象蓝灯 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capWeatherPheno" value="${esc(String(UI.wakeQuotaDraft?.capWeatherPheno ?? wakeQuota.capWeatherPheno ?? 1))}"></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
             <span class="aw-note-muted" style="font-size:calc(11px * var(--aw-font-scale, 1))">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
@@ -507,7 +500,7 @@ function createMasterControlCodexPage(ctx) {
       ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
       : (verState.remoteError ? '离线/本地' : '未检查');
 
-    advancedHtml += '</section>';
+    advancedHtml += '</section>' + controls.commissionHtml;
     const verAdvOpen = Boolean(UI.verAdvancedOpen);
     let versionHtml = `<section class="aw-master-card" data-aw-master-card="version"><h3>版本与热更</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -591,7 +584,10 @@ function createMasterControlCodexPage(ctx) {
     const html = `<div class="aw-master-grid"><div class="aw-master-col">${modulesHtml}${entryHtml}</div><div class="aw-master-col">${advancedHtml}${versionHtml}${feedbackHtml}${noteHtml}</div></div>`;
     const prevWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     const prevScrollTop = prevWbEl ? (prevWbEl.scrollTop || 0) : 0;
+    const restoreMasterState = captureMasterFrequencyState(mp);
     mp.innerHTML = `<div class="aw-master-workbench">${html}</div>`;
+    mp.querySelector('details.aw-mod-details:not([data-aw-debug-audit-details])')?.setAttribute?.('data-aw-master-fold', 'general');
+    restoreMasterState();
     const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
 
@@ -635,6 +631,8 @@ function createMasterControlCodexPage(ctx) {
           UI.codexModal.setAttribute('data-aw-book-theme', UI.codexTheme);
         }
         savePrefs();
+        if (typeof opts.onModulePrefsChanged === 'function') opts.onModulePrefsChanged({ codexTheme: UI.codexTheme });
+        else patchSharedPrefs({ codexTheme: UI.codexTheme });
         renderAll(true);
         renderMaster(true);
       };
@@ -1192,22 +1190,6 @@ function createMasterControlCodexPage(ctx) {
       catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
       finally { if (isActiveContinuation()) occultBtn.disabled = false; }
     };
-    mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
-      btn.onclick = async ev => {
-        ev.stopPropagation();
-        btn.disabled = true;
-        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); if (isActiveContinuation()) renderMaster(true); }
-        catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
-        finally { if (isActiveContinuation()) btn.disabled = false; }
-      };
-    });
-    const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
-    if (frequencyReset) frequencyReset.onclick = async ev => {
-      ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); if (isActiveContinuation()) renderMaster(true); }
-      catch (e) { if (isActiveContinuation()) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); } }
-      finally { if (isActiveContinuation()) frequencyReset.disabled = false; }
-    };
 
     const wakeDetails = mp.querySelector('[data-aw-wake-quota-details="1"]');
     if (wakeDetails) {
@@ -1223,23 +1205,23 @@ function createMasterControlCodexPage(ctx) {
         renderMaster(true);
         return;
       }
-      const latestQuota = readWakeQuotaConfig(store);
-      const expectedRevision = Number.isInteger(latestQuota.revision) ? latestQuota.revision : (Number.isInteger(wakeQuota.revision) ? wakeQuota.revision : undefined);
+      const aliasOnly = !isReset && Object.keys(patchObj).length === 1 && typeof patchObj.greenLightAllowAliases === 'boolean';
+      const expectedRevision = wakeQuota.revision;
       try {
         const res = isReset
           ? await store.resetWakeQuotaConfig({ expectedRevision })
           : await store.setWakeQuotaConfig(patchObj, { expectedRevision });
         if (!isActiveContinuation()) return;
-        UI.wakeQuotaDraft = null;
+        if (!aliasOnly) UI.wakeQuotaDraft = null;
         UI.wakeQuotaStatusErr = false;
-        UI.wakeQuotaStatusMsg = isReset
+        UI.wakeQuotaStatusMsg = aliasOnly && UI.wakeQuotaDraft ? '别名设置已更新，其余配额待保存。' : isReset
           ? `已恢复默认配额（修订 #${res && res.revision != null ? res.revision : 0}）`
           : `配额已保存（修订 #${res && res.revision != null ? res.revision : 0}）`;
         renderAll(true);
         renderMaster(true);
       } catch (err) {
         if (!isActiveContinuation()) return;
-        UI.wakeQuotaDraft = null;
+        if (err?.code === 'WAKE_QUOTA_CONFLICT') UI.wakeQuotaDraft = null;
         const code = err && err.code ? `[${err.code}] ` : '';
         UI.wakeQuotaStatusErr = true;
         UI.wakeQuotaStatusMsg = `保存失败：${code}${err && err.message ? err.message : String(err)}`;
@@ -1273,6 +1255,10 @@ function createMasterControlCodexPage(ctx) {
         if (!k) return;
         if (!UI.wakeQuotaDraft || typeof UI.wakeQuotaDraft !== 'object') UI.wakeQuotaDraft = {};
         UI.wakeQuotaDraft[k] = inp.value;
+        UI.wakeQuotaStatusMsg = '配额有改动，请保存后生效。';
+        UI.wakeQuotaStatusErr = false;
+        const status = mp.querySelector('[data-aw-wake-quota-status]');
+        if (status) status.textContent = UI.wakeQuotaStatusMsg;
       };
       inp.onkeydown = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -1283,12 +1269,17 @@ function createMasterControlCodexPage(ctx) {
       };
     });
 
+    bindMasterFrequency(mp, {
+      UI, store, write: patch => writeFrequencyConfig(store, opts, patch),
+      isActive: () => isActiveContinuation() && (!UI.codexDomain || UI.codexDomain === 'master'),
+      refresh: () => renderMaster(true)
+    });
     const aliasToggleBtn = mp.querySelector('button[data-aw-wake-quota="greenLightAllowAliases"]');
     if (aliasToggleBtn) {
       aliasToggleBtn.onclick = ev => {
         ev.stopPropagation();
         const curBool = aliasToggleBtn.getAttribute('data-aw-wake-quota-bool') === '1';
-        commitWakeQuotaPatch({ greenLightAllowAliases: !curBool }, false);
+        return commitWakeQuotaPatch({ greenLightAllowAliases: !curBool }, false);
       };
     }
 
@@ -1296,7 +1287,7 @@ function createMasterControlCodexPage(ctx) {
     if (wakeSaveBtn) {
       wakeSaveBtn.onclick = ev => {
         ev.stopPropagation();
-        commitWakeQuotaPatch(readWakeInputsPatch(), false);
+        return commitWakeQuotaPatch(readWakeInputsPatch(), false);
       };
     }
 

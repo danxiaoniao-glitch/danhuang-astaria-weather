@@ -358,7 +358,14 @@ function saveUiPrefs(host, UI) {
   try {
     const st = getUiStorage(host);
     if (!st) return;
+    // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文偏好。
+    let disclosure = {};
+    try {
+      const { disclosureCardsEnabled, disclosureCardsMax } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
+      disclosure = { disclosureCardsEnabled, disclosureCardsMax };
+    } catch { /* 损坏的旧布局不阻止写入 */ }
     st.setItem(PREFS_KEY, JSON.stringify({
+      ...disclosure,
       prefsVer: '1.6.3', iconMode: UI.iconMode, fbookStyle: UI.fbookStyle || 'tome', fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
       astroCollapsed: UI.astroCollapsed, candsCollapsed: UI.candsCollapsed, showCornerBadge: UI.showCornerBadge,
       markerOpacity: UI.markerOpacity, cardWidth: UI.cardWidth, cardMaxHeightPct: UI.cardMaxHeightPct,
