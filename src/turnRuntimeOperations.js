@@ -704,6 +704,9 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       }
       return false;
     };
+    // The action label follows today's codex; cover disclosure follows the requested floor.
+    const coverAtFloor = entry => !entry.disabled && entry.enabled !== false && entry.infoTier !== '失传'
+      && isEntryUnlockedAtFloor(entry) ? entry.imageUrl || '' : '';
     const items = [];
     for (const id of shelfIds) {
       const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
@@ -726,7 +729,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         bindingQuality: binding?.quality || '普通',
         publicSummary: String(entry.publicSummary || '').trim(),
         purchasable: bookCatalogIsPurchasable(entry),
-        unlocked: isUnlocked
+        unlocked: isUnlocked,
+        imageUrl: coverAtFloor(entry)
       });
     }
     const unlockedEligibleIds = books
@@ -754,7 +758,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         contentMode,
         isPeriodical: Boolean(entry.isPeriodical),
         chapterCount,
-        unlocked: isEntryUnlocked(entry)
+        unlocked: isEntryUnlocked(entry),
+        imageUrl: coverAtFloor(entry)
       });
     }
     return domainFrozenDto({

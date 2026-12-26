@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-6efa7895';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-2e1628b8';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -25620,6 +25620,9 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       }
       return false;
     };
+    // The action label follows today's codex; cover disclosure follows the requested floor.
+    const coverAtFloor = entry => !entry.disabled && entry.enabled !== false && entry.infoTier !== '失传'
+      && isEntryUnlockedAtFloor(entry) ? entry.imageUrl || '' : '';
     const items = [];
     for (const id of shelfIds) {
       const entry = catalog?.byId?.[id] || books.find(b => b && (b.id === id || b.codexId === id || b.name === id));
@@ -25642,7 +25645,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         bindingQuality: binding?.quality || '普通',
         publicSummary: String(entry.publicSummary || '').trim(),
         purchasable: bookCatalogIsPurchasable(entry),
-        unlocked: isUnlocked
+        unlocked: isUnlocked,
+        imageUrl: coverAtFloor(entry)
       });
     }
     const unlockedEligibleIds = books
@@ -25670,7 +25674,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         contentMode,
         isPeriodical: Boolean(entry.isPeriodical),
         chapterCount,
-        unlocked: isEntryUnlocked(entry)
+        unlocked: isEntryUnlocked(entry),
+        imageUrl: coverAtFloor(entry)
       });
     }
     return domainFrozenDto({

@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-55e5e114';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-cc2cc8f7';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -23983,6 +23983,8 @@ if (rec?.manual=== true&&(!Number.isSafeInteger(rec.floor)|| rec.floor <= floorC
 }
 return false;
 };
+const coverAtFloor= entry=> !entry.disabled&& entry.enabled !== false&& entry.infoTier !== '失传'
+&& isEntryUnlockedAtFloor(entry)? entry.imageUrl|| '':'';
 const items= [];
 for (const id of shelfIds){
 const entry= catalog?.byId?.[id]|| books.find(b=> b&&(b.id=== id|| b.codexId=== id|| b.name=== id));
@@ -24005,7 +24007,8 @@ bindingName:binding?.name|| '常规装帧',
 bindingQuality:binding?.quality|| '普通',
 publicSummary:String(entry.publicSummary|| '').trim(),
 purchasable:bookCatalogIsPurchasable(entry),
-unlocked:isUnlocked
+unlocked:isUnlocked,
+imageUrl:coverAtFloor(entry)
 });
 }
 const unlockedEligibleIds= books
@@ -24033,7 +24036,8 @@ infoTier:entry.infoTier|| '',
 contentMode,
 isPeriodical:Boolean(entry.isPeriodical),
 chapterCount,
-unlocked:isEntryUnlocked(entry)
+unlocked:isEntryUnlocked(entry),
+imageUrl:coverAtFloor(entry)
 });
 }
 return domainFrozenDto({
