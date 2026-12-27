@@ -39,8 +39,7 @@ const {
   publicTermLabel
 } = require('./ui/units/textFloatTermIndexUnit');
 const { createTextFloatStreamReader } = require('./ui/units/textFloatStreamUnit');
-const { createTextFloatDisclosureRenderer, textFloatCardBudget } = require('./ui/units/textFloatDisclosureUnit');
-const { stripCommissionOfferDomResiduals } = require('./ui/units/commissionBookmarkUnit');
+const { createTextFloatDisclosureRenderer, textFloatCardBudget, textFloatBindMaterialSilhouette } = require('./ui/units/textFloatDisclosureUnit');
 const { createBookShelfCardRenderer } = require('./ui/units/bookShelfCardUnit');
 const { createBookReadBannerRenderer } = require('./ui/units/bookReadBannerUnit');
 const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
@@ -230,8 +229,9 @@ function formatCreatureImage(entry, concealed, surface, options = {}) {
   return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img aw-pop-img--contain" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
 function formatFallbackImage(entry, concealed, extraClass = '') {
-  if (concealed) return '';
   const urls = publicTermImageUrls(entry);
+  if (concealed) return entry._awDisclosure?.commissionPublic && urls.length
+    ? `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette"><canvas class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette" aria-hidden="true"></canvas>${formatPopImgErrorHtml(true)}</div>` : '';
   if (!urls.length) return '';
   return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
@@ -940,7 +940,8 @@ function createTextFloatController(host, options) {
         if (!lightbox) return; syncThemeVarsTo(lightbox); TF.creatureLightbox = { id: entry.codexId, revision: state.chatRevision || 0, element: lightbox }; revalidateCreaturePopover();
       }); return;
     }
-    if (!imageConcealed) bindImageFallback(pop, entry, url => {
+    if (imageConcealed && commissionPublic) textFloatBindMaterialSilhouette(pop, publicTermImageUrls(entry)[0], setPopImgErrorState);
+    else if (!imageConcealed) bindImageFallback(pop, entry, url => {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
@@ -991,7 +992,6 @@ function createTextFloatController(host, options) {
   const renderBookReadBannersInMesText = createBookReadBannerRenderer(bookCardDeps);
   function renderFloorCards(mt, matcher, prefs = readSharedPrefs(), streamingChecked = false) {
     if (TF.destroyed || (!streamingChecked && readMesTextStreaming(mt).active)) return;
-    stripCommissionOfferDomResiduals(mt, { isNodeSkipped });
     const reserve = textFloatCardBudget(prefs);
     renderDisclosureCardsInMesText(mt, matcher, true, reserve);
     renderBookShelfCardsInMesText(mt, true, reserve);

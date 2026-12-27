@@ -12,7 +12,7 @@ const {
 
 const { esc, num, setClassFlag, uiResolveCommissionEnabled } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
-const { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
+const { renderCommissionLimit, bindCommissionLimit, renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
 const { isMapViewportVisible } = require('../host/docBridge');
 const {
   updateWorkbenchShellHeader,
@@ -335,9 +335,9 @@ function createMasterControlCodexPage(ctx) {
         <button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" data-aw-commission-master-row="1">
-        <span class="aw-mod-info"><span class="aw-mod-name">工坊生产委托挂页</span><span class="aw-mod-desc">控制书脊/顶栏生产委托书签挂页、自动刷新与委托需求素材核心定义运行时公开。</span></span>
+        <span class="aw-mod-info"><span class="aw-mod-name">工坊生产委托</span><span class="aw-mod-desc">显示「委托」页，允许正文生成委托并临时公开所需素材的核心定义。</span></span>
         <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">
-          <span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--aw-font-scale, 1))"><span>上限</span><button type="button" class="aw-mini-step" data-aw-commission-max="${Math.max(1, commissionMax - 1)}" ${commissionMax <= 1 ? 'disabled' : ''}>-</button><b data-aw-commission-max-val="1">${commissionMax}</b><button type="button" class="aw-mini-step" data-aw-commission-max="${Math.min(6, commissionMax + 1)}" ${commissionMax >= 6 ? 'disabled' : ''}>+</button></span>
+          ${renderCommissionLimit(commissionMax)}
           <button type="button" class="aw-mod-toggle ${commissionEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-commission-toggle="1" aria-pressed="${commissionEnabled ? 'true' : 'false'}">${commissionEnabled ? '已开启' : '已关闭'}</button>
         </span>
       </div>
@@ -608,7 +608,6 @@ function createMasterControlCodexPage(ctx) {
         ev.stopPropagation();
         const nextOn = !uiResolveCommissionEnabled(opts.api, opts, UI);
         UI.commissionEnabled = nextOn;
-        if (!nextOn) UI.commissionOpen = false;
         savePrefs();
         if (typeof opts.api?.commission?.setEnabled === 'function') await opts.api.commission.setEnabled(nextOn);
         else await patchSharedPrefs({ commissionEnabled: nextOn });
@@ -617,20 +616,14 @@ function createMasterControlCodexPage(ctx) {
         renderMaster(true);
       };
     }
-    mp.querySelectorAll('[data-aw-commission-max]').forEach(stepBtn => {
-      stepBtn.onclick = async ev => {
-        ev.stopPropagation();
-        const nextMax = Number(stepBtn.getAttribute('data-aw-commission-max'));
-        if (!Number.isFinite(nextMax)) return;
-        const clamped = Math.max(1, Math.min(6, Math.round(nextMax)));
-        UI.commissionMax = clamped;
-        savePrefs();
-        if (typeof opts.api?.commission?.setMaxCount === 'function') await opts.api.commission.setMaxCount(clamped);
-        else await patchSharedPrefs({ commissionMax: clamped });
-        if (!isActive(shell)) return;
-        renderAll(true);
-        renderMaster(true);
-      };
+    bindCommissionLimit(mp, async next => {
+      UI.commissionMax = next;
+      savePrefs();
+      if (typeof opts.api?.commission?.setMaxCount === 'function') await opts.api.commission.setMaxCount(next);
+      else await patchSharedPrefs({ commissionMax: next });
+      if (!isActive(shell)) return;
+      renderAll(true);
+      renderMaster(true);
     });
 
     const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');

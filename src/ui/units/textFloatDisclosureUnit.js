@@ -3,7 +3,7 @@ const {
 } = require('./textFloatTermIndexUnit');
 const { esc } = require('../host/domUtils');
 const { renderUiIcon } = require('../../icons');
-const { stripCommissionOfferDomResiduals } = require('./commissionBookmarkUnit');
+const { stripCommissionOfferDomResiduals } = require('./bookTagDomUnit');
 
 // 每次核对一楼时重新分配，签名命中的旧节点也占额度；不消费任何后端配额。
 function textFloatCardBudget(prefs) {
@@ -709,7 +709,32 @@ function createTextFloatDisclosureRenderer(deps) {
   return renderDisclosureCardsInMesText;
 }
 
+// 未解盲的委托素材：原图只在离屏解码，画布只保留黑色轮廓，无原图链接和灯箱入口。
+function textFloatBindMaterialSilhouette(pop, url, onErrorState) {
+  const canvas = pop.querySelector('canvas.aw-pop-img--silhouette');
+  if (!canvas || !url) return;
+  const wrap = canvas.parentElement;
+  const image = canvas.ownerDocument.createElement('img');
+  image.onload = () => {
+    if (!pop.contains(canvas)) return;
+    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    onErrorState(pop, wrap, canvas, false);
+  };
+  image.onerror = () => onErrorState(pop, wrap, canvas, true);
+  const retry = wrap.querySelector('[data-aw-img-retry]');
+  if (retry) retry.onclick = () => { image.src = url; };
+  image.src = url;
+}
+
 module.exports = {
+  textFloatBindMaterialSilhouette,
   textFloatCardBudget,
   createTextFloatDisclosureRenderer
 };

@@ -495,7 +495,47 @@ function bookTagCleanResidualsInDom(mesText, tags, {
   return inserted;
 }
 
+// 在流式保护之后调用。只裁剪协议文本，不替换宿主段落、卡片或 iframe。
+function stripCommissionOfferDomResiduals(mesText, { isNodeSkipped } = {}) {
+  if (!mesText) return false;
+  let changed = false;
+  let inside = false;
+  const marker = /(?:<|&lt;)(\/?)commission_(?:offer|prompt)\b[^>]*?(?:>|&gt;)/gi;
+  function visit(node) {
+    if (node.nodeType === 3) {
+      const text = node.nodeValue || '';
+      if (!inside && !/commission_/i.test(text)) return;
+      let keep = '', start = 0;
+      for (const match of text.matchAll(marker)) {
+        if (!inside) keep += text.slice(start, match.index);
+        inside = !match[1];
+        start = match.index + match[0].length;
+      }
+      if (!inside) keep += text.slice(start);
+      if (keep === text) return;
+      if (keep) node.nodeValue = keep;
+      else bookTagRemoveDomNode(node);
+      changed = true;
+      return;
+    }
+    if (node.nodeType !== 1 || isNodeSkipped?.(node, mesText)) return;
+    if (/^commission_(offer|prompt)$/i.test(node.tagName)) {
+      if (!node.querySelector?.('iframe, .TH-render, .TH-collapse-code-block-button, pre, code')) {
+        bookTagRemoveDomNode(node);
+        changed = true;
+      }
+      return;
+    }
+    const children = Array.from(node.childNodes || []);
+    for (const child of children) visit(child);
+    if (children.length && !node.childNodes.length && /^(P|DIV|SPAN|LI)$/i.test(node.tagName)) bookTagRemoveDomNode(node);
+  }
+  for (const child of Array.from(mesText.childNodes || [])) visit(child);
+  return changed;
+}
+
 module.exports = {
+  stripCommissionOfferDomResiduals,
   BOOK_TAG_STRIP_HIDDEN_RE,
   bookTagCleanText,
   bookTagExtractAnchors,

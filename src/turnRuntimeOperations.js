@@ -869,7 +869,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const allowOccult = occultEnabled();
     const ledger = normalizeCommissionLedger(varsNow()?.[COMMISSION_LEDGER_KEY], { maxCount, occultEnabled: allowOccult });
     const regMeta = standby ? { regionKey: ledger.lastRegionKey || '', regionLabel: '', dayKey: ledger.lastDayKey || '' } : commissionPoolRegionAndDay(snap);
-    const visibleItems = ledger.items.filter(it => (cutoff < 0 || it.floor <= cutoff) && (it.status === 'accepted' || it.status === 'available'));
+    const currentItems = ledger.items.filter(it => cutoff < 0 || it.floor <= cutoff);
+    const visibleItems = currentItems.filter(it => it.status === 'accepted' || it.status === 'available');
+    // 历史不占活动名额；忽略与放弃共用 abandoned，以最后一次迁移前的状态区分。
+    const abandonedItems = currentItems.filter(it => it.status === 'abandoned' && (cutoff < 0 || it.abandonedAtFloor <= cutoff))
+      .map(it => ({ ...it, ignored: it.statusHistory.at(-1)?.prevStatus === 'available' }));
     const acceptedItems = visibleItems.filter(it => it.status === 'accepted');
     const availableItems = visibleItems.filter(it => it.status === 'available');
     return domainFrozenDto({
@@ -892,6 +896,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       acceptedItems,
       availableItems,
+      abandonedItems,
       items: visibleItems
     });
   }

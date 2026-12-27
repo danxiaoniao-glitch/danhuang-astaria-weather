@@ -424,6 +424,10 @@ function getAwCodexCss() {
         color: #5b338a;
       }
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
+      [data-aw-codex-domain="commission"] :is(.aw-codex-resize-edge--e, .aw-codex-resize-edge--ne, .aw-codex-resize-edge--se) { right: 0; }
+      [data-aw-comm-status] :is(.aw-codex-detail-head, .aw-codex-detail-chips) { margin-inline: 0; padding-inline: 0; }
+      [data-aw-comm-status] .aw-lore-sec { background: transparent; border: 0; border-left: 2px solid var(--aw-book-brass); border-radius: 0; overflow-wrap: anywhere; }
+      [data-aw-comm-status] summary { cursor: pointer; font-weight: 600; }
       .aw-codex-detail-head {
         position: sticky; top: -14px; z-index: 15;
         margin: -6px -4px 0; padding: 8px 4px 6px;

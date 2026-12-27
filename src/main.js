@@ -165,7 +165,6 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       '__aw_builtin_codex_input__',
       '__aw_codex_floating_book_css__',
       '__aw_codex_modal__',
-      '__aw_commission_popover__',
       '__aw_changelog_modal__',
       '__aw_lightbox__',
       '__aw_img_lightbox__',

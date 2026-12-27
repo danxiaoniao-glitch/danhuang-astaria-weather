@@ -4,16 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Z_LAYER } = require('../src/hostResolver');
 const { uiResolveCommissionEnabled } = require('../src/ui/host/domUtils');
-const { getAwCommissionCss } = require('../src/ui/styles/commissionStyles');
-const {
-  COMMISSION_POPOVER_ID,
-  ensureCommissionSpineBookmark,
-  syncCommissionHeaderBookmark,
-  commissionSyncPopover,
-  commissionClosePopover,
-  commissionDestroyBookmark,
-  stripCommissionOfferDomResiduals
-} = require('../src/ui/units/commissionBookmarkUnit');
+const { createCommissionCodexPage } = require('../src/ui/pages/commissionCodexPage');
+const { renderCommissionLimit } = require('../src/ui/units/masterFrequencyUnit');
+const { stripCommissionOfferDomResiduals } = require('../src/ui/units/bookTagDomUnit');
 const { textFloatUnclosedDisclosureTag } = require('../src/ui/units/textFloatStreamUnit');
 const { buildPublicTermIndex } = require('../src/ui/units/textFloatTermIndexUnit');
 const { distillBrief } = require('../src/textFloat');
@@ -29,19 +22,36 @@ function createMemoryStorage() {
   };
 }
 
-test('Z_LAYER.COMMISSION_POPOVER sits strictly above CODEX_MODAL and below TEXT_POPOVER, and CSS obeys visual baseline', () => {
-  assert.ok(Z_LAYER.COMMISSION_POPOVER > Z_LAYER.CODEX_MODAL, 'COMMISSION_POPOVER > CODEX_MODAL');
-  assert.ok(Z_LAYER.COMMISSION_POPOVER < Z_LAYER.TEXT_POPOVER, 'COMMISSION_POPOVER < TEXT_POPOVER');
-
-  const css = getAwCommissionCss();
-  assert.ok(css.includes(String(Z_LAYER.COMMISSION_POPOVER)), 'CSS uses Z_LAYER.COMMISSION_POPOVER');
-  assert.doesNotMatch(css, /#8b3a2b/i, 'zero #8b3a2b regression');
-  assert.doesNotMatch(css, /--theme-primary-bg/i, 'zero --theme-primary-bg regression');
-
-  // Every font-size < 12px must use calc(Npx * var(--aw-font-scale, 1))
-  const bareSmallFontRe = /font(?:-size)?\s*:\s*(?:[0-9]{3}\s+)?(?:[0-9]|1[01])(?:\.[0-9]+)?px/g;
-  assert.equal(bareSmallFontRe.test(css), false, 'all < 12px font sizes must scale with var(--aw-font-scale, 1)');
-  assert.equal(COMMISSION_POPOVER_ID, '__aw_commission_popover__');
+test('commission is a native searchable directory + reader with shared limits and no separate layer', () => {
+  assert.equal(Object.hasOwn(Z_LAYER, 'COMMISSION_POPOVER'), false);
+  const page = createCommissionCodexPage();
+  const item = { id: 'a', status: 'available', title: '工坊<新单>', materials: ['星砂'], summary: '<script>test</script>' };
+  const board = { enabled: true, maxCount: 3, availableItems: [item], acceptedItems: [], abandonedItems: [] };
+  const api = { commission: { getState: () => board, requestManualRefresh: () => { board.pendingRefresh = true; },
+    cancelManualRefresh: () => { board.pendingRefresh = false; } },
+    codex: { getDisclosureIndex: () => ({ rows: [{ kind: 'material', name: '星砂', brief: '未公开', unlocked: false }] }) } };
+  const ctx = { opts: { api } };
+  assert.equal(page.id, 'commission');
+  assert.equal(page.isVisible(ctx), true);
+  board.pureChassisMode = true;
+  assert.equal(page.isVisible(ctx), false);
+  board.pureChassisMode = false;
+  const state = { search: '星砂' };
+  const data = page.resolveContext(ctx, state);
+  assert.equal(page.units.directory(data).groups[0].items[0].id, 'a');
+  const article = page.units.article(data, state, ctx);
+  assert.match(article.dossierHtml, /\?\?\?/);
+  assert.doesNotMatch(article.dossierHtml, /未公开|<script>/);
+  assert.match(article.extraChipHtml, /data-aw-comm-accept/);
+  const header = () => page.units.header(data, state, ctx);
+  header().actions[0].onClick();
+  assert.equal(board.pendingRefresh, true);
+  header().actions[0].onClick();
+  assert.equal(board.pendingRefresh, false);
+  assert.match(renderCommissionLimit(1), /disabled aria-label="减少委托上限"/);
+  assert.match(renderCommissionLimit(6), /disabled aria-label="增加委托上限"/);
+  state.search = '空结果';
+  assert.equal(page.resolveContext(ctx, state).selected, undefined);
 });
 
 test('distillBrief & runtime disclosure projection expose only [name + core definition] for active commission materials without persistent unlock', async () => {
@@ -188,6 +198,16 @@ test('distillBrief & runtime disclosure projection expose only [name + core defi
   // Abandoning the commission immediately revokes commissionPublic back to ???
   const commId = commState.availableItems[0].id;
   api.commission.abandonCommission(commId);
+  const history = api.commission.getState();
+  assert.equal(history.counts.total, 0);
+  assert.equal(history.abandonedItems[0].ignored, true);
+  assert.equal(Object.isFrozen(history.abandonedItems[0]), true);
+  const page = createCommissionCodexPage();
+  const ctx = { opts: { api } };
+  const data = page.resolveContext(ctx, { search: '' });
+  const archived = page.units.article(data, {}, ctx);
+  assert.equal(archived.badge, '已忽略');
+  assert.doesNotMatch(archived.extraChipHtml + archived.dossierHtml, /data-aw-comm-accept|data-aw-comm-abandon|幻术墨水主材/);
   const afterAbandon = api.codex.getDisclosureIndex();
   const inkAfter = afterAbandon.rows.find(r => r.name === '乌贼魔墨囊');
   assert.equal(inkAfter.commissionPublic, false);
@@ -261,42 +281,13 @@ test('Streaming <commission_offer> detection and surgical local DOM stripping pr
   assert.strictEqual(mesText.childNodes.includes(thRender), true, '.TH-render node identity preserved');
   assert.strictEqual(thRender.childNodes[0], iframe, 'iframe child inside .TH-render untouched');
 
-  // Exercise bookmark anchor helpers cleanly
-  const spineParent = {
-    children: [],
-    appendChild(el) { el.parentNode = this; this.children.push(el); },
-    ownerDocument: {
-      createElement: tag => ({
-        tagName: tag.toUpperCase(),
-        attrs: {},
-        setAttribute(k, v) { this.attrs[k] = String(v); },
-        removeAttribute(k) { delete this.attrs[k]; },
-        classList: { toggle() {} }
-      })
-    }
-  };
-  const closeBtn = { parentNode: null };
-  const headActions = {
-    children: [closeBtn],
-    querySelector: () => null,
-    insertBefore(el, ref) {
-      el.parentNode = this;
-      const i = this.children.indexOf(ref);
-      this.children.splice(i, 0, el);
-    }
-  };
-  closeBtn.parentNode = headActions;
-  const headDiv = { ownerDocument: spineParent.ownerDocument, querySelector: () => headActions };
-  const mockModal = { querySelectorAll: () => [...spineParent.children, ...headActions.children.filter(c => c !== closeBtn)] };
-  const shell = { bookSpread: spineParent };
-  const ctx = { UI: { codexModal: mockModal, commissionEnabled: true, commissionOpen: false }, opts: {} };
-
-  const spineBtn = ensureCommissionSpineBookmark(shell, ctx);
-  const headBtn = syncCommissionHeaderBookmark(shell, headDiv, closeBtn, ctx);
-  assert.ok(spineBtn, 'desktop spine bookmark created inside bookSpread');
-  assert.strictEqual(headActions.children[0], headBtn, 'mobile bookmark inserted immediately before close button');
-  assert.strictEqual(headActions.children[1], closeBtn);
-  commissionSyncPopover(ctx);
-  commissionClosePopover(ctx.UI);
-  commissionDestroyBookmark(ctx.UI);
+  const start = makeText('前&lt;commission_offer&gt;隐藏');
+  const end = makeText('片段&lt;/commission_offer&gt;后<commission_offer>第二条</commission_offer>。');
+  start.parentNode = end.parentNode = mesText;
+  mesText.childNodes.push(start, end);
+  const skip = node => node === thRender;
+  assert.equal(stripCommissionOfferDomResiduals(mesText, { isNodeSkipped: skip }), true);
+  assert.equal(mesText.textContent, '工坊炉火正旺。前后。');
+  assert.equal(stripCommissionOfferDomResiduals(mesText, { isNodeSkipped: skip }), false);
+  assert.strictEqual(thRender.childNodes[0], iframe);
 });

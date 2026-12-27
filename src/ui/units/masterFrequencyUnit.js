@@ -184,4 +184,21 @@ function bindMasterFrequency(root, { UI, store, write, refresh, isActive }) {
   });
 }
 
-module.exports = { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency };
+function renderCommissionLimit(max) {
+  return `<span class="aw-mage-grp" role="group" aria-label="每轮委托上限">上限
+    <button type="button" class="aw-mini-step" data-aw-commission-max="${max - 1}"${max <= 1 ? ' disabled' : ''} aria-label="减少委托上限">−</button>
+    <b data-aw-commission-max-val="1">${esc(max)}</b>
+    <button type="button" class="aw-mini-step" data-aw-commission-max="${max + 1}"${max >= 6 ? ' disabled' : ''} aria-label="增加委托上限">+</button></span>`;
+}
+
+function bindCommissionLimit(root, setMax) {
+  root.querySelectorAll('[data-aw-commission-max]').forEach(btn => {
+    btn.onclick = ev => {
+      ev.stopPropagation();
+      const value = Number(btn.getAttribute('data-aw-commission-max'));
+      if (!btn.disabled && Number.isInteger(value) && value >= 1 && value <= 6) return setMax(value);
+    };
+  });
+}
+
+module.exports = { renderCommissionLimit, bindCommissionLimit, renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency };
