@@ -15,10 +15,12 @@ const { poolAdmParseGeo } = require('./poolAdmission');
 const { evaluateEntryRadar, resolveDisplayMoistLabel } = require('./engine');
 const { creatureLitKeys } = require('./creatureJournal');
 const { w3EntryRef } = require('./virtualGreenLight');
+const { COMMISSION_LEDGER_KEY, getActiveCommissionMaterialSet } = require('./commissionLedger');
+const { flattenCommissionMaterialDefinition } = require('./commissionPool');
 
 const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 function createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads, getApi, effectiveMaxFloor, getChatRevision, occultEnabled,
-  runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
+  commissionEnabled, runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
   revokeNearInspection, getPendingNearInspections, isNearInspectionPending, publishApi,
   getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
   changeCreatureJournal, memoApi }) {
@@ -132,7 +134,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   }
   let disclosureIndexCache = null;
   let disclosureIndexRevision = 0;
-  function disclosureEntryForView(view, entry, codex, readers) {
+  function disclosureEntryForView(view, entry, codex, readers, activeCommissionMaterials) {
     const id = entry.entryId ?? entry.id ?? entry.codexId ?? entry.name;
     const ref = { domain: view.domain, entryId: id, ...(view.subkind ? { subkind: view.subkind } : {}) };
     const presentation = readers.getEntryPresentation(ref) || {};
@@ -158,16 +160,26 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     const scopeParts = authoredGeo
       ? [...(authoredGeo.places || []), ...(authoredGeo.subRegions || []), ...(authoredGeo.regions || []), ...(authoredGeo.macroScopes || [])]
       : [];
+    const isCommissionEligibleKind = view.kind === 'material' || view.kind === 'plant';
+    const matchedCommission = Boolean(
+      isCommissionEligibleKind
+      && activeCommissionMaterials
+      && activeCommissionMaterials.size > 0
+      && [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])]
+          .some(nm => nm && activeCommissionMaterials.has(String(nm).trim()))
+    );
+    const commissionDefinition = matchedCommission ? flattenCommissionMaterialDefinition(entry, view.kind) : '';
+    const commissionPublic = Boolean(matchedCommission && commissionDefinition);
     const fragments = Array.isArray(entry.fragments) ? entry.fragments.map(fragment => ({ key: fragment.key, title: fragment.title || fragment.label || fragment.key })) : [];
     return domainFrozenDto({
       viewId: view.id, pageId: view.pageId || view.id, domain: view.id, catalogDomain: view.domain,
       subkind: view.subkind || null, label: view.label, kind: view.kind, ref,
       entry: view.subkind === 'plant' ? { ...entry, aliases: [...(entry.aliases || []), plantRemoteKey(entry)] } : entry,
-      entryId: id == null ? null : String(id), name: entry.name || '', displayName: unlocked ? entry.name : '???',
-      unlocked, imageUnmasked, sectionFloors, fragmentLights, fragments,
+      entryId: id == null ? null : String(id), name: entry.name || '', displayName: (unlocked || commissionPublic) ? entry.name : '???',
+      unlocked, imageUnmasked, commissionPublic, commissionDefinition, sectionFloors, fragmentLights, fragments,
       hasSectionGate: view.kind === 'creature' || view.kind === 'plant',
       category: presentation.category || entry.category || view.label,
-      brief: String(brief || '').trim(), authoredGeo,
+      brief: String(commissionPublic && !unlocked ? commissionDefinition : (brief || '')).trim(), authoredGeo,
       scopeText: scopeParts.length ? scopeParts.join('、') : (view.kind === 'weather' ? '全大陆' : '待探索'),
       regionIds: Array.isArray(entry.regionIds) ? entry.regionIds : [],
       presentation
@@ -182,14 +194,19 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     const creature = STATE.creature;
     const runtime = runtimeReads(maxFloor, storageRevision);
     const allowOccult = occultEnabled(runtime.vars);
+    const allowCommission = typeof commissionEnabled === 'function' ? commissionEnabled(runtime.vars) !== false : true;
     const signals = [getChatRevision(), latestId, maxFloor, registryRevision, storageRevision,
-      allowOccult, getGeoRevision(), STATE.lastSnapshot,
+      allowOccult, allowCommission, getGeoRevision(), STATE.lastSnapshot,
       creature.entries, creature.rows, creature.companion, creature.unlocked, creature.fragmentLights,
       creature.woken, creature.fragmentMode];
     const canCache = registryRevision !== undefined && storageRevision !== undefined;
     if (canCache && disclosureIndexCache && signals.every((signal, i) => signal === disclosureIndexCache.signals[i])) {
       return disclosureIndexCache.index;
     }
+    const activeCommissionMaterials = allowCommission
+      ? getActiveCommissionMaterialSet(runtime.vars?.[COMMISSION_LEDGER_KEY], { maxFloor })
+      : new Set();
+    const matchedStandaloneNames = new Set();
     const views = disclosureViewList();
     const rows = [];
     const readers = presentationBatch(runtime, allowOccult);
@@ -200,7 +217,36 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       for (const entry of catalog?.all || []) {
         if (!visibleEntry(entry) || (view.subkind && entry.subkind !== view.subkind)) continue;
         if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, readers.getDomainCodex(codexDomain) || {});
-        rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain), readers));
+        const projected = disclosureEntryForView(view, entry, codexByDomain.get(codexDomain), readers, activeCommissionMaterials);
+        if (projected.commissionPublic && entry.name) matchedStandaloneNames.add(String(entry.name).trim());
+        rows.push(projected);
+      }
+    }
+    if (activeCommissionMaterials.size > 0) {
+      const creatureCat = domains.getCatalog('creature');
+      const creatureEntries = Array.isArray(creatureCat) ? creatureCat : (creatureCat?.all || STATE.creature?.entries || []);
+      for (const creatureEntry of creatureEntries) {
+        if (!creatureEntry || creatureEntry.disabled || creatureEntry.geoDenied || creatureEntry.subkind === 'plant') continue;
+        if (!allowOccult && (creatureEntry.occultExclusive || creatureEntry.w3?.occultExclusive)) continue;
+        for (const frag of creatureEntry.fragments || []) {
+          if (!frag || frag.group !== 'drop' || !frag.name) continue;
+          const dropName = String(frag.name).trim();
+          if (!dropName || matchedStandaloneNames.has(dropName) || !activeCommissionMaterials.has(dropName)) continue;
+          matchedStandaloneNames.add(dropName);
+          const dropDef = flattenCommissionMaterialDefinition({ fields: { 核心定义: frag.text || '' } }, 'material');
+          if (!dropDef) continue;
+          const syntheticId = `commission_drop:${dropName}`;
+          rows.push(domainFrozenDto({
+            viewId: 'material', pageId: 'material', domain: 'material', catalogDomain: 'material',
+            subkind: null, label: '材料', kind: 'material', ref: { domain: 'material', entryId: syntheticId },
+            entry: { id: syntheticId, entryId: syntheticId, name: dropName, category: '生物材料', fields: { 核心定义: dropDef } },
+            entryId: syntheticId, name: dropName, displayName: dropName,
+            unlocked: false, imageUnmasked: false, commissionPublic: true, commissionDefinition: dropDef,
+            sectionFloors: {}, fragmentLights: {}, fragments: [],
+            hasSectionGate: false, category: '生物材料', brief: dropDef,
+            authoredGeo: null, scopeText: '待探索', regionIds: [], presentation: {}
+          }));
+        }
       }
     }
     const index = domainFrozenDto({ revision: String(++disclosureIndexRevision), views, rows });

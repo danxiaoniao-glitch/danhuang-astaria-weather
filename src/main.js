@@ -13,7 +13,7 @@ const { createMaterialDomain } = require('./floraMaterialPool');
 const { createBookDomain } = require('./bookPool');
 const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage, W3_WAKE_QUOTA_KEY,
   loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
-  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode } = require('./storageAdapter');
+  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadCommissionEnabled, saveCommissionEnabled } = require('./storageAdapter');
 const { createWeatherDomain } = require('./engine');
 const { loadOccultSystemEnabled, saveOccultSystemEnabled, estimateTextTokens } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
@@ -77,7 +77,8 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     weatherBracket: { read: () => loadWeatherBracket(h), write: value => saveWeatherBracket(h, value) },
     continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
     subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) },
-    occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) }
+    occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) },
+    commissionEnabled: { read: () => loadCommissionEnabled(h), write: value => saveCommissionEnabled(h, value) }
   }, {wakeLock: wakeLocks?.request?.bind(wakeLocks), requireWakeLock: Boolean(TOP.document)});
   const getThemeDoc = () => STATE.uiCtrl?.getDiagSnapshot?.()?.doc || null;
   const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDiagSnapshot?.()?.docFound);
@@ -164,6 +165,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       '__aw_builtin_codex_input__',
       '__aw_codex_floating_book_css__',
       '__aw_codex_modal__',
+      '__aw_commission_popover__',
       '__aw_changelog_modal__',
       '__aw_lightbox__',
       '__aw_img_lightbox__',
@@ -330,8 +332,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
         injectionBindPublisher(EV, subscribeHostEvent, () => {
           const current = STATE.publisherWindow;
           if (!current || TOP.__astariaActiveToken !== instanceToken || current.floor !== journalFloor()
-            || prefsStore.get('pureChassisMode') || !prefsStore.getTriggerFrequencyConfig().greenLightFreqMult) return null;
-          return current;
+            || prefsStore.get('pureChassisMode')) return null;
+          if (!current.commissionMode && !prefsStore.getTriggerFrequencyConfig().greenLightFreqMult) return null;
+          return current.commissionMode
+            ? { ...current, onActivatedPublishers: list => { STATE.lastActivatedPublishers = list; } }
+            : current;
         }, estimateTextTokens);
       } catch { /* Optional host events are not available on every client. */ }
       if (EV.CHAT_CHANGED) {

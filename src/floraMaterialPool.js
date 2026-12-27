@@ -840,4 +840,5 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
 }
 
 module.exports = { createMaterialDomain, parseW3ResourceEntries, buildRegionalResources,
-  floraMaterialEntryGate, computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool, buildPlantEcologySlice };
+  floraMaterialRows, floraMaterialEntryGate, floraMaterialMatchCommissionOutskirts,
+  computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool, buildPlantEcologySlice };

@@ -412,6 +412,9 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
       STATE.creature.enabled = prefsStore.get('modCreature');
       STATE.textFloatCtrl?.refresh();
       STATE.memoBookCtrl?.refresh();
+      if (partial && (Object.prototype.hasOwnProperty.call(partial, 'commissionEnabled') || Object.prototype.hasOwnProperty.call(partial, 'commissionMax'))) {
+        publishApi(['prefs', 'commission', 'codex']);
+      }
       if (partial && Object.prototype.hasOwnProperty.call(partial, 'occultSystemEnabled')) {
         await syncOccultWorldbooks(h, prefsStore.get('occultSystemEnabled') === true);
       }

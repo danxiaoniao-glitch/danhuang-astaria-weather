@@ -47,31 +47,70 @@ const BOOK_SHOP_SLOT = Object.freeze({
 
 // Only explicit, activated role profiles qualify. Never evaluate EJS, infer a name
 // from a trigger/pack label, or keep host entry objects beyond this callback.
-function injectionPublisherName(row) {
-  if (!injectionIsRowEnabled(row) || row.constant || row.strategy?.type === 'constant') return '';
+function extractActivatedRoleCandidate(row) {
+  if (!injectionIsRowEnabled(row) || row.constant || row.strategy?.type === 'constant') return null;
   const keys = row.key ?? row.strategy?.keys;
-  if (!Array.isArray(keys) || !keys.some(k => typeof k === 'string' && k.trim())) return '';
+  if (!Array.isArray(keys) || !keys.some(k => typeof k === 'string' && k.trim())) return null;
   const title = worldbookDlcTitle(readWorldbookRowTitle(row));
-  if (!/^\[DLC\]\[(?:特殊)?角色\]\s*\S/u.test(title)
-    || /任务板|任务助手|情报板|系统定义|角色设定集|势力|地理|(?<!<)种族|地点|武器|装备/u.test(title)) return '';
+  const match = /^\[DLC\]\[(特殊角色|角色)\]\s*\S/u.exec(title);
+  if (!match || /任务板|任务助手|情报板|系统定义|角色设定集|势力|地理|(?<!<)种族|地点|武器|装备/u.test(title)) return null;
+  const tier = match[1] === '特殊角色' ? 'special' : 'normal';
   const body = typeof row.content === 'string' ? row.content : '';
   const profiles = [...body.matchAll(/"characterName"\s*:\s*"([^"\r\n]+)"/gu)];
-  if (profiles.length > 1) return '';
+  if (profiles.length > 1) return null;
   const name = (profiles[0]?.[1] ?? body.match(/^[ \t]*(?:-\s*)?姓名[：:][ \t]*([^\r\n]+)/mu)?.[1]
     ?? body.match(/^(?:---\s*)?([^\r\n:：]+)[：:]\s*\n\s*(?:档案|基本信息|基础信息|种族)[：:]/u)?.[1] ?? '').trim();
-  return /^[\p{L}][\p{L}·・' -]{0,31}$/u.test(name) && !/任务|公告栏|系统|势力|种族|地点|未知|发布人|角色名|设定|委托板/u.test(name) ? name : '';
+  if (!(/^[\p{L}][\p{L}·・' -]{0,31}$/u.test(name) && !/任务|公告栏|系统|势力|种族|地点|未知|发布人|角色名|设定|委托板/u.test(name))) {
+    return null;
+  }
+  return { name, tier };
+}
+
+function injectionPublisherName(row) {
+  return extractActivatedRoleCandidate(row)?.name || '';
+}
+
+function selectCommissionPublishers(activatedRows, statData) {
+  const rows = Array.isArray(activatedRows) ? activatedRows : [];
+  const special = [];
+  const normal = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const parsed = extractActivatedRoleCandidate(row);
+    if (!parsed || seen.has(parsed.name)) continue;
+    seen.add(parsed.name);
+    if (parsed.tier === 'special') special.push(parsed);
+    else normal.push(parsed);
+  }
+  const ordered = [...special, ...normal];
+  const relations = (statData && typeof statData === 'object')
+    ? (statData.关系列表 ?? statData.raw?.关系列表 ?? statData.stat_data?.关系列表 ?? null)
+    : null;
+  const relMap = (relations && typeof relations === 'object' && !Array.isArray(relations)) ? relations : null;
+  const eligible = [];
+  for (const candidate of ordered) {
+    if (relMap && Object.prototype.hasOwnProperty.call(relMap, candidate.name)) {
+      const rec = relMap[candidate.name];
+      if (rec && typeof rec === 'object') {
+        if (rec._隐藏 === true) continue;
+        if (rec.在场 === true) continue;
+      }
+    }
+    eligible.push(candidate);
+  }
+  return eligible;
 }
 
 function injectionBindPublisher(events, subscribe, readWindow, estimateTokens) {
   if (!events.GENERATION_STARTED || !events.WORLD_INFO_ACTIVATED || !events.GENERATE_AFTER_DATA) return;
-  let listening = false, nominee = '';
-  const close = () => { listening = false; nominee = ''; };
+  let listening = false, nominee = '', activatedRoleRows = [];
+  const close = () => { listening = false; nominee = ''; activatedRoleRows = []; };
   for (const key of ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED',
     'MESSAGE_RECEIVED', 'GENERATION_ENDED', 'GENERATION_STOPPED']) {
     if (events[key]) subscribe(events[key], close);
   }
   // Regenerate can remove the previous reply between STARTED and the fresh WI scan.
-  if (events.MESSAGE_DELETED) subscribe(events.MESSAGE_DELETED, () => { nominee = ''; });
+  if (events.MESSAGE_DELETED) subscribe(events.MESSAGE_DELETED, () => { nominee = ''; activatedRoleRows = []; });
   subscribe(events.GENERATION_STARTED, (type, options, dryRun) => {
     close();
     listening = !dryRun && !options?.quiet_prompt && !['quiet', 'impersonate'].includes(type);
@@ -79,17 +118,72 @@ function injectionBindPublisher(events, subscribe, readWindow, estimateTokens) {
   subscribe(events.WORLD_INFO_ACTIVATED, rows => {
     if (!listening) return;
     nominee = '';
-    if (Array.isArray(rows)) for (const row of rows) {
-      nominee = injectionPublisherName(row);
-      if (nominee) break;
+    activatedRoleRows = [];
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        const candidate = extractActivatedRoleCandidate(row);
+        if (!candidate) continue;
+        if (!nominee) nominee = candidate.name;
+        activatedRoleRows.push({
+          name: readWorldbookRowTitle(row),
+          comment: row.comment,
+          key: Array.isArray(row.key) ? row.key.slice() : (Array.isArray(row.strategy?.keys) ? row.strategy.keys.slice() : ['role']),
+          content: `姓名: ${candidate.name}`
+        });
+      }
     }
   });
   subscribe(events.GENERATE_AFTER_DATA, (data, dryRun) => {
     const name = nominee;
+    const capturedRows = activatedRoleRows.slice();
     close();
-    if (dryRun || !name || !data) return;
+    if (dryRun || !data) return;
     try {
       const window = readWindow();
+      if (!window) return;
+      if (window.commissionMode) {
+        const eligible = capturedRows.length ? selectCommissionPublishers(capturedRows, window.statData) : [];
+        if (typeof window.onActivatedPublishers === 'function') {
+          try { window.onActivatedPublishers(eligible); } catch { /* ignore */ }
+        }
+        let block = String(window.commissionPromptText || '');
+        const publisherLine = (window.commissionRefresh && eligible.length)
+          ? `\n【优先委托人候选（绿灯激活且当前离场）】${eligible.slice(0, 4).map(item => item.name).join('、')}（优先考虑由其通过信使/行会发布委托；若与品类不符也可自由拟定本地工坊、商行或匿名委托人）。`
+          : '';
+        if (block && publisherLine && window.commissionAnchor && block.includes(window.commissionAnchor) && !block.includes('【优先委托人候选')) {
+          block = block.replace(window.commissionAnchor, () => window.commissionAnchor + publisherLine);
+        }
+        const prompt = data.prompt;
+        if (block && window.anchor) {
+          if (typeof prompt === 'string') {
+            if (prompt.includes(window.anchor) && !prompt.includes('<commission_prompt>')) {
+              data.prompt = prompt.replace(window.anchor, () => `${window.anchor}\n${block}`);
+            }
+          } else if (Array.isArray(prompt)) {
+            const idx = prompt.findIndex(m => typeof m?.content === 'string' && m.content.includes(window.anchor));
+            if (idx >= 0 && !prompt.some(m => typeof m?.content === 'string' && m.content.includes('<commission_prompt>'))) {
+              const nextContent = prompt[idx].content.replace(window.anchor, () => `${window.anchor}\n${block}`);
+              data.prompt = prompt.map((m, i) => (i === idx ? { ...m, content: nextContent } : m));
+            }
+          }
+          return;
+        }
+        if (!block && publisherLine && window.commissionAnchor) {
+          if (typeof prompt === 'string') {
+            if (prompt.includes(window.commissionAnchor) && !prompt.includes('【优先委托人候选')) {
+              data.prompt = prompt.replace(window.commissionAnchor, () => window.commissionAnchor + publisherLine);
+            }
+          } else if (Array.isArray(prompt)) {
+            const idx = prompt.findIndex(m => typeof m?.content === 'string' && m.content.includes(window.commissionAnchor));
+            if (idx >= 0 && !prompt[idx].content.includes('【优先委托人候选')) {
+              const nextContent = prompt[idx].content.replace(window.commissionAnchor, () => window.commissionAnchor + publisherLine);
+              data.prompt = prompt.map((m, i) => (i === idx ? { ...m, content: nextContent } : m));
+            }
+          }
+        }
+        return;
+      }
+      if (!name) return;
       const hint = `\n【委托发布人】若剧情自然引出委托，可优先考虑${name}，不必强行安排。`;
       if (!window?.anchor || !(estimateTokens(hint) <= window.budget)) return;
       const prompt = data.prompt;
@@ -565,8 +659,21 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     });
     // A late hint may only extend an existing wire, never revive disabled/standby slots.
     const anchor = patch.astaria_creature_inject?.text || patch.astaria_weather_inject?.text || patch.astaria_inject_material?.text;
-    const publisherWindow = !turnCtx.pureChassisMode && anchor && delivery?.publisherBudget > 0
-      ? { floor: turnCtx.msgId, anchor, budget: delivery.publisherBudget } : null;
+    const commissionActive = Boolean(!turnCtx.pureChassisMode && delivery?.commissionMode);
+    const publisherWindow = !turnCtx.pureChassisMode && anchor && (commissionActive || delivery?.publisherBudget > 0)
+      ? {
+          floor: turnCtx.msgId,
+          anchor,
+          budget: delivery?.publisherBudget || 0,
+          ...(commissionActive ? {
+            commissionMode: true,
+            commissionRefresh: Boolean(delivery?.commissionRefresh),
+            commissionPromptText: String(delivery?.commissionPromptText || ''),
+            commissionAnchor: String(delivery?.commissionPublisherAnchor || ''),
+            statData: turnCtx.statData || null
+          } : {})
+        }
+      : null;
     return { patch, receipts, ...(publisherWindow && { publisherWindow }), ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
@@ -575,4 +682,4 @@ function createInjectionRegistry(domains, readDomainEnabled) {
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
 
-module.exports = { createInjectionRegistry, injectionBindPublisher, BRIDGE_BOOK_NAME, LEGACY_BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME, LEGACY_BRIDGE_ENTRY_NAME, BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT };
+module.exports = { createInjectionRegistry, injectionBindPublisher, extractActivatedRoleCandidate, selectCommissionPublishers, BRIDGE_BOOK_NAME, LEGACY_BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME, LEGACY_BRIDGE_ENTRY_NAME, BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT };
