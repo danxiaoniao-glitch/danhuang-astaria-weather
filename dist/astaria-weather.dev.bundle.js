@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-cc055aa2';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-9cfdddfe';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -23872,7 +23872,6 @@ const Z_LAYER = Object.freeze({
   FLOATING_BOOK_DRAG: 2147482900,
   MINI_CODEX: 2147482910,
   CODEX_MODAL: 2147482920,
-  COMMISSION_POPOVER: 2147482925,
   MEMO_BOOK: 2147482930,
   MEMO_DRAG_PROXY: 2147482935,
   CHANGELOG_MODAL: 2147482940,
@@ -27110,7 +27109,11 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const allowOccult = occultEnabled();
     const ledger = normalizeCommissionLedger(varsNow()?.[COMMISSION_LEDGER_KEY], { maxCount, occultEnabled: allowOccult });
     const regMeta = standby ? { regionKey: ledger.lastRegionKey || '', regionLabel: '', dayKey: ledger.lastDayKey || '' } : commissionPoolRegionAndDay(snap);
-    const visibleItems = ledger.items.filter(it => (cutoff < 0 || it.floor <= cutoff) && (it.status === 'accepted' || it.status === 'available'));
+    const currentItems = ledger.items.filter(it => cutoff < 0 || it.floor <= cutoff);
+    const visibleItems = currentItems.filter(it => it.status === 'accepted' || it.status === 'available');
+    // 历史不占活动名额；忽略与放弃共用 abandoned，以最后一次迁移前的状态区分。
+    const abandonedItems = currentItems.filter(it => it.status === 'abandoned' && (cutoff < 0 || it.abandonedAtFloor <= cutoff))
+      .map(it => ({ ...it, ignored: it.statusHistory.at(-1)?.prevStatus === 'available' }));
     const acceptedItems = visibleItems.filter(it => it.status === 'accepted');
     const availableItems = visibleItems.filter(it => it.status === 'available');
     return domainFrozenDto({
@@ -27133,6 +27136,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       acceptedItems,
       availableItems,
+      abandonedItems,
       items: visibleItems
     });
   }
@@ -28721,8 +28725,7 @@ function createInitialUiState(defaultBracket) {
     materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
-    commissionEnabled: true, commissionMax: 3, commissionOpen: false, commissionPopover: null,
-    commissionExpandedIds: {}, commissionInspectMat: null,
+    commissionEnabled: true, commissionMax: 3,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, covenantSignedVersion: '', wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
     modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
@@ -33447,6 +33450,10 @@ function getAwCodexCss() {
         color: #5b338a;
       }
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
+      [data-aw-codex-domain="commission"] :is(.aw-codex-resize-edge--e, .aw-codex-resize-edge--ne, .aw-codex-resize-edge--se) { right: 0; }
+      [data-aw-comm-status] :is(.aw-codex-detail-head, .aw-codex-detail-chips) { margin-inline: 0; padding-inline: 0; }
+      [data-aw-comm-status] .aw-lore-sec { background: transparent; border: 0; border-left: 2px solid var(--aw-book-brass); border-radius: 0; overflow-wrap: anywhere; }
+      [data-aw-comm-status] summary { cursor: pointer; font-weight: 600; }
       .aw-codex-detail-head {
         position: sticky; top: -14px; z-index: 15;
         margin: -6px -4px 0; padding: 8px 4px 6px;
@@ -35601,581 +35608,9 @@ function getAwMemoBookCss() {
   `;
 }
 
-// ---- ui/styles/commissionStyles.js ----
-// Stylesheet for Bookmark Hang-Tag Production Commission anchors & Top-Portal floating popover.
-function getAwCommissionCss() {
-  const NARROW_MODAL = '#__aw_codex_modal__[data-aw-narrow="1"]';
-  return `
-      /* === Desktop Spine-Midline Bookmark Hang-Tag (inside .aw-book-spread, never inside .aw-book-spine-line) === */
-      #__aw_codex_modal__ .aw-commission-spine-tag {
-        position: absolute;
-        left: 50%;
-        top: 0;
-        transform: translateX(-50%);
-        z-index: 15;
-        pointer-events: auto;
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        height: 25px;
-        padding: 0 10px 2px;
-        margin: 0;
-        border: 1px solid var(--aw-book-line, #c7ad82);
-        border-top: 0;
-        border-radius: 0 0 8px 8px;
-        background: linear-gradient(180deg, color-mix(in srgb, var(--aw-book-page-deep, #eadcc3) 86%, var(--aw-book-brass-light, #d8bc86)), var(--aw-book-page-bg, #f6efe2));
-        color: var(--aw-book-ink, #2b2015);
-        font: 700 calc(11px * var(--aw-font-scale, 1))/1 "Noto Serif SC", "PingFang SC", "Microsoft YaHei", serif;
-        letter-spacing: 0.03em;
-        cursor: pointer;
-        user-select: none;
-        white-space: nowrap;
-        box-shadow: 0 3px 10px rgba(40, 28, 16, 0.14), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
-        transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
-      }
-      #__aw_codex_modal__ .aw-commission-spine-tag:hover {
-        transform: translateX(-50%) translateY(1px);
-        border-color: var(--aw-book-brass, #9a7338);
-        box-shadow: 0 5px 14px rgba(40, 28, 16, 0.2);
-      }
-      #__aw_codex_modal__ .aw-commission-spine-tag.is-open,
-      #__aw_codex_modal__ .aw-commission-spine-tag.has-accepted {
-        border-color: var(--aw-book-brass, #9a7338);
-        background: linear-gradient(180deg, color-mix(in srgb, var(--aw-book-brass-light, #d8bc86) 46%, var(--aw-book-page-deep, #eadcc3)), var(--aw-book-page-bg, #f6efe2));
-      }
-      #__aw_codex_modal__ .aw-commission-spine-tag[hidden],
-      #__aw_codex_modal__ .aw-book-spread:has(.aw-covenant-wrap) .aw-commission-spine-tag {
-        display: none !important;
-      }
-      #__aw_codex_modal__:not([data-aw-narrow="1"]) .aw-commission-head-btn {
-        display: none !important;
-      }
-
-      .aw-comm-anchor-cnt {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-width: 15px;
-        height: 15px;
-        padding: 0 4px;
-        border-radius: 999px;
-        font-size: calc(10px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        font-variant-numeric: tabular-nums;
-        background: color-mix(in srgb, var(--aw-book-brass, #9a7338) 18%, transparent);
-        color: var(--aw-book-ink, #2b2015);
-      }
-      .aw-comm-anchor-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 999px;
-        background: var(--aw-book-brass, #9a7338);
-        flex-shrink: 0;
-      }
-
-      /* === Mobile Header Pre-Close Anchor (inside .aw-codex-head-actions immediately left of close x) === */
-      @media (max-width: 759px) {
-        #__aw_codex_modal__ .aw-commission-spine-tag {
-          display: none !important;
-        }
-        #__aw_codex_modal__ .aw-codex-head .aw-commission-head-btn:not([hidden]) {
-          display: inline-flex !important;
-          align-items: center;
-          gap: 3px;
-          position: absolute;
-          top: 4px;
-          right: 33px;
-          z-index: 4;
-          height: 24px;
-          padding: 0 7px;
-          margin: 0;
-          border-radius: 999px;
-          border: 1px solid var(--aw-book-line, #c7ad82);
-          background: color-mix(in srgb, var(--aw-book-page-deep, #eadcc3) 76%, var(--aw-book-page-bg, #f6efe2));
-          color: var(--aw-book-ink, #2b2015);
-          font-size: calc(11px * var(--aw-font-scale, 1));
-          font-weight: 700;
-          white-space: nowrap;
-        }
-        #__aw_codex_modal__ .aw-codex-head:has(.aw-commission-head-btn:not([hidden])) {
-          padding-right: 98px;
-        }
-      }
-      ${NARROW_MODAL} .aw-commission-spine-tag {
-        display: none !important;
-      }
-      ${NARROW_MODAL} .aw-codex-head .aw-commission-head-btn:not([hidden]) {
-        display: inline-flex !important;
-        align-items: center;
-        gap: 3px;
-        position: absolute;
-        top: 4px;
-        right: 33px;
-        z-index: 4;
-        height: 24px;
-        padding: 0 7px;
-        margin: 0;
-        border-radius: 999px;
-        border: 1px solid var(--aw-book-line, #c7ad82);
-        background: color-mix(in srgb, var(--aw-book-page-deep, #eadcc3) 76%, var(--aw-book-page-bg, #f6efe2));
-        color: var(--aw-book-ink, #2b2015);
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        white-space: nowrap;
-      }
-      ${NARROW_MODAL} .aw-codex-head:has(.aw-commission-head-btn:not([hidden])) {
-        padding-right: 98px;
-      }
-      #__aw_codex_modal__ .aw-commission-head-btn[hidden] {
-        display: none !important;
-      }
-
-      /* === Top-Portal Commission Hang-Tag Popover === */
-      #__aw_commission_popover__, #__aw_commission_popover__ * {
-        box-sizing: border-box;
-        text-shadow: none;
-      }
-      #__aw_commission_popover__ {
-        --aw-book-page-bg: #f6efe2;
-        --aw-book-page-deep: #eadcc3;
-        --aw-book-ink: #2b2015;
-        --aw-book-muted: #6b563c;
-        --aw-book-line: rgba(138, 108, 66, 0.34);
-        --aw-book-brass: #9a7338;
-        --aw-book-brass-light: #d8bc86;
-        position: fixed;
-        z-index: ${Z_LAYER.COMMISSION_POPOVER};
-        display: none;
-        flex-direction: column;
-        width: 380px;
-        max-width: calc(100vw - 16px);
-        max-height: min(520px, calc(100dvh - 64px));
-        border-radius: 10px;
-        border: 1px solid var(--aw-book-brass, #9a7338);
-        background:
-          radial-gradient(circle at 0 0, rgba(154, 115, 56, 0.08), transparent 45%),
-          var(--aw-book-page-bg, #f6efe2);
-        color: var(--aw-book-ink, #2b2015);
-        font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif);
-        box-shadow: 0 16px 40px rgba(24, 16, 8, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.55);
-        overflow: hidden;
-        pointer-events: auto;
-      }
-      #__aw_commission_popover__[data-aw-book-theme="archive"] {
-        --aw-book-page-bg: #f2f4f7;
-        --aw-book-page-deep: #e3e8ef;
-        --aw-book-ink: #1e293b;
-        --aw-book-muted: #526277;
-        --aw-book-line: rgba(100, 116, 139, 0.32);
-        --aw-book-brass: #476788;
-        --aw-book-brass-light: #94afc9;
-      }
-      #__aw_commission_popover__[data-aw-book-theme="minimal"] {
-        --aw-book-page-bg: #faf9f6;
-        --aw-book-page-deep: #efede8;
-        --aw-book-ink: #22201c;
-        --aw-book-muted: #666055;
-        --aw-book-line: rgba(120, 113, 102, 0.28);
-        --aw-book-brass: #786a52;
-        --aw-book-brass-light: #b8ab96;
-      }
-
-      #__aw_commission_popover__ .aw-comm-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 9px 11px 8px;
-        border-bottom: 2px double var(--aw-book-line);
-        background: color-mix(in srgb, var(--aw-book-page-deep) 68%, var(--aw-book-page-bg));
-      }
-      #__aw_commission_popover__ .aw-comm-head-title {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        min-width: 0;
-      }
-      #__aw_commission_popover__ .aw-comm-head-icon {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 26px;
-        height: 26px;
-        border-radius: 7px;
-        border: 1px solid var(--aw-book-line);
-        background: color-mix(in srgb, var(--aw-book-brass) 12%, var(--aw-book-page-bg));
-        color: var(--aw-book-brass);
-        flex-shrink: 0;
-      }
-      #__aw_commission_popover__ .aw-comm-title-text {
-        font: 700 13px/1.25 "Noto Serif SC", "Microsoft YaHei", serif;
-        color: var(--aw-book-ink);
-      }
-      #__aw_commission_popover__ .aw-comm-subtitle-text {
-        font-size: calc(10.5px * var(--aw-font-scale, 1));
-        color: var(--aw-book-muted);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      #__aw_commission_popover__ .aw-comm-head-ctrl {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        flex-shrink: 0;
-      }
-      #__aw_commission_popover__ .aw-comm-refresh-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        height: 25px;
-        padding: 0 8px;
-        border-radius: 999px;
-        border: 1px solid var(--aw-book-line);
-        background: var(--aw-book-page-bg);
-        color: var(--aw-book-ink);
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
-      }
-      #__aw_commission_popover__ .aw-comm-refresh-btn.is-pending {
-        border-color: var(--aw-book-brass);
-        background: color-mix(in srgb, var(--aw-book-brass) 18%, var(--aw-book-page-bg));
-        color: var(--aw-book-ink);
-      }
-      #__aw_commission_popover__ .aw-comm-close-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 25px;
-        height: 25px;
-        padding: 0;
-        border-radius: 6px;
-        border: 1px solid var(--aw-book-line);
-        background: transparent;
-        color: var(--aw-book-muted);
-        cursor: pointer;
-      }
-      #__aw_commission_popover__ .aw-comm-close-btn:hover {
-        color: var(--aw-book-ink);
-        border-color: var(--aw-book-brass);
-      }
-
-      #__aw_commission_popover__ .aw-comm-toolbar {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 5px 11px;
-        border-bottom: 1px dashed var(--aw-book-line);
-        background: color-mix(in srgb, var(--aw-book-page-deep) 30%, var(--aw-book-page-bg));
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        color: var(--aw-book-muted);
-      }
-      #__aw_commission_popover__ .aw-comm-stepper {
-        display: inline-flex;
-        align-items: center;
-        gap: 2px;
-        border: 1px solid var(--aw-book-line);
-        border-radius: 6px;
-        padding: 1px 2px;
-        background: var(--aw-book-page-bg);
-      }
-      #__aw_commission_popover__ .aw-comm-step-btn {
-        width: 19px;
-        height: 18px;
-        padding: 0;
-        border: 0;
-        border-radius: 4px;
-        background: transparent;
-        color: var(--aw-book-ink);
-        font-size: 12px;
-        font-weight: 700;
-        cursor: pointer;
-      }
-      #__aw_commission_popover__ .aw-comm-step-btn:disabled {
-        opacity: 0.36;
-        cursor: default;
-      }
-      #__aw_commission_popover__ .aw-comm-step-val {
-        min-width: 16px;
-        text-align: center;
-        font-weight: 700;
-        color: var(--aw-book-ink);
-        font-variant-numeric: tabular-nums;
-      }
-      #__aw_commission_popover__ .aw-comm-toolbar-hint {
-        margin-left: auto;
-        font-size: calc(10px * var(--aw-font-scale, 1));
-        opacity: 0.82;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      #__aw_commission_popover__ .aw-comm-body {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow-y: auto;
-        overflow-x: hidden;
-        padding: 9px 10px 11px;
-        display: flex;
-        flex-direction: column;
-        gap: 9px;
-      }
-      #__aw_commission_popover__ .aw-comm-sec {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-      }
-      #__aw_commission_popover__ .aw-comm-sec-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        color: var(--aw-book-muted);
-        padding: 0 2px;
-      }
-      #__aw_commission_popover__ .aw-comm-sec-cnt {
-        font-variant-numeric: tabular-nums;
-        font-size: calc(10.5px * var(--aw-font-scale, 1));
-      }
-      #__aw_commission_popover__ .aw-comm-list {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-      }
-
-      #__aw_commission_popover__ .aw-comm-card {
-        border: 1px solid var(--aw-book-line);
-        border-radius: 8px;
-        background: color-mix(in srgb, var(--aw-book-page-bg) 88%, #ffffff);
-        overflow: hidden;
-      }
-      #__aw_commission_popover__ .aw-comm-card--accepted {
-        border-color: var(--aw-book-brass);
-        background: color-mix(in srgb, var(--aw-book-brass-light) 16%, var(--aw-book-page-bg));
-      }
-      #__aw_commission_popover__ .aw-comm-card-head {
-        width: 100%;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 8px 9px;
-        border: 0;
-        background: transparent;
-        color: inherit;
-        text-align: left;
-        cursor: pointer;
-      }
-      #__aw_commission_popover__ .aw-comm-trade-icon {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 26px;
-        height: 26px;
-        border-radius: 6px;
-        border: 1px solid var(--aw-book-line);
-        background: color-mix(in srgb, var(--aw-book-page-deep) 64%, var(--aw-book-page-bg));
-        color: var(--aw-book-brass);
-        flex-shrink: 0;
-      }
-      #__aw_commission_popover__ .aw-comm-card-main {
-        flex: 1 1 auto;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-      }
-      #__aw_commission_popover__ .aw-comm-card-title-row {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        min-width: 0;
-      }
-      #__aw_commission_popover__ .aw-comm-card-title {
-        font-size: 12.5px;
-        font-weight: 700;
-        color: var(--aw-book-ink);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      #__aw_commission_popover__ .aw-comm-card-sub {
-        font-size: calc(10.5px * var(--aw-font-scale, 1));
-        color: var(--aw-book-muted);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      #__aw_commission_popover__ .aw-comm-card-chev {
-        color: var(--aw-book-muted);
-        flex-shrink: 0;
-        display: inline-flex;
-        transition: transform 140ms ease;
-      }
-      #__aw_commission_popover__ .aw-comm-card.is-expanded .aw-comm-card-chev {
-        transform: rotate(180deg);
-      }
-      #__aw_commission_popover__ .aw-comm-pill {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 6px;
-        border-radius: 999px;
-        border: 1px solid var(--aw-book-line);
-        background: color-mix(in srgb, var(--aw-book-page-deep) 70%, var(--aw-book-page-bg));
-        color: var(--aw-book-muted);
-        font-size: calc(10px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        flex-shrink: 0;
-      }
-
-      #__aw_commission_popover__ .aw-comm-card-body {
-        padding: 0 10px 9px;
-        border-top: 1px dashed var(--aw-book-line);
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
-      }
-      #__aw_commission_popover__ .aw-comm-summary {
-        margin-top: 7px;
-        font-size: 12px;
-        line-height: 1.5;
-        color: var(--aw-book-ink);
-        overflow-wrap: anywhere;
-      }
-      #__aw_commission_popover__ .aw-comm-mats-wrap {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-      }
-      #__aw_commission_popover__ .aw-comm-mats-lbl {
-        font-size: calc(10.5px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        color: var(--aw-book-muted);
-      }
-      #__aw_commission_popover__ .aw-comm-mats-list {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 5px;
-      }
-      #__aw_commission_popover__ .aw-comm-mat-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 7px;
-        border-radius: 6px;
-        border: 1px solid var(--aw-book-line);
-        background: var(--aw-book-page-bg);
-        color: var(--aw-book-ink);
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        font-weight: 600;
-        cursor: pointer;
-        max-width: 100%;
-      }
-      #__aw_commission_popover__ .aw-comm-mat-chip.is-active,
-      #__aw_commission_popover__ .aw-comm-mat-chip:hover {
-        border-color: var(--aw-book-brass);
-        background: color-mix(in srgb, var(--aw-book-brass) 14%, var(--aw-book-page-bg));
-      }
-      #__aw_commission_popover__ .aw-comm-mat-preview {
-        margin-top: 2px;
-        padding: 6px 8px;
-        border-radius: 6px;
-        border: 1px solid var(--aw-book-line);
-        background: color-mix(in srgb, var(--aw-book-page-deep) 56%, var(--aw-book-page-bg));
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-      }
-      #__aw_commission_popover__ .aw-comm-mat-preview-head {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        flex-wrap: wrap;
-        font-size: calc(11px * var(--aw-font-scale, 1));
-      }
-      #__aw_commission_popover__ .aw-comm-link-btn {
-        margin-left: auto;
-        padding: 1px 6px;
-        border-radius: 5px;
-        border: 1px solid var(--aw-book-brass);
-        background: transparent;
-        color: var(--aw-book-brass);
-        font-size: calc(10.5px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        cursor: pointer;
-      }
-      #__aw_commission_popover__ .aw-comm-mat-preview-body {
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        line-height: 1.45;
-        color: var(--aw-book-ink);
-        overflow-wrap: anywhere;
-      }
-
-      #__aw_commission_popover__ .aw-comm-actions {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        gap: 6px;
-        margin-top: 2px;
-      }
-      #__aw_commission_popover__ .aw-comm-btn {
-        height: 25px;
-        padding: 0 11px;
-        border-radius: 6px;
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        font-weight: 700;
-        cursor: pointer;
-      }
-      #__aw_commission_popover__ .aw-comm-btn--primary {
-        border: 1px solid var(--aw-book-brass);
-        background: color-mix(in srgb, var(--aw-book-brass) 22%, var(--aw-book-page-deep));
-        color: var(--aw-book-ink);
-      }
-      #__aw_commission_popover__ .aw-comm-btn--primary:hover {
-        background: color-mix(in srgb, var(--aw-book-brass) 32%, var(--aw-book-page-deep));
-      }
-      #__aw_commission_popover__ .aw-comm-btn--ghost {
-        border: 1px solid var(--aw-book-line);
-        background: transparent;
-        color: var(--aw-book-muted);
-      }
-      #__aw_commission_popover__ .aw-comm-btn--ghost:hover {
-        color: var(--aw-book-ink);
-        border-color: var(--aw-book-brass);
-      }
-
-      #__aw_commission_popover__ .aw-comm-empty {
-        padding: 18px 12px;
-        text-align: center;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 6px;
-        color: var(--aw-book-muted);
-      }
-      #__aw_commission_popover__ .aw-comm-empty-icon {
-        color: var(--aw-book-brass);
-        opacity: 0.85;
-      }
-      #__aw_commission_popover__ .aw-comm-empty-title {
-        font-size: 12.5px;
-        font-weight: 700;
-        color: var(--aw-book-ink);
-      }
-      #__aw_commission_popover__ .aw-comm-empty-desc {
-        font-size: calc(11px * var(--aw-font-scale, 1));
-        line-height: 1.5;
-        max-width: 310px;
-      }
-  `;
-}
-
 // ---- ui/styles/uiStyles.js ----
 // Stylesheet registry aggregator for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
-const STYLE_VER = '1.6.5-commission-bookmark' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.6-codex-tabs' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [
@@ -36185,8 +35620,7 @@ function buildCombinedUiStylesheet() {
     getAwMasterFrequencyCss(),
     getAwStudioCss(),
     getAwTextFloatCss(),
-    getAwMemoBookCss(),
-    getAwCommissionCss()
+    getAwMemoBookCss()
   ].join('\n');
 }
 
@@ -36650,617 +36084,6 @@ function applyCodexViewportPosition(codexModal, UI, sizeOverride) {
   return applyCodexModalTransform(codexModal, UI, sizeOverride);
 }
 
-// ---- ui/units/commissionBookmarkUnit.js ----
-// Bookmark hang-tag production commission UI (desktop spine midline & mobile pre-close header anchor + Top-Portal popover + local DOM <commission_offer> isolation).
-const COMMISSION_POPOVER_ID = '__aw_commission_popover__';
-
-const COMMISSION_TRADE_ICON_KEYS = Object.freeze({
-  forging: 'hammer_pick',
-  alchemy: 'material_crystal',
-  cooking: 'stk_campfire',
-  tailoring: 'stk_ribbon',
-  occult: 'occult_sigil'
-});
-
-const COMMISSION_TRADE_FALLBACK_LABELS = Object.freeze({
-  forging: '锻造',
-  alchemy: '炼金',
-  cooking: '烹饪',
-  tailoring: '裁缝',
-  occult: '神秘学'
-});
-
-const COMMISSION_SVG_REFRESH = '<svg class="aw-icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
-const COMMISSION_SVG_CHEVRON = '<svg class="aw-icon-svg aw-comm-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
-const COMMISSION_SVG_CLOSE = '<svg class="aw-icon-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
-
-function commissionResolveState(ctx) {
-  const api = ctx?.opts?.api;
-  const UI = ctx?.UI || {};
-  const enabled = uiResolveCommissionEnabled(api, ctx?.opts, UI);
-  let state = null;
-  try {
-    state = api?.commission?.getState?.() || null;
-  } catch {
-    state = null;
-  }
-  const maxCount = Number.isFinite(Number(state?.maxCount ?? UI.commissionMax))
-    ? Math.max(1, Math.min(6, Math.round(Number(state?.maxCount ?? UI.commissionMax))))
-    : 3;
-  const pureChassis = Boolean(state?.pureChassisMode ?? api?.store?.getPureChassisMode?.());
-  return {
-    enabled: Boolean(enabled && (state ? state.enabled !== false : true)),
-    pureChassisMode: pureChassis,
-    standby: Boolean(state?.standby),
-    maxCount,
-    regionLabel: String(state?.regionLabel || state?.regionKey || ''),
-    dayKey: String(state?.dayKey || ''),
-    pendingRefresh: Boolean(state?.pendingRefresh),
-    acceptedItems: Array.isArray(state?.acceptedItems) ? state.acceptedItems : [],
-    availableItems: Array.isArray(state?.availableItems) ? state.availableItems : [],
-    counts: state?.counts || { accepted: 0, available: 0, total: 0 }
-  };
-}
-
-function commissionResolveFontScale(UI) {
-  const raw = Number(UI?.fontScale);
-  return Number.isFinite(raw) && raw > 0 ? Math.max(0.85, Math.min(1.25, raw)) : 1;
-}
-
-function commissionLookupMaterialDisclosure(api, matName) {
-  const clean = String(matName || '').trim();
-  if (!clean || typeof api?.codex?.getDisclosureIndex !== 'function') return null;
-  try {
-    const idx = api.codex.getDisclosureIndex();
-    const rows = Array.isArray(idx?.rows) ? idx.rows : [];
-    return rows.find(row => (row.kind === 'material' || row.kind === 'plant')
-      && (row.name === clean || (Array.isArray(row.entry?.aliases) && row.entry.aliases.includes(clean)))) || null;
-  } catch {
-    return null;
-  }
-}
-
-function commissionFormatBadgeHtml(state) {
-  const accepted = Number(state?.counts?.accepted || 0);
-  const available = Number(state?.counts?.available || 0);
-  const total = accepted + available;
-  const pendingDot = state?.pendingRefresh ? '<span class="aw-comm-anchor-dot" aria-hidden="true"></span>' : '';
-  return `${renderUiIcon('stk_scroll', 13)}<span class="aw-comm-anchor-lbl">委托</span><span class="aw-comm-anchor-cnt">${total}</span>${pendingDot}`;
-}
-
-function commissionSelectActiveAnchor(ctx) {
-  const UI = ctx?.UI || {};
-  const cm = UI.codexModal;
-  if (!cm) return null;
-  const doc = cm.ownerDocument || UI.doc;
-  const win = doc?.defaultView;
-  const isNarrow = cm.getAttribute?.('data-aw-narrow') === '1'
-    || (Number(win?.innerWidth) > 0 && Number(win.innerWidth) < 760);
-  const spineBtn = cm.querySelector?.('[data-aw-commission-anchor="spine"]');
-  const headBtn = cm.querySelector?.('[data-aw-commission-anchor="header"]');
-  return isNarrow ? (headBtn || spineBtn) : (spineBtn || headBtn);
-}
-
-function commissionPositionPopover(pop, anchorEl, doc) {
-  if (!pop || !doc) return;
-  const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-  const vw = Math.max(320, Number(win?.innerWidth) || 1280);
-  const vh = Math.max(360, Number(win?.innerHeight) || 800);
-  const isNarrow = vw < 760;
-  const width = isNarrow ? Math.min(374, vw - 16) : Math.min(384, vw - 24);
-  pop.style.width = `${width}px`;
-  pop.style.maxWidth = 'calc(100vw - 16px)';
-
-  const rect = typeof anchorEl?.getBoundingClientRect === 'function'
-    ? anchorEl.getBoundingClientRect()
-    : { left: Math.round((vw - width) / 2), right: Math.round((vw + width) / 2), top: 56, bottom: 82, width: 72, height: 26 };
-
-  const anchorCx = rect.width > 0 ? (rect.left + rect.width / 2) : (vw / 2);
-  const left = Math.round(clampUi(anchorCx - width / 2, 8, Math.max(8, vw - width - 8)));
-  const anchorBottom = rect.height > 0 ? rect.bottom : 74;
-  const maxH = Math.max(220, Math.min(520, vh - Math.max(48, Math.round(anchorBottom)) - 14));
-  const top = Math.round(clampUi(anchorBottom + 6, 8, Math.max(8, vh - 220)));
-
-  pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
-  pop.style.maxHeight = `${maxH}px`;
-}
-
-function commissionRenderItemHtml(item, UI, api, isAccepted) {
-  const expandedMap = (UI.commissionExpandedIds && typeof UI.commissionExpandedIds === 'object')
-    ? UI.commissionExpandedIds
-    : {};
-  const isExpanded = expandedMap[item.id] === true || (isAccepted && expandedMap[item.id] !== false);
-  const iconKey = COMMISSION_TRADE_ICON_KEYS[item.trade] || 'material_crystal';
-  const tradeLbl = item.tradeLabel || COMMISSION_TRADE_FALLBACK_LABELS[item.trade] || '工坊';
-  const specs = Array.isArray(item.materialSpecs) && item.materialSpecs.length
-    ? item.materialSpecs
-    : (Array.isArray(item.materials) ? item.materials.map(name => ({ name })) : []);
-
-  const selectedMatKey = UI.commissionInspectMat && UI.commissionInspectMat.commId === item.id
-    ? UI.commissionInspectMat.name
-    : '';
-  let inspectedDefHtml = '';
-  const matChipsHtml = specs.map(spec => {
-    const matName = String(spec?.name || '').trim();
-    if (!matName) return '';
-    const qtyText = spec?.qty ? ` ×${spec.qty}` : '';
-    const row = commissionLookupMaterialDisclosure(api, matName);
-    const active = selectedMatKey === matName;
-    if (active) {
-      const defText = row?.commissionDefinition || row?.brief || '当地工坊认可的生产素材，可在市场购置或野外采集。';
-      const canOpenCodex = Boolean(row && !String(row.entryId || '').startsWith('commission_drop:'));
-      inspectedDefHtml = `<div class="aw-comm-mat-preview" data-aw-comm-mat-box="1">
-        <div class="aw-comm-mat-preview-head">
-          <b>${esc(matName)}</b>
-          <span class="aw-comm-pill">${row?.unlocked ? '已收录' : '委托公开定义'}</span>
-          ${canOpenCodex ? `<button type="button" class="aw-comm-link-btn" data-aw-comm-jump-mat="${esc(matName)}" data-aw-comm-jump-domain="${esc(row.kind === 'plant' ? 'plant' : 'material')}">查阅图鉴</button>` : ''}
-        </div>
-        <div class="aw-comm-mat-preview-body">${esc(defText)}</div>
-      </div>`;
-    }
-    return `<button type="button" class="aw-comm-mat-chip ${active ? 'is-active' : ''}" data-aw-comm-mat="${esc(matName)}" data-aw-comm-id="${esc(item.id)}" title="点击查看素材核心定义">${renderUiIcon(row?.kind === 'plant' ? 'plant_sprout' : 'material_crystal', 11)}<span>${esc(matName + qtyText)}</span></button>`;
-  }).filter(Boolean).join('');
-
-  return `<article class="aw-comm-card ${isAccepted ? 'aw-comm-card--accepted' : ''} ${isExpanded ? 'is-expanded' : ''}" data-aw-comm-card="${esc(item.id)}" data-aw-comm-status="${isAccepted ? 'accepted' : 'available'}">
-    <button type="button" class="aw-comm-card-head" data-aw-comm-toggle="${esc(item.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
-      <span class="aw-comm-trade-icon">${renderUiIcon(iconKey, 14)}</span>
-      <span class="aw-comm-card-main">
-        <span class="aw-comm-card-title-row">
-          <span class="aw-comm-pill aw-comm-pill--trade">${esc(tradeLbl)}</span>
-          <b class="aw-comm-card-title">${esc(item.title)}</b>
-        </span>
-        <span class="aw-comm-card-sub">委托人：${esc(item.publisher)}${item.reward ? ` · 报酬：${esc(item.reward)}` : ''}</span>
-      </span>
-      <span class="aw-comm-card-chev">${COMMISSION_SVG_CHEVRON}</span>
-    </button>
-    ${isExpanded ? `<div class="aw-comm-card-body">
-      <div class="aw-comm-summary">${esc(item.summary)}</div>
-      ${matChipsHtml ? `<div class="aw-comm-mats-wrap"><span class="aw-comm-mats-lbl">需求素材</span><div class="aw-comm-mats-list">${matChipsHtml}</div>${inspectedDefHtml}</div>` : ''}
-      <div class="aw-comm-actions">
-        ${isAccepted
-          ? `<button type="button" class="aw-comm-btn aw-comm-btn--ghost" data-aw-comm-abandon="${esc(item.id)}">放弃委托</button>`
-          : `<button type="button" class="aw-comm-btn aw-comm-btn--primary" data-aw-comm-accept="${esc(item.id)}">接取委托</button><button type="button" class="aw-comm-btn aw-comm-btn--ghost" data-aw-comm-abandon="${esc(item.id)}">忽略</button>`}
-      </div>
-    </div>` : ''}
-  </article>`;
-}
-
-function commissionBindOutsideDismiss(pop, ctx, doc) {
-  if (!pop || !doc || pop._awOutsideBound) return;
-  const onPointerDown = ev => {
-    const UI = ctx?.UI;
-    if (!UI?.commissionOpen) return;
-    const t = ev?.target;
-    if (!t) return;
-    if (pop.contains?.(t)) return;
-    if (t.closest?.('[data-aw-commission-anchor]')) return;
-    if (t.closest?.('#__aw_text_popover__, #__aw_mini_codex__, #__aw_lightbox__')) return;
-    UI.commissionOpen = false;
-    pop.style.display = 'none';
-    syncCommissionAnchorsState(ctx);
-  };
-  doc.addEventListener?.('pointerdown', onPointerDown, true);
-  pop._awOutsideBound = true;
-  const prevDispose = pop._awDispose;
-  pop._awDispose = () => {
-    doc.removeEventListener?.('pointerdown', onPointerDown, true);
-    pop._awOutsideBound = false;
-    if (typeof prevDispose === 'function') prevDispose();
-  };
-}
-
-function syncCommissionAnchorsState(ctx) {
-  const UI = ctx?.UI || {};
-  const cm = UI.codexModal;
-  if (!cm || typeof cm.querySelectorAll !== 'function') return;
-  const state = commissionResolveState(ctx);
-  const show = Boolean(state.enabled && !state.pureChassisMode);
-  const badgeHtml = commissionFormatBadgeHtml(state);
-  cm.querySelectorAll('[data-aw-commission-anchor]').forEach(btn => {
-    if (!show) {
-      btn.setAttribute?.('hidden', '');
-      btn.hidden = true;
-      btn.setAttribute?.('aria-expanded', 'false');
-      return;
-    }
-    btn.removeAttribute?.('hidden');
-    btn.hidden = false;
-    btn.setAttribute?.('aria-expanded', UI.commissionOpen ? 'true' : 'false');
-    btn.classList?.toggle?.('is-open', Boolean(UI.commissionOpen));
-    btn.classList?.toggle?.('has-accepted', state.counts.accepted > 0);
-    if (btn._awLastBadgeHtml !== badgeHtml) {
-      btn._awLastBadgeHtml = badgeHtml;
-      btn.innerHTML = badgeHtml;
-    }
-  });
-}
-
-function renderCommissionPopover(ctx) {
-  const UI = ctx?.UI;
-  if (!UI) return null;
-  const state = commissionResolveState(ctx);
-  const cm = UI.codexModal;
-  const doc = cm?.ownerDocument || UI.doc;
-  if (!UI.codexOpen || !UI.commissionOpen || !state.enabled || state.pureChassisMode || !doc) {
-    if (UI.commissionPopover) UI.commissionPopover.style.display = 'none';
-    syncCommissionAnchorsState(ctx);
-    return null;
-  }
-
-  const pop = mountOverlayPortal(doc, ctx.host, {
-    id: COMMISSION_POPOVER_ID,
-    zLayer: 'COMMISSION_POPOVER',
-    className: 'aw-commission-popover',
-    attrs: {
-      'data-aw-book-theme': UI.codexTheme || 'journal',
-      'role': 'dialog',
-      'aria-label': '工坊生产委托挂页'
-    },
-    ensureStyles: targetDoc => ctx.ensureStyles?.(targetDoc),
-    sourceDoc: doc
-  });
-  if (!pop) return null;
-  UI.commissionPopover = pop;
-  pop.setAttribute?.('data-aw-book-theme', UI.codexTheme || 'journal');
-  pop.style?.setProperty?.('--aw-font-scale', String(commissionResolveFontScale(UI)));
-  syncThemeVariablesTo(pop, doc, ctx.host);
-  commissionBindOutsideDismiss(pop, ctx, pop.ownerDocument || doc);
-
-  const api = ctx?.opts?.api;
-  const subParts = [
-    state.regionLabel || (state.standby ? '待进入世界时间' : '当前大区'),
-    state.dayKey ? `历法 ${state.dayKey}` : ''
-  ].filter(Boolean);
-
-  const acceptedHtml = state.acceptedItems.length
-    ? `<section class="aw-comm-sec" data-aw-comm-sec="accepted">
-        <div class="aw-comm-sec-head"><span>已接取委托</span><span class="aw-comm-sec-cnt">${state.acceptedItems.length}</span></div>
-        <div class="aw-comm-list">${state.acceptedItems.map(it => commissionRenderItemHtml(it, UI, api, true)).join('')}</div>
-      </section>`
-    : '';
-
-  const availableHtml = state.availableItems.length
-    ? `<section class="aw-comm-sec" data-aw-comm-sec="available">
-        <div class="aw-comm-sec-head"><span>可接取委托</span><span class="aw-comm-sec-cnt">${state.availableItems.length} / ${state.maxCount}</span></div>
-        <div class="aw-comm-list">${state.availableItems.map(it => commissionRenderItemHtml(it, UI, api, false)).join('')}</div>
-      </section>`
-    : '';
-
-  const emptyHtml = (!state.acceptedItems.length && !state.availableItems.length)
-    ? `<div class="aw-comm-empty" data-aw-comm-empty="1">
-        <div class="aw-comm-empty-icon">${renderUiIcon('compass', 20)}</div>
-        <div class="aw-comm-empty-title">${state.pendingRefresh ? '已登记下轮委托刷新' : '当前书签夹暂无工坊委托'}</div>
-        <div class="aw-comm-empty-desc">${state.standby
-          ? '进入正式世界时间与地点后，系统将按所在大区自动采样本地生产素材并生成工坊委托。'
-          : (state.pendingRefresh
-            ? '下一轮推进故事回复时，将自动结合当前大区全量素材池刷新委托挂页。'
-            : '推进下一轮剧情或点击上方「下轮刷新」按钮，即可按当前大区风物生成新委托。')}</div>
-      </div>`
-    : '';
-
-  pop.innerHTML = `<div class="aw-comm-head">
-      <div class="aw-comm-head-title">
-        <span class="aw-comm-head-icon">${renderUiIcon('stk_scroll', 15)}</span>
-        <div>
-          <div class="aw-comm-title-text">工坊生产委托</div>
-          <div class="aw-comm-subtitle-text">${esc(subParts.join(' · '))}</div>
-        </div>
-      </div>
-      <div class="aw-comm-head-ctrl">
-        <button type="button" class="aw-comm-refresh-btn ${state.pendingRefresh ? 'is-pending' : ''}" data-aw-comm-act="refresh" aria-pressed="${state.pendingRefresh ? 'true' : 'false'}" title="${state.pendingRefresh ? '已预约下轮刷新（点击取消预约）' : '预约在下一轮剧情生成时刷新本区委托（每轮最多一次）'}">${COMMISSION_SVG_REFRESH}<span>${state.pendingRefresh ? '待刷新' : '下轮刷新'}</span></button>
-        <button type="button" class="aw-comm-close-btn" data-aw-comm-act="close" aria-label="收起委托挂页" title="收起委托挂页">${COMMISSION_SVG_CLOSE}</button>
-      </div>
-    </div>
-    <div class="aw-comm-toolbar">
-      <span class="aw-comm-toolbar-lbl">每轮委托上限</span>
-      <span class="aw-comm-stepper" role="group" aria-label="每轮委托数量上限">
-        <button type="button" class="aw-comm-step-btn" data-aw-comm-max="${Math.max(1, state.maxCount - 1)}" ${state.maxCount <= 1 ? 'disabled' : ''} aria-label="减少委托上限">-</button>
-        <span class="aw-comm-step-val" data-aw-comm-max-val="1">${state.maxCount}</span>
-        <button type="button" class="aw-comm-step-btn" data-aw-comm-max="${Math.min(6, state.maxCount + 1)}" ${state.maxCount >= 6 ? 'disabled' : ''} aria-label="增加委托上限">+</button>
-      </span>
-      <span class="aw-comm-toolbar-hint">可展开查看需求素材定义</span>
-    </div>
-    <div class="aw-comm-body">${acceptedHtml}${availableHtml}${emptyHtml}</div>`;
-
-  pop.style.display = 'flex';
-  const anchor = commissionSelectActiveAnchor(ctx);
-  commissionPositionPopover(pop, anchor, pop.ownerDocument || doc);
-  syncCommissionAnchorsState(ctx);
-
-  pop.onclick = ev => {
-    ev?.stopPropagation?.();
-    const target = ev?.target;
-    if (!target || typeof target.closest !== 'function') return;
-
-    const closeBtn = target.closest('[data-aw-comm-act="close"]');
-    if (closeBtn) {
-      UI.commissionOpen = false;
-      pop.style.display = 'none';
-      syncCommissionAnchorsState(ctx);
-      return;
-    }
-
-    const refreshBtn = target.closest('[data-aw-comm-act="refresh"]');
-    if (refreshBtn) {
-      if (state.pendingRefresh) api?.commission?.cancelManualRefresh?.();
-      else api?.commission?.requestManualRefresh?.();
-      renderCommissionPopover(ctx);
-      return;
-    }
-
-    const maxBtn = target.closest('[data-aw-comm-max]');
-    if (maxBtn && !maxBtn.disabled) {
-      const nextMax = Number(maxBtn.getAttribute('data-aw-comm-max'));
-      if (Number.isFinite(nextMax)) {
-        UI.commissionMax = Math.max(1, Math.min(6, Math.round(nextMax)));
-        api?.commission?.setMaxCount?.(UI.commissionMax);
-        renderCommissionPopover(ctx);
-      }
-      return;
-    }
-
-    const toggleCard = target.closest('[data-aw-comm-toggle]');
-    if (toggleCard) {
-      const id = toggleCard.getAttribute('data-aw-comm-toggle');
-      if (!id) return;
-      UI.commissionExpandedIds = (UI.commissionExpandedIds && typeof UI.commissionExpandedIds === 'object')
-        ? { ...UI.commissionExpandedIds }
-        : {};
-      const wasOpen = toggleCard.getAttribute('aria-expanded') === 'true';
-      UI.commissionExpandedIds[id] = !wasOpen;
-      renderCommissionPopover(ctx);
-      return;
-    }
-
-    const matBtn = target.closest('[data-aw-comm-mat]');
-    if (matBtn) {
-      const matName = matBtn.getAttribute('data-aw-comm-mat') || '';
-      const commId = matBtn.getAttribute('data-aw-comm-id') || '';
-      if (UI.commissionInspectMat && UI.commissionInspectMat.commId === commId && UI.commissionInspectMat.name === matName) {
-        UI.commissionInspectMat = null;
-      } else {
-        UI.commissionInspectMat = { commId, name: matName };
-      }
-      renderCommissionPopover(ctx);
-      return;
-    }
-
-    const jumpBtn = target.closest('[data-aw-comm-jump-mat]');
-    if (jumpBtn) {
-      const matName = jumpBtn.getAttribute('data-aw-comm-jump-mat') || '';
-      const jumpDom = jumpBtn.getAttribute('data-aw-comm-jump-domain') || 'material';
-      UI.commissionOpen = false;
-      pop.style.display = 'none';
-      syncCommissionAnchorsState(ctx);
-      if (matName && ctx?.pageRegistry?.openCodexForTerm) {
-        ctx.pageRegistry.openCodexForTerm(matName, jumpDom === 'plant' ? 'creature' : 'material');
-      }
-      return;
-    }
-
-    const acceptBtn = target.closest('[data-aw-comm-accept]');
-    if (acceptBtn) {
-      const id = acceptBtn.getAttribute('data-aw-comm-accept');
-      if (id) {
-        UI.commissionExpandedIds = { ...(UI.commissionExpandedIds || {}), [id]: true };
-        api?.commission?.acceptCommission?.(id);
-        renderCommissionPopover(ctx);
-      }
-      return;
-    }
-
-    const abandonBtn = target.closest('[data-aw-comm-abandon]');
-    if (abandonBtn) {
-      const id = abandonBtn.getAttribute('data-aw-comm-abandon');
-      if (id) {
-        api?.commission?.abandonCommission?.(id);
-        renderCommissionPopover(ctx);
-      }
-    }
-  };
-
-  return pop;
-}
-
-function toggleCommissionPopoverFromAnchor(ev, ctx) {
-  ev?.preventDefault?.();
-  ev?.stopPropagation?.();
-  const UI = ctx?.UI;
-  if (!UI) return;
-  UI.commissionOpen = !UI.commissionOpen;
-  if (UI.commissionOpen) {
-    UI.codexStyleMenuOpen = false;
-    renderCommissionPopover(ctx);
-  } else {
-    if (UI.commissionPopover) UI.commissionPopover.style.display = 'none';
-    syncCommissionAnchorsState(ctx);
-  }
-}
-
-function ensureCommissionSpineBookmark(shell, ctx) {
-  if (!shell || !shell.bookSpread) return null;
-  const doc = shell.bookSpread.ownerDocument || ctx?.UI?.doc;
-  if (!doc || typeof doc.createElement !== 'function') return null;
-  let btn = shell.commissionSpineBtn;
-  if (!btn || btn.parentNode !== shell.bookSpread) {
-    btn = doc.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('class', 'aw-commission-spine-tag');
-    btn.setAttribute('data-aw-commission-anchor', 'spine');
-    btn.setAttribute('data-aw-cx', 'toggle-commission');
-    btn.setAttribute('aria-label', '工坊生产委托书签');
-    btn.setAttribute('title', '展开或收起当前大区工坊生产委托挂页');
-    shell.bookSpread.appendChild(btn);
-    shell.commissionSpineBtn = btn;
-  }
-  btn.onclick = ev => toggleCommissionPopoverFromAnchor(ev, shell._ctx || ctx);
-  syncCommissionAnchorsState(shell._ctx || ctx);
-  return btn;
-}
-
-function syncCommissionHeaderBookmark(shell, headDiv, closeBtn, ctx) {
-  if (!headDiv) return null;
-  const doc = headDiv.ownerDocument || ctx?.UI?.doc;
-  if (!doc || typeof doc.createElement !== 'function') return null;
-  const actionsWrap = (closeBtn && closeBtn.parentNode) || headDiv.querySelector?.('.aw-codex-head-actions') || null;
-  if (!actionsWrap) return null;
-
-  let btn = actionsWrap.querySelector?.('[data-aw-commission-anchor="header"]') || null;
-  if (!btn) {
-    btn = doc.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('class', 'aw-chip aw-commission-head-btn');
-    btn.setAttribute('data-aw-commission-anchor', 'header');
-    btn.setAttribute('data-aw-cx', 'toggle-commission');
-    btn.setAttribute('aria-label', '工坊生产委托');
-    btn.setAttribute('title', '展开或收起工坊生产委托挂页');
-    if (closeBtn && closeBtn.parentNode === actionsWrap && typeof actionsWrap.insertBefore === 'function') {
-      actionsWrap.insertBefore(btn, closeBtn);
-    } else {
-      actionsWrap.appendChild(btn);
-    }
-  }
-  if (shell) shell.commissionHeaderBtn = btn;
-  btn.onclick = ev => toggleCommissionPopoverFromAnchor(ev, (shell && shell._ctx) || ctx);
-  syncCommissionAnchorsState((shell && shell._ctx) || ctx);
-  return btn;
-}
-
-function commissionSyncPopover(ctx) {
-  if (!ctx?.UI) return;
-  syncCommissionAnchorsState(ctx);
-  if (ctx.UI.commissionOpen) renderCommissionPopover(ctx);
-  else if (ctx.UI.commissionPopover) ctx.UI.commissionPopover.style.display = 'none';
-}
-
-function commissionClosePopover(UI) {
-  if (!UI) return;
-  UI.commissionOpen = false;
-  if (UI.commissionPopover) UI.commissionPopover.style.display = 'none';
-}
-
-function commissionDestroyBookmark(UI) {
-  if (!UI) return;
-  UI.commissionOpen = false;
-  const pop = UI.commissionPopover;
-  UI.commissionPopover = null;
-  if (pop) {
-    try { pop._awDispose?.(); } catch { /* ignore */ }
-    try { pop.remove?.(); } catch { /* ignore */ }
-  }
-}
-
-const COMMISSION_DOM_STRIP_TEXT_RE = /<commission_(?:offer|prompt)\b[^>]*>[\s\S]*?<\/commission_(?:offer|prompt)\s*>|&lt;commission_(?:offer|prompt)\b[^&]*&gt;[\s\S]*?&lt;\/commission_(?:offer|prompt)\s*&gt;/gi;
-const COMMISSION_DOM_OPEN_TEST_RE = /(?:<|&lt;)commission_(?:offer|prompt)\b/i;
-const COMMISSION_DOM_CLOSE_TEST_RE = /(?:<\/|&lt;\/)commission_(?:offer|prompt)\s*(?:>|&gt;)/i;
-
-function stripCommissionOfferDomResiduals(mesText, { isNodeSkipped } = {}) {
-  if (!mesText) return false;
-  let mutated = false;
-  const skip = typeof isNodeSkipped === 'function'
-    ? node => isNodeSkipped(node, mesText)
-    : node => Boolean(node?.classList?.contains?.('TH-render'));
-
-  const removeIfEmptyBlock = el => {
-    if (!el || el === mesText || el.nodeType !== 1 || skip(el)) return;
-    const tag = String(el.tagName || '').toUpperCase();
-    if (!['P', 'DIV', 'SPAN', 'PRE', 'CODE', 'LI'].includes(tag)) return;
-    if (el.querySelector?.('img, iframe, svg, video, audio, canvas, .TH-render')) return;
-    if (!String(el.textContent || '').trim()) {
-      const parent = el.parentNode || el.parentElement;
-      if (parent && typeof parent.removeChild === 'function') parent.removeChild(el);
-      else el.remove?.();
-    }
-  };
-
-  if (typeof mesText.querySelectorAll === 'function') {
-    const literalEls = Array.from(mesText.querySelectorAll('commission_offer, commission_prompt'));
-    for (const el of literalEls) {
-      if (skip(el.parentNode || el.parentElement)) continue;
-      const parent = el.parentNode || el.parentElement;
-      if (parent && typeof parent.removeChild === 'function') parent.removeChild(el);
-      else el.remove?.();
-      removeIfEmptyBlock(parent);
-      mutated = true;
-    }
-  }
-
-  const textNodes = [];
-  const collect = node => {
-    if (!node) return;
-    if (node !== mesText && node.nodeType === 1 && skip(node)) return;
-    if (node.nodeType === 3) {
-      textNodes.push(node);
-      return;
-    }
-    const kids = node.childNodes ? Array.from(node.childNodes) : [];
-    for (const child of kids) collect(child);
-  };
-  collect(mesText);
-
-  let inSpanningBlock = false;
-  for (const tn of textNodes) {
-    const val = String(tn.nodeValue || '');
-    if (!val) continue;
-    if (!inSpanningBlock && COMMISSION_DOM_STRIP_TEXT_RE.test(val)) {
-      COMMISSION_DOM_STRIP_TEXT_RE.lastIndex = 0;
-      const nextVal = val.replace(COMMISSION_DOM_STRIP_TEXT_RE, '');
-      const parent = tn.parentNode || tn.parentElement;
-      if (!nextVal.trim()) {
-        if (parent && typeof parent.removeChild === 'function') parent.removeChild(tn);
-        else tn.nodeValue = '';
-        removeIfEmptyBlock(parent);
-      } else {
-        tn.nodeValue = nextVal;
-      }
-      mutated = true;
-      continue;
-    }
-    COMMISSION_DOM_STRIP_TEXT_RE.lastIndex = 0;
-    if (!inSpanningBlock && COMMISSION_DOM_OPEN_TEST_RE.test(val)) {
-      const openIdx = val.search(COMMISSION_DOM_OPEN_TEST_RE);
-      const before = openIdx > 0 ? val.slice(0, openIdx) : '';
-      if (COMMISSION_DOM_CLOSE_TEST_RE.test(val.slice(Math.max(0, openIdx)))) {
-        const after = val.slice(openIdx).replace(/^[\s\S]*?(?:<\/|&lt;\/)commission_(?:offer|prompt)\s*(?:>|&gt;)/i, '');
-        tn.nodeValue = before + after;
-      } else {
-        inSpanningBlock = true;
-        const parent = tn.parentNode || tn.parentElement;
-        if (!before.trim()) {
-          if (parent && typeof parent.removeChild === 'function') parent.removeChild(tn);
-          else tn.nodeValue = '';
-          removeIfEmptyBlock(parent);
-        } else {
-          tn.nodeValue = before;
-        }
-      }
-      mutated = true;
-      continue;
-    }
-    if (inSpanningBlock) {
-      const parent = tn.parentNode || tn.parentElement;
-      if (COMMISSION_DOM_CLOSE_TEST_RE.test(val)) {
-        const after = val.replace(/^[\s\S]*?(?:<\/|&lt;\/)commission_(?:offer|prompt)\s*(?:>|&gt;)/i, '');
-        inSpanningBlock = false;
-        if (!after.trim()) {
-          if (parent && typeof parent.removeChild === 'function') parent.removeChild(tn);
-          else tn.nodeValue = '';
-          removeIfEmptyBlock(parent);
-        } else {
-          tn.nodeValue = after;
-        }
-      } else {
-        if (parent && typeof parent.removeChild === 'function') parent.removeChild(tn);
-        else tn.nodeValue = '';
-        removeIfEmptyBlock(parent);
-      }
-      mutated = true;
-    }
-  }
-  return mutated;
-}
-
 // ---- ui/units/splitShellUnit.js ----
 function codexHeroSeen(ctx, codexModal) {
   if (ctx?.UI?.codexHeroSeen) return true;
@@ -37572,8 +36395,6 @@ function splitShellSync(codexModal, shell, ctx) {
   }
 
   if (typeof shell.refreshMobileBar === 'function') shell.refreshMobileBar();
-  ensureCommissionSpineBookmark(shell, activeCtx);
-  commissionSyncPopover(activeCtx);
 
   const bodyDiv = shell.bodyDiv;
   if (bodyDiv && bodyDiv.style) {
@@ -37659,14 +36480,6 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const UI = liveCtx.UI || {};
     const lightbox = doc.getElementById?.('__aw_lightbox__') || doc.getElementById?.('__aw_img_lightbox__');
     if (lightbox && lightbox.style && lightbox.style.display !== 'none') return false;
-    if (UI.commissionOpen) {
-      if (ev.preventDefault) ev.preventDefault();
-      if (ev.stopPropagation) ev.stopPropagation();
-      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
-      commissionClosePopover(UI);
-      commissionSyncPopover(liveCtx);
-      return true;
-    }
     if (UI.codexMobileDrawerOpen) {
       if (ev.preventDefault) ev.preventDefault();
       if (ev.stopPropagation) ev.stopPropagation();
@@ -38017,7 +36830,6 @@ function ensureWorkbenchShell(codexModal, ctx) {
   bookSpread.appendChild(bodyDiv);
   bookSpread.appendChild(spineLine);
   bookSpread.appendChild(drawerScrim);
-  ensureCommissionSpineBookmark(shell, liveCtx);
   bookCase.appendChild(bookSpread);
   bookCase.appendChild(bookFoot);
   CODEX_RESIZE_EDGES.forEach(dir => {
@@ -38146,8 +36958,6 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     : null;
 
   if (effectiveKey != null && !headerCfg.force && headDiv._awKey === effectiveKey) {
-    const cachedClose = headDiv.querySelector?.(headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]') || null;
-    syncCommissionHeaderBookmark(shell, headDiv, cachedClose, c);
     return false;
   }
   if (effectiveKey != null) headDiv._awKey = effectiveKey;
@@ -38217,7 +37027,6 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
 
   const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]';
   const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;
-  syncCommissionHeaderBookmark(shell, headDiv, closeBtn, c);
   if (closeBtn) {
     closeBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -42807,6 +41616,23 @@ function bindMasterFrequency(root, { UI, store, write, refresh, isActive }) {
       ev.stopPropagation();
       const patch = { [key]: Number(input.value) };
       return commit(() => display ? store.patchPrefs(patch) : write(patch), display);
+    };
+  });
+}
+
+function renderCommissionLimit(max) {
+  return `<span class="aw-mage-grp" role="group" aria-label="每轮委托上限">上限
+    <button type="button" class="aw-mini-step" data-aw-commission-max="${max - 1}"${max <= 1 ? ' disabled' : ''} aria-label="减少委托上限">−</button>
+    <b data-aw-commission-max-val="1">${esc(max)}</b>
+    <button type="button" class="aw-mini-step" data-aw-commission-max="${max + 1}"${max >= 6 ? ' disabled' : ''} aria-label="增加委托上限">+</button></span>`;
+}
+
+function bindCommissionLimit(root, setMax) {
+  root.querySelectorAll('[data-aw-commission-max]').forEach(btn => {
+    btn.onclick = ev => {
+      ev.stopPropagation();
+      const value = Number(btn.getAttribute('data-aw-commission-max'));
+      if (!btn.disabled && Number.isInteger(value) && value >= 1 && value <= 6) return setMax(value);
     };
   });
 }
@@ -59190,6 +58016,45 @@ function bookTagCleanResidualsInDom(mesText, tags, {
   return inserted;
 }
 
+// 在流式保护之后调用。只裁剪协议文本，不替换宿主段落、卡片或 iframe。
+function stripCommissionOfferDomResiduals(mesText, { isNodeSkipped } = {}) {
+  if (!mesText) return false;
+  let changed = false;
+  let inside = false;
+  const marker = /(?:<|&lt;)(\/?)commission_(?:offer|prompt)\b[^>]*?(?:>|&gt;)/gi;
+  function visit(node) {
+    if (node.nodeType === 3) {
+      const text = node.nodeValue || '';
+      if (!inside && !/commission_/i.test(text)) return;
+      let keep = '', start = 0;
+      for (const match of text.matchAll(marker)) {
+        if (!inside) keep += text.slice(start, match.index);
+        inside = !match[1];
+        start = match.index + match[0].length;
+      }
+      if (!inside) keep += text.slice(start);
+      if (keep === text) return;
+      if (keep) node.nodeValue = keep;
+      else bookTagRemoveDomNode(node);
+      changed = true;
+      return;
+    }
+    if (node.nodeType !== 1 || isNodeSkipped?.(node, mesText)) return;
+    if (/^commission_(offer|prompt)$/i.test(node.tagName)) {
+      if (!node.querySelector?.('iframe, .TH-render, .TH-collapse-code-block-button, pre, code')) {
+        bookTagRemoveDomNode(node);
+        changed = true;
+      }
+      return;
+    }
+    const children = Array.from(node.childNodes || []);
+    for (const child of children) visit(child);
+    if (children.length && !node.childNodes.length && /^(P|DIV|SPAN|LI)$/i.test(node.tagName)) bookTagRemoveDomNode(node);
+  }
+  for (const child of Array.from(mesText.childNodes || [])) visit(child);
+  return changed;
+}
+
 // ---- ui/units/bookShelfCardUnit.js ----
 const BOOK_SHELF_TAG_RE = /<world_book_shelf\b[^>]*>([\s\S]*?)<\/world_book_shelf\s*>|&lt;world_book_shelf\b[^&]*&gt;([\s\S]*?)&lt;\/world_book_shelf\s*&gt;/gi;
 const BOOK_SHELF_STANDALONE_RE = /^(?:<world_book_shelf\b[\s\S]*<\/world_book_shelf\s*>|&lt;world_book_shelf\b[\s\S]*&lt;\/world_book_shelf\s*&gt;)$/i;
@@ -61931,9 +60796,9 @@ function createMasterControlCodexPage(ctx) {
         <button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" data-aw-commission-master-row="1">
-        <span class="aw-mod-info"><span class="aw-mod-name">工坊生产委托挂页</span><span class="aw-mod-desc">控制书脊/顶栏生产委托书签挂页、自动刷新与委托需求素材核心定义运行时公开。</span></span>
+        <span class="aw-mod-info"><span class="aw-mod-name">工坊生产委托</span><span class="aw-mod-desc">显示「委托」页，允许正文生成委托并临时公开所需素材的核心定义。</span></span>
         <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">
-          <span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--aw-font-scale, 1))"><span>上限</span><button type="button" class="aw-mini-step" data-aw-commission-max="${Math.max(1, commissionMax - 1)}" ${commissionMax <= 1 ? 'disabled' : ''}>-</button><b data-aw-commission-max-val="1">${commissionMax}</b><button type="button" class="aw-mini-step" data-aw-commission-max="${Math.min(6, commissionMax + 1)}" ${commissionMax >= 6 ? 'disabled' : ''}>+</button></span>
+          ${renderCommissionLimit(commissionMax)}
           <button type="button" class="aw-mod-toggle ${commissionEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-commission-toggle="1" aria-pressed="${commissionEnabled ? 'true' : 'false'}">${commissionEnabled ? '已开启' : '已关闭'}</button>
         </span>
       </div>
@@ -62204,7 +61069,6 @@ function createMasterControlCodexPage(ctx) {
         ev.stopPropagation();
         const nextOn = !uiResolveCommissionEnabled(opts.api, opts, UI);
         UI.commissionEnabled = nextOn;
-        if (!nextOn) UI.commissionOpen = false;
         savePrefs();
         if (typeof opts.api?.commission?.setEnabled === 'function') await opts.api.commission.setEnabled(nextOn);
         else await patchSharedPrefs({ commissionEnabled: nextOn });
@@ -62213,20 +61077,14 @@ function createMasterControlCodexPage(ctx) {
         renderMaster(true);
       };
     }
-    mp.querySelectorAll('[data-aw-commission-max]').forEach(stepBtn => {
-      stepBtn.onclick = async ev => {
-        ev.stopPropagation();
-        const nextMax = Number(stepBtn.getAttribute('data-aw-commission-max'));
-        if (!Number.isFinite(nextMax)) return;
-        const clamped = Math.max(1, Math.min(6, Math.round(nextMax)));
-        UI.commissionMax = clamped;
-        savePrefs();
-        if (typeof opts.api?.commission?.setMaxCount === 'function') await opts.api.commission.setMaxCount(clamped);
-        else await patchSharedPrefs({ commissionMax: clamped });
-        if (!isActive(shell)) return;
-        renderAll(true);
-        renderMaster(true);
-      };
+    bindCommissionLimit(mp, async next => {
+      UI.commissionMax = next;
+      savePrefs();
+      if (typeof opts.api?.commission?.setMaxCount === 'function') await opts.api.commission.setMaxCount(next);
+      else await patchSharedPrefs({ commissionMax: next });
+      if (!isActive(shell)) return;
+      renderAll(true);
+      renderMaster(true);
     });
 
     const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');
@@ -63088,6 +61946,106 @@ function createMasterControlCodexPage(ctx) {
   };
 }
 
+// ---- ui/pages/commissionCodexPage.js ----
+const COMMISSION_PAGE_ICONS = Object.freeze({
+  forging: 'hammer_pick', alchemy: 'material_crystal', cooking: 'stk_campfire', tailoring: 'stk_ribbon', occult: 'occult_sigil'
+});
+const COMMISSION_PAGE_GROUPS = [['available', '待接取'], ['accepted', '已接取'], ['abandoned', '已放弃 / 忽略']];
+
+function commissionPageContext({ opts }, state) {
+  const board = opts.api.commission.getState();
+  const query = state.search.trim().toLowerCase();
+  const items = [...board.availableItems, ...board.acceptedItems, ...(board.abandonedItems || []).slice().reverse()];
+  const rows = items.filter(item => !query || [item.title, item.publisher, item.tradeLabel, ...item.materials]
+    .some(value => String(value || '').toLowerCase().includes(query)));
+  const selected = rows.find(item => item.id === state.selectedId) || rows[0];
+  state.selectedId = selected?.id || '';
+  const empty = items.length ? '没有匹配的委托。' : board.standby ? '进入世界并同步时间、地点后再来查看。'
+    : board.pendingRefresh ? '已预约刷新，等待下一轮正文。' : '暂无委托，可预约下轮刷新。';
+  return { board, rows, selected, empty };
+}
+
+function commissionPageDirectory({ rows, empty }) {
+  const groups = COMMISSION_PAGE_GROUPS.map(([id, label]) => ({
+    id, label,
+    items: rows.filter(item => item.status === id).map(item => ({
+      id: item.id, title: item.title, subtitle: [item.tradeLabel, item.publisher].filter(Boolean).join(' · '),
+      iconHtml: renderUiIcon(COMMISSION_PAGE_ICONS[item.trade] || 'stk_scroll', 16)
+    }))
+  })).filter(group => group.items.length);
+  return { groups, mode: 'grouped-tree', skipAutoSort: true, emptyText: empty, pickAttrName: 'data-aw-comm-pick' };
+}
+
+function commissionPageMaterials(item, api) {
+  const specs = item.materialSpecs?.length ? item.materialSpecs : item.materials.map(name => ({ name }));
+  if (!specs.length) return '';
+  // 每次只读当前委托的一份索引；不从未公开的档案字段推导定义。
+  const rows = api.codex?.getDisclosureIndex?.()?.rows || [];
+  return specs.map(({ name, qty }) => {
+    const row = rows.find(r => (r.kind === 'plant' || r.kind === 'material') && (r.name === name || r.entry?.aliases?.includes(name)));
+    const definition = (row?.commissionPublic && row.commissionDefinition) || (row?.unlocked && row.brief);
+    const jump = definition && !String(row.entryId).startsWith('commission_drop:') && api.pool?.isDomainEnabled?.(row.kind) !== false;
+    const link = jump ? `<button type="button" class="aw-chip" data-aw-comm-jump="${esc(row.name)}" data-kind="${row.kind}">查阅图鉴</button>` : '';
+    return `<details class="aw-lore-sec" data-aw-comm-mat><summary>${renderUiIcon(row?.kind === 'plant' ? 'plant_sprout' : 'material_crystal', 13)} ${esc(name)}${qty ? ` × ${esc(qty)}` : ''}</summary>`
+      + `<div class="aw-lore-para">${esc(definition || '???')}</div>${link}</details>`;
+  }).join('');
+}
+
+function commissionPageArticle({ selected: item, empty }, state, ctx) {
+  const base = { hideEditBtn: true, cueBtnHtml: '', skipDefaultDetailBindings: true };
+  if (!item) return { ...base, emptyHtml: `<div class="aw-empty">${esc(empty)}</div>` };
+  const api = ctx.opts.api;
+  const available = item.status === 'available';
+  const active = available || item.status === 'accepted';
+  const status = active ? (available ? '待接取' : '已接取') : (item.ignored ? '已忽略' : '已放弃');
+  const actions = active ? `${available ? '<button type="button" class="aw-chip aw-chip--on" data-aw-comm-accept>接取委托</button>' : ''}`
+    + `<button type="button" class="aw-chip" data-aw-comm-abandon>${available ? '忽略' : '放弃委托'}</button>` : '';
+  return {
+    ...base, title: item.title, badge: status, extraChipHtml: actions, rootAttrs: `data-aw-comm-status="${item.status}"`,
+    summaryHtml: [item.publisher && `委托人：${item.publisher}`, item.reward && `报酬：${item.reward}`].filter(Boolean).map(esc).join(' · '),
+    dossierHtml: `<details open class="aw-lore-sec" data-aw-comm-detail><summary>委托详情</summary><div class="aw-lore-para">${esc(item.summary)}</div></details>`
+      + (item.materials.length ? `<div class="aw-lore-lbl">需求素材</div>${commissionPageMaterials(item, api)}` : ''),
+    afterMount(reader) {
+      const accept = reader.querySelector('[data-aw-comm-accept]');
+      const abandon = reader.querySelector('[data-aw-comm-abandon]');
+      if (accept) accept.onclick = () => api.commission.acceptCommission(item.id);
+      if (abandon) abandon.onclick = () => api.commission.abandonCommission(item.id);
+      reader.querySelectorAll('[data-aw-comm-jump]').forEach(btn => {
+        btn.onclick = () => ctx.pageRegistry.openCodexForTerm(btn.getAttribute('data-aw-comm-jump'), btn.getAttribute('data-kind') === 'plant' ? 'creature' : 'material');
+      });
+    }
+  };
+}
+
+function createCommissionCodexPage() {
+  return {
+    id: 'commission', label: '委托', title: '工坊委托', order: 46, capabilities: ['codex', 'search'],
+    isVisible({ opts }) {
+      const api = opts?.api;
+      if (!api?.commission?.getState) return false;
+      const prefs = api.store?.getPrefs?.();
+      if (typeof prefs?.commissionEnabled === 'boolean' && api.store?.getPureChassisMode) {
+        return prefs.commissionEnabled && !api.store.getPureChassisMode();
+      }
+      const board = api.commission.getState();
+      return board.enabled && !board.pureChassisMode;
+    },
+    resolveContext: commissionPageContext,
+    units: {
+      header: ({ board }, state, { opts }) => ({
+        titleHtml: `<div class="aw-card-title">${renderUiIcon('stk_scroll', 16)} 工坊委托 <span class="aw-note-muted">${esc(board.regionLabel)}</span> ${renderCommissionLimit(board.maxCount)}</div>`,
+        actions: [{ label: board.pendingRefresh ? '取消预约' : '下轮刷新', active: board.pendingRefresh,
+          title: board.pendingRefresh ? '已预约下轮刷新，点击取消' : '预约在下一轮正文生成时刷新委托',
+          onClick: () => board.pendingRefresh ? opts.api.commission.cancelManualRefresh() : opts.api.commission.requestManualRefresh() }],
+        afterUpdate: shell => bindCommissionLimit(shell.headDiv, value => opts.api.commission.setMaxCount(value))
+      }),
+      filters: { sort: false, filterKey: 'commission', searchPlaceholder: '搜委托、发布人、工种或素材…' },
+      directory: commissionPageDirectory,
+      article: commissionPageArticle
+    }
+  };
+}
+
 // ---- ui/pages/builtinCodexPages.js ----
 function registerBuiltinCodexPages(ctx, registry) {
   const pages = [
@@ -63096,6 +62054,7 @@ function registerBuiltinCodexPages(ctx, registry) {
     createPhenologyCodexPage(ctx),
     createMaterialCodexPage(ctx),
     createBookCodexPage(ctx),
+    createCommissionCodexPage(ctx),
     createMasterControlCodexPage(ctx)
   ];
   const registered = [];
@@ -73020,6 +71979,30 @@ function createTextFloatDisclosureRenderer(deps) {
   return renderDisclosureCardsInMesText;
 }
 
+// 未解盲的委托素材：原图只在离屏解码，画布只保留黑色轮廓，无原图链接和灯箱入口。
+function textFloatBindMaterialSilhouette(pop, url, onErrorState) {
+  const canvas = pop.querySelector('canvas.aw-pop-img--silhouette');
+  if (!canvas || !url) return;
+  const wrap = canvas.parentElement;
+  const image = canvas.ownerDocument.createElement('img');
+  image.onload = () => {
+    if (!pop.contains(canvas)) return;
+    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    onErrorState(pop, wrap, canvas, false);
+  };
+  image.onerror = () => onErrorState(pop, wrap, canvas, true);
+  const retry = wrap.querySelector('[data-aw-img-retry]');
+  if (retry) retry.onclick = () => { image.src = url; };
+  image.src = url;
+}
+
 // ---- ui/units/memoBookPresetsUnit.js ----
 const MB_RULINGS = {
   dashed: { id: 'dashed', label: '虚线纸页' },
@@ -75490,8 +74473,9 @@ function formatCreatureImage(entry, concealed, surface, options = {}) {
   return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img aw-pop-img--contain" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
 function formatFallbackImage(entry, concealed, extraClass = '') {
-  if (concealed) return '';
   const urls = publicTermImageUrls(entry);
+  if (concealed) return entry._awDisclosure?.commissionPublic && urls.length
+    ? `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette"><canvas class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette" aria-hidden="true"></canvas>${formatPopImgErrorHtml(true)}</div>` : '';
   if (!urls.length) return '';
   return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
@@ -76200,7 +75184,8 @@ function createTextFloatController(host, options) {
         if (!lightbox) return; syncThemeVarsTo(lightbox); TF.creatureLightbox = { id: entry.codexId, revision: state.chatRevision || 0, element: lightbox }; revalidateCreaturePopover();
       }); return;
     }
-    if (!imageConcealed) bindImageFallback(pop, entry, url => {
+    if (imageConcealed && commissionPublic) textFloatBindMaterialSilhouette(pop, publicTermImageUrls(entry)[0], setPopImgErrorState);
+    else if (!imageConcealed) bindImageFallback(pop, entry, url => {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
@@ -76251,7 +75236,6 @@ function createTextFloatController(host, options) {
   const renderBookReadBannersInMesText = createBookReadBannerRenderer(bookCardDeps);
   function renderFloorCards(mt, matcher, prefs = readSharedPrefs(), streamingChecked = false) {
     if (TF.destroyed || (!streamingChecked && readMesTextStreaming(mt).active)) return;
-    stripCommissionOfferDomResiduals(mt, { isNodeSkipped });
     const reserve = textFloatCardBudget(prefs);
     renderDisclosureCardsInMesText(mt, matcher, true, reserve);
     renderBookShelfCardsInMesText(mt, true, reserve);
@@ -76794,7 +75778,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       UI._codexHeroDeferred = false; const cm = UI.codexModal; if (!cm) return;
       pageRegistry.resetEphemeralPeeks(); pageRegistry.runLifecycleHook('clearCreaturePeek');
       if (pageRegistry.getPage(cm._awShell?.domain)?.capabilities?.includes('creatureLightbox')) { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
-      commissionClosePopover(UI); cm.style.display = 'none'; return;
+      cm.style.display = 'none'; return;
     }
     syncManifestCodexPages(); const vis = pageRegistry.getVisiblePages(ctx); if (vis.length && !vis.some(p => p.id === UI.codexDomain)) UI.codexDomain = vis[0].id;
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
@@ -76854,7 +75838,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     const before = themeSig(); if (list.includes('prefs')) syncSharedPrefsFromApi();
     const force = list.includes('catalog') || themeSig() !== before; // Perf: only catalog/theme/icon swaps may bypass the _awKey/_awLastHtml caches
     if (list.includes('catalog')) syncManifestCodexPages(); if (list.includes('snapshot')) refreshSnapshot(); if (list.includes('version')) hudRegistry.syncHostCodexShortcuts(ctx);
-    UI._storeRenderedJustNow = true; UI._skipNextTickRender = true; bookShopSyncToast(ctx); commissionSyncPopover(ctx);
+    UI._storeRenderedJustNow = true; UI._skipNextTickRender = true; bookShopSyncToast(ctx);
     if (UI.doc && UI.canvas) renderAll(force); else if (UI.codexOpen) renderCodexModal(force);
   }) : null;
   function tick() {
@@ -76908,7 +75892,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     UI, setActiveTab, start() { if (UI.destroyed) return; loadUiPrefs(host, UI, { parseBracketPair: parseUiBracket, scriptVersion: UI.scriptVersion, compareVersions: (left, right) => opts.api?.cdn?.compareVersions?.(left, right) || 0, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); bookShopSyncToast(ctx); tick(); },
     notifyUpdated() { if (UI.destroyed) return; if (UI._storeRenderedJustNow === true) { UI._storeRenderedJustNow = false; return; } refreshSnapshot(); bookShopSyncToast(ctx); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
     renderAstroBar: veilAndFx.renderAstroBar, renderAll, openCodexForTerm: (termName, domain) => { if (UI.destroyed) return null; return pageRegistry.openCodexForTerm(termName, normalizeTab(domain)); }, closePanelsForMemo() { if (UI.destroyed) return; hudRegistry.closeOtherPanels('memo', ctx); renderAll(); }, getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
-    destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } bookShopDestroyToast(ctx); commissionDestroyBookmark(UI); ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
+    destroy() { UI.destroyed = true; UI.codexOpen = false; if (UI._codexPrewarmTimer) clearTimeout(UI._codexPrewarmTimer); awLoreCancelCodexCacheWarm(UI); if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } bookShopDestroyToast(ctx); ctx.devStudio?.destroy?.(); pageRegistry.runLifecycleHook('clearCreaturePeek'); pageRegistry.runLifecycleHook('revalidateCreatureCodexLightbox', null, true); const oldCodexModal = UI.codexModal; if (oldCodexModal) { destroyWorkbenchShell(oldCodexModal._awShell); disposeCodexModalHost(oldCodexModal); } veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); oldCodexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); if (globalRoot.AstariaWeather?.ui === uiSdk) { if (previousUiSdk === undefined) delete globalRoot.AstariaWeather.ui; else globalRoot.AstariaWeather.ui = previousUiSdk; if (!hadAstariaWeather && globalRoot.AstariaWeather && Object.keys(globalRoot.AstariaWeather).length === 0) delete globalRoot.AstariaWeather; } },
     findMap, detectMessageId };
 }
 
@@ -77057,7 +76041,6 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       '__aw_builtin_codex_input__',
       '__aw_codex_floating_book_css__',
       '__aw_codex_modal__',
-      '__aw_commission_popover__',
       '__aw_changelog_modal__',
       '__aw_lightbox__',
       '__aw_img_lightbox__',
