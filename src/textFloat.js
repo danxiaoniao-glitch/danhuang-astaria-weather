@@ -40,6 +40,7 @@ const {
 } = require('./ui/units/textFloatTermIndexUnit');
 const { createTextFloatStreamReader } = require('./ui/units/textFloatStreamUnit');
 const { createTextFloatDisclosureRenderer, textFloatCardBudget } = require('./ui/units/textFloatDisclosureUnit');
+const { stripCommissionOfferDomResiduals } = require('./ui/units/commissionBookmarkUnit');
 const { createBookShelfCardRenderer } = require('./ui/units/bookShelfCardUnit');
 const { createBookReadBannerRenderer } = require('./ui/units/bookReadBannerUnit');
 const TF_STYLE_VER = '2.1.4-codex-3d-aspect-fill' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
@@ -80,15 +81,41 @@ function tfFindBracketedTerms(text, names, raw) {
   }
   return out;
 }
+function tfFlattenNestedBlock(raw) {
+  if (!raw) return '';
+  return String(raw)
+    .split(/\r?\n/)
+    .map(line => line.replace(/^[\s\u3000\-*•·]+/, '').replace(/[\s\u3000]+/g, ' ').trim())
+    .filter(Boolean)
+    .map(line => line.replace(/[。；;]+$/u, '').trim())
+    .filter(Boolean)
+    .join('；');
+}
+
 function distillBrief(entry) {
   if (!entry) return '';
   const disclosure = entry._awDisclosure || {};
+  if (disclosure.commissionPublic && typeof disclosure.commissionDefinition === 'string' && disclosure.commissionDefinition.trim()) {
+    return disclosure.commissionDefinition.trim().replace(/^["“]|["”]$/g, '');
+  }
   const fields = disclosure.fields || entry.fields || {};
   const travelerNote = disclosure.travelerNote || entry.travelerNote || '';
   const travelerNoteLabel = disclosure.travelerNoteLabel || entry.travelerNoteLabel || '';
   const publicBody = disclosure.publicBody || entry.publicBody || '';
   const cleanSummary = entry.summary && !String(entry.summary).trim().endsWith('…') ? String(entry.summary).trim() : '';
-  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || disclosure.brief || '';
+  const isResourceEntry = entry.domain === 'material' || entry.subkind === 'plant'
+    || disclosure.kind === 'material' || disclosure.kind === 'plant'
+    || Boolean(fields.材料分类 || fields.植物分类);
+  if (isResourceEntry && !fields.景象) {
+    const resDirect = fields.核心定义
+      || (fields.特性与用途 ? tfFlattenNestedBlock(fields.特性与用途) : '')
+      || (entry.usage ? tfFlattenNestedBlock(entry.usage) : '')
+      || fields.外观特征
+      || disclosure.brief
+      || '';
+    if (resDirect && String(resDirect).trim()) return String(resDirect).trim().replace(/^["“]|["”]$/g, '');
+  }
+  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || (fields.特性与用途 ? tfFlattenNestedBlock(fields.特性与用途) : '') || disclosure.brief || '';
   if (direct && String(direct).trim()) return String(direct).trim().replace(/^["“]|["”]$/g, '');
   if (cleanSummary && !travelerNoteLabel) return cleanSummary.replace(/^["“]|["”]$/g, '');
   const bodyText = String(publicBody || '').trim();
@@ -539,7 +566,7 @@ function createTextFloatController(host, options) {
       weather: get('weather') || getWeatherCatalog(), phenology: get('phenology'),
       creature: get('creature'), material: get('material')
     }, legacy: { weather: getWeatherCatalog, weatherCodex: getWeatherCodex,
-      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = tfParseBracket(bracketRaw); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
+      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = tfParseBracket(bracketRaw); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, Boolean(row.commissionPublic), row.commissionDefinition || '', row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
       TF.lastCatSig = sig; TF.compiledNames = names; debugMatcherVersion++;
     }
     const value = { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
@@ -835,6 +862,8 @@ function createTextFloatController(host, options) {
       publicRow.domain,
       publicTermId(publicRow.entry),
       publicRow.unlocked,
+      Boolean(publicRow.commissionPublic),
+      publicRow.commissionDefinition || '',
       publicRow.imageUnmasked,
       publicRow.fragments.map(item => item.key),
       publicRow.entry.imageUrl
@@ -864,17 +893,20 @@ function createTextFloatController(host, options) {
     }
     syncThemeVarsTo(pop); applySizeVars(pop, 'pop'); const codex = publicRow?.codex || getWeatherCodex(); const progress = isCreature ? creaturePopoverProgress(entry, state) : null; const unlocked = Boolean(publicRow?.unlocked); const iconMode = getIconMode(); const codexEnabled = getCodexEnabled();
     // Weather popovers historically expose the forecast entry; mini-codex and search remain gated.
-    const concealed = !unlocked && domain !== 'weather'; const jumpDomain = domain === 'monster' ? 'creature' : (domain === 'plant' ? 'plant' : domain); const jumpDomainEnabled = typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(jumpDomain) !== false : true; const canJump = codexEnabled && jumpDomainEnabled && (legacyCreature ? unlocked :
-      (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const plantGatedBrief = domain === 'plant' && unlocked && publicRow?.hasSectionGate ? publicTermPlantBrief(entry, publicRow.lights) : null; const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
+    const commissionPublic = Boolean(publicRow?.commissionPublic && publicRow?.commissionDefinition);
+    const concealed = !unlocked && !commissionPublic && domain !== 'weather'; const jumpDomain = domain === 'monster' ? 'creature' : (domain === 'plant' ? 'plant' : domain); const jumpDomainEnabled = typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(jumpDomain) !== false : true; const isSyntheticDrop = String(entry.id || entry.entryId || '').startsWith('commission_drop:'); const canJump = !isSyntheticDrop && codexEnabled && jumpDomainEnabled && (legacyCreature ? unlocked :
+      (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const plantGatedBrief = domain === 'plant' && unlocked && publicRow?.hasSectionGate ? publicTermPlantBrief(entry, publicRow.lights) : null; const effectivePlantBrief = (plantGatedBrief === '其余档案尚未点亮。' && commissionPublic) ? publicRow.commissionDefinition : plantGatedBrief; const brief = !unlocked && commissionPublic ? publicRow.commissionDefinition
+      : !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
       : progress ? progress.brief
-      : plantGatedBrief != null ? plantGatedBrief
+      : effectivePlantBrief != null ? effectivePlantBrief
       : domain === 'weather' ? distillBrief(entry)
       : (distillBrief(entry) || String(entry.appearance || entry.hook || entry.usage || entry.summary || '已收录，详细档案见完整图鉴。')); const icon = domain === 'weather' ? renderWeatherIcon(entry.iconKey, iconMode, 15) : '';
+    const statusPillLabel = unlocked ? '已收录' : (commissionPublic ? '委托公开' : '未收录');
     let html = `<div class="aw-pop-head">
       <div class="aw-pop-title">${icon}<span>${esc(title)}</span></div>
       <div class="aw-pop-pills">
         <span class="aw-pop-pill">${esc(tierLbl)}</span>
-        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${canJump ? 'aw-pop-pill--jump' : ''}" ${canJump ? `data-aw-pop-jump="1" title="${jumpTitle}"` : ''}>${unlocked ? '已收录' : '未收录'}</span>
+        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${canJump ? 'aw-pop-pill--jump' : ''}" ${canJump ? `data-aw-pop-jump="1" title="${jumpTitle}"` : ''}>${statusPillLabel}</span>
         <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">×</button>
       </div>
     </div>`; if (isCreature && !concealed) {
@@ -887,7 +919,7 @@ function createTextFloatController(host, options) {
       ]; const rows = fields.filter(([, value]) => value != null && value !== '').map(([label, value]) =>
         `<div><span class="aw-mj-chip">${label}</span><span>${esc(value)}</span></div>`); if (rows.length) html += `<div class="aw-mj-meta">${rows.join('')}</div>`;
     }
-    const imageConcealed = concealed || (publicRow && publicRow.imageUnmasked === false);
+    const imageConcealed = !unlocked || concealed || (publicRow && publicRow.imageUnmasked === false);
     html += `<div class="aw-pop-body">${esc(brief)}</div>`; if (isCreature) html += formatCreatureImage(entry, imageConcealed, 'popover', { legacySilhouette: legacyCreature || imageConcealed }); else html += formatFallbackImage(entry, imageConcealed); html += `<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">${renderUiIcon('resize_se', 11)}</div>`; pop.innerHTML = html; pop.style.display = 'block'; TF.activeTermEl = termEl; TF.activeName = name; TF.activeDomain = domain; TF.activeFromClick = Boolean(click); TF.activeCreatureProgress = progress?.signature || null; TF.activePublicSignature = buildPublicPopoverSignature(publicRow); positionPopover(termEl); if (click) click.reason = 'shown'; const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]'); if (popGrip) wireCornerResize(popGrip, pop, 'pop'); const popHead = pop.querySelector('.aw-pop-head'); if (popHead) wireFloatingDrag(popHead, pop); const closeBtn = pop.querySelector('[data-aw-pop-close]'); if (closeBtn) {
       closeBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); hidePopover(true);
@@ -959,6 +991,7 @@ function createTextFloatController(host, options) {
   const renderBookReadBannersInMesText = createBookReadBannerRenderer(bookCardDeps);
   function renderFloorCards(mt, matcher, prefs = readSharedPrefs(), streamingChecked = false) {
     if (TF.destroyed || (!streamingChecked && readMesTextStreaming(mt).active)) return;
+    stripCommissionOfferDomResiduals(mt, { isNodeSkipped });
     const reserve = textFloatCardBudget(prefs);
     renderDisclosureCardsInMesText(mt, matcher, true, reserve);
     renderBookShelfCardsInMesText(mt, true, reserve);

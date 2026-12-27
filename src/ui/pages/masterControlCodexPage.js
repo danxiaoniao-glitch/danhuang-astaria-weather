@@ -10,7 +10,7 @@ const {
 // collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
 // and view settings popover.
 
-const { esc, num, setClassFlag } = require('../host/domUtils');
+const { esc, num, setClassFlag, uiResolveCommissionEnabled } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
 const { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
 const { isMapViewportVisible } = require('../host/docBridge');
@@ -72,7 +72,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (c.storeDrivesMaster || destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'commission', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -229,6 +229,10 @@ function createMasterControlCodexPage(ctx) {
     const frequency = summary?.config || readFrequencyConfig(store, opts);
     const wakeQuota = summary?.quota || readWakeQuotaConfig(store);
     const prefs = store.getPrefs?.() || {};
+    const commissionEnabled = uiResolveCommissionEnabled(opts.api, opts, UI);
+    const commissionMax = Number.isFinite(Number(prefs.commissionMax ?? UI.commissionMax))
+      ? Math.max(1, Math.min(6, Math.round(Number(prefs.commissionMax ?? UI.commissionMax))))
+      : 3;
     const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen,
       frequency, summary?.lastEvaluation, prefs.disclosureCardsEnabled, prefs.disclosureCardsMax]);
     const debugLogEnabled = readDebugLogEnabled(store, opts);
@@ -262,7 +266,7 @@ function createMasterControlCodexPage(ctx) {
     const wbRep = verState.wbReport || opts.wbReport || {};
     const wbUpdateHint = verState.worldbookUpdateHint || wbRep.legacyUpgradeHint || '';
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState || ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${wbUpdateHint}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${commissionEnabled}|${commissionMax}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
@@ -329,6 +333,13 @@ function createMasterControlCodexPage(ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
         <button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" data-aw-commission-master-row="1">
+        <span class="aw-mod-info"><span class="aw-mod-name">工坊生产委托挂页</span><span class="aw-mod-desc">控制书脊/顶栏生产委托书签挂页、自动刷新与委托需求素材核心定义运行时公开。</span></span>
+        <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">
+          <span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--aw-font-scale, 1))"><span>上限</span><button type="button" class="aw-mini-step" data-aw-commission-max="${Math.max(1, commissionMax - 1)}" ${commissionMax <= 1 ? 'disabled' : ''}>-</button><b data-aw-commission-max-val="1">${commissionMax}</b><button type="button" class="aw-mini-step" data-aw-commission-max="${Math.min(6, commissionMax + 1)}" ${commissionMax >= 6 ? 'disabled' : ''}>+</button></span>
+          <button type="button" class="aw-mod-toggle ${commissionEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-commission-toggle="1" aria-pressed="${commissionEnabled ? 'true' : 'false'}">${commissionEnabled ? '已开启' : '已关闭'}</button>
+        </span>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。</span></span>
@@ -590,6 +601,37 @@ function createMasterControlCodexPage(ctx) {
     restoreMasterState();
     const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
+
+    const commToggleBtn = mp.querySelector('[data-aw-commission-toggle]');
+    if (commToggleBtn) {
+      commToggleBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const nextOn = !uiResolveCommissionEnabled(opts.api, opts, UI);
+        UI.commissionEnabled = nextOn;
+        if (!nextOn) UI.commissionOpen = false;
+        savePrefs();
+        if (typeof opts.api?.commission?.setEnabled === 'function') await opts.api.commission.setEnabled(nextOn);
+        else await patchSharedPrefs({ commissionEnabled: nextOn });
+        if (!isActive(shell)) return;
+        renderAll(true);
+        renderMaster(true);
+      };
+    }
+    mp.querySelectorAll('[data-aw-commission-max]').forEach(stepBtn => {
+      stepBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const nextMax = Number(stepBtn.getAttribute('data-aw-commission-max'));
+        if (!Number.isFinite(nextMax)) return;
+        const clamped = Math.max(1, Math.min(6, Math.round(nextMax)));
+        UI.commissionMax = clamped;
+        savePrefs();
+        if (typeof opts.api?.commission?.setMaxCount === 'function') await opts.api.commission.setMaxCount(clamped);
+        else await patchSharedPrefs({ commissionMax: clamped });
+        if (!isActive(shell)) return;
+        renderAll(true);
+        renderMaster(true);
+      };
+    });
 
     const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');
     if (fbookResetBtn) {

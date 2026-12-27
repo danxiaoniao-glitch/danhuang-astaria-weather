@@ -175,6 +175,8 @@ function createInitialUiState(defaultBracket) {
     materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
+    commissionEnabled: true, commissionMax: 3, commissionOpen: false, commissionPopover: null,
+    commissionExpandedIds: {}, commissionInspectMat: null,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, covenantSignedVersion: '', wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
     modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
@@ -203,7 +205,7 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
-    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned', 'codexHeroSeen']) {
+    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned', 'codexHeroSeen', 'commissionEnabled']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
     try {
@@ -332,6 +334,7 @@ function loadUiPrefs(host, UI, helpers) {
       };
     }
     if (Number.isFinite(o.textFloatFontSize)) UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round(o.textFloatFontSize)));
+    if (Number.isFinite(o.commissionMax)) UI.commissionMax = Math.max(1, Math.min(6, Math.round(o.commissionMax)));
     if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
     if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim() && helpers && typeof helpers.parseBracketPair === 'function') {
       UI.weatherBracket = helpers.parseBracketPair(o.weatherBracket).raw;
@@ -361,8 +364,8 @@ function saveUiPrefs(host, UI) {
     // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文偏好。
     let disclosure = {};
     try {
-      const { disclosureCardsEnabled, disclosureCardsMax } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
-      disclosure = { disclosureCardsEnabled, disclosureCardsMax };
+      const { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
+      disclosure = { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax };
     } catch { /* 损坏的旧布局不阻止写入 */ }
     st.setItem(PREFS_KEY, JSON.stringify({
       ...disclosure,
@@ -400,6 +403,23 @@ function saveUiPrefs(host, UI) {
 }
 
 
+function uiResolveCommissionEnabled(api, opts, UI) {
+  try {
+    if (typeof api?.commission?.getState === 'function') {
+      const st = api.commission.getState();
+      if (st && typeof st.enabled === 'boolean') return st.enabled;
+    }
+    const store = api && api.store;
+    if (store && typeof store.getPrefs === 'function') {
+      const p = store.getPrefs();
+      if (p && typeof p.commissionEnabled === 'boolean') return p.commissionEnabled;
+    }
+    if (opts && typeof opts.getCommissionEnabled === 'function') return opts.getCommissionEnabled() !== false;
+    if (UI && typeof UI.commissionEnabled === 'boolean') return UI.commissionEnabled;
+  } catch (e) { /* ignore */ }
+  return true;
+}
+
 function uiResolveOccultSystemEnabled(codex, api, opts) {
   if (codex && typeof codex.occultEnabled === 'boolean') return codex.occultEnabled;
   try {
@@ -413,6 +433,7 @@ function uiResolveOccultSystemEnabled(codex, api, opts) {
 
 module.exports = {
   Z_LAYER,
+  uiResolveCommissionEnabled,
   uiResolveOccultSystemEnabled,
   PREFS_KEY,
   AW_CHANGELOG_CUR_KEY,

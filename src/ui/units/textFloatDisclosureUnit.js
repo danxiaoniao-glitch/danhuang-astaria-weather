@@ -3,6 +3,7 @@ const {
 } = require('./textFloatTermIndexUnit');
 const { esc } = require('../host/domUtils');
 const { renderUiIcon } = require('../../icons');
+const { stripCommissionOfferDomResiduals } = require('./commissionBookmarkUnit');
 
 // 每次核对一楼时重新分配，签名命中的旧节点也占额度；不消费任何后端配额。
 function textFloatCardBudget(prefs) {
@@ -50,6 +51,7 @@ function createTextFloatDisclosureRenderer(deps) {
 
     const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
     if (rawLookup?.skip) return;
+    stripCommissionOfferDomResiduals(mesText, { isNodeSkipped });
 
     const isInjectedEl = node => Boolean(node && node.nodeType === 1 && (
       node.getAttribute?.('data-aw-disclosure-injected') === '1'

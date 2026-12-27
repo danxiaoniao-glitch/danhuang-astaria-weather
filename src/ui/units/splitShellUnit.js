@@ -2,6 +2,12 @@ const { esc, isCovenantSignedForCurrentVersion, getUiStorage } = require('../hos
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
 const { renderUiIcon } = require('../../icons');
+const {
+  ensureCommissionSpineBookmark,
+  syncCommissionHeaderBookmark,
+  commissionSyncPopover,
+  commissionClosePopover
+} = require('./commissionBookmarkUnit');
 
 const {
   CODEX_THEMES,
@@ -339,6 +345,8 @@ function splitShellSync(codexModal, shell, ctx) {
   }
 
   if (typeof shell.refreshMobileBar === 'function') shell.refreshMobileBar();
+  ensureCommissionSpineBookmark(shell, activeCtx);
+  commissionSyncPopover(activeCtx);
 
   const bodyDiv = shell.bodyDiv;
   if (bodyDiv && bodyDiv.style) {
@@ -424,6 +432,14 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const UI = liveCtx.UI || {};
     const lightbox = doc.getElementById?.('__aw_lightbox__') || doc.getElementById?.('__aw_img_lightbox__');
     if (lightbox && lightbox.style && lightbox.style.display !== 'none') return false;
+    if (UI.commissionOpen) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      commissionClosePopover(UI);
+      commissionSyncPopover(liveCtx);
+      return true;
+    }
     if (UI.codexMobileDrawerOpen) {
       if (ev.preventDefault) ev.preventDefault();
       if (ev.stopPropagation) ev.stopPropagation();
@@ -774,6 +790,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   bookSpread.appendChild(bodyDiv);
   bookSpread.appendChild(spineLine);
   bookSpread.appendChild(drawerScrim);
+  ensureCommissionSpineBookmark(shell, liveCtx);
   bookCase.appendChild(bookSpread);
   bookCase.appendChild(bookFoot);
   CODEX_RESIZE_EDGES.forEach(dir => {
@@ -902,6 +919,8 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     : null;
 
   if (effectiveKey != null && !headerCfg.force && headDiv._awKey === effectiveKey) {
+    const cachedClose = headDiv.querySelector?.(headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]') || null;
+    syncCommissionHeaderBookmark(shell, headDiv, cachedClose, c);
     return false;
   }
   if (effectiveKey != null) headDiv._awKey = effectiveKey;
@@ -971,6 +990,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
 
   const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]';
   const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;
+  syncCommissionHeaderBookmark(shell, headDiv, closeBtn, c);
   if (closeBtn) {
     closeBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();

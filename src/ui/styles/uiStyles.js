@@ -6,8 +6,9 @@ const { getAwMasterFrequencyCss } = require('./masterFrequencyStyles');
 const { getAwStudioCss } = require('./studioStyles');
 const { getAwTextFloatCss } = require('./textFloatStyles');
 const { getAwMemoBookCss } = require('./memoStyles');
+const { getAwCommissionCss } = require('./commissionStyles');
 
-const STYLE_VER = '1.6.4-book-shop-toast' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.5-commission-bookmark' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [
@@ -17,7 +18,8 @@ function buildCombinedUiStylesheet() {
     getAwMasterFrequencyCss(),
     getAwStudioCss(),
     getAwTextFloatCss(),
-    getAwMemoBookCss()
+    getAwMemoBookCss(),
+    getAwCommissionCss()
   ].join('\n');
 }
 
