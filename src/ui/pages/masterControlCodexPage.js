@@ -10,9 +10,9 @@ const {
 // collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
 // and view settings popover.
 
-const { esc, num, setClassFlag, uiResolveCommissionEnabled } = require('../host/domUtils');
+const { esc, num, setClassFlag } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
-const { renderCommissionLimit, bindCommissionLimit, renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
+const { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
 const { isMapViewportVisible } = require('../host/docBridge');
 const {
   updateWorkbenchShellHeader,
@@ -72,7 +72,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (c.storeDrivesMaster || destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'commission', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -229,10 +229,6 @@ function createMasterControlCodexPage(ctx) {
     const frequency = summary?.config || readFrequencyConfig(store, opts);
     const wakeQuota = summary?.quota || readWakeQuotaConfig(store);
     const prefs = store.getPrefs?.() || {};
-    const commissionEnabled = uiResolveCommissionEnabled(opts.api, opts, UI);
-    const commissionMax = Number.isFinite(Number(prefs.commissionMax ?? UI.commissionMax))
-      ? Math.max(1, Math.min(6, Math.round(Number(prefs.commissionMax ?? UI.commissionMax))))
-      : 3;
     const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen,
       frequency, summary?.lastEvaluation, prefs.disclosureCardsEnabled, prefs.disclosureCardsMax]);
     const debugLogEnabled = readDebugLogEnabled(store, opts);
@@ -249,8 +245,7 @@ function createMasterControlCodexPage(ctx) {
       ['plant', '植物', domainEnabled('plant')],
       ['phenology', '现象', domainEnabled('phenology')],
       ['material', '材料', domainEnabled('material')],
-      ['book', '书籍', domainEnabled('book')],
-      ['commission', '委托', Boolean(commissionEnabled)]
+      ['book', '书籍', domainEnabled('book')]
     ];
     const moduleState = {
       weather: domainToggleDefs[0][2],
@@ -258,8 +253,7 @@ function createMasterControlCodexPage(ctx) {
       plant: domainToggleDefs[2][2],
       phenology: domainToggleDefs[3][2],
       material: domainToggleDefs[4][2],
-      book: domainToggleDefs[5][2],
-      commission: domainToggleDefs[6][2]
+      book: domainToggleDefs[5][2]
     };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
@@ -268,7 +262,7 @@ function createMasterControlCodexPage(ctx) {
     const wbRep = verState.wbReport || opts.wbReport || {};
     const wbUpdateHint = verState.worldbookUpdateHint || wbRep.legacyUpgradeHint || '';
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState || ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${wbUpdateHint}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${commissionEnabled}|${commissionMax}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
@@ -282,19 +276,15 @@ function createMasterControlCodexPage(ctx) {
       snapshot: store.getSnapshot?.() || UI.snapshot,
       canReset: typeof store.resetTriggerFrequencyConfig === 'function' });
 
-    const canToggleDomain = id => id === 'commission'
-      ? Boolean(typeof opts.api?.commission?.setEnabled === 'function' || typeof opts.api?.store?.patchPrefs === 'function' || typeof opts.onModulePrefsChanged === 'function' || typeof c.savePrefs === 'function')
-      : (typeof opts.api?.pool?.setDomainEnabled === 'function' || (id === 'creature' && typeof opts.setCreatureEnabled === 'function'));
+    const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
+      || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
     const domainButtonsHtml = domainToggleDefs.map(([id, label, on]) => {
       const enabled = on === true;
       const available = on != null && canToggleDomain(id);
       const tip = id === 'weather'
         ? (enabled ? '点击关闭天象扩展（保留基础天气预报，仅关闭特殊天象与偶遇注入）' : '点击恢复天象扩展与右侧书签')
-        : id === 'commission'
-          ? (enabled ? '点击关闭「工坊生产委托」并隐藏右侧书签与委托刷新注入' : '点击开启「工坊生产委托」并恢复右侧委托页签')
-          : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
-      const extraAttr = id === 'commission' ? ' data-aw-commission-toggle="1"' : '';
-      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}"${extraAttr} data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
+        : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
+      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}" data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
     }).join('');
     const closedDomainLabels = domainToggleDefs.filter(([, , on]) => on === false).map(([, label]) => label);
     const domainToggleHint = moduleState.weather === false
@@ -316,10 +306,6 @@ function createMasterControlCodexPage(ctx) {
         <span class="aw-mod-name">图鉴启用</span>
         <span style="display:inline-flex;gap:4px;flex-wrap:wrap" data-aw-domain-toggle-group="1">${domainButtonsHtml}</span>
         <span class="aw-mod-desc" data-aw-domain-toggle-status="1">${esc(domainStatusSummary)}</span>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" data-aw-commission-master-row="1">
-        <span class="aw-mod-desc">工坊生产委托：开启后显示「委托」书签页，按需随轮生成委托并临时公开需求素材定义。</span>
-        ${renderCommissionLimit(commissionMax)}
       </div>
       <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
     </div>`;
@@ -604,17 +590,6 @@ function createMasterControlCodexPage(ctx) {
     restoreMasterState();
     const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
-
-
-    bindCommissionLimit(mp, async next => {
-      UI.commissionMax = next;
-      savePrefs();
-      if (typeof opts.api?.commission?.setMaxCount === 'function') await opts.api.commission.setMaxCount(next);
-      else await patchSharedPrefs({ commissionMax: next });
-      if (!isActive(shell)) return;
-      renderAll(true);
-      renderMaster(true);
-    });
 
     const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');
     if (fbookResetBtn) {
@@ -1391,26 +1366,6 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
-        if (k === 'commission') {
-          btn.disabled = true;
-          const nextOn = !uiResolveCommissionEnabled(opts.api, opts, UI);
-          UI.commissionEnabled = nextOn;
-          savePrefs();
-          const setCommP = typeof opts.api?.commission?.setEnabled === 'function'
-            ? opts.api.commission.setEnabled(nextOn)
-            : patchSharedPrefs({ commissionEnabled: nextOn });
-          Promise.resolve(setCommP).then(() => {
-            if (!isActiveContinuation()) return;
-            if (c.pageRegistry && typeof c.pageRegistry.syncActiveShell === 'function') {
-              c.pageRegistry.syncActiveShell(false);
-            }
-            renderAll(true);
-            renderMaster(true);
-          }).catch(() => {}).finally(() => {
-            if (isActiveContinuation()) btn.disabled = false;
-          });
-          return;
-        }
         if (k === 'weather' || k === 'creature' || k === 'plant' || k === 'phenology' || k === 'material' || k === 'book') {
           btn.disabled = true;
           const domain = k;

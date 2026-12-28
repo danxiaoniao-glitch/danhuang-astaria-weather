@@ -12,7 +12,6 @@ const { CREATURE_POOL_MODES } = require('./creaturePool');
 const { saveBlacklist, loadBlacklist, saveMutedPool, loadMutedPool, toggleBlacklist, clearBlacklist,
   toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy } = require('./storageAdapter');
 const { evaluatePhenology } = require('./phenology');
-const { COMMISSION_LEDGER_KEY, getAcceptedCommissionMaterialSet } = require('./commissionLedger');
 const { computeRegionSubRegions, weatherProjectCurrentObservation } = require('./engine');
 const { SCRIPT_VERSION } = require('./versioning');
 const { DEFAULT_CDN_REPO, loadCdnConfig, fetchAndRunCdnBundle, saveCdnConfig } = require('./cdnUpdater');
@@ -235,16 +234,9 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
         if (!domains.getDescriptor('phenology')) return null;
         if (STATE.phenology) return STATE.phenology;
         let history = [];
-        let vars = {};
-        try {
-          vars = h.getVariables?.({ type: 'chat' }) || {};
-          history = readWeatherHistory(vars);
-        } catch (e) { /* Host not ready. */ }
-        const commissionMaterials = (!prefsStore.get('pureChassisMode') && prefsStore.get('commissionEnabled') !== false)
-          ? [...getAcceptedCommissionMaterialSet(vars[COMMISSION_LEDGER_KEY])]
-          : [];
+        try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
         return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history, phenologyExtensions, domains.getCatalog('phenology'),
-           { frequency: prefsStore.getTriggerFrequencyConfig?.(), commissionMaterials, projectionText: environmentExtensions.getEnvironmentText?.()?.phenology });
+           { frequency: prefsStore.getTriggerFrequencyConfig?.(), projectionText: environmentExtensions.getEnvironmentText?.()?.phenology });
       },
       setPureChassisMode: async (on) => {
         prefsStore.patch({ pureChassisMode: on });
@@ -420,9 +412,6 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
       STATE.creature.enabled = prefsStore.get('modCreature');
       STATE.textFloatCtrl?.refresh();
       STATE.memoBookCtrl?.refresh();
-      if (partial && (Object.prototype.hasOwnProperty.call(partial, 'commissionEnabled') || Object.prototype.hasOwnProperty.call(partial, 'commissionMax') || Object.prototype.hasOwnProperty.call(partial, 'commissionTrades'))) {
-        publishApi(['prefs', 'commission', 'codex']);
-      }
       if (partial && Object.prototype.hasOwnProperty.call(partial, 'occultSystemEnabled')) {
         await syncOccultWorldbooks(h, prefsStore.get('occultSystemEnabled') === true);
       }

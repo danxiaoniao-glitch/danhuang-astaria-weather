@@ -7636,7 +7636,6 @@ runTest('Codex host details/summary isolation :: token bar and disclosure shells
     'open modal summaries isolate host details[open] > summary border-bottom'
   );
   assert.match(css, /\.aw-resource-geo-details\s*\{[^}]*border:\s*1px dashed/, 'intentional geo details dashed border stays defined');
-  assert.match(css, /#__aw_codex_modal__\s+\.aw-comm-fold\[open\]\s*>\s*\.aw-comm-fold-sum[\s\S]*?border-bottom:\s*1px solid/, 'commission fold heading keeps its intentional paper divider');
 });
 
 runTest('W3 R3.5 fix :: short grade labels strip parenthetical spoilers and retain fullGrade', 'Material and plant identities expose safe short labels without leaking named resources', () => {

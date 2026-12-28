@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-0fdef5a2';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-cf854edb';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -2139,913 +2139,6 @@ function memoIdentityBook(host, book, writing = false, previous) {
   return { ...book, entries, order, inbox, stickers, torn, seenInboxKeys };
 }
 
-// ---- commissionLedger.js ----
-'use strict';
-
-const COMMISSION_QUOTE_PAIRS = [
-  ['《', '》'], ['〈', '〉'], ['「', '」'], ['『', '』'], ['【', '】'],
-  ['[', ']'], ['“', '”'], ['‘', '’'], ['"', '"'], ["'", "'"], ['༺', '༻']
-];
-const COMMISSION_TRAILING_QTY_RE = /\s*[×xX✕✖*]\s*\d+(?:\s*(?:份|株|朵|棵|片|枚|颗|块|团|瓶|罐|支|根|丛|束|滴|克|两|斤|个|件|本|册|卷|部|捆|包|袋|盒|箱|只|头|匹|条|尾))?\s*$/u;
-const COMMISSION_TRAILING_PAREN_QTY_RE = /\s*(?:（(\d+[^）]{0,12})）|\((\d+[^)]{0,12})\))\s*$/u;
-
-function commissionLedgerNormalizeMatName(raw) {
-  let s = String(raw ?? '').normalize('NFKC').trim();
-  if (!s) return '';
-  s = s.replace(/^(?:【?(?:需求材料|所需材料|材料|素材|物品名称|物品|名称)】?\s*[:：]\s*)/u, '').trim();
-  for (let pass = 0; pass < 3; pass++) {
-    const before = s;
-    for (const [open, close] of COMMISSION_QUOTE_PAIRS) {
-      if (s.length >= 2 && s.startsWith(open) && s.endsWith(close)) {
-        const inner = s.slice(open.length, s.length - close.length);
-        if (open === close || !inner.includes(close)) { s = inner.trim(); break; }
-      }
-    }
-    s = s.replace(COMMISSION_TRAILING_QTY_RE, '').replace(COMMISSION_TRAILING_PAREN_QTY_RE, '').trim();
-    if (s === before) break;
-  }
-  s = s.replace(/[\u3000\s]+/g, ' ').trim();
-  if (!s || /^(?:无|空|暂无|空无|未知|none|null|undefined|\$__META_EXTENSIBLE__\$)$/iu.test(s)) return '';
-  return s;
-}
-
-const COMMISSION_LEDGER_KEY = 'astaria_commission_ledger';
-const COMMISSION_ENABLED_KEY = '__astaria_commission_enabled__';
-const COMMISSION_DEFAULT_MAX = 3;
-const COMMISSION_MIN_MAX = 1;
-const COMMISSION_MAX_CAP = 6;
-
-const COMMISSION_CORE_TRADES = Object.freeze(['forging', 'alchemy', 'cooking', 'tailoring']);
-const COMMISSION_GRADE_VALUES = Object.freeze(['D', 'C', 'B', 'A', 'S']);
-
-const COMMISSION_TRADE_LABELS = Object.freeze({
-  forging: '锻造',
-  alchemy: '炼金',
-  cooking: '烹饪',
-  tailoring: '裁缝',
-  occult: '神秘学'
-});
-
-const COMMISSION_REFRESH_FAIL_NOTES = Object.freeze({
-  unclosed_tag: '上轮委托标签未闭合，待下轮重试',
-  parse_error: '上轮委托数据解析失败，待下轮重试',
-  story_not_started: '尚未进入玩家正式回合，待下轮刷新',
-  missing_offer: '上轮正文未返回委托回执，待下轮重试'
-});
-
-const COMMISSION_TRADES_CACHE = new Map();
-function normalizeCommissionTrades(raw) {
-  const tokens = Array.isArray(raw)
-    ? raw
-    : (typeof raw === 'string' && raw.trim() ? raw.split(/[\s,，、|;/]+/) : []);
-  const hit = new Set();
-  for (const item of tokens) {
-    const token = String(item ?? '').trim().toLowerCase();
-    if (!token) continue;
-    if (token === 'all' || token === '全部' || token === '随机') {
-      for (const t of COMMISSION_CORE_TRADES) hit.add(t);
-      break;
-    }
-    if (COMMISSION_CORE_TRADES.includes(token)) hit.add(token);
-    else if (/锻造|铸造|铁匠/.test(token)) hit.add('forging');
-    else if (/炼金|制药|魔药/.test(token)) hit.add('alchemy');
-    else if (/烹饪|料理|烘焙/.test(token)) hit.add('cooking');
-    else if (/裁缝|织造|纺织/.test(token)) hit.add('tailoring');
-  }
-  const ordered = hit.size
-    ? COMMISSION_CORE_TRADES.filter(t => hit.has(t))
-    : [...COMMISSION_CORE_TRADES];
-  const cacheKey = ordered.join(',');
-  let cached = COMMISSION_TRADES_CACHE.get(cacheKey);
-  if (!cached) {
-    cached = Object.freeze(ordered);
-    COMMISSION_TRADES_CACHE.set(cacheKey, cached);
-  }
-  return cached;
-}
-
-function normalizeCommissionGrade(raw) {
-  const token = String(raw ?? '').normalize('NFKC').trim().toUpperCase();
-  if (!token) return '';
-  const m = /\b([DCBAS])\b|^([DCBAS])(?:级|等|阶)?$/u.exec(token);
-  const letter = (m?.[1] || m?.[2] || '').toUpperCase();
-  return COMMISSION_GRADE_VALUES.includes(letter) ? letter : '';
-}
-
-const COMMISSION_THINK_STRIP_RE = /<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp)\b[^>]*>[\s\S]*?<\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp)\s*>|&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp)\s*&gt;/gi;
-const COMMISSION_OFFER_OPEN_RE = /<commission_offer\b|&lt;commission_offer\b/i;
-const COMMISSION_OFFER_TAG_RE = /<commission_offer\b[^>]*>([\s\S]*?)<\/commission_offer\s*>|&lt;commission_offer\b[^&]*&gt;([\s\S]*?)&lt;\/commission_offer\s*&gt;/gi;
-
-function commissionLedgerIsRecord(value) {
-  return value != null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function commissionLedgerClampMax(value, fallback = COMMISSION_DEFAULT_MAX) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(COMMISSION_MIN_MAX, Math.min(COMMISSION_MAX_CAP, Math.round(num)));
-}
-
-function commissionLedgerCleanText(value, maxLen = 240) {
-  const text = String(value ?? '')
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<\/?[a-z][\w-]*\b[^>]*>/gi, '')
-    .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
-    .replace(/[\r\n\t\u3000]+/g, ' ')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-  return maxLen > 0 && text.length > maxLen ? `${text.slice(0, maxLen - 1).trim()}…` : text;
-}
-
-function normalizeCommissionTrade(raw, { occultEnabled = false, fallbackText = '' } = {}) {
-  const token = String(raw ?? '').trim().toLowerCase();
-  if (/occult|神秘|秘仪|仪式|咒术|占卜|通灵/u.test(token)) return occultEnabled ? 'occult' : 'alchemy';
-  if (/forg|smith|锻造|铸造|铁匠|冶炼|武器|甲胄|兵甲|百工|机关|木工/u.test(token)) return 'forging';
-  if (/alchem|potion|炼金|魔药|制药|药剂|草药|调香|浸膏/u.test(token)) return 'alchemy';
-  if (/cook|food|brew|烹饪|料理|厨艺|烘焙|酿造|饮食|餐食|茶饮/u.test(token)) return 'cooking';
-  if (/tailor|cloth|weave|leather|裁缝|织造|纺织|制衣|缝纫|皮革|染坊|服饰/u.test(token)) return 'tailoring';
-  const probe = String(fallbackText ?? '');
-  if (occultEnabled && /神秘学|秘仪|仪式|灵性|符咒/u.test(probe)) return 'occult';
-  if (/锻造|铸剑|铁匠|矿|炉|修甲|刃|钢|铁/u.test(probe)) return 'forging';
-  if (/烹饪|烘焙|料理|炖|烤|汤|酒|麦|茶|甜点|餐/u.test(probe)) return 'cooking';
-  if (/裁缝|布|绸|袍|衣|斗篷|皮甲|针线|印染|织/u.test(probe)) return 'tailoring';
-  return 'alchemy';
-}
-
-function commissionLedgerParseMaterials(rawMaterials) {
-  const specHints = new Map();
-  const chunks = Array.isArray(rawMaterials)
-    ? rawMaterials.flatMap(item => {
-        if (commissionLedgerIsRecord(item)) {
-          const nm = String(item.name ?? item.material ?? item.item ?? '').trim();
-          const qty = String(item.qty ?? item.quantity ?? item.count ?? '').trim();
-          const hint = commissionLedgerCleanText(item.originHint ?? item.origin ?? item.产地 ?? item.渠道 ?? '', 140);
-          if (nm && hint) {
-            const norm = (commissionLedgerNormalizeMatName(nm) || nm).toLowerCase();
-            if (norm) specHints.set(norm, hint);
-          }
-          return nm ? [qty ? `${nm}×${qty.replace(/^[×xX*]/, '')}` : nm] : [];
-        }
-        return String(item ?? '').split(/[、,，/／;；+＋\n]+/);
-      })
-    : String(rawMaterials ?? '').split(/[、,，/／;；+＋\n]+/);
-  const materials = [];
-  const materialSpecs = [];
-  const seen = new Set();
-  for (const part of chunks) {
-    const raw = commissionLedgerCleanText(part, 64)
-      .replace(/^[-*•·\d.)\]]+\s*/, '')
-      .trim();
-    if (!raw || /^(?:无|暂无|不限|任意|自备)$/u.test(raw)) continue;
-    const qtyMatch = /[×xX✕✖*]\s*(\d+(?:\s*(?:份|株|朵|棵|片|枚|颗|块|团|瓶|罐|支|根|丛|束|滴|克|两|斤|个|件|捆|包|袋|盒|箱))?)\s*$/u.exec(raw)
-      || /(?:（|\()(\d+\s*(?:份|株|朵|棵|片|枚|颗|块|团|瓶|罐|支|根|丛|束|滴|克|两|斤|个|件|捆|包|袋|盒|箱)?)(?:）|\))\s*$/u.exec(raw);
-    const qty = qtyMatch ? qtyMatch[1].trim() : '';
-    const canonical = commissionLedgerNormalizeMatName(raw);
-    if (!canonical) continue;
-    const normKey = canonical.toLowerCase();
-    if (seen.has(normKey)) continue;
-    seen.add(normKey);
-    materials.push(canonical);
-    const originHint = specHints.get(normKey) || '';
-    materialSpecs.push({
-      name: canonical,
-      ...(qty ? { qty } : {}),
-      ...(originHint ? { originHint } : {})
-    });
-  }
-  return { materials, materialSpecs };
-}
-
-function commissionLedgerNormalizeHistoryRow(row) {
-  if (!commissionLedgerIsRecord(row) || !Number.isSafeInteger(Number(row.floor))) return null;
-  const prevStatus = ['available', 'accepted', 'abandoned', 'superseded'].includes(row.prevStatus)
-    ? row.prevStatus
-    : 'available';
-  return {
-    floor: Number(row.floor),
-    prevStatus,
-    prevAcceptedAtFloor: Number.isSafeInteger(Number(row.prevAcceptedAtFloor)) ? Number(row.prevAcceptedAtFloor) : null,
-    prevAbandonedAtFloor: Number.isSafeInteger(Number(row.prevAbandonedAtFloor)) ? Number(row.prevAbandonedAtFloor) : null,
-    prevSupersededAtFloor: Number.isSafeInteger(Number(row.prevSupersededAtFloor)) ? Number(row.prevSupersededAtFloor) : null
-  };
-}
-
-function commissionLedgerNormalizeFailure(raw) {
-  if (!commissionLedgerIsRecord(raw) || !Number.isSafeInteger(Number(raw.floor))) return null;
-  const code = String(raw.code || 'missing_offer').trim() || 'missing_offer';
-  const note = commissionLedgerCleanText(raw.note || COMMISSION_REFRESH_FAIL_NOTES[code] || COMMISSION_REFRESH_FAIL_NOTES.missing_offer, 160);
-  return {
-    floor: Number(raw.floor),
-    code,
-    note,
-    regionKey: String(raw.regionKey ?? '').trim(),
-    dayKey: String(raw.dayKey ?? '').trim(),
-    streak: Math.max(1, Math.min(99, Number.isSafeInteger(Number(raw.streak)) ? Number(raw.streak) : 1))
-  };
-}
-
-function commissionLedgerNormalizeItem(raw, index = 0, options = {}) {
-  if (!commissionLedgerIsRecord(raw)) return null;
-  const floor = Number.isSafeInteger(Number(raw.floor)) ? Number(raw.floor) : (Number.isSafeInteger(options.floor) ? options.floor : 0);
-  const title = commissionLedgerCleanText(raw.title ?? raw.name ?? raw.标题 ?? raw.委托 ?? raw.委托名 ?? '', 72);
-  const reason = commissionLedgerCleanText(raw.reason ?? raw.委托缘由 ?? raw.缘由 ?? raw.动机 ?? '', 260);
-  const rawSummary = commissionLedgerCleanText(raw.summary ?? raw.desc ?? raw.description ?? raw.content ?? raw.说明 ?? raw.描述 ?? raw.内容 ?? raw.需求说明 ?? '', 260);
-  const target = commissionLedgerCleanText(raw.target ?? raw.目标成品 ?? raw.成品 ?? raw.交付目标 ?? '', 96);
-  const publisher = commissionLedgerCleanText(raw.publisher ?? raw.client ?? raw.requester ?? raw.委托人 ?? raw.发布人 ?? raw.雇主 ?? '行会匿名委托', 48) || '行会匿名委托';
-  const reward = commissionLedgerCleanText(raw.reward ?? raw.pay ?? raw.bounty ?? raw.报酬 ?? raw.酬劳 ?? raw.奖励 ?? '', 96);
-  const pickup = commissionLedgerCleanText(raw.pickup ?? raw.delivery ?? raw.领取方式 ?? raw.交付方式 ?? raw.交付点 ?? '', 120);
-  const originHint = commissionLedgerCleanText(raw.originHint ?? raw.产地提示 ?? raw.获取渠道 ?? raw.产地渠道 ?? '', 220);
-  const grade = normalizeCommissionGrade(raw.grade ?? raw.rank ?? raw.level ?? raw.等级 ?? raw.评级 ?? '');
-  const rawMats = raw.materials ?? raw.materialSpecs ?? raw.items ?? raw.材料 ?? raw.需求材料 ?? raw.需求 ?? raw.素材 ?? [];
-  const parsedMats = commissionLedgerParseMaterials(rawMats);
-  const specs = Array.isArray(raw.materialSpecs) && raw.materialSpecs.length && parsedMats.materials.length
-    ? raw.materialSpecs.map(spec => {
-        const nm = commissionLedgerNormalizeMatName(spec?.name || '') || commissionLedgerCleanText(spec?.name || '', 48);
-        const hint = commissionLedgerCleanText(spec?.originHint || '', 160);
-        return {
-          name: nm,
-          ...(spec?.qty ? { qty: commissionLedgerCleanText(spec.qty, 20) } : {}),
-          ...(hint ? { originHint: hint } : {})
-        };
-      }).filter(spec => spec.name)
-    : parsedMats.materialSpecs;
-  const materials = parsedMats.materials.length
-    ? parsedMats.materials
-    : specs.map(spec => spec.name).filter(Boolean);
-  const summaryText = rawSummary || reason || (target ? `制作并交付：${target}。` : '');
-  if (!title && !summaryText && !materials.length) return null;
-  const occultEnabled = options.occultEnabled !== false ? Boolean(options.occultEnabled ?? true) : false;
-  const trade = normalizeCommissionTrade(
-    raw.trade ?? raw.category ?? raw.type ?? raw.类型 ?? raw.工种 ?? raw.品类 ?? '',
-    { occultEnabled, fallbackText: `${title} ${reason} ${summaryText}` }
-  );
-  const rawOccultTrait = commissionLedgerCleanText(raw.occultTrait ?? raw.神秘学要求 ?? raw.神秘学定性 ?? raw.神秘学特性 ?? '', 160);
-  const occultFlag = occultEnabled && Boolean(
-    raw.occult === true
-    || String(raw.occult ?? '').trim().toLowerCase() === 'true'
-    || trade === 'occult'
-    || rawOccultTrait
-  );
-  const occultTrait = occultFlag ? rawOccultTrait : '';
-  const status = ['available', 'accepted', 'abandoned', 'superseded'].includes(raw.status) ? raw.status : 'available';
-  const id = commissionLedgerCleanText(raw.id || `comm_f${floor}_${index + 1}`, 64) || `comm_f${floor}_${index + 1}`;
-  const acceptedAtFloor = Number.isSafeInteger(Number(raw.acceptedAtFloor)) ? Number(raw.acceptedAtFloor) : null;
-  const abandonedAtFloor = Number.isSafeInteger(Number(raw.abandonedAtFloor)) ? Number(raw.abandonedAtFloor) : null;
-  const supersededAtFloor = Number.isSafeInteger(Number(raw.supersededAtFloor)) ? Number(raw.supersededAtFloor) : null;
-  const statusHistory = Array.isArray(raw.statusHistory)
-    ? raw.statusHistory.map(commissionLedgerNormalizeHistoryRow).filter(Boolean)
-    : [];
-  const effectiveSummary = summaryText || (materials.length ? `需筹备并处理：${materials.join('、')}。` : '按委托人要求完成制作与交付。');
-  return {
-    id,
-    floor,
-    regionKey: String(raw.regionKey ?? options.regionKey ?? '').trim(),
-    regionLabel: commissionLedgerCleanText(raw.regionLabel ?? options.regionLabel ?? '', 48),
-    dayKey: String(raw.dayKey ?? options.dayKey ?? '').trim(),
-    grade,
-    trade,
-    tradeLabel: COMMISSION_TRADE_LABELS[trade] || '炼金',
-    occult: occultFlag,
-    occultTrait,
-    title: title || target || (materials[0] ? `${materials[0]}筹备委托` : `${COMMISSION_TRADE_LABELS[trade] || '工坊'}委托`),
-    publisher,
-    target,
-    reason: reason || effectiveSummary,
-    materials,
-    materialSpecs: specs,
-    summary: effectiveSummary,
-    reward,
-    pickup,
-    originHint,
-    status,
-    acceptedAtFloor,
-    abandonedAtFloor,
-    supersededAtFloor,
-    statusHistory
-  };
-}
-
-function createEmptyCommissionLedger(maxCount = COMMISSION_DEFAULT_MAX) {
-  return {
-    version: 1,
-    maxCount: commissionLedgerClampMax(maxCount),
-    lastRefreshFloor: -1,
-    lastRegionKey: '',
-    lastDayKey: '',
-    lastRefreshStatus: 'idle',
-    lastRefreshNote: '',
-    lastRefreshFailure: null,
-    pendingRefresh: null,
-    lastConsumedRefresh: null,
-    refreshHistory: [],
-    items: []
-  };
-}
-
-function normalizeCommissionLedger(raw, options = {}) {
-  if (!commissionLedgerIsRecord(raw)) {
-    return createEmptyCommissionLedger(options.maxCount ?? COMMISSION_DEFAULT_MAX);
-  }
-  const maxCount = commissionLedgerClampMax(raw.maxCount ?? options.maxCount ?? COMMISSION_DEFAULT_MAX);
-  const lastRefreshFloor = Number.isSafeInteger(Number(raw.lastRefreshFloor)) ? Number(raw.lastRefreshFloor) : -1;
-  const lastRegionKey = String(raw.lastRegionKey ?? '').trim();
-  const lastDayKey = String(raw.lastDayKey ?? '').trim();
-  const lastRefreshFailure = commissionLedgerNormalizeFailure(raw.lastRefreshFailure);
-  const lastRefreshStatus = lastRefreshFailure
-    ? 'failed'
-    : (raw.lastRefreshStatus === 'ok' || lastRefreshFloor >= 0 ? 'ok' : 'idle');
-  const lastRefreshNote = lastRefreshFailure ? lastRefreshFailure.note : '';
-  let pendingRefresh = null;
-  if (commissionLedgerIsRecord(raw.pendingRefresh) && raw.pendingRefresh.active === true) {
-    pendingRefresh = {
-      active: true,
-      requestedAtFloor: Number.isSafeInteger(Number(raw.pendingRefresh.requestedAtFloor))
-        ? Number(raw.pendingRefresh.requestedAtFloor) : -1,
-      reason: String(raw.pendingRefresh.reason || 'manual').trim() || 'manual'
-    };
-  }
-  let lastConsumedRefresh = null;
-  if (commissionLedgerIsRecord(raw.lastConsumedRefresh)
-      && Number.isSafeInteger(Number(raw.lastConsumedRefresh.consumedAtFloor))) {
-    lastConsumedRefresh = {
-      requestedAtFloor: Number.isSafeInteger(Number(raw.lastConsumedRefresh.requestedAtFloor))
-        ? Number(raw.lastConsumedRefresh.requestedAtFloor) : -1,
-      consumedAtFloor: Number(raw.lastConsumedRefresh.consumedAtFloor),
-      reason: String(raw.lastConsumedRefresh.reason || 'manual').trim() || 'manual'
-    };
-  }
-  const refreshHistory = Array.isArray(raw.refreshHistory)
-    ? raw.refreshHistory
-        .filter(row => commissionLedgerIsRecord(row) && Number.isSafeInteger(Number(row.floor)))
-        .map(row => ({
-          floor: Number(row.floor),
-          prevRefreshFloor: Number.isSafeInteger(Number(row.prevRefreshFloor)) ? Number(row.prevRefreshFloor) : -1,
-          prevRegionKey: String(row.prevRegionKey ?? '').trim(),
-          prevDayKey: String(row.prevDayKey ?? '').trim(),
-          prevRefreshFailure: commissionLedgerNormalizeFailure(row.prevRefreshFailure)
-        }))
-        .slice(-24)
-    : [];
-  const seenIds = new Set();
-  const items = [];
-  if (Array.isArray(raw.items)) {
-    for (let i = 0; i < raw.items.length; i++) {
-      const normalized = commissionLedgerNormalizeItem(raw.items[i], i, { occultEnabled: options.occultEnabled ?? true });
-      if (!normalized || seenIds.has(normalized.id)) continue;
-      seenIds.add(normalized.id);
-      items.push(normalized);
-    }
-  }
-  return {
-    version: 1,
-    maxCount,
-    lastRefreshFloor,
-    lastRegionKey,
-    lastDayKey,
-    lastRefreshStatus,
-    lastRefreshNote,
-    lastRefreshFailure,
-    pendingRefresh,
-    lastConsumedRefresh,
-    refreshHistory,
-    items
-  };
-}
-
-function commissionLedgerAssignKvField(record, k, v) {
-  if (/^(?:类型|品类|工种|分类|trade|type)$/iu.test(k)) record.trade = v;
-  else if (/^(?:等级|评级|阶级|grade|rank|level)$/iu.test(k)) record.grade = v;
-  else if (/^(?:标题|委托|委托名|名称|title|name)$/iu.test(k)) record.title = v;
-  else if (/^(?:委托人|发布人|雇主|客户|publisher|client)$/iu.test(k)) record.publisher = v;
-  else if (/^(?:目标|成品|目标成品|交付目标|target)$/iu.test(k)) record.target = v;
-  else if (/^(?:缘由|委托缘由|动机|reason)$/iu.test(k)) record.reason = v;
-  else if (/^(?:材料|需求材料|需求|素材|所需材料|materials?)$/iu.test(k)) record.materials = v;
-  else if (/^(?:报酬|酬劳|奖励|赏金|reward)$/iu.test(k)) record.reward = v;
-  else if (/^(?:领取方式|交付方式|交付点|领取|pickup|delivery)$/iu.test(k)) record.pickup = v;
-  else if (/^(?:神秘学|神秘学定制|occult)$/iu.test(k)) record.occult = /^(?:true|1|是|有|开启)$/iu.test(v);
-  else if (/^(?:神秘学要求|神秘学定性|神秘学特性|occultTrait)$/iu.test(k)) { record.occultTrait = v; if (v) record.occult = true; }
-  else if (/^(?:产地提示|获取渠道|产地渠道|originHint)$/iu.test(k)) record.originHint = v;
-  else if (/^(?:说明|描述|内容|摘要|要求|summary|desc)$/iu.test(k)) record.summary = v;
-}
-
-function commissionLedgerParsePipeLine(line) {
-  const cleaned = String(line || '').replace(/^\s*[-*•·\d.)\]]+\s*/, '').trim();
-  if (!cleaned || !cleaned.includes('|') && !cleaned.includes('｜')) return null;
-  const parts = cleaned.split(/\s*[|｜]\s*/).map(s => s.trim()).filter(Boolean);
-  if (parts.length < 2) return null;
-  const record = {};
-  const first = parts[0];
-  const bracketTrade = /^(?:[\[【(（]\s*([^\]】)）]{1,10})\s*[\]】)）])\s*(.*)$/u.exec(first);
-  if (bracketTrade) {
-    const tag = bracketTrade[1].trim();
-    const g = normalizeCommissionGrade(tag);
-    if (g && tag.length <= 2) record.grade = g;
-    else record.trade = tag;
-    if (bracketTrade[2].trim()) record.title = bracketTrade[2].trim();
-  }
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (i === 0 && bracketTrade) continue;
-    const kv = /^([^:：]{1,10})\s*[:：]\s*(.+)$/u.exec(part);
-    if (kv) {
-      commissionLedgerAssignKvField(record, kv[1].trim(), kv[2].trim());
-    } else if (!record.title) {
-      record.title = part;
-    } else if (!record.summary) {
-      record.summary = part;
-    }
-  }
-  return (record.title || record.materials || record.summary || record.reason) ? record : null;
-}
-
-function commissionLedgerParseKvBlocks(bodyText) {
-  const lines = String(bodyText || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?(?:p|div|li|ul|ol)\b[^>]*>/gi, '\n')
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(Boolean);
-  if (!lines.length) return [];
-  const pipeRows = lines.map(commissionLedgerParsePipeLine).filter(Boolean);
-  if (pipeRows.length) return pipeRows;
-  const blocks = [];
-  let current = null;
-  for (const rawLine of lines) {
-    if (/^```/.test(rawLine) || /^---+$/.test(rawLine)) continue;
-    const isBullet = /^[-*•·]\s+|^\d+[.)、]\s+/.test(rawLine);
-    const line = rawLine.replace(/^[-*•·]\s+|^\d+[.)、]\s+/, '').trim();
-    const kv = /^([^:：]{1,12})\s*[:：]\s*(.*)$/u.exec(line);
-    if (!kv) {
-      if (current && current.summary) current.summary += ` ${line}`;
-      continue;
-    }
-    const key = kv[1].trim();
-    const val = kv[2].trim();
-    const isTitleKey = /^(?:标题|委托|委托名|名称|title|name)$/iu.test(key);
-    if ((isBullet && current && (current.title || current.materials || current.summary || current.reason))
-        || (isTitleKey && current && current.title)) {
-      blocks.push(current);
-      current = {};
-    }
-    current ||= {};
-    commissionLedgerAssignKvField(current, key, val);
-  }
-  if (current && (current.title || current.materials || current.summary || current.reason)) blocks.push(current);
-  return blocks;
-}
-
-function inspectCommissionOfferText(rawText) {
-  const source = String(rawText ?? '');
-  if (!source || !/commission_offer/i.test(source)) {
-    return { hasOpenTag: false, hasClosedTag: false };
-  }
-  const cleaned = source.replace(COMMISSION_THINK_STRIP_RE, ' ');
-  const hasOpenTag = COMMISSION_OFFER_OPEN_RE.test(cleaned);
-  if (!hasOpenTag) return { hasOpenTag: false, hasClosedTag: false };
-  COMMISSION_OFFER_TAG_RE.lastIndex = 0;
-  const hasClosedTag = COMMISSION_OFFER_TAG_RE.test(cleaned);
-  COMMISSION_OFFER_TAG_RE.lastIndex = 0;
-  return { hasOpenTag, hasClosedTag };
-}
-
-function parseCommissionOffersFromText(rawText, options = {}) {
-  const source = String(rawText ?? '');
-  if (!source || !/commission_offer/i.test(source)) return [];
-  const cleaned = source.replace(COMMISSION_THINK_STRIP_RE, ' ');
-  const floor = Number.isSafeInteger(options.floor) ? options.floor : 0;
-  const maxCount = commissionLedgerClampMax(options.maxCount ?? COMMISSION_MAX_CAP);
-  const rawRecords = [];
-  COMMISSION_OFFER_TAG_RE.lastIndex = 0;
-  let match;
-  while ((match = COMMISSION_OFFER_TAG_RE.exec(cleaned)) !== null) {
-    const inner = String(match[1] ?? match[2] ?? '')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#39;|&apos;/gi, "'")
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&amp;/gi, '&')
-      .trim();
-    if (!inner) continue;
-    const jsonFence = inner.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-    let parsedJson = null;
-    if (jsonFence.startsWith('[') || jsonFence.startsWith('{')) {
-      try { parsedJson = JSON.parse(jsonFence); } catch { parsedJson = null; }
-    }
-    if (Array.isArray(parsedJson)) {
-      rawRecords.push(...parsedJson);
-    } else if (commissionLedgerIsRecord(parsedJson)) {
-      const arr = parsedJson.offers || parsedJson.commissions || parsedJson.items || parsedJson.list;
-      if (Array.isArray(arr)) rawRecords.push(...arr);
-      else rawRecords.push(parsedJson);
-    } else {
-      rawRecords.push(...commissionLedgerParseKvBlocks(inner));
-    }
-  }
-  const results = [];
-  const seenTitles = new Set();
-  for (let i = 0; i < rawRecords.length && results.length < maxCount; i++) {
-    const item = commissionLedgerNormalizeItem(
-      { ...rawRecords[i], id: rawRecords[i]?.id || `comm_f${floor}_${results.length + 1}`, floor, status: 'available' },
-      results.length,
-      options
-    );
-    if (!item) continue;
-    const dedupKey = `${item.trade}|${item.title}|${item.publisher}`.toLowerCase();
-    if (seenTitles.has(dedupKey)) continue;
-    seenTitles.add(dedupKey);
-    results.push(item);
-  }
-  return results;
-}
-
-function ingestCommissionOffers(rawLedger, offers, options = {}) {
-  const floor = Number.isSafeInteger(options.floor) ? options.floor : 0;
-  const ledger = normalizeCommissionLedger(rawLedger, options);
-  if (!Array.isArray(offers) || !offers.length) return { changed: false, ledger };
-  if (ledger.lastRefreshFloor === floor && ledger.items.some(it => it.floor === floor)) {
-    return { changed: false, ledger };
-  }
-  const maxCount = commissionLedgerClampMax(options.maxCount ?? ledger.maxCount);
-  const regionKey = String(options.regionKey ?? ledger.lastRegionKey ?? '').trim();
-  const regionLabel = String(options.regionLabel ?? '').trim();
-  const dayKey = String(options.dayKey ?? ledger.lastDayKey ?? '').trim();
-
-  const updatedExisting = ledger.items
-    .filter(item => item.floor !== floor)
-    .map(item => {
-      if (item.status !== 'available') return item;
-      return {
-        ...item,
-        status: 'superseded',
-        supersededAtFloor: floor,
-        statusHistory: [
-          ...item.statusHistory,
-          {
-            floor,
-            prevStatus: item.status,
-            prevAcceptedAtFloor: item.acceptedAtFloor,
-            prevAbandonedAtFloor: item.abandonedAtFloor,
-            prevSupersededAtFloor: item.supersededAtFloor
-          }
-        ]
-      };
-    });
-
-  const acceptedCount = updatedExisting.filter(item => item.status === 'accepted').length;
-  const availableSlots = Math.max(1, maxCount - Math.min(acceptedCount, maxCount - 1));
-  const incoming = offers.slice(0, Math.min(maxCount, Math.max(availableSlots, offers.length))).slice(0, maxCount).map((offer, idx) =>
-    commissionLedgerNormalizeItem(
-      { ...offer, id: `comm_f${floor}_${idx + 1}`, floor, regionKey, regionLabel, dayKey, status: 'available' },
-      idx,
-      { ...options, floor, regionKey, regionLabel, dayKey }
-    )
-  ).filter(Boolean);
-
-  if (!incoming.length) return { changed: false, ledger };
-
-  const consumedRefresh = ledger.pendingRefresh?.active
-    ? {
-        requestedAtFloor: ledger.pendingRefresh.requestedAtFloor,
-        consumedAtFloor: floor,
-        reason: ledger.pendingRefresh.reason || 'manual'
-      }
-    : ledger.lastConsumedRefresh;
-
-  const nextLedger = normalizeCommissionLedger({
-    ...ledger,
-    maxCount,
-    lastRefreshFloor: floor,
-    lastRegionKey: regionKey || ledger.lastRegionKey,
-    lastDayKey: dayKey || ledger.lastDayKey,
-    lastRefreshStatus: 'ok',
-    lastRefreshNote: '',
-    lastRefreshFailure: null,
-    pendingRefresh: null,
-    lastConsumedRefresh: consumedRefresh,
-    refreshHistory: [
-      ...ledger.refreshHistory,
-      {
-        floor,
-        prevRefreshFloor: ledger.lastRefreshFloor,
-        prevRegionKey: ledger.lastRegionKey,
-        prevDayKey: ledger.lastDayKey,
-        prevRefreshFailure: ledger.lastRefreshFailure
-      }
-    ].slice(-24),
-    items: [...updatedExisting, ...incoming]
-  }, options);
-
-  return { changed: true, ledger: nextLedger };
-}
-
-function recordCommissionRefreshFailure(rawLedger, {
-  floor = 0,
-  code = 'missing_offer',
-  note = '',
-  regionKey = '',
-  dayKey = '',
-  maxCount
-} = {}) {
-  const safeFloor = Number.isSafeInteger(Number(floor)) ? Number(floor) : 0;
-  const ledger = normalizeCommissionLedger(rawLedger, { maxCount });
-  if (ledger.lastRefreshFloor === safeFloor && ledger.items.some(it => it.floor === safeFloor)) {
-    return { changed: false, ledger };
-  }
-  const safeCode = COMMISSION_REFRESH_FAIL_NOTES[code] ? code : 'missing_offer';
-  const resolvedRegion = String(regionKey || ledger.lastRegionKey || '').trim();
-  const resolvedDay = String(dayKey || ledger.lastDayKey || '').trim();
-  const prev = ledger.lastRefreshFailure;
-  if (prev && prev.floor === safeFloor && prev.code === safeCode) {
-    return { changed: false, ledger };
-  }
-  const sameContext = Boolean(prev && prev.floor < safeFloor && prev.code !== 'story_not_started'
-    && prev.regionKey === resolvedRegion && prev.dayKey === resolvedDay);
-  const streak = safeCode === 'story_not_started' ? 1 : (sameContext ? prev.streak + 1 : 1);
-  const failure = {
-    floor: safeFloor,
-    code: safeCode,
-    note: commissionLedgerCleanText(note || COMMISSION_REFRESH_FAIL_NOTES[safeCode], 160),
-    regionKey: resolvedRegion,
-    dayKey: resolvedDay,
-    streak
-  };
-  return {
-    changed: true,
-    ledger: normalizeCommissionLedger({
-      ...ledger,
-      ...(maxCount != null ? { maxCount } : {}),
-      lastRefreshStatus: 'failed',
-      lastRefreshNote: failure.note,
-      lastRefreshFailure: failure
-    }, { maxCount })
-  };
-}
-
-function clearCommissionTransientState(rawLedger, options = {}) {
-  const ledger = normalizeCommissionLedger(rawLedger, options);
-  if (!ledger.pendingRefresh && !ledger.lastRefreshFailure) {
-    return { changed: false, ledger };
-  }
-  return {
-    changed: true,
-    ledger: normalizeCommissionLedger({
-      ...ledger,
-      pendingRefresh: null,
-      lastRefreshFailure: null,
-      lastRefreshStatus: ledger.lastRefreshFloor >= 0 ? 'ok' : 'idle',
-      lastRefreshNote: ''
-    }, options)
-  };
-}
-
-function mutateCommissionItemStatus(rawLedger, commissionId, nextStatus, floor = 0) {
-  const id = String(commissionId || '').trim();
-  if (!id || !['accepted', 'abandoned'].includes(nextStatus)) {
-    return { ok: false, reason: 'invalid_mutation', ledger: normalizeCommissionLedger(rawLedger), item: null };
-  }
-  const safeFloor = Number.isSafeInteger(Number(floor)) ? Number(floor) : 0;
-  const ledger = normalizeCommissionLedger(rawLedger);
-  const index = ledger.items.findIndex(item => item.id === id);
-  if (index < 0) return { ok: false, reason: 'not_found', ledger, item: null };
-  const target = ledger.items[index];
-  if (target.status === nextStatus) return { ok: true, changed: false, ledger, item: target };
-  if (nextStatus === 'accepted' && target.status !== 'available') {
-    return { ok: false, reason: 'not_available', ledger, item: target };
-  }
-  if (nextStatus === 'abandoned' && target.status !== 'accepted' && target.status !== 'available') {
-    return { ok: false, reason: 'already_closed', ledger, item: target };
-  }
-  if (nextStatus === 'accepted') {
-    const acceptedCount = ledger.items.filter(item => item.status === 'accepted').length;
-    if (acceptedCount >= COMMISSION_MAX_CAP) {
-      return { ok: false, reason: 'accepted_cap_reached', ledger, item: target };
-    }
-  }
-  const historyRow = {
-    floor: safeFloor,
-    prevStatus: target.status,
-    prevAcceptedAtFloor: target.acceptedAtFloor,
-    prevAbandonedAtFloor: target.abandonedAtFloor,
-    prevSupersededAtFloor: target.supersededAtFloor
-  };
-  const updated = {
-    ...target,
-    status: nextStatus,
-    acceptedAtFloor: nextStatus === 'accepted' ? safeFloor : target.acceptedAtFloor,
-    abandonedAtFloor: nextStatus === 'abandoned' ? safeFloor : target.abandonedAtFloor,
-    statusHistory: [...target.statusHistory, historyRow]
-  };
-  const items = ledger.items.slice();
-  items[index] = updated;
-  return {
-    ok: true,
-    changed: true,
-    ledger: { ...ledger, items },
-    item: updated
-  };
-}
-
-function setCommissionPendingRefresh(rawLedger, active, floor = 0, reason = 'manual') {
-  const safeFloor = Number.isSafeInteger(Number(floor)) ? Number(floor) : 0;
-  const ledger = normalizeCommissionLedger(rawLedger);
-  if (!active) {
-    if (!ledger.pendingRefresh && !ledger.lastRefreshFailure) return { changed: false, ledger };
-    return {
-      changed: true,
-      ledger: normalizeCommissionLedger({
-        ...ledger,
-        pendingRefresh: null,
-        lastRefreshFailure: null,
-        lastRefreshStatus: ledger.lastRefreshFloor >= 0 ? 'ok' : 'idle',
-        lastRefreshNote: ''
-      })
-    };
-  }
-  if (ledger.pendingRefresh?.active && ledger.pendingRefresh.requestedAtFloor === safeFloor && !ledger.lastRefreshFailure) {
-    return { changed: false, ledger };
-  }
-  return {
-    changed: true,
-    ledger: normalizeCommissionLedger({
-      ...ledger,
-      lastRefreshFailure: null,
-      lastRefreshStatus: ledger.lastRefreshFloor >= 0 ? 'ok' : 'idle',
-      lastRefreshNote: '',
-      pendingRefresh: {
-        active: true,
-        requestedAtFloor: safeFloor,
-        reason: String(reason || 'manual').trim() || 'manual'
-      }
-    })
-  };
-}
-
-function commissionLedgerHasStaleFloor(raw, cutoff) {
-  if (!commissionLedgerIsRecord(raw)) return false;
-  const safeCutoff = Number.isSafeInteger(Number(cutoff)) ? Number(cutoff) : -1;
-  if (Number.isSafeInteger(Number(raw.lastRefreshFloor)) && Number(raw.lastRefreshFloor) > safeCutoff) return true;
-  if (commissionLedgerIsRecord(raw.lastRefreshFailure)
-      && Number.isSafeInteger(Number(raw.lastRefreshFailure.floor))
-      && Number(raw.lastRefreshFailure.floor) > safeCutoff) return true;
-  if (commissionLedgerIsRecord(raw.pendingRefresh) && raw.pendingRefresh.active === true
-      && Number.isSafeInteger(Number(raw.pendingRefresh.requestedAtFloor))
-      && Number(raw.pendingRefresh.requestedAtFloor) > safeCutoff) return true;
-  if (commissionLedgerIsRecord(raw.lastConsumedRefresh)
-      && Number.isSafeInteger(Number(raw.lastConsumedRefresh.consumedAtFloor))
-      && Number(raw.lastConsumedRefresh.consumedAtFloor) > safeCutoff) return true;
-  if (Array.isArray(raw.refreshHistory) && raw.refreshHistory.some(row => Number(row?.floor) > safeCutoff)) return true;
-  if (Array.isArray(raw.items)) {
-    for (const item of raw.items) {
-      if (!commissionLedgerIsRecord(item)) continue;
-      if (Number.isSafeInteger(Number(item.floor)) && Number(item.floor) > safeCutoff) return true;
-      if (Number.isSafeInteger(Number(item.acceptedAtFloor)) && Number(item.acceptedAtFloor) > safeCutoff) return true;
-      if (Number.isSafeInteger(Number(item.abandonedAtFloor)) && Number(item.abandonedAtFloor) > safeCutoff) return true;
-      if (Number.isSafeInteger(Number(item.supersededAtFloor)) && Number(item.supersededAtFloor) > safeCutoff) return true;
-      if (Array.isArray(item.statusHistory) && item.statusHistory.some(h => Number(h?.floor) > safeCutoff)) return true;
-    }
-  }
-  return false;
-}
-
-function vaultRollbackCommissionLedger(raw, cutoff) {
-  if (!commissionLedgerIsRecord(raw)) return undefined;
-  const safeCutoff = Number.isSafeInteger(Number(cutoff)) ? Number(cutoff) : -1;
-  if (!commissionLedgerHasStaleFloor(raw, safeCutoff)) return undefined;
-  const ledger = normalizeCommissionLedger(raw);
-
-  const nextItems = [];
-  for (const item of ledger.items) {
-    if (item.floor > safeCutoff) continue;
-    let status = item.status;
-    let acceptedAtFloor = item.acceptedAtFloor;
-    let abandonedAtFloor = item.abandonedAtFloor;
-    let supersededAtFloor = item.supersededAtFloor;
-    const keptHistory = [];
-    const revertedHistory = [];
-    for (const row of item.statusHistory) {
-      if (row.floor > safeCutoff) revertedHistory.push(row);
-      else keptHistory.push(row);
-    }
-    if (revertedHistory.length) {
-      const earliestReverted = revertedHistory[0];
-      status = earliestReverted.prevStatus;
-      acceptedAtFloor = earliestReverted.prevAcceptedAtFloor;
-      abandonedAtFloor = earliestReverted.prevAbandonedAtFloor;
-      supersededAtFloor = earliestReverted.prevSupersededAtFloor;
-    } else {
-      if (acceptedAtFloor != null && acceptedAtFloor > safeCutoff) {
-        acceptedAtFloor = null;
-        if (status === 'accepted') status = 'available';
-      }
-      if (abandonedAtFloor != null && abandonedAtFloor > safeCutoff) {
-        abandonedAtFloor = null;
-        if (status === 'abandoned') status = acceptedAtFloor != null ? 'accepted' : 'available';
-      }
-      if (supersededAtFloor != null && supersededAtFloor > safeCutoff) {
-        supersededAtFloor = null;
-        if (status === 'superseded') status = 'available';
-      }
-    }
-    nextItems.push({
-      ...item,
-      status,
-      acceptedAtFloor,
-      abandonedAtFloor,
-      supersededAtFloor,
-      statusHistory: keptHistory
-    });
-  }
-
-  let lastRefreshFloor = ledger.lastRefreshFloor;
-  let lastRegionKey = ledger.lastRegionKey;
-  let lastDayKey = ledger.lastDayKey;
-  let lastRefreshFailure = ledger.lastRefreshFailure && ledger.lastRefreshFailure.floor <= safeCutoff
-    ? ledger.lastRefreshFailure
-    : null;
-  const keptRefreshHistory = [];
-  const revertedRefreshHistory = [];
-  for (const row of ledger.refreshHistory) {
-    if (row.floor > safeCutoff) revertedRefreshHistory.push(row);
-    else keptRefreshHistory.push(row);
-  }
-  if (revertedRefreshHistory.length) {
-    const earliest = revertedRefreshHistory[0];
-    lastRefreshFloor = earliest.prevRefreshFloor;
-    lastRegionKey = earliest.prevRegionKey;
-    lastDayKey = earliest.prevDayKey;
-    if (!lastRefreshFailure && earliest.prevRefreshFailure && earliest.prevRefreshFailure.floor <= safeCutoff) {
-      lastRefreshFailure = earliest.prevRefreshFailure;
-    }
-  } else if (lastRefreshFloor > safeCutoff) {
-    const latestSurviving = nextItems.reduce((acc, it) => (!acc || it.floor > acc.floor ? it : acc), null);
-    lastRefreshFloor = latestSurviving ? latestSurviving.floor : -1;
-    lastRegionKey = latestSurviving ? latestSurviving.regionKey : '';
-    lastDayKey = latestSurviving ? latestSurviving.dayKey : '';
-  }
-
-  let pendingRefresh = ledger.pendingRefresh;
-  let lastConsumedRefresh = ledger.lastConsumedRefresh;
-  if (pendingRefresh && pendingRefresh.requestedAtFloor > safeCutoff) {
-    pendingRefresh = null;
-  }
-  if (lastConsumedRefresh && lastConsumedRefresh.consumedAtFloor > safeCutoff) {
-    if (!pendingRefresh && lastConsumedRefresh.requestedAtFloor <= safeCutoff) {
-      pendingRefresh = {
-        active: true,
-        requestedAtFloor: lastConsumedRefresh.requestedAtFloor,
-        reason: lastConsumedRefresh.reason || 'manual'
-      };
-    }
-    lastConsumedRefresh = null;
-  }
-
-  return normalizeCommissionLedger({
-    ...ledger,
-    lastRefreshFloor,
-    lastRegionKey,
-    lastDayKey,
-    lastRefreshFailure,
-    pendingRefresh,
-    lastConsumedRefresh,
-    refreshHistory: keptRefreshHistory,
-    items: nextItems
-  });
-}
-
-function getActiveCommissionMaterialSet(rawLedger, { maxFloor } = {}) {
-  const ledger = normalizeCommissionLedger(rawLedger);
-  const cutoff = Number.isSafeInteger(Number(maxFloor)) ? Number(maxFloor) : Infinity;
-  const names = new Set();
-  for (const item of ledger.items) {
-    if (item.floor > cutoff) continue;
-    if (item.status !== 'available' && item.status !== 'accepted') continue;
-    for (const mat of item.materials) {
-      const clean = commissionLedgerNormalizeMatName(mat) || String(mat || '').trim();
-      if (clean) names.add(clean);
-    }
-  }
-  return names;
-}
-
-function getAcceptedCommissionMaterialSet(rawLedger, { maxFloor } = {}) {
-  const ledger = normalizeCommissionLedger(rawLedger);
-  const cutoff = Number.isSafeInteger(Number(maxFloor)) ? Number(maxFloor) : Infinity;
-  const names = new Set();
-  for (const item of ledger.items) {
-    if (item.floor > cutoff) continue;
-    if (item.status !== 'accepted') continue;
-    if (item.acceptedAtFloor != null && item.acceptedAtFloor > cutoff) continue;
-    for (const mat of item.materials) {
-      const clean = commissionLedgerNormalizeMatName(mat) || String(mat || '').trim();
-      if (clean) names.add(clean);
-    }
-  }
-  return names;
-}
-
 // ---- storageAdapter.js ----
 const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
 const CREATURE_MODES_KEY = '__astaria_creature_pool_modes__';
@@ -3080,7 +2173,7 @@ const BOOK_SHOP_INTENT_KEY = 'astaria_book_shop_intent';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
   'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables',
-  PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, COMMISSION_LEDGER_KEY, vaultCreatureCodexKey, vaultWeatherHistoryKey, vaultWeatherCodexKey, vaultWeatherMemoKey,
+  PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, vaultCreatureCodexKey, vaultWeatherHistoryKey, vaultWeatherCodexKey, vaultWeatherMemoKey,
   vaultChasePinsKey, vaultLandmarksKey, vaultNextTurnCuesKey,
   'astaria_book_inject', 'astaria_book_shop_inject', 'astaria_codex_manual_v1', 'astaria_creature_inject', 'astaria_material_inject',
   'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_eternal_mode',
@@ -3383,8 +2476,7 @@ for (const [id, journalKey, rollback] of [
   ['next_turn_cues', vaultNextTurnCuesKey, vaultRollbackCues],
   ['weather_chase', vaultChasePinsKey, vaultRollbackChasePins],
   ['landmarks', vaultLandmarksKey, vaultRollbackLandmarks],
-  ['creature_codex', vaultCreatureCodexKey, vaultRollbackCreatureCodex],
-  ['commission_ledger', COMMISSION_LEDGER_KEY, vaultRollbackCommissionLedger]
+  ['creature_codex', vaultCreatureCodexKey, vaultRollbackCreatureCodex]
 ]) registerDomainStorage({ id, journalKey, rollback, storageMode: 'legacy-adapter' }, vaultBuiltinStorageRegistry);
 
 function vaultDropsKeys(previous, next) {
@@ -3782,7 +2874,6 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
   const normalize = {
     modMapView: bool(true), modTextFloat: bool(true), modMemoBook: bool(false), modMemoAutoCollect: bool(false),
     disclosureCardsEnabled: bool(true), disclosureCardsMax: number(2, 1, 6),
-    commissionEnabled: bool(true), commissionMax: number(COMMISSION_DEFAULT_MAX, 1, 6), commissionTrades: normalizeCommissionTrades,
     modCodexEntry: bool(true), textFloatFontSize: number(15, 12, 22), iconMode: pick(['svg', 'emoji']),
     codexTheme: pick(['journal', 'parchment', 'archive', 'minimal']), memoWidthPct: number(0, 55, 98, true),
     memoHeightPct: number(0, 40, 94, true)
@@ -3978,22 +3069,6 @@ function saveWeatherEnabled(host, enabled) {
   const next = enabled !== false;
   h.__awWeatherEnabledMem = next;
   try { getBridgeStorage(h)?.setItem(WEATHER_ENABLED_KEY, next ? 'true' : 'false'); } catch (e) {}
-  return next;
-}
-function loadCommissionEnabled(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  try {
-    const raw = getBridgeStorage(h)?.getItem(COMMISSION_ENABLED_KEY);
-    if (raw === '0' || raw === 'false') return false;
-    if (raw === '1' || raw === 'true') return true;
-  } catch (e) {}
-  return typeof h.__awCommissionEnabledMem === 'boolean' ? h.__awCommissionEnabledMem : true;
-}
-function saveCommissionEnabled(host, enabled) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const next = enabled !== false;
-  h.__awCommissionEnabledMem = next;
-  try { getBridgeStorage(h)?.setItem(COMMISSION_ENABLED_KEY, next ? 'true' : 'false'); } catch (e) {}
   return next;
 }
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
@@ -6860,7 +5935,7 @@ function parseIndentedFields(text, options = {}) {
   return { roots, children, lineEntries, warnings, lineCount: lines.length, source };
 }
 
-const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|commission_offer|commission_prompt|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
+const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
 
 // Scan boundaries before selecting gametxt. This deliberately prevents a gametxt
 // nested inside analysis/thinking from becoming visible to any caller.
@@ -6910,8 +5985,8 @@ function extractNarrativeBodyForCodex(rawText) {
 }
 
 const DOSSIER_ITEM_STRIP_NOISE_RE = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)/g;
-const DOSSIER_ITEM_ESCAPED_HIDDEN_RE = /&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|commission_offer|commission_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|commission_offer|commission_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)\s*&gt;/gi;
-const DOSSIER_ITEM_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|tp|system|prompt|injection|hidden|script|style|details|summary|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|commission_offer|commission_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)$/i;
+const DOSSIER_ITEM_ESCAPED_HIDDEN_RE = /&lt;(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)\b[^&]*&gt;[\s\S]*?&lt;\/(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)\s*&gt;/gi;
+const DOSSIER_ITEM_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|tp|system|prompt|injection|hidden|script|style|details|summary|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|task_info|action_info|scene_info|stat_data|worldbook|internal)$/i;
 const DOSSIER_ITEM_MENU_HEADER_RE = /^(?:菜单|商品菜单|价目表|酒水单|货单|今日货单|新货单|在售商品|商品列表|商品清单|店铺货架|商店菜单)$/u;
 const DOSSIER_ITEM_NON_RESOURCE_CARD_RE = /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地|法术|契约)|\b类型\s*[:：]\s*(?:武器|防具|护甲|装备|饰品|技能|主动|被动|载具|资产|建筑|领地)/u;
 const DOSSIER_ITEM_RESOURCE_BADGE_RE = /(?:唯一|普通|优良|稀有|史诗|传说|神话)(?:至(?:普通|优良|稀有|史诗|传说|神话))?\s*[·•|｜/／-]\s*(?:材料|消耗品|道具|植物|草药|药材|矿石|素材|炼金素材|生物材料|元素材料|炼金|战利品|杂物|藏品|书籍|典籍)/u;
@@ -12740,57 +11815,7 @@ const RELEASE_DAMPING = Object.freeze({ severe: 0.55, extreme: 0.38 });
 const PHENO_COOLDOWN_SLOTS = Object.freeze({ trace: 2, light: 4, moderate: 8, severe: 20, extreme: 72 });
 const EXTREME_REGION_GUARD_SLOTS = 32;
 const PHENOLOGY_EMPTY_WEIGHT = 2.2;
-const PHENOLOGY_COMMISSION_BOOST = 2.0;
 const MAX_DRIVE = 1.80;
-
-function phenoNormalizeMaterialKey(raw) {
-  return String(raw ?? '').normalize('NFKC').replace(/^(?:生物|植物|材料)\s*[:：]\s*/u, '').trim().toLowerCase();
-}
-
-function phenoMatchCommissionMaterials(entry, wantedMap) {
-  if (!entry || !wantedMap || !wantedMap.size) return [];
-  let rawText = entry.impactText || entry.影响 || entry['关联影响']
-    || entry.fields?.['影响'] || entry.fields?.['关联影响'] || '';
-  if (!rawText) {
-    const bodyLines = [entry.body, entry.content].filter(v => typeof v === 'string').join('\n').split(/\r?\n/);
-    rawText = bodyLines.filter(line => /^\s*(?:影响|关联影响)\s*[:：]/.test(line)).join('\n');
-  }
-  if (!rawText) return [];
-  const directiveBody = String(rawText)
-    .split(/\r?\n/)
-    .map(line => line.replace(/^\s*(?:影响|关联影响)\s*[:：]\s*/, '').trim())
-    .filter(Boolean)
-    .join('\n');
-  const hits = [];
-  const seen = new Set();
-  const parsed = parseImpactDirectives(directiveBody);
-  for (const dir of parsed.directives) {
-    if (!dir?.targetName) continue;
-    if (dir.domain === 'creature' && dir.subkind !== 'plant') continue;
-    if (!dir.guaranteed && !(Number.isFinite(dir.multiplier) && dir.multiplier > 1)) continue;
-    const norm = phenoNormalizeMaterialKey(dir.targetName);
-    if (!norm || !wantedMap.has(norm) || seen.has(norm)) continue;
-    seen.add(norm);
-    hits.push(wantedMap.get(norm));
-  }
-  if (!parsed.directives.length) {
-    for (const seg of directiveBody.split(/[；;\n]+/)) {
-      if (/^\s*生物\s*[:：]/u.test(seg)) continue;
-      for (const link of impactLinkerParse(`影响：${seg}`)) {
-        if (!link?.targetName || /^生物\s*[:：]/u.test(link.targetName)) continue;
-        if (String(link.arrows || '').startsWith('↓')) continue;
-        if (link.multiplier != null && Number.isFinite(link.multiplier) && link.multiplier < 1 && !link.guaranteed) continue;
-        const isPositive = Boolean(link.guaranteed || String(link.arrows || '').startsWith('↑') || (Number.isFinite(link.multiplier) && link.multiplier > 1));
-        if (!isPositive) continue;
-        const norm = phenoNormalizeMaterialKey(link.targetName);
-        if (!norm || !wantedMap.has(norm) || seen.has(norm)) continue;
-        seen.add(norm);
-        hits.push(wantedMap.get(norm));
-      }
-    }
-  }
-  return hits;
-}
 function phenoDynamics(gain, decay, reliefGain, retroSlots, severe, recedingSlots) {
   return Object.freeze({gain,decay,reliefGain,retroSlots,minRetention:.45,
     releaseDamping:Object.freeze({...RELEASE_DAMPING,severe}),recedingSlots});
@@ -13335,9 +12360,8 @@ function phenoDrawPool(rows, guaranteed, multiplier, site, msgId, options) {
     outcome: !canDraw ? 'blocked' : picked ? 'picked' : rows.length ? 'miss' : 'empty',
     reason: !canDraw ? '当前回合未开放抽选' : picked ? '命中候选权重区间' : rows.length ? '随机抽签未中（空签）' : '无符合条件的候选',
     picked: picked ? [picked.id] : [],
-    candidates: canDraw ? rows.map(({ entry, weight, commissionBoosted, commissionBoostMaterials }) => ({ id: entry.id, name: entry.name, weight, probability: probabilities[entry.id],
-      picked: entry === picked, ...(commissionBoosted ? { commissionBoosted: true, commissionMaterials: commissionBoostMaterials } : {}),
-      reason: entry === picked ? '命中候选权重区间' : picked ? '权重竞争落选' : '随机抽签未中（空签）' })) : []
+    candidates: canDraw ? rows.map(({ entry, weight }) => ({ id: entry.id, name: entry.name, weight, probability: probabilities[entry.id],
+      picked: entry === picked, reason: entry === picked ? '命中候选权重区间' : picked ? '权重竞争落选' : '随机抽签未中（空签）' })) : []
   } : null;
   return { probabilities, sampled, pickedRow, picked, auditDraw };
 }
@@ -13441,27 +12465,6 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
       if (stats && stats.sum > 0) row.weight = row.weight * stats.max / stats.sum;
     }
   }
-  const rawCommissionMats = options.commissionMaterials ?? options.turnCtx?.commissionMaterials ?? null;
-  const wantedMatMap = new Map();
-  if (rawCommissionMats && (Array.isArray(rawCommissionMats) || rawCommissionMats instanceof Set)) {
-    for (const item of rawCommissionMats) {
-      const clean = String(item ?? '').trim();
-      const norm = phenoNormalizeMaterialKey(clean);
-      if (norm && !wantedMatMap.has(norm)) wantedMatMap.set(norm, clean);
-    }
-  }
-  const commissionBoosts = {};
-  if (wantedMatMap.size && !guaranteedEligible.length) {
-    for (const row of rows) {
-      const matched = phenoMatchCommissionMaterials(row.entry, wantedMatMap);
-      if (matched.length) {
-        row.weight *= PHENOLOGY_COMMISSION_BOOST;
-        row.commissionBoosted = true;
-        row.commissionBoostMaterials = matched;
-        commissionBoosts[row.entry.id] = matched;
-      }
-    }
-  }
   const { probabilities, sampled, pickedRow, picked, auditDraw } = phenoDrawPool(rows, guaranteedEligible.length > 0, multiplier, site, msgId, options);
   const releaseSlots=getReleaseDriverSlots(picked);
   // Author offsets can open a gate, but are not persistent natural pressure.
@@ -13493,7 +12496,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}过后，附近环境仍有余波。`:'';
   const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
   const bannerItems = phenoBuildBannerItems(picked);
-  return { slots, entries, active, eligible, probabilities, picked, sampled, bannerItems, commissionBoosts,
+  return { slots, entries, active, eligible, probabilities, picked, sampled, bannerItems,
     ...(auditDraw && { auditDraw, auditPickedWeight: pickedRow?.weight }), releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1), projection: projectPhenology(site, slots, options.projectionText ?? catalog?.environmentText?.phenology) };
 }
 
@@ -14845,184 +13848,6 @@ const BOOK_SHOP_SLOT = Object.freeze({
   renderPrompt: ({ output }) => output?.shopPrompt || ''
 });
 
-// Only explicit, activated role profiles qualify. Never evaluate EJS, infer a name
-// from a trigger/pack label, or keep host entry objects beyond this callback.
-function extractActivatedRoleCandidate(row) {
-  if (!injectionIsRowEnabled(row) || row.constant || row.strategy?.type === 'constant') return null;
-  const keys = row.key ?? row.strategy?.keys;
-  if (!Array.isArray(keys) || !keys.some(k => typeof k === 'string' && k.trim())) return null;
-  const title = worldbookDlcTitle(readWorldbookRowTitle(row));
-  const match = /^\[DLC\]\[(特殊角色|角色)\]\s*\S/u.exec(title);
-  if (!match || /任务板|任务助手|情报板|系统定义|角色设定集|势力|地理|(?<!<)种族|地点|武器|装备/u.test(title)) return null;
-  const tier = match[1] === '特殊角色' ? 'special' : 'normal';
-  const body = typeof row.content === 'string' ? row.content : '';
-  const profiles = [...body.matchAll(/"characterName"\s*:\s*"([^"\r\n]+)"/gu)];
-  if (profiles.length > 1) return null;
-  const name = (profiles[0]?.[1] ?? body.match(/^[ \t]*(?:-\s*)?姓名[：:][ \t]*([^\r\n]+)/mu)?.[1]
-    ?? body.match(/^(?:---\s*)?([^\r\n:：]+)[：:]\s*\n\s*(?:档案|基本信息|基础信息|种族)[：:]/u)?.[1] ?? '').trim();
-  if (!(/^[\p{L}][\p{L}·・' -]{0,31}$/u.test(name) && !/任务|公告栏|系统|势力|种族|地点|未知|发布人|角色名|设定|委托板/u.test(name))) {
-    return null;
-  }
-  return { name, tier };
-}
-
-function injectionPublisherName(row) {
-  return extractActivatedRoleCandidate(row)?.name || '';
-}
-
-function selectCommissionPublishers(activatedRows, statData) {
-  const rows = Array.isArray(activatedRows) ? activatedRows : [];
-  const special = [];
-  const normal = [];
-  const seen = new Set();
-  for (const row of rows) {
-    const parsed = extractActivatedRoleCandidate(row);
-    if (!parsed || seen.has(parsed.name)) continue;
-    seen.add(parsed.name);
-    if (parsed.tier === 'special') special.push(parsed);
-    else normal.push(parsed);
-  }
-  const ordered = [...special, ...normal];
-  const relations = (statData && typeof statData === 'object')
-    ? (statData.关系列表 ?? statData.raw?.关系列表 ?? statData.stat_data?.关系列表 ?? null)
-    : null;
-  const relMap = (relations && typeof relations === 'object' && !Array.isArray(relations)) ? relations : null;
-  const eligible = [];
-  for (const candidate of ordered) {
-    if (relMap && Object.prototype.hasOwnProperty.call(relMap, candidate.name)) {
-      const rec = relMap[candidate.name];
-      if (rec && typeof rec === 'object') {
-        if (rec._隐藏 === true) continue;
-        if (rec.在场 === true) continue;
-      }
-    }
-    eligible.push(candidate);
-  }
-  return eligible;
-}
-
-function injectionBindPublisher(events, subscribe, readWindow, estimateTokens) {
-  if (!events.GENERATION_STARTED || !events.WORLD_INFO_ACTIVATED || !events.GENERATE_AFTER_DATA) return;
-  let listening = false, nominee = '', activatedRoleRows = [];
-  const close = () => { listening = false; nominee = ''; activatedRoleRows = []; };
-  for (const key of ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED',
-    'MESSAGE_RECEIVED', 'GENERATION_ENDED', 'GENERATION_STOPPED']) {
-    if (events[key]) subscribe(events[key], close);
-  }
-  // Regenerate can remove the previous reply between STARTED and the fresh WI scan.
-  if (events.MESSAGE_DELETED) subscribe(events.MESSAGE_DELETED, () => { nominee = ''; activatedRoleRows = []; });
-  subscribe(events.GENERATION_STARTED, (type, options, dryRun) => {
-    close();
-    listening = !dryRun && !options?.quiet_prompt && !['quiet', 'impersonate'].includes(type);
-  });
-  subscribe(events.WORLD_INFO_ACTIVATED, rows => {
-    if (!listening) return;
-    nominee = '';
-    activatedRoleRows = [];
-    if (Array.isArray(rows)) {
-      for (const row of rows) {
-        const candidate = extractActivatedRoleCandidate(row);
-        if (!candidate) continue;
-        if (!nominee) nominee = candidate.name;
-        activatedRoleRows.push({
-          name: readWorldbookRowTitle(row),
-          comment: row.comment,
-          key: Array.isArray(row.key) ? row.key.slice() : (Array.isArray(row.strategy?.keys) ? row.strategy.keys.slice() : ['role']),
-          content: `姓名: ${candidate.name}`
-        });
-      }
-    }
-  });
-  subscribe(events.GENERATE_AFTER_DATA, (data, dryRun) => {
-    const name = nominee;
-    const capturedRows = activatedRoleRows.slice();
-    close();
-    if (dryRun || !data) return;
-    try {
-      const window = readWindow();
-      if (!window) return;
-      if (window.commissionMode) {
-        const eligible = capturedRows.length ? selectCommissionPublishers(capturedRows, window.statData) : [];
-        if (typeof window.onActivatedPublishers === 'function') {
-          try { window.onActivatedPublishers(eligible); } catch { /* ignore */ }
-        }
-        let block = String(window.commissionPromptText || '');
-        const publisherLine = (window.commissionRefresh && eligible.length)
-          ? `\n【优先委托人候选（绿灯激活且当前离场）】${eligible.slice(0, 4).map(item => item.name).join('、')}（优先考虑由其通过信使/行会发布委托；若与品类不符也可自由拟定本地工坊、商行或匿名委托人）。`
-          : '';
-        if (block && publisherLine && window.commissionAnchor && block.includes(window.commissionAnchor) && !block.includes('【优先委托人候选')) {
-          block = block.replace(window.commissionAnchor, () => window.commissionAnchor + publisherLine);
-        }
-        const prompt = data.prompt;
-        const candidates = [...new Set([window.anchor, ...(Array.isArray(window.anchors) ? window.anchors : [])].filter(a => typeof a === 'string' && a))];
-        if (block && candidates.length) {
-          let delivered = false;
-          if (typeof prompt === 'string') {
-            if (!prompt.includes('<commission_prompt>')) {
-              const hitAnchor = candidates.find(a => prompt.includes(a));
-              if (hitAnchor) {
-                data.prompt = prompt.replace(hitAnchor, () => `${hitAnchor}\n${block}`);
-                delivered = true;
-              }
-            }
-          } else if (Array.isArray(prompt)) {
-            if (!prompt.some(m => typeof m?.content === 'string' && m.content.includes('<commission_prompt>'))) {
-              let hitAnchor = '';
-              let idx = -1;
-              for (const cand of candidates) {
-                const found = prompt.findIndex(m => typeof m?.content === 'string' && m.content.includes(cand));
-                if (found >= 0) { hitAnchor = cand; idx = found; break; }
-              }
-              if (idx >= 0 && hitAnchor) {
-                const nextContent = prompt[idx].content.replace(hitAnchor, () => `${hitAnchor}\n${block}`);
-                data.prompt = prompt.map((m, i) => (i === idx ? { ...m, content: nextContent } : m));
-                delivered = true;
-              }
-            }
-          }
-          if (delivered && typeof window.onCommissionPromptDelivered === 'function') {
-            try {
-              window.onCommissionPromptDelivered({
-                floor: window.floor,
-                targetFloor: window.targetFloor,
-                refresh: Boolean(window.commissionRefresh),
-                reason: String(window.commissionRefreshReason || '')
-              });
-            } catch { /* ignore */ }
-          }
-          return;
-        }
-        if (!block && publisherLine && window.commissionAnchor) {
-          if (typeof prompt === 'string') {
-            if (prompt.includes(window.commissionAnchor) && !prompt.includes('【优先委托人候选')) {
-              data.prompt = prompt.replace(window.commissionAnchor, () => window.commissionAnchor + publisherLine);
-            }
-          } else if (Array.isArray(prompt)) {
-            const idx = prompt.findIndex(m => typeof m?.content === 'string' && m.content.includes(window.commissionAnchor));
-            if (idx >= 0 && !prompt[idx].content.includes('【优先委托人候选')) {
-              const nextContent = prompt[idx].content.replace(window.commissionAnchor, () => window.commissionAnchor + publisherLine);
-              data.prompt = prompt.map((m, i) => (i === idx ? { ...m, content: nextContent } : m));
-            }
-          }
-        }
-        return;
-      }
-      if (!name) return;
-      const hint = `\n【委托发布人】若剧情自然引出委托，可优先考虑${name}，不必强行安排。`;
-      if (!window?.anchor || !(estimateTokens(hint) <= window.budget)) return;
-      const prompt = data.prompt;
-      const system = typeof prompt === 'string' ? [prompt] : Array.isArray(prompt)
-        ? prompt.map(m => m?.role === 'system' && typeof m.content === 'string' ? m.content : '') : [];
-      if (!system.some(s => s.includes(name)) || system.some(s => s.includes('【委托发布人】'))) return;
-      const index = system.findIndex(s => s.includes(window.anchor));
-      if (index < 0) return;
-      const content = system[index].replace(window.anchor, () => window.anchor + hint);
-      // Copy on write: even if the host shares message objects, chat stays untouched.
-      data.prompt = typeof prompt === 'string' ? content : prompt.map((m, i) => i === index ? { ...m, content } : m);
-    } catch { /* Unsupported or immutable request: never interrupt host generation. */ }
-  });
-}
-
 function createInjectionRegistry(domains, readDomainEnabled) {
   const slots = new Map();
   const deliverySlotId = Symbol('material delivery');
@@ -15481,26 +14306,7 @@ function createInjectionRegistry(domains, readDomainEnabled) {
         varKey: slot.varKey, label: slot.entryName, enabled, chars: text.length, tokens,
         truncated: Boolean(truncated), rawTokens: Number.isFinite(rawTokens) ? rawTokens : tokens };
     });
-    // A late hint may only extend an existing wire, never revive disabled/standby slots.
-    const anchor = patch.astaria_creature_inject?.text || patch.astaria_weather_inject?.text || patch.astaria_inject_material?.text;
-    const commissionActive = Boolean(!turnCtx.pureChassisMode && delivery?.commissionMode);
-    const publisherWindow = !turnCtx.pureChassisMode && anchor && (commissionActive || delivery?.publisherBudget > 0)
-      ? {
-          floor: turnCtx.msgId,
-          anchor,
-          budget: delivery?.publisherBudget || 0,
-          ...(commissionActive ? {
-            commissionMode: true,
-            targetFloor: delivery?.commissionTargetFloor,
-            commissionRefresh: Boolean(delivery?.commissionRefresh),
-            commissionRefreshReason: String(delivery?.commissionRefreshReason || ''),
-            commissionPromptText: String(delivery?.commissionPromptText || ''),
-            commissionAnchor: String(delivery?.commissionPublisherAnchor || ''),
-            statData: turnCtx.statData || null
-          } : {})
-        }
-      : null;
-    return { patch, receipts, ...(publisherWindow && { publisherWindow }), ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
+    return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
   return Object.freeze({ registerSummarySlot, registerSlot, registerDeliverySlot, ensureBridgeWorldbookSlots, bindStandaloneBridgeBook, unbindLegacyBridgeBooks, renderAll,
@@ -22510,686 +21316,6 @@ function createBookDomain() {
   };
 }
 
-// ---- commissionPool.js ----
-'use strict';
-const COMMISSION_PUBLISHER_ANCHOR = '【生产委托系统 · 刷新指令】';
-const COMMISSION_OCCULT_PROBABILITY = 0.18;
-
-const commissionPoolInspirationHooks = [];
-
-function registerCommissionInspirationHook(hookFn) {
-  if (typeof hookFn !== 'function') return () => false;
-  commissionPoolInspirationHooks.push(hookFn);
-  return () => {
-    const idx = commissionPoolInspirationHooks.indexOf(hookFn);
-    if (idx < 0) return false;
-    commissionPoolInspirationHooks.splice(idx, 1);
-    return true;
-  };
-}
-
-function commissionPoolCleanSingleLine(raw, maxLen = 140) {
-  if (!raw) return '';
-  const lines = String(raw)
-    .replace(/<%#[\s\S]*?%>/g, '')
-    .split(/\r?\n/)
-    .map(line => line.replace(/^[\s\u3000\-*•·]+/, '').replace(/[\s\u3000]+/g, ' ').trim())
-    .filter(Boolean);
-  if (!lines.length) return '';
-  const joined = lines
-    .map(line => line.replace(/[。；;]+$/u, '').trim())
-    .filter(Boolean)
-    .join('；');
-  if (!joined) return '';
-  return maxLen > 0 && joined.length > maxLen ? `${joined.slice(0, maxLen - 1).trim()}…` : joined;
-}
-
-function flattenCommissionMaterialDefinition(entry, domain = 'material') {
-  if (!entry || typeof entry !== 'object') return '';
-  const fields = (entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  let dossierFields = {};
-  if (!fields['核心定义'] && !fields['特性与用途'] && !entry.usage && (entry.content || entry.body)) {
-    try {
-      dossierFields = readLoreDossier(entry.content || entry.body || '', domain === 'plant' ? 'creature' : domain, entry.name)?.fields || {};
-    } catch {
-      dossierFields = {};
-    }
-  }
-  const pickField = (...keys) => {
-    for (const k of keys) {
-      if (typeof fields[k] === 'string' && fields[k].trim()) return fields[k];
-      if (typeof dossierFields[k] === 'string' && dossierFields[k].trim()) return dossierFields[k];
-    }
-    return '';
-  };
-
-  const defFrag = Array.isArray(entry.fragments)
-    ? entry.fragments.find(f => f && f.key === 'definition' && typeof f.text === 'string' && f.text.trim())
-    : null;
-  const coreDef = pickField('核心定义') || (defFrag ? defFrag.text : '');
-  if (coreDef) return commissionPoolCleanSingleLine(coreDef, 150);
-
-  const usageFrag = Array.isArray(entry.fragments)
-    ? entry.fragments.find(f => f && (f.key === 'usage' || f.label === '特性与用途') && typeof f.text === 'string' && f.text.trim())
-    : null;
-  const featUse = pickField('特性与用途')
-    || (typeof entry.usage === 'string' && entry.usage.trim() ? entry.usage : '')
-    || (usageFrag ? usageFrag.text : '');
-  if (featUse) return commissionPoolCleanSingleLine(featUse, 150);
-
-  const appFrag = Array.isArray(entry.fragments)
-    ? entry.fragments.find(f => f && f.key === 'appearance' && typeof f.text === 'string' && f.text.trim())
-    : null;
-  const appearance = pickField('外观特征', '外形')
-    || (typeof entry.appearance === 'string' && entry.appearance.trim() ? entry.appearance : '')
-    || (appFrag ? appFrag.text : '');
-  if (appearance) return commissionPoolCleanSingleLine(appearance, 150);
-
-  const cat = commissionPoolCleanSingleLine(
-    pickField('材料分类', '植物分类') || entry.category || entry.classification || (domain === 'plant' ? '植物素材' : '生产材料'),
-    36
-  );
-  const grade = commissionPoolCleanSingleLine(pickField('品质与层级') || entry.grade || '', 36);
-  return [cat, grade].filter(Boolean).join(' · ') || '当地可筹措的生产素材';
-}
-
-function commissionPoolInferTrades(entry, definition, domain = 'material') {
-  const fields = (entry?.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  const cat = String(fields['材料分类'] ?? fields['植物分类'] ?? entry?.category ?? entry?.classification ?? '');
-  const probe = `${entry?.name || ''} ${cat} ${definition || ''} ${fields['特性与用途'] || ''}`;
-  const out = [];
-  if (/矿|铁|钢|铜|银|金|金属|岩|石|晶|炭|骨|角|甲|壳|爪|牙|鳞|锻|铸|武器|护甲|炉|刃/u.test(probe)) out.push('forging');
-  if (/药|炼金|孢|菌|粉|毒|液|血|囊|腺|晶|露|草|花|叶|根|脂|油|膏|香|魔力|中和|溶剂/u.test(probe) || domain === 'plant') out.push('alchemy');
-  if (/食|果|麦|谷|肉|鱼|虾|蟹|蜜|糖|奶|酒|茶|汤|香辛|调味|烘焙|料理|饮|菇|甜|鲜|嫩/u.test(probe)) out.push('cooking');
-  if (/丝|麻|棉|布|织|纺|皮|毛|羽|绒|革|染|墨|颜料|纤维|藤|壳|服饰|斗篷|衣|缝|线/u.test(probe)) out.push('tailoring');
-  if (!out.length) {
-    out.push(domain === 'plant' ? 'alchemy' : 'forging', 'alchemy');
-  }
-  return [...new Set(out)];
-}
-
-function commissionPoolExtractGeoBrief(entry, fallbackTag = '') {
-  const fields = (entry?.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  const rawList = [fields['出现城市/区域'], fields['出现子区'], fields['出现大区']]
-    .map(v => String(v || '').trim())
-    .filter(v => v && !/^(?:无|不限|任意|全大陆|全域|未知)$/u.test(v));
-  const tokens = [];
-  for (const seg of rawList) {
-    for (const part of seg.split(/[、,，/／;；]+/)) {
-      const t = part.replace(/（[^）]*）|\([^)]*\)/g, '').trim();
-      if (t && !/^(?:无|不限)$/u.test(t) && !tokens.includes(t)) tokens.push(t);
-      if (tokens.length >= 2) break;
-    }
-    if (tokens.length >= 2) break;
-  }
-  if (tokens.length) return tokens.join('、');
-  const cleanTag = String(fallbackTag || '').trim();
-  if (cleanTag && cleanTag !== '本地' && cleanTag !== '本大区') return cleanTag;
-  return '本大区城外野外';
-}
-
-function commissionPoolCreatureKnown(creatureIdOrName, unlockedCreatureIds) {
-  if (!creatureIdOrName) return false;
-  if (!unlockedCreatureIds) return true;
-  if (unlockedCreatureIds instanceof Set) return unlockedCreatureIds.has(String(creatureIdOrName));
-  if (typeof unlockedCreatureIds === 'object') return Boolean(unlockedCreatureIds[String(creatureIdOrName)]);
-  return false;
-}
-
-function buildCommissionMaterialOriginHint(entry, domain = 'material', locationTag = '', options = {}) {
-  const place = commissionPoolExtractGeoBrief(options.parentCreature || entry, locationTag);
-  const unlockedIds = options.unlockedCreatureIds ?? null;
-  if (domain === 'plant') {
-    return `可前往${place}采集，或于当地草药铺/市集采购`;
-  }
-  if (domain === 'creature_drop') {
-    const parent = options.parentCreature || {};
-    const cId = parent.codexId || parent.id || parent.name || '';
-    const cName = String(parent.name || '').trim();
-    const canName = cName && commissionPoolCreatureKnown(cId, unlockedIds);
-    return canName
-      ? `可于城外${place}狩猎/采集自「${cName}」，或于当地行会/市集收购`
-      : `可前往城外${place}猎取对应栖息魔物素材，或于当地行会/市集收购`;
-  }
-  const fields = (entry?.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  const rawSourceCreature = commissionPoolCleanSingleLine(entry?.sourceCreature || fields['来源生物'] || '', 32)
-    .replace(/（[^）]*）|\([^)]*\)/g, '')
-    .trim();
-  if (rawSourceCreature && !/^(?:无|不详|未知)$/u.test(rawSourceCreature)) {
-    const canName = !unlockedIds || commissionPoolCreatureKnown(rawSourceCreature, unlockedIds);
-    return canName
-      ? `可于城外${place}自「${rawSourceCreature}」获取，或于当地工坊/市集采购`
-      : `可前往城外${place}猎取对应魔物素材，或于当地工坊/市集采购`;
-  }
-  return `可前往${place}搜集采掘，或于当地工坊/商会市集采购`;
-}
-
-function commissionPoolEntryLost(entry) {
-  const fields = (entry?.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  const tier = String(entry?.infoTier ?? fields['信息分级'] ?? entry?.rule?.infoTier ?? '').trim();
-  return tier === '失传';
-}
-
-function commissionPoolEntryOccultOnly(entry) {
-  if (!entry || typeof entry !== 'object') return false;
-  if (entry.occultExclusive === true || entry.w3?.occultExclusive === true) return true;
-  const fields = (entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  const nature = String(fields['性质与神秘学定性'] || '').trim();
-  return /^神秘学专属/u.test(nature);
-}
-
-function commissionPoolEntryOccultNature(entry, occultEnabled) {
-  if (!occultEnabled || !entry || typeof entry !== 'object') return '';
-  const fields = (entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  const raw = String(entry.occultProperty ?? fields['性质与神秘学定性'] ?? '').trim();
-  if (!raw || /^(?:无|暂无|未知)$/u.test(raw)) return '';
-  return commissionPoolCleanSingleLine(raw, 72);
-}
-
-function commissionPoolMatchesRegionFloraOrMaterial(entry, site, geo, commissionRange, isPlant) {
-  const regionId = site.regionId;
-  if (!regionId) return { ok: true, locationTag: '本地' };
-  const localGate = floraMaterialEntryGate(entry, site, { plant: isPlant });
-  if (localGate.geography?.regionOk && localGate.geography?.subOk && localGate.geography?.placeOk && localGate.geography?.scopeOk) {
-    return { ok: true, locationTag: '本地' };
-  }
-  if (commissionRange) {
-    const outTag = floraMaterialMatchCommissionOutskirts(entry, site, commissionRange, { plant: isPlant });
-    if (outTag) return { ok: true, locationTag: outTag };
-  }
-  const scope = entry.v2GeoScope || entry.geoScope;
-  if (scope?.excludedRegionIds?.includes(regionId)) return { ok: false, locationTag: '' };
-  if (Array.isArray(entry.regionIds) && entry.regionIds.includes(regionId)) {
-    return { ok: true, locationTag: '本大区' };
-  }
-  if (scope && (scope.unrestricted === true || scope.restricted === false
-      || scope.regionIds?.includes(regionId) || scope.wholeRegionIds?.includes(regionId))) {
-    return { ok: true, locationTag: '本大区' };
-  }
-  const subs = (geo.subRegions || []).filter(sub => sub.regionId === regionId);
-  for (const sub of subs) {
-    const subSite = {
-      ...site,
-      subRegionId: sub.id,
-      siteName: sub.name,
-      environment: {
-        ...(site.environment || {}),
-        location: {
-          ...(site.environment?.location || {}),
-          regionId,
-          subRegionId: sub.id,
-          explicitSubRegionId: sub.id,
-          raw: sub.name
-        }
-      }
-    };
-    const subGate = floraMaterialEntryGate(entry, subSite, { plant: isPlant });
-    if (subGate.geography?.regionOk && subGate.geography?.subOk && subGate.geography?.scopeOk) {
-      return { ok: true, locationTag: sub.name || '本大区' };
-    }
-  }
-  return { ok: false, locationTag: '' };
-}
-
-function commissionPoolMatchesRegionCreature(entry, location, geo, commissionRange) {
-  const regionId = location.regionId;
-  if (!regionId) return { ok: true, locationTag: '本地' };
-  const place = creatureRumorGeography(entry, location, geo, commissionRange);
-  if (place) return { ok: true, locationTag: place.tag || '本地' };
-  const scope = entry.v2GeoScope || entry.geoScope;
-  const geoEntry = entry.geography || {};
-  if (scope?.excludedRegionIds?.includes(regionId)) return { ok: false, locationTag: '' };
-  if (scope?.unrestricted === true || scope?.restricted === false
-      || scope?.regionIds?.includes(regionId) || scope?.wholeRegionIds?.includes(regionId)
-      || geoEntry.regionIds?.includes(regionId)) {
-    return { ok: true, locationTag: '本大区' };
-  }
-  const subIds = [...(scope?.subRegionIds || []), ...(geoEntry.subRegionIds || [])];
-  for (const subId of subIds) {
-    const sub = geo.subRegionById?.[subId];
-    if (sub && sub.regionId === regionId) {
-      return { ok: true, locationTag: sub.name || '本大区' };
-    }
-  }
-  if (Array.isArray(scope?.places)) {
-    const hitParent = scope.places.some(p => Array.isArray(p.parents) && p.parents.some(par => par.regionId === regionId));
-    if (hitParent) return { ok: true, locationTag: '本大区' };
-  }
-  return { ok: false, locationTag: '' };
-}
-
-function buildCommissionMaterialPool({ materialCatalog, creatureCatalog, snapshot, occultEnabled = false, unlockedCreatureIds = null } = {}) {
-  const view = snapshot?.environment || snapshot || {};
-  const location = creatureRumorLocation(snapshot || view);
-  const site = {
-    environment: view,
-    regionId: location.regionId || view.location?.regionId || snapshot?.location?.regionId || '',
-    subRegionId: location.subRegionId || view.location?.subRegionId || snapshot?.location?.subRegionId || '',
-    siteName: view.location?.landmark?.name || location.raw || '',
-    siteTags: view.location?.siteTags || view.location?.tags,
-    isOutdoor: view.location?.isOutdoor,
-    month: view.time?.month ?? snapshot?.time?.month,
-    periodId: view.time?.periodId ?? snapshot?.time?.periodId,
-    totalSlots: view.time?.totalSlots ?? snapshot?.time?.totalSlots
-  };
-  const geo = getEffectiveGeo();
-  const commissionRange = GEO_COMMISSION_RANGES.find(range =>
-    range.regionId === site.regionId && range.subRegionId === site.subRegionId) || null;
-
-  const byNormName = new Map();
-  const items = [];
-  const addPoolItem = row => {
-    const name = String(row.name || '').trim();
-    if (!name || !row.definition) return;
-    const normKey = name.normalize('NFKC').toLowerCase();
-    if (byNormName.has(normKey)) return;
-    byNormName.set(normKey, row);
-    items.push(row);
-  };
-
-  const plants = floraMaterialRows(materialCatalog?.plants);
-  for (const entry of plants) {
-    if (!entry || entry.disabled || entry.enabled === false || entry.geoDenied
-        || entry.ambientRole === 'pure' || entry.admission?.channel === 'ambient_base'
-        || entry.admission?.wikiEligible === false || entry.admission?.reason === 'xsm_rule_error'
-        || (entry.role && entry.role !== 'entry')
-        || commissionPoolEntryLost(entry)
-        || (!occultEnabled && commissionPoolEntryOccultOnly(entry))) continue;
-    const geoHit = commissionPoolMatchesRegionFloraOrMaterial(entry, site, geo, commissionRange, true);
-    if (!geoHit.ok) continue;
-    const definition = flattenCommissionMaterialDefinition(entry, 'plant');
-    addPoolItem({
-      name: String(entry.name || '').trim(),
-      aliases: Array.isArray(entry.aliases) ? entry.aliases.slice() : [],
-      entryId: String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.name ?? ''),
-      kind: 'plant',
-      sourceType: 'plant',
-      locationTag: geoHit.locationTag,
-      definition,
-      trades: commissionPoolInferTrades(entry, definition, 'plant'),
-      occultNature: commissionPoolEntryOccultNature(entry, occultEnabled),
-      originHint: buildCommissionMaterialOriginHint(entry, 'plant', geoHit.locationTag, { unlockedCreatureIds })
-    });
-  }
-
-  const materials = floraMaterialRows(materialCatalog?.materials);
-  for (const entry of materials) {
-    if (!entry || entry.disabled || entry.enabled === false || entry.geoDenied
-        || entry.admission?.wikiEligible === false || entry.admission?.reason === 'xsm_rule_error'
-        || (entry.role && entry.role !== 'entry')
-        || commissionPoolEntryLost(entry)
-        || (!occultEnabled && commissionPoolEntryOccultOnly(entry))) continue;
-    const geoHit = commissionPoolMatchesRegionFloraOrMaterial(entry, site, geo, commissionRange, false);
-    if (!geoHit.ok) continue;
-    const hasSourceCreature = Boolean(entry.sourceCreature || entry.fields?.['来源生物']);
-    const definition = flattenCommissionMaterialDefinition(entry, 'material');
-    addPoolItem({
-      name: String(entry.name || '').trim(),
-      aliases: Array.isArray(entry.aliases) ? entry.aliases.slice() : [],
-      entryId: String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.name ?? ''),
-      kind: 'material',
-      sourceType: hasSourceCreature ? 'monster_material' : 'material',
-      locationTag: geoHit.locationTag,
-      definition,
-      trades: commissionPoolInferTrades(entry, definition, 'material'),
-      occultNature: commissionPoolEntryOccultNature(entry, occultEnabled),
-      originHint: buildCommissionMaterialOriginHint(entry, 'material', geoHit.locationTag, { unlockedCreatureIds })
-    });
-  }
-
-  const creatures = floraMaterialRows(creatureCatalog?.all || creatureCatalog?.entries || creatureCatalog);
-  for (const creature of creatures) {
-    if (!creature || creature.disabled || creature.enabled === false || creature.geoDenied
-        || creature.xsmRuleError || creature.admission?.reason === 'xsm_rule_error'
-        || creature.subkind === 'plant'
-        || ['事件总纲'].includes(creature.category)
-        || commissionPoolEntryLost(creature)
-        || (!occultEnabled && commissionPoolEntryOccultOnly(creature))) continue;
-    const drops = (creature.fragments || []).filter(f => f && f.group === 'drop' && typeof f.name === 'string' && f.name.trim());
-    if (!drops.length) continue;
-    const geoHit = commissionPoolMatchesRegionCreature(creature, location, geo, commissionRange);
-    if (!geoHit.ok) continue;
-    const creatureOccult = commissionPoolEntryOccultNature(creature, occultEnabled);
-    for (const drop of drops) {
-      const dropName = drop.name.trim();
-      const dropDef = commissionPoolCleanSingleLine(drop.text || '', 150) || '栖息魔物产出的生物素材';
-      addPoolItem({
-        name: dropName,
-        aliases: [],
-        entryId: `creature_drop:${creature.codexId || creature.id || creature.name}:${drop.key || dropName}`,
-        kind: 'creature_drop',
-        sourceType: 'creature_drop',
-        parentCreatureId: String(creature.codexId || creature.id || creature.name || ''),
-        locationTag: geoHit.locationTag,
-        definition: dropDef,
-        trades: commissionPoolInferTrades({ name: dropName }, dropDef, 'creature_drop'),
-        occultNature: creatureOccult,
-        originHint: buildCommissionMaterialOriginHint(drop, 'creature_drop', geoHit.locationTag, {
-          parentCreature: creature,
-          unlockedCreatureIds
-        })
-      });
-    }
-  }
-
-  return {
-    regionId: site.regionId,
-    subRegionId: site.subRegionId,
-    occultEnabled: Boolean(occultEnabled),
-    items,
-    counts: {
-      total: items.length,
-      plant: items.filter(it => it.sourceType === 'plant').length,
-      material: items.filter(it => it.sourceType === 'material').length,
-      monsterMaterial: items.filter(it => it.sourceType === 'monster_material').length,
-      creatureDrop: items.filter(it => it.sourceType === 'creature_drop').length
-    }
-  };
-}
-
-function enrichCommissionOffersWithOriginHints(offers, {
-  materialPool = null,
-  materialCatalog = null,
-  creatureCatalog = null,
-  snapshot = null,
-  occultEnabled = false,
-  unlockedCreatureIds = null
-} = {}) {
-  if (!Array.isArray(offers) || !offers.length) return [];
-  const pool = materialPool || ((materialCatalog || creatureCatalog)
-    ? buildCommissionMaterialPool({ materialCatalog, creatureCatalog, snapshot, occultEnabled, unlockedCreatureIds })
-    : { items: [] });
-  const hintByNorm = new Map();
-  const registerHint = (name, hint) => {
-    const clean = commissionLedgerNormalizeMatName(name) || String(name || '').trim();
-    if (!clean || !hint) return;
-    const norm = clean.normalize('NFKC').toLowerCase();
-    if (!hintByNorm.has(norm)) hintByNorm.set(norm, hint);
-  };
-  for (const item of pool.items || []) {
-    if (!item?.originHint) continue;
-    registerHint(item.name, item.originHint);
-    if (Array.isArray(item.aliases)) {
-      for (const alias of item.aliases) registerHint(alias, item.originHint);
-    }
-  }
-  for (const entry of floraMaterialRows(materialCatalog?.plants)) {
-    if (!entry || entry.disabled || commissionPoolEntryLost(entry)) continue;
-    const hint = buildCommissionMaterialOriginHint(entry, 'plant', '', { unlockedCreatureIds });
-    registerHint(entry.name, hint);
-    if (Array.isArray(entry.aliases)) entry.aliases.forEach(a => registerHint(a, hint));
-  }
-  for (const entry of floraMaterialRows(materialCatalog?.materials)) {
-    if (!entry || entry.disabled || commissionPoolEntryLost(entry)) continue;
-    const hint = buildCommissionMaterialOriginHint(entry, 'material', '', { unlockedCreatureIds });
-    registerHint(entry.name, hint);
-    if (Array.isArray(entry.aliases)) entry.aliases.forEach(a => registerHint(a, hint));
-  }
-  for (const creature of floraMaterialRows(creatureCatalog?.all || creatureCatalog?.entries || creatureCatalog)) {
-    if (!creature || creature.disabled || creature.subkind === 'plant' || commissionPoolEntryLost(creature)) continue;
-    for (const drop of creature.fragments || []) {
-      if (drop?.group !== 'drop' || !drop.name) continue;
-      registerHint(drop.name, buildCommissionMaterialOriginHint(drop, 'creature_drop', '', {
-        parentCreature: creature,
-        unlockedCreatureIds
-      }));
-    }
-  }
-
-  return offers.map(offer => {
-    if (!offer || typeof offer !== 'object') return offer;
-    const specs = Array.isArray(offer.materialSpecs) && offer.materialSpecs.length
-      ? offer.materialSpecs
-      : (Array.isArray(offer.materials) ? offer.materials.map(name => ({ name: String(name || '').trim() })) : []);
-    const summaryHints = [];
-    const nextSpecs = specs.map(spec => {
-      const cleanName = commissionLedgerNormalizeMatName(spec?.name || '') || String(spec?.name || '').trim();
-      const norm = cleanName.normalize('NFKC').toLowerCase();
-      const matchedHint = spec?.originHint || hintByNorm.get(norm) || '可于当地市集、商会或工坊采购筹措';
-      if (cleanName && summaryHints.length < 3) {
-        summaryHints.push(`${cleanName}：${matchedHint}`);
-      }
-      return {
-        ...spec,
-        name: cleanName || spec?.name,
-        originHint: matchedHint
-      };
-    });
-    const combinedOriginHint = String(offer.originHint || '').trim()
-      || (summaryHints.length ? summaryHints.join('；') : '可于当地工坊或商会市集筹措所需原料');
-    return {
-      ...offer,
-      materialSpecs: nextSpecs,
-      originHint: combinedOriginHint
-    };
-  });
-}
-
-function rollCommissionOccultGate({
-  seed = '',
-  targetFloor = 0,
-  regionKey = '',
-  occultEnabled = false,
-  materialPool = null,
-  rate = COMMISSION_OCCULT_PROBABILITY
-} = {}) {
-  const prob = Number.isFinite(Number(rate)) ? Math.max(0, Math.min(1, Number(rate))) : COMMISSION_OCCULT_PROBABILITY;
-  if (!occultEnabled || prob <= 0) {
-    return { allowed: false, probability: 0, roll: null, sampleTraits: [] };
-  }
-  const safeFloor = Number.isSafeInteger(Number(targetFloor)) ? Number(targetFloor) : 0;
-  const roll = rand01(`commission_occult|${seed || 'astaria'}|${regionKey || ''}|${safeFloor}`);
-  const allowed = roll < prob;
-  const sampleTraits = [];
-  if (allowed && Array.isArray(materialPool?.items)) {
-    const seen = new Set();
-    for (const row of materialPool.items) {
-      if (!row?.occultNature || seen.has(row.occultNature)) continue;
-      seen.add(row.occultNature);
-      sampleTraits.push(`${row.name}（${row.occultNature}）`);
-      if (sampleTraits.length >= 4) break;
-    }
-  }
-  return { allowed, probability: prob, roll, sampleTraits };
-}
-
-function commissionPoolRegionAndDay(snapshot) {
-  const regionKey = String(snapshot?.location?.regionId || snapshot?.environment?.location?.regionId || '').trim();
-  const regionLabel = String(
-    snapshot?.currentRegion?.name
-    || snapshot?.location?.regionName
-    || snapshot?.environment?.location?.region?.name
-    || regionKey
-  ).trim();
-  const time = snapshot?.time || snapshot?.environment?.time || null;
-  const dayKey = time && Number.isFinite(Number(time.year)) && Number.isFinite(Number(time.month)) && Number.isFinite(Number(time.day))
-    ? `${Number(time.year)}-${Number(time.month)}-${Number(time.day)}`
-    : (Number.isFinite(Number(time?.totalDays)) ? `d:${Number(time.totalDays)}` : '');
-  return { regionKey, regionLabel, dayKey };
-}
-
-function evaluateCommissionRefreshNeed({ ledger, snapshot, commissionEnabled = true, pureChassisMode = false, maxCount, targetFloor } = {}) {
-  if (!commissionEnabled || pureChassisMode || !snapshot || snapshot.awaitingWorldTime || snapshot.timeProvisional) {
-    return { shouldRefresh: false, reason: 'inactive', regionKey: '', regionLabel: '', dayKey: '', generateCount: 0, targetFloor };
-  }
-  const normalized = normalizeCommissionLedger(ledger, { maxCount });
-  const cap = commissionLedgerClampMax(maxCount ?? normalized.maxCount ?? COMMISSION_DEFAULT_MAX);
-  const { regionKey, regionLabel, dayKey } = commissionPoolRegionAndDay(snapshot);
-  if (!regionKey) {
-    return { shouldRefresh: false, reason: 'no_region', regionKey: '', regionLabel, dayKey, generateCount: 0, targetFloor };
-  }
-  if (Number.isSafeInteger(targetFloor) && normalized.lastRefreshFloor === targetFloor) {
-    return { shouldRefresh: false, reason: 'already_refreshed_floor', regionKey, regionLabel, dayKey, generateCount: 0, targetFloor };
-  }
-  const accepted = normalized.items.filter(it => it.status === 'accepted');
-  const available = normalized.items.filter(it => it.status === 'available');
-  const generateCount = Math.max(1, Math.min(cap, cap - Math.min(accepted.length, cap - 1)));
-  const hasAcceptedSinceRefresh = normalized.lastRefreshFloor >= 0
-    && normalized.items.some(it => it.acceptedAtFloor != null && it.acceptedAtFloor >= normalized.lastRefreshFloor);
-
-  let reason = '';
-  if (normalized.pendingRefresh?.active) {
-    reason = 'manual_refresh';
-  } else if (normalized.lastRefreshFloor < 0 && !available.length && !accepted.length) {
-    reason = 'initial_empty';
-  } else if (normalized.lastRegionKey && normalized.lastRegionKey !== regionKey) {
-    reason = 'region_changed';
-  } else if (dayKey && normalized.lastDayKey && normalized.lastDayKey !== dayKey) {
-    reason = 'day_changed';
-  } else if (hasAcceptedSinceRefresh && (available.length === 0 || available.length < generateCount)) {
-    reason = 'slot_replenish';
-  }
-
-  if (!reason) {
-    return { shouldRefresh: false, reason: 'steady', regionKey, regionLabel, dayKey, generateCount: 0, maxCount: cap, targetFloor };
-  }
-
-  const fail = normalized.lastRefreshFailure;
-  if (reason !== 'manual_refresh' && fail && fail.code !== 'story_not_started'
-      && fail.regionKey === regionKey && (!dayKey || !fail.dayKey || fail.dayKey === dayKey)
-      && fail.streak >= 2) {
-    return {
-      shouldRefresh: false,
-      reason: 'retry_paused',
-      pendingRetry: true,
-      regionKey,
-      regionLabel,
-      dayKey,
-      generateCount: 0,
-      maxCount: cap,
-      targetFloor
-    };
-  }
-
-  return {
-    shouldRefresh: true,
-    reason,
-    regionKey,
-    regionLabel,
-    dayKey,
-    generateCount,
-    maxCount: cap,
-    targetFloor
-  };
-}
-
-function buildCommissionPromptBlock({
-  ledger,
-  snapshot,
-  materialPool,
-  refreshDecision,
-  occultEnabled = false,
-  occultGate = null,
-  preferredTrades = null,
-  publishers = [],
-  seed = ''
-} = {}) {
-  const normalized = normalizeCommissionLedger(ledger, { occultEnabled });
-  const accepted = normalized.items.filter(it => it.status === 'accepted');
-  const shouldRefresh = Boolean(refreshDecision?.shouldRefresh);
-  if (!shouldRefresh && !accepted.length) return '';
-
-  const lines = ['<commission_prompt>'];
-  if (accepted.length) {
-    lines.push('【当前已接取生产委托（供剧情与交付结算参考，未主动交付前请勿强行完结）】');
-    for (const item of accepted) {
-      const matStr = item.materialSpecs?.length
-        ? item.materialSpecs.map(s => (s.qty ? `${s.name}×${s.qty}` : s.name)).join('、')
-        : item.materials.join('、');
-      const gradeTag = item.grade ? `${item.grade}级·` : '';
-      const occultStr = (item.occult && occultEnabled && item.occultTrait) ? `｜神秘学要求：${item.occultTrait}` : '';
-      const pickupStr = item.pickup ? `｜领取/交付：${item.pickup}` : '';
-      lines.push(`- [${gradeTag}${COMMISSION_TRADE_LABELS[item.trade] || '工坊'}] ${item.title}｜委托人：${item.publisher}${item.target ? `｜目标：${item.target}` : ''}${matStr ? `｜需求材料：${matStr}` : ''}${occultStr}${item.reward ? `｜约定报酬：${item.reward}` : ''}${pickupStr}｜缘由与要求：${item.reason || item.summary}`);
-    }
-  }
-
-  if (shouldRefresh) {
-    const count = commissionLedgerClampMax(refreshDecision.generateCount || COMMISSION_DEFAULT_MAX);
-    const regionText = refreshDecision.regionLabel || refreshDecision.regionKey || '当前大区';
-    const selectedTrades = normalizeCommissionTrades(preferredTrades);
-    const tradeNameList = selectedTrades.map(t => `${COMMISSION_TRADE_LABELS[t]}(${t})`).join('、');
-    const isSingleTrade = selectedTrades.length === 1;
-    const isSubsetTrade = selectedTrades.length < COMMISSION_CORE_TRADES.length;
-
-    const gate = occultGate || rollCommissionOccultGate({
-      seed: seed || snapshot?.seed || snapshot?.environment?.seed || '',
-      targetFloor: refreshDecision.targetFloor ?? 0,
-      regionKey: refreshDecision.regionKey || '',
-      occultEnabled,
-      materialPool
-    });
-
-    lines.push(`${COMMISSION_PUBLISHER_ANCHOR}请在本轮回复末尾（正文 </gametxt> 之外）额外输出一个 <commission_offer>...</commission_offer> 隐藏数据块，为「${regionText}」刷新 ${count} 条贴合当地风土的生产制作委托。`);
-    if (Array.isArray(publishers) && publishers.length) {
-      const names = publishers.slice(0, 4).map(p => (typeof p === 'string' ? p : p?.name)).filter(Boolean);
-      if (names.length) {
-        lines.push(`【优先委托人候选（绿灯激活且当前离场）】${names.join('、')}（优先考虑由其通过信使/行会发布委托；若与品类或身份不符也可拟定当地工坊、商行或居民）。`);
-      }
-    }
-
-    if (isSingleTrade) {
-      lines.push(`- 玩家生产倾向（严格限定）：玩家当前仅勾选了 ${tradeNameList}，本批 ${count} 条委托请严格全部围绕该工种设计成品或加工品，请勿混入其他工种。`);
-    } else if (isSubsetTrade) {
-      lines.push(`- 玩家生产倾向（定向聚焦）：玩家当前偏好 ${tradeNameList}，本批委托请优先且仅从上述所选工种中出单。`);
-    } else {
-      lines.push(`- 品类范围：${tradeNameList} 均衡覆盖；按模拟经营/生活养成风味拟定明晰的成品目标（target）、接地气的委托缘由（reason），无需强行嵌套进当前正文叙事。`);
-    }
-
-    lines.push('- 分级与委托铁律（对齐任务与委托规则 D～S 级）：');
-    lines.push('  · 等级体系：D级（常规/短时｜普/第一层级素材｜初加工与工坊杂务）、C级（短时｜优/第二层级素材｜常规锻打调配与食饮制衣）、B级（1-2周｜稀/第三层级｜中高阶原料与专项精制）、A级（约1月｜史/第四层级｜高危罕见原料与定制重器）、S级（数月/须高阶人物牵头｜传奇/第五层级+，日常工坊罕见）；');
-    lines.push('  · 安全与报酬红线：城内绝对安全禁战斗，涉及战斗/狩猎/野采的原料获取必在城外野外（玩家亦可于市集采购）；报酬严禁经验/声望/积分等数值，可用本地流通货币钱款（贴合当地物价与委托等级，勿写违和古风碎银铜板套话）或等价实物/人情许可，个人委托等级与报酬须匹配委托人身份财力，并必填明确的领取/交付方式（pickup）。');
-
-    if (occultEnabled && gate.allowed) {
-      const traitHint = gate.sampleTraits?.length ? `（本区可用定性参考：${gate.sampleTraits.join('；')}）` : '';
-      lines.push(`- 神秘学定性特殊委托（本轮低概率命中）：本批可夹带至多 1 条神秘学定制委托（设 "occult": true，并在 "occultTrait" 中写明神秘学定性约束${traitHint}；其余委托保持 "occult": false）。`);
-    } else {
-      lines.push('- 神秘学门控：本批请勿生成神秘学特殊定制单（所有条目 "occult" 均设为 false，不要填写 "occultTrait"）。');
-    }
-
-    lines.push('- 素材选取：请优先从下方【本大区可用生产素材名录】中挑选 1～3 种需求材料（允许混搭常规生活辅料如糖、面粉、基础布料或金属锭；严禁编造失传禁物）。');
-
-    if (commissionPoolInspirationHooks.length) {
-      const extras = [];
-      for (const hookFn of commissionPoolInspirationHooks) {
-        try {
-          const tip = hookFn({ snapshot, refreshDecision, occultEnabled, occultGate: gate, preferredTrades: selectedTrades });
-          if (typeof tip === 'string' && tip.trim()) extras.push(tip.trim());
-        } catch { /* optional inspiration hook */ }
-      }
-      if (extras.length) lines.push(`- 灵感彩蛋参考（可选）：${extras.join('；')}`);
-    }
-
-    const poolItems = Array.isArray(materialPool?.items) ? materialPool.items : [];
-    if (poolItems.length) {
-      const tradeSet = new Set(selectedTrades);
-      const orderedItems = isSubsetTrade
-        ? [...poolItems].sort((a, b) => {
-            const aHit = Array.isArray(a.trades) && a.trades.some(t => tradeSet.has(t)) ? 1 : 0;
-            const bHit = Array.isArray(b.trades) && b.trades.some(t => tradeSet.has(t)) ? 1 : 0;
-            return bHit - aHit;
-          })
-        : poolItems;
-      lines.push(`【本大区可用生产素材名录（共 ${orderedItems.length} 项：名字 + 核心定义）】`);
-      for (const row of orderedItems) {
-        const matchedTrades = isSubsetTrade && Array.isArray(row.trades)
-          ? row.trades.filter(t => tradeSet.has(t)).map(t => COMMISSION_TRADE_LABELS[t]).filter(Boolean)
-          : [];
-        const tagPrefix = matchedTrades.length ? `[契合${matchedTrades.join('/')}] ` : '';
-        lines.push(`- ${tagPrefix}${row.name}：${row.definition}`);
-      }
-    }
-
-    const sampleTrade = selectedTrades[0] || 'alchemy';
-    lines.push('【输出格式协议（严格使用 <commission_offer> 包裹 JSON 数组，不要输出多余解释）】');
-    lines.push('<commission_offer>');
-    lines.push(`[{"grade":"C","trade":"${sampleTrade}","occult":false,"occultTrait":"","title":"委托标题","publisher":"委托人名称","target":"成品目标×1","reason":"生活化或工坊委托缘由","materials":["素材名×数量"],"reward":"匹配等级与委托人财力的本地钱款或实物报酬","pickup":"行会柜台或委托人居所交付领取"}]`);
-    lines.push('</commission_offer>');
-  }
-
-  lines.push('</commission_prompt>');
-  return lines.join('\n');
-}
-
 // ---- virtualGreenLight.js ----
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
@@ -23967,11 +22093,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const text = !ambientText ? wire.text : wire.text
     ? wire.text.replace('<world_materials>', () => `<world_materials>\n${ambientText}`)
     : `<world_materials>\n${ambientText}\n</world_materials>`;
-  // A host activation arrives after projection. It can use only spare passive capacity.
-  const passiveTokens = Math.max(0, slotCost(wire) - baseline);
-  const auditResult = { ...(observed && { audit: observed }),
-    publisherBudget: greenLightKeys.length < (quota.greenLightMaxTotal ?? 4)
-      ? Math.max(0, passiveBudget - passiveTokens) : 0 };
+  const auditResult = observed ? { audit: observed } : {};
   if (!text) return w3Freeze({ ...empty(), receipts, deliveredCueKeys, deliveredCueRefs, resourceKeys, guaranteedKeys, greenLightKeys, creatureLines, creatureText, creatureTextRaw, slotTexts, ...auditResult });
   // The legacy breakdown describes the material wire only.
   const materialActive = material.active, materialPassive = material.passive, materialResources = material.resources;
@@ -26031,16 +24153,9 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
         if (!domains.getDescriptor('phenology')) return null;
         if (STATE.phenology) return STATE.phenology;
         let history = [];
-        let vars = {};
-        try {
-          vars = h.getVariables?.({ type: 'chat' }) || {};
-          history = readWeatherHistory(vars);
-        } catch (e) { /* Host not ready. */ }
-        const commissionMaterials = (!prefsStore.get('pureChassisMode') && prefsStore.get('commissionEnabled') !== false)
-          ? [...getAcceptedCommissionMaterialSet(vars[COMMISSION_LEDGER_KEY])]
-          : [];
+        try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
         return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history, phenologyExtensions, domains.getCatalog('phenology'),
-           { frequency: prefsStore.getTriggerFrequencyConfig?.(), commissionMaterials, projectionText: environmentExtensions.getEnvironmentText?.()?.phenology });
+           { frequency: prefsStore.getTriggerFrequencyConfig?.(), projectionText: environmentExtensions.getEnvironmentText?.()?.phenology });
       },
       setPureChassisMode: async (on) => {
         prefsStore.patch({ pureChassisMode: on });
@@ -26216,9 +24331,6 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
       STATE.creature.enabled = prefsStore.get('modCreature');
       STATE.textFloatCtrl?.refresh();
       STATE.memoBookCtrl?.refresh();
-      if (partial && (Object.prototype.hasOwnProperty.call(partial, 'commissionEnabled') || Object.prototype.hasOwnProperty.call(partial, 'commissionMax') || Object.prototype.hasOwnProperty.call(partial, 'commissionTrades'))) {
-        publishApi(['prefs', 'commission', 'codex']);
-      }
       if (partial && Object.prototype.hasOwnProperty.call(partial, 'occultSystemEnabled')) {
         await syncOccultWorldbooks(h, prefsStore.get('occultSystemEnabled') === true);
       }
@@ -26232,7 +24344,7 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
 // ---- codexPresentationService.js ----
 const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 function createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads, getApi, effectiveMaxFloor, getChatRevision, occultEnabled,
-  commissionEnabled, runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
+  runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
   revokeNearInspection, getPendingNearInspections, isNearInspectionPending, publishApi,
   getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
   changeCreatureJournal, memoApi }) {
@@ -26346,7 +24458,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   }
   let disclosureIndexCache = null;
   let disclosureIndexRevision = 0;
-  function disclosureEntryForView(view, entry, codex, readers, activeCommissionMaterials) {
+  function disclosureEntryForView(view, entry, codex, readers) {
     const id = entry.entryId ?? entry.id ?? entry.codexId ?? entry.name;
     const ref = { domain: view.domain, entryId: id, ...(view.subkind ? { subkind: view.subkind } : {}) };
     const presentation = readers.getEntryPresentation(ref) || {};
@@ -26372,26 +24484,16 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     const scopeParts = authoredGeo
       ? [...(authoredGeo.places || []), ...(authoredGeo.subRegions || []), ...(authoredGeo.regions || []), ...(authoredGeo.macroScopes || [])]
       : [];
-    const isCommissionEligibleKind = view.kind === 'material' || view.kind === 'plant';
-    const matchedCommission = Boolean(
-      isCommissionEligibleKind
-      && activeCommissionMaterials
-      && activeCommissionMaterials.size > 0
-      && [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])]
-          .some(nm => nm && activeCommissionMaterials.has(String(nm).trim()))
-    );
-    const commissionDefinition = matchedCommission ? flattenCommissionMaterialDefinition(entry, view.kind) : '';
-    const commissionPublic = Boolean(matchedCommission && commissionDefinition);
     const fragments = Array.isArray(entry.fragments) ? entry.fragments.map(fragment => ({ key: fragment.key, title: fragment.title || fragment.label || fragment.key })) : [];
     return domainFrozenDto({
       viewId: view.id, pageId: view.pageId || view.id, domain: view.id, catalogDomain: view.domain,
       subkind: view.subkind || null, label: view.label, kind: view.kind, ref,
       entry: view.subkind === 'plant' ? { ...entry, aliases: [...(entry.aliases || []), plantRemoteKey(entry)] } : entry,
-      entryId: id == null ? null : String(id), name: entry.name || '', displayName: (unlocked || commissionPublic) ? entry.name : '???',
-      unlocked, imageUnmasked, commissionPublic, commissionDefinition, sectionFloors, fragmentLights, fragments,
+      entryId: id == null ? null : String(id), name: entry.name || '', displayName: unlocked ? entry.name : '???',
+      unlocked, imageUnmasked, sectionFloors, fragmentLights, fragments,
       hasSectionGate: view.kind === 'creature' || view.kind === 'plant',
       category: presentation.category || entry.category || view.label,
-      brief: String(commissionPublic && !unlocked ? commissionDefinition : (brief || '')).trim(), authoredGeo,
+      brief: String(brief || '').trim(), authoredGeo,
       scopeText: scopeParts.length ? scopeParts.join('、') : (view.kind === 'weather' ? '全大陆' : '待探索'),
       regionIds: Array.isArray(entry.regionIds) ? entry.regionIds : [],
       presentation
@@ -26406,19 +24508,14 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     const creature = STATE.creature;
     const runtime = runtimeReads(maxFloor, storageRevision);
     const allowOccult = occultEnabled(runtime.vars);
-    const allowCommission = typeof commissionEnabled === 'function' ? commissionEnabled(runtime.vars) !== false : true;
     const signals = [getChatRevision(), latestId, maxFloor, registryRevision, storageRevision,
-      allowOccult, allowCommission, getGeoRevision(), STATE.lastSnapshot,
+      allowOccult, getGeoRevision(), STATE.lastSnapshot,
       creature.entries, creature.rows, creature.companion, creature.unlocked, creature.fragmentLights,
       creature.woken, creature.fragmentMode];
     const canCache = registryRevision !== undefined && storageRevision !== undefined;
     if (canCache && disclosureIndexCache && signals.every((signal, i) => signal === disclosureIndexCache.signals[i])) {
       return disclosureIndexCache.index;
     }
-    const activeCommissionMaterials = allowCommission
-      ? getActiveCommissionMaterialSet(runtime.vars?.[COMMISSION_LEDGER_KEY], { maxFloor })
-      : new Set();
-    const matchedStandaloneNames = new Set();
     const views = disclosureViewList();
     const rows = [];
     const readers = presentationBatch(runtime, allowOccult);
@@ -26429,36 +24526,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       for (const entry of catalog?.all || []) {
         if (!visibleEntry(entry) || (view.subkind && entry.subkind !== view.subkind)) continue;
         if (!codexByDomain.has(codexDomain)) codexByDomain.set(codexDomain, readers.getDomainCodex(codexDomain) || {});
-        const projected = disclosureEntryForView(view, entry, codexByDomain.get(codexDomain), readers, activeCommissionMaterials);
-        if (projected.commissionPublic && entry.name) matchedStandaloneNames.add(String(entry.name).trim());
-        rows.push(projected);
-      }
-    }
-    if (activeCommissionMaterials.size > 0) {
-      const creatureCat = domains.getCatalog('creature');
-      const creatureEntries = Array.isArray(creatureCat) ? creatureCat : (creatureCat?.all || STATE.creature?.entries || []);
-      for (const creatureEntry of creatureEntries) {
-        if (!creatureEntry || creatureEntry.disabled || creatureEntry.geoDenied || creatureEntry.subkind === 'plant') continue;
-        if (!allowOccult && (creatureEntry.occultExclusive || creatureEntry.w3?.occultExclusive)) continue;
-        for (const frag of creatureEntry.fragments || []) {
-          if (!frag || frag.group !== 'drop' || !frag.name) continue;
-          const dropName = String(frag.name).trim();
-          if (!dropName || matchedStandaloneNames.has(dropName) || !activeCommissionMaterials.has(dropName)) continue;
-          matchedStandaloneNames.add(dropName);
-          const dropDef = flattenCommissionMaterialDefinition({ fields: { 核心定义: frag.text || '' } }, 'material');
-          if (!dropDef) continue;
-          const syntheticId = `commission_drop:${dropName}`;
-          rows.push(domainFrozenDto({
-            viewId: 'material', pageId: 'material', domain: 'material', catalogDomain: 'material',
-            subkind: null, label: '材料', kind: 'material', ref: { domain: 'material', entryId: syntheticId },
-            entry: { id: syntheticId, entryId: syntheticId, name: dropName, category: '生物材料', fields: { 核心定义: dropDef } },
-            entryId: syntheticId, name: dropName, displayName: dropName,
-            unlocked: false, imageUnmasked: false, commissionPublic: true, commissionDefinition: dropDef,
-            sectionFloors: {}, fragmentLights: {}, fragments: [],
-            hasSectionGate: false, category: '生物材料', brief: dropDef,
-            authoredGeo: null, scopeText: '待探索', regionIds: [], presentation: {}
-          }));
-        }
+        rows.push(disclosureEntryForView(view, entry, codexByDomain.get(codexDomain), readers));
       }
     }
     const index = domainFrozenDto({ revision: String(++disclosureIndexRevision), views, rows });
@@ -26957,7 +25025,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   }
   const varsNow = () => runtimeReads().vars;
   const occultEnabled = (vars = varsNow()) => resolveOccultSystemEnabled(vars, () => prefsStore.get('occultSystemEnabled'));
-  const commissionEnabled = () => prefsStore.get('commissionEnabled') !== false;
   const w3CatalogMap = () => Object.fromEntries(domains.ordered().map(spec => [spec.id, domains.getCatalog(spec.id)]));
   const cueRegistry = () => createVglRegistry({ metadata: vglDescriptorMetadata(domains.ordered()) });
   function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap(), cueRegistry())); }
@@ -27024,7 +25091,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     changeCreatureJournal, clearCreatureProjection, scheduleNearDomainCleanup, previewTurnTokenStats,
     getApi: () => astariaApi, resolveTurnTiming, getLastTurnDebugReport, resync });
   const presentation = createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads: () => { runtimeReadCache = null; }, getApi: () => astariaApi,
-    effectiveMaxFloor, getChatRevision: () => chatRevision, occultEnabled, commissionEnabled, runtimeReads, policyFor,
+    effectiveMaxFloor, getChatRevision: () => chatRevision, occultEnabled, runtimeReads, policyFor,
     operations, scheduleNearDomainCleanup, resync, triggerNearInspection, revokeNearInspection,
     getPendingNearInspections, isNearInspectionPending, publishApi: topics => publishApi(topics),
     getBookShopIntent: getBookShopIntentRuntime,
@@ -27060,18 +25127,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
       ...presentation.namespaces,
-      commission: {
-        getState: getCommissionStateRuntime,
-        acceptCommission: id => mutateCommissionStatusRuntime(id, 'accepted'),
-        abandonCommission: id => mutateCommissionStatusRuntime(id, 'abandoned'),
-        requestManualRefresh: () => setCommissionRefreshRuntime(true),
-        cancelManualRefresh: () => setCommissionRefreshRuntime(false),
-        setEnabled: setCommissionEnabledRuntime,
-        setMaxCount: setCommissionMaxCountRuntime,
-        setTrades: setCommissionTradesRuntime,
-        getEligibleMaterialPool: getCommissionEligiblePoolRuntime,
-        registerInspirationHook: registerCommissionInspirationHook
-      },
       environment: { ...environment.environmentMethods(operations), ...presentation.views },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary, getScanWarnings: environment.getScanWarnings },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
@@ -27102,7 +25157,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     pureChassisMode = false,
     plantEnabled = true,
     materialEnabled = true,
-    commissionEnabled: commissionOn = true,
     bookEnabled = true,
     overrideMaterialText,
     overrideBookWakeText,
@@ -27114,7 +25168,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       ? breakdownSlots.find(s => s && (s.slotId === 'extensions' || s.id === 'extensions'))
       : null;
     const readVarText = key => String(patchSource?.[key]?.text || '');
-    void commissionOn;
     const material = !pureChassisMode && (plantEnabled || materialEnabled)
       ? (overrideMaterialText !== undefined ? overrideMaterialText : readVarText('astaria_inject_material'))
       : '';
@@ -27178,7 +25231,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const matPolicy = policyFor('material');
     const plantEnabled = overrides.modPlant !== undefined ? Boolean(overrides.modPlant) : matPolicy.plantEnabled !== false;
     const materialEnabled = overrides.modMaterial !== undefined ? Boolean(overrides.modMaterial) : matPolicy.materialEnabled !== false;
-    const commissionOn = overrides.commissionEnabled !== undefined ? Boolean(overrides.commissionEnabled) : commissionEnabled();
     const bookEnabled = overrides.modBook !== undefined ? Boolean(overrides.modBook) : policyFor('book').enabled !== false;
     const bracketSpec = overrides.weatherBracket ?? overrides.bracketPair ?? prefsStore.get('weatherBracket');
     const occultSysEnabled = occultEnabled();
@@ -27363,11 +25415,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       ? { material: '', book: '', bookShop: '', extensions: '', extraSlots: [],
           extensionsMounted: Boolean(injection.listSlots?.().some(s => s && s.domainId === 'extensions')),
           extensionsTruncated: false }
-        : buildStructuredSlotTexts(vars, breakdownSlots, {
+      : buildStructuredSlotTexts(vars, breakdownSlots, {
           pureChassisMode,
           plantEnabled,
           materialEnabled,
-          commissionEnabled: commissionOn,
           bookEnabled,
           overrideMaterialText,
           overrideBookWakeText,
@@ -27703,297 +25754,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     return domainFrozenDto({ ok: true, intent: null });
   }
 
-  function getCommissionEligiblePoolRuntime() {
-    const snap = STATE.lastSnapshot;
-    const standby = !snap || snap.awaitingWorldTime === true || snap.timeProvisional === true;
-    if (standby) {
-      return domainFrozenDto({ regionId: '', subRegionId: '', occultEnabled: occultEnabled(), items: [], counts: { total: 0, plant: 0, material: 0, monsterMaterial: 0, creatureDrop: 0 } });
-    }
-    return domainFrozenDto(buildCommissionMaterialPool({
-      materialCatalog: domains.getCatalog('material'),
-      creatureCatalog: domains.getCatalog('creature'),
-      snapshot: snap,
-      occultEnabled: occultEnabled(),
-      unlockedCreatureIds: new Set(Object.keys(STATE.creature?.unlocked || {}))
-    }));
-  }
-
-  function getCommissionStateRuntime() {
-    const snap = STATE.lastSnapshot;
-    const standby = !snap || snap.awaitingWorldTime === true || snap.timeProvisional === true;
-    const enabled = commissionEnabled();
-    const pureChassis = Boolean(loadPureChassisMode(h));
-    const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    const trades = normalizeCommissionTrades(prefsStore.get('commissionTrades'));
-    const floor = journalFloor();
-    const cutoff = Math.min(floor, firstInvalidFloor == null ? floor : firstInvalidFloor - 1);
-    const allowOccult = occultEnabled();
-    const ledger = normalizeCommissionLedger(varsNow()?.[COMMISSION_LEDGER_KEY], { maxCount, occultEnabled: allowOccult });
-    const regMeta = standby ? { regionKey: ledger.lastRegionKey || '', regionLabel: '', dayKey: ledger.lastDayKey || '' } : commissionPoolRegionAndDay(snap);
-    const currentItems = ledger.items.filter(it => cutoff < 0 || it.floor <= cutoff);
-    const visibleItems = currentItems.filter(it => it.status === 'accepted' || it.status === 'available');
-    // 历史不占活动名额；忽略与放弃共用 abandoned，以最后一次迁移前的状态区分。
-    const abandonedItems = currentItems.filter(it => it.status === 'abandoned' && (cutoff < 0 || it.abandonedAtFloor <= cutoff))
-      .map(it => ({ ...it, ignored: it.statusHistory.at(-1)?.prevStatus === 'available' }));
-    const acceptedItems = visibleItems.filter(it => it.status === 'accepted');
-    const availableItems = visibleItems.filter(it => it.status === 'available');
-    const pendingRefresh = Boolean(enabled && ledger.pendingRefresh?.active && (cutoff < 0 || ledger.pendingRefresh.requestedAtFloor <= cutoff));
-    const failureValid = Boolean(enabled && ledger.lastRefreshFailure && (cutoff < 0 || ledger.lastRefreshFailure.floor <= cutoff));
-    const lastRefreshStatus = failureValid ? 'failed' : (ledger.lastRefreshFloor >= 0 && (cutoff < 0 || ledger.lastRefreshFloor <= cutoff) ? 'ok' : 'idle');
-    const lastRefreshNote = failureValid ? ledger.lastRefreshFailure.note : '';
-    const refreshDecision = (!standby && enabled && !pureChassis)
-      ? evaluateCommissionRefreshNeed({
-          ledger: { ...ledger, items: currentItems, pendingRefresh: pendingRefresh ? ledger.pendingRefresh : null, lastRefreshFailure: failureValid ? ledger.lastRefreshFailure : null },
-          snapshot: snap,
-          commissionEnabled: enabled,
-          pureChassisMode: pureChassis,
-          maxCount,
-          targetFloor: floor >= 0 ? floor + 1 : 1
-        })
-      : { shouldRefresh: false, reason: standby ? 'standby' : 'inactive', pendingRetry: false };
-    const needsRefresh = Boolean(enabled && !pureChassis && !standby && (pendingRefresh || refreshDecision.shouldRefresh || refreshDecision.pendingRetry || failureValid));
-    return domainFrozenDto({
-      enabled,
-      pureChassisMode: pureChassis,
-      standby,
-      occultEnabled: allowOccult,
-      maxCount: commissionLedgerClampMax(maxCount),
-      trades,
-      floor,
-      regionKey: regMeta.regionKey || ledger.lastRegionKey || '',
-      regionLabel: regMeta.regionLabel || '',
-      dayKey: regMeta.dayKey || ledger.lastDayKey || '',
-      lastRefreshFloor: ledger.lastRefreshFloor,
-      lastRefreshStatus,
-      lastRefreshNote,
-      pendingRefresh,
-      pendingRefreshFloor: pendingRefresh ? ledger.pendingRefresh.requestedAtFloor : null,
-      needsRefresh,
-      refreshReason: refreshDecision.reason || '',
-      counts: {
-        accepted: acceptedItems.length,
-        available: availableItems.length,
-        total: visibleItems.length
-      },
-      acceptedItems,
-      availableItems,
-      abandonedItems,
-      items: visibleItems
-    });
-  }
-
-  function mutateCommissionStatusRuntime(commissionId, nextStatus) {
-    const floor = journalFloor();
-    const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    let mutation = null;
-    chatVars.run(() => {
-      const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-      mutation = mutateCommissionItemStatus(current, commissionId, nextStatus, floor >= 0 ? floor : 0);
-      if (mutation.ok && mutation.changed) {
-        h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: { ...mutation.ledger, maxCount } }, { type: 'chat' });
-      }
-    });
-    if (mutation?.changed) {
-      runtimeReadCache = null;
-      presentation.invalidateDisclosure?.();
-      publishApi(['commission', 'codex', 'tokenBudget']);
-      STATE.textFloatCtrl?.scheduleScan?.(30);
-      if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    }
-    return domainFrozenDto({
-      ok: Boolean(mutation?.ok),
-      changed: Boolean(mutation?.changed),
-      reason: mutation?.reason || '',
-      item: mutation?.item || null,
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function setCommissionRefreshRuntime(active) {
-    const floor = journalFloor();
-    const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    let updated = null;
-    chatVars.run(() => {
-      const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-      updated = setCommissionPendingRefresh(current, Boolean(active), floor >= 0 ? floor : 0, 'manual');
-      if (updated.changed) {
-        h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: { ...updated.ledger, maxCount } }, { type: 'chat' });
-      }
-    });
-    if (updated?.changed) {
-      runtimeReadCache = null;
-      publishApi(['commission', 'tokenBudget']);
-      if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    }
-    return domainFrozenDto({
-      ok: true,
-      changed: Boolean(updated?.changed),
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function setCommissionEnabledRuntime(enabled) {
-    const next = Boolean(enabled);
-    prefsStore.patch({ commissionEnabled: next });
-    if (!next) {
-      STATE.lastCommissionDelivery = null;
-      if (STATE.publisherWindow?.commissionMode) STATE.publisherWindow = null;
-      const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-      chatVars.run(() => {
-        const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-        if (current && typeof current === 'object') {
-          const cleared = clearCommissionTransientState(current, { maxCount, occultEnabled: occultEnabled() });
-          if (cleared.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: cleared.ledger }, { type: 'chat' });
-          }
-        }
-      });
-    }
-    runtimeReadCache = null;
-    presentation.invalidateDisclosure?.();
-    publishApi(['prefs', 'commission', 'codex', 'tokenBudget']);
-    STATE.textFloatCtrl?.refresh?.();
-    if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    return domainFrozenDto({
-      ok: true,
-      enabled: commissionEnabled(),
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function setCommissionTradesRuntime(rawTrades) {
-    const trades = normalizeCommissionTrades(rawTrades);
-    prefsStore.patch({ commissionTrades: trades });
-    runtimeReadCache = null;
-    publishApi(['prefs', 'commission', 'tokenBudget']);
-    if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    return domainFrozenDto({
-      ok: true,
-      trades,
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function resolvePublisherWindow() {
-    if (!isActive() || prefsStore.get('pureChassisMode') || loadPureChassisMode(h)) return null;
-    const liveFloor = journalFloor();
-    if (liveFloor < 0) return null;
-    const commOn = commissionEnabled();
-    const current = STATE.publisherWindow;
-    if (!commOn) {
-      if (!current || current.commissionMode || current.floor !== liveFloor) return null;
-      if (!prefsStore.getTriggerFrequencyConfig?.()?.greenLightFreqMult) return null;
-      return current;
-    }
-    const liveVars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
-    let snap = (STATE.lastSnapshot && !STATE.lastSnapshot.awaitingWorldTime && !STATE.lastSnapshot.timeProvisional && STATE.lastSnapshotFloor === liveFloor)
-      ? STATE.lastSnapshot
-      : null;
-    const statDataNow = (current?.floor === liveFloor && current.statData) ? current.statData : readStatData(liveFloor);
-    if (!snap) {
-      const timing = resolveTurnTiming(liveFloor, statDataNow);
-      if (timing?.timeProvisional === true) return null;
-      try {
-        const { auditDraws, ...computedSnap } = computeForMessage(liveFloor, { statData: statDataNow });
-        void auditDraws;
-        snap = computedSnap;
-      } catch {
-        snap = STATE.lastSnapshot;
-      }
-    }
-    if (!snap || snap.awaitingWorldTime || snap.timeProvisional) return null;
-    const latestMsg = readChatSlice(liveFloor)?.at(-1);
-    const isCompletedAsst = Boolean(latestMsg && hostIsCompletedAssistant(latestMsg));
-    const nextTargetFloor = isCompletedAsst ? liveFloor + 2 : liveFloor + 1;
-    const maxCountNow = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    const allowOccult = occultEnabled(liveVars);
-    const preferredTrades = normalizeCommissionTrades(prefsStore.get('commissionTrades'));
-    const refreshDecision = evaluateCommissionRefreshNeed({
-      ledger: liveVars[COMMISSION_LEDGER_KEY],
-      snapshot: snap,
-      commissionEnabled: true,
-      pureChassisMode: false,
-      maxCount: maxCountNow,
-      targetFloor: nextTargetFloor
-    });
-    const unlockedCreatureIds = new Set(Object.keys(STATE.creature?.unlocked || {}));
-    const matPool = refreshDecision.shouldRefresh
-      ? buildCommissionMaterialPool({
-          materialCatalog: domains.getCatalog('material'),
-          creatureCatalog: domains.getCatalog('creature'),
-          snapshot: snap,
-          occultEnabled: allowOccult,
-          unlockedCreatureIds
-        })
-      : null;
-    const promptText = buildCommissionPromptBlock({
-      ledger: liveVars[COMMISSION_LEDGER_KEY],
-      snapshot: snap,
-      materialPool: matPool,
-      refreshDecision,
-      occultEnabled: allowOccult,
-      preferredTrades,
-      seed: snap.seed || ''
-    });
-    const anchors = [
-      current?.floor === liveFloor ? current?.anchor : '',
-      liveVars.astaria_creature_inject?.text,
-      liveVars.astaria_weather_inject?.text,
-      liveVars.astaria_inject_material?.text,
-      current?.anchor,
-      '</creature_ecology>',
-      '</weather_current>',
-      '</world_materials>'
-    ].filter(s => typeof s === 'string' && s.trim());
-    if (!anchors.length) return null;
-    return {
-      floor: liveFloor,
-      targetFloor: nextTargetFloor,
-      anchor: anchors[0],
-      anchors,
-      budget: current?.budget || 0,
-      commissionMode: true,
-      commissionRefresh: Boolean(refreshDecision.shouldRefresh),
-      commissionRefreshReason: refreshDecision.reason || '',
-      commissionPromptText: promptText,
-      commissionAnchor: COMMISSION_PUBLISHER_ANCHOR,
-      statData: statDataNow || null,
-      onActivatedPublishers: list => { STATE.lastActivatedPublishers = list; },
-      onCommissionPromptDelivered: info => {
-        if (info?.refresh) {
-          const regMeta = commissionPoolRegionAndDay(snap);
-          STATE.lastCommissionDelivery = {
-            deliveredAtFloor: liveFloor,
-            targetFloor: nextTargetFloor,
-            reason: info.reason || refreshDecision.reason || '',
-            regionKey: regMeta.regionKey,
-            dayKey: regMeta.dayKey
-          };
-        }
-      }
-    };
-  }
-
-  function setCommissionMaxCountRuntime(rawMax) {
-    const clamped = commissionLedgerClampMax(rawMax, COMMISSION_DEFAULT_MAX);
-    prefsStore.patch({ commissionMax: clamped });
-    chatVars.run(() => {
-      const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-      if (current && typeof current === 'object') {
-        const normalized = normalizeCommissionLedger(current, { maxCount: clamped, occultEnabled: occultEnabled() });
-        h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: { ...normalized, maxCount: clamped } }, { type: 'chat' });
-      }
-    });
-    runtimeReadCache = null;
-    publishApi(['prefs', 'commission', 'tokenBudget']);
-    if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    return domainFrozenDto({
-      ok: true,
-      maxCount: clamped,
-      state: getCommissionStateRuntime()
-    });
-  }
-
   function isNearInspectionPending(name, floor) {
     const target = resolveNearTarget(name);
     if (!target || (floor !== undefined && !validNearCardFloor(Number(floor), journalFloor()))) return false;
@@ -28177,7 +25937,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
         || nearRows(vars).some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)
         || Boolean(rawBookIntent && (rawBookIntent.requestedAtFloor > cutoff || (rawBookIntent.consumedAtFloor != null && rawBookIntent.consumedAtFloor > cutoff)))
-        || commissionLedgerHasStaleFloor(vars[COMMISSION_LEDGER_KEY], cutoff)
         || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
       if (staleHistory) invalidateCreatureFloor(cutoff + 1);
     }
@@ -28345,74 +26104,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       && (commitDelivery || (preSendStamp !== null && preSendStamp !== lastPreSendAudit));
     const { auditDraws, ...snapshot } = computeForMessage(msgId, { statData, auditInjection });
     let snap = snapshot;
-    if (commissionEnabled() && !loadPureChassisMode(h) && !skipCodex && completedAssistant && message && Number.isSafeInteger(msgId) && msgId >= 0) {
-      const rawAiText = String(message.message ?? message.mes ?? '');
-      const maxCountNow = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-      const regMeta = commissionPoolRegionAndDay(snap);
-      const allowOccultNow = occultEnabled();
-      const tagProbe = inspectCommissionOfferText(rawAiText);
-      const delivery = STATE.lastCommissionDelivery;
-      const expectedHere = Boolean(delivery && (delivery.targetFloor === msgId
-        || (Number.isSafeInteger(delivery.deliveredAtFloor) && msgId > delivery.deliveredAtFloor && msgId <= delivery.deliveredAtFloor + 2)));
-      if (expectedHere) STATE.lastCommissionDelivery = null;
-      if (!collect) {
-        if (tagProbe.hasOpenTag || expectedHere) {
-          const failed = recordCommissionRefreshFailure(varsNow()[COMMISSION_LEDGER_KEY], {
-            floor: msgId,
-            code: 'story_not_started',
-            regionKey: regMeta.regionKey,
-            dayKey: regMeta.dayKey,
-            maxCount: maxCountNow
-          });
-          if (failed.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: failed.ledger }, { type: 'chat' });
-            runtimeReadCache = null;
-          }
-        }
-      } else {
-        const parsedOffers = parseCommissionOffersFromText(rawAiText, {
-          floor: msgId,
-          ...regMeta,
-          occultEnabled: allowOccultNow,
-          maxCount: maxCountNow
-        });
-        if (parsedOffers.length) {
-          const enrichedOffers = enrichCommissionOffersWithOriginHints(parsedOffers, {
-            materialCatalog: domains.getCatalog('material'),
-            creatureCatalog: domains.getCatalog('creature'),
-            snapshot: snap,
-            occultEnabled: allowOccultNow,
-            unlockedCreatureIds: new Set(Object.keys(STATE.creature?.unlocked || {}))
-          });
-          const ingested = ingestCommissionOffers(varsNow()[COMMISSION_LEDGER_KEY], enrichedOffers, {
-            floor: msgId,
-            ...regMeta,
-            occultEnabled: allowOccultNow,
-            maxCount: maxCountNow
-          });
-          if (ingested.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: ingested.ledger }, { type: 'chat' });
-            runtimeReadCache = null;
-            presentation.invalidateDisclosure?.();
-          }
-        } else if ((tagProbe.hasOpenTag && !tagProbe.hasClosedTag) || tagProbe.hasClosedTag || expectedHere) {
-          const failCode = (tagProbe.hasOpenTag && !tagProbe.hasClosedTag)
-            ? 'unclosed_tag'
-            : (tagProbe.hasClosedTag ? 'parse_error' : 'missing_offer');
-          const failed = recordCommissionRefreshFailure(varsNow()[COMMISSION_LEDGER_KEY], {
-            floor: msgId,
-            code: failCode,
-            regionKey: regMeta.regionKey,
-            dayKey: regMeta.dayKey,
-            maxCount: maxCountNow
-          });
-          if (failed.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: failed.ledger }, { type: 'chat' });
-            runtimeReadCache = null;
-          }
-        }
-      }
-    }
     let auditReport = null;
     let auditProjection = null;
     const wakeConfig = prefsStore.getWakeQuotaConfig?.();
@@ -28437,7 +26128,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     let renderReceipts = [];
     let deliveredPhenologyBanners = [];
     let deliveredEntries = [];
-    let breakdown, publisherWindow;
+    let breakdown;
     let cueDeliveryIds = [];
     const saved = saveWeatherToChat(h, msgId, snap, null, phenology => {
       if (phenology) nextPhenology = { ...phenology, bannerItems: deliveredPhenologyBanners };
@@ -28468,7 +26159,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       project: (evaluated, prompts) => {
         const computed = coordinator.projectPrompts(turnCtx, snap.environment, evaluated.outputs, evaluated.delivery, prompts);
-        publisherWindow = computed.publisherWindow;
         renderReceipts = computed.receipts;
         const catalogs = w3CatalogMap();
         const cuesDelivered = renderReceipts.filter(row => row.kind === 'cue'
@@ -28518,7 +26208,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
             pureChassisMode: turnCtx.pureChassisMode,
             plantEnabled: matPolicyNow.plantEnabled !== false,
             materialEnabled: matPolicyNow.materialEnabled !== false,
-            commissionEnabled: commissionEnabled(),
             bookEnabled: policyFor('book').enabled !== false
           })
         });
@@ -28534,7 +26223,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (!saved) throw new Error('Could not stage the weather snapshot');
     const glow = stageTurnMemo({ turnCtx, collect, completedAssistant, message, snap, deliveredEntries, msgId });
     // The bridge fills this projection in afterAstariaChatCommit, after stageTurn returns.
-    return { snap, stamp, reduced, breakdown, publisherWindow, auditReport, preSendStamp, floor: msgId, glow,
+    return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId, glow,
       get nextPhenology() { return nextPhenology; } };
   }
 
@@ -28587,7 +26276,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         throw e;
       }
       const { nextPhenology, glow } = turn;
-      STATE.publisherWindow = turn.publisherWindow;
       if (turn.standbySnap) {
         firstInvalidFloor = null;
         clearShareOnSync = false;
@@ -28610,7 +26298,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
         const bridgeSync = await syncBridgeState();
         if (!bridgeSync) return STATE.lastSnapshot;
-        const standbyTopics = ['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'commission', 'tokenBudget', 'pendingNear'];
+        const standbyTopics = ['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear'];
         if (bridgeSync.changed) standbyTopics.push('version');
         publishApi(standbyTopics);
         return turn.standbySnap;
@@ -28636,7 +26324,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       }
       const bridgeSync = await syncBridgeState();
       if (!bridgeSync) return STATE.lastSnapshot;
-      const topics=['snapshot','catalog','pool','codex','memo','bookShop','commission','tokenBudget','pendingNear'];
+      const topics=['snapshot','catalog','pool','codex','memo','bookShop','tokenBudget','pendingNear'];
       if (bridgeSync.changed) topics.push('version');
       if (turn.auditReport) topics.push('debug');
       environment.collectGeoTopics(topics);
@@ -28655,12 +26343,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     }
   }
   if (!deferRuntimeAttachment) attachRuntime();
-  return { astariaApi, publishApi, computeForMessage, journalFloor, resolvePublisherWindow, syncLatest, invalidateCreatureFloor, isUnchangedLatestFloor,
+  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, isUnchangedLatestFloor,
     changeCreatureJournal, attachRuntime,
     operations,
     changeChat() {
-      STATE.lastCommissionDelivery = null;
-      STATE.publisherWindow = null;
       pendingNearDomainCleanup.clear();
       h.clearChatCache?.();
       clearChatCache?.();
@@ -28861,12 +26547,6 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const occultEnabled = resolveOccultSystemEnabled(vars, turnCtx.occultSystemEnabled);
     const metadata = vglDescriptorMetadata(active);
     const nextTurnCues = domainFrozenDto(turnCtx.preparedCues ?? readNextTurnCues(vars, catalogs, createVglRegistry({ metadata })));
-    const acceptedCommissionMaterials = (!turnCtx.pureChassisMode && turnCtx.prefs?.commissionEnabled !== false)
-      ? domainFrozenDto([...getAcceptedCommissionMaterialSet(vars?.[COMMISSION_LEDGER_KEY], { maxFloor: turnCtx.msgId })])
-      : domainFrozenDto([]);
-    const domainTurnCtx = acceptedCommissionMaterials.length
-      ? domainFrozenDto({ ...turnCtx, commissionMaterials: acceptedCommissionMaterials })
-      : turnCtx;
     for (const spec of specs) {
       const catalog = domains.getCatalog(spec.id);
       const policy = policies.get(spec.id);
@@ -28878,7 +26558,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const silent = !activeSet.has(spec);
       if (pressureProviders.length && !silent && (has(spec, 'pressureConsumer') || spec.manifest)) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
-      const args = { turnCtx: domainTurnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
+      const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         ...(pressureProviders.includes(spec) ? { preparedReplay: ensurePressureReplay(spec) } : {}),
         upstream: domainFrozenDto(Object.fromEntries([...(spec.consumes || []),...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
@@ -28931,7 +26611,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       }
       journals[spec.id] = { state:journalState, policy, silent };
     }
-    const delivery = projectTurnDelivery({ turnCtx, history, rawHistory: readWeatherHistory(vars || {}), vars, snapshot, currentEnvView, catalogs, active, policies,
+    const delivery = projectTurnDelivery({ turnCtx, history, rawHistory: readWeatherHistory(vars || {}), snapshot, currentEnvView, catalogs, active, policies,
       outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled });
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
@@ -28940,7 +26620,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     return {outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects),
       diagnostics: domainFrozenDto({ pressureSlotConflicts })};
   }
-  function projectTurnDelivery({ turnCtx, history, rawHistory, vars, snapshot, currentEnvView, catalogs, active, policies,
+  function projectTurnDelivery({ turnCtx, history, rawHistory, snapshot, currentEnvView, catalogs, active, policies,
     outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled }) {
     const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
     const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
@@ -29123,49 +26803,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const splitWire = turnSplitCreatureAndQuestAssistantWire(baseCreatureRaw, questAssistantRaw, creatureYieldRule);
       const nextStagedSig = questAssistantActive && questAssistantRaw ? qaState.signature : '';
       const nextConsumedSig = qaState.rawActive ? consumedQaSig : '';
-      const commissionEnabledNow = turnCtx.prefs?.commissionEnabled !== false;
-      const commissionMaxNow = turnCtx.prefs?.commissionMax ?? 3;
-      const nextTargetFloor = turnCtx.isCompletedAssistant
-        ? (Number.isSafeInteger(turnCtx.msgId) ? turnCtx.msgId + 2 : 1)
-        : (Number.isSafeInteger(turnCtx.msgId) ? turnCtx.msgId + 1 : 1);
-      const commissionRefreshDecision = evaluateCommissionRefreshNeed({
-        ledger: vars?.[COMMISSION_LEDGER_KEY],
-        snapshot: { ...snapshot, environment: currentEnvView },
-        commissionEnabled: commissionEnabledNow,
-        pureChassisMode: Boolean(turnCtx.pureChassisMode),
-        maxCount: commissionMaxNow,
-        targetFloor: nextTargetFloor
-      });
-      const commissionMatPool = commissionRefreshDecision.shouldRefresh
-        ? buildCommissionMaterialPool({
-            materialCatalog: catalogs[resourceId || 'material'] || domains.getCatalog('material'),
-            creatureCatalog: catalogs[monsterId || 'creature'] || domains.getCatalog('creature'),
-            snapshot: { ...snapshot, environment: currentEnvView },
-            occultEnabled
-          })
-        : null;
-      const commissionPromptText = commissionEnabledNow
-        ? buildCommissionPromptBlock({
-            ledger: vars?.[COMMISSION_LEDGER_KEY],
-            snapshot: { ...snapshot, environment: currentEnvView },
-            materialPool: commissionMatPool,
-            refreshDecision: commissionRefreshDecision,
-            occultEnabled,
-            preferredTrades: turnCtx.prefs?.commissionTrades,
-            seed: snapshot.seed || turnCtx.seed || ''
-          })
-        : '';
       // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
-      // Commission prompts ride on publisherWindow -> GENERATE_AFTER_DATA so VGL wires stay pure.
       delivery = domainFrozenDto({
         ...virtual,
         ...splitWire,
-        commissionMode: commissionEnabledNow,
-        commissionTargetFloor: nextTargetFloor,
-        commissionRefresh: Boolean(commissionRefreshDecision.shouldRefresh),
-        commissionRefreshReason: commissionRefreshDecision.reason || '',
-        commissionPromptText,
-        commissionPublisherAnchor: COMMISSION_PUBLISHER_ANCHOR,
         questAssistantActive: Boolean(questAssistantActive && questAssistantRaw),
         questAssistantSignature: nextStagedSig,
         questAssistantLedger: { stagedSig: nextStagedSig, consumedSig: nextConsumedSig },
@@ -29548,7 +27189,6 @@ function createInitialUiState(defaultBracket) {
     materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
-    commissionEnabled: true, commissionMax: 3, commissionTrades: ['forging', 'alchemy', 'cooking', 'tailoring'],
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, covenantSignedVersion: '', wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
     modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
@@ -29577,7 +27217,7 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
-    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned', 'codexHeroSeen', 'commissionEnabled']) {
+    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned', 'codexHeroSeen']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
     try {
@@ -29706,11 +27346,6 @@ function loadUiPrefs(host, UI, helpers) {
       };
     }
     if (Number.isFinite(o.textFloatFontSize)) UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round(o.textFloatFontSize)));
-    if (Number.isFinite(o.commissionMax)) UI.commissionMax = Math.max(1, Math.min(6, Math.round(o.commissionMax)));
-    if (Array.isArray(o.commissionTrades)) {
-      const validTrades = ['forging', 'alchemy', 'cooking', 'tailoring'].filter(t => o.commissionTrades.includes(t));
-      if (validTrades.length) UI.commissionTrades = validTrades;
-    }
     if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
     if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim() && helpers && typeof helpers.parseBracketPair === 'function') {
       UI.weatherBracket = helpers.parseBracketPair(o.weatherBracket).raw;
@@ -29740,8 +27375,8 @@ function saveUiPrefs(host, UI) {
     // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文偏好。
     let disclosure = {};
     try {
-      const { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax, commissionTrades } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
-      disclosure = { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax, commissionTrades };
+      const { disclosureCardsEnabled, disclosureCardsMax } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
+      disclosure = { disclosureCardsEnabled, disclosureCardsMax };
     } catch { /* 损坏的旧布局不阻止写入 */ }
     st.setItem(PREFS_KEY, JSON.stringify({
       ...disclosure,
@@ -29778,23 +27413,6 @@ function saveUiPrefs(host, UI) {
   } catch (e) { /* ignore */ }
 }
 
-
-function uiResolveCommissionEnabled(api, opts, UI) {
-  try {
-    if (typeof api?.commission?.getState === 'function') {
-      const st = api.commission.getState();
-      if (st && typeof st.enabled === 'boolean') return st.enabled;
-    }
-    const store = api && api.store;
-    if (store && typeof store.getPrefs === 'function') {
-      const p = store.getPrefs();
-      if (p && typeof p.commissionEnabled === 'boolean') return p.commissionEnabled;
-    }
-    if (opts && typeof opts.getCommissionEnabled === 'function') return opts.getCommissionEnabled() !== false;
-    if (UI && typeof UI.commissionEnabled === 'boolean') return UI.commissionEnabled;
-  } catch (e) { /* ignore */ }
-  return true;
-}
 
 function uiResolveOccultSystemEnabled(codex, api, opts) {
   if (codex && typeof codex.occultEnabled === 'boolean') return codex.occultEnabled;
@@ -34242,7 +31860,7 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-mod-desc { overflow-wrap: anywhere; }
       #__aw_codex_modal__ label { color: var(--aw-book-muted); margin: 0; }
       #__aw_codex_modal__ summary { color: var(--aw-book-ink); }
-      /* 宿主 details/summary 全局边框隔离：仅清掉无设计边框的折叠壳，保留 .aw-resource-geo-details / .aw-dev-rule-box / 行内边框与委托折页标题分隔线 */
+      /* 宿主 details/summary 全局边框隔离：仅清掉无设计边框的折叠壳，保留 .aw-resource-geo-details / .aw-dev-rule-box 与行内设计边框 */
       #__aw_codex_modal__ :is(.aw-mod-details, .aw-mf-fold) { border: 0; box-shadow: none; }
       #__aw_codex_modal__ details[open] > summary { border-bottom: 0; }
       #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
@@ -34289,13 +31907,6 @@ function getAwCodexCss() {
         color: #5b338a;
       }
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
-      [data-aw-codex-domain="commission"] :is(.aw-codex-resize-edge--e, .aw-codex-resize-edge--ne, .aw-codex-resize-edge--se) { right: 0; }
-      [data-aw-comm-status] :is(.aw-codex-detail-head, .aw-codex-detail-chips) { margin-inline: 0; padding-inline: 0; }
-      .aw-comm-tendency-bar { display: flex; align-items: center; gap: 3px; width: 100%; min-width: 0; flex-wrap: nowrap; }
-      .aw-comm-tendency-btn { display: inline-flex; align-items: center; gap: 2px; padding: 2px 5px; font-size: calc(11px * var(--aw-font-scale, 1)); flex: 0 1 auto; min-width: 0; white-space: nowrap; }
-      .aw-comm-view-select { margin-left: auto; max-width: 82px; min-width: 0; padding: 2px 4px; font-size: calc(11px * var(--aw-font-scale, 1)); }
-      .aw-comm-pending-pill { border-color: color-mix(in srgb, var(--aw-book-brass, #9a7438) 45%, transparent); color: var(--aw-book-brass, #9a7438); font-weight: 600; }
-      .aw-comm-pending-pill--warn { border-style: dashed; }
       .aw-codex-detail-head {
         position: sticky; top: -14px; z-index: 15;
         margin: -6px -4px 0; padding: 8px 4px 6px;
@@ -34638,90 +32249,6 @@ function getAwCodexCss() {
         padding: 8px 10px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
-      #__aw_codex_modal__ [data-aw-comm-status] details {
-        margin-inline: 0; box-shadow: none;
-      }
-      #__aw_codex_modal__ [data-aw-comm-status] .aw-lore-sec {
-        background: transparent;
-        border-color: color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
-        overflow-wrap: anywhere; line-height: 1.7;
-      }
-      #__aw_codex_modal__ .aw-codex-reader--minimal [data-aw-comm-status] :is(.aw-lore-sec, .aw-lore-meta) {
-        background: none; border: 0; padding-inline: 0;
-      }
-      #__aw_codex_modal__ .aw-comm-refresh-alert {
-        margin: 8px 0 0; padding: 6px 9px; border-radius: 7px;
-        border: 1px dashed color-mix(in srgb, var(--aw-book-brass, #9a7438) 34%, transparent);
-        background: color-mix(in srgb, var(--aw-book-brass, #9a7438) 7%, transparent);
-        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.62; color: var(--aw-book-ink);
-        display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere;
-      }
-      #__aw_codex_modal__ .aw-comm-paper-meta {
-        font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.65; overflow-wrap: anywhere;
-      }
-      #__aw_codex_modal__ .aw-comm-paper-meta b {
-        color: var(--theme-text-secondary, var(--aw-book-muted, #6f5d47)); font-weight: 600;
-      }
-      #__aw_codex_modal__ [data-aw-comm-status] summary {
-        list-style: none; cursor: pointer; user-select: none;
-        display: flex; align-items: center; gap: 6px;
-        margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none;
-      }
-      #__aw_codex_modal__ [data-aw-comm-status] summary::-webkit-details-marker { display: none; }
-      #__aw_codex_modal__ [data-aw-comm-status] summary::marker { content: ''; }
-      #__aw_codex_modal__ [data-aw-comm-status] summary::after {
-        content: '▾'; margin-left: auto; flex: 0 0 auto;
-        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1;
-        color: var(--aw-book-brass, #9a7438); opacity: 0.72;
-        transition: transform 150ms ease;
-      }
-      #__aw_codex_modal__ [data-aw-comm-status] details[open] > summary::after { transform: rotate(180deg); }
-      #__aw_codex_modal__ .aw-comm-fold:not([open]) > .aw-comm-fold-body,
-      #__aw_codex_modal__ .aw-comm-mat-item:not([open]) > .aw-comm-mat-body { display: none; }
-      #__aw_codex_modal__ .aw-comm-fold-sum,
-      #__aw_codex_modal__ .aw-comm-sec-h {
-        font-family: "Noto Serif SC", "Microsoft YaHei", serif;
-        font-size: calc(11.5px * var(--aw-font-scale, 1)); font-weight: 800; letter-spacing: 0.04em;
-        color: var(--theme-primary-bg, var(--aw-book-brass, #9a7438));
-      }
-      #__aw_codex_modal__ .aw-comm-fold[open] > .aw-comm-fold-sum,
-      #__aw_codex_modal__ .aw-comm-sec-h {
-        margin-bottom: 6px; padding-bottom: 4px;
-        border-bottom: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 24%, transparent);
-      }
-      #__aw_codex_modal__ .aw-comm-extra-req { margin-top: 5px; }
-      #__aw_codex_modal__ .aw-comm-occult-note {
-        margin-top: 7px; padding: 6px 9px; border-radius: 6px;
-        background: color-mix(in srgb, var(--aw-book-brass, #9a7438) 7%, transparent);
-        border: 1px dashed color-mix(in srgb, var(--aw-book-brass, #9a7438) 24%, transparent);
-        border-left: 2px solid color-mix(in srgb, var(--aw-book-brass, #9a7438) 56%, transparent);
-        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.66; overflow-wrap: anywhere;
-      }
-      #__aw_codex_modal__ .aw-comm-occult-note > b {
-        color: var(--theme-primary-bg, var(--aw-book-brass, #9a7438)); font-weight: 700;
-      }
-      #__aw_codex_modal__ .aw-comm-mats-list { display: flex; flex-direction: column; gap: 7px; }
-      #__aw_codex_modal__ .aw-comm-mat-item {
-        padding: 2px 0 7px 10px; border-radius: 0;
-        border: 0;
-        border-left: 2px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 48%, transparent);
-        border-bottom: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
-        background: transparent; overflow-wrap: anywhere;
-      }
-      #__aw_codex_modal__ .aw-comm-mat-item:last-child { border-bottom: 0; padding-bottom: 2px; }
-      #__aw_codex_modal__ .aw-comm-mat-sum {
-        font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.45;
-        color: var(--theme-text-secondary, var(--aw-book-muted, #6f5d47));
-      }
-      #__aw_codex_modal__ .aw-comm-mat-sum > .aw-icon-svg { color: var(--aw-book-brass, #9a7438); flex: 0 0 auto; }
-      #__aw_codex_modal__ .aw-comm-mat-name { min-width: 0; }
-      #__aw_codex_modal__ .aw-comm-mat-body { margin-top: 4px; font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; }
-      #__aw_codex_modal__ .aw-comm-mat-origin {
-        margin-top: 4px; padding-top: 3px;
-        border-top: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 22%, transparent);
-        font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); line-height: 1.58; overflow-wrap: anywhere;
-      }
-      #__aw_codex_modal__ .aw-comm-mat-actions { margin-top: 5px; display: flex; align-items: center; }
       .aw-codex-img-box {
         margin-top: 8px;
         display: flex;
@@ -42536,23 +40063,6 @@ function bindMasterFrequency(root, { UI, store, write, refresh, isActive }) {
       ev.stopPropagation();
       const patch = { [key]: Number(input.value) };
       return commit(() => display ? store.patchPrefs(patch) : write(patch), display);
-    };
-  });
-}
-
-function renderCommissionLimit(max) {
-  return `<span class="aw-mage-grp" role="group" aria-label="每轮委托上限">上限
-    <button type="button" class="aw-mini-step" data-aw-commission-max="${max - 1}"${max <= 1 ? ' disabled' : ''} aria-label="减少委托上限">−</button>
-    <b data-aw-commission-max-val="1">${esc(max)}</b>
-    <button type="button" class="aw-mini-step" data-aw-commission-max="${max + 1}"${max >= 6 ? ' disabled' : ''} aria-label="增加委托上限">+</button></span>`;
-}
-
-function bindCommissionLimit(root, setMax) {
-  root.querySelectorAll('[data-aw-commission-max]').forEach(btn => {
-    btn.onclick = ev => {
-      ev.stopPropagation();
-      const value = Number(btn.getAttribute('data-aw-commission-max'));
-      if (!btn.disabled && Number.isInteger(value) && value >= 1 && value <= 6) return setMax(value);
     };
   });
 }
@@ -58472,7 +55982,7 @@ function createPhenologyCodexPage(ctx) {
 }
 
 // ---- ui/units/bookTagDomUnit.js ----
-const BOOK_TAG_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|commission_offer|commission_prompt|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|commission_offer|commission_prompt|script|style)\s*>|&lt;(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|commission_offer|commission_prompt|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|commission_offer|commission_prompt|script|style)\s*&gt;/gi;
+const BOOK_TAG_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
 
 function bookTagCleanText(raw) {
   return String(raw || '')
@@ -58967,45 +56477,6 @@ function bookTagCleanResidualsInDom(mesText, tags, {
     }
   }
   return inserted;
-}
-
-// 在流式保护之后调用。只裁剪协议文本，不替换宿主段落、卡片或 iframe。
-function stripCommissionOfferDomResiduals(mesText, { isNodeSkipped } = {}) {
-  if (!mesText) return false;
-  let changed = false;
-  let inside = false;
-  const marker = /(?:<|&lt;)(\/?)commission_(?:offer|prompt)\b[^>]*?(?:>|&gt;)/gi;
-  function visit(node) {
-    if (node.nodeType === 3) {
-      const text = node.nodeValue || '';
-      if (!inside && !/commission_/i.test(text)) return;
-      let keep = '', start = 0;
-      for (const match of text.matchAll(marker)) {
-        if (!inside) keep += text.slice(start, match.index);
-        inside = !match[1];
-        start = match.index + match[0].length;
-      }
-      if (!inside) keep += text.slice(start);
-      if (keep === text) return;
-      if (keep) node.nodeValue = keep;
-      else bookTagRemoveDomNode(node);
-      changed = true;
-      return;
-    }
-    if (node.nodeType !== 1 || isNodeSkipped?.(node, mesText)) return;
-    if (/^commission_(offer|prompt)$/i.test(node.tagName)) {
-      if (!node.querySelector?.('iframe, .TH-render, .TH-collapse-code-block-button, pre, code')) {
-        bookTagRemoveDomNode(node);
-        changed = true;
-      }
-      return;
-    }
-    const children = Array.from(node.childNodes || []);
-    for (const child of children) visit(child);
-    if (children.length && !node.childNodes.length && /^(P|DIV|SPAN|LI)$/i.test(node.tagName)) bookTagRemoveDomNode(node);
-  }
-  for (const child of Array.from(mesText.childNodes || [])) visit(child);
-  return changed;
 }
 
 // ---- ui/units/bookShelfCardUnit.js ----
@@ -61486,7 +58957,7 @@ function createMasterControlCodexPage(ctx) {
   function ensureMasterStoreSubscription(store) {
     if (c.storeDrivesMaster || destroyed || _storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
     try {
-      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'commission', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
+      _storeUnsubscribe = store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'pool', 'codex', 'bookShop', 'memo', 'tokenBudget', 'pendingNear', 'geo', 'version'], () => {
         const UI = getUI();
         if (UI && UI.codexOpen && UI.codexDomain === 'master') {
           renderMaster(true);
@@ -61643,10 +59114,6 @@ function createMasterControlCodexPage(ctx) {
     const frequency = summary?.config || readFrequencyConfig(store, opts);
     const wakeQuota = summary?.quota || readWakeQuotaConfig(store);
     const prefs = store.getPrefs?.() || {};
-    const commissionEnabled = uiResolveCommissionEnabled(opts.api, opts, UI);
-    const commissionMax = Number.isFinite(Number(prefs.commissionMax ?? UI.commissionMax))
-      ? Math.max(1, Math.min(6, Math.round(Number(prefs.commissionMax ?? UI.commissionMax))))
-      : 3;
     const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen,
       frequency, summary?.lastEvaluation, prefs.disclosureCardsEnabled, prefs.disclosureCardsMax]);
     const debugLogEnabled = readDebugLogEnabled(store, opts);
@@ -61663,8 +59130,7 @@ function createMasterControlCodexPage(ctx) {
       ['plant', '植物', domainEnabled('plant')],
       ['phenology', '现象', domainEnabled('phenology')],
       ['material', '材料', domainEnabled('material')],
-      ['book', '书籍', domainEnabled('book')],
-      ['commission', '委托', Boolean(commissionEnabled)]
+      ['book', '书籍', domainEnabled('book')]
     ];
     const moduleState = {
       weather: domainToggleDefs[0][2],
@@ -61672,8 +59138,7 @@ function createMasterControlCodexPage(ctx) {
       plant: domainToggleDefs[2][2],
       phenology: domainToggleDefs[3][2],
       material: domainToggleDefs[4][2],
-      book: domainToggleDefs[5][2],
-      commission: domainToggleDefs[6][2]
+      book: domainToggleDefs[5][2]
     };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
@@ -61682,7 +59147,7 @@ function createMasterControlCodexPage(ctx) {
     const wbRep = verState.wbReport || opts.wbReport || {};
     const wbUpdateHint = verState.worldbookUpdateHint || wbRep.legacyUpgradeHint || '';
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState || ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${wbUpdateHint}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${commissionEnabled}|${commissionMax}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
@@ -61696,19 +59161,15 @@ function createMasterControlCodexPage(ctx) {
       snapshot: store.getSnapshot?.() || UI.snapshot,
       canReset: typeof store.resetTriggerFrequencyConfig === 'function' });
 
-    const canToggleDomain = id => id === 'commission'
-      ? Boolean(typeof opts.api?.commission?.setEnabled === 'function' || typeof opts.api?.store?.patchPrefs === 'function' || typeof opts.onModulePrefsChanged === 'function' || typeof c.savePrefs === 'function')
-      : (typeof opts.api?.pool?.setDomainEnabled === 'function' || (id === 'creature' && typeof opts.setCreatureEnabled === 'function'));
+    const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
+      || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
     const domainButtonsHtml = domainToggleDefs.map(([id, label, on]) => {
       const enabled = on === true;
       const available = on != null && canToggleDomain(id);
       const tip = id === 'weather'
         ? (enabled ? '点击关闭天象扩展（保留基础天气预报，仅关闭特殊天象与偶遇注入）' : '点击恢复天象扩展与右侧书签')
-        : id === 'commission'
-          ? (enabled ? '点击关闭「工坊生产委托」并隐藏右侧书签与委托刷新注入' : '点击开启「工坊生产委托」并恢复右侧委托页签')
-          : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
-      const extraAttr = id === 'commission' ? ' data-aw-commission-toggle="1"' : '';
-      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}"${extraAttr} data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
+        : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
+      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}" data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
     }).join('');
     const closedDomainLabels = domainToggleDefs.filter(([, , on]) => on === false).map(([, label]) => label);
     const domainToggleHint = moduleState.weather === false
@@ -61730,10 +59191,6 @@ function createMasterControlCodexPage(ctx) {
         <span class="aw-mod-name">图鉴启用</span>
         <span style="display:inline-flex;gap:4px;flex-wrap:wrap" data-aw-domain-toggle-group="1">${domainButtonsHtml}</span>
         <span class="aw-mod-desc" data-aw-domain-toggle-status="1">${esc(domainStatusSummary)}</span>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" data-aw-commission-master-row="1">
-        <span class="aw-mod-desc">工坊生产委托：开启后显示「委托」书签页，按需随轮生成委托并临时公开需求素材定义。</span>
-        ${renderCommissionLimit(commissionMax)}
       </div>
       <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
     </div>`;
@@ -62018,17 +59475,6 @@ function createMasterControlCodexPage(ctx) {
     restoreMasterState();
     const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
-
-
-    bindCommissionLimit(mp, async next => {
-      UI.commissionMax = next;
-      savePrefs();
-      if (typeof opts.api?.commission?.setMaxCount === 'function') await opts.api.commission.setMaxCount(next);
-      else await patchSharedPrefs({ commissionMax: next });
-      if (!isActive(shell)) return;
-      renderAll(true);
-      renderMaster(true);
-    });
 
     const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');
     if (fbookResetBtn) {
@@ -62805,26 +60251,6 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
-        if (k === 'commission') {
-          btn.disabled = true;
-          const nextOn = !uiResolveCommissionEnabled(opts.api, opts, UI);
-          UI.commissionEnabled = nextOn;
-          savePrefs();
-          const setCommP = typeof opts.api?.commission?.setEnabled === 'function'
-            ? opts.api.commission.setEnabled(nextOn)
-            : patchSharedPrefs({ commissionEnabled: nextOn });
-          Promise.resolve(setCommP).then(() => {
-            if (!isActiveContinuation()) return;
-            if (c.pageRegistry && typeof c.pageRegistry.syncActiveShell === 'function') {
-              c.pageRegistry.syncActiveShell(false);
-            }
-            renderAll(true);
-            renderMaster(true);
-          }).catch(() => {}).finally(() => {
-            if (isActiveContinuation()) btn.disabled = false;
-          });
-          return;
-        }
         if (k === 'weather' || k === 'creature' || k === 'plant' || k === 'phenology' || k === 'material' || k === 'book') {
           btn.disabled = true;
           const domain = k;
@@ -62909,245 +60335,6 @@ function createMasterControlCodexPage(ctx) {
   };
 }
 
-// ---- ui/pages/commissionCodexPage.js ----
-const COMMISSION_PAGE_ICONS = Object.freeze({
-  forging: 'hammer_pick', alchemy: 'material_crystal', cooking: 'stk_campfire', tailoring: 'stk_ribbon', occult: 'occult_sigil'
-});
-const COMMISSION_PAGE_TRADES = Object.freeze([
-  ['forging', '锻造'],
-  ['alchemy', '炼金'],
-  ['cooking', '烹饪'],
-  ['tailoring', '裁缝']
-]);
-const COMMISSION_PAGE_GROUPS = [['available', '待接取'], ['accepted', '已接取'], ['abandoned', '已放弃 / 忽略']];
-
-function commissionPageActiveTrades(board, ctx) {
-  const raw = Array.isArray(board?.trades) && board.trades.length
-    ? board.trades
-    : (Array.isArray(ctx?.UI?.commissionTrades) ? ctx.UI.commissionTrades : []);
-  const valid = COMMISSION_PAGE_TRADES.map(([id]) => id).filter(id => raw.includes(id));
-  return valid.length ? valid : COMMISSION_PAGE_TRADES.map(([id]) => id);
-}
-
-function commissionPageContext(liveCtx, state) {
-  const { opts } = liveCtx;
-  const board = opts.api.commission.getState();
-  const activeTrades = commissionPageActiveTrades(board, liveCtx);
-  const query = String(state.search || '').trim().toLowerCase();
-  const viewTrade = String(state.filterValues?.viewTrade || 'all');
-  const items = [...(board.availableItems || []), ...(board.acceptedItems || []), ...(board.abandonedItems || []).slice().reverse()];
-  const rows = items.filter(item => {
-    if (viewTrade !== 'all') {
-      if (viewTrade === 'occult') {
-        if (!item.occult && item.trade !== 'occult') return false;
-      } else if (item.trade !== viewTrade) {
-        return false;
-      }
-    }
-    if (!query) return true;
-    return [item.title, item.publisher, item.tradeLabel, item.grade && `${item.grade}级`, item.target, item.pickup, ...(item.materials || [])]
-      .some(value => String(value || '').toLowerCase().includes(query));
-  });
-  const selected = rows.find(item => item.id === state.selectedId) || rows[0];
-  state.selectedId = selected?.id || '';
-  const empty = items.length ? '没有匹配的委托。' : board.standby ? '进入世界并同步时间、地点后再来查看。'
-    : board.lastRefreshStatus === 'failed' && board.lastRefreshNote ? `${board.lastRefreshNote}（可点击右上角「下轮刷新」重新预约）`
-      : (board.pendingRefresh || board.needsRefresh) ? '待刷新：将在下一轮正文生成时顺带刷新委托。' : '暂无委托，可预约下轮刷新。';
-  return { board, activeTrades, viewTrade, rows, selected, empty };
-}
-
-function commissionPageRenderFilterBar({ board, activeTrades, viewTrade }) {
-  const allOn = activeTrades.length === COMMISSION_PAGE_TRADES.length;
-  const chips = COMMISSION_PAGE_TRADES.map(([id, label]) => {
-    const on = activeTrades.includes(id);
-    const tip = allOn
-      ? `出单倾向：已开启「${label}」（当前四工种均衡；点击可切换倾向）`
-      : (on ? `出单倾向：已勾选「${label}」` : `出单倾向：点击纳入「${label}」`);
-    return `<button type="button" class="aw-chip aw-comm-tendency-btn${on ? ' aw-chip--on' : ''}" data-aw-comm-tendency="${id}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}">${renderUiIcon(COMMISSION_PAGE_ICONS[id], 12)}<span>${esc(label)}</span></button>`;
-  }).join('');
-  const viewOpts = [
-    ['all', '全部'],
-    ...COMMISSION_PAGE_TRADES,
-    ...(board?.occultEnabled ? [['occult', '神秘学']] : [])
-  ].map(([val, lbl]) => `<option value="${esc(val)}"${viewTrade === val ? ' selected' : ''}>${esc(lbl)}</option>`).join('');
-  return `<div class="aw-comm-tendency-bar" data-aw-comm-tendency-bar="1">${chips}<select class="aw-chip aw-comm-view-select" data-aw-comm-view-trade="1" aria-label="按工种筛选委托列表" title="按工种筛选当前委托列表">${viewOpts}</select></div>`;
-}
-
-function commissionPageDirectory({ board, rows, empty }) {
-  const groups = COMMISSION_PAGE_GROUPS.map(([id, label]) => ({
-    id, label,
-    items: rows.filter(item => item.status === id).map(item => ({
-      id: item.id,
-      title: item.title,
-      subtitle: [
-        item.grade ? `${item.grade}级` : '',
-        item.tradeLabel,
-        (item.occult && board?.occultEnabled && item.trade !== 'occult') ? '神秘学' : '',
-        item.publisher
-      ].filter(Boolean).join(' · '),
-      iconHtml: renderUiIcon(COMMISSION_PAGE_ICONS[item.occult && board?.occultEnabled ? 'occult' : item.trade] || 'stk_scroll', 16)
-    }))
-  })).filter(group => group.items.length);
-  return { groups, mode: 'grouped-tree', skipAutoSort: true, emptyText: empty, pickAttrName: 'data-aw-comm-pick' };
-}
-
-function commissionPageMaterials(item, api) {
-  const specs = item.materialSpecs?.length ? item.materialSpecs : (item.materials || []).map(name => ({ name }));
-  if (!specs.length) return '';
-  // 每次只读当前委托的一份索引；不从未公开的档案字段推导定义。
-  const rows = api.codex?.getDisclosureIndex?.()?.rows || [];
-  return specs.map(({ name, qty, originHint }) => {
-    const row = rows.find(r => (r.kind === 'plant' || r.kind === 'material') && (r.name === name || r.entry?.aliases?.includes(name)));
-    const definition = (row?.commissionPublic && row.commissionDefinition) || (row?.unlocked && row.brief);
-    const jump = definition && !String(row.entryId).startsWith('commission_drop:') && api.pool?.isDomainEnabled?.(row.kind) !== false;
-    const link = jump ? `<div class="aw-comm-mat-actions"><button type="button" class="aw-chip" data-aw-comm-jump="${esc(row.name)}" data-kind="${row.kind}">查阅图鉴</button></div>` : '';
-    const originLine = originHint ? `<div class="aw-comm-mat-origin" data-aw-comm-mat-origin="1">渠道提示：${esc(originHint)}</div>` : '';
-    const fallbackText = row ? '???' : '常规生活辅料，可于当地工坊或市集筹措。';
-    const safeOriginLine = (!row || definition) ? originLine : '';
-    return `<details open class="aw-comm-mat-item" data-aw-comm-mat><summary class="aw-comm-mat-sum">${renderUiIcon(row?.kind === 'plant' ? 'plant_sprout' : 'material_crystal', 13)}<span class="aw-comm-mat-name">${esc(name)}${qty ? ` × ${esc(qty)}` : ''}</span></summary>`
-      + `<div class="aw-comm-mat-body"><div class="aw-lore-txt">${esc(definition || fallbackText)}</div>${safeOriginLine}${link}</div></details>`;
-  }).join('');
-}
-
-function commissionPageRefreshAlert(board) {
-  if (board?.lastRefreshStatus !== 'failed' || !board?.lastRefreshNote) return '';
-  return `<div class="aw-comm-refresh-alert" data-aw-comm-refresh-note="1">${renderUiIcon('stk_scroll', 13)}<span>${esc(board.lastRefreshNote)}</span></div>`;
-}
-
-function commissionPageArticle({ board, selected: item, empty }, _state, ctx) {
-  const base = { hideEditBtn: true, cueBtnHtml: '', skipDefaultDetailBindings: true };
-  const alertHtml = commissionPageRefreshAlert(board);
-  if (!item) return { ...base, emptyHtml: `${alertHtml}<div class="aw-empty">${esc(empty)}</div>` };
-  const api = ctx.opts.api;
-  const available = item.status === 'available';
-  const active = available || item.status === 'accepted';
-  const status = active ? (available ? '待接取' : '已接取') : (item.ignored ? '已忽略' : '已放弃');
-  const actions = active ? `${available ? '<button type="button" class="aw-chip aw-chip--on" data-aw-comm-accept>接取委托</button>' : ''}`
-    + `<button type="button" class="aw-chip" data-aw-comm-abandon>${available ? '忽略' : '放弃委托'}</button>` : '';
-
-  // 克制胶囊 <= 4 枚（状态 / 等级 / 工种 / 可选神秘学）
-  const pills = [
-    `<span class="aw-tag-pill">${esc(status)}</span>`,
-    item.grade ? `<span class="aw-tag-pill" data-aw-comm-grade="${esc(item.grade)}">${esc(item.grade)}级委托</span>` : '',
-    item.tradeLabel ? `<span class="aw-tag-pill">${esc(item.tradeLabel)}</span>` : '',
-    (item.occult && board?.occultEnabled && item.trade !== 'occult') ? '<span class="aw-tag-pill" data-aw-comm-occult="1">神秘学定性</span>' : ''
-  ].filter(Boolean).slice(0, 4).join('');
-
-  const metaLines = [
-    item.publisher ? `<div><b>委托人：</b>${esc(item.publisher)}</div>` : '',
-    (item.target && item.target !== item.title) ? `<div><b>交付目标：</b>${esc(item.target)}</div>` : '',
-    item.reward ? `<div><b>约定报酬：</b>${esc(item.reward)}</div>` : '',
-    item.pickup ? `<div data-aw-comm-pickup="1"><b>领取方式：</b>${esc(item.pickup)}</div>` : ''
-  ].filter(Boolean).join('');
-
-  const reasonText = String(item.reason || item.summary || '').trim();
-  const extraReqText = (item.summary && item.reason && item.summary.trim() !== item.reason.trim())
-    ? `<div class="aw-lore-txt aw-comm-extra-req">${esc(item.summary)}</div>`
-    : '';
-  const occultHtml = (item.occult && board?.occultEnabled && item.occultTrait)
-    ? `<div class="aw-comm-occult-note" data-aw-comm-occult-trait="1"><b>神秘学定性约束：</b>${esc(item.occultTrait)}</div>`
-    : '';
-  const hasPerSpecOrigin = Array.isArray(item.materialSpecs) && item.materialSpecs.some(s => s?.originHint);
-  const overallOriginHtml = (!hasPerSpecOrigin && item.originHint)
-    ? `<div class="aw-comm-occult-note" data-aw-comm-origin-hint="1"><b>产地与获取渠道：</b>${esc(item.originHint)}</div>`
-    : '';
-
-  return {
-    ...base,
-    title: item.title,
-    badge: status,
-    tagPillsHtml: pills,
-    extraChipHtml: actions,
-    rootAttrs: `data-aw-comm-status="${esc(item.status)}"`,
-    summaryHtml: `${alertHtml}${metaLines ? `<div class="aw-lore-meta aw-comm-paper-meta">${metaLines}</div>` : ''}`,
-    dossierHtml: `<details open class="aw-lore-sec aw-comm-fold" data-aw-comm-detail><summary class="aw-comm-fold-sum"><span>委托缘由与要求</span></summary><div class="aw-comm-fold-body"><div class="aw-lore-txt">${esc(reasonText)}</div>${extraReqText}${occultHtml}${overallOriginHtml}</div></details>`
-      + ((item.materials && item.materials.length) ? `<section class="aw-lore-sec aw-comm-mats-sec"><div class="aw-comm-sec-h">需求素材与渠道</div><div class="aw-comm-mats-list">${commissionPageMaterials(item, api)}</div></section>` : ''),
-    afterMount(reader) {
-      const accept = reader.querySelector('[data-aw-comm-accept]');
-      const abandon = reader.querySelector('[data-aw-comm-abandon]');
-      if (accept) accept.onclick = () => api.commission.acceptCommission(item.id);
-      if (abandon) abandon.onclick = () => api.commission.abandonCommission(item.id);
-      reader.querySelectorAll('[data-aw-comm-jump]').forEach(btn => {
-        btn.onclick = () => ctx.pageRegistry.openCodexForTerm(btn.getAttribute('data-aw-comm-jump'), btn.getAttribute('data-kind') === 'plant' ? 'creature' : 'material');
-      });
-    }
-  };
-}
-
-function createCommissionCodexPage() {
-  return {
-    id: 'commission', label: '委托', title: '工坊委托', order: 46, capabilities: ['codex', 'search'],
-    isVisible({ opts }) {
-      const api = opts?.api;
-      if (!api?.commission?.getState) return false;
-      const prefs = api.store?.getPrefs?.();
-      if (typeof prefs?.commissionEnabled === 'boolean' && api.store?.getPureChassisMode) {
-        return prefs.commissionEnabled && !api.store.getPureChassisMode();
-      }
-      const board = api.commission.getState();
-      return board.enabled && !board.pureChassisMode;
-    },
-    resolveContext: commissionPageContext,
-    units: {
-      header: ({ board }, _state, { opts }) => {
-        const failed = board.lastRefreshStatus === 'failed';
-        const showPending = Boolean(board.pendingRefresh || board.needsRefresh || failed);
-        const pendingTitle = failed && board.lastRefreshNote
-          ? board.lastRefreshNote
-          : (board.pendingRefresh ? '已手动预约下一轮正文生成时刷新委托' : '存在待刷新或补位委托，将在下一轮正文生成时刷新');
-        const pendingBadge = showPending
-          ? ` <span class="aw-tag-pill aw-comm-pending-pill${failed ? ' aw-comm-pending-pill--warn' : ''}" data-aw-comm-pending-badge="1" title="${esc(pendingTitle)}">待刷新</span>`
-          : '';
-        return {
-          titleHtml: `<div class="aw-card-title">${renderUiIcon('stk_scroll', 16)} 工坊委托 <span class="aw-note-muted">${esc(board.regionLabel)}</span>${pendingBadge} ${renderCommissionLimit(board.maxCount)}</div>`,
-          actions: [{ label: board.pendingRefresh ? '取消预约' : '下轮刷新', active: board.pendingRefresh,
-            title: board.pendingRefresh ? '已预约下轮刷新，点击取消' : '预约在下一轮正文生成时刷新委托',
-            onClick: () => board.pendingRefresh ? opts.api.commission.cancelManualRefresh() : opts.api.commission.requestManualRefresh() }],
-          afterUpdate: shell => bindCommissionLimit(shell.headDiv, value => opts.api.commission.setMaxCount(value))
-        };
-      },
-      filters: (derived, pageState, liveCtx) => ({
-        sort: false,
-        filterKey: `commission|${derived.activeTrades.join(',')}|${derived.viewTrade}|${Boolean(derived.board?.occultEnabled)}`,
-        searchPlaceholder: '搜委托、发布人、等级、工种或素材…',
-        controls: [{ type: 'raw', html: commissionPageRenderFilterBar(derived) }],
-        afterUpdate(shell, curDerived, curState, curCtx, requestRender) {
-          const span = shell.filterBtnsSpan;
-          if (!span) return;
-          span.querySelectorAll('[data-aw-comm-tendency]').forEach(btn => {
-            btn.onclick = async ev => {
-              if (ev?.stopPropagation) ev.stopPropagation();
-              const id = btn.getAttribute('data-aw-comm-tendency');
-              const current = curDerived.activeTrades;
-              const next = current.includes(id)
-                ? (current.length === 1 ? COMMISSION_PAGE_TRADES.map(([k]) => k) : current.filter(t => t !== id))
-                : COMMISSION_PAGE_TRADES.map(([k]) => k).filter(k => k === id || current.includes(k));
-              if (curCtx.UI) curCtx.UI.commissionTrades = next;
-              curCtx.savePrefs?.();
-              if (typeof curCtx.opts?.api?.commission?.setTrades === 'function') {
-                await curCtx.opts.api.commission.setTrades(next);
-              } else if (typeof curCtx.opts?.api?.store?.patchPrefs === 'function') {
-                await curCtx.opts.api.store.patchPrefs({ commissionTrades: next });
-              }
-              requestRender(true);
-            };
-          });
-          const sel = span.querySelector('[data-aw-comm-view-trade]');
-          if (sel) {
-            sel.onchange = () => {
-              if (!curState.filterValues) curState.filterValues = {};
-              curState.filterValues.viewTrade = sel.value;
-              requestRender(true);
-            };
-          }
-        }
-      }),
-      directory: commissionPageDirectory,
-      article: commissionPageArticle
-    }
-  };
-}
-
 // ---- ui/pages/builtinCodexPages.js ----
 function registerBuiltinCodexPages(ctx, registry) {
   const pages = [
@@ -63156,7 +60343,6 @@ function registerBuiltinCodexPages(ctx, registry) {
     createPhenologyCodexPage(ctx),
     createMaterialCodexPage(ctx),
     createBookCodexPage(ctx),
-    createCommissionCodexPage(ctx),
     createMasterControlCodexPage(ctx)
   ];
   const registered = [];
@@ -72094,7 +69280,6 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
           : { manual: {}, encounter: {}, keys: new Set() };
       const fragments = publicTermVisibleFragments(entry, lights, item.unlocked);
       return { domain, backendDomain, entry, codex, state, unlocked: item.unlocked, imageUnmasked: item.imageUnmasked,
-        commissionPublic: Boolean(item.commissionPublic), commissionDefinition: String(item.commissionDefinition || ''),
         lights, fragments, hasSectionGate: item.hasSectionGate, brief: item.brief, scopeText: item.scopeText,
         ref: item.ref, pageId: item.pageId, imageUrls: publicTermImageUrls(entry),
         searchText: publicTermSearchText(entry, domain, item.unlocked, fragments) };
@@ -72198,7 +69383,7 @@ function textFloatRowStreaming(row) {
 function textFloatUnclosedDisclosureTag(text) {
   if (typeof text !== 'string') return false;
   const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
-  for (const tag of ['world_appear', 'books_info', 'world_book_shelf', 'world_book_read', 'commission_offer']) {
+  for (const tag of ['world_appear', 'books_info', 'world_book_shelf', 'world_book_read']) {
     const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
     const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
     if (opens > closes) return true;
@@ -72423,7 +69608,6 @@ function createTextFloatDisclosureRenderer(deps) {
 
     const rawLookup = hasFloorId ? readRawFloorMessage(floorNum) : null;
     if (rawLookup?.skip) return;
-    stripCommissionOfferDomResiduals(mesText, { isNodeSkipped });
 
     const isInjectedEl = node => Boolean(node && node.nodeType === 1 && (
       node.getAttribute?.('data-aw-disclosure-injected') === '1'
@@ -73079,30 +70263,6 @@ function createTextFloatDisclosureRenderer(deps) {
   }
 
   return renderDisclosureCardsInMesText;
-}
-
-// 未解盲的委托素材：原图只在离屏解码，画布只保留黑色轮廓，无原图链接和灯箱入口。
-function textFloatBindMaterialSilhouette(pop, url, onErrorState) {
-  const canvas = pop.querySelector('canvas.aw-pop-img--silhouette');
-  if (!canvas || !url) return;
-  const wrap = canvas.parentElement;
-  const image = canvas.ownerDocument.createElement('img');
-  image.onload = () => {
-    if (!pop.contains(canvas)) return;
-    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    onErrorState(pop, wrap, canvas, false);
-  };
-  image.onerror = () => onErrorState(pop, wrap, canvas, true);
-  const retry = wrap.querySelector('[data-aw-img-retry]');
-  if (retry) retry.onclick = () => { image.src = url; };
-  image.src = url;
 }
 
 // ---- ui/units/memoBookPresetsUnit.js ----
@@ -75426,41 +72586,15 @@ function tfFindBracketedTerms(text, names, raw) {
   }
   return out;
 }
-function tfFlattenNestedBlock(raw) {
-  if (!raw) return '';
-  return String(raw)
-    .split(/\r?\n/)
-    .map(line => line.replace(/^[\s\u3000\-*•·]+/, '').replace(/[\s\u3000]+/g, ' ').trim())
-    .filter(Boolean)
-    .map(line => line.replace(/[。；;]+$/u, '').trim())
-    .filter(Boolean)
-    .join('；');
-}
-
 function distillBrief(entry) {
   if (!entry) return '';
   const disclosure = entry._awDisclosure || {};
-  if (disclosure.commissionPublic && typeof disclosure.commissionDefinition === 'string' && disclosure.commissionDefinition.trim()) {
-    return disclosure.commissionDefinition.trim().replace(/^["“]|["”]$/g, '');
-  }
   const fields = disclosure.fields || entry.fields || {};
   const travelerNote = disclosure.travelerNote || entry.travelerNote || '';
   const travelerNoteLabel = disclosure.travelerNoteLabel || entry.travelerNoteLabel || '';
   const publicBody = disclosure.publicBody || entry.publicBody || '';
   const cleanSummary = entry.summary && !String(entry.summary).trim().endsWith('…') ? String(entry.summary).trim() : '';
-  const isResourceEntry = entry.domain === 'material' || entry.subkind === 'plant'
-    || disclosure.kind === 'material' || disclosure.kind === 'plant'
-    || Boolean(fields.材料分类 || fields.植物分类);
-  if (isResourceEntry && !fields.景象) {
-    const resDirect = fields.核心定义
-      || (fields.特性与用途 ? tfFlattenNestedBlock(fields.特性与用途) : '')
-      || (entry.usage ? tfFlattenNestedBlock(entry.usage) : '')
-      || fields.外观特征
-      || disclosure.brief
-      || '';
-    if (resDirect && String(resDirect).trim()) return String(resDirect).trim().replace(/^["“]|["”]$/g, '');
-  }
-  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || (fields.特性与用途 ? tfFlattenNestedBlock(fields.特性与用途) : '') || disclosure.brief || '';
+  const direct = fields.景象 || fields.外观特征 || fields.核心定义 || fields.天象表现 || fields.现象表现 || fields.场景表现 || fields.预报简介 || fields.地图简介 || fields.特性与用途 || disclosure.brief || '';
   if (direct && String(direct).trim()) return String(direct).trim().replace(/^["“]|["”]$/g, '');
   if (cleanSummary && !travelerNoteLabel) return cleanSummary.replace(/^["“]|["”]$/g, '');
   const bodyText = String(publicBody || '').trim();
@@ -75575,9 +72709,8 @@ function formatCreatureImage(entry, concealed, surface, options = {}) {
   return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img aw-pop-img--contain" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
 function formatFallbackImage(entry, concealed, extraClass = '') {
+  if (concealed) return '';
   const urls = publicTermImageUrls(entry);
-  if (concealed) return entry._awDisclosure?.commissionPublic && urls.length
-    ? `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette"><canvas class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette" aria-hidden="true"></canvas>${formatPopImgErrorHtml(true)}</div>` : '';
   if (!urls.length) return '';
   return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${esc(JSON.stringify(urls))}" title="点击查看大图"><img class="aw-pop-img" src="${esc(urls[0])}" alt="${esc(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>${formatPopImgErrorHtml(false)}</div>`;
 }
@@ -75912,7 +73045,7 @@ function createTextFloatController(host, options) {
       weather: get('weather') || getWeatherCatalog(), phenology: get('phenology'),
       creature: get('creature'), material: get('material')
     }, legacy: { weather: getWeatherCatalog, weatherCodex: getWeatherCodex,
-      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = tfParseBracket(bracketRaw); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, Boolean(row.commissionPublic), row.commissionDefinition || '', row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
+      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } }); TF.publicIndex = index; const bracket = tfParseBracket(bracketRaw); const names = [...index.byName.entries()].filter(([name, rows]) => name.length >= 2 && rows.some(row => row.domain !== 'weather' || row.entry.name === name)).map(([name]) => name); const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]); const sig = JSON.stringify([bracket.raw, names, visibility]); const changed = sig !== TF.lastCatSig; if (changed) {
       TF.lastCatSig = sig; TF.compiledNames = names; debugMatcherVersion++;
     }
     const value = { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
@@ -76208,8 +73341,6 @@ function createTextFloatController(host, options) {
       publicRow.domain,
       publicTermId(publicRow.entry),
       publicRow.unlocked,
-      Boolean(publicRow.commissionPublic),
-      publicRow.commissionDefinition || '',
       publicRow.imageUnmasked,
       publicRow.fragments.map(item => item.key),
       publicRow.entry.imageUrl
@@ -76239,20 +73370,17 @@ function createTextFloatController(host, options) {
     }
     syncThemeVarsTo(pop); applySizeVars(pop, 'pop'); const codex = publicRow?.codex || getWeatherCodex(); const progress = isCreature ? creaturePopoverProgress(entry, state) : null; const unlocked = Boolean(publicRow?.unlocked); const iconMode = getIconMode(); const codexEnabled = getCodexEnabled();
     // Weather popovers historically expose the forecast entry; mini-codex and search remain gated.
-    const commissionPublic = Boolean(publicRow?.commissionPublic && publicRow?.commissionDefinition);
-    const concealed = !unlocked && !commissionPublic && domain !== 'weather'; const jumpDomain = domain === 'monster' ? 'creature' : (domain === 'plant' ? 'plant' : domain); const jumpDomainEnabled = typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(jumpDomain) !== false : true; const isSyntheticDrop = String(entry.id || entry.entryId || '').startsWith('commission_drop:'); const canJump = !isSyntheticDrop && codexEnabled && jumpDomainEnabled && (legacyCreature ? unlocked :
-      (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const plantGatedBrief = domain === 'plant' && unlocked && publicRow?.hasSectionGate ? publicTermPlantBrief(entry, publicRow.lights) : null; const effectivePlantBrief = (plantGatedBrief === '其余档案尚未点亮。' && commissionPublic) ? publicRow.commissionDefinition : plantGatedBrief; const brief = !unlocked && commissionPublic ? publicRow.commissionDefinition
-      : !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
+    const concealed = !unlocked && domain !== 'weather'; const jumpDomain = domain === 'monster' ? 'creature' : (domain === 'plant' ? 'plant' : domain); const jumpDomainEnabled = typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(jumpDomain) !== false : true; const canJump = codexEnabled && jumpDomainEnabled && (legacyCreature ? unlocked :
+      (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function'))); const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name; const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）'; const tierLbl = publicTermLabel(publicRow); const plantGatedBrief = domain === 'plant' && unlocked && publicRow?.hasSectionGate ? publicTermPlantBrief(entry, publicRow.lights) : null; const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
       : progress ? progress.brief
-      : effectivePlantBrief != null ? effectivePlantBrief
+      : plantGatedBrief != null ? plantGatedBrief
       : domain === 'weather' ? distillBrief(entry)
       : (distillBrief(entry) || String(entry.appearance || entry.hook || entry.usage || entry.summary || '已收录，详细档案见完整图鉴。')); const icon = domain === 'weather' ? renderWeatherIcon(entry.iconKey, iconMode, 15) : '';
-    const statusPillLabel = unlocked ? '已收录' : (commissionPublic ? '委托公开' : '未收录');
     let html = `<div class="aw-pop-head">
       <div class="aw-pop-title">${icon}<span>${esc(title)}</span></div>
       <div class="aw-pop-pills">
         <span class="aw-pop-pill">${esc(tierLbl)}</span>
-        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${canJump ? 'aw-pop-pill--jump' : ''}" ${canJump ? `data-aw-pop-jump="1" title="${jumpTitle}"` : ''}>${statusPillLabel}</span>
+        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${canJump ? 'aw-pop-pill--jump' : ''}" ${canJump ? `data-aw-pop-jump="1" title="${jumpTitle}"` : ''}>${unlocked ? '已收录' : '未收录'}</span>
         <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">×</button>
       </div>
     </div>`; if (isCreature && !concealed) {
@@ -76265,7 +73393,7 @@ function createTextFloatController(host, options) {
       ]; const rows = fields.filter(([, value]) => value != null && value !== '').map(([label, value]) =>
         `<div><span class="aw-mj-chip">${label}</span><span>${esc(value)}</span></div>`); if (rows.length) html += `<div class="aw-mj-meta">${rows.join('')}</div>`;
     }
-    const imageConcealed = !unlocked || concealed || (publicRow && publicRow.imageUnmasked === false);
+    const imageConcealed = concealed || (publicRow && publicRow.imageUnmasked === false);
     html += `<div class="aw-pop-body">${esc(brief)}</div>`; if (isCreature) html += formatCreatureImage(entry, imageConcealed, 'popover', { legacySilhouette: legacyCreature || imageConcealed }); else html += formatFallbackImage(entry, imageConcealed); html += `<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">${renderUiIcon('resize_se', 11)}</div>`; pop.innerHTML = html; pop.style.display = 'block'; TF.activeTermEl = termEl; TF.activeName = name; TF.activeDomain = domain; TF.activeFromClick = Boolean(click); TF.activeCreatureProgress = progress?.signature || null; TF.activePublicSignature = buildPublicPopoverSignature(publicRow); positionPopover(termEl); if (click) click.reason = 'shown'; const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]'); if (popGrip) wireCornerResize(popGrip, pop, 'pop'); const popHead = pop.querySelector('.aw-pop-head'); if (popHead) wireFloatingDrag(popHead, pop); const closeBtn = pop.querySelector('[data-aw-pop-close]'); if (closeBtn) {
       closeBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); hidePopover(true);
@@ -76286,8 +73414,7 @@ function createTextFloatController(host, options) {
         if (!lightbox) return; syncThemeVarsTo(lightbox); TF.creatureLightbox = { id: entry.codexId, revision: state.chatRevision || 0, element: lightbox }; revalidateCreaturePopover();
       }); return;
     }
-    if (imageConcealed && commissionPublic) textFloatBindMaterialSilhouette(pop, publicTermImageUrls(entry)[0], setPopImgErrorState);
-    else if (!imageConcealed) bindImageFallback(pop, entry, url => {
+    if (!imageConcealed) bindImageFallback(pop, entry, url => {
       const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl); syncThemeVarsTo(lb);
     });
   }
@@ -76922,10 +74049,10 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; } if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
   }; function syncSharedPrefsFromApi() {
-    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket', 'commissionEnabled', 'commissionMax']) if (prefs[k] !== undefined) UI[k] = prefs[k];
+    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   }
   const themeSig = () => ['iconMode', 'codexTheme', 'fontScale'].map(k => String(UI[k])).join('|');
-  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'geo', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'commission', 'tokenBudget', 'pendingNear', 'version'], changed => {
+  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'geo', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     const masterOpen = UI.codexOpen && UI.codexDomain === 'master';
     if (!masterOpen && list.length && list.every(k => ['debug', 'wakeQuota', 'geo', 'frequency'].includes(k))) return;
@@ -76936,7 +74063,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       UI._skipNextTickRender = false;
       return;
     }
-    if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'commission', 'tokenBudget', 'pendingNear'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
+    if (list.some(key => ['catalog', 'snapshot', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear'].includes(key))) UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
     const before = themeSig(); if (list.includes('prefs')) syncSharedPrefsFromApi();
     const force = list.includes('catalog') || themeSig() !== before; // Perf: only catalog/theme/icon swaps may bypass the _awKey/_awLastHtml caches
     if (list.includes('catalog')) syncManifestCodexPages(); if (list.includes('snapshot')) refreshSnapshot(); if (list.includes('version')) hudRegistry.syncHostCodexShortcuts(ctx);
@@ -77055,8 +74182,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     weatherBracket: { read: () => loadWeatherBracket(h), write: value => saveWeatherBracket(h, value) },
     continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
     subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) },
-    occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) },
-    commissionEnabled: { read: () => loadCommissionEnabled(h), write: value => saveCommissionEnabled(h, value) }
+    occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) }
   }, {wakeLock: wakeLocks?.request?.bind(wakeLocks), requireWakeLock: Boolean(TOP.document)});
   const getThemeDoc = () => STATE.uiCtrl?.getDiagSnapshot?.()?.doc || null;
   const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDiagSnapshot?.()?.docFound);
@@ -77093,7 +74219,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
-  const { astariaApi, publishApi, computeForMessage, journalFloor, resolvePublisherWindow, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, clearBookShopIntentNextSync, operations } = backend;
+  const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, clearBookShopIntentNextSync, operations } = backend;
   STATE.api = astariaApi;
   const bridgeDiagnostics = Object.freeze({ diag: astariaApi.debug.diag });
   let unsubscribePrefs, unsubscribeWakeQuota;
@@ -77299,21 +74425,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     const subscribeHostEvent = (event, callback) => {
       const returned = h.eventOn(event, callback);
       if (typeof returned === 'function') hostEventDisposers.push(returned);
-      else if (typeof returned?.stop === 'function') hostEventDisposers.push(() => returned.stop());
       else if (typeof h.eventOff === 'function') hostEventDisposers.push(() => h.eventOff(event, callback));
       else if (typeof h.eventRemoveListener === 'function') hostEventDisposers.push(() => h.eventRemoveListener(event, callback));
     };
     if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
       const EV = h.tavern_events;
-      try {
-        injectionBindPublisher(EV, subscribeHostEvent, () => {
-          if (TOP.__astariaActiveToken !== instanceToken || prefsStore.get('pureChassisMode')) return null;
-          return resolvePublisherWindow();
-        }, estimateTextTokens);
-        if (EV.GENERATION_STOPPED) {
-          subscribeHostEvent(EV.GENERATION_STOPPED, () => { STATE.lastCommissionDelivery = null; });
-        }
-      } catch { /* Optional host events are not available on every client. */ }
       if (EV.CHAT_CHANGED) {
         try {
           subscribeHostEvent(EV.CHAT_CHANGED, () => {

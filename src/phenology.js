@@ -2,7 +2,6 @@ const { biomeLexAffinity, biomeLexScan } = require('./catalog/geoCatalog');
 const { CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE, PHENOLOGY_SANCTUARY_PROJECTION_CUE, formatEnvironmentText } = require('./catalog/environmentTextCatalog');
 const { migrationEntryKey } = require('./saveMigration');
 const { entryReferenceToken, entryReferenceTokens } = require('./entryIdentity');
-const { parseImpactDirectives, impactLinkerParse } = require('./impactBridge');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { weatherLegacyPresets } = require('./catalog/weatherLoreCatalog');
 const { normalizeWeatherEffects } = require('./weatherRuleEngine');
@@ -23,57 +22,7 @@ const RELEASE_DAMPING = Object.freeze({ severe: 0.55, extreme: 0.38 });
 const PHENO_COOLDOWN_SLOTS = Object.freeze({ trace: 2, light: 4, moderate: 8, severe: 20, extreme: 72 });
 const EXTREME_REGION_GUARD_SLOTS = 32;
 const PHENOLOGY_EMPTY_WEIGHT = 2.2;
-const PHENOLOGY_COMMISSION_BOOST = 2.0;
 const MAX_DRIVE = 1.80;
-
-function phenoNormalizeMaterialKey(raw) {
-  return String(raw ?? '').normalize('NFKC').replace(/^(?:生物|植物|材料)\s*[:：]\s*/u, '').trim().toLowerCase();
-}
-
-function phenoMatchCommissionMaterials(entry, wantedMap) {
-  if (!entry || !wantedMap || !wantedMap.size) return [];
-  let rawText = entry.impactText || entry.影响 || entry['关联影响']
-    || entry.fields?.['影响'] || entry.fields?.['关联影响'] || '';
-  if (!rawText) {
-    const bodyLines = [entry.body, entry.content].filter(v => typeof v === 'string').join('\n').split(/\r?\n/);
-    rawText = bodyLines.filter(line => /^\s*(?:影响|关联影响)\s*[:：]/.test(line)).join('\n');
-  }
-  if (!rawText) return [];
-  const directiveBody = String(rawText)
-    .split(/\r?\n/)
-    .map(line => line.replace(/^\s*(?:影响|关联影响)\s*[:：]\s*/, '').trim())
-    .filter(Boolean)
-    .join('\n');
-  const hits = [];
-  const seen = new Set();
-  const parsed = parseImpactDirectives(directiveBody);
-  for (const dir of parsed.directives) {
-    if (!dir?.targetName) continue;
-    if (dir.domain === 'creature' && dir.subkind !== 'plant') continue;
-    if (!dir.guaranteed && !(Number.isFinite(dir.multiplier) && dir.multiplier > 1)) continue;
-    const norm = phenoNormalizeMaterialKey(dir.targetName);
-    if (!norm || !wantedMap.has(norm) || seen.has(norm)) continue;
-    seen.add(norm);
-    hits.push(wantedMap.get(norm));
-  }
-  if (!parsed.directives.length) {
-    for (const seg of directiveBody.split(/[；;\n]+/)) {
-      if (/^\s*生物\s*[:：]/u.test(seg)) continue;
-      for (const link of impactLinkerParse(`影响：${seg}`)) {
-        if (!link?.targetName || /^生物\s*[:：]/u.test(link.targetName)) continue;
-        if (String(link.arrows || '').startsWith('↓')) continue;
-        if (link.multiplier != null && Number.isFinite(link.multiplier) && link.multiplier < 1 && !link.guaranteed) continue;
-        const isPositive = Boolean(link.guaranteed || String(link.arrows || '').startsWith('↑') || (Number.isFinite(link.multiplier) && link.multiplier > 1));
-        if (!isPositive) continue;
-        const norm = phenoNormalizeMaterialKey(link.targetName);
-        if (!norm || !wantedMap.has(norm) || seen.has(norm)) continue;
-        seen.add(norm);
-        hits.push(wantedMap.get(norm));
-      }
-    }
-  }
-  return hits;
-}
 function phenoDynamics(gain, decay, reliefGain, retroSlots, severe, recedingSlots) {
   return Object.freeze({gain,decay,reliefGain,retroSlots,minRetention:.45,
     releaseDamping:Object.freeze({...RELEASE_DAMPING,severe}),recedingSlots});
@@ -620,9 +569,8 @@ function phenoDrawPool(rows, guaranteed, multiplier, site, msgId, options) {
     outcome: !canDraw ? 'blocked' : picked ? 'picked' : rows.length ? 'miss' : 'empty',
     reason: !canDraw ? '当前回合未开放抽选' : picked ? '命中候选权重区间' : rows.length ? '随机抽签未中（空签）' : '无符合条件的候选',
     picked: picked ? [picked.id] : [],
-    candidates: canDraw ? rows.map(({ entry, weight, commissionBoosted, commissionBoostMaterials }) => ({ id: entry.id, name: entry.name, weight, probability: probabilities[entry.id],
-      picked: entry === picked, ...(commissionBoosted ? { commissionBoosted: true, commissionMaterials: commissionBoostMaterials } : {}),
-      reason: entry === picked ? '命中候选权重区间' : picked ? '权重竞争落选' : '随机抽签未中（空签）' })) : []
+    candidates: canDraw ? rows.map(({ entry, weight }) => ({ id: entry.id, name: entry.name, weight, probability: probabilities[entry.id],
+      picked: entry === picked, reason: entry === picked ? '命中候选权重区间' : picked ? '权重竞争落选' : '随机抽签未中（空签）' })) : []
   } : null;
   return { probabilities, sampled, pickedRow, picked, auditDraw };
 }
@@ -726,27 +674,6 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
       if (stats && stats.sum > 0) row.weight = row.weight * stats.max / stats.sum;
     }
   }
-  const rawCommissionMats = options.commissionMaterials ?? options.turnCtx?.commissionMaterials ?? null;
-  const wantedMatMap = new Map();
-  if (rawCommissionMats && (Array.isArray(rawCommissionMats) || rawCommissionMats instanceof Set)) {
-    for (const item of rawCommissionMats) {
-      const clean = String(item ?? '').trim();
-      const norm = phenoNormalizeMaterialKey(clean);
-      if (norm && !wantedMatMap.has(norm)) wantedMatMap.set(norm, clean);
-    }
-  }
-  const commissionBoosts = {};
-  if (wantedMatMap.size && !guaranteedEligible.length) {
-    for (const row of rows) {
-      const matched = phenoMatchCommissionMaterials(row.entry, wantedMatMap);
-      if (matched.length) {
-        row.weight *= PHENOLOGY_COMMISSION_BOOST;
-        row.commissionBoosted = true;
-        row.commissionBoostMaterials = matched;
-        commissionBoosts[row.entry.id] = matched;
-      }
-    }
-  }
   const { probabilities, sampled, pickedRow, picked, auditDraw } = phenoDrawPool(rows, guaranteedEligible.length > 0, multiplier, site, msgId, options);
   const releaseSlots=getReleaseDriverSlots(picked);
   // Author offsets can open a gate, but are not persistent natural pressure.
@@ -778,7 +705,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}过后，附近环境仍有余波。`:'';
   const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
   const bannerItems = phenoBuildBannerItems(picked);
-  return { slots, entries, active, eligible, probabilities, picked, sampled, bannerItems, commissionBoosts,
+  return { slots, entries, active, eligible, probabilities, picked, sampled, bannerItems,
     ...(auditDraw && { auditDraw, auditPickedWeight: pickedRow?.weight }), releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1), projection: projectPhenology(site, slots, options.projectionText ?? catalog?.environmentText?.phenology) };
 }
 
@@ -847,5 +774,5 @@ module.exports = { createPhenologyDomain,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
   computePressureSlots, replayPressure, advancePressure, evaluatePhenology, projectPhenology, readSite, projectPhysicalTempC, environmentOf,
   readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, clampAxis100, clampSlotValue,
-  PRESSURE_CAP, SLOT_VALUE_MAX, RELEASE_DAMPING, SLOT_DYNAMICS, PHENOLOGY_EMPTY_WEIGHT, PHENOLOGY_COMMISSION_BOOST
+  PRESSURE_CAP, SLOT_VALUE_MAX, RELEASE_DAMPING, SLOT_DYNAMICS, PHENOLOGY_EMPTY_WEIGHT
 };

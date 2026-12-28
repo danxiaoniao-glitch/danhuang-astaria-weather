@@ -14,8 +14,6 @@ const { vglDescriptorMetadata, readNextTurnCues, createVglRegistry, w3NarrativeO
   runVirtualGreenLightTurn } = require('./virtualGreenLight');
 const { resolveOccultSystemEnabled, resolveCreatureYieldRule, readWeatherHistory } = require('./bridge');
 const { creatureLitKeys, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
-const { COMMISSION_LEDGER_KEY, getAcceptedCommissionMaterialSet } = require('./commissionLedger');
-const { COMMISSION_PUBLISHER_ANCHOR, buildCommissionMaterialPool, evaluateCommissionRefreshNeed, buildCommissionPromptBlock } = require('./commissionPool');
 const { getEffectiveGeo, getSubRegionShape } = require('./effectiveGeo');
 const { BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent } = require('./storageAdapter');
 const { createTurnRuntimeOperations } = require('./turnRuntimeOperations');
@@ -189,12 +187,6 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const occultEnabled = resolveOccultSystemEnabled(vars, turnCtx.occultSystemEnabled);
     const metadata = vglDescriptorMetadata(active);
     const nextTurnCues = domainFrozenDto(turnCtx.preparedCues ?? readNextTurnCues(vars, catalogs, createVglRegistry({ metadata })));
-    const acceptedCommissionMaterials = (!turnCtx.pureChassisMode && turnCtx.prefs?.commissionEnabled !== false)
-      ? domainFrozenDto([...getAcceptedCommissionMaterialSet(vars?.[COMMISSION_LEDGER_KEY], { maxFloor: turnCtx.msgId })])
-      : domainFrozenDto([]);
-    const domainTurnCtx = acceptedCommissionMaterials.length
-      ? domainFrozenDto({ ...turnCtx, commissionMaterials: acceptedCommissionMaterials })
-      : turnCtx;
     for (const spec of specs) {
       const catalog = domains.getCatalog(spec.id);
       const policy = policies.get(spec.id);
@@ -206,7 +198,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const silent = !activeSet.has(spec);
       if (pressureProviders.length && !silent && (has(spec, 'pressureConsumer') || spec.manifest)) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
-      const args = { turnCtx: domainTurnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
+      const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         ...(pressureProviders.includes(spec) ? { preparedReplay: ensurePressureReplay(spec) } : {}),
         upstream: domainFrozenDto(Object.fromEntries([...(spec.consumes || []),...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
@@ -259,7 +251,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       }
       journals[spec.id] = { state:journalState, policy, silent };
     }
-    const delivery = projectTurnDelivery({ turnCtx, history, rawHistory: readWeatherHistory(vars || {}), vars, snapshot, currentEnvView, catalogs, active, policies,
+    const delivery = projectTurnDelivery({ turnCtx, history, rawHistory: readWeatherHistory(vars || {}), snapshot, currentEnvView, catalogs, active, policies,
       outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled });
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
@@ -268,7 +260,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     return {outputs:Object.freeze(outputs),delivery,journals,resolvedSnapshot,safetyState:blackboard.safetyState,blackboard,crossTickEffects:domainFrozenDto(crossTickEffects),
       diagnostics: domainFrozenDto({ pressureSlotConflicts })};
   }
-  function projectTurnDelivery({ turnCtx, history, rawHistory, vars, snapshot, currentEnvView, catalogs, active, policies,
+  function projectTurnDelivery({ turnCtx, history, rawHistory, snapshot, currentEnvView, catalogs, active, policies,
     outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled }) {
     const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
     const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
@@ -451,49 +443,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const splitWire = turnSplitCreatureAndQuestAssistantWire(baseCreatureRaw, questAssistantRaw, creatureYieldRule);
       const nextStagedSig = questAssistantActive && questAssistantRaw ? qaState.signature : '';
       const nextConsumedSig = qaState.rawActive ? consumedQaSig : '';
-      const commissionEnabledNow = turnCtx.prefs?.commissionEnabled !== false;
-      const commissionMaxNow = turnCtx.prefs?.commissionMax ?? 3;
-      const nextTargetFloor = turnCtx.isCompletedAssistant
-        ? (Number.isSafeInteger(turnCtx.msgId) ? turnCtx.msgId + 2 : 1)
-        : (Number.isSafeInteger(turnCtx.msgId) ? turnCtx.msgId + 1 : 1);
-      const commissionRefreshDecision = evaluateCommissionRefreshNeed({
-        ledger: vars?.[COMMISSION_LEDGER_KEY],
-        snapshot: { ...snapshot, environment: currentEnvView },
-        commissionEnabled: commissionEnabledNow,
-        pureChassisMode: Boolean(turnCtx.pureChassisMode),
-        maxCount: commissionMaxNow,
-        targetFloor: nextTargetFloor
-      });
-      const commissionMatPool = commissionRefreshDecision.shouldRefresh
-        ? buildCommissionMaterialPool({
-            materialCatalog: catalogs[resourceId || 'material'] || domains.getCatalog('material'),
-            creatureCatalog: catalogs[monsterId || 'creature'] || domains.getCatalog('creature'),
-            snapshot: { ...snapshot, environment: currentEnvView },
-            occultEnabled
-          })
-        : null;
-      const commissionPromptText = commissionEnabledNow
-        ? buildCommissionPromptBlock({
-            ledger: vars?.[COMMISSION_LEDGER_KEY],
-            snapshot: { ...snapshot, environment: currentEnvView },
-            materialPool: commissionMatPool,
-            refreshDecision: commissionRefreshDecision,
-            occultEnabled,
-            preferredTrades: turnCtx.prefs?.commissionTrades,
-            seed: snapshot.seed || turnCtx.seed || ''
-          })
-        : '';
       // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
-      // Commission prompts ride on publisherWindow -> GENERATE_AFTER_DATA so VGL wires stay pure.
       delivery = domainFrozenDto({
         ...virtual,
         ...splitWire,
-        commissionMode: commissionEnabledNow,
-        commissionTargetFloor: nextTargetFloor,
-        commissionRefresh: Boolean(commissionRefreshDecision.shouldRefresh),
-        commissionRefreshReason: commissionRefreshDecision.reason || '',
-        commissionPromptText,
-        commissionPublisherAnchor: COMMISSION_PUBLISHER_ANCHOR,
         questAssistantActive: Boolean(questAssistantActive && questAssistantRaw),
         questAssistantSignature: nextStagedSig,
         questAssistantLedger: { stagedSig: nextStagedSig, consumedSig: nextConsumedSig },

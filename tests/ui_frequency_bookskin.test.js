@@ -17,7 +17,7 @@ function fixture() {
 
 test('master: all six tracks map one-to-one to schema fields and caps; material is not a random track', () => {
   const model = fixture();
-  const { frequencyHtml, quotaHtml, disclosureHtml, commissionHtml } = renderMasterFrequency(model);
+  const { frequencyHtml, quotaHtml, disclosureHtml } = renderMasterFrequency(model);
   const schema = getStorageSchema('frequency');
   const attrs = name => Array.from(frequencyHtml.matchAll(new RegExp(`data-aw-frequency-${name}="(.*?)"`, 'g')), m => m[1]);
   assert.deepEqual(attrs('track'), ['weather', 'phenology', 'creature', 'plant', 'book', 'greenLight']);
@@ -30,7 +30,6 @@ test('master: all six tracks map one-to-one to schema fields and caps; material 
   assert.match(frequencyHtml, /材料暂无随机池/);
   assert.match(frequencyHtml, /野外遭遇 待演算/);
   assert.match(disclosureHtml, /data-aw-disclosure-max="disclosureCardsMax"[^>]*value="2"/);
-  assert.equal(commissionHtml, undefined, 'obsolete misleading 委托辅助 empty shell removed');
   assert.match(quotaHtml, /关键词联动/);
   assert.doesNotMatch(frequencyHtml + quotaHtml, /蓝灯|绿灯/);
 });
@@ -43,14 +42,13 @@ test('master: display published probabilities once, distinguish cooldown, paused
   model.summary.lastEvaluation = { monsterGatePct: 7, monsterCooldown: true, plantChance: 0.125, phenologyChance: 0.02 };
   model.frequency = { ...model.frequency, weatherFreqMult: 1.35, greenLightFreqMult: 0 };
   model.summary.passiveCooldownTurns = null;
-  const { frequencyHtml, commissionHtml } = renderMasterFrequency(model);
+  const { frequencyHtml } = renderMasterFrequency(model);
   assert.match(frequencyHtml, /大区 35% · 局地 4%/);
   assert.match(frequencyHtml, /step="0.05"[^>]*data-aw-frequency-field="weatherFreqMult"[^>]*value="1.35"/);
   assert.match(frequencyHtml, /野外遭遇 7%（冷却中）/);
   assert.match(frequencyHtml, /野外远景 12.5%/);
   assert.match(frequencyHtml, /本时段触发 2%/);
   assert.match(frequencyHtml, /已关闭关键词联动/);
-  assert.equal(commissionHtml, undefined);
   assert.doesNotMatch(frequencyHtml, /蓝灯|绿灯|被动唤醒/);
 });
 

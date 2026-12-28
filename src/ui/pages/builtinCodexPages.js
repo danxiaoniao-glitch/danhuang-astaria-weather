@@ -3,7 +3,6 @@ const { createCreatureCodexPage } = require('./creatureCodexPage');
 const { createMaterialCodexPage } = require('./materialCodexPage');
 const { createPhenologyCodexPage } = require('./phenologyCodexPage');
 const { createBookCodexPage } = require('./bookCodexPage');
-const { createCommissionCodexPage } = require('./commissionCodexPage');
 const { createMasterControlCodexPage } = require('./masterControlCodexPage');
 
 function registerBuiltinCodexPages(ctx, registry) {
@@ -13,7 +12,6 @@ function registerBuiltinCodexPages(ctx, registry) {
     createPhenologyCodexPage(ctx),
     createMaterialCodexPage(ctx),
     createBookCodexPage(ctx),
-    createCommissionCodexPage(ctx),
     createMasterControlCodexPage(ctx)
   ];
   const registered = [];

@@ -27,30 +27,6 @@ const { hashStr } = require('./poolKernel');
 const { loadCreatureJournal, replayCreatureJournal, creatureLitKeys, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const { matchAcquiredLoreEntries, buildExactCatalogNames } = require('./dossierParser');
 const { turnAuditFormatterReport, turnAuditFormatterLog } = require('./turnAuditFormatter');
-const {
-  COMMISSION_LEDGER_KEY,
-  COMMISSION_DEFAULT_MAX,
-  commissionLedgerClampMax,
-  normalizeCommissionTrades,
-  normalizeCommissionLedger,
-  inspectCommissionOfferText,
-  parseCommissionOffersFromText,
-  ingestCommissionOffers,
-  recordCommissionRefreshFailure,
-  clearCommissionTransientState,
-  mutateCommissionItemStatus,
-  setCommissionPendingRefresh,
-  commissionLedgerHasStaleFloor
-} = require('./commissionLedger');
-const {
-  COMMISSION_PUBLISHER_ANCHOR,
-  registerCommissionInspirationHook,
-  buildCommissionMaterialPool,
-  enrichCommissionOffersWithOriginHints,
-  commissionPoolRegionAndDay,
-  evaluateCommissionRefreshNeed,
-  buildCommissionPromptBlock
-} = require('./commissionPool');
 
 const TURN_BUILTIN_SLOT_VAR_KEYS = new Set([
   'astaria_weather_inject', 'astaria_creature_inject', 'astaria_inject_material',
@@ -107,7 +83,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   }
   const varsNow = () => runtimeReads().vars;
   const occultEnabled = (vars = varsNow()) => resolveOccultSystemEnabled(vars, () => prefsStore.get('occultSystemEnabled'));
-  const commissionEnabled = () => prefsStore.get('commissionEnabled') !== false;
   const w3CatalogMap = () => Object.fromEntries(domains.ordered().map(spec => [spec.id, domains.getCatalog(spec.id)]));
   const cueRegistry = () => createVglRegistry({ metadata: vglDescriptorMetadata(domains.ordered()) });
   function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap(), cueRegistry())); }
@@ -174,7 +149,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     changeCreatureJournal, clearCreatureProjection, scheduleNearDomainCleanup, previewTurnTokenStats,
     getApi: () => astariaApi, resolveTurnTiming, getLastTurnDebugReport, resync });
   const presentation = createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads: () => { runtimeReadCache = null; }, getApi: () => astariaApi,
-    effectiveMaxFloor, getChatRevision: () => chatRevision, occultEnabled, commissionEnabled, runtimeReads, policyFor,
+    effectiveMaxFloor, getChatRevision: () => chatRevision, occultEnabled, runtimeReads, policyFor,
     operations, scheduleNearDomainCleanup, resync, triggerNearInspection, revokeNearInspection,
     getPendingNearInspections, isNearInspectionPending, publishApi: topics => publishApi(topics),
     getBookShopIntent: getBookShopIntentRuntime,
@@ -210,18 +185,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
       ...presentation.namespaces,
-      commission: {
-        getState: getCommissionStateRuntime,
-        acceptCommission: id => mutateCommissionStatusRuntime(id, 'accepted'),
-        abandonCommission: id => mutateCommissionStatusRuntime(id, 'abandoned'),
-        requestManualRefresh: () => setCommissionRefreshRuntime(true),
-        cancelManualRefresh: () => setCommissionRefreshRuntime(false),
-        setEnabled: setCommissionEnabledRuntime,
-        setMaxCount: setCommissionMaxCountRuntime,
-        setTrades: setCommissionTradesRuntime,
-        getEligibleMaterialPool: getCommissionEligiblePoolRuntime,
-        registerInspirationHook: registerCommissionInspirationHook
-      },
       environment: { ...environment.environmentMethods(operations), ...presentation.views },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary, getScanWarnings: environment.getScanWarnings },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
@@ -252,7 +215,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     pureChassisMode = false,
     plantEnabled = true,
     materialEnabled = true,
-    commissionEnabled: commissionOn = true,
     bookEnabled = true,
     overrideMaterialText,
     overrideBookWakeText,
@@ -264,7 +226,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       ? breakdownSlots.find(s => s && (s.slotId === 'extensions' || s.id === 'extensions'))
       : null;
     const readVarText = key => String(patchSource?.[key]?.text || '');
-    void commissionOn;
     const material = !pureChassisMode && (plantEnabled || materialEnabled)
       ? (overrideMaterialText !== undefined ? overrideMaterialText : readVarText('astaria_inject_material'))
       : '';
@@ -328,7 +289,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const matPolicy = policyFor('material');
     const plantEnabled = overrides.modPlant !== undefined ? Boolean(overrides.modPlant) : matPolicy.plantEnabled !== false;
     const materialEnabled = overrides.modMaterial !== undefined ? Boolean(overrides.modMaterial) : matPolicy.materialEnabled !== false;
-    const commissionOn = overrides.commissionEnabled !== undefined ? Boolean(overrides.commissionEnabled) : commissionEnabled();
     const bookEnabled = overrides.modBook !== undefined ? Boolean(overrides.modBook) : policyFor('book').enabled !== false;
     const bracketSpec = overrides.weatherBracket ?? overrides.bracketPair ?? prefsStore.get('weatherBracket');
     const occultSysEnabled = occultEnabled();
@@ -513,11 +473,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       ? { material: '', book: '', bookShop: '', extensions: '', extraSlots: [],
           extensionsMounted: Boolean(injection.listSlots?.().some(s => s && s.domainId === 'extensions')),
           extensionsTruncated: false }
-        : buildStructuredSlotTexts(vars, breakdownSlots, {
+      : buildStructuredSlotTexts(vars, breakdownSlots, {
           pureChassisMode,
           plantEnabled,
           materialEnabled,
-          commissionEnabled: commissionOn,
           bookEnabled,
           overrideMaterialText,
           overrideBookWakeText,
@@ -853,297 +812,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     return domainFrozenDto({ ok: true, intent: null });
   }
 
-  function getCommissionEligiblePoolRuntime() {
-    const snap = STATE.lastSnapshot;
-    const standby = !snap || snap.awaitingWorldTime === true || snap.timeProvisional === true;
-    if (standby) {
-      return domainFrozenDto({ regionId: '', subRegionId: '', occultEnabled: occultEnabled(), items: [], counts: { total: 0, plant: 0, material: 0, monsterMaterial: 0, creatureDrop: 0 } });
-    }
-    return domainFrozenDto(buildCommissionMaterialPool({
-      materialCatalog: domains.getCatalog('material'),
-      creatureCatalog: domains.getCatalog('creature'),
-      snapshot: snap,
-      occultEnabled: occultEnabled(),
-      unlockedCreatureIds: new Set(Object.keys(STATE.creature?.unlocked || {}))
-    }));
-  }
-
-  function getCommissionStateRuntime() {
-    const snap = STATE.lastSnapshot;
-    const standby = !snap || snap.awaitingWorldTime === true || snap.timeProvisional === true;
-    const enabled = commissionEnabled();
-    const pureChassis = Boolean(loadPureChassisMode(h));
-    const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    const trades = normalizeCommissionTrades(prefsStore.get('commissionTrades'));
-    const floor = journalFloor();
-    const cutoff = Math.min(floor, firstInvalidFloor == null ? floor : firstInvalidFloor - 1);
-    const allowOccult = occultEnabled();
-    const ledger = normalizeCommissionLedger(varsNow()?.[COMMISSION_LEDGER_KEY], { maxCount, occultEnabled: allowOccult });
-    const regMeta = standby ? { regionKey: ledger.lastRegionKey || '', regionLabel: '', dayKey: ledger.lastDayKey || '' } : commissionPoolRegionAndDay(snap);
-    const currentItems = ledger.items.filter(it => cutoff < 0 || it.floor <= cutoff);
-    const visibleItems = currentItems.filter(it => it.status === 'accepted' || it.status === 'available');
-    // 历史不占活动名额；忽略与放弃共用 abandoned，以最后一次迁移前的状态区分。
-    const abandonedItems = currentItems.filter(it => it.status === 'abandoned' && (cutoff < 0 || it.abandonedAtFloor <= cutoff))
-      .map(it => ({ ...it, ignored: it.statusHistory.at(-1)?.prevStatus === 'available' }));
-    const acceptedItems = visibleItems.filter(it => it.status === 'accepted');
-    const availableItems = visibleItems.filter(it => it.status === 'available');
-    const pendingRefresh = Boolean(enabled && ledger.pendingRefresh?.active && (cutoff < 0 || ledger.pendingRefresh.requestedAtFloor <= cutoff));
-    const failureValid = Boolean(enabled && ledger.lastRefreshFailure && (cutoff < 0 || ledger.lastRefreshFailure.floor <= cutoff));
-    const lastRefreshStatus = failureValid ? 'failed' : (ledger.lastRefreshFloor >= 0 && (cutoff < 0 || ledger.lastRefreshFloor <= cutoff) ? 'ok' : 'idle');
-    const lastRefreshNote = failureValid ? ledger.lastRefreshFailure.note : '';
-    const refreshDecision = (!standby && enabled && !pureChassis)
-      ? evaluateCommissionRefreshNeed({
-          ledger: { ...ledger, items: currentItems, pendingRefresh: pendingRefresh ? ledger.pendingRefresh : null, lastRefreshFailure: failureValid ? ledger.lastRefreshFailure : null },
-          snapshot: snap,
-          commissionEnabled: enabled,
-          pureChassisMode: pureChassis,
-          maxCount,
-          targetFloor: floor >= 0 ? floor + 1 : 1
-        })
-      : { shouldRefresh: false, reason: standby ? 'standby' : 'inactive', pendingRetry: false };
-    const needsRefresh = Boolean(enabled && !pureChassis && !standby && (pendingRefresh || refreshDecision.shouldRefresh || refreshDecision.pendingRetry || failureValid));
-    return domainFrozenDto({
-      enabled,
-      pureChassisMode: pureChassis,
-      standby,
-      occultEnabled: allowOccult,
-      maxCount: commissionLedgerClampMax(maxCount),
-      trades,
-      floor,
-      regionKey: regMeta.regionKey || ledger.lastRegionKey || '',
-      regionLabel: regMeta.regionLabel || '',
-      dayKey: regMeta.dayKey || ledger.lastDayKey || '',
-      lastRefreshFloor: ledger.lastRefreshFloor,
-      lastRefreshStatus,
-      lastRefreshNote,
-      pendingRefresh,
-      pendingRefreshFloor: pendingRefresh ? ledger.pendingRefresh.requestedAtFloor : null,
-      needsRefresh,
-      refreshReason: refreshDecision.reason || '',
-      counts: {
-        accepted: acceptedItems.length,
-        available: availableItems.length,
-        total: visibleItems.length
-      },
-      acceptedItems,
-      availableItems,
-      abandonedItems,
-      items: visibleItems
-    });
-  }
-
-  function mutateCommissionStatusRuntime(commissionId, nextStatus) {
-    const floor = journalFloor();
-    const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    let mutation = null;
-    chatVars.run(() => {
-      const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-      mutation = mutateCommissionItemStatus(current, commissionId, nextStatus, floor >= 0 ? floor : 0);
-      if (mutation.ok && mutation.changed) {
-        h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: { ...mutation.ledger, maxCount } }, { type: 'chat' });
-      }
-    });
-    if (mutation?.changed) {
-      runtimeReadCache = null;
-      presentation.invalidateDisclosure?.();
-      publishApi(['commission', 'codex', 'tokenBudget']);
-      STATE.textFloatCtrl?.scheduleScan?.(30);
-      if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    }
-    return domainFrozenDto({
-      ok: Boolean(mutation?.ok),
-      changed: Boolean(mutation?.changed),
-      reason: mutation?.reason || '',
-      item: mutation?.item || null,
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function setCommissionRefreshRuntime(active) {
-    const floor = journalFloor();
-    const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    let updated = null;
-    chatVars.run(() => {
-      const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-      updated = setCommissionPendingRefresh(current, Boolean(active), floor >= 0 ? floor : 0, 'manual');
-      if (updated.changed) {
-        h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: { ...updated.ledger, maxCount } }, { type: 'chat' });
-      }
-    });
-    if (updated?.changed) {
-      runtimeReadCache = null;
-      publishApi(['commission', 'tokenBudget']);
-      if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    }
-    return domainFrozenDto({
-      ok: true,
-      changed: Boolean(updated?.changed),
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function setCommissionEnabledRuntime(enabled) {
-    const next = Boolean(enabled);
-    prefsStore.patch({ commissionEnabled: next });
-    if (!next) {
-      STATE.lastCommissionDelivery = null;
-      if (STATE.publisherWindow?.commissionMode) STATE.publisherWindow = null;
-      const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-      chatVars.run(() => {
-        const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-        if (current && typeof current === 'object') {
-          const cleared = clearCommissionTransientState(current, { maxCount, occultEnabled: occultEnabled() });
-          if (cleared.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: cleared.ledger }, { type: 'chat' });
-          }
-        }
-      });
-    }
-    runtimeReadCache = null;
-    presentation.invalidateDisclosure?.();
-    publishApi(['prefs', 'commission', 'codex', 'tokenBudget']);
-    STATE.textFloatCtrl?.refresh?.();
-    if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    return domainFrozenDto({
-      ok: true,
-      enabled: commissionEnabled(),
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function setCommissionTradesRuntime(rawTrades) {
-    const trades = normalizeCommissionTrades(rawTrades);
-    prefsStore.patch({ commissionTrades: trades });
-    runtimeReadCache = null;
-    publishApi(['prefs', 'commission', 'tokenBudget']);
-    if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    return domainFrozenDto({
-      ok: true,
-      trades,
-      state: getCommissionStateRuntime()
-    });
-  }
-
-  function resolvePublisherWindow() {
-    if (!isActive() || prefsStore.get('pureChassisMode') || loadPureChassisMode(h)) return null;
-    const liveFloor = journalFloor();
-    if (liveFloor < 0) return null;
-    const commOn = commissionEnabled();
-    const current = STATE.publisherWindow;
-    if (!commOn) {
-      if (!current || current.commissionMode || current.floor !== liveFloor) return null;
-      if (!prefsStore.getTriggerFrequencyConfig?.()?.greenLightFreqMult) return null;
-      return current;
-    }
-    const liveVars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
-    let snap = (STATE.lastSnapshot && !STATE.lastSnapshot.awaitingWorldTime && !STATE.lastSnapshot.timeProvisional && STATE.lastSnapshotFloor === liveFloor)
-      ? STATE.lastSnapshot
-      : null;
-    const statDataNow = (current?.floor === liveFloor && current.statData) ? current.statData : readStatData(liveFloor);
-    if (!snap) {
-      const timing = resolveTurnTiming(liveFloor, statDataNow);
-      if (timing?.timeProvisional === true) return null;
-      try {
-        const { auditDraws, ...computedSnap } = computeForMessage(liveFloor, { statData: statDataNow });
-        void auditDraws;
-        snap = computedSnap;
-      } catch {
-        snap = STATE.lastSnapshot;
-      }
-    }
-    if (!snap || snap.awaitingWorldTime || snap.timeProvisional) return null;
-    const latestMsg = readChatSlice(liveFloor)?.at(-1);
-    const isCompletedAsst = Boolean(latestMsg && hostIsCompletedAssistant(latestMsg));
-    const nextTargetFloor = isCompletedAsst ? liveFloor + 2 : liveFloor + 1;
-    const maxCountNow = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-    const allowOccult = occultEnabled(liveVars);
-    const preferredTrades = normalizeCommissionTrades(prefsStore.get('commissionTrades'));
-    const refreshDecision = evaluateCommissionRefreshNeed({
-      ledger: liveVars[COMMISSION_LEDGER_KEY],
-      snapshot: snap,
-      commissionEnabled: true,
-      pureChassisMode: false,
-      maxCount: maxCountNow,
-      targetFloor: nextTargetFloor
-    });
-    const unlockedCreatureIds = new Set(Object.keys(STATE.creature?.unlocked || {}));
-    const matPool = refreshDecision.shouldRefresh
-      ? buildCommissionMaterialPool({
-          materialCatalog: domains.getCatalog('material'),
-          creatureCatalog: domains.getCatalog('creature'),
-          snapshot: snap,
-          occultEnabled: allowOccult,
-          unlockedCreatureIds
-        })
-      : null;
-    const promptText = buildCommissionPromptBlock({
-      ledger: liveVars[COMMISSION_LEDGER_KEY],
-      snapshot: snap,
-      materialPool: matPool,
-      refreshDecision,
-      occultEnabled: allowOccult,
-      preferredTrades,
-      seed: snap.seed || ''
-    });
-    const anchors = [
-      current?.floor === liveFloor ? current?.anchor : '',
-      liveVars.astaria_creature_inject?.text,
-      liveVars.astaria_weather_inject?.text,
-      liveVars.astaria_inject_material?.text,
-      current?.anchor,
-      '</creature_ecology>',
-      '</weather_current>',
-      '</world_materials>'
-    ].filter(s => typeof s === 'string' && s.trim());
-    if (!anchors.length) return null;
-    return {
-      floor: liveFloor,
-      targetFloor: nextTargetFloor,
-      anchor: anchors[0],
-      anchors,
-      budget: current?.budget || 0,
-      commissionMode: true,
-      commissionRefresh: Boolean(refreshDecision.shouldRefresh),
-      commissionRefreshReason: refreshDecision.reason || '',
-      commissionPromptText: promptText,
-      commissionAnchor: COMMISSION_PUBLISHER_ANCHOR,
-      statData: statDataNow || null,
-      onActivatedPublishers: list => { STATE.lastActivatedPublishers = list; },
-      onCommissionPromptDelivered: info => {
-        if (info?.refresh) {
-          const regMeta = commissionPoolRegionAndDay(snap);
-          STATE.lastCommissionDelivery = {
-            deliveredAtFloor: liveFloor,
-            targetFloor: nextTargetFloor,
-            reason: info.reason || refreshDecision.reason || '',
-            regionKey: regMeta.regionKey,
-            dayKey: regMeta.dayKey
-          };
-        }
-      }
-    };
-  }
-
-  function setCommissionMaxCountRuntime(rawMax) {
-    const clamped = commissionLedgerClampMax(rawMax, COMMISSION_DEFAULT_MAX);
-    prefsStore.patch({ commissionMax: clamped });
-    chatVars.run(() => {
-      const current = varsNow()?.[COMMISSION_LEDGER_KEY];
-      if (current && typeof current === 'object') {
-        const normalized = normalizeCommissionLedger(current, { maxCount: clamped, occultEnabled: occultEnabled() });
-        h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: { ...normalized, maxCount: clamped } }, { type: 'chat' });
-      }
-    });
-    runtimeReadCache = null;
-    publishApi(['prefs', 'commission', 'tokenBudget']);
-    if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
-    return domainFrozenDto({
-      ok: true,
-      maxCount: clamped,
-      state: getCommissionStateRuntime()
-    });
-  }
-
   function isNearInspectionPending(name, floor) {
     const target = resolveNearTarget(name);
     if (!target || (floor !== undefined && !validNearCardFloor(Number(floor), journalFloor()))) return false;
@@ -1327,7 +995,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         || pools.journalKeys().some(key => Array.isArray(vars[key]) && vars[key].some(row => Number(row?.floor) > cutoff))
         || nearRows(vars).some(row => row?.requestedAtFloor > cutoff || row?.resolvedAtFloor > cutoff)
         || Boolean(rawBookIntent && (rawBookIntent.requestedAtFloor > cutoff || (rawBookIntent.consumedAtFloor != null && rawBookIntent.consumedAtFloor > cutoff)))
-        || commissionLedgerHasStaleFloor(vars[COMMISSION_LEDGER_KEY], cutoff)
         || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
       if (staleHistory) invalidateCreatureFloor(cutoff + 1);
     }
@@ -1495,74 +1162,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       && (commitDelivery || (preSendStamp !== null && preSendStamp !== lastPreSendAudit));
     const { auditDraws, ...snapshot } = computeForMessage(msgId, { statData, auditInjection });
     let snap = snapshot;
-    if (commissionEnabled() && !loadPureChassisMode(h) && !skipCodex && completedAssistant && message && Number.isSafeInteger(msgId) && msgId >= 0) {
-      const rawAiText = String(message.message ?? message.mes ?? '');
-      const maxCountNow = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
-      const regMeta = commissionPoolRegionAndDay(snap);
-      const allowOccultNow = occultEnabled();
-      const tagProbe = inspectCommissionOfferText(rawAiText);
-      const delivery = STATE.lastCommissionDelivery;
-      const expectedHere = Boolean(delivery && (delivery.targetFloor === msgId
-        || (Number.isSafeInteger(delivery.deliveredAtFloor) && msgId > delivery.deliveredAtFloor && msgId <= delivery.deliveredAtFloor + 2)));
-      if (expectedHere) STATE.lastCommissionDelivery = null;
-      if (!collect) {
-        if (tagProbe.hasOpenTag || expectedHere) {
-          const failed = recordCommissionRefreshFailure(varsNow()[COMMISSION_LEDGER_KEY], {
-            floor: msgId,
-            code: 'story_not_started',
-            regionKey: regMeta.regionKey,
-            dayKey: regMeta.dayKey,
-            maxCount: maxCountNow
-          });
-          if (failed.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: failed.ledger }, { type: 'chat' });
-            runtimeReadCache = null;
-          }
-        }
-      } else {
-        const parsedOffers = parseCommissionOffersFromText(rawAiText, {
-          floor: msgId,
-          ...regMeta,
-          occultEnabled: allowOccultNow,
-          maxCount: maxCountNow
-        });
-        if (parsedOffers.length) {
-          const enrichedOffers = enrichCommissionOffersWithOriginHints(parsedOffers, {
-            materialCatalog: domains.getCatalog('material'),
-            creatureCatalog: domains.getCatalog('creature'),
-            snapshot: snap,
-            occultEnabled: allowOccultNow,
-            unlockedCreatureIds: new Set(Object.keys(STATE.creature?.unlocked || {}))
-          });
-          const ingested = ingestCommissionOffers(varsNow()[COMMISSION_LEDGER_KEY], enrichedOffers, {
-            floor: msgId,
-            ...regMeta,
-            occultEnabled: allowOccultNow,
-            maxCount: maxCountNow
-          });
-          if (ingested.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: ingested.ledger }, { type: 'chat' });
-            runtimeReadCache = null;
-            presentation.invalidateDisclosure?.();
-          }
-        } else if ((tagProbe.hasOpenTag && !tagProbe.hasClosedTag) || tagProbe.hasClosedTag || expectedHere) {
-          const failCode = (tagProbe.hasOpenTag && !tagProbe.hasClosedTag)
-            ? 'unclosed_tag'
-            : (tagProbe.hasClosedTag ? 'parse_error' : 'missing_offer');
-          const failed = recordCommissionRefreshFailure(varsNow()[COMMISSION_LEDGER_KEY], {
-            floor: msgId,
-            code: failCode,
-            regionKey: regMeta.regionKey,
-            dayKey: regMeta.dayKey,
-            maxCount: maxCountNow
-          });
-          if (failed.changed) {
-            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: failed.ledger }, { type: 'chat' });
-            runtimeReadCache = null;
-          }
-        }
-      }
-    }
     let auditReport = null;
     let auditProjection = null;
     const wakeConfig = prefsStore.getWakeQuotaConfig?.();
@@ -1587,7 +1186,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     let renderReceipts = [];
     let deliveredPhenologyBanners = [];
     let deliveredEntries = [];
-    let breakdown, publisherWindow;
+    let breakdown;
     let cueDeliveryIds = [];
     const saved = saveWeatherToChat(h, msgId, snap, null, phenology => {
       if (phenology) nextPhenology = { ...phenology, bannerItems: deliveredPhenologyBanners };
@@ -1618,7 +1217,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       },
       project: (evaluated, prompts) => {
         const computed = coordinator.projectPrompts(turnCtx, snap.environment, evaluated.outputs, evaluated.delivery, prompts);
-        publisherWindow = computed.publisherWindow;
         renderReceipts = computed.receipts;
         const catalogs = w3CatalogMap();
         const cuesDelivered = renderReceipts.filter(row => row.kind === 'cue'
@@ -1668,7 +1266,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
             pureChassisMode: turnCtx.pureChassisMode,
             plantEnabled: matPolicyNow.plantEnabled !== false,
             materialEnabled: matPolicyNow.materialEnabled !== false,
-            commissionEnabled: commissionEnabled(),
             bookEnabled: policyFor('book').enabled !== false
           })
         });
@@ -1684,7 +1281,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (!saved) throw new Error('Could not stage the weather snapshot');
     const glow = stageTurnMemo({ turnCtx, collect, completedAssistant, message, snap, deliveredEntries, msgId });
     // The bridge fills this projection in afterAstariaChatCommit, after stageTurn returns.
-    return { snap, stamp, reduced, breakdown, publisherWindow, auditReport, preSendStamp, floor: msgId, glow,
+    return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId, glow,
       get nextPhenology() { return nextPhenology; } };
   }
 
@@ -1737,7 +1334,6 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         throw e;
       }
       const { nextPhenology, glow } = turn;
-      STATE.publisherWindow = turn.publisherWindow;
       if (turn.standbySnap) {
         firstInvalidFloor = null;
         clearShareOnSync = false;
@@ -1760,7 +1356,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
         const bridgeSync = await syncBridgeState();
         if (!bridgeSync) return STATE.lastSnapshot;
-        const standbyTopics = ['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'commission', 'tokenBudget', 'pendingNear'];
+        const standbyTopics = ['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear'];
         if (bridgeSync.changed) standbyTopics.push('version');
         publishApi(standbyTopics);
         return turn.standbySnap;
@@ -1786,7 +1382,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       }
       const bridgeSync = await syncBridgeState();
       if (!bridgeSync) return STATE.lastSnapshot;
-      const topics=['snapshot','catalog','pool','codex','memo','bookShop','commission','tokenBudget','pendingNear'];
+      const topics=['snapshot','catalog','pool','codex','memo','bookShop','tokenBudget','pendingNear'];
       if (bridgeSync.changed) topics.push('version');
       if (turn.auditReport) topics.push('debug');
       environment.collectGeoTopics(topics);
@@ -1805,12 +1401,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     }
   }
   if (!deferRuntimeAttachment) attachRuntime();
-  return { astariaApi, publishApi, computeForMessage, journalFloor, resolvePublisherWindow, syncLatest, invalidateCreatureFloor, isUnchangedLatestFloor,
+  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, isUnchangedLatestFloor,
     changeCreatureJournal, attachRuntime,
     operations,
     changeChat() {
-      STATE.lastCommissionDelivery = null;
-      STATE.publisherWindow = null;
       pendingNearDomainCleanup.clear();
       h.clearChatCache?.();
       clearChatCache?.();

@@ -122,7 +122,6 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
           : { manual: {}, encounter: {}, keys: new Set() };
       const fragments = publicTermVisibleFragments(entry, lights, item.unlocked);
       return { domain, backendDomain, entry, codex, state, unlocked: item.unlocked, imageUnmasked: item.imageUnmasked,
-        commissionPublic: Boolean(item.commissionPublic), commissionDefinition: String(item.commissionDefinition || ''),
         lights, fragments, hasSectionGate: item.hasSectionGate, brief: item.brief, scopeText: item.scopeText,
         ref: item.ref, pageId: item.pageId, imageUrls: publicTermImageUrls(entry),
         searchText: publicTermSearchText(entry, domain, item.unlocked, fragments) };

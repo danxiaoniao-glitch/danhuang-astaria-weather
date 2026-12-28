@@ -3,7 +3,7 @@ const { SCRIPT_VERSION, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoRel
 const { createEnvironmentExtensionRegistry } = require('./envKernel');
 const { createDomainRegistry } = require('./domainRegistry');
 const { createPoolCodexService, createLegacyPoolAdapters } = require('./poolCodexService');
-const { createInjectionRegistry, injectionBindPublisher, BRIDGE_BOOK_NAME } = require('./injectionRegistry');
+const { createInjectionRegistry, BRIDGE_BOOK_NAME } = require('./injectionRegistry');
 const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator');
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 
@@ -13,7 +13,7 @@ const { createMaterialDomain } = require('./floraMaterialPool');
 const { createBookDomain } = require('./bookPool');
 const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage, W3_WAKE_QUOTA_KEY,
   loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
-  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadCommissionEnabled, saveCommissionEnabled } = require('./storageAdapter');
+  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode } = require('./storageAdapter');
 const { createWeatherDomain } = require('./engine');
 const { loadOccultSystemEnabled, saveOccultSystemEnabled, estimateTextTokens } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
@@ -77,8 +77,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     weatherBracket: { read: () => loadWeatherBracket(h), write: value => saveWeatherBracket(h, value) },
     continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
     subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) },
-    occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) },
-    commissionEnabled: { read: () => loadCommissionEnabled(h), write: value => saveCommissionEnabled(h, value) }
+    occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) }
   }, {wakeLock: wakeLocks?.request?.bind(wakeLocks), requireWakeLock: Boolean(TOP.document)});
   const getThemeDoc = () => STATE.uiCtrl?.getDiagSnapshot?.()?.doc || null;
   const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDiagSnapshot?.()?.docFound);
@@ -115,7 +114,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
-  const { astariaApi, publishApi, computeForMessage, journalFloor, resolvePublisherWindow, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, clearBookShopIntentNextSync, operations } = backend;
+  const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, clearBookShopIntentNextSync, operations } = backend;
   STATE.api = astariaApi;
   const bridgeDiagnostics = Object.freeze({ diag: astariaApi.debug.diag });
   let unsubscribePrefs, unsubscribeWakeQuota;
@@ -321,21 +320,11 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     const subscribeHostEvent = (event, callback) => {
       const returned = h.eventOn(event, callback);
       if (typeof returned === 'function') hostEventDisposers.push(returned);
-      else if (typeof returned?.stop === 'function') hostEventDisposers.push(() => returned.stop());
       else if (typeof h.eventOff === 'function') hostEventDisposers.push(() => h.eventOff(event, callback));
       else if (typeof h.eventRemoveListener === 'function') hostEventDisposers.push(() => h.eventRemoveListener(event, callback));
     };
     if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
       const EV = h.tavern_events;
-      try {
-        injectionBindPublisher(EV, subscribeHostEvent, () => {
-          if (TOP.__astariaActiveToken !== instanceToken || prefsStore.get('pureChassisMode')) return null;
-          return resolvePublisherWindow();
-        }, estimateTextTokens);
-        if (EV.GENERATION_STOPPED) {
-          subscribeHostEvent(EV.GENERATION_STOPPED, () => { STATE.lastCommissionDelivery = null; });
-        }
-      } catch { /* Optional host events are not available on every client. */ }
       if (EV.CHAT_CHANGED) {
         try {
           subscribeHostEvent(EV.CHAT_CHANGED, () => {

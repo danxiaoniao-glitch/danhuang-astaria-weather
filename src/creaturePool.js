@@ -1386,7 +1386,7 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule, hasCreatureLockedSections,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, creatureRumorLocation, creatureRumorGeography, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext,
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext,
   isQuestAssistantProtocolEntry, resolveQuestAssistantLastConsumedSig, computeQuestAssistantCommissionState, detectQuestAssistantCommissionTurn,
   evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildNearCreaturePrompt, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
 };

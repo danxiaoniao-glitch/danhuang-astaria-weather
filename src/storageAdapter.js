@@ -4,7 +4,6 @@ const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
 const { memoWeatherName, memoWeatherKey } = require('./memoIdentity');
 const { migrateChatVarsOnce } = require('./saveMigration');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
-const { COMMISSION_LEDGER_KEY, COMMISSION_ENABLED_KEY, COMMISSION_DEFAULT_MAX, normalizeCommissionTrades, vaultRollbackCommissionLedger } = require('./commissionLedger');
 
 // Chat variables are JSON data. Arrays replace whole logs on merge-only hosts.
 function vaultRecord(value) {
@@ -36,7 +35,7 @@ const BOOK_SHOP_INTENT_KEY = 'astaria_book_shop_intent';
 const vaultReservedJournalKeys = new Set([
   ...Object.getOwnPropertyNames(Object.prototype).map(key => key.toLowerCase()),
   'prototype', 'stat_data', 'display_data', 'delta_data', 'schema_data', 'initialized_lorebooks', 'variables',
-  PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, COMMISSION_LEDGER_KEY, vaultCreatureCodexKey, vaultWeatherHistoryKey, vaultWeatherCodexKey, vaultWeatherMemoKey,
+  PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, vaultCreatureCodexKey, vaultWeatherHistoryKey, vaultWeatherCodexKey, vaultWeatherMemoKey,
   vaultChasePinsKey, vaultLandmarksKey, vaultNextTurnCuesKey,
   'astaria_book_inject', 'astaria_book_shop_inject', 'astaria_codex_manual_v1', 'astaria_creature_inject', 'astaria_material_inject',
   'astaria_occult_system_enabled', 'astaria_phenology_inject', 'astaria_weather_eternal_mode',
@@ -339,8 +338,7 @@ for (const [id, journalKey, rollback] of [
   ['next_turn_cues', vaultNextTurnCuesKey, vaultRollbackCues],
   ['weather_chase', vaultChasePinsKey, vaultRollbackChasePins],
   ['landmarks', vaultLandmarksKey, vaultRollbackLandmarks],
-  ['creature_codex', vaultCreatureCodexKey, vaultRollbackCreatureCodex],
-  ['commission_ledger', COMMISSION_LEDGER_KEY, vaultRollbackCommissionLedger]
+  ['creature_codex', vaultCreatureCodexKey, vaultRollbackCreatureCodex]
 ]) registerDomainStorage({ id, journalKey, rollback, storageMode: 'legacy-adapter' }, vaultBuiltinStorageRegistry);
 
 function vaultDropsKeys(previous, next) {
@@ -738,7 +736,6 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
   const normalize = {
     modMapView: bool(true), modTextFloat: bool(true), modMemoBook: bool(false), modMemoAutoCollect: bool(false),
     disclosureCardsEnabled: bool(true), disclosureCardsMax: number(2, 1, 6),
-    commissionEnabled: bool(true), commissionMax: number(COMMISSION_DEFAULT_MAX, 1, 6), commissionTrades: normalizeCommissionTrades,
     modCodexEntry: bool(true), textFloatFontSize: number(15, 12, 22), iconMode: pick(['svg', 'emoji']),
     codexTheme: pick(['journal', 'parchment', 'archive', 'minimal']), memoWidthPct: number(0, 55, 98, true),
     memoHeightPct: number(0, 40, 94, true)
@@ -936,23 +933,7 @@ function saveWeatherEnabled(host, enabled) {
   try { getBridgeStorage(h)?.setItem(WEATHER_ENABLED_KEY, next ? 'true' : 'false'); } catch (e) {}
   return next;
 }
-function loadCommissionEnabled(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  try {
-    const raw = getBridgeStorage(h)?.getItem(COMMISSION_ENABLED_KEY);
-    if (raw === '0' || raw === 'false') return false;
-    if (raw === '1' || raw === 'true') return true;
-  } catch (e) {}
-  return typeof h.__awCommissionEnabledMem === 'boolean' ? h.__awCommissionEnabledMem : true;
-}
-function saveCommissionEnabled(host, enabled) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const next = enabled !== false;
-  h.__awCommissionEnabledMem = next;
-  try { getBridgeStorage(h)?.setItem(COMMISSION_ENABLED_KEY, next ? 'true' : 'false'); } catch (e) {}
-  return next;
-}
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent, saveBookShopIntent, clearBookShopIntent, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, WEATHER_ENABLED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadWeatherEnabled, saveWeatherEnabled, loadCommissionEnabled, saveCommissionEnabled, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent, saveBookShopIntent, clearBookShopIntent, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, WEATHER_ENABLED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadWeatherEnabled, saveWeatherEnabled, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
