@@ -281,6 +281,13 @@
 
 ## 4. 对外 `astariaApi` 门面与前后端边界
 
+**区域资源摘要 v1（只读、非投递）**：`astariaApi.pool.getRegionalResourceDigest(opts = {})` 由 `src/codexPresentationService.js` 挂载，`src/regionalResourceDigest.js` 组合共享核，`src/turnCoordinator.js:createAstariaApi` 封装。同步返回深冻结 `{ready, schemaVersion:1, context, materials, plants, creatures, books}`。纯底座、未初始化、临时时间或宿主已脱离时 `ready:false`，`context:null`，四域为空；已就绪的空池是合法结果。无聊天变量写入、无抽样回执、无冷却/额度消耗，不读取或修改 `stat_data`。
+
+- `locationRaw` 覆盖时重新 `resolveLocation` 并重建环境，不继承旧城地标或必现；`month` 为 1..12。`context` 只含 `regionId/subRegionId/regionName/subRegionName/settlementName/gateMode/month/occultEnabled`；`extractSettlementEntityFromPath` 过滤方位城区，按有效子区词表识别无后缀聚落。`occultMode:false` 可进一步收紧，传 true 不能覆盖有效开关。
+- `limits` 依次为 `materials/plants/creatures/books`，默认 5/4/3/2，硬顶 8/6/3/4，0 禁取。`seed` 驱动确定性无放回抽样；资源和生灵用权重的 0.65 次幂，`excludeNames` 近期名乘 0.04（非硬删除），`maxPlayerTier` 1..7 限生灵。禁用、静音、仅图鉴、失传、隐藏及关闭神秘学时的专属条目不会投影。
+- `floraMaterialPool` 地域委托/植物传闻池复用地理、城外、月份与来源门控，过滤纯底色、传说神话唯一及未命中天象限定材料。资源仅 `id/name/category/grade/locationTag/roleHint`（分类短定位，不取档案正文），开启时可附 `occultTag` 星曜对应；同地点月份可用当前有效冲击加权。
+- `creaturePool.computeRegionalRumorPool` 只给 `id/name/tier/locationTag/traitHint/publicDrops`；`turnPublicMaterialNames` 与回合共用，按截止楼重放已亮 drop 或公开独立 W3 来源精确引用，最多两个真名，其余 `[]`。`bookPoolSelectShopCatalog` 复用书店地理/地貌、典藏限额与当日刊权重，只给 `id/name/subCategory/infoTier/binding/isPeriodical/publishedToday/publicHint`；仅裁公开摘要前 24 字，不带暗层、章节或收益。不赋予阅读、点亮、购买权限。
+
 `src/turnRuntimeOperations.js:131-157` 组装命名空间，`src/turnCoordinator.js:440` 构造并深度冻结（`domainFrozenDto`）对外统一 API 门面 `astariaApi`，由 `src/main.js:117,557` 同时挂到 `STATE.api` 与 `window.AstariaWeather.api`，并以 `opts.api` 注入全部前端控制器。`authoring.createDefaultDevForm` 是明确的本地可变工厂例外；地理查询与信号选项等既有可写兼容接口按原契约返回，其余 DTO 均保持深度冻结。`domainFrozenDto` 只对自己已完成深冻结的结果复用引用，不信任外部 `Object.freeze`，也不跨调用缓存可变原对象。单次转换保留共享引用与环、作者原稿关联及不可枚举的 `admission`；多层 API 包装不再反复复制同一结果。
 
 `codex.getDisclosureIndex()` 在域目录、运行视图、披露账本、当前楼层、聊天与相关偏好均未改变时复用同一冻结对象；内容更新后返回新修订，旧引用仍是不可变快照。冷建时 `presentationBatch` 在本次同步投影内共享运行快照、神秘学开关和手动收录表，按域重放一次账本；单条 API 每次独立读取，不能由调用者传入解锁权限。

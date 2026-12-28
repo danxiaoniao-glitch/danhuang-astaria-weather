@@ -87,6 +87,7 @@
 | | `src/memoBook.js` | 1392 | 独立手账本控制器（协作 `memoBookPresetsUnit` 与 `memoBookRenderUnit`）：自动采集与手工编辑页、拖拽贴纸、HUD 解锁提示、主题/尺寸偏好 |
 
 ### 1.3 绝对禁越的单向依赖铁律
+- 外部模板只读地域查询：`opts.api.pool.getRegionalResourceDigest(opts)`（`src/codexPresentationService.js` → `src/regionalResourceDigest.js`）返回同步冻结的 v1 短摘要，未就绪或纯底座时 `ready:false`。不是图鉴披露授权、书架购买或阅读回执；不得用其替代 `sectionFloors / fragmentLights / imageUnmasked`，也不新增委托页面、状态或注入槽。字段与限额见引擎手册 §4。
 - **允许方向**：`pages / map / studio / textFloat / memoBook` → `registry / units / styles / host` → 只读消费 `opts.api`（`astariaApi` 深度冻结 DTO）与 `opts` 桥接回调。
 - **严禁方向**：
   1. 前端模块严禁修改后端领域模块内部状态或直接读写裸聊天变量；
