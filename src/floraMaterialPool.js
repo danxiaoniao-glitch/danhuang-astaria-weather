@@ -353,7 +353,7 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
   const cap = floraMaterialPlantLimit(options.frequency?.plantRumorMax, 2);
   if (!cap || (mult < 1 && rand01(`${seed}|frequency`) >= mult)) return [];
   const extra = mult > 1 && rand01(`${seed}|extra`) < mult - 1;
-  const drawLimit = Math.min(cap, commission || options.broad || extra ? 2 : 1);
+  const drawLimit = options.limit ?? Math.min(cap, commission || options.broad || extra ? 2 : 1);
   const commissionRange = commission && GEO_COMMISSION_RANGES.find(range =>
     range.regionId === site.regionId && range.subRegionId === site.subRegionId);
   const muted = new Set(floraMaterialArray(options.mutedIds || policy.mutedIds).map(String));
@@ -383,8 +383,21 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
       * poolModeMultiplier(policy.modes?.[id] || policy.modes?.[name]);
     if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'plant', locationTag: outskirtsTag || '本地' });
   }
-  return drawWithoutReplacement(rows, drawLimit, i => rand01(`${seed}|${i}`)).draws
+  return floraMaterialRegionalDraw(rows, drawLimit, seed, options.adjustWeight)
     .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: commission }) }));
+}
+
+function floraMaterialRegionalDraw(rows, limit, seed, adjustWeight) {
+  if (adjustWeight) for (const row of rows) row.weight = adjustWeight(row);
+  return drawWithoutReplacement(rows, limit, i => rand01(`${seed}|${i}`)).draws;
+}
+
+function floraMaterialCommissionAvailable(entry, guaranteed) {
+  const grade = String(entry.grade || floraMaterialField(entry, '品质与层级') || '').trim();
+  if (floraMaterialField(entry, '信息分级') === '失传' || (grade && !/普通|优良|稀有/u.test(grade)) || /传说|神话|唯一/u.test(grade)) return false;
+  const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
+  const definition = String(floraMaterialField(entry, '核心定义') || '');
+  return guaranteed || !(/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition));
 }
 
 function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, options = {}) {
@@ -409,16 +422,11 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
     const id = floraMaterialEntryId(entry, 'material');
     const name = floraMaterialEntryName(entry);
     if (!name || muted.has(id) || muted.has(name) || excluded.has(id) || excluded.has(name)) continue;
-    const infoTier = floraMaterialField(entry, '信息分级');
-    if (infoTier === '失传') continue;
+    if (!floraMaterialCommissionAvailable(entry, guaranteedIds.has(id))) continue;
     const grade = String(entry.grade || floraMaterialField(entry, '品质与层级') || '').trim();
-    if (grade && !/普通|优良|稀有/u.test(grade)) continue;
-    if (/传说|神话|唯一/u.test(grade)) continue;
-    const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
-    const definition = String(floraMaterialField(entry, '核心定义') || '');
-    if (!guaranteedIds.has(id) && (/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition))) continue;
     if (floraMaterialResolveSource(entry, catalogs, policy).blocked) continue;
     const gate = floraMaterialEntryGate(entry, site, { plant: false, localNames: options.localNames || [] });
+    if (options.requireSky && !gate.sky.ok) continue;
     const regionalGate = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk
       && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false);
     const outskirtsTag = !regionalGate && commissionRange
@@ -433,7 +441,7 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
   }
   const rotation = Math.floor((view.time?.totalDays ?? snapshot.totalDays ?? 0) / 2);
   const seed = `${options.seed || view.seed || snapshot.seed || 'astaria'}|material-commission|${site.regionId}|${site.subRegionId}|${rotation}`;
-  return drawWithoutReplacement(rows, options.limit ?? 2, i => rand01(`${seed}|${i}`)).draws
+  return floraMaterialRegionalDraw(rows, options.limit ?? 2, seed, options.adjustWeight)
     .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: true }) }));
 }
 
@@ -840,4 +848,4 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
 }
 
 module.exports = { createMaterialDomain, parseW3ResourceEntries, buildRegionalResources,
-  floraMaterialEntryGate, computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool, buildPlantEcologySlice };
+  floraMaterialEntryGate, floraMaterialCommissionAvailable, computeRegionalPlantRumorPool, computeRegionalMaterialCommissionPool, buildPlantEcologySlice };

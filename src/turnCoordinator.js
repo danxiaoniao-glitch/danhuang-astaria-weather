@@ -1,5 +1,6 @@
 const { isEnvironmentCrossTickAxis, projectSiteSafety, buildBlackboardBase, resolveSafetySite } = require('./envKernel');
-const { entryReferenceTokens, resolveEntryReference } = require('./entryIdentity');
+const { entryReferenceTokens } = require('./entryIdentity');
+const { turnPublicMaterialNames } = require('./regionalResourceDigest');
 const { domainFrozenDto } = require('./domainRegistry');
 const { creatureSelectRemoteHook, createCreatureDomain, buildWorldAppearPrompt, appendCreatureDisclosureRule,
   appendCreatureBlueLines, buildCreatureBluePrompt, computeRegionalRumorPool,
@@ -82,21 +83,6 @@ function turnPlantRemoteHook(entry, context, snapshot, seed) {
   const slice = buildPlantEcologySlice(entry, snapshot, seed);
   const label = slice.toxicLabel || slice.label;
   return { text: label ? `${text}；切面参考:${label}` : text };
-}
-
-function turnPublicMaterialNames(entry, litKeys, materials, impacts, creatures) {
-  const names = new Set();
-  for (const part of entry.fragments || []) {
-    if (part.group === 'drop' && litKeys.includes(part.key) && part.name) names.add(part.name);
-  }
-  for (const item of materials || []) {
-    if (!item.name || item.disabled || item.admission?.wikiEligible === false || item.admission?.reason === 'xsm_rule_error'
-      || item.occultExclusive || item.w3?.occultExclusive || item.hidden || item.secret || item.public === false) continue;
-    const sources = String(item.sourceCreature || item.fields?.['来源生物'] || '').split(/[、，,；;]/).map(name => name.trim());
-    if (sources.some(ref => resolveEntryReference(creatures, ref) === entry) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
-      && (hit.sourceId && hit.sourceId === entry.stableId && hit.entryId === item.stableId || hit.sourceName === entry.name && hit.targetName === item.name))) names.add(item.name);
-  }
-  return [...names].filter(name => typeof name === 'string' && !/[<>|\n：:]/.test(name) && name.length <= 16).slice(0, 2);
 }
 
 function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {

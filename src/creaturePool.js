@@ -594,7 +594,7 @@ function creatureRumorGeography(entry, site, geo, commission) {
 }
 
 
-function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [], questAssistant = false, frequency } = {}) {
+function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [], questAssistant = false, frequency, adjustWeight } = {}) {
   const cap = creatureFrequencyCap(frequency?.rumorMax, 3);
   const multiplier = creatureFrequencyMultiplier(frequency?.rumorFreqMult);
   if (!cap || !multiplier) return [];
@@ -631,7 +631,8 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
     while (rows.length < limit) {
       const eligible = items.filter(row => !rows.some(hit => hit.key === row.key || hit.entry.name === row.entry.name)
         && (!row.entry.ecologyFamily || !families.has(row.entry.ecologyFamily)));
-      const [hit] = drawWithoutReplacement(eligible, 1, () => rand01(`${seed}|${salt}|${rows.length}`)).draws;
+      const weighted = adjustWeight ? eligible.map(row => ({ ...row, weight: adjustWeight(row) })) : eligible;
+      const [hit] = drawWithoutReplacement(weighted, 1, () => rand01(`${seed}|${salt}|${rows.length}`)).draws;
       if (!hit) break;
       rows.push(hit);
       if (hit.entry.ecologyFamily) families.add(hit.entry.ecologyFamily);
@@ -650,7 +651,7 @@ const CREATURE_COMMISSION_CONTEXT = /委托|悬赏|公告栏|布告栏|公会|�
 const CREATURE_PRIVATE_QUIET_LOC_RE = /(?:^|[-·/\s>＞])(?:卧室|主卧|次卧|客房|套房|浴室|书房|寝室|私室|闺房|自宅|私宅|向日葵之居|图书馆之梦|虚空回廊|纯白庭院|黄金摇篮|荒废神国|神国)$/u;
 const CREATURE_SETTLEMENT_LEAF_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点|城区|街区|商业街|步行街|街道|广场|集市|市集|商会|公会|行会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
 const CREATURE_SETTLEMENT_ENTITY_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点)$/u;
-const CREATURE_GENERIC_FACILITY_RE = /^(?:外城|内城|老城|新城|上城|下城|城内|镇内|城区|街区|商业街|步行街|街道|广场|中央广场|钟楼广场|喷泉广场|集市|市集|商会|公会|行会|冒险者公会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
+const CREATURE_GENERIC_FACILITY_RE = /^(?:[东西南北]城(?:区)?|外城|内城|老城|新城|上城|下城|城内|镇内|城区|街区|商业街|步行街|街道|广场|中央广场|钟楼广场|喷泉广场|集市|市集|商会|公会|行会|冒险者公会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
 const CREATURE_WILD_ROAD_OR_FARM_RE = /(?:官道|大道|商道|驿道|军道|山道|林道|古道|荒道|野道|农庄|牧场|猎场|林场|矿坑|荒野|旷野|深沼|古战场|海面|甲板|商船|破冰船|战船|海船|船上)$/u;
 
 function creatureBroadRumorContext(text) {
@@ -688,12 +689,12 @@ function resolveQuestAssistantLastConsumedSig(history, msgId, { isCompletedAssis
   return String(prevGen?.domains?.creature?.questAssistant?.consumedSig || '');
 }
 
-function extractSettlementEntityFromPath(rawPath, macroNamesSet) {
+function extractSettlementEntityFromPath(rawPath, macroNamesSet, localNames = []) {
   const segs = String(rawPath || '').split(/[-－—·>＞/／,，、;；\s]+/).map(s => s.trim()).filter(Boolean);
   for (let i = segs.length - 1; i >= 0; i--) {
     const seg = segs[i];
     if (macroNamesSet.has(seg) || CREATURE_GENERIC_FACILITY_RE.test(seg) || GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(seg)) continue;
-    if (CREATURE_SETTLEMENT_ENTITY_RE.test(seg)) return seg;
+    if (CREATURE_SETTLEMENT_ENTITY_RE.test(seg) || localNames.includes(seg)) return seg;
   }
   return '';
 }
@@ -1387,6 +1388,6 @@ function createCreatureDomain() {
 
 module.exports = { createCreatureDomain, appendCreatureBlueLines, appendCreatureDisclosureRule, hasCreatureLockedSections,
   CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeRegionalRumorPool, buildRegionalRumorPrompt, creatureBroadRumorContext,
-  isQuestAssistantProtocolEntry, resolveQuestAssistantLastConsumedSig, computeQuestAssistantCommissionState, detectQuestAssistantCommissionTurn,
+  extractSettlementEntityFromPath, isQuestAssistantProtocolEntry, resolveQuestAssistantLastConsumedSig, computeQuestAssistantCommissionState, detectQuestAssistantCommissionTurn,
   evaluateCompanionRail, buildCreatureRadarView, creatureSelectRemoteHook, buildCreatureEcologySlice, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildNearCreaturePrompt, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, buildWorldAppearPrompt, buildCreatureNearEvent, hasCreatureApproachIntent
 };

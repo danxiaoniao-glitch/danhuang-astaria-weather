@@ -1,4 +1,5 @@
 const { domainFrozenDto } = require('./domainRegistry');
+const { createRegionalResourceDigest } = require('./regionalResourceDigest');
 const { readLoreDossier, parseBracketPair, DEFAULT_WEATHER_BRACKET, findBracketedLoreTerms,
   normalizeMacroCategory } = require('./loreScanner');
 const { plantRemoteKey, evaluateCreature } = require('./creatures');
@@ -239,6 +240,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   }
   const namespaces = {
     pool: {
+      getRegionalResourceDigest: createRegionalResourceDigest(options, { varsNow, journalFloor, occultEnabled }),
       MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:poolModeMultiplier('down'),normal:1,up:poolModeMultiplier('up')}),
       scoreDomainCandidates(id, items, opts = {}) {
         const policy = policyFor(id === 'plant' ? 'material' : id);

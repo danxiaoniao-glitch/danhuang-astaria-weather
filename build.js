@@ -149,6 +149,7 @@ const ORDER_PLAYER = [
   'turnExtensionService.js',
   'turnEnvironmentService.js',
   'turnRuntimeActions.js',
+  'regionalResourceDigest.js',
   'codexPresentationService.js',
   'turnRuntimeOperations.js',
   'turnCoordinator.js',
