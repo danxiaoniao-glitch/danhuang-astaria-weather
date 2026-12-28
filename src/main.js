@@ -115,7 +115,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
-  const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, clearBookShopIntentNextSync, operations } = backend;
+  const { astariaApi, publishApi, computeForMessage, journalFloor, resolvePublisherWindow, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, clearBookShopIntentNextSync, operations } = backend;
   STATE.api = astariaApi;
   const bridgeDiagnostics = Object.freeze({ diag: astariaApi.debug.diag });
   let unsubscribePrefs, unsubscribeWakeQuota;
@@ -329,14 +329,12 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       const EV = h.tavern_events;
       try {
         injectionBindPublisher(EV, subscribeHostEvent, () => {
-          const current = STATE.publisherWindow;
-          if (!current || TOP.__astariaActiveToken !== instanceToken || current.floor !== journalFloor()
-            || prefsStore.get('pureChassisMode')) return null;
-          if (!current.commissionMode && !prefsStore.getTriggerFrequencyConfig().greenLightFreqMult) return null;
-          return current.commissionMode
-            ? { ...current, onActivatedPublishers: list => { STATE.lastActivatedPublishers = list; } }
-            : current;
+          if (TOP.__astariaActiveToken !== instanceToken || prefsStore.get('pureChassisMode')) return null;
+          return resolvePublisherWindow();
         }, estimateTextTokens);
+        if (EV.GENERATION_STOPPED) {
+          subscribeHostEvent(EV.GENERATION_STOPPED, () => { STATE.lastCommissionDelivery = null; });
+        }
       } catch { /* Optional host events are not available on every client. */ }
       if (EV.CHAT_CHANGED) {
         try {

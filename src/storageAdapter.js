@@ -4,7 +4,7 @@ const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
 const { memoWeatherName, memoWeatherKey } = require('./memoIdentity');
 const { migrateChatVarsOnce } = require('./saveMigration');
 const { DEFAULT_WEATHER_BRACKET, resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
-const { COMMISSION_LEDGER_KEY, COMMISSION_ENABLED_KEY, COMMISSION_DEFAULT_MAX, vaultRollbackCommissionLedger } = require('./commissionLedger');
+const { COMMISSION_LEDGER_KEY, COMMISSION_ENABLED_KEY, COMMISSION_DEFAULT_MAX, normalizeCommissionTrades, vaultRollbackCommissionLedger } = require('./commissionLedger');
 
 // Chat variables are JSON data. Arrays replace whole logs on merge-only hosts.
 function vaultRecord(value) {
@@ -738,7 +738,7 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
   const normalize = {
     modMapView: bool(true), modTextFloat: bool(true), modMemoBook: bool(false), modMemoAutoCollect: bool(false),
     disclosureCardsEnabled: bool(true), disclosureCardsMax: number(2, 1, 6),
-    commissionEnabled: bool(true), commissionMax: number(COMMISSION_DEFAULT_MAX, 1, 6),
+    commissionEnabled: bool(true), commissionMax: number(COMMISSION_DEFAULT_MAX, 1, 6), commissionTrades: normalizeCommissionTrades,
     modCodexEntry: bool(true), textFloatFontSize: number(15, 12, 22), iconMode: pick(['svg', 'emoji']),
     codexTheme: pick(['journal', 'parchment', 'archive', 'minimal']), memoWidthPct: number(0, 55, 98, true),
     memoHeightPct: number(0, 40, 94, true)

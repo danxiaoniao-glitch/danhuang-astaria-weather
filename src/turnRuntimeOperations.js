@@ -31,17 +31,25 @@ const {
   COMMISSION_LEDGER_KEY,
   COMMISSION_DEFAULT_MAX,
   commissionLedgerClampMax,
+  normalizeCommissionTrades,
   normalizeCommissionLedger,
+  inspectCommissionOfferText,
   parseCommissionOffersFromText,
   ingestCommissionOffers,
+  recordCommissionRefreshFailure,
+  clearCommissionTransientState,
   mutateCommissionItemStatus,
   setCommissionPendingRefresh,
   commissionLedgerHasStaleFloor
 } = require('./commissionLedger');
 const {
+  COMMISSION_PUBLISHER_ANCHOR,
   registerCommissionInspirationHook,
   buildCommissionMaterialPool,
-  commissionPoolRegionAndDay
+  enrichCommissionOffersWithOriginHints,
+  commissionPoolRegionAndDay,
+  evaluateCommissionRefreshNeed,
+  buildCommissionPromptBlock
 } = require('./commissionPool');
 
 const TURN_BUILTIN_SLOT_VAR_KEYS = new Set([
@@ -210,6 +218,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         cancelManualRefresh: () => setCommissionRefreshRuntime(false),
         setEnabled: setCommissionEnabledRuntime,
         setMaxCount: setCommissionMaxCountRuntime,
+        setTrades: setCommissionTradesRuntime,
         getEligibleMaterialPool: getCommissionEligiblePoolRuntime,
         registerInspirationHook: registerCommissionInspirationHook
       },
@@ -854,7 +863,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       materialCatalog: domains.getCatalog('material'),
       creatureCatalog: domains.getCatalog('creature'),
       snapshot: snap,
-      occultEnabled: occultEnabled()
+      occultEnabled: occultEnabled(),
+      unlockedCreatureIds: new Set(Object.keys(STATE.creature?.unlocked || {}))
     }));
   }
 
@@ -864,6 +874,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const enabled = commissionEnabled();
     const pureChassis = Boolean(loadPureChassisMode(h));
     const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
+    const trades = normalizeCommissionTrades(prefsStore.get('commissionTrades'));
     const floor = journalFloor();
     const cutoff = Math.min(floor, firstInvalidFloor == null ? floor : firstInvalidFloor - 1);
     const allowOccult = occultEnabled();
@@ -876,19 +887,39 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       .map(it => ({ ...it, ignored: it.statusHistory.at(-1)?.prevStatus === 'available' }));
     const acceptedItems = visibleItems.filter(it => it.status === 'accepted');
     const availableItems = visibleItems.filter(it => it.status === 'available');
+    const pendingRefresh = Boolean(enabled && ledger.pendingRefresh?.active && (cutoff < 0 || ledger.pendingRefresh.requestedAtFloor <= cutoff));
+    const failureValid = Boolean(enabled && ledger.lastRefreshFailure && (cutoff < 0 || ledger.lastRefreshFailure.floor <= cutoff));
+    const lastRefreshStatus = failureValid ? 'failed' : (ledger.lastRefreshFloor >= 0 && (cutoff < 0 || ledger.lastRefreshFloor <= cutoff) ? 'ok' : 'idle');
+    const lastRefreshNote = failureValid ? ledger.lastRefreshFailure.note : '';
+    const refreshDecision = (!standby && enabled && !pureChassis)
+      ? evaluateCommissionRefreshNeed({
+          ledger: { ...ledger, items: currentItems, pendingRefresh: pendingRefresh ? ledger.pendingRefresh : null, lastRefreshFailure: failureValid ? ledger.lastRefreshFailure : null },
+          snapshot: snap,
+          commissionEnabled: enabled,
+          pureChassisMode: pureChassis,
+          maxCount,
+          targetFloor: floor >= 0 ? floor + 1 : 1
+        })
+      : { shouldRefresh: false, reason: standby ? 'standby' : 'inactive', pendingRetry: false };
+    const needsRefresh = Boolean(enabled && !pureChassis && !standby && (pendingRefresh || refreshDecision.shouldRefresh || refreshDecision.pendingRetry || failureValid));
     return domainFrozenDto({
       enabled,
       pureChassisMode: pureChassis,
       standby,
       occultEnabled: allowOccult,
       maxCount: commissionLedgerClampMax(maxCount),
+      trades,
       floor,
       regionKey: regMeta.regionKey || ledger.lastRegionKey || '',
       regionLabel: regMeta.regionLabel || '',
       dayKey: regMeta.dayKey || ledger.lastDayKey || '',
       lastRefreshFloor: ledger.lastRefreshFloor,
-      pendingRefresh: Boolean(ledger.pendingRefresh?.active && (cutoff < 0 || ledger.pendingRefresh.requestedAtFloor <= cutoff)),
-      pendingRefreshFloor: ledger.pendingRefresh?.active ? ledger.pendingRefresh.requestedAtFloor : null,
+      lastRefreshStatus,
+      lastRefreshNote,
+      pendingRefresh,
+      pendingRefreshFloor: pendingRefresh ? ledger.pendingRefresh.requestedAtFloor : null,
+      needsRefresh,
+      refreshReason: refreshDecision.reason || '',
       counts: {
         accepted: acceptedItems.length,
         available: availableItems.length,
@@ -954,6 +985,20 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   function setCommissionEnabledRuntime(enabled) {
     const next = Boolean(enabled);
     prefsStore.patch({ commissionEnabled: next });
+    if (!next) {
+      STATE.lastCommissionDelivery = null;
+      if (STATE.publisherWindow?.commissionMode) STATE.publisherWindow = null;
+      const maxCount = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
+      chatVars.run(() => {
+        const current = varsNow()?.[COMMISSION_LEDGER_KEY];
+        if (current && typeof current === 'object') {
+          const cleared = clearCommissionTransientState(current, { maxCount, occultEnabled: occultEnabled() });
+          if (cleared.changed) {
+            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: cleared.ledger }, { type: 'chat' });
+          }
+        }
+      });
+    }
     runtimeReadCache = null;
     presentation.invalidateDisclosure?.();
     publishApi(['prefs', 'commission', 'codex', 'tokenBudget']);
@@ -964,6 +1009,119 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       enabled: commissionEnabled(),
       state: getCommissionStateRuntime()
     });
+  }
+
+  function setCommissionTradesRuntime(rawTrades) {
+    const trades = normalizeCommissionTrades(rawTrades);
+    prefsStore.patch({ commissionTrades: trades });
+    runtimeReadCache = null;
+    publishApi(['prefs', 'commission', 'tokenBudget']);
+    if (typeof syncLatest === 'function') void syncLatest(false, { skipCodex: true });
+    return domainFrozenDto({
+      ok: true,
+      trades,
+      state: getCommissionStateRuntime()
+    });
+  }
+
+  function resolvePublisherWindow() {
+    if (!isActive() || prefsStore.get('pureChassisMode') || loadPureChassisMode(h)) return null;
+    const liveFloor = journalFloor();
+    if (liveFloor < 0) return null;
+    const commOn = commissionEnabled();
+    const current = STATE.publisherWindow;
+    if (!commOn) {
+      if (!current || current.commissionMode || current.floor !== liveFloor) return null;
+      if (!prefsStore.getTriggerFrequencyConfig?.()?.greenLightFreqMult) return null;
+      return current;
+    }
+    const liveVars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
+    let snap = (STATE.lastSnapshot && !STATE.lastSnapshot.awaitingWorldTime && !STATE.lastSnapshot.timeProvisional && STATE.lastSnapshotFloor === liveFloor)
+      ? STATE.lastSnapshot
+      : null;
+    const statDataNow = (current?.floor === liveFloor && current.statData) ? current.statData : readStatData(liveFloor);
+    if (!snap) {
+      const timing = resolveTurnTiming(liveFloor, statDataNow);
+      if (timing?.timeProvisional === true) return null;
+      try {
+        const { auditDraws, ...computedSnap } = computeForMessage(liveFloor, { statData: statDataNow });
+        void auditDraws;
+        snap = computedSnap;
+      } catch {
+        snap = STATE.lastSnapshot;
+      }
+    }
+    if (!snap || snap.awaitingWorldTime || snap.timeProvisional) return null;
+    const latestMsg = readChatSlice(liveFloor)?.at(-1);
+    const isCompletedAsst = Boolean(latestMsg && hostIsCompletedAssistant(latestMsg));
+    const nextTargetFloor = isCompletedAsst ? liveFloor + 2 : liveFloor + 1;
+    const maxCountNow = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
+    const allowOccult = occultEnabled(liveVars);
+    const preferredTrades = normalizeCommissionTrades(prefsStore.get('commissionTrades'));
+    const refreshDecision = evaluateCommissionRefreshNeed({
+      ledger: liveVars[COMMISSION_LEDGER_KEY],
+      snapshot: snap,
+      commissionEnabled: true,
+      pureChassisMode: false,
+      maxCount: maxCountNow,
+      targetFloor: nextTargetFloor
+    });
+    const unlockedCreatureIds = new Set(Object.keys(STATE.creature?.unlocked || {}));
+    const matPool = refreshDecision.shouldRefresh
+      ? buildCommissionMaterialPool({
+          materialCatalog: domains.getCatalog('material'),
+          creatureCatalog: domains.getCatalog('creature'),
+          snapshot: snap,
+          occultEnabled: allowOccult,
+          unlockedCreatureIds
+        })
+      : null;
+    const promptText = buildCommissionPromptBlock({
+      ledger: liveVars[COMMISSION_LEDGER_KEY],
+      snapshot: snap,
+      materialPool: matPool,
+      refreshDecision,
+      occultEnabled: allowOccult,
+      preferredTrades,
+      seed: snap.seed || ''
+    });
+    const anchors = [
+      current?.floor === liveFloor ? current?.anchor : '',
+      liveVars.astaria_creature_inject?.text,
+      liveVars.astaria_weather_inject?.text,
+      liveVars.astaria_inject_material?.text,
+      current?.anchor,
+      '</creature_ecology>',
+      '</weather_current>',
+      '</world_materials>'
+    ].filter(s => typeof s === 'string' && s.trim());
+    if (!anchors.length) return null;
+    return {
+      floor: liveFloor,
+      targetFloor: nextTargetFloor,
+      anchor: anchors[0],
+      anchors,
+      budget: current?.budget || 0,
+      commissionMode: true,
+      commissionRefresh: Boolean(refreshDecision.shouldRefresh),
+      commissionRefreshReason: refreshDecision.reason || '',
+      commissionPromptText: promptText,
+      commissionAnchor: COMMISSION_PUBLISHER_ANCHOR,
+      statData: statDataNow || null,
+      onActivatedPublishers: list => { STATE.lastActivatedPublishers = list; },
+      onCommissionPromptDelivered: info => {
+        if (info?.refresh) {
+          const regMeta = commissionPoolRegionAndDay(snap);
+          STATE.lastCommissionDelivery = {
+            deliveredAtFloor: liveFloor,
+            targetFloor: nextTargetFloor,
+            reason: info.reason || refreshDecision.reason || '',
+            regionKey: regMeta.regionKey,
+            dayKey: regMeta.dayKey
+          };
+        }
+      }
+    };
   }
 
   function setCommissionMaxCountRuntime(rawMax) {
@@ -1337,27 +1495,71 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       && (commitDelivery || (preSendStamp !== null && preSendStamp !== lastPreSendAudit));
     const { auditDraws, ...snapshot } = computeForMessage(msgId, { statData, auditInjection });
     let snap = snapshot;
-    if (commissionEnabled() && !loadPureChassisMode(h) && collect && completedAssistant && message && Number.isSafeInteger(msgId) && msgId >= 0) {
+    if (commissionEnabled() && !loadPureChassisMode(h) && !skipCodex && completedAssistant && message && Number.isSafeInteger(msgId) && msgId >= 0) {
       const rawAiText = String(message.message ?? message.mes ?? '');
       const maxCountNow = commissionLedgerClampMax(prefsStore.get('commissionMax') ?? COMMISSION_DEFAULT_MAX);
       const regMeta = commissionPoolRegionAndDay(snap);
-      const parsedOffers = parseCommissionOffersFromText(rawAiText, {
-        floor: msgId,
-        ...regMeta,
-        occultEnabled: occultEnabled(),
-        maxCount: maxCountNow
-      });
-      if (parsedOffers.length) {
-        const ingested = ingestCommissionOffers(varsNow()[COMMISSION_LEDGER_KEY], parsedOffers, {
+      const allowOccultNow = occultEnabled();
+      const tagProbe = inspectCommissionOfferText(rawAiText);
+      const delivery = STATE.lastCommissionDelivery;
+      const expectedHere = Boolean(delivery && (delivery.targetFloor === msgId
+        || (Number.isSafeInteger(delivery.deliveredAtFloor) && msgId > delivery.deliveredAtFloor && msgId <= delivery.deliveredAtFloor + 2)));
+      if (expectedHere) STATE.lastCommissionDelivery = null;
+      if (!collect) {
+        if (tagProbe.hasOpenTag || expectedHere) {
+          const failed = recordCommissionRefreshFailure(varsNow()[COMMISSION_LEDGER_KEY], {
+            floor: msgId,
+            code: 'story_not_started',
+            regionKey: regMeta.regionKey,
+            dayKey: regMeta.dayKey,
+            maxCount: maxCountNow
+          });
+          if (failed.changed) {
+            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: failed.ledger }, { type: 'chat' });
+            runtimeReadCache = null;
+          }
+        }
+      } else {
+        const parsedOffers = parseCommissionOffersFromText(rawAiText, {
           floor: msgId,
           ...regMeta,
-          occultEnabled: occultEnabled(),
+          occultEnabled: allowOccultNow,
           maxCount: maxCountNow
         });
-        if (ingested.changed) {
-          h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: ingested.ledger }, { type: 'chat' });
-          runtimeReadCache = null;
-          presentation.invalidateDisclosure?.();
+        if (parsedOffers.length) {
+          const enrichedOffers = enrichCommissionOffersWithOriginHints(parsedOffers, {
+            materialCatalog: domains.getCatalog('material'),
+            creatureCatalog: domains.getCatalog('creature'),
+            snapshot: snap,
+            occultEnabled: allowOccultNow,
+            unlockedCreatureIds: new Set(Object.keys(STATE.creature?.unlocked || {}))
+          });
+          const ingested = ingestCommissionOffers(varsNow()[COMMISSION_LEDGER_KEY], enrichedOffers, {
+            floor: msgId,
+            ...regMeta,
+            occultEnabled: allowOccultNow,
+            maxCount: maxCountNow
+          });
+          if (ingested.changed) {
+            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: ingested.ledger }, { type: 'chat' });
+            runtimeReadCache = null;
+            presentation.invalidateDisclosure?.();
+          }
+        } else if ((tagProbe.hasOpenTag && !tagProbe.hasClosedTag) || tagProbe.hasClosedTag || expectedHere) {
+          const failCode = (tagProbe.hasOpenTag && !tagProbe.hasClosedTag)
+            ? 'unclosed_tag'
+            : (tagProbe.hasClosedTag ? 'parse_error' : 'missing_offer');
+          const failed = recordCommissionRefreshFailure(varsNow()[COMMISSION_LEDGER_KEY], {
+            floor: msgId,
+            code: failCode,
+            regionKey: regMeta.regionKey,
+            dayKey: regMeta.dayKey,
+            maxCount: maxCountNow
+          });
+          if (failed.changed) {
+            h.insertOrAssignVariables({ [COMMISSION_LEDGER_KEY]: failed.ledger }, { type: 'chat' });
+            runtimeReadCache = null;
+          }
         }
       }
     }
@@ -1603,10 +1805,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     }
   }
   if (!deferRuntimeAttachment) attachRuntime();
-  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, isUnchangedLatestFloor,
+  return { astariaApi, publishApi, computeForMessage, journalFloor, resolvePublisherWindow, syncLatest, invalidateCreatureFloor, isUnchangedLatestFloor,
     changeCreatureJournal, attachRuntime,
     operations,
     changeChat() {
+      STATE.lastCommissionDelivery = null;
+      STATE.publisherWindow = null;
       pendingNearDomainCleanup.clear();
       h.clearChatCache?.();
       clearChatCache?.();

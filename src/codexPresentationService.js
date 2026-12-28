@@ -515,7 +515,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         const companionStatus = poolSource === 'companion' ? {
           companionEligible: companion?.eligible === true,
           companionWeight: companion?.weight ?? 0,
-          companionProbability: companion?.radarProbabilityKnown === false ? null : companion?.probability ?? 0,
+          companionProbability: companion?.probability ?? 0,
           companionReason: companion ? (companion.reason ?? null) : 'not_evaluated'
         } : {};
         const authoredGeo = (monster || plant) ? entry.v2GeoScope?.authoredGeo ?? entry.geoScope?.authoredGeo
@@ -554,7 +554,8 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           && (!monster || creatureLitKeys(state?.fragmentLights?.[entry.codexId]).includes('occultProperty'));
         const probFrac=poolSource==='codex_only'||entry.admission?.poolEligible===false?null:
           poolSource==='companion'?companionStatus.companionProbability:
-          monster&&row&&Object.hasOwn(row,'radarProbability')?row.radarProbability:row?.probability??
+          monster?(row?(Object.hasOwn(row,'radarProbability')?row.radarProbability:(row.probability??null)):null):
+          row?.probability??
           (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
         const activeHere = poolSource === 'companion' ? companionStatus.companionEligible
           : poolSource !== 'codex_only' && Boolean(row?.eligibleHere || row?.weight > 0 || pheno?.active || radar?.inCandidatePool);
@@ -564,7 +565,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
           ...((monster||plant) ? {rarityLabel:entry.rarityLabel??null,rarityLabelSource:entry.rarityLabelSource??null,
             explicitRarityWeight:entry.explicitRarityWeight??null,authoredGeo} : {}),
-          ...(monster ? {poolSource,...companionStatus,radarView:buildCreatureRadarView(entry, {
+          ...(monster ? {poolSource,...companionStatus,radarProbabilityReason:row?.radarProbabilityReason??null,radarView:buildCreatureRadarView(entry, {
             snapshot:STATE.lastSnapshot,authoredGeo,poolSource,row:poolSource==='companion'?companion:row
           })} : {}),
           ...(plant ? {poolShare:row?.poolShare??0,wildAppearChance:row?.wildAppearChance??state?.plantPoolSummary?.wildAppearChance??0,

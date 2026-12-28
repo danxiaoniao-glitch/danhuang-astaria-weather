@@ -14,7 +14,7 @@ const { vglDescriptorMetadata, readNextTurnCues, createVglRegistry, w3NarrativeO
   runVirtualGreenLightTurn } = require('./virtualGreenLight');
 const { resolveOccultSystemEnabled, resolveCreatureYieldRule, readWeatherHistory } = require('./bridge');
 const { creatureLitKeys, replayCreatureJournal, CREATURE_JOURNAL_KEY } = require('./creatureJournal');
-const { COMMISSION_LEDGER_KEY } = require('./commissionLedger');
+const { COMMISSION_LEDGER_KEY, getAcceptedCommissionMaterialSet } = require('./commissionLedger');
 const { COMMISSION_PUBLISHER_ANCHOR, buildCommissionMaterialPool, evaluateCommissionRefreshNeed, buildCommissionPromptBlock } = require('./commissionPool');
 const { getEffectiveGeo, getSubRegionShape } = require('./effectiveGeo');
 const { BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent } = require('./storageAdapter');
@@ -189,6 +189,12 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const occultEnabled = resolveOccultSystemEnabled(vars, turnCtx.occultSystemEnabled);
     const metadata = vglDescriptorMetadata(active);
     const nextTurnCues = domainFrozenDto(turnCtx.preparedCues ?? readNextTurnCues(vars, catalogs, createVglRegistry({ metadata })));
+    const acceptedCommissionMaterials = (!turnCtx.pureChassisMode && turnCtx.prefs?.commissionEnabled !== false)
+      ? domainFrozenDto([...getAcceptedCommissionMaterialSet(vars?.[COMMISSION_LEDGER_KEY], { maxFloor: turnCtx.msgId })])
+      : domainFrozenDto([]);
+    const domainTurnCtx = acceptedCommissionMaterials.length
+      ? domainFrozenDto({ ...turnCtx, commissionMaterials: acceptedCommissionMaterials })
+      : turnCtx;
     for (const spec of specs) {
       const catalog = domains.getCatalog(spec.id);
       const policy = policies.get(spec.id);
@@ -200,7 +206,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const silent = !activeSet.has(spec);
       if (pressureProviders.length && !silent && (has(spec, 'pressureConsumer') || spec.manifest)) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
-      const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
+      const args = { turnCtx: domainTurnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         ...(pressureProviders.includes(spec) ? { preparedReplay: ensurePressureReplay(spec) } : {}),
         upstream: domainFrozenDto(Object.fromEntries([...(spec.consumes || []),...(spec.optionalConsumes || [])].filter(id => outputs[id]).map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
@@ -472,7 +478,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
             snapshot: { ...snapshot, environment: currentEnvView },
             materialPool: commissionMatPool,
             refreshDecision: commissionRefreshDecision,
-            occultEnabled
+            occultEnabled,
+            preferredTrades: turnCtx.prefs?.commissionTrades,
+            seed: snapshot.seed || turnCtx.seed || ''
           })
         : '';
       // InjectionRegistry accepts receipts only when the final wire matches byte for byte.
@@ -481,6 +489,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         ...virtual,
         ...splitWire,
         commissionMode: commissionEnabledNow,
+        commissionTargetFloor: nextTargetFloor,
         commissionRefresh: Boolean(commissionRefreshDecision.shouldRefresh),
         commissionRefreshReason: commissionRefreshDecision.reason || '',
         commissionPromptText,

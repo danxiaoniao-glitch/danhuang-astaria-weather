@@ -154,17 +154,41 @@ function injectionBindPublisher(events, subscribe, readWindow, estimateTokens) {
           block = block.replace(window.commissionAnchor, () => window.commissionAnchor + publisherLine);
         }
         const prompt = data.prompt;
-        if (block && window.anchor) {
+        const candidates = [...new Set([window.anchor, ...(Array.isArray(window.anchors) ? window.anchors : [])].filter(a => typeof a === 'string' && a))];
+        if (block && candidates.length) {
+          let delivered = false;
           if (typeof prompt === 'string') {
-            if (prompt.includes(window.anchor) && !prompt.includes('<commission_prompt>')) {
-              data.prompt = prompt.replace(window.anchor, () => `${window.anchor}\n${block}`);
+            if (!prompt.includes('<commission_prompt>')) {
+              const hitAnchor = candidates.find(a => prompt.includes(a));
+              if (hitAnchor) {
+                data.prompt = prompt.replace(hitAnchor, () => `${hitAnchor}\n${block}`);
+                delivered = true;
+              }
             }
           } else if (Array.isArray(prompt)) {
-            const idx = prompt.findIndex(m => typeof m?.content === 'string' && m.content.includes(window.anchor));
-            if (idx >= 0 && !prompt.some(m => typeof m?.content === 'string' && m.content.includes('<commission_prompt>'))) {
-              const nextContent = prompt[idx].content.replace(window.anchor, () => `${window.anchor}\n${block}`);
-              data.prompt = prompt.map((m, i) => (i === idx ? { ...m, content: nextContent } : m));
+            if (!prompt.some(m => typeof m?.content === 'string' && m.content.includes('<commission_prompt>'))) {
+              let hitAnchor = '';
+              let idx = -1;
+              for (const cand of candidates) {
+                const found = prompt.findIndex(m => typeof m?.content === 'string' && m.content.includes(cand));
+                if (found >= 0) { hitAnchor = cand; idx = found; break; }
+              }
+              if (idx >= 0 && hitAnchor) {
+                const nextContent = prompt[idx].content.replace(hitAnchor, () => `${hitAnchor}\n${block}`);
+                data.prompt = prompt.map((m, i) => (i === idx ? { ...m, content: nextContent } : m));
+                delivered = true;
+              }
             }
+          }
+          if (delivered && typeof window.onCommissionPromptDelivered === 'function') {
+            try {
+              window.onCommissionPromptDelivered({
+                floor: window.floor,
+                targetFloor: window.targetFloor,
+                refresh: Boolean(window.commissionRefresh),
+                reason: String(window.commissionRefreshReason || '')
+              });
+            } catch { /* ignore */ }
           }
           return;
         }
@@ -667,7 +691,9 @@ function createInjectionRegistry(domains, readDomainEnabled) {
           budget: delivery?.publisherBudget || 0,
           ...(commissionActive ? {
             commissionMode: true,
+            targetFloor: delivery?.commissionTargetFloor,
             commissionRefresh: Boolean(delivery?.commissionRefresh),
+            commissionRefreshReason: String(delivery?.commissionRefreshReason || ''),
             commissionPromptText: String(delivery?.commissionPromptText || ''),
             commissionAnchor: String(delivery?.commissionPublisherAnchor || ''),
             statData: turnCtx.statData || null
