@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-6424d477';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-7284836b';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -18996,7 +18996,11 @@ function floraMaterialCommissionAvailable(entry, guaranteed) {
   if (floraMaterialField(entry, '信息分级') === '失传' || (grade && !/普通|优良|稀有/u.test(grade)) || /传说|神话|唯一/u.test(grade)) return false;
   const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
   const definition = String(floraMaterialField(entry, '核心定义') || '');
-  return guaranteed || !(/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition));
+  // A required atmospheric collection window is not a bonus yield. Routine harvesting followed
+  // by an optional weather boost (or a storage instruction) must stay available.
+  const weatherWindow = /需在[^，。；]*?(?:降下|垂落|极端酷热)[^，。；]*?时|在[^，。；]*?降下[^，。；]*?雨时皆可收集/u;
+  return guaranteed || !(weatherWindow.test(acquisition)
+    || /仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition));
 }
 
 function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, options = {}) {

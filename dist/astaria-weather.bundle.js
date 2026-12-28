@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-c4a03d1b';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-39712ff8';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -17649,7 +17649,9 @@ const grade= String(entry.grade|| floraMaterialField(entry,'品质与层级')|| 
 if (floraMaterialField(entry,'信息分级')=== '失传'||(grade&& !/普通|优良|稀有/u.test(grade))|| /传说|神话|唯一/u.test(grade)) return false;
 const acquisition= String(floraMaterialField(entry,'获取与保存方式')|| '');
 const definition= String(floraMaterialField(entry,'核心定义')|| '');
-return guaranteed|| !(/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition)|| /在.+?天象下[、，]/u.test(definition));
+const weatherWindow= /需在[^，。；]*?(?:降下|垂落|极端酷热)[^，。；]*?时|在[^，。；]*?降下[^，。；]*?雨时皆可收集/u;
+return guaranteed|| !(weatherWindow.test(acquisition)
+|| /仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition)|| /在.+?天象下[、，]/u.test(definition));
 }
 function computeRegionalMaterialCommissionPool(entries= [],snapshot={},options={}){
 const view= snapshot?.environment|| snapshot||{};
