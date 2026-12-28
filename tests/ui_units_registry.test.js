@@ -7610,6 +7610,35 @@ runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile d
   assert.ok(!newShellCss.includes('--theme-primary-bg, #8b3a2b'), 'new book shell has no dark-red primary fallback');
 });
 
+runTest('Codex host details/summary isolation :: token bar and disclosure shells resist dark host borders', 'Hostile global details/summary borders do not leak into token bar and modal folds, while intentional paper borders stay intact', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const css = getAwCodexCss();
+  assert.match(
+    css,
+    /#__aw_codex_modal__\s+\.aw-codex-token-bar\s+\.aw-token-details\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;/,
+    'token upload disclosure isolates host details border'
+  );
+  assert.match(
+    css,
+    /#__aw_codex_modal__\s+\.aw-codex-token-bar\s+\.aw-token-details\s*>\s*summary\s*\{[^}]*margin:\s*0;\s*padding:\s*0;\s*border:\s*0;[^}]*list-style:\s*none;/,
+    'token upload summary isolates host details[open] > summary border and native margin/padding'
+  );
+  assert.match(css, /#__aw_codex_modal__\s+\.aw-codex-token-bar\s+\.aw-token-details\s*>\s*summary::-webkit-details-marker\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(css, /#__aw_codex_modal__\s+\.aw-codex-token-bar\s+\.aw-token-details\s*>\s*summary::marker\s*\{\s*content:\s*'';\s*\}/);
+  assert.match(
+    css,
+    /#__aw_codex_modal__\s+:is\(\.aw-mod-details,\s*\.aw-mf-fold\)\s*\{\s*border:\s*0;\s*box-shadow:\s*none;\s*\}/,
+    'borderless modal disclosure shells isolate host details border without touching bordered paper blocks'
+  );
+  assert.match(
+    css,
+    /#__aw_codex_modal__\s+details\[open\]\s*>\s*summary\s*\{\s*border-bottom:\s*0;\s*\}/,
+    'open modal summaries isolate host details[open] > summary border-bottom'
+  );
+  assert.match(css, /\.aw-resource-geo-details\s*\{[^}]*border:\s*1px dashed/, 'intentional geo details dashed border stays defined');
+  assert.match(css, /#__aw_codex_modal__\s+\.aw-comm-fold\[open\]\s*>\s*\.aw-comm-fold-sum[\s\S]*?border-bottom:\s*1px solid/, 'commission fold heading keeps its intentional paper divider');
+});
+
 runTest('W3 R3.5 fix :: short grade labels strip parenthetical spoilers and retain fullGrade', 'Material and plant identities expose safe short labels without leaking named resources', () => {
   const { extractShortGradeLabel, formatCodexEntryIdentity } = require('../src/ui/units/loreArticleUnit');
   const raw = '普通至稀有（依凝聚时的能量转化规模与纯净度，从第一层级碎晶至第三层级高纯结晶不等）';

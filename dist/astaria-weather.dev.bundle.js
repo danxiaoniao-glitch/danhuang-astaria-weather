@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-00781d3d';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-0fdef5a2';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -34192,6 +34192,15 @@ function getAwCodexCss() {
       .aw-codex-token-bar { padding: 3px 12px 2px; border-bottom: 1px dashed color-mix(in srgb, var(--aw-book-line) 62%, transparent); background: var(--aw-book-page-bg); }
       .aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }
       .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: calc(11px * var(--aw-font-scale, 1)); }
+      /* 隔离酒馆宿主全局 details/summary 黑框：Token 公示折叠壳与标题保持无边框、无原生三角 */
+      #__aw_codex_modal__ .aw-codex-token-bar .aw-token-details {
+        border: 0; margin-inline: 0; background: transparent; box-shadow: none;
+      }
+      #__aw_codex_modal__ .aw-codex-token-bar .aw-token-details > summary {
+        margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; list-style: none;
+      }
+      #__aw_codex_modal__ .aw-codex-token-bar .aw-token-details > summary::-webkit-details-marker { display: none; }
+      #__aw_codex_modal__ .aw-codex-token-bar .aw-token-details > summary::marker { content: ''; }
       #__aw_codex_modal__ .aw-codex-domain-tabs {
         grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
         padding: 18px 0; min-height: 0; max-width: none; overflow: visible; overflow-x: visible; overflow-y: visible;
@@ -34233,6 +34242,9 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-mod-desc { overflow-wrap: anywhere; }
       #__aw_codex_modal__ label { color: var(--aw-book-muted); margin: 0; }
       #__aw_codex_modal__ summary { color: var(--aw-book-ink); }
+      /* 宿主 details/summary 全局边框隔离：仅清掉无设计边框的折叠壳，保留 .aw-resource-geo-details / .aw-dev-rule-box / 行内边框与委托折页标题分隔线 */
+      #__aw_codex_modal__ :is(.aw-mod-details, .aw-mf-fold) { border: 0; box-shadow: none; }
+      #__aw_codex_modal__ details[open] > summary { border-bottom: 0; }
       #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
       .aw-book-spread > [data-aw-codex-body="1"] > :is(.aw-codex-list, .aw-codex-reader) { animation: awBookPageTurnFade 160ms ease-out both; }
       @keyframes awBookSpreadOpen {
@@ -36523,7 +36535,7 @@ function getAwMemoBookCss() {
 
 // ---- ui/styles/uiStyles.js ----
 // Stylesheet registry aggregator for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
-const STYLE_VER = '1.6.7-comm-paper' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.8-token-bar-isolation' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [

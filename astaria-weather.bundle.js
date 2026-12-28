@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-fdf3186a';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-333a8e6d';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -32088,6 +32088,14 @@ color: var(--aw-book-brass); opacity: .38; font-size: calc(10px * var(--aw-font-
 .aw-codex-token-bar { padding: 3px 12px 2px; border-bottom: 1px dashed color-mix(in srgb, var(--aw-book-line) 62%, transparent); background: var(--aw-book-page-bg); }
 .aw-codex-token-bar .aw-token-details:not([open]) > .aw-token-breakdown { display: none !important; }
 .aw-codex-token-bar .aw-mod-token-stats { margin: 0; font-size: calc(11px * var(--aw-font-scale, 1)); }
+#__aw_codex_modal__ .aw-codex-token-bar .aw-token-details {
+border: 0; margin-inline: 0; background: transparent; box-shadow: none;
+}
+#__aw_codex_modal__ .aw-codex-token-bar .aw-token-details > summary {
+margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; list-style: none;
+}
+#__aw_codex_modal__ .aw-codex-token-bar .aw-token-details > summary::-webkit-details-marker { display: none; }
+#__aw_codex_modal__ .aw-codex-token-bar .aw-token-details > summary::marker { content: ''; }
 #__aw_codex_modal__ .aw-codex-domain-tabs {
 grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; gap: 5px;
 padding: 18px 0; min-height: 0; max-width: none; overflow: visible; overflow-x: visible; overflow-y: visible;
@@ -32129,6 +32137,8 @@ box-shadow: inset -3px 0 0 var(--aw-book-brass), 3px 3px 8px rgba(20, 14, 8, 0.2
 #__aw_codex_modal__ .aw-mod-desc { overflow-wrap: anywhere; }
 #__aw_codex_modal__ label { color: var(--aw-book-muted); margin: 0; }
 #__aw_codex_modal__ summary { color: var(--aw-book-ink); }
+#__aw_codex_modal__ :is(.aw-mod-details, .aw-mf-fold) { border: 0; box-shadow: none; }
+#__aw_codex_modal__ details[open] > summary { border-bottom: 0; }
 #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
 .aw-book-spread > [data-aw-codex-body="1"] > :is(.aw-codex-list, .aw-codex-reader) { animation: awBookPageTurnFade 160ms ease-out both; }
 @keyframes awBookSpreadOpen {
@@ -34364,7 +34374,7 @@ width: 34px; padding: 1px 2px; border-radius: 4px; text-align: center; border: 1
 .aw-mb-stk-bar { max-width: calc(100vw - 28px); flex-wrap: wrap; justify-content: center; } } `;
 }
 // ---- ui/styles/uiStyles.js ----
-const STYLE_VER= '1.6.7-comm-paper' +(typeof ASTARIA_BUILD_TOKEN=== 'string'&& ASTARIA_BUILD_TOKEN? ':' + ASTARIA_BUILD_TOKEN:'');
+const STYLE_VER= '1.6.8-token-bar-isolation' +(typeof ASTARIA_BUILD_TOKEN=== 'string'&& ASTARIA_BUILD_TOKEN? ':' + ASTARIA_BUILD_TOKEN:'');
 function buildCombinedUiStylesheet(){
 return [
 getAwBaseAndCommonCss(),
