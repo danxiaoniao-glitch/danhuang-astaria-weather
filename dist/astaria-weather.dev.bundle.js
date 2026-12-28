@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-cf854edb';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-6424d477';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -17271,7 +17271,7 @@ function creatureRumorGeography(entry, site, geo, commission) {
 }
 
 
-function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [], questAssistant = false, frequency } = {}) {
+function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries = [], snapshot = {}, worldSeed, regionId, subRegionId, contextText = '', poolModes = {}, mutedIds = [], publicMaterials = () => [], questAssistant = false, frequency, adjustWeight } = {}) {
   const cap = creatureFrequencyCap(frequency?.rumorMax, 3);
   const multiplier = creatureFrequencyMultiplier(frequency?.rumorFreqMult);
   if (!cap || !multiplier) return [];
@@ -17308,7 +17308,8 @@ function computeRegionalRumorPool({ entries = [], selected = [], monsterEntries 
     while (rows.length < limit) {
       const eligible = items.filter(row => !rows.some(hit => hit.key === row.key || hit.entry.name === row.entry.name)
         && (!row.entry.ecologyFamily || !families.has(row.entry.ecologyFamily)));
-      const [hit] = drawWithoutReplacement(eligible, 1, () => rand01(`${seed}|${salt}|${rows.length}`)).draws;
+      const weighted = adjustWeight ? eligible.map(row => ({ ...row, weight: adjustWeight(row) })) : eligible;
+      const [hit] = drawWithoutReplacement(weighted, 1, () => rand01(`${seed}|${salt}|${rows.length}`)).draws;
       if (!hit) break;
       rows.push(hit);
       if (hit.entry.ecologyFamily) families.add(hit.entry.ecologyFamily);
@@ -17327,7 +17328,7 @@ const CREATURE_COMMISSION_CONTEXT = /委托|悬赏|公告栏|布告栏|公会|�
 const CREATURE_PRIVATE_QUIET_LOC_RE = /(?:^|[-·/\s>＞])(?:卧室|主卧|次卧|客房|套房|浴室|书房|寝室|私室|闺房|自宅|私宅|向日葵之居|图书馆之梦|虚空回廊|纯白庭院|黄金摇篮|荒废神国|神国)$/u;
 const CREATURE_SETTLEMENT_LEAF_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点|城区|街区|商业街|步行街|街道|广场|集市|市集|商会|公会|行会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
 const CREATURE_SETTLEMENT_ENTITY_RE = /(?:城|都|京|镇|村|港|堡|关|渡|寨|前哨站|哨站|据点)$/u;
-const CREATURE_GENERIC_FACILITY_RE = /^(?:外城|内城|老城|新城|上城|下城|城内|镇内|城区|街区|商业街|步行街|街道|广场|中央广场|钟楼广场|喷泉广场|集市|市集|商会|公会|行会|冒险者公会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
+const CREATURE_GENERIC_FACILITY_RE = /^(?:[东西南北]城(?:区)?|外城|内城|老城|新城|上城|下城|城内|镇内|城区|街区|商业街|步行街|街道|广场|中央广场|钟楼广场|喷泉广场|集市|市集|商会|公会|行会|冒险者公会|冒险者协会|市政厅|教堂|圣堂|修道院|神殿|学院|书院|酒馆|旅馆|客栈|驿站)$/u;
 const CREATURE_WILD_ROAD_OR_FARM_RE = /(?:官道|大道|商道|驿道|军道|山道|林道|古道|荒道|野道|农庄|牧场|猎场|林场|矿坑|荒野|旷野|深沼|古战场|海面|甲板|商船|破冰船|战船|海船|船上)$/u;
 
 function creatureBroadRumorContext(text) {
@@ -17365,12 +17366,12 @@ function resolveQuestAssistantLastConsumedSig(history, msgId, { isCompletedAssis
   return String(prevGen?.domains?.creature?.questAssistant?.consumedSig || '');
 }
 
-function extractSettlementEntityFromPath(rawPath, macroNamesSet) {
+function extractSettlementEntityFromPath(rawPath, macroNamesSet, localNames = []) {
   const segs = String(rawPath || '').split(/[-－—·>＞/／,，、;；\s]+/).map(s => s.trim()).filter(Boolean);
   for (let i = segs.length - 1; i >= 0; i--) {
     const seg = segs[i];
     if (macroNamesSet.has(seg) || CREATURE_GENERIC_FACILITY_RE.test(seg) || GEO_SITE_TERRAIN_PATTERNS.outdoorsSuffix.test(seg)) continue;
-    if (CREATURE_SETTLEMENT_ENTITY_RE.test(seg)) return seg;
+    if (CREATURE_SETTLEMENT_ENTITY_RE.test(seg) || localNames.includes(seg)) return seg;
   }
   return '';
 }
@@ -18951,7 +18952,7 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
   const cap = floraMaterialPlantLimit(options.frequency?.plantRumorMax, 2);
   if (!cap || (mult < 1 && rand01(`${seed}|frequency`) >= mult)) return [];
   const extra = mult > 1 && rand01(`${seed}|extra`) < mult - 1;
-  const drawLimit = Math.min(cap, commission || options.broad || extra ? 2 : 1);
+  const drawLimit = options.limit ?? Math.min(cap, commission || options.broad || extra ? 2 : 1);
   const commissionRange = commission && GEO_COMMISSION_RANGES.find(range =>
     range.regionId === site.regionId && range.subRegionId === site.subRegionId);
   const muted = new Set(floraMaterialArray(options.mutedIds || policy.mutedIds).map(String));
@@ -18981,8 +18982,21 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
       * poolModeMultiplier(policy.modes?.[id] || policy.modes?.[name]);
     if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'plant', locationTag: outskirtsTag || '本地' });
   }
-  return drawWithoutReplacement(rows, drawLimit, i => rand01(`${seed}|${i}`)).draws
+  return floraMaterialRegionalDraw(rows, drawLimit, seed, options.adjustWeight)
     .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: commission }) }));
+}
+
+function floraMaterialRegionalDraw(rows, limit, seed, adjustWeight) {
+  if (adjustWeight) for (const row of rows) row.weight = adjustWeight(row);
+  return drawWithoutReplacement(rows, limit, i => rand01(`${seed}|${i}`)).draws;
+}
+
+function floraMaterialCommissionAvailable(entry, guaranteed) {
+  const grade = String(entry.grade || floraMaterialField(entry, '品质与层级') || '').trim();
+  if (floraMaterialField(entry, '信息分级') === '失传' || (grade && !/普通|优良|稀有/u.test(grade)) || /传说|神话|唯一/u.test(grade)) return false;
+  const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
+  const definition = String(floraMaterialField(entry, '核心定义') || '');
+  return guaranteed || !(/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition));
 }
 
 function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, options = {}) {
@@ -19007,16 +19021,11 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
     const id = floraMaterialEntryId(entry, 'material');
     const name = floraMaterialEntryName(entry);
     if (!name || muted.has(id) || muted.has(name) || excluded.has(id) || excluded.has(name)) continue;
-    const infoTier = floraMaterialField(entry, '信息分级');
-    if (infoTier === '失传') continue;
+    if (!floraMaterialCommissionAvailable(entry, guaranteedIds.has(id))) continue;
     const grade = String(entry.grade || floraMaterialField(entry, '品质与层级') || '').trim();
-    if (grade && !/普通|优良|稀有/u.test(grade)) continue;
-    if (/传说|神话|唯一/u.test(grade)) continue;
-    const acquisition = String(floraMaterialField(entry, '获取与保存方式') || '');
-    const definition = String(floraMaterialField(entry, '核心定义') || '');
-    if (!guaranteedIds.has(id) && (/仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition))) continue;
     if (floraMaterialResolveSource(entry, catalogs, policy).blocked) continue;
     const gate = floraMaterialEntryGate(entry, site, { plant: false, localNames: options.localNames || [] });
+    if (options.requireSky && !gate.sky.ok) continue;
     const regionalGate = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk
       && gate.geography?.scopeOk && gate.month?.valid !== false && gate.month?.ok !== false);
     const outskirtsTag = !regionalGate && commissionRange
@@ -19031,7 +19040,7 @@ function computeRegionalMaterialCommissionPool(entries = [], snapshot = {}, opti
   }
   const rotation = Math.floor((view.time?.totalDays ?? snapshot.totalDays ?? 0) / 2);
   const seed = `${options.seed || view.seed || snapshot.seed || 'astaria'}|material-commission|${site.regionId}|${site.subRegionId}|${rotation}`;
-  return drawWithoutReplacement(rows, options.limit ?? 2, i => rand01(`${seed}|${i}`)).draws
+  return floraMaterialRegionalDraw(rows, options.limit ?? 2, seed, options.adjustWeight)
     .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: true }) }));
 }
 
@@ -24341,6 +24350,152 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
   return { operations, memoApi, store };
 }
 
+// ---- regionalResourceDigest.js ----
+// Shared by the turn wire and read-only queries. Fragment bodies never leave the journal.
+function turnPublicMaterialNames(entry, litKeys, materials, impacts, creatures) {
+  const names = new Set();
+  for (const part of entry.fragments || []) {
+    if (part.group === 'drop' && litKeys.includes(part.key) && part.name) names.add(part.name);
+  }
+  for (const item of materials || []) {
+    if (!item.name || item.disabled || item.admission?.wikiEligible === false || item.admission?.reason === 'xsm_rule_error'
+      || item.occultExclusive || item.w3?.occultExclusive || item.hidden || item.secret || item.public === false) continue;
+    const sources = String(item.sourceCreature || item.fields?.['来源生物'] || '').split(/[、，,；;]/).map(name => name.trim());
+    if (sources.some(ref => resolveEntryReference(creatures, ref) === entry) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
+      && (hit.sourceId && hit.sourceId === entry.stableId && hit.entryId === item.stableId || hit.sourceName === entry.name && hit.targetName === item.name))) names.add(item.name);
+  }
+  return [...names].filter(name => typeof name === 'string' && !/[<>|\n：:]/.test(name) && name.length <= 16).slice(0, 2);
+}
+
+const REGIONAL_DIGEST_LIMITS = { materials: [5, 8], plants: [4, 6], creatures: [3, 3], books: [2, 4] };
+const REGIONAL_DIGEST_IDLE = domainFrozenDto({ ready: false, schemaVersion: 1, context: null,
+  materials: [], plants: [], creatures: [], books: [] });
+
+function regionalDigestContext(snapshot, opts, occult) {
+  const raw = typeof opts.locationRaw === 'string' && opts.locationRaw.trim() || snapshot.location.raw;
+  const moved = raw !== snapshot.location.raw;
+  const location = moved ? resolveLocation(raw) : snapshot.location;
+  const { regionId, subRegionId } = location;
+  const geo = getEffectiveGeo();
+  const region = geo.regionById[regionId], sub = geo.subRegionById[subRegionId];
+  const macro = new Set([region?.name, region?.shortName, ...(region?.adminRegions || []), sub?.name]);
+  const month = Number.isInteger(opts.month) && opts.month >= 1 && opts.month <= 12 ? opts.month : snapshot.time.month;
+  const changedMonth = month !== snapshot.time.month;
+  const time = !changedMonth ? snapshot.time : Number.isFinite(snapshot.time.totalDays)
+    ? addDays(snapshot.time, (month - snapshot.time.month) * 30)
+    : { ...snapshot.time, month, seasonIndex: Math.floor((month - 1) / 3) };
+  // Rebuild from the new leaf only: never mix old biomes, landmarks, impact receipts or gateMode into a travel preview.
+  const environment = normalizeEnvironmentView(moved ? { location, time } : snapshot);
+  const gateMode = environment.ecology.gateMode;
+  const keywords = gateMode === 'wild' ? [] : (sub?.keywords || []).filter(name => !/(?:省|公国|地城|王国|帝国)$/.test(name));
+  // A middle dot can be part of a registered city name, not a path separator.
+  const compound = String(raw || '').split(/[-－—>＞/／,，、;；\s]+/).reverse()
+    .find(part => part.includes('·') && keywords.includes(part) && !macro.has(part));
+  const settlementName = compound || extractSettlementEntityFromPath(raw, macro, keywords);
+  const context = { regionId, subRegionId, regionName: region?.name || '', subRegionName: sub?.name || '',
+    settlementName, gateMode, month, occultEnabled: occult };
+  return { context, live: !moved && !changedMonth, site: { location, time, environment: { ...environment, time, location } } };
+}
+
+function regionalDigestAllowed(policy, occult) {
+  const muted = new Set(policy.mutedIds || []);
+  return entry => entry?.name && !/[<>|\r\n]/.test(entry.name) && !entry.disabled && !entry.hidden && !entry.secret && entry.public !== false
+    && entry.admission?.wikiEligible !== false && !['codex_only', 'ambient_base'].includes(entry.admission?.channel)
+    && !String(entry.refreshMode || '').includes('仅图鉴') && (entry.infoTier || entry.fields?.信息分级) !== '失传'
+    && (occult || !(entry.occultExclusive || entry.w3?.occultExclusive))
+    && !entryLegacyKeys(entry).some(key => muted.has(key) || policy.modes?.[key] === 'mute');
+}
+
+function regionalDigestId(entry) {
+  return entry.stableId || entry.entryId || entry.codexId || entry.id || entry.name;
+}
+
+function regionalDigestBrief(text, length = 24) {
+  return Array.from(String(text || '').replace(/[<>|\r\n]/g, '').trim()).slice(0, length).join('');
+}
+
+function regionalDigestResource({ entry, locationTag }, occult) {
+  // Only the public taxonomy and astral correspondences, never usage/growth or the free-form dossier.
+  const category = regionalDigestBrief(entry.classification || entry.category);
+  const roleHint = category.split(/[-－—]/).at(-1) || category;
+  const stars = occult && String(entry.occultProperty || '').match(/[日月火水木金土]曜(?:次级)?·[\p{Script=Han}]{1,8}?(?=与|、|[）)]|$)/gu);
+  return { id: regionalDigestId(entry), name: entry.name, category, grade: regionalDigestBrief(entry.grade, 12), locationTag,
+    roleHint, ...(stars?.length ? { occultTag: stars.slice(0, 2).join('/') } : {}) };
+}
+
+function regionalDigestBooks(catalog, site, policy, occult, limit, seed) {
+  if (!limit || !catalog || policy.enabled === false) return [];
+  const enabled = (catalog.enabled || catalog.books || []).filter(regionalDigestAllowed(policy, occult));
+  const shop = bookPoolSiteFromSnapshot(site, site.environment);
+  return bookPoolSelectShopCatalog({ catalog: { enabled }, site: shop, calendarState: site.time,
+    minCount: limit, maxCount: limit, seed }).map(({ entry, issueStatus }) => {
+    const binding = selectBookBinding(entry, shop);
+    return { id: regionalDigestId(entry), name: entry.name, subCategory: entry.subCategory || '', infoTier: entry.infoTier || '',
+      binding: binding ? `${binding.name}(${binding.quality})` : '', isPeriodical: Boolean(entry.isPeriodical),
+      publishedToday: Boolean(issueStatus?.isPublishedToday), publicHint: regionalDigestBrief(entry.publicSummary) };
+  });
+}
+
+function createRegionalResourceDigest({ STATE, domains, pools, prefsStore }, { varsNow, journalFloor, occultEnabled }) {
+  return function getRegionalResourceDigest(opts = {}) {
+    try {
+      const snap = STATE.lastSnapshot;
+      if (!snap?.location?.regionId || !snap.time?.month || snap.awaitingWorldTime || snap.timeProvisional
+          || prefsStore.get('pureChassisMode')) return REGIONAL_DIGEST_IDLE;
+      const resources = domains.getCatalog('material'), monsters = domains.getCatalog('creature'), books = domains.getCatalog('book');
+      if (!resources && !monsters && !books) return REGIONAL_DIGEST_IDLE;
+      const vars = varsNow(), floor = journalFloor();
+      const occult = opts.occultMode !== false && occultEnabled(vars) === true;
+      const { context, site, live } = regionalDigestContext(snap, opts, occult);
+      const seed = String(opts.seed ?? snap.seed ?? 'astaria');
+      const limits = {};
+      for (const [key, [fallback, cap]] of Object.entries(REGIONAL_DIGEST_LIMITS)) {
+        const value = opts.limits?.[key];
+        limits[key] = Number.isFinite(value) ? Math.max(0, Math.min(cap, Math.floor(value))) : fallback;
+      }
+      const recent = new Set(Array.isArray(opts.excludeNames) ? opts.excludeNames : []);
+      const policy = pools.getPoolPolicy('material'), creaturePolicy = pools.getPoolPolicy('creature');
+      const enabled = policy.enabled !== false;
+      const allowed = regionalDigestAllowed(policy, occult);
+      const materials = enabled && policy.materialEnabled !== false ? (resources?.materials || []).filter(allowed) : [];
+      const plants = enabled && policy.plantEnabled !== false ? (resources?.plants || []).filter(allowed) : [];
+      const creatures = monsters?.all || [];
+      const current = live && !(STATE.lastSnapshotFloor > floor) ? domains.getEvaluatedState('material') : null;
+      const impacts = new Map((current?.rows || []).filter(row => row.localGatePassed).map(row => [row.entryId, row]));
+      const guaranteedIds = new Set((current?.guaranteedRefs || []).map(ref => ref.entryId));
+      const adjustWeight = ({ entry, weight }) => {
+        const id = regionalDigestId(entry);
+        const boost = guaranteedIds.has(id) ? 10 : impacts.get(id)?.multiplier ?? 1;
+        return Math.pow(weight, 0.65) * boost * (recent.has(entry.name) ? 0.04 : 1);
+      };
+      const options = { seed, policy, catalogs: { creatures }, adjustWeight, occultEnabled: occult, guaranteedIds, commission: true, requireSky: true };
+      const materialRows = computeRegionalMaterialCommissionPool(materials, site, { ...options, limit: limits.materials });
+      const plantRows = computeRegionalPlantRumorPool(plants, site, { ...options, limit: limits.plants });
+      const tier = Number.isInteger(opts.maxPlayerTier) ? Math.max(1, Math.min(7, opts.maxPlayerTier)) : 7;
+      const creatureOn = limits.creatures && creaturePolicy.enabled !== false && creatures.length;
+      const lights = creatureOn && pools.replay('creature', pools.readJournal('creature', vars, floor)).fragmentLights;
+      const publicSources = materials.filter(item => item.w3 && (item.sourceCreature || item.fields?.来源生物)
+        && floraMaterialCommissionAvailable(item, guaranteedIds.has(regionalDigestId(item)))
+        && (!item.rule?.skyGroups?.length || impacts.has(regionalDigestId(item))));
+      const creatureRows = !creatureOn ? [] : computeRegionalRumorPool({
+        entries: creatures.filter(regionalDigestAllowed(creaturePolicy, occult)).filter(e => (e.tier || 1) <= tier),
+        snapshot: site, worldSeed: seed, questAssistant: true, poolModes: creaturePolicy.modes,
+        frequency: { rumorMax: limits.creatures }, adjustWeight,
+        publicMaterials: entry => turnPublicMaterialNames(entry, creatureLitKeys(lights?.[entry.codexId]), publicSources, [], creatures)
+      });
+      return domainFrozenDto({ ready: true, schemaVersion: 1, context,
+        materials: materialRows.map(row => regionalDigestResource(row, occult)),
+        plants: plantRows.map(row => regionalDigestResource(row, occult)),
+        creatures: creatureRows.map(({ entry, locationTag, publicMaterials }) => ({ id: regionalDigestId(entry), name: entry.name,
+          tier: entry.tier || 1, locationTag, traitHint: regionalDigestBrief(entry.classification?.split(/[-－—]/).at(-1)), publicDrops: publicMaterials })),
+        books: regionalDigestBooks(books, site, pools.getPoolPolicy('book'), occult, limits.books, seed) });
+    } catch {
+      // A detached host or a partially mounted catalog is indistinguishable from standby for synchronous readers.
+      return REGIONAL_DIGEST_IDLE;
+    }
+  };
+}
+
 // ---- codexPresentationService.js ----
 const AW_REGION_DETAIL_VIEW_CACHE = new WeakMap();
 function createCodexPresentationService(options, { varsNow, journalFloor, invalidateReads, getApi, effectiveMaxFloor, getChatRevision, occultEnabled,
@@ -24565,6 +24720,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   }
   const namespaces = {
     pool: {
+      getRegionalResourceDigest: createRegionalResourceDigest(options, { varsNow, journalFloor, occultEnabled }),
       MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:poolModeMultiplier('down'),normal:1,up:poolModeMultiplier('up')}),
       scoreDomainCandidates(id, items, opts = {}) {
         const policy = policyFor(id === 'plant' ? 'material' : id);
@@ -26442,21 +26598,6 @@ function turnPlantRemoteHook(entry, context, snapshot, seed) {
   const slice = buildPlantEcologySlice(entry, snapshot, seed);
   const label = slice.toxicLabel || slice.label;
   return { text: label ? `${text}；切面参考:${label}` : text };
-}
-
-function turnPublicMaterialNames(entry, litKeys, materials, impacts, creatures) {
-  const names = new Set();
-  for (const part of entry.fragments || []) {
-    if (part.group === 'drop' && litKeys.includes(part.key) && part.name) names.add(part.name);
-  }
-  for (const item of materials || []) {
-    if (!item.name || item.disabled || item.admission?.wikiEligible === false || item.admission?.reason === 'xsm_rule_error'
-      || item.occultExclusive || item.w3?.occultExclusive || item.hidden || item.secret || item.public === false) continue;
-    const sources = String(item.sourceCreature || item.fields?.['来源生物'] || '').split(/[、，,；;]/).map(name => name.trim());
-    if (sources.some(ref => resolveEntryReference(creatures, ref) === entry) || impacts.some(hit => hit.domain === 'material' && hit.sourceDomain === 'creature'
-      && (hit.sourceId && hit.sourceId === entry.stableId && hit.entryId === item.stableId || hit.sourceName === entry.name && hit.targetName === item.name))) names.add(item.name);
-  }
-  return [...names].filter(name => typeof name === 'string' && !/[<>|\n：:]/.test(name) && name.length <= 16).slice(0, 2);
 }
 
 function createTurnCoordinator({ domains, pools, injection, estimateTokens, phenologyExtensions }) {
