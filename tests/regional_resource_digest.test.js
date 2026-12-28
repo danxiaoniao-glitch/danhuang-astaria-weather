@@ -106,6 +106,23 @@ test('regional digest: forbidden channels, season, muted aliases, exclusive rows
   assert.ok(keys.every(k => !get()[k].length));
 });
 
+test('regional digest: real atmospheric-only harvest windows need a current receipt, ordinary weather boosts do not', () => {
+  const f = fixture();
+  const restricted = ['温银天泪', '灰蓝苦泪', '祝圣金尘', '滚烫流砂', '倒转日月耀石', '白金色雾球', '青蓝色雾球', '金橙色雾球'];
+  for (const name of [...restricted, '沙之魔晶', '冰元素结晶', '熔岩火岩']) {
+    const original = find(real.material.materials, name);
+    assert.ok(original, name);
+    // Hold geography/grade constant to isolate the actual acquisition and definition texts.
+    f.catalogs.material = { materials: [{ ...water, name, fields: { ...water.fields,
+      获取与保存方式: original.fields.获取与保存方式, 核心定义: original.fields.核心定义 } }] };
+    f.impacts = null;
+    assert.deepEqual(f.get().materials.map(e => e.name), restricted.includes(name) ? [] : [name], name);
+    f.impacts = { guaranteedRefs: [{ entryId: water.stableId }] };
+    assert.deepEqual(f.get().materials.map(e => e.name), [name]);
+    if (restricted.includes(name)) assert.deepEqual(f.get({month:5}).materials, []);
+  }
+});
+
 test('regional digest: local shop surface only, no hidden summary, chapters, rewards or incompatible stock', () => {
   const { get, catalogs, policies } = fixture();
   const book = find(real.book.enabled, get().books[0].name);
